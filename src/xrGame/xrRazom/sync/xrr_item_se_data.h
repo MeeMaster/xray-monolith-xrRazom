@@ -19,26 +19,28 @@ struct XrrReader;
 // rides along with no per-feature code. Values are serialized with the shared
 // pstor serializer (nested tables supported).
 
-// Capture: write the item's se_object[id] sub-table into w as
+// Wire form of a captured blob:
 //   u16 count, then [pstor_lua_str(key)][pstor_value(value)]*
-// Writes count=0 when the game/Lua isn't up, the id has no se_object entry, or
-// every key was stripped. Always emits at least the u16 count, so the field is
-// present and self-delimiting on the wire.
-void xrr_write_item_se_data(XrrWriter& w, u16 item_id);
+// count=0 when the game/Lua isn't up, the id has no se_object entry, or every key
+// was stripped. The u16 count is always present, so the field is self-delimiting.
+//
+// Stage 6 commit 3 made the direct-to-wire writer file-static: the last channel
+// that wrote a blob inline mid-stream was JOIN_WORLD_ITEMS, and it now carries the
+// blob inside XrrItemSnapshot. Everything goes through the blob capture below.
 
-// Apply: read what xrr_write_item_se_data wrote and re-store each key under
-// new_item_id via se_save_var. Consumes exactly the bytes the writer produced
-// (so it stays wire-aligned even mid-stream, e.g. JOIN_WORLD_ITEMS). The alife
-// server entity for new_item_id must already exist — se_save_var needs
+// Apply: read what the capture below produced and re-store each key under
+// new_item_id via se_save_var. Consumes exactly the bytes the writer produced.
+// The alife server entity for new_item_id must already exist — se_save_var needs
 // alife_object(new_item_id) — which holds right after spawn, before the online
 // object materialises.
 //
-// Pass new_item_id == u16(-1) to DRAIN the blob without applying (e.g. an item
-// that was skipped or identity-linked and has no fresh id to store under).
+// Pass new_item_id == u16(-1) to DRAIN without applying. No caller does since
+// stage 6 commit 3 (the mode existed for JOIN_WORLD_ITEMS' inline blob, which is
+// gone); it is kept because a wire reader that cannot skip is a trap.
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
 
-// Capture the item's se_object blob as the exact bytes xrr_write_item_se_data
-// emits (u16 count + entries). Empty when the item has no se_object data. For
+// Capture the item's se_object blob as the exact bytes described above
+// (u16 count + entries). Empty when the item has no se_object data. For
 // callers that carry the blob as opaque bytes (XrrItemSnapshot, PeerDb sidecar /
 // restore bundle). Re-apply with an XrrReader over the bytes → xrr_read_item_se_data.
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id);

@@ -38,7 +38,9 @@ void xrr_tick_container_refresh();
 // targets a box/corpse) lets xrr_reconcile_set count the in-flight spawn
 // as already present, so back-to-back CONTENTS for the same container don't
 // double-spawn its items.
-// deadline_ms bounds how long an entry waits for its object to come online.
+// deadline_ms bounds how long an entry waits for its object to come online. An
+// entry whose id is worn by a DIFFERENT section when it finally resolves is
+// dropped, not applied — the wait is fingerprinted (see the drain).
 // The 2 s default suits runtime spawns (the object materialises within a frame
 // or two). The world-create gear injection needs far more: it queues before the
 // level is built, and the drain only runs once the game is live — i.e. after the

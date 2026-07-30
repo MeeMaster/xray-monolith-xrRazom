@@ -57,7 +57,9 @@ static bool push_se_object_for_id(lua_State* L, u16 id)
     return true;
 }
 
-void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
+// File-static since stage 6 commit 3 — xrr_capture_item_se_blob is the only
+// caller now that no channel writes a blob inline mid-stream.
+static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
 {
     const size_t count_off = w.buf.size();
     w.w_u16(0);
@@ -108,9 +110,9 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
         return;
     }
 
-    // id == u16(-1) means "consume but don't apply" — the wire must still be
-    // drained so a bulk stream (JOIN_WORLD_ITEMS) stays aligned when an item is
-    // skipped/identity-linked and there's no fresh id to store under.
+    // id == u16(-1) means "consume but don't apply" — see the header: no caller
+    // uses it since the join bulk stopped carrying blobs inline, but a reader
+    // that cannot skip its own field is a trap, so the mode stays.
     const bool apply = (new_item_id != u16(-1));
 
     u16 applied = 0;

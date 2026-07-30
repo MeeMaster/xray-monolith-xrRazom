@@ -2336,6 +2336,109 @@ noticed" only. All three fold into normal-play monitoring.
 (JOIN_WORLD_ITEMS re-encode onto XrrItemSnapshot + chunking, §2.4a), then
 commit 4 (routing / optimistic-take removal, §4).
 
+### 7.17 Stage 6 commit 3 — JOIN_WORLD_ITEMS onto XrrItemSnapshot + chunking (written 2026-07-30, UNBUILT/UNTESTED — gate OPEN)
+
+**What was built.** §2.4a's two payoffs, taken separately as decided — the fold
+was NOT done. `JOIN_WORLD_ITEMS` keeps **slot 0x12** (same name, same
+direction, same additive role — reuse in place, nothing renumbered); proto
+stays **67**; next free slot stays **0xAA**.
+
+**Wire.** Per chunk: `u16 count`, then per entry `XrrItemSnapshot` + `f32
+x,y,z` + `u32 lvid` + `u16 gvid`. No parent field (free-standing is the
+message's subject) and no separate id field (the snapshot carries `item_id`) —
+the §2.3 correction about `section` being redundant applies to the id too.
+Chunked with the existing `JoinBulkChunker` at `XRR_BULK_CHUNK_BYTES`, **no
+FINAL flag and no terminator**: the channel is additive, so a chunk is a
+complete independently-appliable statement. That is the §2.4a decision paying
+off directly — `CONTAINER_SNAPSHOT` needs FINAL only because its reconcile is
+destructive.
+
+**Retired:** `write_item_fields`, `XrrWorldItemWire`, `read_world_item_wire`
+(all three join-only since 5a), the dead `u32 source_npc` alignment field, the
+u32 id, and the `char sec_buf[128]` section cap.
+`xrr_write_item_se_data` is now file-static — no channel writes a blob inline
+mid-stream any more, so `xrr_read_item_se_data`'s `u16(-1)` drain mode has no
+caller (kept: a wire reader that cannot skip its own field is a trap).
+
+**Four fixes ride along, three of them measurable in the gate.**
+1. `remaining_uses` / `gl_grenades` / split `ammo_count`+`ammo_elapsed` now
+   cross (§2.3's data-loss claim) — and the host captures them from the LIVE
+   object via `xrr_item_snapshot_of_se`, which for an online ground item is the
+   real `CInventoryItem`.
+2. **The join bulk never called `xrr_defer_item_props` at all** — it was the
+   last item channel with no post-online apply, so `remaining_uses`, the live
+   GL magazine (`SetAmmoElapsed2`), the client `upgrade_install` and
+   `InitAddons` never ran there even for fields the old wire did carry. Added,
+   at a **120 s deadline**: a join item's `add_online` is postponed until
+   `POSTLOAD_SETTLE_FRAMES` past precache and then drained a few per frame,
+   while the deadline is measured from queue time (mid-load), so the 2 s
+   default would expire on every entry, silently. Same window and reasoning as
+   the world-create gear injection.
+3. `spawn_ground_item`'s hand-rolled CSE bake is delegated to
+   `xrr_spawn_item_with_snapshot` (a world parent takes its offline branch —
+   the identical `alife->spawn_item` call). This kills the second bake
+   implementation and **fixes ammo boxes on both arms**: the old code wrote
+   `ammo_elapsed` (always 0 for a box) into `am->a_elapsed`, repaired only by
+   the post-online `apply_to`. It also removes a latent FATAL —
+   `CSE_ALifeInventoryItem::add_upgrade` hard-crashes on a duplicate
+   (`xrServer_Objects_ALife_Items.cpp:319`) and the old loop fed it the wire's
+   list unchecked; the shared bake assigns `m_upgrades` instead.
+   `gl_grenades`/`remaining_uses` are deliberately NOT baked, matching the
+   shared spawn: no honest CSE representation, and a ground item is
+   `flCanSave=FALSE`, so nothing ever serializes this CSE.
+4. **`s_pending_props` is now fingerprinted by section.** The queue is id-keyed
+   and this commit makes entries wait up to 120 s — long enough for an id to be
+   freed and re-minted (the documented deferred-id-keyed-queue class). A
+   resolved object whose section differs from the captured snapshot's is
+   dropped loudly instead of having a stranger's condition/ammo/uses written
+   onto it. Applies to every caller, not just the join path.
+
+**The join writer now uses the channel's own membership predicate**
+(`is_ground_item_se`) instead of its open-coded copy. A level-static explosive
+barrel IS a `CSE_ALifeItem` (`CSE_ALifeItemExplosive : CSE_ALifeItem`,
+`xrServer_Objects_ALife_Items.cpp:1166`), so every online barrel rode the join
+bulk as pure payload while the runtime channel excluded it; the peer owns those
+from its own all.spawn and `JOIN_EXPLOSIVES_AUTH` reconciles them. **Chunk
+counts before/after are the measurement** — the barrel share of the ~140-item
+bulk was never logged, so no number is claimed here.
+
+> ⚠ **FOUND, NOT FIXED — planted mine after a host level transition OR SAVE-LOAD.**
+> `s_planted_explosives` is the only thing distinguishing a runtime-planted
+> mine from a level-static barrel, and `clear_level_sync_state` clears it at
+> every level change **on the host too**
+> (`xrr_net_level_change.cpp:47` → `xrr_world_items_reset_maps`). So a mine
+> planted, then left and returned to, is thereafter classified as level-static.
+> **Measured in the commit-3 gate (2026-07-30): the trigger is much wider than
+> "transition" — a plain host QUICKSAVE-LOAD runs the same reset.** The host log
+> at 14:22:38.639 shows `on_host_save_load` → `item-creation census (level
+> transition)` → "state reset complete", i.e. `xrr_world_items_reset_maps` ran
+> and the tag set was emptied mid-session on the host's own level. That makes
+> the misclassification routine rather than exotic, and raises this from a
+> curiosity to the next item worth fixing after commit 4.
+> **This hole is pre-existing and already live on the runtime channel** —
+> `is_ground_item_se` gates the online / creation / destroy seams, so such a
+> mine already emits no `ITEM_SPAWN` and no `ITEM_REMOVE`. Commit 3 extends its
+> reach to the join bulk: a peer joining after that round trip previously got
+> the mine (the unfiltered class test carried it) and now does not — an
+> invisible explosive on that peer. Narrow (plant → transition away → return →
+> peer joins) but real. Candidate fixes: stop clearing the set on transition
+> (host-side ids outlive the transition with their entities; the new hazard is
+> a recycled id being misclassified as planted), or key "did this come from
+> all.spawn" off `m_tSpawnID` the way `STATIC_LIVE_SET` already does. Needs its
+> own reasoning + gate; deliberately not bundled with a wire change.
+
+**Gate (host + 1 peer, the fields the old encoding lost).** Host places, before
+the peer joins: a **partially-eaten eatable**, a **GL-loaded weapon** (VOG in
+the underbarrel, primary magazine partial), a **partial ammo box**, an
+**upgraded weapon**. Peer joins cold. Proof: paired `join-item OUT` (host) /
+`join-item IN` (peer) diag lines carrying `uses / gl / ammo`, so the fields are
+provably captured AND read; `JoinWorldItems: N items in C chunk(s)` on the host
+against per-chunk `received N (linked= spawned= failed=)` on the peer, summing
+to N with `failed=0`; **zero `pending item props DROPPED`** lines; zero
+`SPAWN FAILED` / section-mismatch / adopt-fail. Then in-game: pick each item up
+and read uses, GL round, magazine, upgrades. Also confirm barrels behave
+normally on the peer (they left the bulk).
+
 ---
 
 ## 8. What could not be established — and the experiment for each

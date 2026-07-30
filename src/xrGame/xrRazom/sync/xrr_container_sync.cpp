@@ -420,6 +420,23 @@ void xrr_tick_pending_item_props()
             continue;
         }
 
+        // Recycled-id guard (stage 6 commit 3). This queue is id-keyed, and an
+        // entry now waits up to 120 s — the join bulk's ground items only come
+        // online a settle window past precache, which is long enough for an id to
+        // be freed and re-minted for an unrelated entity. Fingerprint the wait
+        // with the section the snapshot was captured from, exactly as the
+        // peer-destroy queue does, and drop rather than write a stranger's
+        // condition / ammo / uses onto whatever wears the id now. Snapshots with
+        // no section (placeholder captures) are unfingerprintable and pass.
+        if (!read->snap.section.empty()
+            && xr_strcmp(obj->cNameSect().c_str(), read->snap.section.c_str()) != 0)
+        {
+            Msg("![xrRazom] pending item props DROPPED: id=%u captured as %s but %s wears "
+                "that id now — recycled id",
+                read->item_id, read->snap.section.c_str(), obj->cNameSect().c_str());
+            continue;
+        }
+
         if (CInventoryItem* itm = smart_cast<CInventoryItem*>(obj))
             read->snap.apply_to(itm);
     }

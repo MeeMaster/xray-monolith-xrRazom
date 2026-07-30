@@ -41,7 +41,16 @@ enum class XrrMsgType : u8
                                     // Hints ride as xrr_news_i18n parts (peer-locale rebuild, proto 45).
     JOIN_INFO_PORTIONS     = 0x10,  // host → joining peer: bulk give of all set info portions (paired with INFO_PORTION_DISABLE)
     JOIN_INTERACTABLES     = 0x11,  // host → joining peer: bulk campfire/door state
-    JOIN_WORLD_ITEMS       = 0x12,  // host → joining peer: bulk of all online ground items
+    // JOIN_WORLD_ITEMS — host → joining peer: every online free-standing ground
+    // item. The ADDITIVE half of the world channel (wave-6 plan §2.4a): it links
+    // or spawns, never releases, so it needs no FINAL flag and no terminator and
+    // each chunk applies on its own. Reliable, chunked at XRR_BULK_CHUNK_BYTES.
+    // Per chunk: u16 count, then per entry XrrItemSnapshot + f32 x,y,z + u32 lvid
+    // + u16 gvid (no parent field — free-standing is the message's whole subject;
+    // no id field — the snapshot carries item_id). Same slot, new payload since
+    // stage 6 commit 3, which retired this channel's own lossier item encoding
+    // (merged ammo u16, no remaining_uses, no gl_grenades).
+    JOIN_WORLD_ITEMS       = 0x12,
     JOIN_OBJECTS_AUTH      = 0x13,  // host → joining peer: full non-item world-object set (see note below)
     JOIN_DESTROYED_OBJECTS = 0x14,  // host → joining peer: bulk of already-destroyed object IDs
     JOIN_PHYS_OBJECTS      = 0x15,  // host → joining peer: displaced physics objects bulk (reliable)
@@ -961,8 +970,8 @@ enum class XrrMsgType : u8
     // split by kind. Replaces WORLD_ITEM_SPAWN / WORLD_ITEM_REMOVE (retired in
     // place at 0x5E/0x5F) — a pickup is a MOVE, not a removal, so the peer
     // re-parents its live entity instead of destroying and re-minting the id.
-    // All reliable. JOIN_WORLD_ITEMS (0x12) keeps its own slot and its own
-    // encoding (write_item_fields) until stage 6.
+    // All reliable. JOIN_WORLD_ITEMS (0x12) keeps its own slot — it is a bulk,
+    // not a fact — but since stage 6 commit 3 it shares this encoding.
     //
     // ITEM_SPAWN — an item appeared free-standing in the world (alife create /
     //   came online / detached to the ground). Payload: u16 id,

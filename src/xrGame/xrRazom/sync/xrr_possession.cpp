@@ -157,8 +157,9 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
         // IsGameTypeSingle (inventory_item.cpp:648) and
         // CSE_ALifeInventoryItem::UPDATE_Read bails on the resulting zero item
         // count (xrServer_Objects_ALife_Items.cpp:200) — the o_Position write at
-        // :232 is unreachable. write_item_fields broadcasts exactly these fields,
-        // and a host save serializes them, so they are ours to set.
+        // :232 is unreachable. The world channel broadcasts exactly these fields
+        // (position + lvid/gvid ride every ITEM_SPAWN / ITEM_MOVE and every join
+        // bulk entry), and a host save serializes them, so they are ours to set.
         if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
         {
             dyn->o_Position = *world_pos;

@@ -5,7 +5,8 @@
 #include "xrr_grenade_link.h"
 #include "xrr_item_se_data.h"
 #include "xrr_item_snapshot.h"  // ITEM_SPAWN payload (stage 5a)
-#include "xrr_container_sync.h" // xrr_defer_item_props (client-only snapshot fields)
+#include "xrr_container_sync.h" // xrr_defer_item_props, xrr_spawn_item_with_snapshot
+#include "xrr_join_chunk.h"     // JoinBulkChunker (JOIN_WORLD_ITEMS chunking)
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
 #include "xrr_pda_sync.h"       // resolve_fact_parent: runtime stash anchors
@@ -627,64 +628,11 @@ static bool parent_is_container(u16 parent_id)
     return smart_cast<CInventoryBox*>(o) != nullptr || (ea && !ea->g_Alive());
 }
 
-// JOIN_WORLD_ITEMS entry encoder ONLY since stage 5a (the runtime broadcast
-// moved to XrrItemSnapshot on ITEM_SPAWN). Dies in stage 6, when the join bulk
-// gets the snapshot encoding + chunking.
-static void write_item_fields(XrrWriter& w, CSE_Abstract* se)
-{
-    CSE_ALifeItem* se_item = smart_cast<CSE_ALifeItem*>(se);
-    CSE_ALifeDynamicObject* se_dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
-
-    w.w_u32(static_cast<u32>(se->ID));
-    w.w_str(se->s_name.c_str());
-    const Fvector& pos = se_dyn ? se_dyn->o_Position : Fvector{0,0,0};
-    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-    w.w_u32(se_dyn ? se_dyn->m_tNodeID : 0);
-    w.w_u16(se_dyn ? se_dyn->m_tGraphID : 0);
-    w.w_f32(se_item ? se_item->m_fCondition : 1.f);
-
-    u16 ammo = 0;
-    u8  ammo_type = 0;
-    u8  addon = 0;
-    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
-    {
-        ammo      = wpn->a_elapsed;
-        ammo_type = wpn->ammo_type;
-        addon     = static_cast<u8>(wpn->m_addon_flags.get());
-    }
-    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
-    {
-        ammo = am->a_elapsed;
-    }
-
-    w.w_u16(ammo);
-    w.w_u8(ammo_type);
-    w.w_u8(addon);
-    w.w_u32(0);   // was source_npc_id — dead since stage 1, kept for wire alignment
-    if (CSE_ALifeInventoryItem* inv_se = smart_cast<CSE_ALifeInventoryItem*>(se))
-    {
-        u8 upg_count = inv_se->m_upgrades.size() < 255 ? static_cast<u8>(inv_se->m_upgrades.size()) : u8(255);
-        w.w_u8(upg_count);
-        for (u8 ui = 0; ui < upg_count; ++ui)
-            w.w_str(inv_se->m_upgrades[ui].c_str());
-    }
-    else
-    {
-        w.w_u8(0);
-    }
-
-    // Per-item Lua se_object data (parts/PDA-info/disguise/…) keyed by id. For a
-    // host-dropped item the host owns se_object[id]; for a peer-dropped item the
-    // host applied the dropper's blob in handle_player_item_drop before this
-    // broadcast, so it is present here too.
-    xrr_write_item_se_data(w, static_cast<u16>(se->ID));
-}
-
-// ITEM_SPAWN payload capture. Prefer the live object (richer — remaining_uses,
-// canonical GL magazines); fall back to the SE when the CObject doesn't exist
-// yet: the online hook fires from the net_Spawn seam, before the object
-// registers in Level().Objects. The SE arm still beats the retired
-// write_item_fields wire — it carries upgrades, GL state and the se blob.
+// Payload capture for ITEM_SPAWN and (since stage 6 commit 3) the join bulk.
+// Prefer the live object (richer — remaining_uses, canonical GL magazines); fall
+// back to the SE when the CObject doesn't exist yet: the online hook fires from
+// the net_Spawn seam, before the object registers in Level().Objects. Even the
+// SE arm carries upgrades, GL state and the se blob.
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
@@ -1309,6 +1257,16 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
 
 // ── Join bulk ───────────────────────────────────────────────────────────────
 
+// The ADDITIVE half of the world channel (§2.4a): it links or spawns, never
+// releases. Destructive ground reconciliation is class-split elsewhere —
+// STATIC_LIVE_SET, JOIN_EXPLOSIVES_AUTH, ITEM_REMOVE — so this bulk needs no
+// surplus pass, which is exactly why it can be chunked with no FINAL flag and
+// no terminator: each chunk is a complete, independently-appliable statement.
+//
+// Stage 6 commit 3: one XrrItemSnapshot per entry (was write_item_fields, whose
+// merged `ammo` u16 and missing remaining_uses / gl_grenades silently dropped a
+// partially-eaten eatable's uses and a GL-loaded weapon's grenade), chunked at
+// XRR_BULK_CHUNK_BYTES like every sibling bulk.
 void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1317,28 +1275,51 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    XrrWriter w;
-    u16 count = 0;
-    XrrWriter items_buf;
+    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_as_u32);
+    JoinBulkChunker c(conn, XrrMsgType::JOIN_WORLD_ITEMS);
+    u32 diag_lines = 0;
 
     const auto& objects = alife->objects().objects();
     for (const auto& kv : objects)
     {
         CSE_ALifeDynamicObject* obj = kv.second;
         if (!obj || !obj->m_bOnline) continue;
-        if (obj->ID_Parent != u16(-1)) continue;
-        if (!smart_cast<CSE_ALifeItem*>(obj)) continue;
-        write_item_fields(items_buf, obj);
-        ++count;
+        // The channel's OWN membership predicate — stage 6 commit 3 replaced this
+        // site's open-coded copy of it. A level-static explosive barrel is a
+        // genuine CSE_ALifeItem, so the class test alone let every online barrel
+        // ride the join bulk while the runtime channel excluded it; the peer
+        // already owns those from its own all.spawn (JOIN_EXPLOSIVES_AUTH
+        // reconciles them), so they were pure payload. Runtime-planted mines are
+        // tagged in s_planted_explosives and still travel.
+        if (!is_ground_item_se(obj)) continue;
+
+        c.next_entry();
+        // Prefers the LIVE object, which for an online ground item is the real
+        // CInventoryItem — so remaining_uses and the canonical GL magazine come
+        // from the item itself rather than from a CSE that cannot hold them.
+        const XrrItemSnapshot snap = xrr_item_snapshot_of_se(obj);
+        snap.write(c.w);
+        c.w.w_f32(obj->o_Position.x);
+        c.w.w_f32(obj->o_Position.y);
+        c.w.w_f32(obj->o_Position.z);
+        c.w.w_u32(obj->m_tNodeID);
+        c.w.w_u16(obj->m_tGraphID);
+
+        // Gate evidence for the two fields the retired encoding lost. Only the
+        // items that carry them, capped — a dense world is ~140 entries.
+        if ((snap.remaining_uses > 0 || snap.gl_grenades > 0) && diag_lines < 20)
+        {
+            ++diag_lines;
+            Msg("[xrRazom][diag] join-item OUT id=%u sec=%s uses=%u gl=0x%02X "
+                "ammo=%u/%u", snap.item_id, snap.section.c_str(),
+                snap.remaining_uses, snap.gl_grenades,
+                snap.ammo_elapsed, snap.ammo_count);
+        }
     }
 
-    w.w_u16(count);
-    if (count > 0)
-        w.buf.insert(w.buf.end(), items_buf.buf.begin(), items_buf.buf.end());
-
-    HSteamNetConnection conn = static_cast<HSteamNetConnection>(conn_as_u32);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_ITEMS, w.buf);
-    Msg("[xrRazom] JoinWorldItems: %u items -> peer %llu", count, netid);
+    const u32 total = c.finish();
+    Msg("[xrRazom] JoinWorldItems: %u items in %u chunk(s) -> peer %llu",
+        total, c.chunks(), netid);
 }
 
 // ── Player-inventory replication (stage 5b) ────────────────────────────────
@@ -1437,40 +1418,34 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 // add_online (CObject creation) until the peer is past the load screen, since a
 // CObject created during precache is never registered by the renderer. Runtime
 // spawns pass false and online immediately.
-static u16 spawn_ground_item(u32 host_item_id, const char* section,
+static u16 spawn_ground_item(const XrrItemSnapshot& snap,
                               float x, float y, float z, u32 lvid, u16 gvid,
-                              float condition, u16 ammo_elapsed, u8 ammo_type, u8 addon_state,
-                              const xr_vector<xr_string>& upgrades,
                               bool defer_online = false)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
 
-    Fvector pos{x, y, z};
+    const Fvector pos{x, y, z};
     // Wave 1: adopt the host's ID when free locally. 0xffff falls back to a
     // fresh mint that carries NO identity (Wave 4) — the item is present and
     // lootable, the host simply cannot name it; xrr_adopt_host_id logs it.
-    const u16 adopt = xrr_adopt_host_id(host_item_id, section);
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
+    const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
+
+    // Stage 6 commit 3 deleted this function's own CSE bake in favour of the
+    // shared one. A world parent (0xffff) takes its offline branch, i.e. the
+    // identical alife->spawn_item call this used to make — and the shared bake
+    // maps the ammo fields by CLASS: ammo_count for a box, ammo_elapsed for a
+    // weapon magazine. The hand-rolled copy wrote ammo_elapsed into both, so a
+    // dropped ammo box's CSE was born with a count of 0 and only the post-online
+    // apply_to repaired it.
+    //
+    // gl_grenades and remaining_uses are deliberately not baked (matching the
+    // shared spawn): they have no honest CSE representation here, and a ground
+    // item is flCanSave=FALSE below, so nothing ever serializes this CSE. The
+    // deferred apply_to owns both on the live object.
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                    u16(-1), adopt);
     if (!se) return u16(-1);
-
-    if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(se))
-    {
-        inv->m_fCondition = condition;
-        for (const auto& upg : upgrades)
-            inv->add_upgrade(upg.c_str());
-    }
-
-    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
-    {
-        wpn->set_ammo_elapsed(ammo_elapsed);
-        wpn->ammo_type = ammo_type;
-        wpn->m_addon_flags.assign(addon_state);
-    }
-    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
-    {
-        am->a_elapsed = ammo_elapsed;
-    }
 
     // Host-authoritative ground mirror — never serialize into the peer's local
     // save (matches mirror/proxy/world-object/stash flCanSave policy). It is
@@ -1550,17 +1525,18 @@ static void release_ground_item(u16 local_id)
 // Wave 6 stage 1: when the local copy is PARENTED, `move_to` (non-null) turns
 // this from a refusal into a re-parent. See the arm below. Callers that pass
 // nullptr keep the pre-stage-1 behaviour.
-static bool try_link_existing_world_item(u32 host_item_id, const char* section,
-                                          float condition, u16 ammo_elapsed,
-                                          u8 ammo_type, u8 addon_state,
+static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
                                           const Fvector* move_to = nullptr,
                                           u32 move_lvid = u32(-1), u16 move_gvid = u16(-1))
 {
+    const u16   host_item_id = snap.item_id;
+    const char* section      = snap.section.c_str();
+
     // Wave 6 stage 1 (§1 duty 1): resolve through xrr_server_entity, not the
     // alife registry — the engine's non-alife NPC bolt is a real parented server
     // entity with no registry entry, and the verb resolves that way internally.
     ++s1_calls;
-    CSE_Abstract* existing = xrr_server_entity(static_cast<u16>(host_item_id));
+    CSE_Abstract* existing = xrr_server_entity(host_item_id);
     if (!existing) { ++s1_no_entity; return false; }
 
     // ID-collision guard: a peer-side spawn could hold this id for an unrelated
@@ -1609,67 +1585,26 @@ static bool try_link_existing_world_item(u32 host_item_id, const char* section,
     }
 
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(existing))
-        inv->m_fCondition = condition;
+        inv->m_fCondition = snap.condition;
 
     if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(existing))
     {
-        wpn->set_ammo_elapsed(ammo_elapsed);
-        wpn->ammo_type = ammo_type;
-        wpn->m_addon_flags.assign(addon_state);
+        wpn->set_ammo_elapsed(snap.ammo_elapsed);
+        wpn->ammo_type = snap.ammo_type;
+        wpn->m_addon_flags.assign(snap.addon_state);
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(existing))
     {
-        am->a_elapsed = ammo_elapsed;
+        // ammo_count, not ammo_elapsed — a box's stack size lives in the former
+        // (the snapshot keeps them apart; the retired join wire merged both into
+        // one u16 and this arm read the wrong half for every ammo box).
+        am->a_elapsed = snap.ammo_count;
     }
 
+    // The client-only fields (remaining_uses, the live GL magazine, the client
+    // upgrade install) are the CALLER's job via xrr_defer_item_props — the CSE
+    // cannot hold them and this arm's object may already be online.
     return true;
-}
-
-// Wire layout of a JOIN_WORLD_ITEMS entry — its ONLY reader since stage 5a
-// (the runtime broadcast is ITEM_SPAWN with an XrrItemSnapshot payload). Dies
-// in stage 6 with the join bulk's re-encoding. The trailing per-item se_object
-// blob is NOT part of this struct: callers drain it themselves via
-// xrr_read_item_se_data once the local id is resolved.
-struct XrrWorldItemWire
-{
-    u32   host_item_id;
-    char  sec_buf[128];
-    float x, y, z;
-    u32   lvid;
-    u16   gvid;
-    float condition;
-    u16   ammo_elapsed;
-    u8    ammo_type;
-    u8    addon_state;
-    // Dead field, kept for wire alignment until stage 6 re-encodes the join
-    // bulk: its only reader was spawn_ground_item's release_weapon arm,
-    // deleted in Wave 6 stage 1. The writer now writes a literal 0.
-    u32   source_npc;
-    xr_vector<xr_string> upgrades;
-};
-
-static void read_world_item_wire(XrrReader& rd, XrrWorldItemWire& e)
-{
-    e.host_item_id = rd.r_u32();
-    XrrStrView section = rd.r_str();
-    e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
-    e.lvid         = rd.r_u32();
-    e.gvid         = rd.r_u16();
-    e.condition    = rd.r_f32();
-    e.ammo_elapsed = rd.r_u16();
-    e.ammo_type    = rd.r_u8();
-    e.addon_state  = rd.r_u8();
-    e.source_npc   = rd.r_u32();
-    if (rd.good())
-    {
-        u8 upg_count = rd.r_u8();
-        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-        {
-            XrrStrView sv = rd.r_str();
-            e.upgrades.emplace_back(sv.ptr, sv.len);
-        }
-    }
-    xrr_copy_strview(e.sec_buf, section);
 }
 
 // Registries first, identity LAST — the same order xrr_move_item's destination
@@ -1829,19 +1764,15 @@ void xrr_handle_item_spawn(XrrReader& rd)
     // the pickup no longer destroys the precondition (§7.2.1).
     u16 local_id;
     const Fvector wire_pos{ x, y, z };
-    if (try_link_existing_world_item(host_item_id, snap.section.c_str(), snap.condition,
-                                     snap.ammo_elapsed, snap.ammo_type, snap.addon_state,
-                                     &wire_pos, lvid, gvid))
+    if (try_link_existing_world_item(snap, &wire_pos, lvid, gvid))
         local_id = host_item_id;                                 // identity-link or verb-moved
     else
-        local_id = spawn_ground_item(host_item_id, snap.section.c_str(), x, y, z, lvid, gvid,
-                                     snap.condition, snap.ammo_elapsed, snap.ammo_type,
-                                     snap.addon_state, snap.upgrades);
+        local_id = spawn_ground_item(snap, x, y, z, lvid, gvid);
 
     if (local_id == u16(-1)) return;
 
     // Client-only snapshot fields (remaining_uses, GL round) + the se_object
-    // blob — the fields the retired write_item_fields wire silently dropped.
+    // blob — none of them has a CSE representation, so the bake cannot carry them.
     // Deferred: the spawn arm's object is not online yet, and for the link arm
     // the writes are no-ops once the baked values already match.
     xrr_defer_item_props(local_id, snap);
@@ -2045,16 +1976,30 @@ void xrr_handle_item_state(XrrReader& rd)
     }
 }
 
+// A join ground item's add_online is postponed until POSTLOAD_SETTLE_FRAMES past
+// precache and then drained a few per frame, while xrr_defer_item_props measures
+// its deadline from the moment we queue — mid-load. The 2 s default would expire
+// on EVERY entry before its object existed, silently, taking the client-only
+// fields with it. Same window and same reasoning as the world-create gear
+// injection (xrr_pending_restore.cpp).
+static constexpr u32 JOIN_ITEM_PROPS_DEADLINE_MS = 120000;
+
 void xrr_handle_join_world_items(XrrReader& rd)
 {
-    u16 count = rd.r_u16();
+    const u16 count = rd.r_u16();
+    u16 linked = 0, spawned = 0, failed = 0, diag_lines = 0;
 
     for (u16 i = 0; i < count; ++i)
     {
-        XrrWorldItemWire e;
-        read_world_item_wire(rd, e);
-        const u32 host_item_id = e.host_item_id;
-        const char* sec_buf    = e.sec_buf;
+        XrrItemSnapshot snap;
+        // A short read costs stream alignment for every entry behind it, so stop
+        // reading this chunk. Chunks are self-contained statements — the rest of
+        // the bulk arrives and applies independently.
+        if (!snap.read(rd)) break;
+        const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+        const u32   lvid = rd.r_u32();
+        const u16   gvid = rd.r_u16();
+        if (!rd.good() || snap.section.empty()) break;
 
         u16 local_id;
         // Wave 6 stage 1, DECIDED: no verb on the join bulk (no `move_to`).
@@ -2063,22 +2008,44 @@ void xrr_handle_join_world_items(XrrReader& rd)
         // null, which the verb refuses on. And it would be wrong anyway: §2.4a
         // makes this bulk the ADDITIVE half of the world channel. Parentage
         // disagreements at join belong to the corpse/container reconcile.
-        if (try_link_existing_world_item(host_item_id, sec_buf, e.condition,
-                                         e.ammo_elapsed, e.ammo_type, e.addon_state))
-            local_id = static_cast<u16>(host_item_id);
+        if (try_link_existing_world_item(snap))
+        {
+            local_id = snap.item_id;
+            ++linked;
+        }
         else
+        {
             // Defer add_online until the peer is past the load screen — a CObject
             // created during precache is never registered by the renderer.
-            local_id = spawn_ground_item(host_item_id, sec_buf, e.x, e.y, e.z, e.lvid, e.gvid,
-                                         e.condition, e.ammo_elapsed, e.ammo_type, e.addon_state,
-                                         e.upgrades,
-                                         /*defer_online=*/true);
+            local_id = spawn_ground_item(snap, x, y, z, lvid, gvid, /*defer_online=*/true);
+            if (local_id != u16(-1)) ++spawned;
+        }
 
-        // Always drain the trailing blob so the bulk stream stays aligned.
-        xrr_read_item_se_data(rd, local_id);
+        if (local_id == u16(-1)) { ++failed; continue; }
+
+        // The post-online half: remaining_uses, the live GL magazine, the client
+        // upgrade install + InitAddons, and the se_object blob onto the CSE (which
+        // exists now — spawn_ground_item created it, only its onlining is
+        // deferred). Stage 6 commit 3 added this call: the join bulk was the last
+        // item channel with no deferred apply at all, so even the fields the old
+        // wire DID carry only reached the CSE, never the live item.
+        xrr_defer_item_props(local_id, snap, u16(-1), JOIN_ITEM_PROPS_DEADLINE_MS);
+
+        // Gate evidence for the two fields the retired encoding dropped. Capped
+        // as a runaway guard; in practice only partially-used eatables and
+        // GL-loaded weapons print.
+        if ((snap.remaining_uses > 0 || snap.gl_grenades > 0) && diag_lines < 8)
+        {
+            ++diag_lines;
+            Msg("[xrRazom][diag] join-item IN host=%u local=%u sec=%s uses=%u gl=0x%02X "
+                "ammo=%u/%u -> %s", snap.item_id, local_id, snap.section.c_str(),
+                snap.remaining_uses, snap.gl_grenades, snap.ammo_elapsed, snap.ammo_count,
+                local_id == snap.item_id ? "identity" : "re-minted");
+        }
     }
 
-    Msg("[xrRazom] JoinWorldItems: received %u items", count);
+    Msg("[xrRazom] JoinWorldItems: received %u items (linked=%u spawned=%u failed=%u)",
+        count, linked, spawned, failed);
 }
 
 // ── Explosive-prop authoritative reconciliation ───────────────────────────

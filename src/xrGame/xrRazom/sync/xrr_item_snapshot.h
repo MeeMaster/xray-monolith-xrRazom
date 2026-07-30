@@ -45,7 +45,7 @@ struct XrrItemSnapshot
     xr_vector<xr_string> upgrades;
 
     // Opaque per-item Lua se_object blob (parts/PDA-info/disguise/…), already
-    // serialized by xrr_write_item_se_data at from_item time (capture needs a
+    // serialized by xrr_capture_item_se_blob at from_item time (capture needs a
     // lua_State, which write()/read() don't have). Empty for items with no
     // se_object data. Applied to the freshly-spawned CSE via apply_se_data_to_cse.
     xr_vector<u8>        se_data_blob;
