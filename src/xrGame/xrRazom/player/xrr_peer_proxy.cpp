@@ -497,7 +497,29 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos);
     lvid = ai().level_graph().vertex_id(pos);
-    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
+
+    // Wave 5 stage 3 tail: bound the proxy's id so OTHER peers can adopt it. An
+    // unbounded fresh mint lands wherever the host's generator happens to be,
+    // which on a mature host includes another peer's bootstrap statics — peer B
+    // mirroring peer A's avatar would then fall back to an identity-less mint.
+    // Two machines never show it: a peer only mirrors the HOST's avatar.
+    // host_mint_possession_id bounds above the max frontier across ALL leases,
+    // which is the bound this needs — the id must clear every connected peer.
+    //
+    // It returns a RESERVATION, and PerformIDgen on a taken id is an R_ASSERT,
+    // so free it and re-take it through the requested path — the
+    // xrr_promote_leased_id dance, safe for the same reason: both statements run
+    // on the host main tick with nothing in between, and the free goes back into
+    // the generator that just minted it (freeing across a REBUILT one is what
+    // corrupts the block lists). Failure returns u16(-1), not 0 — the wrong
+    // sentinel test here would FreeID the invalid marker itself.
+    const u16  want    = xrr::idspace::host_mint_possession_id();
+    const bool bounded = (want != u16(-1));
+    if (bounded)
+        Level().Server->FreeID(want, 0);
+    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
+                                         ALife::_OBJECT_ID(-1), true,
+                                         bounded ? want : u16(-1));
     if (!se)
     {
         xrr::idspace::peer_end_draw_trace();

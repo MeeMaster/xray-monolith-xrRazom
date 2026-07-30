@@ -427,17 +427,12 @@ collision.
 
 **Two residuals, both named rather than fixed here:**
 
-1. **Other peers' proxy ids are unbounded — a 3-machine-only fallback risk.** A
-   peer proxy is minted by a plain `spawn_item` on the host
-   (`xrr_peer_proxy.cpp`), *not* through `host_mint_possession_id`, so on a mature
-   host it can land anywhere — including inside another peer's bootstrap statics
-   range. With 2 machines this is never exercised (a peer mirrors only the host's
-   avatar). With 3 it can produce an adopt fallback, which degrades safely but
-   undermines stage 5's zero-fallback criterion. It is **not** a one-liner: the
-   bounded allocator returns a *reservation*, and feeding a reserved id to
-   `spawn_item` would hit `PerformIDgen`'s assert — promoting it needs the
-   free-then-request dance `xrr_promote_leased_id` exists for. Its own item,
-   before stage 5.
+1. ~~**Other peers' proxy ids are unbounded.**~~ **FIXED 2026-07-31, same stage —
+   §5.3.2, gate-PASSED on 3 machines §5.3.2a — UNCOMMITTED.**
+   `spawn_peer_proxy` takes its id from `host_mint_possession_id` and
+   materialises it with the free-then-request dance, so a peer proxy is
+   adoptable by every other peer. Measured: `free=2` on both peers, 552/552
+   spawns `host==client`.
 2. **The stand-in leaks one reservation per session per world entry.** Bounded by
    sessions-per-entry (realistically < 5 of 65535) and deliberate — see above.
 
@@ -479,6 +474,77 @@ Pass conditions, each one falsifiable:
 - Sanity on the avatar itself: the host's body visible to the peer, its weapon and
   faction correct, PvP hit registers if FF is on (that path routes by netid and
   must be unaffected).
+
+### 5.3.2 Stage 3 tail — peer proxy ids become adoptable (2026-07-31, UNTESTED)
+
+Stage 3 gave the *host's* avatar an adoptable id. This gives every *peer's* avatar
+one, which is the same problem one machine over: peer B mirrors peer A's avatar,
+and peer A's proxy was minted by a plain `spawn_item` — unbounded, so on a mature
+host it can land inside peer B's bootstrap statics. Two machines can never show it
+(a peer only ever mirrors the host's avatar), which is why three prior gates read
+clean.
+
+`spawn_peer_proxy` now draws from `host_mint_possession_id()`, bounded above the
+max frontier across **all** outstanding leases — the right bound precisely because
+the id has to clear every connected peer, not just the joining one.
+
+The allocator returns a **reservation**, and `PerformIDgen` on a taken id is an
+`R_ASSERT`, so the id is freed and immediately re-taken through the requested
+path: the `xrr_promote_leased_id` dance, safe for the same reason — both
+statements run on the host main tick with nothing between them, and the free goes
+back into the generator that just minted it (freeing across a *rebuilt* generator
+is the unchecked-`vfFreeID` corruption).
+
+**One defect caught in self-review, worth recording because it was silent.** The
+first version guarded on `want != 0`. `host_mint_possession_id` returns `u16(-1)`
+on failure, not 0 — so the failure path would have called `FreeID(0xffff)`, an
+unchecked free of the invalid marker into the block array. It would not have
+crashed at the call site. The guard is `!= u16(-1)`, and the sentinel is now named
+in the comment. Related lesson already on file: `engine_vffreeid_unchecked`.
+
+**Gate: this one needs three machines** — it is not observable on two. Host + peer
+A + peer B, all on the same build (⚠ the second peer install drifts; compare exe
+timestamps first). Pass: on peer B, peer A's avatar spawns with `host==client`;
+adopt fallbacks stay 0 on both peers; the occupancy census avatar row reads
+`free=2` on each peer (the host's avatar + the other peer's) with every other
+bucket 0.
+
+#### 5.3.2a Gate record — PASSED 2026-07-31 (3 machines: join, transition, save-load)
+
+All three installs verified on the same 02:35 build before reading anything, and
+each log attributed from its own `steam init context` line.
+
+| Signal | Result |
+| --- | --- |
+| `MirrorSpawn host=N → client=N` | **552 of 552 across both peers — zero mismatches** |
+| **Occupancy census, avatar row** | **`free=2`, every other bucket 0 — on both peers, all three world entries** |
+| Census, NPC row | all `free`, every other bucket 0 |
+| Host stand-in | minted 3×, dropped 3× — `alife load` twice (transition + save-load), `session end` once |
+| Cross-machine agreement | the 3 avatar ids common to both peers — `{46441, 29603, 36829}` — are **exactly** the host's 3 stand-ins |
+| The proxy fix itself | each peer's remaining 3 avatar ids are the *other* peer's proxies, at the ids the host registered (`register dummy … host=N client=N`) |
+| FATALs / id assert / `WORLD-BUILD DIVERGENT` / starvation | 0 / 0 / 0 / 0 on all three |
+
+`free=2` is the discriminator that could not exist on two machines: each peer
+adopts the host's avatar **and** the other peer's, both at host ids. The
+stand-in's three drop reasons also confirm the two seams fire as designed — a
+transition and a save-load both route through `xrr_on_alife_load`.
+
+**One adopt fallback, and it is not this wave's.** Peer 2 logged
+`host_id=19457 taken locally (monolith_patch) — occupant xrr_squad_beacon
+spawn_id=-1 parent=65535`. The incoming entity is an **item**, and the squatter is
+a **peer-local** `xrr_squad_beacon` (the one genuinely-local mint class, ~13 per
+session). Zero creature fallbacks, across every run of this wave. Two things make
+it worth its own ticket rather than a footnote:
+
+- It fired **0.6 s into the save-load entry** (host minted its stand-in at
+  02:39:26.984; the fallback is at 02:39:27.572), i.e. at a world-entry boundary —
+  the lease-persistence shape Wave 1 already knows.
+- **The same id, 19457, squatted by the same beacon class, appears in an archived
+  log from before this wave** (against `stimpack_scientic`). It is deterministic,
+  not incidental.
+
+It belongs to the beacon/lease interaction, not to creature adoption, and it will
+matter for stage 5, whose criterion is zero fallbacks *of any class*.
 
 ### 5.4 Stage 4 — the recycling decision (2026-07-31, user)
 
