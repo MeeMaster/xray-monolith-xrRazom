@@ -3580,7 +3580,9 @@ log's silence is not evidence either way — this rests on the in-game observati
   nor the `remove_item` regex — a **pre-existing** gap the old strip did not
   cover either;
 - the regex-only `special_steps_for_lostzone_tasks` family;
-- `reanchor_task_item` deletion, deferred to its own commit;
+- ~~`reanchor_task_item` deletion, deferred to its own commit~~ — **SHIPPED
+  separately; §8 item 6 answered from the logs (fate ran 41 times, reanchor
+  never fired)**;
 - the dialog precondition/take audit (§7.22.4/6).
 
 #### 7.22.3e Independent review (2026-07-30, user-initiated) — two fixes applied, one decision deferred
@@ -3781,12 +3783,24 @@ width is unjustified and a frame-count bound would close it.
 5. **Do `DESPAWN_REQUEST`'s Lua callers ever pass a non-item entity id?** The
    handler is a bare bounce with no class check. If yes it cannot fold into an
    `ITEM_` verb.
-6. **Does `reanchor_task_item`'s trigger still fire?** It predates Track B
-   Stages 2–4 by two weeks. *Experiment:* run each of the three quests, hand the
-   item over via trade **and** drop+pickup, several round trips; watch `:237-238`
-   and the HOLD printfs. **Scheduled as stage 8's prep-gate item P4 (§7.21.6) —
-   deleting the three call sites is gated on it reading zero.** Definition is at
-   `:228`; the `:224` two docs cite is the comment line.
+6. ~~**Does `reanchor_task_item`'s trigger still fire?**~~ **ANSWERED — NO, with
+   observed data (2026-07-30). Deleted.** The three quests proved hard to reach
+   for a deliberate repro, so the archived logs answered it instead: the **fate**
+   family was live — `simulation_task_52` (`status_functor = fate_task`) appears
+   **41 times** across the wave6-s6 logs — so its wrap ran its status functor
+   repeatedly and called `reanchor_task_item` on every tick. **Zero `reanchor`
+   lines across 17 logs**, and zero `fate HOLD` lines either: `alife_object(
+   var.item_2_id)` resolved every time, so the repair branch is dead in practice,
+   not merely in theory.
+   Delivery and measure never ran in any captured session
+   (no `simulation_task_47/48/49/50/51`), so those two rest on the static
+   argument — identical wrap shape, identical call, same HOLD +
+   `party_item_count` fallback beneath. **Recorded as verified-by-reasoning, not
+   by play.** The residual is narrow and nameable: reanchor could only ever help
+   when the HOST holds the item AND its id has gone stale, and under shared ids
+   nothing re-mints a host-held item (its own alife preserves ids across its own
+   save/load; transfers are re-parents). The peer-holds case was always outside
+   its reach — it only ever looked in `db.actor`.
 7. **Is a per-item `ITEM_STATE` stream cheaper than the push it replaces?** The
    push is debounced at 150 ms, quieted at 600 ms, hard-capped at 4000 ms, and a
    chunk carries ~10–20 snapshots in ≤1100 bytes. **Break-even is roughly "fewer

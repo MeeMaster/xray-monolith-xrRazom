@@ -282,24 +282,6 @@ local function on_complete_remove_sections(task_id)
     return out
 end
 
--- Re-anchor a pstor-tracked quest item id onto the instance the host currently
--- holds. Every host→peer→host transfer respawns the item under a new id, so
--- the saved id goes stale and has_item_by_id checks silently stop matching.
--- Only fires when the recorded id no longer resolves at all.
-local function reanchor_task_item(task_id, var, id_key, sec_key)
-    local sec = var[sec_key]
-    if not sec then return end
-    local id = var[id_key]
-    if id and alife_object(id) then return end
-    local held = db.actor:object(sec)
-    if held then
-        var[id_key] = held:id()
-        save_var(db.actor, task_id, var)
-        printf("[xrRazom][quest] %s reanchor %s -> %s (%s)",
-            tostring(task_id), id_key, tostring(held:id()), sec)
-    end
-end
-
 -- Presence status functors ("actor holds the watched item(s) -> stage 1") get a
 -- `pass` watch that check_task's team pass can satisfy from combined host+peer
 -- holdings. Anything not listed keeps vanilla host-only stage semantics.
@@ -1269,7 +1251,22 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_delivery(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_delivery(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            -- No id repair here (and none in the measure / fate wraps below).
+            -- reanchor_task_item used to re-point var.item_1_id at whatever
+            -- instance the host held, because a host→peer→host transfer used to
+            -- respawn the item under a new id. Shared ids ended that: a transfer
+            -- is a re-parent, the id survives, and while a peer carries it the
+            -- host holds the same entity at the same id inside the avatar — so
+            -- the lookup resolves and the repair had nothing to do.
+            --
+            -- The two ways an id CAN still go stale are both beyond its reach:
+            -- a peer rejoin re-mints the peer's whole inventory (gear ids are
+            -- session-scoped by design), and a section swap clones a weapon at
+            -- a new id. In neither case can a db.actor-scoped lookup see the
+            -- item — it is in the avatar, not the host's inventory — and if the
+            -- host happened to hold a DIFFERENT instance of the section it would
+            -- anchor the quest onto the wrong entity. The section-keyed team
+            -- pass below is the id-independent fallback for both.
             local prev_stage = tsk.stage
             local ret = _orig_delivery(tsk, task_id)
             if ret == "fail" then
@@ -1329,7 +1326,6 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_measure(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_measure(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
             local prev_stage = tsk.stage
             local ret = _orig_measure(tsk, task_id)
             if ret == "fail" then
@@ -1361,7 +1357,6 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_fate(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_fate(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_2_id", "item_2_sec")
             local flag_1 = has_alife_info(task_id .. "_dead_spawned")
             local flag_2 = has_alife_info(task_id .. "_target_found")
             local peer1 = var.item_1_sec and party_item_count(var.item_1_sec) > 0
