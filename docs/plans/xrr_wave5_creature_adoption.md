@@ -268,7 +268,7 @@ adoption failure, so no stage can regress below the current baseline.
 | **1** | ~~**The creature roster reconcile.**~~ **DELETED 2026-07-31 by the stage 0 gate** — it was conditional on class A being non-zero and class A measured **0 of 160**. There is no creature roster in the peer's way, because Anomaly has essentially no spawn-registry creatures (1 both sides) and the peer's Lua create gate blocks the runtime mints that would otherwise make them. Not built. | — | — |
 | **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (`c0a8f3432`). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws, 0 asserts. Record §5.2.1.** ⚠ The **host-side** teardown → re-adopt path is untested (peer-side dormancy is covered, §7 item 5); it rides the stage 3 gate. **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
 | **3** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 77/77 host==client incl. the avatar; the `HOST-ACTOR` bucket is EMPTY. Record §5.3.1.** **Avatars adopt**, via the **host-actor stand-in id** (§3A): the host mints one bounded reservation per world entry and broadcasts it in place of `0`; the mint's avatar exclusion is then removed, so the branch is unconditional. | none — the field already exists, only its value changes | the `host_id = 0` relative id on the wire; the "0 is a valid dummy id" invariant |
-| **4** | **The recycling answer, built before the uid dies** (parent doc: "build the detector with it, not after it"). Invariant: host is sole minter; adoption verified at spawn; adopt-over-live logged and *refused*, not silently degraded. Detector: "a spawn arrived for an id I still mirror" → forced teardown-then-respawn, the creature analogue of Wave 6's spawn-before-destroy ordering. **Plus an explicit decision on the two unreliable channels** (`ALIFE_NPC_STATE_BULK`, `CORPSE_POSE`) — a per-id generation byte, or documented acceptance matching the `PHYS_STATE_BULK` / `xrr_resolve_aim_target` precedent. Decide it; do not inherit it. | possibly 1 byte per bulk entry | nothing yet |
+| **4** | **The recycling answer — DECIDED 2026-07-31 (user): accept + detect.** See §5.4 for the decision and what it rejected. **Most of it is already shipped**: stages 0–3 put every detector in place as a side effect, and four gates validated them. What remains is small — the decision record itself, and a re-read of whether any *refusal* policy is worth writing for a case that has measured 0 in 397 probes. | none | nothing |
 | **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
 | **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
 
@@ -480,6 +480,84 @@ Pass conditions, each one falsifiable:
   faction correct, PvP hit registers if FF is on (that path routes by netid and
   must be unaffected).
 
+### 5.4 Stage 4 — the recycling decision (2026-07-31, user)
+
+**Decision: accept the residual exposure on the two unreliable channels, and rely
+on the detectors. No generation byte, no reliability change.**
+
+**What the hazard actually is.** Only `ALIFE_NPC_STATE_BULK` and `CORPSE_POSE` are
+unreliable (`send_rpc_to_conn_unreliable`, `xrr_ai_broadcast.cpp:1150`). A stale
+packet arriving after the host recycled an id would drive the successor entity.
+Everything *discrete* is reliable and therefore ordered — `NPC_SHOTS` goes through
+`send_rpc_all`, and death, weapon change, monster ability and planner edges are
+all reliable — so the unreliable payload carries only continuous state (position,
+yaw, body/mental flags). Worst case is one tick of wrong pose on one NPC,
+superseded by the next packet.
+
+**Why accepting is defensible, not lazy:**
+
+- **The window is ~1 RTT.** Unreliable packets are never retransmitted, so a stale
+  bulk simply dies. To fire, the host must free id N *and* re-mint N for a
+  different entity inside that window, against a generator that allocates from the
+  oldest-freed block first.
+- **The notification path for this exact case is the covered one.** For the host to
+  free an id a peer mirrors, it must have released that creature — which is what
+  `ENTITY_RELEASED` / `ENTITY_OFFLINE` announce, on the ordered reliable stream,
+  ahead of any respawn.
+- **The peer barely mints creature ids any more.** Post-stage-2 the session census
+  is 36 fresh mints, of which the creature-shaped ones are the 8 shadows.
+- **Measured**: 397 occupancy probes across four gates, **zero** taken ids, zero
+  adopt fallbacks, zero creature sections in `ADOPT-OVER-RELEASED`.
+- **Items already accept the identical exposure twice** — `PHYS_STATE_BULK` resolves
+  by bare `net_Find`, and `xrr_resolve_aim_target` has an id-keyed identity
+  fallback. This is not a new tolerance, it is the existing one applied evenly.
+
+**Rejected: making the bulk reliable + chunked.** It would close the hazard
+completely, and it is still the wrong instrument. `ConfigureConnectionLanes` is
+called nowhere — there is **one** ordered stream per connection, shared with the
+join drain, `CONTAINER_SNAPSHOT`, `JOIN_WORLD_ITEMS` and every item intent — so a
+per-tick state stream would queue behind all of it. This project already has that
+scar: the lease refill queued behind the join drain on the same FIFO, which is why
+the initial grant must cover a whole drain. Add that reliability retransmits state
+already superseded by the next tick, and that a single loss would stall *every*
+mirror for an RTT instead of one NPC skipping one frame.
+
+**Rejected: a per-id generation byte.** It is a `uid mod 256` — another correlation
+key, which is what the parent doc ruled out. It also spends back one of the two
+bytes per entry that dropping the uid saves.
+
+**Held in reserve, not built: a host-tick stamp.** If the hazard ever shows up, the
+cheap closure is ordering rather than identity — the spawn message carries the host
+tick at which the mirror was created, the bulk carries the host tick once per bulk,
+and the peer drops any bulk older than a mirror's spawn stamp. A `u32` per bulk
+amortised over ~76 entries, and a `u32` per mirror. Deterministic, no transport
+change, not a per-entity key. Written down so it does not have to be re-derived.
+
+**The detectors are already live** — stages 0–3 shipped them incidentally, and four
+gates exercised them:
+
+| Detector | Covers creatures since | Status |
+| --- | --- | --- |
+| `xrr_adopt_host_id` fallback log + counter | stage 2 routed creatures through it | 0 across 4 gates |
+| `WORLD-BUILD DIVERGENT` (≥32 fallbacks/entry) | same | never fired |
+| `ADOPT-OVER-RELEASED` | `xrr_teardown_mirror` releases via `xrr_release_entity`, where the tap sits | fires for items only; a creature section is the tripwire |
+| Occupancy census (§5.0) | stage 0 | doubles as adopt-rate telemetry |
+
+**One invariant the parent doc asserts is not actually true, and should not be
+asserted in code:** "host is sole minter" is false for creatures — the Lua shadow
+NPCs (`xrr_create_direct`) mint peer-local creature ids by design, 8 per world
+entry. The honest invariant is narrower: *the host is the sole minter of ids that
+appear on the wire as creature identities.*
+
+**Consequently, a refusal policy is deliberately NOT written here.** The plan's
+original row wanted adopt-over-live to force a teardown-then-respawn. On re-reading
+that is wrong twice: the same-NPC case is already a no-op (the drain's `existing`
+check catches it before the mint), and in the *other* case the occupant is an
+unrelated entity — tearing it down would destroy something innocent, which is the
+precise bug class this refactor keeps producing. With 0 occurrences in 397 probes,
+writing that branch would be speculative error handling for an unobserved case.
+Left as the loud fallback it already is.
+
 ### 5.3.1 Stage 3 gate record (2026-07-31, 2 machines, psy-dog fight)
 
 Both installs on the 01:56 build. Peer joined, host spawned a psy-dog.
@@ -675,9 +753,12 @@ and 0 stack traces on both machines. One host-side Lua warning at the transition
    ids adoption wants. It remains open as a *world-state* question (does the peer
    carry creature CSEs it should not?), which is not this wave's problem and
    which the probe cannot see: it only looks at ids a mirror actually wants.
-3. **The unreliable channels.** A stale `ALIFE_NPC_STATE_BULK` on a recycled id
-   drives the wrong NPC. *Experiment: none available pre-Wave-5 — this is a design
-   decision (stage 4), and the precedent to weigh is that items already accept it.*
+3. ~~**The unreliable channels.**~~ **DECIDED 2026-07-31 (user): accept + detect,
+   §5.4.** The window is ~1 RTT (unreliable is never retransmitted), the payload is
+   continuous self-correcting state only (every discrete edge is reliable), and 397
+   probes across four gates found zero taken ids. Reliable+chunked and a generation
+   byte were both considered and rejected there; a host-tick stamp is written down
+   as the closure to reach for if it ever fires.
 4. **Crows.** `CAI_Crow` is `CEntity`, not `CEntityAlive`, has its own corpse
    branch in the setup drain, and its CSE creation path was not traced. Stage 0
    did not bucket them apart, but they are inside the 160 free ids, so their
