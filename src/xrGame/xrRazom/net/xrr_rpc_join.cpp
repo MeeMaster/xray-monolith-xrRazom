@@ -253,6 +253,19 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool is_save_load  = (load_kind == XRR_LOAD_SAVE_LOAD)
                             || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
     const bool auth_replace  = is_save_load;
+    // Host-authoritative actor health. Seeded onto the actor's CSE by
+    // xrr_override_actor_level; the engine applies it after conditions().reinit(),
+    // so the peer never writes health itself. ZERO IS VALID — it is the host's
+    // died mark, and spawning dead on it is the intended outcome.
+    //
+    // Which is exactly why the presence test cannot be a value test. r_f32 on an
+    // exhausted reader also returns 0.f (r_u8 bounds-checks and yields zero) and
+    // good() is `p <= end`, still true with nothing left to read — so a truncated
+    // packet is indistinguishable from "dead" by value alone. rd.ok is the
+    // reliable signal: r_u8 clears it on overrun, so it is false iff a byte was
+    // missing. Absent → full; a negative or NaN is garbage no sender can mean.
+    float join_health = rd.r_f32();
+    if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
 
     // ID lease (proto 63). Always present, count 0 when the host minted none —
     // so the bundle-presence test further down stays "are there bytes left".
@@ -279,7 +292,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
     if (auto* mgr = XrrNetManager::get())
     {
-        mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z, join_health);
         mgr->set_pending_faction(faction_str.c_str());
         mgr->set_host_directed_level_change(true);
 
@@ -430,7 +443,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
             // xrr_override_actor_level moves actor using pending_join data.
             mgr->set_game_loaded(false);          // reset baselines
-            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
+            mgr->set_pending_join(level_str.c_str(), lvid, gvid, x, y, z,
+                                  join_health);  // re-set
             mgr->set_host_directed_level_change(true);
             mgr->set_pending_auto_rejoin(true);
             // A DETACH is followed by the bundle on a second LOAD_LEVEL that
@@ -685,6 +699,7 @@ static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
 
     // Explicit kind: first-ever character select, so the peer's actor does not
     // exist yet and this synthetic starting bundle is additive by nature.
+    // health left at its default — a brand-new character starts at full.
     mgr->send_load_level(snetid, Level().name().c_str(), lvid, gvid,
                          pos.x, pos.y, pos.z, pd.faction.c_str(), &pd,
                          XRR_LOAD_TRANSITION);

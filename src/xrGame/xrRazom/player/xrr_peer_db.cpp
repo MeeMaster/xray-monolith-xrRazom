@@ -347,7 +347,13 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_fvector3(pd.last_pos);
         w->w_float(pd.last_yaw);
         w->w_float(pd.last_aim_yaw);
-        w->w_float(pd.health);
+        // Floored above zero HERE and nowhere else. The live value is 0 for a
+        // peer that died and stays 0 on purpose — that is what makes a rejoin
+        // come back dead instead of resurrecting. But a save must remain
+        // loadable: bake 0 into the sidecar and load_last_save restores a dead
+        // peer, who dies, who loads the same save. The escape from death cannot
+        // itself be the trap.
+        w->w_float(_max(pd.health, 0.01f));
         w->w_float(pd.radiation);
         w->w_u32(pd.money);
         for (int i = 0; i < 4; ++i)

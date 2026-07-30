@@ -926,6 +926,44 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
+    // Join-into-death kill seam. The peer rejoined after dying, so the host's
+    // stored health was 0; xrr_override_actor_level spawned the actor ALIVE at
+    // the floor anyway (a dead world-create hangs the load screen) and latched
+    // the intent here.
+    //
+    // Killing it now rather than at spawn is what makes the death real. The
+    // actor spawned alive, so m_level_death_time is 0 and AlreadyDie() is false —
+    // dropping health to 0 lets CEntityAlive::shedule_Update run its own
+    // KillEntity(ID()) on the next tick, which is the same path an ordinary death
+    // takes: Die(), ragdoll, death screen, load_last_save. Seeding the CSE
+    // skipped all of it.
+    //
+    // game_live (m_game_loaded, set from the actor binder's first update) AND
+    // !m_pending_world_sync (the load-screen hold has released) is the "world is
+    // genuinely in the player's hands" pair the PLAYER_STATE gate below already
+    // uses. Killing before that is what produced the hang.
+    //
+    // m_player_sync.last_alive is the third condition and it is not optional:
+    // PLAYER_DIED is an EDGE (xrr_player_sync_tick fires it only `if
+    // (st.last_alive)`), and last_alive initialises false. The sync tick runs
+    // AFTER this block, so killing on the first qualifying tick gives it a dead
+    // actor it never saw alive — no edge, no PLAYER_DIED, and its !is_alive arm
+    // then freezes the stream for good, leaving the host's avatar standing and
+    // the party HUD on the spawn floor. Waiting for one alive report makes the
+    // edge exist.
+    if (m_join_died && !m_is_host && game_live && !m_pending_world_sync
+        && m_player_sync.last_alive)
+    {
+        CActor* actor = Actor();
+        if (actor && actor->g_Alive())
+        {
+            m_join_died = false;
+            actor->SetfHealth(0.f);
+            Msg("[xrRazom] joined dead — actor killed at world-live; "
+                "engine death sequence takes over");
+        }
+    }
+
     // PLAYER_STATE: suppressed on the peer while the level-transition load-screen
     // hold is armed. The sim runs behind the held load screen (so the bulk applies)
     // but the actor isn't truly live yet — streaming its position would put the
@@ -1548,6 +1586,10 @@ void XrrNetManager::end_session()
     xrr_restore_always_active();
     clear_pending_join();
     clear_pending_faction();   // else a later SOLO new game inherits the co-op faction
+    // An unconsumed join-into-death latch must not outlive the session: the peer
+    // can disconnect mid-load, before the kill seam ever sees a live world, and
+    // the next actor it owns may be a SOLO one.
+    m_join_died     = false;
     m_is_host       = false;
     m_is_lan        = false;
     m_game_loaded   = false;

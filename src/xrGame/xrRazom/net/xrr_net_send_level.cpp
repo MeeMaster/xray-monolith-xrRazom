@@ -36,7 +36,8 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
                                     float x, float y, float z, pcstr faction,
                                     PeerPlayerData* pd,
-                                    u8 kind)
+                                    u8 kind,
+                                    float health)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -50,6 +51,24 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     // when no inventory block follows — which is precisely how the DETACH kind
     // is carried. (Proto 24 wrote a bare bool here; widened to the enum at 62.)
     w.w_u8(kind);
+
+    // Actor health for the join. The host owns it: callers source it from
+    // PeerPlayerData::health, fed by PLAYER_STATE's AI_HEALTH at ~17 Hz and
+    // persisted in the sidecar, so it is both current and save-durable. The peer
+    // seeds it onto its actor's CSE at world-create and the engine applies it in
+    // CEntity::net_Spawn, AFTER CEntityAlive::net_Spawn's conditions().reinit()
+    // — the same order vanilla uses, which is why nothing needs a deferred
+    // re-apply.
+    //
+    // NOT floored. Zero is meaningful: it is the mark handle_player_died writes,
+    // and CEntity::net_Spawn bringing the actor up dead on it is the point — a
+    // peer that died does not resurrect by rejoining. Every other value is the
+    // peer's real health and travels verbatim.
+    //
+    // Fixed width and written ahead of the lease, so the bundle-presence test on
+    // the reading side ("are there bytes left") is undisturbed and a bundle-less
+    // DETACH still carries it.
+    w.w_f32(health);
 
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now

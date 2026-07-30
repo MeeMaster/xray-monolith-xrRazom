@@ -135,11 +135,28 @@ void xrr_override_actor_level()
     actor->m_tGraphID = new_gvid;
     actor->m_tNodeID  = lvid;
     actor->o_Position.set(x, y, z);
+    // Host-authoritative health, delivered on LOAD_LEVEL. Seeding the CSE is the
+    // engine's own mechanism and it wins the reinit race by construction:
+    // CEntityAlive::net_Spawn calls conditions().reinit() FIRST, then
+    // CEntity::net_Spawn does SetfHealth(E->get_health()). The peer therefore
+    // comes online already at the right health, the same way an NPC comes online
+    // with its configured loadout — no post-spawn write, no deferred re-apply.
+    //
+    // FLOORED ALIVE, always. A dead actor must never be handed to world-create:
+    // it hangs the peer on the load screen, and CEntity::net_Spawn stamps
+    // m_level_death_time on a <=0 spawn, which makes AlreadyDie() true so
+    // shedule_Update's KillEntity never fires and the death sequence never runs
+    // at all. A join-into-death is latched instead and executed by the kill seam
+    // in update(), once the world is genuinely live.
+    const float join_hp = mgr->pending_join_health();
+    mgr->set_join_died(join_hp <= 0.f);
+    actor->set_health(_max(join_hp, 0.01f));
     graph.reinitialize_level(ai().alife().objects());
     graph.add(actor, new_gvid);
 
-    Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
-        gvid, lvid, x, y, z);
+    Msg("[xrRazom] Actor start level overridden: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f) hp=%.3f%s",
+        gvid, lvid, x, y, z, actor->get_health(),
+        mgr->join_died() ? " (joined dead — kill deferred to world-live)" : "");
 
     mgr->clear_pending_join();
 
@@ -368,9 +385,13 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         // against every other minter while being flCanSave=FALSE, so that
         // autosave cannot contain it. (Only same_level passes `pd` at all, so a
         // cross-level transition mints nothing here.)
+        // health rides even on the cross-level arm, which passes no bundle: the
+        // peer's world-create seed would otherwise fall back to full HP and heal
+        // it on every transition.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         peer_pos.x, peer_pos.y, peer_pos.z,
-                        faction, same_level ? pd : nullptr);
+                        faction, same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
+                        pd ? pd->health : 1.f);
         ++peer_idx;
     }
 
@@ -552,9 +573,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             // which adopts the same ids. The peer sits behind its load image for
             // all of it (xrr_should_hold_load, GamePersistent.cpp:531) with the
             // sim ticking, so there is no window where a late bundle is missed.
+            // No bundle, but the health still travels: the DETACH is what boots
+            // the peer's world, so its seed is the one net_start2 may read — the
+            // bundle-carrying second LOAD_LEVEL can land after that point.
+            // Sourced from the LOADED save's record, which is the authority here.
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
-                            faction, /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH);
+                            faction, /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
+                            pd->health);
 
             PendingSaveLoadNotify n;
             n.netid      = peer.netid;
@@ -711,7 +737,7 @@ void XrrNetManager::flush_pending_save_load_notify()
         // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
         send_load_level(n.netid, n.level_name.c_str(), n.lvid, n.gvid,
                         n.pos.x, n.pos.y, n.pos.z,
-                        n.faction.c_str(), pd, XRR_LOAD_SAVE_LOAD);
+                        n.faction.c_str(), pd, XRR_LOAD_SAVE_LOAD, pd->health);
 
         Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,

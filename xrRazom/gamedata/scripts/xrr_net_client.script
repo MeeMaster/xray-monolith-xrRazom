@@ -1468,12 +1468,17 @@ function xrr_collect_condition_blob()
         base = base .. ";boost:" .. table.concat(boosts, "|")
     end
 
-    -- Vitals: health + accumulated radiation. The fresh new-game actor on
-    -- rejoin/transition resets both (radiation → 0, HP → full), which both loses
-    -- the radiation state and heals radiation/combat damage for free on save-load.
+    -- Accumulated radiation. The fresh new-game actor on rejoin/transition resets
+    -- it to 0, and unlike health there is no CSE→spawn path for it
+    -- (CActor::net_Spawn reads yaw/pitch/mstate/holder, never fRadiation), so it
+    -- has to travel in this blob.
+    --
+    -- Health is deliberately NOT here. It rides PLAYER_STATE's AI_HEALTH to the
+    -- host at ~17 Hz and comes back on LOAD_LEVEL, seeded onto the actor's CSE
+    -- before the world is built. The peer must not author it: a fresh join actor
+    -- reports full HP, which would overwrite the host's stored value.
     if db.actor then
-        base = base .. string.format(";hp:%.3f;rad:%.3f",
-            clamp(db.actor.health, 0, 1), clamp(db.actor.radiation, 0, 1))
+        base = base .. string.format(";rad:%.3f", clamp(db.actor.radiation, 0, 1))
     end
 
     -- Open wounds (bleeding). Per-wound "bone,total_size" — bleeding speed is
@@ -1549,19 +1554,21 @@ function OnPeerConditionRestore(blob)
         end
     end
 
-    -- Vitals + wounds. Same reinit() race as satiety (CActorCondition::reinit()
-    -- on the fresh actor resets health/radiation/wounds and can land just after
-    -- this restore) → apply now and re-apply on the same 1s/3s deferred schedule.
-    -- The wound rebuild is idempotent (ClearWounds + exact AddHit sizes), so a
-    -- re-apply can't double the bleeding.
-    local hp  = tonumber(blob:match("hp:([%d%.]+)"))
+    -- Radiation + wounds. Same reinit() race as satiety (CActorCondition::reinit()
+    -- on the fresh actor resets them and can land just after this restore) → apply
+    -- now and re-apply on the same 1s/3s deferred schedule. The wound rebuild is
+    -- idempotent (ClearWounds + exact AddHit sizes), so a re-apply can't double
+    -- the bleeding.
+    --
+    -- Health is absent by design — it arrives on the actor's CSE before the world
+    -- is built and the engine applies it after reinit(), so it is already correct
+    -- by the time this runs. Writing it here would fight that. An older blob may
+    -- still carry an `hp:` field; it is deliberately not parsed.
     local rad = tonumber(blob:match("rad:([%d%.]+)"))
     local wnd = blob:match("wnd:([^;]*)")
-    if hp or rad or wnd then
+    if rad or wnd then
         local function apply_vitals()
             if not db.actor then return true end
-            -- Floor HP at 1% — never insta-kill a joining peer off a stale blob.
-            if hp  then db.actor.health    = clamp(hp, 0.01, 1) end
             if rad then db.actor.radiation = clamp(rad, 0, 1) end
             if wnd and wnd ~= "" then
                 local act  = db.actor:cast_Actor()

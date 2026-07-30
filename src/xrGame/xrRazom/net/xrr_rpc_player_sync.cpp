@@ -525,6 +525,21 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
+    if (mgr->is_host())
+    {
+        // Death is the one health edge PLAYER_STATE cannot carry: the sender
+        // fires this message and then STOPS the state stream
+        // (xrr_player_sync_update's !is_alive arm), so the last AI_HEALTH the
+        // host ever saw is the tick before the killing blow. Without this the
+        // stored health stays at that pre-death value and the peer resurrects
+        // at it on the next join. Zero is the mark, and it is not floored on
+        // the way out — the peer seeds it onto its actor's CSE and comes back
+        // dead.
+        const xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
+        if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
+            pd->health = 0.f;
+    }
+
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
         resolve_dummy_object(mgr, sender_netid, "PLAYER_DIED"));
     if (!avatar) return;

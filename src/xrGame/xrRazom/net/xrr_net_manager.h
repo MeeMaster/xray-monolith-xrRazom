@@ -394,10 +394,17 @@ public:
     // that used to be a bare authoritative-replace bool.
     // pd is non-const: Wave 2 Stage 1 re-keys its inventory map onto freshly
     // minted shared ids (xrr_mint_peer_gear_ids) as the bundle is written.
+    // health is SEPARATE from pd on purpose. pd gates the gear bundle, and two
+    // senders deliberately pass nullptr for it — a cross-level transition (the
+    // engine restores the inventory) and the save-load DETACH (its generator
+    // belongs to the world being discarded). Both still need to carry the
+    // peer's health, so deriving it from pd would heal the peer to full on
+    // every level change.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
                          PeerPlayerData* pd = nullptr,
-                         u8 kind = XRR_LOAD_TRANSITION);
+                         u8 kind = XRR_LOAD_TRANSITION,
+                         float health = 1.f);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -423,8 +430,11 @@ public:
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
-    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
-                            { m_pending_join.set(level, lvid, gvid, x, y, z); }
+    // health defaults to full: SHOW_START is a brand-new character with no
+    // PeerDb record to carry one. LOAD_LEVEL passes the host's stored value.
+    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z,
+                            float health = 1.f)
+                            { m_pending_join.set(level, lvid, gvid, x, y, z, health); }
     void   clear_pending_join()    { m_pending_join.clear(); }
     bool   has_pending_join() const { return m_pending_join.has(); }
     u32    pending_join_gvid() const { return m_pending_join.gvid(); }
@@ -432,6 +442,15 @@ public:
     float  pending_join_x()    const { return m_pending_join.x(); }
     float  pending_join_y()    const { return m_pending_join.y(); }
     float  pending_join_z()    const { return m_pending_join.z(); }
+    float  pending_join_health() const { return m_pending_join.health(); }
+
+    // Peer joined into a death: the host's stored health was 0 (the mark
+    // handle_player_died writes). The actor is NOT spawned dead — see
+    // xrr_override_actor_level — it spawns at the floor and is killed once the
+    // world is genuinely live. Latched here because clear_pending_join() runs at
+    // the end of the world-create hook, long before the kill seam.
+    void   set_join_died(bool v)  { m_join_died = v; }
+    bool   join_died() const      { return m_join_died; }
     pcstr  pending_join_faction() const { return m_pending_faction.c_str(); }
     void   set_pending_faction(pcstr f) { m_pending_faction = f ? f : ""; }
     void   clear_pending_faction()      { m_pending_faction.clear(); }
@@ -809,6 +828,7 @@ private:
     xr_vector<PendingSaveLoadNotify> m_pending_save_load_notify;
 
     XrrPendingJoin      m_pending_join;
+    bool                m_join_died{ false };
     XrrPendingRestore   m_pending_restore;
     xr_string           m_pending_faction;
     u8                  m_host_eco_tier{ 1 };
