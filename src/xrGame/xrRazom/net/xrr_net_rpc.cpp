@@ -645,17 +645,19 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // Idempotent: harmless if a REMOVE does turn up as well.
             xrr_forget_avatar_item(sender_netid, snap.item_id);
 
-            // Stage 5b: state the reparent on the fact channel. The recipient
-            // gets dest-self AHEAD of the relayed PEER_GIVE_ITEM below (same
-            // reliable lane), so its existing copy is re-homed before the gift
-            // handler's presence check; third machines re-parent their copy
-            // out of the giver's avatar mirror instead of keeping a ghost.
-            // The GIVER gets it too now: it kept its copy (the peer arm no
-            // longer destroys on send), so this fact is the only thing that
-            // moves the item out of its own inventory — and the only one
-            // entitled to, since the host is the authority for possession.
-            mgr->send_gift_item_move(snap.item_id, dst,
-                                     host_is_recipient ? 0 : target_netid);
+            // Stage 5b ordering, kept by 4a: the reparent is stated on the
+            // fact channel by the transfer's own ownership seam
+            // (broadcast_item_move does the per-recipient dest-self rewrite
+            // now), and the seam fires DURING xrr_transfer_item — so the
+            // recipient still gets dest-self AHEAD of the relayed
+            // PEER_GIVE_ITEM below on the same reliable lane, its existing
+            // copy re-homed before the gift handler's presence check; third
+            // machines re-parent their copy out of the giver's avatar mirror
+            // instead of keeping a ghost. The GIVER gets it too: it kept its
+            // copy (the peer arm no longer destroys on send), so that fact is
+            // the only thing that moves the item out of its own inventory —
+            // and the only one entitled to, since the host is the authority
+            // for possession.
         }
         else
         {

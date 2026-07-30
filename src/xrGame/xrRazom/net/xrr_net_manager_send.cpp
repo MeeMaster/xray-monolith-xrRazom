@@ -2203,13 +2203,15 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
         // intact, which is what lets the recipient keep it. Only when that
         // cannot happen (recipient avatar not live) do we fall back to the
         // destroy the peer path uses.
+        // 4a: the transfer's own ownership seam states the ITEM_MOVE, with the
+        // per-recipient dest-self rewrite done in broadcast_item_move — and it
+        // fires during the transfer, so the fact still precedes the
+        // PEER_GIVE_ITEM relay below on the same reliable lane.
         const u32 avatar_h = player_dummy_host_id(target_netid);
         if (avatar_h != 0)
             moved = xrr_transfer_item(item_id, static_cast<u16>(avatar_h),
                                       nullptr, &snap);
-        if (moved)
-            send_gift_item_move(item_id, static_cast<u16>(avatar_h), target_netid);
-        else
+        if (!moved)
             Msg("![xrRazom][send-to] gift %s(%u) -> avatar of %llu could not be transferred "
                 "— destroying our copy, recipient spawns its own",
                 snap.section.c_str(), item_id, target_netid);
@@ -2228,11 +2230,11 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
     // The peer arm used to land here too, unconditionally, and that was the
     // defect: a peer destroyed its copy the moment it clicked "Send To",
     // before the host had transferred anything or said a word. The host's
-    // handler DOES do the right thing — xrr_transfer_item on the shared entity,
-    // then send_gift_item_move — but it had to skip the giver ("its copy is
-    // already destroyed"), so the giver ended up with no entity for an item it
-    // now had to mirror, and every later fact about it was refused. Same class
-    // as the optimistic detach release stage 5c deleted.
+    // handler DOES do the right thing — xrr_transfer_item on the shared
+    // entity, whose seam states the ITEM_MOVE — but it had to skip the giver
+    // ("its copy is already destroyed"), so the giver ended up with no entity
+    // for an item it now had to mirror, and every later fact about it was
+    // refused. Same class as the optimistic detach release stage 5c deleted.
     //
     // The peer now does NOTHING locally: it sends the intent and applies the
     // ITEM_MOVE that comes back, exactly like a drop or a container put (both
@@ -2251,55 +2253,11 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
         target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
 }
 
-// See the header comment. Two payloads, one fact: the recipient's copy of the
-// destination field is XRR_ITEM_DEST_SELF because its own avatar has no local
-// resolution; everyone else resolves the real destination id.
-void XrrNetManager::send_gift_item_move(u16 item_id, u16 dest_id,
-                                        u64 recipient_netid)
-{
-    if (!m_is_host) return;
-
-    Fvector pos{0, 0, 0};
-    u32 lvid = 0;
-    u16 gvid = 0;
-    if (const CALifeSimulator* alife = ai().get_alife())
-        if (CSE_ALifeDynamicObject* dyn =
-                smart_cast<CSE_ALifeDynamicObject*>(alife->objects().object(item_id, true)))
-        {
-            pos  = dyn->o_Position;
-            lvid = dyn->m_tNodeID;
-            gvid = dyn->m_tGraphID;
-        }
-
-    auto build = [&](u16 dest)
-    {
-        XrrWriter w;
-        w.w_u16(item_id);
-        w.w_u16(dest);
-        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-        w.w_u32(lvid);
-        w.w_u16(gvid);
-        return w.buf;
-    };
-    const xr_vector<u8> self_buf  = build(XRR_ITEM_DEST_SELF);
-    // §2.2b: a gift to the HOST has dest = the host actor (id 0, a RELATIVE
-    // id) — it travels as the sentinel so third machines never read a raw 0.
-    const xr_vector<u8> other_buf = build(dest_id == 0 ? XRR_PARENT_HOST_ACTOR : dest_id);
-
-    // The giver is NOT skipped. It used to be — it had already destroyed its own
-    // copy before this message existed, so the fact had nothing to act on. Now
-    // that the peer arm does nothing locally, the giver is the machine that most
-    // needs this: it still holds the item and this is the only thing that tells
-    // it the item is no longer its own. Applying it re-parents its entity into
-    // the recipient's local avatar mirror — a possession change stated by the
-    // authority, which is why xrr_move_item takes host_stated on that path.
-    for (const auto& p : m_players.peers())
-    {
-        if (!m_players.is_ready(p.netid)) continue;
-        m_rpc.send_reliable(p.conn, XrrMsgType::ITEM_MOVE,
-                            p.netid == recipient_netid ? self_buf : other_buf);
-    }
-}
+// send_gift_item_move lived here until stage-6 commit 4a: broadcast_item_move
+// (xrr_world_items.cpp) now does the per-recipient dest-self rewrite for ANY
+// move into a peer avatar, so the ownership seam inside xrr_transfer_item is
+// the one voice for gifts too. The giver is still told (it keeps its copy
+// until the fact re-parents it) — that behaviour moved with the rewrite.
 
 // ── Intra-level teleport sync (PEER_TELEPORT_REQUEST / TELEPORT_ALL) ─────────
 // See the XrrMsgType comments. The patched xr_effects.teleport_actor resolves

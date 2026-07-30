@@ -182,18 +182,22 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
             // The item is momentarily free-standing between the two events, and
             // Process_event_ownership fires xrr_on_world_item_taken BEFORE it
             // writes the new parent (xrServer_process_event_ownership.cpp:86).
-            // Who that seam tells is the caller's decision (5d):
-            //   fact_exclude_conn == 0  → suppressed for every peer; the
-            //     caller's own channel states the fact (the gift path's
-            //     per-recipient dest-self rewrite).
+            // Who that seam tells is the caller's decision:
             //   fact_exclude_conn != 0  → the seam broadcasts ITEM_MOVE to all
             //     except that peer (container / trade intents — the sender
             //     predicted locally; everyone else learns from the fact,
-            //     exactly the ground-pickup model).
+            //     exactly the ground-pickup model). Dies with the prediction,
+            //     op by op, in stage-6 commit 4b.
+            //   fact_exclude_conn == 0  → the seam speaks to EVERYONE.
+            //     broadcast_item_move does the per-recipient dest-self rewrite
+            //     itself (4a), so a move into a peer avatar confirms to that
+            //     peer as XRR_ITEM_DEST_SELF — this is how the gift states its
+            //     fact since send_gift_item_move was folded in.
             // Only this branch: a transfer OUT to the world genuinely wants
             // its SPAWN broadcast, and a ground pickup genuinely wants its
             // ITEM_MOVE to reach the peers that were not the picker.
-            xrr_suppress_world_item(item_id, fact_exclude_conn);
+            if (fact_exclude_conn)
+                xrr_suppress_world_item(item_id, fact_exclude_conn);
 
             NET_Packet P;
             CGameObject::u_EventGen(P, GE_TRADE_SELL, cur_parent_id);

@@ -698,6 +698,9 @@ static void broadcast_item_spawn(CSE_Abstract* se)
     broadcast_item_spawn_to(se, u16(-1), pop_world_item_exclude(se->ID));
 }
 
+// Defined with the creation seams below; needed here by broadcast_item_move.
+static u32 avatar_owner_conn(u16 parent_id);
+
 static void broadcast_item_move(u16 item_id, u16 new_parent)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -719,19 +722,48 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
             gvid = dyn->m_tGraphID;
         }
 
-    XrrWriter w;
-    w.w_u16(item_id);
-    // §2.2b: the host actor (id 0 — a RELATIVE id) travels as the sentinel.
-    w.w_u16(new_parent == 0 ? XRR_PARENT_HOST_ACTOR : new_parent);
-    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
+    auto build = [&](u16 dest)
+    {
+        XrrWriter w;
+        w.w_u16(item_id);
+        w.w_u16(dest);
+        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+        w.w_u32(lvid);
+        w.w_u16(gvid);
+        return w.buf;
+    };
 
+    // A move into a peer avatar is per-recipient (stage 6 commit 4a,
+    // generalized from the gift path): the destination peer cannot resolve its
+    // OWN avatar's host id — it has no self-mirror — so it gets
+    // XRR_ITEM_DEST_SELF and everyone else the real id. Today the container /
+    // trade / pickup intents still exclude their sender (who predicted
+    // locally), and that sender IS the avatar's owner, so the self payload
+    // goes out only for host-initiated moves into an avatar — the gift. Under
+    // routing (4b) the exclusion goes and this rewrite becomes the taker's
+    // confirmation.
+    const u32 owner_conn = avatar_owner_conn(new_parent);
+    if (owner_conn)
+    {
+        const xr_vector<u8> self_buf  = build(XRR_ITEM_DEST_SELF);
+        const xr_vector<u8> other_buf = build(new_parent);
+        for (const auto& p : mgr->get_player_manager()->peers())
+        {
+            if (!mgr->get_player_manager()->is_ready(p.netid)) continue;
+            if (exclude && static_cast<u32>(p.conn) == exclude) continue;
+            XrrRpcDispatcher::send_reliable(p.conn, XrrMsgType::ITEM_MOVE,
+                static_cast<u32>(p.conn) == owner_conn ? self_buf : other_buf);
+        }
+        return;
+    }
+
+    // §2.2b: the host actor (id 0 — a RELATIVE id) travels as the sentinel.
+    const xr_vector<u8> buf = build(new_parent == 0 ? XRR_PARENT_HOST_ACTOR : new_parent);
     if (exclude)
         mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
-                                 XrrMsgType::ITEM_MOVE, w.buf);
+                                 XrrMsgType::ITEM_MOVE, buf);
     else
-        mgr->send_rpc_all(XrrMsgType::ITEM_MOVE, w.buf);
+        mgr->send_rpc_all(XrrMsgType::ITEM_MOVE, buf);
 }
 
 // ── ITEM_STATE (stage 5c) ───────────────────────────────────────────────────
@@ -1128,13 +1160,15 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
     // be re-tracked (peer would then miss the drop's physics playback).
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
-    // Never announced (spawn was suppressed) → never move. The universal arm
-    // (conn=0) survives only for the gift path, whose per-recipient dest-self
-    // rewrite this generic hook cannot express — send_gift_item_move states
-    // that fact itself. Since 5d every other owner→owner transfer arms a
-    // SENDER-SCOPED entry instead, so this hook is the one voice for container
-    // and trade moves; pop_world_item_exclude below turns the scoped entry
-    // into the sender exclusion, exactly the ground-pickup model.
+    // Never announced (spawn was suppressed) → never move. Universal (conn=0)
+    // entries reach this check only from spawn-dedup writers now (e.g. the
+    // host-side grenade spawn) — since stage-6 commit 4a the gift arms
+    // NOTHING, because broadcast_item_move below does the per-recipient
+    // dest-self rewrite the gift's own stating used to exist for. This hook
+    // is therefore the one voice for gifts, container and trade moves alike;
+    // owner→owner intents still arm SENDER-SCOPED entries, and
+    // pop_world_item_exclude turns those into the sender exclusion (the
+    // sender predicted locally — dies with the prediction in 4b).
     if (xrr_is_world_item_suppressed(item_id)) return;
 
     // xrr_server_entity, not the registry (5d): the engine's non-alife NPC
