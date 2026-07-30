@@ -269,6 +269,31 @@ bool xrr_avatar_gear_pending(u16 avatar_id);
 // an entity was destroyed.
 bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
 
+// HOST: drop `item_id` from the owning peer's possession record AND PeerDb,
+// addressed by the AVATAR that held it. Needed wherever the host destroys an
+// avatar-held item itself: the peer's own release hook cannot report it
+// (Process_event_destroy clears ID_Parent before CALifeSimulatorBase::release
+// runs, so the hook's parent-chain walk early-returns), and a record that
+// outlives the entity is persisted to the sidecar and re-materialised on the
+// next load — the item comes back.
+void xrr_forget_avatar_item_by_avatar(u16 avatar_id, u16 item_id);
+
+// Mirrors Lua IsItem("multiuse", sec): an II_FOOD section with use_condition and
+// max_uses > 1 — exactly the sections vanilla measures in USES rather than
+// instances (utils_item.get_amount mode 1), which is the unit every party
+// holding count and consume has to speak.
+bool xrr_section_is_multiuse(pcstr section);
+
+// HOST, Wave 6 stage 8b: consume `want` units of `section` from the CONNECTED
+// peers' avatars. Units are uses for a multiuse section, instances otherwise.
+// Each removal is a host-authoritative ITEM_REMOVE(CONSUME) the owner obeys even
+// for an item in its own hands (see xrr_arm_quest_consume_window). Returns the
+// units actually taken, which
+// can be less than `want`: a partially-used instance is never split, and an item
+// the materialise skipped has no host entity to destroy. Both shortfalls are
+// logged, never silent.
+u16 xrr_consume_party_section(pcstr section, u16 want);
+
 // Host, ITEM_INTENT ADD / REMOVE: keep the live possession record in step with
 // what the avatar actually holds.
 //

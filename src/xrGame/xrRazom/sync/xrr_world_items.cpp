@@ -85,6 +85,67 @@ static u32 pop_world_item_exclude(u16 item_id)
     return result;
 }
 
+// ── Authoritative-consume arm (Wave 6 stage 8a) ─────────────────────────────
+// The host's quest machinery destroys turn-in items wherever they are, and under
+// shared ids "wherever" includes a peer's own inventory. That is the one holder
+// class ITEM_REMOVE(DESTROY) refuses on purpose (duty 7 — see the receiver in
+// xrr_handle_item_remove: a peer's own inventory is peer-authoritative and must
+// not be edited by a fact it did not originate). Marking the id here upgrades
+// that single removal to XRR_ITEM_REMOVE_CONSUME, which the owner does obey —
+// the same carve-out §7.14 gave xrr_move_item's host-stated gifts, for the same
+// reason: obeying the authority is not prediction.
+//
+// ⚠ SAFETY — this is the sharp edge of stage 8. A removal the owner cannot
+// refuse destroys a player's item with no recourse, so the exact invariants
+// matter. They are:
+//   1. HOST ONLY — xrr_arm_quest_consume_window is a no-op off the host.
+//   2. AVATAR-PARENTED ONLY — removal_cause_for upgrades nothing else. The
+//      host's own actor, containers, corpses and live NPCs keep DESTROY, so the
+//      blast radius is "items belonging to peers", never "items".
+//   3. TIME-BOUNDED and self-closing — CONSUME_WINDOW_MS, no close() call, so a
+//      throw inside the host's pcall'd on_complete cannot latch it open.
+//   4. TWO arming sites, both deliberate: the Lua task_callback wrap (around the
+//      on_complete replay) and xrr_consume_party_section (for callers that are
+//      not a task completion — the agr_u handover, delivery on_cancel).
+// A third arming site, or a widening of (2), re-opens exactly the hazard duty 7
+// was written to close. Do not add one without re-reading §7.22.5.
+//
+// It is a WINDOW, not a per-id mark, and that is forced by where the removals
+// come from. Most of the quest families remove by id through vanilla's own Lua
+// (recover_mutant_data_unset, cleanup_recover_item_on_corpse,
+// xr_effects.remove_quest_item, the chimera-scan cleanup): xrRazom never sees
+// those ids and cannot mark them in advance. What it does know is WHEN — the
+// host's on_complete replay — so the host opens a window around that and every
+// destroy of an AVATAR-HELD item inside it is, by construction, the quest
+// machinery consuming a turn-in item.
+//
+// Two things keep the window narrow enough to be safe:
+//   * the parent test — only an item inside a peer avatar can be upgraded. The
+//     host's own actor, containers, corpses and live NPCs are untouched, so the
+//     blast radius is "items belonging to peers", not "items".
+//   * the TTL — it self-closes. There is deliberately no close() call: the host
+//     runs _orig_task_callback inside a pcall, and an effect that throws must not
+//     be able to leave the window latched open.
+static u32 s_consume_window_until = 0;
+static constexpr u32 CONSUME_WINDOW_MS = 2000;
+
+void xrr_arm_quest_consume_window()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    s_consume_window_until = Device.dwTimeGlobal + CONSUME_WINDOW_MS;
+}
+
+// The cause an avatar-held item's removal should carry. Called only from the two
+// hooks that still know the parent — by broadcast time the engine has already
+// rejected the item from its holder, so the SE reads free-standing there.
+static u8 removal_cause_for(u16 parent_id)
+{
+    return (Device.dwTimeGlobal <= s_consume_window_until && xrr_is_player_dummy(parent_id))
+         ? XRR_ITEM_REMOVE_CONSUME
+         : XRR_ITEM_REMOVE_DESTROY;
+}
+
 // ── Peer-side identity (Wave 4) ─────────────────────────────────────────────
 // There is no host_id ↔ local_id map any more. A wire id names the same entity
 // on both machines because every mirror adopts the host's id at mint
@@ -538,6 +599,7 @@ void xrr_world_items_clear()
     xrr_diag_clear_released_ids();
     xrr_grenade_link_clear();
     s_suppress.clear();
+    s_consume_window_until = 0;
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
@@ -571,6 +633,7 @@ void xrr_world_items_reset_maps()
     xrr_diag_clear_released_ids();
     xrr_grenade_link_clear();
     s_suppress.clear();
+    s_consume_window_until = 0;
     s_pending_fixups.clear();
     s_pending_rejects.clear();
     s_pending_peer_destroys.clear();
@@ -1124,7 +1187,12 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
     for (auto it = s_pending_creations.begin(); it != s_pending_creations.end(); ++it)
         if (it->item_id == item_id) { s_pending_creations.erase(it); return; }
 
-    broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+    const u8 cause = removal_cause_for(parent_id);
+    // Stating CONSUME means "gone everywhere", so the host's own record of the
+    // item must go with it. The peer cannot report this one back to us.
+    if (cause == XRR_ITEM_REMOVE_CONSUME)
+        xrr_forget_avatar_item_by_avatar(parent_id, item_id);
+    broadcast_item_remove(item_id, cause);
 }
 
 void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
@@ -1287,7 +1355,12 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
         const bool parent_dying = xrr_release_in_flight(parent_at_destroy)
                                || (pobj && pobj->getDestroy());
         if (!parent_dying && !xrr_is_world_item_suppressed(item_id))
-            broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
+        {
+            const u8 cause = removal_cause_for(parent_at_destroy);
+            if (cause == XRR_ITEM_REMOVE_CONSUME)
+                xrr_forget_avatar_item_by_avatar(parent_at_destroy, item_id);
+            broadcast_item_remove(item_id, cause);
+        }
     }
 }
 
@@ -1941,21 +2014,35 @@ void xrr_handle_item_remove(XrrReader& rd)
     // DESTROY of a held copy — the host destroyed the real entity and this
     // machine still holds its mirror. Two holder classes qualify, the same two
     // the destroy hook emits for: a player avatar mirror (a pickup MOVE parked
-    // it there) and a box / corpse. Never our own actor (duty 7 — the sender's
-    // own copy of a consumed item lives there and must survive), and never a
-    // live NPC (stage 6 owns that inventory).
-    if (reason == XRR_ITEM_REMOVE_DESTROY && smart_cast<CSE_ALifeItem*>(se))
+    // it there) and a box / corpse. Never a live NPC (stage 6 owns that
+    // inventory), and — for a plain DESTROY — never our own actor: duty 7, a
+    // peer's own inventory is peer-authoritative and must not be edited by a
+    // fact it did not originate.
+    //
+    // CONSUME (stage 8a) is exactly that one carve-out. The host's quest
+    // machinery consumed a turn-in item that lives in OUR hands, and there is no
+    // other way for it to say so — under shared ids the entity it destroyed and
+    // the one we hold are the same id. This is the third duty-7 relaxation and
+    // it follows the same rule as §7.14's host-stated gift: the host STATING a
+    // fact about our inventory is authority, not prediction. Peer-side
+    // prediction stays banned; nothing here lets us act first.
+    if ((reason == XRR_ITEM_REMOVE_DESTROY || reason == XRR_ITEM_REMOVE_CONSUME)
+        && smart_cast<CSE_ALifeItem*>(se))
     {
         XrrNetManager* mgr = XrrNetManager::get();
         CObject* me = Level().CurrentEntity();
         const u16 holder = se->ID_Parent;
-        const bool ours_to_release = mgr && me && holder != me->ID()
-                                  && (mgr->is_player_dummy_local(holder)
-                                      || parent_is_container(holder));
+        const bool own_actor = me && holder == me->ID();
+        const bool ours_to_release = mgr && me
+                                  && (own_actor
+                                      ? reason == XRR_ITEM_REMOVE_CONSUME
+                                      : (mgr->is_player_dummy_local(holder)
+                                         || parent_is_container(holder)));
         if (ours_to_release)
         {
-            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u — releasing "
-                "the mirror copy", host_item_id, se->s_name.c_str(), holder);
+            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u%s — releasing "
+                "the mirror copy", host_item_id, se->s_name.c_str(), holder,
+                own_actor ? " (OUR OWN actor — host-stated CONSUME)" : "");
             mgr->phys_broadcast().on_object_destroyed(host_item_id);
             xrr_release_entity(host_item_id);
             refresh_if_container(holder);   // an open panel must lose it now

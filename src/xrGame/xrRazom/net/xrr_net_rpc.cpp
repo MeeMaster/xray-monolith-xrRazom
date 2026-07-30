@@ -222,7 +222,6 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_HELI_HIT:                return "HELI_HIT";
     case XrrMsgType::HELI_SPAWN:                   return "HELI_SPWN";
     case XrrMsgType::HELI_REMOVE:                  return "HELI_RMV";
-    case XrrMsgType::PARTY_ITEM_CONSUME:           return "PARTY_CONS";
     case XrrMsgType::TRANSITION_PENDING:           return "TRANS_PEND";
     case XrrMsgType::PLAYER_NAME_CHANGE:           return "NAME_CHG";
     default:                                       return "UNKNOWN";

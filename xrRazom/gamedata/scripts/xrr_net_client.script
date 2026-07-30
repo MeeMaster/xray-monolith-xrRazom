@@ -258,15 +258,17 @@ function OnForcedTaskState(player_netid, task_id, task_state)
         return
     end
     if status_str == "complete" then
+        -- Still nil'd, and it now matters MORE (wave 6 stage 8): the host removes
+        -- the task's items wherever they are, so a local on_complete replay would
+        -- race an authoritative removal that is already on its way. Note it also
+        -- suppresses vanilla's save_var(db.actor, id, nil) pstor reset, which
+        -- lives inside the same `if (rtask.on_complete)` guard.
         tsk.on_complete = nil
         xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
-        -- Match SP: strip quest items the host's completion effects couldn't
-        -- reach (recover_mutant_data device, on_complete remove_item sections).
-        -- These tasks complete with no peer turn-in, so the normal fetch strip
-        -- never runs — do it here. No-op if the host held the items.
-        if _G.xrr_strip_quest_items_on_complete then
-            _G.xrr_strip_quest_items_on_complete(task_id)
-        end
+        -- The local strip that used to run here is GONE (stage 8b). It removed by
+        -- SECTION out of db.actor, so it could pick a different instance than the
+        -- host did, and it would now double-remove: the host already destroys this
+        -- peer's copy and states it as ITEM_REMOVE(CONSUME).
     end
 end
 

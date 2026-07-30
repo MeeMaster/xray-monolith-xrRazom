@@ -781,14 +781,14 @@ enum class XrrMsgType : u8
     //          for kind 8, else 0).
     WORLD_EFFECTOR        = 0x95,
 
-    // PARTY_ITEM_CONSUME — host → one peer: consume `count` items of `section`
-    // from that peer's inventory. Host-authoritative fetch turn-in: when the host
-    // completes a <tid>_fetch task, the vanilla removal only strips the host's own
-    // share; the host then distributes the remainder across peers by what peer_db
-    // says each holds (XrrAlife():ConsumePartyItems), sending each its exact slice
-    // so a peer's spare copy of a non-unique item is never wrongly taken.
-    // Payload: str section, u16 count.
-    PARTY_ITEM_CONSUME    = 0x96,
+    // RETIRED Wave 6 stage 8b — was PARTY_ITEM_CONSUME (host → one peer:
+    // "strip `count` of `section` from your inventory"). The decision was always
+    // host-authoritative; only the EXECUTION travelled, and the peer carried it
+    // out with a raw local destroy against a SECTION, so host and peer could pick
+    // different instances of the same item. The host now destroys its own
+    // entities by id (xrr_consume_party_section) and the removal reaches the
+    // owner as ITEM_REMOVE(CONSUME). Slot kept in place; nothing is renumbered.
+    XRR_RETIRED_0x96      = 0x96,
 
     // CORPSE_POSE — host → peers (unreliable, ~30 Hz, awake-only): per-element
     // ragdoll pose stream for a dead NPC, so corpses rest in the same place on
@@ -1061,6 +1061,13 @@ enum XrrItemRemoveReason : u8
     XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
     XRR_ITEM_REMOVE_OFFLINE = 1,  // switched offline by distance → peer keeps entity AND id
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
+    // CONSUME (stage 8a) — DESTROY plus the authority to reach an item in the
+    // OWNER'S OWN hands, the one holder DESTROY deliberately refuses (duty 7).
+    // The host's quest machinery consumes turn-in items wherever they are, and
+    // under shared ids "wherever" includes a peer's own inventory. Emitted only
+    // for an AVATAR-held item inside the host's self-closing quest-consume
+    // window — see xrr_arm_quest_consume_window.
+    XRR_ITEM_REMOVE_CONSUME = 3,
 };
 
 // ITEM_MOVE destination sentinel (stage 5b): "the destination is YOU". A gift

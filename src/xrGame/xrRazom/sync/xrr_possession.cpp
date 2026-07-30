@@ -22,6 +22,8 @@
 #include "GameObject.h"
 #include "entity_alive.h"                // g_Alive() gate on the settlement seam
 #include "Inventory_item.h"
+#include "eatable_item.h"                // party consume: uses, not instances
+#include <algorithm>                     // party consume: smallest-instance-first
 #include "InventoryOwner.h"              // verb: destination CanTakeItem pre-check
 #include "Inventory.h"                   // verb: CInventory::CanTakeItem
 #include "game_cl_base.h"                // Game().SendPickUpEvent
@@ -1551,6 +1553,188 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
         reason < 3 ? kReason[reason] : "?");
     xrr_release_entity(item_id);
     return true;
+}
+
+// ── Host-side party consume (Wave 6 stage 8b) ───────────────────────────────
+
+bool xrr_section_is_multiuse(pcstr section)
+{
+    if (!section || !section[0] || !pSettings->section_exist(section)) return false;
+    if (!pSettings->line_exist(section, "class")
+        || xr_strcmp(pSettings->r_string(section, "class"), "II_FOOD") != 0) return false;
+    if (!pSettings->line_exist(section, "use_condition")
+        || !pSettings->r_bool(section, "use_condition")) return false;
+    return pSettings->line_exist(section, "max_uses")
+        && pSettings->r_float(section, "max_uses") > 1.f;
+}
+
+void xrr_forget_avatar_item_by_avatar(u16 avatar_id, u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u64 netid = mgr->player_dummy_netid(avatar_id);
+    if (netid == 0) return;
+
+    xrr_forget_avatar_item(netid, item_id);
+
+    XrrPlayerManager* pm = mgr->get_player_manager();
+    if (!pm) return;
+    const xr_string nick = pm->peer_nickname(netid);
+    if (!nick.empty())
+        mgr->peer_db().on_item_remove(nick.c_str(), static_cast<u32>(item_id));
+}
+
+// What one entity is worth in the unit `multiuse` selects. The LIVE object wins
+// over the record: the record is only as fresh as the peer's last MUTATE, and
+// the avatar's entity is what we are about to destroy.
+static u16 consume_units_of(CInventoryItem* itm, const PeerInventoryItem& rec, bool multiuse)
+{
+    if (!multiuse) return 1;
+    if (CEatableItem* eat = itm->cast_eatable_item())
+    {
+        const int uses = eat->GetRemainingUses();
+        if (uses > 0) return static_cast<u16>(uses);
+    }
+    return rec.remaining_uses > 0 ? rec.remaining_uses : 1;
+}
+
+u16 xrr_consume_party_section(pcstr section, u16 want)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !section || !section[0] || want == 0)
+        return 0;
+
+    const bool multiuse = xrr_section_is_multiuse(section);
+    u16 taken           = 0;
+    u32 unreachable     = 0;
+    u32 candidates_seen = 0;
+    u32 overshoot       = 0;
+
+    // Collect from EVERY connected peer BEFORE taking anything, for two
+    // reasons. The first is safety: releasing re-enters this machinery — the
+    // destroy hook broadcasts and edits PeerDb — so no mutation may happen while
+    // any peer_db iteration is live. The second is that the choice of which
+    // instance to take is a decision across the whole party, not per peer: with
+    // a 1-use item on peer A and a 5-use on peer B against a remainder of 1, a
+    // per-peer walk would take whichever peer came first in map order and
+    // overshoot by 4 half the time. It also keeps the counters honest — stopping
+    // the scan early once `want` was satisfied made `candidates`/`unreachable`
+    // describe only the peers that happened to be visited.
+    struct Cand
+    {
+        u16       id;
+        u16       units;
+        u64       netid;
+        xr_string nick;   // copied, not referenced: the take loop mutates PeerDb
+    };
+    xr_vector<Cand> cands;
+
+    for (auto& kv : mgr->peer_db())
+    {
+        PeerPlayerData& pd = kv.second;
+        if (!pd.connected) continue;
+
+        const u32 avatar32 = mgr->player_dummy_host_id(pd.netid);
+        if (avatar32 == 0 || avatar32 == u32(u16(-1))) continue;
+        const u16 avatar_id = static_cast<u16>(avatar32);
+
+        for (const auto& item_kv : pd.inventory)
+        {
+            const PeerInventoryItem& rec = item_kv.second;
+            if (xr_strcmp(rec.section.c_str(), section) != 0) continue;
+            const u16 id = static_cast<u16>(item_kv.first);
+            CInventoryItem* itm = avatar_held_item(avatar_id, id);
+            if (!itm)
+            {
+                // Recorded but not inside the avatar — the materialise refuses
+                // any id the loaded world already owns and leaves it in the
+                // record only. There is no host entity to destroy, so the host
+                // simply cannot reach this copy.
+                ++unreachable;
+                continue;
+            }
+            cands.push_back({ id, consume_units_of(itm, rec, multiuse),
+                              pd.netid, kv.first });
+            ++candidates_seen;   // what the party HOLDS, party-wide
+        }
+    }
+
+    // Smallest first, across the whole party, so the instance that overshoots is
+    // the smallest one that can: [5,5] against a remainder of 2 loses 3, [1,5]
+    // loses nothing. Also friendlier — a nearly-spent item goes before a fresh
+    // one.
+    std::sort(cands.begin(), cands.end(),
+              [](const Cand& a, const Cand& b) { return a.units < b.units; });
+
+    for (const Cand& c : cands)
+    {
+        if (taken >= want) break;
+
+        // A partially-used instance is never SPLIT — that needs a host→peer
+        // STATE fact aimed at an item in the peer's own hands, i.e. a second
+        // duty-7 relaxation (§7.22.4/1). So the last instance OVERSHOOTS rather
+        // than being skipped.
+        //
+        // Skipping was the original rule and it was wrong: an instance bigger
+        // than the remainder then fits nowhere, so NOTHING is taken and the task
+        // completes while the peer keeps the item — a free completion, measured
+        // in-game 2026-07-30 (a 5-use drug_coagulant against a 2-use remainder
+        // took 0). Over-consuming costs the player at most one instance's spare
+        // charges; under-consuming costs the quest its item. Vanilla itself
+        // over-collects and then hands back change (tasks_fetch.script:217-227);
+        // the change half is what needs the STATE relaxation, not this half.
+        if (taken + c.units > want)
+            overshoot += (taken + c.units) - want;
+
+        // Normally already open — the host arms it around the on_complete replay
+        // and this runs just after. Re-armed anyway so the executor is correct
+        // when called from a dialog effect (the agr_u handover) or an on_cancel,
+        // rather than from a task completion.
+        xrr_arm_quest_consume_window();
+        xrr_release_entity(c.id);
+
+        // The peer's own echo (its alife-release hook → ITEM_INTENT REMOVE)
+        // would clean these too, but a round trip later. Drop them now so a
+        // second consume in the same frame cannot count an entity that no longer
+        // exists.
+        xrr_forget_avatar_item(c.netid, c.id);
+        mgr->peer_db().on_item_remove(c.nick.c_str(), c.id);
+
+        taken = static_cast<u16>(taken + c.units);
+    }
+
+    const pcstr unit = multiuse ? "uses" : "items";
+    Msg("[xrRazom][possess] party consume %s: asked=%u took=%u unit=%s candidates=%u "
+        "unreachable=%u overshoot=%u", section, want, taken, unit, candidates_seen,
+        unreachable, overshoot);
+
+    // Distinguish the three outcomes. The middle one used to be reported as the
+    // first, which read as "nothing was there" while the peer was holding two —
+    // a log line that hid the very defect it was printed for.
+    if (candidates_seen == 0 && unreachable == 0)
+    {
+        // The by-id schema backstop asks for every quest section on every
+        // completion, so "vanilla's removal already took it, or no peer carried
+        // one" is the ordinary outcome, not a fault.
+        Msg("[xrRazom][possess] party consume %s: no peer holds one (already "
+            "removed, or none carried)", section);
+    }
+    else if (taken < want)
+    {
+        Msg("![xrRazom][possess] party consume %s: SHORT by %u %s — %s", section,
+            want - taken, unit,
+            unreachable ? "some copies have no host entity (the materialise skipped them)"
+                        : "the party did not hold enough");
+    }
+    else if (overshoot)
+    {
+        // Expected whenever an instance is larger than the remainder. Vanilla
+        // would hand back the difference; we cannot yet (§7.22.4/1).
+        Msg("[xrRazom][possess] party consume %s: took %u extra %s — the last "
+            "instance could not be split, no change given", section, overshoot, unit);
+    }
+    return taken;
 }
 
 void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,

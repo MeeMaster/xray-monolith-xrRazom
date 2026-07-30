@@ -755,50 +755,60 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
 // C++ peer_db. peer_db already mirrors every peer's FULL inventory (unfiltered
 // PLAYER_INVENTORY snapshot + ITEM_INTENT take/drop deltas, quest items included),
 // so the host counts party fetch items directly instead of the peer pushing a
-// duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel. Counts
-// one per item instance — matches Lua get_personal_item_count for every
-// non-multiuse fetch section (ammo included: both count 1 per box). Returns 0 off
-// the host (peer_db is host-only) and for callers that pass an empty section.
+// duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel.
+//
+// UNIT (stage 8a): uses for a multiuse section, instances otherwise — matching
+// vanilla's own unit. Fetch progress is measured by utils_item.get_amount(…, 1)
+// (tasks_fetch.script:614), which sums get_remaining_uses() for multiuse, and
+// fetch_reward_and_remove consumes in the same unit. Counting instances here
+// under-reported every [medical] fetch section — medkits, bandages, stimpack and
+// the drugs all carry max_uses = 2 — so a peer's single medkit read 1 against a
+// requirement expressed in 2s, and the remainder the host asked the party for was
+// in the wrong unit entirely. remaining_uses is 0 on a record that predates the
+// item's eatable state; fall back to 1 there rather than dropping the item.
+// Returns 0 off the host (peer_db is host-only) and for an empty section.
 static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
 {
     XrrNetManager* m = M();
     if (!section || !section[0] || !m || !m->is_host()) return 0;
+    const bool multiuse = xrr_section_is_multiuse(section);
     u32 total = 0;
     for (const auto& kv : m->peer_db())
     {
         const PeerPlayerData& pd = kv.second;
         if (!pd.connected) continue;
         for (const auto& item_kv : pd.inventory)
-            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++total;
+        {
+            if (xr_strcmp(item_kv.second.section.c_str(), section) != 0) continue;
+            if (!multiuse) { ++total; continue; }
+            const u8 uses = item_kv.second.remaining_uses;
+            total += (uses > 0 ? uses : 1);
+        }
     }
     return total;
 }
 
-// HOST: distribute a fetch turn-in's remaining consume across peers. The host has
-// already removed its own share; `count` is what's left to pull from the party.
-// Walk connected peers and, for each holding `section`, send it a
-// PARTY_ITEM_CONSUME for exactly its slice (capped at what peer_db says it holds),
-// host-first until `count` is satisfied — so a peer's spare copy of a non-unique
-// item is never over-removed. peer_db drives the per-peer counts (same store
-// PartyItemCount reads). No-op off the host / empty section / zero count.
+// HOST: distribute a turn-in's remaining consume across the party. The host has
+// already removed its own share; `count` is what is left to pull from the peers.
+//
+// Stage 8b: the decision was always host-authoritative — only the EXECUTION used
+// to travel, as a section-keyed PARTY_ITEM_CONSUME the peer carried out with a
+// raw local destroy. It no longer travels. The host destroys its own entities,
+// by id, and each removal reaches the owner as ITEM_REMOVE(CONSUME). That ends
+// the section/id mismatch: a peer holding three of one section at different
+// conditions used to have vanilla's arbitrary pick made twice, once per machine.
 static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 count)
 {
-    XrrNetManager* m = M();
-    if (!section || !section[0] || !m || !m->is_host() || count == 0) return;
-    u16 remaining = count;
-    for (const auto& kv : m->peer_db())
-    {
-        if (remaining == 0) break;
-        const PeerPlayerData& pd = kv.second;
-        if (!pd.connected) continue;
-        u16 have = 0;
-        for (const auto& item_kv : pd.inventory)
-            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++have;
-        if (have == 0) continue;
-        const u16 take = have < remaining ? have : remaining;
-        m->rpc_party_item_consume(pd.netid, section, take);
-        remaining -= take;
-    }
+    xrr_consume_party_section(section, count);
+}
+
+// HOST: open the quest-consume window, immediately before running a task's
+// on_complete effects. Needed because most quest families remove their item by
+// id from inside vanilla's own Lua — xrRazom never sees the id, only the moment.
+// Self-closing; there is deliberately no close() to leave latched open.
+static void lua_alife_arm_quest_consume(XrrAlifeFacade*)
+{
+    xrr_arm_quest_consume_window();
 }
 
 static void lua_alife_send_stat_increment(XrrAlifeFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
@@ -1154,6 +1164,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("PartyItemCount",           &lua_alife_party_item_count)
             .def("ConsumePartyItems",        &lua_alife_consume_party_items)
+            .def("ArmQuestConsume",          &lua_alife_arm_quest_consume)
             .def("SendStatIncrement",        &lua_alife_send_stat_increment)
             .def("SendStatIncrementAll",     &lua_alife_send_stat_increment_all)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)

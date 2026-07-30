@@ -1144,7 +1144,7 @@ The game stays playable co-op after every stage.
 | **5** | **⚠ READ §7.3 FIRST (stage 1 carry-forward). The fact channel.** `ITEM_SPAWN` / `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE`, the two creation seams (§3.2), and the corpse add hook. Retire the world/container/trade **fact** messages in place (the intent halves live until stage 7 — §2.3). **Also: peer-session-gate `release_item_manager.clear()`** (§5/D′) — the host's release now arrives as `ITEM_REMOVE`, so the peer's own auto-cleanup timer has nothing left to do. | **proto bump** | the universal `xrr_suppress_world_item` arm; the **world-item-channel role** of the three private suppression maps, incl. `xrr_suppress_if_container` — **not** the container map itself (§2.6); the box-push debounce family; **the peer half of `release_item_manager`** |
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). **Also: rename `INV_ITEM_OP` → `ITEM_INTENT` (§2.2a) and add `XRR_PARENT_HOST_ACTOR` so a bare `0` — a RELATIVE id — stops appearing on the wire (§2.2b)** — its three ops ARE the fact family one direction earlier, and the name is the only thing hiding the intent/fact split. Naming only: §2.2a says why the two channels must both survive. | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
 | **7** | **`ITEM_INTENT` + routing** (§4) — **runs as stage-6 commits 4a/4b/4c, resliced 2026-07-30, see §7.18** (an op's sender-exclusion dies with its prediction, never earlier). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; the in-flight guard is built fresh (commit 0 deleted `s_pending_release`). | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
-| **8** | **Host-side quest consumption** (§5/D) — **requires stage 5's `ITEM_REMOVE`.** | none | `xrr_strip_quest_items_on_complete`, `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
+| **8** | **Host-side quest consumption** (§5/D) — ~~requires stage 5's `ITEM_REMOVE`~~ **that prerequisite is MET; the blocker moved into the receiver's duty-7 refusal. ⚠ READ §7.21 INSTEAD OF §5/D — three of its claims are stale, and the class-2 (section + `db.actor`) population is ~250 sites, not one.** No prep gate — §7.21.6 settled it by reading. **Implementation plan = §7.22, three commits 8a/8b/8c with a gate each.** | none | `xrr_strip_quest_items_on_complete` (**moves host-side, does not die — §7.21.5**), `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
 | **9** | **`IsInvOwner` wrap removed** (§5/E), plus the `xrr_ensure_corpse_loot` player-dummy guard. | none | the 11-line wrap |
 
 **Stage 0 gate result (2026-07-28), two sessions, host + 2 peers then host + 1 peer:**
@@ -2771,6 +2771,935 @@ transit between machines; correct behaviour, zero dupes.
   the Cond_Move veto absorbed every repeat click BEFORE the C++ dedupe: the
   §4.4 UI guard is positively proven, not merely unexercised.
 
+### 7.20 Stage 6 commit 4c — the DISASSEMBLE intent (BUILT 2026-07-30, UNBUILT/UNTESTED — gate OPEN)
+
+**Far smaller than §7.18 predicted, for a reason worth keeping: vanilla gives
+parts to the item's PARENT, not to db.actor** (`npc = obj:parent()` in every
+`disassembly_*` arm; the parts `alife_create(..., npc:id())`). A host-run
+disassembly of a container item therefore delivers the parts INTO the
+container by vanilla's own logic — they ride the existing creation facts, the
+item's release rides the destroy hook's ITEM_REMOVE, and the **spawn-into-self
+arm §7.18 planned is unnecessary; nothing new crosses the wire host→peer.**
+Also confirmed: `get_parts_con(obj, nil, true)` evaluates-on-demand
+(`evaluate_parts` has no parent gate and self-creates the se_save_var data),
+so §5/B's "the host has the data" holds by mechanism — the pairs(nil) CTD was
+a PEER-only artifact of its own evaluate_parts patch skipping container items.
+
+**Wire:** `XRR_INTENT_DISASSEMBLE = 12` — `u8 kind, u32 cont_id, u16 item_id,
+str section, str tool_section`. No slot minted, proto 67.
+
+**The split, by ownership:**
+- **Peer local half (its own authority):** tool resolve + `is_suitable_dtool`
+  with vanilla's own fail messaging; the Alt-warning gate replicated
+  (`d_flag` is file-local in item_parts, so `xrr_patch_client` tracks
+  DIK_LMENU itself); tool wear via `utils_item.degrade` (the engine condition
+  seam reports it) — **deliberately optimistic**: a contention/divergence
+  refusal costs one tool-use, logged loud host-side; statistic + animation.
+  Then `XrrWorld():SendContainerDisassemble` → in-flight mark (the item's
+  ITEM_REMOVE clears it; the guard also blocks taking an item
+  mid-disassembly).
+- **Host entity half:** resolve by id with the §4.4a split (contention →
+  counted, no corrective; divergence → corrective + loud), then the Lua
+  executor `xrr_host_on_container_disassemble` — which **bypasses
+  `func_disassembly` on purpose** (its Alt-gate reads the HOST's MCM + key
+  state and would silently veto every remote request) and calls the public
+  per-class arms (`disassembly_weapon/outfit/item`) with the tool resolved
+  from the sender's avatar (`avatar:object(tool_section)` — possible only
+  because Wave 2 gave avatars real inventories, exactly §5/B's wrinkle).
+- **Host-side actor-facing side effects suppressed** for a 5 s window
+  (covers vanilla's 0–3 s part-spawn timer): `actor_menu.set_item_news`,
+  `actor_effects.play_item_fx`, and `increment_statistic("items_disassembled")`
+  are wrap-gated on a timestamp. Collateral, accepted: the host's OWN
+  disassembly inside that window loses its news line; the avatar's tool copy
+  is degraded twice (host + the peer's wear report) and converges to the
+  peer's authoritative value on its next MUTATE.
+
+**Deleted:** the refusal branch in `xrr_patch_client` and
+`ui_xrr_disassemble_take_first` from eng / rus / ukr `ui_xrrazom.xml` (rus/ukr
+edited byte-safe — cp1251 files). The `evaluate_parts` container skip STAYS
+(host manages loot).
+
+**Known accepted behaviours:** the parts-list news never reaches the
+requester (it sees the parts appear in the container via the refresh — the
+detailed "you got X, Y, Z" line was host-actor UI and is suppressed); the
+achievement bonus-part roll and `disassembly_chance` use the HOST's
+state/MCM (host-authoritative rolls); the weapon arm's `alife_release` of an
+online boxed weapon is the status-quo vanilla path the host already runs for
+its own in-container disassemblies today — no new hazard minted, the standing
+online-release caveat applies unchanged.
+
+**Gate (host + 1 peer):** peer disassembles in a box AND in a corpse — a
+weapon (parts + spare parts + any addons land in the container, weapon's
+ITEM_REMOVE observed, magazine spill arrives), an outfit, and a simple
+nor_parts item; a no-tool attempt (vanilla fail news on the peer, nothing
+sent); the Alt-warning gate (option on, no Alt → warning news, nothing sent);
+peer takes the parts back out (routed takes). Host: disassemble something of
+its own OUTSIDE the 5 s window and confirm its news still fires. Tripwires:
+`DISASSEMBLE intent` line per action on the peer, `host_disassemble:` line
+per action on the host, zero `tool … not in avatar — refused`, zero
+divergence correctives, the in-flight guard blocking a take of the item
+mid-disassembly, and the peer's tool condition visibly dropping once per
+action.
+
+#### 7.20.1 Gate run 1 (2026-07-30 16:41–16:42, exes 16:39:29) — FAILED: missing dispatch case; fix built
+
+Peer sent 5 intents (`DISASSEMBLE intent: wpn_bm16/trenchcoat…` — corpse
+35338 and box 9375, both kinds), host answered every one with
+`! ITEM_INTENT unknown op 12`: the sender, reader branch, Lua executor and
+_G export were all wired, but **op 12 was never added to the ITEM_INTENT
+dispatch switch** (xrr_net_rpc.cpp) — the exact missed-dispatch-branch class
+the netproto four-point symmetry check exists for, missed in inline review.
+The build's own tripwire caught it, which is what the tripwire is for. Fix:
+one `case XRR_INTENT_DISASSEMBLE:` routing to `xrr_handle_container_intent`;
+full symmetry re-checked (enum / writer / dispatcher→reader field order /
+Lua export name). Side observation: the two repeat attempts 9 s apart show
+the in-flight TTL correctly re-arming after a silent refusal, and the
+optimistic tool wear was spent 5× for nothing — the designed cost of the
+optimism, visible here only because the channel was broken. Needs rebuild +
+run 2.
+
+#### 7.20.2 Gate run 2 (2026-07-30 16:48–16:50, exes 16:47:xx; logs `commit4c-r2-{host,peer1}.log`) — disassembly WORKS, two found issues, fixes built (gate stays OPEN for a verification run)
+
+**The channel is proven:** 5 intents → 5 `host_disassemble:` executions 12–19
+ms later, covering all three class arms (wpn_bm16 + trenchcoat outfit +
+compression_bag in the corpse; wpn_aek + wpn_aek_ps01 in the box), zero
+refused / unknown-op / divergence, parts delivered (user: "all disassemble
+actions worked").
+
+**Found issue 1 — host's open panel misses the parts (fix built).** My
+refresh fired at the 400 ms default while vanilla spawns the parts on its
+0–3 s timer, so the host had to reopen the container.
+`xrr_schedule_container_refresh` gained a `delay_ms` param (default 400, on
+the declaration); the disassemble handler passes 4000. Known limit, accepted:
+the pending-refresh slot is single, so another container event inside the 4 s
+window steals the refresh — pre-existing single-slot semantics, upgrade only
+if it bites. The PEER never had the problem (each part's ITEM_SPAWN apply
+refreshes via `refresh_if_container`).
+
+**Found issue 2 — a money loot leaves a money ITEM on the ground under the
+avatar (a 4b regression, fix built).** Log-diagnostic trail (item 18211,
+16:49:30): peer's routed take echoes as `move … -> 0 (self)`; the peer's
+`item_money` conversion then fires **OnItemDrop** during consumption; the
+drop bridge — unmarked — read it as a genuine ground drop and sent a DROP
+intent, so the host moved the avatar's money copy to the world
+(`transfer 648 -> 65535 (refreshed)`) at the avatar's feet, and the trailing
+REMOVE(consumed) no-op'd. Pre-4b this was covered by the container-transfer
+mark `CScriptGameObject::TransferItem` wrote before every local take — whose
+comment names item_money verbatim — but the verb's echo path sends the GE
+pair itself and never marked. **Fix: the verb's `to_self` owner→owner arm
+calls `xrr_suppress_if_container(cur_parent, my_id, local_id)` before
+dispatching** — restoring exact pre-4b semantics, including the pre-existing
+(accepted) 2 s window in which a genuine take-then-instant-redrop's DROP is
+swallowed. The ghost money items minted by this run are transient world
+litter; no cleanup pass needed.
+
+**Verification run for the two fixes:** peer loots money from a corpse AND a
+box (no item appears under the avatar; peer's counter credits; host log shows
+`InvRemove` consuming the avatar copy instead of a `648 -> 65535` transfer),
+and a host-observed disassemble with the panel left open (parts appear within
+~4 s, no reopen).
+
+#### 7.20.3 Verification run PASSED (user, 2026-07-30: "Fixed") + the timing reorder (BUILT — final check pending)
+
+Both run-2 fixes user-verified in-game. One UX request from the run: the
+result trailed the peer's ~3 s animation. Cause is vanilla's own part timer —
+each `disassembly_*` arm reads `actor_effects.is_animations_on()` and delays
+the part spawn 3 s to sync with the acting machine's animation, **which plays
+on the PEER; on the host the delay is pure dead latency** (the requester
+watched its animation AND then waited RTT + timer). Fix: the suppression
+window gained an `is_animations_on → false` wrap, so a remote run
+disassembles with delay 0 — the item's REMOVE and the parts' creation facts
+reach the peer within ~RTT while its animation plays as flavor (result-first).
+The host-panel refresh dropped from 4000 → 1000 ms to match (still after the
+zero-delay time event + materialisation; run 2's lesson about refreshing
+before the parts exist stands). Same collateral class as the news
+suppression: the host's own disassembly inside the 5 s window spawns parts
+instantly. Final check: peer disassembles once — item gone + parts in the
+container well before the animation ends, on both machines' panels.
+
+### 7.21 Stage 8 prep — scope measured 2026-07-30, before any code exists
+
+Everything below is read from the tree at `fed4e260f`. §5/D was written on
+2026-07-28, before stages 5c/5d/6 shipped; **three of its load-bearing claims
+have moved.** Read this section instead of §5/D, and gate the stage on §7.21.6
+before writing a line.
+
+#### 7.21.1 The blocker moved — it is no longer "no message exists"
+
+§5/D (b) called stage 8 blocked because *"no host→peer 'your item N is gone'
+message exists anywhere in the RPC surface."* **That is now false.** Stage 5c
+built it:
+
+- `xrr_on_world_item_destroy`'s player arm broadcasts `ITEM_REMOVE(DESTROY)`
+  for anything destroyed inside a player (`xrr_world_items.cpp:1261-1290`), and
+  `parent_is_player` (`:613-618`) is `xrr_is_player_dummy(parent) || local actor`
+  — **peer avatars included.**
+- The host's own `alife_release_id` already routes there: `xrr_core.script:325`
+  → `alife_release` → the session branch `xrr_release_entity(se_obj.id)`
+  (`:301-305`) → `GE_DESTROY` → `xrServer::Process_event_destroy` → the hook.
+  Confirmed it correctly destroys an **online avatar-held** item, detaching it
+  from the avatar first and freeing CSE + CObject + id together.
+
+**The real blocker is one branch further on, in the receiver.**
+`xrr_handle_item_remove` refuses to act when the holder is the receiving
+machine's own actor (`xrr_world_items.cpp:1947-1964`):
+
+> `ours_to_release = mgr && me && holder != me->ID() && (is_player_dummy_local(holder) || parent_is_container(holder))`
+> — *"Never our own actor (duty 7 — the sender's own copy of a consumed item lives there and must survive)"*
+
+Under shared ids the peer's real copy **is** parented to the peer's own actor,
+so a host-authoritative consumption lands exactly on that refusal: the host's
+avatar copy and every *third* machine's mirror die, **the owner's item does
+not.** Today's log line is `ItemRemove: id=… parent=… — parented copy left to
+its owning channel`.
+
+**This is the one load-bearing change in stage 8; everything else is deletion.**
+The precedent is already in the tree and is the shape to copy: §7.14 gave
+`xrr_move_item` a `host_stated` flag that relaxes duty 7's *source* check so an
+item may leave our own actor **when the host says so** — *"obeying the authority
+is not prediction."* Stage 8 needs the same relaxation for removal.
+
+**Do not widen `DESTROY` wholesale.** It is emitted from a generic hook for many
+unrelated causes; letting every one of them reach a peer's own inventory is a
+new whole-class hazard for a one-path need. The narrow shape is a distinct
+cause (`XRR_ITEM_REMOVE_CONSUME`) that only the consumption path arms — same
+arming discipline as the existing suppression windows — with duty 7 relaxed for
+that cause alone.
+
+#### 7.21.2 The removal-primitive census — §5/D counted the wrong six
+
+§5/D (c) said *"the premise was wrong for five of six families — they already
+reach a host-side avatar-held entity."* Measured, the split is **by primitive,
+not by family**, and the population is much larger than six.
+
+**Class 1 — by alife id. Already reaches an avatar-held entity, today, with no
+change.** These need only §7.21.1's receiver fix to become correct end-to-end.
+
+| Effect | Site | Note |
+| --- | --- | --- |
+| `recover_mutant_data_unset` | `tasks_recover_mutant_data.script:82-86` | host runs vanilla; `xrr_patch_task_guards.script:54` NILs it peer-side only |
+| `cleanup_recover_item_on_corpse` | `tasks_recover_item_on_corpse.script:118-152` | calls `alife():release(se)` **directly** (`:126`) rather than `alife_release`. **Checked: this is harmless.** The Lua binding `CALifeSimulator__release` (`alife_simulator_script.cpp:289-326`) fires `xrr_on_alife_actor_item_release(ID, ID_Parent)` at `:311` *with the parent still intact* — which on the host is `xrr_on_host_alife_item_release` → the same `ITEM_REMOVE(DESTROY)` — and then dispatches `GE_DESTROY` itself for an online object (`:319-325`), so the online-release CTD class does not apply either. `parent_id == 0` gates only the news line. **No wrap needed.** |
+| `xr_effects.remove_quest_item` | `xr_effects.script:36-58` | id-keyed with a section sanity check; needs the item **online** on the host (`level.object_by_id`) — an offline one is silently skipped |
+| `tasks_chimera_scan` remove_scanner | `tasks_chimera_scan.script:121-130` | `alife_release_id`, clean |
+
+**Class 2 — by section, scoped to `db.actor`. Cannot reach an avatar, and this
+is where the volume is.** §5/D named only `remove_delivery_item` here.
+
+| Effect | Site | `on_complete` sites |
+| --- | --- | --- |
+| `fetch_reward_and_remove` | `tasks_fetch.script:109-234` (ids collected from `db.actor:iterate_inventory` at `:180`) | **187** |
+| `xr_effects.remove_item` | `xr_effects.script:4309-4331` | 39, **plus ~17 direct Lua callers** (the `lttz_*_take_*` storyline family) |
+| `remove_fetch_item` | `tasks_fetch.script:237-258` | 20 |
+| `remove_delivery_item` | `tasks_delivery.script:314-332` — **doc claim VERIFIED verbatim**: both arms `db.actor`-locked, `var.item_1_id` never read even though its own accept logic writes it (`:204-205`) and every *check* path uses it (`:245/:262/:295`) | 6 (`on_complete` + `on_cancel`) |
+| `remove_artefact_item` | `tasks_fetch.script:260-296` | 1 |
+| `multifetch_remove` | `tasks_multifetch.script:156-232` | 2 — already NIL'd peer-side (`xrr_patch_task_guards.script:53`) |
+
+**Consequence: the fetch family is the stage, not a footnote.** It is the only
+class-2 family with a party-aware path today — the `task_callback` wrap's
+snapshot-before / `ConsumePartyItems(remainder)` block
+(`xrr_patch_quests.script:749-778`) — and that path is exactly what stage 8
+deletes. Stage 8 therefore does not merely remove machinery; **it must replace
+the fetch consume with a host-local one before deleting 0x96.**
+
+#### 7.21.3 Two open questions closed by reading, one opened
+
+**§8 item 12 (which of three instances?) — DISSOLVED.** It assumed section
+keying. `PeerInventoryItem` (`xrr_peer_data.h:7-26`) is keyed by the **shared
+id** and carries per-instance `condition`, `remaining_uses`, `ammo_elapsed`,
+`upgrades`; three `wpn_ak74` are three distinct entries under three distinct
+ids. The host has *more* than enough to pick, and the chosen entry's key **is**
+the id to address. Vanilla's own order is not condition-aware anyway — every
+consumer takes the first `m_all` match, i.e. pure insertion order
+(`Inventory.cpp:129/144`, `:1327-1340`), and on the host the avatar's `m_all`
+order comes from `xrr_materialize_avatar_inventory` iterating an
+**unordered_map** (`xrr_possession.cpp:1140`) — arbitrary, and unrelated to the
+peer's own order. **So any host-side pick must be by id; a section-keyed pick is
+not merely imprecise, it is non-deterministic.**
+
+**A pre-existing counting divergence that DOES bite — settled by reading, no
+run needed.** Vanilla counts fetch progress in **uses**, not instances:
+`actor_has_fetch_item` calls `utils_item.get_amount(actor, sec, 1)`
+(`tasks_fetch.script:614`), which sums `get_remaining_uses()` for a multiuse
+section (`utils_item.script:758-781`), and `fetch_reward_and_remove` consumes in
+the same unit — it releases whole instances and re-creates the remainder stack
+(`alife_create_item(sec, db.actor, {uses = remain})`, `tasks_fetch.script:217-227`).
+`XrrAlife():PartyItemCount` counts **1 per instance**
+(`xrr_net_script.cpp:762-775`), and its own comment scopes itself to
+"every non-multiuse fetch section" — a known limitation, not an unknown.
+
+**It is reachable in ordinary play:** `[medical]` is an enabled fetch category
+(`configs/items/settings/fetch_list.ltx`), and every item in it —
+`medkit`, `medkit_army`, `medkit_scientic`, `bandage`, `stimpack`, the drugs —
+carries `max_uses = 2`, which is exactly what `IsItem("multiuse", …)` tests
+(`_g.script:3302`). So a peer's single medkit counts as **2** to the team-pass
+gate and **1** to `PartyItemCount`: the peer is under-credited and the remainder
+sent to it is in the wrong unit. `PeerInventoryItem` already carries
+`remaining_uses` (`xrr_peer_data.h:20`), so the fix is available. Not caused by
+stage 8 — but stage 8 rewrites this exact arithmetic, so it must not inherit it
+silently.
+
+**The avatar is a strict subset of PeerDb, and the condition is named in the
+code.** `xrr_materialize_avatar_inventory` refuses to spawn any recorded entry
+whose id is already owned by the loaded world, deliberately and with a loud
+`Msg`: *"NOT materialised; the peer keeps it, the avatar does not"*
+(`xrr_possession.cpp:1153-1180`, counted in `s_materialize_lost`, stashed in
+`unaddressable`). This is a real host-save/load-reachable condition, not a
+hypothetical. **Consequence for stage 8, and it is structural: for those items
+the host cannot reach the entity at all**, so a host-side consume silently
+under-removes and the peer keeps a quest item that the task believes it took.
+The stage must either state this residue explicitly or fall back to PeerDb for
+the unaddressable set. Only the *frequency* is a runtime question; the existence
+is not.
+
+#### 7.21.4 The deletion list, verified against the tree
+
+`PARTY_ITEM_CONSUME` 0x96 — **7 code sites**, all confirmed present:
+enum `xrr_net_rpc.h:784-791`; decl `xrr_net_manager.h:272-273`; writer
+`xrr_net_manager_send.cpp:370-377`; reader `xrr_rpc_pda.cpp:353-364`; dispatch
+case `:454`; debug-name `xrr_net_rpc.cpp:225`; Lua handler
+`xrr_patch_quests.script:1736-1749` + export `:1760`. Retire the slot in place —
+the 0x2B precedent (`xrr_net_rpc.h:98-101`) is the model, and that comment names
+`PartyItemCount`, so it goes stale if the binding is ever removed.
+
+`xrr_strip_quest_items_on_complete` (`:322-369`) — its six schema helpers split:
+`recover_section_for` (also `:284`), `rioc_sections_for` (also `:1152`) and
+`delivery_sections_for` (also `:1225`) are **load-bearing elsewhere and survive**;
+`measure_section_for`, `fate_sections_for`, `chimera_section_for` have no other
+caller. **But see §7.21.5 — they should move, not die.**
+
+`reanchor_task_item` (`:228`, not `:224` — two docs cite the comment line) and
+its three call sites `:1189` / `:1249` / `:1281`, all host-with-peers-only.
+
+**Must NOT be touched**, and each is easy to delete by association:
+
+- `party_item_count` (`:112-115`) + `peer_task_section_count` (`:119`) +
+  `xrr_peer_item_count` (`:120`) — pure reads over the peer_db histogram, wired
+  into **14** team-awareness call sites (`check_task` pass `:627`, six status
+  wraps, three dialog wraps, the three `actor_has_item*` condlist wraps). No
+  destroy primitive anywhere in them.
+- `has_item_by_id` (`utils_item.script:886-896`, unpatched) — pure id/parent
+  logic; under shared ids it becomes *more* correct, and vanilla calls it from
+  eleven other places.
+- The three HOLD swallows (`:1200` delivery — the one that discriminates a real
+  target-died fail, `:1255` measure, `:1298` fate). §5/C is right: only reanchor
+  dies.
+- `on_complete = nil` (`xrr_net_client.script:261`, `xrr_patch_quests.script:808`)
+  — §5/D (d), and it suppresses **two** things, not one: the condlist replay
+  *and* vanilla's `save_var(db.actor, id, nil)` pstor reset that sits inside the
+  same `if` (`task_manager.script:224-228`). Losing the second by accident is the
+  obvious way to break this.
+
+#### 7.21.5 The shape the measurement is meant to confirm — *not* to be built yet
+
+Stated so §7.21.6 has something to falsify. **The strip does not die; it changes
+machine and primitive.**
+
+`xrr_strip_quest_items_on_complete` moves **peer → host**, keeps its six schema
+helpers and its `remove_item(sec:amt)` regex verbatim, and swaps
+`alife_release_id` on `db.actor` for an **id-keyed** destroy over the avatars'
+entities (the possession record supplies the ids). `ConsumePartyItems` collapses
+into the same primitive — host-local, no RPC. That single move:
+
+- deletes 0x96 and `OnPartyItemConsume` because the execution no longer travels;
+- ends the section/id mismatch §5/D flagged as "Open" — the host picks a
+  concrete entity and `ITEM_REMOVE` names its exact id;
+- covers class 1 and class 2 with one mechanism instead of making six vanilla
+  functions party-aware;
+- keeps `measure_section_for` / `fate_sections_for` / `chimera_section_for`
+  alive (§7.21.4 says they have no other caller — that is true *today*, and this
+  is what they become).
+
+Plus §7.21.1's receiver fix, plus the `cleanup_recover_item_on_corpse` direct
+`alife():release` wrap. Nothing else.
+
+#### 7.21.6 Validation — answered by reading; there is no prep gate
+
+An earlier draft of this section proposed a seven-item instrumentation gate
+(P1–P7) before writing any stage-8 code. **That was wrong: six of the seven are
+static questions about code paths, and reading them settled every one — one of
+them against the draft's own claim.** Recorded here as findings, not as
+experiments, because a run cannot make any of them *more* true.
+
+**V1 — is duty 7's own-actor refusal the only thing blocking a host-side
+consume? YES.** The whole path is guard-by-guard readable, and nothing else on
+it can refuse:
+
+1. `alife_release_id(id)` on the host → `alife_release` → the session branch
+   `xrr_release_entity` (`xrr_core.script:301-305`). *(Or, for RIOC, the raw
+   binding — same destination, §7.21.2.)*
+2. `xrr_on_host_alife_item_release` (`xrr_world_items.cpp:1103-1127`): host ✓,
+   `parent != 65535` ✓, `CSE_ALifeItem` ✓, `parent_is_player` **true for an
+   avatar** ✓; `parent_dying` false (the avatar is alive); `xrr_is_world_item_suppressed`
+   false (a host-initiated consume arms nothing); no pending creation.
+3. `broadcast_item_remove` (`:810-826`): `pop_world_item_exclude` returns 0 for
+   the same reason, so it goes to **all** peers, owner included.
+4. `xrr_handle_item_remove` (`:1947-1964`): `holder == me->ID()` →
+   `ours_to_release` false → the item survives.
+
+Every gate before step 4 passes; step 4 is the refusal. **Confirmed statically.**
+
+**V2 — do all four class-1 families reach the avatar's entity? YES**, by
+construction: each resolves `alife_object(id)` / `level.object_by_id(id)` with
+no parent scoping, and the avatar's items are real online entities parented to
+it (`xrr_materialize_avatar_inventory` spawns them into the avatar,
+`xrr_promote_peer_item_into_avatar` for post-join acquisitions). The one
+conditional is `remove_quest_item`'s `level.object_by_id(k)` (`xr_effects.script:51`),
+which needs the item **online** — true whenever the avatar is online, which is
+the only state in which it holds anything.
+
+**V3 — the fetch multiuse divergence: real, reachable, quantified.** Settled in
+§7.21.3 from `tasks_fetch.script` + `utils_item.get_amount` + `fetch_list.ltx` +
+`max_uses`. A run would only re-print numbers the config already fixes.
+
+**V4 — §8 item 6, does `reanchor_task_item` still fire? It is inert or
+harmful, and deleting it is safe.** Its trigger is `alife_object(var[id_key])`
+returning nil on the host, and the three ways that happens now all end in a
+no-op or a wrong answer:
+- *item in a peer's inventory* — the host holds the real entity inside the
+  avatar **at the same id**, so the lookup resolves and it returns at `:232`;
+- *peer disconnected* — `release_peer_proxy` GE_DESTROYs the avatar and the
+  engine recursively destroys its inventory children first
+  (`xrr_peer_proxy.cpp:649-658`), so the id is genuinely gone — but
+  `db.actor:object(sec)` then finds nothing on the host either, so it no-ops;
+  and if the host *does* happen to hold another instance of the same section it
+  re-anchors onto the **wrong** entity;
+- *destroy + re-mint churn* — the original cause, dead for transfers since
+  stage 4b/5b.
+**One residual re-mint path survives and is worth naming:** a section swap
+(detaching a scope clones the weapon at a new id — `xrr_possession.cpp:1380-1382`),
+plus crafting/disassembly. For a quest item that is a weapon, the id can still
+change. But reanchor only ever consults `db.actor`, so it repairs that case only
+when the host is the one holding it — the same narrow window vanilla already
+had. Deleting it loses nothing and removes the mis-anchor.
+
+**V5 — RIOC's direct `alife():release`: NOT a defect.** The draft claimed it
+bypassed the fact channel and the GE_DESTROY routing. **Both were wrong** — see
+the corrected row in §7.21.2. No wrap needed, nothing to measure.
+
+**V6 — is the avatar a strict subset of PeerDb? YES**, and the condition is
+explicit in the code (§7.21.3). Only the frequency is runtime, and frequency
+does not change the design obligation: stage 8 must handle the unaddressable
+set or state the residue.
+
+**V7 — the chimera `task_cleanup` nil-index: CONFIRMED by reading.**
+`tasks_chimera_scan.script:171-176` is `function task_cleanup(a,b,c)` and
+dereferences `_m[task_id].squad_id` — but `task_id` is an **undefined global**
+there (the parameter is `c[1]`; the file's only similarly-named local is
+`TASK_ID`, uppercase, `:5`). `_m[nil]` reads as `nil`, so `nil.squad_id` throws
+— *after* `remove_scanner(c[1])` and `release_chimera(c[1])` have run, and
+*before* `_m[c[1]] = nil`. A pre-existing vanilla defect on `tm_yantar.ltx:324`'s
+`on_complete`. **Out of scope — separate ticket** — but it is inside stage 8's
+blast radius, so record it now rather than let a stage-8 gate be blamed for it.
+
+**What this leaves.** Nothing to instrument before writing the stage. Stage 8
+gets an ordinary in-game gate *after* it is built, like every stage since 5a —
+two machines, host + peer 1 ([[feedback-no-bump-unpublished-branch]]), archive
+both logs before relaunching. The gate's repro list writes itself from §7.21.2:
+one class-1 family (`recover_mutant_data`) and one class-2 family (a `[medical]`
+fetch turn-in, chosen because it is also the multiuse case), each with the peer
+holding the item, plus a delivery task for the `remove_delivery_item` no-op.
+
+### 7.22 Stage 8 — the implementation plan
+
+Three commits, each with its own gate, each deleting what it replaces, the game
+playable co-op after every one — the stage-6 4a/4b/4c shape. **8a is purely
+additive and leaves the old path working**, so the deletions never land before
+the replacement is gate-proven.
+
+Wire: **no proto bump** ([[feedback-no-bump-unpublished-branch]]). `ITEM_REMOVE`
+keeps its `u16 id, u8 reason` shape and only gains an enum value; `0x96` is
+retired in place, nothing renumbered.
+
+> **BUILT 2026-07-30 as ONE commit, not three — and the arm is a WINDOW, not a
+> per-id mark.** Two things forced it, both found while implementing:
+>
+> 1. **Folding 8b in forces the peer strip out.** With the host consuming a
+>    peer's copy *and* the peer still stripping locally on `OnForcedTaskState`,
+>    both fire and double-remove — the strip is section-keyed, so its second
+>    victim is a legitimately-owned spare. 8c's strip deletion is therefore not
+>    separable from 8b. Only `reanchor_task_item`'s removal stayed behind as an
+>    independent follow-up (it is about id staleness, not consumption).
+> 2. **A per-id arm cannot cover the class-1 families at all.** They remove by id
+>    from inside *vanilla's own Lua* (`recover_mutant_data_unset`,
+>    `cleanup_recover_item_on_corpse`, `xr_effects.remove_quest_item`, the
+>    chimera cleanup) — xrRazom never learns the id, so it can never mark it in
+>    advance. Deleting the strip while arming per-id would have regressed every
+>    one of them. What the host *does* know is **when**: the `on_complete`
+>    replay. So the arm became a self-closing window
+>    (`xrr_arm_quest_consume_window`), and only an item whose parent is a **peer
+>    avatar** is upgraded inside it — the parent test is what keeps the blast
+>    radius at "items belonging to peers" rather than "items". §7.22.5's safety
+>    argument is unchanged in substance; it now rests on the parent test and the
+>    TTL rather than on id-scoping.
+>
+> The description below is kept as written for the record; where it says "arm by
+> id", read "open the window".
+
+#### 7.22.1 Commit 8a — the ownership seam obeys the host for removal too
+
+**The one load-bearing change of the whole stage** (§7.21.1). Additive: nothing
+is deleted, the peer strip and `PARTY_ITEM_CONSUME` keep working underneath.
+
+1. **New cause** — `XRR_ITEM_REMOVE_CONSUME = 3` in `XrrItemRemoveReason`
+   (`xrr_net_rpc.h:1058-1063`). Semantics, stated at the enum: *"the host
+   destroyed this entity as an authoritative act (quest consumption); the owner
+   must obey even for an item in its own hands."*
+2. **The arm** — a host-side, id-keyed, single-frame mark
+   (`xrr_arm_authoritative_consume(u16 item_id)` / consumed inside
+   `broadcast_item_remove`, `xrr_world_items.cpp:810-826`). `broadcast_item_remove`
+   is the single funnel for all three emitters, so arming there is correct no
+   matter which hook fires first — and there **are** up to three for one destroy
+   (the Lua binding's `xrr_on_alife_actor_item_release`,
+   `CALifeSimulatorBase::release`'s second call, and
+   `xrr_on_world_item_destroy` after `GE_DESTROY`). Follow the existing
+   suppression-window idiom in the same file; do **not** consume the mark on
+   first read — clear it on the next tick, so a duplicate emit does not
+   downgrade to `DESTROY` mid-sequence. Duplicates are harmless either way (the
+   receiver's `xrr_server_entity` lookup fails after the first), but the
+   invariant is cheaper to keep than to reason about.
+3. **The duty-7 relaxation** — in `xrr_handle_item_remove`
+   (`xrr_world_items.cpp:1947-1964`), `reason == XRR_ITEM_REMOVE_CONSUME` makes
+   `holder == me->ID()` acceptable. Nothing else changes: `DESTROY` keeps its
+   refusal verbatim, containers and avatar mirrors keep theirs. Copy §7.14's
+   comment discipline — *obeying the authority is not prediction* — and say at
+   the line why `DESTROY` was **not** widened instead.
+4. **The counting unit** — `lua_alife_party_item_count`
+   (`xrr_net_script.cpp:762-775`) sums `remaining_uses` for a multiuse section
+   instead of counting instances, matching `utils_item.get_amount(…, 1)`
+   (§7.21.3). `PeerInventoryItem::remaining_uses` (`xrr_peer_data.h:20`) already
+   carries it. Delete the now-false "matches … for every non-multiuse fetch
+   section" caveat in the comment.
+
+5. **The drop-bridge guard — found in self-review, and it is not optional.**
+   Obeying a CONSUME makes the owner detach an item from its **own** actor, and
+   that fires `CActor::OnItemDrop` inside the synchronous reject — the same trap
+   §7.14 hit for gifts. `xrr_on_actor_item_drop`
+   (`xrr_net_manager_send.cpp:1285`) has early-outs for the eatable husk, the
+   spent ammo box, trade/container transfers and `xrr_verb_is_moving_own_item`,
+   and **a consumed quest item matches none of them** — it would fall through to
+   the world-spawn channel and ask the host to put the just-destroyed item on
+   the ground. Guard with `xrr_release_in_flight(obj_id)`, which is marked
+   before the send precisely so the reject it causes can see it
+   (`xrr_entity_release.cpp:60-66`). Use the general predicate, not a
+   consume-specific mark: **any** local release of an actor-held item has always
+   had this bug; the husk / box / trade arms merely covered the cases that
+   occurred. No `ITEM_INTENT REMOVE` from the bridge — the release fires
+   `xrr_on_alife_actor_item_release`, which sends it.
+
+**Gate — the whole stage at once (8a+8b+the strip), host + peer 1.** Every repro
+has the **peer** holding the item, which is the case that was broken:
+
+1. **Class 1, by-id / vanilla's own removal** — `recover_mutant_data`. Peer
+   carries the device, host completes. Item leaves the **peer's own inventory**;
+   peer log shows `releasing the mirror copy … (OUR OWN actor — host-stated
+   CONSUME)` instead of `parented copy left to its owning channel`. This is the
+   one the window exists for.
+2. **Class 2, fetch + multiuse** — a `[medical]` fetch turn-in. Holdings read in
+   **uses** (a peer's single medkit is 2), `party consume … unit=uses`, and the
+   right number of items disappear from the peer. Then the same with the peer
+   holding **all** of them, and with host+peer splitting the count.
+3. **Class 2, `remove_item(sec:amt)`** — any task whose `on_complete` carries one
+   (39 sites; `tm_bar.ltx:92` and friends). The peer's copy goes.
+4. **Delivery** — peer carries the package, host turns it in at the target NPC.
+   `remove_delivery_item … -> party consume` in the host log, package gone from
+   the peer.
+5. **agr_u handover** — the other `ConsumePartyItems` caller, unchanged path.
+6. **No regression:** ordinary drops, container take/put, trade, a gift. The
+   drop-bridge guard is the one change that could suppress a legitimate drop.
+
+**Watch for in the host log:** `party consume … SHORT by N` — expected only for
+a partial multiuse remainder (§7.22.4/1) or a non-zero `unreachable` (§7.22.4/2).
+Any other shortfall is a real miss.
+
+#### 7.22.2 Commit 8b — the consume executes on the host, and 0x96 dies
+
+The decision was always host-authoritative; only the *execution* travelled
+(§5/D e). Now it stops travelling.
+
+1. **`ConsumePartyItems` becomes host-local.** Same Lua binding, same
+   signature, new body: `lua_alife_consume_party_items`
+   (`xrr_net_script.cpp:784-802`) stops calling `rpc_party_item_consume` and
+   instead walks the connected peers, resolves each avatar's real inventory,
+   picks **ids** for the section, arms 8a's consume mark and calls
+   `xrr_release_entity`. The picking helper belongs next to its state, in
+   `xrr_possession.cpp` — that is where `avatar_held_item` and the possession
+   record already live, and heavy sync logic belongs in C++
+   ([[feedback_sync_architecture]]). **No new Lua.**
+   - **Pick by id, never by section-order** (§7.21.3): the avatar's `m_all`
+     order comes from an unordered_map walk and is arbitrary.
+   - **Whole instances only.** Count in uses (8a's unit), destroy whole
+     instances while a whole instance still fits, and **stop** rather than
+     splitting a partial one — see §7.22.4 for why, and log the shortfall.
+2. **`remove_delivery_item` prefers the id it already has.** Patch it in
+   `xrr_patch_quests.script`: try `var.item_1_id` (which its own accept logic
+   writes at `tasks_delivery.script:204-205`, and which every *check* path
+   already uses) before the `db.actor`-scoped section walk. ~6 lines, and it
+   moves delivery from class 2 to class 1 outright — under shared ids that id
+   resolves to the avatar's entity.
+3. **The `task_callback` consume block widens.** Today it snapshots and
+   consumes only `task_watch[id].pass` sections (`xrr_patch_quests.script:749-778`).
+   Extend the section set with the `remove_item(sec:amt)` matches parsed from
+   the task's `on_complete` — the **same regex the peer strip uses today**
+   (`:343-354`), moved host-side. One mechanism for both families: snapshot
+   before, let vanilla take the host's share, send the remainder to the party
+   executor.
+4. **Delete `PARTY_ITEM_CONSUME` 0x96** — all 7 sites from §7.21.4, slot retired
+   in place following the `0x2B` precedent (`xrr_net_rpc.h:98-101`). That
+   precedent's comment names `PartyItemCount`, which survives — leave it.
+   `OnPartyItemConsume` and its export go with it.
+
+**Gate 8b:** (i) a `[medical]` fetch turn-in with the peer holding some and the
+host holding some — both shares consumed, counts correct, no over-removal;
+(ii) the same with the peer holding **all** of them; (iii) a delivery task with
+the peer carrying the package — turn-in completes and the package leaves the
+peer; (iv) the agr_u docs handover (`:1403-1418`, the other `ConsumePartyItems`
+caller) still works.
+
+#### 7.22.3 Commit 8c — the compensations retire
+
+Pure subtraction, gated on 8a+8b being closed.
+
+- `xrr_strip_quest_items_on_complete` (`:322-369`) and its call from
+  `xrr_net_client.script:267-269`. Its two jobs are now both host-side: class-1
+  families reach the avatar and announce via 8a; the `remove_item` regex moved
+  to the `task_callback` block in 8b.
+- With it, `measure_section_for` (`:195-202`), `fate_sections_for` (`:204-215`)
+  and `chimera_section_for` (`:217-222`) become unreferenced — **and the reason
+  matters:** those three families are class 1, so the host's own by-id removal
+  was always reaching the entity; the strip was compensating only for the fact
+  that the *peer* never heard about it. `recover_section_for`,
+  `rioc_sections_for`, `delivery_sections_for` and `parse_effect_args` have
+  other callers and stay (§7.21.4).
+- `reanchor_task_item` (`:228`) and its three call sites `:1189` / `:1249` /
+  `:1281` — inert or mis-anchoring (§7.21.6 V4). The three **HOLD swallows stay**
+  (`:1200`, `:1255`, `:1298`): §5/C is right that only reanchor dies.
+
+**Must survive, and each is easy to delete by association** — re-read §7.21.4
+before touching this file: `on_complete = nil` at both sites (and note it also
+suppresses vanilla's `save_var(db.actor, id, nil)` pstor reset inside the same
+`if`), `party_item_count` + its two shims and their 14 call sites,
+`has_item_by_id`.
+
+**Gate 8c:** re-run 8a's and 8b's repros — nothing may regress — plus one
+measure and one fate task end-to-end with the item handed peer↔host by trade
+and by drop+pickup, watching that no `reanchor` line appears and the task still
+advances and completes.
+
+#### 7.22.3a Gate run 1 (2026-07-30 19:22–19:46, host + peer 1) — three passes, two defects found and fixed; gate stays OPEN
+
+**PASSED — repro 1, `recover_mutant_data`, both directions.** Peer holds, host
+turns in: peer log twice, `ItemRemove: id=32262 … destroyed inside 0 (OUR OWN
+actor — host-stated CONSUME)`. Holder `0` is the peer's own actor, so the duty-7
+carve-out is what fired, and there is **no** `party consume` on the host — this
+family is vanilla's own by-id removal reaching the avatar entity, so the
+**window** is what carried it, exactly the path a per-id arm could not have
+covered. Reverse direction (host holds, peer turns in): `destroyed inside 48380`
+with no CONSUME suffix — the pre-existing host-avatar-mirror arm, correctly
+untouched.
+
+**PASSED — repro 4, `drx_x18_documents`, three loads, three different holders.**
+`need=1 host_share=0 peers_remove=1` → `asked=1 took=1 unit=items unreachable=0`,
+peer's copy gone within ~12 ms each time. Third load had the peer gift the
+documents to the host first; the turn-in then consumed the host's own copy with
+no party consume, as it should.
+
+**DEFECT 1 (found by reading the configs before the run, fixed pre-run):
+the widened block double-counted.** Nearly every `remove_item` in an
+`on_complete` belongs to a task whose `status_functor` is already in
+`PASS_FUNCTORS` — the DRX families name the item in `status_functor_params`
+(so it is in `pass`) **and** remove it with `remove_item()`. Summing the two
+asked the party for 2 where the requirement is 1, which would have eaten a
+peer's legitimately-owned second copy. The two sources describe the same removal
+from opposite ends → **max, not sum**. Verified in the run: `need=2` / `asked=2`
+appear **zero** times. Also established: the `:amt` form never occurs in any
+`on_complete` — every one is amount 1, so the amount parsing is defensive only.
+
+**DEFECT 2 (found in-game by the user — the save/load hole): a consumed item
+came back on the peer after a host save+load.** Traced end to end:
+
+- peer consumed correctly — `ItemRemove: id=28935 sec=rioc_sid_item_1 … (OUR OWN
+  actor — host-stated CONSUME)` at 19:46:11.750;
+- host log has **nothing** for 28935 after `transfer rioc_sid_item_1(28935):
+  parent 28932 -> 1969` — no removal, no bookkeeping;
+- save at 19:46:15 wrote the sidecar with the item still in PeerDb; the load
+  re-materialised it into the avatar and back into the peer.
+
+**Root cause: only the executor did the record bookkeeping; the window path did
+not.** `xrr_consume_party_section` calls `xrr_forget_avatar_item` +
+`peer_db().on_item_remove` explicitly, which is why the `drx_x18_documents` runs
+were clean — but the class-1 families never touch the executor. And the peer
+**cannot** report the removal itself: its release hook early-returns on
+`parent_id == u16(-1)` (`xrr_net_manager_send.cpp:1871`), and
+`Process_event_destroy` fires `GE_OWNERSHIP_REJECT` before
+`CALifeSimulatorBase::release`, so the parent is already cleared by the time the
+hook runs. Nothing on either machine was left to clean the record.
+
+**Fix:** `xrr_forget_avatar_item_by_avatar(avatar_id, item_id)` — resolves the
+owning peer from the avatar id and drops the item from both the possession
+record and PeerDb — called from the two hooks at the moment they state CONSUME.
+Deliberately scoped to CONSUME: that cause *means* "gone everywhere", so the
+record goes with it, whereas a plain DESTROY the owner refuses must leave the
+record alone (the peer still holds the item).
+
+**Generalisable lesson, and the reason this was not caught by design review:**
+a removal has **three** things to retire — the entity, the other machines'
+copies, and the host's *record* — and stage 8 added a path that did the first
+two. Any future removal seam needs all three checked, and **a save+load is the
+only thing that makes the third one visible.** Every remaining repro in this
+gate should be re-run with a save+load after the turn-in.
+
+**Still untested after this run:** repros 2/3 (`[medical]` fetch + multiuse —
+the only thing that exercises `unit=uses`), 5 (delivery), 6 (agr_u), 7
+(no-regression sweep), and the regex-only `special_steps_for_lostzone_tasks`
+family. Clean throughout: 0 FATAL, 0 stack traces, 0 `SHORT by`,
+0 `unreachable>0` on both machines.
+
+#### 7.22.3b Gate run 2 (2026-07-30 19:56–19:59, both exes 19:53) — FAILED: the strip was load-bearing for a class the plan said it wasn't; fixed, gate stays OPEN
+
+**Repro:** load a save where the peer already carries the RIOC container, host
+turns in. **Result: the container was not consumed anywhere.** Not a regression
+of 7.22.3a's fix — a hole that fix could not reach.
+
+**Measured:**
+- `[possess] gear mint: 15 shared ids for 'Kulya'` — a peer rejoin re-mints its
+  **whole inventory at new ids**;
+- so the host's `tdata.item_id` is stale → `[quest] rioc HOLD … -> item gone,
+  awaiting peer holdings`;
+- `cleanup_recover_item_on_corpse` gates on `id_exists(tdata.item_id)` → releases
+  **nothing** → no destroy, no CONSUME, peer keeps the container. The task
+  completed anyway (reward broadcast).
+
+**What this overturns.** §7.22.3/8c justified deleting the peer strip for the
+class-1 families with "the host's by-id removal already reaches the entity."
+That holds only while the id is valid, **and a peer rejoin invalidates it** — for
+exactly the two families §5/C already identified as unable to have a reanchor
+(`recover_mutant_data` and RIOC keep `item_id` in a MODULE-LOCAL save table, not
+db.actor's pstor). The strip removed by SECTION, so it never cared. **It was the
+only thing making those items disappear after a rejoin, and the plan under-credited
+it.**
+
+**Fix:** `quest_schema_sections(task_id)` — the strip's own six-family section
+list, restored host-side and merged into `need_by_sec`, so the party consume
+becomes an **id-independent backstop**. When the by-id removal worked, the entity
+is already gone and the consume finds nothing; when the id went stale, this is
+what removes the peer's copy. Delivery is excluded (its own wrap consumes the
+exact package, and its schema lists *candidate* sections). The executor's
+shortfall log now distinguishes "nothing held by any peer" — the normal outcome
+of a backstop — from a real `SHORT`.
+
+**The lesson, and it is the same shape as 7.22.3a's.** Both defects came from
+the same error: reasoning about the *primary* mechanism and forgetting what the
+thing being deleted was quietly covering. A compensation layer is evidence that
+something underneath is incomplete — before deleting one, enumerate what it
+catches that the replacement does not, **including the failure modes of the
+replacement itself** (here: a stale id).
+
+#### 7.22.3c Gate run 3 (2026-07-30 20:38) — RIOC fix confirmed; the multiuse rule proved wrong
+
+**PASSED:** the RIOC container is consumed after a save-load rejoin (7.22.3b's
+backstop), and the `[medical]` fetch path reached the executor with the correct
+unit — `unit=uses`, so `section_is_multiuse` and the counting fix both work.
+
+**FAILED — `Living Legend: Medical Supplies`, `setup_fetch_task(…:medical:4:6)`,
+rolled `drug_coagulant` (Vinca, max_uses = 5).** Host held a 3-use Vinca, peer
+held two fresh ones:
+```
+party consume … sec=drug_coagulant need=5 host_share=3 peers_remove=2
+party consume drug_coagulant: asked=2 took=0 unit=uses unreachable=0
+```
+Remainder 2 uses, instance size 5 → the whole-instance rule skipped both →
+nothing consumed, task completed, peer kept both. **Free completion.** Fixed by
+over-consuming; see the rewritten §7.22.4/1.
+
+**Second defect, in the reporting itself:** the run also printed *"no peer holds
+one (already removed, or none carried)"* while the peer was holding two — the
+benign branch keyed on `taken == 0 && unreachable == 0`, which cannot tell
+"nothing was there" from "something was there and none of it fit". A log line
+that asserts the opposite of the truth is worse than none: it is exactly the
+line someone would trust while hunting this bug. Now keyed on
+`candidates_seen`, counted where candidates are *collected*, with a distinct
+message per outcome and an `overshoot=` counter.
+
+**Lesson (third of this gate, same family as the first two):** the accepted
+deviation in §7.22.4/1 was written from the magnitude of the error ("under one
+instance") without checking its *effect* at the boundary. An approximation that
+is small in size can still be total in consequence — when the instance exceeds
+the remainder, "slightly under" becomes "nothing at all". Deviations need their
+edge case worked, not just their bound stated.
+
+#### 7.22.3d Gate runs 4–6 (2026-07-30 20:49–21:30) — PASSED, GATE CLOSED
+
+**Multiuse, exact fit.** `[medical]` rolled `medkit` (max_uses 2), need 4 uses,
+host held 2: `asked=2 took=2 unit=uses candidates=2 overshoot=0` — one medkit
+taken, the peer's second left alone. Proves `section_is_multiuse` and the
+smallest-first pick when an instance covers the remainder exactly.
+
+**Multiuse, overshoot — the case that took nothing before the fix.** Re-rolled to
+`drug_coagulant` (Vinca, max_uses 5), need 5, host held 3:
+`asked=2 took=5 unit=uses candidates=2 overshoot=3` + `took 3 extra uses — the
+last instance could not be split, no change given`. One Vinca consumed against a
+2-use remainder where the old rule consumed nothing. Peer: one
+`(OUR OWN actor — host-stated CONSUME)`. The three `destroyed inside 40872` lines
+alongside are the HOST's own Vincas reaching the peer's mirror of the host avatar
+(`MirrorSpawn: host=0 → client=40872 sec=xrr_avatar`) — the ordinary
+`is_player_dummy_local` arm, not the carve-out.
+
+**Fetch with a surplus on the peer — first subset take.** `esc_m_trader_task_3`
+(`actor_has_fetch_item`, `bandit_patch`), need 8, host held 5:
+`asked=3 took=3 unit=items candidates=4 overshoot=0`, and exactly three
+`(OUR OWN actor — host-stated CONSUME)` lines on the peer. The peer's fourth
+patch survived — the executor takes a subset, not everything matching the
+section, which is the behaviour the old section-keyed strip could not offer.
+
+**RIOC with a save-load on BOTH sides of the turn-in — the ghost class, closed.**
+`asked=1 took=1 candidates=1` for `rioc_sid_item_1`, save at 21:29:44, load at
+21:29:46, and **zero occurrences of `rioc_sid_item_1` in the peer log after the
+load**. Corroborating detail: the post-consume bundle is
+`14-item bundle deferred to the alife-load seam` — one fewer than before the
+turn-in, i.e. the record really was cleaned, not merely the entity.
+
+**A benign-branch check fell out of the same run.** RIOC's `item_section` is a
+comma list of CANDIDATES and only one is ever spawned, so the second section
+correctly reports `asked=1 took=0 candidates=0 → no peer holds one`. That is the
+7.22.3c reporting fix doing its job: the same words the old code printed, now for
+the right reason and distinguishable from "held but nothing fit".
+
+**Drop no-regression: user-observed, not log-proven.** The `xrr_release_in_flight`
+guard in the drop bridge was exercised by ordinary play with no change in
+behaviour. Stated honestly: peer-side drops emit no `[xrRazom]` line, so the
+log's silence is not evidence either way — this rests on the in-game observation.
+
+**GATE CLOSED.** Residual, all recorded rather than fixed:
+- the executor's **self-arm** (`xrr_arm_quest_consume_window` inside
+  `xrr_consume_party_section`) is still unexercised — it only matters for the two
+  callers outside a task completion, delivery `on_cancel` and agr_u
+  (`main_story_1_quest_case`, Reefer in Agroprom Underground). Delivery was
+  deliberately dropped from scope: the peer carrying the package can hand it in
+  itself;
+- **multifetch** (`multifetch_status_functor`, 2 tasks) reaches neither `pass`
+  nor the `remove_item` regex — a **pre-existing** gap the old strip did not
+  cover either;
+- the regex-only `special_steps_for_lostzone_tasks` family;
+- `reanchor_task_item` deletion, deferred to its own commit;
+- the dialog precondition/take audit (§7.22.4/6).
+
+#### 7.22.3e Independent review (2026-07-30, user-initiated) — two fixes applied, one decision deferred
+
+Six findings, no blockers, approach judged sound. Two fixed:
+
+- **The safety contract was stale in both the code comment and §7.22.5**, claiming
+  "id-scoped, one frame, armed exclusively by the executor" — leftover from the
+  superseded per-id design, and flatly contradicted by the paragraph beneath it.
+  In safety-critical code that is worse than no comment: it is precisely what a
+  maintainer would trust when reasoning about blast radius. Both now state the
+  four invariants the window actually holds.
+- **The executor collected candidates per peer**, taking from the first peer that
+  could satisfy the remainder. That made `candidates`/`unreachable` describe only
+  the peers visited (the same class of misleading counter that produced the
+  "no peer holds one" lie in 7.22.3c), **and it was a real behaviour bug**: with a
+  1-use instance on peer A and a 5-use on peer B against a remainder of 1, map
+  order decided whether the overshoot was 0 or 4. Collection now spans the whole
+  party before anything is taken, so the smallest-first choice is party-wide and
+  no mutation happens while any `peer_db` iteration is live.
+
+Deferred with reasons, not silently: the `CONSUME_WINDOW_MS` width (§7.22.5, no
+reachable exploit found); a latent unit mix where `pass` needs are in USES while
+the regex and schema sources are in ITEMS (verified `xr_effects.script:4315-4325`
+decrements per released object — no reachable multiuse section in either
+non-fetch source today); `PartyItemCount` reading the record while
+`consume_units_of` reads the live object (degrades to a logged `SHORT`); and the
+now-redundant double bookkeeping between the destroy hook and the executor.
+
+Protocol symmetry was checked independently and is clean — no dangling
+references to the retired 0x96, no renumbering, and every reader of `ITEM_REMOVE`
+fails closed on an unknown reason. One consequence worth carrying: a peer on a
+build older than this diff will silently keep ghost quest items rather than
+error, so **both installs must be rebuilt in lockstep** before any further gate
+run.
+
+#### 7.22.4 Accepted deviations — state them, do not discover them in a gate
+
+1. **A partial multiuse instance is OVER-consumed, never split — corrected
+   2026-07-30 after gate run 3 proved the original rule wrong.** Vanilla splits
+   it (`alife_create_item(sec, db.actor, {uses = remain})`,
+   `tasks_fetch.script:217-227`). Doing that across the wire needs a host→peer
+   *state* fact aimed at an item in the peer's own hands — **a second duty-7
+   relaxation, on `ITEM_STATE`** (§2.2's authority split makes
+   `xrr_apply_item_state` refuse exactly that). One relaxation per stage, so the
+   split half is deferred.
+
+   **The original rule was "skip an instance that does not fit", and it is a
+   free-completion bug, not a graceful shortfall.** When an instance is LARGER
+   than the remainder it fits nowhere, so nothing is taken at all and the task
+   completes while the peer keeps the item. Measured: `[medical]` rolled
+   `drug_coagulant` (**max_uses = 5**) against a 2-use remainder →
+   `asked=2 took=0`, quest completed, both Vincas kept. With a 5-use item and a
+   4–6 use requirement that is the NORMAL case.
+
+   **So the last instance overshoots instead**, smallest-first to minimise it,
+   and the overshoot is logged. Cost: at most one instance's spare charges per
+   turn-in, against the alternative of the item never being consumed. Vanilla
+   itself over-collects and then hands back change — it is the *change* that
+   needs the STATE relaxation, not the over-collection.
+2. **The `unaddressable` set is unreachable** (§7.21.3): items in PeerDb that
+   `xrr_materialize_avatar_inventory` refused to spawn have no host entity, so
+   the executor cannot destroy them. It must count them and say so rather than
+   silently under-remove. A PeerDb-only fallback would have to invent a
+   host→peer removal for an entity the host does not hold — out of scope here.
+3. **No "item removed" news on the peer.** `news_manager.relocate_item` runs
+   host-side only; the peer's item simply disappears. `GAME_NEWS` could carry it
+   later; not this stage.
+4. **`xr_effects.remove_item`'s ~17 direct storyline callers** (outside any
+   `on_complete`) stay uncovered — they are routed to the originating machine by
+   `xrr_patch_quest_story_effects.script`, a different model. Named, not fixed.
+6. **Dialog-driven takes are mostly self-consistent, and the exception is a
+   separate ticket.** 127 `relocate_item_*_from_actor` sites across six vanilla
+   dialog scripts (`dialogs_zaton` 43, `dialogs_mlr` 39, `dialogs_jupiter` 32,
+   `dialogs_devushka` 8, `dialogs` 4, `dialogs_agr_u` 1) and xrRazom wraps
+   exactly one. Harmless in the general case **because the precondition is
+   `db.actor`-scoped too** — verified on `devushka_2_start`, whose
+   `<precondition>` pair `devushka_1_has` / `devushka_2_has` reads `db.actor`
+   exactly like the take, so the line never appears while a peer holds the item
+   and the two halves stay consistent. The dangerous shape is narrower: a
+   **team-aware precondition with a non-team-aware take**. That is what agr_u was
+   (`actor_has_agr_u_docs` wrapped ⇒ the take had to be wrapped too), and it can
+   also arise wherever a dialog is gated on `xr_conditions.actor_has_item` /
+   `_amount` / `_count`, which the `xrr_peer_item_count` shims made team-aware
+   (`xrr_patch_quests.script:1087/1095/1107`). **Pre-existing, not stage 8** —
+   those shims predate this wave. The audit is "which dialog phrases use an
+   `actor_has_item*` precondition over a `relocate_item_*_from_actor` action",
+   which is far smaller than 127 sites; separate ticket.
+5. **The chimera `task_cleanup` nil-index** (§7.21.6 V7) is a vanilla defect in
+   this blast radius. **Separate ticket** — but if a stage-8 gate CTDs there,
+   this is why.
+
+#### 7.22.5 The sharp edge
+
+The duty-7 relaxation is the one change here that can destroy a player's item
+with no recourse. Its entire safety rests on four invariants — stated exactly,
+because an earlier draft of both this section and the comment at the arming
+function claimed "id-scoped, single-frame, executor-only", **none of which the
+shipped window satisfies** (caught by review, 2026-07-30):
+
+1. **host only** — the arm is a no-op off the host;
+2. **avatar-parented only** — `removal_cause_for` upgrades nothing else, so the
+   blast radius is "items belonging to peers", never "items";
+3. **time-bounded and self-closing** — no `close()`, so a throw inside the
+   host's pcall'd `on_complete` cannot latch it open;
+4. **two arming sites, both deliberate** — the Lua `task_callback` wrap and
+   `xrr_consume_party_section` (for callers that are not a task completion:
+   the agr_u handover, delivery `on_cancel`).
+
+A third arming site, or any widening of (2), re-opens the hazard the `DESTROY`
+refusal was written to close.
+
+**Open, deliberately not changed:** `CONSUME_WINDOW_MS` is 2000, one to two
+orders of magnitude wider than the operations it guards (a synchronous
+`on_complete` replay plus `fetch_reward_and_remove`'s one-frame deferral). No
+reachable non-quest path that destroys an avatar-held item while the peer still
+holds its copy was found, so this is exposure rather than a defect — but the
+width is unjustified and a frame-count bound would close it.
+
 ---
 
 ## 8. What could not be established — and the experiment for each
@@ -2855,7 +3784,9 @@ transit between machines; correct behaviour, zero dupes.
 6. **Does `reanchor_task_item`'s trigger still fire?** It predates Track B
    Stages 2–4 by two weeks. *Experiment:* run each of the three quests, hand the
    item over via trade **and** drop+pickup, several round trips; watch `:237-238`
-   and the HOLD printfs.
+   and the HOLD printfs. **Scheduled as stage 8's prep-gate item P4 (§7.21.6) —
+   deleting the three call sites is gated on it reading zero.** Definition is at
+   `:228`; the `:224` two docs cite is the comment line.
 7. **Is a per-item `ITEM_STATE` stream cheaper than the push it replaces?** The
    push is debounced at 150 ms, quieted at 600 ms, hard-capped at 4000 ms, and a
    chunk carries ~10–20 snapshots in ≤1100 bytes. **Break-even is roughly "fewer
@@ -2880,8 +3811,15 @@ transit between machines; correct behaviour, zero dupes.
     lane argument (`xrr_net_rpc.cpp:381-392`), so every reliable send shares lane 0
     and GNS guarantees in-order delivery across message types. **But neither half
     can ever move to an unreliable send** without breaking refresh-before-move.
-12. **Which entity does the host pick** when a peer holds three of one section at
-    different conditions (§5/D)?
+12. ~~**Which entity does the host pick** when a peer holds three of one section at
+    different conditions (§5/D)?~~ **DISSOLVED by reading (2026-07-30) — see
+    §7.21.3.** The question assumed section keying; `PeerInventoryItem` is keyed
+    by the shared id and carries per-instance condition/uses/upgrades, so the
+    host picks an id, not a section. What the reading *did* surface is that
+    vanilla's own order is arbitrary on the host (the avatar's `m_all` order
+    comes from an unordered_map walk), so a section-keyed pick is
+    non-deterministic — which is an argument for the id, not a residual
+    question.
 13. **Does `release_item_manager`'s 5 s timer actually start on a peer?** It is
     armed from `on_game_load` (`CreateTimeEvent(0,'release_item',5,clear)`,
     `release_item_manager.script:45-47`), and a peer joins through the

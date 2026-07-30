@@ -115,6 +115,18 @@ void xrr_handle_join_explosives_auth(XrrReader& rd);
 void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0);
 bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0);
 
+// HOST, Wave 6 stage 8: open the quest-consume window. For a short, self-closing
+// interval, destroying an item that sits inside a PEER AVATAR is stated as
+// ITEM_REMOVE(CONSUME) — a removal the owner obeys even for an item in its own
+// hands — instead of the DESTROY it would refuse. Call once, immediately before
+// running a task's on_complete effects.
+//
+// It cannot be a per-id mark: most quest families remove by id from inside
+// vanilla's own Lua, so xrRazom never learns the id in time. Read the safety
+// note at the definition before calling it from anywhere else — this is the one
+// path that can destroy a player's item with no recourse.
+void xrr_arm_quest_consume_window();
+
 // Peer-side, Wave 6 §1 duty 2: exempt ONE id from s_pending_peer_destroys for
 // this frame (and the next). xrr_on_world_item_reject's peer branch queues any
 // item detached from a non-actor parent and the drain releases it a frame later

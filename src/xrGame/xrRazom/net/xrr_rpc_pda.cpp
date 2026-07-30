@@ -350,19 +350,6 @@ static void handle_quest_reward(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnQuestReward", 4);
 }
 
-// Host → peer: consume `count` items of `section` (host-authoritative fetch
-// turn-in remainder). The peer strips exactly `count` from its own inventory.
-static void handle_party_item_consume(lua_State* L, XrrReader& rd)
-{
-    XrrStrView section = rd.r_str();
-    u16        count   = rd.r_u16();
-    Msg("[xrRazom][Quest] PARTY_ITEM_CONSUME section=%.*s count=%u",
-        (int)section.len, section.ptr, count);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, count);
-    xrr_lua_call_safe(L, "OnPartyItemConsume", 2);
-}
-
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────
 
 static void handle_stat_increment(lua_State* L, XrrReader& rd)
@@ -451,7 +438,6 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::QUEST_ACCEPT:         handle_quest_accept(L, rd, sender); return true;
     case XrrMsgType::QUEST_SKIP:           handle_quest_skip(L, rd, sender); return true;
     case XrrMsgType::QUEST_REWARD:         handle_quest_reward(L, rd); return true;
-    case XrrMsgType::PARTY_ITEM_CONSUME:   handle_party_item_consume(L, rd); return true;
     case XrrMsgType::STAT_INCREMENT:       handle_stat_increment(L, rd); return true;
     case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;

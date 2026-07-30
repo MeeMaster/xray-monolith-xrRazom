@@ -367,15 +367,6 @@ void XrrNetManager::rpc_quest_reward(pcstr task_id, s32 money,
     xrr_proxy_apply_quest_goodwill(gw_blob);
 }
 
-void XrrNetManager::rpc_party_item_consume(u64 target_netid, pcstr section, u16 count)
-{
-    if (!is_host()) return;
-    XrrWriter w;
-    w.w_str(section ? section : "");
-    w.w_u16(count);
-    send_rpc_to(target_netid, XrrMsgType::PARTY_ITEM_CONSUME, w.buf);
-}
-
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────
 
 void XrrNetManager::rpc_stat_increment(u64 target_netid, pcstr key, u8 count,
@@ -1373,6 +1364,22 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         mgr->rpc_inv_item_remove(peer_item_id, XRR_INV_RM_TRANSFERRED);
         return;
     }
+
+    // We are DESTROYING this entity ourselves, right now — the detach we are
+    // answering is the GE_OWNERSHIP_REJECT the teardown emits on its way out, not
+    // a drop. Sending PLAYER_ITEM_DROP here would ask the host to spawn on the
+    // ground the very item that is being destroyed.
+    //
+    // Stage 8a made this reachable: an ITEM_REMOVE(CONSUME) has the owner release
+    // an item out of its OWN inventory, and unlike the eatable-husk and spent-box
+    // arms above, a consumed quest item hits none of the earlier early-outs. The
+    // guard is deliberately the general predicate rather than a consume-specific
+    // mark — ANY local release of an actor-held item has always had this bug, the
+    // husk / box / trade arms just happened to cover the cases that occurred.
+    // No REMOVE is emitted here: the release itself fires
+    // xrr_on_alife_actor_item_release, which sends it (idempotent either way).
+    if (xrr_release_in_flight(obj_id))
+        return;
 
     const Fvector& pos = actor->Position();
     CGameObject* go = smart_cast<CGameObject*>(actor);
