@@ -220,7 +220,16 @@ on its own terms; adoption is what makes it urgent.
 - **`move_to_dead` survives with a different shape**: its translation duty dies,
   its state-transition duty ("stop being a live mirror, start being a known
   corpse") does not. It becomes `is_mirror.erase(id); known_corpse.insert(id);`.
-- **Four id tables die, not one.** The parent doc names only `MirrorRegistry`'s.
+- **FIVE id tables, not four — and the fifth is in Lua.** *(Corrected 2026-07-31
+  by the stage 2 gate, §5.2.1.)* `_G.xrr_shadow_dedup[host_id] = local_id` in
+  `xrr_net_client.script` maps a host creature id to a peer-local "shadow" NPC —
+  a quest-target stand-in minted through `alife():xrr_create_direct`, which
+  deliberately bypasses the C++ spawn gate. Neither the recon nor the C++ greps
+  below could see it. It is **not** a stage 2 blocker (shadows draw leased ids,
+  which the host's generator has already reserved, so they cannot collide with a
+  future host mirror id), but stage 5 must count it, and §7 item 8 records the
+  opportunity and its catch.
+- **Four id tables die in C++.** The parent doc names only `MirrorRegistry`'s.
   `register_player_dummy` (`xrr_net_manager.cpp:1207-1229`) writes the same pair
   into **three** places — `XrrPlayerDummyRegistry` (its own `m_host_to_client`),
   `MirrorRegistry` (at `uid = 0`), and `XrrPlayerManager::register_id` — and that
@@ -257,7 +266,7 @@ adoption failure, so no stage can regress below the current baseline.
 | --- | --- | --- | --- |
 | **0** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). Result: every creature id was already FREE — §1's collision does not exist. Record in §5.0.1.** Probe `xrr_id_is_free(entry.host_id)` before the mint in `drain_pending_mirror_spawns` and bucket the occupant; per-world-entry census; never adopts. | none | nothing — **stated, not disguised.** §1 was a "probably"; three wrong theories in this refactor died to a log line, not to more reading, and this one did too. |
 | **1** | ~~**The creature roster reconcile.**~~ **DELETED 2026-07-31 by the stage 0 gate** — it was conditional on class A being non-zero and class A measured **0 of 160**. There is no creature roster in the peer's way, because Anomaly has essentially no spawn-registry creatures (1 both sides) and the peer's Lua create gate blocks the runtime mints that would otherwise make them. Not built. | — | — |
-| **2** | **NPC + monster mirrors adopt.** The one-line swap: `spawn_item(…, u16(-1), true)` → `spawn_item(…, xrr_adopt_host_id(entry.host_id, entry.section), true)`. Keep the uid, keep both maps, keep every call site. Fallback = today's path exactly. Telemetry: adopt rate per class A/B/C, and the existing `WORLD-BUILD DIVERGENT` alarm re-armed for creatures. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
+| **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws. Record §5.2.1. ⚠ the re-online leg is STILL untested after two attempts.** **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
 | **3** | **Avatars adopt**, plus the **host-actor stand-in id** (§3A): the host mints a session-scoped id for its own actor and broadcasts that instead of `0`. Same mint swap on the `planner_state == 254` branch. | host-actor identity field | the `host_id = 0` relative id on the wire |
 | **4** | **The recycling answer, built before the uid dies** (parent doc: "build the detector with it, not after it"). Invariant: host is sole minter; adoption verified at spawn; adopt-over-live logged and *refused*, not silently degraded. Detector: "a spawn arrived for an id I still mirror" → forced teardown-then-respawn, the creature analogue of Wave 6's spawn-before-destroy ordering. **Plus an explicit decision on the two unreliable channels** (`ALIFE_NPC_STATE_BULK`, `CORPSE_POSE`) — a per-id generation byte, or documented acceptance matching the `PHYS_STATE_BULK` / `xrr_resolve_aim_target` precedent. Decide it; do not inherit it. | possibly 1 byte per bulk entry | nothing yet |
 | **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
@@ -316,6 +325,125 @@ Stage 1 does not exist (deleted by the stage 0 gate). Stages 5 and 6 must not be
 merged: the maps become no-ops the moment adoption works, but the uid cannot die
 until stage 4 answers recycling.
 
+### 5.2 Stage 2 as built (2026-07-31) — and the gate that has a real signal
+
+One expression and one argument in `drain_pending_mirror_spawns`:
+
+```cpp
+const u16 adopt = (entry.planner_state != 254)
+                      ? xrr_adopt_host_id(entry.host_id, entry.section.c_str())
+                      : u16(-1);
+… a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
+```
+
+Three decisions worth stating:
+
+**Avatars are deliberately excluded** (`planner_state != 254`). Arming them now
+would book a guaranteed adopt fallback every world entry for host id 0 (§3A) —
+in the exact counter stage 5's map deletion gates on. Stage 3 gives the host
+actor a real id first; then the branch is a one-word change.
+
+**The decision goes through `xrr_adopt_host_id`, not a second probe.** Probing
+before `PerformIDgen` is mandatory rather than defensive — a taken id there is an
+`R_ASSERT` CTD, not a failure code — and routing creatures through the shipped
+helper means they share one fallback tally and one `WORLD-BUILD DIVERGENT` alarm
+with items instead of growing a parallel authority.
+
+**The stage 0 probe stays, redundantly.** It re-tests the same id one call
+earlier. That costs one free-list scan per mirror spawn (~160 a session) and buys
+a clean before/after on an unchanged instrument, plus the occupant taxonomy that
+tells you *why* any fallback happened — `xrr_adopt_host_id` logs the occupant but
+does not classify it. Stage 5 removes the probe along with the maps.
+
+**Two signals come for free, and both are falsifiable:**
+
+- **Adopted mirrors vanish from the fresh-mint census.** `spawn_item` only calls
+  `xrr_note_fresh_id_mint` when the requested id is `0xffff`
+  (`alife_simulator_base.cpp`), so the ~95 creature sections that dominated the
+  peer's session mint census must drop out, leaving `xrr_squad_beacon` and the
+  torch/grenade children. If they are still there, adoption is not happening.
+- **`draw-trace(npc-mirror-spawn)` must report 0 lease draws.** A requested id
+  never reaches `PerformIDgen`'s fresh path, so it never draws. The Wave 6 stage 0
+  trace already prints this per spawn window.
+
+**A side effect that is not just numbering — watch it.** With `client_id ==
+host_id`, every peer-side `net_Find(host_id)` on a creature now resolves to that
+creature's mirror. Paths that previously got null or the wrong object start
+getting the right one. The clearest case is `xrr_resolve_aim_target`
+(`xrr_mirror_apply.cpp`), whose identity fallback `net_Find(host_id)` was flagged
+as a live id-collision hazard by `xrr_tag_render.cpp:96-100` ("can hit an
+unrelated local object whose id happens to collide") — that hazard closes here,
+for free. The change is strictly toward correctness, but it means creature aim
+targets and tags may start *working* where they previously silently did nothing,
+so a behaviour difference there is expected, not a regression.
+
+**Gate.** Two machines. Join → **stand among mirrors, walk away until they
+`EntityOffline`, then walk back until they re-online** (this is the leg the stage
+0 gate missed — §5.0.1 item 1) → **kill a mirrored NPC** and loot the corpse →
+one cross-level transition → clean exit.
+
+Pass: every `MirrorSpawn` line reads `host=N → client=N`; the occupancy census
+stays all-`FREE` for NPC/monster; adopt fallbacks stay at 0; zero
+`WORLD-BUILD DIVERGENT`; the two free signals above both fire; no CTD, no
+`R_ASSERT`, no corpse/loot regression.
+
+**The teardown hazard already has a detector — this gate is what arms it for
+creatures.** `xrr_teardown_mirror` releases through `xrr_release_entity`, which
+is where `xrr_diag_note_released_id` taps, so a mirror that re-adopts an id whose
+destroy is still in flight prints `ADOPT-OVER-RELEASED` naming the creature
+section. In the stage 0 run that detector fired 6 times (133 in the census) —
+**all items, all `was_online=0`, all from the join-time ghost sweep**, which is
+the known benign case the synchronous release ordering exists to produce. A
+creature section appearing in those lines would be new, and would be the stage 4
+recycling problem showing up early rather than a stage 2 defect.
+
+### 5.2.1 Stage 2 gate record (2026-07-31, 2 machines, Jupiter + Cordon)
+
+Both installs on the 01:30 build. Peer joined, **both machines** teleported away,
+then transitioned to Cordon.
+
+**Adoption works, on every signal it was supposed to move:**
+
+| Signal | Result |
+| --- | --- |
+| `MirrorSpawn host=N → client=N` | **159 of 161**; the 2 exceptions are `xrr_avatar` at `host=0`, excluded by design |
+| Occupancy census | all-`FREE` again (94 + 65 NPC), `host-actor=1` per entry |
+| Adopt fallbacks / `WORLD-BUILD DIVERGENT` | **0** |
+| `draw-trace(npc-mirror-spawn)` | **159 windows, every one `0 lease draw`** |
+| `draw-trace(avatar-mirror-spawn)` | 2 windows, 2 draws each — avatar still fresh-minting, as designed |
+| Lease pool drawn per entry | **39 and 44**, down from 134 and 110 pre-stage — the predicted pressure collapse |
+| `Requesting ID has already been used!` | **0** — the assert adoption risks never fired |
+| FATALs / stack traces | 0 on both machines |
+| `ADOPT-OVER-RELEASED` | 6, byte-identical to the stage 0 run: 4 named lines + census, **all items, all from the join ghost sweep, zero creature sections** |
+
+**The mint census needed a caveat, and chasing it found a subsystem this plan
+never scoped.** Peer fresh mints fell 113 → 36, but 8 creature sections remained,
+one each — which should have been impossible if every mirror adopted. They are
+not mirrors: they are **`[xrRazom][shadow]` NPCs**, a Lua-side peer-local
+stand-in created by `xrr_create_shadow_npc` (`xrr_net_client.script:583`) so a
+synced task can anchor a map spot on a target that is not in the peer's alife.
+Shadow creations measured **8 per world entry, exactly matching the residual**.
+Fully accounted for; every actual mirror adopted.
+
+**What the shadow subsystem means for this wave** — see §4's corrected inventory
+and §7 item 8. In short: it mints a peer-local id for a host entity and keys the
+pair in a **Lua table**, `_G.xrr_shadow_dedup[host_id] = local_id`. That is a
+**fifth** creature id-translation table, and the only one outside C++, which is
+why both the recon and §4 missed it — the C++ greps could not see it and the
+`XrrMirrors()` facade greps did not cover `xrr_create_direct`.
+
+**Still not covered, after two attempts: the offline → re-online round trip.**
+Only 1 `EntityOffline`, 0 `EntityReleased`, and **again zero repeated creature
+host ids** — the only repeat was `host=0` (the avatar, once per entry). Moving
+*both* machines away is what defeated it: the host stops simulating those NPCs,
+so they offline and simply never come back, and the peer's mirror set is replaced
+by the destination's NPCs rather than re-forming. The mirror set is host-driven,
+so the return leg needs the **host** to leave NPCs and come back to them while
+the peer stays connected — or, simpler and stronger, **kill a mirrored NPC**
+(that fires `EntityReleased`, the path the teleports never produced at all). This
+is now the one open item for stage 2, and it is the same hazard stage 4 must
+solve, so it can also ride the stage 3 gate rather than blocking here.
+
 ### 5.0.1 Stage 0 gate record (2026-07-31, 2 machines, 1 session, 2 levels)
 
 Host + Peer 1, both on the 01:10 build (exe timestamps compared; Peer 2 is two
@@ -358,13 +486,17 @@ and 0 stack traces on both machines. One host-side Lua warning at the transition
 
 **Two things this run did NOT cover — do not treat them as passed:**
 
-1. **The mirror offline/online round-trip (§7 item 5).** Zero mirror teardowns
-   occurred in the entire session — no release/offline lines at all, and zero
-   re-spawned host ids. The teleport produced 4 *new* mirrors, not a
-   release-and-respawn of existing ones (a repeat online edge for a live mirror
-   returns before the probe by design, so it correctly measures nothing). This
-   moves to the **stage 2 gate** with an explicit step: kill an NPC the peer has
-   mirrored, or drive a mirror out of the host's simulation bubble and back.
+1. **The mirror offline/online round-trip (§7 item 5) — half exercised.**
+   *(Corrected: an earlier version of this record said "zero teardowns occurred".
+   That was wrong — it rested on a grep for `ENTITY_RELEASED`/`ENTITY_OFFLINE`,
+   but `xrr_teardown_mirror` logs the tags `EntityReleased` / `EntityOffline`,
+   which that pattern cannot match.)* The teleport **did** tear mirrors down: 9
+   `EntityOffline` (1 at 01:13:37, 8 at 01:13:57), 0 `EntityReleased`. What did
+   **not** happen is the return leg — **zero host ids were re-spawned in either
+   segment**, so no mirror ever came back online at an id it had previously held.
+   That return leg is the half that matters for adoption, and it is untested.
+   Moves to the **stage 2 gate** with an explicit step: after the mirrors offline,
+   go back and stand among them until they re-online, and/or kill a mirrored NPC.
 2. **A real peer avatar (class C).** `avatar free = 0` — the only avatar entry
    was the host's own actor. A second peer's avatar is host-minted at runtime, so
    structurally it is class B, but that is an inference and needs a third machine
@@ -418,6 +550,16 @@ and 0 stack traces on both machines. One host-side Lua warning at the transition
    after Wave 5. Not a blocker; worth stating so the pool is not assumed empty.
 7. **`XrrMirrors():Remove`** has zero script callers in any of the three override
    layers. Deletable now, independently of this wave.
+8. **Shadow NPCs — an opportunity with a catch** (found by the stage 2 gate,
+   §5.2.1). `xrr_create_shadow_npc` fresh-mints a peer-local id for a host
+   creature and keys it in `_G.xrr_shadow_dedup`. Under adoption a shadow could
+   take its host id instead, which would delete that Lua table outright. **The
+   catch**: a shadow exists precisely for a target that has no mirror, and the
+   resolver chain is "mirror → … → shadow". If the NPC later comes online, the
+   mirror wants that same id and the shadow is holding it — so shadow adoption
+   only works together with releasing the shadow when its mirror arrives. That
+   is a real design step, not a free win; scope it as its own small stage after
+   stage 5, and measure first (**8 shadows per world entry** in this session).
 
 ---
 

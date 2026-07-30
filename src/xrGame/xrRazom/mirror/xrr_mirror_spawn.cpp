@@ -138,23 +138,48 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 }
             }
 
-            // Wave 5 stage 0: would this mirror have been able to adopt
-            // entry.host_id? Probe only — nothing here adopts and the mint below
-            // is unchanged. Placed after the release/dead guards so it measures
-            // the spawns that actually happen, and it covers the avatar branch
-            // too (the flag splits the census).
-            // See docs/plans/xrr_wave5_creature_adoption.md §1.
+            // Wave 5 stage 0: classify whatever holds entry.host_id, so a
+            // fallback below says WHY and not just that it happened. Placed
+            // after the release/dead guards so it measures the spawns that
+            // actually happen, and it covers the avatar branch too (the flag
+            // splits the census).
+            //
+            // It re-tests the id the adopt below is about to test, and that
+            // redundancy is deliberate: one free-list scan per mirror spawn is
+            // nothing, and keeping the instrument unchanged across the commit
+            // that changes the measured quantity is what makes the stage 2 gate
+            // a clean before/after. Stage 5 removes it with the maps.
             xrr::idspace::peer_probe_mirror_occupancy(
                 entry.host_id, entry.section.c_str(), entry.planner_state == 254);
 
+            // Wave 5 stage 2: NPC and monster mirrors take the host's id, so one
+            // creature reads as the same number on every machine.
+            //
+            // Avatars deliberately stay on the fresh mint until stage 3 gives the
+            // host's own actor a non-relative identity: it rides the wire as
+            // host_id 0, which is the PEER's own actor, so arming this branch now
+            // would book a guaranteed adopt fallback every world entry — in the
+            // very counter stage 5's map deletion gates on.
+            //
+            // Probing first is mandatory, not defensive: PerformIDgen on a taken
+            // id is an R_ASSERT CTD, not a failure code. xrr_adopt_host_id owns
+            // that probe (and the fallback tally and the divergence alarm), so
+            // creatures share one authority with items rather than growing a
+            // second. On refusal this is today's path exactly — a pool-drawn id —
+            // plus a loud line naming the occupant.
+            const u16 adopt = (entry.planner_state != 254)
+                                  ? xrr_adopt_host_id(entry.host_id, entry.section.c_str())
+                                  : u16(-1);
+
             // Wave 6 stage 0 (A5): tag id draws by spawn class (avatar vs NPC
             // mirror) so lease-grant collisions can be attributed to their source.
+            // An adopted mirror draws NOTHING here — that is the stage 2 signal.
             xrr::idspace::peer_begin_draw_trace(entry.planner_state == 254
                                                     ? "avatar-mirror-spawn"
                                                     : "npc-mirror-spawn");
 
             Fvector pos{ entry.x, entry.y, entry.z };
-            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true);
+            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
             if (!se)
             {
                 xrr::idspace::peer_end_draw_trace();
