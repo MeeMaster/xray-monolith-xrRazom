@@ -219,7 +219,7 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    const u16 adopt = xrr_adopt_host_id(host_id, section);   // Wave 1 shared ID
+    const u16 adopt = xrr_adopt_host_id(host_id, section);
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
     if (!se) return;
 
@@ -234,8 +234,8 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     // join auth + runtime WORLD_OBJECT_SPAWN every session; a saved copy
     // resurrects as an untracked ghost prop.
     //
-    // Wave 4: this flag is also the peer-side "is a mirror" answer the auth walk
-    // reads (reconcile_world_objects pass 1) — identity all.spawn statics keep
+    // This flag is also the peer-side "is a mirror" answer the auth walk reads
+    // (reconcile_world_objects pass 1) — identity all.spawn statics keep
     // flCanSave TRUE, every mirror minted here clears it.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
@@ -393,10 +393,9 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     xrr_copy_strview(sec_buf, section);
     xrr_copy_strview(vis_buf, visual);
 
-    // Wave 4: the recycled-id staleness guard that stood here asked exactly what
-    // try_link_existing_world_object asks — is there a local entity for this host
-    // id, does it still wear the wire section — only through a map row instead of
-    // the registry. Under identity they are the same entity, so one check does.
+    // try_link_existing_world_object already checks whether a local entity for
+    // this host id exists and still wears the wire section — the same real
+    // object under identity, so no separate staleness guard is needed here.
     if (try_link_existing_world_object(host_id, sec_buf)) return;
 
     spawn_world_object(host_id, sec_buf, vis_buf, {x, y, z}, quat, lvid, gvid);
@@ -414,17 +413,11 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    // Wave 4: the mapped and unmapped paths were the same path — both looked up
-    // one local entity and released it — and identity settles how to name it.
-    // The merge takes the STRICTER half deliberately: the section fingerprint is
-    // now REQUIRED, where the mapped path used to release without one.
-    //
-    // That is protocol note 13's guarantee ("peer releases only a section-matched
-    // local SE"), and the map row was the only other evidence of identity there
-    // was. With it gone the fingerprint is the whole proof, so a remove that
-    // carries no section — emitted defensively when the host's SE is already gone
-    // — now does nothing instead of releasing on a bare id. The join auth and the
-    // container reconcile clean up anything that leaves behind.
+    // The section fingerprint is REQUIRED for a release — protocol note 13's
+    // guarantee ("peer releases only a section-matched local SE"). A remove
+    // that carries no section — emitted defensively when the host's SE is
+    // already gone — does nothing instead of releasing on a bare id; the join
+    // auth and the container reconcile clean up anything that leaves behind.
     if (!g_pGameLevel || !sec_buf[0]) return;
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_id), true);
     if (!se) return;
@@ -577,13 +570,10 @@ static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
     // Skip any entry that is a runtime mirror — a WORLD_OBJECT_SPAWN that landed
     // during the join window, which the host's auth snapshot predates and so
     // cannot list. Releasing those is the mass-release hazard this pass has to
-    // avoid, and it is the REAL reason the skip exists: the id argument the old
-    // comment gave ("its local_id is NOT a host_id") stopped being true at
-    // Wave 1, but the join-window race did not.
+    // avoid.
     //
-    // Wave 4 discriminator: every mirror spawn_world_object mints clears the SE's
-    // flCanSave (:236), and identity all.spawn statics keep it TRUE. That is the
-    // same fact the map row carried, read from the entity instead of a side table.
+    // Discriminator: every mirror spawn_world_object mints clears the SE's
+    // flCanSave, and identity all.spawn statics keep it TRUE.
     xr_vector<u16> to_release;
     u32 identity_links = 0;
     {
@@ -618,9 +608,9 @@ static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
                 continue;
             }
 
-            // Identity link (host_id == local_id) — structural since Wave 1, so
-            // nothing is recorded; the counter still reports how much of the
-            // host's set the peer already had.
+            // Identity link (host_id == local_id) is structural — nothing is
+            // recorded; the counter still reports how much of the host's set
+            // the peer already had.
             ++identity_links;
         }
     }
@@ -636,9 +626,9 @@ static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
     u32 skipped_unsafe = 0;
     for (const AuthEntry& e : host_entries)
     {
-        // One presence test, not two: the map row this used to check was written
-        // by the identity link above and by spawn_world_object, both of which put
-        // the entity at host_id — which is exactly what the registry probe finds.
+        // One presence test, not two: identity-linked and mirrored entities both
+        // live at host_id, so the registry probe alone tells us the entry is
+        // already handled.
         CSE_Abstract* probe = alife_c->objects().object(static_cast<u16>(e.host_id), true);
         if (probe) continue;  // identity-linked, mirrored, or released above
 

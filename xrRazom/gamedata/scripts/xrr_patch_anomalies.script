@@ -4,8 +4,8 @@
 -- and after each emission. Dynamic anomalies key on position (deterministic).
 
 -- host alife id -> local alife id (peer-side). Equal whenever adoption held,
--- which is the normal case since proto 64; a differing entry means the probe
--- failed and xrr_mirror_map carries the same translation C++-side.
+-- which is the normal case; a differing entry means the probe failed and
+-- xrr_mirror_map carries the same translation C++-side.
 local dyn_host_to_local = {}
 local dyn_ano_pending = {} -- deferred enable/disable: {id=, enabled=}
 
@@ -51,11 +51,8 @@ local function collect_anomaly_zone_states()
             if se then
                 local p = se.position
                 dyn_count = dyn_count + 1
-                -- Shared id (proto 64). Dynamic anomalies were the last channel
-                -- matching on position instead of identity, and the only one on
-                -- a peer that minted a PERSISTENT world entity from its own
-                -- generator (lease-pool draw) — which the host then freed and
-                -- re-used on the next world entry. See on_dyn_anomaly.
+                -- Shared id: needed for identity-keyed adoption on the peer —
+                -- see on_dyn_anomaly.
                 n = n + 1; result[n] = id
                 n = n + 1; result[n] = se:section_name()
                 n = n + 1; result[n] = p.x
@@ -206,18 +203,14 @@ local function adopt_dyn_state(local_id, enabled)
     queue_dyn_state(local_id, enabled)
 end
 
--- Identity-keyed since proto 64. The host names the zone by its own id and the
--- peer holds that same id (adopted at spawn), so matching is exact instead of a
--- rounded position string — which also retires the rescan/claim/dedup pass that
--- existed only because position was a lossy key.
---
--- Why identity matters here beyond tidiness: this was the ONE channel where a
--- peer minted a PERSISTENT world entity from its own generator. That id came
--- out of the lease pool, the host never learned it was consumed, and the next
--- world entry freed the whole lease and re-used the number — so the host's
--- fresh mints landed on ids the peer still had zones at (measured 5 adopt
--- fallbacks + 179 refused lease ids in one session, 2026-07-27). Adopting the
--- host id removes the local mint entirely.
+-- Identity-keyed: the host names the zone by its own id and the peer holds that
+-- same id (adopted at spawn), so matching is exact instead of a rounded
+-- position string — this also retires the rescan/claim/dedup pass that existed
+-- only because position was a lossy key. This was the one channel where a peer
+-- minted a persistent world entity from its own generator: the host never
+-- learned the id was consumed, and the next world entry freed and re-used it,
+-- so the host's fresh mints could land on ids the peer still had zones at.
+-- Adopting the host id removes the local mint entirely.
 local function on_dyn_anomaly(host_id, section, x, y, z, lvid, gvid, enabled)
     if XrrIsHost() then return end
     if not host_id or host_id == 0 then return end

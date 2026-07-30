@@ -88,16 +88,8 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
 
-    // Shared id (Stage 3, §2). Our own object id IS the shared id: trivially on
-    // the host, and on a peer for every adopted mirror and every item the peer
-    // holds under a host-minted id.
-    //
-    // Wave 4 deleted the one exception. A fallback mint has no host id, and with
-    // the map gone nothing remembers that — so this now names a local id the host
-    // cannot resolve, and the intent is refused loudly at the far end instead of
-    // being pre-emptively withheld as 0xFFFF here. Flying grenades are the only
-    // surviving translation and are never inventory items, so the grenade link
-    // cannot be met on this path.
+    // Shared id (§2): our own object id IS the shared id, on host and peer
+    // alike (peer mirrors/host-minted items adopt the host's id at spawn).
     s.item_id = static_cast<u16>(go.ID());
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))

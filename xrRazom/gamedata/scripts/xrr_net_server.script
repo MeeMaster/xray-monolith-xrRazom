@@ -144,11 +144,11 @@ function OnEntityDespawnRequest(server_id)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if not se then return end
-    -- Class gate (wave 6 stage 6): the request names a bare id, and the legit
-    -- senders only ever name items a peer holds/consumes or props it deployed
-    -- (tent/sleepbag/workshop ingredients). A creature or a player avatar
-    -- arriving here is a bug or a stale id — releasing it would kill an NPC or
-    -- a player's representation, so refuse loudly instead.
+    -- Class gate: the request names a bare id, and legit senders only ever name
+    -- items a peer holds/consumes or props it deployed (tent/sleepbag/workshop
+    -- ingredients). A creature or a player avatar arriving here is a bug or a
+    -- stale id — releasing it would kill an NPC or a player's representation,
+    -- so refuse loudly instead.
     local cls = se:clsid()
     if IsStalker(nil, cls) or IsMonster(nil, cls) then
         printf("![xrRazom] despawn request refused: id=%s (%s) is a creature", server_id, se:section_name())
@@ -387,7 +387,7 @@ function xrr_host_on_container_detach(item_id, typ)
 end
 
 -- ============================================================
--- CONTAINER-ITEM DISASSEMBLY (wave 6 stage 6 commit 4c, plan section 5/B)
+-- CONTAINER-ITEM DISASSEMBLY (docs/plans/xrr_wave6_reparent_verb.md §5/B)
 -- ============================================================
 -- Host executor for a peer's forwarded disassembly. Bypasses
 -- item_parts.func_disassembly on purpose: its Alt-warning gate reads the
@@ -429,9 +429,9 @@ local function install_disassembly_suppression()
     -- animation AND then waited for the round trip + timer. Forcing the read
     -- to false inside the window makes the host disassemble with delay 0 —
     -- the item's REMOVE and the parts' creation facts reach the peer within
-    -- ~RTT while its animation still plays as flavor (user-requested reorder,
-    -- 4c gate run 3). Collateral (same class as the news suppression): the
-    -- host's OWN disassembly inside the window spawns its parts instantly.
+    -- ~RTT while its animation still plays as flavor. Collateral (same class
+    -- as the news suppression): the host's OWN disassembly inside the window
+    -- spawns its parts instantly.
     local orig_anim = actor_effects.is_animations_on
     actor_effects.is_animations_on = function(...)
         if time_global() < dis_suppress_until then return false end

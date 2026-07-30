@@ -86,46 +86,29 @@ static u32 pop_world_item_exclude(u16 item_id)
 }
 
 // ── Authoritative-consume arm (Wave 6 stage 8a) ─────────────────────────────
-// The host's quest machinery destroys turn-in items wherever they are, and under
-// shared ids "wherever" includes a peer's own inventory. That is the one holder
-// class ITEM_REMOVE(DESTROY) refuses on purpose (duty 7 — see the receiver in
-// xrr_handle_item_remove: a peer's own inventory is peer-authoritative and must
-// not be edited by a fact it did not originate). Marking the id here upgrades
-// that single removal to XRR_ITEM_REMOVE_CONSUME, which the owner does obey —
-// the same carve-out §7.14 gave xrr_move_item's host-stated gifts, for the same
-// reason: obeying the authority is not prediction.
+// The host's quest machinery destroys turn-in items wherever they are, including
+// a peer's own inventory — the one holder class ITEM_REMOVE(DESTROY) refuses on
+// purpose (duty 7, see xrr_handle_item_remove). Arming this window upgrades that
+// single removal to XRR_ITEM_REMOVE_CONSUME, which the owner does obey (the same
+// carve-out §7.14 gave host-stated gifts: obeying the authority is not prediction).
 //
-// ⚠ SAFETY — this is the sharp edge of stage 8. A removal the owner cannot
-// refuse destroys a player's item with no recourse, so the exact invariants
-// matter. They are:
+// It is a WINDOW, not a per-id mark: most quest families remove by id through
+// vanilla's own Lua (recover_mutant_data_unset, cleanup_recover_item_on_corpse,
+// xr_effects.remove_quest_item, the chimera-scan cleanup), so xrRazom never
+// learns the id in advance — only WHEN (the host's on_complete replay).
+//
+// ⚠ SAFETY invariants — a removal the owner cannot refuse destroys a player's
+// item with no recourse:
 //   1. HOST ONLY — xrr_arm_quest_consume_window is a no-op off the host.
-//   2. AVATAR-PARENTED ONLY — removal_cause_for upgrades nothing else. The
-//      host's own actor, containers, corpses and live NPCs keep DESTROY, so the
-//      blast radius is "items belonging to peers", never "items".
-//   3. TIME-BOUNDED and self-closing — CONSUME_WINDOW_MS, no close() call, so a
-//      throw inside the host's pcall'd on_complete cannot latch it open.
-//   4. TWO arming sites, both deliberate: the Lua task_callback wrap (around the
-//      on_complete replay) and xrr_consume_party_section (for callers that are
-//      not a task completion — the agr_u handover, delivery on_cancel).
-// A third arming site, or a widening of (2), re-opens exactly the hazard duty 7
-// was written to close. Do not add one without re-reading §7.22.5.
-//
-// It is a WINDOW, not a per-id mark, and that is forced by where the removals
-// come from. Most of the quest families remove by id through vanilla's own Lua
-// (recover_mutant_data_unset, cleanup_recover_item_on_corpse,
-// xr_effects.remove_quest_item, the chimera-scan cleanup): xrRazom never sees
-// those ids and cannot mark them in advance. What it does know is WHEN — the
-// host's on_complete replay — so the host opens a window around that and every
-// destroy of an AVATAR-HELD item inside it is, by construction, the quest
-// machinery consuming a turn-in item.
-//
-// Two things keep the window narrow enough to be safe:
-//   * the parent test — only an item inside a peer avatar can be upgraded. The
-//     host's own actor, containers, corpses and live NPCs are untouched, so the
-//     blast radius is "items belonging to peers", not "items".
-//   * the TTL — it self-closes. There is deliberately no close() call: the host
-//     runs _orig_task_callback inside a pcall, and an effect that throws must not
-//     be able to leave the window latched open.
+//   2. AVATAR-PARENTED ONLY (removal_cause_for) — the host's own actor,
+//      containers, corpses and live NPCs keep DESTROY.
+//   3. TIME-BOUNDED, self-closing (CONSUME_WINDOW_MS) — no close() call, so a
+//      throw inside the host's pcall'd on_complete can't latch it open.
+//   4. Exactly TWO arming sites: the Lua task_callback wrap (around the
+//      on_complete replay) and xrr_consume_party_section (agr_u handover,
+//      delivery on_cancel).
+// A third site, or a widening of (2), re-opens the hazard duty 7 closed —
+// don't add one without re-reading §7.22.5.
 static u32 s_consume_window_until = 0;
 static constexpr u32 CONSUME_WINDOW_MS = 2000;
 
@@ -176,8 +159,8 @@ static void reset_state_diag(const char* reason);
 // ── Parented ITEM_SPAWN queue (stage 5b) ────────────────────────────────────
 // An avatar-inventory fact can outrun the avatar mirror it targets: the join
 // dump rides right behind JOIN_WORLD_ITEMS while the mirror spawns from the
-// alife-online stream seconds later (measured ~16 s in the 5a gate). Facts
-// whose parent doesn't resolve yet are parked and retried each tick.
+// alife-online stream seconds later. Facts whose parent doesn't resolve yet
+// are parked and retried each tick.
 struct PendingParentedSpawn
 {
     XrrItemSnapshot snap;
@@ -261,8 +244,8 @@ static u32 s_pd_mismatch        = 0;
 // Cause split (Wave 6 stage 0). enq_ours = the detach was OUR OWN GE_DESTROY
 // cascade, i.e. this queue is chasing churn xrRazom created and can delete;
 // enq_ext = something else detached it (the corpse's re-enabled brain is the
-// leading candidate) and the queue is doing real work. The 2026-07-28 gate
-// could not tell these apart, and the two verdicts point at opposite fixes.
+// leading candidate) and the queue is doing real work — the two verdicts
+// point at opposite fixes.
 static u32 s_pd_enq_ours        = 0;
 static u32 s_pd_enq_ext         = 0;
 static u32 s_pd_rel_ours        = 0;
@@ -539,7 +522,7 @@ void xrr_world_items_update()
                     // Four outcomes, not three: `se == nullptr` with `se_any` live
                     // is the non-alife bolt, which the release decision skips —
                     // reading that as "re-parented" is exactly the mis-attribution
-                    // the registry-only census produced before 2026-07-27.
+                    // a registry-only census would produce.
                     const char* verdict = free_standing ? "RELEASE"
                                         : se           ? "kept (re-parented)"
                                         : se_any       ? "kept (not in the alife registry)"
@@ -848,10 +831,9 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
     if (!field_mask) return;
 
     // A state fact for an entity whose CREATION fact has not gone out yet would
-    // arrive at a peer that has no such entity and be refused — measured in the
-    // 5c gate as two refused mask=0x002 lines per unload (the spilled ammo box
-    // is born and stated in the same frame, and the creation emit is deferred
-    // one frame by design). The spawn carries these fields anyway.
+    // arrive at a peer that has no such entity and be refused (the spilled ammo
+    // box is born and stated in the same frame, and the creation emit is
+    // deferred one frame by design). The spawn carries these fields anyway.
     for (const auto& c : s_pending_creations)
         if (c.item_id == item_id) return;
 
@@ -1112,9 +1094,8 @@ static void drain_pending_creations()
         // An offline parent is offline on every peer too — see the census note.
         // But "not online YET" is not "offline": a holder's own spawn_supplies
         // creates its gear from inside the holder's spawn, one or more frames
-        // before the holder's CObject exists (measured in the 5c E-run: the
-        // joining peer's avatar dropped its device_pda exactly this way). Give
-        // the parent a bounded window to materialise before writing the fact off.
+        // before the holder's CObject exists. Give the parent a bounded window
+        // to materialise before writing the fact off.
         CObject* pobj = Level().Objects.net_Find(r->parent_id);
         if (!pobj)
         {
@@ -1176,7 +1157,7 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
 
     // Same cascade guard the destroy hook uses: a holder being torn down takes
     // its children with it on every machine, and one REMOVE per child would
-    // race that teardown (5b measured 211 of them on a disconnect).
+    // race that teardown.
     CObject* pobj = Level().Objects.net_Find(parent_id);
     const bool parent_dying = xrr_release_in_flight(parent_id)
                            || (pobj && pobj->getDestroy());
@@ -1245,7 +1226,7 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
     // bolt is a real, lootable corpse item with a server entity but no
     // registry row. While the relay existed it covered bolt takes; now this
     // seam is the only voice, and the registry-only lookup would silently
-    // skip exactly that class (the traced bandit-63788 lesson).
+    // skip exactly that class.
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || se->ID_Parent != u16(-1)) return;
     if (!smart_cast<CSE_ALifeItem*>(se)) return;
@@ -1314,9 +1295,8 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
 
     // Every arm keys on parent_at_destroy, NOT the entity's ID_Parent: the
     // engine rejected the item from its holder just before this hook, so the
-    // SE always reads free-standing here — stage 5b's gate measured a
-    // disconnect cascade broadcasting one REMOVE per held item (211) through
-    // the free-standing arm because of exactly that.
+    // SE always reads free-standing here, and reading ID_Parent instead would
+    // route every held-item destroy through the free-standing arm.
     CSE_Abstract* se = alife->objects().object(item_id, true);
     if (parent_at_destroy == u16(-1))
     {
@@ -1330,26 +1310,20 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
              && (parent_is_player(parent_at_destroy)
                  || parent_is_container(parent_at_destroy)))
     {
-        // An item destroyed INSIDE a player (consume, craft, disassemble,
-        // ITEM_INTENT REMOVE) or inside a box / corpse. Peers hold live copies
-        // of both classes.
+        // An item destroyed inside a player, or inside a box/corpse — peers
+        // hold live copies of both classes, and (since 5c retired the
+        // whole-container push) nothing else reports a box's item destroys.
+        // §3.4's section swap made this visible: detaching a weapon's
+        // menu_scope clones it at a new id and destroys the old one, and
+        // without this the pre-swap weapon stayed on other machines as a
+        // ghost. Live NPCs stay out — stage 6 owns that inventory.
         //
-        // Stage 5c widened this from players to containers. 5b's reasoning —
-        // "NPC/corpse/box parents are reconciled by their own pushes" — was
-        // true while a whole-container push existed; 5c retired the box one, so
-        // for a box nothing else can say the item is gone. The class that made
-        // this visible is §3.4's section swap: detaching a menu_scope CLONES
-        // the weapon at a new id and destroys the old one, and without this the
-        // pre-swap weapon stayed on every other machine as a ghost (measured
-        // in-game, 5c gate). Live NPCs stay out — their inventory is stage 6's,
-        // exactly as the creation seam's deliverable set has it.
-        //
-        // Avatar TEARDOWN is excluded: a disconnect / rejoin destroys the
-        // avatar with its whole inventory in one recursive cascade, while
-        // ENTITY_RELEASED already tears the mirror down on every peer WITH its
+        // Avatar TEARDOWN is excluded: a disconnect/rejoin destroys the avatar
+        // with its whole inventory in one recursive cascade, while
+        // ENTITY_RELEASED already tears the mirror down on every peer with its
         // children. The avatar's own release is in flight during that cascade
-        // (release_peer_proxy → xrr_release_entity → the child recursion runs
-        // inside the same Process_event_destroy call), so that is the
+        // (release_peer_proxy → xrr_release_entity → child recursion runs
+        // inside the same Process_event_destroy call) — that's the
         // discriminator; getDestroy covers the tail of the same cascade.
         CObject* pobj = Level().Objects.net_Find(parent_at_destroy);
         const bool parent_dying = xrr_release_in_flight(parent_at_destroy)
@@ -1507,12 +1481,11 @@ void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid)
         total, static_cast<u32>(players.size()), joiner_netid);
 }
 
-// Stage 5c deleted the post-materialization broadcast that used to live here.
-// Materialization creates every gear entity through xrr_spawn_item_with_snapshot,
-// i.e. through both creation seams — so each item now announces itself once,
-// with the owner excluded, and a second bulk would only re-tell what the seam
-// already said. The JOIN dump above stays: it covers items that existed BEFORE
-// the peer joined, which no seam in this session ever fired for.
+// Every gear entity is created through xrr_spawn_item_with_snapshot, i.e.
+// through one of the two creation seams — so each item announces itself once
+// (owner excluded), and a post-join broadcast here would only re-tell what the
+// seam already said. The JOIN dump above stays: it covers items that existed
+// BEFORE the peer joined, which no seam in this session ever fired for.
 
 // ── Peer-side handlers ──────────────────────────────────────────────────────
 
@@ -1540,13 +1513,11 @@ static u16 spawn_ground_item(const XrrItemSnapshot& snap,
     // lootable, the host simply cannot name it; xrr_adopt_host_id logs it.
     const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
 
-    // Stage 6 commit 3 deleted this function's own CSE bake in favour of the
-    // shared one. A world parent (0xffff) takes its offline branch, i.e. the
-    // identical alife->spawn_item call this used to make — and the shared bake
-    // maps the ammo fields by CLASS: ammo_count for a box, ammo_elapsed for a
-    // weapon magazine. The hand-rolled copy wrote ammo_elapsed into both, so a
-    // dropped ammo box's CSE was born with a count of 0 and only the post-online
-    // apply_to repaired it.
+    // The shared bake maps the ammo fields by CLASS: ammo_count for a box,
+    // ammo_elapsed for a weapon magazine. A hand-rolled bake that writes
+    // ammo_elapsed into both fields births a dropped ammo box's CSE with a
+    // count of 0, repaired only by the later apply_to — so this must stay on
+    // the shared helper, not a local one.
     //
     // gl_grenades and remaining_uses are deliberately not baked (matching the
     // shared spawn): they have no honest CSE representation here, and a ground
@@ -1581,12 +1552,6 @@ static u16 spawn_ground_item(const XrrItemSnapshot& snap,
             s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, Device.dwFrame });
         }
     }
-
-    // Wave 6 stage 1 deleted the `source_npc_id` -> release_weapon arm that sat
-    // here. It was inert (move_to_dead erases m_weapons first; measured zero
-    // firings from this arm across three sessions) and it was a hazard:
-    // release_weapon GE_DESTROYs whatever the entry names with no parent check,
-    // so a LIVE mirror reaching it would kill an entity the host still owns.
 
     return static_cast<u16>(se->ID);
 }
@@ -1679,13 +1644,11 @@ static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
         // its own). On refusal it changes nothing, so we degrade to pre-stage-1
         // behaviour. Then fall through and apply the host's state as usual.
         //
-        // ⚠ First reachable in stage 5a (never ran before it — 420 calls,
-        // PARENTED=0, measured 2026-07-28): the pickup used to arrive as
-        // WORLD_ITEM_REMOVE and clear the peer's copy before the SPAWN, so the
-        // precondition could not occur. ITEM_MOVE keeps the copy parented
+        // ⚠ First reachable in stage 5a: the pickup used to arrive as
+        // WORLD_ITEM_REMOVE and clear the peer's copy before the SPAWN, so
+        // this precondition could not occur. ITEM_MOVE keeps the copy parented
         // (typically inside a player avatar mirror), and a host drop then
-        // lands exactly here. Stage 5's gate is this arm's first real test —
-        // §7.3 of xrr_wave6_reparent_verb.md.
+        // lands exactly here. See §7.3 of xrr_wave6_reparent_verb.md.
         if (!move_to) { ++s1_no_placement; return false; }  // join bulk — see the caller
         if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid,
                            /*host_stated=*/true))
@@ -1740,11 +1703,12 @@ static u16 resolve_fact_parent(u16 parent_host)
     CObject* o = Level().Objects.net_Find(local);
     if (!o || o->getDestroy()) return u16(-1);
 
-    // The identity arm is a GUESS at this peer's id space (host and peer runtime
-    // pools recycle independently — the stale-corpse recycle measured in the 5b
-    // gate is this class). A registry hit names the entity; a guess only counts
-    // if what wears the id can actually hold an item. Silent: the caller parks
-    // the fact and the expiry line names it once, instead of once per tick.
+    // The identity arm is a GUESS at this peer's id space: host and peer
+    // runtime pools recycle independently, so a stale corpse can wear this id
+    // on one machine and not the other. A registry hit names the entity; a
+    // guess only counts if what wears the id can actually hold an item.
+    // Silent: the caller parks the fact and the expiry line names it once,
+    // instead of once per tick.
     if (!from_registry
         && !smart_cast<CInventoryBox*>(o) && !smart_cast<CEntityAlive*>(o))
         return u16(-1);
@@ -1759,10 +1723,10 @@ static u16 resolve_fact_parent(u16 parent_host)
 }
 
 // Peer: a fact changed what is inside a container. NOTHING else re-reads an
-// OPEN container UI — the delta/detach paths have always scheduled this refresh
-// and the fact paths did not, which is the whole "reopen heals" class the 5c
-// gate hit: the entity really was created/mutated locally, the panel just kept
-// drawing the list it built when the player opened it.
+// OPEN container UI — the delta/detach paths have always scheduled this
+// refresh and the fact paths did not, which is the "reopen heals" class: the
+// entity really was created/mutated locally, the panel just kept drawing the
+// list it built when the player opened it.
 static void refresh_if_container(u16 local_id)
 {
     if (local_id == u16(-1) || !g_pGameLevel) return;
@@ -1925,25 +1889,17 @@ void xrr_handle_item_move(XrrReader& rd)
     if (!cur)
         return;
 
-    // NO "already true" shortcut here, and the reason is a measured bug.
+    // NO "already true" shortcut here. `new_parent` is a HOST id; `cur->ID_Parent`
+    // is a LOCAL one — comparing them raw is identity-first resolution, which
+    // the verb refuses on purpose: is_player_dummy(0) is true on a peer (the
+    // host player's avatar registers at host id 0), and 0 is also this peer's
+    // own actor id. The two must never be aliased, or a gift to the host reads
+    // as "already true" against the giver's own actor and gets dropped — letting
+    // the giver keep an item it just gave away.
     //
-    // `new_parent` is a HOST id; `cur->ID_Parent` is a LOCAL one. Comparing them
-    // raw is identity-first resolution, which is exactly what the verb refuses
-    // to do — "is_player_dummy(0) is TRUE on a peer (the host player's avatar
-    // registers at host id 0) and 0 is ALSO this peer's own actor id. The two
-    // must never be aliased." A gift to the HOST arrives as dest 0, and on the
-    // giver the item is parented to its own actor, also 0: the fact read as
-    // "already true" and was dropped, so the giver kept the item it had just
-    // given away and could gift it a second time (measured 2026-07-29: ids
-    // 41374 and 41461 gifted to the host, then re-gifted 25 s later).
-    //
-    // Third machines were unaffected — their copy sits in the giver's avatar
-    // mirror, which is not id 0 — which is what made this look like a
-    // host-recipient bug rather than an aliasing one.
-    //
-    // The verb has the same test AFTER resolution (`cur_parent == want_parent`),
-    // where it is correct. That one is authoritative; this one only existed to
-    // spare its log line on the NPC-death burst, and that is now capped there.
+    // The verb's own post-resolution test (`cur_parent == want_parent`) is the
+    // authoritative one; this shortcut only ever existed to spare a log line on
+    // the NPC-death burst, which is capped there instead.
 
     // The container the item is LEAVING: if a peer has that panel open, the item
     // has to disappear from it now, not on reopen.
@@ -2069,12 +2025,10 @@ void xrr_handle_item_state(XrrReader& rd)
     bool parked  = false;
 
     // Not here YET is not the same as not ours. A parented ITEM_SPAWN waits in
-    // the retry queue until its holder's mirror exists (measured ~16 s after a
-    // join), and every state fact for that item in the meantime would be
-    // refused against an entity that does not exist — 62 and 49 refusals in one
-    // frame after the 5c gate's level transition, all of them for items whose
-    // spawn was still parked. Merge the fields into the parked fact instead, so
-    // the entity materialises with the newest state the host has stated.
+    // the retry queue until its holder's mirror exists, and every state fact
+    // for that item in the meantime would be refused against an entity that
+    // does not exist. Merge the fields into the parked fact instead, so the
+    // entity materialises with the newest state the host has stated.
     if (!applied)
     {
         for (auto& p : s_pending_parented)
@@ -2094,10 +2048,9 @@ void xrr_handle_item_state(XrrReader& rd)
     if (CSE_Abstract* changed = xrr_server_entity(host_item_id))
         refresh_if_container(changed->ID_Parent);
 
-    // A REFUSAL is always named. The cap exists for the applied stream (360 in
-    // one measured session, of which 40 printed), but the refusals are the half
-    // a gate reads — the 5c gate saw `refused=5` on one peer and had no way to
-    // learn which items they were.
+    // A REFUSAL is always named. The cap exists for the applied stream, but
+    // the refusals are the half a gate needs to read to learn which items were
+    // dropped and why.
     if (!applied || s_state_lines < XRR_STATE_MAX_LINES)
     {
         ++s_state_lines;
@@ -2248,12 +2201,10 @@ void xrr_handle_join_explosives_auth(XrrReader& rd)
         if (!se || se->ID_Parent != u16(-1)) continue;
         if (!smart_cast<CSE_ALifeItemExplosive*>(se)) continue;
         const u16 id = static_cast<u16>(se->ID);
-        // Wave 4: the mirror-skip that stood here is gone, and deliberately not
-        // replaced. It existed because a mirror's local id was a REMAP of a host
-        // id and so could never match host_set — under identity it matches on the
-        // very next line, which is the same answer by the shorter route. A
-        // mirror the host still has is in host_set and survives; one it no longer
-        // has SHOULD be released, which is this pass's whole job.
+        // Under identity, a mirror's local id equals its host id, so a mirror
+        // the host still has is already caught by host_set.count(id) above —
+        // no separate mirror-skip is needed; one the host no longer has SHOULD
+        // be released, which is this pass's whole job.
         if (host_set.count(id)) continue;
         to_release.push_back(id);
     }

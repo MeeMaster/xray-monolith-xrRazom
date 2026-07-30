@@ -927,10 +927,7 @@ void CInventory::UpdateDropItem(PIItem pIItem)
 		pIItem->SetDropManual(FALSE);
 		pIItem->DenyTrade();
 
-		// xrRazom (Wave 6 task 0): the emitting line for the DropManual detaches
-		// the peer-destroy queue records as cause=external. Role-keyed to match
-		// the AI cut in CAI_Stalker::shedule_Update; the local actor's own drops
-		// are legitimate and excluded. Should read ZERO once that cut lands.
+		// xrRazom: diagnostic instrumentation, see docs/plans/xrr_wave6_reparent_verb.md §7.2.
 		static u32 xrr_dm_lines = 0;
 		if (xrr_is_peer_session() && xrr_dm_lines < 60)
 		{

@@ -246,8 +246,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
         return true;
     }
-    // ALIFE_NPC_INVENTORY (0x40): retired Wave 6 stage 6 — the join NPC
-    // inventory rides CONTAINER_SNAPSHOT kind=Npc (xrr_rpc_npc_trade.cpp).
+    // ALIFE_NPC_INVENTORY (0x40): unused — join NPC inventory rides
+    // CONTAINER_SNAPSHOT kind=Npc (xrr_rpc_npc_trade.cpp) instead.
     case XrrMsgType::GRENADE_THROW:
     {
         u32        thrower_uid     = rd.r_u32();   // never-recycled identity of the thrower
@@ -379,13 +379,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             const float fy     = rd.r_f32();
             if (!rd.good()) break;   // truncated packet — don't replay zeroed entries
 
-            // Wave 4: identity, presence-checked — the `continue` is what keeps
-            // a path replay for an artefact this peer does not have from
-            // anchoring on whatever else wears that id. The g_pGameLevel test
-            // rides on the same `continue` rather than bailing out of the case:
-            // this bulk lands during the join, the reads above must still run to
-            // keep the stream aligned, and a no-level replay resolved nothing
-            // before either (the map was empty until spawns had happened).
+            // continue, not break: unmatched entries must still be consumed to
+            // keep the rest of the bulk read aligned.
             if (host_id > 0xFFFF) continue;
             const u16 local_id = static_cast<u16>(host_id);
             if (!g_pGameLevel || !Level().Objects.net_Find(local_id)) continue;

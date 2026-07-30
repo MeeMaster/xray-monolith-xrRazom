@@ -86,14 +86,11 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     // present — count 0 when there is none — so the bundle-presence test on the
     // reading side stays "are there bytes left".
     //
-    // It used to be sent from handle_client_ready. That is too late by a margin
-    // no ordering can close: measured 2026-07-27, a grant sent 28 ms BEFORE the
-    // peer's world went live still arrived 463 ms after it, and in that gap the
-    // peer minted 17 ids with an empty pool. With no pool its generator resumes
-    // at its bootstrap tail — exactly the block window the gear mint above draws
-    // from — so 5 of those 17 squatted ids the host had just handed out, and the
-    // adopt fell back. LOAD_LEVEL is the last message that lands before
-    // net_start2, which is where the peer reserves both batches.
+    // Must ship from here, not handle_client_ready: net_start2 is where the peer
+    // reserves both the lease and the gear-mint block, and a lease that hasn't
+    // arrived yet lets the peer's generator resume at its bootstrap tail and
+    // squat ids the host just handed out. LOAD_LEVEL is the last message
+    // guaranteed to land before net_start2.
     //
     // Not on the DETACH: that one is sent from the world the host is discarding,
     // whose generator is the wrong one to mint against — the same reason the

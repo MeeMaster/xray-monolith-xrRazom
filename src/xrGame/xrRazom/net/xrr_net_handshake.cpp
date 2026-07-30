@@ -10,11 +10,9 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-// Per-version history retired 2026-07-29 (git log -p on this constant has it).
-// Wave 6 stage 6 (the ITEM_INTENT fold + host-actor sentinel) changed the wire
-// WITHOUT a bump, on the user's call: this branch is unpublished and all dev
-// installs rebuild together — so exe-timestamp comparison across the installs
-// is the only stale-build guard until the next published bump.
+// Wave 6 stage 6 changed the wire without a bump: this branch is unpublished
+// and all dev installs rebuild together, so exe-timestamp comparison across
+// installs is the only stale-build guard until the next published bump.
 static constexpr u8 XRR_PROTOCOL_VERSION = 67;
 
 // Mod release version (semver-ish display string). Independent of
@@ -78,26 +76,16 @@ static u32 xrr_local_config_fingerprint()
 }
 
 // ── Spawn-file (world) fingerprint ───────────────────────────────────────────
-// The config fingerprint above covers merged pSettings; all.spawn is NOT in it,
-// and all.spawn is what BOTH machines build their ~18.7k static world from. That
-// build is never exchanged — id N means the same object on both only because the
-// two files are identical — so a divergent all.spawn is a silent, total identity
-// failure: every adopt falls back, the session plays on, and nothing says why
-// (measured shape: 1757 fallbacks in one session while everything "worked").
+// all.spawn isn't covered by the config fingerprint above, yet both machines
+// build their static world from it; a divergent file makes id N silently mean
+// a different object on each machine (every adopt falls back, unexplained).
+// Hashed from the spawn header (version + both GUIDs + counts), the same
+// fields CALifeSpawnRegistry::load already validates a save's GUID against.
 //
-// The engine already mints the exact token we need. The spawn header carries a
-// GUID generated when all.spawn was compiled, and the engine itself uses it for
-// this class of check — CALifeSpawnRegistry::load asserts a save's GUID against
-// it ("Saved game doesn't correspond to the spawn"). Hash it together with the
-// graph GUID and the counts.
-//
-// Read from the FILE, never from a loaded registry, so host and peer compute it
-// the same way: the peer is at the main menu when it sends HELLO and has no
-// alife at all. Only chunk 0 is read (a handful of bytes), then cached.
-//
-// Fails OPEN: an unreadable spawn file yields 0 and the host skips the check
-// with a loud log. This is a detector for a silent failure, not an entitlement
-// gate — a path quirk must not make the mod unplayable.
+// Read from the file, not a loaded registry, so the peer — at the main menu,
+// no alife yet — can compute it before sending HELLO. Fails open: an
+// unreadable file yields 0 and only disables the check (loud log); this is a
+// mismatch detector, not an entitlement gate.
 static u32 xrr_local_spawn_fingerprint()
 {
     static bool s_done = false;
@@ -125,13 +113,9 @@ static u32 xrr_local_spawn_fingerprint()
 
     if (IReader* chunk = file->open_chunk(0))
     {
-        // Read the header bytes DIRECTLY — deliberately not CALifeSpawnHeader
-        // ::load, whose first act is
-        //   R_ASSERT2(XRAI_CURRENT_VERSION == m_version, "'game.spawn' version mismatch!")
-        // and R_ASSERT is live in release. Borrowing that loader would CTD a
-        // peer whose all.spawn came from a different engine version — the exact
-        // case this check exists to handle gracefully. Read raw, let the version
-        // fall into the hash, and let the mismatch be an ordinary clean reject.
+        // Read raw, not via CALifeSpawnHeader::load — its version check is an
+        // R_ASSERT2 (live in release) that would CTD a peer on an older
+        // engine's all.spawn instead of failing the handshake cleanly.
         //
         // Layout (alife_spawn_registry_header.cpp): u32 version, xrGUID guid,
         // xrGUID graph_guid, u32 count, u32 level_count = 44 bytes.
@@ -218,11 +202,8 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
         return;
     }
-    // Separate reason from the config mismatch on purpose: the remedy differs.
-    // A config mismatch means "your mods differ"; this means the two all.spawn
-    // files differ, which no addon toggle fixes — it needs the same game build /
-    // spawn recompile. Zero on either side = the check is disabled (unreadable
-    // spawn file); say so rather than silently letting it pass unmentioned.
+    // Separate rejection reason from the config mismatch: the remedy differs —
+    // no addon toggle fixes a spawn-file divergence, it needs the same build.
     const u32 host_spawn = xrr_local_spawn_fingerprint();
     if (!spawn_hash || !host_spawn)
         Msg("![xrRazom] HELLO: world check SKIPPED (peer=%08x host=%08x — one side could not read all.spawn)",

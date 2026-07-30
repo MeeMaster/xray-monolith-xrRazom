@@ -221,19 +221,15 @@ local function chimera_section_for(task_id)
     return "chimera_scan_device"
 end
 
--- HOST: the quest-item sections of the families that remove BY ALIFE ID.
---
--- Those removals reach an avatar-held entity by themselves — until the id goes
--- stale. A peer rejoin re-mints its whole inventory (`gear mint: N shared ids`),
--- and `recover_mutant_data` / RIOC keep their `item_id` in a MODULE-LOCAL save
--- table rather than db.actor's pstor, so nothing can re-anchor it (§5/C). The
--- host then logs `item gone` and releases nothing, and before stage 8 the peer's
--- section-keyed strip was the only reason the item still disappeared —
--- measured in-game 2026-07-30, gate run 2.
---
--- So the sections join the party consume as an id-independent backstop. When the
--- by-id removal DID work, the entity is already gone and the consume simply
--- finds nothing; when it did not, this is what removes the peer's copy.
+-- HOST: the quest-item sections of the families that remove BY ALIFE ID. Those
+-- removals reach an avatar-held entity by themselves — until the id goes
+-- stale. A peer rejoin re-mints its whole inventory, and recover_mutant_data /
+-- RIOC keep their `item_id` in a MODULE-LOCAL save table rather than
+-- db.actor's pstor, so nothing can re-anchor it (§5/C); the host then logs
+-- `item gone` and releases nothing. These sections join the party consume as
+-- an id-independent backstop: when the by-id removal did work, the entity is
+-- already gone and the consume simply finds nothing; when it did not, this is
+-- what removes the peer's copy.
 local function quest_schema_sections(task_id)
     local out
     local function add(sec)
@@ -257,15 +253,13 @@ local function quest_schema_sections(task_id)
 end
 
 -- HOST: the sections a task's on_complete removes with `remove_item(sec:amt)`.
--- Returns { [sec] = amt } or nil.
---
--- This is the one removal family the host genuinely cannot reach on its own:
--- xr_effects.remove_item walks db.actor's inventory by section, so a copy parked
--- in a peer's avatar is invisible to it (the by-id families -- recover_mutant_data,
--- RIOC, remove_quest_item, chimera-scan -- resolve alife_object(id) with no parent
--- scoping and already reach the avatar's entity). Until stage 8 the peer
--- compensated by stripping locally on OnForcedTaskState; now the host consumes
--- the remainder from the party, so the parse moves here and the peer does nothing.
+-- Returns { [sec] = amt } or nil. This is the one removal family the host
+-- genuinely cannot reach on its own: xr_effects.remove_item walks db.actor's
+-- inventory by section, so a copy parked in a peer's avatar is invisible to it
+-- (the by-id families — recover_mutant_data, RIOC, remove_quest_item,
+-- chimera-scan — resolve alife_object(id) with no parent scoping and already
+-- reach the avatar's entity). The host consumes the remainder from the party
+-- here instead of the peer stripping locally.
 local function on_complete_remove_sections(task_id)
     local ini = task_manager.task_ini
     if not (ini and ini:section_exist(task_id)) then return nil end
@@ -734,12 +728,10 @@ function apply()
             -- Snapshot holdings BEFORE _orig_task_callback (host share = min(before,
             -- need)) rather than diffing after, since fetch_reward_and_remove defers
             -- its removal a frame; then consume the remainder from peers.
-            -- Stage 8b: the same arithmetic now covers BOTH host-unreachable
-            -- families. `pass` is the fetch schema; the on_complete
-            -- `remove_item(sec:amt)` sections join it because xr_effects.remove_item
-            -- is section-scoped to db.actor and cannot see a peer's copy either.
-            -- (Until stage 8 the peer stripped those locally on OnForcedTaskState;
-            -- that half is gone, so this is now the only thing removing them.)
+            -- The same arithmetic now covers BOTH host-unreachable families.
+            -- `pass` is the fetch schema; the on_complete `remove_item(sec:amt)`
+            -- sections join it because xr_effects.remove_item is
+            -- section-scoped to db.actor and cannot see a peer's copy either.
             local completing = (state == task.completed) and XrrIsHosted()
             local watch = completing and task_watch[id]
             local need_by_sec
@@ -776,7 +768,7 @@ function apply()
                 before = {}
                 for sec in pairs(need_by_sec) do before[sec] = get_personal_item_count(sec) end
             end
-            -- Stage 8: the by-id removal families (recover_mutant_data, RIOC,
+            -- The by-id removal families (recover_mutant_data, RIOC,
             -- remove_quest_item, chimera-scan) reach an item parked in a peer's
             -- avatar all by themselves — alife_object(id) has no parent scoping —
             -- but the OWNER refuses a plain DESTROY for something in its own
@@ -832,12 +824,12 @@ function apply()
         if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 2)
             if not XrrIsHost() then
-                -- Nothing is stripped locally: since stage 8 the HOST destroys
-                -- the turn-in items wherever they are — its own inventory, a
-                -- container, or this peer's — and states each removal as
-                -- ITEM_REMOVE(CONSUME). A local strip would race that, and
-                -- because it removed by SECTION it could eat a different (or an
-                -- extra) copy than the one the host picked.
+                -- Nothing is stripped locally: the HOST destroys the turn-in
+                -- items wherever they are — its own inventory, a container, or
+                -- this peer's — and states each removal as ITEM_REMOVE(CONSUME).
+                -- A local strip would race that, and because it removed by
+                -- SECTION it could eat a different (or an extra) copy than the
+                -- one the host picked.
                 self.task_info[task_id].on_complete = nil
             end
         end
@@ -1211,14 +1203,12 @@ function apply()
     --      silently: the `printe` guard only covers a missing var, and the var
     --      exists — only the item is elsewhere. Route the peer-carried case
     --      through the party consume, which destroys the host's entity for that
-    --      peer and states the removal as ITEM_REMOVE(CONSUME).
-    --
-    --      Deliberately NOT done by preferring var.item_1_id here, even though
-    --      the accept logic records it and every check path uses it: that would
-    --      need a second place able to arm the authoritative consume, and the
-    --      whole safety argument for that arm is that exactly one function does
-    --      it. Section-keyed is harmless here — a delivery package is unique
-    --      per task.
+    --      peer and states the removal as ITEM_REMOVE(CONSUME). Deliberately not
+    --      done by preferring var.item_1_id here, even though the accept logic
+    --      records it and every check path uses it: that would need a second
+    --      place able to arm the authoritative consume, and the whole safety
+    --      argument for that arm is that exactly one function does it.
+    --      Section-keyed is harmless here — a delivery package is unique per task.
     if xr_effects and xr_effects.remove_delivery_item then
         local _orig_rdi = xr_effects.remove_delivery_item
         xr_effects.remove_delivery_item = function(actor, npc, p)
@@ -1251,22 +1241,19 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_delivery(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_delivery(tsk, task_id) end
-            -- No id repair here (and none in the measure / fate wraps below).
-            -- reanchor_task_item used to re-point var.item_1_id at whatever
-            -- instance the host held, because a host→peer→host transfer used to
-            -- respawn the item under a new id. Shared ids ended that: a transfer
-            -- is a re-parent, the id survives, and while a peer carries it the
-            -- host holds the same entity at the same id inside the avatar — so
-            -- the lookup resolves and the repair had nothing to do.
-            --
-            -- The two ways an id CAN still go stale are both beyond its reach:
-            -- a peer rejoin re-mints the peer's whole inventory (gear ids are
-            -- session-scoped by design), and a section swap clones a weapon at
-            -- a new id. In neither case can a db.actor-scoped lookup see the
-            -- item — it is in the avatar, not the host's inventory — and if the
-            -- host happened to hold a DIFFERENT instance of the section it would
-            -- anchor the quest onto the wrong entity. The section-keyed team
-            -- pass below is the id-independent fallback for both.
+            -- No id repair here (and none in the measure / fate wraps below): a
+            -- host→peer→host transfer is a re-parent under shared ids, so the
+            -- id survives and while a peer carries it the host holds the same
+            -- entity at the same id inside the avatar — the lookup already
+            -- resolves. An id can still go stale in two ways beyond this
+            -- function's reach: a peer rejoin re-mints the peer's whole
+            -- inventory (gear ids are session-scoped by design), and a section
+            -- swap clones a weapon at a new id. In neither case can a
+            -- db.actor-scoped lookup see the item — it is in the avatar, not
+            -- the host's inventory — and if the host happened to hold a
+            -- DIFFERENT instance of the section, anchoring onto it would
+            -- target the wrong entity. The section-keyed team pass below is
+            -- the id-independent fallback for both.
             local prev_stage = tsk.stage
             local ret = _orig_delivery(tsk, task_id)
             if ret == "fail" then

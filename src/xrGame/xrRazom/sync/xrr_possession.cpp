@@ -628,10 +628,8 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (to_world)
         xrr_queue_world_item_fixup(local_id, *world_pos);
 
-    // Duty 6 (the N→N mirror_map row) is GONE with Wave 4, and its two consumers
-    // went with it: the world-item remove handler resolves the id directly now,
-    // and xrr_handle_join_explosives_auth's mirror-skip was deleted because an
-    // identity mirror matches the host's set on its own.
+    // Duty 6 (the N→N mirror_map row) died with the map in Wave 4 — nothing here
+    // needs it.
 
     Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
@@ -844,12 +842,10 @@ namespace
     xr_map<xr_string, u32> s_contended;   // channel → count
     u32                    s_contended_total{ 0 };
 
-    // ── Stage 5 MEASUREMENT (temporary, no behaviour change) ─────────────────
-    // The Stage 4 gate measured 3 identity losses at one transition but could
-    // not say WHO took the id, and that decides the fix: an occupant that is
-    // save-resident (spawn_id != -1, or present the instant the save finishes
-    // loading) cannot be avoided by reserving earlier, while a level-start
-    // runtime mint can. s_gear_taken_* separate exactly those two.
+    // Distinguishes WHO took the id: an occupant that is save-resident
+    // (spawn_id != -1, or present the instant the save finishes loading)
+    // cannot be avoided by reserving earlier, while a level-start runtime mint
+    // can. s_gear_taken_* separate exactly those two.
     u32 s_gear_taken_at_ready{ 0 };   // taken by CLIENT_READY (today's seam)
     u32 s_gear_taken_at_load { 0 };   // already taken the instant alife load returned
     u32 s_gear_probed_at_load{ 0 };
@@ -992,7 +988,7 @@ namespace
     // game-event queue a frame later — and a peer's PLAYER_ITEM_DROP and the
     // ITEM_INTENT REMOVE behind it are handled in the SAME dispatch drain. Asking
     // the client object made the REMOVE destroy the very entity the drop had just
-    // transferred to the ground (the item vanished host-side, 2026-07-26).
+    // transferred to the ground (the item vanished host-side).
     CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
     {
         if (!g_pGameLevel || avatar_id == u16(-1)) return nullptr;
@@ -1292,13 +1288,12 @@ void xrr_forget_gear_reservations()
 // the save; every recorded id is therefore free here by construction.
 //
 // It used to run at CLIENT_READY instead (xrr_reserve_recorded_gear_ids, still
-// called there as a no-op second chance). Measured across a 7-entry session:
-// 0 of 5278 recorded ids were taken at THIS seam, while 69 had been taken by
-// CLIENT_READY — the host's own level start mints into the free list in between,
-// and every one of those 69 cost an item its identity silently (the host re-keyed
-// its record and the peer was never told). Deferred-state seam #2: a reservation
-// belongs to one generator instance, so it has to be re-made the instant that
-// instance appears, not a join later.
+// called there as a no-op second chance) — but the host's own level-start
+// mints can take a recorded id before CLIENT_READY runs, costing that item's
+// identity silently (the host re-keyed its record and the peer was never
+// told). Deferred-state seam #2: a reservation belongs to one generator
+// instance, so it has to be re-made the instant that instance appears, not a
+// join later.
 void xrr_reserve_gear_ids_at_alife_load()
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1316,9 +1311,9 @@ void xrr_reserve_gear_ids_at_alife_load()
         // world being loaded (flush_pending_save_load_notify, a few statements
         // later at this same seam). The ids in the record describe the world we
         // just LEFT, so re-reserving them is work we immediately undo — and,
-        // worse, every one the loaded save happens to own was counted as an id
-        // collision, which is how a perfectly healthy save load reported
-        // "taken_at_load=2330" next to "not_materialised=0".
+        // worse, every one the loaded save happens to own would be counted as an
+        // id collision, making a perfectly healthy save load look like a wall
+        // of them.
         if (mgr->save_load_notify_pending(rec_kv.first))
         {
             Msg("[xrRazom][possess] gear ids: peer %llu is re-minting its bundle for the loaded "
@@ -1385,8 +1380,7 @@ void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
 // a quest reward. Those ids reach the host as ITEM_INTENT ADD and used to land
 // in PeerDb alone, so the avatar never held the item and the peer's freshly
 // de-scoped weapon could not be shown on any other machine: the avatar kept
-// whatever it was holding before (measured 2026-07-29, three firings across two
-// players — `weapon arm for avatar N (wpn_aek) found no inventory item`).
+// whatever it was holding before.
 //
 // The join already spawns the peer's WHOLE inventory into the avatar
 // (xrr_materialize_avatar_inventory), so this is not a new model — it is the
@@ -1422,10 +1416,8 @@ bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
     // no entity — indistinguishable, to the test below, from a squatted id.
     // The peer's restore sweep fires an ADD for every item it puts back and the
     // avatar object exists before the dump runs, so those ADDs land squarely in
-    // that gap: 13 of them, 39 ms and 27 ms ahead of the two materialises,
-    // measured 2026-07-29. Every one was created correctly a moment later
-    // (`0 not materialised` on both), so this is not identity loss and must not
-    // raise the alarm that means it.
+    // that gap. Each one is created correctly a moment later, so this is not
+    // identity loss and must not raise the alarm that means it.
     //
     // Keyed on the RESERVATION, not on xrr_avatar_gear_pending: that window is
     // armed by a successful promotion too, so gating on it would refuse the
@@ -1678,12 +1670,11 @@ u16 xrr_consume_party_section(pcstr section, u16 want)
         //
         // Skipping was the original rule and it was wrong: an instance bigger
         // than the remainder then fits nowhere, so NOTHING is taken and the task
-        // completes while the peer keeps the item — a free completion, measured
-        // in-game 2026-07-30 (a 5-use drug_coagulant against a 2-use remainder
-        // took 0). Over-consuming costs the player at most one instance's spare
-        // charges; under-consuming costs the quest its item. Vanilla itself
-        // over-collects and then hands back change (tasks_fetch.script:217-227);
-        // the change half is what needs the STATE relaxation, not this half.
+        // completes while the peer keeps the item — a free completion.
+        // Over-consuming costs the player at most one instance's spare charges;
+        // under-consuming costs the quest its item. Vanilla itself over-collects
+        // and then hands back change (tasks_fetch.script:217-227); the change
+        // half is what needs the STATE relaxation, not this half.
         if (taken + c.units > want)
             overshoot += (taken + c.units) - want;
 
@@ -1742,9 +1733,8 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
 {
     // SLOT / PLACE are the avatar's ONLY un-applied fields (see below) and they
     // are also the bulk of the traffic: the peer's post-restore equip sweep
-    // sends one per item — 476 of 492 mutates in a measured join. Skipping them
-    // here avoids a from_item + apply_to round trip per item at the heaviest
-    // moment of the join.
+    // sends one per item. Skipping them here avoids a from_item + apply_to round
+    // trip per item at the heaviest moment of the join.
     if (0 == (field_mask & ~u16(INV_F_SLOT | INV_F_PLACE))) return;
 
     CInventoryItem* itm = avatar_held_item(avatar_id, item_id);

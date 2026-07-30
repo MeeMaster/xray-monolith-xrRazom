@@ -27,19 +27,14 @@ CSE_Abstract* xrr_server_entity(u16 id);
 
 // Wave 6 stage 0 -- the cause discriminator for s_pending_peer_destroys.
 //
-// True when xrRazom ITSELF initiated a destroy for `id` on this frame or the
-// previous one. The peer-destroy queue is fed from Process_event_reject, which
-// records the item and its old parent but NOT who detached it -- and that is the
-// one thing the 2026-07-28 gate could not resolve. The 17 releases it measured
-// were all peer-side fallback-spawned mirror weapons ejected ~1 s after being
-// minted, with release_weapon firing for none of them; whether the detach came
-// from our own GE_DESTROY cascade or from the corpse's re-enabled brain
-// (move_to_dead erases the mirror registration, so xrr_is_mirror_npc goes false
-// and CAI_Stalker::Think resumes running brain().update()) decides whether that
-// churn is ours to delete or the engine's to work with.
+// True when xrRazom itself initiated a destroy for `id` on this frame or the
+// previous one. Process_event_reject records the item and its old parent but
+// not who detached it, so this distinguishes our own GE_DESTROY cascade from
+// the engine's (e.g. a corpse's re-enabled brain after move_to_dead clears the
+// mirror registration, letting CAI_Stalker::Think resume normally).
 //
-// Two frames, because on a peer the GE_* events are processed inline -- the
-// reject normally fires INSIDE xrr_release_entity -- but a deferred broadcast
-// can land a frame later. Bounded to two frames of ids by construction, so a
-// 1293-item surplus loop cannot grow it without bound.
+// Two frames because on a peer GE_* events are processed inline -- the reject
+// normally fires inside xrr_release_entity -- but a deferred broadcast can
+// land a frame later. Bounded to two frames of ids by construction, so a large
+// surplus-release burst cannot grow it without bound.
 bool xrr_release_in_flight(u16 id);

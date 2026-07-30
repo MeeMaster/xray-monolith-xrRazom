@@ -790,13 +790,9 @@ static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
 
 // HOST: distribute a turn-in's remaining consume across the party. The host has
 // already removed its own share; `count` is what is left to pull from the peers.
-//
-// Stage 8b: the decision was always host-authoritative — only the EXECUTION used
-// to travel, as a section-keyed PARTY_ITEM_CONSUME the peer carried out with a
-// raw local destroy. It no longer travels. The host destroys its own entities,
-// by id, and each removal reaches the owner as ITEM_REMOVE(CONSUME). That ends
-// the section/id mismatch: a peer holding three of one section at different
-// conditions used to have vanilla's arbitrary pick made twice, once per machine.
+// The host destroys its own entities by id (not a section-keyed remote destroy),
+// so each removal reaches the owner as ITEM_REMOVE(CONSUME) — no section/id
+// mismatch from vanilla's arbitrary pick being made independently per machine.
 static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 count)
 {
     xrr_consume_party_section(section, count);

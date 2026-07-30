@@ -57,8 +57,8 @@ static bool push_se_object_for_id(lua_State* L, u16 id)
     return true;
 }
 
-// File-static since stage 6 commit 3 — xrr_capture_item_se_blob is the only
-// caller now that no channel writes a blob inline mid-stream.
+// File-static: xrr_capture_item_se_blob is the only caller now that no channel
+// writes a blob inline mid-stream.
 static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
 {
     const size_t count_off = w.buf.size();

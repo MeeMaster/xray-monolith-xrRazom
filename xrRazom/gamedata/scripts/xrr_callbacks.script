@@ -83,11 +83,10 @@ local function physic_object_on_use(obj, who)
     end
 end
 
--- Routing in-flight veto (wave 6 stage 6 commit 4b, plan section 4.4): a routed
--- take/buy has no answer yet -> the cell stays where it is until the host's
--- ITEM_MOVE lands (or the 5 s in-flight TTL expires on a refusal). This is the
--- container analogue of the ground pickup's feel_touch_deny. Peer-only —
--- routed intents exist only there.
+-- Routing in-flight veto (docs/plans/xrr_wave6_reparent_verb.md §4.4): a routed
+-- take/buy has no answer yet, so the cell stays put until the host's ITEM_MOVE
+-- lands or the in-flight TTL expires on a refusal — container analogue of the
+-- ground pickup's feel_touch_deny. Peer-only: routed intents exist only there.
 local function on_item_before_move(flags, npc_id, obj, mode, bag_from)
     if not obj then return end
     if not XrrIsConnected() then return end
@@ -394,7 +393,6 @@ function on_game_start()
     -- Peer solicits authoritative box contents on open (ui_inventory bypasses
     -- the engine StartCarBody hook for boxes — see physic_object_on_use).
     RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
-    -- 4b: block clicking an item whose routed intent is still in flight.
     RegisterScriptCallback("ActorMenu_on_item_before_move", on_item_before_move)
 
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh

@@ -209,8 +209,8 @@ static u32 container_host_id(u8 kind, u16 cont_local_id)
 }
 
 // Frame-coalesced TAKE intents, one batch per container (§4.3): a Tronex
-// Take-All loops Action_Move over every item in one frame, and the measured
-// 1293-item stash must be ONE message, not 1293 full snapshots. The payload
+// Take-All loops Action_Move over every item in one frame, and a large-stash
+// take-all must be ONE message, not one full snapshot per item. The payload
 // shrinks to what the reader uses — id + section.
 struct PendingTakeBatch
 {
@@ -741,16 +741,13 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     // then reserves that same id (the vanilla MP client flow; the caller probed
     // it free, which is the guarantee the offline branch already relies on).
     //
-    // It used to spawn the temp fresh and overwrite tmp->ID afterwards, and that
-    // cost one leased id per ADOPTED item: the fresh draw came off the peer's
-    // lease pool (spawn_item -> PerformIDgen(0xffff) -> xrr_lease_draw) while the
-    // packet carried the host's id, so FreeID handed the drawn id back to the
-    // engine generator and never to s_peer_pool, which only ever grows by a host
-    // grant. Invisible in every counter, because the item's identity came out
-    // perfect — the better adoption worked, the faster the pool drained. Measured
-    // 3583 such draws in one mirror-dense world entry, whose "fresh mint" census
-    // read as NPC inventory sections because each throwaway temp is created from
-    // the item's own section.
+    // Spawning the temp fresh and overwriting tmp->ID afterwards leaks one
+    // leased id per ADOPTED item: the fresh draw comes off the peer's lease
+    // pool (spawn_item -> PerformIDgen(0xffff) -> xrr_lease_draw), but the
+    // packet carries the host's id, so FreeID hands the drawn id back to the
+    // engine generator and never to s_peer_pool, which only ever grows by a
+    // host grant — invisible in every counter, since the item's identity comes
+    // out perfect regardless.
     //
     // It also fixes a name/id mismatch: set_name_replace bakes the id into the
     // entity name inside spawn_item (alife_simulator_base.cpp:117-127), i.e.
@@ -897,13 +894,10 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
 namespace {
 
 // ── XRR_DIAG — TEMPORARY Stage 3 diagnostics ────────────────────────────────
-// Investigating the box-2011 CTD: a 1293-item stash reconciled as
-// `kept=1281 spawned=12 released=0`, i.e. 12 peer items were invisible to the
-// census, so they were neither matched nor released and 12 duplicates were
-// spawned. The log cannot currently distinguish which filter dropped them —
-// the pre-Stage-3 section-count pairing would have printed the same numbers.
-// Volume-capped: a join sweep reconciles the same stash from empty and must
-// not print one line per item.
+// Distinguishes which filter drops a peer item from the census (the
+// box-2011 CTD class: a dropped item is neither matched nor released, so a
+// duplicate gets spawned). Volume-capped: a join sweep reconciles a stash
+// from empty and must not print one line per item.
 // REMOVE once the class is identified — and NOT in the same build as the fix.
 constexpr u32 XRR_DIAG_MAX_LINES = 24;
 
@@ -934,9 +928,8 @@ void collect_peer_item_ids(CObject* cont_obj, XrrSnapKind kind, u16 cont_id,
         // xrr_server_entity, not the alife registry: a live NPC-bolt copy is a
         // real CSE child of the corpse with no registry entry, and the
         // registry-only census made it invisible — so every contents delivery
-        // re-spawned the host's bolt next to it (the pre-session-corpse double
-        // bolt, gate 2026-07-27). The census must speak the same lookup
-        // language as the resolvers it feeds pass 1 with.
+        // re-spawned the host's bolt next to it (see §7.15). The census must
+        // speak the same lookup language as the resolvers it feeds pass 1 with.
         CSE_Abstract* se = xrr_server_entity(id);
         if (!se)
         {
@@ -1099,12 +1092,10 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
 
     // XRR_DIAG (Wave 6 stage 0): the local ids the host's set NAMES, captured
     // before the passes mutate host_items (pass 2 clears `section`, pass 3 moves
-    // the snapshot out). The surplus loop below reports `released=N` and nothing
-    // else, so which items were released has only ever been arithmetic — that is
-    // how the corpse-42675 analysis had to be done. With this set the loop can
-    // say WHY each release happened: an id the host never listed is a genuine
-    // surplus, an id it did list is a pairing failure (section mismatch, or the
-    // id claimed by an earlier snapshot) and a different defect entirely.
+    // the snapshot out). Lets the surplus loop say WHY each release happened:
+    // an id the host never listed is a genuine surplus, an id it did list is a
+    // pairing failure (section mismatch, or the id claimed by an earlier
+    // snapshot) — a different defect entirely.
     xr_set<u16> host_named_local;
     for (const XrrItemSnapshot& s : host_items)
     {
@@ -1187,15 +1178,12 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     //
     // A named id pass 1 could not pair means the host's entity is one this peer
     // has never seen — a NEW entity — not a cue to find something that looks
-    // similar. Letting named ids fall through here is the no-chaining rule
-    // (Stage 2) broken, and it is not theoretical: Stage 4 measured the identical
-    // shape in the trade reconcile demote 471 of 515 items to mirror_map
-    // fallbacks on one restock, and this copy fired 5 times in the Stage 5
-    // measurement session — every one of them mis-pairing a host item onto a
-    // stale local ghost (a mirror NPC's fallback-spawned weapon that the host had
-    // replaced, an ammo box the host had destroyed and re-minted). And a mis-pair is
-    // permanent: nothing records that the two ids differ, so `from_item` keeps
-    // reporting a local id as shared — the refused-intent dupe class.
+    // similar. Letting named ids fall through here breaks the no-chaining rule
+    // (Stage 2): it mis-pairs a host item onto a stale local ghost (a mirror
+    // NPC's fallback-spawned weapon the host had replaced, an ammo box the host
+    // had destroyed and re-minted), and the mis-pair is permanent — nothing
+    // records that the two ids differ, so `from_item` keeps reporting a local
+    // id as shared — the refused-intent dupe class.
     //
     // Named ids go to pass 3 instead: it spawns them and adopts the host id, and
     // the stale local copy falls out as surplus and is released. Ordering is
@@ -1263,7 +1251,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++spawned;
         // XRR_DIAG: the last lines before the box-2011 CTD are these spawns, so
         // they identify which entity's arrival preceded the crash. Capped —
-        // a from-empty join sweep runs this 1293 times.
+        // a from-empty join sweep runs this once per item in the stash.
         if (spawned <= XRR_DIAG_MAX_LINES || (adopt != u16(-1) && se->ID != adopt))
             Msg("[xrRazom][diag]   spawn #%u sec=%s host_id=%u adopt=%u -> got=%u into=%u",
                 spawned, s->section.c_str(), s->item_id, adopt,
@@ -1293,7 +1281,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
 
         // XRR_DIAG (Wave 6 stage 0): name the item, not just the count. Capped
         // the same way as the spawn-side diag above — a from-empty join sweep
-        // runs this loop 1293 times.
+        // runs this loop once per item in the stash.
         if (released < XRR_DIAG_MAX_LINES)
         {
             auto sec_it = peer_sec.find(id);
@@ -1376,7 +1364,7 @@ static u16 container_item_by_id(u16 cont_id, u16 item_id, const char* section,
     // (CInventoryOwner::spawn_supplies → Level().spawn_item) is a real, lootable
     // corpse item with a server entity but no registry entry — the registry-only
     // lookup answered "never had this id" and every peer bolt take earned a
-    // corrective send plus a phantom respawn (traced 2026-07-27, bandit 63788).
+    // corrective send plus a phantom respawn (the bandit-63788 class, §7.15).
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se) return fail(XrrItemResolve::NoEntity);   // never had this id
 
@@ -1630,12 +1618,11 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     // restores it". The host now answers per item — ITEM_STATE(ADDON_STATE) for
     // an in-place detach (§3.4: the weapon is mutated and KEEPS its id) and
     // ITEM_REMOVE(old) + ITEM_SPAWN(clone) for a section swap — so destroying
-    // the weapon here is destroying the very entity the answer is about.
-    // Measured in the 5c gate: two detaches in a row on one weapon, the second
-    // one in-place, left the detaching peer with no gun at all while the host
-    // and the other peer both had it (`peer-destroy … cause=xrr-release`).
-    // A take of the pre-answer weapon is no longer a dupe risk either: the
-    // take resolves BY ID, and the id either survives (in-place) or is
+    // the weapon here would destroy the very entity the answer is about: two
+    // detaches in a row on one weapon, the second in-place, would strand the
+    // detaching peer with no gun while the host and everyone else still had
+    // it. A take of the pre-answer weapon is no longer a dupe risk either:
+    // the take resolves BY ID, and the id either survives (in-place) or is
     // explicitly removed (swap).
     xrr_schedule_container_refresh(cont_local_id);
 }
@@ -1912,8 +1899,8 @@ void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
     // 3 s existed to sync with the acting machine's animation, which plays on
     // the PEER) — and ride the creation facts; the item's release states
     // ITEM_REMOVE. 1000 ms covers the zero-delay time event + materialisation
-    // with margin (run 2 taught that a refresh firing before the parts exist
-    // makes the host reopen the panel).
+    // with margin — a refresh firing before the parts exist makes the host
+    // reopen the panel.
     xrr_schedule_container_refresh(cont_id, 1000);
 }
 
@@ -1962,15 +1949,6 @@ void xrr_tick_deferred_corpse_broadcast()
 // host's authoritative contents.
 static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
 static xr_map<u16, u32> s_synced_containers;   // wire id → solicited-reply time
-
-// Stage 5c deleted the whole box-push debounce family (s_box_push_dirty /
-// s_box_loot_activity / s_recent_detach_boxes and their tick). Every one of
-// those knobs existed for one reason: the only way to tell a peer that
-// something inside a container changed was to re-send the entire container, so
-// the send had to be debounced against attach bursts, deferred around in-flight
-// takes, and force-shortened around a detach round-trip. With ITEM_STATE and
-// the creation seams the host states the change itself, and there is nothing
-// left to schedule (§2.6, "dies with ITEM_STATE").
 
 void xrr_mark_container_synced(u16 box_id)    { s_synced_containers[box_id] = Device.dwTimeGlobal; }
 bool xrr_is_container_synced(u16 box_id)
@@ -2232,8 +2210,8 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind)
     // still occupy the ids these contents name, and every one of them refuses to
     // adopt. With two peers the host serialises the joins ~700 ms apart, and a
     // broadcast firing in that gap reaches the peer whose join has not started —
-    // the 2026-07-27 multi-peer session took 32 refusals that way and tripped
-    // WORLD-BUILD DIVERGENT on a world that was in fact identical.
+    // each refusal there trips WORLD-BUILD DIVERGENT on a world that is in
+    // fact identical.
     // Skipping costs nothing: XrrJoinSync::containers re-sends the authoritative
     // snapshot to that peer later in its own bundle, ordered after
     // static_live_set on the same reliable stream. Same contract the squad and

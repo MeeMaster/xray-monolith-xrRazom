@@ -25,11 +25,10 @@ public:
     // sync-uid) is still queued, OR was applied within the last SETTLE_MS
     // (Wave 6 stage 3). The weapon arm waits on this before fallback-spawning,
     // so a join NPC's weapon comes from the snapshot rather than a duplicate
-    // spawn. The settle window exists because apply's items come online frames
-    // AFTER the apply — measured 2 ms between `inventory apply: adopted=3` and
-    // the duplicate `mirror weapon fallback spawned` for the same mirror: the
-    // queue entry was consumed, reconcile couldn't see the offline items, and
-    // the drain minted. Same mechanism as the avatar side's GEAR_INFLIGHT_MS.
+    // spawn. The settle window exists because the applied items come online
+    // several frames after the apply — without it, reconcile finds nothing yet
+    // and the drain mints a duplicate. Same mechanism as the avatar side's
+    // GEAR_INFLIGHT_MS.
     bool has_pending(u32 sync_uid) const;
 
 private:

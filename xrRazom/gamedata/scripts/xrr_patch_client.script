@@ -18,9 +18,9 @@ local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 local _old_utils_item_detach_addon = utils_item.detach_addon
 
--- 4c: mirror of item_parts' file-local d_flag (the Alt-hold disassembly
--- safety). Vanilla tracks DIK_LMENU the same way; its flag is unreachable
--- from here, so the container-disassembly arm keeps its own.
+-- Mirror of item_parts' file-local d_flag (the Alt-hold disassembly safety).
+-- Vanilla tracks DIK_LMENU the same way; its flag is unreachable from here,
+-- so the container-disassembly arm keeps its own.
 local xrr_dis_key_flag = false
 
 -- Mutant-corpse loot (docs/plans/xrr_mutant_loot_sync.md): originals + the
@@ -35,54 +35,23 @@ local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is a vanilla-loc
                                  -- session (crow / unmapped corpse)
 
 function apply()
-    -- ── safe_release_manager: fingerprint the deferred-release queue ──────
-    --
-    -- THE BUG (diagnosed 2026-07-26, Wave 2 Stage 3 box-2011 CTD).
-    -- safe_release_manager queues objects for deferred release keyed by RAW ID
-    -- and never validates the id before acting on it, re-resolving it every
-    -- frame in execute_destroy_callback. Two independent systems then remove
-    -- the same objects and race:
-    --
-    --   1. The peer's own new game runs game_setup, which queues every object
-    --      in the [remove_objects] config list for DEFERRED release
-    --      (game_setup.script:419) — mine fields, cars, teapots, fuzz zones.
-    --   2. The host removed those same objects long ago via its own game_setup,
-    --      so they are absent from its live spawn set. STATIC_LIVE_SET therefore
-    --      classifies them as ghosts and we release them IMMEDIATELY, freeing
-    --      their ids.
-    --   3. The container sweep adopts those freed ids for box mirrors.
-    --   4. The still-pending game_setup entries resolve the raw ids, find our
-    --      brand-new items, and switch_offline them (safe_release_manager
-    --      .script:30) → Perform_reject → detached from the box → destroyed by
-    --      the peer-destroy drain a frame later.
-    --
-    -- Twelve items vanished from a 1293-item stash every single run this way.
-    -- Vanilla is safe from it only because nothing in solo recycles ids that
-    -- aggressively; the queue itself has always been unsound.
-    --
-    -- THE FIX: record the section when an id is queued and require it to still
-    -- match before acting — the same fingerprint discipline
-    -- xrr_handle_world_item_remove already uses, for the same reason ("host and
-    -- peer runtime id pools recycle independently"). An id that now resolves to
-    -- a different section, or to nothing, means our object is already gone:
-    -- drop the entry instead of destroying a stranger.
-    --
-    -- Ownership note: `objects_to_release` is file-local to that module, so a
-    -- validating drain means replacing BOTH entry points and holding the table
-    -- here. Vanilla's own callback keeps running and simply finds its table
-    -- empty (nothing writes to it any more), so ordering against its
-    -- actor_on_reinit registration does not matter. AddUniqueCall dedupes by
-    -- function identity (_g.script:451), so registering ours is idempotent —
-    -- and vanilla's own actor_on_reinit re-registration picks up OUR function
-    -- by name after the swap, which is what keeps it alive across level loads.
-    --
-    -- Deliberate divergence: vanilla persists objects_to_release into
-    -- alife_storage_manager state; `pending` here does not. On a peer that
-    -- costs nothing — the world is rebuilt on every join/transition and
-    -- game_setup re-queues its [remove_objects] set from scratch, and the queue
-    -- drains within a few frames of being filled. Persisting it would mean
-    -- carrying section fingerprints through the save format for a queue whose
-    -- entire lifetime is shorter than one world entry.
+    -- safe_release_manager queues objects for deferred release keyed by raw id
+    -- and never re-validates the id before acting on it. On a peer, two
+    -- independent systems can free the same id before the queue drains — the
+    -- peer's own game_setup deferred-release queue and the container sweep
+    -- adopting freed ids for box mirrors — so a stale entry can resolve to
+    -- somebody else's freshly-spawned item and destroy it. Recording the
+    -- section at queue time and requiring it to still match before acting
+    -- (same discipline as xrr_handle_world_item_remove, same reason: host and
+    -- peer runtime id pools recycle independently) turns that race into a
+    -- dropped entry instead of a stray destroy. `objects_to_release` is
+    -- file-local to that module, so the validating drain replaces both entry
+    -- points and holds its own table here; AddUniqueCall's identity-dedupe
+    -- means vanilla's own actor_on_reinit re-registration transparently keeps
+    -- this function alive across level loads. `pending` is deliberately not
+    -- persisted like vanilla's table: the peer rebuilds its whole world and
+    -- re-queues [remove_objects] from scratch on every join/transition, and
+    -- the queue drains within a few frames of being filled.
     if safe_release_manager and not safe_release_manager._xrr_fingerprinted then
         local pending = {}   -- id -> section fingerprint at queue time
 
@@ -138,7 +107,7 @@ function apply()
     end
 
     -- ── release_item_manager: peer-session-gate the aged-item release timer ──
-    -- (Wave 6 stage 5a, plan §5/D′.) The 5 s clear() timer releases anything
+    -- (plan §5/D′.) The 5 s clear() timer releases anything
     -- free-standing past the 4 h / 12 h MCM threshold off THIS machine's own
     -- marking table and game clock — on a peer that silently deletes ground
     -- items the host still owns, and nothing ever tells either side. The host's
@@ -296,10 +265,9 @@ function apply()
     -- Host-authoritative: unloading a weapon inside a box/corpse spawns the
     -- ammo through a LOCAL server spawn the host never sees — the weapon stays
     -- loaded host-side (ammo dupe). Forward the intent instead: nothing
-    -- happens locally (4b removed the optimistic magazine clear), the host
-    -- runs the real unload and the result arrives as ITEM_STATE for the
-    -- weapon plus the ammo's creation facts. Actor-inventory unload stays
-    -- local (peer inventory is locally owned).
+    -- happens locally, the host runs the real unload and the result arrives
+    -- as ITEM_STATE for the weapon plus the ammo's creation facts.
+    -- Actor-inventory unload stays local (peer inventory is locally owned).
     local _old_action_unload = ui_inventory.UIInventory.Action_Unload
     ui_inventory.UIInventory.Action_Unload = function(self, obj, bag)
         obj = self:CheckItem(obj, "Action_Unload")
@@ -311,17 +279,18 @@ function apply()
         return _old_action_unload(self, obj, bag)
     end
 
-    -- Host-authoritative disassembly of container items (4c, plan section
-    -- 5/B). The peer cannot run it locally: its evaluate_parts patch above
-    -- skips container items (host manages loot), so get_parts_con is nil
-    -- (the vanilla pairs(nil) CTD) and the parts spawns need alife the client
-    -- gate blocks. Forward the intent instead; vanilla gives parts to the
-    -- item's PARENT, so they land in the container and arrive via the
-    -- creation facts. The peer's local half is exactly what it owns: tool
-    -- validation, the Alt-warning gate (vanilla's d_flag is file-local, so we
-    -- track the same key ourselves — see xrr_dis_key_flag below), tool wear
-    -- (deliberately optimistic: a divergence-class refusal costs one
-    -- tool-use, the host logs it loud), statistic and animation.
+    -- Host-authoritative disassembly of container items (docs/plans/
+    -- xrr_wave6_reparent_verb.md §5/B). The peer cannot run it locally: its
+    -- evaluate_parts patch above skips container items (host manages loot),
+    -- so get_parts_con is nil (the vanilla pairs(nil) CTD) and the parts
+    -- spawn needs alife the client gate blocks. Forward the intent instead;
+    -- vanilla gives parts to the item's PARENT, so they land in the container
+    -- and arrive via the creation facts. The peer's local half is exactly
+    -- what it owns: tool validation, the Alt-warning gate (vanilla's d_flag
+    -- is file-local, so we track the same key ourselves — see
+    -- xrr_dis_key_flag above), tool wear (deliberately optimistic: a
+    -- divergence-class refusal costs one tool-use, the host logs it loud),
+    -- statistic and animation.
     item_parts.func_disassembly = function(obj, obj_d)
         local parent = obj and obj:parent()
         if parent and parent:id() ~= AC_ID then

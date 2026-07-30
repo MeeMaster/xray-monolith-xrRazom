@@ -9,25 +9,25 @@ class  CInventoryOwner;
 
 // ── Outbound sends (peer → host) ────────────────────────────────────────────
 
-// Sends CONTAINER_OPEN kind=Npc (stage 6 — the former TRADER_STOCK request).
+// Sends CONTAINER_OPEN kind=Npc (the former TRADER_STOCK request).
 void xrr_request_trader_stock(u16 local_npc_id);
 void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap);
 void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 
-// ── Npc-kind snapshot arrival (peer side, stage 6) ──────────────────────────
+// ── Npc-kind snapshot arrival (peer side) ───────────────────────────────────
 
 // Final-chunk hand-off from xrr_receive_container_snapshot.
-// stock=true (trade-stock sets — the old TRADER_STOCK_RESP semantics):
-// cooldown gate (bypassed by `corrective` — the recovery for an id-addressed
-// intent the host could not honour, when the peer's mirror is KNOWN wrong),
-// local resolve (sync-uid → mirror, else the shared all.spawn id — static
-// CAI_Trader traders are never mirror-registered), queue on a miss, and the
-// trade-UI stock-pending handling.
-// stock=false (join full-list sets — the old ALIFE_NPC_INVENTORY semantics):
-// queued UNCONDITIONALLY on the uid-keyed pending queue, whose drain gives
-// the 2/frame throttle and the SETTLE window the mirror weapon arm waits on
-// — an immediate apply here is what minted duplicate weapons at the commit-2
-// gate. No cooldown, no synced-trader latch, no stock-pending consumption.
+// stock=true (trade-stock semantics): cooldown-gated unless `corrective`
+// (recovery for an id-addressed intent the host could not honour, when the
+// peer's mirror is KNOWN wrong); resolves sync-uid to a mirror, falling back
+// to the shared spawn id since static CAI_Trader traders are never
+// mirror-registered; queues on a miss and drives the trade-UI stock-pending
+// handling.
+// stock=false (join full-list semantics): queued UNCONDITIONALLY on the
+// uid-keyed pending queue — its drain provides the 2/frame throttle and the
+// SETTLE window the mirror weapon arm waits on; an immediate apply here
+// mints duplicate weapons. No cooldown, no synced-trader latch, no
+// stock-pending consumption.
 void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
                               xr_vector<XrrItemSnapshot>&& items,
                               u32 money, const char* cfg, size_t cfg_len,
@@ -64,23 +64,20 @@ void xrr_tick_trade_open();
 
 // ── Host-side transaction processing ─────────────────────────────────────────
 
-// Peer bought an item from the NPC.
-//
-// Wave 2 Stage 4: the snapshot names the SHARED id, so the host resolves the
-// NPC's own entity by id and TRANSFERS it into the buyer's avatar — a trade buy
-// and a container take become the same operation. `buyer_avatar_id` is that
-// avatar (u16(-1) when it has not materialised yet, which degrades to the
-// pre-Stage-4 destroy rather than being mistaken for something else — the
-// on_host/can_move split Stage 3 established). A named id the host cannot
-// honour earns a corrective stock send, never a fuzzy guess; the
-// section+condition matcher is reachable only through item_id == 0xFFFF.
+// Peer bought an item from the NPC. The snapshot names the SHARED id, so the
+// host resolves the NPC's own entity by id and TRANSFERS it into the buyer's
+// avatar — a trade buy and a container take become the same operation.
+// `buyer_avatar_id` is that avatar; u16(-1) (not materialised yet) degrades
+// to a destroy instead of a transfer. A named id the host cannot honour earns
+// a corrective stock send, never a fuzzy guess; the section+condition
+// matcher is reachable only through item_id == 0xFFFF.
 void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer, u16 buyer_avatar_id = u16(-1));
 
 // Peer sold an item to the NPC — host transfers the avatar-held entity into the
 // NPC (or promotes a never-shared peer-local id into one at the NPC). The
-// ownership seam states the transfer as ITEM_MOVE; TRADER_DELTA is retired
-// (5d, proto 67) — see the note above xrr_host_process_buy's implementation.
+// ownership seam states the transfer as ITEM_MOVE; TRADER_DELTA is retired —
+// see the note above xrr_host_process_buy's implementation.
 void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
                            HSteamNetConnection seller, u16 seller_avatar_id = u16(-1));
 
@@ -110,8 +107,8 @@ bool xrr_trade_is_synced(u32 host_id);
 // A restock REPLACES the trader's stock: buy_supplies → CPurchaseList::process
 // destroys the existing ruck (purchase_list.cpp:20) before spawning the new one
 // (:68). So peers are brought up to date with a full corrective stock resend,
-// not a stream of add-deltas — an add-only diff leaves every destroyed item on
-// the peer forever, which is what the Stage 4 gate caught.
+// not a stream of add-deltas — an add-only diff would leave every destroyed
+// item on the peer forever.
 
 // Called after buy_supplies — schedules the deferred resync.
 void xrr_host_restock_schedule(u16 npc_id);

@@ -103,11 +103,9 @@ constexpr u8 XRR_SNAP_TREASURE   = 0x08;  // Box only: fires "Stash found" on fi
 // immediately (cooldown + synced-trader latch + trade-UI pending, the old
 // TRADER_STOCK_RESP behavior); non-stock (join full-list) sets ALWAYS go
 // through the uid-keyed pending queue (2/frame throttle + the SETTLE window
-// the weapon arm waits on, the old ALIFE_NPC_INVENTORY behavior). The
-// commit-2 gate proved both halves are load-bearing: an immediate join apply
-// skipped the settle window and the weapon arm minted 22 duplicate weapons;
-// a join apply latching synced suppressed the first-open stock solicit and
-// the peer traded against a silently-restocked trader's stale ids.
+// the weapon arm waits on, the old ALIFE_NPC_INVENTORY behavior). Both halves
+// are load-bearing — see docs/plans/xrr_wave6_reparent_verb.md §7.16 for the
+// regressions each one closes.
 constexpr u8 XRR_SNAP_STOCK      = 0x10;
 
 // The unified reconcile — called with the reassembled COMPLETE snapshot set
@@ -153,9 +151,9 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
 // a registry-owned mirror torch).
 bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 
-// Flush of the frame-coalesced TAKE intents (§4.3: a take-all of the measured
-// 1293-item stash is ONE message per container, id + section per item — not
-// 1293 full snapshots). Called every frame from XrrNetManager::update.
+// Flush of the frame-coalesced TAKE intents (§4.3: a take-all sends ONE
+// message per container, id + section per item — not one full snapshot per
+// item). Called every frame from XrrNetManager::update.
 void xrr_tick_intent_takes();
 
 // HOST: apply a batched TAKE intent. Every resolved id is transferred into the

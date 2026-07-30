@@ -241,29 +241,17 @@ void MirrorRegistry::move_to_dead(u32 host_id)
 
 void MirrorRegistry::begin_level_teardown()
 {
-    // Wave 6 stage 2: tracked weapons and torches are NOT destroyed here any
-    // more — tracking is dropped and their teardown is left to the engine.
-    //
-    // The deleted release loop routed a TEARDOWN destroy through the GAMEPLAY
-    // event path (GE_DESTROY, network-hooked → a bogus WORLD_ITEM remove per
-    // weapon on every host transition/save-load). Its own comment's premise was
-    // wrong: a weapon live and parented to its stalker at unload is the ordinary
-    // vanilla state — xrServer::Perform_destroy rejects children and destroys
-    // parent-last for every NPC on the level — and on the quit-to-menu path this
-    // function runs only via phase 2, AFTER remove_objects, so it could not have
-    // been preventing the crash the comment described. What the loop actually
-    // did was accidentally work around CSE_ALifeCreatureActor::can_save()
-    // ignoring flCanSave for avatar-held items on the peer — fixed at the class
-    // (xrServer_Objects_ALife_Monsters.h), which is what makes dropping the
-    // loop safe: the transition autosave now excludes the whole avatar subtree,
-    // so the reload resurrects nothing whether or not it was released.
+    // Wave 6 stage 2: tracked weapons are no longer destroyed here — tracking
+    // is dropped and teardown is left to the engine (xrServer::Perform_destroy
+    // tears down parent-last, the ordinary unload path). Safe because the
+    // peer-side can_save() fix (xrServer_Objects_ALife_Monsters.h) now excludes
+    // the whole avatar subtree from a transition autosave.
     m_weapons.clear();
 
     // Torches keep exactly one teardown obligation: the CAttachableItem detach,
     // or the parent stalker's CAttachmentOwner::net_Destroy hits a release-build
     // R_ASSERT(attached_objects().empty()) on unload. Detach only — the destroy
-    // is the engine's, same as weapons above. (Phase-2-only paths no-op here:
-    // the CObjects are already gone and net_Find returns null, as before.)
+    // is the engine's, same as weapons above.
     for (const auto& kv : m_torches)
         detach_torch_attachment(kv.first);
     m_torches.clear();
@@ -549,12 +537,10 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    // Wave 1 (reworked 2026-07-27): the generator was just rebuilt from the
-    // save — re-take the leased ids in it, exactly like the gear ids below.
-    // The old drop-only handling un-promised the peer's whole pool: the
-    // reloaded world's first mints (the NPC-bolt online wave) re-used the
-    // freed band, and every payload naming those ids hit the peer's stale
-    // pool reservation (IN LEASE POOL adopt fallbacks, proven this date).
+    // Wave 1: the generator was just rebuilt from the save — re-take the
+    // leased ids in it, exactly like the gear ids below. Skipping this lets
+    // the reloaded world's first mints reuse the freed band while the peer's
+    // pool reservation still names those ids.
     if (mgr->is_host() && mgr->is_session_active())
     {
         xrr::idspace::host_reserve_lease_records_after_load();

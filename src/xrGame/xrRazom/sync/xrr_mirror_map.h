@@ -2,19 +2,17 @@
 
 // Peer-side host-ID adoption, the identity resolvers, and the ID diagnostics.
 //
-// **The host↔peer translation map this file is named after is GONE (Wave 4).**
-// Every mirror class adopts the host's ID at mint time (Wave 1), so a wire ID
-// and the peer's local ID are the same number, and the per-domain translation
-// calls collapsed into direct lookups. The one translation that can never be
-// identity — an originator's in-flight grenade — lives in `xrr_grenade_link.h`.
+// The host↔peer translation map this file is named after is gone: every
+// mirror class adopts the host's ID at mint time, so a wire ID and the peer's
+// local ID are the same number, and the per-domain translation calls collapsed
+// into direct lookups. The one translation that can never be identity — an
+// originator's in-flight grenade — lives in `xrr_grenade_link.h`.
 //
-// What survives here is the machinery that keeps adoption honest. A failed
-// probe still mints a fresh ID, but nothing records it: the entity exists and
-// is visible, identity-less, and the alarm names it. Recording it was the
-// second source of truth for one entity's identity, and carrying two is what
-// this wave removed.
+// What survives here is the machinery that keeps adoption honest: a failed
+// probe still mints a fresh ID, but nothing records it, so the entity exists,
+// visible, identity-less — the alarm below is its only trace.
 
-// Shared ID space (Wave 1, §3.3.4): decide whether a mirror mint can adopt the
+// Shared ID space (§3.3.4): decide whether a mirror mint can adopt the
 // host's ID outright. Returns host_id when this is a peer session and the ID
 // is free in the local generator (pass it to spawn_item's xrr_requested_id);
 // 0xffff otherwise (mint fresh, identity-less). Probes first — the
@@ -32,9 +30,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what);
 void xrr_diag_note_released_id(u16 id, bool was_online);
 
 // Per-world-entry teardown: prints the ADOPT-OVER-RELEASED census and re-arms.
-// Called where xrr_mirror_map_clear() used to be (the world-items clear paths) —
-// before Wave 4 the census rode on the map's own clear, which is why it had to
-// move rather than simply disappear with it.
+// Called from the world-items clear paths.
 void xrr_diag_clear_released_ids();
 
 // Divergence alarm: close the previous world entry's adopt-fallback tally and
@@ -47,7 +43,7 @@ void xrr_adopt_fallback_new_entry();
 //
 // Wire IDs in xrRazom messages are HOST-canonical: a payload that names
 // `object_id = N` refers to whatever entity has ID N in host's alife — and,
-// since Wave 1, to the entity with ID N here as well.
+// by construction, to the entity with ID N here as well.
 
 // Resolve a wire (host) id to the local CObject*. Identity, except for a
 // linked originator grenade; nullptr when neither resolves. Shared by

@@ -24,9 +24,9 @@ struct XrrReader;
 // count=0 when the game/Lua isn't up, the id has no se_object entry, or every key
 // was stripped. The u16 count is always present, so the field is self-delimiting.
 //
-// Stage 6 commit 3 made the direct-to-wire writer file-static: the last channel
-// that wrote a blob inline mid-stream was JOIN_WORLD_ITEMS, and it now carries the
-// blob inside XrrItemSnapshot. Everything goes through the blob capture below.
+// The direct-to-wire writer is file-static now — JOIN_WORLD_ITEMS carries the
+// blob inside XrrItemSnapshot instead, so every caller goes through the blob
+// capture below.
 
 // Apply: read what the capture below produced and re-store each key under
 // new_item_id via se_save_var. Consumes exactly the bytes the writer produced.
@@ -34,9 +34,9 @@ struct XrrReader;
 // alife_object(new_item_id) — which holds right after spawn, before the online
 // object materialises.
 //
-// Pass new_item_id == u16(-1) to DRAIN without applying. No caller does since
-// stage 6 commit 3 (the mode existed for JOIN_WORLD_ITEMS' inline blob, which is
-// gone); it is kept because a wire reader that cannot skip is a trap.
+// Pass new_item_id == u16(-1) to DRAIN without applying. No caller does this
+// today — the mode existed for JOIN_WORLD_ITEMS' inline blob, which is gone —
+// but it stays because a wire reader that cannot skip its own field is a trap.
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
 
 // Capture the item's se_object blob as the exact bytes described above

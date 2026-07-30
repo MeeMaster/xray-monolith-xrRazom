@@ -7,7 +7,7 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
 #include "Level.h"
-#include "xrServer.h"                    // xrr_id_is_free probe (Wave 1 adopt)
+#include "xrServer.h"                    // xrr_id_is_free probe
 #include "xrr_entity_release.h"          // xrr_server_entity (occupant diagnosis)
 #include "../core/xrr_id_space.h"        // peer_pool_holds (occupant diagnosis)
 #include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
@@ -22,14 +22,11 @@ namespace {
     struct DiagReleased { u32 when_ms; bool was_online; };
     xr_map<u16, DiagReleased> s_diag_released;
 
-    // Wave 6 stage 0 (A4): the tap is now armed from xrr_release_entity itself,
-    // so it finally covers the three paths this wave is about — the container
-    // surplus loop, the NPC-inventory clear, and every delta release — instead
-    // of only the ghost-static drain. That makes the EMIT side scale with a bulk
-    // operation, which is precisely the shape that froze a peer for ~3 minutes
-    // during the Stage 4 gate. So the report is hard-capped per world entry and
-    // the remainder is counted, never printed: a diagnostic whose cost scales
-    // with the operation it observes is a performance defect in that operation.
+    // The tap is armed from xrr_release_entity itself, so it covers bulk release
+    // paths (container surplus loop, NPC-inventory clear, delta release) where an
+    // uncapped report would scale with the operation and stall the peer — so the
+    // report is hard-capped per world entry; the remainder is counted, never
+    // printed.
     constexpr u32 ADOPT_OVER_RELEASED_MAX_LINES = 4;
     u32 s_aor_logged = 0;
     u32 s_aor_total  = 0;
@@ -42,10 +39,6 @@ void xrr_diag_note_released_id(u16 id, bool was_online)
 
 void xrr_diag_clear_released_ids()
 {
-    // The census used to ride on xrr_mirror_map_clear. With the map deleted it
-    // lives here, and this function finally has a caller — before Wave 4 it was
-    // declared, defined and called from nowhere, so the released set was cleared
-    // only as a side effect of clearing the map.
     if (s_aor_total)
         Msg("[xrRazom][diag] ADOPT-OVER-RELEASED census: %u adoption(s) landed on an id this "
             "peer had released, across %u tracked releases this world entry",
@@ -97,17 +90,15 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
     {
         note_adopt_fallback();
-        // §3.4 fallback, loud by design: measures how often shared identity
-        // cannot be established (pickup leak, release gaps). Since Wave 4 the
-        // fresh mint is recorded NOWHERE — the entity is present and visible but
-        // identity-less, and this line is the only trace of it. Diagnose the
-        // occupant: an alife entity (section + spawn id tell which class of
-        // squatter), or a bare generator reservation with no entity (lease
-        // pool / free-list oddity) — the two need different fixes.
+        // §3.4 fallback, loud by design: measures how often shared identity cannot
+        // be established (pickup leak, release gaps). The fresh mint is recorded
+        // nowhere else — the entity is present and visible but identity-less, and
+        // this line is the only trace of it. Diagnose the occupant: an alife
+        // entity (section + spawn id tell which class of squatter), or a bare
+        // generator reservation with no entity (lease pool / free-list oddity) —
+        // the two need different fixes.
         // xrr_server_entity, not the alife registry: a non-alife occupant (the
-        // engine NPC bolt class) used to be misreported as "reserved, NO
-        // entity", which sent the 2026-07-27 bolt investigation in the wrong
-        // direction twice.
+        // engine NPC bolt class) would otherwise misreport as "reserved, NO entity".
         CSE_Abstract* occ = xrr_server_entity(static_cast<u16>(host_id));
         if (occ)
             // parent is the discriminator when spawn_id is -1: it says WHICH
@@ -122,9 +113,8 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
             // Pool membership is the discriminator for a bare reservation:
             // IN-POOL means the host handed us this id in the current lease
             // (it freed the entity that used to hold it and re-leased the
-            // number, yet some channel still names it — the 2026-07-27
-            // bolt-band question); NOT-pool means mid-destroy or a foreign
-            // reservation.
+            // number, yet some channel still names it); NOT-pool means
+            // mid-destroy or a foreign reservation.
             Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (%s) — minting identity-less",
                 host_id, what ? what : "?",
                 xrr::idspace::peer_pool_holds(static_cast<u16>(host_id))
@@ -134,10 +124,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
 
     // XRR_DIAG: adopting an id the peer released moments ago is the crash class
     // behind the Stage 3 box-2011 CTD, and it is the ordering constraint every
-    // reconcile's spawn-before-destroy pass depends on. Kept as a live detector;
-    // the correlation was total (all 12 vanishing container items adopted ids the
-    // ghost drain had just freed) even though `was_online=0` killed the
-    // queued-destroy explanation.
+    // reconcile's spawn-before-destroy pass depends on. Kept as a live detector.
     {
         auto it = s_diag_released.find(static_cast<u16>(host_id));
         if (it != s_diag_released.end())
@@ -172,8 +159,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
 // Both are identity. Link-before-identity, not the reverse: an originator's
 // in-flight grenade is the peer's OWN entity at its OWN id, so the host's id
 // for it can name an unrelated local object. Every other class is identity by
-// construction (Wave 1 adopts the host id at mint) — measured across the
-// stage 4a gate, which is what licensed the map's deletion.
+// construction — the host id is adopted at mint.
 
 CObject* xrr_resolve_host_id(u16 host_id)
 {

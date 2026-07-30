@@ -200,7 +200,7 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
         nickname, (u32)items.size(), money);
 }
 
-// ── Delta API (used by ITEM_INTENT handler from Commit 3 onward) ────────────
+// ── Delta API (used by the ITEM_INTENT handler) ─────────────────────────────
 
 void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
@@ -269,14 +269,13 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  disguised as; empty = not disguised) appended as the LAST per-peer
 //                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
 //                  `faction` so a disguise can never bake in as the true faction.
-// Wave 2 Stage 1 (2026-07-26) deliberately does NOT bump this. Gear ids are
-// session-scoped (§4.4: "nothing needs ID persistence across sessions, since the
-// peer world resets anyway") — every join re-keys the whole inventory through
-// xrr_mint_peer_gear_ids before the bundle is written, so the per-item
-// peer_item_id stored here is an arbitrary index the next join overwrites
-// unread. The live id↔item record lives in memory (sync/xrr_possession.cpp),
-// which is also where the peer's reported frontier belongs: persisting either
-// only lets a stale value outlive the process that could still verify it.
+// Deliberately does NOT bump this version. Gear ids are session-scoped (§4.4)
+// — every join re-keys the whole inventory through xrr_mint_peer_gear_ids
+// before the bundle is written, so the per-item peer_item_id stored here is an
+// arbitrary index the next join overwrites unread. The live id↔item record
+// lives in memory (sync/xrr_possession.cpp), which is also where the peer's
+// reported frontier belongs: persisting either only lets a stale value
+// outlive the process that could still verify it.
 // load() accepts the current version and migrates v9 (per-peer layout is a strict
 // prefix — disguise_faction defaults to empty; the next save writes v10).
 // Anything older is refused (pre-publish, no legacy saves to preserve).

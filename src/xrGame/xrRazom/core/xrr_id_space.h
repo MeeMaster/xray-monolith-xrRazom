@@ -53,10 +53,9 @@ namespace idspace
     // Returns the number of IDs written to out_ids.
     //
     // Why not CLIENT_READY: the grant has to be in the peer's hands before its
-    // world goes live, and no send ordering can guarantee that. Measured
-    // 2026-07-27 — a grant sent 28 ms BEFORE the peer's world went live still
-    // arrived 463 ms after it, and the peer minted 17 pool-less IDs into the
-    // host's own window in the gap, 5 of which the host then wanted.
+    // world goes live, and no send ordering can guarantee that — a grant sent
+    // before the world goes live can still arrive after it, letting the peer
+    // mint pool-less IDs into the host's own window in the gap.
     u32 host_mint_lease_inline(u64 netid, u32 frontier_hint, u32 count,
                                xr_vector<u16>& out_ids);
 
@@ -82,7 +81,7 @@ namespace idspace
     // un-promise them silently — the old drop-only handling left the peer's
     // pool squatting a band the reloaded world's first mints (the NPC-bolt
     // online wave) immediately re-used, blocking every adopt in it
-    // (IN LEASE POOL fallbacks, proven 2026-07-27). xrr_on_alife_load.
+    // (IN LEASE POOL fallbacks). See xrr_on_alife_load.
     void host_reserve_lease_records_after_load();
 
     // Host side: invalidate the cached bootstrap-static watermark (the cold-start
@@ -137,16 +136,15 @@ namespace idspace
     void peer_note_world_built();
 
     // Diagnostic: is `id` an undrawn entry of the current lease pool? Names
-    // the reservation class in the adopt-fallback line — the 2026-07-27
-    // bolt-band fallbacks (host ids re-leased after the host freed its
-    // previous visit's transient NPC bolts) hinge on exactly this bit.
+    // the reservation class in the adopt-fallback line — bolt-band fallbacks
+    // (host ids re-leased after the host freed its previous visit's transient
+    // NPC bolts) hinge on exactly this bit.
     bool peer_pool_holds(u16 id);
 
     // Peer's virgin frontier block for the CLIENT_READY report. This is the
     // ORIGINAL bootstrap frontier, captured once per world lineage — NOT the
     // live used_block_top, which ratchets upward as leased-id items enter the
-    // peer's autosaves (field finding, 2026-07-25 gate test: entry 2 reported
-    // block 248 instead of 74, squeezing the lease window).
+    // peer's autosaves and would otherwise squeeze the lease window.
     u32 peer_virgin_frontier_block();
 
     // World-lineage hooks for the frontier capture: a FRESH new-game load
@@ -162,16 +160,10 @@ namespace idspace
     void peer_capture_frontier(const char* tag = "peer world-ready");
 
     // ── Wave 6 stage 0 (A5): id-draw attribution window ─────────────────────
-    // While armed, every xrr_lease_draw() logs the id it handed out under `tag`.
-    //
-    // Why it exists: after a transition reload the peer logged six
-    // `lease grant: id N already taken locally` collisions — the two xrr_avatar
-    // mirrors, their two fallback weapons, and 42624/42617, the id IMMEDIATELY
-    // BELOW each avatar, which appear nowhere else in the log. Every
-    // non-avatar-adjacent id in the same contiguous spawn run is absent from
-    // that list, so the neighbour is not coincidence: something in the avatar
-    // spawn path draws a second lease id and logs nothing. The pool pops from
-    // the back, so "one below" is simply "the very next draw".
+    // While armed, every xrr_lease_draw() logs the id it handed out under `tag` —
+    // used to attribute an extra, otherwise-silent lease draw to its call site
+    // somewhere in the avatar spawn path (the pool pops from the back, so the
+    // extra id is always the very next draw after the expected one).
     //
     // Nesting is not supported and not needed — the arm sites are single
     // statements on the main tick. Line-capped; the count is always reported.

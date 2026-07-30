@@ -24,7 +24,7 @@
 #include "ActorCondition.h"
 #include "script_engine.h"
 #include "xrr_possession.h"          // xrr_transfer_item / promote / contention telemetry
-#include "xrr_mirror_map.h"          // adopt-by-id + fallback record (Wave 2 Stage 4)
+#include "xrr_mirror_map.h"          // adopt-by-id + fallback record
 #include "xrr_entity_release.h"      // xrr_server_entity (non-alife bolt resolve)
 #include "xrServer_Objects_ALife.h"  // CSE_Abstract::ID_Parent
 #include <algorithm>
@@ -150,13 +150,13 @@ static void detach_and_destroy_item(CInventoryOwner* owner, PIItem item)
 
 // True when `item_id`'s SERVER entity is still parented to `owner_id`.
 //
-// Wave 2 Stage 4: a bought item is transferred out of the trader now, not
-// destroyed, so `getDestroy()` stops being the "already gone" signal —
-// Process_event_reject rewrites ID_Parent inline (xrServer_process_event_reject
-// .cpp:76, CLevel::Send → Server->OnMessage, Level_network.cpp:308) while
-// CInventory::DropItem only erases m_all when the broadcast event drains, and a
-// multi-item buy is handled in ONE dispatch drain. Deferred-state seam #5, the
-// same correction find_matching_container_item needed in Stage 3.
+// A bought item is transferred out of the trader now, not destroyed, so
+// `getDestroy()` stops being the "already gone" signal — Process_event_reject
+// rewrites ID_Parent inline (xrServer_process_event_reject.cpp:76, CLevel::Send
+// → Server->OnMessage, Level_network.cpp:308) while CInventory::DropItem only
+// erases m_all when the broadcast event drains, and a multi-item buy is
+// handled in ONE dispatch drain (deferred-state seam #5 — the same
+// correction find_matching_container_item needed elsewhere).
 // It also covers the legacy destroy arm strictly better than getDestroy() did:
 // xrr_force_destroy_object's GE_DESTROY is processed inline, so the CSE is
 // already gone and this returns false.
@@ -167,14 +167,14 @@ static bool cse_child_of(u16 item_id, u16 owner_id)
     return se && se->ID_Parent == owner_id;
 }
 
-// Stage 4 primary resolve: the item the sender NAMED, inside the trader it
-// named. Answered by that id alone — never chained into the section matcher
-// (a named id the host cannot honour means "not my entity", not "find something
-// similar"). Reports the contention when the entity exists but already moved.
-// Mirrors container_item_by_id (xrr_container_sync.cpp) exactly, including the
+// Resolves the item the sender NAMED, inside the trader it named — answered
+// by that id alone, never chained into the section matcher (a named id the
+// host cannot honour means "not my entity", not "find something similar").
+// Reports the contention when the entity exists but already moved. Mirrors
+// container_item_by_id (xrr_container_sync.cpp) exactly, including the
 // section-before-parent order: an unrelated entity wearing this id is an id
-// collision, not contention, and counting it as contention would poison the
-// number Stage 6 is meant to be built against.
+// collision, not contention — miscounting it as contention would poison the
+// divergence metric.
 static u16 npc_item_by_id(u16 npc_id, u16 item_id, const char* section,
                           const char* channel, bool report_contention,
                           XrrItemResolve* out_cause = nullptr)
@@ -258,7 +258,7 @@ void xrr_npc_detach_destroy_items(CInventoryOwner* owner, const xr_vector<u16>& 
         xrr_force_destroy_object(to_destroy[i]);
 }
 
-// ── Peer: Npc-kind snapshot application (stage 6) ───────────────────────────
+// ── Peer: Npc-kind snapshot application ─────────────────────────────────────
 
 // Hand the host-sent trade cfg to Lua (xrr_apply_trader_profile →
 // trade_manager.trade_init + update on the mirror), so the peer's trade UI
@@ -296,9 +296,9 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->mirrors().rearm(local_id);
 
-    // Stock only: a join full-list apply latching this suppressed the peer's
-    // first-open stock solicit (commit-2 gate) — the peer then never became a
-    // restock recipient and traded against a silently-restocked trader.
+    // Stock only: a join full-list apply latching this would suppress the
+    // peer's first-open stock solicit — it would never become a restock
+    // recipient and would trade against a silently-restocked trader.
     if (stock)
         s_synced_traders.insert(host_id);
 }
@@ -314,12 +314,11 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
 
     const u16 total = static_cast<u16>(items.size());
 
-    // Non-stock (join full-list) sets ALWAYS queue — the old 0x40 handler's
-    // "queue unconditionally". The drain is what provides the 2/frame heap
-    // throttle and stamps the SETTLE window the mirror weapon arm waits on;
-    // applying inline when the mirror happens to be online already skips that
-    // window, and the arm mints a duplicate weapon milliseconds later
-    // (measured at the commit-2 gate: 22 dupes, apply→fallback 6 ms apart).
+    // Non-stock (join full-list) sets ALWAYS queue, never applied inline. The
+    // drain is what provides the 2/frame heap throttle and stamps the SETTLE
+    // window the mirror weapon arm waits on; applying inline when the mirror
+    // happens to be online already skips that window, and the arm mints a
+    // duplicate weapon shortly after.
     if (!stock)
     {
         mgr->queue_npc_inventory(sync_uid, host_id, std::move(items), money,
@@ -328,9 +327,9 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
         return;
     }
 
-    // Consume the trade-UI pending flag on the final chunk, exactly as the
-    // retired TRADER_STOCK_RESP handler did — including the queued case, where
-    // the open is deliberately lost (the user re-clicks; pre-existing).
+    // Consume the trade-UI pending flag on the final chunk — including the
+    // queued case, where the open is deliberately lost (the user re-clicks;
+    // a pre-existing limitation).
     const bool open_ui = xrr_trade_is_stock_pending();
     if (open_ui) xrr_trade_set_stock_pending(false);
 
@@ -392,7 +391,7 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
 
     if (reconcile_on_cooldown)
     {
-        apply_trader_profile(local_id, cfg, cfg_len);   // idempotent, as before
+        apply_trader_profile(local_id, cfg, cfg_len);   // idempotent
         if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj))
             owner->set_money(money, false);
         s_synced_traders.insert(host_id);
@@ -410,14 +409,14 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
 }
 
 // ── Host: process peer buy ──────────────────────────────────────────────────
-// TRADER_DELTA is retired (5d, proto 67). Trade facts ride the same channels
-// as every other possession change: the ownership seam states ITEM_MOVE for a
-// transfer (excluding the trading peer, who predicted locally); the stock bulk
-// (CONTAINER_SNAPSHOT kind=Npc — solicited at every trade open, corrective, restock
-// resync) remains the authority for the trader's money and for the live-NPC
-// inventory class the fact channel deliberately does not carry (stage 6's
-// CONTAINER_SNAPSHOT(kind=NPC)). NPC_LOCK serializes trader access, so no
-// other peer can be mid-trade while its trader mirror is between stock syncs.
+// TRADER_DELTA is retired. Trade facts ride the same channels as every other
+// possession change: the ownership seam states ITEM_MOVE for a transfer
+// (excluding the trading peer, who predicted locally); the stock bulk
+// (CONTAINER_SNAPSHOT kind=Npc — solicited at every trade open, corrective,
+// restock resync) remains the authority for the trader's money and for the
+// live-NPC inventory class the fact channel deliberately does not carry.
+// NPC_LOCK serializes trader access, so no other peer can be mid-trade while
+// its trader mirror is between stock syncs.
 
 void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                           HSteamNetConnection buyer, u16 buyer_avatar_id)
@@ -434,9 +433,9 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
     CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj);
     if (!owner) return;
 
-    // Two questions, kept separate (Stage 3's lesson): we always own the entity
-    // here, but the buyer's avatar may not have materialised yet — that peer
-    // still gets its buy honoured, it just degrades to the pre-Stage-4 destroy.
+    // Two questions, kept separate: we always own the entity here, but the
+    // buyer's avatar may not have materialised yet — that peer still gets its
+    // buy honoured, it just degrades to a destroy instead of a transfer.
     const bool can_move = buyer_avatar_id != u16(-1);
 
     XrrItemResolve cause = XrrItemResolve::Resolved;
@@ -448,8 +447,8 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         // avatar. §2.1's channel collapse — a trade buy, a container take and
         // a ground pickup are now literally the same call. The ownership seam
         // states ITEM_MOVE to everyone; the buyer's copy is the dest-self
-        // rewrite (4a), its only confirmation — under routing the buyer
-        // predicted NOTHING, so a failure here REFUSES. (The old degrade,
+        // rewrite, its only confirmation — under routing the buyer predicted
+        // NOTHING, so a failure here REFUSES. (The old degrade,
         // detach_and_destroy_item, matched an optimistic local take that no
         // longer happens; destroying now would lose the item for everyone.)
         if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
@@ -507,8 +506,8 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
     // avatar has not materialised still keeps its identity through arm 2 (there
     // is by definition no avatar holding the entity in that case, which is
     // exactly arm 2's precondition). Routing it to the fresh-mint fallback
-    // instead would orphan a shared id with no mirror_map record, i.e. the very
-    // "mint without recording" defect this stage exists to remove.
+    // instead would orphan a shared id with no mirror_map record — the "mint
+    // without recording" defect this path exists to prevent.
     const bool can_move = seller_avatar_id != u16(-1);
 
     if (snap.item_id != u16(-1))
@@ -531,11 +530,11 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
         else
         {
             // Arm 2: no entity behind the id — the peer minted this item itself
-            // (bolt, craft, unload spill, or anything bought before Stage 4's
-            // transfer existed). Promote the reservation into a real entity
-            // parented to the trader. A creation into a live NPC emits no fact
-            // (stage 6's class); other peers converge at their next solicited
-            // stock, and NPC_LOCK keeps them out of this trader meanwhile.
+            // (bolt, craft, unload spill, or a sell that predates transfer
+            // support). Promote the reservation into a real entity parented to
+            // the trader. A creation into a live NPC emits no fact; other
+            // peers converge at their next solicited stock, and NPC_LOCK keeps
+            // them out of this trader meanwhile.
             CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id);
             if (pse)
             {
@@ -644,7 +643,7 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
             npc_host_id = hid;
     }
 
-    // 5d: the host's own trade needs no broadcast of its own — the vanilla
+    // The host's own trade needs no broadcast of its own — the vanilla
     // TransferItem path arms no world suppression, so the ownership seam
     // states it as ITEM_MOVE (buy: item → host actor; sell: item → trader).
     if (!mgr->is_host())
@@ -662,13 +661,12 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 // CPurchaseList::process begins with owner.sell_useless_items(), which
 // DestroyObject()s the trader's existing ruck (purchase_list.cpp:20), and only
 // then spawns the new stock (:68). A stream of "item added" deltas therefore
-// cannot bring a peer up to date — it would keep every destroyed item forever,
-// which is exactly what the Stage 4 gate observed ("peer retained old stock
-// while host got new entries"). The honest answer to a wholesale replacement is
-// a full resync: the id-keyed reconcile then pairs the survivors, adopts the new
-// items and releases the surplus, in the spawn-before-destroy order that a delta
-// batch could not guarantee (a re-minted id would otherwise be adopted while its
-// old object was still being torn down).
+// cannot bring a peer up to date — it would keep every destroyed item forever.
+// The honest answer to a wholesale replacement is a full resync: the id-keyed
+// reconcile then pairs the survivors, adopts the new items and releases the
+// surplus, in the spawn-before-destroy order that a delta batch could not
+// guarantee (a re-minted id would otherwise be adopted while its old object
+// was still being torn down).
 //
 // Who to resync: exactly the peers this trader's stock was ever sent to.
 static xr_map<u16, xr_set<u32>> s_stock_recipients;   // npc_id → connections
@@ -750,8 +748,8 @@ void xrr_host_restock_schedule(u16 npc_id)
     // gates on resupply_time and returns BEFORE npc:buy_supplies
     // (trade_manager.script:137-154), so reaching this hook means a real restock
     // ran. The old check compared se->children counts and assumed growth, which
-    // a destroy-then-respawn restock does not guarantee — that is what silently
-    // swallowed the whole resync in the Stage 4 gate.
+    // a destroy-then-respawn restock does not guarantee — that silently
+    // swallowed the resync.
     for (size_t i = 0; i < s_pending_restocks.size(); ++i)
         if (s_pending_restocks[i].npc_id == npc_id) return;
 

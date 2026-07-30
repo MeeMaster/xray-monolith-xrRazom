@@ -251,17 +251,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // the initial spawn and on every later offline→online cycle. No-op for
     // identity-linked all.spawn items (their SE flag stays TRUE).
     //
-    // Wave 4: the map row that used to select "is a ground mirror" is gone. The
-    // cached bit itself is the replacement — it reads FALSE on exactly the
-    // mirrors that cleared it — narrowed to inventory items, because every OTHER
-    // mirror class (avatars, NPCs, world objects, helis, anomaly zones) also
-    // spawns flCanSave=FALSE, and the one live consumer, CGrenade::Useful, is an
-    // inventory-item question. Those classes were repaired pointlessly before.
-    //
-    // Deliberately NOT also gated on H_Parent()==nullptr: parentage is one of the
-    // documented deferred-state seams at net_Spawn, and it buys no selectivity
-    // here — the repair writes the CObject's cache, never the SE the save writer
-    // reads, so reaching a held item would be cosmetic either way.
+    // Narrowed to inventory items: CGrenade::Useful is the only live consumer
+    // of this cache, and every other mirror class (avatars, NPCs, world
+    // objects, helis, anomaly zones) also spawns flCanSave=FALSE, so a blanket
+    // repair would just set bits nothing reads. Not gated on H_Parent()==nullptr
+    // either — the repair writes the CObject's cache, never the SE the save
+    // writer reads, so reaching a held item would be cosmetic either way.
     if (!mgr->is_host() && smart_cast<CInventoryItem*>(obj)
         && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
@@ -534,8 +529,7 @@ void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
 // state. The host sends the set of live spawn-registry ids as a bitset; the
 // peer releases its non-creature spawn-registry objects that aren't in it.
 // Spawn-id keyed (m_tSpawnID), so the two alife id spaces are never compared
-// and no section fingerprint is needed. Census 2026-07-25: host 17,385 live
-// statics vs peer 18,651 → ~1.27k ghosts, ~2.4 KB bitset.
+// and no section fingerprint is needed.
 
 void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
 {
@@ -576,10 +570,9 @@ void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
 // sweeps whose adopts need these ids freed (world items/objects, containers,
 // stash) ride the same reliable stream right behind this message and can
 // drain in the same tick — a deferred/rate-limited release would reorder
-// behind them. Volume is census-bounded (~1.3k, overwhelmingly offline →
-// synchronous alife release, cheap; the few online ghosts go through
-// GE_DESTROY and their ids free async — stragglers land in the probe
-// fallback, bounded and logged).
+// behind them. Overwhelmingly offline, so synchronous alife release is cheap;
+// the few online ghosts go through GE_DESTROY and free their ids async, with
+// stragglers caught by the probe fallback, bounded and logged.
 void xrr_handle_static_live_set(XrrReader& rd)
 {
     const u32 bit_count  = rd.r_u32();
@@ -634,14 +627,11 @@ void xrr_handle_static_live_set(XrrReader& rd)
         CSE_Abstract* g = alife->objects().object(id, true);
         if (!g) continue;
 
-        // XRR_DIAG (Stage 3, box-2011 CTD): an ONLINE ghost is released through
-        // GE_DESTROY, which frees the id SYNCHRONOUSLY server-side but destroys
-        // the client object only when the broadcast drains a frame later. The
-        // comment above assumed the resulting hazard shows up as a failed adopt
-        // probe; the suspicion is the opposite — the probe succeeds and the
-        // queued destroy lands on whatever adopted the id in the meantime.
-        // These are the ids to cross-reference against the container items that
-        // vanish between the join sweep and the first box open.
+        // XRR_DIAG (box-2011 CTD): an ONLINE ghost's GE_DESTROY frees the id
+        // synchronously server-side but destroys the client object only when
+        // the broadcast drains a frame later — the queued destroy can land on
+        // whatever adopted the id in the meantime (watch for container items
+        // vanishing between the join sweep and the first box open).
         const bool live = (g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
         if (live)
         {
@@ -652,8 +642,7 @@ void xrr_handle_static_live_set(XrrReader& rd)
         }
         else if (released - online_released < 8)
         {
-            // A few offline ones for composition (the 430-vs-584 count drift
-            // between two joins of identical worlds, 2026-07-25).
+            // Log a few offline ones too, for composition alongside the online ones above.
             Msg("[xrRazom][idspace]   ghost offline: id=%u spawn_id=%d %s parent=%u",
                 u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
         }
@@ -668,23 +657,14 @@ void xrr_handle_static_live_set(XrrReader& rd)
         static_cast<u32>(ghosts.size()), out_of_range, bit_count);
 
     // ── [spawn]-children sweep ───────────────────────────────────────────────
-    // The reconcile above cannot see spawn_supplies children: they are minted
-    // at world creation with m_tSpawnID = -1, structurally invisible to a
-    // spawn-id bitset. On a peer they are never real content — independent RNG
-    // draws that the container channel overwrites box by box — but they squat
-    // exactly the ids a mature host has recycled (the mlr_strelok_item_01@18047
-    // class: deterministic, once per entry). Release them all: the ids come
-    // free for the adopts riding right behind this message, and box contents
-    // refill authoritatively on first open via CONTAINER_REQUEST.
-    //
-    // Also matches contents a previous session adopted into spawn-registry
-    // boxes (they persist in the peer autosave with the same shape). Bounded
-    // churn: released here, re-adopted at the same host ids on the box's next
-    // contents delivery.
-    //
-    // Excluded by construction: creature-parented inventories (actor, avatar,
-    // mirror NPCs), free-standing items, and runtime stashes (the stash box
-    // itself has spawn_id -1, so its children fail the parent test).
+    // spawn_supplies children are minted at world creation with m_tSpawnID = -1,
+    // invisible to the reconcile above, and squat exactly the ids a mature host
+    // has recycled. Their contents are never authoritative on a peer — the
+    // container channel overwrites them box by box — so release them all here;
+    // contents refill on first open via CONTAINER_REQUEST, including for boxes
+    // a previous session already adopted into (persisted in the peer autosave).
+    // Excluded by construction: creature-parented inventories, free-standing
+    // items, and runtime stashes (spawn_id -1 parent fails the registry-parent test).
     xr_vector<u16> children;
     for (const auto& kv : alife->objects().objects())
     {

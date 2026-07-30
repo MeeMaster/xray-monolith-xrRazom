@@ -169,7 +169,7 @@ void xrr_override_actor_level()
     mgr->set_host_directed_level_change(false);
 }
 
-// ── Engine bridge: join-flow peer gear injection (Wave 2 Stage 1) ───────────
+// ── Engine bridge: join-flow peer gear injection ───────────────────────────
 // Runs inside CLevel::net_start2, between the actor start-level override and
 // SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
 // the only window (the actor's children list is consumed when it goes online).
@@ -182,7 +182,7 @@ void xrr_inject_peer_gear()
     // New world, new generator. Must precede the stash apply below so a lease
     // reserved into THIS generator is stamped with THIS generation — the stamp
     // is what stops peer_clear_lease_pool freeing a stale pool into a world
-    // that was swapped underneath it (vfFreeID heap corruption, 2026-07-27).
+    // that was swapped underneath it (vfFreeID heap corruption).
     xrr::idspace::peer_note_world_built();
 
     // Capture the virgin frontier HERE — unconditionally, bundle or not. This
@@ -192,7 +192,7 @@ void xrr_inject_peer_gear()
     // original capture site (world-ready) counted those adopted ids as the
     // peer's own allocation, so every session reported a frontier above the
     // last session's gear and the host's lease window shrank until the pool
-    // starved (measured: block 213 → 250 in one run).
+    // starved.
     xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
 
     // Reserve the LOAD_LEVEL-carried lease into THIS generator, before the gear
@@ -216,7 +216,7 @@ void XrrNetManager::reset_level_state()
     //
     // Two-phase mirror teardown: drop weapon/torch/prop tracking NOW — torch
     // detach + prop remove_child need the live level; the entities themselves
-    // are the engine teardown's to destroy (Wave 6 stage 2) — but keep the
+    // are the engine teardown's to destroy — but keep the
     // mirror + player-dummy id maps until the objects are actually destroyed.
     // Emptying them here un-gates
     // xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror CObjects are
@@ -260,8 +260,8 @@ void XrrNetManager::reset_level_state()
 // the registries must be empty regardless of which path tore the level down.
 // clear() is idempotent, and its torch-detach/prop loops no-op here —
 // begin_level_teardown already dropped the tracking, or the entities are gone
-// and net_Find returns null. (Weapons stopped being released at teardown in
-// Wave 6 stage 2 — the engine's own unload destroys them.)
+// and net_Find returns null. (Weapons are no longer released at teardown —
+// the engine's own unload destroys them.)
 
 void XrrNetManager::on_level_objects_removed()
 {
@@ -553,30 +553,20 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             spawn_pos.x += std::cos(angle) * 0.5f;
             spawn_pos.z += std::sin(angle) * 0.5f;
 
-            // Two LOAD_LEVELs, and the split is the point.
+            // Two LOAD_LEVELs. This one carries NO bundle — its job is only to
+            // fire handle_load_level's fresh_rejoin (DETACH kind) so the peer
+            // disconnects and rebuilds immediately instead of continuing to
+            // play in a world we've already discarded while our load runs.
             //
-            // This one carries NO bundle (send_load_level writes nothing past
-            // the auth byte when pd is null — the same bare shape
-            // on_host_level_change already sends on a cross-level transition).
-            // It exists to get the peer OUT of its world in this frame: the
-            // DETACH kind fires handle_load_level's fresh_rejoin, so the peer
-            // disconnects and begins its rebuild immediately. Without it the
-            // peer keeps playing a world we have already discarded for the ~3 s
-            // our own load takes — long enough to act on it.
+            // The bundle is deferred to the alife-load seam: send_load_level
+            // mints gear ids from the generator of the world we're leaving,
+            // but the target save re-claims some of those same ids on load,
+            // so XrrPendingRestore applies the bundle once the target world is
+            // current (the peer sits behind its load screen the whole time —
+            // xrr_should_hold_load — so no window exists to miss it).
             //
-            // The bundle follows from the alife-load seam, because
-            // send_load_level MINTS the gear ids as it writes them and the
-            // generator here belongs to the world we are leaving (the target
-            // save owns some of those ids and re-claims them on load). It lands
-            // mid-load and is applied by XrrPendingRestore — at net_start2 if it
-            // beat the actor, otherwise by try_restore after the first update,
-            // which adopts the same ids. The peer sits behind its load image for
-            // all of it (xrr_should_hold_load, GamePersistent.cpp:531) with the
-            // sim ticking, so there is no window where a late bundle is missed.
-            // No bundle, but the health still travels: the DETACH is what boots
-            // the peer's world, so its seed is the one net_start2 may read — the
-            // bundle-carrying second LOAD_LEVEL can land after that point.
-            // Sourced from the LOADED save's record, which is the authority here.
+            // Health still travels on this bundle-less send: the DETACH is
+            // what seeds the peer's world, so this is what net_start2 reads.
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
                             faction, /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,

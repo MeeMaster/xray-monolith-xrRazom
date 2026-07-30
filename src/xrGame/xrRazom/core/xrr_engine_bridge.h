@@ -226,12 +226,8 @@ void xrr_stat_sched_bubble_hit();
 // xrr_net_rpc.cpp; off = a per-message branch check only.
 extern int g_xrr_rpc_stats;
 
-// Console command "xrr_spike_move" (Wave 6 stage 0). PEER-only development
-// spike: moves a mirror-held item to the ground through xrr_move_item — the
-// only thing that exercises that verb while it still has no call sites. With no
-// argument it auto-picks the nearest mirror's item; with one it takes a HOST id.
-// Implemented in sync/xrr_possession.cpp, registered in console_commands.cpp.
-// Logs under [xrRazom][possess]; a no-op with one line outside a peer session.
+// Console command "xrr_spike_move" (Wave 6 stage 0): dev-only spike that
+// exercises xrr_move_item, which otherwise has no call sites yet.
 void xrr_spike_move(const char* args);
 
 // Console cvars for the perf probe (docs/plans/perf/70). Defined in
@@ -355,12 +351,11 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
 
 // Called from CWeaponMagazined::Detach / CWeaponMagazinedWGrenade::Detach after
 // the scope/silencer/GL bit has been cleared and before the base class spawns
-// the detached addon back into the owner. The attach counterpart's mirror image,
-// and it was missing: without it a peer's own in-place detach never told the
-// host the bit dropped, so the host's ENTITY kept a stale addon_state (what a
-// host save serializes and what a corpse search shows). Invisible on the held
-// weapon because PLAYER_EQUIPPED carries addon_state itself — which is exactly
-// why it went unnoticed.
+// the detached addon back into the owner. Mirror of xrr_on_weapon_addon_attached:
+// without it a peer's own in-place detach never tells the host the bit dropped,
+// so the host's ENTITY keeps a stale addon_state (what a host save serializes
+// and what a corpse search shows) — invisible on the held weapon itself because
+// PLAYER_EQUIPPED carries addon_state directly.
 // Only the bitfield: the addon that reappears in the owner's inventory is a
 // CREATION, and it rides its own channel (peer → ITEM_INTENT ADD, host → the
 // stage 5c creation seam). No-op outside an active session / for non-actor items.
@@ -508,8 +503,7 @@ void xrr_on_object_net_spawn(CGameObject* obj);
 
 // Called from CInventoryBox::OnEvent when an item is added to a box
 // (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, states the ARRIVAL of that
-// exact item to the peers (ITEM_MOVE) — up to stage 5c it discarded the id it
-// is handed and marked the whole box dirty for a debounced full-contents push.
+// exact item to the peers (ITEM_MOVE).
 // No-op off-host / outside a session / for arena gear boxes / for items already
 // covered by a tracked container move (CONTAINER_DELTA — one engine event, two
 // code paths on this machine).
@@ -565,13 +559,12 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
 // taken: fired by Process_event_ownership BEFORE it writes the new parent, so
-// the destination rides as an argument (Wave 6 stage 5a — a pickup broadcasts
-// ITEM_MOVE(new_parent), not a removal).
+// the destination rides as an argument (a pickup broadcasts ITEM_MOVE(new_parent),
+// not a removal).
 // destroy: parent_at_destroy is the PRE-destroy parent — Process_event_destroy
 // rejects an inventory item from its holder before the hook runs, so the
-// entity's own ID_Parent always reads 0xffff there (stage 5b gate finding: a
-// disconnect cascade broadcast one REMOVE per held item through the
-// free-standing arm because of exactly that).
+// entity's own ID_Parent always reads 0xffff here; a disconnect cascade would
+// otherwise broadcast one REMOVE per held item through the free-standing arm.
 void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
 void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);

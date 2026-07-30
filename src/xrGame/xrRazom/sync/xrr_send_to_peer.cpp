@@ -2,8 +2,8 @@
 #include "pch_script.h"
 #include "xrr_send_to_peer.h"
 #include "xrr_container_sync.h"
-#include "xrr_mirror_map.h"      // xrr_adopt_host_id (Wave 2 Stage 3)
-#include "xrr_entity_release.h"  // xrr_server_entity (stage 5b presence check)
+#include "xrr_mirror_map.h"      // xrr_adopt_host_id
+#include "xrr_entity_release.h"  // xrr_server_entity (presence check)
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
@@ -59,12 +59,11 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     const u16      gvid = go->ai_location().game_vertex_id();
     const u16      parent_id = static_cast<u16>(actor_obj->ID());
 
-    // Stage 5b: the gift's ITEM_MOVE (dest-self) rides ahead of this message
-    // on the same reliable lane and re-parents our existing copy into the
-    // actor — identity preserved end-to-end. When it has, this message is only
-    // the refresh + notification; a second claimant spawn would find the id
-    // taken by our own entity and mint an identity-less duplicate (the stage
-    // 5a gate regression).
+    // The gift's ITEM_MOVE (dest-self) rides ahead of this message on the same
+    // reliable lane and re-parents our existing copy into the actor — identity
+    // preserved end-to-end. When it has, this message is only the refresh +
+    // notification; a second claimant spawn would find the id taken by our own
+    // entity and mint an identity-less duplicate.
     if (snap.item_id != u16(-1))
         if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
             if (held->ID_Parent == parent_id
@@ -85,13 +84,13 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // modified weapon reverts to its section default (attachments + upgrades lost).
     // Same race the container/corpse loot path already bakes around.
     //
-    // Wave 2 Stage 3: adopt the shared id the snapshot carries. The host moves
-    // ONE entity from the giver's avatar into ours, and every later ITEM_INTENT
-    // we send about this item keys on our local object id — so unless the two
-    // agree, the host's copy is a phantom nothing can address. A failed probe
-    // is loud (xrr_adopt_host_id logs the occupant) and degrades to exactly the
-    // pre-Stage-3 behaviour: our own local item, host-side copy untracked until
-    // the avatar is torn down at the next transition.
+    // Adopt the shared id the snapshot carries. The host moves ONE entity from
+    // the giver's avatar into ours, and every later ITEM_INTENT we send about
+    // this item keys on our local object id — so unless the two agree, the
+    // host's copy is a phantom nothing can address. A failed probe is loud
+    // (xrr_adopt_host_id logs the occupant) and falls back to an identity-less
+    // local item, with the host-side copy untracked until the avatar is torn
+    // down at the next transition.
     const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
     CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
                                                     parent_id, adopt);

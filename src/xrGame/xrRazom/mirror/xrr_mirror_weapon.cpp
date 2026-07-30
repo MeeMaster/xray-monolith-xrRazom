@@ -216,29 +216,16 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     snap.section     = wit->second.section.c_str();
     snap.addon_state = wit->second.addon_state;
 
-    // A host-side peer avatar is NEVER fallback-spawned into.
-    //
-    // Its weapon is a real entity in its real inventory since Wave 2 Stage 1
-    // (xrr_materialize_avatar_inventory), so a mint here would be a second copy
-    // of a weapon the avatar already owns — at an id no peer will ever name, and
-    // with no shared identity, which is precisely what makes
-    // XrrItemSnapshot::from_item claim identity it does not have. The branch this
-    // replaces existed to enrich such a copy from PeerDb so corpse loot looked
-    // right; with a real inventory there is nothing to enrich.
-    //
-    // Measured zero before removal: 0 firings across a light session and a heavy
-    // one (1758-item inventory, 7 world entries, heavy weapon switching), against
-    // 331 legitimate fallback spawns for mirror NPCs in the same logs. If the
-    // materialisation genuinely missed the weapon the avatar now shows empty
-    // hands — cosmetic, host-side only, and the arm-timeout diagnostic below
-    // still names it. That is strictly better than a duplicate that lies about
-    // its identity, and it is what lets the materialise fallback drop an
-    // unaddressable item instead of minting one.
-    // Stage 5b extends the same rule to PEER-side avatar mirrors: their
-    // inventory is replicated for real now (the join/materialization dump +
-    // live ITEM_MOVE facts), so a mint here would again be a second copy with
-    // no shared identity. If the dump hasn't landed yet the avatar shows empty
-    // hands for a moment — cosmetic, and strictly better than a duplicate.
+    // A host-side peer avatar is NEVER fallback-spawned into: its weapon is a
+    // real entity in its real inventory (Wave 2 Stage 1,
+    // xrr_materialize_avatar_inventory), so minting here would be a second
+    // copy with no shared identity — XrrItemSnapshot::from_item would claim an
+    // identity it doesn't have. If materialisation missed the weapon the
+    // avatar shows empty hands instead — cosmetic, host-side only, and the
+    // arm-timeout diagnostic below still names it.
+    // Stage 5b: the same applies to peer-side avatar mirrors once their
+    // inventory is replicated for real (join/materialization dump + live
+    // ITEM_MOVE facts).
     XrrNetManager* mgr = XrrNetManager::get();
     const bool is_avatar = mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
                                                   : mgr->is_player_dummy_local(client_id));
@@ -254,14 +241,8 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     u32            lvid = owner->ai_location().level_vertex_id();
     u16            gvid = owner->ai_location().game_vertex_id();
 
-    // Wave 6 stage 0 (A5), third arm site. Added on evidence, not symmetry: the
-    // 2026-07-28 provenance pass resolved 13 of the 17 lease-grant collisions to
-    // named log lines and left exactly FOUR drawn by nobody visible — 42624,
-    // 42617, 31500 (each one below an xrr_avatar) and 31555. That fourth one is
-    // not avatar-adjacent at all; it sits one ABOVE id 31554, which this very
-    // function spawned as a fallback weapon. The pool pops descending, so 31555
-    // was the draw immediately BEFORE that weapon's. Arming here is what makes
-    // the fourth id attributable instead of leaving three of four explained.
+    // Wave 6 stage 0 (A5), third arm site: traces every id this fallback spawn
+    // draws so lease-grant collisions can be attributed to their source.
     xrr::idspace::peer_begin_draw_trace("mirror-weapon-fallback");
 
     // Baked spawn — same online-parent packet dance as before, plus the snapshot
@@ -422,19 +403,11 @@ void MirrorRegistry::drain_pending_slot_activations()
             const u32  uid             = uid_of_client(e.client_id);
 
             // Wave 6 stage 3: the owner already holding the desired weapon defers
-            // the mint for EVERY mirror class. reconcile is just waiting on the
-            // activation, which takes several ticks (Activate() doesn't make
-            // GetActiveSlot() match within the calling frame) — and for a
-            // snapshot-fed mirror that window opens exactly when
-            // npc_inventory_pending has already gone false, which is where the
-            // duplicate mint used to fire. Minting here hands the owner a second
-            // copy of a weapon it is holding: the destroy/re-mint substitute the
-            // possession model exists to delete.
-            //
-            // (The old gate was avatars-only AND keyed `is_player_dummy(e.client_id)`
-            // — a HOST-id predicate fed a local id, so it never fired on a peer
-            // and worked on the host only because avatar host/client ids coincide
-            // there. Class-unconditional now; the predicate is gone from this site.)
+            // the mint for EVERY mirror class — reconcile is just waiting on
+            // activation (Activate() doesn't make GetActiveSlot() match within
+            // the calling frame), and for a snapshot-fed mirror that window opens
+            // exactly when npc_inventory_pending has already gone false. Minting
+            // here would hand the owner a second copy of a weapon it already holds.
             const bool held = owner_already_holds_desired(e.client_id);
 
             // Wave 2 Stage 1: a peer avatar's real inventory arrives the same

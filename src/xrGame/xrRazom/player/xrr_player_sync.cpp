@@ -948,8 +948,8 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(torch_sec.c_str());
     w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
-    // Trailing since stage 5c — the equipped item's own id (§0.2). Readers that
-    // predate it fall back to section binding, so the field is additive.
+    // Trailing field: the equipped item's own id (§0.2). Readers that predate
+    // it fall back to section binding, so the field is additive.
     w.w_u16(weapon_item_id);
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);

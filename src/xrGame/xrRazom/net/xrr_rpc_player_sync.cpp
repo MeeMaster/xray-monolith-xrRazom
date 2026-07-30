@@ -16,7 +16,7 @@
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate (Wave 2 Stage 1)
+#include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate
 #include "../sync/xrr_physics_sync.h"
 #include "Missile.h"
 #include "PhysicsShellHolder.h"
@@ -251,7 +251,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         helmet.assign(helmet_sv.ptr, helmet_sv.len);
     }
 
-    // Trailing since stage 5c (§0.2): the sender's id for the equipped item.
+    // §0.2: the sender's id for the equipped item.
     // Absent → 0xFFFF → section binding, exactly as before.
     u16 weapon_item_id = u16(-1);
     if (rd.good() && rd.end - rd.p >= 2)
@@ -490,7 +490,7 @@ static void handle_player_grenade_link(XrrReader& rd)
     }
 
     // The one translation the shared id space cannot make identity, in the one
-    // table that still holds any (Wave 4).
+    // table that still holds any.
     xrr_grenade_link_record(host_grenade_id, u16(peer_local_id));
     // The success path was invisible: only the failure above ever logged, so a
     // gate could see "link dropped" but never "link made". One line per own
@@ -550,26 +550,23 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 }
 
 // ── PLAYER_ITEM_DROP ─────────────────────────────────────────────────────────
-// Wave 2 Stage 2: a drop is a possession change, not a spawn. The u32 key is
-// the SHARED id (§2) and picks one of two arms:
+// A drop is a possession change, not a spawn. The u32 key is the SHARED id
+// (§2) and picks one of two arms: the avatar already holds the entity (join
+// gear, or an item this peer picked up off the ground) → refresh it from the
+// snapshot (§4.5, mandatory on every transfer out) and transfer it to the
+// world, id unchanged; or no entity yet — the peer minted this item itself
+// from its lease pool (bolt, craft, container/trade acquisitions) → the id is
+// a bare host reservation, so promote it into a real entity (§1.4). The
+// snapshot still carries everything the CSE needs (addons/upgrades/ammo/
+// se_object blob) — refresh payload for the first arm, spawn payload for the
+// second.
 //
-//   • the avatar already holds the entity (join gear, or an item this peer
-//     picked up off the ground) → refresh it from the snapshot (§4.5, mandatory
-//     on every transfer out) and transfer it to the world. The id never changes.
-//   • no entity yet — the peer minted this item itself from its lease pool
-//     (bolt, craft, and every container/trade acquisition until Stage 3) → the
-//     id is a bare host reservation, so promote it into a real entity (§1.4).
-//
-// The snapshot is unchanged from proto 53 and still carries everything the CSE
-// needs (addons/upgrades/ammo/se_object blob) — it is the refresh payload for
-// the first arm and the spawn payload for the second.
-//
-// ITEM_SPAWN to the OTHER peers is not sent from here: the transfer arm
-// gets it from the reject hook (xrServer_process_event_reject.cpp:79 →
-// xrr_on_world_item_reject → the one-frame-deferred broadcast) and the
-// promotion arm from the online hook (xrr_on_world_item_online). Both consume
-// the sender-scoped suppression entry registered below to exclude the dropper,
-// who already has the item locally.
+// ITEM_SPAWN to the OTHER peers is not sent from here: the transfer arm gets
+// it from the reject hook (xrServer_process_event_reject.cpp:79 →
+// xrr_on_world_item_reject) and the promotion arm from the online hook
+// (xrr_on_world_item_online). Both consume the sender-scoped suppression
+// entry registered below to exclude the dropper, who already has the item
+// locally.
 
 void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
@@ -628,16 +625,14 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
 
-    // §1.4's "the peer re-learns the id via the transfer echo". The id could not
-    // be preserved, so the dropper's local copy is now a phantom nothing can
-    // reach: its id is not the host's, and WORLD_ITEM_LINK_LOCAL — which used
-    // to teach the dropper the host's new id — is gone precisely because this
-    // case is supposed to be extinct. Retire the phantom explicitly and leave
-    // the standing ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's
-    // id as an ordinary ground mirror. The RETIRE goes out now, the SPAWN when
-    // the entity onlines, so they arrive in that order. (Stage 5a: this is
-    // ITEM_REMOVE's one targeted cause — the dropper's copy really must die,
-    // unlike a pickup, which is now a MOVE.)
+    // §1.4's "the peer re-learns the id via the transfer echo" case failed: the
+    // id could not be preserved, so the dropper's local copy is now a phantom
+    // nothing can reach. Retire it explicitly and leave the standing
+    // ITEM_SPAWN unsuppressed, so the dropper re-adopts the host's id as an
+    // ordinary ground mirror. The RETIRE goes out now, the SPAWN when the
+    // entity onlines, so they arrive in that order — this is ITEM_REMOVE's one
+    // targeted cause, the dropper's copy really must die, unlike a pickup,
+    // which is now a MOVE.
     XrrWriter rm;
     rm.w_u16(item_id);
     rm.w_u8(XRR_ITEM_REMOVE_RETIRE);
@@ -647,23 +642,20 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 }
 
 // ── ITEM_INTENT op TAKE_GROUND ───────────────────────────────────────────────
-// Wave 2 Stage 2: a pickup is a possession change. The u32 key is the SHARED id
-// — the peer sends its own object id, which after Wave 1 adoption IS the host's
-// id (an item this peer dropped earlier lives on the host at exactly that id).
+// A pickup is a possession change. The u32 key is the SHARED id — the peer
+// sends its own object id, which (post-adoption) IS the host's id for an item
+// it dropped earlier.
 //
-// 4b: the intent is ROUTED — it leaves the peer's SendPickUpEvent seam before
-// any local take (OnItemTake sends nothing any more), the peer's world does
-// not change, and the dest-self ITEM_MOVE this handler's transfer states is
-// the picker's take. Every refusal below therefore refuses for EVERYONE —
-// nothing is destroyed to "match" a local take, because there isn't one.
-//
-// The named id is answered by that id alone: a named id the host doesn't have
-// means "not my entity", never "go find something that looks like it".
-//
-// The shared_id == 0 fuzzy arm (section + 4 m position search-and-destroy) was
-// deleted in wave 6 stage 6: no peer has sent 0 since Wave 4 removed the
-// mirror_map, and the handshake's proto equality means no older build can
-// connect. A 0 arriving now is a bug, and the tripwire below names it.
+// The intent is ROUTED (4b): it leaves the peer's SendPickUpEvent seam before
+// any local take, the peer's world does not change, and the dest-self
+// ITEM_MOVE this handler's transfer states is the picker's take. Every
+// refusal below therefore refuses for EVERYONE — nothing is destroyed to
+// "match" a local take, because there isn't one. The named id is answered by
+// that id alone: a named id the host doesn't have means "not my entity",
+// never "go find something that looks like it" — there is no fuzzy
+// section+distance fallback any more. shared_id == 0 is unreachable from any
+// build the handshake admits, so it can only mean a bug, and the tripwire
+// below names it.
 
 void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
 {
@@ -693,11 +685,10 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
         return;
     }
 
-    // A named id is answered by that id alone. 4b: this intent now leaves the
+    // A named id is answered by that id alone (4b): the intent leaves the
     // peer's SendPickUpEvent seam BEFORE any local take (OnItemTake no longer
-    // sends it at all), so the restore flood that used to name ~640 ids per
-    // world entry is gone — everything arriving here is a real ground pickup,
-    // and the failure classes are worth naming.
+    // sends it at all), so everything arriving here is a real ground pickup,
+    // and the failure classes below are worth naming.
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(shared_id), true);
     if (!se)
     {
@@ -732,23 +723,17 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     if (!best) return;
 
     // Colocation. id + class + section can all agree by ACCIDENT, because a
-    // peer wires its LOCAL id always (Wave 4) — and a
-    // successful N→N adoption records no entry, so neither does the peer's
-    // own bootstrap loadout, whose items sit on numbers the host handed to
-    // unrelated entities. The 2026-07-27 session logged that collision 8x
-    // (the peer's starting device_pda at local 1008 vs the host's
-    // ph_skeleton_object) and it was caught ONLY because the sections
-    // differed. A same-section collision reaching the transfer arm below
-    // would move an unrelated host world item into the sender's avatar (4b:
-    // the destroy fallback is gone, but the wrong-item transfer hazard is
-    // exactly why this guard must outlive it).
+    // peer always wires its LOCAL id, and its own bootstrap loadout sits on
+    // numbers the host handed to unrelated entities. A same-section collision
+    // reaching the transfer arm below would move an unrelated host world item
+    // into the sender's avatar (4b: the destroy fallback is gone, but the
+    // wrong-item transfer hazard is exactly why this guard must outlive it).
     //
-    // A genuine shared-id pickup is always colocated: the peer is standing
-    // on the item and the host's entity is that same item. 4b: the intent
-    // leaves the pickup seam pre-take, so this only ever sees real ground
-    // pickups. The radius is deliberately loose — id, class and section
-    // already agree, so it has to reject gross mismatches, not adjudicate
-    // near-ties.
+    // A genuine shared-id pickup is always colocated: the peer is standing on
+    // the item and the host's entity is that same item (4b: the intent leaves
+    // the pickup seam pre-take, so this only ever sees real ground pickups).
+    // The radius is deliberately loose — id, class and section already agree,
+    // so it has to reject gross mismatches, not adjudicate near-ties.
     {
         constexpr float NAMED_ID_MATCH_DIST_SQ = 16.f * 16.f;
         Fvector host_pos = best->o_Position;
@@ -861,7 +846,7 @@ static void handle_request_inventory()
 //
 // Wire layout:
 //   u8  op                          // 0=ADD, 1=REMOVE, 2=MUTATE
-//   u32 item_id                     // Wave 2 Stage 1: the SHARED id
+//   u32 item_id                     // the SHARED id
 //   ADD:    XrrItemSnapshot + u8 slot + u8 place
 //   REMOVE: u8 reason (XrrInvRemoveReason)
 //   MUTATE: u16 field_mask + per-bit fields in InvFieldMask order
@@ -885,9 +870,9 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
     xr_string nick = mgr->get_player_manager()->peer_nickname_by_conn(sender);
     if (nick.empty()) return;
 
-    // Wave 2 Stage 1: the key is now a shared id, so it resolves against the
-    // sender's avatar inventory. u16(-1) when the peer has no live avatar
-    // (pre-CLIENT_READY) — the entity half is then simply skipped.
+    // The key is a shared id, so it resolves against the sender's avatar
+    // inventory. u16(-1) when the peer has no live avatar (pre-CLIENT_READY)
+    // — the entity half is then simply skipped.
     const u64 sender_netid = mgr->get_player_manager()->netid_by_conn(sender);
     const u32 avatar_host  = sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0;
     const u16 avatar_id    = avatar_host ? static_cast<u16>(avatar_host) : u16(-1);
@@ -947,16 +932,14 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         const u8 reason = rd.good() ? rd.r_u8() : u8(XRR_INV_RM_TRANSFERRED);
         // §1.5: the avatar's copy dies iff it is still parented to the avatar.
         // A channel that already re-homed the entity leaves it elsewhere, and
-        // this becomes a no-op — which is what Stages 2-4 rely on.
+        // this becomes a no-op by design.
         if (item_id != u16(-1))
         {
-            // The no-op leg is diagnosed, not silent. It is the expected outcome
+            // The no-op leg is diagnosed, not silent: it is the expected outcome
             // when a preceding intent already re-homed the entity (a drop
-            // transfer, a container put) — but it is ALSO what a stale id looks
-            // like, and the 2026-07-29 detach investigation could not tell the
-            // two apart because nothing on this path logs unless it acts. The
-            // pre-5c weapon-swap ghost (a released clone-source still sitting
-            // inside the avatar) is exactly this question.
+            // transfer, a container put), but it is indistinguishable from a
+            // stale id unless something logs — nothing on this path does
+            // otherwise.
             if (!xrr_destroy_avatar_item(avatar_id, item_id, reason)
                 && avatar_id != u16(-1)
                 && s_inv_remove_noop_lines < XRR_INV_REMOVE_MAX_LINES)
@@ -1000,10 +983,7 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             // the item is sent. So a SLOT|PLACE-only mutate for an unknown id is
             // never drift: the ADD is one message behind it on the same reliable
             // stream and carries slot + place itself, so dropping this loses
-            // nothing at all. Every recovery firing measured so far was this
-            // false positive (two pickups + two restore-sweep items in one
-            // session), each costing a full ~640-item inventory dump — with them
-            // gone, a surviving line below is real evidence worth acting on.
+            // nothing at all.
             if (0 == (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
                 return;
 
@@ -1028,10 +1008,10 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         {
             xrr_mutate_avatar_item(avatar_id, item_id, mask, diff);
 
-            // …and stage 5c's other half: every OTHER machine mirrors this same
-            // entity inside its copy of the sender's avatar, and nothing used to
-            // tell them it changed. The sender is excluded — it owns the item and
-            // is where the diff came from.
+            // …the other half: every OTHER machine mirrors this same entity
+            // inside its copy of the sender's avatar, so it needs telling too.
+            // The sender is excluded — it owns the item and is where the diff
+            // came from.
             xrr_broadcast_item_state(item_id, mask, static_cast<u32>(sender));
         }
 
@@ -1048,12 +1028,12 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         // field list. It cannot serve this role at materialise time instead:
         // PeerDb's lifetime is the WORLD, not the session (xrr_peer_db.h), so a
         // host level change clears it and rebuilds it from the sidecar, whose
-        // per-item keys are arbitrary indices — which is why Stage 1 made the
-        // record the id authority in the first place.
+        // per-item keys are arbitrary indices — the record has to be the id
+        // authority instead.
         //
         // Gated on the same "no applicable field" test xrr_mutate_avatar_item
         // uses: snapshot_of() carries neither SLOT nor PLACE, and the peer's
-        // post-restore equip sweep is 476 of 492 mutates in a measured join.
+        // post-restore equip sweep is almost all SLOT|PLACE-only mutates.
         if (item_id != u16(-1) && avatar_id != u16(-1) && pd
             && (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
         {

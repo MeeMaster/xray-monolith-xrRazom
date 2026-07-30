@@ -9,8 +9,8 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
-#include "../core/xrr_id_space.h"    // host_grant_lease (Wave 1)
-#include "../sync/xrr_possession.h"  // xrr_materialize_avatar_inventory (Wave 2 Stage 1)
+#include "../core/xrr_id_space.h"    // host_grant_lease
+#include "../sync/xrr_possession.h"  // xrr_materialize_avatar_inventory
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
@@ -253,26 +253,20 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool is_save_load  = (load_kind == XRR_LOAD_SAVE_LOAD)
                             || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
     const bool auth_replace  = is_save_load;
-    // Host-authoritative actor health. Seeded onto the actor's CSE by
-    // xrr_override_actor_level; the engine applies it after conditions().reinit(),
-    // so the peer never writes health itself. ZERO IS VALID — it is the host's
-    // died mark, and spawning dead on it is the intended outcome.
-    //
-    // Which is exactly why the presence test cannot be a value test. r_f32 on an
-    // exhausted reader also returns 0.f (r_u8 bounds-checks and yields zero) and
-    // good() is `p <= end`, still true with nothing left to read — so a truncated
-    // packet is indistinguishable from "dead" by value alone. rd.ok is the
-    // reliable signal: r_u8 clears it on overrun, so it is false iff a byte was
-    // missing. Absent → full; a negative or NaN is garbage no sender can mean.
+    // Host-authoritative actor health (seeded onto the actor's CSE by
+    // xrr_override_actor_level; zero is valid — the host's died mark). Presence
+    // must be tested via rd.ok, not the value: r_f32/r_u8 both yield 0 on an
+    // exhausted reader and good() stays true past the end, so a truncated
+    // packet would read identically to "dead".
     float join_health = rd.r_f32();
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
 
-    // ID lease (proto 63). Always present, count 0 when the host minted none —
-    // so the bundle-presence test further down stays "are there bytes left".
-    // Stashed, not applied: this generator belongs to the world we are about to
-    // tear down. xrr_inject_peer_gear reserves the batch into the NEW one at
-    // net_start2, before the peer's first update — which is the whole point,
-    // the old CLIENT_READY grant could not arrive in time (§Gate 2026-07-27).
+    // ID lease. Always present, count 0 when the host minted none — so the
+    // bundle-presence test further down stays "are there bytes left". Stashed,
+    // not applied: this generator belongs to the world we are about to tear
+    // down. xrr_inject_peer_gear reserves the batch into the NEW one at
+    // net_start2, before the peer's first update — the old CLIENT_READY grant
+    // could not arrive in time.
     {
         const u16 lease_n = rd.good() ? rd.r_u16() : 0;
         xr_vector<u16> lease_ids;
@@ -390,25 +384,16 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
 
-    // A save-load rejoin takes the fresh path even when the target level differs
-    // — both its LOAD_LEVELs (DETACH first, then the bundle) say so.
-    //
-    // The cross-level branch is the engine's ChangeLevel, i.e. autosave + reload,
-    // so the peer arrives carrying its ENTIRE previous world — bootstrap statics
-    // plus every id it minted or adopted all session. The host cannot know that
-    // set, so the gear ids it hands us can land on any of it; and the host mints
-    // its bundle bounded above our BOOTSTRAP frontier only
-    // (host_mint_possession_id), which is a guarantee about a fresh world and
-    // nothing else. A fresh rebuild makes that bound true again by construction:
-    // occupancy is exactly all.spawn, which both machines build identically.
-    //
-    // It is also the consistent reading of the message we were just sent:
-    // auth_replace says this bundle IS the loaded save's complete inventory and
-    // we must drop anything it does not list. Resurrecting the rest of a world
-    // the host has just discarded contradicts that.
-    //
-    // Only on_host_save_load sends the save-load kinds, so an ordinary
-    // cross-level transition is untouched and keeps the cheap ChangeLevel path.
+    // A save-load rejoin takes the fresh path even when the target level
+    // differs: the cross-level branch is the engine's ChangeLevel, so the peer
+    // keeps its ENTIRE previous world (bootstrap statics plus every id it ever
+    // minted/adopted), and the host's gear-id bound (host_mint_possession_id,
+    // fresh-world-only) can then collide with any of it. A fresh rebuild
+    // restores that bound by construction (occupancy = all.spawn on both
+    // machines) and matches auth_replace's own meaning — the bundle IS the
+    // save's complete inventory, so nothing from the discarded world should
+    // survive. Only on_host_save_load sends the save-load kinds, so an
+    // ordinary cross-level transition still takes the cheap ChangeLevel path.
     const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
     // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
@@ -437,9 +422,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         if (fresh_rejoin)
         {
             // Fresh rejoin (same-level reload, or ANY save load): Lua deferred a
-            // disconnect (no ChangeLevel, no
-            // autosave — the peer's autosave captures stale xrRazom state that
-            // crashes on reload). After engine restart, main_menu:Update sees
+            // disconnect (no ChangeLevel, no autosave — the peer's autosave
+            // captures stale xrRazom state that crashes on reload). After
+            // engine restart, main_menu:Update sees
             // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
             // xrr_override_actor_level moves actor using pending_join data.
             mgr->set_game_loaded(false);          // reset baselines
@@ -456,19 +441,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
                 mgr->set_fresh_rejoin_in_flight(true);
 
-            // Load-screen hold, same as the cross-level transition branch below.
-            // A save load reaches THIS branch instead (fresh_rejoin is true for
-            // any save load, cross-level included, since Stage 5), and the hold
-            // was left behind when that routing changed — so the peer walked
-            // into the new world ahead of the host and watched it populate
-            // (user-observed 2026-07-27; measured here as ~0.9 s between the
-            // peer's world going live and JOIN_BULK_COMPLETE landing).
-            //
-            // Armed on BOTH LOAD_LEVELs of a save load, not just the DETACH:
-            // reset_level_state() above clears the flag on every pass, so
-            // arming only on the DETACH would have the bundle disarm it again.
-            // The bundle still lands before the actor's first update, so this
-            // is in time.
+            // Load-screen hold, same as the cross-level transition branch below:
+            // without it, a save load walks the peer into the new world ahead of
+            // the host and it watches the world populate (fresh_rejoin is true
+            // for any save load, so it takes this branch too). Armed on BOTH
+            // LOAD_LEVELs, not just the DETACH, because reset_level_state()
+            // above clears the flag every pass — arming only on the DETACH would
+            // have the bundle disarm it again; the bundle still lands before the
+            // actor's first update, so this stays in time.
             mgr->set_pending_world_sync(true);
             Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
                 "load-screen hold armed  game_loaded=%d",
@@ -496,23 +476,17 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // peer has already cleared game_loaded, so `was_in_game` is false and
             // it lands HERE rather than in the fresh_rejoin branch that armed the
             // hold on the DETACH — and reset_level_state() above has just cleared
-            // that arm. Measured 2026-07-27: armed on the detach at 15:56:57.649,
-            // cleared by this pass at 15:57:03.346, world live 5 ms later with
-            // pending_world_sync=0, and the peer watched the host populate.
+            // that arm.
             mgr->set_pending_world_sync(true);
             if (mgr->fresh_rejoin_in_flight())
             {
                 // Roll back the header's host_directed_level_change arm — this
                 // path is the one LOAD_LEVEL that never leads to a boot or a
-                // ChangeLevel, so nothing ever consumes it. When the bundle
-                // lands AFTER the rejoin boot's net_start2 (the usual timing),
-                // the flag would survive into the live world and the peer's
-                // next scripted travel would transition LOCALLY instead of
-                // forwarding PEER_LEVEL_REQUEST — the split-transition
-                // regression (gate 2026-07-27: host faded on the accept notice
-                // alone, timed out with "no reload arrived", peer travelled to
-                // zaton by itself). Same rollback the OnLoadLevel-failure
-                // branch below has always done, for the same stated reason.
+                // ChangeLevel, so nothing ever consumes it. Left set, it would
+                // survive into the live world and the peer's next scripted
+                // travel would transition LOCALLY instead of forwarding
+                // PEER_LEVEL_REQUEST. Same rollback the OnLoadLevel-failure
+                // branch below has always done, for the same reason.
                 mgr->set_host_directed_level_change(false);
                 Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
                     "restore armed, no second boot");
@@ -847,7 +821,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u8         slot    = rd.r_u8();
     s32        reputation = rd.good() ? rd.r_s32() : 0;
     s32        rank       = rd.good() ? rd.r_s32() : 0;
-    // Wave 1 (proto 60): peer's virgin frontier block for the ID lease.
+    // Peer's virgin frontier block, used by the ID lease below.
     u16        frontier   = rd.good() ? rd.r_u16() : 0;
 
     auto* mgr = XrrNetManager::get();
@@ -861,18 +835,17 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     if (mgr->get_player_manager()->is_ready(snetid))
         return;
 
-    // Shared ID space (Wave 1, order fixed 2026-07-26): grant the lease
-    // BEFORE the join drain so it rides the reliable FIFO ahead of every
-    // Phase A/B emit — the peer's drain mints then draw the pool instead of
-    // generator-fresh ids. Granting after the drain (the original order)
-    // left every drain mint pool-less: those pre-grant mints (NPC-inventory
-    // faction patches etc.) deterministically squatted the id region the
-    // host also mints from — the entire "deterministic adopt-fallback"
-    // class, plus the refill-grant drops (diagnosed 2026-07-26).
-    // Wave 2 Stage 1: the peer's own frontier, for THIS session only. The gear
-    // mint reads it back at the next LOAD_LEVEL, which runs before that join's
-    // lease exists. Recorded before the grant so a reconnect within one session
-    // is bounded correctly.
+    // Grant the lease BEFORE the join drain so it rides the reliable FIFO
+    // ahead of every Phase A/B emit — the peer's drain mints then draw the
+    // pool instead of generator-fresh ids. Granting after the drain left every
+    // drain mint pool-less: those pre-grant mints (NPC-inventory faction
+    // patches etc.) deterministically squatted the id region the host also
+    // mints from — the entire "deterministic adopt-fallback" class, plus the
+    // refill-grant drops.
+    // The peer's own frontier, for THIS session only. The gear mint reads it
+    // back at the next LOAD_LEVEL, which runs before that join's lease exists.
+    // Recorded before the grant so a reconnect within one session is bounded
+    // correctly.
     xrr_note_peer_frontier(snetid, frontier);
 
     // Before the grant mints anything, take back the ids this peer's gear
@@ -884,11 +857,11 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // materialises. No-op on a fresh join (already reserved).
     xrr_reserve_recorded_gear_ids(snetid);
 
-    // Proto 63: the lease normally rode out on this peer's LOAD_LEVEL, early
-    // enough to exist before its world does. Re-granting here would
-    // host_free_lease the very ids it is already holding, so only grant when
-    // there is no lease for this entry — the peer got here without a
-    // LOAD_LEVEL, or the mint found no capacity.
+    // The lease normally rode out on this peer's LOAD_LEVEL, early enough to
+    // exist before its world does. Re-granting here would host_free_lease the
+    // very ids it is already holding, so only grant when there is no lease
+    // for this entry — the peer got here without a LOAD_LEVEL, or the mint
+    // found no capacity.
     if (xrr::idspace::host_has_lease(snetid))
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);
@@ -955,14 +928,14 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
 
     // Inventory restore moved to LOAD_LEVEL payload — no separate message needed.
 
-    // Wave 2 Stage 1 (§4.4): the avatar exists now (OnClientReady → SpawnPeerProxy
-    // above), so give it its REAL inventory — one host entity per PeerDb entry, at
-    // the ids the peer restored with. Two provenances, both handled inside:
-    // ids minted for this join's LOAD_LEVEL bundle (fresh join / rejoin), and ids
-    // carried over untouched from the previous level (cross-level transition — the
-    // peer kept its items, so nothing is re-minted and identity holds across the
-    // crossing). Corpse loot, MUTATE refresh and death settlement all address this
-    // inventory from here on.
+    // §4.4: the avatar exists now (OnClientReady → SpawnPeerProxy above), so
+    // give it its REAL inventory — one host entity per PeerDb entry, at the
+    // ids the peer restored with. Two provenances, both handled inside: ids
+    // minted for this join's LOAD_LEVEL bundle (fresh join / rejoin), and ids
+    // carried over untouched from the previous level (cross-level transition —
+    // the peer kept its items, so nothing is re-minted and identity holds
+    // across the crossing). Corpse loot, MUTATE refresh and death settlement
+    // all address this inventory from here on.
     // Queued, not immediate: spawn_peer_proxy's switch_online only QUEUES the
     // avatar's client object on the game-event queue ("later this frame"), so
     // net_Find is still null right here. The per-tick drain waits for it.

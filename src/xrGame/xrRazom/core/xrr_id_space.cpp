@@ -151,14 +151,13 @@ namespace
     constexpr u32 MINT_LOG_EACH_FIRST = 32;
     constexpr u32 MINT_LOG_EVERY      = 100;
 
-    // Pre-grant mints in the current segment (2026-07-27). A peer that mints
-    // before its lease has arrived draws from its OWN generator, which starts
-    // at its bootstrap tail — precisely the block window the host reserves
-    // peer-gear and lease IDs from. s_peer_starved_mints cannot see these: it
-    // arms only post-grant, by design, so every one of these was invisible
-    // while being the sole source of that session's non-quest adopt fallbacks.
-    // Bootstrap is legitimately all pre-grant; what matters is how many land
-    // at or above the frontier, which is why the two are counted separately.
+    // Pre-grant mints in the current segment. A peer that mints before its
+    // lease has arrived draws from its OWN generator, which starts at its
+    // bootstrap tail — precisely the block window the host reserves peer-gear
+    // and lease IDs from. s_peer_starved_mints cannot see these (it arms only
+    // post-grant, by design). Bootstrap is legitimately all pre-grant; what
+    // matters is how many land at or above the frontier, which is why the two
+    // are counted separately.
     bool s_last_draw_pregrant       = false;
     u32  s_pregrant_mints           = 0;
     u32  s_pregrant_above_frontier  = 0;
@@ -230,12 +229,10 @@ void xrr_note_fresh_id_mint(u16 id, const char* section)
 
     // A5: the MINT SITE's view of the id, whichever generator produced it.
     //
-    // Deliberately NOT labelled "fresh mint": measured 2026-07-28, this fires
-    // for pool draws too (329 draws produced 329 of these lines, same ids), so
-    // the old label read as lease-pool starvation when nothing of the sort had
-    // happened. Its value is the SECTION — the draw itself carries only a
-    // number, and it was this line that identified the avatar's silent second
-    // draw as a device_pda. Keep the section; do not re-imply a fresh mint.
+    // Deliberately NOT labelled "fresh mint": this also fires for pool draws,
+    // not just fresh mints, so that label would misread as lease-pool
+    // starvation. Its value is the SECTION — the draw itself carries only a
+    // number. Keep the section; do not re-imply a fresh mint.
     if (s_draw_trace_tag)
     {
         if (s_draw_trace_mints < DRAW_TRACE_MAX_LINES)
@@ -283,11 +280,11 @@ namespace
     u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
     bool s_peer_refill_in_flight = false;
 
-    // Gate-test finding (2026-07-25): a refill requested DURING the join drain
-    // rides the same reliable FIFO as the drain bulk and cannot arrive until
-    // the drain ends — the initial grant alone must cover a full drain. Both
-    // measured drains drew 1.2-1.7k (container mirrors can't adopt host IDs
-    // yet, so they burn pool). Refills then only serve steady-state.
+    // A refill requested DURING the join drain rides the same reliable FIFO as
+    // the drain bulk and cannot arrive until the drain ends — the initial grant
+    // alone must cover a full drain. Drains run roughly 1.2-1.7k ids (container
+    // mirrors can't adopt host IDs yet, so they burn pool). Refills then only
+    // serve steady-state.
     constexpr u32 LEASE_INITIAL = 2048;
     constexpr u32 REFILL_AT     = LEASE_INITIAL / 2;
 
@@ -671,10 +668,10 @@ void xrr::idspace::peer_clear_lease_pool(const char* reason)
     // server is already gone and this loop naturally skips.
     //
     // Generation guard: only free into the generator the grant reserved in.
-    // A world swapped under a live pool (rogue local transition, 2026-07-27)
-    // leaves the server PRESENT but REBUILT — freeing 1711 stale ids into it
-    // overran the block free-lists (vfFreeID is unchecked) and corrupted the
-    // heap. Mismatch → the reservations died with the old generator; forget.
+    // A world swapped under a live pool (rogue local transition) leaves the
+    // server PRESENT but REBUILT — freeing stale ids into it overruns the
+    // block free-lists (vfFreeID is unchecked) and corrupts the heap.
+    // Mismatch → the reservations died with the old generator; forget.
     if (s_pool_world_gen == s_world_gen)
     {
         if (xrServer* srv = xrr_server())

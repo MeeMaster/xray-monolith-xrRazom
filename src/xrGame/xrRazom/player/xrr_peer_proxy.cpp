@@ -3,7 +3,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
+#include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
@@ -96,7 +96,7 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
 }
 
 // True when the owner holds at least one live item — the join inventory sweep
-// skips empty NPCs (the retired payload builder returned false at count==0).
+// skips empty NPCs.
 bool has_any_inventory_item(CInventoryOwner* owner)
 {
     if (!owner) return false;
@@ -440,12 +440,10 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     pcstr proxy_section = proxy_section_for_faction(faction);
 
-    // Wave 6 stage 0 (A5): id-draw attribution, twin of the peer-side arming in
-    // xrr_mirror_spawn's avatar branch. Expected to report zero here — the lease
-    // pool and the fresh-mint census are both peer-only — and that zero IS the
-    // point: it is what makes "the second draw is peer-side" evidence rather
-    // than an argument. Three theories in this refactor have already been
-    // corrected by a log line instead of by more code reading.
+    // id-draw attribution, twin of the peer-side arming in xrr_mirror_spawn's
+    // avatar branch. Expected to report zero here — the lease pool and the
+    // fresh-mint census are both peer-only, so a nonzero count here means a
+    // host-side draw where none should occur.
     xrr::idspace::peer_begin_draw_trace("host-spawn_peer_proxy");
 
     Fvector pos; pos.set(x, y, z);
@@ -527,7 +525,7 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         alife->switch_online(dyn);
 
-    xrr::idspace::peer_end_draw_trace();   // A5 window closes after switch_online
+    xrr::idspace::peer_end_draw_trace();   // draw-trace window closes after switch_online
 
     // Proxies are re-synced from the peer on every level — never persist one into
     // a host save. Clearing flCanSave (after switch_online, so it's save-path only,
@@ -558,9 +556,8 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         xrr_restore_proxy_relations(proxy_id, *pd);
         // Record the avatar's entity id on the PeerDb record. Consumers match
         // on it (spawn_weapon_entity's PeerDb enrichment — the proto-53
-        // corpse-weapon bake); until 2026-07-25 nothing ever wrote it, so that
-        // enrichment silently never fired (found by the Stage-0 spike).
-        // mark_disconnected zeroes it with the rest of the lifecycle fields.
+        // corpse-weapon bake). mark_disconnected zeroes it with the rest of
+        // the lifecycle fields.
         pd->proxy_host_id = proxy_id;
     }
 

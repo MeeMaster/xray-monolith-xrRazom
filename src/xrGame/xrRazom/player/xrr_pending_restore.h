@@ -22,18 +22,14 @@ public:
     // next inventory tick rekeys host's PeerDb with the new peer-side IDs.
     void tick(XrrPlayerSyncState& sync_state);
 
-    // Wave 2 Stage 1: spawn the bundle as OFFLINE server children of the actor
-    // while the world is still being built (CLevel::net_start2, before
-    // SLS_Default). The actor then comes online already carrying its gear
-    // through the engine's own add_online path — the same mechanism that gives
-    // an NPC its configured loadout — instead of materialising items into a
-    // live actor a frame after first update.
-    //
-    // Only reachable when the host's LOAD_LEVEL bundle arrived BEFORE the peer
-    // booted its world (every fresh-connect / save-load rejoin: LOAD_LEVEL is
-    // what triggers the boot). If it lands later, nothing is injected and
-    // try_restore runs the post-online path with the same adopted ids — the
-    // item identities are the same either way, only the moment differs.
+    // Spawns the bundle as OFFLINE server children of the actor while the world
+    // is still being built (CLevel::net_start2, before SLS_Default), so the
+    // actor comes online already carrying its gear through the engine's own
+    // add_online path — the same mechanism that gives an NPC its configured
+    // loadout — instead of materialising items into a live actor a frame after
+    // first update. Only reachable when the host's LOAD_LEVEL bundle arrived
+    // before the peer booted its world; otherwise nothing is injected and
+    // try_restore runs the post-online path with the same adopted ids instead.
     void inject_at_world_create();
 
 private:

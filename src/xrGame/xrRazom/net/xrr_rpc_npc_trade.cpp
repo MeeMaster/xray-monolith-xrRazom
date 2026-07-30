@@ -19,9 +19,9 @@
 // ── Container sync handlers ──────────────────────────────────────────────────
 
 // CONTAINER_OPEN — "I am opening this container, send me its contents". One
-// message, three prep arms (the reason OPEN survives the stage-6 collapse):
-// box loot generation, corpse loot generation, NPC_LOCK-gated trader stock.
-// Every arm answers through the same emitter, xrr_send_container_snapshot.
+// message, three prep arms: box loot generation, corpse loot generation,
+// NPC_LOCK-gated trader stock. Every arm answers through the same emitter,
+// xrr_send_container_snapshot.
 static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     const u8  kind = rd.r_u8();
@@ -528,11 +528,11 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
 
 // ── Trader sync handlers ─────────────────────────────────────────────────────
 
-// Wave 2 Stage 4: the avatar of the peer whose trade intent this is. A trade is
-// a possession change now, so the host needs somewhere to move its entity to —
-// same resolve handle_container_delta does for a container take. u16(-1) when
-// the peer's avatar has not materialised yet: the intent is still honoured, it
-// just degrades to the pre-Stage-4 destroy / spawn.
+// The avatar of the peer whose trade intent this is. A trade is a possession
+// change now, so the host needs somewhere to move its entity to — same resolve
+// xrr_handle_container_intent does for a container take. u16(-1) when the
+// peer's avatar has not materialised yet: the intent is still honoured, it
+// just degrades to destroy / spawn.
 static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
 {
     if (!mgr || !mgr->is_host()) return u16(-1);
@@ -668,10 +668,10 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
-    // TRADER_DELTA: retired (5d, proto 67) — trade facts ride ITEM_MOVE + the
-    // stock bulk; a copy can only come from a pre-67 host, which the handshake
-    // rejects. TRADER_STOCK/_RESP + CONTAINER_REQUEST/_CONTENTS: retired
-    // (stage 6) into CONTAINER_OPEN / CONTAINER_SNAPSHOT above.
+    // TRADER_DELTA: unused — trade facts ride ITEM_MOVE + the stock bulk; a
+    // copy can only arrive from a pre-refactor host, and the handshake rejects
+    // those on protocol mismatch. TRADER_STOCK/_RESP + CONTAINER_REQUEST/
+    // _CONTENTS folded into CONTAINER_OPEN / CONTAINER_SNAPSHOT above.
     default: return false;
     }
 }

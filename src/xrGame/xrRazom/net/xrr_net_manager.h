@@ -190,9 +190,9 @@ public:
     // PLAYER_TAG; payload is pre-built by xrr_chat.cpp.
     void rpc_player_chat(const xr_vector<u8>& payload,
                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
-    // Possession intents (Wave 2 Stage 2) — both addressed by the shared id;
-    // ITEM_INTENT ops DROP / TAKE_GROUND in xrr_net_rpc.h. shared_id 0 is a
-    // retired key (the host's fuzzy arm is deleted) — always pass the real id.
+    // Both addressed by the shared id; ITEM_INTENT ops DROP / TAKE_GROUND in
+    // xrr_net_rpc.h. shared_id 0 is a retired key (the host's fuzzy arm is
+    // deleted) — always pass the real id.
     void rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y, float z,
                               u32 lvid, u16 gvid, u32 shared_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
@@ -240,12 +240,11 @@ public:
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
 
-    // Stage-6 commit 4a: the gift no longer states its own ITEM_MOVE.
-    // broadcast_item_move (the ownership seam's voice) does the per-recipient
-    // dest-self rewrite itself — the vanilla-MP ASPLAYER trick — so the
-    // xrr_transfer_item inside the gift handler is all it takes; the seam
-    // fires during the transfer, ahead of the PEER_GIVE_ITEM relay on the
-    // same reliable lane, preserving the stage-5b ordering.
+    // The gift no longer states its own ITEM_MOVE: broadcast_item_move (the
+    // ownership seam's voice) does the per-recipient dest-self rewrite itself
+    // — the vanilla-MP ASPLAYER trick — so the xrr_transfer_item inside the
+    // gift handler is all it takes. The seam fires during the transfer, ahead
+    // of the PEER_GIVE_ITEM relay on the same reliable lane — order matters.
 
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine
@@ -392,7 +391,7 @@ public:
     // for — an ordinary transition, a save load carrying the gear bundle, or a
     // save load's detach notice that precedes the bundle. It rides the wire byte
     // that used to be a bare authoritative-replace bool.
-    // pd is non-const: Wave 2 Stage 1 re-keys its inventory map onto freshly
+    // pd is non-const: send_load_level re-keys its inventory map onto freshly
     // minted shared ids (xrr_mint_peer_gear_ids) as the bundle is written.
     // health is SEPARATE from pd on purpose. pd gates the gear bundle, and two
     // senders deliberately pass nullptr for it — a cross-level transition (the
@@ -533,18 +532,16 @@ public:
     // A save-load's LOAD_LEVEL is sent from the xrr_on_alife_load seam, not from
     // on_host_save_load: the gear bundle it carries is minted as it is written,
     // and minting before the load takes ids from the world we are LEAVING while
-    // the world we are about to load owns some of them (measured 477 of 1758 on
-    // one cross-level save-load, 27% of the peer's inventory losing identity).
+    // the world we are about to load owns some of them.
     //
-    // This was tried once before and reverted, because it moved every collision
-    // onto the peer: a cross-level save-load used to reach the peer as an engine
-    // ChangeLevel, so the peer arrived carrying its whole session world and the
-    // host's freshly-minted ids landed inside it (1236 spawn failures, a CTD).
-    // It is correct now only because a save load also takes the peer's fresh
-    // rejoin path (handle_load_level's fresh_rejoin), which makes the peer's
-    // occupancy exactly all.spawn again — the world host_mint_possession_id's
-    // frontier bound is defined against. The two changes are one mechanism and
-    // must not be separated.
+    // This was tried the other way once and reverted: a cross-level save-load
+    // used to reach the peer as an engine ChangeLevel, so the peer arrived
+    // carrying its whole session world and the host's freshly-minted ids landed
+    // inside it, colliding (CTD). It is correct now only because a save load
+    // also takes the peer's fresh rejoin path (handle_load_level's
+    // fresh_rejoin), which makes the peer's occupancy exactly all.spawn again —
+    // the world host_mint_possession_id's frontier bound is defined against.
+    // The two changes are one mechanism and must not be separated.
     struct PendingSaveLoadNotify
     {
         u64       netid;

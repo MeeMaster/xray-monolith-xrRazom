@@ -381,17 +381,10 @@ void CInventoryOwner::spawn_supplies()
 	VERIFY(game_object);
 	if (smart_cast<CBaseMonster*>(this)) return;
 
-	// xrRazom: on a peer, EVERY stalker is a local clone of an NPC the host
-	// owns — a live mirror (AI severed, never probes anomalies) or a corpse
-	// spawned through the corpse channel. Its bolt, like the rest of its
-	// inventory, is the host's and arrives via container/inventory sync;
-	// minting one here gives the host's bolt a second, unshareable identity
-	// (gate 2026-07-27: pre-session corpses showed a doubled bolt — the
-	// original xrr_is_mirror_npc() form of this guard only covered registered
-	// live mirrors, not corpse-channel clones). Peer avatars need no guard:
-	// CXrrPeerAvatar is a CActor, so it takes CActor::spawn_supplies (empty)
-	// and never gets here. Host and solo take the vanilla path —
-	// xrr_is_peer_session() is false there.
+	// xrRazom: on a peer, every stalker (live mirror or corpse-channel clone) is
+	// a local copy of an NPC the host owns; its bolt arrives via inventory sync,
+	// so minting one here would double it. xrr_is_mirror_npc() alone misses
+	// corpse-channel clones, hence the broader session-wide guard.
 	if (use_bolts() && !xrr_is_peer_session())
 		Level().spawn_item("bolt", game_object->Position(), game_object->ai_location().level_vertex_id(),
 		                   game_object->ID());

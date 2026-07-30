@@ -33,9 +33,8 @@ static constexpr u8  HELI_EVT_EXPLODE = 2;
 static xr_hash_map<u16, bool> s_helis;
 
 // Snapshot + pending-lifecycle maps are keyed by HOST (wire) id — that's what
-// the host puts in HELI_STATE / HELI_LIFECYCLE. Wave 4: a mirror heli adopts the
-// host's id at mint, so a local id IS the key; the translating getter that stood
-// here is gone and the three call sites index with the id directly.
+// the host puts in HELI_STATE / HELI_LIFECYCLE. A mirror heli adopts the host's
+// id at mint, so a local id IS the key.
 
 // Peer-side snapshot buffer for kinematic interpolation: last two host poses per
 // heli, lerp/slerp at (now - INTERP_DELAY_MS).  Mirrors XrrPhysBroadcast's
@@ -137,7 +136,7 @@ void xrr_on_heli_destroy(u16 id)
         mgr->send_rpc_all(XrrMsgType::HELI_REMOVE, w.buf);
     }
 
-    // All three are keyed by the same number now (Wave 4).
+    // All three maps share the same key.
     s_helis.erase(id);
     s_snaps.erase(id);
     s_pending.erase(id);
@@ -414,10 +413,9 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     if (!rd.good() || !g_pGameLevel) return;
 
     // Already present? Static all.spawn helis and previously-minted mirrors both
-    // live at the host's id (Wave 4), so one lookup answers both — but it must
-    // reach the alife registry too: a mirror minted moments ago may still be
-    // waiting for its CObject, which net_Find alone would report as absent and
-    // mint a second time.
+    // live at the host's id, so net_Find alone looks sufficient — but a mirror
+    // minted moments ago may still be waiting for its CObject, which net_Find
+    // would report as absent, minting a second time; check the alife registry too.
     if (Level().Objects.net_Find(host_id)) return;
     if (const CALifeSimulator* al = ai().get_alife())
         if (al->objects().object(host_id, true)) return;
@@ -431,7 +429,7 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    const u16 adopt = xrr_adopt_host_id(host_id, section);   // Wave 1 shared ID
+    const u16 adopt = xrr_adopt_host_id(host_id, section);
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
     if (!se) { Msg("![xrRazom][heli] mint failed: spawn_item(%s) returned null", section); return; }
 

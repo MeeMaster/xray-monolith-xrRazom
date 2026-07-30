@@ -9,13 +9,13 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
-#include "../core/xrr_id_space.h"     // shared-ID-space high-water telemetry (Wave 0)
+#include "../core/xrr_id_space.h"     // shared-ID-space high-water telemetry
 #include "../player/xrr_player_sync.h"
 #include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope crow tier
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
-#include "../sync/xrr_possession.h"   // gear reservations + death settlement (Wave 2 Stage 1)
+#include "../sync/xrr_possession.h"   // gear reservations + death settlement
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
@@ -258,8 +258,8 @@ void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
     m_game_loaded = loaded;
-    // Peer world unload (Wave 1): the generator dies with the world, so the
-    // lease pool's reservations are gone — drop the bookkeeping. A fresh lease
+    // Peer world unload: the generator dies with the world, so the lease
+    // pool's reservations are gone — drop the bookkeeping. A fresh lease
     // arrives with the next world-entry's CLIENT_READY.
     if (!loaded && was && !m_is_host)
     {
@@ -282,26 +282,23 @@ void XrrNetManager::set_game_loaded(bool loaded)
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
             money, m_pending_restore.has_pending() ? "yes" : "no");
 
-        // Peer mint census (Wave 0.5): the local world just finished loading.
-        // Everything counted so far is bootstrap (statics load / autosave
-        // reload), not session minting — close it out and start the segment
-        // that actually sizes the lease pool. No-op on the host.
+        // Peer mint census: the local world just finished loading. Everything
+        // counted so far is bootstrap (statics load / autosave reload), not
+        // session minting — close it out and start the segment that actually
+        // sizes the lease pool. No-op on the host.
         if (!m_is_host)
         {
             xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
-            xrr::idspace::peer_capture_frontier();   // Wave 1: original bootstrap frontier
+            xrr::idspace::peer_capture_frontier();   // original bootstrap frontier
 
             // Second seam for the LOAD_LEVEL lease. net_start2 catches it only
             // when the bundle beat the peer's world build — true on a fresh
             // join, false on every save-load rejoin, where LOAD_LEVEL lands
             // mid-load (the same split XrrPendingRestore already documents:
-            // net_start2 if it beat the actor, otherwise try_restore). With one
-            // seam the stash sat until the NEXT world-create and the entry ran
-            // pool-less throughout — measured 153 mints, 57 of them at/above
-            // the frontier. Here the world is unambiguously live and the
-            // generator is the right one, and the stash arrived 6-62 ms ago in
-            // every measured rejoin. Idempotent: whichever seam runs first
-            // consumes it, the other no-ops.
+            // net_start2 if it beat the actor, otherwise try_restore). Without
+            // this seam the stash would sit until the NEXT world-create and
+            // the whole entry would run pool-less. Idempotent: whichever seam
+            // runs first consumes it, the other no-ops.
             //
             // AFTER peer_capture_frontier — the capture must not count the
             // 2048 reservations this is about to make as peer-local allocation.
@@ -543,8 +540,8 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
-        xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease (Wave 1)
-        xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed (Wave 2 Stage 1)
+        xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease
+        xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed
         xrr_trade_forget_peer(conn);            // trader-stock recipients (connection handles recycle)
         m_players.remove_peer(netid);
 
@@ -854,7 +851,7 @@ void XrrNetManager::update(lua_State* L)
         poll_peer_progress();
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
-        xrr_tick_intent_takes();       // 4b: flush the frame-coalesced TAKE batches
+        xrr_tick_intent_takes();       // flush the frame-coalesced TAKE batches
         xrr_tick_deferred_box_send();
         xrr_tick_pending_box_loot();
         xrr_tick_deferred_corpse_broadcast();
@@ -1514,11 +1511,11 @@ void XrrNetManager::end_session()
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
 
-    // Peer mint census (Wave 0.5): flush the final segment while the session
-    // state is still readable. Dump before the is_session_active flags flip.
+    // Peer mint census: flush the final segment while the session state is
+    // still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
-    // Stage 6 input (Wave 2 Stage 3): how often did an id-addressed possession
-    // intent lose a race? Always logged, zero included.
+    // How often did an id-addressed possession intent lose a race? Always
+    // logged, zero included.
     xrr_dump_possession_telemetry("session end");
 
     // Drop the connection-health indicator so a stale warning never bleeds into
@@ -1580,8 +1577,9 @@ void XrrNetManager::end_session()
     // exact pattern reset_level_state was restructured to avoid — clearing the
     // maps un-gates xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror
     // CObjects are still alive, so every UpdateCL until destruction runs the full
-    // vanilla brain on an AI that was never driven (CTD, slex 2026-07-13). The
-    // registries must outlive the objects; on_level_objects_removed is phase 2.
+    // vanilla brain on an AI that was never driven (CTD in CControl_Manager::
+    // update_frame). The registries must outlive the objects; on_level_objects_removed
+    // is phase 2.
     xrr_clear_monster_ability_state();
     xrr_restore_always_active();
     clear_pending_join();
@@ -1630,8 +1628,8 @@ void XrrNetManager::end_session()
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
     xrr_released_statics_clear();               // §3.3.5 join-replay list
-    xrr::idspace::host_free_all_leases();       // host: return leased IDs (Wave 1)
-    xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs (Wave 2 Stage 1)
+    xrr::idspace::host_free_all_leases();       // host: return leased IDs
+    xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease (proto 63)
     xrr_physics_sync_reset();

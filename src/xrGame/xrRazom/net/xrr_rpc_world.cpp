@@ -351,7 +351,7 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
     const u16 dyn_count = rd.r_u16();
     for (u16 i = 0; i < dyn_count; ++i)
     {
-        u16   host_id = rd.r_u16();   // shared id (proto 64)
+        u16   host_id = rd.r_u16();   // shared id
         XrrStrView section = rd.r_str();
         float x   = rd.r_f32();
         float y   = rd.r_f32();

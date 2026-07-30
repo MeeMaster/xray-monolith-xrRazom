@@ -173,8 +173,8 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 // when the actor can't be resolved (cutscene view-entity swap) — a blank
 // visual/armor on the wire wipes the host's PeerDb gear.
 // Routes via the host (broadcast to peers) or to-host (peers only).
-// weapon_item_id (stage 5c) is the sender's id for that item, 0xFFFF when there
-// is none — the receiver activates BY ID, which a section alone can no longer
+// weapon_item_id is the sender's id for that item, 0xFFFF when there is none —
+// the receiver activates BY ID, which a section alone can no longer
 // disambiguate now that avatar mirrors carry real inventories (§0.2).
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr weapon_section, u8 slot,

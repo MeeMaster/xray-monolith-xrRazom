@@ -53,9 +53,8 @@ void CAI_Stalker::OnEvent(NET_Packet& P, u16 type)
 
 				on_after_take(_O);
 
-				// xrRazom: the add hook corpses never had — states the arrival
-				// of this exact item to peers. Host-side, corpses only; no-op
-				// otherwise (see xrr_on_npc_item_added).
+				// xrRazom: host-side hook, corpses only; notifies peers of this
+				// item's arrival (see xrr_on_npc_item_added).
 				xrr_on_npc_item_added(ID(), id);
 #ifndef SILENCE
 				Msg("TAKE - %s (%d)", *O->cName(),O->ID());

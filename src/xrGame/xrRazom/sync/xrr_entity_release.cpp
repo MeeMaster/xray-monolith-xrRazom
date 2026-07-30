@@ -66,17 +66,13 @@ void xrr_release_entity(u16 id)
     s_rel_now.insert(id);
 
     // XRR_DIAG (Wave 6 stage 0, A4): arm the adopt-side ADOPT-OVER-RELEASED tap
-    // HERE rather than at the two ghost-static drain sites that used to be its
-    // only arming points. Those cover statics and nothing else, so the detector
-    // was structurally blind to the three paths this wave is about — the
-    // container surplus loop, the NPC-inventory clear, and every delta release —
-    // which is why all 202 hits in the last peer log were statics.
-    //
-    // `was_online` is derived from the live client object, the same test the
-    // ghost drain used: an ONLINE release goes out as GE_DESTROY, which frees the
-    // id server-side NOW and destroys the CObject a frame later, so an adoption
-    // in between can land on an id whose destroy is still in flight. Purely
-    // observational — every branch below is unchanged.
+    // HERE, not just at the two ghost-static drain sites — those cover statics
+    // only, leaving the detector blind to the container surplus loop, the
+    // NPC-inventory clear, and every delta release. `was_online` mirrors the
+    // ghost drain's own test: an ONLINE release goes out as GE_DESTROY, which
+    // frees the id server-side now but destroys the CObject a frame later, so
+    // an adoption in between can land on an id whose destroy is still in
+    // flight. Purely observational — every branch below is unchanged.
     xrr_diag_note_released_id(id, g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
 
     if (ai().get_alife())
@@ -109,8 +105,8 @@ void xrr_release_entity(u16 id)
     // object is live by construction. GE_DESTROY handles it end-to-end —
     // Process_event_destroy's alife release is registry-guarded
     // (xrServer_process_event_destroy.cpp:122) and entity_Destroy frees the id.
-    // The old path fell through to the orphan destroy, which killed the client
-    // object and leaked the server entity + id.
+    // Falling through to the orphan destroy below would kill the client object
+    // but leak the server entity + id.
     if (g_pGameLevel && Level().Server && Level().Server->ID_to_entity(id))
     {
         NET_Packet P;

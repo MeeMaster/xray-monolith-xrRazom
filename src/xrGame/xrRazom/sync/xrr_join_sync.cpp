@@ -707,9 +707,9 @@ void traders(HSteamNetConnection conn, u64 netid)
 void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
-    // Stage 5b: player inventories ride the same channel — every held item of
-    // the host actor + the other avatars, as ITEM_SPAWN(parent) facts. The
-    // peer parks facts whose avatar mirror hasn't spawned yet and retries.
+    // Player inventories ride the same channel — every held item of the host
+    // actor + the other avatars, as ITEM_SPAWN(parent) facts. The peer parks
+    // facts whose avatar mirror hasn't spawned yet and retries.
     xrr_send_join_player_items(static_cast<u32>(conn), netid);
 }
 
@@ -742,7 +742,7 @@ void destroyed_objects(HSteamNetConnection conn, u64 netid)
     xrr_send_join_released_statics(conn, netid);   // §3.3.5 (same phase slot)
 }
 
-// ── Dead-statics reconciliation (Wave 2 Stage 0.5) ──────────────────────────
+// ── Dead-statics reconciliation ──────────────────────────────────────────────
 
 void static_live_set(HSteamNetConnection conn, u64 netid)
 {

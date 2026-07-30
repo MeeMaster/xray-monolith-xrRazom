@@ -596,14 +596,10 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 
     if (mgr->is_host())
     {
-        // ── Wave 2 Stage 3: a gift is an avatar → avatar transfer ────────────
-        // The giver's avatar holds the real entity (Stage 1 gave it a real
-        // inventory), so the host moves that ONE entity to its destination and
-        // the id survives. Destination is the host actor when the host is the
-        // recipient, otherwise the recipient peer's avatar. This must run
-        // BEFORE the giver's ITEM_INTENT REMOVE arrives — which it does,
-        // because the giver now sends this message before tearing its copy
-        // down (xrr_net_manager_send.cpp send_peer_give_item).
+        // A gift is an avatar → avatar transfer: the real entity moves so the
+        // id survives. Must run before the giver's ITEM_INTENT REMOVE — the
+        // giver sends this message first, before tearing its copy down (see
+        // send_peer_give_item in xrr_net_manager_send.cpp).
         const u32 giver_avatar = sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0;
         const bool host_is_recipient =
             (target_netid == 0 || target_netid == mgr->get_my_snetid());
@@ -631,47 +627,28 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
         }
         if (moved)
         {
-            // The intent that re-homed the entity owns the record update — the
-            // same split Stage 2 established for pickup (the PICKUP owns the
-            // entity, the ADD owns the record). Leaning on the giver's
-            // ITEM_INTENT REMOVE instead does not work here: a container PUT or
-            // a ground drop MOVES the peer's item, so OnItemDrop fires and the
-            // REMOVE behind it forgets the entry — but a gift DESTROYS the
-            // peer's copy, and that cleanup never arrives. The record then kept
-            // the gifted-away item and the next transition re-materialised it
-            // into the avatar as a host-side phantom (measured: exactly one
-            // extra entry per gift-away, `1 already taken` → `1 id fallback`).
-            // Idempotent: harmless if a REMOVE does turn up as well.
+            // The intent that re-homed the entity owns the record update (same
+            // split as pickup: PICKUP owns the entity, ADD owns the record) —
+            // the giver's REMOVE never fires here, since a gift destroys the
+            // peer's copy instead of moving it, so nothing else would clean up
+            // this entry. Idempotent: harmless if a REMOVE does turn up as well.
             xrr_forget_avatar_item(sender_netid, snap.item_id);
 
-            // Stage 5b ordering, kept by 4a: the reparent is stated on the
-            // fact channel by the transfer's own ownership seam
-            // (broadcast_item_move does the per-recipient dest-self rewrite
-            // now), and the seam fires DURING xrr_transfer_item — so the
-            // recipient still gets dest-self AHEAD of the relayed
-            // PEER_GIVE_ITEM below on the same reliable lane, its existing
-            // copy re-homed before the gift handler's presence check; third
-            // machines re-parent their copy out of the giver's avatar mirror
-            // instead of keeping a ghost. The GIVER gets it too: it kept its
-            // copy (the peer arm no longer destroys on send), so that fact is
-            // the only thing that moves the item out of its own inventory —
-            // and the only one entitled to, since the host is the authority
-            // for possession.
+            // The reparent is already stated on the fact channel by
+            // xrr_transfer_item's own ownership seam (broadcast_item_move's
+            // dest-self rewrite), which fires DURING the transfer — so
+            // recipients and third machines get dest-self ahead of the relayed
+            // ITEM_INTENT GIVE below, avoiding a race with the gift handler's
+            // presence check.
         }
         else
         {
-            // The host could not perform the possession change, so it did not
-            // happen. The giver keeps its item — it no longer destroys its copy
-            // on send, so refusing here is a consistent state and relaying the
-            // gift anyway would DUPLICATE the item (giver keeps one, recipient
-            // spawns another). The old "recipient falls back to a local spawn"
-            // was only safe because the giver had already destroyed its copy
-            // optimistically, which is the very thing this seam stopped doing.
-            //
-            // Rare by construction since the avatar's inventory became real
-            // (join materialise + the ITEM_INTENT ADD promotion): this fires
-            // only when the avatar genuinely does not hold the named entity, or
-            // the destination is not live.
+            // Refuse rather than relay: the giver no longer destroys its copy
+            // optimistically, so only completing the gift when the transfer
+            // actually succeeds avoids duplicating the item. Rare in practice —
+            // the avatar's inventory is real after join/promotion, so this only
+            // fires when it genuinely doesn't hold the entity or the
+            // destination isn't live.
             Msg("![xrRazom][send-to] gift %s(%u) from %llu REFUSED: no avatar-held entity to "
                 "transfer (giver avatar %u, dst %u) — the giver keeps it, nothing relayed",
                 snap.section.c_str(), snap.item_id, sender_netid, giver_avatar, dst);
@@ -852,22 +829,12 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
 
-    // The dead-statics reconcile IS join flow, and the plan has always required
-    // it to run before any join sweep adopts an id — otherwise those adopts probe
-    // ids still held by ghosts this message is about to free. Leaving it in the
-    // ordinary stream made that a property of thread timing rather than of the
-    // design: measured twice on a fresh-world rejoin, it landed AFTER 14 container
-    // reconciles and cost 27-31 adoptions their identity, and it is why the ghost
-    // count drifted 430 vs 584 between identical joins. Fixing the generic queue
-    // ordering (dispatch_pending_join's re-push) was necessary but did NOT move
-    // that number — so state the requirement instead of hoping for it.
-    //
-    // Gated on the world existing: dispatch_pending_join runs every tick from the
-    // start of the load, the handler walks alife, and dispatch_one CONSUMES what
-    // it dispatches — draining this before the peer's world is built would no-op
-    // the reconcile away entirely. Not yet ready → stays queued (and, since the
-    // re-push above puts held messages back in FRONT, keeps its place) and is
-    // retried on the next tick.
+    // The dead-statics reconcile IS join flow: it must run before any join sweep
+    // adopts an id, or those adopts probe ids still held by ghosts this message
+    // is about to free. Gated on the world existing — dispatch_pending_join runs
+    // from the start of the load, and dispatch_one CONSUMES what it dispatches,
+    // so draining this before the peer's world is built would no-op the
+    // reconcile away entirely; it just stays queued and retries next tick.
     case XrrMsgType::STATIC_LIVE_SET:
         return ai().get_alife() != nullptr;
 
@@ -899,16 +866,8 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         // not behind it. m_queue was swapped empty above, the GNS poll thread
         // keeps filling it throughout this function, and the join-flow handlers
         // are the slowest in the codebase (LOAD_LEVEL, the JOIN_* bulks,
-        // JOIN_PRE_COMPLETE's set_game_loaded) — so a plain re-push demotes
-        // every non-join message behind a whole burst it actually preceded, and
-        // repeated calls during one load ratchet it further back each pass.
-        //
-        // Measured 2026-07-26: STATIC_LIVE_SET (sent by the host one message
-        // AFTER JOIN_PRE_COMPLETE and ~80 ms BEFORE the container sweep) was
-        // applied AFTER 14 container reconciles, so 27 of their adopts probed
-        // ids still held by ghost statics the reconcile was about to release.
-        // That reordering is also why the ghost count drifted 430 vs 584
-        // between identical joins — it depends on thread timing, not on state.
+        // JOIN_PRE_COMPLETE's set_game_loaded) — so a plain re-push would demote
+        // every non-join message behind a whole burst it actually preceded.
         std::lock_guard<std::mutex> lk(m_mutex);
         while (!m_queue.empty())
         {

@@ -242,12 +242,6 @@ void XrrPendingRestore::try_restore()
         // thrown away. A failed probe returns 0xffff, which is spawn_item's own
         // "vanilla fresh" value, so the fallback needs no branch: the item still
         // restores, at a fresh id, logged by xrr_adopt_host_id.
-        //
-        // The probe used to run AFTER the temp spawn, with tmp->ID overwritten
-        // afterwards — which cost one LEASED id per adopted item, since the
-        // fresh draw came off the peer's pool and FreeID returns ids to the
-        // engine generator, never to the pool. See the same correction in
-        // xrr_spawn_item_with_snapshot.
         const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
 
         CSE_Abstract* tmp = alife->spawn_item(

@@ -141,9 +141,7 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	if (registration)
 	{
 		register_object(dynamic_object, true);
-		// xrRazom: creation seam — the only one that can see an OFFLINE parent
-		// (Process_spawn covers online ones). No-op solo/peer, and free-standing
-		// creations (parent 0xffff) are ignored inside.
+		// xrRazom: the only creation seam that can see an OFFLINE parent (Process_spawn covers online ones).
 		xrr_on_item_created_in_parent(dynamic_object->ID, parent_id);
 	}
 
