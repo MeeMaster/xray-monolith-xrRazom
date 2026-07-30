@@ -2617,6 +2617,160 @@ than log. Known-benign set otherwise unchanged (join-window
 StopScriptAnim/die-sounds/journal lines, ADOPT-OVER-RELEASED detector with
 census tail).
 
+### 7.19 Stage 6 commit 4b — the routing flip (BUILT 2026-07-30, UNBUILT/UNTESTED — gate OPEN)
+
+**The flip, per op — prediction and sender-exclusion die together (§7.18's
+rule).** TAKE / TAKE_GROUND / BUY / UNLOAD no longer mutate the peer's world;
+PUT / SELL / DROP / ADD / REMOVE / MUTATE stay report-style with their
+exclusions.
+
+**Send side (peer).**
+- `xrr_route_transfer_item` (container_sync) — the §4.1 reroute, called from
+  `CScriptGameObject::TransferItem` AND `TakeItem`'s parented arm (the FDDA
+  live path) before any local event. Routes only "into MY OWN actor" from a
+  box / corpse (batched TAKE) or a live `CInventoryOwner` (BUY — which
+  therefore also covers **companion loot**, same op, money stays Lua-side).
+  Declines: host, no session, `xrr_verb_applying()` (the echo's own events),
+  PUT/SELL directions, NPC↔NPC script transfers, arena gear boxes, dying
+  objects (consumed), in-flight duplicates (consumed + capped log).
+- `xrr_route_ground_pickup` — called from `game_cl_GameState::SendPickUpEvent`
+  after the vanilla `feel_touch_deny` (the RTT cover, exactly vanilla MP's
+  model). Peer-local exceptions that must stay local or become unpickable:
+  own system PDA (`m_original_owner`), registry-owned mirror torch.
+- **TAKE batching + shrink (§4.3):** intents are frame-coalesced per container
+  (`s_pending_take_batches`, flushed by `xrr_tick_intent_takes` in
+  `XrrNetManager::update`) — new op-5 wire: `u8 kind, u32 cont_id, u16 count,
+  count × (u16 item_id, str section)`. Take-all of the 1293-item stash = ONE
+  message. Wire changed in place at proto 67 (branch rule).
+- Unload's `wm->UnloadMagazine(false)` optimism deleted — the last predicted
+  container mutation; the answer is ITEM_STATE (whose apply refreshes the open
+  panel) + the ammo's creation facts.
+- `xrr_on_actor_item_take` **no longer sends TAKE_GROUND at all** (the intent
+  leaves the pickup seam pre-take) — the marker fork died with it; the marker
+  maps survive for the OnItemDrop bridge. OnItemTake is now: flCanSave repair
+  + ITEM_INTENT ADD, unconditionally.
+- **In-flight guard (§4.4), built fresh** in possession.cpp: id→tick map, 5 s
+  TTL; marked at every routed send, cleared by any ITEM_MOVE / ITEM_REMOVE
+  naming the id (and wholesale at level reset). Enforced at the send seams
+  (duplicate = consumed click) and at the UI via the existing vetoable
+  `ActorMenu_on_item_before_move` callback (`xrr_callbacks.script` →
+  `XrrWorld():IsItemIntentPending`) — the container analogue of the ground
+  feel-deny, exactly as §4.5 promised (zero monkey-patching).
+
+**Receive side (host) — every degrade flips destroy→refuse.**
+- `container_item_by_id` / `npc_item_by_id` gained an `XrrItemResolve` cause
+  out-param (Resolved / NoEntity / Collision / Contended / Dead) — the §4.4a
+  split made mechanical.
+- `xrr_apply_container_take` (replaces the TAKE arm of the deleted
+  `xrr_apply_container_delta`; the PUT arm became `xrr_apply_container_put`,
+  behaviour unchanged): per item — resolved → `xrr_transfer_item` with NO
+  exclusion (the seam's dest-self ITEM_MOVE is the taker's take); transfer
+  fail / avatar-not-materialised → REFUSE loudly (`container_release_item`
+  degrade deleted); Contended → counter only; NoEntity/Collision/Dead →
+  one corrective snapshot per batch + loud log. Batch summary line
+  `container-take batch: cont=N moved= contended= refused= divergent=`.
+- `xrr_host_process_buy`: same treatment (`detach_and_destroy_item` degrade
+  deleted; contention logged no-corrective — NPC_LOCK makes it the host's own
+  trade or a restock race; divergence keeps the CORRECTIVE snapshot).
+- Ground pickup handler: sender-scoped suppression DELETED (the picker needs
+  the MOVE), `xrr_release_entity` fallback DELETED (refuse instead); the
+  restore-flood comments rewritten — with the OnItemTake send gone, every
+  arriving TAKE_GROUND is a real pickup, so no-entity is now LOUD and
+  already-parented feeds `xrr_note_possession_contended("ground-pickup")`.
+  The colocation guard survives (its hazard is now a wrong-item transfer, not
+  a destroy).
+- Detach / unload handlers: unresolved → contention (nothing) vs divergence
+  (corrective), stale "peer released/cleared optimistically" comments
+  rewritten.
+
+**Echo path additions:** `refresh_if_container` now also schedules for a LIVE
+`CInventoryOwner` (the BUY echo must refresh an open trade window — the Lua
+`on_container_ui_refresh` already handles both panes and no-ops when closed);
+`xrr_move_item` sets `s_verb_applying` across its event dispatch so its
+ground→owner arm's `SendPickUpEvent` is not re-routed.
+
+**Known accepted behaviours (gate audit list):**
+1. Routed actions land after one RTT; the UI cell may stage-move and snap back
+   on the next refresh until the echo applies. Failure UX = "the item didn't
+   move" (§4 cost, accepted at scoping).
+2. Trade money moves immediately in Lua while the item arrives on the echo; a
+   refused BUY leaves money paid until the corrective + reopen (decision 3 of
+   the commit-4 proposal, accepted — NPC_LOCK makes it divergence-rare).
+3. A container→NPC script transfer on a peer no longer sends any intent (the
+   old code MIS-sent it as a self-take). Mirrored-logic scripts cover it; a
+   divergence here surfaces at the next container open.
+4. A refused intent produces NO fact — the in-flight entry expires by TTL
+   (5 s) and the item becomes clickable again.
+5. `xrr_send_to_peer`'s marker map lost its OnItemTake reader but keeps its
+   OnItemDrop one — still not vestigial.
+
+**Gate design (host + 1 peer):** box + corpse: single takes, put-back, and a
+big-stash Take-All (expect ONE `TAKE intent: … items=N` line, one
+`container-take batch` with moved=N, and N dest-self applies on the peer);
+ground pickup + re-drop + re-pickup; trade buy + sell + companion loot if
+available; unload + GL detach inside a container; gift regression (4a); a
+double-click on the same item (expect `intent … already in flight — click
+dropped`); transition + rejoin. Tripwires: zero `REFUSED` on the host in
+normal play, zero `divergent` (a nonzero is THE §4.4a detector firing), zero
+`refused by the verb` on the taker for dest-self applies, contention counter
+telemetry at end_session, no `retired direction`, and the peer's items all
+arrive `(self)` — grep `\(self\)` count == takes+buys. Watch: dense Take-All
+frame hitching on the peer (N verb transfers in the echo burst arrive chunked
+by the host's per-item sends, not one frame — confirm).
+
+#### 7.19.1 4b gate run 1 (2026-07-30 16:07–16:16, host + peer 1, both exes 16:07:29; logs `C:\Users\riabk\wave6-s6\commit4b-{host,peer1}.log`) — PASSED, 4B GATE CLOSED
+
+**The arithmetic is exact.** Host transfers INTO the taker's avatar: 1292 from
+stash 2011 + 11 from corpse 63788 + 6 from box 9375 + 5 from the ground
+(65535) + 4 from live NPC 19758 (routed BUYs) + 2 gifts from the host actor =
+**1320 == the peer's `(self)` apply count, to the item.** Every possession
+change into the avatar arrived as exactly one dest-self ITEM_MOVE and applied.
+The peer's per-source `(self)` histogram mirrors the host's per-machine
+(2011/35338/9375/65535/35413/35069) — dest resolution correct across the id
+domains.
+
+**Batching (§4.3) log-proven.** The stash Take-All went out as ONE intent and
+came back as `container-take batch: cont=2011 moved=1288 contended=0 refused=0
+divergent=0`; the 1292 dest-self applies drained over 11.8 s (16:14:51.6 →
+16:15:03.5), paced by the host's per-item sends — no one-frame slam, and the
+user reported nothing visible beyond the drain. 21 further single-item TAKE
+intents (box + corpse), 5 TAKE_GROUNDs, routed unload
+(`container_unload: [wpn_scar_new_acog] id=45001 ammo=20 in cont=63788` —
+resolved and executed host-side, ITEM_STATE mask=0x104 applied back on the
+peer), sells ×2, puts ×9, drops ×5, gifts both directions (4a regression
+clean, `(transferred)` / `moved=1`).
+
+**Tripwires zero on BOTH machines:** `divergent`, host `REFUSED`,
+`refused by the verb`, `retired direction`, `raw 0`, `unknown op`,
+case-sensitive FUZZY, nonzero adopt_fail/spawn_fail, stack traces, FATALs.
+`contention telemetry (session end): 0 contended intents`. One
+`pending item props DROPPED` on the peer = the commit-3 recycled-id
+fingerprint guard firing CORRECTLY (id 1779: captured recipe_advanced_3,
+box_paper wears it now); one `BLOCKED by synced flag` = the normal reopen
+debounce.
+
+**Known noise, all pre-existing classes:** the dangling-NPC-memory
+`no spawn callback on object 648` ×19 (recorded at §7.18.1); join-window
+`PLAYER_STATE: no mirror`; StopScriptAnim/die-sound/pcall families scaled by
+3 world entries; ADOPT-OVER-RELEASED detector ×4 (ammo churn);
+`not a live inventory item` retry bursts ×4 settled by following facts (the
+standing 6a watch class). **One line worth naming:** peer
+`weapon arm for avatar N (wpn_aek…) found no inventory item — NOT minting`
+×7 — the commit-2 anti-dupe guard holding while the gifted wpn_aek was in
+transit between machines; correct behaviour, zero dupes.
+
+**Two "not exercised" claims corrected by the user (2026-07-30):**
+- **GL detach WAS exercised — in the corpse — and worked, success-silent** (the
+  recorded log-reading trap: the detach handler logs only on failure). Proof:
+  `ItemState id=14906 mask=0x008 (ADDON_STATE) sec=wpn_scar_new parent=35338`
+  applied on the peer at 16:12:51, and the detached
+  `wpn_addon_grenade_launcher_m203` materialised in the corpse (its transient
+  handled by the fingerprinted peer-destroy queue: `now_parent=65535 → kept`).
+- **The click-spam test WAS run** ("clicked like hell when taking") — zero
+  `already in flight` lines + zero duplicate intents + exact arithmetic means
+  the Cond_Move veto absorbed every repeat click BEFORE the C++ dedupe: the
+  §4.4 UI guard is positively proven, not merely unexercised.
+
 ---
 
 ## 8. What could not be established — and the experiment for each
