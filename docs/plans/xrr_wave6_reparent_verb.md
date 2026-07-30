@@ -935,6 +935,39 @@ Consequences to record:
   touches belongs to `CONTAINER_OPEN` (stage 6). If stage 6 ships well ahead of
   stage 9, move it forward rather than leaving the hole open in between.
 
+**RETIRED, not repaired — decided by the user 2026-07-30 after finally testing
+it.** The wrap is deleted (stage 9a); the looting it enabled was measured broken
+first, and the decision was to hide the feature rather than invest in fixing it.
+
+**The measured defect, recorded so re-enabling is never assumed safe.**
+Chronology from the user: host kills peer → **peer dies and drops nothing** →
+host walks over, opens the corpse, presses **Take All**. Result: some items reach
+the host's inventory, **most are fresh-minted onto the ground at new ids**. Host
+log, one triple per item:
+
+```
+! [possess] promote: id N (sec) in no lease record and TAKEN on host — fresh mint, identity lost
+! [possess] drop:    id N could not be preserved (now M) — dropper told to retire its local sec
+  [diag]    InvRemove no-op: 'Kulya' id=N reason=2 — avatar 648 does not hold it (entity sec, parent 0)
+```
+
+Each item took `xrr_promote_leased_id`'s **spawn** branch
+(`xrr_possession.cpp:800-818` — no lease record *and* the id already taken on the
+host) instead of re-parenting the entity the avatar already holds. That is the
+"spawning where vanilla re-parents" mismatch, in the one place Wave 6 never
+converted.
+
+**The chronology is what makes hiding it a real fix rather than a cosmetic one:**
+nothing drops on death, so the scatter is **loot-driven**. Remove the only way to
+reach the loot UI's contents and the defect becomes unreachable. Had it been a
+death drop, hiding the window would merely have relocated the gap.
+
+**Consequences, all reversions rather than regressions:** the §4.1 death
+settlement (`xrr_possession.cpp:1903` / `:1956`) returns to
+correct-but-unexercised, its pre-Stage-3 state, and the stale-item dupe surface
+at `xrr_track_b_possession.md:1355-1357` — which existed only because Stage 3
+opened looting — is gone. The settlement code stays in the tree, dormant.
+
 ---
 
 ## 6. The folded-in fixes
@@ -1145,7 +1178,7 @@ The game stays playable co-op after every stage.
 | **6** | **`CONTAINER_SNAPSHOT` + `CONTAINER_OPEN`** and the unified reconcile (§2.5). `JOIN_WORLD_ITEMS` keeps its slot and gets the snapshot encoding + chunking, still additive (§2.4a). **Also: rename `INV_ITEM_OP` → `ITEM_INTENT` (§2.2a) and add `XRR_PARENT_HOST_ACTOR` so a bare `0` — a RELATIVE id — stops appearing on the wire (§2.2b)** — its three ops ARE the fact family one direction earlier, and the name is the only thing hiding the intent/fact split. Naming only: §2.2a says why the two channels must both survive. | same bump | **3** bulks → 1; 2 open messages → 1; `apply_inventory_payload`; **`write_item_fields` + `XrrWorldItemWire`** — they must die *here*, not in stage 5: `xrr_send_join_world_items` (`:609`) and `xrr_handle_join_world_items` (`:940`) are their **second** caller pair, so deleting them a stage early leaves the join bulk with no encoder and stage 5's own gate fails at join |
 | **7** | **`ITEM_INTENT` + routing** (§4) — **runs as stage-6 commits 4a/4b/4c, resliced 2026-07-30, see §7.18** (an op's sender-exclusion dies with its prediction, never earlier). Reroute `TransferItem`, `TakeItem`, `SendPickUpEvent`; batch; the in-flight guard is built fresh (commit 0 deleted `s_pending_release`). | same bump | the sender-exclusion layer; the optimistic mutations and their **contention** correctives — **the divergence corrective survives as a detector, and the two `CONTAINER_OPEN` responses were never correctives at all** (§4.4a); the disassembly refusal + `ui_xrr_disassemble_take_first` |
 | **8** | **Host-side quest consumption** (§5/D) — ~~requires stage 5's `ITEM_REMOVE`~~ **that prerequisite is MET; the blocker moved into the receiver's duty-7 refusal. ⚠ READ §7.21 INSTEAD OF §5/D — three of its claims are stale, and the class-2 (section + `db.actor`) population is ~250 sites, not one.** No prep gate — §7.21.6 settled it by reading. **Implementation plan = §7.22, three commits 8a/8b/8c with a gate each.** | none | `xrr_strip_quest_items_on_complete` (**moves host-side, does not die — §7.21.5**), `OnPartyItemConsume`, `PARTY_ITEM_CONSUME` 0x96, `reanchor_task_item` |
-| **9** | **`IsInvOwner` wrap removed** (§5/E), plus the `xrr_ensure_corpse_loot` player-dummy guard. | none | the 11-line wrap |
+| **9** | **`IsInvOwner` wrap removed** (§5/E) — **DONE, script-only.** Peer corpses are no longer lootable: the window still opens (the engine trigger is clsid-blind) and shows empty. The looting it enabled was measured broken and **retired rather than repaired** — see §5/E for the defect and the chronology proving it loot-driven. **Still open: the `xrr_ensure_corpse_loot` player-dummy guard** (`xrr_rpc_npc_trade.cpp:28-35`), C++, and now *more* relevant — the host should not run corpse-loot generation against a player id at all. | none | the 11-line wrap |
 
 **Stage 0 gate result (2026-07-28), two sessions, host + 2 peers then host + 1 peer:**
 the spike moved a mirror-held `wpn_vintorez` to the ground and it survived

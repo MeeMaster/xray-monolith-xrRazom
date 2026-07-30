@@ -82,33 +82,20 @@ function apply()
         XrrPlayers():SendGiveItem(slot.netid, id)
     end
 
-    -- ── IsInvOwner: open the loot window on peer avatars ──────────────────
-    -- BEHAVIOUR CHANGE (Wave 2 Stage 3). Vanilla IsInvOwner is
-    -- `IsStalker(npc) or self.npc_is_not_npc` (ui_inventory.script:693), and
-    -- IsStalker tests clsid against script_stalker/script_actor/stalker/actor
-    -- (_g.script:2838). A peer avatar registers its OWN clsid — `xrr_avatar`
-    -- (object_factory_register.cpp:260) — so ParseInventory returned {} and a
-    -- dead peer's corpse search came up empty even though the avatar holds the
-    -- real loadout as entities (Stage 1). Stage 3's corpse legs need it open.
+    -- ── No IsInvOwner wrap: a peer's corpse is not lootable ───────────────
+    -- Vanilla IsInvOwner is `IsStalker(npc) or self.npc_is_not_npc`
+    -- (ui_inventory.script:693) and IsStalker tests clsid (_g.script:2838),
+    -- which an avatar's own `xrr_avatar` clsid never matches — so ParseInventory
+    -- returns {} and the search window comes up empty. It still OPENS: the
+    -- engine's dead-body trigger is clsid-blind (Actor.cpp:2026,
+    -- ActorInput.cpp:628). The empty window is the accepted state (§5/E).
     --
-    -- This also exposes plan §4.1 death settlement, which has shipped
-    -- correct-but-unexercised since Stage 1: looting a dead avatar erases that
-    -- item's PeerDb entry at transfer time, so the dead peer's rejoin restore
-    -- does not re-mint what someone already took.
-    --
-    -- Scope is exactly the avatar class: everything else still answers vanilla.
-    -- Living avatars are unaffected in practice — the loot window is only
-    -- reached through the engine's dead-body search.
-    local _orig_IsInvOwner = UIInv.IsInvOwner
-    function UIInv:IsInvOwner(npc)
-        if _orig_IsInvOwner(self, npc) then
-            return true
-        end
-        if npc and (XrrIsConnected() or XrrIsHost()) then
-            return XrrPlayers():IsPlayerDummy(npc:id()) and true or false
-        end
-        return false
-    end
+    -- ⚠ Restoring the wrap re-opens a known defect: looting a peer corpse
+    -- fresh-mints most of its contents onto the ground at new ids, because the
+    -- drop path takes xrr_promote_leased_id's spawn branch
+    -- (xrr_possession.cpp:800-818 — no lease record, id already taken on the
+    -- host) instead of re-parenting the entity the avatar already holds. Fix
+    -- that first; see §5/E.
 
     -- ── InitProperties wrapper ────────────────────────────────────────────
     -- Refresh cache, install slot properties once per instance, delegate to vanilla.
