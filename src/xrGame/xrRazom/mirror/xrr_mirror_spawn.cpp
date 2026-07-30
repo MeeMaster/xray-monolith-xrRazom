@@ -152,14 +152,10 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             xrr::idspace::peer_probe_mirror_occupancy(
                 entry.host_id, entry.section.c_str(), entry.planner_state == 254);
 
-            // Wave 5 stage 2: NPC and monster mirrors take the host's id, so one
-            // creature reads as the same number on every machine.
-            //
-            // Avatars deliberately stay on the fresh mint until stage 3 gives the
-            // host's own actor a non-relative identity: it rides the wire as
-            // host_id 0, which is the PEER's own actor, so arming this branch now
-            // would book a guaranteed adopt fallback every world entry — in the
-            // very counter stage 5's map deletion gates on.
+            // Wave 5 stages 2 + 3: every mirror takes the host's id, so one
+            // creature reads as the same number on every machine. Avatars joined
+            // in stage 3, once the host's own actor stopped riding the wire as
+            // the relative id 0 (see XrrNetManager::host_actor_wire_id).
             //
             // Probing first is mandatory, not defensive: PerformIDgen on a taken
             // id is an R_ASSERT CTD, not a failure code. xrr_adopt_host_id owns
@@ -167,9 +163,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // creatures share one authority with items rather than growing a
             // second. On refusal this is today's path exactly — a pool-drawn id —
             // plus a loud line naming the occupant.
-            const u16 adopt = (entry.planner_state != 254)
-                                  ? xrr_adopt_host_id(entry.host_id, entry.section.c_str())
-                                  : u16(-1);
+            const u16 adopt = xrr_adopt_host_id(entry.host_id, entry.section.c_str());
 
             // Wave 6 stage 0 (A5): tag id draws by spawn class (avatar vs NPC
             // mirror) so lease-grant collisions can be attributed to their source.

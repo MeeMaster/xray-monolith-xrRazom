@@ -1523,6 +1523,8 @@ void XrrNetManager::end_session()
     // reports, so whichever of the two seams fires second finds nothing left and
     // the segment cannot be printed twice.
     xrr::idspace::reset_mirror_occupancy("session end");
+    // Wave 5 stage 3: a later session in the same world mints its own stand-in.
+    drop_host_actor_wire_id("session end");
     // How often did an id-addressed possession intent lose a race? Always
     // logged, zero included.
     xrr_dump_possession_telemetry("session end");

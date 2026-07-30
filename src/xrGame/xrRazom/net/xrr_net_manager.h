@@ -512,6 +512,34 @@ public:
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
 
+    // Wave 5 stage 3 — the host actor's PEER-FACING identity.
+    //
+    // The engine hard-assigns id 0 to the actor at world creation, on every
+    // machine. So the host broadcasting its own avatar as `Actor()->ID()` puts a
+    // RELATIVE id on the wire: 0 means "the host's actor" to the sender and "my
+    // own actor" to every receiver. It is the one creature identity that can
+    // never be adopted, and it collides with the 0 that `player_dummy_host_id`
+    // already returns for "no dummy".
+    //
+    // So the host mints a stand-in — an ordinary generator reservation, bounded
+    // above the peer frontier by host_mint_possession_id so the adopt probe
+    // clears — and broadcasts THAT as its avatar's id. Same move
+    // XRR_PARENT_HOST_ACTOR made for item parentage in Wave 6: a relative id
+    // stops appearing on the wire.
+    //
+    // Minted lazily on first use (the generator and the peer's frontier must
+    // both exist), cached per world entry, dropped at session end and at
+    // xrr_on_alife_load. Dropped, never freed: the reservation is worth keeping
+    // for the world's life so the number can never be re-minted for something
+    // else, and freeing across a rebuilt generator is the unchecked-vfFreeID
+    // heap corruption. Costs one id per session, bounded by sessions per world
+    // entry.
+    //
+    // Host-side only. Returns 0 when there is no server yet — callers fall back
+    // to the actor's real id, which is the pre-stage-3 behaviour.
+    u16     host_actor_wire_id();
+    void    drop_host_actor_wire_id(const char* reason);
+
     // Host-side: snapshot every live proxy's reputation/rank/goodwill into PeerDb.
     // Called before the sidecar is serialized so a mid-session save is current.
     void    snapshot_all_proxy_relations();
@@ -876,6 +904,9 @@ private:
 public:
     void                mark_join_complete() noexcept { m_join_complete = true; }
 private:
+    // Wave 5 stage 3 — the host actor's peer-facing id. 0 = not minted yet for
+    // this world entry. See host_actor_wire_id().
+    u16                 m_host_actor_wire_id{ 0 };
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
     bool                m_show_marks{ true };      // PDA "green_location" spot per peer, MCM-driven
     bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news

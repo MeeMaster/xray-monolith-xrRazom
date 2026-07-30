@@ -3,7 +3,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../core/xrr_id_space.h"      // peer_begin/end_draw_trace
+#include "../core/xrr_id_space.h"      // draw trace + host_mint_possession_id (W5 s3)
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
@@ -41,6 +41,48 @@
 // Both surfaces depend on proxy_section_for_faction (the per-faction xrr_proxy
 // LTX picker), so they live together to keep that helper a translation-unit
 // static.
+
+// Wave 5 stage 3 — the host actor's peer-facing id. Contract and rationale in
+// xrr_net_manager.h; this is the mint and the two drop seams.
+
+u16 XrrNetManager::host_actor_wire_id()
+{
+    if (m_host_actor_wire_id != 0)
+        return m_host_actor_wire_id;
+    if (!is_host() || !g_pGameLevel || !Level().Server)
+        return 0;   // caller falls back to the actor's real id (pre-stage-3)
+
+    // Frontier 0 = "resolve it yourself": host_mint_possession_id takes the max
+    // across outstanding leases, then the bootstrap watermark. By the time the
+    // join bulk is built the joining peer's LOAD_LEVEL lease exists, so the id
+    // lands above the peer's frontier and its adopt probe clears.
+    const u16 minted = xrr::idspace::host_mint_possession_id();
+    if (minted == 0)
+    {
+        // Documented as "always returns a live reservation", so this is a
+        // should-not-happen. Do NOT cache it: caching 0 would silently pin the
+        // avatar to the fallback for the whole world entry, and retrying next
+        // join is free.
+        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED — avatar falls "
+            "back to the relative id 0 this join");
+        return 0;
+    }
+    m_host_actor_wire_id = minted;
+    Msg("[xrRazom][idspace][w5] host-actor wire id minted: %u (real actor id stays 0)",
+        u32(m_host_actor_wire_id));
+    return m_host_actor_wire_id;
+}
+
+void XrrNetManager::drop_host_actor_wire_id(const char* reason)
+{
+    if (!m_host_actor_wire_id)
+        return;
+    // Dropped, not freed — see the header. The reservation outlives the session
+    // on purpose, and freeing one into a rebuilt generator is heap corruption.
+    Msg("[xrRazom][idspace][w5] host-actor wire id dropped (%s): %u",
+        reason ? reason : "?", u32(m_host_actor_wire_id));
+    m_host_actor_wire_id = 0;
+}
 
 namespace {
 
@@ -365,7 +407,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
             u8 host_flags = derive_player_flags(a);
 
-            m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
+            // Wave 5 stage 3: the host's avatar goes out under its stand-in id,
+            // not a->ID() — that is 0, which every receiver reads as its OWN
+            // actor. Falls back to the real id if the mint could not run, which
+            // is exactly the pre-stage-3 behaviour.
+            const u16 minted  = host_actor_wire_id();
+            const u16 wire_id = minted ? minted : a->ID();
+            m_online_bulk.add_entity(wire_id, proxy_section_for_faction(host_faction),
                                      pos.x, pos.y, pos.z, xrr_spawn_body_yaw(a),
                                      gvid, lvid, /*alive=*/1,
                                      weapon_sec.c_str(), active_slot,

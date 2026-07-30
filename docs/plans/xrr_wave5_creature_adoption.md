@@ -267,7 +267,7 @@ adoption failure, so no stage can regress below the current baseline.
 | **0** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). Result: every creature id was already FREE — §1's collision does not exist. Record in §5.0.1.** Probe `xrr_id_is_free(entry.host_id)` before the mint in `drain_pending_mirror_spawns` and bucket the occupant; per-world-entry census; never adopts. | none | nothing — **stated, not disguised.** §1 was a "probably"; three wrong theories in this refactor died to a log line, not to more reading, and this one did too. |
 | **1** | ~~**The creature roster reconcile.**~~ **DELETED 2026-07-31 by the stage 0 gate** — it was conditional on class A being non-zero and class A measured **0 of 160**. There is no creature roster in the peer's way, because Anomaly has essentially no spawn-registry creatures (1 both sides) and the peer's Lua create gate blocks the runtime mints that would otherwise make them. Not built. | — | — |
 | **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (`c0a8f3432`). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws, 0 asserts. Record §5.2.1.** ⚠ The **host-side** teardown → re-adopt path is untested (peer-side dormancy is covered, §7 item 5); it rides the stage 3 gate. **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
-| **3** | **Avatars adopt**, plus the **host-actor stand-in id** (§3A): the host mints a session-scoped id for its own actor and broadcasts that instead of `0`. Same mint swap on the `planner_state == 254` branch. | host-actor identity field | the `host_id = 0` relative id on the wire |
+| **3** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 77/77 host==client incl. the avatar; the `HOST-ACTOR` bucket is EMPTY. Record §5.3.1.** **Avatars adopt**, via the **host-actor stand-in id** (§3A): the host mints one bounded reservation per world entry and broadcasts it in place of `0`; the mint's avatar exclusion is then removed, so the branch is unconditional. | none — the field already exists, only its value changes | the `host_id = 0` relative id on the wire; the "0 is a valid dummy id" invariant |
 | **4** | **The recycling answer, built before the uid dies** (parent doc: "build the detector with it, not after it"). Invariant: host is sole minter; adoption verified at spawn; adopt-over-live logged and *refused*, not silently degraded. Detector: "a spawn arrived for an id I still mirror" → forced teardown-then-respawn, the creature analogue of Wave 6's spawn-before-destroy ordering. **Plus an explicit decision on the two unreliable channels** (`ALIFE_NPC_STATE_BULK`, `CORPSE_POSE`) — a per-id generation byte, or documented acceptance matching the `PHYS_STATE_BULK` / `xrr_resolve_aim_target` precedent. Decide it; do not inherit it. | possibly 1 byte per bulk entry | nothing yet |
 | **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
 | **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
@@ -397,6 +397,135 @@ the known benign case the synchronous release ordering exists to produce. A
 creature section appearing in those lines would be new, and would be the stage 4
 recycling problem showing up early rather than a stage 2 defect.
 
+### 5.3 Stage 3 as built (2026-07-31)
+
+**No wire change.** The avatar spawn entry has always carried a host id; stage 3
+only stops that id from being `0`. `XrrNetManager::host_actor_wire_id()` mints one
+id per world entry through `xrr::idspace::host_mint_possession_id()` — the
+existing bounded allocator, which places it above the peer frontier so the adopt
+probe clears — caches it, and the join bulk sends that instead of `a->ID()`. With
+the relative id gone, the mint's `planner_state != 254` guard is removed and the
+adopt becomes unconditional.
+
+**Why lazy, cached, and dropped-not-freed.** It needs the generator *and* the
+joining peer's lease to exist, which is true by join-bulk time and not before, so
+it mints on first use. It is cached because peer A and peer B must receive the
+*same* number for the host. It is dropped (not freed) at `end_session` and at
+`xrr_on_alife_load`, for the reason gear ids are: a reservation with no entity is
+invisible to a rebuilt generator, and `vfFreeID` across that boundary is the
+unchecked-free heap corruption. Cost is one leaked reservation per session per
+world entry, which is what makes the number un-re-mintable for the world's life —
+a property worth more than the id.
+
+**It retires a documented invariant.** `xrr_net_script.cpp` carried "INVARIANT:
+`host_id == 0` is a VALID id on the peer side (the host actor's stable AC_ID is 0,
+stored as-is in the dummy registry) — never use 0 as 'not found' here." That is
+false after stage 3, and it was the reason `player_dummy_host_id`'s 0-return was
+ambiguous between "the host player" and "no dummy". Comment updated rather than
+deleted: the sentinel choice is still right, it just no longer rests on a
+collision.
+
+**Two residuals, both named rather than fixed here:**
+
+1. **Other peers' proxy ids are unbounded — a 3-machine-only fallback risk.** A
+   peer proxy is minted by a plain `spawn_item` on the host
+   (`xrr_peer_proxy.cpp`), *not* through `host_mint_possession_id`, so on a mature
+   host it can land anywhere — including inside another peer's bootstrap statics
+   range. With 2 machines this is never exercised (a peer mirrors only the host's
+   avatar). With 3 it can produce an adopt fallback, which degrades safely but
+   undermines stage 5's zero-fallback criterion. It is **not** a one-liner: the
+   bounded allocator returns a *reservation*, and feeding a reserved id to
+   `spawn_item` would hit `PerformIDgen`'s assert — promoting it needs the
+   free-then-request dance `xrr_promote_leased_id` exists for. Its own item,
+   before stage 5.
+2. **The stand-in leaks one reservation per session per world entry.** Bounded by
+   sessions-per-entry (realistically < 5 of 65535) and deliberate — see above.
+
+**Gate.** Two machines, and it must finally include the item stage 2 could not
+produce.
+
+Pass conditions, each one falsifiable:
+
+- **`161/161` `MirrorSpawn` lines read `host=N → client=N`** — no exceptions now,
+  where stage 2 had 2.
+- **The occupancy census avatar row reads `free=1, host-actor=0`** per entry. The
+  `HOST-ACTOR` bucket going empty *is* the proof the relative id left the wire.
+- **`[xrRazom][idspace][w5] host-actor wire id minted: N`** appears once per world
+  entry in the **host** log, and the peer's avatar mirror spawns at that same N.
+- **`draw-trace(avatar-mirror-spawn)` reports 0 lease draws** (was 2 per window).
+- Adopt fallbacks 0, no `WORLD-BUILD DIVERGENT`, no `Requesting ID has already
+  been used!`, no CTD.
+- **Host-side teardown → re-adopt, carried from stage 2 (§5.2.1).** ~~Kill a
+  mirrored NPC.~~ **Corrected 2026-07-31 (user): killing produces no release.**
+  `xrr_on_entity_die` sends `NPC_DIED` + a corpse snapshot, and the peer's
+  handler calls `move_to_dead`, which deliberately *keeps* the id mapping — the
+  corpse is a live entity still holding its id. A killed NPC's id frees only on
+  Anomaly's corpse-removal timer, minutes later. The comment at
+  `entity_alive.cpp:346` claimed the opposite and has been fixed.
+  **Two things that do work:**
+  - **Fight a psy-dog.** `CPsyDogPhantom::destroy_me` / `destroy_from_parent`
+    both call `xrr_send_entity_released` (`psy_dog.cpp:383,399`), and phantoms
+    spawn and despawn continuously — a true release *and* a re-spawn seconds
+    apart, repeatedly. Cheapest full cycle available, and psy-dogs were already
+    in the mirror set in both prior runs.
+  - **Host walks away from NPCs and back**, peer connected throughout. The
+    teardown half already fires (`EntityOffline`, 9 of them in the stage 2 run) —
+    what was missing is the return, and it must be the **host** returning:
+    the mirror set is host-driven, so the peer coming back re-onlines nothing.
+    `xrr_teardown_mirror` treats `EntityReleased` and `EntityOffline` identically,
+    so either edge exercises the same re-adopt.
+  Watch for a creature section in `ADOPT-OVER-RELEASED` — that would be the
+  stage 4 recycling hazard surfacing early.
+- Sanity on the avatar itself: the host's body visible to the peer, its weapon and
+  faction correct, PvP hit registers if FF is on (that path routes by netid and
+  must be unaffected).
+
+### 5.3.1 Stage 3 gate record (2026-07-31, 2 machines, psy-dog fight)
+
+Both installs on the 01:56 build. Peer joined, host spawned a psy-dog.
+
+| Signal | Result |
+| --- | --- |
+| `MirrorSpawn host=N → client=N` | **77 of 77 — zero mismatches**, where stage 2 had 2 |
+| The avatar | spawned at **28674**, exactly the id the host logged minting |
+| Host stand-in lifecycle | `minted: 28674 (real actor id stays 0)` once; `dropped (session end): 28674` |
+| **Occupancy census, avatar row** | **`free=1, host-actor=0`** — the bucket that fired every previous run is now empty |
+| Census, NPC row | `free=76`, every other bucket 0 |
+| Adopt fallbacks / `WORLD-BUILD DIVERGENT` / id assert | 0 / 0 / 0 |
+| FATALs, both machines | 0 |
+
+**The empty `HOST-ACTOR` bucket is the whole point**: it is the direct measurement
+that a relative id no longer reaches the wire.
+
+**One expectation of mine was wrong, harmlessly.** The gate predicted
+`draw-trace(avatar-mirror-spawn)` would fall to **0** lease draws; it reads **1**
+(from 2). The residual is the avatar's `device_pda` child, which draws its own id
+and was never in this wave's scope — the *avatar's own* draw is the one that
+disappeared, which is what the stage was for. The prediction should have been
+"2 → 1". Mirror children (PDA, torch, detector, fallback weapon) stay lease draws
+after Wave 5 — that is already §7 item 6, and this is it showing up in a log.
+
+**The release path finally ran — first time across four gates.** The psy-dog
+produced **5 `EntityReleased`** teardowns (0 `EntityOffline` this run), and every
+line reads `host=N uid=U client=N`: the teardown resolved by uid and tore down the
+right entity under identity. Nothing broke around it. `ADOPT-OVER-RELEASED` stayed
+at the familiar shape — 4 named + 64 in the census, **all items, all from the join
+ghost sweep at 01:57:52, zero creature sections**, and all of it before the fight
+began at 01:58:23.
+
+**What is still unexercised, and why it should stop being a gate item.** Zero
+repeated host ids again: no mirror was ever spawned at an id previously released.
+That is not a gap in the scenario — phantoms are destroyed and *new* phantoms get
+*new* host ids, so the sequence that remains untested is specifically **the host
+freeing id N and later re-minting N for an unrelated entity**. That is the
+recycling case, i.e. stage 4's entire subject, and the generator makes it rare by
+construction (fresh allocation prefers oldest-freed blocks). Four gates have now
+failed to produce it on demand. **Conclusion: stop trying to gate it.** It is the
+argument for stage 4 being an *invariant plus detector* rather than a test —
+which is what the parent doc demanded from the start and what §5's stage 4 row
+already says. The detector is already armed: a creature section in
+`ADOPT-OVER-RELEASED` is the tripwire.
+
 ### 5.2.1 Stage 2 gate record (2026-07-31, 2 machines, Jupiter + Cordon)
 
 Both installs on the 01:30 build. Peer joined, **both machines** teleported away,
@@ -454,11 +583,11 @@ said the return leg never happened. It did; it is simply invisible.)*
   behind it, and 0 `EntityReleased` — because both players moved *together* and
   returned together, so the host's alife never dropped the NPCs.
 
-To force the untested path: **kill a mirrored NPC** (the only reliable
-`EntityReleased` source, and never once produced across two gates), or have the
-**host alone** leave NPCs far/long enough for its alife to offline them, then
-return. This is the same hazard stage 4 must solve, so it rides the stage 3 gate
-rather than blocking here.
+To force the untested path, the **host** must return to NPCs it left (the peer
+returning re-onlines nothing — the mirror set is host-driven), or a **psy-dog
+fight** can supply the whole cycle in seconds. *Not* a kill: see §5.3's gate for
+why `NPC_DIED` is the opposite of a teardown. This is the same hazard stage 4
+must solve, so it rides the stage 3 gate rather than blocking here.
 
 ### 5.0.1 Stage 0 gate record (2026-07-31, 2 machines, 1 session, 2 levels)
 

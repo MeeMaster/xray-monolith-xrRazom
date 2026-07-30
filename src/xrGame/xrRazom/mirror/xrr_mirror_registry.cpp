@@ -550,6 +550,11 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
         // has no record of them. Freeing them into it corrupts the block free
         // lists (vfFreeID is unchecked in release). Forget, never free.
         xrr_forget_gear_reservations();
+        // Wave 5 stage 3: the host-actor stand-in is a generator reservation
+        // with no entity behind it, exactly like a gear id — the rebuilt
+        // generator has no record of it. Forget it here and let the next join
+        // mint a fresh one; a host save-load forces a peer rejoin anyway.
+        mgr->drop_host_actor_wire_id("alife load");
         // …and re-take them immediately. The generator now holds exactly the
         // ids the save carried and nothing else has minted from it yet, so this
         // is both the earliest and the only collision-free instant to do it.

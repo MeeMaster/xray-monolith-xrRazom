@@ -233,9 +233,13 @@ static u32 lua_players_peer_count(XrrPlayersFacade*)
     return static_cast<u32>(M()->player_dummy_host_ids().size());
 }
 
-// Out-of-range sentinel. INVARIANT: host_id == 0 is a VALID id on the peer
-// side (the host actor's stable AC_ID is 0, stored as-is in the dummy
-// registry) — never use 0 as "not found" here.
+// Out-of-range sentinel. It is 0xFFFFFFFF rather than 0 because the host
+// actor's id 0 used to be stored as-is in the peer's dummy registry, which made
+// 0 a valid entry and unusable as "not found". Wave 5 stage 3 retired that: the
+// host actor rides the wire under a minted stand-in id
+// (XrrNetManager::host_actor_wire_id), so no dummy is registered at 0 any more.
+// The sentinel stays as it is — it is still correct, and it no longer depends on
+// that collision to be.
 static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
