@@ -266,7 +266,7 @@ adoption failure, so no stage can regress below the current baseline.
 | --- | --- | --- | --- |
 | **0** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). Result: every creature id was already FREE — §1's collision does not exist. Record in §5.0.1.** Probe `xrr_id_is_free(entry.host_id)` before the mint in `drain_pending_mirror_spawns` and bucket the occupant; per-world-entry census; never adopts. | none | nothing — **stated, not disguised.** §1 was a "probably"; three wrong theories in this refactor died to a log line, not to more reading, and this one did too. |
 | **1** | ~~**The creature roster reconcile.**~~ **DELETED 2026-07-31 by the stage 0 gate** — it was conditional on class A being non-zero and class A measured **0 of 160**. There is no creature roster in the peer's way, because Anomaly has essentially no spawn-registry creatures (1 both sides) and the peer's Lua create gate blocks the runtime mints that would otherwise make them. Not built. | — | — |
-| **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws. Record §5.2.1. ⚠ the re-online leg is STILL untested after two attempts.** **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
+| **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (`c0a8f3432`). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws, 0 asserts. Record §5.2.1.** ⚠ The **host-side** teardown → re-adopt path is untested (peer-side dormancy is covered, §7 item 5); it rides the stage 3 gate. **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
 | **3** | **Avatars adopt**, plus the **host-actor stand-in id** (§3A): the host mints a session-scoped id for its own actor and broadcasts that instead of `0`. Same mint swap on the `planner_state == 254` branch. | host-actor identity field | the `host_id = 0` relative id on the wire |
 | **4** | **The recycling answer, built before the uid dies** (parent doc: "build the detector with it, not after it"). Invariant: host is sole minter; adoption verified at spawn; adopt-over-live logged and *refused*, not silently degraded. Detector: "a spawn arrived for an id I still mirror" → forced teardown-then-respawn, the creature analogue of Wave 6's spawn-before-destroy ordering. **Plus an explicit decision on the two unreliable channels** (`ALIFE_NPC_STATE_BULK`, `CORPSE_POSE`) — a per-id generation byte, or documented acceptance matching the `PHYS_STATE_BULK` / `xrr_resolve_aim_target` precedent. Decide it; do not inherit it. | possibly 1 byte per bulk entry | nothing yet |
 | **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
@@ -432,17 +432,33 @@ pair in a **Lua table**, `_G.xrr_shadow_dedup[host_id] = local_id`. That is a
 why both the recon and §4 missed it — the C++ greps could not see it and the
 `XrrMirrors()` facade greps did not cover `xrr_create_direct`.
 
-**Still not covered, after two attempts: the offline → re-online round trip.**
-Only 1 `EntityOffline`, 0 `EntityReleased`, and **again zero repeated creature
-host ids** — the only repeat was `host=0` (the avatar, once per entry). Moving
-*both* machines away is what defeated it: the host stops simulating those NPCs,
-so they offline and simply never come back, and the peer's mirror set is replaced
-by the destination's NPCs rather than re-forming. The mirror set is host-driven,
-so the return leg needs the **host** to leave NPCs and come back to them while
-the peer stays connected — or, simpler and stronger, **kill a mirrored NPC**
-(that fires `EntityReleased`, the path the teleports never produced at all). This
-is now the one open item for stage 2, and it is the same hazard stage 4 must
-solve, so it can also ride the stage 3 gate rather than blocking here.
+**The round trip: there are TWO offline/online paths, and this run exercised the
+one that leaves no trace.** *(Corrected after the user confirmed both players
+teleported away **and back to the same place** — an earlier version of this record
+said the return leg never happened. It did; it is simply invisible.)*
+
+- **Peer-side dormancy** — the peer's own alife offlines a distant mirror
+  (CObject destroyed, CSE kept) and re-onlines it on return. Mirrors are left
+  unpinned precisely so this happens. **This is what the teleport exercised**, and
+  it logs nothing: the `[LSS] Destroying object` / `Going online` messages in
+  `alife_switch_manager.cpp` are both `#ifdef DEBUG`. It also produces no
+  `MirrorSpawn`, because the registry entry survives and the drain's
+  `existing != u16(-1)` check returns early — which is why "zero repeated host
+  ids" is the *expected* reading of a successful round trip, not evidence it
+  was skipped. **§7 item 5 is closed by reading, not by gate** (see there).
+- **Host-side teardown** — `EntityReleased` / `EntityOffline` destroys the mirror
+  outright (maps erased, id freed through an async `GE_DESTROY`), and a later
+  re-online spawns it fresh and **re-adopts** the id. **This is the untested one**,
+  and it is the one with a real window: the adopt probe can run while the destroy
+  is still in flight. Only 1 `EntityOffline` fired all session with no re-spawn
+  behind it, and 0 `EntityReleased` — because both players moved *together* and
+  returned together, so the host's alife never dropped the NPCs.
+
+To force the untested path: **kill a mirrored NPC** (the only reliable
+`EntityReleased` source, and never once produced across two gates), or have the
+**host alone** leave NPCs far/long enough for its alife to offline them, then
+return. This is the same hazard stage 4 must solve, so it rides the stage 3 gate
+rather than blocking here.
 
 ### 5.0.1 Stage 0 gate record (2026-07-31, 2 machines, 1 session, 2 levels)
 
@@ -537,13 +553,20 @@ and 0 stack traces on both machines. One host-side Lua warning at the transition
    branch in the setup drain, and its CSE creation path was not traced. Stage 0
    did not bucket them apart, but they are inside the 160 free ids, so their
    *adoption* is not in question — only their teardown, with item 5.
-5. **The dormant offline/online cycle — NOT covered by the stage 0 gate**
-   (§5.0.1): zero teardowns happened, so this is entirely untested. A mirror the
-   peer walks away from is engine-offlined (CObject gone, CSE kept) and re-onlined
-   later; `alife_switch_manager.cpp:98` frees and immediately re-reserves the same
-   id. Under adoption that must round-trip the *host's* id. *Experiment: the
-   stage 2 gate must force a teardown — kill a mirrored NPC, or drive one out of
-   the host's bubble and back — not merely move the peer.*
+5. **The dormant offline/online cycle — CLOSED 2026-07-31 by reading, which is
+   what it deserved.** A mirror the peer walks away from is engine-offlined
+   (CObject gone, CSE kept) and re-onlined on return. `switch_offline`
+   (`alife_switch_manager.cpp`) does `Perform_destroy(object)` — which reaches
+   `entity_Destroy` → `vfFreeID(ID)` — and then, in the very next statement,
+   `object->ID = PerformIDgen(object_id)`, re-reserving **the same id** through
+   the requested-id path with no allocation in between. Under adoption the id
+   being freed and retaken is the host's, which is exactly the desired outcome,
+   and it cannot be lost to another allocation because nothing runs in the gap.
+   This is also the path single-player has always taken for every offline
+   transition. The stage 2 run exercised it (both players teleported away and
+   back) and logged nothing, as expected — both `[LSS]` messages there are
+   `#ifdef DEBUG`. **What remains untested is the *host-side* teardown path**, a
+   different mechanism: see §5.2.1.
 6. **Mirror children.** Torch (`device_torch` — **measured**: 5 a session),
    detector, fallback weapon and props still draw fresh ids and have no host id on
    any channel (parent doc §6 lists them as unroutable). They stay lease draws
