@@ -1679,6 +1679,18 @@ static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
     return true;
 }
 
+// The host actor as a PARENT id on this peer: its avatar mirror. Wave 5 stage 3
+// stopped the host's actor riding the wire as the relative id 0, so it now wears
+// a minted stand-in id (XrrNetManager::host_actor_wire_id) and a peer has NOTHING
+// registered at 0 — decoding the sentinel back to 0 resolves to the peer's own
+// actor and is refused by duty 7.
+// 0 = not resolvable yet; the caller parks the fact, it does not act on it.
+static u16 host_actor_parent_id()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr ? static_cast<u16>(mgr->host_avatar_host_id()) : 0;
+}
+
 // Registry hit first, identity LAST — the same order xrr_move_item's destination
 // resolve uses. Stage 5c widened this from avatars-only to every parent class
 // the creation seams can name (box, corpse, NPC mirror, runtime stash anchor).
@@ -1693,6 +1705,17 @@ static u16 resolve_fact_parent(u16 parent_host)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return u16(-1);
+
+    // §2.2b: the host actor travels as the sentinel and resolves to its avatar
+    // mirror. Decoded HERE rather than at the wire read because this is the arm
+    // the retry drain re-runs: the join dump can outrun the avatar mirror by
+    // seconds (see the parked-fact queue), and a decode at the read would have
+    // only "unknown" to answer with and would drop the fact for good.
+    if (parent_host == XRR_PARENT_HOST_ACTOR)
+    {
+        parent_host = host_actor_parent_id();
+        if (!parent_host) return u16(-1);
+    }
 
     u16  local         = parent_host;
     bool from_registry = mgr->is_player_dummy(parent_host)              // peer avatar
@@ -1821,10 +1844,11 @@ void xrr_handle_item_spawn(XrrReader& rd)
     const u16 gvid = rd.r_u16();
     if (!rd.good() || snap.section.empty()) return;
 
-    // §2.2b: the host actor arrives as the sentinel; 0 is inexpressible now.
-    if (parent == XRR_PARENT_HOST_ACTOR)
-        parent = 0;                          // host id space: the host actor
-    else if (parent == 0)
+    // §2.2b: 0 is inexpressible now. The host actor arrives as the sentinel and
+    // is carried UNDECODED into the parented arm below — resolve_fact_parent
+    // turns it into the host's avatar mirror, and parks the fact for retry for
+    // as long as the join bulk still owes this peer that mirror.
+    if (parent == 0)
     {
         Msg("![xrRazom] ItemSpawn %s(%u): raw 0 parent on the wire — retired encoding, dropped",
             snap.section.c_str(), host_item_id);
@@ -1876,10 +1900,22 @@ void xrr_handle_item_move(XrrReader& rd)
     // pending intent on it — the in-flight guard releases the item for clicks.
     xrr_intent_clear_inflight(host_item_id);
 
-    // §2.2b: the host actor arrives as the sentinel; 0 is inexpressible now.
+    // §2.2b: the host actor arrives as the sentinel and resolves to its avatar
+    // mirror. Unlike the spawn arm there is no retry queue here, so an
+    // unresolvable host avatar is a dropped fact and says so — but a move into
+    // the host's inventory presupposes a session already streaming deltas, by
+    // which point Phase A has long since delivered that mirror.
     // (XRR_ITEM_DEST_SELF passes through untouched — the verb owns that one.)
     if (new_parent == XRR_PARENT_HOST_ACTOR)
-        new_parent = 0;                      // host id space: the host actor
+    {
+        new_parent = host_actor_parent_id();
+        if (!new_parent)
+        {
+            Msg("![xrRazom] ItemMove %u: host actor's avatar mirror is not registered "
+                "— fact dropped", host_item_id);
+            return;
+        }
+    }
     else if (new_parent == 0)
     {
         Msg("![xrRazom] ItemMove %u: raw 0 dest on the wire — retired encoding, dropped",
@@ -1895,13 +1931,11 @@ void xrr_handle_item_move(XrrReader& rd)
     if (!cur)
         return;
 
-    // NO "already true" shortcut here. `new_parent` is a HOST id; `cur->ID_Parent`
-    // is a LOCAL one — comparing them raw is identity-first resolution, which
-    // the verb refuses on purpose: is_player_dummy(0) is true on a peer (the
-    // host player's avatar registers at host id 0), and 0 is also this peer's
-    // own actor id. The two must never be aliased, or a gift to the host reads
-    // as "already true" against the giver's own actor and gets dropped — letting
-    // the giver keep an item it just gave away.
+    // NO "already true" shortcut here. `new_parent` is a HOST id and
+    // `cur->ID_Parent` a LOCAL one — comparing them raw is identity-first
+    // resolution, which the verb refuses on purpose. The two coincide for most
+    // classes since wave 5, but NOT for the runtime stash anchor, which is still
+    // a peer-local mint that only the verb's destination resolve translates.
     //
     // The verb's own post-resolution test (`cur_parent == want_parent`) is the
     // authoritative one; this shortcut only ever existed to spare a log line on

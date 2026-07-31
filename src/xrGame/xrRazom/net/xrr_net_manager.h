@@ -536,6 +536,21 @@ public:
     u16     host_actor_wire_id();
     void    drop_host_actor_wire_id(const char* reason);
 
+    // The peer-side counterpart: WHICH registered avatar is the host's.
+    //
+    // Since stage 3 no id value marks it out, but the join bulk names the host
+    // twice — once as the avatar entry's owner_netid (which the dummy registry
+    // keeps) and once as the bulk header's sender (which the peer keeps in
+    // inbound_source_netid). Agreement between the two is what "this is the
+    // host's avatar" means now.
+    //
+    // 0 = unknown, and callers must read it as "not yet", never as an id: a
+    // host receives no bulk at all, and a peer has not drained the host's
+    // avatar mirror until Phase A gets to it.
+    u32     host_avatar_host_id()                  const
+            { const u64 h = m_online_bulk.inbound_source_netid();
+              return h ? m_dummies.host_id(h) : 0; }
+
     // Host-side: snapshot every live proxy's reputation/rank/goodwill into PeerDb.
     // Called before the sidecar is serialized so a mid-session save is current.
     void    snapshot_all_proxy_relations();

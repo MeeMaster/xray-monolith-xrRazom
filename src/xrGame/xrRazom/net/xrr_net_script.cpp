@@ -246,21 +246,16 @@ static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
     return *it;
 }
 
-// True when the party-list entry at idx is the session host. Since wave 5 stage 3
-// the host's avatar rides the wire under a minted stand-in id
-// (XrrNetManager::host_actor_wire_id), so no id value marks it out — but the join
-// bulk names the host twice: once as the avatar entry's owner_netid (which the
-// dummy registry keeps) and once as the bulk header's sender (which the peer keeps
-// in inbound_source_netid). Agreement between the two is what "this entry is the
-// host" means now.
-// A host never receives a bulk, so on its own screen inbound_source_netid() is 0
-// and no entry matches — its party list is guests only. Feeds the party-HUD
-// leader-star marker.
+// True when the party-list entry at idx is the session host — see
+// XrrNetManager::host_avatar_host_id for how a peer names the host's avatar now
+// that stage 3 has retired the id that used to mark it. On the host itself the
+// accessor is 0 and no entry matches, so its party list is guests only. Feeds
+// the party-HUD leader-star marker.
 static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
 {
-    const u64 host_netid = M()->online_bulk().inbound_source_netid();
-    if (host_netid == 0) return false;
-    return M()->player_dummy_peer_netid(lua_players_peer_host_id_at(f, idx_1based)) == host_netid;
+    const u32 host_avatar = M()->host_avatar_host_id();
+    if (host_avatar == 0) return false;
+    return lua_players_peer_host_id_at(f, idx_1based) == host_avatar;
 }
 
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
