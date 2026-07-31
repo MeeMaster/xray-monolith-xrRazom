@@ -490,6 +490,25 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 mgr->set_host_directed_level_change(false);
                 Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
                     "restore armed, no second boot");
+
+                // Wave 5: apply the lease HERE, not at set_game_loaded.
+                //
+                // The stash normally waits for world-create because on the boot
+                // and ChangeLevel paths the generator still belongs to the world
+                // being torn down. This branch is the one LOAD_LEVEL that does
+                // neither — the peer's world is already built and live (its
+                // bootstrap frontier was captured seconds ago), so the generator
+                // under us is the one the lease belongs to.
+                //
+                // Waiting cost the whole Phase A drain: JoinInfoPortions, the
+                // task drain and JOIN_PRE_COMPLETE all run at game_loaded=0, and
+                // the task drain SPAWNS — shadow anchors and squad beacons. Those
+                // mints ran pool-less and walked the peer's own generator straight
+                // through the frontier into the host's leased band, which is what
+                // put an xrr_squad_beacon on a host item id and cost an adopt
+                // fallback. Measured: 10 bootstrap mints at/above the frontier on
+                // this path, 0 on the join and transition paths.
+                xrr::idspace::peer_apply_stashed_lease();
             }
             else if (!mgr->is_auto_rejoin_pending())
                 try_start_game(L);

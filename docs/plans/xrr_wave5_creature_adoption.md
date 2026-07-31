@@ -546,6 +546,55 @@ it worth its own ticket rather than a footnote:
 It belongs to the beacon/lease interaction, not to creature adoption, and it will
 matter for stage 5, whose criterion is zero fallbacks *of any class*.
 
+#### 5.3.2b The pool-less rejoin window — root-caused and CLOSED 2026-07-31
+
+**The beacon was never the point.** It was whatever drew first inside a window in
+which *nothing* should have been drawing.
+
+On a fresh join or a cross-level transition, `LOAD_LEVEL` arrives before the
+peer's world build, so `xrr_inject_peer_gear` (`CLevel::net_start2`) applies the
+stashed lease early — before any drain. On a **same-level rejoin** `LOAD_LEVEL`
+lands *after* `net_start2` has passed, so the lease could only apply at the
+fallback seam, `set_game_loaded(true)`. Measured gap: **58 ms**, and the entire
+Phase A drain ran inside it at `game_loaded=0` — `JoinInfoPortions`, the task
+drain, `JOIN_PRE_COMPLETE`. Two things in there **spawn**: shadow anchors
+(`xrr_create_shadow_npc`, 8 of them) and squad beacons
+(`XrrSquadSync::anchor_for_host_id`). Pool-less, they drew from the peer's own
+generator at its bootstrap tail and walked straight through the frontier
+(block 74 = id 18944) into the host's leased band — shadow ids 18751, **18944**,
+19200–19204, 19456. Hence "10 at/above the frontier block", and hence a beacon
+sitting on a host item id.
+
+**Fix**: apply the stash in the `fresh_rejoin_in_flight()` branch of
+`handle_load_level` instead of waiting. That branch is documented as "the one
+`LOAD_LEVEL` that never leads to a boot or a `ChangeLevel`" — the peer's world is
+already built and live, so the generator under it is the one the lease belongs to,
+which is exactly the condition the deferral existed to avoid violating.
+
+**The constraint that looked like a blocker, checked**: the second seam warns
+"AFTER `peer_capture_frontier` — the capture must not count the 2048 reservations
+as peer-local allocation." `peer_capture_frontier` is guarded by
+`s_frontier_pending` and fires once per world lineage; on this path it ran during
+the world rebuild seconds *before* `LOAD_LEVEL`, so the later call finds the flag
+cleared. The seams are also explicitly idempotent, so the `set_game_loaded` one
+degrades to a no-op.
+
+**Gate PASSED 2026-07-31 (3 machines, transition + save-load), all installs on the
+03:03 build:**
+
+| Signal | Before | After |
+| --- | --- | --- |
+| PRE-GRANT mints at/above frontier, rejoin entry | **10** | **0** (both peers) |
+| Adopt fallbacks | 1 | **0** (all three machines) |
+| Shadow ids on the rejoin | 18751…19456 (through the frontier) | **27153–27173** (lease pool) |
+| Lease apply vs drain | after, at `set_game_loaded` | **before** — `.102`, ahead of `JoinInfoPortions` |
+| `MirrorSpawn host==client` | — | **556/556** across both peers |
+| Census avatar row | — | `free=2`, all other buckets 0 |
+| FATALs / id asserts / divergence / starvation | — | 0 / 0 / 0 / 0 |
+
+**Stage 5's entry criterion — zero adopt fallbacks of any class — is now MET**, on
+three machines, across join, transition and save-load.
+
 ### 5.4 Stage 4 — the recycling decision (2026-07-31, user)
 
 **Decision: accept the residual exposure on the two unreliable channels, and rely
