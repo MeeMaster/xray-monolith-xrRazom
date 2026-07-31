@@ -835,7 +835,9 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
         if (wv.item)
             weapon_sec = wv.item->object().cNameSect().c_str();
 
-        xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), active_slot);
+        xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), active_slot,
+                                      wv.item ? static_cast<u16>(wv.item->object().ID())
+                                              : u16(-1));
     }
 }
 
@@ -889,7 +891,8 @@ static xr_string read_active_detector_section(CActor* actor)
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr weapon_section, u8 slot)
+                                   pcstr weapon_section, u8 slot,
+                                   u16 weapon_item_id)
 {
     if (!mgr || !mgr->is_session_active()) return;
     if (!g_pGameLevel) return;
@@ -945,6 +948,9 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(torch_sec.c_str());
     w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
+    // Trailing field: the equipped item's own id (§0.2). Readers that predate
+    // it fall back to section binding, so the field is additive.
+    w.w_u16(weapon_item_id);
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
@@ -1091,7 +1097,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     // change (torch/addon/fire-mode/GL) carries the SAME worn gear as any
     // other change — the old only_light_change ""/"" fast path wiped the
     // host's PeerDb outfit on every torch toggle.
-    xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), slot);
+    xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), slot,
+                                  witem ? static_cast<u16>(witem->object().ID()) : u16(-1));
 
     st.last_visual           = visual;
     st.last_outfit_sec       = outfit_sec;
@@ -1109,7 +1116,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 // Recovery / rekey channel only after the delta-arch landed: fires once
 // post-restore (XrrPendingRestore flips inv_force_send) and on host's
 // REQUEST_INVENTORY when MUTATE for an unknown pid is detected.  No
-// periodic heartbeat — INV_ITEM_OP carries every per-item change live.
+// periodic heartbeat — ITEM_INTENT carries every per-item change live.
 
 static void send_inventory_snapshot(XrrNetManager* mgr)
 {

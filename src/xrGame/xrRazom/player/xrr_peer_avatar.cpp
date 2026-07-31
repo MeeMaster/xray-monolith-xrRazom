@@ -543,7 +543,7 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 torch_on)
+                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id)
 {
     // Visual: full-body swap — the vanilla remote-player way (xrMPE's
     // ApplySkinModel is the same call; it re-kicks g_SetAnimation internally).
@@ -553,7 +553,8 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
     // Weapon: the class-agnostic mirror weapon channel spawns or re-activates
     // the item in this avatar's inventory and applies the addon state.
     if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state);
+        mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state,
+                                     weapon_item_id);
 
     // Detector / binoculars / PDA-in-hand section. ensure_detector's
     // mesh-attach half (script_attachment on bip01_l_hand, offsets from

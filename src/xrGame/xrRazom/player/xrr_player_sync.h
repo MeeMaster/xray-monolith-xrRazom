@@ -91,7 +91,7 @@ struct XrrPlayerSyncState
     // Inventory snapshot send state (peer side).
     // Demoted to recovery / rekey only since the delta-arch landed: set true
     // by post-restore (XrrPendingRestore) and by the REQUEST_INVENTORY
-    // handler. No periodic heartbeat — INV_ITEM_OP carries live changes.
+    // handler. No periodic heartbeat — ITEM_INTENT carries live changes.
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 
     // (Weapon state-machine baseline retired: reload/GL-toggle/bore moved off the
@@ -173,8 +173,12 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 // when the actor can't be resolved (cutscene view-entity swap) — a blank
 // visual/armor on the wire wipes the host's PeerDb gear.
 // Routes via the host (broadcast to peers) or to-host (peers only).
+// weapon_item_id is the sender's id for that item, 0xFFFF when there is none —
+// the receiver activates BY ID, which a section alone can no longer
+// disambiguate now that avatar mirrors carry real inventories (§0.2).
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
-                                   pcstr weapon_section, u8 slot);
+                                   pcstr weapon_section, u8 slot,
+                                   u16 weapon_item_id = u16(-1));
 
 // Peer-side: full inventory snapshot to host. Recovery/rekey only — fires when
 // inv_force_send is armed (post-restore, REQUEST_INVENTORY); no periodic heartbeat.
@@ -184,6 +188,11 @@ void xrr_player_inventory_tick(XrrNetManager* mgr);
 // discrete condition write (workshop / field repair). Defined in
 // xrr_net_manager_send.cpp; no-op on host / outside a session.
 void xrr_tick_pending_parts_resync();
+
+// Queue one item's parts (se_object) table for the resync above. Called from the
+// Lua seam that actually rewrites it — item_parts.set_parts_con — so a repair
+// that leaves the averaged condition unchanged still ships its table.
+void xrr_enqueue_parts_resync(u16 item_id);
 
 // Peer-side: force-send full inventory to host immediately.
 void xrr_player_inventory_send_now(XrrNetManager* mgr);

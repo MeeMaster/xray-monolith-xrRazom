@@ -30,7 +30,6 @@ class  XrrNetManager;
 
 struct CorpseEntry
 {
-    u32         uid{ 0 };              // never-recycled identity (wire key)
     bool        awake_prev{ false };   // ragdoll was enabled last poll
     bool        settled_sent{ false }; // final settled frame already emitted
     u32         last_emit_ms{ 0 };
@@ -56,12 +55,12 @@ public:
     // corpse it now collides with wouldn't otherwise integrate the push.
     bool is_tracked(u16 host_id) const { return m_corpses.count(host_id) != 0; }
 
-    // Peer: sync-uid of the corpse this peer is currently drag-relaying (0 = none).
+    // Peer: the corpse this peer is currently drag-relaying (0 = none).
     // Tracks the grab so the next use-press relays a release (the peer has no local
     // PHCapture to toggle — the drag is pure host authority + CORPSE_POSE playback).
-    void set_peer_drag(u32 uid) { m_peer_drag_uid = uid; }
-    void clear_peer_drag()      { m_peer_drag_uid = 0; }
-    u32  peer_drag_uid() const  { return m_peer_drag_uid; }
+    void set_peer_drag(u16 id) { m_peer_drag_id = id; }
+    void clear_peer_drag()     { m_peer_drag_id = 0; }
+    u16  peer_drag_id() const  { return m_peer_drag_id; }
 
     void reset();
 
@@ -71,7 +70,7 @@ private:
     std::unordered_map<u16, CorpseEntry> m_corpses;
     u32 m_emit_accum{ 0 };
     u32 m_scan_cursor{ 0 };     // amortized corpse-discovery cursor over Level().Objects
-    u32 m_peer_drag_uid{ 0 };   // peer-side: corpse currently being drag-relayed
+    u16 m_peer_drag_id{ 0 };    // peer-side: corpse currently being drag-relayed
     u32 m_first_tick_ms{ 0 };   // first on_host_tick after reset — scan-soak baseline
                                 // (plan 3: MISSED lines only after the 60 s backfill window)
     // Corpses dropped by the distance cull: their scan re-add on approach is

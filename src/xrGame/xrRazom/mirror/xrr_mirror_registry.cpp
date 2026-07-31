@@ -5,10 +5,12 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
+#include "../core/xrr_id_space.h"     // host_reserve_lease_records_after_load (Wave 1)
+#include "../sync/xrr_possession.h"   // xrr_forget_gear_reservations (Wave 2 Stage 1)
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_sync_uid.h"
+#include "Level.h"                          // Level().Objects — resolve_obj / crow-set rebuild
 #include "../../xrEngine/xr_object_list.h"  // net_Find — crow-set rebuild
 #include "../../xrEngine/vis_common.h"      // vis_data::hom_frame — peer render-visibility
 #include "ai_space.h"
@@ -16,49 +18,6 @@
 #include "alife_object_registry.h"
 #include "Actor.h"               // Actor() — target of mirror→actor goodwill
 #include "relation_registry.h"   // RELATION_REGISTRY().SetGoodwill (mirror crosshair colour)
-
-// ── Host-side sync-uid allocator (xrr_sync_uid.h) ────────────────────────────
-// Lives here next to xrr_nearest_actor_distance — both are host-side free
-// helpers that physically belong to the same TU as the mirror registry. Monotonic
-// u32, never reused within a session; uid 0 = none. See header for the rationale.
-namespace {
-    u32                          s_next_uid = 1;
-    std::unordered_map<u32, u32> s_host_to_uid;   // host server id → uid
-    std::unordered_map<u32, u32> s_uid_to_host;   // uid → host server id
-}
-
-u32 xrr_uid_for_host_id(u32 host_id)
-{
-    auto it = s_host_to_uid.find(host_id);
-    if (it != s_host_to_uid.end())
-        return it->second;
-    const u32 uid = s_next_uid++;
-    s_host_to_uid[host_id] = uid;
-    s_uid_to_host[uid]     = host_id;
-    return uid;
-}
-
-u32 xrr_host_id_for_uid(u32 uid)
-{
-    auto it = s_uid_to_host.find(uid);
-    return (it != s_uid_to_host.end()) ? it->second : u32(0);
-}
-
-void xrr_release_uid_for_host_id(u32 host_id)
-{
-    auto it = s_host_to_uid.find(host_id);
-    if (it == s_host_to_uid.end())
-        return;
-    s_uid_to_host.erase(it->second);
-    s_host_to_uid.erase(it);
-}
-
-void xrr_sync_uid_reset()
-{
-    s_host_to_uid.clear();
-    s_uid_to_host.clear();
-    s_next_uid = 1;
-}
 
 // ── Mirror registry ──────────────────────────────────────────────────────────
 // Authoritative registration / lookup for peer-side mirror NPCs and player
@@ -77,21 +36,31 @@ void xrr_sync_uid_reset()
 // Peer/host hit RPC senders and host-side relay live in
 // net/xrr_rpc_npc_hit.cpp alongside the receive-side handlers.
 
-bool MirrorRegistry::is_mirror(u16 client_id) const
+bool MirrorRegistry::is_mirror(u16 id) const
 {
-    return m_client_ids.count(client_id) != 0;
+    return m_client_ids.count(id) != 0;
 }
 
-void MirrorRegistry::add(u32 sync_uid, u32 host_id, u16 client_id)
+bool MirrorRegistry::is_corpse(u16 id) const
 {
-    m_client_ids.insert(client_id);
-    if (sync_uid != 0)
-    {
-        m_uid_to_client[sync_uid]  = client_id;
-        m_client_to_uid[client_id] = sync_uid;
-    }
-    m_host_to_client[host_id] = client_id;
-    m_client_to_host[client_id] = host_id;
+    return m_corpse_ids.count(id) != 0;
+}
+
+// `id` is the id the entity actually came up at. Under adoption that IS the
+// host's id; if the adopt fell back it is not, and registering the real one is
+// what keeps xrr_is_mirror_npc() true for the live CObject (an un-gated mirror
+// runs the vanilla brain and crashes). The host-keyed channels then simply miss
+// it — the degradation stage 4 accepted, with xrr_adopt_host_id's fallback
+// counter as the detector.
+void MirrorRegistry::add(u16 id)
+{
+    m_client_ids.insert(id);
+}
+
+CObject* MirrorRegistry::resolve_obj(u16 id) const
+{
+    if (!g_pGameLevel || !is_mirror_or_corpse(id)) return nullptr;
+    return Level().Objects.net_Find(id);
 }
 
 void MirrorRegistry::remove_client(u16 client_id)
@@ -140,70 +109,30 @@ void MirrorRegistry::remove_client(u16 client_id)
     xrr_invalidate_mirror_lean(client_id);
 
     m_client_ids.erase(client_id);
-
-    // Erase the host-id maps — but only clear the forward entry if it still points
-    // to THIS client. A recycled host_id may already have been re-pointed to a newer
-    // mirror (online beat a delayed release); tearing this older/dead client down
-    // must not nuke the live one's mapping. (The uid path below has no such hazard —
-    // uids are never reused — which is the whole point of the rework.)
-    auto hit = m_client_to_host.find(client_id);
-    if (hit != m_client_to_host.end())
-    {
-        const u32 h = hit->second;
-        auto fwd = m_host_to_client.find(h);
-        if (fwd != m_host_to_client.end() && fwd->second == client_id)
-            m_host_to_client.erase(fwd);
-        m_client_to_host.erase(hit);
-    }
-    for (auto dit = m_dead_host_to_client.begin(); dit != m_dead_host_to_client.end(); )
-    {
-        if (dit->second == client_id) dit = m_dead_host_to_client.erase(dit);
-        else ++dit;
-    }
-
-    // Erase the uid maps (primary identity).
-    auto uit = m_client_to_uid.find(client_id);
-    if (uit != m_client_to_uid.end())
-    {
-        m_uid_to_client.erase(uit->second);
-        m_client_to_uid.erase(uit);
-    }
-
+    m_corpse_ids.erase(client_id);
+    m_actor_goodwill.erase(client_id);
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
 }
 
-void MirrorRegistry::remove(u32 host_id)
+void MirrorRegistry::remove(u16 id)
 {
-    const u16 cid = client_id_including_dead(host_id);
-    if (cid != u16(-1))
-        remove_client(cid);
-    else
-        m_dead_host_to_client.erase(host_id);   // stale dead entry, no live client
+    if (is_mirror_or_corpse(id))
+        remove_client(id);
 }
 
-void MirrorRegistry::remove_by_uid(u32 sync_uid)
+void MirrorRegistry::move_to_dead(u16 client_id)
 {
-    auto it = m_uid_to_client.find(sync_uid);
-    if (it != m_uid_to_client.end())
-        remove_client(it->second);
-}
-
-void MirrorRegistry::move_to_dead(u32 host_id)
-{
-    auto it = m_host_to_client.find(host_id);
-    if (it == m_host_to_client.end())
-        return;   // not a live mirror — leave any existing dead mapping intact
-
-    const u16 client_id = it->second;
+    if (!is_mirror(client_id))
+        return;   // not a live mirror — leave any existing corpse entry intact
 
     // The mirror becomes a corpse — do NOT wipe its inventory here. The corpse keeps
-    // its items and reconcile_container (CONTAINER_CONTENTS, which the host defers
+    // its items and the set reconcile (CONTAINER_SNAPSHOT kind=Corpse, which the host defers
     // until the dropped weapon has physically left the NPC) is authoritative for
     // corpse loot: it keeps matched items, spawns host-only loot, and releases surplus
-    // — including the active weapon the host dropped to the world via WORLD_ITEM_SPAWN.
+    // — including the active weapon the host dropped to the world via ITEM_SPAWN.
     // The peer generates no loot of its own (death_manager NOP'd in xrr_patch_client),
     // and a dead NPC has no brain so CStalkerActionDead never runs to drop a duplicate
     // weapon locally. The old wipe (release_weapon + the full child loop in remove())
@@ -217,54 +146,43 @@ void MirrorRegistry::move_to_dead(u32 host_id)
     release_prop(client_id);
 
     // Forget the live weapon tracking WITHOUT destroying the weapon: it stays on the
-    // corpse for reconcile to own, and this makes the WORLD_ITEM_SPAWN-side
+    // corpse for reconcile to own, and this makes the ITEM_SPAWN-side
     // release_weapon a no-op so the weapon is released exactly once (by reconcile).
     m_weapons.erase(client_id);
 
     // Stop treating it as a LIVE mirror: AI-state deltas no longer apply, and
     // xrr_on_entity_die must see is_mirror()==false during Die() so it doesn't misreport
-    // the peer as the killer. Keep the id mapping in the dead table so corpse container
-    // sync can still translate host->client ids (client_id_including_dead).
+    // the peer as the killer. The id stays ours in the corpse set, so corpse container
+    // sync keeps resolving it (is_mirror_or_corpse).
     xrr_invalidate_mirror_lean(client_id);
     m_client_ids.erase(client_id);
-    m_client_to_host.erase(client_id);
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
-    m_host_to_client.erase(it);
 
-    m_dead_host_to_client[host_id] = client_id;
+    m_corpse_ids.insert(client_id);
 }
 
 void MirrorRegistry::begin_level_teardown()
 {
-    // Release all mirror weapon alife entities while the level is still up.
-    // A bare map clear discards IDs without releasing, leaving weapon items live
-    // and parented to their stalker when level teardown fires setDestroy — that
-    // causes "incorrect destroy sequence" errors and a crash during level unload.
-    // This runs at LOAD_LEVEL receipt / host change_level, before disconnect, so
-    // release_weapon's alife guards succeed.
-    {
-        xr_vector<u16> clients;
-        clients.reserve(m_weapons.size());
-        for (const auto& kv : m_weapons)
-            clients.push_back(kv.first);
-        for (u16 cid : clients)
-            release_weapon(cid);
-    }
+    // Wave 6 stage 2: tracked weapons are no longer destroyed here — tracking
+    // is dropped and teardown is left to the engine (xrServer::Perform_destroy
+    // tears down parent-last, the ordinary unload path). Safe because the
+    // peer-side can_save() fix (xrServer_Objects_ALife_Monsters.h) now excludes
+    // the whole avatar subtree from a transition autosave.
+    m_weapons.clear();
 
-    // Release all mirror torches — same alife-release reasoning as weapons above.
-    {
-        xr_vector<u16> clients;
-        clients.reserve(m_torches.size());
-        for (const auto& kv : m_torches)
-            clients.push_back(kv.first);
-        for (u16 cid : clients)
-            release_torch(cid);
-    }
+    // Torches keep exactly one teardown obligation: the CAttachableItem detach,
+    // or the parent stalker's CAttachmentOwner::net_Destroy hits a release-build
+    // R_ASSERT(attached_objects().empty()) on unload. Detach only — the destroy
+    // is the engine's, same as weapons above.
+    for (const auto& kv : m_torches)
+        detach_torch_attachment(kv.first);
+    m_torches.clear();
 
-    // Release all mirror cosmetic props — same alife-release reasoning.
+    // Props are pure-visual script attachments — release_prop destroys no
+    // entity (remove_child only), so it stays.
     {
         xr_vector<u16> clients;
         clients.reserve(m_props.size());
@@ -288,11 +206,9 @@ void MirrorRegistry::begin_level_teardown()
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();
-    m_pending_dead.clear();
-    m_pending_released.clear();
     m_deferred_equipped.clear();
 
-    // The id maps are intentionally KEPT (see header comment): live mirror
+    // The mirror set is intentionally KEPT (see header comment): live mirror
     // CObjects must stay xrr_is_mirror_npc()==true until remove_objects destroys
     // them, or their un-gated vanilla UpdateCL brain crashes during teardown.
 }
@@ -305,11 +221,7 @@ void MirrorRegistry::clear()
         xrr_invalidate_mirror_lean(cid);
 
     m_client_ids.clear();
-    m_uid_to_client.clear();
-    m_client_to_uid.clear();
-    m_host_to_client.clear();
-    m_client_to_host.clear();
-    m_dead_host_to_client.clear();
+    m_corpse_ids.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
@@ -320,30 +232,6 @@ void MirrorRegistry::clear()
     m_props.clear();
     m_actor_goodwill.clear();
     // (pending queues already dropped by begin_level_teardown above)
-}
-
-u16 MirrorRegistry::client_id(u32 host_id) const
-{
-    auto it = m_host_to_client.find(host_id);
-    return (it != m_host_to_client.end()) ? it->second : u16(-1);
-}
-
-u32 MirrorRegistry::host_id(u16 client_id) const
-{
-    auto it = m_client_to_host.find(client_id);
-    return (it != m_client_to_host.end()) ? it->second : u32(0);
-}
-
-u16 MirrorRegistry::client_id_by_uid(u32 sync_uid) const
-{
-    auto it = m_uid_to_client.find(sync_uid);
-    return (it != m_uid_to_client.end()) ? it->second : u16(-1);
-}
-
-u32 MirrorRegistry::uid_of_client(u16 client_id) const
-{
-    auto it = m_client_to_uid.find(client_id);
-    return (it != m_client_to_uid.end()) ? it->second : u32(0);
 }
 
 // ── Mirror→actor relation ────────────────────────────────────────────────────
@@ -357,45 +245,18 @@ static void apply_mirror_goodwill_toward_actor(u16 client_id, s32 goodwill)
     RELATION_REGISTRY().SetGoodwill(client_id, actor->ID(), goodwill);
 }
 
-void MirrorRegistry::set_actor_goodwill(u32 sync_uid, s32 goodwill)
+void MirrorRegistry::set_actor_goodwill(u16 id, s32 goodwill)
 {
-    if (sync_uid == 0) return;
-    m_actor_goodwill[sync_uid] = goodwill;        // hold for a not-yet-online mirror
-    const u16 cid = client_id_by_uid(sync_uid);
-    if (cid != u16(-1))
-        apply_mirror_goodwill_toward_actor(cid, goodwill);
+    m_actor_goodwill[id] = goodwill;   // hold for a not-yet-online mirror
+    if (is_mirror_or_corpse(id))
+        apply_mirror_goodwill_toward_actor(id, goodwill);
 }
 
 void MirrorRegistry::apply_actor_goodwill(u16 client_id)
 {
-    const u32 uid = uid_of_client(client_id);
-    if (uid == 0) return;
-    auto it = m_actor_goodwill.find(uid);
+    auto it = m_actor_goodwill.find(client_id);
     if (it != m_actor_goodwill.end())
         apply_mirror_goodwill_toward_actor(client_id, it->second);
-}
-
-u16 MirrorRegistry::client_id_including_dead(u32 host_id) const
-{
-    u16 cid = client_id(host_id);
-    if (cid != u16(-1))
-        return cid;
-    auto it = m_dead_host_to_client.find(host_id);
-    return (it != m_dead_host_to_client.end()) ? it->second : u16(-1);
-}
-
-u32 MirrorRegistry::host_id_including_dead(u16 client_id) const
-{
-    u32 hid = host_id(client_id);
-    if (hid != u32(0))
-        return hid;
-    // O(n) scan over dead table — bounded by kills per session (typically < 50).
-    for (const auto& kv : m_dead_host_to_client)
-    {
-        if (kv.second == client_id)
-            return kv.first;
-    }
-    return u32(0);
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
@@ -418,17 +279,16 @@ void xrr_on_level_objects_removed()
         mgr->on_level_objects_removed();
 }
 
-// A peer-side mirror that has died (move_to_dead cleared it from the live set but
-// its uid mapping persists). Used by CAI_Stalker::Hit / CBaseMonster::Hit to relay
-// a peer's shot on a CORPSE to the host (which shoves the authoritative ragdoll;
+// A peer-side mirror that has died (move_to_dead moved it out of the live set and
+// into the corpse set). Used by CAI_Stalker::Hit / CBaseMonster::Hit to relay a
+// peer's shot on a CORPSE to the host (which shoves the authoritative ragdoll;
 // CORPSE_POSE streams the reaction back). Distinct from xrr_is_mirror_npc, which is
 // false for corpses. No-op (false) outside an active session, so vanilla is untouched.
 bool xrr_is_mirror_corpse(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return false;
-    MirrorRegistry& m = mgr->mirrors();
-    return !m.is_mirror(id) && m.uid_of_client(id) != 0;
+    return mgr->mirrors().is_corpse(id);
 }
 
 bool xrr_friendly_fire()
@@ -506,8 +366,8 @@ void xrr_mirror_forget(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    u32 hid = mgr->mirrors().host_id(local_id);
-    if (hid != 0) mgr->mirrors().remove(hid);
+    if (mgr->mirrors().is_mirror(local_id))
+        mgr->mirrors().remove(local_id);
 }
 
 void xrr_send_entity_released(u16 host_id)
@@ -544,9 +404,45 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+    // Wave 1: the generator was just rebuilt from the save — re-take the
+    // leased ids in it, exactly like the gear ids below. Skipping this lets
+    // the reloaded world's first mints reuse the freed band while the peer's
+    // pool reservation still names those ids.
+    if (mgr->is_host() && mgr->is_session_active())
+    {
+        xrr::idspace::host_reserve_lease_records_after_load();
+        xrr::idspace::host_reset_static_watermark();   // describes the world that just died
+        // Wave 2 Stage 1: same reasoning, same hazard — gear reservations are
+        // generator marks with no entity behind them, so a rebuilt generator
+        // has no record of them. Freeing them into it corrupts the block free
+        // lists (vfFreeID is unchecked in release). Forget, never free.
+        xrr_forget_gear_reservations();
+        // Wave 5 stage 3: the host-actor stand-in is a generator reservation
+        // with no entity behind it, exactly like a gear id — the rebuilt
+        // generator has no record of it. Forget it here and let the next join
+        // mint a fresh one; a host save-load forces a peer rejoin anyway.
+        mgr->drop_host_actor_wire_id("alife load");
+        // …and re-take them immediately. The generator now holds exactly the
+        // ids the save carried and nothing else has minted from it yet, so this
+        // is both the earliest and the only collision-free instant to do it.
+        // Forget MUST precede this: the two halves live in different generator
+        // instances and freeing across that boundary corrupts the heap.
+        xrr_reserve_gear_ids_at_alife_load();
+    }
+    // Wave 1: frontier lineage — only a FRESH new game resets the peer's
+    // bootstrap-frontier capture; save reloads keep it (§3.3.4 ratchet fix).
+    xrr::idspace::peer_on_world_created(loaded_from_save);
     // Sidecar = single source of truth: PeerDb always mirrors the world that
     // was just created. See XrrNetManager::on_alife_load / bridge contract.
     mgr->on_alife_load(game_name, loaded_from_save);
+
+    // …and only NOW can a save-load's LOAD_LEVEL go out: its gear bundle is
+    // minted as it is written, from THIS world's generator, so the ids it hands
+    // the peer cannot be ones the loaded save already owns. PeerDb was just
+    // re-read from that save's sidecar above, which is the data the bundle is
+    // built from.
+    if (mgr->is_host())
+        mgr->flush_pending_save_load_notify();
 }
 
 // Peer-side hard invariant for the alife switch-online path (Stage E of the NPC
@@ -599,7 +495,6 @@ void xrr_send_peer_load_last_save_request()
     if (mgr) mgr->send_peer_load_last_save_request();
 }
 
-#include "Level.h"
 #include "entity_alive.h"
 
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)

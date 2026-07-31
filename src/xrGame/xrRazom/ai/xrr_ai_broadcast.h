@@ -55,7 +55,7 @@ constexpr u32   XRR_SCOPE_SKIP            =  3;             // ~20 Hz in-scope (
 // Single-chunk-per-peer-per-tick invariant: the receive-side thinning keeps only the
 // last few ALIFE_NPC_STATE_BULK per sender per frame (XRR_AI_BULK_KEEP in
 // xrr_net_rpc.cpp), so a peer's per-tick payload must still fit in one chunk.
-// Worst-case write_state_wire entry (all delta bits) is 44 B → round to 48.
+// Worst-case write_state_wire entry (all delta bits) is 42 B → round to 48.
 // Header = u32 tick + u32 host_ms + u16 count = 10 B.
 constexpr u32   XRR_MAX_ENTRY_BYTES       = 48;
 static_assert(XRR_AMORT_CAP * XRR_MAX_ENTRY_BYTES + 10 <= XRR_BULK_CHUNK_BYTES,

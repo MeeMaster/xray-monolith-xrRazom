@@ -97,7 +97,8 @@ void CALifeSimulatorBase::reload(LPCSTR section)
 }
 
 CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& position, u32 level_vertex_id,
-                                              GameGraph::_GRAPH_ID game_vertex_id, u16 parent_id, bool registration)
+                                              GameGraph::_GRAPH_ID game_vertex_id, u16 parent_id, bool registration,
+                                              u16 xrr_requested_id)
 {
 	CSE_Abstract* abstract = F_entity_Create(section);
 	R_ASSERT3(abstract, "Cannot find item with section", section);
@@ -105,7 +106,9 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	abstract->s_name = section;
 	//.	abstract->s_gameid			= u8(GAME_SINGLE);
 	abstract->s_RP = 0xff;
-	abstract->ID = server().PerformIDgen(0xffff);
+	abstract->ID = server().PerformIDgen(xrr_requested_id);   // xrRazom: 0xffff default = vanilla fresh
+	if (0xffff == xrr_requested_id)
+		xrr_note_fresh_id_mint(abstract->ID, section);  // xrRazom: peer mint census (no-op solo/host)
 	abstract->ID_Parent = parent_id;
 	abstract->ID_Phantom = 0xffff;
 	abstract->o_Position = position;
@@ -136,7 +139,11 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	dynamic_object->m_tSpawnID = u16(-1);
 
 	if (registration)
+	{
 		register_object(dynamic_object, true);
+		// xrRazom: the only creation seam that can see an OFFLINE parent (Process_spawn covers online ones).
+		xrr_on_item_created_in_parent(dynamic_object->ID, parent_id);
+	}
 
 	dynamic_object->spawn_supplies();
 	dynamic_object->on_spawn();
@@ -164,6 +171,7 @@ CSE_Abstract* CALifeSimulatorBase::create(CSE_ALifeGroupAbstract* tpALifeGroupAb
 	k->s_name = S;
 	k->m_tSpawnID = j->m_tSpawnID;
 	k->ID = server().PerformIDgen(0xffff);
+	xrr_note_fresh_id_mint(k->ID, S);  // xrRazom: peer mint census (no-op solo/host)
 	k->m_bDirectControl = false;
 	k->m_bALifeControl = true;
 
@@ -207,7 +215,10 @@ void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObj
 	if (!graph().actor() && smart_cast<CSE_ALifeCreatureActor*>(i))
 		i->ID = 0;
 	else
+	{
 		i->ID = server().PerformIDgen(0xffff);
+		xrr_note_fresh_id_mint(i->ID, i->s_name.c_str());  // xrRazom: peer mint census (no-op solo/host)
+	}
 
 	register_object(i, true);
 	i->m_bALifeControl = true;

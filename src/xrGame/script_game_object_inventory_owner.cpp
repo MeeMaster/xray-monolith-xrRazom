@@ -632,6 +632,13 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 	u16 to_id   = pForWho->object().ID();
 	u16 item_id = pIItem->object().ID();
 
+	// xrRazom (wave 6 §4): on a peer, taking a host-owned item (container /
+	// corpse / NPC stock → own actor) is an INTENT — no local events; the
+	// host's ITEM_MOVE dest-self echo performs the take. This one seam covers
+	// the Tronex On_Item_Exchange funnel and every base-script call site.
+	if (xrr_route_transfer_item(from_id, to_id, item_id))
+		return;
+
 	xrr_suppress_if_container(from_id, to_id, item_id);
 	xrr_notify_trade_transfer(from_id, to_id, item_id);
 
@@ -673,6 +680,11 @@ void CScriptGameObject::TakeItem(CScriptGameObject* pItem)
 		const CGameObject* parentGO = smart_cast<CGameObject*>(pIItem->object().H_Parent());
 		if ((inventory_owner || inventory_box) && parentGO)
 		{
+			// xrRazom (wave 6 §4): same reroute as TransferItem — this is the
+			// live FDDA pickup path (take_item_anim → actor:take_item).
+			if (xrr_route_transfer_item(parentGO->ID(), object().ID(), pIItem->object().ID()))
+				return;
+
 			NET_Packet P;
 			CGameObject::u_EventGen(P, GE_TRADE_SELL, parentGO->ID());
 			P.w_u16(pIItem->object().ID());

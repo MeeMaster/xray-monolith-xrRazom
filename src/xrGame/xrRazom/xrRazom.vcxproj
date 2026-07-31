@@ -286,6 +286,8 @@
     <ClInclude Include="core\xrr_buf.h" />
     <ClInclude Include="core\xrr_engine_bridge.h" />
     <ClInclude Include="core\xrr_gns_version.h" />
+    <ClCompile Include="core\xrr_id_space.cpp" />
+    <ClInclude Include="core\xrr_id_space.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
     <!-- net/ -->
     <ClCompile Include="net\xrr_net_handshake.cpp" />
@@ -361,6 +363,7 @@
     <!-- sync/ -->
     <ClCompile Include="sync\xrr_alife_send.cpp" />
     <ClCompile Include="sync\xrr_grenade_send.cpp" />
+    <ClCompile Include="sync\xrr_grenade_link.cpp" />
     <ClCompile Include="sync\xrr_join_sync.cpp" />
     <ClCompile Include="sync\xrr_online_bulk.cpp" />
     <ClCompile Include="sync\xrr_container_sync.cpp" />
@@ -394,6 +397,7 @@
     <ClCompile Include="sync\xrr_tag_sync.cpp" />
     <ClCompile Include="sync\xrr_chat.cpp" />
     <ClCompile Include="sync\xrr_rename_sync.cpp" />
+    <ClCompile Include="sync\xrr_possession.cpp" />
     <ClInclude Include="sync\xrr_achievement_sync.h" />
     <ClInclude Include="sync\xrr_route_sync.h" />
     <ClInclude Include="sync\xrr_encyclopedia_sync.h" />
@@ -404,6 +408,7 @@
     <ClInclude Include="sync\xrr_entity_release.h" />
     <ClInclude Include="sync\xrr_item_snapshot.h" />
     <ClInclude Include="sync\xrr_mirror_map.h" />
+    <ClInclude Include="sync\xrr_grenade_link.h" />
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
@@ -426,6 +431,7 @@
     <ClInclude Include="sync\xrr_tag_sync.h" />
     <ClInclude Include="sync\xrr_chat.h" />
     <ClInclude Include="sync\xrr_rename_sync.h" />
+    <ClInclude Include="sync\xrr_possession.h" />
     <!-- ui/ -->
     <ClCompile Include="ui\xrr_nameplates.cpp" />
     <ClCompile Include="ui\xrr_tag_render.cpp" />

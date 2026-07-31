@@ -550,7 +550,7 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
     // then: dyn_count
-    // then per dyn:   name (string), section (string),
+    // then per dyn:   host_id (number), section (string),
     //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
     int idx = 1;
 
@@ -622,6 +622,9 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
             begin_dyn_chunk();
         }
 
+        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
+        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
+
         lua_rawgeti(L, -1, idx++);
         const char* section = lua_tostring(L, -1);
         w.w_str(section ? section : "");
@@ -660,7 +663,7 @@ void containers(HSteamNetConnection conn, u64 netid)
         CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
         if (!box || box->m_items.empty()) continue;
 
-        xrr_send_container_contents(conn, box->ID());
+        xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
         ++count;
     }
     if (count > 0)
@@ -688,7 +691,9 @@ void traders(HSteamNetConnection conn, u64 netid)
             CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
             if (owner && !owner->inventory().m_all.empty())
             {
-                xrr_send_trader_stock(conn, trader->ID());
+                // Ruck scope: this is trader STOCK (registers the peer as a
+                // stock recipient for restock resyncs), not the join full-list.
+                xrr_send_container_snapshot(conn, XrrSnapKind::Npc, trader->ID());
                 ++count;
             }
         }
@@ -702,6 +707,10 @@ void traders(HSteamNetConnection conn, u64 netid)
 void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
+    // Player inventories ride the same channel — every held item of the host
+    // actor + the other avatars, as ITEM_SPAWN(parent) facts. The peer parks
+    // facts whose avatar mirror hasn't spawned yet and retries.
+    xrr_send_join_player_items(static_cast<u32>(conn), netid);
 }
 
 // ── Explosive props (barrel / fuelcan / gas balloon) ───────────────────────
@@ -730,6 +739,14 @@ void helis(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
+    xrr_send_join_released_statics(conn, netid);   // §3.3.5 (same phase slot)
+}
+
+// ── Dead-statics reconciliation ──────────────────────────────────────────────
+
+void static_live_set(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_static_live_set(conn, netid);
 }
 
 void physics_objects(HSteamNetConnection conn, u64 netid)

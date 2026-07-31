@@ -221,22 +221,59 @@ local function chimera_section_for(task_id)
     return "chimera_scan_device"
 end
 
--- Re-anchor a pstor-tracked quest item id onto the instance the host currently
--- holds. Every host→peer→host transfer respawns the item under a new id, so
--- the saved id goes stale and has_item_by_id checks silently stop matching.
--- Only fires when the recorded id no longer resolves at all.
-local function reanchor_task_item(task_id, var, id_key, sec_key)
-    local sec = var[sec_key]
-    if not sec then return end
-    local id = var[id_key]
-    if id and alife_object(id) then return end
-    local held = db.actor:object(sec)
-    if held then
-        var[id_key] = held:id()
-        save_var(db.actor, task_id, var)
-        printf("[xrRazom][quest] %s reanchor %s -> %s (%s)",
-            tostring(task_id), id_key, tostring(held:id()), sec)
+-- HOST: the quest-item sections of the families that remove BY ALIFE ID. Those
+-- removals reach an avatar-held entity by themselves — until the id goes
+-- stale. A peer rejoin re-mints its whole inventory, and recover_mutant_data /
+-- RIOC keep their `item_id` in a MODULE-LOCAL save table rather than
+-- db.actor's pstor, so nothing can re-anchor it (§5/C); the host then logs
+-- `item gone` and releases nothing. These sections join the party consume as
+-- an id-independent backstop: when the by-id removal did work, the entity is
+-- already gone and the consume simply finds nothing; when it did not, this is
+-- what removes the peer's copy.
+local function quest_schema_sections(task_id)
+    local out
+    local function add(sec)
+        if sec and ini_sys:section_exist(sec) then
+            out = out or {}
+            out[sec] = 1
+        end
     end
+    add(recover_section_for(task_id))
+    local rioc = rioc_sections_for(task_id)
+    if rioc then for i = 1, #rioc do add(rioc[i]) end end
+    add(measure_section_for(task_id))
+    local fate = fate_sections_for(task_id)
+    if fate then for i = 1, #fate do add(fate[i]) end end
+    add(chimera_section_for(task_id))
+    -- Delivery is deliberately absent: its own xr_effects.remove_delivery_item
+    -- wrap consumes the exact package, and its schema lists CANDIDATE sections
+    -- (only one is ever spawned), so adding them here would ask the party for
+    -- packages the task never used.
+    return out
+end
+
+-- HOST: the sections a task's on_complete removes with `remove_item(sec:amt)`.
+-- Returns { [sec] = amt } or nil. This is the one removal family the host
+-- genuinely cannot reach on its own: xr_effects.remove_item walks db.actor's
+-- inventory by section, so a copy parked in a peer's avatar is invisible to it
+-- (the by-id families — recover_mutant_data, RIOC, remove_quest_item,
+-- chimera-scan — resolve alife_object(id) with no parent scoping and already
+-- reach the avatar's entity). The host consumes the remainder from the party
+-- here instead of the peer stripping locally.
+local function on_complete_remove_sections(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    local oc = ini:r_string_ex(task_id, "on_complete")
+    if not oc then return nil end
+    local out
+    for args in oc:gmatch("remove_item%(([^%)]*)%)") do
+        local sec, amt = args:match("^([^:]+):?(%d*)")
+        if sec and ini_sys:section_exist(sec) then
+            out = out or {}
+            out[sec] = (out[sec] or 0) + (tonumber(amt) or 1)
+        end
+    end
+    return out
 end
 
 -- Presence status functors ("actor holds the watched item(s) -> stage 1") get a
@@ -313,61 +350,6 @@ local function rebuild_watch_sets()
         end
     end
 end
-
--- PEER: strip quest items the host's completion effects can't reach. The
--- recover_mutant_data / RIOC / delivery / measure / fate / chimera-scan
--- families and drx_sl_retrieve's on_complete remove_item all consume by alife
--- id or from the host's own inventory, so a peer-held copy survives. Hooked
--- from xrr_net_client.OnForcedTaskState; no-op when the host held the items.
-function xrr_strip_quest_items_on_complete(task_id)
-    if XrrIsHost() or not db.actor then return end
-    local strip = {}  -- [sec] = max items to remove
-    local rsec = recover_section_for(task_id)
-    if rsec then strip[rsec] = 1 end
-    local rioc_secs = rioc_sections_for(task_id)
-    if rioc_secs then
-        for i = 1, #rioc_secs do strip[rioc_secs[i]] = 1 end
-    end
-    local dsecs = delivery_sections_for(task_id)
-    if dsecs then
-        for i = 1, #dsecs do strip[dsecs[i]] = 1 end
-    end
-    local msec = measure_section_for(task_id)
-    if msec then strip[msec] = 1 end
-    local fsecs = fate_sections_for(task_id)
-    if fsecs then
-        for i = 1, #fsecs do strip[fsecs[i]] = 1 end
-    end
-    local csec = chimera_section_for(task_id)
-    if csec then strip[csec] = 1 end
-    local ini = task_manager.task_ini
-    if ini and ini:section_exist(task_id) then
-        local oc = ini:r_string_ex(task_id, "on_complete")
-        if oc then
-            for args in oc:gmatch("remove_item%(([^%)]*)%)") do
-                local sec, amt = args:match("^([^:]+):?(%d*)")
-                if sec and ini_sys:section_exist(sec) then
-                    strip[sec] = (strip[sec] or 0) + (tonumber(amt) or 1)
-                end
-            end
-        end
-    end
-    for sec, amt in pairs(strip) do
-        local ids = {}
-        db.actor:iterate_inventory(function(owner, item)
-            if item:section() == sec and #ids < amt then ids[#ids + 1] = item:id() end
-        end, db.actor)
-        for i = 1, #ids do  -- release after iteration (don't mutate mid-walk)
-            alife_release_id(ids[i])
-        end
-        if #ids > 0 then
-            printf("[xrRazom][quest] strip_quest_items task=%s sec=%s removed=%s",
-                task_id, sec, tostring(#ids))
-        end
-    end
-end
-_G.xrr_strip_quest_items_on_complete = xrr_strip_quest_items_on_complete
-
 
 -- HOST: render a task's iconed offer preview and capture its strings for
 -- shipping to the peer (bounty target name/icon, agent_rescue point descr,
@@ -746,13 +728,55 @@ function apply()
             -- Snapshot holdings BEFORE _orig_task_callback (host share = min(before,
             -- need)) rather than diffing after, since fetch_reward_and_remove defers
             -- its removal a frame; then consume the remainder from peers.
-            local watch = (state == task.completed) and XrrIsHosted() and task_watch[id]
-            local pass  = watch and watch.pass
-            local before
-            if pass then
-                before = {}
-                for sec in pairs(pass) do before[sec] = get_personal_item_count(sec) end
+            -- The same arithmetic now covers BOTH host-unreachable families.
+            -- `pass` is the fetch schema; the on_complete `remove_item(sec:amt)`
+            -- sections join it because xr_effects.remove_item is
+            -- section-scoped to db.actor and cannot see a peer's copy either.
+            local completing = (state == task.completed) and XrrIsHosted()
+            local watch = completing and task_watch[id]
+            local need_by_sec
+            if watch and watch.pass then
+                need_by_sec = {}
+                for sec, n in pairs(watch.pass) do need_by_sec[sec] = n end
             end
+            if completing then
+                local rm = on_complete_remove_sections(id)
+                local schema = quest_schema_sections(id)
+                if schema then
+                    rm = rm or {}
+                    for sec, n in pairs(schema) do
+                        if (rm[sec] or 0) < n then rm[sec] = n end
+                    end
+                end
+                if rm then
+                    need_by_sec = need_by_sec or {}
+                    for sec, n in pairs(rm) do
+                        -- MAX, not sum: the two sources describe the SAME
+                        -- removal from opposite ends, and for the DRX families
+                        -- they always both fire — `status_functor_params` names
+                        -- the item (so it is already in `pass`) and `on_complete`
+                        -- removes it with remove_item(). Adding them asked the
+                        -- party for twice the count, which would have eaten a
+                        -- peer's legitimately-owned second copy.
+                        local prev = need_by_sec[sec] or 0
+                        need_by_sec[sec] = (n > prev) and n or prev
+                    end
+                end
+            end
+            local before
+            if need_by_sec then
+                before = {}
+                for sec in pairs(need_by_sec) do before[sec] = get_personal_item_count(sec) end
+            end
+            -- The by-id removal families (recover_mutant_data, RIOC,
+            -- remove_quest_item, chimera-scan) reach an item parked in a peer's
+            -- avatar all by themselves — alife_object(id) has no parent scoping —
+            -- but the OWNER refuses a plain DESTROY for something in its own
+            -- hands. Open the consume window so those removals are stated as
+            -- ITEM_REMOVE(CONSUME) instead. Only avatar-held items are affected,
+            -- and the window self-closes, so a throw in the pcall below cannot
+            -- latch it open.
+            if completing then XrrAlife():ArmQuestConsume() end
             if reward_task or penalty_task then
                 -- Hosted completion/fail: a throw inside an on_complete/on_fail
                 -- effect must not cost the peers their QUEST_REWARD (whatever
@@ -766,7 +790,7 @@ function apply()
                 _orig_task_callback(tsk, state)
             end
             if before then
-                for sec, need in pairs(pass) do
+                for sec, need in pairs(need_by_sec) do
                     local host_share = math.min(before[sec], need)
                     local remainder  = need - host_share
                     if remainder > 0 then
@@ -800,11 +824,12 @@ function apply()
         if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 2)
             if not XrrIsHost() then
-                -- Fetch items are NOT stripped here: the host's task_callback
-                -- computes every player's exact slice and commands this peer
-                -- via PARTY_ITEM_CONSUME. A local strip would race ahead of it
-                -- (peer_db drains to 0 → host sends nothing) and eat up to the
-                -- FULL task count instead of this peer's share.
+                -- Nothing is stripped locally: the HOST destroys the turn-in
+                -- items wherever they are — its own inventory, a container, or
+                -- this peer's — and states each removal as ITEM_REMOVE(CONSUME).
+                -- A local strip would race that, and because it removed by
+                -- SECTION it could eat a different (or an extra) copy than the
+                -- one the host picked.
                 self.task_info[task_id].on_complete = nil
             end
         end
@@ -1172,6 +1197,36 @@ function apply()
         end
     end
 
+    -- (9c'') xr_effects.remove_delivery_item — vanilla removes the package BY
+    --      SECTION out of db.actor (tasks_delivery.script:314-332), so a package
+    --      a peer is carrying survives the turn-in untouched, and it fails
+    --      silently: the `printe` guard only covers a missing var, and the var
+    --      exists — only the item is elsewhere. Route the peer-carried case
+    --      through the party consume, which destroys the host's entity for that
+    --      peer and states the removal as ITEM_REMOVE(CONSUME). Deliberately not
+    --      done by preferring var.item_1_id here, even though the accept logic
+    --      records it and every check path uses it: that would need a second
+    --      place able to arm the authoritative consume, and the whole safety
+    --      argument for that arm is that exactly one function does it.
+    --      Section-keyed is harmless here — a delivery package is unique per task.
+    if xr_effects and xr_effects.remove_delivery_item then
+        local _orig_rdi = xr_effects.remove_delivery_item
+        xr_effects.remove_delivery_item = function(actor, npc, p)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_rdi(actor, npc, p) end
+            local task_id = p and p[1]
+            local var = task_id and db.actor and load_var(db.actor, task_id)
+            local sec = var and var.item_1_sec
+            -- Host holds it: vanilla's own arm is correct, and it also does the
+            -- hand-to-NPC relocate when a trader is the one talking.
+            if not sec or (db.actor and db.actor:object(sec)) then
+                return _orig_rdi(actor, npc, p)
+            end
+            printf("[xrRazom][quest] remove_delivery_item task=%s sec=%s -> party consume",
+                tostring(task_id), sec)
+            XrrAlife():ConsumePartyItems(sec, 1)
+        end
+    end
+
     -- (9d) delivery_task ("Deliver the package") — the package is tracked by
     --      alife id; moving it to a peer destroys the host copy and id-gone
     --      "fails" it. Re-anchor the id when the host holds a fresh instance,
@@ -1186,7 +1241,19 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_delivery(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_delivery(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            -- No id repair here (and none in the measure / fate wraps below): a
+            -- host→peer→host transfer is a re-parent under shared ids, so the
+            -- id survives and while a peer carries it the host holds the same
+            -- entity at the same id inside the avatar — the lookup already
+            -- resolves. An id can still go stale in two ways beyond this
+            -- function's reach: a peer rejoin re-mints the peer's whole
+            -- inventory (gear ids are session-scoped by design), and a section
+            -- swap clones a weapon at a new id. In neither case can a
+            -- db.actor-scoped lookup see the item — it is in the avatar, not
+            -- the host's inventory — and if the host happened to hold a
+            -- DIFFERENT instance of the section, anchoring onto it would
+            -- target the wrong entity. The section-keyed team pass below is
+            -- the id-independent fallback for both.
             local prev_stage = tsk.stage
             local ret = _orig_delivery(tsk, task_id)
             if ret == "fail" then
@@ -1246,7 +1313,6 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_measure(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_measure(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
             local prev_stage = tsk.stage
             local ret = _orig_measure(tsk, task_id)
             if ret == "fail" then
@@ -1278,7 +1344,6 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_fate(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_fate(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_2_id", "item_2_sec")
             local flag_1 = has_alife_info(task_id .. "_dead_spawned")
             local flag_2 = has_alife_info(task_id .. "_target_found")
             local peer1 = var.item_1_sec and party_item_count(var.item_1_sec) > 0
@@ -1584,10 +1649,8 @@ function OnQuestListResponse(npc_host_id, blob)
     printf("[xrRazom][quest] OnQuestListResponse npc_host=%s blob_len=%s",
         tostring(npc_host_id), tostring(blob and #blob or 0))
 
-    local local_npc_id = XrrMirrors():ClientId(npc_host_id)
-    if not local_npc_id or local_npc_id == 65535 then
-        local_npc_id = npc_host_id
-    end
+    -- The NPC's mirror wears the host's id, so no translation is left.
+    local local_npc_id = npc_host_id
 
     local available_tbl, ongoing_tbl, var_blob, msg_tbl = xrr_quest_serialize.deserialize_quest_data(blob)
     printf("[xrRazom][quest] OnQuestListResponse local_npc=%s avail=%s ong=%s vars=%s tasks=[%s]",
@@ -1733,21 +1796,6 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
 end
 
--- PEER: host-authoritative fetch-item consume. The host computed this peer's
--- share of the remainder after removing its own; strip exactly that many.
-function OnPartyItemConsume(section, count)
-    if XrrIsHost() or not db.actor or not section or section == "" then return end
-    local n = tonumber(count) or 0
-    if n <= 0 then return end
-    local ids = {}
-    db.actor:iterate_inventory(function(_, item)
-        if item:section() == section and #ids < n then ids[#ids + 1] = item:id() end
-    end, db.actor)
-    for i = 1, #ids do alife_release_id(ids[i]) end
-    printf("[xrRazom][quest] OnPartyItemConsume sec=%s asked=%s removed=%s",
-        tostring(section), tostring(n), tostring(#ids))
-end
-
 -- ═══════════════════════════════════════════════════════════════
 -- EXPORTS
 -- ═══════════════════════════════════════════════════════════════
@@ -1757,4 +1805,3 @@ _G.OnQuestListResponse   = OnQuestListResponse
 _G.OnQuestAccept         = OnQuestAccept
 _G.OnQuestSkip           = OnQuestSkip
 _G.OnQuestReward         = OnQuestReward
-_G.OnPartyItemConsume    = OnPartyItemConsume

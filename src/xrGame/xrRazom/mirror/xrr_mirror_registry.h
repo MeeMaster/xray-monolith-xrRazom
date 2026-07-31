@@ -7,6 +7,7 @@
 
 class CAI_Stalker;
 class CInventoryOwner;
+class CObject;
 
 // ── Pending-action queue entries ─────────────────────────────────────────────
 // All previously private nested types of XrrNetManager. Lifted to namespace
@@ -42,12 +43,12 @@ struct PendingSlotActivate {
 };
 
 // An ALIFE_NPC_WEAPON_CHANGE can outrun the mirror it targets: ALIFE_ONLINE_BULK
-// only *queues* the spawn, so neither the uid↔client mapping (registered in
+// only *queues* the spawn, so neither the registry entry (added in
 // drain_pending_mirror_spawns) nor the CObject (online in the setup pass) exists
-// for several ticks. Changes dispatched in that window are keyed on the
-// never-recycled sync-uid and held here until both are ready. Latest wins.
+// for several ticks. Changes dispatched in that window are held here until both
+// are ready. Latest wins.
 struct PendingWeaponChange {
-    u32       sync_uid{ 0 };
+    u16       id{ 0 };
     u8        slot{ 0 };
     xr_string section;
     u32       deadline_ms{ 0 };
@@ -61,7 +62,6 @@ struct PendingTorchSwitch {
 
 struct PendingMirrorSpawn {
     u32       host_id{ 0 };
-    u32       sync_uid{ 0 };        // never-recycled host identity (see xrr_sync_uid.h); 0 = legacy/none
     xr_string section;
     float     x{ 0.f }, y{ 0.f }, z{ 0.f };
     float     yaw{ 0.f };           // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
@@ -113,6 +113,7 @@ struct DeferredPlayerEquipped {
     u8        addon_state{ 0 };
     u8        fire_mode{ 0 };
     u8        gl_mode{ 0 };
+    u16       weapon_item_id{ u16(-1) };   // stage 5c — 0xFFFF = unknown
 };
 
 struct PendingPeerGrenade {
@@ -143,14 +144,18 @@ public:
     MirrorRegistry() = default;
 
     // ── Registration / lookup ────────────────────────────────────────────────
-    // The peer-side identity is the never-recycled sync-uid (xrr_sync_uid.h). The
-    // legacy host_id maps are kept transitionally for per-tick channels not yet
-    // migrated to the uid; they are removed once every channel keys on the uid.
-    bool is_mirror(u16 client_id) const;
-    void add(u32 sync_uid, u32 host_id, u16 client_id);
-    void remove(u32 host_id);            // legacy host-id teardown (Lua / un-migrated callers)
-    void remove_by_uid(u32 sync_uid);    // uid-native teardown (ENTITY_RELEASED) — survives host-id recycling
-    void move_to_dead(u32 host_id);
+    // Wave 5: a mirror wears the host's id (xrr_adopt_host_id), so there is no
+    // translation left — only membership. is_mirror answers "live host-owned
+    // clone", is_corpse "one that has died and still holds its id".
+    bool is_mirror(u16 id) const;
+    bool is_corpse(u16 id) const;
+    bool is_mirror_or_corpse(u16 id) const { return is_mirror(id) || is_corpse(id); }
+    void add(u16 id);
+    void remove(u16 id);                 // teardown (live or corpse)
+    // Live mirror → known corpse. Not a translation: the id is unchanged, what
+    // changes is which set holds it. AI-state deltas stop applying and
+    // is_mirror() goes false, while corpse container/loot sync keeps resolving.
+    void move_to_dead(u16 id);
     // Phase 1 of level teardown, called while mirror CObjects are still ALIVE
     // (LOAD_LEVEL receipt / host level change): releases weapon/torch/prop alife
     // entities (needs the live level) and drops the deferred-action queues so no
@@ -162,13 +167,11 @@ public:
     // xrr_on_level_objects_removed() after remove_objects has destroyed them.
     void begin_level_teardown();
     void clear();
-    u16  client_id(u32 host_id) const;
-    u32  host_id(u16 client_id) const;
-    u16  client_id_by_uid(u32 sync_uid) const;   // live OR dead — the uid map persists across death
-    u32  uid_of_client(u16 client_id) const;     // 0 if none (peer→host outbound, later stages)
-    u16  client_id_including_dead(u32 host_id) const;
-    u32  host_id_including_dead(u16 client_id) const;
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
+    // Live OR dead mirror → its CObject, else nullptr. The scaffold of every
+    // host-driven mirror-edge handler: membership first, so a wire id this peer
+    // does not mirror can never reach an unrelated local object of the same id.
+    CObject* resolve_obj(u16 id) const;
 
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
     // force=true tops the magazine to full regardless of current count — used on
@@ -176,20 +179,41 @@ public:
     // CInventoryOwner: shared by stalker mirrors/proxies AND actor-class avatars.
     void refill_weapon(CInventoryOwner* st, bool force = false);
     // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
-    // item ALREADY in the NPC's inventory (placed by the ALIFE_NPC_INVENTORY snapshot, or
+    // item ALREADY in the NPC's inventory (placed by the NPC-inventory snapshot, or
     // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
     // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
-    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0);
+    // item_id (stage 5c): the OWNER's id for the item to activate, 0xFFFF/0 =
+    // unknown → section binding as before. PLAYER_EQUIPPED carries it now; the
+    // NPC channels (WEAPON_CHANGE, the join drain) do not and keep the old
+    // behaviour. It matters because a 5b avatar mirror holds a real inventory,
+    // where two items of one section is ordinary.
+    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0,
+                       u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
+
+    // Wave 6 §1 duty 4. The verb has moved `item_id` out of a mirror's
+    // inventory; if it was that mirror's TRACKED weapon, drop the tracking
+    // WITHOUT destroying anything — release_weapon would GE_DESTROY whatever
+    // the entry names with no parent check, and reconcile_active_weapon would
+    // rebind to any other section-matching item if `section` were left set.
+    // The whole entry goes, not just item_id, so the mirror has no desired
+    // weapon until the host says otherwise (a later WEAPON_CHANGE /
+    // PLAYER_EQUIPPED re-creates the entry).
+    // Returns the client id whose entry was dropped, or 0xffff if none matched.
+    //
+    // KNOWN GAP: matches on the BOUND id only — an entry reconcile_active_weapon
+    // hasn't bound yet still sits at item_id 0, so a move of the entity it will
+    // eventually pick is invisible here (stage 1 owns that window).
+    u16 forget_weapon_item(u16 item_id);
 
     // Re-assert the desired active weapon from items already in the NPC's inventory.
     // Called after an inventory snapshot repopulates the mirror (clear+respawn) so the
     // active weapon survives. No-op if no weapon is desired yet for this client.
     void rearm(u16 client_id);
 
-    // Sync-uid-keyed entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately
-    // when the mirror is mapped + online, otherwise defers (see PendingWeaponChange).
-    void apply_weapon_change(u32 sync_uid, u8 slot, pcstr section);
+    // Entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately when the
+    // mirror is registered + online, otherwise defers (see PendingWeaponChange).
+    void apply_weapon_change(u16 id, u8 slot, pcstr section);
 
     // ── Mirror detector (peer-side; xrr_mirror_detector.cpp) ─────────────────
     void ensure_detector(u16 client_id, pcstr section);
@@ -199,6 +223,13 @@ public:
     void ensure_torch(u16 client_id, pcstr section, bool on);
     void release_torch(u16 client_id);
     bool is_torch_item(u16 id) const;
+    // Teardown-only half of release_torch: the CAttachableItem::enable(false)
+    // detach WITHOUT the GE_DESTROY. The torch's only teardown obligation is
+    // leaving its parent's m_attached_objects empty (release-build
+    // R_ASSERT(attached_objects().empty()) in CAttachmentOwner::net_Destroy);
+    // its destroy belongs to the engine's level teardown, not the gameplay
+    // event path. Does NOT erase m_torches — begin_level_teardown bulk-clears.
+    void detach_torch_attachment(u16 client_id);
 
     // ── Mirror prop (peer-side; xrr_mirror_prop.cpp) ─────────────────────────
     // Cosmetic prop attached to a mirror NPC during a state_mgr_animation
@@ -212,12 +243,12 @@ public:
     // ── Mirror→actor relation (peer-side; xrr_mirror_registry.cpp) ───────────
     // The host pushes its authoritative npc→proxy personal goodwill via RELATION_SYNC;
     // applied here as mirror→actor so the crosshair (HUDRecon GetRelationType) is
-    // correct over an NPC the peer provoked. Cached by never-recycled sync-uid because
-    // a RELATION_SYNC — notably the spawn-time one at join/rejoin — can arrive before
-    // the mirror's CObject is online (ALIFE_ONLINE_BULK only queues the spawn). Same
-    // hold-until-ready pattern as PendingWeaponChange.
-    void set_actor_goodwill(u32 sync_uid, s32 goodwill);  // cache + apply if mirror online
-    void apply_actor_goodwill(u16 client_id);             // replay cached gw on mirror online
+    // correct over an NPC the peer provoked. Cached because a RELATION_SYNC — notably
+    // the spawn-time one at join/rejoin — can arrive before the mirror's CObject is
+    // online (ALIFE_ONLINE_BULK only queues the spawn). Same hold-until-ready pattern
+    // as PendingWeaponChange.
+    void set_actor_goodwill(u16 id, s32 goodwill);   // cache + apply if mirror online
+    void apply_actor_goodwill(u16 client_id);        // replay cached gw on mirror online
 
     // ── Per-tick drains (called from XrrNetManager::update) ──────────────────
     void drain_pending_slot_activations();
@@ -243,15 +274,20 @@ public:
     void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
-    // Death/release that arrived before the mirror's queued spawn drained, keyed
-    // by the never-recycled sync-uid. note_pending_dead → the spawn comes up as a
-    // corpse (not a live NPC running in place); note_pending_released → the spawn
-    // is dropped entirely. Honoured in drain_pending_mirror_spawns (release wins
-    // over death). No timed expiry: the uid never recycles, so a lingering note
-    // can't mis-flag an unrelated future entity (that was the old 5 s TTL's job);
-    // the sets are cleared on level transition.
-    void note_pending_dead    (u32 sync_uid);
-    void note_pending_released(u32 sync_uid);
+    // Death/release that arrived before the mirror's queued spawn drained. Both
+    // act on the QUEUE ITSELF rather than leaving a note for the drain to match:
+    // dead flips the queued entry to alive=0 (it comes up as a corpse instead of
+    // a live NPC running in place), released erases it outright.
+    //
+    // This is what replaces the never-recycled key. Spawn and death/release ride
+    // one ordered reliable stream, so every entry these can legitimately affect
+    // is ALREADY queued when they run — an id that is not in the queue names
+    // nothing this peer is waiting for, and there is no note left behind to
+    // mis-flag a future entity that inherits the id. Player dummies are exempt:
+    // their lifecycle is PLAYER_DIED / proxy teardown, never NPC_DIED / a-life
+    // release.
+    void queued_spawn_died    (u32 host_id);
+    void queued_spawn_released(u32 host_id);
 
     // Death / release that landed while the mirror's spawn was registered but its
     // CObject hadn't come online yet (PendingMirrorSetup still waiting on
@@ -265,7 +301,8 @@ public:
     // ready yet. Keyed by sender netid; consumed in drain_pending_mirror_setups.
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                u8 active_slot, pcstr torch_sec, u8 torch_on,
-                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode);
+                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
+                               u16 weapon_item_id = u16(-1));
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
     // Drop a stale deferral once a newer PLAYER_EQUIPPED live-applies — without
     // this, the setup drain running later in the same tick replays the OLDER
@@ -273,36 +310,37 @@ public:
     void clear_deferred_equipped(u64 netid) { m_deferred_equipped.erase(netid); }
 
 private:
-    // Shared teardown body for remove()/remove_by_uid() — destroys mirror children,
-    // releases weapon/torch/prop, and erases every map entry (uid, host, dead) for
-    // this client. Keyed on the peer-local client id so both id spaces route here.
+    // Teardown body for remove() — destroys mirror children, releases
+    // weapon/torch/prop, and drops every per-mirror entry for this client.
     void remove_client(u16 client_id);
 
-    // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unmapped or offline);
-    // replayed by drain_pending_weapon_changes. Collapses to latest-per-uid.
-    void defer_weapon_change(u32 sync_uid, u8 slot, pcstr section);
+    // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unregistered or offline);
+    // replayed by drain_pending_weapon_changes. Collapses to latest-per-mirror.
+    void defer_weapon_change(u16 id, u8 slot, pcstr section);
 
     // Find the desired weapon (m_weapons[client_id]) already in the NPC's inventory and
     // make it the active item in its slot. Returns false if it isn't present yet (caller
     // waits for the snapshot, or fallback-spawns). No spawning, no destroying.
     bool reconcile_active_weapon(u16 client_id);
     // Fallback only: spawn the desired weapon into the NPC's inventory (runtime NPCs that
-    // receive no ALIFE_NPC_INVENTORY snapshot). reconcile_active_weapon activates it once
+    // receive no NPC-inventory snapshot). reconcile_active_weapon activates it once
     // it comes online.
     void spawn_weapon_entity(u16 client_id);
+    // True when the desired weapon is ALREADY in this owner's inventory, i.e. the
+    // arm is waiting on activation (several ticks) rather than on the item. Gates
+    // the fallback mint for EVERY mirror class (Wave 6 stage 3 — renamed from
+    // avatar_already_holds_desired): a mint while the item is held is a literal
+    // duplicate. Id-keyed via find_desired_item (bound item_id first, section
+    // only to bind/re-bind).
+    bool owner_already_holds_desired(u16 client_id) const;
     // Queue/refresh a pending arm for this client (collapses duplicates).
     void queue_arm(u16 client_id);
 
     std::unordered_set<u16>              m_client_ids;
-    // Primary identity: never-recycled sync-uid ↔ peer-local client id. Persists
-    // across death (a corpse keeps its uid mapping); erased only on true teardown.
-    std::unordered_map<u32, u16>         m_uid_to_client;
-    std::unordered_map<u16, u32>         m_client_to_uid;
-    // Legacy host-id maps — transitional, for per-tick channels not yet on the uid.
-    std::unordered_map<u32, u16>         m_host_to_client;
-    std::unordered_map<u16, u32>         m_client_to_host;
-
-    std::unordered_map<u32, u16>         m_dead_host_to_client;
+    // Mirrors that have died. They keep their id (a corpse is a live entity),
+    // so this is a plain set — it exists to say "no longer a live mirror, still
+    // ours" for the corpse loot / container channels.
+    std::unordered_set<u16>              m_corpse_ids;
 
     // Edge-detection caches (live mutation from xrr_mirror_apply.cpp via accessors)
     std::unordered_map<u16, u8>          m_last_flags;
@@ -314,9 +352,9 @@ private:
     std::unordered_map<u16, xr_string>    m_detector_sections;
     std::unordered_map<u16, MirrorTorch>  m_torches;
     std::unordered_map<u16, MirrorProp>   m_props;
-    // sync-uid → mirror's goodwill toward the local actor (host-authoritative,
-    // from RELATION_SYNC). Held even before the mirror is online; replayed on setup.
-    std::unordered_map<u32, s32>          m_actor_goodwill;
+    // mirror → its goodwill toward the local actor (host-authoritative, from
+    // RELATION_SYNC). Held even before the mirror is online; replayed on setup.
+    std::unordered_map<u16, s32>          m_actor_goodwill;
 
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;
@@ -325,12 +363,6 @@ private:
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;
-
-    // Never-recycled sync-uids of NPCs that died / were released before their
-    // queued mirror spawn drained. Consumed on spawn-drain, cleared on level
-    // transition — no timed expiry (the uid never recycles; see note_pending_*).
-    std::unordered_set<u32>         m_pending_dead;
-    std::unordered_set<u32>         m_pending_released;
 
     // PLAYER_EQUIPPED that arrived before the player dummy was fully set up.
     std::unordered_map<u64, DeferredPlayerEquipped> m_deferred_equipped;

@@ -6,8 +6,8 @@ struct XrrReader;
 class CInventoryItem;
 
 // Serializable snapshot of a single inventory item — wire format used by
-// CONTAINER_CONTENTS, CONTAINER_DELTA, TRADER_STOCK_RESP, TRADER_DELTA,
-// TRADER_BUY, TRADER_SELL, and ALIFE_NPC_INVENTORY.
+// CONTAINER_SNAPSHOT (all kinds) and the ITEM_INTENT ops that carry an item
+// (TAKE / PUT / DETACH_ADDON / UNLOAD / BUY / SELL / GIVE).
 //
 // Captures everything needed to re-create an item on the peer with the same
 // attached state the host sees: condition, magazine count + loaded ammo type,
@@ -20,6 +20,10 @@ class CInventoryItem;
 // m_ammoTypes) — meaningful only alongside ammo_elapsed; 0 otherwise.
 struct XrrItemSnapshot
 {
+    // The SHARED id of the item this snapshot describes (§2): the object's own
+    // id IS the shared id, on host and peer alike. 0xFFFF = not set — the
+    // reader falls back to whatever matching it used before item_id existed.
+    u16                  item_id        { u16(-1) };
     xr_string            section;
     float                condition      { 1.0f };
     u16                  ammo_count     { 0 };
@@ -34,12 +38,13 @@ struct XrrItemSnapshot
     xr_vector<xr_string> upgrades;
 
     // Opaque per-item Lua se_object blob (parts/PDA-info/disguise/…), already
-    // serialized by xrr_write_item_se_data at from_item time (capture needs a
+    // serialized by xrr_capture_item_se_blob at from_item time (capture needs a
     // lua_State, which write()/read() don't have). Empty for items with no
     // se_object data. Applied to the freshly-spawned CSE via apply_se_data_to_cse.
     xr_vector<u8>        se_data_blob;
 
     // Wire layout:
+    //   w_u16(item_id)
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
     //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state) w_u8(gl_grenades)
     //   w_u8(upg_count) [w_str(upgrade)]*

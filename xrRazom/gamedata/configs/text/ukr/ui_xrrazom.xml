@@ -12,14 +12,14 @@
 	<string id="ui_xrr_connection_failed">
 		<text>Не вдалося підключитися</text>
 	</string>
-	<string id="ui_xrr_disassemble_take_first">
-		<text>Спершу перекладіть предмет до свого інвентаря, щоб розібрати його.</text>
-	</string>
 	<string id="ui_xrr_mods_mismatch">
 		<text>Ваші моди не збігаються з модами хоста. Обидва гравці повинні використовувати однаковий модпак.</text>
 	</string>
 	<string id="ui_xrr_version_mismatch">
 		<text>Версія xrRazom не збігається з версією хоста. Обидва гравці повинні використовувати однакову версію.</text>
+	</string>
+	<string id="ui_xrr_world_mismatch">
+		<text>Ваш ігровий світ не збігається зі світом хоста. Збірки створено з різних spawn-даних, тому той самий об'єкт отримав би різні ID на кожній машині. Обидва гравці мають використовувати однакову збірку гри.</text>
 	</string>
 	<string id="ui_xrr_connection_lost">
 		<text>З'єднання з хостом втрачено</text>

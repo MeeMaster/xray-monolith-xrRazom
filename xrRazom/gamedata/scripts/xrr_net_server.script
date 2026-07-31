@@ -144,6 +144,20 @@ function OnEntityDespawnRequest(server_id)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if not se then return end
+    -- Class gate: the request names a bare id, and legit senders only ever name
+    -- items a peer holds/consumes or props it deployed (tent/sleepbag/workshop
+    -- ingredients). A creature or a player avatar arriving here is a bug or a
+    -- stale id — releasing it would kill an NPC or a player's representation,
+    -- so refuse loudly instead.
+    local cls = se:clsid()
+    if IsStalker(nil, cls) or IsMonster(nil, cls) then
+        printf("![xrRazom] despawn request refused: id=%s (%s) is a creature", server_id, se:section_name())
+        return
+    end
+    if XrrPlayers and XrrPlayers():IsPlayerDummy(server_id) then
+        printf("![xrRazom] despawn request refused: id=%s is a player avatar", server_id)
+        return
+    end
     -- Sleeping-bag / tent pack-up: the prop is stash-owned, so remove the map spot
     -- via the Lua binding BEFORE the release — that fires the stash-removal seam
     -- (STASH_REMOVE); engine auto-cleanup of a released prop's spot never does.
@@ -373,6 +387,91 @@ function xrr_host_on_container_detach(item_id, typ)
 end
 
 -- ============================================================
+-- CONTAINER-ITEM DISASSEMBLY (docs/plans/xrr_wave6_reparent_verb.md §5/B)
+-- ============================================================
+-- Host executor for a peer's forwarded disassembly. Bypasses
+-- item_parts.func_disassembly on purpose: its Alt-warning gate reads the
+-- HOST's own MCM + key state and would silently veto a remote request. The
+-- public per-class arms run vanilla logic against the host's entity; vanilla
+-- gives parts to the item's PARENT, so they land in the container and ride
+-- the creation facts, and the item's release rides the destroy hook's
+-- ITEM_REMOVE. The actor-facing side effects (news, item fx, the
+-- items_disassembled statistic) belong to the REQUESTER, which plays its own
+-- — here they are dropped for a window that covers vanilla's 0-3 s part-spawn
+-- timer. Collateral, accepted: the host player's OWN disassembly inside that
+-- window loses its news line; and the avatar's tool copy is degraded twice
+-- (here + the peer's wear report), converging to the peer's authoritative
+-- value on its next MUTATE.
+local dis_suppress_until = 0
+local dis_wraps_installed = false
+
+local function install_disassembly_suppression()
+    if dis_wraps_installed then return end
+    dis_wraps_installed = true
+    local orig_news = actor_menu.set_item_news
+    actor_menu.set_item_news = function(...)
+        if time_global() < dis_suppress_until then return end
+        return orig_news(...)
+    end
+    local orig_fx = actor_effects.play_item_fx
+    actor_effects.play_item_fx = function(...)
+        if time_global() < dis_suppress_until then return end
+        return orig_fx(...)
+    end
+    local orig_stat = game_statistics.increment_statistic
+    game_statistics.increment_statistic = function(key, ...)
+        if key == "items_disassembled" and time_global() < dis_suppress_until then return end
+        return orig_stat(key, ...)
+    end
+    -- Vanilla delays the part spawn by 3 s (is_animations_on) to sync with
+    -- the acting machine's animation — which plays on the PEER, so on the
+    -- host the delay is pure dead latency: the requester watched its
+    -- animation AND then waited for the round trip + timer. Forcing the read
+    -- to false inside the window makes the host disassemble with delay 0 —
+    -- the item's REMOVE and the parts' creation facts reach the peer within
+    -- ~RTT while its animation still plays as flavor. Collateral (same class
+    -- as the news suppression): the host's OWN disassembly inside the window
+    -- spawns its parts instantly.
+    local orig_anim = actor_effects.is_animations_on
+    actor_effects.is_animations_on = function(...)
+        if time_global() < dis_suppress_until then return false end
+        return orig_anim(...)
+    end
+end
+
+function xrr_host_on_container_disassemble(item_id, tool_section, avatar_id)
+    local obj = level.object_by_id(item_id)
+    if not obj then
+        printf("![xrRazom] host_disassemble: item %s not live", tostring(item_id))
+        return
+    end
+    local avatar = avatar_id and avatar_id ~= 65535 and level.object_by_id(avatar_id)
+    local tool = avatar and tool_section and tool_section ~= ""
+                 and avatar:object(tool_section) or nil
+    if not tool then
+        -- The peer validated its tool before sending, so this is the
+        -- divergence class (avatar out of step) — loud; the peer already wore
+        -- its tool for nothing.
+        printf("![xrRazom] host_disassemble: tool [%s] not in avatar %s — refused",
+            tostring(tool_section), tostring(avatar_id))
+        return
+    end
+
+    install_disassembly_suppression()
+    dis_suppress_until = time_global() + 5000
+
+    if IsWeapon(obj) then
+        item_parts.disassembly_weapon(obj, tool)
+    elseif IsOutfit(obj) or IsHeadgear(obj) then
+        item_parts.disassembly_outfit(obj, tool)
+    else
+        item_parts.disassembly_item(obj, tool)
+    end
+    log("[xrRazom] host_disassemble: [" .. obj:section() .. "](" .. tostring(item_id)
+        .. ") with [" .. tool_section .. "] for avatar " .. tostring(avatar_id))
+end
+
+-- ============================================================
 -- MUTANT LOOT (host-authoritative virtual loot)
 -- ============================================================
 -- Mutant-part loot never exists as items in the corpse: vanilla ui_mutant_loot
@@ -571,4 +670,5 @@ _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaStashReveal          = OnPdaStashReveal
 _G.OnMutantLootRequest       = OnMutantLootRequest
 _G.OnMutantLootClose         = OnMutantLootClose
-_G.xrr_host_on_container_detach = xrr_host_on_container_detach
+_G.xrr_host_on_container_detach      = xrr_host_on_container_detach
+_G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble

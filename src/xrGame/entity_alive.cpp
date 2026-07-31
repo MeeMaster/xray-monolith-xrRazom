@@ -343,7 +343,10 @@ void CEntityAlive::Die(CObject* who)
 	const CGameObject* who_object = smart_cast<const CGameObject*>(who);
 	callback(GameObject::eDeath)(lua_game_object(), who_object ? who_object->lua_game_object() : 0);
 
-	// xrRazom: replicate ENTITY_RELEASED to peers when an NPC dies on the host.
+	// xrRazom: replicate the death to peers. NPC_DIED plus a corpse snapshot —
+	// NOT a release: the corpse keeps existing and keeps its id, which is what
+	// corpse loot and the peer's dead-mirror table both rely on. (On the peer
+	// this arm instead reports a locally-died mirror back to the host.)
 	xrr_on_entity_die(this);
 
 	if (!getDestroy() && (GameID() == eGameIDSingle))

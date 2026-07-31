@@ -33,12 +33,6 @@ public:
     // Full reset — called from end_session.
     void reset();
 
-    // Server-ID ↔ local-ID translation table (host-side authoritative)
-    void register_id         (u16 server_id, u16 local_id);
-    void unregister_server_id(u16 server_id);
-    u16  local_id (u16 server_id) const;  // returns 0xFFFF if not found
-    u16  server_id(u16 local_id)  const;  // returns 0xFFFF if not found
-
     struct PeerInfo
     {
         u64                 netid;
@@ -52,7 +46,4 @@ public:
 private:
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;  // netids that already received join bundle
-
-    struct IdPair { u16 server_id; u16 local_id; };
-    xr_vector<IdPair>    m_id_table;
 };

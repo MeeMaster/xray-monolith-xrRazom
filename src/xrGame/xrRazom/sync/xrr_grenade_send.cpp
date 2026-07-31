@@ -2,8 +2,7 @@
 #include "pch_script.h"
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_physics_sync.h"
-#include "../sync/xrr_mirror_map.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled thrower identity
+#include "../sync/xrr_grenade_link.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
@@ -15,7 +14,7 @@
 // throw without a round-trip.
 //
 // Wire carries the local flying-CGrenade id so peers can register
-// host_id ↔ peer_local_id in xrr_mirror_map.  Once mapped, the grenade is
+// host_id ↔ peer_local_id in xrr_grenade_link.  Once linked, the grenade is
 // admitted to physics-sync (PHYS_STATE_BULK) and host-authoritative
 // trajectories — including telekinesis lift/release — replicate via the
 // standard kinematic-prop pipeline.
@@ -24,8 +23,8 @@ void XrrNetManager::send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr sec
                                        Fvector origin, Fvector vel)
 {
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(thrower_id));   // never-recycled thrower identity
-    w.w_u32(grenade_id);                          // grenade entity id (item-map, unchanged)
+    w.w_u16(static_cast<u16>(thrower_id));   // throwing mirror
+    w.w_u32(grenade_id);                     // grenade entity id (item-map, unchanged)
     w.w_str(section);
     w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
     w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);
@@ -96,14 +95,14 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
 }
 
 // Engine-bridge free function — called from CMissile::net_Destroy.  Erase the
-// xrr_mirror_map entry for this flying missile (if any) so a future grenade
-// inheriting the same local id can't be misrouted by a stale mapping.
+// grenade-link entry for this flying missile (if any) so a future grenade
+// inheriting the same local id can't be misrouted by a stale link.
 // Also drops phys_broadcast tracking entries so the broadcast loop stops
 // trying to read the now-destroyed object's SPHNetState.
 void xrr_on_missile_destroy(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    xrr_mirror_map_erase_local(local_id);
+    xrr_grenade_link_erase_local(local_id);
     mgr->phys_broadcast().on_object_destroyed(local_id);
 }

@@ -3,7 +3,6 @@
 #include "xrr_online_bulk.h"
 #include "../net/xrr_send_channel.h"
 #include "xrr_pstor_serialize.h"  // pstor_patch_u16
-#include "xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
 #include "../../xrEngine/xr_object.h"
 #include "CustomMonster.h"
 #include "movement_manager.h"
@@ -50,7 +49,6 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
                                        u64 owner_netid)
 {
     m_writer.w_u32(host_id);
-    m_writer.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys mirror map on this)
     m_writer.w_str(section);
     m_writer.w_f32(x);
     m_writer.w_f32(y);

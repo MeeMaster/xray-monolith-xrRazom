@@ -25,7 +25,6 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker (personal-goodwill walk)
 #include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
-#include "xrr_sync_uid.h"                    // xrr_uid_for_host_id (stable wire key for mirror NPCs)
 #include "memory_manager.h"                  // disguise v2 evaluator: NPC vision + enemy pick
 #include "visual_memory_manager.h"
 #include "enemy_manager.h"
@@ -212,8 +211,8 @@ void xrr_send_relation_sync(u16 proxy_id)
     // CEntityAlive::Hit (and its RELATION_REGISTRY::Action) for invulnerable mirrors —
     // so the peer's crosshair (HUDRecon GetRelationType) stays neutral over an NPC that
     // is in fact shooting it. Mirror the host-authoritative npc→proxy personal goodwill
-    // so the peer can apply it as mirror→actor. Keyed by never-recycled sync-uid; capped
-    // to keep the per-hit reliable packet small (only provoked NPCs carry non-zero gw).
+    // so the peer can apply it as mirror→actor. Capped to keep the per-hit reliable
+    // packet small (only provoked NPCs carry non-zero gw).
     u16 pers_count = 0;
     const size_t pers_pos = w.buf.size();
     w.w_u16(0); // placeholder
@@ -235,9 +234,7 @@ void xrr_send_relation_sync(u16 proxy_id)
             const CHARACTER_GOODWILL gw = RELATION_REGISTRY().GetGoodwill(st->ID(), proxy_id);
             if (gw == 0) continue;
 
-            const u32 uid = xrr_uid_for_host_id(st->ID());
-            if (uid == 0) continue;
-            w.w_u32(uid);
+            w.w_u16(st->ID());
             w.w_s32(gw);
             ++pers_count;
         }
@@ -272,7 +269,7 @@ void xrr_handle_relation_sync(XrrReader& rd)
     // Personal goodwill: host-authoritative npc→proxy relation, applied as mirror→actor
     // so the crosshair (HUDRecon GetRelationType(mirror, actor)) matches the host. A
     // stale (pre-format) sender omits this section; r_u16 reads 0 past the end (XrrReader
-    // EOF-safe), so the loop is skipped. set_actor_goodwill caches by sync-uid and applies
+    // EOF-safe), so the loop is skipped. set_actor_goodwill caches by id and applies
     // immediately if the mirror is online — and is replayed when a not-yet-online mirror
     // finishes setup (drain_pending_mirror_setups), which is the join/rejoin case where
     // this RELATION_SYNC arrives before the bulk has spawned the mirrors.
@@ -280,9 +277,9 @@ void xrr_handle_relation_sync(XrrReader& rd)
     u16 pers_count = rd.r_u16();
     for (u16 i = 0; i < pers_count; ++i)
     {
-        u32 uid = rd.r_u32();
-        s32 gw  = rd.r_s32();
-        if (mgr) mgr->mirrors().set_actor_goodwill(uid, gw);
+        u16 npc_id = rd.r_u16();
+        s32 gw     = rd.r_s32();
+        if (mgr) mgr->mirrors().set_actor_goodwill(npc_id, gw);
     }
 }
 

@@ -25,7 +25,6 @@
 #include "../UIGameSP.h"
 #include "UITalkWnd.h"
 #include "eatable_item.h"
-#include "../xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 #include "../WeaponAmmo.h"
 
 // -------------------------------------------------
@@ -563,24 +562,10 @@ void CUIActorMenu::OnBtnPerformTradeBuy(CUIWindow* w, void* d)
 
 	if ((actor_money >= 0) /*&& ( partner_money >= 0 )*/ && (actor_price >= 0 || partner_price > 0))
 	{
-		// xrRazom: capture items before TransferItems clears the list (self-gating).
-		if (xrr_trade_sync_active())
-			for (u32 idx = 0; idx < m_pTradePartnerList->ItemsCount(); ++idx)
-			{
-				CUICellItem* ci = m_pTradePartnerList->GetItemIdx(idx);
-				xrr_trade_capture_item((PIItem)ci->m_pData);
-			}
-
 		m_partner_trade->OnPerformTrade(partner_price, actor_price);
 
 		//		TransferItems( m_pTradeActorList,   m_pTradePartnerBagList, m_partner_trade, true );
 		TransferItems(m_pTradePartnerList, m_pTradeActorBagList, m_partner_trade, false);
-
-		// xrRazom: notify host/peers about purchased items.
-		{
-			CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
-			xrr_trade_commit(true, partner_go ? partner_go->ID() : 0);
-		}
 	}
 	else
 	{
@@ -639,24 +624,10 @@ void CUIActorMenu::OnBtnPerformTradeSell(CUIWindow* w, void* d)
 
 	if ((actor_money >= 0) && (partner_money >= 0) && (actor_price >= 0 || partner_price > 0))
 	{
-		// xrRazom: capture items before TransferItems clears the list (self-gating).
-		if (xrr_trade_sync_active())
-			for (u32 idx = 0; idx < m_pTradeActorList->ItemsCount(); ++idx)
-			{
-				CUICellItem* ci = m_pTradeActorList->GetItemIdx(idx);
-				xrr_trade_capture_item((PIItem)ci->m_pData);
-			}
-
 		m_partner_trade->OnPerformTrade(partner_price, actor_price);
 
 		TransferItems(m_pTradeActorList, m_pTradePartnerBagList, m_partner_trade, true);
 		//		TransferItems( m_pTradePartnerList,	m_pTradeActorBagList,	m_partner_trade, false );
-
-		// xrRazom: notify host/peers about sold items.
-		{
-			CGameObject* partner_go = smart_cast<CGameObject*>(m_pPartnerInvOwner);
-			xrr_trade_commit(false, partner_go ? partner_go->ID() : 0);
-		}
 	}
 	else
 	{

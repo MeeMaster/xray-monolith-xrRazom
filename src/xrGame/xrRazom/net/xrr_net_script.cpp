@@ -13,6 +13,7 @@
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_possession.h"       // xrr_intent_inflight (4b Cond_Move veto)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
@@ -215,6 +216,17 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { M()->emit_join_sync_to(xrr_str_to_u64(peer_netid_str)); }
 
+// Called right after item_parts.set_parts_con — the one seam that rewrites an
+// item's per-part condition table. The condition write next to it is not a
+// reliable trigger: swapping one part of five can leave the averaged condition
+// unchanged, which is below the condition channel's rate cap, and the table then
+// never reaches the host's PeerDb.
+static void lua_players_resync_item_parts(XrrPlayersFacade*, u32 item_id)
+{
+    if (item_id <= 0xFFFFu)
+        xrr_enqueue_parts_resync(static_cast<u16>(item_id));
+}
+
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
 
@@ -232,9 +244,8 @@ static u32 lua_players_peer_count(XrrPlayersFacade*)
     return static_cast<u32>(M()->player_dummy_host_ids().size());
 }
 
-// Out-of-range sentinel. INVARIANT: host_id == 0 is a VALID id on the peer
-// side (the host actor's stable AC_ID is 0, stored as-is in the dummy
-// registry) — never use 0 as "not found" here.
+// Out-of-range sentinel for the accessors below. A registry host_id is a u16
+// entity id widened to u32, so 0xFFFFFFFF can never be a live entry.
 static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
@@ -246,14 +257,16 @@ static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
     return *it;
 }
 
-// True when the party-list entry at idx is the session host. On a peer the
-// host's dummy is registered with the host_id==0 sentinel ("register dummy …
-// host=0"); guests always carry a nonzero proxy id, and on the host's own
-// screen no entry is the host (it lists guests only). Feeds the party-HUD
-// leader-star marker.
+// True when the party-list entry at idx is the session host — see
+// XrrNetManager::host_avatar_host_id for how a peer names the host's avatar now
+// that stage 3 has retired the id that used to mark it. On the host itself the
+// accessor is 0 and no entry matches, so its party list is guests only. Feeds
+// the party-HUD leader-star marker.
 static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
 {
-    return lua_players_peer_host_id_at(f, idx_1based) == 0;
+    const u32 host_avatar = M()->host_avatar_host_id();
+    if (host_avatar == 0) return false;
+    return lua_players_peer_host_id_at(f, idx_1based) == host_avatar;
 }
 
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
@@ -349,9 +362,7 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
 
     for (u32 hid : mgr->player_dummy_host_ids())
     {
-        const u16 cid = mgr->player_dummy_client_id_from_host(hid);
-        if (cid == u16(-1)) continue;
-        CObject* o = Level().Objects.net_Find(cid);
+        CObject* o = Level().Objects.net_Find(static_cast<u16>(hid));
         if (!o) continue;
         consider(o->Position(), false, mgr->player_dummy_peer_netid(hid));
     }
@@ -383,10 +394,9 @@ static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
 static CEntityAlive* resolve_dummy_at_index(XrrPlayersFacade* f, u32 idx_1based)
 {
     const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
-    if (host_id == INVALID_HOST_ID) return nullptr;
-    const u16 cid = M()->player_dummy_client_id_from_host(host_id);
-    if (cid == u16(-1) || !g_pGameLevel) return nullptr;
-    return smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
+    if (host_id == INVALID_HOST_ID || !g_pGameLevel) return nullptr;
+    // The avatar wears the host's id on every machine (wave 5).
+    return smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(host_id)));
 }
 
 static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx_1based)
@@ -463,7 +473,9 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
 {
     u64 id = xrr_str_to_u64(netid_str);
     xr_string nick = M()->get_player_manager()->peer_nickname(id);
-    const PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
+    // Non-const: send_load_level re-keys the inventory onto freshly minted
+    // shared ids as it writes the bundle (Wave 2 Stage 1).
+    PeerPlayerData* pd = nick.empty() ? nullptr : M()->peer_db().find(nick.c_str());
     Msg("[xrRazom] lua_send_load_level: nick=%s pd=%s inv=%u money=%u armor=%s weapon=%s",
         nick.c_str(), pd ? "yes" : "no",
         pd ? (u32)pd->inventory.size() : 0, pd ? pd->money : 0,
@@ -490,7 +502,13 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
         }
     }
 
-    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd);
+    // Explicit kind rather than the default: this is the returning-peer reconnect
+    // (xrr_net_server.script OnPlayerConnected), where the peer has just booted a
+    // fresh actor with nothing to reconcile away — so the ADDITIVE transition
+    // semantics are correct, and saying so stops the next reader having to
+    // re-derive it from the default parameter.
+    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd,
+                         XRR_LOAD_TRANSITION, pd ? pd->health : 1.f);
 }
 
 static void lua_players_send_show_start(XrrPlayersFacade*, pcstr netid_str, pcstr level,
@@ -614,41 +632,41 @@ static void lua_players_broadcast_my_disguise(XrrPlayersFacade*, pcstr community
 { M()->rpc_broadcast_my_disguise(community ? community : ""); }
 
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
-static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
-{ M()->mirrors().remove(host_id); }
+// Wave 5 made a mirror wear the host's id, so the old translation trio
+// (ClientId / ClientIdIncludingDead / HostId) had nothing left to translate.
+// What their callers actually keyed on is membership — "is this id one of the
+// host's clones" — which these two answer without a sentinel to misread.
+static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
+{ return id <= 0xFFFFu && M()->mirrors().is_mirror(static_cast<u16>(id)); }
 
-static u16 lua_mirrors_client_id(XrrMirrorsFacade*, u32 host_id)
-{ return M()->mirrors().client_id(host_id); }
-
-static u16 lua_mirrors_client_id_including_dead(XrrMirrorsFacade*, u32 host_id)
-{ return M()->mirrors().client_id_including_dead(host_id); }
-
-static u32 lua_mirrors_host_id(XrrMirrorsFacade*, u16 client_id)
-{ return M()->mirrors().host_id(client_id); }
+static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
+{ return id <= 0xFFFFu && M()->mirrors().is_mirror_or_corpse(static_cast<u16>(id)); }
 
 // ─── XrrAlife wrappers ───────────────────────────────────────────────
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { M()->request_entity_despawn(se_id); }
 
-static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
-{ return M()->get_server_id_by_local_id(local_id); }
-
-static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
-{ return M()->get_local_id_by_server_id(server_id); }
-
-// Peer-side: translate a HOST world-item id into this peer's local alife id via
-// the shared world-item mirror map (host runtime-spawned items get a fresh local
-// id on the peer).  Returns 0xFFFF when the host id isn't mapped.  Used by task
-// target resolution so a quest marker that names a host item id (e.g. the
+// Peer-side: resolve a HOST world-item id to this peer's local alife id. Wave 4
+// made that identity, so what is left is the PRESENCE half of the old answer:
+// 0xFFFF when this peer has no such object, which is what the Lua callers key
+// on (xrr_net_client.script, xrr_patch_radio.script both branch on it). Used by
+// task target resolution so a quest marker that names a host item id (e.g. the
 // "Recover the tracking device" device) anchors on the peer's local copy.
 static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
-{ return xrr_host_to_local_item_id(host_id); }
+{
+    if (host_id > 0xFFFF || !g_pGameLevel) return u16(-1);
+    const u16 id = static_cast<u16>(host_id);
+    if (Level().Objects.net_Find(id)) return id;
+    const CALifeSimulator* alife = ai().get_alife();
+    if (alife && alife->objects().object(id, true)) return id;
+    return u16(-1);
+}
 
 // Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
 // bed the stash channel materialized) back to its host server id, so the peer
 // can forward a pack-up despawn to the host. Stash anchors live in the stash
-// channel's s_tracked map, not the world-item mirror map — GetServerIDByLocalID
-// (player proxies) and GetLocalItemIDByHostID (world items) both miss them.
+// channel's own s_tracked map, so identity misses them — they are the last
+// creature-or-anchor class the peer still mints locally.
 // Returns 0 when the id isn't a tracked stash anchor.
 static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
 { return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
@@ -664,9 +682,6 @@ static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
 // task drift re-broadcast — squad targets are tracked via the registry.
 static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
 { return XrrSquadSync::host_id_is_squad(host_id); }
-
-static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
-{ M()->rpc_peer_npc_killed(host_id); }
 
 // Pins a peer-local shadow anchor (xrr_create_shadow_npc): never switches
 // online (it's an invisible map-spot anchor, not a real entity) and never
@@ -736,52 +751,58 @@ static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 mone
 
 // HOST: Σ of all CONNECTED peers' holdings of `section`, read straight from the
 // C++ peer_db. peer_db already mirrors every peer's FULL inventory (unfiltered
-// PLAYER_INVENTORY snapshot + INV_ITEM_OP take/drop deltas, quest items included),
+// PLAYER_INVENTORY snapshot + ITEM_INTENT take/drop deltas, quest items included),
 // so the host counts party fetch items directly instead of the peer pushing a
-// duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel. Counts
-// one per item instance — matches Lua get_personal_item_count for every
-// non-multiuse fetch section (ammo included: both count 1 per box). Returns 0 off
-// the host (peer_db is host-only) and for callers that pass an empty section.
+// duplicate histogram over the (now-retired) QUEST_FETCH_UPDATE channel.
+//
+// UNIT (stage 8a): uses for a multiuse section, instances otherwise — matching
+// vanilla's own unit. Fetch progress is measured by utils_item.get_amount(…, 1)
+// (tasks_fetch.script:614), which sums get_remaining_uses() for multiuse, and
+// fetch_reward_and_remove consumes in the same unit. Counting instances here
+// under-reported every [medical] fetch section — medkits, bandages, stimpack and
+// the drugs all carry max_uses = 2 — so a peer's single medkit read 1 against a
+// requirement expressed in 2s, and the remainder the host asked the party for was
+// in the wrong unit entirely. remaining_uses is 0 on a record that predates the
+// item's eatable state; fall back to 1 there rather than dropping the item.
+// Returns 0 off the host (peer_db is host-only) and for an empty section.
 static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
 {
     XrrNetManager* m = M();
     if (!section || !section[0] || !m || !m->is_host()) return 0;
+    const bool multiuse = xrr_section_is_multiuse(section);
     u32 total = 0;
     for (const auto& kv : m->peer_db())
     {
         const PeerPlayerData& pd = kv.second;
         if (!pd.connected) continue;
         for (const auto& item_kv : pd.inventory)
-            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++total;
+        {
+            if (xr_strcmp(item_kv.second.section.c_str(), section) != 0) continue;
+            if (!multiuse) { ++total; continue; }
+            const u8 uses = item_kv.second.remaining_uses;
+            total += (uses > 0 ? uses : 1);
+        }
     }
     return total;
 }
 
-// HOST: distribute a fetch turn-in's remaining consume across peers. The host has
-// already removed its own share; `count` is what's left to pull from the party.
-// Walk connected peers and, for each holding `section`, send it a
-// PARTY_ITEM_CONSUME for exactly its slice (capped at what peer_db says it holds),
-// host-first until `count` is satisfied — so a peer's spare copy of a non-unique
-// item is never over-removed. peer_db drives the per-peer counts (same store
-// PartyItemCount reads). No-op off the host / empty section / zero count.
+// HOST: distribute a turn-in's remaining consume across the party. The host has
+// already removed its own share; `count` is what is left to pull from the peers.
+// The host destroys its own entities by id (not a section-keyed remote destroy),
+// so each removal reaches the owner as ITEM_REMOVE(CONSUME) — no section/id
+// mismatch from vanilla's arbitrary pick being made independently per machine.
 static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 count)
 {
-    XrrNetManager* m = M();
-    if (!section || !section[0] || !m || !m->is_host() || count == 0) return;
-    u16 remaining = count;
-    for (const auto& kv : m->peer_db())
-    {
-        if (remaining == 0) break;
-        const PeerPlayerData& pd = kv.second;
-        if (!pd.connected) continue;
-        u16 have = 0;
-        for (const auto& item_kv : pd.inventory)
-            if (xr_strcmp(item_kv.second.section.c_str(), section) == 0) ++have;
-        if (have == 0) continue;
-        const u16 take = have < remaining ? have : remaining;
-        m->rpc_party_item_consume(pd.netid, section, take);
-        remaining -= take;
-    }
+    xrr_consume_party_section(section, count);
+}
+
+// HOST: open the quest-consume window, immediately before running a task's
+// on_complete effects. Needed because most quest families remove their item by
+// id from inside vanilla's own Lua — xrRazom never sees the id, only the moment.
+// Self-closing; there is deliberately no close() to leave latched open.
+static void lua_alife_arm_quest_consume(XrrAlifeFacade*)
+{
+    xrr_arm_quest_consume_window();
 }
 
 static void lua_alife_send_stat_increment(XrrAlifeFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
@@ -827,6 +848,45 @@ static void lua_world_send_artifact_paths(XrrWorldFacade*)
 static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, float y, float z)
 { M()->rpc_pulse_anomaly(level ? level : "", x, y, z); }
 
+// 4b in-flight guard, UI half: the Cond_Move veto asks before letting the
+// player click an item whose routed intent has no answer yet (§4.4 — there is
+// no container analogue of the ground feel-deny; this is it).
+static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
+{ return xrr_intent_inflight(static_cast<u16>(local_id)); }
+
+// Peer: spawn a dynamic anomaly zone AT the host's id (proto 64). Lua has no
+// requested-id spawn path — alife():xrr_create_direct's 5th argument is the
+// PARENT — so the adopt has to happen here. Returns the local id, or 0 on
+// failure. A failed probe falls back to a fresh mint that carries no
+// identity, exactly like every other adopting channel.
+static u32 lua_world_spawn_dyn_anomaly(XrrWorldFacade*, pcstr section,
+                                       float x, float y, float z,
+                                       u32 lvid, u32 gvid, u32 host_id)
+{
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!alife || !section || !*section) return 0;
+
+    const u16 adopt = xrr_adopt_host_id(host_id, section);
+    Fvector pos; pos.set(x, y, z);
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid,
+                                         static_cast<GameGraph::_GRAPH_ID>(gvid),
+                                         u16(-1), true, adopt);
+    if (!se) return 0;
+
+    // A peer-side dynamic anomaly is a MIRROR of a host zone, so it takes the
+    // mirror teardown rule every other mirror class already follows: never
+    // serialized (xrr_mirror_spawn.cpp:170, xrr_peer_proxy.cpp:534). The join
+    // bulk re-delivers the full set on every world entry
+    // (XrrJoinSync::anomaly_zones, behind the load-screen hold), so nothing is
+    // lost by not persisting it — and persisting it was the whole defect:
+    // a saved zone rode the peer's autosave into the next world and squatted
+    // an id the host had meanwhile freed and re-minted.
+    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+
+    return se->ID;
+}
+
 static void lua_world_send_time_changed(XrrWorldFacade*)
 { M()->rpc_time_changed(); }
 
@@ -864,7 +924,7 @@ static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 { xrr_mark_planted_explosive(static_cast<u16>(id)); }
 
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
-{ xrr_broadcast_container_contents(id, kind); }
+{ xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
 
 // Peer → host: solicit authoritative container contents on open. Anomaly's
 // ui_inventory opens inventory boxes straight from physic_object_on_use_callback
@@ -880,10 +940,17 @@ static void lua_world_send_container_detach(XrrWorldFacade*, u16 cont_id, u16 wp
 { xrr_send_container_detach_addon(cont_id, wpn_id, typ); }
 
 // Peer → host: unload a weapon inside a box/corpse (xrr_patch_client wrap of
-// ui_inventory Action_Unload). Clears the local magazine without spawning ammo;
-// the host's authoritative unload pushes the ammo back.
+// ui_inventory Action_Unload). Nothing happens locally (4b); the host's
+// authoritative unload states the result as facts.
 static void lua_world_send_container_unload(XrrWorldFacade*, u16 cont_id, u16 wpn_id)
 { xrr_send_container_unload(cont_id, wpn_id); }
+
+// Peer → host: disassemble an item inside a box/corpse (4c — xrr_patch_client
+// wrap of item_parts.func_disassembly). The peer's local half is tool wear +
+// statistic + animation only; parts arrive in the container via facts.
+static void lua_world_send_container_disassemble(XrrWorldFacade*, u16 cont_id,
+                                                 u16 item_id, pcstr tool_section)
+{ xrr_send_container_disassemble(cont_id, item_id, tool_section); }
 
 static void lua_world_send_peer_stash_cleaned(XrrWorldFacade*, u32 host_id)
 { XrrPdaSync::send_peer_stash_remove(host_id, "treasure"); }
@@ -1017,6 +1084,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
+            .def("ResyncItemParts",              &lua_players_resync_item_parts)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
@@ -1062,22 +1130,17 @@ void XrrNetManager::script_register(lua_State* L)
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")
-            .def("Remove",    &lua_mirrors_remove)
-            .def("ClientId",  &lua_mirrors_client_id)
-            .def("ClientIdIncludingDead", &lua_mirrors_client_id_including_dead)
-            .def("HostId",    &lua_mirrors_host_id),
+            .def("IsMirror",         &lua_mirrors_is_mirror)
+            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse),
 
         // ── XrrAlife() — entity lifecycle / ID mapping ───────────────
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
-            .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
-            .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
             .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)
-            .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendTaskEnemySpot",        &lua_alife_send_task_enemy_spot)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
@@ -1091,6 +1154,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("PartyItemCount",           &lua_alife_party_item_count)
             .def("ConsumePartyItems",        &lua_alife_consume_party_items)
+            .def("ArmQuestConsume",          &lua_alife_arm_quest_consume)
             .def("SendStatIncrement",        &lua_alife_send_stat_increment)
             .def("SendStatIncrementAll",     &lua_alife_send_stat_increment_all)
             .def("SendRankingRequest",       &lua_alife_send_ranking_request)
@@ -1107,6 +1171,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
+            .def("SpawnDynAnomaly",          &lua_world_spawn_dyn_anomaly)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendHudTimer",             &lua_world_send_hud_timer)
@@ -1117,6 +1182,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendContainerUnload",      &lua_world_send_container_unload)
+            .def("SendContainerDisassemble", &lua_world_send_container_disassemble)
+            .def("IsItemIntentPending",      &lua_world_item_intent_pending)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)

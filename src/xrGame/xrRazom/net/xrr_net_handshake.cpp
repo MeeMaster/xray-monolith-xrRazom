@@ -6,189 +6,14 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
+#include <cstring>   // memcpy — raw spawn-header decode (world fingerprint)
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-//   1: pre-snapshot baseline
-//   2: XrrItemSnapshot unifies CONTAINER_*, TRADER_*, ALIFE_NPC_INVENTORY
-//   3: JOIN_INTERACTABLES carries xr_logic section name for doors (was bool)
-//   4: HELLO carries u32 config fingerprint (mod-mismatch hard reject)
-//   5: ALIFE_ONLINE_BULK/ENTITY_ONLINE carry sync-uid; ENTITY_RELEASED host_id+uid
-//   6: ALIFE_NPC_STATE_BULK/NPC_SHOTS keyed by sync-uid; STALKER_PLANNER_EDGE u16→u32 uid
-//   7: SCRIPT_ANIM/MONSTER_ABILITY keyed by sync-uid; MONSTER_CONTROL_EDGE u16→u32 uid
-//   8: WEAPON_CHANGE/NPC_INVENTORY/GRENADE(thrower) keyed by sync-uid; TELE_GRAB monster u16→u32
-//   9: NPC_DIED carries host_id+uid (uid drives the recycle-safe client lookup)
-//  10: PEER_NPC_KILLED/PEER_NPC_HIT/NPC_HIT_PEER keyed by sync-uid (PEER_NPC_HIT u16→u32)
-//  11: peer-autonomous mirror offline — host sends nothing on a-life offline (peer's
-//      engine manages mirror online/offline by distance; NPC mirrors spawn unpinned);
-//      ENTITY_RELEASED now fires only on a TRUE release() (new CALifeSimulatorBase
-//      ::release seam) — corpse cleanup / scripted despawn no longer leak a mirror
-//  12: loaded ammo type synced — XrrItemSnapshot/PLAYER_INVENTORY/LOAD_LEVEL gain a
-//      per-item ammo_type byte; INV_ITEM_OP adds INV_F_AMMO_TYPE (reload mutate combines
-//      AMMO_ELAPSED|AMMO_TYPE)
-//  13: WORLD_ITEM_REMOVE / WORLD_OBJECT_REMOVE carry the section fingerprint —
-//      peer releases only a section-matched local SE (id-pool collision can no
-//      longer destroy an unrelated entity; stale mappings detected and dropped)
-//  14: shared PDA encyclopedia — new ENCYCLOPEDIA_UNLOCKED delta +
-//      JOIN_ENCYCLOPEDIA bulk (craft recipe/manual notes + articles)
-//  15: QUEST_ACCEPT now carries the peer-chosen fetch item (sec + count) so the
-//      host adopts it (on_init=setup_fetch_task tasks: lttz_ll_medical_supplies)
-//  16: per-item underbarrel-GL byte (gl_grenades) added to PLAYER_INVENTORY /
-//      INV_ITEM_OP / LOAD_LEVEL; new PEER_CONDITION (0x89) survival-condition blob
-//  17: new ENTITY_OFFLINE (0x8A) — host-authoritative mirror drop on a-life offline
-//  18: new PEER_DISGUISE (0x8B) — peer disguise community → host applies to proxy
-//  19: RELATION_SYNC gains a trailing per-NPC personal-goodwill section (npc→proxy,
-//      applied peer-side as mirror→actor) so mirror crosshair colour matches the host
-//  20: new PEER_DISGUISE_INPUT (0x8C) + DISGUISE_EXPOSE (0x8D) — host-authoritative
-//      disguise suspicion/exposure against the peer's proxy (disguise co-op v2)
-//  21: new DISGUISE_SUSPICION (0x8E) — host → peer suspicion meter feed for the
-//      peer's vanilla disguise bar
-//  22: new DISGUISE_MIRROR (0x8F) — host → peers, apply a player's disguise community
-//      onto other clients' local copies (multi-peer / host-own-disguise cosmetics)
-//  23: EMISSION / EMISSION_SYNC_WITH gained trailing inited_time anchor
-//      {Y:u16, M,D,h,mi,s:u8} so a mid-surge joiner resumes at the host's exact
-//      surge phase (set surge on a specific time) instead of a fresh full surge
-//  24: LOAD_LEVEL gained a trailing authoritative-replace byte (after faction).
-//      Set only by on_host_save_load — the peer then drops live items the loaded
-//      save's bundle doesn't contain, fixing cross-game gear contamination.
-//  25: new PEER_FACTION_CHANGE (0x90) — peer → host permanent true-faction change
-//      (vanilla set_actor_true_community) → persisted PeerPlayerData::faction + live
-//      proxy/other-peer apply; distinct from the runtime-only PEER_DISGUISE swap.
-//  26: new HOST_FACTION_SET (0x91) — host → peer command for the DRX faction-change
-//      task (drx_sl_change_factions): the host-delegated cf-task's on_complete ran on
-//      the host actor; host now suppresses its own change and commands the owning peer.
-//  27: new RF_BIND (0x92) — host → peers RF-receiver (item_radio) frequency tables, so
-//      the same stash/quest target reads the same frequency on host and peer instead of
-//      each machine rolling its own RNG.
-//  28: QUEST_FETCH_UPDATE (0x2B) retired — the peer no longer pushes a fetch-item
-//      histogram; the host reads party fetch counts directly from peer_db (which
-//      already mirrors every peer's full inventory) via XrrAlife():PartyItemCount().
-//      Slot 0x2B left reserved.
-//  29: new PARTY_ITEM_CONSUME (0x95) — host → peer host-authoritative fetch turn-in
-//      removal: when the host completes a <tid>_fetch task, it consumes its own
-//      share (vanilla) then instructs each peer to remove exactly its slice of the
-//      remainder (computed from peer_db), fixing peer-held fetch items surviving a
-//      host turn-in without over-removing a peer's spare copy of a non-unique item.
-//  30: Wave-2 chunking + beep identity — CONTAINER_CONTENTS chunked (wire_kind bit
-//      0x08 = final chunk; corpse money rides the final chunk only);
-//      TRADER_STOCK_RESP chunked (new flags byte after money, bit0 = final chunk);
-//      join bulks (TASK/ENTITIES/INTERACTABLES/INFO_PORTIONS/ACTOR_PSTOR/
-//      ARTIFACT_PATHS/TORRID_ZONES/STASH_SPOTS/MAP_SPOTS/ANOMALY_ZONES_SYNC)
-//      emitted as multiple self-contained [count][entries] chunks;
-//      DETECTOR_BEEP payload gains u64 sender_netid (correct proxy with 2+ peers)
-//      + host fan-out so peers hear each other's detectors.
-//  31: new CORPSE_POSE (0x96) — host-authoritative awake-only ragdoll pose stream
-//      so NPC corpses rest in the same place on every machine and react to
-//      pushes/shots/grenades; PEER_NPC_HIT gains a dead-target branch (shove the
-//      host corpse ragdoll instead of applying damage) for peer bullet reactions.
-//  32: new CORPSE_DRAG (0x97) — peer → host corpse-drag relay: the peer's PHCapture
-//      grab/release of a mirror corpse makes the host proxy PHCapture/PHRelease the
-//      authoritative ragdoll, which drags as the proxy follows and streams back.
-//  33: [string_table] skipped in config fingerprint — the section holds the
-//      per-install display language + font_prefix (localization.ltx), not addon
-//      content, so an English host and a Russian peer no longer hash differently
-//      and hard-reject each other as a spurious mod mismatch.
-//  34: new SQUAD_REGISTRY (0x98) / JOIN_SQUAD_REGISTRY (0x99) — host-authoritative
-//      squad registry sync (UPSERT/MOVE/REMOVE deltas + chunked join snapshot) so
-//      peers see every same-level squad's PDA mark with fresh off-bubble positions;
-//      replaces the retired faction-spot pipeline (JOIN_FACTION_SPOTS + MAP_SPOT_DELTA
-//      FACTION_* handlers dropped, codes reserved).
-//  35: SQUAD_REGISTRY / JOIN_SQUAD_REGISTRY UPSERT entry gains a trailing u8 flags
-//      byte (bit0 = registered_with_warfare) so peers render warfare-registered
-//      squads with the campaign-map rules (whole-map / fog-of-war, no PDA gate,
-//      per-peer warfare options) instead of the normal same-level PDA display.
-//  36: NPC_LOCK_RESULT grant gains a trailing NPC pstor snapshot (u16 count +
-//      key/value entries) so peer-side dialog preconditions (wounded_state,
-//      victim_surrender, mod save_var flags) match the host before the talk
-//      window builds its phrase list.
-//  37: new WPN_STATE_EDGE (0x9A) — one reliable, ordered CWeapon::SwitchState edge
-//      for the player's held weapon (reload / GL-toggle / bore) replaces the
-//      per-tick AI_WEAPON_STATE reload delta on PLAYER_STATE and the per-equip
-//      gl_mode absolute on PLAYER_EQUIPPED; both retire into join-seed absolutes
-//      (send_full now sets AI_WEAPON_STATE, gl_mode stays in the equip snapshot).
-//  38: WPN_STATE_EDGE additionally carries the held grenade/bolt's eThrowStart /
-//      eThrow edges (sub_state = XRR_WSE_SUB_MISSILE sentinel, CMissile::SwitchState
-//      relay) so the avatar's throw wind-up + swing start when the sender's do;
-//      the FLAG_RELOAD missile-eReady repurpose retires from PLAYER_STATE. Also
-//      fixes the GL toggle: eSwitch now relays from the SwitchMode() success
-//      branch (not SwitchState's raced idle sample) with the ammo_type byte
-//      repurposed as the post-flip gl_mode absolute. Wire shape unchanged, but a
-//      37 install would misread a missile edge as a weapon reload (the two state
-//      enums collide numerically) and misapply eSwitch toggles — hard-reject.
-//  39: ALIFE_NPC_STATE_BULK header gains u32 host_ms (host timeServer() at sample
-//      time) between the tick and the entry count. The peer stamps mirror NET
-//      deque samples on this sender timeline (windowed-min offset mapping) instead
-//      of receive time, removing network jitter / frame quantization from the
-//      interpolation timeline; the wire tick doubles as a reorder guard.
-//  40: MONSTER_CONTROL_EDGE gains MCE_FAKE_DEATH_BEGIN/END (zombie knockdown
-//      fall + stand-up relay). Payload shape unchanged — a 39 install would
-//      just log unknown-action, but bump per any-wire-change rule.
-//  41: new TRANSITION_PENDING (0x9B) — any↔any accept-time notice that a level
-//      transition is pending; every other player fades + input-locks until its
-//      own LOAD_LEVEL reload (15s timeout backstop). Empty payload.
-//  42: new PLAYER_NAME_CHANGE (0x9C) — mid-session host-validated rename
-//      (sub-action u8: REQUEST peer→host / NOTIFY host→all / REJECT host→one).
-//  43: WARFARE_TIP semantic change — payload carries the smart's raw name
-//      (peer composes/translates the capture message in its own locale)
-//      instead of host-resolved display text.
-//  44: GAME_NEWS payload change — caption/text travel as string-table parts
-//      lists (translation-journal decompile, sync/xrr_news_i18n.h) so each
-//      peer rebuilds the notification in its own locale; literal fallback
-//      spans keep the old behavior for unmatched content.
-//  45: map-spot hints travel as xrr_news_i18n parts instead of flat text:
-//      MAP_SPOT_DELTA STASH_ADD + STERRAIN_ADD, JOIN_STASH_SPOTS and
-//      JOIN_MAP_SPOTS entries (role entries write an empty parts list). The
-//      stash capture also reads the RAW map-location hint (GetHintRaw), so
-//      plain string-ID hints keep localizing via the peer's display-time
-//      GetHint.
-//  46: ALIFE_ENTITY_ONLINE + ALIFE_ONLINE_BULK entries gain f32 body yaw
-//      (rotateY convention, after the position triple) so mirrors spawn
-//      already facing the host's heading instead of the world default.
-//  47: PEER_ANIM flags gain bit 0x10 (play a full-body-authored clip as a
-//      torso-only overlay) — consumable smoke now mirrors as the stock
-//      stoya_kurit_in2 drag instead of xrr_use_smoke.
-//  48: WPN_STATE_EDGE additionally carries the knife's eFire/eFire2 melee
-//      swing edges (knife-only sender allowlist in CWeapon::SwitchState);
-//      the avatar replays them through its knife's native machine so peer
-//      stabs animate in third person (light vs heavy attack clips).
-//  49: new DISGUISE_RESTORE (0x92) — host → one peer at proxy (re)spawn:
-//      re-apply a persisted disguise onto the recreated actor and ARM the
-//      peer's disguise reporter (always sent; empty = not disguised).
-//      Inserted at the end of the disguise section, shifting RF_BIND..
-//      PLAYER_NAME_CHANGE up by one (0x93..0x9D).
-//  50: TRADER_STOCK_RESP chunk header gains the trader's trade cfg path
-//      (str, after money) — the peer applies it to its mirror via
-//      trade_manager.trade_init before opening the trade UI, so buy-category
-//      gates and prices match the host's real trader profile instead of the
-//      mirror's trade_generic fallback (no logic on mirrors).
-//  51: SHOW_START gains a trailing u8 eco_tier (host's Progression-difficulty
-//      economy tier, 1 = easiest) so the peer faction/loadout dialog shows the
-//      host session's point budget and item availability instead of tier 1.
-//  52: TASK_UPDATE gains a trailing pstor value (same typed encoding as
-//      JOIN_ACTOR_PSTOR) — the host's actor-pstor entry keyed by task_id,
-//      i.e. the parameters a dynamic task's on_init effect generated (radio
-//      frequency, target map, item sections). The peer never runs on_init, so
-//      without it the task's title/descr functors render an empty name.
-//  53: PLAYER_ITEM_DROP carries the full XrrItemSnapshot (addons/upgrades/
-//      ammo/uses; the se blob moves inside the snapshot) instead of bare
-//      section+condition, and the host spawns it CSE-baked — a peer-dropped
-//      modified weapon no longer reverts to naked on the host (save-load).
-//  54: new TASK_ENEMY_SPOT (0x9E) — assault-task "Unknown enemy" red squad
-//      spot relayed host → peers (edge + 5 s keepalive, peer-side 15 s TTL).
-//  55: CONTAINER_DELTA action 2 (DETACH_ADDON) — peer asks host to detach a
-//      weapon addon inside a box/corpse (payload: typ byte + weapon snapshot).
-//  56: PDA_STASH_REVEAL (0x59, repurposed from the never-sent PDA_ACTION) —
-//      peer read a stash message in a looted NPC PDA; payload is now
-//      u32 box id + spot-type + hint strings so the host can assign the
-//      authoritative stash content and broadcast the marker.
-//  57: new MUTANT_LOOT (0x9F) — host-authoritative mutant-corpse loot
-//      (sub-actions REQUEST/STATE/CLOSE/LOOTED; pstor-blob loot tables).
-//  58: PEER_ACTOR_HIT gains a u64 target_netid after sender_netid, so the host
-//      routes friendly fire to the victim (its own actor or another peer)
-//      instead of always absorbing it itself.
-//  59: CONTAINER_DELTA gains action 3 (UNLOAD_WEAPON) — peer → host request to
-//      unload a weapon inside a box/corpse (was a peer-local ammo dupe).
-static constexpr u8 XRR_PROTOCOL_VERSION = 59;
+// Wave 6 stage 6 changed the wire without a bump: this branch is unpublished
+// and all dev installs rebuild together, so exe-timestamp comparison across
+// installs is the only stale-build guard until the next published bump.
+static constexpr u8 XRR_PROTOCOL_VERSION = 67;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag
@@ -250,6 +75,76 @@ static u32 xrr_local_config_fingerprint()
     return s_fp;
 }
 
+// ── Spawn-file (world) fingerprint ───────────────────────────────────────────
+// all.spawn isn't covered by the config fingerprint above, yet both machines
+// build their static world from it; a divergent file makes id N silently mean
+// a different object on each machine (every adopt falls back, unexplained).
+// Hashed from the spawn header (version + both GUIDs + counts), the same
+// fields CALifeSpawnRegistry::load already validates a save's GUID against.
+//
+// Read from the file, not a loaded registry, so the peer — at the main menu,
+// no alife yet — can compute it before sending HELLO. Fails open: an
+// unreadable file yields 0 and only disables the check (loud log); this is a
+// mismatch detector, not an entitlement gate.
+static u32 xrr_local_spawn_fingerprint()
+{
+    static bool s_done = false;
+    static u32  s_fp   = 0;
+    if (s_done)
+        return s_fp;
+    s_done = true;
+
+    // "all" is the spawn name Anomaly always boots with — the menu issues
+    // `start server(all/single/alife/new)` — and it is what a save reload
+    // resolves to as well.
+    string_path file_name;
+    if (!FS.exist(file_name, "$game_spawn$", "all", ".spawn"))
+    {
+        Msg("![xrRazom] spawn fingerprint: all.spawn not found — world check DISABLED");
+        return 0;
+    }
+
+    IReader* file = FS.r_open(file_name);
+    if (!file)
+    {
+        Msg("![xrRazom] spawn fingerprint: cannot open %s — world check DISABLED", file_name);
+        return 0;
+    }
+
+    if (IReader* chunk = file->open_chunk(0))
+    {
+        // Read raw, not via CALifeSpawnHeader::load — its version check is an
+        // R_ASSERT2 (live in release) that would CTD a peer on an older
+        // engine's all.spawn instead of failing the handshake cleanly.
+        //
+        // Layout (alife_spawn_registry_header.cpp): u32 version, xrGUID guid,
+        // xrGUID graph_guid, u32 count, u32 level_count = 44 bytes.
+        constexpr u32 HEADER_BYTES = 4 + 16 + 16 + 4 + 4;
+        if (chunk->length() >= (int)HEADER_BYTES)
+        {
+            const u8* p = static_cast<const u8*>(chunk->pointer());
+            s_fp = crc32(p, HEADER_BYTES, 0);
+
+            u32 version = 0, count = 0, levels = 0;
+            std::memcpy(&version, p,      sizeof(version));
+            std::memcpy(&count,   p + 36, sizeof(count));
+            std::memcpy(&levels,  p + 40, sizeof(levels));
+            Msg("[xrRazom] spawn fingerprint: %08x (version %u, %u spawn points, %u levels)",
+                s_fp, version, count, levels);
+        }
+        else
+            Msg("![xrRazom] spawn fingerprint: header chunk is %d bytes, expected >= %u "
+                "— world check DISABLED", chunk->length(), HEADER_BYTES);
+        chunk->close();
+    }
+    else
+        Msg("![xrRazom] spawn fingerprint: %s has no header chunk — world check DISABLED",
+            file_name);
+
+    FS.r_close(file);
+    return s_fp;
+}
+
 void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
 {
     XrrWriter w;
@@ -259,6 +154,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
     w.w_u64(snetid);
     w.w_str(nickname);
     w.w_u32(xrr_local_config_fingerprint());
+    w.w_u32(xrr_local_spawn_fingerprint());
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO, w.buf);
 }
 
@@ -280,6 +176,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     u64        peer_id   = rd.r_u64();
     XrrStrView nickname  = rd.r_str();
     u32        cfg_hash  = rd.r_u32();
+    u32        spawn_hash = rd.r_u32();
     (void)mod_ver; (void)caps;
 
     if (!rd.good())
@@ -303,6 +200,19 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x)",
             cfg_hash, xrr_local_config_fingerprint());
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
+        return;
+    }
+    // Separate rejection reason from the config mismatch: the remedy differs —
+    // no addon toggle fixes a spawn-file divergence, it needs the same build.
+    const u32 host_spawn = xrr_local_spawn_fingerprint();
+    if (!spawn_hash || !host_spawn)
+        Msg("![xrRazom] HELLO: world check SKIPPED (peer=%08x host=%08x — one side could not read all.spawn)",
+            spawn_hash, host_spawn);
+    else if (spawn_hash != host_spawn)
+    {
+        Msg("[xrRazom] HELLO rejected: world (all.spawn) mismatch (peer=%08x host=%08x)",
+            spawn_hash, host_spawn);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", false);
         return;
     }
 

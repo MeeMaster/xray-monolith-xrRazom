@@ -137,7 +137,7 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     // [0]-guards throughout: an empty string on the wire means "sender couldn't
     // resolve the field", never "unequipped" — applying it marked the worn item
     // rucked and blanked the section, corrupting the sidecar (the torch-toggle
-    // outfit-wipe bug). Unequips are tracked by INV_ITEM_OP slot/place mutates.
+    // outfit-wipe bug). Unequips are tracked by ITEM_INTENT slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
     if (armor && armor[0])
@@ -200,7 +200,7 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
         nickname, (u32)items.size(), money);
 }
 
-// ── Delta API (used by INV_ITEM_OP handler from Commit 3 onward) ────────────
+// ── Delta API (used by the ITEM_INTENT handler) ─────────────────────────────
 
 void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
@@ -269,9 +269,16 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  disguised as; empty = not disguised) appended as the LAST per-peer
 //                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
 //                  `faction` so a disguise can never bake in as the true faction.
+// Deliberately does NOT bump this version. Gear ids are session-scoped (§4.4)
+// — every join re-keys the whole inventory through xrr_mint_peer_gear_ids
+// before the bundle is written, so the per-item peer_item_id stored here is an
+// arbitrary index the next join overwrites unread. The live id↔item record
+// lives in memory (sync/xrr_possession.cpp), which is also where the peer's
+// reported frontier belongs: persisting either only lets a stale value
+// outlive the process that could still verify it.
 // load() accepts the current version and migrates v9 (per-peer layout is a strict
-// prefix — disguise_faction defaults to empty; the next save writes v10). Anything
-// older is refused (pre-publish, no legacy saves to preserve).
+// prefix — disguise_faction defaults to empty; the next save writes v10).
+// Anything older is refused (pre-publish, no legacy saves to preserve).
 static const u32 XRR_PEERS_VERSION        = 10;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
@@ -339,7 +346,13 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_fvector3(pd.last_pos);
         w->w_float(pd.last_yaw);
         w->w_float(pd.last_aim_yaw);
-        w->w_float(pd.health);
+        // Floored above zero HERE and nowhere else. The live value is 0 for a
+        // peer that died and stays 0 on purpose — that is what makes a rejoin
+        // come back dead instead of resurrecting. But a save must remain
+        // loadable: bake 0 into the sidecar and load_last_save restores a dead
+        // peer, who dies, who loads the same save. The escape from death cannot
+        // itself be the trap.
+        w->w_float(_max(pd.health, 0.01f));
         w->w_float(pd.radiation);
         w->w_u32(pd.money);
         for (int i = 0; i < 4; ++i)

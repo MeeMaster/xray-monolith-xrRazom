@@ -2,7 +2,6 @@
 #include "../core/xrr_buf.h"
 
 struct lua_State;
-class XrrPlayerManager;
 
 // ── Writer-side utilities (also used by xrr_join_sync.cpp) ───────────────────
 
@@ -24,8 +23,7 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left = 3);
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
 
 // Reads one typed value from the wire and pushes it onto the Lua stack.
-// ids: optional — enables alife server→local ID translation for known pstor fields.
-// key_for_id / key_len: non-null when reading a table field.
-void pstor_read_value(XrrReader& rd, lua_State* L,
-                      const XrrPlayerManager* ids = nullptr,
-                      const char* key_for_id = nullptr, size_t key_len = 0);
+// Wave 5 removed the id-field rewrite this used to carry (target_id / item_2_id
+// / squad_id were rewritten through the avatar id table): a host id IS the local
+// id now, so the rewrite was the identity function.
+void pstor_read_value(XrrReader& rd, lua_State* L);

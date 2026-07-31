@@ -301,7 +301,7 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	// when not "needed"). Our proxy torches are driven by PLAYER_EQUIPPED.
 	if (xrr_is_mirror_torch_item(static_cast<u16>(object->ID))) return;
 
-	// xrRazom: emit INV_ITEM_OP REMOVE here, BEFORE the offline release or
+	// xrRazom: emit ITEM_INTENT REMOVE here, BEFORE the offline release or
 	// the GE_DESTROY dispatch.  For online items the dispatch unparents
 	// before the underlying CALifeSimulatorBase::release runs, so the hook
 	// there sees pid=65535 and can't recover the actor-owned link.  Catching

@@ -140,19 +140,16 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
     mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, w.buf);
 }
 
-// ── ID resolution: world-items map, then static-level fallback ───────────────
+// ── ID resolution: identity, class-checked ──────────────────────────────────
+// Wave 4: the wire id names the same artefact here. The class check is what
+// keeps a stray id from moving something that is not an artefact.
 
 static u16 resolve_artifact_id(u32 host_id)
 {
-    u16 local_id = xrr_host_to_local_item_id(host_id);
-    if (local_id != u16(-1)) return local_id;
-
-    if (host_id <= 0xFFFF)
-    {
-        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
-        if (obj && smart_cast<CArtefact*>(obj))
-            return static_cast<u16>(host_id);
-    }
+    if (host_id > 0xFFFF) return u16(-1);
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+    if (obj && smart_cast<CArtefact*>(obj))
+        return static_cast<u16>(host_id);
     return u16(-1);
 }
 
@@ -231,17 +228,12 @@ void xrr_on_artifact_revealed(u16 local_id)
 
     if (xrr_is_remote_reveal(local_id)) return;
 
-    u32 host_id;
-    if (mgr->is_host())
-        host_id = local_id;
-    else
-    {
-        host_id = xrr_local_to_host_item_id(local_id);
-        if (host_id == 0) return;
-    }
-
+    // Wave 4: identity on both sides. This widens the peer's reveal slightly —
+    // it used to bail on any artefact with no map row, which was every
+    // identity-linked all.spawn one, so a peer's reveal of those never left the
+    // machine. The host resolves the id or drops it; there is nothing to guess.
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(local_id);
 
     mgr->send_up_or_fanout(XrrMsgType::ARTIFACT_REVEAL, w.buf);
 }
@@ -289,17 +281,8 @@ void xrr_reveal_keepalive(u16 local_id)
     if (now - s_last_reveal_ping < REVEAL_PING_MS) return;
     s_last_reveal_ping = now;
 
-    u32 host_id;
-    if (mgr->is_host())
-        host_id = local_id;
-    else
-    {
-        host_id = xrr_local_to_host_item_id(local_id);
-        if (host_id == 0) return;
-    }
-
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(local_id);   // Wave 4: identity on both sides
 
     if (mgr->is_host())
         mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);

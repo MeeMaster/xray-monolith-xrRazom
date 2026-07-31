@@ -82,6 +82,19 @@ function apply()
         XrrPlayers():SendGiveItem(slot.netid, id)
     end
 
+    -- ── No IsInvOwner wrap: a peer's corpse is not lootable ───────────────
+    -- Vanilla IsInvOwner is `IsStalker(npc) or self.npc_is_not_npc`
+    -- (ui_inventory.script:693) and IsStalker tests clsid (_g.script:2838),
+    -- which an avatar's own `xrr_avatar` clsid never matches — so ParseInventory
+    -- returns {} and the search window comes up empty (it still opens: the
+    -- engine's dead-body trigger is clsid-blind, Actor.cpp:2026 /
+    -- ActorInput.cpp:628). Accepted state, see §5/E. Restoring the wrap
+    -- re-opens a known defect: looting a peer corpse fresh-mints most of its
+    -- contents onto the ground at new ids, because the drop path takes
+    -- xrr_promote_leased_id's spawn branch (xrr_possession.cpp:800-818 — no
+    -- lease record, id already taken on the host) instead of re-parenting the
+    -- entity the avatar already holds — fix that first; see §5/E.
+
     -- ── InitProperties wrapper ────────────────────────────────────────────
     -- Refresh cache, install slot properties once per instance, delegate to vanilla.
     local _orig_InitProperties = UIInv.InitProperties

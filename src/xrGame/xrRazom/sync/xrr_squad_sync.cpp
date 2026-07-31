@@ -479,6 +479,19 @@ namespace
         se->o_Position = e.pos;
     }
 
+    // Wave 5: a commander mirror wears comm_srv itself, so what the anchor
+    // resolve asks is membership plus "is its CObject actually up right now".
+    // Membership is kept — not against a stale id, but because it preserves the
+    // existing mirror-vs-beacon choice: a squad whose commander the host has not
+    // put online anchors on its beacon, which gets MOVE deltas, rather than on
+    // this peer's own dormant copy, which does not.
+    bool commander_mirror_here(const XrrNetManager* mgr, u32 comm_srv)
+    {
+        if (!g_pGameLevel || comm_srv > 0xFFFFu) return false;
+        const u16 id = static_cast<u16>(comm_srv);
+        return mgr->mirrors().is_mirror(id) && Level().Objects.net_Find(id) != nullptr;
+    }
+
     u16 ensure_beacon(PeerSquad& e)
     {
         if (e.beacon_id != u16(-1))
@@ -674,10 +687,11 @@ namespace
             {
                 // Vanilla online/offline analog: live commander mirror when
                 // one exists (smooth movement via the AI broadcast), beacon
-                // otherwise (graph position at scan granularity).
-                const u16 mid = mgr->mirrors().client_id(e.comm_srv);
-                if (mid != u16(-1) && Level().Objects.net_Find(mid))
-                    desired_anchor = mid;
+                // otherwise (graph position at scan granularity). The mirror
+                // wears comm_srv itself (wave 5) — what is asked here is
+                // whether we hold one, not what its id is.
+                if (commander_mirror_here(mgr, e.comm_srv))
+                    desired_anchor = static_cast<u16>(e.comm_srv);
                 else
                     desired_anchor = ensure_beacon(e);
                 if (desired_anchor == u16(-1))
@@ -924,9 +938,8 @@ u16 anchor_for_host_id(u32 host_id)
     // squad-mark show decision — a task may need a beacon for a squad whose
     // mark is hidden (enemy target, PDA tier, hide_unfriendly).
     u16 anchor = u16(-1);
-    const u16 mid = mgr->mirrors().client_id(e.comm_srv);
-    if (mid != u16(-1) && g_pGameLevel && Level().Objects.net_Find(mid))
-        anchor = mid;
+    if (commander_mirror_here(mgr, e.comm_srv))
+        anchor = static_cast<u16>(e.comm_srv);
     else
         anchor = ensure_beacon(e);
 

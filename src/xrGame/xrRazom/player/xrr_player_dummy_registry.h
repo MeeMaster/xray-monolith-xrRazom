@@ -19,10 +19,6 @@ public:
     u16     client_id(u64 netid)     const;
     u32     host_id(u64 netid)       const;
     u64     peer_netid(u32 host_id)  const;
-    // Direct host_id → client_id lookup (peer-side mirror-of-remote-peer's-avatar).
-    // Returns u16(-1) when not found.  Used by the mirror-side AI_AIM_TARGET
-    // resolver to track aim onto another peer's proxy in 3+-player sessions.
-    u16     client_id_from_host(u32 host_id) const;
     const std::unordered_set<u32>& host_ids()   const { return m_host_ids; }
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
     // Iteration source for any code that needs both the remote snetid and the
@@ -48,9 +44,12 @@ public:
 private:
     std::unordered_set<u32>              m_host_ids;
     std::unordered_set<u16>              m_client_ids;
+    // host_id and client_id are the same number since wave 5 (an avatar mirror
+    // adopts the host's id); the two sets and the two netid maps are kept apart
+    // because they answer from different sides — the host reads host_ids, the
+    // peer reads client_ids.
     std::unordered_map<u64, u32>         m_netid_to_host;
     std::unordered_map<u64, u16>         m_netid_to_client;
-    std::unordered_map<u32, u16>         m_host_to_client;  // host_id → client_id (mirror-side aim lookup)
     std::unordered_map<u16, ProxySpawnWeapon> m_proxy_weapons;
     std::unordered_map<u64, xr_string>        m_armor;
     std::unordered_map<u64, xr_string>        m_community;

@@ -3,7 +3,6 @@
 #include "xrr_telekinesis_sync.h"
 #include "xrr_physics_sync.h"
 #include "xrr_mirror_map.h"
-#include "xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled monster identity
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -53,7 +52,7 @@ static void send_tele_grab_msg(XrrNetManager* mgr, u16 object_id, u16 monster_id
 {
     XrrWriter w;
     w.w_u16(object_id);                          // grabbed prop (item-map, unchanged)
-    w.w_u32(xrr_uid_for_host_id(monster_id));    // never-recycled monster identity (was u16)
+    w.w_u16(monster_id);
     w.w_u8(monster_type);
     w.w_f32(height);
     mgr->send_rpc_all(XrrMsgType::TELE_GRAB, w.buf);
@@ -77,7 +76,7 @@ static void send_tele_grab_to(XrrNetManager* mgr, HSteamNetConnection conn,
 {
     XrrWriter w;
     w.w_u16(object_id);                          // grabbed prop (item-map, unchanged)
-    w.w_u32(xrr_uid_for_host_id(monster_id));    // never-recycled monster identity (was u16)
+    w.w_u16(monster_id);
     w.w_u8(monster_type);
     w.w_f32(height);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, w.buf);
@@ -273,7 +272,7 @@ static void peer_stop_effects(u16 local_id, const TelePeerEntry& entry)
 void xrr_handle_tele_grab(XrrReader& rd)
 {
     u16 object_id    = rd.r_u16();
-    u32 monster_uid  = rd.r_u32();   // was u16 host id; now never-recycled uid
+    u16 monster_id   = rd.r_u16();   // effect source (mirror on this peer)
     u8  monster_type = rd.r_u8();
     float height     = rd.r_f32();
     (void)height;
@@ -290,9 +289,8 @@ void xrr_handle_tele_grab(XrrReader& rd)
     if (!psh) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
-    u16 monster_mirror = u16(-1);
-    if (mgr)
-        monster_mirror = mgr->mirrors().client_id_by_uid(monster_uid);
+    const u16 monster_mirror =
+        (mgr && mgr->mirrors().is_mirror_or_corpse(monster_id)) ? monster_id : u16(-1);
 
     TelePeerEntry entry = {};
     entry.monster_mirror_id = monster_mirror;

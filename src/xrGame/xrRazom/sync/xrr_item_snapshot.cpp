@@ -29,6 +29,7 @@ static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
 
 void XrrItemSnapshot::write(XrrWriter& w) const
 {
+    w.w_u16(item_id);
     w.w_str(section.c_str());
     w.w_f32(condition);
     w.w_u16(ammo_count);
@@ -50,6 +51,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
 
 bool XrrItemSnapshot::read(XrrReader& r)
 {
+    item_id = r.r_u16();
     XrrStrView sec = r.r_str();
     if (!r.good()) return false;
     section.assign(sec.ptr, sec.len);
@@ -85,6 +87,10 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     CGameObject& go = itm->object();
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
+
+    // Shared id (§2): our own object id IS the shared id, on host and peer
+    // alike (peer mirrors/host-minted items adopt the host's id at spawn).
+    s.item_id = static_cast<u16>(go.ID());
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
         s.ammo_count = ammo->m_boxCurr;

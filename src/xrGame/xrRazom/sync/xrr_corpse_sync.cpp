@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_corpse_sync.h"
-#include "xrr_sync_uid.h"                 // xrr_uid_for_host_id / xrr_host_id_for_uid
 #include "../core/xrr_perf_stats.h"       // scan counters + MISSED soak (plan 3)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -82,9 +81,7 @@ static CEntityAlive* corpse_at(XrrNetManager* mgr, u16 host_id, CPhysicsShell** 
 void XrrCorpseBroadcast::register_corpse(u16 host_id)
 {
     if (m_corpses.count(host_id)) return;
-    CorpseEntry e{};
-    e.uid = xrr_uid_for_host_id(host_id);
-    m_corpses[host_id] = e;
+    m_corpses[host_id] = CorpseEntry{};
 }
 
 void XrrCorpseBroadcast::on_object_removed(u16 host_id)
@@ -99,7 +96,7 @@ void XrrCorpseBroadcast::reset()
     m_culled.clear();
     m_emit_accum = 0;
     m_scan_cursor = 0;
-    m_peer_drag_uid = 0;
+    m_peer_drag_id = 0;
     m_first_tick_ms = 0;
 }
 
@@ -257,7 +254,7 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!emit) continue;
 
         // Chunk flush — keep each datagram under the MTU-safe cap.
-        const size_t entry_bytes = 6 + static_cast<size_t>(ne) * 16;
+        const size_t entry_bytes = 4 + static_cast<size_t>(ne) * 16;
         if (count > 0 && w.buf.size() + entry_bytes > XRR_BULK_CHUNK_BYTES)
         {
             memcpy(w.buf.data() + count_off, &count, 2);
@@ -269,7 +266,7 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             count = 0;
         }
 
-        w.w_u32(e.uid);
+        w.w_u16(host_id);
         w.w_u8(settled_flag ? CORPSE_FLAG_SETTLED : 0u);
         w.w_u8(static_cast<u8>(ne));
         for (const SPHNetState& st : states)
@@ -316,9 +313,9 @@ void xrr_handle_corpse_pose(XrrReader& rd)
 
     for (u16 c = 0; c < count; ++c)
     {
-        const u32 uid = rd.r_u32();
-        const u8  flags = rd.r_u8();      (void)flags;
-        const u16 ne = rd.r_u8();
+        const u16 corpse_id = rd.r_u16();
+        const u8  flags     = rd.r_u8();  (void)flags;
+        const u16 ne        = rd.r_u8();
 
         // Read the whole entry FIRST so the reader stays aligned even when the
         // corpse can't be resolved/applied on this peer.
@@ -337,12 +334,8 @@ void xrr_handle_corpse_pose(XrrReader& rd)
         }
         if (!rd.good()) return;
 
-        // Recycle-safe resolve: the uid map persists across the mirror's death.
-        const u16 client_id = mgr->mirrors().client_id_by_uid(uid);
-        if (client_id == u16(-1)) continue;
-
-        CObject* obj = Level().Objects.net_Find(client_id);
-        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+        // Membership first — resolve_obj covers the corpse set the mirror moved into.
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(mgr->mirrors().resolve_obj(corpse_id));
         if (!ea) continue;
         CPhysicsShellHolder* psh = ea->cast_physics_shell_holder();
         CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
@@ -399,14 +392,11 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
     const u16 cid = static_cast<u16>(obj->ID());
     if (!xrr_is_mirror_corpse(cid)) return false;      // not a corpse mirror → native capture
 
-    const u32 uid = mgr->mirrors().uid_of_client(cid);
-    if (uid == 0) return false;
-
-    mgr->corpse_broadcast().set_peer_drag(uid);        // remember for the release toggle
+    mgr->corpse_broadcast().set_peer_drag(cid);        // remember for the release toggle
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u32(uid);
+    w.w_u16(cid);
     w.w_u8(1);                                          // grab
     w.w_u16(element);
     mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
@@ -418,14 +408,14 @@ bool xrr_corpse_drag_release()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
 
-    const u32 uid = mgr->corpse_broadcast().peer_drag_uid();
-    if (uid == 0) return false;                         // wasn't drag-relaying a corpse
+    const u16 corpse_id = mgr->corpse_broadcast().peer_drag_id();
+    if (corpse_id == 0) return false;                   // wasn't drag-relaying a corpse
 
     mgr->corpse_broadcast().clear_peer_drag();
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u32(uid);
+    w.w_u16(corpse_id);
     w.w_u8(0);                                          // release
     w.w_u16(0);
     mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
@@ -436,10 +426,10 @@ bool xrr_corpse_drag_release()
 // ragdoll with that peer's proxy movement control.
 void xrr_handle_corpse_drag(XrrReader& rd)
 {
-    const u64 sender  = rd.r_u64();
-    const u32 uid     = rd.r_u32();
-    const u8  action  = rd.r_u8();
-    const u16 element = rd.r_u16();
+    const u64 sender    = rd.r_u64();
+    const u16 corpse_id = rd.r_u16();
+    const u8  action    = rd.r_u8();
+    const u16 element   = rd.r_u16();
     if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
@@ -461,9 +451,7 @@ void xrr_handle_corpse_drag(XrrReader& rd)
     }
 
     // Grab — resolve the authoritative corpse and PHCapture it with the proxy.
-    const u32 corpse_hid = xrr_host_id_for_uid(uid);
-    if (corpse_hid == 0) return;
-    CEntityAlive* corpse = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(corpse_hid)));
+    CEntityAlive* corpse = smart_cast<CEntityAlive*>(Level().Objects.net_Find(corpse_id));
     if (!corpse || corpse->g_Alive()) return;
     CPhysicsShellHolder* cpsh = corpse->cast_physics_shell_holder();
     if (!cpsh || !cpsh->PPhysicsShell() || !cpsh->PPhysicsShell()->isActive()) return;

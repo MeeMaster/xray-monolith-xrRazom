@@ -2,116 +2,51 @@
 #include "pch_script.h"
 #include "xrr_npc_inventory_queue.h"
 #include "xrr_mirror_registry.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled NPC identity
 #include "../net/xrr_net_manager.h"
-#include "../core/xrr_buf.h"
-#include "../sync/xrr_container_sync.h"
-#include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_trade_sync.h"   // xrr_apply_npc_snapshot — the one Npc-set applier
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryOwner.h"
-#include "Inventory.h"
-#include "Inventory_item.h"
-#include "PhysicsShellHolder.h"
-#include "GameObject.h"
-#include "ai_space.h"
-#include "ai_object_location.h"
-#include "alife_simulator.h"
-#include "alife_object_registry.h"
+#include <algorithm>
 
 static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
 
-void XrrNetManager::send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
-                                       const xr_vector<u8>& payload)
-{
-    XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys queue on this)
-    w.w_u16(client_id);
-    w.w_raw(payload.data(), static_cast<u16>(payload.size()));
-    send_rpc_to(peer_netid, XrrMsgType::ALIFE_NPC_INVENTORY, w.buf);
-}
+// Post-apply settle window (Wave 6 stage 3): how long an applied snapshot still
+// counts as "pending" while its spawned items come online. Same value and
+// rationale as the avatar side's GEAR_INFLIGHT_MS (xrr_possession.cpp), and
+// safely below the arm's ACTIVATE_TIMEOUT_MS (6000): rearm refreshes the arm
+// deadline at apply time, so the deadline cannot lapse inside this window.
+static constexpr u32 SETTLE_MS = 3000u;
 
-void XrrNpcInventoryQueue::queue(u32 sync_uid, xr_vector<u8> payload)
+void XrrNpcInventoryQueue::queue(u32 host_id,
+                                 xr_vector<XrrItemSnapshot> items,
+                                 u32 money, xr_string cfg, bool stock)
 {
     Entry e;
-    e.sync_uid    = sync_uid;
-    e.payload     = std::move(payload);
+    e.host_id     = host_id;
+    e.items       = std::move(items);
+    e.money       = money;
+    e.cfg         = std::move(cfg);
+    e.stock       = stock;
     e.deadline_ms = Device.dwTimeGlobal + INVENTORY_QUEUE_TIMEOUT_MS;
     m_entries.push_back(std::move(e));
 }
 
-// Parse N item snapshots out of the payload and apply to a mirror NPC.
-static void apply_inventory_payload(CObject* obj, u16 client_id, const xr_vector<u8>& payload)
+bool XrrNpcInventoryQueue::has_pending(u16 id) const
 {
-    if (payload.empty()) return;
+    for (const Entry& e : m_entries)
+        if (e.host_id == id) return true;
+    auto it = m_settling.find(id);
+    return it != m_settling.end() && Device.dwTimeGlobal < it->second;
+}
 
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-    if (!io) return;
-
-    // --- Clear non-outfit/non-helmet items (same pattern as drain_pending_mirror_setups) ---
-    xr_vector<u16> to_release;
-    for (CInventoryItem* item : io->inventory().m_all)
-    {
-        if (!item) continue;
-        pcstr sec = item->object().cNameSect().c_str();
-        // Leave a registry-owned device_torch alone — it's managed by the mirror
-        // torch registry (AI_TORCH), not the snapshot, and may already be spawned
-        // when this apply runs (state-stream and snapshot arrival order isn't fixed).
-        // Releasing it here would dangle the m_torches entry until the next self-heal.
-        if (std::strcmp(sec, "device_torch") == 0) continue;
-        if (std::strncmp(sec, "outfit_", 7) != 0 && std::strncmp(sec, "helm_", 5) != 0)
-            to_release.push_back(item->object().ID());
-    }
-
-    // IDs collected first → synchronous GE_DESTROY can't invalidate m_all.
-    // xrr_release_entity routes online items through GE_DESTROY; a raw
-    // alife->release on this online mirror NPC's items would orphan the live
-    // CObjects and recycle their ids under them.
-    for (u16 id : to_release)
-        xrr_release_entity(id);
-
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
-
-    // --- Parse snapshots and spawn ---
-    CGameObject* go = smart_cast<CGameObject*>(obj);
-    Fvector pos  = obj->Position();
-    u32     lvid = go ? go->ai_location().level_vertex_id() : 0;
-    u16     gvid = go ? go->ai_location().game_vertex_id() : 0;
-
-    XrrReader rd(payload.data(), payload.size());
-    const u16 count = rd.r_u16();
-    if (!rd.good()) return;
-
-    for (u16 i = 0; i < count; ++i)
-    {
-        XrrItemSnapshot snap;
-        if (!snap.read(rd)) break;
-        if (snap.section.empty()) continue;
-
-        // device_torch is owned exclusively by the mirror torch registry, driven by
-        // the AI_TORCH bit on ALIFE_NPC_STATE_BULK (ensure_torch/release_torch). NPCs
-        // have no default torch — it's a runtime sr_light creation — so it belongs on
-        // the per-tick state channel, not the join-only snapshot. Skipping it here
-        // avoids a second, unattached torch fighting the registry-owned one.
-        if (std::strcmp(snap.section.c_str(), "device_torch") == 0) continue;
-
-        // Baked spawn (unified with the container/corpse path): the snapshot's
-        // condition/addons/upgrades ride the spawn packet onto the CSE instead
-        // of waiting for the deferred apply.
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, client_id);
-        if (se)
-            xrr_defer_item_props(se->ID, std::move(snap));
-    }
-
-    // The clear+respawn above destroys and re-creates the NPC's items, including its
-    // active weapon. Re-assert the desired active weapon from the repopulated inventory so
-    // it doesn't sit holstered/invisible. No-op if no weapon is desired for this mirror yet
-    // (ensure_weapon reconciles once the AI-state weapon arrives). This is the seam that
-    // makes the inventory snapshot and the weapon sync cooperate instead of fight.
-    if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->mirrors().rearm(client_id);
+void XrrNpcInventoryQueue::drop(u16 id)
+{
+    m_entries.erase(
+        std::remove_if(m_entries.begin(), m_entries.end(),
+            [id](const Entry& e) { return e.host_id == id; }),
+        m_entries.end());
+    m_settling.erase(id);
 }
 
 void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
@@ -119,24 +54,29 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     if (m_entries.empty()) return;
     if (!g_pGameLevel) return;
 
-    // Per-frame apply budget. apply_inventory_payload spawns every item in
-    // the NPC's inventory (5-15 items typical); an unthrottled dense join
-    // (dozens of stalkers at once) can exhaust the heap mid-spawn. A few NPCs
-    // per frame lets the allocator catch up at the cost of a fraction of a
-    // second before the full join-bulk materializes.
+    // Per-frame apply budget. The unified reconcile spawns every item in the
+    // NPC's inventory (5-15 items typical); an unthrottled dense join (dozens
+    // of stalkers at once) can exhaust the heap mid-spawn. A few NPCs per
+    // frame lets the allocator catch up at the cost of a fraction of a second
+    // before the full join-bulk materializes.
     static constexpr u32 MAX_APPLIES_PER_FRAME = 2;
     u32 applied = 0;
 
     auto it = m_entries.begin();
     while (it != m_entries.end())
     {
-        // The sync-uid map persists across death (move_to_dead keeps it), so a
-        // single uid lookup resolves both live and corpse-on-join mirrors — no
-        // separate dead-table path needed.
-        const u16 cid = mirrors.client_id_by_uid(it->sync_uid);
-        CObject* obj = (cid != u16(-1))
-            ? Level().Objects.net_Find(cid)
-            : nullptr;
+        // resolve_obj covers live AND corpse-on-join mirrors (the set transition
+        // keeps the id). Static all.spawn traders are never mirror-registered:
+        // their shared entity id IS the local id, so they take the second arm.
+        const u16 local_id = static_cast<u16>(it->host_id);
+        CObject*  obj      = mirrors.resolve_obj(local_id);
+        // local_id 0 would be THIS peer's own actor — never a snapshot target.
+        if (!obj && local_id != 0)
+        {
+            CObject* o = Level().Objects.net_Find(local_id);
+            if (o && smart_cast<CInventoryOwner*>(o))
+                obj = o;
+        }
 
         if (obj)
         {
@@ -145,7 +85,12 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
                 ++it;             // defer the rest to the next frame
                 continue;
             }
-            apply_inventory_payload(obj, cid, it->payload);
+            xrr_apply_npc_snapshot(local_id, it->host_id, it->items, it->money,
+                                   it->cfg.c_str(), it->cfg.size(), it->stock);
+            // Wave 6 stage 3: the applied items come online frames from now.
+            // Keep has_pending() true through that window so the weapon arm
+            // waits for them instead of minting a duplicate (see the header).
+            m_settling[local_id] = Device.dwTimeGlobal + SETTLE_MS;
             ++applied;
             it = m_entries.erase(it);
             continue;
@@ -153,8 +98,8 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 
         if (Device.dwTimeGlobal >= it->deadline_ms)
         {
-            Msg("![xrRazom][Client] inventory queue timeout: uid=%u (mirror never came online)",
-                it->sync_uid);
+            Msg("![xrRazom][Client] inventory queue timeout: id=%u (mirror never came online)",
+                it->host_id);
             it = m_entries.erase(it);
             continue;
         }

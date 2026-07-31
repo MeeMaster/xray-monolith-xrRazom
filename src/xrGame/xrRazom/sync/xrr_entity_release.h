@@ -14,3 +14,27 @@
 // live object, which corrupts the object/id space and surfaces as a crash in
 // unrelated code (e.g. physics collision on the MT thread).
 void xrr_release_entity(u16 id);
+
+// Authoritative id → server-entity resolve: the alife registry first (the
+// common case), then xrServer's entity table for the engine's few live
+// non-alife items — the CInventoryOwner::spawn_supplies NPC bolt is the one
+// known population (server entity + client object, no registry entry). The
+// registry is a subset of the entity table, so for registered items the two
+// return the same object; ID_Parent on the result is the synchronously
+// rewritten authoritative parent either way.
+class CSE_Abstract;
+CSE_Abstract* xrr_server_entity(u16 id);
+
+// Wave 6 stage 0 -- the cause discriminator for s_pending_peer_destroys.
+//
+// True when xrRazom itself initiated a destroy for `id` on this frame or the
+// previous one. Process_event_reject records the item and its old parent but
+// not who detached it, so this distinguishes our own GE_DESTROY cascade from
+// the engine's (e.g. a corpse's re-enabled brain after move_to_dead clears the
+// mirror registration, letting CAI_Stalker::Think resume normally).
+//
+// Two frames because on a peer GE_* events are processed inline -- the reject
+// normally fires inside xrr_release_entity -- but a deferred broadcast can
+// land a frame later. Bounded to two frames of ids by construction, so a large
+// surplus-release burst cannot grow it without bound.
+bool xrr_release_in_flight(u16 id);

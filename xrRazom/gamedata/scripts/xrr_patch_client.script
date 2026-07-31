@@ -18,6 +18,11 @@ local _old_item_parts_evaluate = item_parts.evaluate_parts
 local _old_item_parts_func_disassembly = item_parts.func_disassembly
 local _old_utils_item_detach_addon = utils_item.detach_addon
 
+-- Mirror of item_parts' file-local d_flag (the Alt-hold disassembly safety).
+-- Vanilla tracks DIK_LMENU the same way; its flag is unreachable from here,
+-- so the container-disassembly arm keeps its own.
+local xrr_dis_key_flag = false
+
 -- Mutant-corpse loot (docs/plans/xrr_mutant_loot_sync.md): originals + the
 -- host-mediated UI session state shared between the apply() wraps and
 -- on_mutant_loot_state below.
@@ -30,6 +35,100 @@ local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is a vanilla-loc
                                  -- session (crow / unmapped corpse)
 
 function apply()
+    -- safe_release_manager queues objects for deferred release keyed by raw id
+    -- and never re-validates the id before acting on it. On a peer, two
+    -- independent systems can free the same id before the queue drains — the
+    -- peer's own game_setup deferred-release queue and the container sweep
+    -- adopting freed ids for box mirrors — so a stale entry can resolve to
+    -- somebody else's freshly-spawned item and destroy it. Recording the
+    -- section at queue time and requiring it to still match before acting
+    -- (same discipline as xrr_handle_world_item_remove, same reason: host and
+    -- peer runtime id pools recycle independently) turns that race into a
+    -- dropped entry instead of a stray destroy. `objects_to_release` is
+    -- file-local to that module, so the validating drain replaces both entry
+    -- points and holds its own table here; AddUniqueCall's identity-dedupe
+    -- means vanilla's own actor_on_reinit re-registration transparently keeps
+    -- this function alive across level loads. `pending` is deliberately not
+    -- persisted like vanilla's table: the peer rebuilds its whole world and
+    -- re-queues [remove_objects] from scratch on every join/transition, and
+    -- the queue drains within a few frames of being filled.
+    if safe_release_manager and not safe_release_manager._xrr_fingerprinted then
+        local pending = {}   -- id -> section fingerprint at queue time
+
+        safe_release_manager.release = function(se_obj)
+            if not se_obj then return end
+            local ok, sec = pcall(function() return se_obj:section_name() end)
+            pending[se_obj.id] = ok and sec or "?"
+            printf("[xrRazom][srm] queued id=%s sec=%s online=%s",
+                   tostring(se_obj.id), tostring(pending[se_obj.id]),
+                   tostring(se_obj.online))
+        end
+
+        safe_release_manager.execute_destroy_callback = function()
+            if is_empty(pending) then return false end
+            local sim = alife()
+            if not sim then return false end
+
+            for id, want_sec in pairs(pending) do
+                local se_obj = alife_object(id)
+                if not se_obj then
+                    -- Already gone (released by us, or by anything else). The
+                    -- raw id left behind is what used to kill the next owner.
+                    pending[id] = nil
+                else
+                    local ok, sec = pcall(function() return se_obj:section_name() end)
+                    if ok and sec ~= want_sec then
+                        -- The id was recycled: this is somebody else's entity.
+                        printf("[xrRazom][srm] id=%s recycled (%s -> %s) - entry dropped, NOT releasing",
+                               tostring(id), tostring(want_sec), tostring(sec))
+                        pending[id] = nil
+                    elseif se_obj.online then
+                        -- vanilla: prevent it coming online again, force offline
+                        sim:set_switch_online(id, false)
+                        sim:set_switch_offline(id, true)
+                        se_obj:switch_offline()
+                    else
+                        -- vanilla: binder gone → safe to release
+                        local obj = db.storage[id] and db.storage[id].object
+                        if not obj then
+                            alife_record(se_obj, false)
+                            sim:release(se_obj, true)
+                            pending[id] = nil
+                        end
+                    end
+                end
+            end
+            return false
+        end
+
+        AddUniqueCall(safe_release_manager.execute_destroy_callback)
+        safe_release_manager._xrr_fingerprinted = true
+        printf("[xrRazom][srm] deferred-release queue is now id+section fingerprinted")
+    end
+
+    -- ── release_item_manager: peer-session-gate the aged-item release timer ──
+    -- (plan §5/D′.) The 5 s clear() timer releases anything
+    -- free-standing past the 4 h / 12 h MCM threshold off THIS machine's own
+    -- marking table and game clock — on a peer that silently deletes ground
+    -- items the host still owns, and nothing ever tells either side. The host's
+    -- own release now arrives as ITEM_REMOVE, so the peer's copy of the timer
+    -- has nothing left to do (same shape as the actor_on_stash_remove cancel:
+    -- peer suppresses, host acts). Keep the timer alive so vanilla behaviour
+    -- resumes if the session ends (clear() itself re-arms via ResetTimeEvent).
+    if release_item_manager and release_item_manager.clear
+        and not release_item_manager._xrr_peer_gated then
+        local orig_clear = release_item_manager.clear
+        release_item_manager.clear = function()
+            if XrrIsConnected() then
+                ResetTimeEvent(0, "release_item", 5)
+                return false
+            end
+            return orig_clear()
+        end
+        release_item_manager._xrr_peer_gated = true
+        printf("[xrRazom] release_item_manager.clear() is now peer-session-gated")
+    end
+
     -- Bar arena is host-authoritative; a second state machine running on the peer
     -- would emit divergent transitions. Park the DRIVER restrictors below (skip
     -- their scheme tick). Doors/utility zones and bar_arena_triger stay live —
@@ -165,10 +264,10 @@ function apply()
 
     -- Host-authoritative: unloading a weapon inside a box/corpse spawns the
     -- ammo through a LOCAL server spawn the host never sees — the weapon stays
-    -- loaded host-side (ammo dupe). Forward the intent instead: C++ clears the
-    -- local magazine without spawning ammo, the host runs the real unload and
-    -- the container content push brings the ammo back. Actor-inventory unload
-    -- stays local (peer inventory is locally owned).
+    -- loaded host-side (ammo dupe). Forward the intent instead: nothing
+    -- happens locally, the host runs the real unload and the result arrives
+    -- as ITEM_STATE for the weapon plus the ammo's creation facts.
+    -- Actor-inventory unload stays local (peer inventory is locally owned).
     local _old_action_unload = ui_inventory.UIInventory.Action_Unload
     ui_inventory.UIInventory.Action_Unload = function(self, obj, bag)
         obj = self:CheckItem(obj, "Action_Unload")
@@ -180,18 +279,58 @@ function apply()
         return _old_action_unload(self, obj, bag)
     end
 
-    -- Host-authoritative: container items lack part-conditions (vanilla CTDs on
-    -- pairs(nil)); require taking the item into inventory first to avoid desync.
+    -- Host-authoritative disassembly of container items (docs/plans/
+    -- xrr_wave6_reparent_verb.md §5/B). The peer cannot run it locally: its
+    -- evaluate_parts patch above skips container items (host manages loot),
+    -- so get_parts_con is nil (the vanilla pairs(nil) CTD) and the parts
+    -- spawn needs alife the client gate blocks. Forward the intent instead;
+    -- vanilla gives parts to the item's PARENT, so they land in the container
+    -- and arrive via the creation facts. The peer's local half is exactly
+    -- what it owns: tool validation, the Alt-warning gate (vanilla's d_flag
+    -- is file-local, so we track the same key ourselves — see
+    -- xrr_dis_key_flag above), tool wear (deliberately optimistic: a
+    -- divergence-class refusal costs one tool-use, the host logs it loud),
+    -- statistic and animation.
     item_parts.func_disassembly = function(obj, obj_d)
         local parent = obj and obj:parent()
         if parent and parent:id() ~= AC_ID then
-            news_manager.send_tip(db.actor,
-                game.translate_string("ui_xrr_disassemble_take_first"),
-                nil, "swiss_knife", 5000)
+            obj_d = obj_d or item_parts.get_suitable_dtool(obj)
+            if not item_parts.is_suitable_dtool(obj, obj_d) then
+                -- vanilla's own missing-tool messaging (func_disassembly's)
+                if IsWeapon(obj) then
+                    actor_menu.set_item_news('fail', 'weapon', "st_dis_text_3", " ")
+                else
+                    news_manager.send_tip(db.actor,
+                        game.translate_string("st_news_dis_items"), nil, "swiss_knife", 6000)
+                end
+                return
+            end
+            local chk = ui_options.get("control/general/disassembly_warning")
+            if chk and (not xrr_dis_key_flag) then
+                actor_menu.set_item_news("success", "detail", "st_awr_ctrl")
+                return
+            end
+            -- Local half: wear the tool (own-inventory authority; the engine
+            -- condition seam reports it), stat, animation. The entity half is
+            -- the host's.
+            local diss_tools = GetItemList("disassemble")
+            utils_item.degrade(obj_d, diss_tools[obj_d:section()])
+            game_statistics.increment_statistic("items_disassembled")
+            actor_effects.play_item_fx("disassemble_metal_fast")
+            XrrWorld():SendContainerDisassemble(parent:id(), obj:id(), obj_d:section())
             return
         end
         return _old_item_parts_func_disassembly(obj, obj_d)
     end
+
+    -- The Alt-flag tracking for the arm above (same key + semantics as
+    -- item_parts' own on_key_press/on_key_release pair).
+    RegisterScriptCallback("on_key_press", function(key)
+        if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = true end
+    end)
+    RegisterScriptCallback("on_key_release", function(key)
+        if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = false end
+    end)
 
     -- Death / loot: host spawns corpse contents.
     death_manager.create_release_item    = NOP
@@ -605,7 +744,7 @@ function apply()
             local cls = obj:clsid()
             if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
             if not obj:alive() then return false end
-            if XrrMirrors():HostId(obj:id()) == 0 then return false end
+            if not XrrMirrors():IsMirror(obj:id()) then return false end
             local sec = _phantom_section(obj)
             if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
                 local dir = vector_rotate_y(db.actor:direction(),

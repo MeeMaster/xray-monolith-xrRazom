@@ -258,15 +258,14 @@ function OnForcedTaskState(player_netid, task_id, task_state)
         return
     end
     if status_str == "complete" then
+        -- Still nil'd: the host removes the task's items wherever they are, so a
+        -- local on_complete replay would race an authoritative removal already in
+        -- flight. Also suppresses vanilla's save_var(db.actor, id, nil) pstor
+        -- reset, which lives inside the same `if (rtask.on_complete)` guard.
         tsk.on_complete = nil
         xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
-        -- Match SP: strip quest items the host's completion effects couldn't
-        -- reach (recover_mutant_data device, on_complete remove_item sections).
-        -- These tasks complete with no peer turn-in, so the normal fetch strip
-        -- never runs — do it here. No-op if the host held the items.
-        if _G.xrr_strip_quest_items_on_complete then
-            _G.xrr_strip_quest_items_on_complete(task_id)
-        end
+        -- No local strip here: removing by SECTION could pick a different
+        -- instance than the host's authoritative removal and double-remove.
     end
 end
 
@@ -315,12 +314,12 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
-    -- np_id is the HOST's object id — resolve to the local mirror; play unowned (nil) if none,
-    -- since an owned sound fires a local AI-hearing event (anchoring to db.actor spiked the noise meter).
+    -- np_id is the HOST's object id, which our mirror wears too — anchor on it only
+    -- when it IS one of ours; play unowned (nil) otherwise, since an owned sound fires
+    -- a local AI-hearing event (anchoring to db.actor spiked the noise meter).
     local anchor = nil
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(np_id)
-    if mirror_id ~= 65535 then
-        anchor = level.object_by_id(mirror_id)
+    if XrrMirrors():IsMirrorOrCorpse(np_id) then
+        anchor = level.object_by_id(np_id)
     end
     local pos = vector():set(position.x, position.y, position.z)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
@@ -389,7 +388,14 @@ end
 -- Called by DLL on LOAD_LEVEL (0x02): reconnect or in-game zone transition.
 -- No faction UI — peer already has a character.
 -- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
-function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
+-- fresh_rejoin (C++ handle_load_level): take the disconnect + fresh-start path
+-- instead of ChangeLevel. True for a same-level reload AND for any save load,
+-- including a cross-level one. A save load's bundle is authoritative, and the
+-- host mints its gear ids bounded above our BOOTSTRAP frontier only — a
+-- ChangeLevel would bring our whole session world (and every id in it) into the
+-- new one, so that bound would no longer describe us and the host's ids could
+-- land anywhere. We cannot re-derive this here: auth_replace never reaches Lua.
+function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
     -- Faction/community is set from C++ pending_join faction by xrr_callbacks.on_game_load, not
     -- new_game_faction — that would re-trigger vanilla single-player character setup (DRX,
@@ -428,12 +434,12 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
     -- If already on a real level, trigger the transition immediately.
     -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
     if level.present() then
-        if level.name() == level_name then
-            -- Same-level reload: disconnect + fresh start (no autosave). Don't call
+        if fresh_rejoin then
+            -- Disconnect + fresh start (no autosave). Don't call
             -- SetGameLoaded(false) here — C++ does it after return, then re-sets pending_join for xrr_override_actor_level.
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-            log("[xrRazom] OnLoadLevel | same-level reload — disconnect + fresh rejoin")
+            log("[xrRazom] OnLoadLevel | fresh rejoin (same-level reload or save load) — disconnect")
             CreateTimeEvent(0, "xrr_samelevel_reload", 0, function()
                 exec_console_cmd("disconnect")
                 return true
@@ -456,17 +462,16 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction)
 end
 
 -- Resolves a host-side target id to a peer-local entity:
---   1. Mirror — online host entity mirrored to this peer.
+--   1. Mirror — online host entity mirrored to this peer (wears the host's id).
 --   2. World-item mirror map — host runtime-spawned item recreated locally.
 --   3. Direct alife slot at the same id — only trusted if its section matches
---      the host snapshot, since peer ids are allocated independently.
+--      the host snapshot, since some peer ids are still allocated independently.
 -- Shadow lookup/creation is the caller's fallback, not handled here.
 local function resolve_live_target(host_id, expect_section)
     if not host_id or host_id <= 0 then return nil end
 
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
-    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
-        return mirror_id
+    if XrrMirrors():IsMirrorOrCorpse(host_id) and alife_object(host_id) then
+        return host_id
     end
 
     local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)
@@ -954,12 +959,16 @@ function xrr_apply_trader_profile(npc_id, cfg)
 end
 
 -- Returns the Anomaly Lua UI instance if it's currently showing the given box.
-local function get_active_box_ui(box_id)
+-- The open inventory window, if it is showing THIS partner (box, corpse or
+-- trader). Trade counts too: a trader restock destroys and respawns mirror
+-- items underneath the open window, leaving Tronex's cells holding freed
+-- PIItem pointers until something refreshes them.
+local function get_active_partner_ui(partner_id)
     local gui = ui_inventory and ui_inventory.GUI
     if not gui or not gui.IsShown or not gui:IsShown() then return nil end
-    if gui.mode ~= "loot" then return nil end
+    if gui.mode ~= "loot" and gui.mode ~= "trade" then return nil end
     local partner = gui.GetPartner and gui:GetPartner()
-    if not partner or partner:id() ~= box_id then return nil end
+    if not partner or partner:id() ~= partner_id then return nil end
     return gui
 end
 
@@ -969,10 +978,14 @@ end
 -- Called from C++ xrr_tick_container_refresh after a 5-frame delay.
 -- Triggers Anomaly's Lua UI incremental refresh (add new / remove gone cells)
 -- instead of the engine's CUIActorMenu which Anomaly doesn't use.
-function on_container_ui_refresh(box_id)
-    local gui = get_active_box_ui(box_id)
+function on_container_ui_refresh(partner_id)
+    local gui = get_active_partner_ui(partner_id)
     if not gui then return end
-    gui:LMode_RefreshInventories()
+    if gui.mode == "trade" then
+        gui:TMode_RefreshInventories()
+    else
+        gui:LMode_RefreshInventories()
+    end
 end
 
 -- Host-side kill attribution stat send, fired at the eDeath instant (independent of
@@ -1450,12 +1463,15 @@ function xrr_collect_condition_blob()
         base = base .. ";boost:" .. table.concat(boosts, "|")
     end
 
-    -- Vitals: health + accumulated radiation. The fresh new-game actor on
-    -- rejoin/transition resets both (radiation → 0, HP → full), which both loses
-    -- the radiation state and heals radiation/combat damage for free on save-load.
+    -- Accumulated radiation. The fresh new-game actor on rejoin/transition resets it
+    -- to 0, and unlike health there is no CSE→spawn path for it (CActor::net_Spawn
+    -- reads yaw/pitch/mstate/holder, never fRadiation), so it has to travel in this
+    -- blob. Health is deliberately absent: it rides PLAYER_STATE's AI_HEALTH to the
+    -- host and comes back on LOAD_LEVEL, seeded onto the actor's CSE before the
+    -- world is built — a fresh join actor reporting full HP here would overwrite
+    -- the host's stored value.
     if db.actor then
-        base = base .. string.format(";hp:%.3f;rad:%.3f",
-            clamp(db.actor.health, 0, 1), clamp(db.actor.radiation, 0, 1))
+        base = base .. string.format(";rad:%.3f", clamp(db.actor.radiation, 0, 1))
     end
 
     -- Open wounds (bleeding). Per-wound "bone,total_size" — bleeding speed is
@@ -1531,19 +1547,18 @@ function OnPeerConditionRestore(blob)
         end
     end
 
-    -- Vitals + wounds. Same reinit() race as satiety (CActorCondition::reinit()
-    -- on the fresh actor resets health/radiation/wounds and can land just after
-    -- this restore) → apply now and re-apply on the same 1s/3s deferred schedule.
-    -- The wound rebuild is idempotent (ClearWounds + exact AddHit sizes), so a
-    -- re-apply can't double the bleeding.
-    local hp  = tonumber(blob:match("hp:([%d%.]+)"))
+    -- Radiation + wounds. Same reinit() race as satiety (CActorCondition::reinit()
+    -- on the fresh actor resets them and can land just after this restore) → apply
+    -- now and re-apply on the same 1s/3s deferred schedule. The wound rebuild is
+    -- idempotent (ClearWounds + exact AddHit sizes), so a re-apply can't double the
+    -- bleeding. Health is absent by design: it arrives on the actor's CSE before
+    -- the world is built and the engine applies it after reinit(), so writing it
+    -- here would fight that; an older blob's `hp:` field is deliberately not parsed.
     local rad = tonumber(blob:match("rad:([%d%.]+)"))
     local wnd = blob:match("wnd:([^;]*)")
-    if hp or rad or wnd then
+    if rad or wnd then
         local function apply_vitals()
             if not db.actor then return true end
-            -- Floor HP at 1% — never insta-kill a joining peer off a stale blob.
-            if hp  then db.actor.health    = clamp(hp, 0.01, 1) end
             if rad then db.actor.radiation = clamp(rad, 0, 1) end
             if wnd and wnd ~= "" then
                 local act  = db.actor:cast_Actor()

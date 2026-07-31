@@ -347,7 +347,17 @@ SERVER_ENTITY_DECLARE_BEGIN3(CSE_ALifeCreatureActor, CSE_ALifeCreatureAbstract, 
 	virtual const CSE_Abstract* base() const;
 	virtual CSE_Abstract* init();
 	virtual void load(NET_Packet& tNetPacket);
-	virtual bool can_save() const { return true; }
+	// xrRazom: defer to CSE_ALifeObject::can_save() (flCanSave) instead of hard
+	// `return true`. Behaviour-identical for the vanilla actor: the CSE_ALifeObject
+	// ctor does m_flags.one() so flCanSave defaults TRUE, and nothing (C++ or Lua —
+	// the luabind wrapper is read-only) ever clears it on the real actor. It matters
+	// only for CXrrPeerAvatar, which registers as this class ("xrr_avatar"): both
+	// avatar spawn sites clear flCanSave AFTER alife create() has run (see
+	// xrr_peer_proxy.cpp / xrr_mirror_spawn.cpp), so the m_bALifeControl branch in
+	// CALifeSimulatorBase::create is untouched — the flag becomes save-path only,
+	// and a stale avatar can no longer survive a save as a permanently-offline CSE
+	// that burns its id (and its device_pda child's id) into the shared id space.
+	virtual bool can_save() const { return CSE_ALifeObject::can_save(); }
 	virtual bool natural_weapon() const { return false; }
 	virtual bool natural_detector() const { return false; }
 #ifdef XRGAME_EXPORTS

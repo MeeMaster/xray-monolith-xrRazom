@@ -121,13 +121,12 @@ void xrr_request_npc_lock(u16 local_npc_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
 
-    u32 host_id = static_cast<u32>(local_npc_id);
-    u32 hid = mgr->mirrors().host_id(local_npc_id);
-    if (hid != 0)
-        host_id = hid;
+    // A mirror wears the host's id (wave 5), and a static all.spawn NPC shares it
+    // — either way the local id IS the host id.
+    const u32 host_id = static_cast<u32>(local_npc_id);
 
-    Msg("[xrRazom] request_npc_lock: local_id=%u host_id=%u (mirror_translated=%s)",
-        local_npc_id, host_id, (hid != 0) ? "yes" : "no");
+    Msg("[xrRazom] request_npc_lock: id=%u (mirror=%s)",
+        local_npc_id, mgr->mirrors().is_mirror(local_npc_id) ? "yes" : "no");
 
     s_pending_lock_host_id  = host_id;
     s_pending_lock_local_id = local_npc_id;
@@ -174,7 +173,7 @@ void xrr_on_talk_dialog_closed(u16 npc_local_id)
         // behind a buy_supplies restock). The peer just left the conversation
         // — a late response must not pop the trade window open mid-walk.
         // Clearing the pending flag makes it reconcile silently (open_ui=false
-        // in handle_trader_stock_resp) and mark the trader synced, so the next
+        // in xrr_npc_snapshot_arrived) and mark the trader synced, so the next
         // talk+trade opens instantly with correct stock.
         xrr_trade_set_stock_pending(false);
     }

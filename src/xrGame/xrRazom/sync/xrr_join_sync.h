@@ -9,6 +9,11 @@ class  XrrWriter;
 // Each function reads current host game state and sends one packet to conn.
 namespace XrrJoinSync
 {
+    // Dead-statics reconciliation — MUST run before every sweep whose adopts
+    // need the freed ids (entities, containers, stash, world items/objects):
+    // first Phase B emit.
+    void static_live_set(HSteamNetConnection conn, u64 netid);
+
     void info_portions(HSteamNetConnection conn, u64 netid);
     void actor_pstor  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void tasks        (HSteamNetConnection conn, u64 netid, lua_State* L);

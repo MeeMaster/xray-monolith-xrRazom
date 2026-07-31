@@ -2,18 +2,21 @@
 #include "pch_script.h"
 #include "xrr_send_to_peer.h"
 #include "xrr_container_sync.h"
+#include "xrr_mirror_map.h"      // xrr_adopt_host_id
+#include "xrr_entity_release.h"  // xrr_server_entity (presence check)
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "ai_object_location.h"
+#include "xrServer_Objects_ALife_Items.h"  // CSE_Abstract full type (presence check)
 
 // ── In-flight transfer suppression ──────────────────────────────────────────
 // Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
 // OnItemDrop bridge fires during local destruction of the gifted item; the
 // world-spawn channel (PLAYER_ITEM_DROP) must be skipped because the item
-// isn't dropping to the ground.  INV_ITEM_OP REMOVE still fires from the
+// isn't dropping to the ground.  ITEM_INTENT REMOVE still fires from the
 // alife-release bridge so host's PeerDb stays consistent.
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
@@ -56,15 +59,41 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     const u16      gvid = go->ai_location().game_vertex_id();
     const u16      parent_id = static_cast<u16>(actor_obj->ID());
 
+    // The gift's ITEM_MOVE (dest-self) rides ahead of this message on the same
+    // reliable lane and re-parents our existing copy into the actor — identity
+    // preserved end-to-end. When it has, this message is only the refresh +
+    // notification; a second claimant spawn would find the id taken by our own
+    // entity and mint an identity-less duplicate.
+    if (snap.item_id != u16(-1))
+        if (CSE_Abstract* held = xrr_server_entity(snap.item_id))
+            if (held->ID_Parent == parent_id
+                && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
+            {
+                xrr_defer_item_props(snap.item_id, snap);
+                Msg("[xrRazom][send-to] gift %s(%u): already re-parented into our actor by "
+                    "ITEM_MOVE — refresh only", snap.section.c_str(), snap.item_id);
+                return true;
+            }
+
     // Bake the snapshot into the spawn packet (condition/ammo/addon_state/GL/
     // upgrades) so the item materialises fully-formed. A plain spawn would come
     // online at the section default, and the actor's OnItemTake fires from_item →
-    // INV_ITEM_OP ADD *before* the deferred apply_to runs — recording the default
+    // ITEM_INTENT ADD *before* the deferred apply_to runs — recording the default
     // into the host's PeerDb. The live weapon still gets corrected by apply_to,
     // but the peer's next rejoin restores the (default) PeerDb entry, so a gifted
     // modified weapon reverts to its section default (attachments + upgrades lost).
     // Same race the container/corpse loot path already bakes around.
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id);
+    //
+    // Adopt the shared id the snapshot carries. The host moves ONE entity from
+    // the giver's avatar into ours, and every later ITEM_INTENT we send about
+    // this item keys on our local object id — so unless the two agree, the
+    // host's copy is a phantom nothing can address. A failed probe is loud
+    // (xrr_adopt_host_id logs the occupant) and falls back to an identity-less
+    // local item, with the host-side copy untracked until the avatar is torn
+    // down at the next transition.
+    const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
+                                                    parent_id, adopt);
 
     if (!se)
     {
@@ -72,11 +101,14 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
             snap.section.c_str(), parent_id);
         return false;
     }
+    if (snap.item_id != u16(-1) && se->ID != snap.item_id)
+        Msg("![xrRazom][send-to] gift %s: host id %u could not be adopted (local %u) — "
+            "identity not shared for this gift", snap.section.c_str(), snap.item_id, se->ID);
 
     // Mark the freshly-spawned id so the actor's OnItemTake treats it as an
     // in-flight gift (xrr_on_actor_item_take) — skip the world-item PICKUP channel
     // (there is no ground item to destroy; an unmapped host_id=0 would trip the
-    // host's position/section search-and-destroy) and emit only the INV_ITEM_OP
+    // host's position/section search-and-destroy) and emit only the ITEM_INTENT
     // ADD, which now carries the baked-correct state.
     xrr_mark_send_to_peer_transfer(static_cast<u16>(se->ID));
 

@@ -22,6 +22,16 @@ public:
     // next inventory tick rekeys host's PeerDb with the new peer-side IDs.
     void tick(XrrPlayerSyncState& sync_state);
 
+    // Spawns the bundle as OFFLINE server children of the actor while the world
+    // is still being built (CLevel::net_start2, before SLS_Default), so the
+    // actor comes online already carrying its gear through the engine's own
+    // add_online path — the same mechanism that gives an NPC its configured
+    // loadout — instead of materialising items into a live actor a frame after
+    // first update. Only reachable when the host's LOAD_LEVEL bundle arrived
+    // before the peer booted its world; otherwise nothing is injected and
+    // try_restore runs the post-online path with the same adopted ids instead.
+    void inject_at_world_create();
+
 private:
     void try_restore();
     void try_deferred_equip(XrrPlayerSyncState& sync_state);
@@ -40,6 +50,12 @@ private:
     xr_vector<PendingSlotAssignment> m_slot_assignments;
     xr_string m_quickslots[4];
     bool      m_has_quickslots{ false };
+
+    // Items inject_at_world_create already materialised. try_restore then finds
+    // them live and spawns nothing — but the restore still HAPPENED, so it must
+    // not take the "all entries already present → no-op" exit that would skip
+    // money, quickslots and the equip pass.
+    u32       m_injected{ 0 };
 
     // Save-load only (set by the LOAD_LEVEL authoritative-replace flag): the
     // bundle is the loaded save's COMPLETE inventory, so try_restore additionally

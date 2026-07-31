@@ -23,7 +23,7 @@
 #include <unordered_set>
 
 struct lua_State;
-struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — INV_ITEM_OP ADD payload
+struct XrrItemSnapshot;  // sync/xrr_item_snapshot.h — ITEM_INTENT ADD payload
 struct XrrReader;        // core/xrr_buf.h — handle_teleport_request payload reader
 struct XrrNewsPart;      // sync/xrr_news_i18n.h — GAME_NEWS locale-ref parts
 
@@ -190,20 +190,26 @@ public:
     // PLAYER_TAG; payload is pre-built by xrr_chat.cpp.
     void rpc_player_chat(const xr_vector<u8>& payload,
                          HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
+    // Both addressed by the shared id; ITEM_INTENT ops DROP / TAKE_GROUND in
+    // xrr_net_rpc.h. shared_id 0 is a retired key (the host's fuzzy arm is
+    // deleted) — always pass the real id.
     void rpc_player_item_drop(const XrrItemSnapshot& snap, float x, float y, float z,
-                              u32 lvid, u16 gvid, u32 peer_local_id);
+                              u32 lvid, u16 gvid, u32 shared_id);
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
-                                u32 host_item_id = 0);
+                                u32 shared_id);
     void request_entity_despawn(u16 se_id);
     void block_info_portion(pcstr name);
     bool is_blocked_info_portion(pcstr name) const;
 
-    // ── Delta-inventory senders (INV_ITEM_OP = 0x69, peer → host) ────────────
+    // ── Delta-inventory senders (ITEM_INTENT = 0x69, peer → host) ────────────
     // No-op on host and outside an active session.  XrrItemSnapshot is the
     // ADD payload — same wire blob used by container / trader / NPC inventory.
     void rpc_inv_item_add   (u32 peer_item_id, const XrrItemSnapshot& snap,
                              u8 slot, u8 place);
-    void rpc_inv_item_remove(u32 peer_item_id);
+    // reason: XrrInvRemoveReason — why the peer's copy went away. The host
+    // destroys its avatar-held entity when that entity is still parented to the
+    // avatar (§1.5); the byte is telemetry + the settlement input.
+    void rpc_inv_item_remove(u32 peer_item_id, u8 reason);
     // Mutation helpers — one per field (or per logical group).  Each builds a tiny
     // MUTATE payload with the matching mask bit(s) set.  Reload sends two of these
     // (weapon mag+type, then box count).
@@ -227,12 +233,18 @@ public:
     // Called from the Lua "Send To <Nickname>" RMB menu entry (see
     // xrr_patch_inventory.script) via XrrPlayers():SendGiveItem.  Captures
     // the XrrItemSnapshot, destroys the item locally (the alife-release
-    // bridge emits INV_ITEM_OP REMOVE so host's PeerDb stays consistent),
+    // bridge emits ITEM_INTENT REMOVE so host's PeerDb stays consistent),
     // then sends the gift.  Host caller routes directly to target_netid;
     // peer caller routes via the host, which either consumes (target is
     // 0 or matches own snetid) or relays unchanged to the target peer.
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
+
+    // The gift no longer states its own ITEM_MOVE: broadcast_item_move (the
+    // ownership seam's voice) does the per-recipient dest-self rewrite itself
+    // — the vanilla-MP ASPLAYER trick — so the xrr_transfer_item inside the
+    // gift handler is all it takes. The seam fires during the transfer, ahead
+    // of the PEER_GIVE_ITEM relay on the same reliable lane — order matters.
 
     // Reflexive-broadcast guard. The info-portion receive handler sets this
     // around its local db.actor:give/disable_info_portion call so the engine
@@ -256,8 +268,6 @@ public:
     void rpc_quest_skip(u32 npc_host_id);
     void rpc_quest_reward(pcstr task_id, s32 money,
                           pcstr items_blob, pcstr gw_blob);
-    // Host → one peer: consume `count` items of `section` (fetch turn-in remainder).
-    void rpc_party_item_consume(u64 target_netid, pcstr section, u16 count);
 
     // PDA statistics / rankings / NPC messages RPCs
     void rpc_stat_increment(u64 target_netid, pcstr key, u8 count, s16 rank_delta, s16 rep_delta);
@@ -348,23 +358,19 @@ public:
     void rpc_entity_released(u32 host_id);
     // Host → all peers (UNGATED — reaches a peer still mid-rejoin): an a-life
     // entity went OFFLINE on host. Peer drops its mirror (or cancels a queued
-    // join-snapshot spawn). Unlike rpc_entity_released, the host KEEPS the uid so a
-    // re-online re-mirrors. See xrr_on_alife_npc_offline + XrrMsgType::ENTITY_OFFLINE.
+    // join-snapshot spawn). Unlike rpc_entity_released, the host KEEPS the entity so
+    // a re-online re-mirrors. See xrr_on_alife_npc_offline + XrrMsgType::ENTITY_OFFLINE.
     void rpc_entity_offline(u32 host_id);
     // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
     // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
     // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die
     // on the mirror instead of releasing the server entity.
     void rpc_npc_died(u32 host_id);
-    void rpc_peer_npc_killed(u32 sync_uid);   // peer→host; host resolves uid to its current id
+    void rpc_peer_npc_killed(u16 npc_id);   // peer→host; shared id space, no resolve
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
-    // Send full inventory for a mirrored NPC. payload is a binary list of
-    // XrrItemSnapshot entries: w_u16(count) then count * snapshot blobs.
-    void send_npc_inventory(u64 peer_netid, u32 host_id, u16 client_id,
-                            const xr_vector<u8>& payload);
     // Send grenade throw event to all peers (host → all peers).
     // grenade_id is the host-side flying CGrenade entity id so peers can
-    // record host_id ↔ peer_local_id in xrr_mirror_map after mirror spawn.
+    // record host_id ↔ peer_local_id in xrr_grenade_link after mirror spawn.
     void send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section,
                             Fvector origin, Fvector vel);
     // Send player grenade throw event. Sender is the local actor; receiver
@@ -381,14 +387,23 @@ public:
     MirrorRegistry&       mirrors()       { return m_mirrors; }
     const MirrorRegistry& mirrors() const { return m_mirrors; }
 
-    // authoritative_replace: true only for an in-game save-load (on_host_save_load).
-    // The bundle is the loaded save's COMPLETE inventory, so the peer drops live
-    // items the bundle doesn't contain (stale gear from the session it loaded out
-    // of). Normal transitions / joins leave it false (additive reconcile).
+    // `kind` (XrrLoadKind, xrr_net_rpc.h) tells the peer what this LOAD_LEVEL is
+    // for — an ordinary transition, a save load carrying the gear bundle, or a
+    // save load's detach notice that precedes the bundle. It rides the wire byte
+    // that used to be a bare authoritative-replace bool.
+    // pd is non-const: send_load_level re-keys its inventory map onto freshly
+    // minted shared ids (xrr_mint_peer_gear_ids) as the bundle is written.
+    // health is SEPARATE from pd on purpose. pd gates the gear bundle, and two
+    // senders deliberately pass nullptr for it — a cross-level transition (the
+    // engine restores the inventory) and the save-load DETACH (its generator
+    // belongs to the world being discarded). Both still need to carry the
+    // peer's health, so deriving it from pd would heal the peer to full on
+    // every level change.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
-                         const PeerPlayerData* pd = nullptr,
-                         bool authoritative_replace = false);
+                         PeerPlayerData* pd = nullptr,
+                         u8 kind = XRR_LOAD_TRANSITION,
+                         float health = 1.f);
     // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
     // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest
     void send_show_start(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
@@ -414,8 +429,11 @@ public:
 
     // Pending join target — survives Lua VM restart (set on SHOW_START/LOAD_LEVEL receive).
     // Consumed by xrr_override_actor_level() in Level_start.cpp (net_start2 hook).
-    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z)
-                            { m_pending_join.set(level, lvid, gvid, x, y, z); }
+    // health defaults to full: SHOW_START is a brand-new character with no
+    // PeerDb record to carry one. LOAD_LEVEL passes the host's stored value.
+    void   set_pending_join(pcstr level, u32 lvid, u32 gvid, float x, float y, float z,
+                            float health = 1.f)
+                            { m_pending_join.set(level, lvid, gvid, x, y, z, health); }
     void   clear_pending_join()    { m_pending_join.clear(); }
     bool   has_pending_join() const { return m_pending_join.has(); }
     u32    pending_join_gvid() const { return m_pending_join.gvid(); }
@@ -423,6 +441,15 @@ public:
     float  pending_join_x()    const { return m_pending_join.x(); }
     float  pending_join_y()    const { return m_pending_join.y(); }
     float  pending_join_z()    const { return m_pending_join.z(); }
+    float  pending_join_health() const { return m_pending_join.health(); }
+
+    // Peer joined into a death: the host's stored health was 0 (the mark
+    // handle_player_died writes). The actor is NOT spawned dead — see
+    // xrr_override_actor_level — it spawns at the floor and is killed once the
+    // world is genuinely live. Latched here because clear_pending_join() runs at
+    // the end of the world-create hook, long before the kill seam.
+    void   set_join_died(bool v)  { m_join_died = v; }
+    bool   join_died() const      { return m_join_died; }
     pcstr  pending_join_faction() const { return m_pending_faction.c_str(); }
     void   set_pending_faction(pcstr f) { m_pending_faction = f ? f : ""; }
     void   clear_pending_faction()      { m_pending_faction.clear(); }
@@ -432,10 +459,6 @@ public:
     // availability. 1 = easiest (also the pre-SHOW_START default). Lua: XrrNet():HostEcoTier().
     u8     host_eco_tier() const     { return m_host_eco_tier; }
     void   set_host_eco_tier(u8 t)   { m_host_eco_tier = t ? t : u8(1); }
-
-    // ID translation — delegates to XrrPlayerManager
-    u16 get_local_id_by_server_id(u16 server_id) const;
-    u16 get_server_id_by_local_id(u16 local_id)  const;
 
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
@@ -463,14 +486,17 @@ public:
     bool    is_player_dummy_local(u16 local_id)    const { return m_dummies.is_dummy_local(local_id); }
     u16     player_dummy_client_id(u64 peer_netid) const { return m_dummies.client_id(peer_netid); }
     u32     player_dummy_host_id(u64 peer_netid)   const { return m_dummies.host_id(peer_netid); }
+    // Reverse of the above (avatar entity id → owning peer). 0 when unknown.
+    u64     player_dummy_netid(u32 host_id)        const { return m_dummies.peer_netid(host_id); }
     void    register_proxy_spawn_weapon(u16 proxy_id, u8 slot, pcstr section)
             { m_dummies.register_proxy_weapon(proxy_id, slot, section); }
     bool    consume_proxy_spawn_weapon(u16 proxy_id, u8& out_slot, xr_string& out_section)
             { return m_dummies.consume_proxy_weapon(proxy_id, out_slot, out_section); }
 
     // Join-time bulk: walks Level().Objects, sends ALIFE_ONLINE_BULK + per-stalker
-    // ALIFE_NPC_INVENTORY to a single peer. Replaces Lua emit_online_entities_to_peer
-    // and send_inventories_to_peer. Called from Lua OnClientReady.
+    // CONTAINER_SNAPSHOT kind=Npc (full list) to a single peer. Replaces Lua
+    // emit_online_entities_to_peer and send_inventories_to_peer. Called from
+    // Lua OnClientReady.
     void    emit_join_sync_to(u64 peer_netid);
 
     // Spawn / release the peer's host-side avatar (proxy stalker). Replaces the
@@ -481,6 +507,49 @@ public:
                              pcstr faction, pcstr weapon_section, u8 active_slot,
                              float x, float y, float z, u32 lvid, u32 gvid);
     void    release_peer_proxy(u64 peer_netid);
+
+    // Wave 5 stage 3 — the host actor's PEER-FACING identity.
+    //
+    // The engine hard-assigns id 0 to the actor at world creation, on every
+    // machine. So the host broadcasting its own avatar as `Actor()->ID()` puts a
+    // RELATIVE id on the wire: 0 means "the host's actor" to the sender and "my
+    // own actor" to every receiver. It is the one creature identity that can
+    // never be adopted, and it collides with the 0 that `player_dummy_host_id`
+    // already returns for "no dummy".
+    //
+    // So the host mints a stand-in — an ordinary generator reservation, bounded
+    // above the peer frontier by host_mint_possession_id so the adopt probe
+    // clears — and broadcasts THAT as its avatar's id. Same move
+    // XRR_PARENT_HOST_ACTOR made for item parentage in Wave 6: a relative id
+    // stops appearing on the wire.
+    //
+    // Minted lazily on first use (the generator and the peer's frontier must
+    // both exist), cached per world entry, dropped at session end and at
+    // xrr_on_alife_load. Dropped, never freed: the reservation is worth keeping
+    // for the world's life so the number can never be re-minted for something
+    // else, and freeing across a rebuilt generator is the unchecked-vfFreeID
+    // heap corruption. Costs one id per session, bounded by sessions per world
+    // entry.
+    //
+    // Host-side only. Returns 0 when there is no server yet — callers fall back
+    // to the actor's real id, which is the pre-stage-3 behaviour.
+    u16     host_actor_wire_id();
+    void    drop_host_actor_wire_id(const char* reason);
+
+    // The peer-side counterpart: WHICH registered avatar is the host's.
+    //
+    // Since stage 3 no id value marks it out, but the join bulk names the host
+    // twice — once as the avatar entry's owner_netid (which the dummy registry
+    // keeps) and once as the bulk header's sender (which the peer keeps in
+    // inbound_source_netid). Agreement between the two is what "this is the
+    // host's avatar" means now.
+    //
+    // 0 = unknown, and callers must read it as "not yet", never as an id: a
+    // host receives no bulk at all, and a peer has not drained the host's
+    // avatar mirror until Phase A gets to it.
+    u32     host_avatar_host_id()                  const
+            { const u64 h = m_online_bulk.inbound_source_netid();
+              return h ? m_dummies.host_id(h) : 0; }
 
     // Host-side: snapshot every live proxy's reputation/rank/goodwill into PeerDb.
     // Called before the sidecar is serialized so a mid-session save is current.
@@ -498,6 +567,35 @@ public:
     // sends LOAD_LEVEL (with inventory) to peers with data in the sidecar,
     // sends SESSION_RESET (reason=1) to peers without data, and resets state.
     void    on_host_save_load(pcstr save_name);
+
+    // A save-load's LOAD_LEVEL is sent from the xrr_on_alife_load seam, not from
+    // on_host_save_load: the gear bundle it carries is minted as it is written,
+    // and minting before the load takes ids from the world we are LEAVING while
+    // the world we are about to load owns some of them.
+    //
+    // This was tried the other way once and reverted: a cross-level save-load
+    // used to reach the peer as an engine ChangeLevel, so the peer arrived
+    // carrying its whole session world and the host's freshly-minted ids landed
+    // inside it, colliding (CTD). It is correct now only because a save load
+    // also takes the peer's fresh rejoin path (handle_load_level's
+    // fresh_rejoin), which makes the peer's occupancy exactly all.spawn again —
+    // the world host_mint_possession_id's frontier bound is defined against.
+    // The two changes are one mechanism and must not be separated.
+    struct PendingSaveLoadNotify
+    {
+        u64       netid;
+        xr_string nick;
+        xr_string level_name;
+        xr_string faction;
+        u32       lvid;
+        u32       gvid;
+        Fvector   pos;
+    };
+    void    flush_pending_save_load_notify();
+    // True while this peer's gear bundle is queued to be re-minted from the
+    // world currently being loaded. Its recorded ids describe the world we just
+    // LEFT and are about to be discarded, so nothing should re-reserve them.
+    bool    save_load_notify_pending(u64 netid) const;
 
     // PeerDb world seam — THE single (re)load point. Clears PeerDb, re-reads
     // the .xrr_peers sidecar (save loads only), re-binds live peer connections.
@@ -580,6 +678,16 @@ public:
     // auto-rejoin is still queued doesn't queue a second "start server".
     bool    is_auto_rejoin_pending() const   { return m_pending_auto_rejoin; }
 
+    // Peer: a fresh rejoin is between "we left the old world" and "the new one
+    // is live". A save load sends TWO LOAD_LEVELs — a bare one to evict us now,
+    // then the gear bundle once the host's world exists — and the second lands
+    // while we are already booting, where consume_pending_auto_rejoin has
+    // cleared the guard that would otherwise stop handle_load_level booting a
+    // SECOND time. Set when the rejoin is armed, cleared when the world goes
+    // live (set_game_loaded(true)) and on session teardown.
+    void    set_fresh_rejoin_in_flight(bool v) noexcept { m_fresh_rejoin_in_flight = v; }
+    bool    fresh_rejoin_in_flight()     const noexcept { return m_fresh_rejoin_in_flight; }
+
     // Peer-side: set in connect() when a new client connection handle is
     // established. Polled by main_menu:Update to raise the "Connecting..."
     // dialog uniformly for manual-IP and Steam-overlay joins.
@@ -608,7 +716,6 @@ public:
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
-    u16     player_dummy_client_id_from_host(u32 host_id) const { return m_dummies.client_id_from_host(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }
@@ -748,8 +855,15 @@ private:
     // new level goes live.
     bool                m_level_change_in_flight{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
+    // Save-load LOAD_LEVELs waiting for the target world's generator to exist.
+    // Filled by on_host_save_load, drained by flush_pending_save_load_notify at
+    // the xrr_on_alife_load seam. Cleared before every early return in
+    // on_host_save_load so a load that reaches no seam cannot replay a stale
+    // placement into the next world.
+    xr_vector<PendingSaveLoadNotify> m_pending_save_load_notify;
 
     XrrPendingJoin      m_pending_join;
+    bool                m_join_died{ false };
     XrrPendingRestore   m_pending_restore;
     xr_string           m_pending_faction;
     u8                  m_host_eco_tier{ 1 };
@@ -762,6 +876,8 @@ private:
 
     // Peer-side level-transition load-screen hold. See set_pending_world_sync.
     bool                m_pending_world_sync{ false };
+    // See set_fresh_rejoin_in_flight.
+    bool                m_fresh_rejoin_in_flight{ false };
     bool                m_join_bulk_received{ false };
 
     // MCM auto-host config, mirrored from Lua via set_host_auto_config() (pushed
@@ -798,6 +914,9 @@ private:
 public:
     void                mark_join_complete() noexcept { m_join_complete = true; }
 private:
+    // Wave 5 stage 3 — the host actor's peer-facing id. 0 = not minted yet for
+    // this world entry. See host_actor_wire_id().
+    u16                 m_host_actor_wire_id{ 0 };
     bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
     bool                m_show_marks{ true };      // PDA "green_location" spot per peer, MCM-driven
     bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
@@ -838,7 +957,7 @@ public:
     // xrr_player_sync.h. Owned here so reset is tied to session lifecycle (end_session).
     XrrPlayerSyncState m_player_sync;
 
-    // Peer-side rate cap for INV_ITEM_OP condition mutates, keyed by item id
+    // Peer-side rate cap for ITEM_INTENT condition mutates, keyed by item id
     // (see xrr_on_item_condition_set in xrr_net_manager_send.cpp). Member — not
     // function-static — so end_session clears it: a recycled id must not inherit
     // the old session's baseline (suppressed sends + unbounded growth).
@@ -902,17 +1021,18 @@ private:
     XrrPlayerDummyRegistry   m_dummies;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    void queue_npc_inventory(u32 sync_uid, xr_vector<u8> payload)
+    void queue_npc_inventory(u32 host_id, xr_vector<XrrItemSnapshot> items,
+                             u32 money, xr_string cfg, bool stock)
     {
-        m_npc_inv_queue.queue(sync_uid, std::move(payload));
+        m_npc_inv_queue.queue(host_id, std::move(items), money, std::move(cfg), stock);
     }
-    // True while an inventory snapshot for this NPC (keyed by never-recycled sync-uid)
-    // is still queued. The mirror weapon arm waits on this so a join NPC equips the
-    // snapshot's weapon instead of fallback-spawning a duplicate.
-    bool npc_inventory_pending(u32 sync_uid) const
-    {
-        return m_npc_inv_queue.has_pending(sync_uid);
-    }
+    // True while an inventory snapshot for this NPC is still queued. The mirror
+    // weapon arm waits on this so a join NPC equips the snapshot's weapon instead
+    // of fallback-spawning a duplicate.
+    bool npc_inventory_pending(u16 id) const { return m_npc_inv_queue.has_pending(id); }
+    // The host-authoritative despawn edge invalidates anything still addressed to
+    // this id — the ordering that makes the queue safe without a separate key.
+    void drop_npc_inventory(u16 id) { m_npc_inv_queue.drop(id); }
 private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).
@@ -958,7 +1078,6 @@ private:
     void drain_pending_disconnects(lua_State* L);
     void drain_pending_accepts();
     void pull_inbound_messages();
-    void destroy_session_mirrors();
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
