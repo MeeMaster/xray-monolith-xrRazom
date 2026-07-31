@@ -116,6 +116,10 @@ function apply()
         local result = { [sec] = (cnt > 0) and math.ceil(tot_con / cnt) or 100 }
         for i = 1, #self.parts do result[self.parts[i].sec] = self.parts[i].con end
         item_parts.set_parts_con(id, result)
+        -- The table just changed; say so. The set_condition above is not a
+        -- reliable trigger for it — a one-part swap can leave the average
+        -- unchanged, which the condition channel's rate cap drops.
+        XrrPlayers():ResyncItemParts(id)
 
         actor_effects.play_item_fx("craft_dummy")
         self:Close()

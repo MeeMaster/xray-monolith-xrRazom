@@ -1746,7 +1746,7 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 struct XrrPendingPartsResync { u16 item_id; u32 ready_at_ms; };
 static xr_vector<XrrPendingPartsResync> s_pending_parts_resync;
 
-static void xrr_enqueue_parts_resync(u16 item_id)
+void xrr_enqueue_parts_resync(u16 item_id)
 {
     const u32 ready = Device.dwTimeGlobal + 100;   // a later frame, after set_parts_con
     for (auto& e : s_pending_parts_resync)
@@ -1800,8 +1800,8 @@ void xrr_tick_pending_parts_resync()
 // hit the discrete path every few seconds. Apply a per-item rate-cap so only
 // meaningful jumps (>= 1%) reach the wire — workshop / degrade writes propagate,
 // battery drift catches up gradually. A discrete write that clears the cap also
-// schedules a deferred parts resync (the only path that can rewrite the per-part
-// table); the 1% gate keeps sub-threshold battery drain from enqueuing every tick.
+// schedules a deferred parts resync; the repair seam queues one directly, since a
+// single-part swap can rewrite the table without moving the average past the cap.
 
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
@@ -1828,8 +1828,10 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
     else
         mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
 
-    // Workshop/field repair may also have rewritten the per-part table — resync it
-    // a frame later, once item_parts.set_parts_con has run.
+    // Kept for the writes that DO move the condition. It is not sufficient on its
+    // own — a one-part swap can leave the average unchanged and never get here —
+    // so item_parts.set_parts_con queues the table itself (xrr_enqueue_parts_resync
+    // via the Lua binding). Both coalesce onto one entry per item.
     if (discrete)
         xrr_enqueue_parts_resync(item_id);
 }

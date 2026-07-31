@@ -216,6 +216,17 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { M()->emit_join_sync_to(xrr_str_to_u64(peer_netid_str)); }
 
+// Called right after item_parts.set_parts_con — the one seam that rewrites an
+// item's per-part condition table. The condition write next to it is not a
+// reliable trigger: swapping one part of five can leave the averaged condition
+// unchanged, which is below the condition channel's rate cap, and the table then
+// never reaches the host's PeerDb.
+static void lua_players_resync_item_parts(XrrPlayersFacade*, u32 item_id)
+{
+    if (item_id <= 0xFFFFu)
+        xrr_enqueue_parts_resync(static_cast<u16>(item_id));
+}
+
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
 
@@ -1076,6 +1087,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
+            .def("ResyncItemParts",              &lua_players_resync_item_parts)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)

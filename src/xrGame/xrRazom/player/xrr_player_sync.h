@@ -189,6 +189,11 @@ void xrr_player_inventory_tick(XrrNetManager* mgr);
 // xrr_net_manager_send.cpp; no-op on host / outside a session.
 void xrr_tick_pending_parts_resync();
 
+// Queue one item's parts (se_object) table for the resync above. Called from the
+// Lua seam that actually rewrites it — item_parts.set_parts_con — so a repair
+// that leaves the averaged condition unchanged still ships its table.
+void xrr_enqueue_parts_resync(u16 item_id);
+
 // Peer-side: force-send full inventory to host immediately.
 void xrr_player_inventory_send_now(XrrNetManager* mgr);
 

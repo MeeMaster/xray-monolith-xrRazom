@@ -3,6 +3,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_container_sync.h"   // xrr_force_destroy_object (no-CSE orphan fallback)
 #include "xrr_mirror_map.h"       // xrr_diag_note_released_id (XRR_DIAG tap)
+#include "../core/xrr_engine_bridge.h"  // xrr_on_alife_actor_item_release
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -83,6 +84,21 @@ void xrr_release_entity(u16 id)
             CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
             if (ao && ao->m_bOnline && g_pGameLevel)
             {
+                // The peer's actor-owned REMOVE has to leave HERE, with ID_Parent
+                // still intact. The dispatch below rejects the item from its holder
+                // before Process_event_destroy reaches CALifeSimulatorBase::release,
+                // so that seam's copy of this hook always reads 0xFFFF and refuses
+                // (alife_simulator_script.cpp says as much). The Lua binding used to
+                // be the early catch, but _G.alife_release routes an in-session
+                // release through this function instead, which left the peer's
+                // workshop/cooking/disassembly consumption unreported: the item died
+                // locally and came back on the next PeerDb restore.
+                // Peer only — the host's copy of this fact is broadcast by
+                // xrr_on_world_item_destroy, which Process_event_destroy calls with
+                // the parent it captured before the reject.
+                if (!xrr_is_host())
+                    xrr_on_alife_actor_item_release(id, se->ID_Parent);
+
                 // Online: route through the engine event pipeline so the CObject
                 // is destroyed too (children-first via GE_OWNERSHIP_REJECT), and
                 // the id is freed only once nothing references it.
