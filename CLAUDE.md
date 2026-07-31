@@ -16,9 +16,9 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 ## How to work here
 
-**Think before coding.** State assumptions explicitly; if uncertain, ask. If multiple interpretations exist, present them — don't silently pick one. If a simpler approach exists, say so and push back when warranted. Don't hide confusion — name what's unclear and stop.
+**Push back.** If a simpler approach exists, say so. Disagreeing with the ask, out loud, before building it is wanted here. (Routine ambiguity: decide it and state the assumption — the harness already covers when to ask.)
 
-**Simplicity first.** Minimum code that solves the problem, nothing speculative — no unrequested features, no abstractions for single-use code, no "flexibility" nobody asked for, no error handling for impossible cases. If 200 lines could be 50, rewrite it. Ask: "would a senior engineer call this overcomplicated?" — if yes, simplify. This is *align with vanilla*, turned on your own code.
+**Simplicity first.** Minimum code that solves the problem, nothing speculative — no unrequested features, no abstractions for single-use code, no "flexibility" nobody asked for, no error handling for impossible cases. If 200 lines could be 50, rewrite it. This is *align with vanilla*, turned on your own code.
 
 ---
 
@@ -124,7 +124,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 
 **`XrrMsgType`** (enum class, u8) is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h`. The enum is grouped into logical sections and numbered contiguously (no gaps) — append a new type at the **end of its matching section**.
 
-> **Don't cache slot numbers or the protocol version in this file.** The next-free `XrrMsgType` slot is canonical **only** in `xrr_net_rpc.h`; `XRR_PROTOCOL_VERSION` is canonical in `xrr_net_handshake.cpp`. Both are also tracked in MEMORY.md. They move nearly every feature — read them at the source, never hard-code them here.
+> **Don't cache slot numbers or the protocol version.** The next-free `XrrMsgType` slot is canonical **only** in `xrr_net_rpc.h`; `XRR_PROTOCOL_VERSION` only in `xrr_net_handshake.cpp`. They move nearly every feature — read them at the source. (A deliberately-stale convenience copy lives in the `reference-wire-slots-and-proto` memory; it is not authoritative.)
 
 **Reuse before minting a slot:**
 
