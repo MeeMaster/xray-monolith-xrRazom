@@ -159,17 +159,6 @@ namespace idspace
     // session until the host's lease window collapsed into starvation.
     void peer_capture_frontier(const char* tag = "peer world-ready");
 
-    // ── Wave 6 stage 0 (A5): id-draw attribution window ─────────────────────
-    // While armed, every xrr_lease_draw() logs the id it handed out under `tag` —
-    // used to attribute an extra, otherwise-silent lease draw to its call site
-    // somewhere in the avatar spawn path (the pool pops from the back, so the
-    // extra id is always the very next draw after the expected one).
-    //
-    // Nesting is not supported and not needed — the arm sites are single
-    // statements on the main tick. Line-capped; the count is always reported.
-    void peer_begin_draw_trace(const char* tag);
-    void peer_end_draw_trace();
-
 }
 }
 

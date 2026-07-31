@@ -3,7 +3,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../core/xrr_id_space.h"      // draw trace + host_mint_possession_id (W5 s3)
+#include "../core/xrr_id_space.h"      // host_mint_possession_id (W5 s3)
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
@@ -488,12 +488,6 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     pcstr proxy_section = proxy_section_for_faction(faction);
 
-    // id-draw attribution, twin of the peer-side arming in xrr_mirror_spawn's
-    // avatar branch. Expected to report zero here — the lease pool and the
-    // fresh-mint census are both peer-only, so a nonzero count here means a
-    // host-side draw where none should occur.
-    xrr::idspace::peer_begin_draw_trace("host-spawn_peer_proxy");
-
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos);
     lvid = ai().level_graph().vertex_id(pos);
@@ -522,7 +516,6 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
                                          bounded ? want : u16(-1));
     if (!se)
     {
-        xrr::idspace::peer_end_draw_trace();
         Msg("![xrRazom][Server] spawn_peer_proxy: alife create failed for peer %llu", peer_netid);
         return;
     }
@@ -594,8 +587,6 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // same frame, so the CObject exists before the next RPC dispatch.
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         alife->switch_online(dyn);
-
-    xrr::idspace::peer_end_draw_trace();   // draw-trace window closes after switch_online
 
     // Proxies are re-synced from the peer on every level — never persist one into
     // a host save. Clearing flCanSave (after switch_online, so it's save-path only,

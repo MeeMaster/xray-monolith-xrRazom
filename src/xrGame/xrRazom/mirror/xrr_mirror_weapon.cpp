@@ -7,7 +7,6 @@
 #include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_possession.h"      // xrr_avatar_gear_pending (Wave 2 Stage 1)
-#include "../core/xrr_id_space.h"        // peer_begin/end_draw_trace (Wave 6 stage 0, A5)
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -241,16 +240,11 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     u32            lvid = owner->ai_location().level_vertex_id();
     u16            gvid = owner->ai_location().game_vertex_id();
 
-    // Wave 6 stage 0 (A5), third arm site: traces every id this fallback spawn
-    // draws so lease-grant collisions can be attributed to their source.
-    xrr::idspace::peer_begin_draw_trace("mirror-weapon-fallback");
-
     // Baked spawn — same online-parent packet dance as before, plus the snapshot
     // fields written to the CSE, so the weapon materialises AND persists
     // fully-formed. The old naked spawn left the CSE at section defaults: a
     // weapon looted off a dead avatar reverted to naked on the host's save-load.
     CSE_Abstract* se = xrr_spawn_item_with_snapshot(a, snap, pos, lvid, gvid, client_id);
-    xrr::idspace::peer_end_draw_trace();
     if (!se)
     {
         Msg("![xrRazom][Client] mirror weapon fallback spawn(%s) failed for client=%u",

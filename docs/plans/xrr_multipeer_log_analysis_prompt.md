@@ -67,8 +67,9 @@ given a real inventory: M item(s), K not materialised`, and at session end
 adopt_fail=` and `reconcile_trader: … kept= destroyed= spawned= fuzzy=
 adopt_fail= slotted=`.
 
-**Anomalies (proto 64)** — `[AnomalySync] PEER dyn SPAWN section=S host_id=N
-local_id=M enabled=E`; `local_id` must equal `host_id`.
+**Anomalies (proto 64)** — `[AnomalySync] PEER dyn SPAWN` now logs only the
+failure (`ADOPT FALLBACK`, alarm 12); a successful adoption is silent, so the
+pass condition is the absence of the line, not `local_id == host_id` on it.
 
 ## Alarms that must NEVER be ignored
 

@@ -271,9 +271,12 @@ local function on_dyn_anomaly(host_id, section, x, y, z, lvid, gvid, enabled)
     dyn_host_to_local[host_id] = local_id
     adopt_dyn_state(local_id, enabled)
 
-    printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s host_id=%s local_id=%s enabled=%s%s",
-        section, host_id, local_id, enabled,
-        (local_id == host_id) and "" or " (ADOPT FALLBACK — identity not shared)")
+    -- Only the failure is worth a line: a level load spawns hundreds of these
+    -- and the id being the host's is the ordinary outcome.
+    if local_id ~= host_id then
+        printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s host_id=%s local_id=%s enabled=%s (ADOPT FALLBACK — identity not shared)",
+            section, host_id, local_id, enabled)
+    end
 end
 
 -- ============================================================

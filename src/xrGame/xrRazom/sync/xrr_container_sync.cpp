@@ -870,55 +870,33 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
 
 namespace {
 
-// ── XRR_DIAG — TEMPORARY Stage 3 diagnostics ────────────────────────────────
-// Distinguishes which filter drops a peer item from the census (the
-// box-2011 CTD class: a dropped item is neither matched nor released, so a
-// duplicate gets spawned). Volume-capped: a join sweep reconciles a stash
-// from empty and must not print one line per item.
-// REMOVE once the class is identified — and NOT in the same build as the fix.
+// Volume cap for the surplus/unmatched diagnostics below: a join sweep
+// reconciles a stash from empty and must not print one line per item.
 constexpr u32 XRR_DIAG_MAX_LINES = 24;
 
-struct CensusSkip { u16 id; const char* why; u16 parent; };
-
-// The container's live in-census item ids, plus (diagnostics) everything the
-// container lists that did NOT qualify, with the reason. The three reasons are
-// the whole question: `no-object` and `not-an-item` are the pre-existing
-// filter, `no-cse` / `other-parent` are the Stage 3 one (deferred-state seam
-// #5 — the client-side list lags a frame behind a transfer, and Stage 3
-// transfers instead of destroying).
+// The container's live in-census item ids. Two filters: the entry must BE an
+// item, and its server entity must still call this container its parent — the
+// client-side list keeps naming an entry for a frame after a transfer moved it
+// (deferred-state seam #5 — Stage 3 transfers instead of destroying).
 // Npc kind: census is m_all (matching must see slotted items — a stock item
 // the host holds in its ruck can legitimately sit auto-placed in the mirror's
 // slot), ruck_out collects the subset the release scope owns. The IsInvalid
 // skip mirrors the old trade census exactly.
 void collect_peer_item_ids(CObject* cont_obj, XrrSnapKind kind, u16 cont_id,
-                           xr_vector<u16>& out, xr_vector<CensusSkip>& skipped,
-                           xr_set<u16>& ruck_out)
+                           xr_vector<u16>& out, xr_set<u16>& ruck_out)
 {
     auto qualify = [&](u16 id, CObject* obj) -> bool
     {
         CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
         if (!itm)
-        {
-            skipped.push_back({ id, obj ? "not-an-item" : "no-object", u16(-1) });
             return false;
-        }
         // xrr_server_entity, not the alife registry: a live NPC-bolt copy is a
         // real CSE child of the corpse with no registry entry, and the
         // registry-only census made it invisible — so every contents delivery
         // re-spawned the host's bolt next to it (see §7.15). The census must
         // speak the same lookup language as the resolvers it feeds pass 1 with.
         CSE_Abstract* se = xrr_server_entity(id);
-        if (!se)
-        {
-            skipped.push_back({ id, "no-cse", u16(-1) });
-            return false;
-        }
-        if (se->ID_Parent != cont_id)
-        {
-            skipped.push_back({ id, "other-parent", se->ID_Parent });
-            return false;
-        }
-        return true;
+        return se && se->ID_Parent == cont_id;
     };
 
     if (kind == XrrSnapKind::Box)
@@ -983,47 +961,9 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     }
 
     // --- Build the peer index, keyed by local item id ---
-    xr_vector<u16>         peer_ids;
-    xr_vector<CensusSkip>  skipped;      // XRR_DIAG
-    xr_set<u16>            ruck_ids;     // Npc only: the subset the release scope owns
-    collect_peer_item_ids(cont_obj, kind, local_id, peer_ids, skipped, ruck_ids);
-
-    // XRR_DIAG: what the container LISTS vs what the server entity says it
-    // holds vs what qualified. A divergence between `listed` and `cse_children`
-    // is a stale client-side list; a non-empty `skipped` names the class that
-    // is going missing.
-    {
-        u32 listed = 0, cse_kids = 0;
-        if (is_owner)
-        {
-            if (CInventoryOwner* o = smart_cast<CInventoryOwner*>(cont_obj))
-                listed = static_cast<u32>(o->inventory().m_all.size());
-        }
-        else if (CInventoryBox* b = smart_cast<CInventoryBox*>(cont_obj))
-            listed = static_cast<u32>(b->m_items.size());
-
-        const CALifeSimulator* al = ai().get_alife();
-        if (CSE_Abstract* cse = al ? al->objects().object(local_id, true) : nullptr)
-            cse_kids = static_cast<u32>(cse->children.size());
-
-        Msg("[xrRazom][diag] census id=%u kind=%u: listed=%u cse_children=%u qualified=%u "
-            "skipped=%u host_sent=%u", local_id, static_cast<u8>(kind), listed, cse_kids,
-            static_cast<u32>(peer_ids.size()), static_cast<u32>(skipped.size()),
-            static_cast<u32>(host_items.size()));
-
-        u32 n = 0;
-        for (const CensusSkip& s : skipped)
-        {
-            if (n++ >= XRR_DIAG_MAX_LINES)
-            {
-                Msg("[xrRazom][diag]   (+%u more skipped)",
-                    static_cast<u32>(skipped.size()) - XRR_DIAG_MAX_LINES);
-                break;
-            }
-            Msg("[xrRazom][diag]   skip id=%u why=%-12s parent=%u sec=%s",
-                s.id, s.why, s.parent, section_of(s.id));
-        }
-    }
+    xr_vector<u16>  peer_ids;
+    xr_set<u16>     ruck_ids;     // Npc only: the subset the release scope owns
+    collect_peer_item_ids(cont_obj, kind, local_id, peer_ids, ruck_ids);
 
     // In-flight spawns for this container (queued by a previous reconcile /
     // delta PUT, not yet attached to m_items) count as present — otherwise two
@@ -1236,13 +1176,12 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         // the SE, not that cache.
         if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // XRR_DIAG: the last lines before the box-2011 CTD are these spawns, so
-        // they identify which entity's arrival preceded the crash. Capped —
-        // a from-empty join sweep runs this once per item in the stash.
-        if (spawned <= XRR_DIAG_MAX_LINES || (adopt != u16(-1) && se->ID != adopt))
-            Msg("[xrRazom][diag]   spawn #%u sec=%s host_id=%u adopt=%u -> got=%u into=%u",
-                spawned, s->section.c_str(), s->item_id, adopt,
-                static_cast<u32>(se->ID), local_id);
+        // The probe said this id was free and the spawn took a different one:
+        // the item is in the container but nameless to the host, and no counter
+        // upstream records that (adopt_fail only sees a REFUSED probe).
+        if (adopt != u16(-1) && se->ID != adopt)
+            Msg("![xrRazom] reconcile_set: adopt %u granted but spawn took %u (sec=%s into=%u)",
+                adopt, static_cast<u32>(se->ID), s->section.c_str(), local_id);
         xrr_defer_item_props(se->ID, std::move(*s), local_id);
     }
 

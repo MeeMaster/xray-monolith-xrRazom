@@ -854,6 +854,41 @@ the mutant fight plus the corpse drag: nine of the fourteen narrowed fields live
 on `MONSTER_ABILITY_EFFECT` / `MONSTER_CONTROL_EDGE` / `TELE_GRAB` / `CORPSE_*`,
 and those are the paths four previous gates in this wave never exercised.
 
+#### 5.6d The rest of the wave instrumentation goes (2026-08-01)
+
+Same instruction as §5.6c, one commit later: the wave is closed, so the
+instruments whose only remaining output is *"the normal thing happened"* go with
+it. **55% of the peer-side `[xrRazom]` log volume**, measured by replaying the
+§5.6b gate logs through the removal set (peer 1: 6518 → 2955 lines; peer 2:
+6647 → 2941; host 2262 → 2131 — the host ran few of these).
+
+| Removed | Volume in the 5.6b gate | Why it can go |
+| --- | --- | --- |
+| `peer_begin_draw_trace` / `peer_end_draw_trace` + all 8 arm sites (`xrr_mirror_spawn`, `xrr_mirror_weapon`, `xrr_peer_proxy`) and the MINT-SITE tap inside `xrr_note_fresh_id_mint` | 404 window lines + 385 MINT-SITE lines per peer | Its A5 question is answered and recorded (§5.6b: `npc-mirror-spawn` **159 windows, every one 0 draws**; `avatar-mirror-spawn` 2 draws each, *by design*, wave 6 §1060). An armed window that only ever confirms the design is not an instrument. |
+| Per-mint census lines (`[mint] #N id= section=`, `[mint] running total:`) | 461 per peer | The census itself **stays** — `dump_mint_stats` still prints the sorted section table at every segment reset and at session end. Only the per-event chatter goes; the aggregate was always the answer. |
+| Container `[diag] census id=` + its `skip id=` detail, `CensusSkip` | 261 per peer | Its own comment said *REMOVE once the class is identified*. The class was identified, and `skipped` measured **0 across every line of three gate logs**. |
+| Container `[diag] spawn #N …` | ≈500 per peer | Replaced by the one case it could report that nothing else does: `adopt` granted but the spawn took a different id, now a `!` line. `adopt_fail` only counts a *refused* probe, so that gap was real. |
+| `[Client] MirrorSetup done: client=N` | 333 per peer | Says nothing the `MirrorSpawn host=N → client=N` line above it did not. |
+| `[se-data] applied N/N keys to item id=` | 426 per peer / 115 host | Full success is the norm and a partial apply is already logged loudly by `xrr_lua_pcall`. |
+| `[AnomalySync] PEER dyn SPAWN` success half | ≈340 per peer | Kept as **failure-only** — the `ADOPT FALLBACK` suffix is alarm 12 and stays. The gate condition flips from "`local_id == host_id` on all 340" to "the line is absent", which is the stronger reading. `xrr_multipeer_log_analysis_prompt.md` §Anomalies updated to match. |
+
+**Kept, deliberately**, and re-verified present after the removal: every `!`
+alert, `WORLD-BUILD DIVERGENT`, `ADOPT-OVER-RELEASED` (capped at 4 + census —
+it fired **12 times with a 148-adoption census** in the 5.6b gate, i.e. it is a
+live tripwire, not a settled one), `lease pool DRY` / starved-mint reporting,
+`xrr_adopt_host_id`'s fallback log, `log_high_water` + the static census (twice
+per host session), `MirrorSpawn host=N → client=N` (the wave's primary record),
+and `reconcile_set`'s counter line. The capped per-world-entry `[diag]` censuses
+in `xrr_world_items.cpp` (peer-destroy, item-creation, item-state,
+worlditem-link) also stay: each is line-capped with a summary, and none
+exceeded 70 lines in a gate.
+
+**Not removed, worth naming:** `recv_container_snapshot` (261/peer) duplicates
+the `kind`/`id` of the `reconcile_set` line that immediately follows it and adds
+only `flags`. It is now the top remaining line on a peer. Left alone because it
+is a protocol receipt rather than wave instrumentation — cut it if the flags
+field stops earning its place.
+
 #### 5.6c The occupancy probe is retired (2026-07-31) — the wave is closed
 
 Announced rather than allowed to vanish, per §5.6's own instruction. The stage 0

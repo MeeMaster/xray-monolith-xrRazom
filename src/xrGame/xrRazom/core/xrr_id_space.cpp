@@ -146,11 +146,6 @@ namespace
     u32 s_mint_total = 0;
     std::unordered_map<std::string, u32> s_mint_by_section;
 
-    // Individually log the first few mints (they show ordering/context), then
-    // sample so a busy join drain cannot flood the log.
-    constexpr u32 MINT_LOG_EACH_FIRST = 32;
-    constexpr u32 MINT_LOG_EVERY      = 100;
-
     // Pre-grant mints in the current segment. A peer that mints before its
     // lease has arrived draws from its OWN generator, which starts at its
     // bootstrap tail — precisely the block window the host reserves peer-gear
@@ -161,15 +156,6 @@ namespace
     bool s_last_draw_pregrant       = false;
     u32  s_pregrant_mints           = 0;
     u32  s_pregrant_above_frontier  = 0;
-
-    // Wave 6 stage 0 (A5): id-draw attribution window. See the header for the
-    // finding this exists to attribute. Read by BOTH allocation paths — the
-    // lease draw and the vanilla fresh mint — so an unattributed id inside the
-    // window is caught whichever generator produced it.
-    const char* s_draw_trace_tag       = nullptr;
-    u32         s_draw_trace_count     = 0;
-    u32         s_draw_trace_mints     = 0;
-    constexpr u32 DRAW_TRACE_MAX_LINES = 8;
 
     // Defined below the Wave 1 block — needs the pool + frontier state.
     void note_pregrant_mint(u16 id);
@@ -226,27 +212,6 @@ void xrr_note_fresh_id_mint(u16 id, const char* section)
     ++s_mint_total;
     s_mint_by_section[section ? section : "<null>"]++;
     note_pregrant_mint(id);
-
-    // A5: the MINT SITE's view of the id, whichever generator produced it.
-    //
-    // Deliberately NOT labelled "fresh mint": this also fires for pool draws,
-    // not just fresh mints, so that label would misread as lease-pool
-    // starvation. Its value is the SECTION — the draw itself carries only a
-    // number. Keep the section; do not re-imply a fresh mint.
-    if (s_draw_trace_tag)
-    {
-        if (s_draw_trace_mints < DRAW_TRACE_MAX_LINES)
-            Msg("[xrRazom][idspace] draw-trace(%s) MINT-SITE #%u: id=%u section=%s",
-                s_draw_trace_tag, s_draw_trace_mints + 1, u32(id),
-                section ? section : "<null>");
-        ++s_draw_trace_mints;
-    }
-
-    if (s_mint_total <= MINT_LOG_EACH_FIRST)
-        Msg("[xrRazom][idspace][mint] #%u id=%u section=%s",
-            s_mint_total, u32(id), section ? section : "<null>");
-    else if (0 == (s_mint_total % MINT_LOG_EVERY))
-        Msg("[xrRazom][idspace][mint] running total: %u", s_mint_total);
 }
 
 // ── Wave 1: host-leased ID pool (§3.3.4) ─────────────────────────────────────
@@ -729,29 +694,6 @@ void xrr::idspace::peer_capture_frontier(const char* tag)
         tag, s_frontier_block, s_frontier_block * srv->xrr_id_block_size());
 }
 
-// ── Wave 6 stage 0 (A5): id-draw attribution window ──────────────────────────
-
-void xrr::idspace::peer_begin_draw_trace(const char* tag)
-{
-    s_draw_trace_tag   = tag;
-    s_draw_trace_count = 0;
-    s_draw_trace_mints = 0;
-}
-
-void xrr::idspace::peer_end_draw_trace()
-{
-    // Report even when the window drew NOTHING: "the avatar spawn drew 0 ids"
-    // is a real answer (it would mean the neighbouring id is drawn somewhere
-    // else entirely), and a silent window is exactly the failure mode this whole
-    // stage exists to remove.
-    if (s_draw_trace_tag)
-        Msg("[xrRazom][idspace] draw-trace(%s): %u lease draw(s), %u mint-site id(s) in this window",
-            s_draw_trace_tag, s_draw_trace_count, s_draw_trace_mints);
-    s_draw_trace_tag   = nullptr;
-    s_draw_trace_count = 0;
-    s_draw_trace_mints = 0;
-}
-
 u16 xrr_lease_draw()
 {
     if (!xrr_is_peer_session())
@@ -783,12 +725,6 @@ u16 xrr_lease_draw()
     s_last_draw_pregrant = false;
     const u16 id = s_peer_pool.back();
     s_peer_pool.pop_back();
-
-    if (s_draw_trace_tag && s_draw_trace_count < DRAW_TRACE_MAX_LINES)
-        Msg("[xrRazom][idspace] draw-trace(%s) #%u: id=%u (pool now %u)",
-            s_draw_trace_tag, s_draw_trace_count + 1, u32(id), (u32)s_peer_pool.size());
-    if (s_draw_trace_tag)
-        ++s_draw_trace_count;
 
     if (!s_peer_refill_in_flight && s_peer_pool.size() < REFILL_AT && mgr)
     {

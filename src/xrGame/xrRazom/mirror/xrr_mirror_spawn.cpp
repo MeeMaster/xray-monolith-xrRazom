@@ -29,7 +29,6 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_grenade_link.h"
-#include "../core/xrr_id_space.h"      // draw trace (W6 s0)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -135,18 +134,10 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // plus a loud line naming the occupant.
             const u16 adopt = xrr_adopt_host_id(entry.host_id, entry.section.c_str());
 
-            // Wave 6 stage 0 (A5): tag id draws by spawn class (avatar vs NPC
-            // mirror) so lease-grant collisions can be attributed to their source.
-            // An adopted mirror draws NOTHING here — that is the stage 2 signal.
-            xrr::idspace::peer_begin_draw_trace(entry.planner_state == 254
-                                                    ? "avatar-mirror-spawn"
-                                                    : "npc-mirror-spawn");
-
             Fvector pos{ entry.x, entry.y, entry.z };
             CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
             if (!se)
             {
-                xrr::idspace::peer_end_draw_trace();
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
                 return true;
             }
@@ -244,11 +235,6 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                     dyn->can_switch_online(false);
                 }
             }
-
-            // A5 window closes here, after switch_online: switch_online only
-            // QUEUES the client object (deferred-state seam #1), so closing
-            // before it would hide any draw made by that queued processing.
-            xrr::idspace::peer_end_draw_trace();
 
             // Push setup entry for deferred CObject work
             PendingMirrorSetup setup;
@@ -525,7 +511,6 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // No-op for proxies/monsters (the host only caches stalker NPC goodwill).
             apply_actor_goodwill(entry.client_id);
 
-            Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);
             return true;
         });
 
