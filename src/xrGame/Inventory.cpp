@@ -927,30 +927,6 @@ void CInventory::UpdateDropItem(PIItem pIItem)
 		pIItem->SetDropManual(FALSE);
 		pIItem->DenyTrade();
 
-		// xrRazom: diagnostic instrumentation, see docs/plans/xrr_wave6_reparent_verb.md §7.2.
-		static u32 xrr_dm_lines = 0;
-		if (xrr_is_peer_session() && xrr_dm_lines < 60)
-		{
-			if (CGameObject* owner_go = smart_cast<CGameObject*>(m_pOwner))
-			{
-				const u16   owner_id = static_cast<u16>(owner_go->ID());
-				CObject*    me       = g_pGameLevel ? Level().CurrentEntity() : nullptr;
-				const bool  is_me    = me && static_cast<u16>(me->ID()) == owner_id;
-				if (!is_me)
-				{
-					++xrr_dm_lines;
-					const CEntityAlive* ea = smart_cast<const CEntityAlive*>(owner_go);
-					Msg("[xrRazom][diag] dropmanual detach: item=%u sec=%s owner=%u alive=%d "
-					    "mirror=%d corpse=%d - the GE_OWNERSHIP_REJECT the peer-destroy queue "
-					    "records as cause=external",
-					    u32(pIItem->object().ID()), pIItem->object().cNameSect().c_str(),
-					    u32(owner_id), (ea && ea->g_Alive()) ? 1 : 0,
-					    xrr_is_mirror_npc(owner_id) ? 1 : 0,
-					    xrr_is_mirror_corpse(owner_id) ? 1 : 0);
-				}
-			}
-		}
-
 		// xrRazom: a DropManual item normally still has its owner as H_Parent.
 		// xrRazom's trade/container detach-before-destroy NULLs the parent on
 		// items it is about to GE_DESTROY (so a rapid same-section burst can't

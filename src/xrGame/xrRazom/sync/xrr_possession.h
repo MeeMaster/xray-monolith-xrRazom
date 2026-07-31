@@ -229,8 +229,10 @@ void xrr_drop_all_gear_reservations();
 // anyway pushes unallocated ids into the block free lists, and vfFreeID's
 // bounds VERIFY compiles out in release: past tBlockSize the write runs off the
 // end of the block's id array and corrupts the heap. Exactly the hazard
-// host_drop_lease_records() exists for on the Wave 1 lease side, and called
-// from the same seam (xrr_on_alife_load).
+// host_reserve_lease_records_after_load() avoids on the Wave 1 lease side, from
+// the same seam (xrr_on_alife_load) — that one folds this forget-without-freeing
+// and the re-take below (xrr_reserve_gear_ids_at_alife_load) into one pass over
+// the lease records.
 // The id↔item records are KEPT: they are what the transition-continuity rule
 // re-reserves from on the next CLIENT_READY.
 void xrr_forget_gear_reservations();

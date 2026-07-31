@@ -5,7 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
-#include "../core/xrr_id_space.h"     // host_drop_lease_records (Wave 1)
+#include "../core/xrr_id_space.h"     // host_reserve_lease_records_after_load (Wave 1)
 #include "../sync/xrr_possession.h"   // xrr_forget_gear_reservations (Wave 2 Stage 1)
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "xrr_mirror_lean.h"

@@ -396,6 +396,19 @@ void xrr::idspace::host_refill_lease(u64 netid, u32 count)
         Msg("![xrRazom][idspace] lease refill from peer %llu with no lease record — ignored", netid);
         return;
     }
+    // `count` is the peer's claim, and a wire-carried u16 at that. A correct
+    // peer asks for LEASE_INITIAL minus what its pool still holds, so this
+    // never binds in practice — it bounds one absurd request. Deliberately NOT
+    // measured against lease.ids.size(): that is what the host has GRANTED and
+    // not yet seen promoted, while the peer's pool counts what it has not yet
+    // DRAWN, and most drawn ids never promote — so the two diverge by design
+    // and a "room left in the lease" clamp would strangle ordinary refills.
+    if (count > LEASE_INITIAL)
+    {
+        Msg("![xrRazom][idspace] lease refill: peer %llu asked for %u — clamped to %u",
+            netid, count, LEASE_INITIAL);
+        count = LEASE_INITIAL;
+    }
     host_mint_into_lease(netid, it->second, count);
 }
 
@@ -568,6 +581,21 @@ void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
     {
         Msg("![xrRazom][idspace] lease grant with no local server — dropped");
         return;
+    }
+
+    // A pool left over from a PREVIOUS world holds ids reserved in a generator
+    // that no longer exists. Appending to it would stamp the whole thing —
+    // stale entries included — as current-generation below, re-arming the
+    // FreeID path peer_clear_lease_pool's generation guard exists to block
+    // (vfFreeID is unchecked: freeing an unallocated id overruns the block
+    // array). Drawing from those entries is equally wrong — they are not
+    // reservations here. Forget them; never free them.
+    if (s_pool_world_gen != s_world_gen && !s_peer_pool.empty())
+    {
+        Msg("![xrRazom][idspace] lease grant into a pool from a PREVIOUS world "
+            "(gen %u != %u) — %u stale ids forgotten, not freed",
+            s_pool_world_gen, s_world_gen, (u32)s_peer_pool.size());
+        s_peer_pool.clear();
     }
 
     u32 accepted = 0;

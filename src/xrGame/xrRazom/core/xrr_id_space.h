@@ -86,7 +86,7 @@ namespace idspace
 
     // Host side: invalidate the cached bootstrap-static watermark (the cold-start
     // bound for possession mints). It describes ONE world, and a save load
-    // replaces the world — same seam as host_drop_lease_records.
+    // replaces the world — same seam as host_reserve_lease_records_after_load.
     void host_reset_static_watermark();
 
     // ── Wave 2 Stage 0: possession primitives (xrr_track_b_possession.md) ──

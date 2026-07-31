@@ -68,13 +68,15 @@ struct XrrReader
     float r_f32() { u32 bits = r_u32(); float v; memcpy(&v, &bits, 4); return v; }
     XrrStrView r_str() {
         u16 len = r_u16();
-        if (!ok || p + len > end) { ok = false; return {"", 0}; }
+        // Bound against the remaining size, never `p + len` — same reason as
+        // r_str_raw below: pointer arithmetic past the buffer can wrap.
+        if (!ok || len > size_t(end - p)) { ok = false; return {"", 0}; }
         XrrStrView sv{ reinterpret_cast<const char*>(p), len };
         p += len;
         return sv;
     }
     void r_raw(void* dst, u16 len) {
-        if (!ok || p + len > end) { ok = false; return; }
+        if (!ok || len > size_t(end - p)) { ok = false; return; }
         memcpy(dst, p, len);
         p += len;
     }
