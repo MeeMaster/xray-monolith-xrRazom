@@ -13,11 +13,9 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../player/xrr_player_manager.h"   // netid_by_conn (refill sender check)
-#include "../sync/xrr_entity_release.h"     // xrr_server_entity (occupancy probe)
 #include "xrr_buf.h"
 
 #include <algorithm>
-#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -752,148 +750,6 @@ void xrr::idspace::peer_end_draw_trace()
     s_draw_trace_tag   = nullptr;
     s_draw_trace_count = 0;
     s_draw_trace_mints = 0;
-}
-
-// ── Wave 5 stage 0: creature-mirror occupancy probe ──────────────────────────
-// See the header for what this measures and why the taxonomy — not the
-// free/taken bit — is the finding.
-
-namespace
-{
-    enum OccBucket : u8
-    {
-        OCC_FREE = 0,         // adoption would have succeeded
-        OCC_SAME_CREATURE,    // the peer's own copy of this very NPC
-        OCC_OTHER_CREATURE,   // a different creature — roster divergence
-        OCC_NON_CREATURE,     // item / static squatting the id
-        OCC_NO_ENTITY,        // bare generator reservation, no CSE behind it
-        OCC_HOST_ACTOR,       // host id 0 — the peer's own actor, structural (§3A)
-        OCC_COUNT
-    };
-
-    const char* const OCC_NAME[OCC_COUNT] = {
-        "FREE", "SAME-CREATURE", "OTHER-CREATURE", "NON-CREATURE", "NO-ENTITY", "HOST-ACTOR"
-    };
-
-    u32 s_occ_npc[OCC_COUNT]     = { 0 };
-    u32 s_occ_avatar[OCC_COUNT]  = { 0 };
-    u32 s_occ_probes             = 0;
-    // Occupants carrying m_tSpawnID != -1 — the ones a spawn-registry roster
-    // reconcile could free. Splits "the peer's world is in the way" from "the
-    // peer's runtime allocation is in the way", which need different fixes.
-    u32 s_occ_registry_occupants = 0;
-
-    // Only TAKEN probes print a line. FREE is both the expected answer and the
-    // high-volume one (a join drain runs hundreds of mirror spawns), and a
-    // diagnostic whose cost scales with the bulk operation it observes is a
-    // performance defect in that operation — the Wave 6 stage 0 lesson. The
-    // census below always reports, so an all-FREE run is still visible.
-    u32 s_occ_logged = 0;
-    constexpr u32 OCC_MAX_LINES = 16;
-
-    void dump_occupancy_census(const char* tag);
-}
-
-void xrr::idspace::peer_probe_mirror_occupancy(u32 host_id, const char* section, bool is_avatar)
-{
-    if (!xrr_is_peer_session())  return;
-    if (host_id >= u32(u16(-1))) return;
-    xrServer* srv = xrr_server();
-    if (!srv)                    return;
-
-    ++s_occ_probes;
-    const u16 id = static_cast<u16>(host_id);
-
-    CSE_Abstract* occ = nullptr;
-    OccBucket     bucket;
-    if (host_id == 0)
-        bucket = OCC_HOST_ACTOR;          // known-structural; never a roster finding
-    else if (srv->xrr_id_is_free(id))
-        bucket = OCC_FREE;
-    else if ((occ = xrr_server_entity(id)) == nullptr)
-        bucket = OCC_NO_ENTITY;
-    else if (!occ->cast_creature_abstract())
-        bucket = OCC_NON_CREATURE;
-    else
-    {
-        // shared_str::c_str() is null on an unset name — strcmp would be UB.
-        // A nameless occupant falls to OTHER-CREATURE, the conservative side:
-        // it never invents a same-NPC match the census would read as proof.
-        const char* occ_sec = occ->s_name.c_str();
-        bucket = (occ_sec && section && 0 == std::strcmp(occ_sec, section))
-                     ? OCC_SAME_CREATURE : OCC_OTHER_CREATURE;
-    }
-
-    u32* tally = is_avatar ? s_occ_avatar : s_occ_npc;
-    ++tally[bucket];
-    if (occ && occ->m_tSpawnID != ALife::_SPAWN_ID(-1))
-        ++s_occ_registry_occupants;
-
-    if (bucket == OCC_FREE)
-        return;
-
-    if (s_occ_logged > OCC_MAX_LINES)
-        return;
-    if (s_occ_logged == OCC_MAX_LINES)
-    {
-        ++s_occ_logged;   // print the cap notice exactly once
-        Msg("![xrRazom][idspace][w5] occupancy: capped at %u lines this segment — "
-            "the rest are counted only (census on dump)", OCC_MAX_LINES);
-        return;
-    }
-    ++s_occ_logged;
-
-    if (occ)
-        // spawn_id + parent are the discriminators xrr_adopt_host_id already
-        // relies on: they say WHICH world-creation path minted the squatter,
-        // which is what decides whether a roster reconcile can clear it.
-        Msg("![xrRazom][idspace][w5] mirror host=%u (%s%s) %s — occupant %s spawn_id=%d parent=%u",
-            host_id, section ? section : "?", is_avatar ? ", avatar" : "",
-            OCC_NAME[bucket], occ->s_name.c_str(),
-            occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
-            u32(occ->ID_Parent));
-    else
-        Msg("![xrRazom][idspace][w5] mirror host=%u (%s%s) %s — %s",
-            host_id, section ? section : "?", is_avatar ? ", avatar" : "",
-            OCC_NAME[bucket],
-            bucket == OCC_HOST_ACTOR
-                ? "id 0 is this peer's own actor — structural, see plan §3A"
-                : (peer_pool_holds(id) ? "IN LEASE POOL" : "not pool — mid-destroy?"));
-}
-
-namespace
-{
-void dump_occupancy_census(const char* tag)
-{
-    if (!s_occ_probes)
-        return;
-
-    Msg("[xrRazom][idspace][w5] mirror-occupancy census (%s): %u probe(s)", tag, s_occ_probes);
-    Msg("[xrRazom][idspace][w5]   NPC/monster: free=%u same-creature=%u other-creature=%u "
-        "non-creature=%u no-entity=%u host-actor=%u",
-        s_occ_npc[OCC_FREE], s_occ_npc[OCC_SAME_CREATURE], s_occ_npc[OCC_OTHER_CREATURE],
-        s_occ_npc[OCC_NON_CREATURE], s_occ_npc[OCC_NO_ENTITY], s_occ_npc[OCC_HOST_ACTOR]);
-    Msg("[xrRazom][idspace][w5]   avatar:      free=%u same-creature=%u other-creature=%u "
-        "non-creature=%u no-entity=%u host-actor=%u",
-        s_occ_avatar[OCC_FREE], s_occ_avatar[OCC_SAME_CREATURE], s_occ_avatar[OCC_OTHER_CREATURE],
-        s_occ_avatar[OCC_NON_CREATURE], s_occ_avatar[OCC_NO_ENTITY], s_occ_avatar[OCC_HOST_ACTOR]);
-    if (s_occ_registry_occupants)
-        Msg("[xrRazom][idspace][w5]   %u occupant(s) are spawn-registry objects (spawn_id != -1) — "
-            "a roster reconcile would free those ids", s_occ_registry_occupants);
-}
-}   // namespace
-
-void xrr::idspace::reset_mirror_occupancy(const char* tag)
-{
-    dump_occupancy_census(tag);   // no-op when nothing was probed
-    for (u32 i = 0; i < u32(OCC_COUNT); ++i)
-    {
-        s_occ_npc[i]    = 0;
-        s_occ_avatar[i] = 0;
-    }
-    s_occ_probes             = 0;
-    s_occ_registry_occupants = 0;
-    s_occ_logged             = 0;
 }
 
 u16 xrr_lease_draw()

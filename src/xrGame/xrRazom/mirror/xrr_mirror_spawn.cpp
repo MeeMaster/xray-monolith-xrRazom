@@ -29,7 +29,7 @@
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_grenade_link.h"
-#include "../core/xrr_id_space.h"      // draw trace (W6 s0) + occupancy probe (W5 s0)
+#include "../core/xrr_id_space.h"      // draw trace (W6 s0)
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -121,18 +121,6 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // online edge then spawns it fresh rather than hitting this no-op.
             if (entry.host_id <= 0xFFFFu && is_mirror_or_corpse(u16(entry.host_id)))
                 return true;
-
-            // Wave 5 stage 0: classify whatever holds entry.host_id, so a
-            // fallback below says WHY and not just that it happened. It covers
-            // the avatar branch too (the flag splits the census).
-            //
-            // It re-tests the id the adopt below is about to test, and that
-            // redundancy is deliberate: one free-list scan per mirror spawn is
-            // nothing, and keeping the instrument unchanged across the commit
-            // that changes the measured quantity is what makes the stage 2 gate
-            // a clean before/after. Stage 5 removes it with the maps.
-            xrr::idspace::peer_probe_mirror_occupancy(
-                entry.host_id, entry.section.c_str(), entry.planner_state == 254);
 
             // Wave 5 stages 2 + 3: every mirror takes the host's id, so one
             // creature reads as the same number on every machine. Avatars joined

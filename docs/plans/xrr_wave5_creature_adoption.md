@@ -780,12 +780,8 @@ happens to wear it.
 
 **What was left standing, deliberately:**
 
-- **The stage 0 occupancy census probe** in `drain_pending_mirror_spawns`. §5.2
-  said stage 5 would retire it, §5.5 deferred it to stage 6, and stage 6 keeps
-  it: it is still the only instrument that says *why* a fallback happened, and
-  the wave is not closed until this stage's gate passes. **Retire it in the
-  commit that closes the wave, not before** — and say so there rather than
-  letting it vanish.
+- ~~**The stage 0 occupancy census probe**~~ — kept through this stage because it
+  was the instrument the gate read, then **RETIRED once the gate passed: §5.6c.**
 - **Every stage 4 detector** — the `xrr_adopt_host_id` fallback counter,
   `WORLD-BUILD DIVERGENT`, `ADOPT-OVER-RELEASED`. Untouched.
 - **The recycling exposure**, per §5.4. `ALIFE_NPC_STATE_BULK` and `CORPSE_POSE`
@@ -857,6 +853,39 @@ mis-parse cannot hide behind an untouched path:
 the mutant fight plus the corpse drag: nine of the fourteen narrowed fields live
 on `MONSTER_ABILITY_EFFECT` / `MONSTER_CONTROL_EDGE` / `TELE_GRAB` / `CORPSE_*`,
 and those are the paths four previous gates in this wave never exercised.
+
+#### 5.6c The occupancy probe is retired (2026-07-31) — the wave is closed
+
+Announced rather than allowed to vanish, per §5.6's own instruction. The stage 0
+instrument (§5.0) is **gone**: `peer_probe_mirror_occupancy` /
+`reset_mirror_occupancy` and their bucket taxonomy in `core/xrr_id_space.{h,cpp}`,
+the call in `drain_pending_mirror_spawns`, and the two lifecycle hooks in
+`net/xrr_net_manager.cpp` (`set_game_loaded` world unload, `end_session`) — the
+same four files stage 0 added, back out. 192 lines, plus the `<cstring>` include
+stage 0 brought in for the probe's `strcmp` and nothing else uses.
+
+**Why now and not earlier.** It answered §1's question in one gate and then spent
+five more stages as a redundant free-list scan per mirror spawn, justified only
+by being the unchanged before/after instrument across the commits that moved the
+measured quantity. §5.6b was the last measurement that needed it. Its standing
+cost was real — one scan per mirror spawn, and the join drain runs hundreds.
+
+**What replaces it: nothing, deliberately.** Every question it answered is now
+either settled (`same-creature`, `other-creature`, `non-creature`, `no-entity`
+and `host-actor` measured **0 across six gates**) or covered by an instrument
+that survives. Explicitly kept, and verified present after the removal:
+
+| Detector | Still answers |
+| --- | --- |
+| `xrr_adopt_host_id` fallback log + counter | an adoption was refused, and which section held the id |
+| `WORLD-BUILD DIVERGENT` (≥32 fallbacks/entry) | the two worlds' id spaces have diverged |
+| `ADOPT-OVER-RELEASED` | an adoption landed on a recently-released id — the stage 4 recycling tripwire |
+| `peer_begin_draw_trace` / mint census / starvation | lease pressure and where draws come from |
+
+The one thing genuinely lost is the *taxonomy* — `xrr_adopt_host_id` logs the
+occupant but does not classify it. That is the right trade at 0 occurrences in
+six gates: if a fallback ever fires, the occupant's section and spawn_id are in
+its own line, and this probe is 170 lines of git history away.
 
 #### 5.6b Gate record — PASSED 2026-07-31 (3 machines: host + 2 peers, 22:37–22:48)
 
