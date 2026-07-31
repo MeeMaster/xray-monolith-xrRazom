@@ -7,6 +7,7 @@
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryOwner.h"
+#include <algorithm>
 
 static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
 
@@ -17,12 +18,11 @@ static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
 // deadline at apply time, so the deadline cannot lapse inside this window.
 static constexpr u32 SETTLE_MS = 3000u;
 
-void XrrNpcInventoryQueue::queue(u32 sync_uid, u32 host_id,
+void XrrNpcInventoryQueue::queue(u32 host_id,
                                  xr_vector<XrrItemSnapshot> items,
                                  u32 money, xr_string cfg, bool stock)
 {
     Entry e;
-    e.sync_uid    = sync_uid;
     e.host_id     = host_id;
     e.items       = std::move(items);
     e.money       = money;
@@ -32,12 +32,21 @@ void XrrNpcInventoryQueue::queue(u32 sync_uid, u32 host_id,
     m_entries.push_back(std::move(e));
 }
 
-bool XrrNpcInventoryQueue::has_pending(u32 sync_uid) const
+bool XrrNpcInventoryQueue::has_pending(u16 id) const
 {
     for (const Entry& e : m_entries)
-        if (e.sync_uid == sync_uid) return true;
-    auto it = m_settling.find(sync_uid);
+        if (e.host_id == id) return true;
+    auto it = m_settling.find(id);
     return it != m_settling.end() && Device.dwTimeGlobal < it->second;
+}
+
+void XrrNpcInventoryQueue::drop(u16 id)
+{
+    m_entries.erase(
+        std::remove_if(m_entries.begin(), m_entries.end(),
+            [id](const Entry& e) { return e.host_id == id; }),
+        m_entries.end());
+    m_settling.erase(id);
 }
 
 void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
@@ -56,22 +65,17 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     auto it = m_entries.begin();
     while (it != m_entries.end())
     {
-        // The sync-uid map persists across death (move_to_dead keeps it), so a
-        // single uid lookup resolves both live and corpse-on-join mirrors — no
-        // separate dead-table path needed. Static all.spawn traders are never
-        // mirror-registered: their shared entity id IS the local id.
-        u16      local_id = mirrors.client_id_by_uid(it->sync_uid);
-        CObject* obj      = (local_id != u16(-1))
-            ? Level().Objects.net_Find(local_id)
-            : nullptr;
-        if (!obj && it->host_id)
+        // resolve_obj covers live AND corpse-on-join mirrors (the set transition
+        // keeps the id). Static all.spawn traders are never mirror-registered:
+        // their shared entity id IS the local id, so they take the second arm.
+        const u16 local_id = static_cast<u16>(it->host_id);
+        CObject*  obj      = mirrors.resolve_obj(local_id);
+        // local_id 0 would be THIS peer's own actor — never a snapshot target.
+        if (!obj && local_id != 0)
         {
-            CObject* o = Level().Objects.net_Find(static_cast<u16>(it->host_id));
+            CObject* o = Level().Objects.net_Find(local_id);
             if (o && smart_cast<CInventoryOwner*>(o))
-            {
-                local_id = static_cast<u16>(it->host_id);
                 obj = o;
-            }
         }
 
         if (obj)
@@ -86,7 +90,7 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
             // Wave 6 stage 3: the applied items come online frames from now.
             // Keep has_pending() true through that window so the weapon arm
             // waits for them instead of minting a duplicate (see the header).
-            m_settling[it->sync_uid] = Device.dwTimeGlobal + SETTLE_MS;
+            m_settling[local_id] = Device.dwTimeGlobal + SETTLE_MS;
             ++applied;
             it = m_entries.erase(it);
             continue;
@@ -94,8 +98,8 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
 
         if (Device.dwTimeGlobal >= it->deadline_ms)
         {
-            Msg("![xrRazom][Client] inventory queue timeout: uid=%u (mirror never came online)",
-                it->sync_uid);
+            Msg("![xrRazom][Client] inventory queue timeout: id=%u (mirror never came online)",
+                it->host_id);
             it = m_entries.erase(it);
             continue;
         }

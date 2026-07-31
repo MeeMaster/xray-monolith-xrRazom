@@ -211,7 +211,7 @@ enum class XrrMsgType : u8
 
     // --- NPC / alife sync ---
     ALIFE_ENTITY_ONLINE     = 0x3B,  // entity went online on host level → create mirror on client
-    ENTITY_RELEASED         = 0x3C,  // entity TRULY released on host (corpse cleanup / scripted despawn / proxy teardown) → tear down mirror + drop uid. NOT death (NPC_DIED). Offline (keeps uid) is ENTITY_OFFLINE (0x8A). See D.1.
+    ENTITY_RELEASED         = 0x3C,  // entity TRULY released on host (corpse cleanup / scripted despawn / proxy teardown) → tear down mirror. NOT death (NPC_DIED). Offline is ENTITY_OFFLINE (0x8A). See D.1.
     ALIFE_NPC_STATE_BULK    = 0x3D,  // per-tick delta state for online stalkers/monsters
     ALIFE_NPC_SCRIPT_ANIM   = 0x3E,  // NPC play_cycle / add_animation event (sentinel flags 0xFF/0xFE/0xFD reuse it)
     ALIFE_NPC_WEAPON_CHANGE = 0x3F,  // NPC active weapon section changed
@@ -606,9 +606,9 @@ enum class XrrMsgType : u8
     // reconciliation offlined it INSIDE the shared bubble. The peer tears its
     // mirror down (an AI-gated host-driven visual it can't self-simulate would
     // otherwise strand as a frozen, unkillable orphan), or cancels its still-queued
-    // join-snapshot spawn via note_pending_released. Offline counterpart to
-    // ENTITY_RELEASED (0x3C); unlike release, the host KEEPS the host_id↔uid pair
-    // so a re-online re-mirrors cleanly. Payload: u32 host_id, u32 uid. Sent from
+    // join-snapshot spawn via queued_spawn_released. Offline counterpart to
+    // ENTITY_RELEASED (0x3C); unlike release, the host KEEPS the entity so a
+    // re-online re-mirrors cleanly. Payload: u32 host_id. Sent from
     // xrr_on_alife_npc_offline → rpc_entity_offline.
     ENTITY_OFFLINE        = 0x8A,
 
@@ -799,11 +799,11 @@ enum class XrrMsgType : u8
     // The peer replays onto a frozen (set_State enabled=false) mirror shell —
     // the vanilla SaveNetState/RestoreNetState bone-state model — so it is pure
     // host-authoritative playback, never a second simulation. Corpses key on the
-    // never-recycled sync-uid (peer resolves via client_id_by_uid, which persists
-    // across the mirror's death). Peer bullet reactions ride the PEER_NPC_HIT
-    // corpse branch (dead target → shove host ragdoll, skip damage/goodwill).
+    // host's id — the peer's corpse set keeps it through the mirror's death.
+    // Peer bullet reactions ride the PEER_NPC_HIT corpse branch (dead target →
+    // shove host ragdoll, skip damage/goodwill).
     // Payload: u32 server_ms, u16 corpse_count, then per corpse
-    //   { u32 uid, u8 flags (bit0 SETTLED), u8 elem_count,
+    //   { u16 corpse_id, u8 flags (bit0 SETTLED), u8 elem_count,
     //     elem_count × { f32 px,py,pz, q8 qx,qy,qz,qw } }.
     CORPSE_POSE           = 0x97,
 
@@ -812,9 +812,9 @@ enum class XrrMsgType : u8
     // mirror corpse is host-authoritative playback, so it can't drag it locally; it
     // relays the intent and the host makes that peer's PROXY PHCapture/PHRelease the
     // authoritative ragdoll — the proxy then drags it as it follows the peer, and the
-    // motion streams back via CORPSE_POSE. Corpse keyed on sync-uid; element is the
-    // captured bone. action: 1 = grab, 0 = release.
-    // Payload: u64 sender_netid, u32 uid, u8 action, u16 element.
+    // motion streams back via CORPSE_POSE. Element is the captured bone.
+    // action: 1 = grab, 0 = release.
+    // Payload: u64 sender_netid, u16 corpse_id, u8 action, u16 element.
     CORPSE_DRAG           = 0x98,
 
     // --- Squad registry (Map/PDA domain) ---
@@ -1039,11 +1039,10 @@ enum class XrrMsgType : u8
     //   0x02 SOLICITED, 0x04 CORRECTIVE, 0x08 TREASURE, 0x10 STOCK — npc
     //   ruck-scope trade stock, selects the old TRADER_STOCK_RESP receive
     //   semantics vs the old ALIFE_NPC_INVENTORY always-queue), u32 cont_id,
-    //   [kind=npc only: u32 sync_uid], u16 count, count × XrrItemSnapshot.
+    //   u16 count, count × XrrItemSnapshot.
     //   Final-chunk tail: u32 money (corpse+npc), str trade cfg path (npc).
-    //   kind=npc addressing carries BOTH keys: sync_uid resolves mirrors
-    //   (never-recycled — the deferred queue's safety key), cont_id resolves
-    //   static all.spawn traders (never mirror-registered).
+    //   kind=npc: cont_id resolves both the mirror and, for a static all.spawn
+    //   trader (never mirror-registered), the trader itself — one shared id.
     CONTAINER_SNAPSHOT    = 0xA8,
     // CONTAINER_OPEN — peer → host, reliable: "I am opening this container,
     //   send me its authoritative contents". Kind survives the collapse

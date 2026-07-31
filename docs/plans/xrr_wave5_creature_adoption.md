@@ -160,6 +160,15 @@ Deliberately **not** the answer: minting a second never-recycled key. That is th
 mistake the parent doc already names — "invariant plus detector, NOT another
 correlation."
 
+> **Resolved by stage 6 (§5.6), and by deletion rather than by replacement.** The
+> two guards were never re-keyed: the note sets were removed and the death/release
+> handlers now mutate the pending-spawn queue directly. Because both messages and
+> the spawn ride one ordered reliable stream, every entry a note could affect is
+> already queued when it arrives — so no key is needed and no state is left behind
+> to alias anything. The same shape (id-keyed + invalidated by the reliable
+> teardown edge) covers `XrrNpcInventoryQueue`, the other structure the uid was
+> protecting.
+
 The `m_pending_dead` / `m_pending_released` guards deserve a specific note,
 because the obvious transplant does not work. The item side protects deferred
 id-keyed queues with a **section fingerprint** — but that works only because the
@@ -204,13 +213,18 @@ on its own terms; adoption is what makes it urgent.
 
 ## 4. The surface, by the numbers
 
-*Counted by the recon; **the translation half was re-walked and corrected by the
-stage 5 build — see §5.5.** The uid half is still an estimate for stage 6.*
+*Counted by the recon; **both halves have now been re-walked and corrected by the
+builds — translation by stage 5 (§5.5), the uid by stage 6 (§5.6).***
 
-- **~71 C++ translation call sites / 23 files.** ~24 keyed on the uid
-  (`client_id_by_uid` / `uid_of_client` — the 9 in `xrr_rpc_monster_ability.cpp`
-  are the largest cluster); ~~~19 on the plain `client_id`/`host_id` pair; 8 on
-  the dead-table pair~~ — **measured: 24 plain, 13 dead-table** (§5.5).
+- **~71 C++ translation call sites / 23 files.** ~~~24 keyed on the uid~~ —
+  **measured: 32 peer-side lookups across 12 files, plus 22 host-side mints
+  across 11 and 3 host-side resolves — 59 sites in all** (§5.6); the 9 in
+  `xrr_rpc_monster_ability.cpp` were indeed the largest single cluster, and they
+  all collapsed onto one `resolve_obj` call each.
+  ~~~19 on the plain `client_id`/`host_id` pair; 8 on the dead-table pair~~ —
+  **measured: 24 plain, 13 dead-table** (§5.5).
+- **Zero of the 20 uid-carrying messages has a Lua handler** (§5.6). The
+  "four-point symmetry" the stage 6 row promised was three points throughout.
 - **Most plain sites do not vanish — they collapse into presence checks.** Nearly
   every one branches on the `u16(-1)` / `0` sentinel immediately, so the call is
   doing double duty as translation *and* as "is this a registered live mirror".
@@ -280,7 +294,7 @@ adoption failure, so no stage can regress below the current baseline.
 | **3** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 77/77 host==client incl. the avatar; the `HOST-ACTOR` bucket is EMPTY. Record §5.3.1.** **Avatars adopt**, via the **host-actor stand-in id** (§3A): the host mints one bounded reservation per world entry and broadcasts it in place of `0`; the mint's avatar exclusion is then removed, so the branch is unconditional. | none — the field already exists, only its value changes | the `host_id = 0` relative id on the wire; the "0 is a valid dummy id" invariant |
 | **4** | **The recycling answer — DECIDED 2026-07-31 (user): accept + detect.** See §5.4 for the decision and what it rejected. **Most of it is already shipped**: stages 0–3 put every detector in place as a side effect, and four gates validated them. What remains is small — the decision record itself, and a re-read of whether any *refusal* policy is worth writing for a case that has measured 0 in 397 probes. | none | nothing |
 | **5** | ✅ **BUILT + gate-PASSED 2026-07-31 (`5a8f466ec`), 3 machines. Records §5.5 / §5.5.1.** **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. Plain sites become presence checks, the identity-fallback sites are deleted outright, `move_to_dead` becomes a set transition, the Lua facade trades three translators for two predicates. Entry criterion (zero adopt fallbacks of any class, 3 machines) was met by §5.3.2b. | none | **5 std containers across 3 classes** + 46 C++ and 7 script call sites |
-| **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
+| **6** | ✅ **BUILT + gate-PASSED 2026-07-31 (3 machines). Records §5.6 / §5.6b.** **Delete the uid** — 20 messages (6 dual-keyed lose the field, 14 uid-only take a `u16` entity id), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.h` allocator, and five struct fields. `m_pending_dead` / `m_pending_released` are **deleted, not re-keyed**: the notes become direct mutation of the spawn queue, which needs no key at all. Every surviving deferred queue is id-keyed + invalidated by the reliable teardown edge. | wire change at unchanged proto | `xrr_sync_uid`, 59 call sites, 20 payload fields, 2 note sets, 1 dead Lua binding |
 
 ### 5.0 Stage 0 as built (2026-07-31) — and one deviation from the sketch
 
@@ -604,6 +618,359 @@ degrades to a no-op.
 
 **Stage 5's entry criterion — zero adopt fallbacks of any class — is now MET**, on
 three machines, across join, transition and save-load.
+
+### 5.6 Stage 6 as built (2026-07-31) — the sync-uid is gone
+
+**The wire decision, stated first because everything else follows from it.**
+Two shapes, applied uniformly:
+
+- **Dual-keyed messages** (`ALIFE_ONLINE_BULK` / `ALIFE_ENTITY_ONLINE` entries,
+  `ENTITY_RELEASED`, `ENTITY_OFFLINE`, `NPC_DIED`, `CONTAINER_SNAPSHOT` kind=npc):
+  the uid field simply goes. The surviving `host_id` keeps its existing `u32`
+  width — re-widthing fields that were never the uid is a different change with
+  no payoff, and touching them would have put the spawn-entry reader at risk for
+  nothing.
+- **uid-only messages** (14 of them): the `u32` uid becomes a **`u16` entity id**.
+
+*Why u16 rather than keeping u32.* Alife ids are `u16` and every other id field
+on the wire is `u16` — but the decisive argument is that this is a **restoration,
+not a narrowing**. Four of these fields carry the comment `// was u16 host_id;
+uid is u32 (reader matches)` (`xrr_ai_broadcast.cpp`, `xrr_mirror_apply.cpp`,
+`xrr_telekinesis_sync.cpp` ×2): they were widened *by* the uid and go back to the
+width they had before it. It also removes the `u32 → u16` range-guard tax stage 5
+had to pay seven times (§5.5 item 3), and it is 2 bytes × ~76 entries off every
+`ALIFE_NPC_STATE_BULK` tick. `XRR_MAX_ENTRY_BYTES`'s worst-case comment drops
+44 → 42 B; the constant stays 48 (the `static_assert` only loosens).
+
+**What was deleted.**
+
+| Thing | Where |
+| --- | --- |
+| `xrr_sync_uid.h` | file removed |
+| `s_next_uid` / `s_host_to_uid` / `s_uid_to_host` + the four allocator functions | were at the TOP of `mirror/xrr_mirror_registry.cpp`, not in their own TU |
+| `m_uid_to_client` / `m_client_to_uid`, `client_id_by_uid`, `uid_of_client`, `remove_by_uid` | `MirrorRegistry` |
+| `m_pending_dead` / `m_pending_released` + `note_pending_dead` / `note_pending_released` | `MirrorRegistry` — replaced, see below |
+| `PendingWeaponChange::sync_uid`, `PendingMirrorSpawn::sync_uid`, `CorpseEntry::uid`, `XrrNpcInventoryQueue::Entry::sync_uid`, `m_peer_drag_uid` | five struct fields |
+| `xrr_sync_uid_reset()` call | `xrr_net_level_change.cpp` |
+| `XrrAlife():SendPeerNpcKilled` | dead binding, see item 4 |
+
+**Real counts vs. the measured estimate in the prompt.** Closer than stage 5's
+were, and wrong in the same direction on one row:
+
+| Group | Estimated | Measured (**call sites only** — declarations and definitions excluded) |
+| --- | --- | --- |
+| peer-side lookups (`client_id_by_uid` / `uid_of_client` / `remove_by_uid`) | 40 / 13 files | **32 / 12 files.** The estimate counted the three definitions and two declarations; the 13th "file" was `xrr_mirror_registry.cpp` holding them |
+| host-side mints (`xrr_uid_for_host_id`) | 19 / 11 files | **22 / 11 files** — file count exact, sites undercounted by 3 (all in `xrr_alife_send.cpp`, which has 8) |
+| `xrr_host_id_for_uid` resolves | 3 | **3** — exact, and at the three named line numbers |
+| release + reset | 1 + 1 | **1 + 1** |
+| **total C++ sites** | ~64 | **59** |
+| messages carrying a uid | ~20 | **20** (6 dual-keyed, 14 uid-only) |
+| **Lua handlers to change** | "if it has one" | **zero.** Not one of the 20 has a Lua handler — the four-point change was a three-point change throughout |
+
+*The lesson §6 warned about held, in the mild direction: the estimate was ~8 %
+high overall and its error was concentrated in one file. The one number that was
+wrong in a way that mattered was the file count for lookups — 12, not 13 — and
+noticing why (the 13th was the definition site) is what confirms the sweep was
+complete rather than lucky.*
+
+**The pending-dead / pending-released replacement — the part §2 said would not
+transplant, and it did not.** Neither a fingerprint nor a generation counter is
+in the answer. **The notes were deleted and replaced with direct mutation of the
+spawn queue:**
+
+```cpp
+void MirrorRegistry::queued_spawn_died    (u32 host_id);  // e.alive = 0 on matching queued entries
+void MirrorRegistry::queued_spawn_released(u32 host_id);  // erase matching queued entries
+```
+
+The insight is that the note set was always a *proxy* for "the queue" and a
+strictly weaker one. Spawn and death/release ride one ordered reliable stream, so
+every entry a note could legitimately affect is **already queued** when the note
+arrives. Acting on the queue directly means an id that matches nothing names
+nothing this peer is waiting for, and **no state is left behind at all** — so
+there is nothing that could survive to mis-flag a future entity that inherits the
+id. That is what makes the never-recycled key unnecessary rather than merely
+tolerable.
+
+It also fixes a latent bug the uid was hiding. `ENTITY_OFFLINE` deliberately
+*keeps* the host entity, so its uid survives. A note left by an OFFLINE that
+found no queued spawn therefore persisted with a **still-live uid** — and the
+matching re-online arrives carrying that same uid, so the drain would have
+dropped a legitimate re-online. Not observed in any gate (the window is narrow),
+but structurally real and now impossible.
+
+Ordering within the pair is preserved without the old explicit "release
+supersedes death": death sets `alive = 0`, release erases the entry, so
+death-then-release and release-then-death both converge on "gone". The
+`planner_state != 254` avatar exemption moved into the two functions.
+
+**Every remaining deferred structure got the same treatment: id-keyed plus an
+explicit invalidation edge.** `XrrNpcInventoryQueue` was the other structure the
+uid was protecting, and its header said so ("a host-id key would be the unsound
+deferred-id-keyed-queue pattern"). It now keys on the id and gains `drop(id)`,
+called unconditionally from `xrr_teardown_mirror` — which rides the ordered
+reliable stream ahead of any re-mint, on **both** its branches (the mirror may
+never have materialised). So the guarantee is the same one the spawn queue gets:
+nothing addressed to the old entity survives to meet a new one. The 5 s timeout
+stays as the backstop for an entity that simply never onlines.
+
+**One new helper replaced 20 of the 32 lookup sites.** `MirrorRegistry::resolve_obj(u16)`
+= `is_mirror_or_corpse(id) ? net_Find(id) : nullptr`. This is the exact semantic
+of what it replaced — the uid map covered live **and** dead mirrors, and
+`uid-mapped ⟺ in m_client_ids ∪ m_corpse_ids` — and it is deliberately **not** a
+bare `net_Find`. §5.5 collapsed `xrr_resolve_aim_target` and `resolve_tag_entity`
+to bare `net_Find` because those only *read*; these handlers *drive* the object
+(animations, ragdoll shoves, weapon equips), so membership stays as the thing
+that keeps a wire id this peer does not mirror from reaching a local object that
+happens to wear it.
+
+**Things that needed care:**
+
+1. **The unqualified-member-call trap fired exactly where §5.5 item 2 predicted,
+   and the bare-name sweep caught all six** — `client_id_by_uid` / `uid_of_client`
+   are called unqualified inside `MirrorRegistry` members in `xrr_mirror_spawn.cpp`
+   (the spawn drain's `existing` check), `xrr_mirror_weapon.cpp` (three) and
+   `xrr_mirror_registry.cpp` (two).
+
+   **A different sweep gap got through to the compiler, and it is worth naming
+   because §5.5's lesson does not cover it.** One compile error:
+   `xrr_mirror_weapon.cpp:463`, an arm-timeout `Msg` printing `uid=%u` from a
+   local named plain `uid` — three lines below the `const u32 uid =
+   uid_of_client(...)` I deleted. Every grep in this stage keyed on the *API*
+   names (`uid_of_client`, `client_id_by_uid`, `sync_uid`, `xrr_uid_for_host_id`);
+   none of them can see a **local variable** whose initialiser was the call. The
+   general rule: **after deleting a local, grep its bare name within its own
+   file** — the enclosing function is the blast radius, and diagnostics are where
+   the stragglers hide because they read the value without naming the API.
+   The same pass then found nine stale plain-"uid" *comments*
+   (`xrr_engine_bridge.h` ×3, `xrr_net_manager.h`, `xrr_alife_send.cpp` ×4,
+   `xrr_container_sync.h`) that the `sync-uid` / `never-recycled` grep had also
+   missed for the same reason.
+2. **The `existing` check had to become `is_mirror_or_corpse`, not `is_mirror`.**
+   The old uid arm covered corpses, and a corpse-on-join mirror lives in the
+   corpse set after `drain_pending_mirror_setups` calls `move_to_dead`. Narrowing
+   to `is_mirror` would have let a repeat online edge spawn a **duplicate corpse**
+   at a fallback id (the adopt would refuse, the corpse holding the id). This is
+   §6's warning — "a lookup whose caller branches on the sentinel is doing double
+   duty" — landing on the single most load-bearing site in the stage.
+3. **Two id-0 widenings I introduced and then closed.** Deleting
+   `xrr_host_id_for_uid` removed a guard nobody had labelled as one: it returned
+   `0` for an unknown uid and both host-side callers took that as "refuse". With
+   the peer sending the id directly, a `0` on the wire would reach
+   `net_Find(0)` — **the host's own actor**, which stage 3 did not change (only
+   the wire id changed, the local id is still 0). `PEER_NPC_KILLED` would have
+   killed the host; `PEER_NPC_HIT` would have damaged it. Both now refuse id 0
+   explicitly, with the reason in the comment. The same class in
+   `xrr_npc_snapshot_arrived` / the inventory drain is guarded too — the drain's
+   old `if (!obj && it->host_id)` was that guard, unlabelled; it is now named.
+4. **`XrrAlife():SendPeerNpcKilled` was dead *and* wrong, and went.** Zero callers
+   across all three script layers. It also passed a **host id** into a parameter
+   the C++ read as a **sync-uid**, so had anything called it the host would have
+   resolved garbage. Under identity it would have become correct by accident;
+   deleting a zero-caller binding is the §5.5 item 5 precedent (`XrrMirrors():Remove`).
+5. **`xrr_is_mirror_corpse` unified onto `is_corpse`** — §5.5's explicit
+   hand-off, and the cleanest edit in the stage.
+6. **The `relation_sync` `if (uid == 0) continue` guard was already dead** (the
+   allocator started at 1). It is gone rather than translated into
+   `if (st->ID() == 0)`, which would have been a guard against the host's actor
+   appearing in a `CAI_Stalker` iteration — it cannot.
+7. **`m_actor_goodwill` is now erased in `remove_client`.** Keyed on the uid it
+   never needed to be (a fresh spawn got a fresh uid); keyed on the id it does,
+   or a stale goodwill would apply to a re-adopted mirror.
+
+**What was left standing, deliberately:**
+
+- **The stage 0 occupancy census probe** in `drain_pending_mirror_spawns`. §5.2
+  said stage 5 would retire it, §5.5 deferred it to stage 6, and stage 6 keeps
+  it: it is still the only instrument that says *why* a fallback happened, and
+  the wave is not closed until this stage's gate passes. **Retire it in the
+  commit that closes the wave, not before** — and say so there rather than
+  letting it vanish.
+- **Every stage 4 detector** — the `xrr_adopt_host_id` fallback counter,
+  `WORLD-BUILD DIVERGENT`, `ADOPT-OVER-RELEASED`. Untouched.
+- **The recycling exposure**, per §5.4. `ALIFE_NPC_STATE_BULK` and `CORPSE_POSE`
+  resolve by `is_mirror_or_corpse` + `net_Find` with no ordering protection, which
+  is the accepted one-tick-of-wrong-pose. No generation byte was added. The two
+  peer→host resolves (`PEER_NPC_KILLED`, `PEER_NPC_HIT`) lost the "uid unknown"
+  refusal and now resolve by bare `net_Find` — same class, and both are reliable
+  and ordered, so the window is the host releasing *after* the peer sent.
+- **`XrrPlayerDummyRegistry`'s pairwise-identical sets** (§5.5) and
+  **`_G.xrr_shadow_dedup`** (§7 item 8) — both still out of scope.
+
+**Staging.** This is **one commit, not several.** The peer's identity key and the
+wire that carries it are the same fact; there is no ordering in which the game is
+playable with one changed and not the other. The honest statement is that stage 6
+is atomic and the gate is the only checkpoint.
+
+#### 5.6a Gate proposal
+
+**⚠ Before anything else: compare `bin\AnomalyDX11AVX.exe` timestamps across all
+three installs.** `Anomaly xrRazom Peer - Copy` is not a `build.ps1` target and
+drifts silently; a stale peer answers a different question. **This is a wire
+change** — every install must be redeployed together (no proto bump on this
+branch, so a stale install will *mis-parse* rather than reject cleanly, which is
+exactly the failure this check prevents).
+
+**Three machines**, because the avatar/dummy path is touched: the spawn-entry
+reader (avatars ride it), `queued_spawn_*`'s `planner_state != 254` exemption,
+and `register_player_dummy`'s `m_mirrors.add`.
+
+**Matrix** — one item per channel group that lost its uid, so a silent
+mis-parse cannot hide behind an untouched path:
+
+| Step | Channels it proves |
+| --- | --- |
+| Join, both peers | `ALIFE_ONLINE_BULK` entry reader (2 fewer bytes/entry — a mis-parse here corrupts *every* field after it) |
+| Stand among mirrors: they walk, aim, shoot, change weapons | `ALIFE_NPC_STATE_BULK` (u16 key), `NPC_SHOTS`, `ALIFE_NPC_WEAPON_CHANGE`, `STALKER_PLANNER_EDGE` |
+| Watch a stalker play an animation / hold a prop (guitar, vodka, radio) | `ALIFE_NPC_SCRIPT_ANIM` + its 3 sentinel flags |
+| **Fight a mutant** — burer, poltergeist, controller, psy-dog | `MONSTER_ABILITY_EFFECT`, `MONSTER_CONTROL_EDGE`, `TELE_GRAB` |
+| **A peer kills a mirrored NPC**; a mirrored NPC hits a peer | `PEER_NPC_KILLED`, `PEER_NPC_HIT`, `NPC_HIT_PEER` — the three that lost their `xrr_host_id_for_uid` refusal |
+| Shoot and **drag a corpse** | `CORPSE_POSE`, `CORPSE_DRAG` |
+| Loot a corpse, trade with a live NPC, open a mutant corpse | `CONTAINER_SNAPSHOT` kind=npc/corpse, the re-keyed inventory queue |
+| Provoke an NPC and check the crosshair colour | `RELATION_SYNC` (goodwill re-keyed onto the id) |
+| Watch a host NPC throw a grenade | `GRENADE_THROW` |
+| **Host walks away from NPCs and back**, peer connected throughout | `ENTITY_OFFLINE` → `xrr_teardown_mirror` → re-online re-adopt, incl. `drop_npc_inventory` |
+| Cross-level transition, then a save-load rejoin, then clean exit | the whole lifecycle at a world-entry boundary |
+
+**Pass conditions, each falsifiable:**
+
+- **`MirrorSpawn host=N → client=N` on every line**, both peers. A field-offset
+  mis-parse in the spawn entry surfaces here first and loudest.
+- **Occupancy census unchanged**: NPC row all `free`, avatar row `free=2` on each
+  peer with every other bucket 0 (§5.3.2a's discriminator — 3 machines is what
+  makes `2` rather than `1` the expected number).
+- **Adopt fallbacks 0**, no `WORLD-BUILD DIVERGENT`, no `Requesting ID has already
+  been used!`, 0 starved mints.
+- **Zero `![xrRazom]` lines naming a resolve failure** — `GRENADE_THROW: no
+  stalker mirror for thrower id=`, `inventory queue timeout: id=`, `weapon-change
+  retry timeout: id=`, `no local mirror for host_id=` (the §5.5 MUTANT_LOOT
+  detectors). Under identity these should never fire; each one is now a direct
+  report that a u16 field was read at the wrong offset.
+- **The two new `[xrRazom][rel]` lines are the *only* place a queued spawn is
+  dropped or corpsed**, and each names a section that makes sense. Their absence
+  is also fine — they are rare by construction.
+- **Behaviour parity**: mirrors animate, monsters use abilities, corpses ragdoll
+  and drag, trade and loot resolve, the crosshair colours correctly.
+- 0 FATALs, 0 stack traces, 0 CTDs on all three machines.
+
+**The signal that this stage is *correct* rather than merely non-crashing** is
+the mutant fight plus the corpse drag: nine of the fourteen narrowed fields live
+on `MONSTER_ABILITY_EFFECT` / `MONSTER_CONTROL_EDGE` / `TELE_GRAB` / `CORPSE_*`,
+and those are the paths four previous gates in this wave never exercised.
+
+#### 5.6b Gate record — PASSED 2026-07-31 (3 machines: host + 2 peers, 22:37–22:48)
+
+All three installs verified on the same **21:52:48** build before reading anything
+— including `Anomaly xrRazom Peer - Copy`, which was hand-updated this time — and
+each log attributed from its own `steam init context` line (one `Detected CPU`
+header each, so no stale file masqueraded as fresh).
+
+Exercised: watched stalkers, spawned and fought **military stalkers**, a **burer**
+and a **controller**, plus bloodsuckers / psysuckers / chimeras; one cross-level
+transition; one save-load; clean exit.
+
+| Signal | Result |
+| --- | --- |
+| `MirrorSpawn host=N → client=N` | **702 of 702** across both peers (353 + 349) — zero mismatches |
+| `PlayerDummySpawn host=N → client=N` | **12 of 12** — zero mismatches |
+| Occupancy census, NPC row | all `free` (129+108+110 / 129+104+110), every other bucket 0 |
+| **Census, avatar row** | **`free=2` on both peers in all three segments**, every other bucket 0 |
+| Probe count vs `MirrorSpawn` | **353/353 and 349/349** — the probe still fires once per mint, no gaps |
+| Adopt fallbacks / `WORLD-BUILD DIVERGENT` / `Requesting ID has already been used` | **0 / 0 / 0** |
+| Lease starvation | `0 starved mints`, 1994–2024 of 2048 undrawn |
+| `reconcile_set` | 261 + 259 lines, **every one `adopt_fail=0 spawn_fail=0`** |
+| `CONTAINER_SNAPSHOT` kind=npc received | **181** on peer 1 — the arm that lost its `sync_uid` field, exercised hard |
+| FATALs / stack traces / CTDs | **0 / 0 / 0** on all three |
+
+**Every stage-6 resolve-failure diagnostic stayed silent** — no `GRENADE_THROW: no
+stalker mirror for thrower id=`, no `inventory queue timeout: id=`, no
+`weapon-change retry timeout: id=`, no `no local mirror for host_id=`, no
+`MirrorSpawn failed`, no `npc_snapshot: npc N not found`, no `not CInventoryOwner`.
+Each of those is now a direct report that a `u16` field was read at the wrong
+offset, so their silence across 702 spawns and 181 npc snapshots is the
+field-offset proof.
+
+**The replaced mechanism was exercised, not merely absent — this is the record's
+strongest single line.** `queued_spawn_released` fired **4 times** on peer 2 at
+`22:45:44.325`, a world-entry boundary:
+
+```
+[xrRazom][rel] DROP queued mirror spawn host=21542 sec=bloodsucker_weak (release beat the drain)
+[xrRazom][rel] DROP queued mirror spawn host=30627 sec=psysucker_3_weak   (release beat the drain)
+[xrRazom][rel] DROP queued mirror spawn host=30684 sec=psysucker_3_strong (release beat the drain)
+[xrRazom][rel] DROP queued mirror spawn host=33258 sec=burer_weak         (release beat the drain)
+```
+
+All four are creatures, all four are sections that were legitimately in flight,
+and nothing downstream complained. The direct-queue-mutation replacement for
+`m_pending_released` is live and correct, not just compiled. (`queued_spawn_died`
+did not fire — no `NPC_DIED` beat a queued spawn this run.)
+
+**`xrr_teardown_mirror` ran 35 times** (34 `EntityOffline` + 1 `EntityReleased`
+across the peers) in its rewritten form — new one-field log shape
+(`EntityOffline: host=N`), each call also invoking `drop_npc_inventory`. Zero
+errors from any of them.
+
+**`ADOPT-OVER-RELEASED` — the stage 4 tripwire stayed silent, but the number
+deserves precision.** *(Corrected: an earlier draft of this record said "12 per
+peer". That was a count of matching log **lines** — 8 named + 2 cap notices + 2
+census lines — not of events.)*
+
+- **8 named per peer**, hard-capped at 4 per world entry: `inv_backpack`,
+  `recipe_drug_4`, `prt_i_transistors`, `wpn_mp133` at join; `inv_backpack`,
+  `jewelry_box`, `ammo_11.43x23_hydro_bad`, `ammo_5.56x45_ss190_bad` after the
+  save-load entry. **All items, zero creature sections** — which is exactly and
+  only what the stage 4 tripwire asks. All `was_online=0`, both clusters at
+  world-entry boundaries, and **the same ids on both peers** (deterministic, the
+  §5.3.2a shape).
+- **251 per peer in the census** (148 + 103), across 1434/1368 and 1436/2047
+  tracked releases — i.e. **~12–17 % of releases have their id re-adopted**.
+
+**Why `was_online=0` is the safe case, from the code and not from precedent.**
+`xrr_release_entity` documents the discriminator: an **ONLINE** release goes out
+as `GE_DESTROY`, which frees the id server-side immediately but destroys the
+CObject a frame later — so an adoption in between lands on an id whose destroy is
+still in flight. An **offline** release is the synchronous `alife().release()`,
+with no deferred destroy and therefore no window. Every line visible here is the
+safe branch.
+
+**⚠ But the census does not split by `was_online` — `s_aor_total` is a single
+counter (`xrr_mirror_map.cpp`).** So 8 of 251 events per peer are classified and
+**243 are not**. Nothing here suggests the unsafe branch fired; nothing here
+rules it out either. **This is a gap in the detector, not a finding about stage 6**
+— stage 6 touched neither the item id space nor the release path, and these
+counts are the same shape as every pre-stage-6 run (§5.2.1, §5.3.1, §5.3.2a). The
+cheap closure is a second counter: split the census by `was_online`, so an
+`online=0` total is proof rather than a sample. Worth doing before the item-side
+id space is called closed.
+
+**Four warnings investigated and cleared as not-stage-6:**
+
+1. `mirror weapon arm timeout: client=50284 want=bolt` (peer 2, ×1). **50284 is an
+   avatar**, registered as a player dummy — this is the `xrr_avatar_gear_pending`
+   path, untouched here, and it is paired with its own deliberate
+   `weapon arm for avatar 50284 (bolt) found no inventory item — NOT minting one`
+   (the Wave 6 stage 3 no-duplicate rule). Not the re-keyed NPC inventory queue.
+   *This is the line whose `uid=%u` field the build error removed, so seeing it
+   render correctly is incidental confirmation of that fix.*
+2. `reconcile_set: not found id=2051 kind=0` (peer 2, ×1). **kind=0 is Box**; only
+   the kind=npc arm lost a field. Untouched path.
+3. `[xrRazom][possess] move: host N -> local N is not a live inventory item`
+   (57 / 92). The Wave 6 reparent verb, untouched by this stage — and note the
+   ids read `host 51727 -> local 51727`, i.e. the shared id space working. Volume
+   is worth its own look on the item side; **it is not a stage 6 signal** and no
+   baseline exists in this run to compare it against.
+4. `PLAYER_STATE: no avatar for peer=N` (33+8 / 26+11). Routes by **netid**, which
+   this stage did not touch; the known join-window transient.
+
+**What this run did NOT cover, stated rather than glossed:** the **host-side
+teardown → re-adopt at the same id** cycle. All 19 torn-down ids on peer 1 were
+spawned *before* their teardown; **0 re-adopt cycles** occurred. That is now five
+consecutive gates that have failed to produce it on demand, which is exactly what
+§5.3.1 concluded should stop being a gate item — it is stage 4's accept+detect
+subject, and `ADOPT-OVER-RELEASED` with a creature section is its standing
+tripwire. Also not covered: a corpse **drag** (`CORPSE_DRAG`), and `TELE_GRAB`
+(no poltergeist/burer telekinesis lift observed in the log).
 
 ### 5.5 Stage 5 as built + gate-PASSED (2026-07-31, 3 machines) — record §5.5.1
 

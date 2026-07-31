@@ -3,7 +3,6 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id (NPC_HIT_PEER attacker)
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_entity_release.h"
@@ -183,7 +182,7 @@ void XrrNetManager::relay_npc_hit_to_peer(u32 attacker_host_id, u32 proxy_host_i
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    w.w_u32(attacker_host_id ? xrr_uid_for_host_id(attacker_host_id) : 0u);   // never-recycled (0 = no/non-NPC attacker)
+    w.w_u16(static_cast<u16>(attacker_host_id));   // 0 = no / non-NPC attacker
     w.w_f32(power);
     w.w_f32(dir.x); w.w_f32(dir.y); w.w_f32(dir.z);
     w.w_u16(bone_id);

@@ -683,9 +683,6 @@ static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
 static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
 { return XrrSquadSync::host_id_is_squad(host_id); }
 
-static void lua_alife_peer_npc_killed(XrrAlifeFacade*, u32 host_id)
-{ M()->rpc_peer_npc_killed(host_id); }
-
 // Pins a peer-local shadow anchor (xrr_create_shadow_npc): never switches
 // online (it's an invisible map-spot anchor, not a real entity) and never
 // saves (a shadow baked into a peer quicksave resurrects outside the dedup
@@ -1144,7 +1141,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)
-            .def("SendPeerNpcKilled",     &lua_alife_peer_npc_killed)
             .def("SendGetTask",              &lua_alife_send_get_task)
             .def("SendTaskEnemySpot",        &lua_alife_send_task_enemy_spot)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)

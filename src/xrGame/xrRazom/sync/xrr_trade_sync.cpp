@@ -303,7 +303,7 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
         s_synced_traders.insert(host_id);
 }
 
-void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
+void xrr_npc_snapshot_arrived(u32 host_id,
                               xr_vector<XrrItemSnapshot>&& items,
                               u32 money, const char* cfg, size_t cfg_len,
                               bool corrective, bool stock)
@@ -321,7 +321,7 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
     // duplicate weapon shortly after.
     if (!stock)
     {
-        mgr->queue_npc_inventory(sync_uid, host_id, std::move(items), money,
+        mgr->queue_npc_inventory(host_id, std::move(items), money,
                                  cfg ? xr_string(cfg, cfg_len) : xr_string(),
                                  /*stock=*/false);
         return;
@@ -333,38 +333,25 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
     const bool open_ui = xrr_trade_is_stock_pending();
     if (open_ui) xrr_trade_set_stock_pending(false);
 
-    // Resolve local: mirror by sync-uid first (never-recycled — survives death
-    // and host-id recycling), then the shared id (a mirror wears the host's id;
-    // static CAI_Trader traders are never mirror-registered but share it too).
-    u16      local_id = u16(-1);
-    CObject* obj      = nullptr;
-    if (!mgr->is_host())
+    // A mirror wears the host's id, and static CAI_Trader traders (never
+    // mirror-registered) share it too — one number resolves both. The membership
+    // arm runs first only so a mirror is never mistaken for a static trader.
+    const u16 local_id = static_cast<u16>(host_id);
+    CObject*  obj      = mgr->is_host() ? nullptr : mgr->mirrors().resolve_obj(local_id);
+    // id 0 is THIS machine's own actor — never a trader (see the same refusal
+    // in the queue drain).
+    if (!obj && local_id != 0)
     {
-        u16 cid = mgr->mirrors().client_id_by_uid(sync_uid);
-        if (cid == u16(-1) && host_id <= 0xFFFFu &&
-            mgr->mirrors().is_mirror(static_cast<u16>(host_id)))
-            cid = static_cast<u16>(host_id);
-        if (cid != u16(-1))
-        {
-            local_id = cid;
-            obj = Level().Objects.net_Find(cid);
-        }
-    }
-    if (!obj)
-    {
-        CObject* o = Level().Objects.net_Find(static_cast<u16>(host_id));
+        CObject* o = Level().Objects.net_Find(local_id);
         if (o && smart_cast<CInventoryOwner*>(o))
-        {
-            local_id = static_cast<u16>(host_id);
             obj = o;
-        }
     }
 
     if (!obj)
     {
-        // Trader mirror not online yet — queue keyed on the sync-uid; the
-        // drain resolves it once the mirror materialises, or times out.
-        mgr->queue_npc_inventory(sync_uid, host_id, std::move(items), money,
+        // Trader mirror not online yet — queue it; the drain resolves it once
+        // the mirror materialises, or times out.
+        mgr->queue_npc_inventory(host_id, std::move(items), money,
                                  cfg ? xr_string(cfg, cfg_len) : xr_string(),
                                  /*stock=*/true);
         Msg("[xrRazom] npc_snapshot: npc %u not found, stock queued (%u items)", host_id, total);

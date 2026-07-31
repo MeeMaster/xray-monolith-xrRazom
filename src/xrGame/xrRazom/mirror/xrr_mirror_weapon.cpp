@@ -399,9 +399,6 @@ void MirrorRegistry::drain_pending_slot_activations()
 
             // Not armed yet — the desired weapon isn't in the inventory. Decide whether to
             // keep waiting for the NPC-inventory snapshot or fallback-spawn it.
-            // Key on the sync-uid (persists across death) — matches the inventory queue.
-            const u32  uid             = uid_of_client(e.client_id);
-
             // Wave 6 stage 3: the owner already holding the desired weapon defers
             // the mint for EVERY mirror class — reconcile is just waiting on
             // activation (Activate() doesn't make GetActiveSlot() match within
@@ -413,7 +410,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             // Wave 2 Stage 1: a peer avatar's real inventory arrives the same
             // way an NPC's snapshot does — asynchronously — so it gates the
             // fallback for exactly the same reason.
-            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(uid))
+            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
                                       || xrr_avatar_gear_pending(e.client_id)
                                       || held;
 
@@ -462,8 +459,8 @@ void MirrorRegistry::drain_pending_slot_activations()
                         if (CInventoryItem* act = io->inventory().ActiveItem())
                             act_sec = act->object().cNameSect().c_str();
                     }
-                    Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u uid=%u want=%s in_inv=%d act_slot=%u act=%s",
-                        e.client_id, uid, want, in_inv, act_slot, act_sec);
+                    Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u want=%s in_inv=%d act_slot=%u act=%s",
+                        e.client_id, want, in_inv, act_slot, act_sec);
                     return true;
                 }
             }
@@ -480,25 +477,21 @@ void MirrorRegistry::drain_pending_slot_activations()
 // the setup pass. On a level transition (peer mid-load) the change reliably beats
 // both, so it must be held on host_id and replayed once the mirror is ready.
 
-void MirrorRegistry::apply_weapon_change(u32 sync_uid, u8 slot, pcstr section)
+void MirrorRegistry::apply_weapon_change(u16 id, u8 slot, pcstr section)
 {
-    const u16  cid   = client_id_by_uid(sync_uid);
-    const bool ready = (cid != u16(-1)) && g_pGameLevel
-                       && Level().Objects.net_Find(cid) != nullptr;
-
-    if (ready)
-        ensure_weapon(cid, slot, section);
+    if (resolve_obj(id))
+        ensure_weapon(id, slot, section);
     else
-        defer_weapon_change(sync_uid, slot, section);
+        defer_weapon_change(id, slot, section);
 }
 
-void MirrorRegistry::defer_weapon_change(u32 sync_uid, u8 slot, pcstr section)
+void MirrorRegistry::defer_weapon_change(u16 id, u8 slot, pcstr section)
 {
-    // Collapse to latest-per-uid: a burst of changes while the mirror isn't ready
-    // should converge on the host's final weapon, not replay churn.
+    // Collapse to latest-per-mirror: a burst of changes while the mirror isn't
+    // ready should converge on the host's final weapon, not replay churn.
     for (auto& e : m_pending_weapon_changes)
     {
-        if (e.sync_uid == sync_uid)
+        if (e.id == id)
         {
             e.slot        = slot;
             e.section     = section ? section : "";
@@ -506,7 +499,7 @@ void MirrorRegistry::defer_weapon_change(u32 sync_uid, u8 slot, pcstr section)
             return;
         }
     }
-    m_pending_weapon_changes.push_back({ sync_uid, slot, section ? section : "",
+    m_pending_weapon_changes.push_back({ id, slot, section ? section : "",
                                          Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS });
 }
 
@@ -517,19 +510,18 @@ void MirrorRegistry::drain_pending_weapon_changes()
     auto it = std::remove_if(m_pending_weapon_changes.begin(), m_pending_weapon_changes.end(),
         [this](PendingWeaponChange& e)
         {
-            // Replay only once the mirror is mapped AND online, so ensure_weapon's
+            // Replay only once the mirror is registered AND online, so ensure_weapon's
             // own net_Find succeeds (it can't re-enter this queue — apply paths only
             // defer, and ensure_weapon never touches m_pending_weapon_changes).
-            const u16 cid = client_id_by_uid(e.sync_uid);
-            if (cid != u16(-1) && Level().Objects.net_Find(cid))
+            if (resolve_obj(e.id))
             {
-                ensure_weapon(cid, e.slot, e.section.c_str());
+                ensure_weapon(e.id, e.slot, e.section.c_str());
                 return true;
             }
             if (Device.dwTimeGlobal > e.deadline_ms)
             {
-                Msg("![xrRazom][Client] weapon-change retry timeout: uid=%u section=%s slot=%u — mirror never came online",
-                    e.sync_uid, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
+                Msg("![xrRazom][Client] weapon-change retry timeout: id=%u section=%s slot=%u — mirror never came online",
+                    e.id, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
                 return true;
             }
             return false;

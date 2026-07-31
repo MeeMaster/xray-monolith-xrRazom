@@ -10,7 +10,6 @@
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
-#include "xrr_sync_uid.h"          // never-recycled NPC identity (lifecycle wire key)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -51,7 +50,6 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
 {
     XrrWriter w;
     w.w_u32(host_id);
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity (peer keys mirror map on this)
     w.w_str(section);
     w.w_f32(x); w.w_f32(y); w.w_f32(z);
     w.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
@@ -76,51 +74,41 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
 
 void XrrNetManager::rpc_entity_released(u32 host_id)
 {
-    // Carries both ids: the never-recycled uid drives teardown (survives host-id
-    // reuse — a delayed release can't destroy a newer mirror that took the id),
-    // host_id is the fallback for the "release beat the queued spawn" note.
     XrrWriter w;
     w.w_u32(host_id);
-    w.w_u32(xrr_uid_for_host_id(host_id));
     send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
 }
 
 void XrrNetManager::rpc_entity_offline(u32 host_id)
 {
-    // Same wire as rpc_entity_released (host_id + uid), but sent UNGATED to every
+    // Same wire as rpc_entity_released (host_id), but sent UNGATED to every
     // connected peer — including one still mid-rejoin. The is_ready-gated
     // send_rpc_all would drop this in exactly the window the bug lives in: a
     // save-load / transition offlines an entity that already rode the join snapshot
     // (ALIFE_ONLINE_BULK, itself sent ungated) onto a not-yet-ready peer. Routing it
     // the same ungated, reliable, in-order path as the snapshot lets the peer either
     // tear the live mirror down or — if its snapshot spawn hasn't drained yet —
-    // cancel it via note_pending_released. The host does NOT release the uid: the
-    // entity still exists offline, so a re-online re-mirrors through
-    // ALIFE_ENTITY_ONLINE (uid release happens only on true release()).
+    // cancel it via queued_spawn_released. The entity still exists offline, so a
+    // re-online re-mirrors through ALIFE_ENTITY_ONLINE.
     if (m_players.peers().empty()) return;
     XrrWriter w;
     w.w_u32(host_id);
-    w.w_u32(xrr_uid_for_host_id(host_id));
     for (const auto& p : m_players.peers())
         m_rpc.send_reliable(p.conn, XrrMsgType::ENTITY_OFFLINE, w.buf);
 }
 
 void XrrNetManager::rpc_npc_died(u32 host_id)
 {
-    // Both ids: uid drives the recycle-safe client lookup on the peer; host_id
-    // still feeds the (host-id-keyed) move_to_dead / pending-dead machinery,
-    // which is re-keyed + the dead-table/TTL retired in the M7 cleanup.
     XrrWriter w;
     w.w_u32(host_id);
-    w.w_u32(xrr_uid_for_host_id(host_id));
     send_rpc_all(XrrMsgType::NPC_DIED, w.buf);
 }
 
-void XrrNetManager::rpc_peer_npc_killed(u32 sync_uid)
+void XrrNetManager::rpc_peer_npc_killed(u16 npc_id)
 {
     XrrWriter w;
     w.w_u64(get_my_snetid());  // sender netid → host resolves peer's proxy for kill attribution
-    w.w_u32(sync_uid);         // never-recycled identity; host resolves to its current id
+    w.w_u16(npc_id);
     if (!m_is_host && m_client.is_connected())
         m_rpc.send_reliable(m_client.connection(), XrrMsgType::PEER_NPC_KILLED, w.buf);
 }
@@ -128,7 +116,7 @@ void XrrNetManager::rpc_peer_npc_killed(u32 sync_uid)
 void XrrNetManager::send_npc_weapon_change(u32 host_id, pcstr section, u8 slot)
 {
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
+    w.w_u16(static_cast<u16>(host_id));
     w.w_str(section);
     w.w_u8(slot);
     send_rpc_all(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);
@@ -141,7 +129,7 @@ void XrrNetManager::send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags)
     if (!anim || !anim[0]) return;
     u8 name_len = static_cast<u8>(std::min(std::strlen(anim), size_t(255)));
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
+    w.w_u16(static_cast<u16>(host_id));
     w.w_u8(flags);
     w.w_u8(name_len);
     w.w_raw(anim, name_len);
@@ -151,17 +139,15 @@ void XrrNetManager::send_npc_script_anim(u32 host_id, LPCSTR anim, u8 flags)
 void XrrNetManager::send_npc_script_anim_clear(u32 host_id)
 {
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
+    w.w_u16(static_cast<u16>(host_id));
     w.w_u8(0xFFu);  // sentinel: clear all script animations
     w.w_u8(0u);     // name_len = 0
     send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
 }
 
 // Engine-bridge: self-gating wrappers for the script-anim senders. Gated on
-// host + active session so SOLO play never mints uid-map entries
-// (xrr_uid_for_host_id inserts into the never-recycled s_host_to_uid map on
-// first use). Mirror/dummy filtering lives here so call sites carry no
-// session logic.
+// host + active session so SOLO play never broadcasts. Mirror/dummy filtering
+// lives here so call sites carry no session logic.
 
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
 {
@@ -188,7 +174,7 @@ void XrrNetManager::send_npc_prop_attach(u32 host_id, LPCSTR section, bool attac
     if (!section || !section[0]) return;
     u8 name_len = static_cast<u8>(std::min(std::strlen(section), size_t(255)));
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // never-recycled identity
+    w.w_u16(static_cast<u16>(host_id));
     w.w_u8(attached ? 0xFEu : 0xFDu);
     w.w_u8(name_len);
     w.w_raw(section, name_len);
@@ -206,8 +192,8 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
 {
     if (!section || !section[0]) return;
     XrrNetManager* nm = XrrNetManager::get();
-    // Session gate (not just is_host): SOLO must not mint uid-map entries for
-    // every campfire prop — see xrr_send_npc_script_anim above.
+    // Session gate (not just is_host): SOLO must not broadcast — see
+    // xrr_send_npc_script_anim above.
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
     if (xrr_is_mirror_npc(owner_id) || xrr_is_player_dummy(owner_id)) return;
 
@@ -436,9 +422,9 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 // level-transition: the engine's a-life reconciliation offlines entities INSIDE the
 // shared bubble (host + peer standing on them), and a mirror is an AI-gated
 // host-driven visual the peer cannot self-simulate, so it strands as a frozen,
-// unkillable orphan. The host_id↔uid pair is NOT released here — the entity still
-// exists offline, so its uid stays stable for a re-online; true teardown + uid
-// release happen only on real release() via xrr_on_alife_entity_release below.
+// unkillable orphan. The entity itself is NOT released here — it still exists
+// offline, so a re-online re-mirrors it at the same id; true teardown happens only
+// on real release() via xrr_on_alife_entity_release below.
 //
 // Player dummies are excluded (proxy teardown owns their lifecycle); items/boxes
 // flow through xrr_on_world_item_offline.
@@ -470,10 +456,10 @@ void xrr_on_alife_npc_offline(u16 id)
 // physics / world-object releases (which have their own channels) are untouched.
 //
 // Broadcasts ENTITY_RELEASED so each peer drops the mirror's record + GE_DESTROYs
-// it, then releases the host_id ↔ uid pair (the entity is gone — a future NPC that
-// recycles this host id mints a fresh uid, so a stale message can never resolve to
-// the new one). No-op on peer / outside a session / for player dummies (their
-// teardown is the proxy path, which sends ENTITY_RELEASED itself).
+// it. That message is also the peer-side invalidation edge for everything still
+// queued against this id (wave 5 stage 6) — it rides the ordered reliable stream
+// ahead of any re-mint of the id. No-op on peer / outside a session / for player
+// dummies (their teardown is the proxy path, which sends ENTITY_RELEASED itself).
 //
 // NOTE: `se` is the CSE_Abstract (server entity) being released — passed instead
 // of just the id so we can test cast_creature_abstract() without a live CObject
@@ -763,8 +749,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
 
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
     mgr->corpse_broadcast().on_object_removed(static_cast<u16>(id));  // stop streaming a released corpse
-    mgr->rpc_entity_released(static_cast<u32>(id));   // writes the uid before we drop it
-    xrr_release_uid_for_host_id(static_cast<u32>(id));
+    mgr->rpc_entity_released(static_cast<u32>(id));
 }
 
 // Defined below; forward-declared so xrr_on_entity_die can take the immediate
@@ -842,7 +827,7 @@ void xrr_on_entity_die(CGameObject* victim)
     // move_to_dead() before Die(), so is_mirror() returns false here.
     if (!mgr->mirrors().is_mirror(victim->ID())) return;
     if (mgr->is_player_dummy_local(victim->ID())) return;   // avatar death is PLAYER_DIED
-    mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(victim->ID()));
+    mgr->rpc_peer_npc_killed(victim->ID());
 }
 
 // ── Corpse finalize ──────────────────────────────────────────────────────────
@@ -925,6 +910,6 @@ void xrr_on_crow_die(CGameObject* crow)
         // Move to the corpse set first so the NPC_DIED that bounces back
         // from host doesn't re-fire Die() or echo PEER_NPC_KILLED.
         mgr->mirrors().move_to_dead(crow->ID());
-        mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(crow->ID()));
+        mgr->rpc_peer_npc_killed(crow->ID());
     }
 }

@@ -358,15 +358,15 @@ public:
     void rpc_entity_released(u32 host_id);
     // Host → all peers (UNGATED — reaches a peer still mid-rejoin): an a-life
     // entity went OFFLINE on host. Peer drops its mirror (or cancels a queued
-    // join-snapshot spawn). Unlike rpc_entity_released, the host KEEPS the uid so a
-    // re-online re-mirrors. See xrr_on_alife_npc_offline + XrrMsgType::ENTITY_OFFLINE.
+    // join-snapshot spawn). Unlike rpc_entity_released, the host KEEPS the entity so
+    // a re-online re-mirrors. See xrr_on_alife_npc_offline + XrrMsgType::ENTITY_OFFLINE.
     void rpc_entity_offline(u32 host_id);
     // Host → all peers: NPC died — peer plays death animation + ragdoll on mirror.
     // Distinct from ENTITY_RELEASED, which silently despawns (used for player-proxy
     // disconnects). NPC death must visually ragdoll, so peer calls CEntityAlive::Die
     // on the mirror instead of releasing the server entity.
     void rpc_npc_died(u32 host_id);
-    void rpc_peer_npc_killed(u32 sync_uid);   // peer→host; host resolves uid to its current id
+    void rpc_peer_npc_killed(u16 npc_id);   // peer→host; shared id space, no resolve
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send grenade throw event to all peers (host → all peers).
     // grenade_id is the host-side flying CGrenade entity id so peers can
@@ -1021,20 +1021,18 @@ private:
     XrrPlayerDummyRegistry   m_dummies;
     XrrNpcInventoryQueue     m_npc_inv_queue;
 public:
-    void queue_npc_inventory(u32 sync_uid, u32 host_id,
-                             xr_vector<XrrItemSnapshot> items, u32 money, xr_string cfg,
-                             bool stock)
+    void queue_npc_inventory(u32 host_id, xr_vector<XrrItemSnapshot> items,
+                             u32 money, xr_string cfg, bool stock)
     {
-        m_npc_inv_queue.queue(sync_uid, host_id, std::move(items), money, std::move(cfg),
-                              stock);
+        m_npc_inv_queue.queue(host_id, std::move(items), money, std::move(cfg), stock);
     }
-    // True while an inventory snapshot for this NPC (keyed by never-recycled sync-uid)
-    // is still queued. The mirror weapon arm waits on this so a join NPC equips the
-    // snapshot's weapon instead of fallback-spawning a duplicate.
-    bool npc_inventory_pending(u32 sync_uid) const
-    {
-        return m_npc_inv_queue.has_pending(sync_uid);
-    }
+    // True while an inventory snapshot for this NPC is still queued. The mirror
+    // weapon arm waits on this so a join NPC equips the snapshot's weapon instead
+    // of fallback-spawning a duplicate.
+    bool npc_inventory_pending(u16 id) const { return m_npc_inv_queue.has_pending(id); }
+    // The host-authoritative despawn edge invalidates anything still addressed to
+    // this id — the ordering that makes the queue safe without a separate key.
+    void drop_npc_inventory(u16 id) { m_npc_inv_queue.drop(id); }
 private:
 
     // Pending main-thread Lua notifications (set from GNS callback thread).

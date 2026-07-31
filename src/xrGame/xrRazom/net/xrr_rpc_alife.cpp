@@ -10,7 +10,6 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_host_id_for_uid (PEER_NPC_KILLED resolve)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -29,7 +28,6 @@ void xrr_handle_peer_actor_hit(XrrReader& rd);
 static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 {
     e.host_id = rd.r_u32();
-    e.sync_uid = rd.r_u32();      // never-recycled identity (keys the mirror map)
     XrrStrView sec = rd.r_str();  e.section.assign(sec.ptr, sec.len);
     e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
     e.yaw = rd.r_f32();
@@ -51,7 +49,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
 {
-    rd.r_u32(); rd.r_u32(); rd.r_str();   // host_id, sync_uid, section
+    rd.r_u32(); rd.r_str();   // host_id, section
     rd.r_f32(); rd.r_f32(); rd.r_f32(); rd.r_f32();   // x, y, z, yaw
     rd.r_u16(); rd.r_u32(); rd.r_u8();
     rd.r_str(); rd.r_u8();
@@ -61,39 +59,33 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
 }
 
 // Shared mirror teardown for the two host-authoritative despawn edges:
-// ENTITY_RELEASED (true release — host also drops the uid) and ENTITY_OFFLINE
-// (a-life offline — host keeps the uid for a later re-online). The peer-side action
-// is identical, so both route here.
+// ENTITY_RELEASED (true release) and ENTITY_OFFLINE (a-life offline, so the host
+// keeps the entity for a later re-online). The peer-side action is identical, so
+// both route here.
 //
-// Prefer the never-recycled uid: it resolves to exactly the entity the host
-// despawned even if that host id was since reused for a newer mirror (the
-// delayed-despawn-destroys-the-wrong-NPC bug). Fall back to the id itself for
-// entities with no uid (e.g. dummies). If the mirror's join-snapshot spawn
-// hasn't drained yet, flag the uid so that queued spawn is dropped rather than
-// surfacing a mirror the host has already despawned.
-static void xrr_teardown_mirror(u32 host_id, u32 uid, const char* tag)
+// This is also the invalidation edge for every deferred structure still keyed on
+// this id: it rides the ordered reliable stream ahead of any re-mint, so after it
+// runs nothing addressed to the old entity survives to meet a new one.
+static void xrr_teardown_mirror(u32 host_id, const char* tag)
 {
     auto* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return;
+    if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
 
-    u16 cid = mgr->mirrors().client_id_by_uid(uid);
-    const bool by_uid = (cid != u16(-1));
-    if (!by_uid && host_id <= 0xFFFFu && mgr->mirrors().is_mirror_or_corpse(u16(host_id)))
-        cid = u16(host_id);
+    const u16 id = u16(host_id);
+    mgr->drop_npc_inventory(id);
 
-    if (cid != u16(-1))
+    if (mgr->mirrors().is_mirror_or_corpse(id))
     {
-        if (by_uid) mgr->mirrors().remove_by_uid(uid);  // GE_DESTROYs children + all maps
-        else        mgr->mirrors().remove(cid);
-        mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
-        xrr_release_entity(cid);                 // online → GE_DESTROY, offline → release
-        Msg("[xrRazom] %s: host=%u uid=%u client=%u", tag, host_id, uid, cid);
+        mgr->mirrors().remove(id);           // GE_DESTROYs children + drops sub-state
+        mgr->mirrors().drop_pending_setup(id);  // cancel setup if still pending
+        xrr_release_entity(id);              // online → GE_DESTROY, offline → release
+        Msg("[xrRazom] %s: host=%u", tag, host_id);
     }
     else
     {
-        // Despawn beat the mirror's queued spawn — drop the spawn when it drains
-        // rather than letting an already-despawned NPC mirror appear.
-        mgr->mirrors().note_pending_released(uid);
+        // Despawn beat the mirror's queued spawn — drop the queued entry rather
+        // than letting an already-despawned NPC mirror appear.
+        mgr->mirrors().queued_spawn_released(host_id);
     }
 }
 
@@ -146,37 +138,30 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::ENTITY_RELEASED:
     {
-        u32 host_id = rd.r_u32();
-        u32 uid     = rd.r_u32();
-        xrr_teardown_mirror(host_id, uid, "EntityReleased");
+        xrr_teardown_mirror(rd.r_u32(), "EntityReleased");
         return true;
     }
     case XrrMsgType::ENTITY_OFFLINE:
     {
         // Host a-life offlined an entity a peer may mirror (incl. the save-load /
         // transition "offline inside the bubble" case). Same teardown as
-        // ENTITY_RELEASED; the host keeps the uid, so a re-online re-mirrors via
-        // ALIFE_ENTITY_ONLINE — which spawns fresh since teardown cleared the uid map.
-        u32 host_id = rd.r_u32();
-        u32 uid     = rd.r_u32();
-        xrr_teardown_mirror(host_id, uid, "EntityOffline");
+        // ENTITY_RELEASED; the host keeps the entity, so a re-online re-mirrors via
+        // ALIFE_ENTITY_ONLINE — which spawns fresh, the mirror having been removed.
+        xrr_teardown_mirror(rd.r_u32(), "EntityOffline");
         return true;
     }
     case XrrMsgType::NPC_DIED:
     {
-        rd.r_u32();                 // host_id — the id the mirror already wears
-        u32 uid = rd.r_u32();
+        const u32 host_id = rd.r_u32();   // the id the mirror wears
         auto* mgr = XrrNetManager::get();
-        if (!mgr || !g_pGameLevel) return true;
+        if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return true;
 
-        // Recycle-safe: client_id_by_uid covers both live and corpse mirrors —
-        // the uid map persists through move_to_dead.
-        u16 client_id = mgr->mirrors().client_id_by_uid(uid);
-        if (client_id == u16(-1))
+        const u16 client_id = u16(host_id);
+        if (!mgr->mirrors().is_mirror_or_corpse(client_id))
         {
-            // Death beat the mirror's queued spawn (uid not mapped yet): remember
-            // it so the spawn comes up as a corpse, not a live NPC running in place.
-            mgr->mirrors().note_pending_dead(uid);
+            // Death beat the mirror's queued spawn: flip the queued entry so it
+            // comes up as a corpse, not a live NPC running in place.
+            mgr->mirrors().queued_spawn_died(host_id);
             return true;
         }
 
@@ -232,16 +217,16 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::ALIFE_NPC_WEAPON_CHANGE:
     {
-        u32        sync_uid = rd.r_u32();
-        XrrStrView sec      = rd.r_str();
-        u8         slot     = rd.r_u8();
+        u16        npc_id = rd.r_u16();
+        XrrStrView sec    = rd.r_str();
+        u8         slot   = rd.r_u8();
         if (auto* mgr = XrrNetManager::get())
         {
             xr_string sec_str(sec.ptr, sec.len);
             // Route through apply_weapon_change so a change that outruns the mirror
-            // spawn (mapping not registered yet / CObject offline) is deferred and
-            // replayed rather than dropped.
-            mgr->mirrors().apply_weapon_change(sync_uid, slot, sec_str.c_str());
+            // spawn (not registered yet / CObject offline) is deferred and replayed
+            // rather than dropped.
+            mgr->mirrors().apply_weapon_change(npc_id, slot, sec_str.c_str());
         }
         return true;
     }
@@ -249,7 +234,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     // CONTAINER_SNAPSHOT kind=Npc (xrr_rpc_npc_trade.cpp) instead.
     case XrrMsgType::GRENADE_THROW:
     {
-        u32        thrower_uid     = rd.r_u32();   // never-recycled identity of the thrower
+        u16        thrower_id      = rd.r_u16();   // host id of the throwing mirror
         u32        host_grenade_id = rd.r_u32();   // grenade entity id (item-map, unchanged)
         XrrStrView section         = rd.r_str();
         float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
@@ -258,18 +243,10 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
 
-        u16 client_id = mgr->mirrors().client_id_by_uid(thrower_uid);
-        if (client_id == u16(-1))
-        {
-            Msg("![xrRazom] GRENADE_THROW: no mirror for thrower uid=%u", thrower_uid);
-            return true;
-        }
-
-        CObject* obj = Level().Objects.net_Find(client_id);
-        CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
+        CAI_Stalker* st = smart_cast<CAI_Stalker*>(mgr->mirrors().resolve_obj(thrower_id));
         if (!st)
         {
-            Msg("![xrRazom] GRENADE_THROW: mirror client=%u not a stalker", client_id);
+            Msg("![xrRazom] GRENADE_THROW: no stalker mirror for thrower id=%u", thrower_id);
             return true;
         }
 
@@ -293,16 +270,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::PEER_NPC_KILLED:
     {
         u64 sender_netid = rd.r_u64();
-        u32 sync_uid     = rd.r_u32();
+        u16 npc_id       = rd.r_u16();
 
-        if (!g_pGameLevel) return true;
+        // id 0 is the HOST's own actor — never a peer-killable NPC. Nothing
+        // legitimate sends it (a peer's mirrors are all host-minted, non-zero);
+        // refusing it keeps a malformed packet from killing the host.
+        if (!g_pGameLevel || npc_id == 0) return true;
 
-        // The peer can't know the host's (possibly recycled) id — resolve the
-        // host's current id from the never-recycled uid the host minted.
-        u32 host_id = xrr_host_id_for_uid(sync_uid);
-        if (host_id == 0) return true;   // uid unknown (already released)
-
-        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+        CObject* obj = Level().Objects.net_Find(npc_id);
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
         if (!ea || !ea->g_Alive()) return true;
 

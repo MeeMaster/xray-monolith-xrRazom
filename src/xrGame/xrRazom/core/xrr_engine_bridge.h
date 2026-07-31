@@ -43,7 +43,7 @@ void xrr_on_level_objects_removed();
 bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill);
 
 // Returns true when the given local entity id is a peer-side mirror CORPSE (a
-// mirror NPC that has died — no longer xrr_is_mirror_npc, but still uid-mapped).
+// mirror NPC that has died — no longer xrr_is_mirror_npc, but still in the corpse set).
 // Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
 // body to the host (which shoves the authoritative ragdoll; the reaction streams
 // back via CORPSE_POSE). False outside an active session, so vanilla is untouched.
@@ -406,8 +406,8 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 // a-life OFFLINE switch (xrr_on_alife_npc_offline), which keeps the entity. On the
 // host this broadcasts ENTITY_RELEASED for CREATURES (stalkers / monsters / crows
 // — filtered via se->cast_creature_abstract(), so items / physics / world objects
-// are untouched) so each peer GE_DESTROYs the mirror and drops its record, then
-// releases the host_id↔uid pair. Takes the CSE_Abstract (not just the id) so the
+// are untouched) so each peer GE_DESTROYs the mirror and drops its record.
+// Takes the CSE_Abstract (not just the id) so the
 // creature test works even when the entity is offline (no live CObject to find).
 // No-op on peer / outside an active session / for player dummies.
 class CSE_Abstract;
@@ -1076,7 +1076,7 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
 // play_cycle (script_game_object2.cpp), CStalkerAnimationManager::add_script_
 // animation ×2 (stalker_animation_script.cpp) and clear_animations
 // (script_game_object3.cpp). Self-gating: host-only, active session only
-// (SOLO must not mint uid-map entries), mirrors/dummies filtered inside.
+// (SOLO must not broadcast), mirrors/dummies filtered inside.
 // flags: 0x01 = add-to-queue (vs play_cycle), 0x02 = hand_usage/mix_in,
 // 0x04 = use_movement_controller; sentinels 0xFF/0xFE/0xFD are internal.
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);

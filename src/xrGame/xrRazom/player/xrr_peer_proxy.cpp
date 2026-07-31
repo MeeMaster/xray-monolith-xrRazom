@@ -439,7 +439,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     // CONTAINER_SNAPSHOT kind=Npc, FULL list (m_all): the mirror spawns empty
     // and must receive the equipped weapon + outfit too. Sent immediately; the
     // peer queues each set until its mirror is online (the npc-inventory queue
-    // drains every tick, keyed on the never-recycled sync-uid).
+    // drains every tick).
     HSteamNetConnection join_conn = k_HSteamNetConnection_Invalid;
     for (const auto& p : m_players.peers())
         if (p.netid == peer_netid) { join_conn = p.conn; break; }

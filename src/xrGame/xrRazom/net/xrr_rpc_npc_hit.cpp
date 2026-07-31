@@ -5,7 +5,6 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — PvP gate on PEER_ACTOR_HIT receive
 #include "../sync/xrr_relation_sync.h"
-#include "../sync/xrr_sync_uid.h"          // xrr_host_id_for_uid (NPC-hit resolution)
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
@@ -30,7 +29,7 @@
 //
 // Wire layout (peer → host, reliable):
 //   u64  sender_netid   — peer's own Steam netid (resolves to proxy host_id)
-//   u32  target_uid     — never-recycled NPC identity; host resolves to its current id
+//   u16  target_id      — the NPC's id (shared id space: same on both machines)
 //   f32  power          — hit damage (post eHitTypeWound_2 fix, pre bone-scale)
 //   f32  dir.x/y/z      — world-space hit direction
 //   u16  bone_id        — hit bone (BI_NONE = 0xFFFF if unknown)
@@ -42,7 +41,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     if (!g_pGameLevel) return;
 
     const u64 sender_netid   = rd.r_u64();
-    const u32 target_uid     = rd.r_u32();   // was u16 host_id; never-recycled uid
+    const u16 target_id      = rd.r_u16();   // host id of the NPC the peer shot
     const float power        = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -61,10 +60,10 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
         return;
     }
 
-    // Resolve target NPC via the host's current id for this uid.
-    const u32 target_host_id = xrr_host_id_for_uid(target_uid);
-    if (target_host_id == 0) return;
-    CObject* target_raw = Level().Objects.net_Find(static_cast<u16>(target_host_id));
+    // id 0 is the HOST's own actor — never a peer-hittable NPC (see the
+    // matching refusal in PEER_NPC_KILLED).
+    if (target_id == 0) return;
+    CObject* target_raw = Level().Objects.net_Find(target_id);
     CEntityAlive* target = smart_cast<CEntityAlive*>(target_raw);
     if (!target) return;
 
@@ -178,7 +177,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 // Applies the hit to the local actor so the peer takes actual damage from NPCs.
 //
 // Wire layout (host → peer, reliable):
-//   u32  attacker_uid       — never-recycled NPC identity (peer resolves to mirror via uid)
+//   u16  attacker_id        — host id of the attacking NPC (0 = none / non-NPC)
 //   f32  power              — raw hit power (from original SHit, before invulnerability zeroing)
 //   f32  dir.x/y/z          — world-space hit direction
 //   u16  bone_id            — hit bone (BI_NONE = 0xFFFF if unknown)
@@ -316,7 +315,7 @@ static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& 
 
 void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 {
-    const u32   attacker_uid     = rd.r_u32();   // was host id; never-recycled uid
+    const u16   attacker_id      = rd.r_u16();   // 0 = no / non-NPC attacker
     const float power            = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -333,12 +332,8 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     // Resolve mirror NPC as attacker so RELATION_REGISTRY cascade fires correctly.
     CObject* attacker = nullptr;
     XrrNetManager* mgr = XrrNetManager::get();
-    if (mgr && attacker_uid != 0)
-    {
-        u16 mirror_id = mgr->mirrors().client_id_by_uid(attacker_uid);
-        if (mirror_id != u16(-1))
-            attacker = Level().Objects.net_Find(mirror_id);
-    }
+    if (mgr && attacker_id != 0)
+        attacker = mgr->mirrors().resolve_obj(attacker_id);
     if (!attacker) attacker = ea;  // self fallback: damage applies, no cascade
 
     Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
@@ -365,14 +360,11 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    // Must be a mirror NPC or a mirror corpse (dead-table) — not a player dummy
-    // (those are peer avatars, not NPCs). A corpse is no longer in is_mirror() after
-    // move_to_dead, but its uid mapping persists — so a shot on a dead body still
-    // relays to the host, which shoves the authoritative ragdoll (CORPSE_POSE echoes
-    // the reaction back). uid_of_client is non-zero for both live and dead mirrors.
-    const bool live_mirror = mgr->mirrors().is_mirror(target_client_id);
-    const bool dead_corpse = !live_mirror && mgr->mirrors().uid_of_client(target_client_id) != 0;
-    if (!live_mirror && !dead_corpse) return;
+    // Must be a mirror NPC or a mirror corpse — not a player dummy (those are
+    // peer avatars, not NPCs). A corpse is no longer in is_mirror() after
+    // move_to_dead, but a shot on a dead body still relays to the host, which
+    // shoves the authoritative ragdoll (CORPSE_POSE echoes the reaction back).
+    if (!mgr->mirrors().is_mirror_or_corpse(target_client_id)) return;
     if (mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC or an explosion).
@@ -380,13 +372,9 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
-    // Send the NPC's never-recycled uid; the host resolves it to its current id.
-    const u32 target_uid = mgr->mirrors().uid_of_client(target_client_id);
-    if (target_uid == 0) return;
-
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy
-    w.w_u32(target_uid);
+    w.w_u16(target_client_id);              // shared id space: the host's id for this NPC
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);

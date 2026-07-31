@@ -7,7 +7,6 @@
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_pda_sync.h"
 #include "xrr_trade_sync.h"     // Npc-kind snapshot hand-off + stock-recipient registry
-#include "xrr_sync_uid.h"       // xrr_uid_for_host_id — Npc snapshot addressing
 #include "xrr_world_items.h"    // ITEM_STATE emit + container-arrival fact (stage 5c)
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
@@ -776,7 +775,6 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
     const u8  kind_b  = rd.r_u8();
     const u8  flags   = rd.r_u8();
     const u32 cont_id = rd.r_u32();
-    const u32 uid     = (kind_b == static_cast<u8>(XrrSnapKind::Npc)) ? rd.r_u32() : 0;
     const u16 count   = rd.r_u16();
     if (!rd.good() || kind_b > static_cast<u8>(XrrSnapKind::Npc))
         return;
@@ -845,10 +843,10 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
         break;
     }
     case XrrSnapKind::Npc:
-        // Stock sets: cooldown gate, uid→mirror / shared-id→static-trader
-        // resolve, trade-UI pending handling. Non-stock (join) sets: queued
-        // unconditionally. All on the trade side.
-        xrr_npc_snapshot_arrived(cont_id, uid, std::move(items), money,
+        // Stock sets: cooldown gate, mirror / static-trader resolve, trade-UI
+        // pending handling. Non-stock (join) sets: queued unconditionally. All on
+        // the trade side.
+        xrr_npc_snapshot_arrived(cont_id, std::move(items), money,
                                  cfg.ptr, cfg.len,
                                  (flags & XRR_SNAP_CORRECTIVE) != 0,
                                  (flags & XRR_SNAP_STOCK) != 0);
@@ -2022,7 +2020,6 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         }
     }
 
-    u32       sync_uid = 0;
     xr_string cfg;
     if (kind == XrrSnapKind::Npc)
     {
@@ -2030,11 +2027,6 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         // peer applies the stock receive semantics (see XRR_SNAP_STOCK).
         if (!npc_full_list)
             flags |= XRR_SNAP_STOCK;
-
-        // Both keys ride the header: the uid resolves mirrors (never-recycled,
-        // the deferred queue's safety key), the entity id resolves static
-        // all.spawn traders. Mints on first use — stable for this entity.
-        sync_uid = xrr_uid_for_host_id(id);
 
         // The trader's live trade cfg path (items\trade\*.ltx, proto 50) —
         // fetched for the trade-stock scope only; the join full-list sweep
@@ -2071,8 +2063,6 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         flags_pos = w.buf.size();
         w.w_u8(static_cast<u8>(flags & ~XRR_SNAP_FINAL));
         w.w_u32(id);
-        if (kind == XrrSnapKind::Npc)
-            w.w_u32(sync_uid);
         count_pos = w.buf.size();
         w.w_u16(0);              // count placeholder
         chunk_count = 0;

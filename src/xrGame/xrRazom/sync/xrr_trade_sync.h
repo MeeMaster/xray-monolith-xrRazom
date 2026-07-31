@@ -19,16 +19,15 @@ void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 // Final-chunk hand-off from xrr_receive_container_snapshot.
 // stock=true (trade-stock semantics): cooldown-gated unless `corrective`
 // (recovery for an id-addressed intent the host could not honour, when the
-// peer's mirror is KNOWN wrong); resolves sync-uid to a mirror, falling back
-// to the shared spawn id since static CAI_Trader traders are never
-// mirror-registered; queues on a miss and drives the trade-UI stock-pending
-// handling.
+// peer's mirror is KNOWN wrong); resolves the shared id to a mirror or, for a
+// static CAI_Trader trader (never mirror-registered), to the trader itself;
+// queues on a miss and drives the trade-UI stock-pending handling.
 // stock=false (join full-list semantics): queued UNCONDITIONALLY on the
-// uid-keyed pending queue — its drain provides the 2/frame throttle and the
+// pending queue — its drain provides the 2/frame throttle and the
 // SETTLE window the mirror weapon arm waits on; an immediate apply here
 // mints duplicate weapons. No cooldown, no synced-trader latch, no
 // stock-pending consumption.
-void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
+void xrr_npc_snapshot_arrived(u32 host_id,
                               xr_vector<XrrItemSnapshot>&& items,
                               u32 money, const char* cfg, size_t cfg_len,
                               bool corrective, bool stock);

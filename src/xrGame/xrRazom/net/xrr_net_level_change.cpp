@@ -14,7 +14,6 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
-#include "../sync/xrr_sync_uid.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "ai_space.h"
@@ -49,7 +48,6 @@ void XrrNetManager::clear_level_sync_state()
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition
     xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
-    xrr_sync_uid_reset();           // host-side NPC sync-uid pairs (no-op on peer)
     xrr_tags_clear();               // co-op ping tags (host ids + spot coords are per-level)
 }
 

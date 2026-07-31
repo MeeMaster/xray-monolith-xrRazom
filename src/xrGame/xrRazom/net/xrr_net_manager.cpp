@@ -1207,9 +1207,9 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     m_dummies.add(peer_netid, host_id, client_id);
 
     // Player dummies are mirror-registry members for AI suppression / NET
-    // interp, but carry no sync-uid: their lifecycle is avatar spawn/teardown
-    // (release_player_dummy → remove by id), never ENTITY_RELEASED. uid=0.
-    m_mirrors.add(0, client_id);
+    // interp; their lifecycle is avatar spawn/teardown (release_player_dummy →
+    // remove by id), never ENTITY_RELEASED.
+    m_mirrors.add(client_id);
 
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain

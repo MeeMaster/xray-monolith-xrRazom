@@ -3,7 +3,6 @@
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_grenade_link.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled thrower identity
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
@@ -24,8 +23,8 @@ void XrrNetManager::send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr sec
                                        Fvector origin, Fvector vel)
 {
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(thrower_id));   // never-recycled thrower identity
-    w.w_u32(grenade_id);                          // grenade entity id (item-map, unchanged)
+    w.w_u16(static_cast<u16>(thrower_id));   // throwing mirror
+    w.w_u32(grenade_id);                     // grenade entity id (item-map, unchanged)
     w.w_str(section);
     w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
     w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);

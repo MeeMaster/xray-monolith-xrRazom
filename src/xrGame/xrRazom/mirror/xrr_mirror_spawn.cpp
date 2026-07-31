@@ -47,16 +47,34 @@
 // work (inventory cleanup, weapon attach, initial AI state) once
 // Level().Objects.net_Find resolves.
 
-void MirrorRegistry::note_pending_dead(u32 sync_uid)
+// A death/release that beat its mirror's queued spawn acts on the QUEUE, not on
+// a note the drain has to match later — see the header for why that is what
+// replaces the never-recycled key. Player dummies are skipped: their lifecycle
+// is PLAYER_DIED / proxy teardown, never NPC_DIED / a-life release.
+void MirrorRegistry::queued_spawn_died(u32 host_id)
 {
-    m_pending_dead.insert(sync_uid);
+    for (auto& e : m_pending_spawns)
+        if (e.host_id == host_id && e.planner_state != 254)
+        {
+            e.alive = 0;
+            Msg("[xrRazom][rel] queued mirror spawn host=%u sec=%s forced to corpse "
+                "(NPC_DIED beat the drain)", host_id, e.section.c_str());
+        }
 }
 
-void MirrorRegistry::note_pending_released(u32 sync_uid)
+void MirrorRegistry::queued_spawn_released(u32 host_id)
 {
-    // Release supersedes a death note for the same uid (drop, don't corpse).
-    m_pending_dead.erase(sync_uid);
-    m_pending_released.insert(sync_uid);
+    const auto doomed = [host_id](const PendingMirrorSpawn& e)
+    { return e.host_id == host_id && e.planner_state != 254; };
+
+    for (const auto& e : m_pending_spawns)
+        if (doomed(e))
+            Msg("[xrRazom][rel] DROP queued mirror spawn host=%u sec=%s "
+                "(release beat the drain)", host_id, e.section.c_str());
+
+    m_pending_spawns.erase(
+        std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(), doomed),
+        m_pending_spawns.end());
 }
 
 void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
@@ -77,10 +95,6 @@ void MirrorRegistry::drop_pending_setup(u16 client_id)
 void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                                                   const PlayerDummyCallback& on_player_dummy)
 {
-    // No TTL sweep: the pending notes are keyed by the never-recycled sync-uid, so
-    // a lingering note can't alias an unrelated future entity (the only reason the
-    // old 5 s expiry existed). Notes are consumed on spawn-drain below and cleared
-    // wholesale on level transition.
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     // Render-registration gate. A CObject brought online while the level is still
@@ -100,50 +114,17 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
         [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
-            // Already registered? Resolve via the never-recycled uid (the host id may
-            // have been recycled). A repeat online edge for an existing mirror is a
+            // Already registered? A repeat online edge for an existing mirror is a
             // no-op — the peer's own a-life cycles the mirror's CObject in/out by
             // distance while the CSE persists. The mirror is torn down by ENTITY_RELEASED
             // (true release) or ENTITY_OFFLINE (the host's a-life offlined it); the next
             // online edge then spawns it fresh rather than hitting this no-op.
-            const bool existing =
-                (entry.sync_uid != 0)
-                    ? client_id_by_uid(entry.sync_uid) != u16(-1)
-                    : entry.host_id <= 0xFFFFu && is_mirror(u16(entry.host_id));
-            if (existing)
+            if (entry.host_id <= 0xFFFFu && is_mirror_or_corpse(u16(entry.host_id)))
                 return true;
 
-            // Ordering guard: a death/release for this host id beat its spawn.
-            // Release wins — drop the spawn entirely; otherwise a death note
-            // makes it come up as a corpse instead of a live NPC running in place.
-            // Player dummies (proxies) are exempt — their lifecycle is PLAYER_DIED
-            // / proxy teardown, never NPC_DIED / a-life-offline release.
-            if (entry.planner_state != 254)
-            {
-                if (m_pending_released.erase(entry.sync_uid))
-                {
-                    m_pending_dead.erase(entry.sync_uid);
-                    // A queued mirror spawn dropped because a release for its uid
-                    // arrived first — the host released the entity before its spawn
-                    // drained. (uid-keyed, so no recycled-id false positive.)
-                    Msg("[xrRazom][rel] DROP queued mirror spawn uid=%u sec=%s "
-                        "(pending_released hit)", entry.sync_uid, entry.section.c_str());
-                    return true;
-                }
-                if (m_pending_dead.erase(entry.sync_uid))
-                {
-                    // Queued spawn forced to corpse because NPC_DIED beat it.
-                    Msg("[xrRazom][rel] queued mirror spawn uid=%u sec=%s forced to "
-                        "corpse (pending_dead hit)", entry.sync_uid, entry.section.c_str());
-                    entry.alive = 0;
-                }
-            }
-
             // Wave 5 stage 0: classify whatever holds entry.host_id, so a
-            // fallback below says WHY and not just that it happened. Placed
-            // after the release/dead guards so it measures the spawns that
-            // actually happen, and it covers the avatar branch too (the flag
-            // splits the census).
+            // fallback below says WHY and not just that it happened. It covers
+            // the avatar branch too (the flag splits the census).
             //
             // It re-tests the id the adopt below is about to test, and that
             // redundancy is deliberate: one free-list scan per mirror spawn is
@@ -245,7 +226,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             }
             else
             {
-                add(entry.sync_uid, cid);
+                add(cid);
             }
 
             // Bring the mirror online now: spawn_item only *registers* the entity

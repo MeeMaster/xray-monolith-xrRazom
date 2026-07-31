@@ -102,7 +102,7 @@ constexpr u8 XRR_SNAP_TREASURE   = 0x08;  // Box only: fires "Stash found" on fi
 // which retired channel's receive semantics apply: stock sets apply
 // immediately (cooldown + synced-trader latch + trade-UI pending, the old
 // TRADER_STOCK_RESP behavior); non-stock (join full-list) sets ALWAYS go
-// through the uid-keyed pending queue (2/frame throttle + the SETTLE window
+// through the pending queue (2/frame throttle + the SETTLE window
 // the weapon arm waits on, the old ALIFE_NPC_INVENTORY behavior). Both halves
 // are load-bearing — see docs/plans/xrr_wave6_reparent_verb.md §7.16 for the
 // regressions each one closes.

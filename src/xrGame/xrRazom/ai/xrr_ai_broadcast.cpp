@@ -7,7 +7,6 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"   // xrr_send_monster_control_edge
 #include "../sync/xrr_pstor_serialize.h"  // pstor_patch_u16
-#include "../sync/xrr_sync_uid.h"          // xrr_uid_for_host_id — never-recycled NPC identity
 #include "../core/xrr_perf_stats.h"        // always-on workload counters (docs/plans/perf/10)
 #include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope tier
 
@@ -545,7 +544,7 @@ void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
     w.w_u16(static_cast<u16>(m_pending_shots.size()));
     for (const auto& kv : m_pending_shots)
     {
-        w.w_u32(xrr_uid_for_host_id(kv.first));   // never-recycled identity (m_pending_shots stays host-id keyed internally)
+        w.w_u16(static_cast<u16>(kv.first));
         // Coalesced count clamps to u8. A single tick can't realistically fire >255
         // shells; the clamp is a wire-format guard, not an expected path.
         w.w_u8(kv.second > 255u ? u8(255) : static_cast<u8>(kv.second));
@@ -692,9 +691,9 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
 
 // ── Wire serialization ─────────────────────────────────────────────────────────
 
-static void write_state_wire(XrrWriter& w, u32 sync_uid, u16 mask, const AiEntityState& cur)
+static void write_state_wire(XrrWriter& w, u16 npc_id, u16 mask, const AiEntityState& cur)
 {
-    w.w_u32(sync_uid);   // never-recycled identity (peer resolves via client_id_by_uid)
+    w.w_u16(npc_id);
     w.w_u16(mask);
 
     if (mask & AI_POS)
@@ -897,7 +896,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
         if (XrrNetManager::get())
         {
             XrrWriter pw;
-            pw.w_u32(xrr_uid_for_host_id(host_id));   // was u16 host_id; uid is u32 (reader matches)
+            pw.w_u16(static_cast<u16>(host_id));
             pw.w_u8(cur.planner_state);
             XrrNetManager::get()->send_rpc_all(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
         }
@@ -1085,10 +1084,6 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         extract_and_dispatch_global(mgr, e.host_id, e.mon, e.is_stalker, cur);
         ++emitted;
 
-        // Stable never-recycled wire key — computed once per entity, reused for
-        // every due peer below (the peer resolves it via client_id_by_uid).
-        const u32 sync_uid = xrr_uid_for_host_id(e.host_id);
-
         auto& peer_map = m_peer_sent[e.host_id];
         for (size_t pi = 0; pi < tx.size(); ++pi)
         {
@@ -1134,7 +1129,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 continue;
             }
 
-            write_state_wire(t.w, sync_uid, mask, cur);
+            write_state_wire(t.w, static_cast<u16>(e.host_id), mask, cur);
             update_cache(ps, cur, m_tick);
             cur.aim_target_host_id = saved_aim;
             ++t.count;
