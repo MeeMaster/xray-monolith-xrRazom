@@ -647,8 +647,7 @@ void xrr_handle_static_live_set(XrrReader& rd)
     // invisible to the reconcile above, and squat exactly the ids a mature host
     // has recycled. Their contents are never authoritative on a peer — the
     // container channel overwrites them box by box — so release them all here;
-    // contents refill on first open via CONTAINER_REQUEST, including for boxes
-    // a previous session already adopted into (persisted in the peer autosave).
+    // contents refill on first open via CONTAINER_REQUEST.
     // Excluded by construction: creature-parented inventories, free-standing
     // items, and runtime stashes (spawn_id -1 parent fails the registry-parent test).
     xr_vector<u16> children;
@@ -659,6 +658,13 @@ void xrr_handle_static_live_set(XrrReader& rd)
         if (o->m_tSpawnID != ALife::_SPAWN_ID(-1)) continue;   // registry static: handled above
         if (o->ID_Parent == ALife::_OBJECT_ID(-1)) continue;   // free-standing
         if (o->cast_creature_abstract()) continue;
+        // all.spawn residue only. Replicated container content carries
+        // flCanSave=FALSE (the same save-path exclusion every other mirror class
+        // uses); spawn_supplies keep the CSE ctor's all-bits default. This sweep
+        // runs on every world entry, but a registry that survived a cross-level
+        // transition has no residue left — without this test the only thing
+        // still matching the filter is the container channel's own work.
+        if (!o->can_save()) continue;
         CSE_ALifeDynamicObject* p = alife->objects().object(o->ID_Parent, true);
         if (!p) continue;
         if (p->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime parent (stash, ...)

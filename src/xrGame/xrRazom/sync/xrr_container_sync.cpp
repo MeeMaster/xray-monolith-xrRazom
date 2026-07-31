@@ -1226,6 +1226,16 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
             continue;
         }
         ++spawned;
+        // Host-authoritative content — never into the peer's save. The box is an
+        // all.spawn static that must persist, and the save walk tests can_save()
+        // per CHILD (alife_object_registry.cpp:54), so excluding the item leaves
+        // the box itself intact. A saved copy comes back squatting the very ids
+        // the host's next snapshot adopts. Same exclusion the ground-mirror and
+        // ITEM_SPAWN(parent) spawns carry; the live CObject's cached bit is
+        // repaired to TRUE in xrr_on_object_net_spawn, and the save writer reads
+        // the SE, not that cache.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
         // XRR_DIAG: the last lines before the box-2011 CTD are these spawns, so
         // they identify which entity's arrival preceded the crash. Capped —
         // a from-empty join sweep runs this once per item in the stash.
