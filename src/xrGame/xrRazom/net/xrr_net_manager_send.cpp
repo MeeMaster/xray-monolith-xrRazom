@@ -1748,6 +1748,11 @@ static xr_vector<XrrPendingPartsResync> s_pending_parts_resync;
 
 void xrr_enqueue_parts_resync(u16 item_id)
 {
+    // The Lua seam calls this for every parts write, including in solo, where
+    // nothing drains the queue — refuse here rather than accumulate.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
     const u32 ready = Device.dwTimeGlobal + 100;   // a later frame, after set_parts_con
     for (auto& e : s_pending_parts_resync)
         if (e.item_id == item_id) { e.ready_at_ms = ready; return; }   // coalesce bursts
@@ -1799,9 +1804,11 @@ void xrr_tick_pending_parts_resync()
 // periodic Lua tickers (item_device battery drain, item_artefact degradation) also
 // hit the discrete path every few seconds. Apply a per-item rate-cap so only
 // meaningful jumps (>= 1%) reach the wire — workshop / degrade writes propagate,
-// battery drift catches up gradually. A discrete write that clears the cap also
-// schedules a deferred parts resync; the repair seam queues one directly, since a
-// single-part swap can rewrite the table without moving the average past the cap.
+// battery drift catches up gradually.
+// The per-part table is NOT queued from here. It moves independently of the
+// condition float — a one-part swap can leave the average unchanged, below this
+// cap — so it is queued by the seam that actually rewrites it,
+// item_parts.set_parts_con (xrr_patch_workshop → XrrPlayers():ResyncItemParts).
 
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
@@ -1827,13 +1834,6 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
         xrr_broadcast_item_state(item_id, INV_F_CONDITION);
     else
         mgr->rpc_inv_item_mutate_condition(static_cast<u32>(item_id), new_condition);
-
-    // Kept for the writes that DO move the condition. It is not sufficient on its
-    // own — a one-part swap can leave the average unchanged and never get here —
-    // so item_parts.set_parts_con queues the table itself (xrr_enqueue_parts_resync
-    // via the Lua binding). Both coalesce onto one entry per item.
-    if (discrete)
-        xrr_enqueue_parts_resync(item_id);
 }
 
 // ── Engine-bridge: alife release for an actor-owned item ────────────────────

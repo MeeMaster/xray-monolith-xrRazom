@@ -987,10 +987,16 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (game_live && !m_is_host && m_client.is_connected())
+    // The parts resync drains on BOTH sides — the host states its own repairs
+    // downward with ITEM_STATE, exactly as a peer reports its own upward, and its
+    // queue would otherwise fill with entries nothing ever consumed. Peerless is
+    // still drained (the fanout no-ops) so nothing banks up for the first join.
+    // The inventory tick stays peer-only.
+    if (game_live && (m_is_host || m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
-        xrr_player_inventory_tick(this);
+        if (!m_is_host)
+            xrr_player_inventory_tick(this);
         xrr_tick_pending_parts_resync();
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }

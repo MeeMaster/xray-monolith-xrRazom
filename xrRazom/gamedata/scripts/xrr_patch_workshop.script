@@ -19,6 +19,7 @@ local _orig_workshop_craft  = ui_workshop.UIWorkshopCraft.Craft
 local _orig_workshop_repair = ui_workshop.UIWorkshopRepair.Repair
 local _orig_cook            = item_cooking.UICook.OnCook
 local _orig_field_repair    = item_repair.UIRepair.OnRepair
+local _orig_set_parts_con   = item_parts.set_parts_con
 
 -- Lift the peer's C++ alife-spawn gate so vanilla alife_create_item can spawn
 -- the result; pcall guarantees the gate is restored even on error.
@@ -50,6 +51,17 @@ local function release_item(local_id)
 end
 
 function apply()
+    -- ---- PER-PART CONDITION TABLE ----
+    -- The one seam that rewrites it, hooked for BOTH roles. The set_condition
+    -- next to every caller is not a usable trigger: swapping one part of five
+    -- can leave the averaged condition unchanged, and the condition channel's
+    -- rate cap then drops the write. A host repair runs vanilla
+    -- UIWorkshopRepair:Repair, so this is the only xrRazom seam it passes at all.
+    function item_parts.set_parts_con(id, data)
+        _orig_set_parts_con(id, data)
+        XrrPlayers():ResyncItemParts(id)
+    end
+
     -- ---- WORKSHOP CRAFT ----
     function ui_workshop.UIWorkshopCraft:Craft()
         if not self.craft_allow_r then return end
@@ -116,10 +128,6 @@ function apply()
         local result = { [sec] = (cnt > 0) and math.ceil(tot_con / cnt) or 100 }
         for i = 1, #self.parts do result[self.parts[i].sec] = self.parts[i].con end
         item_parts.set_parts_con(id, result)
-        -- The table just changed; say so. The set_condition above is not a
-        -- reliable trigger for it — a one-part swap can leave the average
-        -- unchanged, which the condition channel's rate cap drops.
-        XrrPlayers():ResyncItemParts(id)
 
         actor_effects.play_item_fx("craft_dummy")
         self:Close()
