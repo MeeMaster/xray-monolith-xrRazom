@@ -201,4 +201,24 @@
 	<string id="st_xrr_mutant_body_busy">
 		<text> то-то уже разделывает эту тушу</text>
 	</string>
+
+	<!-- Wounded / rescue teammate -->
+	<string id="st_xrr_wounded_hint">
+		<text>¬ы т€жело ранены - напарник может вас подн€ть</text>
+	</string>
+	<string id="st_xrr_rescue_hold">
+		<text>”держивайте [%s], чтобы подн€ть</text>
+	</string>
+	<string id="st_xrr_rescue_need_medkit">
+		<text>ƒл€ спасени€ нужна аптечка</text>
+	</string>
+	<string id="st_xrr_news_down">
+		<text>%s т€жело ранен и нуждаетс€ в помощи!</text>
+	</string>
+	<string id="st_xrr_news_rescued">
+		<text>%s подн€т игроком %s</text>
+	</string>
+	<string id="st_xrr_news_recovered">
+		<text>%s снова на ногах</text>
+	</string>
 </string_table>

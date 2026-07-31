@@ -23,6 +23,7 @@
 #include "WeaponKnife.h"
 #include "WeaponBinoculars.h"
 #include "Pda.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl override
 
 // xrRazom: relaxed/lowered stance motions — the _1 siblings of the ready _0
 // set (norm_idle_1, norm_torso_0_idle_1, ...). Adopted from the retired proxy
@@ -452,6 +453,21 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// skipped and the PlayCycle diff/callback bookkeeping runs unchanged —
 	// the identical mechanism vanilla uses for all_attack_X triples.
 	MotionID M_full = xrr_full_body_motion();
+
+	// xrRazom: wounded co-op crawl — the same full-body preset mechanism, for
+	// the local player's third-person body and peer avatars alike (the clip
+	// name is null unless this actor's m_xrr_wounded is set). A visual whose
+	// OMF set lacks the xrMPE crawl clips keeps the vanilla selection.
+	if (!M_full.valid())
+	{
+		if (pcstr xrr_crawl = xrr_wounded_crawl_clip(this, mstate_rl))
+		{
+			IKinematicsAnimated* xrr_ka = smart_cast<IKinematicsAnimated*>(Visual());
+			if (xrr_ka)
+				M_full = xrr_ka->ID_Cycle_Safe(xrr_crawl);
+		}
+	}
+
 	if (M_full.valid())
 		M_legs = M_torso = M_head = M_full;
 

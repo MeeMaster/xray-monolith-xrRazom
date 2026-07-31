@@ -3,6 +3,7 @@
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_squad_sync.h"
+#include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include <algorithm>
@@ -135,6 +136,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::achievements       (conn, netid, L);
     XrrJoinSync::routes             (conn, netid, L);
     XrrJoinSync::encyclopedia       (conn, netid, L);
+    // ENTER edges for currently wounded players (absolute seed; the avatar
+    // flag re-applies at avatar spawn if the edge lands first).
+    xrr_wounded_join_seed(conn, netid);
     return true;
 }
 

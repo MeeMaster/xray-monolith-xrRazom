@@ -20,6 +20,7 @@
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_rename_sync.h"
+#include "../sync/xrr_wounded.h"
 #include "xrr_net_manager.h"
 #include "ai_space.h"        // ai().get_alife() — join-flow readiness gate
 #include "alife_simulator.h"
@@ -131,6 +132,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::XRR_RETIRED_0x5C:      return "RETIRED_5C";
     case XrrMsgType::CONTAINER_SNAPSHOT:    return "CONT_SNAP";
     case XrrMsgType::CONTAINER_OPEN:        return "CONT_OPEN";
+    case XrrMsgType::WOUNDED_STATE:         return "WOUNDED";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -808,6 +810,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
     case XrrMsgType::HELI_SPAWN:                  xrr_handle_heli_spawn(rd); break;
     case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
+    case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;

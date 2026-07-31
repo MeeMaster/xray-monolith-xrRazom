@@ -1052,6 +1052,16 @@ enum class XrrMsgType : u8
     //   CONTAINER_REQUEST (0x5B) and TRADER_STOCK (0x4D).
     //   Payload: u8 kind, u32 cont_id (host-side id).
     CONTAINER_OPEN        = 0xA9,
+
+    // --- Wounded / rescue teammate (docs/plans/xrr_wounded_rescue.md) ---
+
+    // WOUNDED_STATE — reliable, leading u8 sub-action (XrrWoundedSub,
+    //   sync/xrr_wounded.h). ENTER/EXIT are any-originator edges
+    //   (send_up_or_fanout, host relays to the other peers) carrying the
+    //   owner's state transitions; RESCUE_REQUEST/RESULT are directed
+    //   (rescuer ↔ owner, host forwards on the addressee netid). The host
+    //   join-seeds ENTER edges for currently wounded players in sync_join_all.
+    WOUNDED_STATE         = 0xAA,
 };
 
 // Reason byte for ITEM_REMOVE.

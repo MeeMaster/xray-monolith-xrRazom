@@ -10,6 +10,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
+#include "xrr_wounded.h"           // wounded cleanup on local-actor death
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -770,6 +771,9 @@ void xrr_finalize_corpse(u16 npc_id);
 void xrr_on_entity_die(CGameObject* victim)
 {
     if (!victim) return;
+    // Wounded co-op cleanup for the LOCAL actor's real death (self-gating:
+    // no-op unless the victim is the wounded local player).
+    xrr_wounded_notify_death(victim);
     if (smart_cast<CActor*>(victim)) return;
 
     XrrNetManager* mgr = XrrNetManager::get();

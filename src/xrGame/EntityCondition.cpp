@@ -12,6 +12,7 @@
 #include "object_broker.h"
 #include "ActorHelmet.h"
 #include "ActorBackpack.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded bleed scale
 
 // demonized: add lua callback before hit but after calculations
 #include "script_hit.h"
@@ -638,6 +639,9 @@ void CEntityCondition::UpdateHealth()
 {
 	float bleeding_speed = BleedingSpeed() * m_fDeltaTime * change_v().m_fV_Bleeding;
 	m_bIsBleeding = fis_zero(bleeding_speed) ? false : true;
+	// xrRazom: a wounded co-op player bleeds at the same reduced scale as hits
+	// (the natural bleed-out clock); 1.0 for everyone else / inactive.
+	bleeding_speed *= xrr_wounded_bleed_scale(m_object);
 	m_fDeltaHealth -= CanBeHarmed() ? bleeding_speed : 0;
 	m_fDeltaHealth += m_fDeltaTime * change_v().m_fV_HealthRestore;
 

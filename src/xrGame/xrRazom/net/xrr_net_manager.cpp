@@ -29,6 +29,7 @@
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
+#include "../sync/xrr_wounded.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
@@ -852,6 +853,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_npc_lock_tick();
         xrr_tick_trade_open();
         xrr_tick_restock_diffs();
+        xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
@@ -1219,6 +1221,10 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
+    // Re-apply the wounded crawl flag if this player's ENTER edge landed
+    // before the avatar existed (join seed, level-transition respawn).
+    xrr_wounded_on_avatar_spawn(peer_netid, client_id);
+
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
 }
 
@@ -1233,6 +1239,9 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
             Level().MapManager().RemoveMapLocation("green_location", r.client_id);
         m_mirrors.release_detector(r.client_id);
     }
+
+    // A disconnected player can't stay marked "needs rescue".
+    xrr_wounded_on_peer_left(peer_netid);
 
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
 }
@@ -1631,6 +1640,8 @@ void XrrNetManager::end_session()
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
+    xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
+    xrr_wounded_render_destroy();
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();
