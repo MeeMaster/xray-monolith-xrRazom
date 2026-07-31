@@ -101,17 +101,7 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
 
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
 
-static bool pstor_is_id_field(const char* k, size_t n)
-{
-    static const char* const ID_FIELDS[] = { "target_id", "item_2_id", "squad_id" };
-    for (const char* f : ID_FIELDS)
-        if (std::strlen(f) == n && std::memcmp(k, f, n) == 0) return true;
-    return false;
-}
-
-void pstor_read_value(XrrReader& rd, lua_State* L,
-                      const XrrPlayerManager* ids,
-                      const char* key_for_id, size_t key_len)
+void pstor_read_value(XrrReader& rd, lua_State* L)
 {
     if (!rd.good()) { lua_pushnil(L); return; }
 
@@ -125,11 +115,6 @@ void pstor_read_value(XrrReader& rd, lua_State* L,
     {
         u64 bits = rd.r_u64();
         double v; std::memcpy(&v, &bits, 8);
-        if (ids && key_for_id && pstor_is_id_field(key_for_id, key_len))
-        {
-            u16 loc = ids->local_id(static_cast<u16>(v));
-            if (loc != 0xFFFF) v = static_cast<double>(loc);
-        }
         lua_pushnumber(L, v);
         break;
     }
@@ -146,12 +131,10 @@ void pstor_read_value(XrrReader& rd, lua_State* L,
         for (u16 i = 0; i < count && rd.good(); ++i)
         {
             const u8 kt = rd.r_u8();
-            const char* kptr = nullptr; size_t klen = 0;
             if (kt == PSTOR_STRING)
             {
                 XrrStrView ks = rd.r_str();
                 lua_pushlstring(L, ks.ptr, ks.len);
-                kptr = ks.ptr; klen = ks.len;
             }
             else if (kt == PSTOR_NUMBER)
             {
@@ -161,11 +144,11 @@ void pstor_read_value(XrrReader& rd, lua_State* L,
             else
             {
                 lua_pushnil(L);
-                pstor_read_value(rd, L, ids);
+                pstor_read_value(rd, L);
                 lua_pop(L, 2);
                 break;
             }
-            pstor_read_value(rd, L, ids, kptr, klen);
+            pstor_read_value(rd, L);
             if (!lua_isnil(L, -2))
                 lua_rawset(L, -3);
             else

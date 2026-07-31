@@ -675,17 +675,16 @@ void XrrNetManager::rpc_pda_stash_reveal(u32 box_id, pcstr spot_type, pcstr hint
 // ── MUTANT_LOOT — host-authoritative mutant-corpse loot (xrr_net_rpc.h) ──────
 
 // peer → host: take the open-lock on a dead mutant mirror and get the host's
-// rolled loot table back (STATE). Returns false when the local corpse has no
-// host mapping (crow / peer-local corpse) — the caller falls back to the
-// untouched vanilla local path.
+// rolled loot table back (STATE). Returns false when the corpse is not one of
+// ours (crow / peer-local corpse) — the caller falls back to the untouched
+// vanilla local path.
 bool XrrNetManager::rpc_mutant_loot_request(u16 local_corpse_id)
 {
     if (m_is_host || !is_session_active()) return false;
-    const u32 host_id = m_mirrors.host_id_including_dead(local_corpse_id);
-    if (host_id == 0) return false;
+    if (!m_mirrors.is_mirror_or_corpse(local_corpse_id)) return false;
     XrrWriter w;
     w.w_u8(XRR_MLOOT_REQUEST);
-    w.w_u16(static_cast<u16>(host_id));
+    w.w_u16(local_corpse_id);
     send_to_host_reliable(XrrMsgType::MUTANT_LOOT, w.buf);
     return true;
 }
@@ -696,14 +695,13 @@ bool XrrNetManager::rpc_mutant_loot_request(u16 local_corpse_id)
 void XrrNetManager::rpc_mutant_loot_close(u16 local_corpse_id, bool more_loot)
 {
     if (m_is_host || !is_session_active()) return;
-    const u32 host_id = m_mirrors.host_id_including_dead(local_corpse_id);
-    if (host_id == 0) return;
+    if (!m_mirrors.is_mirror_or_corpse(local_corpse_id)) return;
     lua_State* L = ai().script_engine().lua();
     if (!L) return;
 
     XrrWriter w;
     w.w_u8(XRR_MLOOT_CLOSE);
-    w.w_u16(static_cast<u16>(host_id));
+    w.w_u16(local_corpse_id);
     w.w_u8(more_loot ? 1 : 0);
 
     lua_getglobal(L, "xrr_get_mutant_close_table");

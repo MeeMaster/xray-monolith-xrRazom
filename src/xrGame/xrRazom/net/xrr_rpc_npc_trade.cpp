@@ -370,11 +370,8 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
     }
 
     // Peer path: received broadcast from host — another peer/host locked this NPC.
-    // Translate host_id to local_id and mark busy.
-    u16 local_id = static_cast<u16>(npc_host_id);
-    u16 cid = mgr->mirrors().client_id(npc_host_id);
-    if (cid != u16(-1))
-        local_id = cid;
+    // The mirror wears the host's id, so the id IS the local id.
+    const u16 local_id = static_cast<u16>(npc_host_id);
 
     xrr_npc_busy_add(local_id);
 
@@ -409,18 +406,14 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
         // (wounded_state, victim_surrender, mod save_var flags).
         if (rd.good())
         {
-            u16 lid = static_cast<u16>(npc_host_id);
-            u16 cid = mgr->mirrors().client_id(npc_host_id);
-            if (cid != u16(-1))
-                lid = cid;
+            const u16 lid = static_cast<u16>(npc_host_id);
 
-            const XrrPlayerManager* ids = mgr->get_player_manager();
             const u16 count = rd.r_u16();
             u16 applied = 0;
             for (u16 i = 0; rd.good() && i < count; ++i)
             {
                 XrrStrView key = rd.r_str();
-                pstor_read_value(rd, L, ids);              // pushes value
+                pstor_read_value(rd, L);                   // pushes value
                 lua_getglobal(L, "xrr_install_npc_pstor_var");
                 if (lua_isfunction(L, -1))
                 {
@@ -463,15 +456,9 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
     }
 }
 
-static void xrr_enable_npc_talk(u32 npc_host_id, XrrNetManager* mgr)
+static void xrr_enable_npc_talk(u32 npc_host_id)
 {
-    u16 local_id = static_cast<u16>(npc_host_id);
-    if (!mgr->is_host())
-    {
-        u16 cid = mgr->mirrors().client_id(npc_host_id);
-        if (cid != u16(-1))
-            local_id = cid;
-    }
+    const u16 local_id = static_cast<u16>(npc_host_id);
 
     xrr_npc_busy_remove(local_id);
 
@@ -497,7 +484,7 @@ void xrr_host_force_unlock_npc(u32 npc_host_id)
     if (!mgr || !mgr->is_host()) return;
 
     xrr_npc_lock_release(npc_host_id);
-    xrr_enable_npc_talk(npc_host_id, mgr);  // clears busy + EnableTalk/Trade on host copy
+    xrr_enable_npc_talk(npc_host_id);  // clears busy + EnableTalk/Trade on host copy
 
     // Tell every remaining peer to re-enable talk on its mirror of this NPC.
     xrr_send_npc_unlock(npc_host_id);  // host → send_rpc_all
@@ -513,7 +500,7 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     if (mgr->is_host())
     {
         xrr_npc_lock_release(npc_host_id);
-        xrr_enable_npc_talk(npc_host_id, mgr);
+        xrr_enable_npc_talk(npc_host_id);
 
         XrrWriter w;
         w.w_u32(npc_host_id);
@@ -522,7 +509,7 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     else
     {
         // Peer received broadcast — re-enable talk on local copy.
-        xrr_enable_npc_talk(npc_host_id, mgr);
+        xrr_enable_npc_talk(npc_host_id);
     }
 }
 
@@ -607,13 +594,12 @@ static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection 
         if (mgr->is_host()) return;
         const u16 host_id = rd.r_u16();
         const u8  verdict = rd.r_u8();
-        const u16 local_id = mgr->mirrors().client_id_including_dead(host_id);
-        if (local_id == u16(-1))
+        if (!mgr->mirrors().is_mirror_or_corpse(host_id))
         {
             Msg("![xrRazom] MUTANT_LOOT state: no local mirror for host_id=%u", host_id);
             return;
         }
-        lua_pushnumber(L, local_id);
+        lua_pushnumber(L, host_id);
         lua_pushnumber(L, verdict);
         int nargs = 2;
         if (verdict == 0)
@@ -642,9 +628,8 @@ static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection 
         if (mgr->is_host()) return;
         const u16 host_id = rd.r_u16();
         const u8  looted  = rd.r_u8();
-        const u16 local_id = mgr->mirrors().client_id_including_dead(host_id);
-        if (local_id == u16(-1)) return;   // corpse not mirrored here (e.g. released)
-        lua_pushnumber(L, local_id);
+        if (!mgr->mirrors().is_mirror_or_corpse(host_id)) return;   // not mirrored here (e.g. released)
+        lua_pushnumber(L, host_id);
         lua_pushboolean(L, looted != 0);
         xrr_lua_call_safe(L, "OnMutantLootedEdge", 2);
         return;

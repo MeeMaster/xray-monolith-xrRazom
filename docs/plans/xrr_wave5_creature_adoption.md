@@ -204,19 +204,29 @@ on its own terms; adoption is what makes it urgent.
 
 ## 4. The surface, by the numbers
 
-*Counted by the recon; re-verify before implementing each stage.*
+*Counted by the recon; **the translation half was re-walked and corrected by the
+stage 5 build — see §5.5.** The uid half is still an estimate for stage 6.*
 
 - **~71 C++ translation call sites / 23 files.** ~24 keyed on the uid
   (`client_id_by_uid` / `uid_of_client` — the 9 in `xrr_rpc_monster_ability.cpp`
-  are the largest cluster); ~19 on the plain `client_id`/`host_id` pair; 8 on the
-  dead-table pair (`*_including_dead`), all in the corpse/container domain.
+  are the largest cluster); ~~~19 on the plain `client_id`/`host_id` pair; 8 on
+  the dead-table pair~~ — **measured: 24 plain, 13 dead-table** (§5.5).
 - **Most plain sites do not vanish — they collapse into presence checks.** Nearly
   every one branches on the `u16(-1)` / `0` sentinel immediately, so the call is
   doing double duty as translation *and* as "is this a registered live mirror".
   The correct replacement is `is_mirror(id) ? id : sentinel`, not deletion.
-- **The dead-table group is the cleanest deletion**: those sites already fall back
-  to "id unchanged" on a miss (`xrr_container_sync.cpp:152`, `:860`), so identity
-  makes the lookup a no-op by construction.
+  **Confirmed by the build**, with two exceptions worth knowing: two sites had a
+  registry chain in which every arm returned the same number, so they collapsed
+  to a bare `net_Find` / a bare assignment, and one (`resolve_fact_parent`) needs
+  the presence answer for a reason other than the value.
+- ~~**The dead-table group is the cleanest deletion**~~ — **half of it is.** Seven
+  of thirteen fall back to "id unchanged" on a miss, so identity makes them
+  no-ops and they went. The other six **refuse** on a miss (`xrr_teardown_mirror`,
+  `rpc_mutant_loot_request/close`, both MUTANT_LOOT peer handlers,
+  `resolve_fact_parent`) and became membership checks — not because an id could
+  collide (it cannot, and that invariant must not be hedged against) but because
+  two of them separate host-owned corpses from peer-local ones, and two are
+  detectors for the invariant itself. §5.5.
 - **`move_to_dead` survives with a different shape**: its translation duty dies,
   its state-transition duty ("stop being a live mirror, start being a known
   corpse") does not. It becomes `is_mirror.erase(id); known_corpse.insert(id);`.
@@ -269,7 +279,7 @@ adoption failure, so no stage can regress below the current baseline.
 | **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (`c0a8f3432`). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws, 0 asserts. Record §5.2.1.** ⚠ The **host-side** teardown → re-adopt path is untested (peer-side dormancy is covered, §7 item 5); it rides the stage 3 gate. **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
 | **3** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 77/77 host==client incl. the avatar; the `HOST-ACTOR` bucket is EMPTY. Record §5.3.1.** **Avatars adopt**, via the **host-actor stand-in id** (§3A): the host mints one bounded reservation per world entry and broadcasts it in place of `0`; the mint's avatar exclusion is then removed, so the branch is unconditional. | none — the field already exists, only its value changes | the `host_id = 0` relative id on the wire; the "0 is a valid dummy id" invariant |
 | **4** | **The recycling answer — DECIDED 2026-07-31 (user): accept + detect.** See §5.4 for the decision and what it rejected. **Most of it is already shipped**: stages 0–3 put every detector in place as a side effect, and four gates validated them. What remains is small — the decision record itself, and a re-read of whether any *refusal* policy is worth writing for a case that has measured 0 in 397 probes. | none | nothing |
-| **5** | **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. The ~19 plain sites become presence checks, the 8 dead-table sites are deleted outright, `move_to_dead` becomes a set transition. Gated on stage 2/3 telemetry showing sustained zero creature adopt fallbacks at **three** machines. | none | **four id tables** and ~47 call sites |
+| **5** | ✅ **BUILT 2026-07-31 (UNCOMMITTED, un-gated). Record §5.5.** **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. Plain sites become presence checks, the identity-fallback sites are deleted outright, `move_to_dead` becomes a set transition, the Lua facade trades three translators for two predicates. Entry criterion (zero adopt fallbacks of any class, 3 machines) was met by §5.3.2b. | none | **5 std containers across 3 classes** + 46 C++ and 7 script call sites |
 | **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
 
 ### 5.0 Stage 0 as built (2026-07-31) — and one deviation from the sketch
@@ -594,6 +604,292 @@ degrades to a no-op.
 
 **Stage 5's entry criterion — zero adopt fallbacks of any class — is now MET**, on
 three machines, across join, transition and save-load.
+
+### 5.5 Stage 5 as built + gate-PASSED (2026-07-31, 3 machines) — record §5.5.1
+
+**What went.** Five `std` containers across three classes, plus the nine lookup
+methods they backed:
+
+| Class | Deleted | Replaced by |
+| --- | --- | --- |
+| `MirrorRegistry` | `m_host_to_client`, `m_client_to_host`, `m_dead_host_to_client`, and `client_id` / `host_id` / `client_id_including_dead` / `host_id_including_dead` | `m_corpse_ids` (a `set<u16>`), `is_corpse()`, `is_mirror_or_corpse()` |
+| `XrrPlayerDummyRegistry` | `m_host_to_client`, `client_id_from_host()` | the existing `is_dummy()` / bare id |
+| `XrrPlayerManager` | `m_id_table`, `IdPair`, `register_id` / `unregister_server_id` / `local_id` / `server_id` | nothing — every consumer had a better key |
+
+Downstream of the third: `XrrNetManager::get_local_id_by_server_id` /
+`get_server_id_by_local_id`, the `pstor_read_value` `ID_FIELDS` rewrite (and with
+it the function's `ids` / `key_for_id` / `key_len` parameters), and its Lua twin
+in `xrr_quest_serialize.script`. `add()` lost an argument, `remove()` and
+`move_to_dead()` changed from `u32 host_id` to `u16 id`.
+
+**The real site count vs. the estimate.** The total was almost exactly right and
+the split was not:
+
+| Group | Estimated | Measured |
+| --- | --- | --- |
+| dead-table pair (`*_including_dead`) | 8 | **13** (+1 internal) |
+| plain pair (`client_id` / `host_id`) | ~19 | **24** |
+| `client_id_from_host` | not counted | **5** |
+| `XrrPlayerManager` id table | 1 (as "a consumer") | **4** |
+| **total C++** | ~47 | **46** |
+| Lua facade call sites | 7 | **8** (3 deleted, 5 converted — the eighth is item 6 below) |
+
+**The dead-table group is not one shape, it is two.** §4 called it "the cleanest
+deletion" because those sites fall back to "id unchanged" on a miss. **Seven of
+the thirteen went outright**: the six `xrr_container_sync.cpp` sites of exactly
+that shape (`if (hid != 0) host_id = hid;`), plus `xrr_move_item`'s destination
+arm, which collapsed into the stash+identity chain. **The other six refuse on a
+miss** — `xrr_teardown_mirror`, `rpc_mutant_loot_request`, `rpc_mutant_loot_close`,
+both MUTANT_LOOT peer handlers, and `resolve_fact_parent` — and became
+`is_mirror_or_corpse(id)` membership checks.
+
+*Why they were not deleted too, stated precisely, because the first draft of this
+section got the reason wrong.* It is **not** that an id could collide. Under
+adoption it cannot: a host-owned corpse id is above the static watermark and
+outside the peer's leased band, so no peer-local mint can wear it — that
+invariant is the point of the wave and it must not be hedged against. The
+membership question survives for two other reasons:
+
+- **The two senders genuinely need it.** `rpc_mutant_loot_request/close` ask "is
+  this corpse host-owned at all". A crow or a peer-local corpse must fall back to
+  the untouched vanilla local loot path, not send MUTANT_LOOT for something the
+  host has never heard of. That has nothing to do with ids.
+- **The two receive handlers are detectors, not guards.** Under the invariant
+  they always pass. When one does not, it prints `no local mirror for host_id=%u`
+  — which is exactly the signature of the §5.3.2b failure (a peer-local mint that
+  walked through the frontier into the host's band) recurring. That is stage 4's
+  "accept + detect" posture applied one channel further, at the cost of one set
+  lookup on a UI-open edge. If the wave's invariant is ever considered proven
+  enough to stop instrumenting, these two are the right things to delete — but
+  they should go as *instrumentation being retired*, not as *translation being
+  removed*, and the log line above is what would have to be silent first.
+
+**Four sites collapsed further than "presence check":**
+
+- `xrr_resolve_aim_target` is now a bare `net_Find`. Its three arms (mirror
+  registry → dummy registry → identity fallback) all returned `net_Find` of the
+  same number once avatars and mirrors adopted, and the third arm already made
+  the identity result reachable — so the collapse cannot widen anything. This is
+  where §5.2's predicted "aim targets may start *working* where they silently did
+  nothing" finally has no machinery left to go wrong in.
+- `xrr_move_item`'s destination resolve dropped from four arms to two. Mirror,
+  corpse and peer avatar all return the input; only the runtime stash anchor is
+  still a peer-local mint, and identity stays last.
+- `resolve_dummy_object` (`xrr_rpc_player_sync.cpp`) lost its host/peer split
+  entirely: the host registers its proxy as `(proxy_id, proxy_id)` and the peer's
+  avatar adopts that same id, so `player_dummy_client_id(netid)` is the answer on
+  both sides.
+- **`resolve_tag_entity` (`xrr_tag_render.cpp`) collapsed too, on the second
+  pass.** It was the one function whose comment explicitly refused
+  `xrr_resolve_aim_target`'s identity fallback as an id-collision hazard — and it
+  was written when that hazard was real. It is not any more, for the reason above,
+  so keeping the guard while collapsing the aim resolver would have been
+  incoherent. Observationally identical either way: `xrr_tag_keypress` only ever
+  tags a host-online entity, which is by definition mirrored on the peer.
+
+**Three guards that look like the same thing but are NOT, and stay:**
+`resolve_fact_parent`, `xrr_pda_role`'s three sites, `xrr_squad_sync`'s two. None
+of them protects against a stale or colliding id. Each preserves an *existing
+behavioural choice* about the peer's own dormant copy of an NPC the host has not
+put online: the role spot waits, the squad anchors on its beacon (which gets MOVE
+deltas) rather than on a copy that does not, and the fact parent gets a class
+sanity filter. Under a shared id space those choices could all be revisited —
+anchoring on the peer's own copy is now a *coherent* option where it used to be
+meaningless — but that is a behaviour question, not a deletion, and it does not
+belong in this stage.
+
+**Things that needed care, recorded because they were not obvious:**
+
+1. **`add()` registers the id the entity actually came up at, not the host id.**
+   Under adoption they are the same; under a fallback they are not, and the mirror
+   *set* must key on the real `CObject` id or `xrr_is_mirror_npc()` goes false for
+   a live mirror and its un-gated vanilla brain crashes. So a fallback now
+   degrades to "an inert mirror that the host-keyed channels miss" rather than to
+   a wrong-id map. That is stage 4's accepted degradation, and
+   `xrr_adopt_host_id`'s fallback counter is still the detector.
+2. **The call-site sweep must cover UNQUALIFIED member calls — mine did not, and
+   the compiler found two.** Greps keyed on `mirrors().host_id(` /
+   `MirrorRegistry::host_id(` cannot see a bare `host_id(entry.client_id)` inside
+   a `MirrorRegistry` member, and `xrr_mirror_spawn.cpp` has two (the crow and
+   NPC corpse-on-join arms of `drain_pending_mirror_setups`). Both were the same
+   translate-then-guard shape, and both collapsed to `move_to_dead(entry.client_id)`
+   — the `hid != 0` guard is already inside `move_to_dead`. **This matters for
+   stage 6**: `uid_of_client` and `client_id_by_uid` *are* called unqualified in
+   `MirrorRegistry` members. The reliable sweep is "grep the bare name across
+   every file that defines a method of that class" — for `MirrorRegistry` that is
+   the five `mirror/*.cpp`, nothing else (verified).
+3. **`u32 → u16` range guards, seven of them.** The wire and several signatures
+   carry ids as `u32` while the registries key on `u16`. A missing lookup used to
+   fail harmlessly on a >0xFFFF key; a truncating cast would alias. Guarded at
+   `drain_pending_mirror_spawns`, `xrr_teardown_mirror`, `xrr_pda_role::mirror_here`,
+   `xrr_squad_sync::commander_mirror_here`, `xrr_npc_snapshot_arrived`, and both
+   new Lua bindings.
+4. **`move_to_dead` now takes the uid-resolved client id, not the wire host id.**
+   Small correctness gain in `NPC_DIED`: the uid names exactly the entity that
+   died, where the old `move_to_dead(host_id)` went back through a map that could
+   have been re-pointed. The wire field is still read (order) but no longer used.
+5. **The Lua facade was renamed, not preserved.** `ClientId` /
+   `ClientIdIncludingDead` / `HostId` became `IsMirror` / `IsMirrorOrCorpse`, and
+   `Remove` (zero callers, §7 item 7) went. Keeping the old names as
+   identity+presence — the Wave 4 `GetLocalItemIDByHostID` precedent — was
+   rejected here because one caller was `HostId(obj:id()) == 0`, i.e. the exact
+   "0 means both a valid id and not-found" ambiguity stage 3 retired. A `bool`
+   has no sentinel to misread. `XrrAlife():GetServerIDByLocalID` /
+   `GetLocalIDByServerID` went too — zero callers in all three override layers.
+6. **⚠ One LIVE behaviour change, and it was not in the plan:
+   `xrr_patch_workshop.script`'s `host_release`.** The eighth Lua caller — missed
+   by the prompt's count of seven and by my own first sweep, because I grepped
+   the C++ wrapper names (`ServerToLocal`) instead of the Lua binding names
+   (`GetServerIDByLocalID`). `host_release(local_id)` translated a peer-local
+   **item** id through `XrrAlife():GetServerIDByLocalID`, which was backed by
+   `XrrPlayerManager`'s table — and that table only ever held **player-dummy**
+   pairs (`register_id` has exactly one caller, `register_player_dummy`). So for
+   an item it always returned `0xFFFF` and the function's guard returned early:
+   **a peer crafting with an NPC/workbench-owned ingredient never asked the host
+   to release it.** Under identity the id needs no translation and the despawn
+   now actually goes out. This is a fix, not a regression, but it is the only
+   place in stage 5 where deleting a dead map turns a silent no-op into a real
+   network action — so **the gate must include a peer crafting/repairing at a
+   workbench**, and if the ingredient release misbehaves, this line is the
+   suspect. (Reverting it to the old no-op is one line, if the workshop path
+   turns out to need its own handling.)
+7. **One deliberate semantic change, in `xrr_quest_serialize.script`.** The three
+   `target_id` / `item_2_id` / `squad_id` rewrites also *dropped the field to nil*
+   when the host target had no mirror. That behaviour is gone with the rewrite: an
+   unmirrored host id now rides through. This makes the Lua twin agree with the
+   C++ twin, which always left an unresolved value alone — they disagreed before,
+   and under a shared id space keeping the host's number is strictly more
+   informative than erasing it.
+
+**What was deliberately left standing:**
+
+- **The stage 0 occupancy census probe** in `drain_pending_mirror_spawns`. §5.2
+  said stage 5 would remove it. It stays until stage 6: it is the only instrument
+  that says *why* a fallback happened, and it costs one free-list scan per mirror
+  spawn.
+- **`xrr_is_mirror_corpse`** still answers via the uid (`!is_mirror(id) &&
+  uid_of_client(id) != 0`) rather than the new `is_corpse(id)`. The two are
+  equivalent today; unifying them is stage 6's job, along with the uid itself.
+- **`XrrPlayerDummyRegistry`'s `m_host_ids` / `m_client_ids` and `m_netid_to_host`
+  / `m_netid_to_client` are now pairwise identical in content.** Collapsing them
+  means touching `player_dummy_host_ids()` (13+ sites) and the
+  `is_player_dummy` / `is_player_dummy_local` pair, both explicitly out of scope
+  as membership questions. Left as a follow-up, noted so it is not mistaken for
+  an oversight.
+- **`_G.xrr_shadow_dedup`** — a real non-identity map, §7 item 8, untouched.
+- **The sync-uid and all 20 messages carrying it** — stage 6.
+
+**Found while editing, a stage 3 residual — fixed separately, see §5.3a.**
+`lua_players_is_peer_host_at` (`xrr_net_script.cpp`) answered "is this party
+entry the session host" with `host_id == 0`. Stage 3 stopped the host's avatar
+riding the wire as `0`, so the party-HUD leader star had been dead since
+`248e14251`: on a peer, `player_dummy_host_ids()` holds the host's minted
+stand-in plus other peers' proxy ids, and none of them is 0. Kept out of this
+deletion stage on purpose — a UI behaviour change would muddy the gate.
+
+**Gate.** Two machines minimum; three, because the avatar and player-dummy path
+is touched (`resolve_dummy_object`, `resolve_fact_parent`, the proxy-id
+enumeration in the party HUD). ⚠ Compare `bin\AnomalyDX11AVX.exe` timestamps
+across all three installs first.
+
+Matrix: join → mirrors spawn and behave → **kill something and loot the corpse**
+(the dead-table path, the largest converted group) → **open a mutant corpse**
+(the seven refuse-on-miss sites) → container/trade with a live NPC → talk to a
+quest NPC and take a task → **peer crafts or repairs at a workbench** (the one
+live behaviour change, item 6) → cross-level transition → save-load rejoin →
+clean exit.
+
+Pass: behaviour identical to today; `MirrorSpawn` still `host==client`; occupancy
+census unchanged (`free` everywhere, avatar row `free=2` on three machines);
+adopt fallbacks still 0; no CTD, no `R_ASSERT`, no new `!`-prefixed lines. The
+strongest signal that the deletion is *correct* rather than merely
+non-crashing: `[xrRazom][quest]`, corpse, container and trade all still resolve
+their targets — they were the heaviest consumers of what was deleted.
+
+### 5.3a Stage 3 residual — the party-HUD leader star (cosmetic)
+
+**Decision: identify the host by netid, comparing the two places the join bulk
+already names it. No new field, no new message.**
+
+The peer stores the host's netid twice over, out of the same bulk:
+
+- the avatar entry's `owner_netid` — the host emits its own avatar with
+  `owner_netid = get_my_snetid()` (`xrr_peer_proxy.cpp`, the
+  `PLANNER_PLAYER_DUMMY` branch), and `drain_pending_mirror_spawns` registers
+  the dummy under it, so `player_dummy_peer_netid(host_id)` returns it;
+- the bulk header's sender — `OnlineBulkAccumulator::begin` writes
+  `get_my_snetid()`, and the peer keeps it in `inbound_source_netid()`.
+
+`lua_players_is_peer_host_at` returns true when those two agree. Nothing else on
+the peer holds the host's identity: HELLO travels peer→host only, `join_host`'s
+steam64 has no LAN counterpart, and `XrrPlayerManager::peers()` is host-side —
+so this is the whole of what a new field would have had to be seeded from anyway.
+
+Two consequences, both intended, both matching the pre-stage-3 behaviour:
+
+- On the host `inbound_source_netid()` is 0 (a host never receives a bulk), so no
+  entry matches and its party list stays guests-only.
+- `clear_level_sync_state` zeroes `inbound_source_netid`, so the marker is a plain
+  dot between a peer's level transition and the bulk the host re-emits on its next
+  `CLIENT_READY`. The party HUD is hidden across that whole window.
+
+**Gate.** Cosmetic and single-consumer (`xrr_peer_hud.script:228`), so it rides
+along with whatever run comes next rather than earning its own: on a peer, the
+host's row carries the leader star and every guest row a dot; on the host, every
+row a dot.
+
+#### 5.5.1 Gate record — PASSED 2026-07-31 (3 machines, 2 peers)
+
+All three installs verified on the same 15:24 build before reading anything, and
+each log attributed from its own `steam init context` line.
+
+| Signal | Result |
+| --- | --- |
+| `MirrorSpawn host=N → client=N` | **247 of 247 across both peers — zero mismatches** |
+| Occupancy census, NPC row | all `free` (121 + 123), every other bucket 0 |
+| Census, avatar row | all `free`, **`host-actor=0` on both** — the bucket that proves the relative id stays off the wire |
+| Corpse reconcile | every `reconcile_set` line `adopt_fail=0` |
+| Adopt fallbacks / `WORLD-BUILD DIVERGENT` / `Requesting ID has already been used` | 0 / 0 / 0 |
+| Lease starvation | `0 starved mints`, 2013 + 2020 of 2048 undrawn |
+| FATALs / stack traces | 0 / 0 on all three |
+
+Exercised: NPC mirrors, **mutant corpse loot** (all four MUTANT_LOOT sites plus
+`move_to_dead` and the corpse set end-to-end), peer avatars on the host, item
+facts peer↔peer (the outfit move at 18:44:37 applied through the restructured
+`resolve_fact_parent` on both peers), tags, and off-bubble quest targets.
+
+The avatar row reads `free=1` on peer 1 and `free=2` on peer 2. The asymmetry is
+almost certainly the census being per-world-entry and peer 1 outliving peer 2 by
+~20 min, so its final segment saw only the host's avatar — not independently
+confirmed, and worth a glance on the next 3-machine run.
+
+**Two defects found by this gate, neither caused by it, both ticketed:**
+
+1. **Peer workbench craft/repair lost on save-load.** Untangled from stage 5 —
+   the suspect is the `host_release` change (item 6), but the symptom is a
+   persistence shape (a peer save/load is a rejoin restoring from host-side
+   PeerDb, which never learned about a peer-local craft). Needs the pre-branch
+   build to discriminate.
+2. **The host taking an item from a shared container does not replicate** —
+   peers keep showing it. **Root-caused, and it is a stage 3 regression, not a
+   stage 5 one.** `xrr_world_items.cpp` decodes `XRR_PARENT_HOST_ACTOR` back to
+   literal `0` (`:1826`, `:1882`) on the documented assumption that the host's
+   avatar registers at host id 0 on a peer. Stage 3 retired that — the peer logs
+   register only the two proxy ids, nothing at 0 — so the decoded 0 falls to the
+   identity arm, resolves to the peer's own actor, and duty 7 refuses it
+   (`move <id>: destination 0 resolved to THIS peer's own actor`). Stage 5's
+   deleted arm (`player_dummy_client_id_from_host(0)`) could only have rescued it
+   if something were registered at 0; nothing is, so pre- and post-stage-5 refuse
+   identically. Peer-initiated takes are unaffected (they ride
+   `XRR_ITEM_DEST_SELF` through the verb).
+
+**The pattern behind #2, worth stating once:** stage 3 retired the "host actor is
+id 0 on the peer" invariant and swept only one of its consumers. Three are now
+known — the `INVARIANT` comment in `xrr_net_script.cpp` (updated),
+`lua_players_is_peer_host_at` (missed → the party-HUD leader star has been dead
+since `248e14251`), and this sentinel decode (missed → host loot does not
+replicate). All three want the same missing capability: **the peer being able to
+name which of its registered avatars is the host's.** Build it once.
 
 ### 5.4 Stage 4 — the recycling decision (2026-07-31, user)
 

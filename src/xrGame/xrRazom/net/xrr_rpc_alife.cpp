@@ -67,8 +67,8 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
 //
 // Prefer the never-recycled uid: it resolves to exactly the entity the host
 // despawned even if that host id was since reused for a newer mirror (the
-// delayed-despawn-destroys-the-wrong-NPC bug). Fall back to the legacy host-id map
-// for entities with no uid (e.g. dummies). If the mirror's join-snapshot spawn
+// delayed-despawn-destroys-the-wrong-NPC bug). Fall back to the id itself for
+// entities with no uid (e.g. dummies). If the mirror's join-snapshot spawn
 // hasn't drained yet, flag the uid so that queued spawn is dropped rather than
 // surfacing a mirror the host has already despawned.
 static void xrr_teardown_mirror(u32 host_id, u32 uid, const char* tag)
@@ -78,13 +78,13 @@ static void xrr_teardown_mirror(u32 host_id, u32 uid, const char* tag)
 
     u16 cid = mgr->mirrors().client_id_by_uid(uid);
     const bool by_uid = (cid != u16(-1));
-    if (!by_uid)
-        cid = mgr->mirrors().client_id_including_dead(host_id);
+    if (!by_uid && host_id <= 0xFFFFu && mgr->mirrors().is_mirror_or_corpse(u16(host_id)))
+        cid = u16(host_id);
 
     if (cid != u16(-1))
     {
         if (by_uid) mgr->mirrors().remove_by_uid(uid);  // GE_DESTROYs children + all maps
-        else        mgr->mirrors().remove(host_id);
+        else        mgr->mirrors().remove(cid);
         mgr->mirrors().drop_pending_setup(cid);  // cancel setup if still pending
         xrr_release_entity(cid);                 // online → GE_DESTROY, offline → release
         Msg("[xrRazom] %s: host=%u uid=%u client=%u", tag, host_id, uid, cid);
@@ -164,14 +164,13 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::NPC_DIED:
     {
-        u32 host_id = rd.r_u32();
-        u32 uid     = rd.r_u32();
+        rd.r_u32();                 // host_id — the id the mirror already wears
+        u32 uid = rd.r_u32();
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel) return true;
 
-        // Recycle-safe: client_id_by_uid covers both live and corpse mirrors (the
-        // uid map persists through move_to_dead), so a single lookup replaces the
-        // old live + client_id_including_dead pair.
+        // Recycle-safe: client_id_by_uid covers both live and corpse mirrors —
+        // the uid map persists through move_to_dead.
         u16 client_id = mgr->mirrors().client_id_by_uid(uid);
         if (client_id == u16(-1))
         {
@@ -181,12 +180,12 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             return true;
         }
 
-        // Move to dead-mirror table BEFORE calling Die so the engine death
+        // Move to the corpse set BEFORE calling Die so the engine death
         // callback (xrr_on_entity_die peer path) doesn't route back through
         // rpc_peer_npc_killed (which would notify the host that the peer
-        // killed an NPC the host already killed). The ID mapping is preserved
-        // in the dead table so corpse container sync can still translate IDs.
-        mgr->mirrors().move_to_dead(host_id);
+        // killed an NPC the host already killed). The id stays registered, so
+        // corpse container sync still resolves it.
+        mgr->mirrors().move_to_dead(client_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);

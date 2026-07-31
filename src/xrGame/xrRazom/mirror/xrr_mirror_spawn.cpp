@@ -106,10 +106,11 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // distance while the CSE persists. The mirror is torn down by ENTITY_RELEASED
             // (true release) or ENTITY_OFFLINE (the host's a-life offlined it); the next
             // online edge then spawns it fresh rather than hitting this no-op.
-            const u16 existing = (entry.sync_uid != 0)
-                                 ? client_id_by_uid(entry.sync_uid)
-                                 : client_id(entry.host_id);
-            if (existing != u16(-1))
+            const bool existing =
+                (entry.sync_uid != 0)
+                    ? client_id_by_uid(entry.sync_uid) != u16(-1)
+                    : entry.host_id <= 0xFFFFu && is_mirror(u16(entry.host_id));
+            if (existing)
                 return true;
 
             // Ordering guard: a death/release for this host id beat its spawn.
@@ -244,7 +245,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             }
             else
             {
-                add(entry.sync_uid, entry.host_id, cid);
+                add(entry.sync_uid, cid);
             }
 
             // Bring the mirror online now: spawn_item only *registers* the entity
@@ -342,11 +343,12 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     {
                         if (ent->g_Alive())
                         {
-                            const u32 hid = host_id(entry.client_id);
-                            if (hid != 0) move_to_dead(hid);
+                            // No-op if it is not a live mirror — the guard that
+                            // used to sit here is inside move_to_dead.
+                            move_to_dead(entry.client_id);
                             ent->Die(ent);
-                            Msg("[xrRazom][Client] MirrorSetup crow corpse: client=%u host=%u",
-                                entry.client_id, hid);
+                            Msg("[xrRazom][Client] MirrorSetup crow corpse: id=%u",
+                                entry.client_id);
                         }
                     }
                 }
@@ -495,15 +497,14 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 {
                     if (ea->g_Alive())
                     {
-                        // Move to dead-mirror table BEFORE Die so the death
+                        // Move to the corpse set BEFORE Die so the death
                         // callback path (xrr_on_entity_die peer path →
-                        // rpc_peer_npc_killed) doesn't echo back. The dead table
-                        // preserves the ID mapping for corpse container sync.
-                        const u32 hid = host_id(entry.client_id);
-                        if (hid != 0) move_to_dead(hid);
+                        // rpc_peer_npc_killed) doesn't echo back. The id stays
+                        // registered for corpse container sync.
+                        move_to_dead(entry.client_id);
                         ea->Die(ea);
-                        Msg("[xrRazom][Client] MirrorSetup corpse: client=%u host=%u",
-                            entry.client_id, hid);
+                        Msg("[xrRazom][Client] MirrorSetup corpse: id=%u",
+                            entry.client_id);
                     }
                 }
             }

@@ -137,23 +137,11 @@ void xrr_tag_keypress()
     CEntityAlive* alive = go ? smart_cast<CEntityAlive*>(go) : nullptr;
     if (alive && alive->g_Alive() && alive != actor && !xrr_is_player_dummy(alive->ID()))
     {
-        bool mapped = false;
-        if (mgr->is_host())
+        // On a peer only a live mirror is host-addressable; its id IS the host's
+        // (wave 5). A peer-local entity has no id the host would recognise.
+        if (mgr->is_host() || mgr->mirrors().is_mirror(alive->ID()))
         {
             host_id = alive->ID();
-            mapped  = true;
-        }
-        else
-        {
-            const u32 hid = mgr->mirrors().host_id(alive->ID());
-            if (hid != 0 && hid <= u32(u16(-1)))
-            {
-                host_id = u16(hid);
-                mapped  = true;
-            }
-        }
-        if (mapped)
-        {
             kind = 1;
             // Stalkers: red only when actually our enemy.  Everything that
             // isn't a stalker (mutants) is hostile by definition.

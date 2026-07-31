@@ -233,13 +233,8 @@ static u32 lua_players_peer_count(XrrPlayersFacade*)
     return static_cast<u32>(M()->player_dummy_host_ids().size());
 }
 
-// Out-of-range sentinel. It is 0xFFFFFFFF rather than 0 because the host
-// actor's id 0 used to be stored as-is in the peer's dummy registry, which made
-// 0 a valid entry and unusable as "not found". Wave 5 stage 3 retired that: the
-// host actor rides the wire under a minted stand-in id
-// (XrrNetManager::host_actor_wire_id), so no dummy is registered at 0 any more.
-// The sentinel stays as it is — it is still correct, and it no longer depends on
-// that collision to be.
+// Out-of-range sentinel for the accessors below. A registry host_id is a u16
+// entity id widened to u32, so 0xFFFFFFFF can never be a live entry.
 static constexpr u32 INVALID_HOST_ID = 0xFFFFFFFFu;
 
 static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
@@ -251,14 +246,21 @@ static u32 lua_players_peer_host_id_at(XrrPlayersFacade*, u32 idx_1based)
     return *it;
 }
 
-// True when the party-list entry at idx is the session host. On a peer the
-// host's dummy is registered with the host_id==0 sentinel ("register dummy …
-// host=0"); guests always carry a nonzero proxy id, and on the host's own
-// screen no entry is the host (it lists guests only). Feeds the party-HUD
+// True when the party-list entry at idx is the session host. Since wave 5 stage 3
+// the host's avatar rides the wire under a minted stand-in id
+// (XrrNetManager::host_actor_wire_id), so no id value marks it out — but the join
+// bulk names the host twice: once as the avatar entry's owner_netid (which the
+// dummy registry keeps) and once as the bulk header's sender (which the peer keeps
+// in inbound_source_netid). Agreement between the two is what "this entry is the
+// host" means now.
+// A host never receives a bulk, so on its own screen inbound_source_netid() is 0
+// and no entry matches — its party list is guests only. Feeds the party-HUD
 // leader-star marker.
 static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
 {
-    return lua_players_peer_host_id_at(f, idx_1based) == 0;
+    const u64 host_netid = M()->online_bulk().inbound_source_netid();
+    if (host_netid == 0) return false;
+    return M()->player_dummy_peer_netid(lua_players_peer_host_id_at(f, idx_1based)) == host_netid;
 }
 
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
@@ -354,9 +356,7 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
 
     for (u32 hid : mgr->player_dummy_host_ids())
     {
-        const u16 cid = mgr->player_dummy_client_id_from_host(hid);
-        if (cid == u16(-1)) continue;
-        CObject* o = Level().Objects.net_Find(cid);
+        CObject* o = Level().Objects.net_Find(static_cast<u16>(hid));
         if (!o) continue;
         consider(o->Position(), false, mgr->player_dummy_peer_netid(hid));
     }
@@ -388,10 +388,9 @@ static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
 static CEntityAlive* resolve_dummy_at_index(XrrPlayersFacade* f, u32 idx_1based)
 {
     const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
-    if (host_id == INVALID_HOST_ID) return nullptr;
-    const u16 cid = M()->player_dummy_client_id_from_host(host_id);
-    if (cid == u16(-1) || !g_pGameLevel) return nullptr;
-    return smart_cast<CEntityAlive*>(Level().Objects.net_Find(cid));
+    if (host_id == INVALID_HOST_ID || !g_pGameLevel) return nullptr;
+    // The avatar wears the host's id on every machine (wave 5).
+    return smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(host_id)));
 }
 
 static const char* lua_players_get_peer_nickname_at(XrrPlayersFacade* f, u32 idx_1based)
@@ -627,27 +626,19 @@ static void lua_players_broadcast_my_disguise(XrrPlayersFacade*, pcstr community
 { M()->rpc_broadcast_my_disguise(community ? community : ""); }
 
 // ─── XrrMirrors wrappers ──────────────────────────────────────────────
-static void lua_mirrors_remove(XrrMirrorsFacade*, u32 host_id)
-{ M()->mirrors().remove(host_id); }
+// Wave 5 made a mirror wear the host's id, so the old translation trio
+// (ClientId / ClientIdIncludingDead / HostId) had nothing left to translate.
+// What their callers actually keyed on is membership — "is this id one of the
+// host's clones" — which these two answer without a sentinel to misread.
+static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
+{ return id <= 0xFFFFu && M()->mirrors().is_mirror(static_cast<u16>(id)); }
 
-static u16 lua_mirrors_client_id(XrrMirrorsFacade*, u32 host_id)
-{ return M()->mirrors().client_id(host_id); }
-
-static u16 lua_mirrors_client_id_including_dead(XrrMirrorsFacade*, u32 host_id)
-{ return M()->mirrors().client_id_including_dead(host_id); }
-
-static u32 lua_mirrors_host_id(XrrMirrorsFacade*, u16 client_id)
-{ return M()->mirrors().host_id(client_id); }
+static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
+{ return id <= 0xFFFFu && M()->mirrors().is_mirror_or_corpse(static_cast<u16>(id)); }
 
 // ─── XrrAlife wrappers ───────────────────────────────────────────────
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { M()->request_entity_despawn(se_id); }
-
-static u16 lua_alife_server_to_local(XrrAlifeFacade*, u16 local_id)
-{ return M()->get_server_id_by_local_id(local_id); }
-
-static u16 lua_alife_local_by_server(XrrAlifeFacade*, u16 server_id)
-{ return M()->get_local_id_by_server_id(server_id); }
 
 // Peer-side: resolve a HOST world-item id to this peer's local alife id. Wave 4
 // made that identity, so what is left is the PRESENCE half of the old answer:
@@ -668,8 +659,8 @@ static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
 // Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
 // bed the stash channel materialized) back to its host server id, so the peer
 // can forward a pack-up despawn to the host. Stash anchors live in the stash
-// channel's own s_tracked map — GetServerIDByLocalID (player proxies) and
-// GetLocalItemIDByHostID (world items) both miss them.
+// channel's own s_tracked map, so identity misses them — they are the last
+// creature-or-anchor class the peer still mints locally.
 // Returns 0 when the id isn't a tracked stash anchor.
 static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
 { return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
@@ -1135,16 +1126,12 @@ void XrrNetManager::script_register(lua_State* L)
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")
-            .def("Remove",    &lua_mirrors_remove)
-            .def("ClientId",  &lua_mirrors_client_id)
-            .def("ClientIdIncludingDead", &lua_mirrors_client_id_including_dead)
-            .def("HostId",    &lua_mirrors_host_id),
+            .def("IsMirror",         &lua_mirrors_is_mirror)
+            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse),
 
         // ── XrrAlife() — entity lifecycle / ID mapping ───────────────
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
-            .def("GetServerIDByLocalID",  &lua_alife_server_to_local)
-            .def("GetLocalIDByServerID",  &lua_alife_local_by_server)
             .def("GetLocalItemIDByHostID", &lua_alife_local_item_by_host)
             .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)

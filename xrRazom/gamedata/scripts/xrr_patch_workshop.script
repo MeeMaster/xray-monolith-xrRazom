@@ -30,12 +30,11 @@ local function with_create_bypass(fn, ...)
     if not ok then printe("[xrr_patch_workshop] create bypass failed: %s", tostring(err)) end
 end
 
--- Translate peer local-id → host server-id and ask host to release.
+-- Ask the host to release an item it owns. The id needs no translation: an item
+-- carries the host's id on every machine (waves 2/6), and so does its owner.
 local function host_release(local_id)
     if not local_id or local_id == 0 or local_id == 65535 then return end
-    local srv = XrrAlife():GetServerIDByLocalID(local_id)
-    if not srv or srv == 0 or srv == 65535 then return end
-    XrrAlife():RequestEntityDespawn(srv)
+    XrrAlife():RequestEntityDespawn(local_id)
 end
 
 -- Release an item: actor-owned → local alife; NPC-owned → ask host.

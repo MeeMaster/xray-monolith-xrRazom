@@ -386,10 +386,10 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     const u16 cur_parent = se_abs->ID_Parent;
 
     // ── Duty 7: never touch the local actor's own items ──────────────────────
-    // is_player_dummy(0) is TRUE on a peer — the host player's avatar registers
-    // at host id 0 — and 0 is ALSO this peer's own actor id. The two must never
-    // be aliased, so the destination is resolved through the registries below
-    // and NEVER identity-first.
+    // Every machine's actor is id 0 locally, so an incoming 0 can only ever mean
+    // "my own actor" — the host's avatar rides the wire as a minted stand-in id
+    // since wave 5 stage 3 (XrrNetManager::host_actor_wire_id). The refusal
+    // below is what enforces it.
     CObject* me = Level().CurrentEntity();
     if (!me)
     {
@@ -422,21 +422,14 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
                 host_item_id, dest_host_id);
             return false;
         }
-        // Registries first, identity LAST — the order xrr_resolve_aim_target
-        // uses, extended with the two container classes the verb can be pointed
-        // at. Identity last is what keeps dest 0 from meaning "my own actor",
-        // and what stops an overlapping id pool aliasing an unrelated local
-        // object. The stash arm mirrors xrr_reconcile_set's own resolve
-        // (:747-750): a runtime stash anchor is peer-locally minted, so identity
-        // cannot reach it.
+        // The runtime stash anchor is the last destination class with a
+        // peer-local id — mirrors, corpses and peer avatars all wear the host's
+        // id since wave 5, so their arms collapsed into the identity one. The
+        // stash arm mirrors xrr_reconcile_set's own resolve (:747-750).
         const u16 dest_host = static_cast<u16>(dest_host_id);
-        dest_local = mgr->mirrors().client_id_including_dead(dest_host);   // NPC mirror / corpse
+        dest_local = XrrPdaSync::stash_local_id(dest_host_id);
         if (dest_local == u16(-1))
-            dest_local = mgr->player_dummy_client_id_from_host(dest_host); // peer avatar
-        if (dest_local == u16(-1))
-            dest_local = XrrPdaSync::stash_local_id(dest_host_id);         // runtime stash anchor
-        if (dest_local == u16(-1))
-            dest_local = dest_host;                                        // identity (box / mirror)
+            dest_local = dest_host;
 
         if (dest_local == my_id)
         {

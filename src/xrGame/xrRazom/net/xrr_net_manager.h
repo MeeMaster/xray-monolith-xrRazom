@@ -460,10 +460,6 @@ public:
     u8     host_eco_tier() const     { return m_host_eco_tier; }
     void   set_host_eco_tier(u8 t)   { m_host_eco_tier = t ? t : u8(1); }
 
-    // ID translation — delegates to XrrPlayerManager
-    u16 get_local_id_by_server_id(u16 server_id) const;
-    u16 get_server_id_by_local_id(u16 local_id)  const;
-
     // Called every game tick from xrEngine update — drains RPC queue, dispatches to Lua
     void update(lua_State* L);
     void tick();  // Lua-callable: uses m_L cached from last update() call
@@ -705,7 +701,6 @@ public:
                                   float power, Fvector dir,
                                   u16 bone_id, u8 hit_type, float impulse);
     u64     player_dummy_peer_netid(u32 host_id) const { return m_dummies.peer_netid(host_id); }
-    u16     player_dummy_client_id_from_host(u32 host_id) const { return m_dummies.client_id_from_host(host_id); }
     const std::unordered_set<u32>& player_dummy_host_ids()   const { return m_dummies.host_ids(); }
     const std::unordered_set<u16>& player_dummy_client_ids() const { return m_dummies.client_ids(); }
     const std::unordered_map<u64, u16>& player_dummy_netid_to_client() const { return m_dummies.netid_to_client(); }

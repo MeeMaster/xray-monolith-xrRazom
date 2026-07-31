@@ -767,25 +767,25 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 
 // -----------------------------------------------------------------------------
 // Bridge: resolve a host_id to the local CObject* that represents it.
-// Tries NPC mirror registry first, player dummy registry second, then identity
-// fallback.  Returns nullptr if none resolves.
-//
 // Used by CAI_Stalker::UpdateCL's per-frame aim override to convert
 // AI_AIM_TARGET host ids into live local objects for SetPointLookAngles.
 // Does NOT log on failure (called per frame — spam-prone); a failed resolve
 // silently falls back to wire angles at the caller.
 //
-// The receiving peer's OWN proxy resolves through none of the registries (the
-// join bulk skips it — no mirror of self — and it is never registered locally),
-// so the host substitutes XRR_AIM_TARGET_SELF per receiver in the bulk writer
-// and step 0 below maps it to the local actor (doc-100 §9.3.1a).
+// Wave 5 collapsed this to a bare lookup: NPC mirrors and peer avatars both
+// wear the host's id now, so the two registry arms and the identity fallback
+// this function used to try in order all name the same object.
+//
+// The receiving peer's OWN proxy is the one target that has no local entity
+// (the join bulk skips it — no mirror of self), so the host substitutes
+// XRR_AIM_TARGET_SELF per receiver in the bulk writer and step 0 below maps it
+// to the local actor (doc-100 §9.3.1a).
 // -----------------------------------------------------------------------------
 CObject* xrr_resolve_aim_target(u16 host_id)
 {
     if (host_id == 0xFFFF) return nullptr;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return nullptr;
+    if (!g_pGameLevel) return nullptr;
 
     // 0) SELF sentinel — the host says this NPC is aiming at THIS peer's avatar
     //    (per-receiver substitution in the bulk writer, see XRR_AIM_TARGET_SELF
@@ -793,20 +793,6 @@ CObject* xrr_resolve_aim_target(u16 host_id)
     if (host_id == XRR_AIM_TARGET_SELF)
         return Actor();
 
-    // 1) NPC mirror registry — most aim targets are other NPCs the host is shooting.
-    u16 cid = mgr->mirrors().client_id(host_id);
-    if (cid != u16(-1))
-        if (CObject* obj = Level().Objects.net_Find(cid))
-            return obj;
-
-    // 2) Player dummy registry — remote peer's avatar in 3+-player sessions.
-    cid = mgr->player_dummy_client_id_from_host(host_id);
-    if (cid != u16(-1))
-        if (CObject* obj = Level().Objects.net_Find(cid))
-            return obj;
-
-    // 3) Identity fallback — covers all.spawn-resident squad NPCs the host
-    //    didn't runtime-spawn (host_id == client_id on peer).
     return Level().Objects.net_Find(host_id);
 }
 

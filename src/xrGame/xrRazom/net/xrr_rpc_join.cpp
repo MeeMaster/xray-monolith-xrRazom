@@ -162,16 +162,12 @@ static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
     lua_remove(L, -2);                  // stack: save_var, db.actor
     const bool has_actor = !lua_isnil(L, -1);
 
-    const XrrPlayerManager* ids = nullptr;
-    if (auto* mgr = XrrNetManager::get())
-        ids = mgr->get_player_manager();
-
     const u16 count = rd.r_u16();
     u16 applied = 0;
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView key = rd.r_str();
-        pstor_read_value(rd, L, ids);   // pushes value
+        pstor_read_value(rd, L);        // pushes value
 
         if (has_actor && !lua_isnil(L, -1))
         {

@@ -487,18 +487,6 @@ void XrrNetManager::tick_pending_death_drops()
     }
 }
 
-// ── ID translation ────────────────────────────────────────────────────────────
-
-u16 XrrNetManager::get_local_id_by_server_id(u16 server_id) const
-{
-    return m_players.local_id(server_id);
-}
-
-u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
-{
-    return m_players.server_id(local_id);
-}
-
 // ── Tick helpers ─────────────────────────────────────────────────────────────
 
 void XrrNetManager::drain_pending_disconnects(lua_State* L)
@@ -1214,9 +1202,8 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 
     // Player dummies are mirror-registry members for AI suppression / NET
     // interp, but carry no sync-uid: their lifecycle is avatar spawn/teardown
-    // (release_player_dummy → remove by host id), never ENTITY_RELEASED. uid=0.
-    m_mirrors.add(0, host_id, client_id);
-    m_players.register_id(static_cast<u16>(host_id), client_id);
+    // (release_player_dummy → remove by id), never ENTITY_RELEASED. uid=0.
+    m_mirrors.add(0, client_id);
 
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain
@@ -1237,13 +1224,9 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
 {
     RemovedDummy r = m_dummies.remove(peer_netid);
 
-    if (r.host_id != 0)
-    {
-        m_mirrors.remove(r.host_id);
-        m_players.unregister_server_id(static_cast<u16>(r.host_id));
-    }
     if (r.client_id != u16(-1))
     {
+        m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
             Level().MapManager().RemoveMapLocation("green_location", r.client_id);
         m_mirrors.release_detector(r.client_id);

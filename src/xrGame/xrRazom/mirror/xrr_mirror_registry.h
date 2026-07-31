@@ -144,14 +144,21 @@ public:
     MirrorRegistry() = default;
 
     // ── Registration / lookup ────────────────────────────────────────────────
-    // The peer-side identity is the never-recycled sync-uid (xrr_sync_uid.h). The
-    // legacy host_id maps are kept transitionally for per-tick channels not yet
-    // migrated to the uid; they are removed once every channel keys on the uid.
-    bool is_mirror(u16 client_id) const;
-    void add(u32 sync_uid, u32 host_id, u16 client_id);
-    void remove(u32 host_id);            // legacy host-id teardown (Lua / un-migrated callers)
+    // Wave 5: a mirror wears the host's id (xrr_adopt_host_id), so there is no
+    // host↔client translation left — only membership. is_mirror answers "live
+    // host-owned clone", is_corpse "one that has died and still holds its id".
+    // The sync-uid remains the primary identity for the channels that carry it
+    // (it survives host-side id recycling); wave 5 stage 6 retires it.
+    bool is_mirror(u16 id) const;
+    bool is_corpse(u16 id) const;
+    bool is_mirror_or_corpse(u16 id) const { return is_mirror(id) || is_corpse(id); }
+    void add(u32 sync_uid, u16 id);
+    void remove(u16 id);                 // id-keyed teardown (live or corpse)
     void remove_by_uid(u32 sync_uid);    // uid-native teardown (ENTITY_RELEASED) — survives host-id recycling
-    void move_to_dead(u32 host_id);
+    // Live mirror → known corpse. Not a translation: the id is unchanged, what
+    // changes is which set holds it. AI-state deltas stop applying and
+    // is_mirror() goes false, while corpse container/loot sync keeps resolving.
+    void move_to_dead(u16 id);
     // Phase 1 of level teardown, called while mirror CObjects are still ALIVE
     // (LOAD_LEVEL receipt / host level change): releases weapon/torch/prop alife
     // entities (needs the live level) and drops the deferred-action queues so no
@@ -163,12 +170,8 @@ public:
     // xrr_on_level_objects_removed() after remove_objects has destroyed them.
     void begin_level_teardown();
     void clear();
-    u16  client_id(u32 host_id) const;
-    u32  host_id(u16 client_id) const;
     u16  client_id_by_uid(u32 sync_uid) const;   // live OR dead — the uid map persists across death
     u32  uid_of_client(u16 client_id) const;     // 0 if none (peer→host outbound, later stages)
-    u16  client_id_including_dead(u32 host_id) const;
-    u32  host_id_including_dead(u16 client_id) const;
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
 
     // ── Mirror weapon (peer-side; xrr_mirror_weapon.cpp) ────────────────────
@@ -331,15 +334,14 @@ private:
     void queue_arm(u16 client_id);
 
     std::unordered_set<u16>              m_client_ids;
+    // Mirrors that have died. They keep their id (a corpse is a live entity),
+    // so this is a plain set — it exists to say "no longer a live mirror, still
+    // ours" for the corpse loot / container channels.
+    std::unordered_set<u16>              m_corpse_ids;
     // Primary identity: never-recycled sync-uid ↔ peer-local client id. Persists
     // across death (a corpse keeps its uid mapping); erased only on true teardown.
     std::unordered_map<u32, u16>         m_uid_to_client;
     std::unordered_map<u16, u32>         m_client_to_uid;
-    // Legacy host-id maps — transitional, for per-tick channels not yet on the uid.
-    std::unordered_map<u32, u16>         m_host_to_client;
-    std::unordered_map<u16, u32>         m_client_to_host;
-
-    std::unordered_map<u32, u16>         m_dead_host_to_client;
 
     // Edge-detection caches (live mutation from xrr_mirror_apply.cpp via accessors)
     std::unordered_map<u16, u8>          m_last_flags;

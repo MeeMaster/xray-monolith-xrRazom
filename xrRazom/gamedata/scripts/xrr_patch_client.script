@@ -744,7 +744,7 @@ function apply()
             local cls = obj:clsid()
             if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
             if not obj:alive() then return false end
-            if XrrMirrors():HostId(obj:id()) == 0 then return false end
+            if not XrrMirrors():IsMirror(obj:id()) then return false end
             local sec = _phantom_section(obj)
             if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
                 local dir = vector_rotate_y(db.actor:direction(),

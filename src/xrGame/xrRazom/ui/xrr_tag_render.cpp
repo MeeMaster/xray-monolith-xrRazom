@@ -93,17 +93,15 @@ Fvector entity_anchor(CObject* obj)
     return anchor;
 }
 
-// Strict host_id → local CObject resolution.  Deliberately NOT
-// xrr_resolve_aim_target: its identity fallback (net_Find(host_id) on the
-// peer) can hit an unrelated local object whose id happens to collide — the
-// same id-collision class the world-item removes had to drop.  A tag on an
-// unresolvable entity just doesn't render this frame.
-CObject* resolve_tag_entity(XrrNetManager* mgr, u16 host_id)
+// host_id → local CObject.  This used to be the strict counterpart to
+// xrr_resolve_aim_target's identity fallback, back when a host id could name a
+// different entity here.  Wave 5 removed the divergence: peer-local mints draw
+// from the leased band, which the host's generator reserves and never mints
+// from, so nothing unrelated can wear a host-owned id.  Null when the entity is
+// not present on this machine — the tag simply doesn't render this frame.
+CObject* resolve_tag_entity(u16 host_id)
 {
-    if (mgr->is_host())
-        return Level().Objects.net_Find(host_id);
-    const u16 cid = mgr->mirrors().client_id(host_id);
-    return (cid != u16(-1)) ? Level().Objects.net_Find(cid) : nullptr;
+    return Level().Objects.net_Find(host_id);
 }
 
 // World → screen pixels.  False when behind the camera or off-screen.
@@ -152,7 +150,7 @@ void xrr_render_tags()
         {
             if (it->kind == 1)
             {
-                CObject* obj = resolve_tag_entity(mgr, it->host_id);
+                CObject* obj = resolve_tag_entity(it->host_id);
                 if (obj && !obj->getDestroy())
                 {
                     CEntityAlive* alive = smart_cast<CEntityAlive*>(obj);

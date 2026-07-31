@@ -66,30 +66,14 @@ static u32 gns_lag_ms(HSteamNetConnection sender)
 // Sender netid → this process's live CObject for that player's avatar.
 static CObject* resolve_dummy_object(XrrNetManager* mgr, u64 sender_netid, const char* tag)
 {
-    u16 client_id;
-    if (mgr->is_host())
+    // One lookup for both sides: the host registers its proxy as (proxy_id,
+    // proxy_id) and the peer's avatar mirror adopts that same id (wave 5), so
+    // the netid→client map is the answer everywhere.
+    const u16 client_id = mgr->player_dummy_client_id(sender_netid);
+    if (client_id == u16(-1))
     {
-        u32 host_id = mgr->player_dummy_host_id(sender_netid);
-        if (host_id == 0)
-        {
-            Msg("![xrRazom][player-sync] %s: no dummy for peer=%llu", tag, sender_netid);
-            return nullptr;
-        }
-        client_id = mgr->get_local_id_by_server_id(u16(host_id));
-        if (client_id == u16(-1))
-        {
-            Msg("![xrRazom][player-sync] %s: no client_id for host=%u", tag, host_id);
-            return nullptr;
-        }
-    }
-    else
-    {
-        client_id = mgr->player_dummy_client_id(sender_netid);
-        if (client_id == u16(-1))
-        {
-            Msg("![xrRazom][player-sync] %s: no mirror for peer=%llu", tag, sender_netid);
-            return nullptr;
-        }
+        Msg("![xrRazom][player-sync] %s: no avatar for peer=%llu", tag, sender_netid);
+        return nullptr;
     }
 
     return Level().Objects.net_Find(client_id);

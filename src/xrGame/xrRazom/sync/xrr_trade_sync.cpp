@@ -334,15 +334,16 @@ void xrr_npc_snapshot_arrived(u32 host_id, u32 sync_uid,
     if (open_ui) xrr_trade_set_stock_pending(false);
 
     // Resolve local: mirror by sync-uid first (never-recycled — survives death
-    // and host-id recycling), then the shared all.spawn id (static CAI_Trader
-    // traders are never mirror-registered).
+    // and host-id recycling), then the shared id (a mirror wears the host's id;
+    // static CAI_Trader traders are never mirror-registered but share it too).
     u16      local_id = u16(-1);
     CObject* obj      = nullptr;
     if (!mgr->is_host())
     {
         u16 cid = mgr->mirrors().client_id_by_uid(sync_uid);
-        if (cid == u16(-1))
-            cid = mgr->mirrors().client_id(host_id);
+        if (cid == u16(-1) && host_id <= 0xFFFFu &&
+            mgr->mirrors().is_mirror(static_cast<u16>(host_id)))
+            cid = static_cast<u16>(host_id);
         if (cid != u16(-1))
         {
             local_id = cid;
@@ -634,14 +635,8 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
 
     XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
 
-    // Resolve host-side NPC id
-    u32 npc_host_id = npc_id;
-    if (!mgr->is_host())
-    {
-        u32 hid = mgr->mirrors().host_id(npc_id);
-        if (hid != 0)
-            npc_host_id = hid;
-    }
+    // The NPC's id is the host's id on every machine (wave 5).
+    const u32 npc_host_id = npc_id;
 
     // The host's own trade needs no broadcast of its own — the vanilla
     // TransferItem path arms no world suppression, so the ownership seam
@@ -717,9 +712,7 @@ bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
 
-    u32 host_id = mgr->mirrors().host_id(npc_local_id);
-    if (host_id == 0)
-        host_id = npc_local_id;
+    const u32 host_id = npc_local_id;                // shared id space (wave 5)
     if (xrr_trade_is_synced(host_id)) return false;  // deltas keep it current
 
     // In-flight gate: the response can lag (host may defer it behind a
@@ -827,12 +820,7 @@ void xrr_request_trader_stock(u16 local_npc_id)
 
     u32 host_id = xrr_pending_npc_lock_host_id();
     if (host_id == 0)
-    {
-        host_id = static_cast<u32>(local_npc_id);
-        u32 hid = mgr->mirrors().host_id(local_npc_id);
-        if (hid != 0)
-            host_id = hid;
-    }
+        host_id = static_cast<u32>(local_npc_id);   // shared id space (wave 5)
 
     Msg("[xrRazom] request_trader_stock: local_id=%u host_id=%u pending_lock_host_id=%u",
         local_npc_id, host_id, xrr_pending_npc_lock_host_id());

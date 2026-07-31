@@ -1091,12 +1091,12 @@ void xrr_send_npc_script_anim_clear(u16 npc_id);
 void xrr_host_restock_schedule(u16 npc_id);
 
 // Resolve a host_id (peer's authoritative entity id) to the local CObject
-// that mirrors / represents it on this machine.  Tries (in order):
-//   1. NPC mirror registry (CAI_Stalker / CBaseMonster mirrors)
-//   2. Player dummy registry (the remote peer's avatar)
-//   3. Identity fallback (Level().Objects.net_Find(host_id))
-// Returns nullptr if none resolves.  Used by the mirror-side per-frame aim
-// override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
+// that mirrors / represents it on this machine.  A plain net_Find since wave 5:
+// NPC mirrors and peer avatars both wear the host's id.  The one exception is
+// XRR_AIM_TARGET_SELF, which the host substitutes per receiver for that peer's
+// own avatar (it has no local mirror) and which maps to Actor().
+// Returns nullptr if nothing wears the id.  Used by the mirror-side per-frame
+// aim override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
 // live local objects for SetPointLookAngles tracking.
 class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);

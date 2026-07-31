@@ -80,18 +80,10 @@ function deserialize_quest_vars(blob)
             elseif vtype == "t" then
                 local ok, tbl = pcall(utils_data.read_from_ini_str, val)
                 if ok and tbl and type(tbl) == "table" then
-                    if tbl.target_id then
-                        tbl.target_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.target_id) or 0)
-                        if tbl.target_id == 65535 then tbl.target_id = nil end
-                    end
-                    if tbl.item_2_id then
-                        tbl.item_2_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.item_2_id) or 0)
-                        if tbl.item_2_id == 65535 then tbl.item_2_id = nil end
-                    end
-                    if tbl.squad_id then
-                        tbl.squad_id = XrrMirrors():ClientIdIncludingDead(tonumber(tbl.squad_id) or 0)
-                        if tbl.squad_id == 65535 then tbl.squad_id = nil end
-                    end
+                    -- target_id / item_2_id / squad_id used to be rewritten
+                    -- host->local here. They name the same number on every
+                    -- machine now, so the ids ride through untouched (the C++
+                    -- twin in pstor_read_value lost the same rewrite).
                     utils_data.save_var(db.actor, key, tbl)
                 end
             end

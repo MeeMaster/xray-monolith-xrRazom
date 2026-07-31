@@ -79,21 +79,30 @@ void xrr_sync_uid_reset()
 // Peer/host hit RPC senders and host-side relay live in
 // net/xrr_rpc_npc_hit.cpp alongside the receive-side handlers.
 
-bool MirrorRegistry::is_mirror(u16 client_id) const
+bool MirrorRegistry::is_mirror(u16 id) const
 {
-    return m_client_ids.count(client_id) != 0;
+    return m_client_ids.count(id) != 0;
 }
 
-void MirrorRegistry::add(u32 sync_uid, u32 host_id, u16 client_id)
+bool MirrorRegistry::is_corpse(u16 id) const
 {
-    m_client_ids.insert(client_id);
+    return m_corpse_ids.count(id) != 0;
+}
+
+// `id` is the id the entity actually came up at. Under adoption that IS the
+// host's id; if the adopt fell back it is not, and registering the real one is
+// what keeps xrr_is_mirror_npc() true for the live CObject (an un-gated mirror
+// runs the vanilla brain and crashes). The host-keyed channels then simply miss
+// it — the degradation stage 4 accepted, with xrr_adopt_host_id's fallback
+// counter as the detector.
+void MirrorRegistry::add(u32 sync_uid, u16 id)
+{
+    m_client_ids.insert(id);
     if (sync_uid != 0)
     {
-        m_uid_to_client[sync_uid]  = client_id;
-        m_client_to_uid[client_id] = sync_uid;
+        m_uid_to_client[sync_uid] = id;
+        m_client_to_uid[id]       = sync_uid;
     }
-    m_host_to_client[host_id] = client_id;
-    m_client_to_host[client_id] = host_id;
 }
 
 void MirrorRegistry::remove_client(u16 client_id)
@@ -142,26 +151,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     xrr_invalidate_mirror_lean(client_id);
 
     m_client_ids.erase(client_id);
-
-    // Erase the host-id maps — but only clear the forward entry if it still points
-    // to THIS client. A recycled host_id may already have been re-pointed to a newer
-    // mirror (online beat a delayed release); tearing this older/dead client down
-    // must not nuke the live one's mapping. (The uid path below has no such hazard —
-    // uids are never reused — which is the whole point of the rework.)
-    auto hit = m_client_to_host.find(client_id);
-    if (hit != m_client_to_host.end())
-    {
-        const u32 h = hit->second;
-        auto fwd = m_host_to_client.find(h);
-        if (fwd != m_host_to_client.end() && fwd->second == client_id)
-            m_host_to_client.erase(fwd);
-        m_client_to_host.erase(hit);
-    }
-    for (auto dit = m_dead_host_to_client.begin(); dit != m_dead_host_to_client.end(); )
-    {
-        if (dit->second == client_id) dit = m_dead_host_to_client.erase(dit);
-        else ++dit;
-    }
+    m_corpse_ids.erase(client_id);
 
     // Erase the uid maps (primary identity).
     auto uit = m_client_to_uid.find(client_id);
@@ -177,13 +167,10 @@ void MirrorRegistry::remove_client(u16 client_id)
     xrr_erase_monster_ability_state(client_id);
 }
 
-void MirrorRegistry::remove(u32 host_id)
+void MirrorRegistry::remove(u16 id)
 {
-    const u16 cid = client_id_including_dead(host_id);
-    if (cid != u16(-1))
-        remove_client(cid);
-    else
-        m_dead_host_to_client.erase(host_id);   // stale dead entry, no live client
+    if (is_mirror_or_corpse(id))
+        remove_client(id);
 }
 
 void MirrorRegistry::remove_by_uid(u32 sync_uid)
@@ -193,13 +180,10 @@ void MirrorRegistry::remove_by_uid(u32 sync_uid)
         remove_client(it->second);
 }
 
-void MirrorRegistry::move_to_dead(u32 host_id)
+void MirrorRegistry::move_to_dead(u16 client_id)
 {
-    auto it = m_host_to_client.find(host_id);
-    if (it == m_host_to_client.end())
-        return;   // not a live mirror — leave any existing dead mapping intact
-
-    const u16 client_id = it->second;
+    if (!is_mirror(client_id))
+        return;   // not a live mirror — leave any existing corpse entry intact
 
     // The mirror becomes a corpse — do NOT wipe its inventory here. The corpse keeps
     // its items and the set reconcile (CONTAINER_SNAPSHOT kind=Corpse, which the host defers
@@ -225,18 +209,16 @@ void MirrorRegistry::move_to_dead(u32 host_id)
 
     // Stop treating it as a LIVE mirror: AI-state deltas no longer apply, and
     // xrr_on_entity_die must see is_mirror()==false during Die() so it doesn't misreport
-    // the peer as the killer. Keep the id mapping in the dead table so corpse container
-    // sync can still translate host->client ids (client_id_including_dead).
+    // the peer as the killer. The id stays ours in the corpse set, so corpse container
+    // sync keeps resolving it (is_mirror_or_corpse).
     xrr_invalidate_mirror_lean(client_id);
     m_client_ids.erase(client_id);
-    m_client_to_host.erase(client_id);
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
-    m_host_to_client.erase(it);
 
-    m_dead_host_to_client[host_id] = client_id;
+    m_corpse_ids.insert(client_id);
 }
 
 void MirrorRegistry::begin_level_teardown()
@@ -298,11 +280,9 @@ void MirrorRegistry::clear()
         xrr_invalidate_mirror_lean(cid);
 
     m_client_ids.clear();
+    m_corpse_ids.clear();
     m_uid_to_client.clear();
     m_client_to_uid.clear();
-    m_host_to_client.clear();
-    m_client_to_host.clear();
-    m_dead_host_to_client.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();
@@ -313,18 +293,6 @@ void MirrorRegistry::clear()
     m_props.clear();
     m_actor_goodwill.clear();
     // (pending queues already dropped by begin_level_teardown above)
-}
-
-u16 MirrorRegistry::client_id(u32 host_id) const
-{
-    auto it = m_host_to_client.find(host_id);
-    return (it != m_host_to_client.end()) ? it->second : u16(-1);
-}
-
-u32 MirrorRegistry::host_id(u16 client_id) const
-{
-    auto it = m_client_to_host.find(client_id);
-    return (it != m_client_to_host.end()) ? it->second : u32(0);
 }
 
 u16 MirrorRegistry::client_id_by_uid(u32 sync_uid) const
@@ -366,29 +334,6 @@ void MirrorRegistry::apply_actor_goodwill(u16 client_id)
     auto it = m_actor_goodwill.find(uid);
     if (it != m_actor_goodwill.end())
         apply_mirror_goodwill_toward_actor(client_id, it->second);
-}
-
-u16 MirrorRegistry::client_id_including_dead(u32 host_id) const
-{
-    u16 cid = client_id(host_id);
-    if (cid != u16(-1))
-        return cid;
-    auto it = m_dead_host_to_client.find(host_id);
-    return (it != m_dead_host_to_client.end()) ? it->second : u16(-1);
-}
-
-u32 MirrorRegistry::host_id_including_dead(u16 client_id) const
-{
-    u32 hid = host_id(client_id);
-    if (hid != u32(0))
-        return hid;
-    // O(n) scan over dead table — bounded by kills per session (typically < 50).
-    for (const auto& kv : m_dead_host_to_client)
-    {
-        if (kv.second == client_id)
-            return kv.first;
-    }
-    return u32(0);
 }
 
 // Bridge function — called from vanilla engine files (CustomMonster.cpp, ai_stalker.cpp).
@@ -499,8 +444,8 @@ void xrr_mirror_forget(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    u32 hid = mgr->mirrors().host_id(local_id);
-    if (hid != 0) mgr->mirrors().remove(hid);
+    if (mgr->mirrors().is_mirror(local_id))
+        mgr->mirrors().remove(local_id);
 }
 
 void xrr_send_entity_released(u16 host_id)

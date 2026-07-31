@@ -144,16 +144,11 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (kind == 0xFF)
         return;
 
-    // Resolve the host-side ID for the container.
+    // Resolve the host-side ID for the container. A corpse already wears the
+    // host's id (wave 5); only a runtime stash anchor is peer-locally minted.
     u32 host_id = container_id;
 
-    if (kind == 1)
-    {
-        const u32 hid = mgr->mirrors().host_id_including_dead(static_cast<u16>(container_id));
-        if (hid != 0)
-            host_id = hid;
-    }
-    else if (kind == 0)
+    if (kind == 0)
     {
         const u32 hid = XrrPdaSync::stash_host_id(static_cast<u16>(container_id));
         if (hid != 0)
@@ -193,19 +188,10 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 // detach/unload senders derive inline.
 static u32 container_host_id(u8 kind, u16 cont_local_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    u32 host_id = cont_local_id;
     if (kind == 1)
-    {
-        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
-    else
-    {
-        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
-    return host_id;
+        return cont_local_id;   // corpse mirror — wears the host's id (wave 5)
+    const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
+    return (hid != 0) ? hid : cont_local_id;
 }
 
 // Frame-coalesced TAKE intents, one batch per container (§4.3): a Tronex
@@ -313,10 +299,8 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
         // the host resolves the id in the NPC's inventory and transfers it
         // into our avatar. Money stays Lua-side; NPC_LOCK keeps a trade
         // single-machine, so cross-peer contention here is structural zero.
-        u32 npc_host = from_id;
-        const u32 hid = mgr->mirrors().host_id(from_id);
-        if (hid != 0) npc_host = hid;
-        xrr_send_trader_buy(npc_host, XrrItemSnapshot::from_item(itm));
+        // The mirror wears the host's id, so from_id IS the host's id.
+        xrr_send_trader_buy(from_id, XrrItemSnapshot::from_item(itm));
     }
     else
     {
@@ -854,13 +838,8 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
     }
     case XrrSnapKind::Corpse:
     {
-        u16 local_id = static_cast<u16>(cont_id);
-        if (mgr && !mgr->is_host())
-        {
-            const u16 cid = mgr->mirrors().client_id_including_dead(static_cast<u16>(cont_id));
-            if (cid != u16(-1)) local_id = cid;
-        }
-        xrr_reconcile_set(XrrSnapKind::Corpse, local_id, items, money);
+        // A corpse mirror wears the host's id (wave 5) — no resolve needed.
+        xrr_reconcile_set(XrrSnapKind::Corpse, static_cast<u16>(cont_id), items, money);
         if (solicited)
             xrr_mark_container_synced(static_cast<u16>(cont_id));
         break;
@@ -1591,18 +1570,7 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     if (wpn_obj->getDestroy())
         return;
 
-    // Same local→host container-id mapping as xrr_notify_container_move.
-    u32 host_id = cont_local_id;
-    if (kind == 1)
-    {
-        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
-    else
-    {
-        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
+    const u32 host_id = container_host_id(kind, cont_local_id);
 
     XrrWriter w;
     w.w_u8(XRR_INTENT_DETACH_ADDON);
@@ -1729,18 +1697,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     if (wm->GetAmmoElapsed() <= 0)
         return;   // already empty — nothing to forward
 
-    // Same local→host container-id mapping as the detach path.
-    u32 host_id = cont_local_id;
-    if (kind == 1)
-    {
-        const u32 hid = mgr->mirrors().host_id_including_dead(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
-    else
-    {
-        const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
-        if (hid != 0) host_id = hid;
-    }
+    const u32 host_id = container_host_id(kind, cont_local_id);
 
     XrrWriter w;
     w.w_u8(XRR_INTENT_UNLOAD);
@@ -1989,14 +1946,8 @@ void xrr_request_container_contents(u16 id, u8 kind)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
+    // kind 1 (corpse) needs no mapping — the mirror wears the host's id.
     u16 wire_id = id;
-
-    if (kind == 1 && !mgr->is_host())
-    {
-        const u32 hid = mgr->mirrors().host_id_including_dead(id);
-        if (hid != 0)
-            wire_id = static_cast<u16>(hid);
-    }
 
     if (kind == 0 && !mgr->is_host())
     {

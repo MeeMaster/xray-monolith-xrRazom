@@ -54,35 +54,6 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
-// ── ID translation ─────────────────────────────────────────────────────────────
-
-void XrrPlayerManager::register_id(u16 server_id, u16 local_id)
-{
-    m_id_table.push_back({ server_id, local_id });
-}
-
-void XrrPlayerManager::unregister_server_id(u16 server_id)
-{
-    auto it = std::find_if(m_id_table.begin(), m_id_table.end(),
-                           [server_id](const IdPair& p) { return p.server_id == server_id; });
-    if (it != m_id_table.end())
-        m_id_table.erase(it);
-}
-
-u16 XrrPlayerManager::local_id(u16 server_id) const
-{
-    for (const auto& p : m_id_table)
-        if (p.server_id == server_id) return p.local_id;
-    return 0xFFFF;
-}
-
-u16 XrrPlayerManager::server_id(u16 local_id) const
-{
-    for (const auto& p : m_id_table)
-        if (p.local_id == local_id) return p.server_id;
-    return 0xFFFF;
-}
-
 // ── Targeted in-session sync ──────────────────────────────────────────────────
 
 static HSteamNetConnection find_conn(const xr_vector<XrrPlayerManager::PeerInfo>& peers, u64 netid)
@@ -185,5 +156,4 @@ void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
-    m_id_table.clear();
 }

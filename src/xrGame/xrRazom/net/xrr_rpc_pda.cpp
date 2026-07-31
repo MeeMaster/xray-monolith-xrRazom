@@ -17,11 +17,7 @@
 // task's name/description functors have their generated parameters on first render.
 static void apply_task_pstor_var(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
 {
-    const XrrPlayerManager* ids = nullptr;
-    if (auto* mgr = XrrNetManager::get())
-        ids = mgr->get_player_manager();
-
-    pstor_read_value(rd, L, ids);   // pushes value
+    pstor_read_value(rd, L);        // pushes value
     if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
 
     lua_getglobal(L, "save_var");

@@ -314,12 +314,12 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
-    -- np_id is the HOST's object id — resolve to the local mirror; play unowned (nil) if none,
-    -- since an owned sound fires a local AI-hearing event (anchoring to db.actor spiked the noise meter).
+    -- np_id is the HOST's object id, which our mirror wears too — anchor on it only
+    -- when it IS one of ours; play unowned (nil) otherwise, since an owned sound fires
+    -- a local AI-hearing event (anchoring to db.actor spiked the noise meter).
     local anchor = nil
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(np_id)
-    if mirror_id ~= 65535 then
-        anchor = level.object_by_id(mirror_id)
+    if XrrMirrors():IsMirrorOrCorpse(np_id) then
+        anchor = level.object_by_id(np_id)
     end
     local pos = vector():set(position.x, position.y, position.z)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
@@ -462,17 +462,16 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh
 end
 
 -- Resolves a host-side target id to a peer-local entity:
---   1. Mirror — online host entity mirrored to this peer.
+--   1. Mirror — online host entity mirrored to this peer (wears the host's id).
 --   2. World-item mirror map — host runtime-spawned item recreated locally.
 --   3. Direct alife slot at the same id — only trusted if its section matches
---      the host snapshot, since peer ids are allocated independently.
+--      the host snapshot, since some peer ids are still allocated independently.
 -- Shadow lookup/creation is the caller's fallback, not handled here.
 local function resolve_live_target(host_id, expect_section)
     if not host_id or host_id <= 0 then return nil end
 
-    local mirror_id = XrrMirrors():ClientIdIncludingDead(host_id)
-    if mirror_id and mirror_id ~= 65535 and alife_object(mirror_id) then
-        return mirror_id
+    if XrrMirrors():IsMirrorOrCorpse(host_id) and alife_object(host_id) then
+        return host_id
     end
 
     local item_local = XrrAlife():GetLocalItemIDByHostID(host_id)

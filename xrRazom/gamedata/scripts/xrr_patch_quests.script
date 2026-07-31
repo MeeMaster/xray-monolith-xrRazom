@@ -1649,10 +1649,8 @@ function OnQuestListResponse(npc_host_id, blob)
     printf("[xrRazom][quest] OnQuestListResponse npc_host=%s blob_len=%s",
         tostring(npc_host_id), tostring(blob and #blob or 0))
 
-    local local_npc_id = XrrMirrors():ClientId(npc_host_id)
-    if not local_npc_id or local_npc_id == 65535 then
-        local_npc_id = npc_host_id
-    end
+    -- The NPC's mirror wears the host's id, so no translation is left.
+    local local_npc_id = npc_host_id
 
     local available_tbl, ongoing_tbl, var_blob, msg_tbl = xrr_quest_serialize.deserialize_quest_data(blob)
     printf("[xrRazom][quest] OnQuestListResponse local_npc=%s avail=%s ong=%s vars=%s tasks=[%s]",

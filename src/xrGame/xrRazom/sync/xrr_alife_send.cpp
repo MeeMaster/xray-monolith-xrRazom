@@ -841,9 +841,7 @@ void xrr_on_entity_die(CGameObject* victim)
     // Echo prevention: when NPC_DIED arrives from host, its handler calls
     // move_to_dead() before Die(), so is_mirror() returns false here.
     if (!mgr->mirrors().is_mirror(victim->ID())) return;
-    u32 hid = mgr->mirrors().host_id(victim->ID());
-    if (hid == 0) return;
-    if (mgr->is_player_dummy(hid)) return;
+    if (mgr->is_player_dummy_local(victim->ID())) return;   // avatar death is PLAYER_DIED
     mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(victim->ID()));
 }
 
@@ -924,12 +922,9 @@ void xrr_on_crow_die(CGameObject* crow)
     {
         if (!mgr->mirrors().is_mirror(crow->ID())) return;
 
-        u32 hid = mgr->mirrors().host_id(crow->ID());
-        if (hid == 0) return;
-
-        // Move to dead table first so the NPC_DIED that bounces back
+        // Move to the corpse set first so the NPC_DIED that bounces back
         // from host doesn't re-fire Die() or echo PEER_NPC_KILLED.
-        mgr->mirrors().move_to_dead(hid);
+        mgr->mirrors().move_to_dead(crow->ID());
         mgr->rpc_peer_npc_killed(mgr->mirrors().uid_of_client(crow->ID()));
     }
 }

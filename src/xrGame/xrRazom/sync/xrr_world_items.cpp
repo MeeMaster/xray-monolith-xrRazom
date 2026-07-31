@@ -1679,36 +1679,42 @@ static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
     return true;
 }
 
-// Registries first, identity LAST — the same order xrr_move_item's destination
-// resolve uses, and for the same reasons: identity-first would make parent 0
-// mean "my own actor", and an overlapping id pool would alias an unrelated
-// local object. Stage 5c widened this from avatars-only to every parent class
+// Registry hit first, identity LAST — the same order xrr_move_item's destination
+// resolve uses. Stage 5c widened this from avatars-only to every parent class
 // the creation seams can name (box, corpse, NPC mirror, runtime stash anchor).
 // The identity arm is guarded by "a live local object actually wears that id",
 // which is what a level-static box legitimately satisfies on both machines.
+//
+// Wave 5 turned the avatar and mirror arms into presence questions — they wear
+// the host's id now, so they no longer change the VALUE. What survives is the
+// from_registry flag, which gates the class check below. Only the runtime stash
+// anchor is still a real local mint.
 static u16 resolve_fact_parent(u16 parent_host)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return u16(-1);
 
-    u16 local = mgr->player_dummy_client_id_from_host(parent_host);   // peer avatar
-    if (local == u16(-1))
-        local = mgr->mirrors().client_id_including_dead(parent_host); // NPC mirror / corpse
-    if (local == u16(-1))
-        local = XrrPdaSync::stash_local_id(parent_host);              // runtime stash anchor
-    const bool from_registry = (local != u16(-1));
+    u16  local         = parent_host;
+    bool from_registry = mgr->is_player_dummy(parent_host)              // peer avatar
+                      || mgr->mirrors().is_mirror_or_corpse(parent_host); // NPC mirror / corpse
     if (!from_registry)
-        local = parent_host;                                          // identity (box / static)
+    {
+        const u16 stash = XrrPdaSync::stash_local_id(parent_host);      // runtime stash anchor
+        if (stash != u16(-1))
+        {
+            local         = stash;
+            from_registry = true;
+        }
+    }
 
     CObject* o = Level().Objects.net_Find(local);
     if (!o || o->getDestroy()) return u16(-1);
 
-    // The identity arm is a GUESS at this peer's id space: host and peer
-    // runtime pools recycle independently, so a stale corpse can wear this id
-    // on one machine and not the other. A registry hit names the entity; a
-    // guess only counts if what wears the id can actually hold an item.
-    // Silent: the caller parks the fact and the expiry line names it once,
-    // instead of once per tick.
+    // The identity arm reaches a parent no registry claims — a level-static box
+    // or a shared-id static NPC, both legitimate. It is still worth a sanity
+    // filter: a fact naming a parent that cannot hold an item at all is a
+    // malformed fact, not a resolution to act on. Silent: the caller parks the
+    // fact and the expiry line names it once, instead of once per tick.
     if (!from_registry
         && !smart_cast<CInventoryBox*>(o) && !smart_cast<CEntityAlive*>(o))
         return u16(-1);
