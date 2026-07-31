@@ -279,7 +279,7 @@ adoption failure, so no stage can regress below the current baseline.
 | **2** | ✅ **BUILT + gate-PASSED 2026-07-31 (`c0a8f3432`). 159/159 creature mirrors adopted, 0 fallbacks, 0 lease draws, 0 asserts. Record §5.2.1.** ⚠ The **host-side** teardown → re-adopt path is untested (peer-side dormancy is covered, §7 item 5); it rides the stage 3 gate. **NPC + monster mirrors adopt.** `spawn_item(…, adopt)` where `adopt = xrr_adopt_host_id(host_id, section)` for `planner_state != 254`; avatars keep the fresh mint until stage 3. Keep the uid, keep both maps, keep every call site. Refusal = today's path exactly. | none | nothing yet — this stage buys the *measurement* that licenses stages 4-6 |
 | **3** | ✅ **BUILT + gate-PASSED 2026-07-31 (uncommitted). 77/77 host==client incl. the avatar; the `HOST-ACTOR` bucket is EMPTY. Record §5.3.1.** **Avatars adopt**, via the **host-actor stand-in id** (§3A): the host mints one bounded reservation per world entry and broadcasts it in place of `0`; the mint's avatar exclusion is then removed, so the branch is unconditional. | none — the field already exists, only its value changes | the `host_id = 0` relative id on the wire; the "0 is a valid dummy id" invariant |
 | **4** | **The recycling answer — DECIDED 2026-07-31 (user): accept + detect.** See §5.4 for the decision and what it rejected. **Most of it is already shipped**: stages 0–3 put every detector in place as a side effect, and four gates validated them. What remains is small — the decision record itself, and a re-read of whether any *refusal* policy is worth writing for a case that has measured 0 in 397 probes. | none | nothing |
-| **5** | ✅ **BUILT 2026-07-31 (UNCOMMITTED, un-gated). Record §5.5.** **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. Plain sites become presence checks, the identity-fallback sites are deleted outright, `move_to_dead` becomes a set transition, the Lua facade trades three translators for two predicates. Entry criterion (zero adopt fallbacks of any class, 3 machines) was met by §5.3.2b. | none | **5 std containers across 3 classes** + 46 C++ and 7 script call sites |
+| **5** | ✅ **BUILT + gate-PASSED 2026-07-31 (`5a8f466ec`), 3 machines. Records §5.5 / §5.5.1.** **Delete the maps** — `m_host_to_client` / `m_client_to_host` / `m_dead_host_to_client`, `XrrPlayerDummyRegistry::m_host_to_client`, `XrrPlayerManager`'s id table, and the `pstor_read_value` rewrite. Plain sites become presence checks, the identity-fallback sites are deleted outright, `move_to_dead` becomes a set transition, the Lua facade trades three translators for two predicates. Entry criterion (zero adopt fallbacks of any class, 3 machines) was met by §5.3.2b. | none | **5 std containers across 3 classes** + 46 C++ and 7 script call sites |
 | **6** | **Delete the uid** — 20 messages, four-point symmetry each (enum, writer, reader, Lua handler), `uid_of_client` / `client_id_by_uid` / `remove_by_uid` / the whole `xrr_sync_uid.{h}` allocator, and the `u32 uid` field on every payload that carries it. | wire change at unchanged proto | `xrr_sync_uid`, ~24 call sites, 20 payload fields |
 
 ### 5.0 Stage 0 as built (2026-07-31) — and one deviation from the sketch
@@ -865,14 +865,13 @@ confirmed, and worth a glance on the next 3-machine run.
 
 **Two defects found by this gate, neither caused by it, both ticketed:**
 
-1. **Peer workbench craft/repair lost on save-load.** Untangled from stage 5 —
-   the suspect is the `host_release` change (item 6), but the symptom is a
-   persistence shape (a peer save/load is a rejoin restoring from host-side
-   PeerDb, which never learned about a peer-local craft). Needs the pre-branch
-   build to discriminate.
+1. **Peer workbench craft/repair lost on save-load.** ✅ **CLOSED — root-caused
+   and fixed in `5309eac32` + `f955d766f`, neither cause anything to do with
+   stage 5 or with `host_release`. Full record in §5.5.2.**
 2. **The host taking an item from a shared container does not replicate** —
-   peers keep showing it. **Root-caused, and it is a stage 3 regression, not a
-   stage 5 one.** `xrr_world_items.cpp` decodes `XRR_PARENT_HOST_ACTOR` back to
+   peers keep showing it. ✅ **Addressed by `27a8f9106`** (the sentinel now
+   decodes to the host's avatar mirror via the new `host_avatar_host_id`).
+   **Root-caused, and it is a stage 3 regression, not a stage 5 one.** `xrr_world_items.cpp` decodes `XRR_PARENT_HOST_ACTOR` back to
    literal `0` (`:1826`, `:1882`) on the documented assumption that the host's
    avatar registers at host id 0 on a peer. Stage 3 retired that — the peer logs
    register only the two proxy ids, nothing at 0 — so the decoded 0 falls to the
@@ -890,6 +889,109 @@ known — the `INVARIANT` comment in `xrr_net_script.cpp` (updated),
 since `248e14251`), and this sentinel decode (missed → host loot does not
 replicate). All three want the same missing capability: **the peer being able to
 name which of its registered avatars is the host's.** Build it once.
+
+#### 5.5.2 Defect 1 — root-caused and CLOSED (2026-07-31, `5309eac32` + `f955d766f`)
+
+**It was two independent defects wearing one symptom, and neither was ours.** The
+gate reported "a peer's craft and repair are reverted by a save-load". The craft
+half and the repair half turned out to share nothing but the report.
+
+**First, what it was NOT.** §5.5 item 6 flagged the `host_release` change as the
+suspect. It is dead code for both repros, provable by reading: `release_item`
+only reaches `host_release` when the item's parent is not the actor, and every id
+it is handed comes from `db.actor:iterate_inventory` — craft ingredients
+(`ui_workshop.script:1885`) and repair spare parts (`ListSpareParts`, `:604`)
+alike. Confirmed at runtime afterwards: every release logged `actor-owned`,
+`host_release` never fired. **The pre-branch bisect the ticket asked for could not
+have discriminated anything** — it would have failed identically. Reading beat
+building here.
+
+**Also not what the ticket assumed.** "The host is never told the craft happened"
+is false — the reporting seams all exist (`OnItemTake` → `ITEM_INTENT ADD`,
+`alife_release` → `REMOVE`, plus host-side promotion into the avatar). The ADD
+half was working the whole time: the gate's own `avatar-promote census` showed
+`made=1` and the crafted box was in the sidecar. Only the REMOVE half was lost.
+
+**Cause A — the peer never emitted `ITEM_INTENT REMOVE`, ever, for a
+script-consumed item.** `_G.alife_release` (`xrr_core.script`, from `09e77d886`,
+which predates the branch point) routes an in-session release through
+`xrr_release_entity` instead of `alife():release`. The Lua binding it replaced was
+the **only** seam firing `xrr_on_alife_actor_item_release` while `ID_Parent` was
+still intact; `Process_event_destroy` rejects the item from its holder before
+reaching `CALifeSimulatorBase::release`, so the one surviving call always read
+`0xFFFF` and refused — a trap `alife_simulator_script.cpp` already documents in
+so many words. Scope was far wider than the workbench: cooking, disassembly,
+depleted toolkits, a `menu_scope` detach's pre-swap weapon. Fixed by firing the
+hook inside `xrr_release_entity`'s online arm, peer only (the host's copy is
+broadcast by `xrr_on_world_item_destroy`, which already receives the pre-reject
+parent). **Recorded as a standing trap in the `online-alife-release-must-use-
+ge-destroy` memory: a hook needing the holder must fire before that dispatch.**
+
+**Cause B — the per-part table hung off the wrong trigger.** The parts resync was
+enqueued from the condition write and inherited its 1% rate cap. The two
+quantities move independently: swapping one part of five leaves the *averaged*
+condition unchanged (a barrel reading 0.48 → 0.48), so the table never shipped.
+Fixed by triggering from the seam that actually rewrites it,
+`item_parts.set_parts_con`, via a new `XrrPlayers():ResyncItemParts` binding —
+which also gave the host a trigger it otherwise lacked (see below).
+
+**Two dead ends worth recording so they are not re-run.**
+
+- *A capped probe hid the answer for a full cycle.* The `condition gated` diag
+  capped at 20 lines and exhausted itself 15 s before the repair, so the repair's
+  own gated line was suppressed and the surviving lines — all a battery item —
+  read as "the cap is not the cause". It was. **A diagnostic cap that can be
+  consumed by unrelated traffic is worse than no cap**: prefer filtering to the
+  id under test.
+- *Widening the enqueue to every discrete write crashed the peer on join.* The
+  join restore writes a condition per restored item, so hundreds of first-time
+  captures each fired `ITEM_INTENT MUTATE(SE_DATA)` mid-join; the handler's own
+  comment warns that a MUTATE for an unknown pid trips drift recovery. The peer
+  died in the reconcile drain with a null parent in
+  `CALifeSimulatorBase::register_object`. Content-dedupe does **not** save this —
+  it suppresses repeats, never the initial flood. Reverted; the precise trigger
+  replaced it.
+
+**The host mirror, found while fixing B and closed with it (`f955d766f`).**
+`xrr_tick_pending_parts_resync`'s host arm was unreachable — its only call site
+was guarded on `!m_is_host` — so the host queued parts resyncs nothing drained,
+and peers kept pre-repair damage on their copy of a host-repaired item. The tick
+now runs under `(m_is_host || m_client.is_connected())`. The host runs *vanilla*
+`UIWorkshopRepair:Repair`, so it passes no xrRazom seam after the write, but it
+does pass through the writer — which is why the trigger belongs on
+`set_parts_con` rather than at the repair site. The condition-driven enqueue was
+removed at the same time: with the host draining, it would have turned every
+battery / artefact tick crossing the 1% cap into a full-blob broadcast.
+
+**Gate.** 2 machines; build timestamp checked on both installs before reading
+anything, after one cycle was wasted on a stalled build that left a stale exe.
+Craft: 9 releases each `InvRemove sent … parent=0 (hops=0)`. Sidecar decoded
+directly: `kulya` 680 → 671 with exactly the consumed items gone (−2 ammo, −7
+`prt_i_ammo`, −1 barrel, +1 crafted). Repairs both directions: peer → host
+`se-data applied`, host → peer two `ItemState … mask=0x200 → applied`, each
+~110-120 ms behind its condition message. Parts table read out of the sidecar:
+`prt_w_barrel_9` 16 → 100, `prt_w_bolt_carrier_3` 13 → 100, untouched parts
+unchanged. **Exactly two `0x200` broadcasts in 12 minutes with battery items
+ticking throughout** — the measurement that licenses removing the
+condition-driven enqueue. 0 refused, 0 FATALs, 0 stack traces.
+
+**Known and ACCEPTED, not regressed by any of the above:
+`item_parts.evaluate_parts` is a fourth writer of the parts table and it rolls
+dice.** It writes straight to `se_save_var`, bypassing `set_parts_con`, so
+re-evaluations do not sync. And whenever the live condition has drifted from the
+`data[sec]` stored beside the table, it redistributes the delta **randomly**
+(`random_key_table` re-evaluating, `math.random` generating). `xrr_patch_client`
+— peer only — suppresses it whenever a table already exists, so the host
+re-evaluates and the peer does not: the same weapon carries different per-part
+splits on the two machines. Cosmetic (per-part condition drives the repair UI,
+repair cost and disassembly yield, not damage), and any real repair resyncs it.
+Two vanilla display quirks sit on top and account for most of what a player
+notices: `utils_item.get_cond_static` buckets the pre-insert view to
+25/50/75/100, while `ReplacePart`'s refresh shows raw values — so the numbers
+appear to jump on inserting a part without anything having changed. If the
+divergence is ever worth closing, the coherent move is host-authoritative:
+hook `evaluate_parts` on the host and resync after it rewrites, at the cost of a
+blob broadcast on UI opens.
 
 ### 5.4 Stage 4 — the recycling decision (2026-07-31, user)
 
