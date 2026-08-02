@@ -198,4 +198,27 @@
 	<string id="ui_mcm_xrrazom_host_lan_port_desc">
 		<text>UDP-порт для прямих LAN/IP-підключень. Використовується лише коли мережу Steam вимкнено.</text>
 	</string>
+	<string id="st_xrr_mutant_body_busy">
+		<text>Хтось уже свіжує цю тушу</text>
+	</string>
+
+	<!-- Wounded / rescue teammate -->
+	<string id="st_xrr_wounded_hint">
+		<text>Ви важко поранені - напарник може вас вилікувати</text>
+	</string>
+	<string id="st_xrr_rescue_hold">
+		<text>Утримуйте [%s], щоб вилікувати</text>
+	</string>
+	<string id="st_xrr_rescue_need_medkit">
+		<text>Для порятунку потрібна аптечка</text>
+	</string>
+	<string id="st_xrr_news_down">
+		<text>%s важко поранений і потребує допомоги!</text>
+	</string>
+	<string id="st_xrr_news_rescued">
+		<text>%s вилікуваний гравцем %s</text>
+	</string>
+	<string id="st_xrr_news_recovered">
+		<text>%s знову на ногах</text>
+	</string>
 </string_table>
