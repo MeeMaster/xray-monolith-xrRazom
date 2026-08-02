@@ -16,10 +16,11 @@ local char_cache = ""
 -- ui_mcm.get is unreliable in some menu states. Deliberate duplicate of
 -- _G.xrr_mcm_player_name: xrr_core is not guaranteed loaded when this dialog is
 -- constructed at the main menu mid-join — do not dedupe to the global.
+-- Quotes: the name is stored quoted so spaces survive the LTX writer (xrr_mcm.script).
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
+        return (n:match('^"(.*)"$') or n):sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
     end
     return ""
 end

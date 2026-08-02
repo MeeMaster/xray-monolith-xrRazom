@@ -107,7 +107,9 @@ end
 
 local function write_mcm_player_name(name)
     if not (axr_main and axr_main.config) then return end
-    axr_main.config:w_value("mcm", "xrrazom/player_name", name)
+    -- Quoted: the LTX writer deletes unquoted spaces (see xrr_mcm.script). The
+    -- name is already sanitized host-side, so it carries no '"' of its own.
+    axr_main.config:w_value("mcm", "xrrazom/player_name", '"' .. tostring(name) .. '"')
     axr_main.config:save()
 end
 

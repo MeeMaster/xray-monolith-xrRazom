@@ -10,10 +10,11 @@
 -- Persisted MCM player name, read from the raw store: ui_mcm.get asserts at the
 -- cold-start menu. Deliberate duplicate of _G.xrr_mcm_player_name — xrr_core
 -- isn't guaranteed loaded here. Empty → C++ SetNickName coerces to "Player".
+-- Quotes: the name is stored quoted so spaces survive the LTX writer (xrr_mcm.script).
 local function xrr_mcm_player_name()
     if axr_main and axr_main.config then
         local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
+        return (n:match('^"(.*)"$') or n):sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
     end
     return ""
 end
