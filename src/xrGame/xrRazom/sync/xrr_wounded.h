@@ -17,7 +17,10 @@ class CActor;
 class CGameObject;
 struct lua_State;
 
-// WOUNDED_STATE leading sub-action byte.
+// WOUNDED_STATE leading sub-action byte. ENTER/EXIT are NEWS, not state — the
+// wounded flag itself is an absolute bit on the PLAYER_STATE stream
+// (XRR_MSTATE_WOUNDED). These two exist only for toast wording the stream
+// cannot express, and are safe to lose.
 enum XrrWoundedSub : u8
 {
     XRR_WND_ENTER          = 0,  // u64 snetid, u8 cause
@@ -57,17 +60,15 @@ void xrr_wounded_session_reset();
 // gone and the fresh one was never touched. Called from xrr_on_object_net_spawn.
 void xrr_wounded_on_local_actor_spawn();
 
-// A peer avatar just spawned/registered for `netid`: re-apply its wounded flag
-// from the set (an ENTER edge may have arrived before the avatar existed —
-// join seed, level transition).
-void xrr_wounded_on_avatar_spawn(u64 netid, u16 client_id);
-
 // Peer disconnected (release_player_dummy): drop its wounded flag everywhere.
 void xrr_wounded_on_peer_left(u64 netid);
 
-// Host → joining peer: replay ENTER edges for currently wounded players
-// (join-seed absolutes, sent from sync_join_all).
-void xrr_wounded_join_seed(u32 conn, u64 netid);
+// A PLAYER_STATE delta carrying AI_FLAGS just arrived from `netid`: record that
+// player's wounded bit. This is the ONLY writer of the remote set — wounded is
+// absolute state on the per-tick stream, so there is no seed, no dedupe and no
+// relay to get right, and a receiver that misses a tick is correct on the next.
+// Own netid is ignored (xrr_wounded_local owns that one).
+void xrr_wounded_observe(u64 netid, bool wounded);
 
 // Per-frame tick from XrrNetManager::update — rescuer-side target detection,
 // hold-to-rescue progress, request timeout.

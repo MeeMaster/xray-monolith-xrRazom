@@ -12,6 +12,7 @@
 #include "../core/xrr_perf_stats.h"     // equipped-poll counter (plan 5)
 #include "../sync/xrr_item_se_data.h"  // xrr_write_se_blob_field
 #include "../sync/xrr_item_snapshot.h" // XrrItemSnapshot::from_item (canonical capture)
+#include "../sync/xrr_wounded.h"       // xrr_wounded_local (XRR_MSTATE_WOUNDED bit)
 #include "Actor.h"
 #include "actor_defs.h"
 #include "CharacterPhysicsSupport.h"
@@ -294,6 +295,22 @@ u8 derive_player_flags(CActor* actor)
 // Player bullet fire no longer rides PLAYER_STATE as a sampled shot_delta — it
 // moved to the reliable per-shell ACTOR_SHOTS channel (CWeaponMagazined::OnShot →
 // xrr_on_weapon_shot → flush_actor_shots), matching the NPC NPC_SHOTS path.
+
+// ── Helper: wire copy of the actor's movement word ───────────────────────────
+// MovingState() plus xrRazom's own high-bit extensions. BOTH PLAYER_STATE
+// writers must go through this — the delta poll and send_full's join-time
+// absolute — or a joiner receives the extensions cleared and only converges on
+// the next delta that happens to carry AI_FLAGS.
+static u32 derive_player_mstate(CActor* actor)
+{
+    u32 mstate = actor->MovingState();
+    // Wounded is body state, so it rides the stream that already replicates
+    // body state; compute_player_delta_mask's `mstate != st.mstate` test ships
+    // the transition on the very next tick.
+    if (xrr_wounded_local())
+        mstate |= XRR_MSTATE_WOUNDED;
+    return mstate;
+}
 
 // ── Helper: compute delta mask (which fields changed vs baseline) ────────────
 
@@ -651,7 +668,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Full actor movement bitfield — drives the proxy's ported g_SetAnimation
     // body selector (legs/torso/head). Carries direction (fwd/back/strafe/turn),
     // crouch, sprint, and airborne bits the 2-bit vtier collapses away.
-    u32 mstate = actor->MovingState();
+    u32 mstate = derive_player_mstate(actor);
 
     // Weapon state-machine (reload/GL-toggle/bore) no longer rides this per-tick
     // stream — it moved to the reliable, ordered WPN_STATE_EDGE (fired from
@@ -763,7 +780,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     // send_full ships at session-join; no time history yet, so use last known
     // vtier verbatim (typically 0 = Stand for a just-joined peer).
     ws.vtier  = mgr->m_player_sync.vtier;
-    ws.mstate = actor->MovingState();
+    ws.mstate = derive_player_mstate(actor);
 
     // Weapon-state join-seed absolute: the steady-state stream no longer carries
     // AI_WEAPON_STATE (it moved to the reliable WPN_STATE_EDGE), so a peer joining

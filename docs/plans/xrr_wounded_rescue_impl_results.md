@@ -154,4 +154,64 @@ Remote flags come back through the host's `xrr_wounded_join_seed` on the peer's
 next CLIENT_READY. This covers save load, new game and level transition with one
 seam, and makes §4's "arrives fresh" claim actually true.
 
-Not yet re-tested in-game: everything in §5.
+## 6. Wounded is STATE, not an event (2026-08-02, after the 3-machine run)
+
+Three findings from a host + 2-peer session. #2 (live wounded broadcast) passed.
+The other two, and the two bugs of §5.2 before them, were all one root cause.
+
+| finding | edge-model symptom |
+|---|---|
+| #1 join while a peer is down → marked wounded in the party HUD, **standing** in the world | the seed's ENTER lands before that peer's avatar `CObject` exists |
+| §5.2 peer kept showing a recovered host as down | EXIT sent while that peer was mid-rejoin |
+| #3 save while wounded → load → state wiped for everyone | nothing to re-derive from |
+
+Each had already collected its own patch — a join seed, then dedupe-on-insert,
+then an avatar-spawn re-apply — and #1 proves the last one still lost the race:
+`register_player_dummy` runs off the mirror-spawn **drain**, whose
+`switch_online` has only been *queued*, so `net_Find` returns null and the push
+is silently dropped. Confirmed in the 16:26 logs: peer 2's two
+`register dummy` lines land 2 s and 13 s after its own `CLIENT_READY`.
+
+Replicating a *level* as *edges* is the mismatch. Fixed by moving it:
+
+- **`XRR_MSTATE_WOUNDED` (bit 31)** in the `AI_FLAGS` slice's `PLAYER_STATE`-only
+  `u32 mstate` (`ai/xrr_ai_flags.h`). `EMoveCommand` stops at `1<<14`, so the top
+  half is free — **no new wire field, no proto bump**, which matters because the
+  third install drifts. Every engine consumer of `mstate` tests a specific `mcX`
+  bit, so it is inert on the receiving actor.
+- It lands in the word `g_SetAnimation` **already hands to
+  `xrr_wounded_full_body_clip`**: state and the pose it drives are one packet,
+  so the crawl needs no lookup and has nothing to arrive out of order.
+- `xrr_wounded_observe` (the sole writer of the remote set) is called from
+  `handle_player_state` **before** the avatar resolve, which is exactly the
+  early-return that used to lose the race.
+- Both writers go through `derive_player_mstate` — the delta poll *and*
+  `send_full`'s join-time absolute. The second one read `MovingState()` directly
+  and would have handed a joiner the bit clear.
+- **Retired:** `xrr_wounded_join_seed`, dedupe-on-insert, `set_avatar_flag`,
+  `xrr_wounded_on_avatar_spawn`, and `m_xrr_wounded` on avatars (it now serves
+  only the local player's three `Actor_Movement` gates). `ENTER`/`EXIT` survive
+  as **news only** — the toast wording (rescued by whom / self / died) is the
+  one thing the stream cannot express, and losing a line of flavour text is
+  harmless where losing state was not.
+
+### 6.1 Save/load now keeps you down (#3)
+
+`s_entry_check_pending`, set on every local-actor spawn, makes the first
+condition tick evaluate the **absolute** HP once: armed and at/below `ENTER_T`
+→ enter. The falling-edge test cannot see a player who was already down when the
+world was written, so a save taken while wounded used to load you standing at
+15% HP, unable to re-enter until you healed past 30% and dropped again — and it
+let you quicksave out of being downed. Held rather than consumed while `!arm`
+(on a host save load the peers are still reconnecting for the first few ticks);
+released when HP climbs out of range. Hysteresis (exit 0.30 > enter 0.20) keeps
+it from looping.
+
+It is deliberately evaluated on the condition tick, not at `net_Spawn`:
+`SetWeaponHideState` is a no-op unless the actor is the live control entity,
+which it is not yet during spawn. For the same reason `enter_wounded` now
+records whether the block actually issued (`s_weapons_blocked`) and
+`exit_wounded` only undoes what was done — an unmatched `UnblockSlot` is what
+caused §5.2, and it has no floor outside DEBUG.
+
+Not yet re-tested in-game: everything in §5 and §6.

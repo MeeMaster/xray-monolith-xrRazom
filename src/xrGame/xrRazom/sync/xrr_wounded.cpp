@@ -5,6 +5,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
+#include "../ai/xrr_ai_flags.h"   // XRR_MSTATE_WOUNDED
 
 #include "Actor.h"
 #include "ActorCondition.h"
@@ -42,9 +43,13 @@ const char* const XRR_RESCUE_MEDKITS[] = { "medkit", "medkit_army", "medkit_scie
 
 bool s_wounded = false;   // the LOCAL player
 bool s_debug   = false;   // console-armed solo gate (xrr_wounded_debug)
+// enter_wounded's slot block actually issued — see the comment there.
+bool s_weapons_blocked = false;
 
-// Every currently wounded player by session netid (self included while in a
-// session). Drives the party-HUD marker, avatar crawl flags and rescue checks.
+// Every currently wounded player by session netid. Self is owned by
+// enter/exit_wounded; everyone else by xrr_wounded_observe off the PLAYER_STATE
+// stream. Drives the party-HUD marker and rescue targeting — NOT the crawl,
+// which reads the mstate bit straight out of g_SetAnimation's argument.
 std::unordered_set<u64> s_wounded_netids;
 
 // Rescuer-side hold state.
@@ -61,6 +66,9 @@ u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
 // the avatar every other machine sees. Live only while s_hold_was_valid, which
 // stays the single owner of "a hold is running".
 pcstr s_gesture_clip        = nullptr;
+// A new local actor has not had its wounded state evaluated yet — see the
+// world-entry block in xrr_wounded_on_condition_update.
+bool  s_entry_check_pending = false;
 XrrRescueHud s_hud;
 
 // The feature arms only with >= 2 connected players (user decision §7.3), or
@@ -115,14 +123,6 @@ xr_string nick_of(XrrNetManager* mgr, u64 netid)
     return "?";
 }
 
-void set_avatar_flag(XrrNetManager* mgr, u64 netid, bool wounded)
-{
-    const u16 cid = mgr->player_dummy_client_id(netid);
-    if (cid == u16(-1) || !g_pGameLevel) return;
-    if (CActor* av = smart_cast<CActor*>(Level().Objects.net_Find(cid)))
-        av->m_xrr_wounded = wounded;
-}
-
 // ── Wire ─────────────────────────────────────────────────────────────────────
 
 void send_edge(u8 sub, u64 snetid, u8 code, u64 rescuer)
@@ -167,7 +167,17 @@ void enter_wounded(CActor* actor, u8 cause)
     s_wounded = true;
     actor->m_xrr_wounded = true;
     actor->cam_Set(eacLookAt);
-    actor->SetWeaponHideState(INV_STATE_BLOCK_ALL, true);
+
+    // SetWeaponHideState is a documented no-op unless the actor is the live
+    // control entity, and CInventory::UnblockSlot has no floor outside DEBUG —
+    // an unmatched unblock wraps the u8 refcount to 255 and locks every slot
+    // for the session. Record whether the block actually issued so exit_wounded
+    // can only undo what we did.
+    if (actor->g_Alive() && Level().CurrentControlEntity() == actor)
+    {
+        actor->SetWeaponHideState(INV_STATE_BLOCK_ALL, true);
+        s_weapons_blocked = true;
+    }
 
     if (const u64 me = my_netid())
     {
@@ -191,9 +201,11 @@ void exit_wounded(CActor* actor, u8 reason, u64 rescuer)
         if (reason != XRR_WREASON_DIED)
         {
             actor->cam_Set(eacFirstEye);
-            actor->SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
+            if (s_weapons_blocked)
+                actor->SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
         }
     }
+    s_weapons_blocked = false;
     if (const u64 me = my_netid())
     {
         s_wounded_netids.erase(me);
@@ -257,28 +269,23 @@ void rescuer_handle_result(u8 granted, pcstr medkit_sect)
     lua_notify_s("xrr_wounded.on_rescue_granted", medkit_sect);
 }
 
-void apply_remote_enter(XrrNetManager* mgr, u64 snetid, u8 cause)
+// ENTER/EXIT carry NEWS ONLY — the wounded set is driven by the PLAYER_STATE
+// stream (xrr_wounded_observe). They exist for the toast wording the stream
+// cannot express: which of rescue / self-recovery / death ended it, and by
+// whom. Losing one costs a line of flavour text and nothing else, which is why
+// they need no join seed and no dedupe: a player who went down before you
+// joined should not toast at you anyway.
+void news_remote_enter(XrrNetManager* mgr, u64 snetid, u8 cause)
 {
     (void)cause;
     if (snetid == mgr->get_my_snetid()) return;   // echo guard
-    // Already-known edge (a joining peer can get the live relay AND the
-    // join-seed absolute for the same player): re-apply state, skip the toast.
-    if (!s_wounded_netids.insert(snetid).second)
-    {
-        set_avatar_flag(mgr, snetid, true);
-        return;
-    }
-    set_avatar_flag(mgr, snetid, true);
     lua_notify_s("xrr_wounded.on_peer_wounded", nick_of(mgr, snetid).c_str());
     Msg("[xrRazom][wounded] peer %llu is DOWN", snetid);
 }
 
-void apply_remote_exit(XrrNetManager* mgr, u64 snetid, u8 reason, u64 rescuer)
+void news_remote_exit(XrrNetManager* mgr, u64 snetid, u8 reason, u64 rescuer)
 {
     if (snetid == mgr->get_my_snetid()) return;   // echo guard
-    // Unknown netid = duplicate or stale EXIT — nothing to clear, no toast.
-    if (s_wounded_netids.erase(snetid) == 0) return;
-    set_avatar_flag(mgr, snetid, false);
     const xr_string rescuer_nick = rescuer ? nick_of(mgr, rescuer) : xr_string();
     lua_notify_ss("xrr_wounded.on_peer_recovered",
                   nick_of(mgr, snetid).c_str(), rescuer_nick.c_str(), reason);
@@ -380,23 +387,23 @@ void xrr_wounded_on_local_actor_spawn()
     s_key_held = s_hold_was_valid = s_request_pending = false;
     s_pick_target = 0;
     s_hud = {};
-    // Remote flags describe avatars of the world being replaced; the host
-    // re-seeds them on the peer's next CLIENT_READY (xrr_wounded_join_seed).
+    s_weapons_blocked = false;   // fresh inventory, nothing of ours blocked in it
+    // Remote flags describe avatars of the world being replaced. No re-seed
+    // needed: every other player's PLAYER_STATE refills this within a tick or
+    // two of the stream resuming.
     s_wounded_netids.clear();
+
+    // Re-evaluate our own state against the loaded HP on the first condition
+    // tick — see xrr_wounded_on_condition_update.
+    s_entry_check_pending = true;
 
     if (!s_wounded) return;
     s_wounded = false;
-    if (const u64 me = my_netid())
-        send_edge(XRR_WND_EXIT, me, XRR_WREASON_GATE, 0);
+    // No news edge: this is not a recovery, and everyone else reloaded with us.
+    // If the loaded HP is still down there the entry check re-enters on the
+    // first tick and announces normally.
     lua_notify_i("xrr_wounded.on_wounded_exit", XRR_WREASON_GATE);
-    Msg("[xrRazom][wounded] local actor recreated — wounded state dropped");
-}
-
-void xrr_wounded_on_avatar_spawn(u64 netid, u16 client_id)
-{
-    if (!s_wounded_netids.count(netid) || !g_pGameLevel) return;
-    if (CActor* av = smart_cast<CActor*>(Level().Objects.net_Find(client_id)))
-        av->m_xrr_wounded = true;
+    Msg("[xrRazom][wounded] local actor recreated — state re-derived from the loaded HP");
 }
 
 void xrr_wounded_on_peer_left(u64 netid)
@@ -404,18 +411,12 @@ void xrr_wounded_on_peer_left(u64 netid)
     s_wounded_netids.erase(netid);
 }
 
-void xrr_wounded_join_seed(u32 conn, u64 netid)
+void xrr_wounded_observe(u64 netid, bool wounded)
 {
-    for (u64 id : s_wounded_netids)
-    {
-        if (id == netid) continue;
-        XrrWriter w;
-        w.w_u8(XRR_WND_ENTER);
-        w.w_u64(id);
-        w.w_u8(XRR_WCAUSE_THRESHOLD);
-        XrrRpcDispatcher::send_reliable(static_cast<HSteamNetConnection>(conn),
-                                        XrrMsgType::WOUNDED_STATE, w.buf);
-    }
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || netid == mgr->get_my_snetid()) return;   // s_wounded owns our own
+    if (wounded) s_wounded_netids.insert(netid);
+    else         s_wounded_netids.erase(netid);
 }
 
 void xrr_wounded_frame(lua_State* /*L*/)
@@ -498,7 +499,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
         if (!rd.good()) return;
         if (mgr->is_host())
             mgr->relay_raw_reliable_except(sender_conn, raw);
-        apply_remote_enter(mgr, snetid, cause);
+        news_remote_enter(mgr, snetid, cause);
         return;
     }
     case XRR_WND_EXIT:
@@ -509,7 +510,7 @@ void xrr_wounded_handle_msg(XrrReader& rd, u32 sender_conn, const xr_vector<u8>&
         if (!rd.good()) return;
         if (mgr->is_host())
             mgr->relay_raw_reliable_except(sender_conn, raw);
-        apply_remote_exit(mgr, snetid, reason, rescuer);
+        news_remote_exit(mgr, snetid, reason, rescuer);
         return;
     }
     case XRR_WND_RESCUE_REQUEST:
@@ -601,9 +602,27 @@ void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new
         return;
     }
 
-    // Falling edge only: crossing ENTER_T via damage/drain applied THIS tick.
-    // Spawning / loading / transitioning with low HP starts at-or-below the
-    // threshold and never triggers.
+    // World entry (save load, new game, level transition). The falling-edge
+    // test below cannot see a player who was ALREADY down when the world was
+    // written — their HP is simply low from the very first tick — so a save
+    // taken while wounded would load them standing at 15% HP, unable to re-enter
+    // until they healed past 30% and dropped again. Evaluate the absolute once.
+    // Held rather than consumed while !arm: on a host save load the peers are
+    // still reconnecting for the first few ticks, and dropping the check there
+    // would lose it. Released when HP climbs out of range instead.
+    if (s_entry_check_pending && new_health > 0.f)
+    {
+        if (new_health > XRR_WND_ENTER_T)
+            s_entry_check_pending = false;
+        else if (arm)
+        {
+            s_entry_check_pending = false;
+            enter_wounded(actor, XRR_WCAUSE_THRESHOLD);
+            return;
+        }
+    }
+
+    // Falling edge: crossing ENTER_T via damage/drain applied THIS tick.
     if (arm && new_health > 0.f && prev_health > XRR_WND_ENTER_T && new_health <= XRR_WND_ENTER_T)
         enter_wounded(actor, fsimilar(new_health, XRR_WND_FLOOR_HP) ? XRR_WCAUSE_LETHAL_CLAMP
                                                                     : XRR_WCAUSE_THRESHOLD);
@@ -626,18 +645,27 @@ pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate)
 {
     if (!actor) return nullptr;
 
-    // Rescuer gesture, local player only: every other machine gets it on this
-    // player's avatar through PEER_ANIM, which lands in xrr_full_body_motion()
-    // — checked ahead of this seam, so the two never stack on one visual.
-    // Without this the rescuer would be the one person who cannot see their
-    // own gesture in third person.
-    if (actor == g_actor && s_hold_was_valid) return s_gesture_clip;
+    if (actor == g_actor)
+    {
+        // Rescuer gesture: every other machine gets it on this player's avatar
+        // through PEER_ANIM, which lands in xrr_full_body_motion() — checked
+        // ahead of this seam, so the two never stack on one visual. Without
+        // this the rescuer would be the one person who cannot see their own
+        // gesture in third person.
+        if (s_hold_was_valid) return s_gesture_clip;
+        if (!s_wounded) return nullptr;
+    }
+    // Peer avatar: the wounded bit rides the same movement word that selects the
+    // crawl direction, applied by apply_player_state before g_SetAnimation runs.
+    // No lookup, and nothing to arrive out of order — the state and the pose it
+    // drives are one packet.
+    else if (!(mstate & XRR_MSTATE_WOUNDED))
+        return nullptr;
 
     // Crawl clip source: the curated xrr_wounded.omf (modded_stalker_animations\ —
     // built by xRazom-anims\build_xrr_wounded_omf.py from the xrMPE pack).
     // The xrMPE bundle's own copies live in OMFs no actor/avatar visual
     // references, so the unprefixed names never resolve here.
-    if (!actor->m_xrr_wounded) return nullptr;
     if (mstate & mcFwd)     return "xrr_wounded_walk_fwd";
     if (mstate & mcBack)    return "xrr_wounded_walk_back";
     if (mstate & mcLStrafe) return "xrr_wounded_walk_l";
@@ -646,6 +674,15 @@ pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate)
 }
 
 float xrr_wounded_move_scale() { return XRR_WND_MOVE_SCALE; }
+
+// s_hold_was_valid is the whole condition: it is set the frame the hold arms
+// (the same frame the gesture starts) and cleared by every path out of a hold,
+// including the world-reload seam that is the one place xrr_wounded_frame stops
+// running. No separate deadline — a second owner could only disagree with it.
+bool xrr_wounded_rescue_locks_move(CActor* actor)
+{
+    return actor == g_actor && s_hold_was_valid;
+}
 
 void xrr_wounded_debug_cmd(const char* args)
 {

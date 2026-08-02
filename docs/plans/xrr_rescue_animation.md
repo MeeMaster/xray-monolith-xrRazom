@@ -269,9 +269,29 @@ Note on scope: the local body ends the gesture the instant the hold ends, while
 the remote copy rides out its `duration + 200 ms` deadline. That tail is
 deliberate — on a completed rescue it covers the moment the revive lands.
 
-Still not covered: the rescuer keeps normal movement during the hold, so a
-rescuer who shuffles will slide in a frozen pose (same on the avatar today).
-Locking movement would need `state_mgr`-style bookkeeping the design rejects.
+## 4c. Movement lock during the hold (user request, 2026-08-02)
+
+A rescuer free to walk slides through a frozen full-body pose. Vanilla already
+owns this: `CActor::CanMove()` is what `IsTalking()` uses to pin the player
+during a conversation, and `g_cl_CheckControls` responds by calling
+`StopAnyMove()` and stripping `mcAnyMove | mcJump` from the wishful state
+(`Actor_Movement.cpp:181`). A rescue hold is the same category, so it gets the
+same seam — one `if` at the top of `CanMove`, beside the `m_xrr_wounded` guards
+already in `CanAccelerate`/`CanJump` above it. No `state_mgr`-style sequencing,
+which §2 rejects for good reason.
+
+- **Mouse-look stays live**, deliberately: looking off the downed teammate is
+  how you cancel a hold, and `CanMove` gates translation only.
+- **Crouch still toggles.** `g_cl_CheckControls` strips only `mcAnyMove|mcJump`,
+  and the latched clip overrides the pose either way, so there is nothing to fix
+  and nothing to take away from the player.
+- **The predicate is `s_hold_was_valid` and nothing else** (plus `actor ==
+  g_actor`). It is set the frame the hold arms and cleared by every path out of
+  one — including `xrr_wounded_on_local_actor_spawn`, which covers the single
+  case where `xrr_wounded_frame` stops running mid-hold (`update()` gates the
+  poll block on `game_live`, and a world reload clears that). Deliberately no
+  second deadline guarding it: a stuck lock is the worst failure this feature
+  could have, and a second owner of "is a hold running" is how you get one.
 
 ## 5. Open verification item
 

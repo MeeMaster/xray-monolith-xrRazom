@@ -1221,10 +1221,6 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
-    // Re-apply the wounded crawl flag if this player's ENTER edge landed
-    // before the avatar existed (join seed, level-transition respawn).
-    xrr_wounded_on_avatar_spawn(peer_netid, client_id);
-
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
 }
 

@@ -136,9 +136,8 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::achievements       (conn, netid, L);
     XrrJoinSync::routes             (conn, netid, L);
     XrrJoinSync::encyclopedia       (conn, netid, L);
-    // ENTER edges for currently wounded players (absolute seed; the avatar
-    // flag re-applies at avatar spawn if the edge lands first).
-    xrr_wounded_join_seed(conn, netid);
+    // No wounded seed: it rides every player's PLAYER_STATE as an absolute bit,
+    // so a joiner converges on the first delta without one.
     return true;
 }
 
