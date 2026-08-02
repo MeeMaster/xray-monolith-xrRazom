@@ -7,43 +7,49 @@
 #include "Level.h"
 #include "string_table.h"
 #include "xr_level_controller.h"
-#include "ui_base.h"
-#include "UIStaticItem.h"
+#include "ui_base.h"   // pulls ui_defs.h → ui_shader, IUIRender, UI_BASE_*
 
 // Wounded / rescue HUD overlay (docs/plans/xrr_wounded_rescue.md §4, §6).
-// Two layers, both font/quad draws in CHUDManager::RenderUI next to
-// xrr_render_tags:
+// Two layers, both drawn in CHUDManager::RenderUI next to xrr_render_tags:
 //   • the wounded player's own-screen hint;
-//   • the rescuer's "Hold [F] to rescue" prompt + bottom-to-top progress ring
-//     around the crosshair.
+//   • the rescuer's "Hold [F] to rescue" prompt + a bottom-to-top hold-progress
+//     ring around the crosshair.
+//
+// Typography follows vanilla's own interaction prompt — the maingame.xml
+// `quick_info` line that shows "Sleep (F)" on a bed: graffiti22, centered,
+// (225,225,250). The rescue prompt also takes that line's y; the wounded hint
+// is a persistent status, not an interaction, and sits above it so vanilla's
+// own quick_info can never draw over it.
 
 namespace {
 
 constexpr u32 HINT_COLOR   = 0xffd05050;
-constexpr u32 PROMPT_COLOR = 0xffe6e6e6;
+constexpr u32 PROMPT_COLOR = 0xffe1e1fa;   // vanilla quick_info (225,225,250)
 constexpr u32 NEED_COLOR   = 0xffd0a050;
 
-// Placeholder ring art under gamedata/textures/ui — an outline ring plus a
-// filled variant; the fill is cropped bottom-to-top by hold progress.
-constexpr pcstr TEX_RING      = "ui\\ui_xrr_rescue_ring";
-constexpr pcstr TEX_RING_FILL = "ui\\ui_xrr_rescue_ring_fill";
-constexpr float TEX_DIM       = 64.f;   // texture dimensions
-constexpr float RING_SIZE_UI  = 36.f;   // on-screen quad size (1024×768 UI space)
+constexpr float PROMPT_Y_UI = 670.f;       // maingame.xml quick_info y
+constexpr float HINT_Y_UI   = 600.f;       // one line clear of it
 
-CUIStaticItem* s_ring      = nullptr;
-CUIStaticItem* s_ring_fill = nullptr;
+// Ring geometry, in fractions of SCREEN HEIGHT so the circle stays a circle:
+// UI space is 1024x768 stretched per axis, so a square in UI units renders as
+// an ellipse on any non-4:3 display.
+constexpr float RING_RADIUS_FRAC = 0.01875f;   // outer radius = 80% of the old
+                                               // 36-UI-unit quad's half-height
+constexpr float RING_THICKNESS   = 0.22f;      // of the outer radius
+constexpr u32   RING_SEGMENTS    = 96;         // full-circle segmentation
+constexpr u32   TRACK_COLOR      = 0x50ffffff; // unfilled remainder
+constexpr u32   FILL_COLOR       = 0xffe1e1fa;
 
-CUIStaticItem* get_quad(CUIStaticItem*& slot, pcstr tex)
+ui_shader* s_shader = nullptr;
+
+ui_shader& ring_shader()
 {
-    if (!slot)
+    if (!s_shader)
     {
-        slot = xr_new<CUIStaticItem>();
-        slot->CreateShader(tex);
-        slot->SetTextureRect(Frect().set(0.f, 0.f, TEX_DIM, TEX_DIM));
-        slot->SetSize(Fvector2().set(RING_SIZE_UI, RING_SIZE_UI));
-        slot->SetColor(0xffffffff);
+        s_shader = xr_new<ui_shader>();
+        (*s_shader)->create("hud\\crosshair");   // untextured, blended
     }
-    return slot;
+    return *s_shader;
 }
 
 pcstr use_key_name()
@@ -54,13 +60,85 @@ pcstr use_key_name()
     return "F";
 }
 
-void draw_centered(CGameFont* f, float px, float py, u32 color, pcstr text)
+void draw_line(float y_ui, u32 color, pcstr text)
 {
+    CGameFont* f = UI().Font().pFontGraffiti22Russian;
+    if (!f) return;
     f->SetAligment(CGameFont::alCenter);
     f->SetColor(color);
     // CGameFont::Out is printf-style varargs — user-visible strings go
     // through an explicit "%s".
-    f->Out(px, py, "%s", text);
+    f->Out(Device.dwWidth * 0.5f, Device.dwHeight * (y_ui / UI_BASE_HEIGHT), "%s", text);
+}
+
+// Sutherland–Hodgman clip of a convex polygon against the half-plane
+// y >= y_line (screen y grows downward, so that is "at or below the line").
+// A quad clipped by one line yields at most 5 vertices.
+u32 clip_below(const Fvector2* in, u32 n, float y_line, Fvector2* out)
+{
+    u32 m = 0;
+    for (u32 i = 0; i < n; ++i)
+    {
+        const Fvector2& a = in[i];
+        const Fvector2& b = in[(i + 1) % n];
+        const bool a_in = a.y >= y_line;
+        const bool b_in = b.y >= y_line;
+        if (a_in) out[m++] = a;
+        if (a_in != b_in)
+        {
+            const float t = (y_line - a.y) / (b.y - a.y);
+            out[m++].set(a.x + (b.x - a.x) * t, y_line);
+        }
+    }
+    return m;
+}
+
+void push_fan(const Fvector2* p, u32 n, u32 color)
+{
+    for (u32 k = 1; k + 1 < n; ++k)
+    {
+        UIRender->PushPoint(p[0].x,     p[0].y,     0, color, 0.f, 0.f);
+        UIRender->PushPoint(p[k].x,     p[k].y,     0, color, 0.f, 0.f);
+        UIRender->PushPoint(p[k + 1].x, p[k + 1].y, 0, color, 0.f, 0.f);
+    }
+}
+
+// The ring, filled bottom-to-top: everything at or below a water line that
+// rises from the bottom edge (frac 0) to the top edge (frac 1). The line is a
+// float, and each annulus quad is clipped against it geometrically, so the
+// boundary moves continuously instead of in whole-quad steps.
+void draw_ring(float cx, float cy, float r_in, float r_out, float frac, u32 color)
+{
+    if (frac <= 0.f) return;
+    const float y_line = (frac >= 1.f) ? (cy - r_out)
+                                       : (cy + r_out - 2.f * r_out * frac);
+
+    UIRender->SetShader(*ring_shader());
+    // Same bracket every hand-built UI geometry uses (player_hud,
+    // Level_Bullet_Manager): draw two-sided, restore the default after.
+    UIRender->CacheSetCullMode(IUIRender::cmNONE);
+    // Upper bound: a clipped quad fans into at most 3 triangles.
+    UIRender->StartPrimitive(RING_SEGMENTS * 9, IUIRender::ptTriList, UI().m_currentPointType);
+
+    for (u32 i = 0; i < RING_SEGMENTS; ++i)
+    {
+        const float a0 = PI_MUL_2 * (float(i)     / float(RING_SEGMENTS));
+        const float a1 = PI_MUL_2 * (float(i + 1) / float(RING_SEGMENTS));
+        const float s0 = _sin(a0), c0 = _cos(a0);
+        const float s1 = _sin(a1), c1 = _cos(a1);
+
+        Fvector2 quad[4], clipped[8];
+        quad[0].set(cx + r_out * s0, cy - r_out * c0);
+        quad[1].set(cx + r_out * s1, cy - r_out * c1);
+        quad[2].set(cx + r_in  * s1, cy - r_in  * c1);
+        quad[3].set(cx + r_in  * s0, cy - r_in  * c0);
+
+        const u32 n = clip_below(quad, 4, y_line, clipped);
+        if (n >= 3) push_fan(clipped, n, color);
+    }
+
+    UIRender->FlushPrimitive();
+    UIRender->CacheSetCullMode(IUIRender::cmCCW);
 }
 
 } // namespace
@@ -69,65 +147,38 @@ void xrr_render_wounded()
 {
     if (!g_pGameLevel) return;
 
-    CGameFont* pFont = UI().Font().pFontLetterica16Russian;
-    if (!pFont) return;
-
     // Own-screen hint (also live solo under the xrr_wounded_debug gate).
     if (xrr_wounded_local())
     {
-        draw_centered(pFont, Device.dwWidth * 0.5f, Device.dwHeight * 0.78f, HINT_COLOR,
-                      CStringTable().translate("st_xrr_wounded_hint").c_str());
+        draw_line(HINT_Y_UI, HINT_COLOR,
+                  CStringTable().translate("st_xrr_wounded_hint").c_str());
         return;   // a downed player never sees the rescuer prompt
     }
 
     const XrrRescueHud hud = xrr_wounded_rescue_hud();
     if (!hud.valid_target) return;
 
-    const float cx = Device.dwWidth * 0.5f;
-    const float cy = Device.dwHeight * 0.5f;
-
     if (!hud.has_medkit)
     {
-        draw_centered(pFont, cx, cy + 48.f, NEED_COLOR,
-                      CStringTable().translate("st_xrr_rescue_need_medkit").c_str());
+        draw_line(PROMPT_Y_UI, NEED_COLOR,
+                  CStringTable().translate("st_xrr_rescue_need_medkit").c_str());
         return;
     }
 
     string256 prompt;
     xr_sprintf(prompt, CStringTable().translate("st_xrr_rescue_hold").c_str(), use_key_name());
-    draw_centered(pFont, cx, cy + 48.f, PROMPT_COLOR, prompt);
+    draw_line(PROMPT_Y_UI, PROMPT_COLOR, prompt);
 
-    // Progress ring around the crosshair: outline always, fill cropped
-    // bottom-to-top by hold progress (SetTextureRect crop — no clipper API
-    // on CUIStaticItem; same trick as the tag icons).
-    const float ui_scale_x = UI_BASE_WIDTH / float(Device.dwWidth);
-    const float ui_scale_y = UI_BASE_HEIGHT / float(Device.dwHeight);
-    const float ui_cx = cx * ui_scale_x;
-    const float ui_cy = cy * ui_scale_y;
+    const float cx    = Device.dwWidth * 0.5f;
+    const float cy    = Device.dwHeight * 0.5f;
+    const float r_out = Device.dwHeight * RING_RADIUS_FRAC;
+    const float r_in  = r_out * (1.f - RING_THICKNESS);
 
-    CUIStaticItem* ring = get_quad(s_ring, TEX_RING);
-    ring->SetTextureRect(Frect().set(0.f, 0.f, TEX_DIM, TEX_DIM));
-    ring->SetSize(Fvector2().set(RING_SIZE_UI, RING_SIZE_UI));
-    ring->SetPos(ui_cx - RING_SIZE_UI * 0.5f, ui_cy - RING_SIZE_UI * 0.5f);
-    ring->Render();
-
-    const float p = hud.progress;
-    if (p > 0.f)
-    {
-        // Texel crop keeps the fill anchored to the ring's bottom edge and
-        // growing upward.
-        const float crop_top = (1.f - p) * TEX_DIM;
-        CUIStaticItem* fill = get_quad(s_ring_fill, TEX_RING_FILL);
-        fill->SetTextureRect(Frect().set(0.f, crop_top, TEX_DIM, TEX_DIM));
-        fill->SetSize(Fvector2().set(RING_SIZE_UI, RING_SIZE_UI * p));
-        fill->SetPos(ui_cx - RING_SIZE_UI * 0.5f,
-                     ui_cy - RING_SIZE_UI * 0.5f + (1.f - p) * RING_SIZE_UI);
-        fill->Render();
-    }
+    draw_ring(cx, cy, r_in, r_out, 1.f, TRACK_COLOR);          // outline
+    draw_ring(cx, cy, r_in, r_out, hud.progress, FILL_COLOR);  // rising fill
 }
 
 void xrr_wounded_render_destroy()
 {
-    xr_delete(s_ring);
-    xr_delete(s_ring_fill);
+    xr_delete(s_shader);
 }

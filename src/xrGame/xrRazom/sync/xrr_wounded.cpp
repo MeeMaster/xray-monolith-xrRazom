@@ -33,6 +33,10 @@ constexpr float XRR_WND_MOVE_SCALE = 0.35f;  // crawl accel factor (tuned agains
 constexpr u32   XRR_RESCUE_HOLD_MS = 3000;
 constexpr float XRR_RESCUE_DIST    = 2.5f;
 constexpr u32   XRR_RESCUE_REPLY_TIMEOUT_MS = 5000;
+// The crosshair ray slides off a crawling teammate's silhouette for a frame or
+// two at a time. Without this the hold — and the prompt and ring with it —
+// snaps back to zero on every one of those misses.
+constexpr u32   XRR_RESCUE_PICK_GRACE_MS = 400;
 
 const char* const XRR_RESCUE_MEDKITS[] = { "medkit", "medkit_army", "medkit_scientic" };
 
@@ -50,6 +54,8 @@ u32   s_hold_start_ms       = 0;
 u64   s_hold_target         = 0;
 bool  s_request_pending     = false;
 u32   s_request_deadline_ms = 0;
+u64   s_pick_target         = 0;   // last successful crosshair pick …
+u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
 XrrRescueHud s_hud;
 
 // The feature arms only with >= 2 connected players (user decision §7.3), or
@@ -332,9 +338,32 @@ void xrr_wounded_session_reset()
 {
     s_wounded_netids.clear();
     s_key_held = s_hold_was_valid = s_request_pending = false;
+    s_pick_target = 0;
     s_hud = {};
     if (s_wounded)
         exit_wounded(g_actor, XRR_WREASON_GATE, 0);
+}
+
+// A world reload keeps this process alive but replaces every object the state
+// referred to. Undoing it against the fresh actor is what must NOT happen:
+// SetWeaponHideState(false) would decrement a CInventory::m_blocked_slots
+// refcount nobody incremented, underflowing the u8 to 255 and blocking the
+// weapon + PDA slots for the rest of the session.
+void xrr_wounded_on_local_actor_spawn()
+{
+    s_key_held = s_hold_was_valid = s_request_pending = false;
+    s_pick_target = 0;
+    s_hud = {};
+    // Remote flags describe avatars of the world being replaced; the host
+    // re-seeds them on the peer's next CLIENT_READY (xrr_wounded_join_seed).
+    s_wounded_netids.clear();
+
+    if (!s_wounded) return;
+    s_wounded = false;
+    if (const u64 me = my_netid())
+        send_edge(XRR_WND_EXIT, me, XRR_WREASON_GATE, 0);
+    lua_notify_i("xrr_wounded.on_wounded_exit", XRR_WREASON_GATE);
+    Msg("[xrRazom][wounded] local actor recreated — wounded state dropped");
 }
 
 void xrr_wounded_on_avatar_spawn(u64 netid, u16 client_id)
@@ -370,6 +399,7 @@ void xrr_wounded_frame(lua_State* /*L*/)
     if (!mgr || !mgr->is_session_active())
     {
         s_key_held = s_request_pending = false;
+        s_pick_target = 0;
         return;
     }
 
@@ -378,8 +408,18 @@ void xrr_wounded_frame(lua_State* /*L*/)
 
     if (s_wounded) { s_key_held = false; return; }
 
-    const u64 target  = pick_rescue_target();
-    pcstr     medkit  = target ? cheapest_medkit() : nullptr;
+    u64 target = pick_rescue_target();
+    if (target)
+    {
+        s_pick_target = target;
+        s_pick_ok_ms  = Device.dwTimeGlobal;
+    }
+    else if (s_pick_target && Device.dwTimeGlobal - s_pick_ok_ms <= XRR_RESCUE_PICK_GRACE_MS)
+        target = s_pick_target;          // ride out a momentary pick miss
+    else
+        s_pick_target = 0;
+
+    pcstr medkit = target ? cheapest_medkit() : nullptr;
     s_hud.valid_target = target != 0;
     s_hud.has_medkit   = medkit != nullptr;
 

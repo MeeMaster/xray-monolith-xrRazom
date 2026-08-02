@@ -226,6 +226,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // exploded explosives release their CSE, freeing the id for re-mint.)
     xrr_destroyed_prune(obj->ID());
 
+    // The LOCAL actor was just (re)created — CActor::net_Spawn assigns g_actor
+    // before it reaches this seam. Before any session gating: the debug gate
+    // arms the feature solo too, and a save load leaves the session live.
+    if (obj == static_cast<CGameObject*>(g_actor))
+        xrr_wounded_on_local_actor_spawn();
+
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 

@@ -51,6 +51,12 @@ void xrr_wounded_notify_death(CGameObject* victim);
 // a local wounded state at current HP (no heal, no death).
 void xrr_wounded_session_reset();
 
+// The LOCAL actor was just (re)created — save load, new game, level transition.
+// Wounded state lives on the actor instance (slot blocks, camera, crawl flag),
+// so it is FORGOTTEN here rather than undone: the object that carried it is
+// gone and the fresh one was never touched. Called from xrr_on_object_net_spawn.
+void xrr_wounded_on_local_actor_spawn();
+
 // A peer avatar just spawned/registered for `netid`: re-apply its wounded flag
 // from the set (an ENTER edge may have arrived before the avatar existed —
 // join seed, level transition).
