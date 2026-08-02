@@ -3,13 +3,38 @@
   Разом нас багато. (Together we are many.)
 ]]
 
+-- The player name is the one MCM option that may contain spaces, and CInifile's
+-- writer runs _parse() (xr_ini.cpp), which deletes every space outside a quoted
+-- run — MCM's own w_value would persist "Bandit Boss" as "BanditBoss". So the
+-- name is stored QUOTED, and curr/functor keep the quotes out of the edit box.
+-- Readers strip them: xrr_core.script's xrr_mcm_player_name and its two
+-- deliberate duplicates in ui_main_menu.script / xrr_ui_peer_faction.script.
+local NAME_KEY = "xrrazom/player_name"
+
+local function read_player_name()
+    if not (axr_main and axr_main.config) then return "Player" end
+    local n = axr_main.config:r_value("mcm", NAME_KEY, "Player") or "Player"
+    return n:match('^"(.*)"$') or n
+end
+
+local function write_player_name(name)
+    if not (axr_main and axr_main.config) then return end
+    -- '"' is the quoting character itself: an unbalanced one would make the
+    -- loader swallow the following lines. Drop it where the value enters the
+    -- store, and trim the edges the same way the host-side rename does.
+    name = tostring(name or ""):gsub('"', ''):match("^%s*(.-)%s*$")
+    axr_main.config:w_value("mcm", NAME_KEY, '"' .. name .. '"')
+    axr_main.config:save()  -- curr options are skipped by MCM's own axr_options save
+end
+
 function on_mcm_load()
     return {
         id = "xrrazom", sh = true, gr = {
             { id = "banner",            type = "slide",  text = "ui_mcm_xrrazom_banner", size = { 512, 50 }, spacing = 20 },
 
             -- Player identity
-            { id = "player_name",       type = "input",  val = 3, def = "Player" },
+            { id = "player_name",       type = "input",  val = 3, def = "Player",
+              curr = { read_player_name }, functor = { write_player_name } },
 
             -- Hosting (master switch — nothing below matters until a session is open)
             { id = "line_hosting",      type = "line" },

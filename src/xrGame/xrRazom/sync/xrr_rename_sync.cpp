@@ -27,13 +27,16 @@
 namespace {
 
 // Trim, strip '%' (nicknames render through printf-style CGameFont::Out — see
-// xrr_nameplates.cpp), cap at 63 bytes (the HELLO snapshot buffer
-// m_nickname_hello[64]). Returns "" when nothing survives.
+// xrr_nameplates.cpp) and '"' (the accepted name is written back quoted into the
+// MCM store — see xrr_mcm.script — and an unbalanced quote makes the LTX loader
+// swallow the following lines), cap at 63 bytes (the HELLO snapshot buffer
+// m_nickname_hello[64]). Inner spaces survive. Returns "" when nothing does.
 xr_string sanitize_player_name(pcstr raw)
 {
     if (!raw) return {};
     xr_string s(raw);
-    s.erase(std::remove(s.begin(), s.end(), '%'), s.end());
+    s.erase(std::remove_if(s.begin(), s.end(),
+                           [](char c) { return c == '%' || c == '"'; }), s.end());
     const char* ws = " \t\r\n";
     const size_t b = s.find_first_not_of(ws);
     if (b == xr_string::npos) return {};

@@ -27,10 +27,12 @@ _G.XRR_PLAYER_NAME_MAX = 24
 
 -- Persisted MCM player name, read from the raw backing store: ui_mcm.get can
 -- assert this early (option base not gathered yet). Empty/missing → "" (C++ coerces to "Player").
+-- Stored quoted so spaces survive the LTX writer (see xrr_mcm.script); an
+-- unquoted value reads back unchanged.
 _G.xrr_mcm_player_name = function()
     if axr_main and axr_main.config then
         local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return n:sub(1, XRR_PLAYER_NAME_MAX)
+        return (n:match('^"(.*)"$') or n):sub(1, XRR_PLAYER_NAME_MAX)
     end
     return ""
 end
