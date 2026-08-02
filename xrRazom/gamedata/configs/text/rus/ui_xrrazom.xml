@@ -132,7 +132,7 @@
 		<text>Время жизни метки (с)</text>
 	</string>
 	<string id="ui_mcm_xrrazom_tag_duration_desc">
-		<text>Сколько времени ваша метка видна всем игрокам. 0 = пока вы её не замените или не уберёте. Клавиша метки назначается в Настройки -> Управление (xrRazom Co-op).</text>
+		<text>Сколько времени ваша метка видна всем игрокам. Клавиша метки назначается в Настройки -> Управление (xrRazom Co-op).</text>
 	</string>
 	<string id="ui_mcm_xrrazom_chat_enable">
 		<text>Текстовый чат</text>

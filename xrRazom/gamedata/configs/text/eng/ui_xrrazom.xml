@@ -132,7 +132,7 @@
 		<text>Ping tag lifetime (s)</text>
 	</string>
 	<string id="ui_mcm_xrrazom_tag_duration_desc">
-		<text>How long your ping tag stays visible to everyone. 0 = until you replace or remove it. Bind the ping key in Options -> Controls (xrRazom Co-op).</text>
+		<text>How long your ping tag stays visible to everyone. Bind the ping key in Options -> Controls (xrRazom Co-op).</text>
 	</string>
 	<string id="ui_mcm_xrrazom_chat_enable">
 		<text>Text chat</text>
