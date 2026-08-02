@@ -18,6 +18,8 @@
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate
 #include "../sync/xrr_physics_sync.h"
+#include "../sync/xrr_wounded.h"         // xrr_wounded_observe (XRR_MSTATE_WOUNDED)
+#include "../ai/xrr_ai_flags.h"
 #include "Missile.h"
 #include "PhysicsShellHolder.h"
 #include "GameObject.h"
@@ -185,6 +187,14 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
 
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
+
+    // Wounded is absolute state on this stream. Recorded BEFORE the avatar
+    // lookup below, which fails while that player's mirror spawn is still
+    // queued — the ordering that made the old ENTER-edge push lose the race on
+    // join. The party HUD and rescue targeting read this set; the crawl clip
+    // reads the mstate bit straight out of g_SetAnimation's own argument.
+    if (mask & AI_FLAGS)
+        xrr_wounded_observe(sender_netid, (mstate & XRR_MSTATE_WOUNDED) != 0);
 
     // CXrrPeerAvatar consumes the delta through the native remote-actor
     // pipeline (NET/NET_A → interpolation → g_SetAnimation). The flags byte

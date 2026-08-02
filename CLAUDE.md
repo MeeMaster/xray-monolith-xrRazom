@@ -207,12 +207,12 @@ xrRazom/gamedata/
   meshes/actors/modded_stalker_animations/ ← OMF animation assets for peer proxy
 ```
 
-Unpacked vanilla configs for reference: `C:\tmp\anomaly_unpacked\configs\` (+ `scripts\` — **base game only**, none of the overlays below).
+Unpacked vanilla configs for reference: `D:\Playground\anomaly_unpacked\configs\` (+ `scripts\` — **base game only**, none of the overlays below).
 
 **Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). `build.ps1` packs it into `db/mods/00_modded_exes_gamedata.db0` in the installs. Don't forget it exists: it overrides base scripts at runtime.
 
 Runtime script override chain (highest wins):
-1. base `db/configs/*.db0` (≈ the `C:\tmp\anomaly_unpacked` reference)
+1. base `db/configs/*.db0` (≈ the `D:\Playground\anomaly_unpacked` reference)
 2. `db/mods/*.db0` — `00_modded_exes` = **repo-root `gamedata/`**, `10_fdda` / `11_ua` / `12_xrmpe` = `3rd party mods\*\gamedata`
 3. loose install `gamedata\` = deployed `xrRazom/gamedata/` + MCM
 

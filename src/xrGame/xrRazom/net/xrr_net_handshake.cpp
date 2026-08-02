@@ -10,10 +10,7 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-// Wave 6 stage 6 changed the wire without a bump: this branch is unpublished
-// and all dev installs rebuild together, so exe-timestamp comparison across
-// installs is the only stale-build guard until the next published bump.
-static constexpr u8 XRR_PROTOCOL_VERSION = 67;
+static constexpr u8 XRR_PROTOCOL_VERSION = 68;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag

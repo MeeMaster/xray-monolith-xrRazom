@@ -2492,6 +2492,15 @@ public:
 	virtual void Execute(LPCSTR args) { xrr_spike_move(args); }
 };
 
+// xrRazom: wounded/rescue solo test gate + forced enter/exit — body in
+// xrRazom/sync/xrr_wounded.cpp behind the bridge declaration.
+class CCC_XrrWoundedDebug : public IConsole_Command
+{
+public:
+	CCC_XrrWoundedDebug(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_wounded_debug_cmd(args); }
+};
+
 void CCC_RegisterCommands()
 {
 	//Not needed for a singleplayer-only mod
@@ -2611,6 +2620,9 @@ void CCC_RegisterCommands()
 	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one
 	// log line and no work outside a peer session), so this is inert in vanilla.
 	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");
+
+	// xrRazom: wounded/rescue solo debug (docs/plans/xrr_wounded_rescue.md).
+	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);

@@ -1155,6 +1155,63 @@ void xrr_render_chat();
 // active session, so the vanilla key path is unchanged (unbound by default).
 void xrr_chat_toggle_input();
 
+// ── Wounded / rescue-teammate (sync/xrr_wounded.cpp; docs/plans/xrr_wounded_rescue.md)
+//
+// Owner-authoritative wounded state for the LOCAL player. Every seam below is
+// inert (early-out / 1.0 scale / nullptr) unless the feature is armed — a
+// co-op session with ≥ 2 connected players, or the xrr_wounded_debug solo
+// gate — so vanilla behaviour is byte-for-byte unchanged.
+
+class CActor;
+
+// Seam wrapped around inherited::UpdateCondition() in
+// CActorCondition::UpdateCondition — the one tick that sees applied health.
+// Runs the whole owner state machine: idempotently (dis)arms the engine's
+// dormant last-chance clamp (killing_hit_treshold / last_chance_health /
+// invulnerable_time, all 0.0 in Anomaly's ltx), detects the falling-edge
+// wounded entry, and the self-recovery / session-gate exits.
+void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new_health);
+
+// Seam wrapped around inherited::ConditionHit in CActorCondition::ConditionHit:
+// scales the staged m_fDeltaHealth increment (NOT the config-shared
+// m_fHealthHitPart) while the local player is wounded. No-op otherwise.
+void xrr_wounded_scale_staged_hit(CActor* actor, float delta_before, float& delta_staged);
+
+// Bleeding multiplier for CEntityCondition::UpdateHealth — the wounded
+// player's bleed ticks at the same reduced scale as hits (the natural
+// bleed-out clock). 1.0 for everyone else / inactive.
+float xrr_wounded_bleed_scale(CObject* obj);
+
+// The full-body clip xrRazom wants on this actor for g_SetAnimation's M_full
+// override — the wounded crawl (local player's third-person body and peer
+// avatars alike) or, for the local player only, the rescuer gesture while a
+// rescue hold is running. The two are mutually exclusive: a wounded player
+// cannot rescue. Resolved per call from xrRazom's own state rather than a flag
+// cached on the actor, so avatar spawn order cannot race it.
+// nullptr → vanilla per-part selection runs untouched.
+pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate);
+
+// Crawl accel factor for Actor_Movement's scale block (applied only when
+// m_xrr_wounded is set, so the call itself is gated at the site).
+float xrr_wounded_move_scale();
+
+// True while THIS actor is the local player running a rescue hold — pins them
+// in place for its duration through CActor::CanMove, the same seam IsTalking()
+// uses. False for everyone else, always false outside a hold.
+bool xrr_wounded_rescue_locks_move(CActor* actor);
+
+// Console command "xrr_wounded_debug <on|off|enter|exit>" — solo test gate +
+// forced enter/exit (registered in console_commands.cpp).
+void xrr_wounded_debug_cmd(const char* args);
+
+// Draw the wounded own-screen hint + the rescuer's hold-to-rescue prompt and
+// progress ring. Called from CHUDManager::RenderUI next to xrr_render_tags.
+// No-op when neither applies.
+void xrr_render_wounded();
+
+// Release the ring quads (session teardown, beside xrr_tag_render_destroy).
+void xrr_wounded_render_destroy();
+
 // Called from CUIMessageBox::InitMessageBox before it loads the box-template
 // XML. Vanilla always loads "message_box.xml" (which the engine's own
 // resolution-aware lookup — ui_core::get_xml_name — silently redirects to

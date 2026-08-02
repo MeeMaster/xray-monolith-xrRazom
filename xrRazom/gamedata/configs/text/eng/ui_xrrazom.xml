@@ -201,4 +201,24 @@
 	<string id="st_xrr_mutant_body_busy">
 		<text>Someone is already dressing this body</text>
 	</string>
+
+	<!-- Wounded / rescue teammate -->
+	<string id="st_xrr_wounded_hint">
+		<text>You are wounded - a teammate can rescue you</text>
+	</string>
+	<string id="st_xrr_rescue_hold">
+		<text>Hold [%s] to rescue</text>
+	</string>
+	<string id="st_xrr_rescue_need_medkit">
+		<text>Rescue requires a medkit</text>
+	</string>
+	<string id="st_xrr_news_down">
+		<text>%s is down and needs rescue!</text>
+	</string>
+	<string id="st_xrr_news_rescued">
+		<text>%s was rescued by %s</text>
+	</string>
+	<string id="st_xrr_news_recovered">
+		<text>%s got back up</text>
+	</string>
 </string_table>

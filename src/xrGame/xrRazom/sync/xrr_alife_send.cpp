@@ -10,6 +10,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
+#include "xrr_wounded.h"           // wounded cleanup on local-actor death
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -224,6 +225,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // JOIN_DESTROYED_OBJECTS replay. (Destroyed DestroyablePhysicsObjects and
     // exploded explosives release their CSE, freeing the id for re-mint.)
     xrr_destroyed_prune(obj->ID());
+
+    // The LOCAL actor was just (re)created — CActor::net_Spawn assigns g_actor
+    // before it reaches this seam. Before any session gating: the debug gate
+    // arms the feature solo too, and a save load leaves the session live.
+    if (obj == static_cast<CGameObject*>(g_actor))
+        xrr_wounded_on_local_actor_spawn();
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
@@ -770,6 +777,9 @@ void xrr_finalize_corpse(u16 npc_id);
 void xrr_on_entity_die(CGameObject* victim)
 {
     if (!victim) return;
+    // Wounded co-op cleanup for the LOCAL actor's real death (self-gating:
+    // no-op unless the victim is the wounded local player).
+    xrr_wounded_notify_death(victim);
     if (smart_cast<CActor*>(victim)) return;
 
     XrrNetManager* mgr = XrrNetManager::get();

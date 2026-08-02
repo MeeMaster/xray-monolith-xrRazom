@@ -395,6 +395,7 @@
     <ClCompile Include="sync\xrr_route_sync.cpp" />
     <ClCompile Include="sync\xrr_encyclopedia_sync.cpp" />
     <ClCompile Include="sync\xrr_tag_sync.cpp" />
+    <ClCompile Include="sync\xrr_wounded.cpp" />
     <ClCompile Include="sync\xrr_chat.cpp" />
     <ClCompile Include="sync\xrr_rename_sync.cpp" />
     <ClCompile Include="sync\xrr_possession.cpp" />
@@ -429,12 +430,14 @@
     <ClInclude Include="sync\xrr_send_to_peer.h" />
     <ClInclude Include="sync\xrr_item_se_data.h" />
     <ClInclude Include="sync\xrr_tag_sync.h" />
+    <ClInclude Include="sync\xrr_wounded.h" />
     <ClInclude Include="sync\xrr_chat.h" />
     <ClInclude Include="sync\xrr_rename_sync.h" />
     <ClInclude Include="sync\xrr_possession.h" />
     <!-- ui/ -->
     <ClCompile Include="ui\xrr_nameplates.cpp" />
     <ClCompile Include="ui\xrr_tag_render.cpp" />
+    <ClCompile Include="ui\xrr_wounded_render.cpp" />
     <ClCompile Include="ui\xrr_chat_render.cpp" />
     <ClCompile Include="ui\xrr_message_box_bridge.cpp" />
   </ItemGroup>

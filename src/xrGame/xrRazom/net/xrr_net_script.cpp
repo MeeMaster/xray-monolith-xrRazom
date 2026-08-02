@@ -25,6 +25,7 @@
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
 #include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
+#include "../sync/xrr_wounded.h"          // wounded flags + rescue kUSE intercept
 #include "ai_space.h"
 #include "level_graph.h"
 #include "game_level_cross_table.h"
@@ -420,6 +421,20 @@ static float lua_players_get_peer_health_at(XrrPlayersFacade* f, u32 idx_1based)
     CEntityAlive* p = resolve_dummy_at_index(f, idx_1based);
     return (p && p->g_Alive()) ? p->GetfHealth() : 0.f;
 }
+
+// Party-HUD "needs rescue" marker (WOUNDED_STATE edges → wounded netid set).
+static bool lua_players_is_peer_wounded_at(XrrPlayersFacade* f, u32 idx_1based)
+{
+    const u32 host_id = lua_players_peer_host_id_at(f, idx_1based);
+    if (host_id == INVALID_HOST_ID) return false;
+    const u64 netid = M()->player_dummy_netid(host_id);
+    return netid != 0 && xrr_wounded_is_netid(netid);
+}
+
+// Wounded / rescue input glue (xrr_wounded.script key callbacks).
+static bool lua_players_is_local_wounded(XrrPlayersFacade*) { return xrr_wounded_local(); }
+static bool lua_players_rescue_key_down(XrrPlayersFacade*)  { return xrr_wounded_rescue_key_down(); }
+static void lua_players_rescue_key_up(XrrPlayersFacade*)    { xrr_wounded_rescue_key_up(); }
 
 // Equipped outfit section (dummy-registry armor map, fed by PLAYER_EQUIPPED +
 // the host-side PeerDb seed at proxy spawn). "" when unknown — the party HUD
@@ -1118,6 +1133,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerLocalIdByConn",         &lua_players_peer_local_id_by_conn)
             .def("GetPeerNicknameAt",            &lua_players_get_peer_nickname_at)
             .def("GetPeerHealthAt",              &lua_players_get_peer_health_at)
+            .def("IsPeerWoundedAt",              &lua_players_is_peer_wounded_at)
+            .def("IsLocalWounded",               &lua_players_is_local_wounded)
+            .def("RescueKeyDown",                &lua_players_rescue_key_down)
+            .def("RescueKeyUp",                  &lua_players_rescue_key_up)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
             .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)

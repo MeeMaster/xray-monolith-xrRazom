@@ -170,6 +170,18 @@ public:
 	// single giant satiety/health/power step for the host's elapsed playtime.
 	IC void XrrResetConditionTimeBaseline() { m_bTimeValid = false; };
 
+	// xrRazom: wounded co-op drives the engine's dormant last-chance clamp at
+	// runtime (killing_hit_treshold / last_chance_health / invulnerable_time are
+	// all 0.0 in Anomaly's ltx — mechanism present, disabled). Re-asserted every
+	// actor condition tick by xrr_wounded_on_condition_update; all-zero restores
+	// the vanilla config state exactly.
+	IC void xrr_set_last_chance(float kill_hit_threshold, float last_chance_health, float invulnerable_delta)
+	{
+		m_fKillHitTreshold      = kill_hit_threshold;
+		m_fLastChanceHealth     = last_chance_health;
+		m_fInvulnerableTimeDelta = invulnerable_delta;
+	};
+
 
 	//скорость потери крови из всех открытых ран 
 	float BleedingSpeed();

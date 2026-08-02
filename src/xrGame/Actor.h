@@ -336,6 +336,12 @@ protected:
 
 
 public:
+	// xrRazom: wounded co-op state — set by sync/xrr_wounded.cpp on the LOCAL
+	// actor (enter/exit) and on peer avatars (WOUNDED_STATE apply). Drives the
+	// g_SetAnimation crawl override, the movement clamp and the sprint/jump
+	// gates. Always false solo, so every branch on it is vanilla-inert.
+	bool m_xrr_wounded{ false };
+
 	SActorMotions* m_anims;
 #ifdef ENABLE_CAR
 	SActorVehicleAnims* m_vehicle_anims;
