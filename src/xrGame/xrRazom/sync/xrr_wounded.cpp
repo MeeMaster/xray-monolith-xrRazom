@@ -56,6 +56,11 @@ bool  s_request_pending     = false;
 u32   s_request_deadline_ms = 0;
 u64   s_pick_target         = 0;   // last successful crosshair pick …
 u32   s_pick_ok_ms          = 0;   // … and when (XRR_RESCUE_PICK_GRACE_MS)
+// Rescuer gesture clip, latched when the hold arms — re-deriving it per frame
+// would let crouching mid-hold play one clip on the local body and another on
+// the avatar every other machine sees. Live only while s_hold_was_valid, which
+// stays the single owner of "a hold is running".
+pcstr s_gesture_clip        = nullptr;
 XrrRescueHud s_hud;
 
 // The feature arms only with >= 2 connected players (user decision §7.3), or
@@ -320,6 +325,27 @@ pcstr cheapest_medkit()
     return best;
 }
 
+// ── Rescuer gesture (docs/plans/xrr_rescue_animation.md) ─────────────────────
+
+// Played on the rescuer's avatar on every other machine (PEER_ANIM) and on the
+// rescuer's own third-person body (the M_full seam below) — one clip, two
+// consumers, so the pose is the same everywhere including your own screen.
+// Picked by stance because it is a full-body clip: it replaces legs+torso+head,
+// so its pose wins over whatever stance is being replicated underneath.
+// Vanilla wires dinamit_1 into every crouch-locked helping/looting state and
+// never wires dinamit_0 to anything, so the standing pose is ours to use.
+pcstr pick_gesture_clip()
+{
+    return (g_actor && (g_actor->MovingState() & mcCrouch)) ? "dinamit_1" : "dinamit_0";
+}
+
+void stop_rescue_gesture(XrrNetManager* mgr)
+{
+    if (!s_hold_was_valid) return;
+    s_hold_was_valid = false;
+    mgr->rpc_peer_anim_cancel();   // the gesture ends with the hold, not on its deadline
+}
+
 } // namespace
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -398,7 +424,7 @@ void xrr_wounded_frame(lua_State* /*L*/)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active())
     {
-        s_key_held = s_request_pending = false;
+        s_key_held = s_request_pending = s_hold_was_valid = false;
         s_pick_target = 0;
         return;
     }
@@ -406,7 +432,7 @@ void xrr_wounded_frame(lua_State* /*L*/)
     if (s_request_pending && Device.dwTimeGlobal > s_request_deadline_ms)
         s_request_pending = false;   // owner never answered — allow a new hold
 
-    if (s_wounded) { s_key_held = false; return; }
+    if (s_wounded) { s_key_held = false; stop_rescue_gesture(mgr); return; }
 
     u64 target = pick_rescue_target();
     if (target)
@@ -425,7 +451,7 @@ void xrr_wounded_frame(lua_State* /*L*/)
 
     if (!s_key_held || !target || !medkit || s_request_pending)
     {
-        s_hold_was_valid = false;   // any break resets progress
+        stop_rescue_gesture(mgr);   // any break resets progress
         return;
     }
 
@@ -434,6 +460,12 @@ void xrr_wounded_frame(lua_State* /*L*/)
         s_hold_start_ms  = Device.dwTimeGlobal;
         s_hold_target    = target;
         s_hold_was_valid = true;
+        // Remote copy is deadline-driven: it expires exactly as the hold
+        // completes, so a successful rescue needs no explicit stop. The local
+        // body reads s_gesture_clip and ends with the hold itself.
+        s_gesture_clip = pick_gesture_clip();
+        mgr->rpc_peer_anim_item(s_gesture_clip,
+                                float(XRR_RESCUE_HOLD_MS) / 1000.f, "", medkit);
     }
 
     const u32 held_ms = Device.dwTimeGlobal - s_hold_start_ms;
@@ -444,7 +476,8 @@ void xrr_wounded_frame(lua_State* /*L*/)
     {
         send_rescue_request(mgr, target, medkit);
         s_key_held       = false;   // one request per hold
-        s_hold_was_valid = false;
+        s_hold_was_valid = false;   // local body stops here; the remote copy
+                                    // rides out its own deadline over the revive
         s_hud.progress   = 0.f;
     }
 }
@@ -541,8 +574,9 @@ bool xrr_wounded_rescue_key_down()
 
 void xrr_wounded_rescue_key_up()
 {
-    s_key_held       = false;
-    s_hold_was_valid = false;
+    // Only the key flag: the next xrr_wounded_frame tears the hold down through
+    // its one break branch, which is also what cancels the rescuer gesture.
+    s_key_held = false;
 }
 
 // ── Engine-bridge seams (declared in xrr_engine_bridge.h) ────────────────────
@@ -588,13 +622,22 @@ float xrr_wounded_bleed_scale(CObject* obj)
     return (s_wounded && obj == g_actor) ? XRR_WND_DMG_SCALE : 1.f;
 }
 
-pcstr xrr_wounded_crawl_clip(CActor* actor, u32 mstate)
+pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate)
 {
-    // Clip source: the curated xrr_wounded.omf (modded_stalker_animations\ —
+    if (!actor) return nullptr;
+
+    // Rescuer gesture, local player only: every other machine gets it on this
+    // player's avatar through PEER_ANIM, which lands in xrr_full_body_motion()
+    // — checked ahead of this seam, so the two never stack on one visual.
+    // Without this the rescuer would be the one person who cannot see their
+    // own gesture in third person.
+    if (actor == g_actor && s_hold_was_valid) return s_gesture_clip;
+
+    // Crawl clip source: the curated xrr_wounded.omf (modded_stalker_animations\ —
     // built by xRazom-anims\build_xrr_wounded_omf.py from the xrMPE pack).
     // The xrMPE bundle's own copies live in OMFs no actor/avatar visual
     // references, so the unprefixed names never resolve here.
-    if (!actor || !actor->m_xrr_wounded) return nullptr;
+    if (!actor->m_xrr_wounded) return nullptr;
     if (mstate & mcFwd)     return "xrr_wounded_walk_fwd";
     if (mstate & mcBack)    return "xrr_wounded_walk_back";
     if (mstate & mcLStrafe) return "xrr_wounded_walk_l";

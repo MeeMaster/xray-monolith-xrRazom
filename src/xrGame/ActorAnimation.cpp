@@ -454,17 +454,17 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// the identical mechanism vanilla uses for all_attack_X triples.
 	MotionID M_full = xrr_full_body_motion();
 
-	// xrRazom: wounded co-op crawl — the same full-body preset mechanism, for
-	// the local player's third-person body and peer avatars alike (the clip
-	// name is null unless this actor's m_xrr_wounded is set). A visual whose
-	// OMF set lacks the xrMPE crawl clips keeps the vanilla selection.
+	// xrRazom: wounded co-op crawl / rescuer gesture — the same full-body preset
+	// mechanism, for the local player's third-person body and peer avatars alike
+	// (the clip name is null unless this actor is in one of those states). A
+	// visual whose OMF set lacks the clip keeps the vanilla selection.
 	if (!M_full.valid())
 	{
-		if (pcstr xrr_crawl = xrr_wounded_crawl_clip(this, mstate_rl))
+		if (pcstr xrr_clip = xrr_wounded_full_body_clip(this, mstate_rl))
 		{
 			IKinematicsAnimated* xrr_ka = smart_cast<IKinematicsAnimated*>(Visual());
 			if (xrr_ka)
-				M_full = xrr_ka->ID_Cycle_Safe(xrr_crawl);
+				M_full = xrr_ka->ID_Cycle_Safe(xrr_clip);
 		}
 	}
 

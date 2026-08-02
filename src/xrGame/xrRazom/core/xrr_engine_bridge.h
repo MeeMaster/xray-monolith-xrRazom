@@ -1182,10 +1182,13 @@ void xrr_wounded_scale_staged_hit(CActor* actor, float delta_before, float& delt
 // bleed-out clock). 1.0 for everyone else / inactive.
 float xrr_wounded_bleed_scale(CObject* obj);
 
-// Full-body crawl clip for g_SetAnimation's M_full override (local player's
-// third-person body and peer avatars alike, via CActor::m_xrr_wounded).
-// nullptr when not wounded → vanilla per-part selection runs untouched.
-pcstr xrr_wounded_crawl_clip(CActor* actor, u32 mstate);
+// The full-body clip xrRazom wants on this actor for g_SetAnimation's M_full
+// override — the wounded crawl (any actor carrying m_xrr_wounded: the local
+// player's third-person body and peer avatars alike) or, for the local player
+// only, the rescuer gesture while a rescue hold is running. The two are
+// mutually exclusive: a wounded player cannot rescue.
+// nullptr → vanilla per-part selection runs untouched.
+pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate);
 
 // Crawl accel factor for Actor_Movement's scale block (applied only when
 // m_xrr_wounded is set, so the call itself is gated at the site).

@@ -229,6 +229,14 @@ void XrrNetManager::rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr 
     send_peer_anim(motion, 0x01u | 0x02u | 0x04u, duration, sound, item);
 }
 
+// Flag 0x08: abort whatever gesture this player's avatar is holding and drop
+// its prop, ahead of the deadline. For gestures that end on an event rather
+// than a timer — a rescue hold the player breaks early.
+void XrrNetManager::rpc_peer_anim_cancel()
+{
+    send_peer_anim("", 0x08u, 0.f, "", "");
+}
+
 void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
 {
     XrrWriter w;
