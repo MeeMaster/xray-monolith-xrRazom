@@ -7,10 +7,11 @@
 #include "../core/xrr_buf.h"
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 #include <cstring>   // memcpy — raw spawn-header decode (world fingerprint)
+#include <algorithm> // sort — wire-received manifest order is untrusted
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 68;
+static constexpr u8 XRR_PROTOCOL_VERSION = 69;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.1" tag
@@ -70,6 +71,175 @@ static u32 xrr_local_config_fingerprint()
     s_fp   = crc;
     s_done = true;
     return s_fp;
+}
+
+// ── Per-file config manifest ─────────────────────────────────────────────────
+// The u32 fingerprint above says the merged configs differ, but not WHERE.
+// DLTX already stamps every winning value with the lowercase basename of the
+// file it came from (CInifile::Item::filename), so the same pSettings walk can
+// be regrouped into per-file CRCs: a manifest the peer ships inside HELLO and
+// both sides diff on mismatch, turning "config mismatch 1A2B3C4D" into file
+// names in the log. [string_table] is skipped for the same language reason as
+// the fingerprint. Cached like the fingerprint — pSettings is immutable.
+//
+// Reading a diff, by construction:
+//  - a missing DLTX mod also shifts attribution of the values it overrode back
+//    to their base file, so one absent mod logs both its own ONLY/NOT-HERE
+//    line AND DIFFERS lines for the base files it touched — the missing-file
+//    line is the actionable one;
+//  - basenames are not unique across directories; same-named files accumulate
+//    into one entry (deterministically on both sides, so the diff still holds);
+//  - sections with zero items feed the fingerprint but no manifest entry, so
+//    a mismatch with an empty diff is possible — logged explicitly, since it
+//    means the fingerprint itself hashes something the manifest can't name.
+struct XrrCfgFileEntry
+{
+    xr_string name;
+    u32       crc;
+};
+
+static const xr_vector<XrrCfgFileEntry>& xrr_local_config_manifest()
+{
+    static xr_vector<XrrCfgFileEntry> s_manifest;
+    static bool s_done = false;
+    if (s_done)
+        return s_manifest;
+    s_done = true;
+
+    if (!pSettings)
+        return s_manifest;
+
+    xr_map<xr_string, u32> files;
+    for (const CInifile::Sect& sect : pSettings->sections())
+    {
+        pcstr sn = sect.Name.c_str();
+        if (sn && xr_strcmp(sn, "string_table") == 0)
+            continue;
+        for (const CInifile::Item& item : sect.Data)
+        {
+            pcstr fn = item.filename.c_str();
+            u32& crc = files[(fn && *fn) ? fn : "(unknown)"];
+            if (sn)
+                crc = crc32(sn, (u32)xr_strlen(sn), crc);
+            pcstr k = item.first.c_str();
+            pcstr v = item.second.c_str();
+            if (k)
+                crc = crc32(k, (u32)xr_strlen(k), crc);
+            if (v)
+                crc = crc32(v, (u32)xr_strlen(v), crc);
+        }
+    }
+
+    s_manifest.reserve(files.size());
+    for (const auto& kv : files)
+        s_manifest.push_back({ kv.first, kv.second });
+    return s_manifest;
+}
+
+static void xrr_write_config_manifest(XrrWriter& w)
+{
+    const auto& man = xrr_local_config_manifest();
+    w.w_u32(static_cast<u32>(man.size()));
+    for (const auto& e : man)
+    {
+        w.w_str(e.name.c_str());
+        w.w_u32(e.crc);
+    }
+}
+
+static bool xrr_read_config_manifest(XrrReader& rd, xr_vector<XrrCfgFileEntry>& out)
+{
+    const u32 count = rd.r_u32();
+    // Sanity bound — a config tree has a few thousand files, not millions.
+    if (!rd.good() || count > 65535)
+        return false;
+    out.reserve(count);
+    for (u32 i = 0; i < count; ++i)
+    {
+        XrrStrView name = rd.r_str();
+        const u32  crc  = rd.r_u32();
+        if (!rd.good())
+            return false;
+        out.push_back({ xr_string(name.ptr, name.len), crc });
+    }
+    // The differ merges two sorted lists; the local manifest is map-sorted by
+    // construction, the remote order is wire-controlled — sort, don't trust it.
+    std::sort(out.begin(), out.end(),
+              [](const XrrCfgFileEntry& a, const XrrCfgFileEntry& b) { return a.name < b.name; });
+    return true;
+}
+
+// Log the per-file differences between this install's manifest and a remote
+// one. Wording is relative to THIS machine, so the same function reads
+// correctly in both the host's log (remote_label="peer") and the peer's
+// (remote_label="host").
+static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remote,
+                                         pcstr remote_label)
+{
+    const auto& local = xrr_local_config_manifest();
+
+    u32 n_differ = 0, n_missing = 0, n_extra = 0, lines = 0;
+    constexpr u32 MAX_LINES = 60;  // two unrelated modpacks would flood the log
+
+    size_t i = 0, j = 0;
+    while (i < local.size() || j < remote.size())
+    {
+        int cmp;
+        if (i >= local.size())
+            cmp = 1;
+        else if (j >= remote.size())
+            cmp = -1;
+        else
+            cmp = local[i].name.compare(remote[j].name);
+
+        if (cmp == 0)
+        {
+            if (local[i].crc != remote[j].crc)
+            {
+                ++n_differ;
+                if (lines < MAX_LINES)
+                {
+                    ++lines;
+                    Msg("![xrRazom] cfg-diff: DIFFERS   %s", local[i].name.c_str());
+                }
+            }
+            ++i; ++j;
+        }
+        else if (cmp < 0)
+        {
+            ++n_extra;
+            if (lines < MAX_LINES)
+            {
+                ++lines;
+                Msg("![xrRazom] cfg-diff: ONLY HERE %s (the %s doesn't have it)",
+                    local[i].name.c_str(), remote_label);
+            }
+            ++i;
+        }
+        else
+        {
+            ++n_missing;
+            if (lines < MAX_LINES)
+            {
+                ++lines;
+                Msg("![xrRazom] cfg-diff: NOT HERE  %s (the %s has it, this install doesn't)",
+                    remote[j].name.c_str(), remote_label);
+            }
+            ++j;
+        }
+    }
+
+    const u32 total = n_differ + n_missing + n_extra;
+    if (total > lines)
+        Msg("![xrRazom] cfg-diff: ... and %u more (capped at %u lines)", total - lines, MAX_LINES);
+    if (total == 0)
+        Msg("![xrRazom] cfg-diff: fingerprints differ but no per-file difference found — "
+            "the mismatch comes from config data the manifest can't attribute to a file "
+            "(e.g. an item-less section); please report this");
+    Msg("![xrRazom] cfg-diff vs %s: %u differ, %u missing here, %u extra here "
+        "(%u files here, %u on the %s)",
+        remote_label, n_differ, n_missing, n_extra,
+        (u32)local.size(), (u32)remote.size(), remote_label);
 }
 
 // ── Spawn-file (world) fingerprint ───────────────────────────────────────────
@@ -152,7 +322,31 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
     w.w_str(nickname);
     w.w_u32(xrr_local_config_fingerprint());
     w.w_u32(xrr_local_spawn_fingerprint());
+    xrr_write_config_manifest(w);  // ~tens of KB, once per join attempt
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO, w.buf);
+}
+
+void xrr_handshake_log_identity()
+{
+    Msg("[xrRazom] mod v%s, protocol %u", XRR_MOD_VERSION, XRR_PROTOCOL_VERSION);
+    Msg("[xrRazom] config fingerprint: %08x (%u files in manifest)",
+        xrr_local_config_fingerprint(), (u32)xrr_local_config_manifest().size());
+    xrr_local_spawn_fingerprint();  // logs its own line
+}
+
+void xrr_on_mods_diff_received(const xr_vector<u8>& raw)
+{
+    if (raw.size() <= 1)
+        return;
+    XrrReader rd(raw.data() + 1, raw.size() - 1);
+    xr_vector<XrrCfgFileEntry> host_manifest;
+    if (!xrr_read_config_manifest(rd, host_manifest) || !rd.good())
+    {
+        Msg("![xrRazom] HELLO_MODS_DIFF: malformed manifest");
+        return;
+    }
+    Msg("![xrRazom] host rejected the join: mod config mismatch — differences vs the host:");
+    xrr_log_config_manifest_diff(host_manifest, "host");
 }
 
 void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
@@ -167,24 +361,14 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     }
     XrrReader rd(raw.data() + 1, raw.size() - 1);
 
-    u8         proto_ver = rd.r_u8();
-    XrrStrView mod_ver   = rd.r_str();
-    u32        caps      = rd.r_u32();
-    u64        peer_id   = rd.r_u64();
-    XrrStrView nickname  = rd.r_str();
-    u32        cfg_hash  = rd.r_u32();
-    u32        spawn_hash = rd.r_u32();
-    (void)mod_ver; (void)caps;
-
-    if (!rd.good())
-    {
-        Msg("[xrRazom] Malformed HELLO from peer");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
-        return;
-    }
     // Close reasons are string-table TOKENS, not prose — the reason crosses the
     // wire raw, so the PEER translates it (game.translate_string in the menu
     // display paths). Free-text reasons pass through translate_string unchanged.
+
+    // Version gate runs on the leading byte alone: everything after it is that
+    // build's wire format, so parsing a stale HELLO to the end would misreport
+    // a version skew as "malformed".
+    u8 proto_ver = rd.r_u8();
     if (proto_ver != XRR_PROTOCOL_VERSION)
     {
         Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
@@ -192,11 +376,37 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
+
+    XrrStrView mod_ver   = rd.r_str();
+    u32        caps      = rd.r_u32();
+    u64        peer_id   = rd.r_u64();
+    XrrStrView nickname  = rd.r_str();
+    u32        cfg_hash  = rd.r_u32();
+    u32        spawn_hash = rd.r_u32();
+    xr_vector<XrrCfgFileEntry> peer_manifest;
+    const bool manifest_ok = xrr_read_config_manifest(rd, peer_manifest);
+    (void)caps;
+
+    if (!rd.good() || !manifest_ok)
+    {
+        Msg("[xrRazom] Malformed HELLO from peer");
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
+        return;
+    }
     if (cfg_hash != xrr_local_config_fingerprint())
     {
-        Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x)",
+        Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x) — diff follows",
             cfg_hash, xrr_local_config_fingerprint());
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
+        xrr_log_config_manifest_diff(peer_manifest, "peer");
+
+        // Mirror the diff into the peer's log too: send our manifest back and
+        // close with linger so the reliable message flushes before the
+        // connection dies. The peer consumes it at receive time (see
+        // xrr_on_mods_diff_received).
+        XrrWriter w;
+        xrr_write_config_manifest(w);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO_MODS_DIFF, w.buf);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", true);
         return;
     }
     // Separate rejection reason from the config mismatch: the remedy differs —
@@ -255,7 +465,8 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
 
     players.add_peer(peer_id, conn, nick_str.c_str());
     mgr.peer_db().ensure(nick_str.c_str(), peer_id);
-    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s", peer_id, nick_str.c_str());
+    Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s mod=v%.*s",
+        peer_id, nick_str.c_str(), (int)mod_ver.len, mod_ver.ptr);
 
     if (L)
     {

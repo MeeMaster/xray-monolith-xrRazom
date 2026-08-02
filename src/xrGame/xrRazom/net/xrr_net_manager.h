@@ -1040,6 +1040,11 @@ private:
     std::atomic<bool>  m_pending_client_connected{ false };
     std::atomic<bool>  m_pending_session_lost{ false };  // peer: host closed connection
     char               m_pending_close_reason[128]{};    // written before m_pending_session_lost store
+    // Peer: the remote-closed conn handle, kept past assign_connection(Invalid)
+    // so drain_lost_connection can pull the messages GNS delivered before the
+    // close (the HELLO_MODS_DIFF report races the close event) and then free
+    // the half-closed connection properly.
+    std::atomic<u32>   m_pending_lost_conn{ k_HSteamNetConnection_Invalid };
 
     // Peer: SESSION_RESET handler defers end_session() to the next tick.
     // Tearing down inline would leave the rest of the current dispatch batch
@@ -1079,6 +1084,7 @@ private:
     void drain_pending_disconnects(lua_State* L);
     void drain_pending_accepts();
     void pull_inbound_messages();
+    void drain_lost_connection();
 
     static void s_on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);
     void        on_connection_changed(SteamNetConnectionStatusChangedCallback_t* info);

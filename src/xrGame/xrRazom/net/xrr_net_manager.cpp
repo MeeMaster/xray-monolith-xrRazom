@@ -611,14 +611,62 @@ void XrrNetManager::pull_inbound_messages()
                 m_client.connection(), msgs, 64);
             for (int i = 0; i < n; ++i)
             {
-                m_rpc.enqueue(msgs[i]->m_conn,
-                              msgs[i]->m_pData,
-                              static_cast<u32>(msgs[i]->m_cbSize));
+                // HELLO_MODS_DIFF is handled inline like the host handles HELLO:
+                // it precedes a rejection close, so queueing it would leave it
+                // for the end_session flush instead of the log.
+                if (msgs[i]->m_cbSize > 0 &&
+                    static_cast<XrrMsgType>(*static_cast<const u8*>(msgs[i]->m_pData)) ==
+                        XrrMsgType::HELLO_MODS_DIFF)
+                {
+                    const auto* p = static_cast<const u8*>(msgs[i]->m_pData);
+                    xr_vector<u8> raw;
+                    raw.assign(p, p + msgs[i]->m_cbSize);
+                    xrr_on_mods_diff_received(raw);
+                }
+                else
+                    m_rpc.enqueue(msgs[i]->m_conn,
+                                  msgs[i]->m_pData,
+                                  static_cast<u32>(msgs[i]->m_cbSize));
                 msgs[i]->Release();
             }
             if (n < 64) break;
         }
     }
+}
+
+// The mods-diff report races the close event: the host flushes it (linger)
+// right before CloseConnection, so when the session-lost flag fires the
+// message usually sits undrained in the dead connection's receive queue —
+// where end_session's teardown would discard it. Pull the remnants, keep only
+// the handshake diagnostics, and free the half-closed connection GNS still
+// tracks.
+void XrrNetManager::drain_lost_connection()
+{
+    const HSteamNetConnection conn = static_cast<HSteamNetConnection>(
+        m_pending_lost_conn.exchange(k_HSteamNetConnection_Invalid));
+    if (conn == k_HSteamNetConnection_Invalid)
+        return;
+
+    for (;;)
+    {
+        SteamNetworkingMessage_t* msgs[16];
+        const int n = SteamNetworkingSockets()->ReceiveMessagesOnConnection(conn, msgs, 16);
+        if (n <= 0) break;
+        for (int i = 0; i < n; ++i)
+        {
+            if (msgs[i]->m_cbSize > 0 &&
+                static_cast<XrrMsgType>(*static_cast<const u8*>(msgs[i]->m_pData)) ==
+                    XrrMsgType::HELLO_MODS_DIFF)
+            {
+                const auto* p = static_cast<const u8*>(msgs[i]->m_pData);
+                xr_vector<u8> raw;
+                raw.assign(p, p + msgs[i]->m_cbSize);
+                xrr_on_mods_diff_received(raw);
+            }
+            msgs[i]->Release();
+        }
+    }
+    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
 }
 
 // ── Tick ──────────────────────────────────────────────────────────────────────
@@ -1505,6 +1553,11 @@ void XrrNetManager::end_session()
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
 
+    // Salvage handshake diagnostics from a remote-closed connection before the
+    // teardown below discards the inbound queues. No-op on the host and on
+    // locally-initiated disconnects.
+    drain_lost_connection();
+
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
@@ -1799,6 +1852,10 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
             Msg("[xrRazom] Disconnected from host: %s", info->m_info.m_szEndDebug);
             xr_strcpy(m_pending_close_reason, sizeof(m_pending_close_reason),
                       info->m_info.m_szEndDebug);
+            // Keep the handle for the main-thread drain — messages the host
+            // flushed right before closing (HELLO_MODS_DIFF) are still in this
+            // connection's receive queue.
+            m_pending_lost_conn.store(static_cast<u32>(conn));
             m_client.assign_connection(k_HSteamNetConnection_Invalid);
             m_pending_session_lost.store(true);
         }

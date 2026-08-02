@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_net_init.h"
 #include "xrr_net_manager.h"
+#include "xrr_net_handshake.h"
 
 void xrr_net_global_init()
 {
@@ -9,6 +10,7 @@ void xrr_net_global_init()
     // async SDR warm-up: the user navigates the main menu while relay-cert
     // fetch + pinging completes in the background before they can click Join.
     XrrNetManager::init_gns();
+    xrr_handshake_log_identity();
     Msg("[xrRazom] net global init");
 }
 

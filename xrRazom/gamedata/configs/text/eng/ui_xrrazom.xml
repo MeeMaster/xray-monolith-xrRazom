@@ -13,7 +13,7 @@
 		<text>Connection failed</text>
 	</string>
 	<string id="ui_xrr_mods_mismatch">
-		<text>Your mods don't match the host's. Both players must run the same modpack.</text>
+		<text>Your mods don't match the host's. Check the log (appdata\logs) for the list of differing files. Both players must run the same modpack.</text>
 	</string>
 	<string id="ui_xrr_version_mismatch">
 		<text>Your xrRazom version doesn't match the host's. Both players must run the same version.</text>

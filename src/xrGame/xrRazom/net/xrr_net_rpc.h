@@ -1062,6 +1062,18 @@ enum class XrrMsgType : u8
     //   (rescuer ↔ owner, host forwards on the addressee netid). The host
     //   join-seeds ENTER edges for currently wounded players in sync_join_all.
     WOUNDED_STATE         = 0xAA,
+
+    // --- Handshake diagnostics ---
+
+    // HELLO_MODS_DIFF — host → rejected peer, reliable, sent right before the
+    //   mods-mismatch CloseConnection (which uses linger so this flushes
+    //   first): the host's full per-file config manifest (u32 count, then per
+    //   file: str name, u32 crc — same layout as the manifest inside HELLO).
+    //   The peer diffs it against its own manifest and logs the differing /
+    //   missing / extra files, so either machine's log names the culprits.
+    //   Pure C++ handler, consumed at receive time (pull_inbound_messages /
+    //   drain_lost_connection) — never queued, never gated on game-loaded.
+    HELLO_MODS_DIFF       = 0xAB,
 };
 
 // Reason byte for ITEM_REMOVE.
