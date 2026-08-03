@@ -33,7 +33,16 @@
 // ── Open-pending flag ───────────────────────────────────────────────────────
 static bool s_trade_open_pending = false;
 static bool s_stock_pending      = false;
-static xr_set<u32> s_synced_traders;
+
+// TTL debounce, not a permanent latch (same lesson as s_synced_containers):
+// "synced" only suppresses re-solicits briefly after a stock apply. The peer's
+// CONTAINER_OPEN solicit is what triggers the host's lazy restock check
+// (xrr_prepare_trader_stock → trade_manager.update, self-gated on
+// resupply_time) — a permanent latch suppressed it forever, so a trader whose
+// resupply came due while only peers visited him stayed stale until the HOST
+// opened his own trade UI.
+static constexpr u32 TRADER_SYNC_TTL_MS = 5000;
+static xr_map<u32, u32> s_synced_traders;   // host_id → stock-apply time
 
 // Peer: when the last stock request (CONTAINER_OPEN kind=Npc) went out; gates
 // re-requests while a response is in flight (see xrr_trade_request_stock_if_needed).
@@ -52,26 +61,76 @@ void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
 bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
 void xrr_trade_set_stock_pending(bool v) { s_stock_pending = v; }
 bool xrr_trade_is_stock_pending()        { return s_stock_pending; }
-bool xrr_trade_is_synced(u32 host_id)    { return s_synced_traders.count(host_id) > 0; }
+bool xrr_trade_is_synced(u32 host_id)
+{
+    auto it = s_synced_traders.find(host_id);
+    if (it == s_synced_traders.end()) return false;
+    if (Device.dwTimeGlobal - it->second < TRADER_SYNC_TTL_MS) return true;
+    s_synced_traders.erase(it);
+    return false;
+}
 
 // ── Deferred trade UI open ──────────────────────────────────────────────────
-static constexpr u32 TRADE_OPEN_DELAY_MS = 500;
-static u16 s_pending_trade_npc   = u16(-1);
-static u32 s_pending_trade_time  = 0;
+// Readiness-gated, not timed: the stock reconcile's spawns are async (alife
+// spawn → client object → ownership take), and a fixed delay opened the window
+// before a churny reconcile finished materializing — items missing from the
+// first trade window. Open as soon as every spawned id is parented to the
+// trader; the hard cap covers a spawn that never lands.
+static constexpr u32 TRADE_OPEN_TIMEOUT_MS = 2000;
+static u16            s_pending_trade_npc    = u16(-1);
+static u32            s_pending_trade_time   = 0;
+static xr_vector<u16> s_pending_trade_spawns;
+
+// Handoff from the reconcile xrr_apply_npc_snapshot just ran — consumed by
+// xrr_schedule_trade_open when the ids match (the open is scheduled immediately
+// after the apply in xrr_npc_snapshot_arrived).
+static u16            s_last_reconcile_npc = u16(-1);
+static xr_vector<u16> s_last_reconcile_spawns;
 
 void xrr_schedule_trade_open(u16 local_npc_id)
 {
     s_pending_trade_npc  = local_npc_id;
-    s_pending_trade_time = Device.dwTimeGlobal + TRADE_OPEN_DELAY_MS;
+    s_pending_trade_time = Device.dwTimeGlobal + TRADE_OPEN_TIMEOUT_MS;
+    s_pending_trade_spawns.clear();
+    if (s_last_reconcile_npc == local_npc_id)
+        s_pending_trade_spawns = s_last_reconcile_spawns;
+    // Consume the handoff — a stale list must not gate a later open on a
+    // recycled id.
+    s_last_reconcile_npc = u16(-1);
+    s_last_reconcile_spawns.clear();
 }
 
 void xrr_tick_trade_open()
 {
     if (s_pending_trade_npc == u16(-1)) return;
-    if (Device.dwTimeGlobal < s_pending_trade_time) return;
+
+    if (Device.dwTimeGlobal < s_pending_trade_time)
+    {
+        // Still waiting on the reconcile's spawns: an item is ready once its
+        // client object is live and the trader owns it (ownership take done).
+        for (u16 id : s_pending_trade_spawns)
+        {
+            CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
+            if (!o || o->getDestroy() || !o->H_Parent()
+                || o->H_Parent()->ID() != s_pending_trade_npc)
+                return;
+        }
+    }
+    else
+    {
+        for (u16 id : s_pending_trade_spawns)
+        {
+            CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
+            if (!o || o->getDestroy() || !o->H_Parent()
+                || o->H_Parent()->ID() != s_pending_trade_npc)
+                Msg("![xrRazom] trade_open: id=%u still not in trader %u at timeout — opening anyway",
+                    id, s_pending_trade_npc);
+        }
+    }
 
     u16 npc_id = s_pending_trade_npc;
     s_pending_trade_npc = u16(-1);
+    s_pending_trade_spawns.clear();
 
     if (!g_pGameLevel) return;
 
@@ -287,7 +346,10 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
 
     if (stock)
         s_last_stock_reconcile[host_id] = Device.dwTimeGlobal;
-    xrr_reconcile_set(XrrSnapKind::Npc, local_id, items, money);
+    s_last_reconcile_npc = local_id;
+    s_last_reconcile_spawns.clear();
+    xrr_reconcile_set(XrrSnapKind::Npc, local_id, items, money,
+                      &s_last_reconcile_spawns);
 
     // Re-assert the mirror's active weapon: a join snapshot populates an empty
     // mirror whose weapon arm is waiting on it (has_pending/settle window).
@@ -300,7 +362,7 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
     // peer's first-open stock solicit — it would never become a restock
     // recipient and would trade against a silently-restocked trader.
     if (stock)
-        s_synced_traders.insert(host_id);
+        s_synced_traders[host_id] = Device.dwTimeGlobal;
 }
 
 void xrr_npc_snapshot_arrived(u32 host_id,
@@ -382,7 +444,7 @@ void xrr_npc_snapshot_arrived(u32 host_id,
         apply_trader_profile(local_id, cfg, cfg_len);   // idempotent
         if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj))
             owner->set_money(money, false);
-        s_synced_traders.insert(host_id);
+        s_synced_traders[host_id] = Device.dwTimeGlobal;
         Msg("[xrRazom] npc_snapshot: npc=%u duplicate response, reconcile skipped", local_id);
     }
     else

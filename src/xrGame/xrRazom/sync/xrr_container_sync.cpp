@@ -936,7 +936,8 @@ pcstr section_of(u16 id)
 } // namespace
 
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
-                       xr_vector<XrrItemSnapshot>& host_items, u32 money)
+                       xr_vector<XrrItemSnapshot>& host_items, u32 money,
+                       xr_vector<u16>* out_spawned)
 {
     const bool is_owner = kind != XrrSnapKind::Box;  // Corpse + Npc iterate CInventoryOwner
 
@@ -1166,6 +1167,8 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
             continue;
         }
         ++spawned;
+        if (out_spawned)
+            out_spawned->push_back(se->ID);
         // Host-authoritative content — never into the peer's save. The box is an
         // all.spawn static that must persist, and the save walk tests can_save()
         // per CHILD (alife_object_registry.cpp:54), so excluding the item leaves
@@ -2132,13 +2135,16 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         w.w_str(cfg.c_str());
         flush_chunk(true);
 
-        // Remember who holds a mirror of this trader's STOCK: a restock
-        // replaces it wholesale and has to reach exactly these peers
-        // (xrr_tick_restock_diffs). Trade-stock scope only — the join
-        // full-list sweep never registered recipients on the old channel
-        // either, and a restock only ever fires for traders being traded with.
-        if (!npc_full_list)
-            xrr_trade_note_stock_recipient(id, peer_conn);
+        // Remember who holds a copy of this NPC's inventory: a restock replaces
+        // it wholesale and has to reach exactly these peers
+        // (xrr_tick_restock_diffs). Full-list sends register too — most Anomaly
+        // traders are stalker-class (mechanics, barmen, faction traders) and
+        // reach a peer only through the join / runtime-mirror full-list sweeps;
+        // leaving those unregistered let every host restock drift silently until
+        // the peer opened trade and paid for it with a full teardown-rebuild.
+        // Non-traders are inert entries: only an actual trade_manager restock
+        // (xrr_host_restock_schedule) ever looks the recipient set up.
+        xrr_trade_note_stock_recipient(id, peer_conn);
     }
 
     Msg("[xrRazom] send_container_snapshot: id=%u kind=%u flags=0x%02X items=%u chunks=%u",

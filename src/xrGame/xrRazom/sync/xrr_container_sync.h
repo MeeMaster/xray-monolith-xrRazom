@@ -113,8 +113,12 @@ constexpr u8 XRR_SNAP_STOCK      = 0x10;
 // list; it must never run on a partial set). local_id is already resolved to
 // a live local object of the matching kind. money is the owner tail for
 // Corpse/Npc (ignored for Box).
+// out_spawned (optional): local ids of the items the surplus-host pass spawned —
+// their client objects are still in flight when this returns; the trade-open
+// readiness gate polls them.
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
-                       xr_vector<XrrItemSnapshot>& host_items, u32 money);
+                       xr_vector<XrrItemSnapshot>& host_items, u32 money,
+                       xr_vector<u16>* out_spawned = nullptr);
 
 // ── Routing (stage-6 commit 4b, §4) ─────────────────────────────────────────
 // Why an id-resolve failed — the §4.4a split. Contention (the id exists but
