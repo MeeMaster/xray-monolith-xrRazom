@@ -1113,11 +1113,11 @@ static void drain_pending_creations()
         // Parent classes a peer can actually resolve: a player (host actor or
         // avatar — always mirrored), a box (level-static, same id both sides), a
         // corpse (mirrored, and the class this stage's arrival hook is about).
-        // A LIVE NPC is deliberately excluded: its inventory belongs to the
-        // NPC-inventory channel, its mirror exists only inside the host's
-        // broadcast set, and a fact for one that a peer does not mirror can only
-        // park in the retry queue until it expires. Stage 6 folds NPC
-        // inventories into CONTAINER_SNAPSHOT and takes this class with it.
+        // A LIVE NPC is deliberately excluded, permanently: its mirror exists
+        // only inside the host's broadcast set, so a fact for one that a peer
+        // does not mirror can only park in the retry queue until it expires.
+        // Live-NPC inventories travel as whole CONTAINER_SNAPSHOT kind=Npc sets
+        // instead (join sweep, runtime-mirror broadcast, trade stock, corpse).
         CEntityAlive* pea = smart_cast<CEntityAlive*>(pobj);
         const bool deliverable = parent_is_player(r->parent_id)
                               || smart_cast<CInventoryBox*>(pobj) != nullptr
@@ -1125,7 +1125,7 @@ static void drain_pending_creations()
         if (!deliverable)
         {
             ++s_create_npc_parent;
-            log_creation_drop(*r, se, "parent is a live NPC (stage 6's class)");
+            log_creation_drop(*r, se, "parent is a live NPC (snapshot channel owns it)");
             continue;
         }
 
