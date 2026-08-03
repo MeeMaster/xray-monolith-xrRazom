@@ -707,6 +707,18 @@ void xrr_handle_static_live_set(XrrReader& rd)
         Msg("[xrRazom][idspace] STATIC_LIVE_SET: swept %u [spawn]-children of live statics "
             "(%u ONLINE, %u candidates)",
             swept, swept_online, static_cast<u32>(children.size()));
+
+    // Every ONLINE release above queued a GE_DESTROY for its client object; the
+    // loopback delivers those into game_events synchronously (xrServer::SendTo_LL
+    // -> Level().OnMessage), so they are all pending right now. Drain them before
+    // returning: the adopt sweeps riding behind this message re-issue these ids,
+    // and an undrained destroy leaves the doomed CObject exported by net_Export
+    // under an id whose server CSE is already someone else — a Process_update
+    // size-mismatch fatal. The drain flips getDestroy() on the doomed objects
+    // (net_Export skips those) while keeping the synchronous same-tick ordering
+    // the sweeps depend on.
+    if ((online_released || swept_online) && g_pGameLevel)
+        Level().ProcessGameEvents();
 }
 
 // Peer side: destroy the same-ID local copy of a host-released static. The

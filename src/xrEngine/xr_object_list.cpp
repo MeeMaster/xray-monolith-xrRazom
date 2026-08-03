@@ -328,7 +328,13 @@ void CObjectList::net_Register(CObject* O)
 void CObjectList::net_Unregister(CObject* O)
 {
 	//R_ASSERT (O->ID() < 0xffff);
-	if (O->ID() < 0xffff) //demo_spectator can have 0xffff
+	// xrRazom: only clear the slot if it still holds O. When an id is re-issued
+	// while the old object's destroy is still queued (adopt-over-released), the
+	// new object registers first and the old one's unregister would null the
+	// live entry, making it unreachable by net_Find forever. In the baseline
+	// engine the slot always holds O here, so the guard is a no-op (the disabled
+	// xr_map variant below carried the same it->second == O check).
+	if (O->ID() < 0xffff && map_NETID[O->ID()] == O) //demo_spectator can have 0xffff
 		map_NETID[O->ID()] = NULL;
 	/*
 	 xr_map<u32,CObject*>::iterator it = map_NETID.find(O->ID());
