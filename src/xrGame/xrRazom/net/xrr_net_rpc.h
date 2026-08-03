@@ -1074,6 +1074,18 @@ enum class XrrMsgType : u8
     //   Pure C++ handler, consumed at receive time (pull_inbound_messages /
     //   drain_lost_connection) — never queued, never gated on game-loaded.
     HELLO_MODS_DIFF       = 0xAB,
+
+    // --- Player-to-player money transfer ---
+
+    // MONEY_TRANSFER — reliable. Sender-authoritative: the sender clamps to its
+    //   own balance and deducts BEFORE sending; the host credits its own actor
+    //   when it is the target, else relays unchanged to the target peer's
+    //   connection (PEER_PUSH routing). A target that left the registry gets
+    //   the amount sent back as kind=refund on the sender's own connection —
+    //   refunds are terminal (credit back + notice, no further hops).
+    //   Payload: u8 kind (XrrMoneyTransferKind), u64 sender_netid (0 = host),
+    //   u64 target_netid (0 or host snetid = host), str sender_nick, u32 amount.
+    MONEY_TRANSFER        = 0xAC,
 };
 
 // Reason byte for ITEM_REMOVE.
@@ -1130,6 +1142,13 @@ enum XrrItemIntentOp : u8
     XRR_INTENT_SELL         = 10,  // was TRADER_SELL
     XRR_INTENT_GIVE         = 11,  // was PEER_GIVE_ITEM (host relays to recipient)
     XRR_INTENT_DISASSEMBLE  = 12,  // stage-6 commit 4c (§5/B): container-item disassembly
+};
+
+// Kind byte for MONEY_TRANSFER.
+enum XrrMoneyTransferKind : u8
+{
+    XRR_MONEY_SEND   = 0x00,  // sender → host (→ target)
+    XRR_MONEY_REFUND = 0x01,  // host → original sender: target unreachable, credit back
 };
 
 // Sub-action byte for PLAYER_NAME_CHANGE.

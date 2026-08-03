@@ -49,6 +49,35 @@
 		<text>%s sent you an item!</text>
 	</string>
 
+	<!-- Money transfer (MONEY_TRANSFER) -->
+	<string id="ui_xrr_money_amount">
+		<text>Amount:</text>
+	</string>
+	<string id="ui_xrr_money_send_btn">
+		<text>Send</text>
+	</string>
+	<string id="st_xrr_send_money_title">
+		<text>Send money to %s</text>
+	</string>
+	<string id="st_xrr_money_sent">
+		<text>Sent %s %s to %s</text>
+	</string>
+	<string id="st_xrr_money_received">
+		<text>%s sent you %s %s</text>
+	</string>
+	<string id="st_xrr_money_refunded">
+		<text>Money transfer failed - %s %s returned</text>
+	</string>
+	<string id="st_xrr_money_none">
+		<text>You have no money to send</text>
+	</string>
+	<string id="st_xrr_money_no_target">
+		<text>Player is no longer in the game</text>
+	</string>
+	<string id="st_xrr_money_no_peers">
+		<text>No players to send money to</text>
+	</string>
+
 	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
 	<string id="st_xrr_renamed">
 		<text>%s is now known as %s</text>

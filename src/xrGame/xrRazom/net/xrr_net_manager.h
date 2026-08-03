@@ -241,6 +241,15 @@ public:
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
 
+    // ── Player-to-player money transfer (MONEY_TRANSFER = 0xAC) ──────────────
+    // "Send money" inventory button via XrrPlayers():SendMoneyTransfer.
+    // Clamps to the local actor's balance (overdraft sends everything),
+    // deducts, then sends — the host relays or refunds (handler in
+    // xrr_rpc_player_sync.cpp). A host caller verifies the target's connection
+    // BEFORE deducting, since no refund leg exists for its own sends.
+    // Returns the amount actually deducted and sent (0 = nothing happened).
+    u32  send_money_transfer(u64 target_netid, u32 amount);
+
     // The gift no longer states its own ITEM_MOVE: broadcast_item_move (the
     // ownership seam's voice) does the per-recipient dest-self rewrite itself
     // — the vanilla-MP ASPLAYER trick — so the xrr_transfer_item inside the

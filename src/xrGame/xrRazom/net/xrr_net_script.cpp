@@ -334,6 +334,16 @@ static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str
                              static_cast<u16>(item_id));
 }
 
+// Money transfer ("send money" inventory button). Clamps to the local actor's
+// balance, deducts and sends in one step; returns the amount actually sent
+// (0 = refused: broke, bad target, no session). Lua pre-clamps the entered
+// number to db.actor:money() so the value always fits u32 before luabind
+// conversion.
+static u32 lua_players_send_money(XrrPlayersFacade*, pcstr target_netid_str, u32 amount)
+{
+    return M()->send_money_transfer(xrr_str_to_u64(target_netid_str), amount);
+}
+
 // Warfare capture proximity (host-side). Returns the nearest player within
 // max_dist (horizontal XZ) of (x,z): "" none, "host" the host actor, or a
 // decimal netid string for the nearest peer proxy. The warfare auto-capture
@@ -1140,6 +1150,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
             .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
             .def("SendGiveItem",                 &lua_players_send_give_item)
+            .def("SendMoneyTransfer",            &lua_players_send_money)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)
             .def("IsProxyWeaponStrapped",        &lua_players_proxy_strapped)

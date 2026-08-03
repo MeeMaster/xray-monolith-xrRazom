@@ -99,6 +99,34 @@ function OnPeerGiftReceived(sender_nick)
     send_tip_local(db.actor, text, nil, "nano", 8000)
 end
 
+--- Money transfer (MONEY_TRANSFER). C++ already credited the actor; Lua's
+--- share is the notice. sender_nick rides in the message, same as gifts.
+
+-- The Tronex inventory only redraws the money readout on open — if it's open
+-- when the credit lands, refresh it in place.
+local function refresh_inventory_money()
+    local gui = ui_inventory and ui_inventory.GUI
+    if gui and gui:IsShown() then gui:UpdateCharacter() end
+end
+
+function OnMoneyReceived(sender_nick, amount)
+    if not db.actor then return end
+    refresh_inventory_money()
+    local name = (sender_nick and sender_nick ~= "") and sender_nick or "?"
+    local text = string.format(game.translate_string("st_xrr_money_received"),
+        name, tostring(amount), xrr_currency.suffix())
+    send_tip_local(db.actor, text, nil, "nano", 8000)
+end
+
+--- Recipient disconnected before the host could relay — amount credited back.
+function OnMoneyRefunded(amount)
+    if not db.actor then return end
+    refresh_inventory_money()
+    local text = string.format(game.translate_string("st_xrr_money_refunded"),
+        tostring(amount), xrr_currency.suffix())
+    send_tip_local(db.actor, text, nil, "nano", 8000)
+end
+
 -- ── Mid-session rename (PLAYER_NAME_CHANGE) ─────────────────────────────────
 -- C++ owns the wire + the apply (peer_db re-key, live/CSE display refresh,
 -- SetNickName on the renamed player). Lua's share: the notice, the MCM store
@@ -1210,6 +1238,8 @@ _G.OnLoadLevel              = OnLoadLevel
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPeerGiftReceived       = OnPeerGiftReceived
+_G.OnMoneyReceived          = OnMoneyReceived
+_G.OnMoneyRefunded          = OnMoneyRefunded
 _G.OnNameChanged            = OnNameChanged
 _G.OnNameRejected           = OnNameRejected
 _G.OnPlayerTask             = OnPlayerTask

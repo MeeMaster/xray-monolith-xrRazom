@@ -134,6 +134,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::CONTAINER_OPEN:        return "CONT_OPEN";
     case XrrMsgType::WOUNDED_STATE:         return "WOUNDED";
     case XrrMsgType::HELLO_MODS_DIFF:       return "MODS_DIFF";
+    case XrrMsgType::MONEY_TRANSFER:        return "MONEY_XFER";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";

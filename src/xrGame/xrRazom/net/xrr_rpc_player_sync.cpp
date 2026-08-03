@@ -1168,6 +1168,102 @@ static void handle_peer_push(XrrReader& rd)
     st.push_residual_ms = PUSH_RESIDUAL_MS;
 }
 
+// ── MONEY_TRANSFER ───────────────────────────────────────────────────────────
+// Receive/relay/refund half — the sender already clamped and deducted (see
+// send_money_transfer in xrr_net_manager_send.cpp). Host: credit own actor
+// when it is the target, else relay to the target's connection; a target
+// missing from the registry gets the amount back as kind=refund on the
+// sender's own connection. Registry lookups only — no entity derefs, so a
+// mid-dialog disconnect can't crash the host.
+
+static void credit_local_actor_money(u32 amount)
+{
+    CActor* actor = g_pGameLevel ? smart_cast<CActor*>(Level().CurrentEntity()) : nullptr;
+    if (!actor)
+    {
+        Msg("![xrRazom][money] credit: no local actor — %u lost", amount);
+        return;
+    }
+    const u32 room = u32(-1) - actor->get_money();
+    actor->set_money(actor->get_money() + (amount < room ? amount : room), true);
+}
+
+static void handle_money_transfer(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8  kind          = rd.r_u8();
+    const u64 sender_netid  = rd.r_u64();
+    const u64 target_netid  = rd.r_u64();
+    const XrrStrView nick_sv = rd.r_str();
+    const u32 amount        = rd.r_u32();
+    if (!rd.good() || amount == 0) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    // Refund is terminal: credit back on the original sender's machine.
+    if (kind == XRR_MONEY_REFUND)
+    {
+        credit_local_actor_money(amount);
+        if (L)
+        {
+            lua_pushnumber(L, amount);
+            xrr_lua_call_safe(L, "OnMoneyRefunded", 1);
+        }
+        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", amount, target_netid);
+        return;
+    }
+
+    const auto notify_received = [&]()
+    {
+        if (!L) return;
+        lua_pushlstring(L, nick_sv.ptr, nick_sv.len);
+        lua_pushnumber(L, amount);
+        xrr_lua_call_safe(L, "OnMoneyReceived", 2);
+    };
+
+    if (mgr->is_host())
+    {
+        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
+        {
+            credit_local_actor_money(amount);
+            notify_received();
+            Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+            return;
+        }
+
+        for (const auto& p : mgr->get_player_manager()->peers())
+        {
+            if (p.netid != target_netid) continue;
+            XrrWriter w;
+            w.w_u8(XRR_MONEY_SEND);
+            w.w_u64(sender_netid);
+            w.w_u64(target_netid);
+            w.w_str(xr_string(nick_sv.ptr, nick_sv.len).c_str());
+            w.w_u32(amount);
+            mgr->send_rpc_to_conn(p.conn, XrrMsgType::MONEY_TRANSFER, w.buf);
+            Msg("[xrRazom][money] relayed %u: %llu -> %llu", amount, sender_netid, target_netid);
+            return;
+        }
+
+        // Target left between the sender's confirm and this receipt.
+        XrrWriter w;
+        w.w_u8(XRR_MONEY_REFUND);
+        w.w_u64(0);
+        w.w_u64(target_netid);
+        w.w_str("");
+        w.w_u32(amount);
+        mgr->send_rpc_to_conn(sender, XrrMsgType::MONEY_TRANSFER, w.buf);
+        Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
+            target_netid, amount, sender_netid);
+        return;
+    }
+
+    // Peer: the host already validated and routed this to us.
+    credit_local_actor_money(amount);
+    notify_received();
+    Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+}
+
 // ── ACTOR_SHOTS ──────────────────────────────────────────────────────────────
 // Reliable per-shell fire for a player's dummy — the player counterpart to NPC
 // mirror NPC_SHOTS. Routed like PLAYER_STATE: a peer's shells reach the host,
@@ -1286,6 +1382,7 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_QUICKSLOTS:     handle_player_quickslots(rd, sender);    return true;
     case XrrMsgType::PEER_ANIM:             handle_peer_anim(L, rd, sender, raw);    return true;
     case XrrMsgType::PEER_PUSH:             handle_peer_push(rd);                    return true;
+    case XrrMsgType::MONEY_TRANSFER:        handle_money_transfer(L, rd, sender);    return true;
     case XrrMsgType::ACTOR_SHOTS:           handle_actor_shots(rd, sender, raw);     return true;
     case XrrMsgType::WPN_STATE_EDGE:        handle_weapon_state_edge(rd, sender, raw); return true;
     case XrrMsgType::PLAYER_TAG:            handle_player_tag(rd, sender, raw);      return true;

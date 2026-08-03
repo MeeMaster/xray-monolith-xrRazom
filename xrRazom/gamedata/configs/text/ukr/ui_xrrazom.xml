@@ -48,6 +48,34 @@
 	<string id="st_xrr_gift_received">
 		<text>%s передав вам предмет!</text>
 	</string>
+	<!-- Money transfer (MONEY_TRANSFER) -->
+	<string id="ui_xrr_money_amount">
+		<text>Сума:</text>
+	</string>
+	<string id="ui_xrr_money_send_btn">
+		<text>Надіслати</text>
+	</string>
+	<string id="st_xrr_send_money_title">
+		<text>Надіслати гроші гравцю %s</text>
+	</string>
+	<string id="st_xrr_money_sent">
+		<text>Надіслано %s %s гравцю %s</text>
+	</string>
+	<string id="st_xrr_money_received">
+		<text>%s надіслав вам %s %s</text>
+	</string>
+	<string id="st_xrr_money_refunded">
+		<text>Переказ не вдався - %s %s повернено</text>
+	</string>
+	<string id="st_xrr_money_none">
+		<text>У вас немає грошей для надсилання</text>
+	</string>
+	<string id="st_xrr_money_no_target">
+		<text>Гравець вже покинув гру</text>
+	</string>
+	<string id="st_xrr_money_no_peers">
+		<text>Нікому надіслати гроші</text>
+	</string>
 
 	<!-- Mid-session rename (PLAYER_NAME_CHANGE) -->
 	<string id="st_xrr_renamed">
