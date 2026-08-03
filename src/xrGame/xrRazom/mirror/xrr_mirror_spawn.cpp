@@ -340,6 +340,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
             // already in the inventory (the snapshot's), and only fallback-spawns for
             // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
+            // An armed NPC mirror always has a snapshot inbound (the host schedules it
+            // on the NPC's net_Spawn, deferred until its items materialize) — note the
+            // expectation so the arm waits for it instead of minting a duplicate.
+            if (entry.planner_state != 254 && !entry.weap_sec.empty() && entry.weap_slot > 0)
+                note_snapshot_expected(entry.client_id);
             if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 

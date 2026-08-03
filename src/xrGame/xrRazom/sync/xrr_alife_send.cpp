@@ -413,6 +413,13 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                                  visual_name, char_name,
                                  /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
                                  flags, /*planner_state*/0);
+
+    // Runtime mirrors got no inventory while alive: EmitJoinSync phase 2 covers
+    // only NPCs online at join. Schedule the same kind=Npc full-list snapshot for
+    // this one — the drain broadcasts once its items materialize (they are not
+    // online inside this net_Spawn).
+    if (smart_cast<CAI_Stalker*>(obj))
+        xrr_schedule_npc_snapshot(host_id);
 }
 
 // ── Engine bridge: a-life entity switched offline (host) ─────────────────────

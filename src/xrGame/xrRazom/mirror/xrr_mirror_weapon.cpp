@@ -33,6 +33,10 @@
 // snapshot landing + the weapon CObject coming online, which can span several ticks on a
 // dense join wave. Only past this deadline (with no snapshot coming) do we fallback-spawn.
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
+// Covers the host's deferred snapshot broadcast (settle poll, ≤3 s) plus wire
+// latency, while staying under ACTIVATE_TIMEOUT_MS so the last resort still
+// fires for a snapshot that never lands.
+static constexpr u32 NPC_SNAPSHOT_EXPECT_MS = 5000u;
 
 // Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
 // level transition the peer is still loading when the host fires these, so the gap
@@ -288,6 +292,23 @@ void MirrorRegistry::queue_arm(u16 client_id)
     m_pending_slot_activations.push_back({ client_id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
+void MirrorRegistry::note_snapshot_expected(u16 client_id)
+{
+    m_snapshot_expected[client_id] = Device.dwTimeGlobal + NPC_SNAPSHOT_EXPECT_MS;
+}
+
+bool MirrorRegistry::snapshot_expected(u16 client_id)
+{
+    auto it = m_snapshot_expected.find(client_id);
+    if (it == m_snapshot_expected.end()) return false;
+    if (Device.dwTimeGlobal >= it->second)
+    {
+        m_snapshot_expected.erase(it);
+        return false;
+    }
+    return true;
+}
+
 void MirrorRegistry::rearm(u16 client_id)
 {
     if (m_weapons.find(client_id) == m_weapons.end()) return;   // nothing desired yet
@@ -406,6 +427,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             // fallback for exactly the same reason.
             const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
                                       || xrr_avatar_gear_pending(e.client_id)
+                                      || snapshot_expected(e.client_id)
                                       || held;
 
             if (!e.spawned && !snapshot_coming)

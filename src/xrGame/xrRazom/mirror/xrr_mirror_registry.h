@@ -191,6 +191,15 @@ public:
                        u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
 
+    // A runtime mirror's inventory snapshot is broadcast by the host only once
+    // the NPC's items materialize (xrr_schedule_npc_snapshot) — it is still in
+    // flight when the mirror spawns here, and npc_inventory_pending goes true
+    // only on ARRIVAL. Noting the expectation keeps the fallback mint in
+    // drain_pending_slot_activations from firing inside that window.
+    // Self-expiring; the arm's ACTIVATE_TIMEOUT_MS last resort still covers a
+    // snapshot that never lands.
+    void note_snapshot_expected(u16 client_id);
+
     // Wave 6 §1 duty 4. The verb has moved `item_id` out of a mirror's
     // inventory; if it was that mirror's TRACKED weapon, drop the tracking
     // WITHOUT destroying anything — release_weapon would GE_DESTROY whatever
@@ -355,6 +364,10 @@ private:
     // mirror → its goodwill toward the local actor (host-authoritative, from
     // RELATION_SYNC). Held even before the mirror is online; replayed on setup.
     std::unordered_map<u16, s32>          m_actor_goodwill;
+
+    // client_id → expiry tick; see note_snapshot_expected
+    std::unordered_map<u16, u32>    m_snapshot_expected;
+    bool snapshot_expected(u16 client_id);
 
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;

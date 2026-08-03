@@ -268,7 +268,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
                                  u16 id, u8 flags = 0, bool npc_full_list = false);
 
 // Host → all ready peers: broadcast one container's snapshot.
-void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind);
+void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_list = false);
 
 // Peer: one inbound CONTAINER_SNAPSHOT chunk — accumulate per (kind, id); on
 // the FINAL chunk read the owner tail, resolve the local object per kind and
@@ -297,6 +297,16 @@ void xrr_tick_pending_box_loot();
 // Schedule a broadcast of corpse contents to all peers after items materialize.
 void xrr_schedule_corpse_broadcast(u16 npc_id);
 void xrr_tick_deferred_corpse_broadcast();
+
+// ── Deferred runtime-NPC inventory broadcast (host-side) ────────────────────
+// EmitJoinSync phase 2 covers only NPCs online at join; a stalker mirrored at
+// runtime got no inventory snapshot while alive — its mirror lived on the
+// weapon-mint fallback and showed no loot until the corpse snapshot. Queue on
+// the NPC's net_Spawn (its item children are not online inside net_Spawn) and
+// broadcast the same kind=Npc full-list snapshot the join sweep sends, once
+// the items materialize into the inventory or a short deadline passes.
+void xrr_schedule_npc_snapshot(u16 npc_id);
+void xrr_tick_deferred_npc_snapshots();
 
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
 

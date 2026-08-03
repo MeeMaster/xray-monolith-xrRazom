@@ -172,6 +172,7 @@ void MirrorRegistry::begin_level_teardown()
     // peer-side can_save() fix (xrServer_Objects_ALife_Monsters.h) now excludes
     // the whole avatar subtree from a transition autosave.
     m_weapons.clear();
+    m_snapshot_expected.clear();
 
     // Torches keep exactly one teardown obligation: the CAttachableItem detach,
     // or the parent stalker's CAttachmentOwner::net_Destroy hits a release-build

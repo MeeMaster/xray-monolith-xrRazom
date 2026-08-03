@@ -1844,6 +1844,63 @@ void xrr_tick_deferred_corpse_broadcast()
     }
 }
 
+// ── Deferred runtime-NPC inventory broadcast (host-side) ────────────────────
+// See the header note. Readiness is a SETTLE window, not a children count: a
+// fresh sim mint has its whole loadout generated over the first seconds of
+// life (its CSE children at net_Spawn are only the items created so far, so
+// "inventory covers the children" is true instantly and serializes a 3-item
+// snapshot of a 15-item NPC). Send once the inventory count has been stable
+// for the settle window; the deadline caps a loadout that trickles forever. A
+// snapshot sent at the deadline is partial but never destructive — the mirror
+// spawns empty, so the reconcile has nothing to release.
+static constexpr u32 NPC_SNAPSHOT_SETTLE_MS   = 600;
+static constexpr u32 NPC_SNAPSHOT_DEADLINE_MS = 3000;
+
+struct DeferredNpcSnapshot { u16 npc_id; u32 deadline; u32 last_count; u32 last_change; };
+static xr_vector<DeferredNpcSnapshot> s_deferred_npc_snapshots;
+
+void xrr_schedule_npc_snapshot(u16 npc_id)
+{
+    for (const auto& e : s_deferred_npc_snapshots)
+        if (e.npc_id == npc_id) return;
+    const u32 now = Device.dwTimeGlobal;
+    s_deferred_npc_snapshots.push_back({npc_id, now + NPC_SNAPSHOT_DEADLINE_MS, 0, now});
+}
+
+void xrr_tick_deferred_npc_snapshots()
+{
+    if (s_deferred_npc_snapshots.empty()) return;
+    if (!g_pGameLevel) return;
+    const u32 now = Device.dwTimeGlobal;
+
+    for (auto it = s_deferred_npc_snapshots.begin(); it != s_deferred_npc_snapshots.end(); )
+    {
+        CObject* obj = Level().Objects.net_Find(it->npc_id);
+        CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+        if (!owner || obj->getDestroy())
+        {
+            // Died or went offline before materializing; the corpse / re-online
+            // paths own it from here.
+            it = s_deferred_npc_snapshots.erase(it);
+            continue;
+        }
+
+        const u32 count = static_cast<u32>(owner->inventory().m_all.size());
+        if (count != it->last_count)
+        {
+            it->last_count  = count;
+            it->last_change = now;
+        }
+        const bool ready = now >= it->deadline
+            || (count > 0 && now - it->last_change >= NPC_SNAPSHOT_SETTLE_MS);
+        if (!ready) { ++it; continue; }
+
+        if (count > 0)
+            xrr_broadcast_container_snapshot(it->npc_id, XrrSnapKind::Npc, /*npc_full_list=*/true);
+        it = s_deferred_npc_snapshots.erase(it);
+    }
+}
+
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
 // TTL debounce, not a permanent latch: a permanent flag turned any missed
 // update (delta/push arriving while the peer's box was offline) into permanent
@@ -1863,7 +1920,7 @@ bool xrr_is_container_synced(u16 box_id)
     s_synced_containers.erase(it);
     return false;
 }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_pending_box_loot.clear(); s_snapshot_chunks.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_deferred_npc_snapshots.clear(); s_pending_box_loot.clear(); s_snapshot_chunks.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
@@ -2088,7 +2145,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         id, static_cast<u8>(kind), flags, total, chunks);
 }
 
-void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind)
+void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_list)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
@@ -2110,7 +2167,7 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind)
     for (const auto& p : pm->peers())
     {
         if (!pm->is_ready(p.netid)) { ++skipped; continue; }
-        xrr_send_container_snapshot(p.conn, kind, id);
+        xrr_send_container_snapshot(p.conn, kind, id, /*flags=*/0, npc_full_list);
         ++sent;
     }
     Msg("[xrRazom] broadcast_container_snapshot: id=%u kind=%u peers=%u skipped_joining=%u",
