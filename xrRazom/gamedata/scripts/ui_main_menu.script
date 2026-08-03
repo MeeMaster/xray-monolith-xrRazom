@@ -19,6 +19,21 @@ local function xrr_mcm_player_name()
     return ""
 end
 
+-- Last host address, persisted in axr_options.ltx — the store MCM uses, and one
+-- of the few readable at the cold-start menu. Empty = "remember" was unchecked.
+local XRR_IP_SECTION, XRR_IP_KEY = "xrrazom", "last_ip"
+
+local function xrr_saved_ip()
+    if not (axr_main and axr_main.config) then return "" end
+    return axr_main.config:r_value(XRR_IP_SECTION, XRR_IP_KEY, nil, "") or ""
+end
+
+local function xrr_store_ip(ip)
+    if not (axr_main and axr_main.config) then return end
+    axr_main.config:w_value(XRR_IP_SECTION, XRR_IP_KEY, ip)
+    axr_main.config:save()
+end
+
 class "main_menu" (CUIScriptWnd)
 INSTANCE = nil
 function main_menu:__init() super()
@@ -136,6 +151,11 @@ end
 
 function main_menu:OnButton_multiplayer_clicked()
     self.message_box:InitMessageBox("msg_box_xrr_direct_ip")
+    local ip = xrr_saved_ip()
+    if ip ~= "" then
+        self.message_box:SetHost(ip)
+        self.message_box:SetRemember(true)
+    end
     self.message_box:ShowDialog(true)
     self.mbox_mode = 4
 end
@@ -335,6 +355,8 @@ function main_menu:OnMsgYes()
         local input = self.message_box:GetHost()
         input = (input and input:match("^%s*(.-)%s*$")) or ""
         if input == "" then input = "127.0.0.1" end
+        -- GetHost() reformats "IP:PORT" as "IP/port=PORT" — store the typed form.
+        xrr_store_ip(self.message_box:GetRemember() and (input:gsub("/port=", ":")) or "")
         local gm = XrrNet()
         if not (gm:IsListening() or gm:IsConnected()) then  -- session-gated, same as Update
             gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++

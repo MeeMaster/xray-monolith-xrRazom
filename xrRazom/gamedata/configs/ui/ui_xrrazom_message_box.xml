@@ -30,6 +30,14 @@
 	        <text x="3" font="letterica16" vert_align="c"></text>
 	        <texture>ui_inGame2_edit_box_1</texture>
 	    </edit_password>
+	    <!-- x is 6 left of cap_host's 192: the checker sprite carries a transparent
+	         left margin, so the drawn box lands on the "Server IP:Port" text start. -->
+	    <check_remember x="186" y="68" width="28" height="23" stretch="1">
+	        <texture>ui_inGame2_checkbox</texture>
+	    </check_remember>
+	    <cap_remember x="224" y="68" width="200" height="23">
+	        <text font="letterica16" align="l" vert_align="c">ui_xrr_remember_ip</text>
+	    </cap_remember>
 	    <button_yes x="167" y="212" width="101" height="28" check_mode="0">
 	        <window_name>button_yes</window_name>
 	        <text font="letterica18">Btn_OK</text>

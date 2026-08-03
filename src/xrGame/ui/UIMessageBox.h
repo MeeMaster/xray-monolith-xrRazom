@@ -6,6 +6,7 @@
 
 class CUI3tButton;
 class CUIEditBox;
+class CUICheckButton;
 
 class CUIMessageBox : public CUIStatic
 {
@@ -35,7 +36,13 @@ public:
 	virtual void SetText(LPCSTR str);
 	virtual LPCSTR GetText();
 	LPCSTR GetHost();
+	void SetHost(LPCSTR text);
 	LPCSTR GetPassword();
+
+	// xrRazom: optional "remember address" check box of a direct_ip box —
+	// present only when the template declares a check_remember node.
+	bool GetRemember();
+	void SetRemember(bool value);
 	LPCSTR GetUserPassword();
 	void SetUserPasswordMode(bool);
 	void SetPasswordMode(bool);
@@ -64,6 +71,8 @@ protected:
 	CUIEditBox* m_UIEditPass;
 	CUIEditBox* m_UIEditUserPass;
 	CUIEditBox* m_UIEditURL;
+	CUITextWnd* m_UIStaticRemember;
+	CUICheckButton* m_UICheckRemember;
 
 	E_MESSAGEBOX_STYLE m_eMessageBoxStyle;
 DECLARE_SCRIPT_REGISTER_FUNCTION

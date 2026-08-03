@@ -6,6 +6,9 @@
 	<string id="ui_xrr_server_ip">
 		<text>Server IP:Port</text>
 	</string>
+	<string id="ui_xrr_remember_ip">
+		<text>Запам'ятати адресу</text>
+	</string>
 	<string id="ui_xrr_connecting">
 		<text>Підключення...</text>
 	</string>
