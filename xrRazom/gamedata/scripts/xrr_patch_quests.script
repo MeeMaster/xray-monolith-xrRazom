@@ -1710,8 +1710,18 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
         -- Expose the acting peer's conn so a handler can attribute the task it
         -- generates to its owner (the DRX cf-task redirect keys faction change on this).
         _G.xrr_quest_accept_conn = sender_conn
-        handler(npc_host_id)
+        -- Same window the give path below needs: the DRX handlers run the vanilla
+        -- generator plus trigger_job_func / trigger_fetch_func, which bail when the
+        -- host's actor isn't talking — leaving the peer holding a task the host never
+        -- got, or one whose target var was never written so it auto-fails on the first
+        -- check_task. pcall-guarded so a throw can't leak the window or the conn.
+        set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
+        local ok, err = pcall(handler, npc_host_id)
+        set_peer_dialog_npc(nil)
         _G.xrr_quest_accept_conn = nil
+        if not ok then
+            printf("![xrRazom][quest] OnQuestAccept story handler %s: %s", task_id, tostring(err))
+        end
         return
     end
 
