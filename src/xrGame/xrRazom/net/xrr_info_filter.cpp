@@ -102,6 +102,33 @@ namespace
         // Transient scene flag the trader intro scheme gives and clears rapidly;
         // synced it echoed ~10x/s and broke clicks and scrolling mid-dialog.
         "esc_skip_angry",
+
+        // ── Door-state toggles ───────────────────────────────────────────────
+        // Each is derived from its ph_door's LOCAL logic state: on_use gives it,
+        // an on_game_timer auto-close removes it (xr_logic re-executes elapsed
+        // condlist actions every tick). Door states diverge across machines, so
+        // synced copies fight at logic rate — jup_b41_inner_door_open ran at
+        // ~75 events/s with the talk window open. Read only by their own scheme
+        // files; each machine re-derives its copy from its own door.
+        "jup_b41_inner_door_open",
+        "jup_b41_outer_door_open",
+        "yan_smart_terrain_6_4_inner_door_open",
+        "yan_smart_terrain_6_4_outer_door_open",
+        "pri_a16_base_main_door_open",
+        "pri_a16_base_second_door_open",
+        "pri_a16_down_door_open",
+        "pri_a16_upper_door_open",
+
+        // ── Sidorovich greet/farewell VO latches ─────────────────────────────
+        // esc_2_12_stalker_trader.ltx arms and clears these from own-actor
+        // distance (on_actor_dist_le/ge_nvis, re-evaluated every tick) — same
+        // class as zat_b18_reset_memory. Two actors at different distances hold
+        // opposite values permanently, and Sidorovich is a dialog hub.
+        "esc_trader_hello_played",
+        "esc_trader_bye_played",
+        "esc_trader_hello_search_played",
+        "esc_trader_bye_search_played",
+        "esc_player_sleeps",
     };
 
     // Extension entries registered through block(). Separate from the table
