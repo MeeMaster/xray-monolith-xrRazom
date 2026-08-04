@@ -357,9 +357,6 @@ function apply()
         -- or it re-fires every tick for the session
         return true
     end
-    -- Per-character new-game bookkeeping — keep it off the wire so neither
-    -- machine mis-gates the other's new-game damage.
-    XrrNet():BlockInfoPortion("start_equippment_handled")
     -- Host-side eDeath spawns box loot; the peer's own DESTROYABLE_DESTROY handler
     -- also fires eDeath and would duplicate ammo (create_ammo isn't gated above).
     function xr_box.ph_item_box:spawn_items() end

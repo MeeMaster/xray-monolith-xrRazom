@@ -51,7 +51,7 @@ The player whose machine runs the full A-Life simulation. Also acts as a normal 
 ## I
 
 **info_portion**
-A named flag stored on the actor used by X-Ray's dialog/quest system to track story state (e.g. `"barrier_defense_zombie_finished"`). Can propagate across the network via `BlockInfoPortion`.
+A named flag stored on the actor used by X-Ray's dialog/quest system to track story state (e.g. `"barrier_defense_zombie_finished"`). Gives and disables replicate bidirectionally any↔any, except for names in the send filter (`net/xrr_info_filter.cpp`) — per-machine state that must never reach the wire. `XrrNet():BlockInfoPortion(name)` is the hook that adds to that filter, i.e. it *prevents* propagation.
 
 **INVALID_ID**
 The sentinel value `65535` used by X-Ray to mean "no object" or "not found." A known race condition exists where `GetLocalIDByServerID()` returns `65535` before the DLL's translation table is populated, silently treating it as a real ID.

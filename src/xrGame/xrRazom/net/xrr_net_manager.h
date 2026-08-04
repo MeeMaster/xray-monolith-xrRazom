@@ -140,18 +140,8 @@ public:
                           HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
     void rpc_info_portion_disabled(pcstr name,
                                    HSteamNetConnection originator = k_HSteamNetConnection_Invalid);
-    // True for transient "in-game UI is open/closed" info portions: the engine's
-    // ui_* namespace (ui_pda, ui_talk*, ui_inventory*, ui_trade*, ui_car_body*, ...,
-    // fired via InventoryUtilities::SendInfoToActor — vanilla reserves the whole
-    // prefix, see configs/gameplay/info_portions.xml) plus actor_menu.script's
-    // script-level window flags (inventory/trade/upgrade/body_search/dialog
-    // _wnd_open) which carry the same semantics without the prefix. All are
-    // purely LOCAL UI state, never quest/story state. Syncing them corrupts a
-    // peer's UI state, force-closes their open trade/mechanic/container windows,
-    // and each replicated toggle rebuilds the other player's open talk-dialog
-    // question list, eating in-flight option clicks — so all info-portion send
-    // paths (delta + join bulk) skip them.
-    static bool is_ui_state_info_portion(pcstr name);
+    // The names both refuse to put on the wire live in net/xrr_info_filter.h —
+    // one policy point, shared with the join bulk.
     // Single achievement delta.  originator: connection that sent the change
     // to us (or Invalid when locally originated).  On host: broadcasts to all
     // peers except originator.  On peer: sends to host.  Suppressed when
@@ -199,8 +189,6 @@ public:
     void rpc_player_item_pickup(pcstr section, float x, float y, float z,
                                 u32 shared_id);
     void request_entity_despawn(u16 se_id);
-    void block_info_portion(pcstr name);
-    bool is_blocked_info_portion(pcstr name) const;
 
     // ── Delta-inventory senders (ITEM_INTENT = 0x69, peer → host) ────────────
     // No-op on host and outside an active session.  XrrItemSnapshot is the
@@ -951,8 +939,6 @@ private:
     HSteamNetPollGroup  m_poll_group{ k_HSteamNetPollGroup_Invalid };
 
     u32                 m_pending_actor_shots{ 0 };  // local actor shells since last flush (ACTOR_SHOTS)
-
-    xr_vector<xr_string> m_blocked_info_portions;
 
     // ALIFE_ONLINE_BULK accumulator. State + send-path methods live in
     // xrr_online_bulk.h; the manager just owns the instance.

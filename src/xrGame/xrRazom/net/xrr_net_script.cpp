@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_net_health.h"         // xrr::nethealth::set_show (MCM toggle)
+#include "xrr_info_filter.h"        // BlockInfoPortion (mod extension hook)
 #include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
@@ -1038,6 +1039,11 @@ static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
 static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
 { xrr_set_client_alife_create_bypass(allow); }
 
+// Mod extension hook for the info-portion send filter. xrRazom's own names live
+// in the built-in table in xrr_info_filter.cpp, not here.
+static void lua_net_block_info_portion(XrrNetManager*, pcstr name)
+{ xrr::infofilter::block(name); }
+
 // ═══════════════════════════════════════════════════════════════════════
 
 // Engine-bridge: single luabind registration entry point so
@@ -1089,7 +1095,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetPendingError",          &XrrNetManager::set_pending_error)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
-            .def("BlockInfoPortion",         &XrrNetManager::block_info_portion)
+            .def("BlockInfoPortion",         &lua_net_block_info_portion)
             .def("SetClientCreateGate",      &lua_net_set_client_create_gate)
             .def("SetClientCreateBypass",    &lua_net_set_client_create_bypass)
             .def("PendingJoinFaction",       &XrrNetManager::pending_join_faction)

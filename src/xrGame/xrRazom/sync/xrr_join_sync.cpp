@@ -12,6 +12,7 @@
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "xrr_pstor_serialize.h"
@@ -55,19 +56,13 @@ void info_portions(HSteamNetConnection conn, u64 netid)
         alife->registry().get<CInfoPortionRegistry>().object(actor->ID);
     if (!portions || portions->empty()) return;
 
-    // Skip transient "ui_" UI-state portions (PDA/talk/inventory open flags) —
-    // never quest state, and carrying them to the joining peer would flip its
-    // fresh UI state. Same filter as the delta send paths (rpc_info_portion).
-    // Likewise honour the BlockInfoPortion list: host-local flags (e.g.
-    // barrier_defense_*) are coupled to host-only mdata state — leaking them
-    // through the join bulk steers vanilla scripts into nil-state derefs on
-    // the peer (tasks_defense MDATA fatal on join).
-    const XrrNetManager* mgr = XrrNetManager::get();
+    // Same filter as the delta send paths (rpc_info_portion): the join bulk is
+    // just a replay of every give the peer missed, so a name that must not
+    // cross the wire live must not cross it here either.
     xr_vector<const char*> names;
     names.reserve(portions->size());
     for (const auto& p : *portions)
-        if (!XrrNetManager::is_ui_state_info_portion(p.c_str()) &&
-            !(mgr && mgr->is_blocked_info_portion(p.c_str())))
+        if (!xrr::infofilter::is_local(p.c_str()))
             names.push_back(p.c_str());
     if (names.empty()) return;
 

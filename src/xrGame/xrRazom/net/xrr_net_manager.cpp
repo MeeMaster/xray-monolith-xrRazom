@@ -1229,24 +1229,6 @@ void XrrNetManager::tick()
     if (L) update(L);
 }
 
-// ── block_info_portion (host-only guard, no wire message) ─────────────────────
-
-void XrrNetManager::block_info_portion(pcstr name)
-{
-    // Callers register from on_game_start, which re-fires on every load in the
-    // same process — dedup so the list doesn't grow unboundedly.
-    if (is_blocked_info_portion(name)) return;
-    m_blocked_info_portions.emplace_back(name);
-}
-
-bool XrrNetManager::is_blocked_info_portion(pcstr name) const
-{
-    for (const auto& b : m_blocked_info_portions)
-        if (b == name) return true;
-    return false;
-}
-
-
 // ── Player dummy NPC management ───────────────────────────────────────────────
 
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
@@ -1704,7 +1686,6 @@ void XrrNetManager::end_session()
     // Player dummy tracking — wipe host↔client ID maps.
     clear_player_dummy_maps();
     m_npc_inv_queue.clear();
-    m_blocked_info_portions.clear();
     m_item_condition_sent.clear();  // condition-mutate rate cap — item ids are session-scoped
 
     {

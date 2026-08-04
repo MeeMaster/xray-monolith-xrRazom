@@ -256,33 +256,6 @@ function on_game_start()
     -- [HOOK 1b-currency] Rebrand the money suffix
     xrr_patch_currency.apply()
 
-    -- [HOOK 1a-localinfo] Per-machine info portions — never sync. Registered on
-    -- BOTH sides (send-side filter): each name is local state, and replicated
-    -- gives/disables rebuild the other player's open talk-dialog question list
-    -- (eating in-flight option clicks) or leak phantom state. Audit 2026-07-22;
-    -- log-verified: actor_is_sleeping echoed host<->peer at ~30 events/s during
-    -- coordinated sleep (each side's wake-clear stomped the other's sleep-set).
-    local XRR_LOCAL_INFOS = {
-        -- sleep / physical state (echo storm above; sim_squad_scripted and
-        -- _g_patches gate on these, so phantom copies corrupt the other machine)
-        "actor_is_sleeping", "sleep_active", "tutorial_sleep",
-        -- forced-sleep bookkeeping: actor_status_thirst/sleep pulse give+disable
-        -- every update tick while the player sits at critical depletion
-        "force_slp", "force_slp2",
-        -- re-derived ~1x/s from each machine's OWN actor distance
-        -- (tasks_anomaly_scanner); synced, the two machines fight over it
-        "jup_b32_scanner_can_place",
-        -- per-machine one-shot latches (achievement pacing, new-game fade,
-        -- ironman save state, local difficulty-slider markers, autosave guard)
-        "tourist_achievement_delay", "new_game_into_the_world",
-        "ironman_flag_off", "ironman_flag_died",
-        "diff_gameplay_flag_change", "diff_economy_flag_change",
-        "jup_a10_avtosave",
-    }
-    for _, name in ipairs(XRR_LOCAL_INFOS) do
-        XrrNet():BlockInfoPortion(name)
-    end
-
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then

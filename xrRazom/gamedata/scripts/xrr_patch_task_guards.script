@@ -27,9 +27,10 @@ local HOST_ONLY = {
         validate_smart_control_task      = false,
         mutants_in_map_ge                = false,
         recover_mutant_data_precondition = false,
-        -- barrier_defense (tasks_defense.script) condlists are host-owned. The six
-        -- barrier_defense_* info portions are BlockInfoPortion'd (xrr_patch_quests),
-        -- so the host's +*_first_spawn latch never reaches the peer — the peer's
+        -- barrier_defense (tasks_defense.script) condlists are host-owned. The
+        -- barrier_defense_*_first_spawn / _announced info portions are in the
+        -- info-portion send filter (net/xrr_info_filter.cpp), so the host's
+        -- +*_first_spawn latch never reaches the peer — the peer's
         -- -*_first_spawn gate stays open and it runs the whole chain itself.
         -- all_attackers_dead reads MDATA[tid].attackers, which only the *_start dialog
         -- populates (host-side). On the peer MDATA is the stub seeded by
@@ -358,9 +359,9 @@ end
 -- the task state are all host-owned, and running it locally would both diverge and
 -- double-pay once the QUEST_REWARD broadcast arrives. Uses the established pseudo-id
 -- route (xrr_story_quest_handlers + SendQuestAccept) from xrr_patch_quest_story_dialogs.
--- Requires barrier_defense_*_finished to reach the peer at all, so those two are no
--- longer BlockInfoPortion'd in xrr_patch_quests (_announced / _first_spawn still are —
--- they are genuinely per-machine).
+-- Requires barrier_defense_*_finished to reach the peer at all, so those two are kept
+-- out of the info-portion send filter (net/xrr_info_filter.cpp) — _announced and
+-- _first_spawn are in it, being genuinely per-machine.
 --
 -- Host side registers the fixed half of the payout as a pending reward, which
 -- xrr_quest_reward.broadcast drains into the QUEST_REWARD every peer already handles.

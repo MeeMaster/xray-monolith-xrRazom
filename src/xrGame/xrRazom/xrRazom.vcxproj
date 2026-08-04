@@ -290,6 +290,7 @@
     <ClInclude Include="core\xrr_id_space.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
     <!-- net/ -->
+    <ClCompile Include="net\xrr_info_filter.cpp" />
     <ClCompile Include="net\xrr_net_handshake.cpp" />
     <ClCompile Include="net\xrr_net_health.cpp" />
     <ClCompile Include="net\xrr_net_init.cpp" />
@@ -311,6 +312,7 @@
     <ClCompile Include="net\xrr_net_sockets.cpp" />
     <ClCompile Include="net\xrr_steam.cpp" />
     <ClCompile Include="net\xrr_transport.cpp" />
+    <ClInclude Include="net\xrr_info_filter.h" />
     <ClInclude Include="net\xrr_net_handshake.h" />
     <ClInclude Include="net\xrr_net_health.h" />
     <ClInclude Include="net\xrr_net_init.h" />

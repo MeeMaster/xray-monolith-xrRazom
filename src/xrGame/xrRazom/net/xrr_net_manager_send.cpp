@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../sync/xrr_join_sync.h"
@@ -899,26 +900,6 @@ void XrrNetManager::rpc_weather_changed(bool changed)
     send_rpc_all(XrrMsgType::WEATHER_SYNC, w.buf);
 }
 
-// Transient "UI window open/closed" info portions the engine fires on every
-// PDA/talk/inventory/trade/car-body open+close. Vanilla reserves the entire
-// "ui_" info-portion namespace for these (configs/gameplay/info_portions.xml).
-// actor_menu.script fires an equivalent script-level family WITHOUT the ui_
-// prefix on every actor-menu mode change, so those five are matched by name.
-// All of them are local UI state — never synced: replicated, they poke the
-// other player's open talk window on every toggle (NeedUpdateQuestions rebuild
-// eats in-flight option clicks) and leak phantom window state into
-// actor_menu.inventory_opened() on the other machine.
-bool XrrNetManager::is_ui_state_info_portion(pcstr name)
-{
-    if (!name) return false;
-    if (name[0] == 'u' && name[1] == 'i' && name[2] == '_') return true;
-    return 0 == xr_strcmp(name, "inventory_wnd_open") ||
-           0 == xr_strcmp(name, "trade_wnd_open")     ||
-           0 == xr_strcmp(name, "upgrade_wnd_open")   ||
-           0 == xr_strcmp(name, "body_search_wnd_open") ||
-           0 == xr_strcmp(name, "dialog_wnd_open");
-}
-
 // True when the PEER is applying a condlist section that runs a host-only spawn
 // effect (create_squad, …) whose section also sets a self-latch +info. The
 // story-effects layer raises _G.xrr_suppress_condlist_info_sync the moment such an
@@ -1020,8 +1001,7 @@ void XrrNetManager::rpc_info_portion(pcstr name, HSteamNetConnection originator)
 {
     if (m_applying_remote_info_portion) return;  // reflexive guard
     if (!name || !*name) return;
-    if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
-    if (is_blocked_info_portion(name)) return;
+    if (xrr::infofilter::is_local(name)) return;  // per-machine state, never sync
     if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     if (originator == k_HSteamNetConnection_Invalid)  // locally originated (not host relay)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/false);
@@ -1035,8 +1015,7 @@ void XrrNetManager::rpc_info_portion_disabled(pcstr name, HSteamNetConnection or
 {
     if (m_applying_remote_info_portion) return;
     if (!name || !*name) return;
-    if (is_ui_state_info_portion(name)) return;  // local UI state, never sync
-    if (is_blocked_info_portion(name)) return;
+    if (xrr::infofilter::is_local(name)) return;  // per-machine state, never sync
     if (!is_host() && xrr_peer_suppress_condlist_info()) return;  // host re-derives + sets this latch itself
     if (originator == k_HSteamNetConnection_Invalid)  // locally originated (not host relay)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/true);
