@@ -66,6 +66,25 @@ local function set_peer_dialog_npc(entry)
     XrrAlife():SetPeerDialogActive(entry ~= nil)
 end
 
+-- The same window makes db.actor:is_talking() report true, and the vanilla news
+-- helpers branch on it to post an iconed message into the talk menu instead of a
+-- PDA pop. The host has no talk menu open — the engine silently drops an iconed
+-- talk message when the menu isn't shown, so the notice is lost while the task is
+-- still given. Close the window for the duration of the call so those helpers take
+-- their give_game_news branch.
+local function without_dialog_sham(fn, ...)
+    if not temp_npc_entry then return fn(...) end
+    local saved = temp_npc_entry
+    set_peer_dialog_npc(nil)
+    local ok, r = pcall(fn, ...)
+    set_peer_dialog_npc(saved)
+    if not ok then
+        printf("![xrRazom][quest] news helper error: %s", tostring(r))
+        return nil
+    end
+    return r
+end
+
 -- Story-quest pseudo-id dispatch table: modules register peer→host delegation
 -- handlers (e.g. __drx_sl); consumed by OnQuestAccept. Lazy so apply order doesn't matter.
 _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
@@ -1510,9 +1529,22 @@ function apply()
         -- that would double-notify the peer.
         local mgr = XrrNet()
         if mgr then mgr:SetNewsBroadcast(false) end
-        _orig_nm_send_task(actor, type, tsk)
+        without_dialog_sham(_orig_nm_send_task, actor, type, tsk)
         if mgr then mgr:SetNewsBroadcast(true) end
     end
+
+    -- The other three is_talking()-branching news helpers reachable from a task's
+    -- on_init / reward while the host services a peer's dialog (stash coords, fetch
+    -- item hand-over, on-accept payout).
+    for _, name in ipairs({ "send_treasure", "relocate_item", "relocate_money" }) do
+        local orig = news_manager[name]
+        if type(orig) == "function" then
+            news_manager[name] = function(...) return without_dialog_sham(orig, ...) end
+        else
+            log("[xrRazom][quest] INSTALL WARNING: news_manager." .. name .. " missing")
+        end
+    end
+
     local _orig_set_fade_msg = actor_menu.set_fade_msg
     actor_menu.set_fade_msg = function(...)
         if _G.xrr_restoring_tasks then return end
