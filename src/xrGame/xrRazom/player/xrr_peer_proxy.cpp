@@ -323,6 +323,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         u8    active_slot = 0;
         pcstr visual_name = "";
         pcstr char_name   = "";
+        pcstr community   = "";
         u8    body_state = 0, mental_state = 0, movement_type = 0, flags = 0;
         u8    planner_state  = PLANNER_NPC;
         u8    invulnerable   = mon->invulnerable() ? 1 : 0;
@@ -341,6 +342,9 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                 weapon_sec = item->object().cNameSect().c_str();
             active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
             visual_name = o->cNameVisual().c_str();
+            // LIVE community, not the section profile — a story faction swap
+            // (agent-rescue join) must survive into the joiner's mirror.
+            community   = *st->CharacterInfo().Community().id();
 
             if (const CALifeSimulator* alife = ai().get_alife())
             {
@@ -365,7 +369,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  body_state, mental_state, movement_type, flags, planner_state,
-                                 invulnerable);
+                                 invulnerable, /*owner_netid*/0, community);
         ++bulk_count;
     }
 

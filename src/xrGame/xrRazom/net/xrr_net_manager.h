@@ -364,7 +364,7 @@ public:
                                  pcstr visual_name, pcstr character_name,
                                  u8 body_state, u8 mental_state, u8 movement_type,
                                  u8 flags, u8 planner_state, u8 invulnerable = 0,
-                                 u64 owner_netid = 0);
+                                 u64 owner_netid = 0, pcstr community = "");
     void rpc_entity_released(u32 host_id);
     // Host → all peers (UNGATED — reaches a peer still mid-rejoin): an a-life
     // entity went OFFLINE on host. Peer drops its mirror (or cancels a queued

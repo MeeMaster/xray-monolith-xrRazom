@@ -1105,6 +1105,10 @@ void CScriptGameObject::SetCharacterCommunity(LPCSTR comm, int squad, int group)
 	}
 	pInventoryOwner->SetCommunity(community.index());
 	entity->ChangeTeam(community.team(), squad, group);
+
+	// xrRazom: mirror a host-run stalker's mid-session faction swap on peers
+	// (no-op solo / on peers / for non-stalkers).
+	xrr_on_npc_community_change(object().ID(), comm);
 }
 
 LPCSTR CScriptGameObject::sound_voice_prefix() const

@@ -48,7 +48,7 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
                                              pcstr visual_name, pcstr character_name,
                                              u8 body_state, u8 mental_state, u8 movement_type,
                                              u8 flags, u8 planner_state, u8 invulnerable,
-                                             u64 owner_netid)
+                                             u64 owner_netid, pcstr community)
 {
     XrrWriter w;
     w.w_u32(host_id);
@@ -71,6 +71,8 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u8(invulnerable);
     // Owner netid — non-zero only for player-dummy entries (planner_state == 254).
     w.w_u64(owner_netid);
+    // Live community for stalker NPCs ("" elsewhere) — see OnlineBulkAccumulator.
+    w.w_str(community);
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
@@ -373,6 +375,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     u8      active_slot = 0;
     pcstr   visual_name = "";
     pcstr   char_name   = "";
+    pcstr   community   = "";
 
     u8 flags = 0;
 
@@ -382,6 +385,9 @@ void xrr_on_object_net_spawn(CGameObject* obj)
             weapon_sec = item->object().cNameSect().c_str();
         active_slot = static_cast<u8>(stalker->inventory().GetActiveSlot());
         visual_name = obj->cNameVisual().c_str();
+        // LIVE community, not the section profile — a story faction swap
+        // (agent-rescue join) must survive into the mirror.
+        community   = *stalker->CharacterInfo().Community().id();
 
         if (const CALifeSimulator* alife = ai().get_alife())
         {
@@ -413,7 +419,8 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
-                                 flags, /*planner_state*/0);
+                                 flags, /*planner_state*/0, /*invulnerable*/0,
+                                 /*owner_netid*/0, community);
 
     // Runtime mirrors got no inventory while alive: EmitJoinSync phase 2 covers
     // only NPCs online at join. Schedule the same kind=Npc full-list snapshot for

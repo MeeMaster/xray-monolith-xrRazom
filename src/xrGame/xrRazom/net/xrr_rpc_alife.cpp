@@ -45,6 +45,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
     e.planner_state = rd.r_u8();
     e.invulnerable  = rd.r_u8();
     e.owner_netid   = rd.r_u64();
+    XrrStrView comm = rd.r_str();  e.community.assign(comm.ptr, comm.len);
 }
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
@@ -56,6 +57,7 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_str(); rd.r_str();
     rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
     rd.r_u64();
+    rd.r_str();   // community
 }
 
 // Shared mirror teardown for the two host-authoritative despawn edges:

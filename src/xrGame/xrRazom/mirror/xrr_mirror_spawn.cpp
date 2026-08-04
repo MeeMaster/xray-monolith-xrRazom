@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
 #include "../sync/xrr_entity_release.h"
+#include "character_community.h"       // live-community seed on mirror CSE
 #include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -186,6 +187,27 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 {
                     trader->m_character_name_str = entry.char_name;
                     trader->m_character_name     = TranslateName(entry.char_name.c_str());
+                }
+            }
+
+            // Seed the host's LIVE community when provided (stalker NPC entries):
+            // the mirror otherwise gets the section-profile community, which goes
+            // stale the moment the host changes an NPC's faction (agent-rescue
+            // join — the spy stayed enemy-tinted on peers). Same pre-net_Spawn CSE
+            // seeding as xrr_seed_cse_community, with the NPC's bare community;
+            // CharacterInfo().Init only falls back to the profile when the index
+            // is unset. Player-dummy entries arrive with "" — DISGUISE_MIRROR
+            // owns their community.
+            if (!entry.community.empty())
+            {
+                CHARACTER_COMMUNITY community;
+                community.set(entry.community.c_str());
+                if (community.index() >= 0)
+                {
+                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                        trader->m_community_index = community.index();
+                    if (auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                        creature->s_team = community.team();
                 }
             }
 

@@ -46,7 +46,7 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
                                        pcstr visual_name, pcstr character_name,
                                        u8 body_state, u8 mental_state, u8 movement_type,
                                        u8 flags, u8 planner_state, u8 invulnerable,
-                                       u64 owner_netid)
+                                       u64 owner_netid, pcstr community)
 {
     m_writer.w_u32(host_id);
     m_writer.w_str(section);
@@ -71,6 +71,9 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
     // Owner netid — non-zero only for player-dummy entries (planner_state == 254).
     // Used by drain_pending_mirror_spawns to register the dummy under the right peer.
     m_writer.w_u64(owner_netid);
+    // Live community for stalker NPCs ("" elsewhere): the section profile goes
+    // stale the moment the host changes an NPC's faction (agent-rescue join).
+    m_writer.w_str(community);
     ++m_count;
 
     // Mid-accumulation flush when chunk threshold reached

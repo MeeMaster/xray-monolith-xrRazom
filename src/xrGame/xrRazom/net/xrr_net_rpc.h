@@ -1100,6 +1100,17 @@ enum class XrrMsgType : u8
     //     1 = single delta: u8 from, u8 to, s32 value — broadcast from the
     //         RELATION_REGISTRY::SetCommunityRelation hook on host-side change.
     COMMUNITY_RELATIONS   = 0xAD,
+
+    // NPC_COMMUNITY_CHANGE — host → peers, reliable. A host-run stalker's
+    //   community changed mid-session (CScriptGameObject::SetCharacterCommunity —
+    //   agent-rescue join, story faction swaps). Mirror spawns carry the live
+    //   community, but an already-spawned mirror would keep the old faction —
+    //   the rescued spy stayed enemy-tinted on every peer. Receiver applies the
+    //   swap to its live mirror + the mirror CSE (so a distance-offline
+    //   re-online keeps it). Paired host-side with a goodwill re-push for the
+    //   NPC (the same scripts set_relation toward the actor in the same breath).
+    //   Payload: u16 npc_id, str bare_community.
+    NPC_COMMUNITY_CHANGE  = 0xAE,
 };
 
 // Reason byte for ITEM_REMOVE.

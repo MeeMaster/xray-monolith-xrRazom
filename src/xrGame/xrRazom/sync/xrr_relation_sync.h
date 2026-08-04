@@ -26,6 +26,10 @@ void xrr_send_npc_goodwill_on_online(u16 npc_id);
 void xrr_send_community_relations_snapshot(u64 peer_netid);
 void xrr_handle_community_relations(XrrReader& rd);
 
+// NPC_COMMUNITY_CHANGE (peer-side): apply a host NPC's mid-session community
+// swap onto the local mirror + its CSE (see xrr_net_rpc.h).
+void xrr_handle_npc_community_change(XrrReader& rd);
+
 // Host-side: capture a proxy's per-actor community-goodwill overlay + NPCs' personal
 // goodwill toward it into PeerPlayerData (on release / save), and re-apply it onto a
 // freshly-spawned proxy id (on spawn). Rank/rep are NOT snapshotted here — PEER_PROGRESS

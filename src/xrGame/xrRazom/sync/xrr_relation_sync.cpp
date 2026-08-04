@@ -485,6 +485,72 @@ void xrr_handle_community_relations(XrrReader& rd)
     }
 }
 
+// ── NPC_COMMUNITY_CHANGE: mid-session NPC faction swap → peer mirrors ────────
+
+// Bridge hook — see xrr_engine_bridge.h.
+void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!bare_community || !bare_community[0]) return;
+    if (mgr->is_player_dummy_local(npc_id)) return;   // disguise channel owns proxies
+    if (!g_pGameLevel) return;
+    if (!smart_cast<CAI_Stalker*>(Level().Objects.net_Find(npc_id))) return;  // excludes the actor too
+
+    XrrWriter w;
+    w.w_u16(npc_id);
+    w.w_str(bare_community);
+    mgr->send_rpc_all(XrrMsgType::NPC_COMMUNITY_CHANGE, w.buf);
+    Msg("[xrRazom] npc community change: id=%u -> %s", npc_id, bare_community);
+
+    // The scripts that swap a community pair it with set_relation toward the
+    // actor (agent-rescue join) — refresh the proxies' inherited view too.
+    xrr_send_npc_goodwill_on_online(npc_id);
+}
+
+void xrr_handle_npc_community_change(XrrReader& rd)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;   // host → peer only
+
+    const u16  npc_id = rd.r_u16();
+    XrrStrView comm   = rd.r_str();
+    const xr_string bare(comm.ptr, comm.len);
+    if (bare.empty()) return;
+
+    // Unknown here (peer on another level / never mirrored): nothing to update —
+    // a future mirror spawn carries the live community in its spawn entry.
+    if (!mgr->mirrors().is_mirror_or_corpse(npc_id)) return;
+
+    CHARACTER_COMMUNITY community;
+    community.set(bare.c_str());
+    if (community.index() < 0) return;
+
+    // Live mirror: the same apply SetCharacterCommunity does (community + team).
+    if (g_pGameLevel)
+    {
+        CObject*         obj  = Level().Objects.net_Find(npc_id);
+        CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj);
+        CEntity*         ent  = smart_cast<CEntity*>(obj);
+        if (iown && ent)
+        {
+            iown->SetCommunity(community.index());
+            ent->ChangeTeam(community.team(), ent->g_Squad(), ent->g_Group());
+        }
+    }
+
+    // Mirror CSE (kept across distance-offline): seed so a re-online keeps it.
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        CSE_Abstract* se = alife->objects().object(npc_id, true);
+        if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+            trader->m_community_index = community.index();
+        if (auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+            creature->s_team = community.team();
+    }
+    Msg("[xrRazom] npc community change applied: id=%u -> %s", npc_id, bare.c_str());
+}
+
 // ── Peer-side: apply community goodwill to local actor ───────────────────────
 // Goodwill only — rank/rep are owned by PEER_PROGRESS (peer-authored), so this
 // can no longer clobber the dozen local rank/rep sources the host never sees.

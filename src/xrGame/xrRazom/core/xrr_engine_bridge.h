@@ -59,6 +59,14 @@ void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill
 // no-op on peers (which reach here applying the sync — no echo) and solo.
 void xrr_on_community_relation_set(int from, int to, int goodwill);
 
+// Called from CScriptGameObject::SetCharacterCommunity after the swap is applied.
+// On the host with peers, broadcasts NPC_COMMUNITY_CHANGE for stalker NPCs — an
+// already-spawned mirror keeps its spawn-time community otherwise (the rescued
+// agent-quest spy stayed enemy-tinted on every peer) — and re-pushes the NPC's
+// personal goodwill. No-op solo / on peers / for player dummies (disguise channel
+// owns those) / non-stalkers (the actor's own swaps flow through disguise sync).
+void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community);
+
 // Returns true when the given local entity id is a peer-side mirror CORPSE (a
 // mirror NPC that has died — no longer xrr_is_mirror_npc, but still in the corpse set).
 // Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
