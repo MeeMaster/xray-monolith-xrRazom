@@ -10,6 +10,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
+#include "xrr_relation_sync.h"     // xrr_send_npc_goodwill_on_online (crosshair parity)
 #include "xrr_wounded.h"           // wounded cleanup on local-actor death
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -419,7 +420,13 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // this one — the drain broadcasts once its items materialize (they are not
     // online inside this net_Spawn).
     if (smart_cast<CAI_Stalker*>(obj))
+    {
         xrr_schedule_npc_snapshot(host_id);
+        // Same coverage gap for relations: the proxy-spawn RELATION_SYNC walked
+        // only then-online stalkers, so push this one's npc→proxy goodwill now —
+        // the peer's crosshair over the fresh mirror matches the host's attitude.
+        xrr_send_npc_goodwill_on_online(host_id);
+    }
 }
 
 // ── Engine bridge: a-life entity switched offline (host) ─────────────────────

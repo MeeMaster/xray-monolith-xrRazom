@@ -459,6 +459,11 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
     const u32 proxy_host_id    = static_cast<u32>(target_local_id);
     const u32 attacker_host_id = hit.who ? static_cast<u32>(hit.who->ID()) : 0u;
 
+    // [rel-dbg] an NPC shooting a proxy is the symptom under investigation — log
+    // the attitude the attacker holds toward it (throttled per pair inside).
+    if (attacker_host_id != 0)
+        xrr_debug_log_npc_attitude(static_cast<u16>(attacker_host_id), target_local_id);
+
     mgr->relay_npc_hit_to_peer(attacker_host_id, proxy_host_id,
                                 hit.power, hit.dir,
                                 hit.boneID, static_cast<u8>(hit.hit_type),

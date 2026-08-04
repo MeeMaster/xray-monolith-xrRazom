@@ -1086,6 +1086,20 @@ enum class XrrMsgType : u8
     //   Payload: u8 kind (XrrMoneyTransferKind), u64 sender_netid (0 = host),
     //   u64 target_netid (0 or host snetid = host), str sender_nick, u32 amount.
     MONEY_TRANSFER        = 0xAC,
+
+    // --- Faction-relations matrix sync ---
+
+    // COMMUNITY_RELATIONS — host → peer, reliable. The c2c matrix
+    //   (communities_relations) is runtime-mutable — quests / goodwill thresholds
+    //   call set_community_relation over a playthrough — and it feeds every
+    //   relation evaluation. A joining peer starts from ltx defaults, so its
+    //   crosshair math diverges from host behaviour (host-neutral loners showed
+    //   red to a merc peer). Leading sub-action byte:
+    //     0 = full snapshot: u8 n, then n×n s32 row-major — sent per peer at
+    //         proxy spawn, ahead of RELATION_SYNC on the same reliable stream;
+    //     1 = single delta: u8 from, u8 to, s32 value — broadcast from the
+    //         RELATION_REGISTRY::SetCommunityRelation hook on host-side change.
+    COMMUNITY_RELATIONS   = 0xAD,
 };
 
 // Reason byte for ITEM_REMOVE.

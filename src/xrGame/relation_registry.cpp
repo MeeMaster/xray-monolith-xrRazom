@@ -168,6 +168,8 @@ void RELATION_REGISTRY::SetGoodwill(u16 from, u16 to, CHARACTER_GOODWILL goodwil
 	static Ivector2 gw_limits = pSettings->r_ivector2(ACTIONS_POINTS_SECT, "personal_goodwill_limits");
 	clamp(goodwill, gw_limits.x, gw_limits.y);
 
+	xrr_debug_goodwill_write(from, to, goodwill, "SetGoodwill"); // xrRazom: log-only trace
+
 	relation_data.personal[to].SetGoodwill(goodwill);
 }
 
@@ -187,6 +189,10 @@ void RELATION_REGISTRY::ForceSetGoodwill(u16 from, u16 to, CHARACTER_GOODWILL go
 	CHARACTER_GOODWILL community_to_obj_goodwill = GetCommunityGoodwill(from_obj->Community(), to);
 	CHARACTER_GOODWILL community_to_community_goodwill = GetCommunityRelation(
 		from_obj->Community(), to_obj->Community());
+
+	// xrRazom: log-only trace (stored value, so the no-op dedup works)
+	xrr_debug_goodwill_write(from, to, goodwill - community_to_obj_goodwill - community_to_community_goodwill,
+	                         "ForceSetGoodwill");
 
 	relation_data.personal[to].SetGoodwill(goodwill - community_to_obj_goodwill - community_to_community_goodwill);
 }
@@ -223,6 +229,9 @@ void RELATION_REGISTRY::SetCommunityGoodwill(CHARACTER_COMMUNITY_INDEX from_comm
 	static Ivector2 gw_limits = pSettings->r_ivector2(ACTIONS_POINTS_SECT, "community_goodwill_limits");
 	clamp(goodwill, gw_limits.x, gw_limits.y);
 	RELATION_DATA& relation_data = relation_registry().registry().objects(to_character);
+
+	xrr_debug_community_goodwill_write(from_community, to_character, goodwill,
+	                                   "SetCommunityGoodwill"); // xrRazom: log-only trace
 
 	relation_data.communities[from_community].SetGoodwill(goodwill);
 }
@@ -264,5 +273,6 @@ CHARACTER_GOODWILL RELATION_REGISTRY::GetReputationRelation(CHARACTER_REPUTATION
 void RELATION_REGISTRY::SetCommunityRelation(CHARACTER_COMMUNITY_INDEX index1, CHARACTER_COMMUNITY_INDEX index2,
                                              CHARACTER_GOODWILL goodwill)
 {
+	xrr_on_community_relation_set(index1, index2, goodwill); // xrRazom: replicate to peers (no-op solo)
 	CHARACTER_COMMUNITY::set_relation(index1, index2, goodwill);
 }

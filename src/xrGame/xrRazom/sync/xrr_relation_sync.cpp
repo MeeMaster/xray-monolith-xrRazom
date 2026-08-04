@@ -140,6 +140,92 @@ void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
         new_proxy_id, pd.relation_community.size(), restored, pd.relation_personal.size());
 }
 
+// ── [rel-dbg] host-side relation diagnostics ─────────────────────────────────
+
+static bool rel_dbg_active(XrrNetManager*& mgr)
+{
+    mgr = XrrNetManager::get();
+    return mgr && mgr->is_host() && mgr->is_session_active();
+}
+
+void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id)
+{
+    XrrNetManager* mgr;
+    if (!rel_dbg_active(mgr)) return;
+
+    // Once per (npc, proxy) per 30 s — an attacking NPC lands hits continuously.
+    static xr_map<u32, u32> s_last;
+    const u32 key = (u32(npc_id) << 16) | proxy_id;
+    const u32 now = Device.dwTimeGlobal;
+    auto lit = s_last.find(key);
+    if (lit != s_last.end() && now - lit->second < 30000) return;
+    s_last[key] = now;
+
+    CInventoryOwner* npc_io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(npc_id));
+    CInventoryOwner* prx_io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(proxy_id));
+    if (!npc_io || !prx_io) return;
+
+    const int personal = RELATION_REGISTRY().GetGoodwill(npc_id, proxy_id); // incl. actor-inherit fallback
+    bool explicit_entry = false;
+    if (const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(npc_id))
+        explicit_entry = rel->personal.find(proxy_id) != rel->personal.end();
+
+    const int comm_gw  = RELATION_REGISTRY().GetCommunityGoodwill(npc_io->Community(), proxy_id);
+    const int c2c      = RELATION_REGISTRY().GetCommunityRelation(npc_io->Community(), prx_io->Community());
+    const int attitude = RELATION_REGISTRY().GetAttitude(npc_io, prx_io);
+
+    Msg("[xrRazom][rel-dbg] npc %u (%s '%s') -> proxy %u (%s): attitude=%d "
+        "[personal=%d(%s) commGW=%d c2c=%d rank+rep=%d]",
+        npc_id, npc_io->CharacterInfo().Community().id().c_str(), npc_io->Name(),
+        proxy_id, prx_io->CharacterInfo().Community().id().c_str(),
+        attitude, personal, explicit_entry ? "explicit" : "fallback",
+        comm_gw, c2c, attitude - personal - comm_gw - c2c);
+}
+
+void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src)
+{
+    XrrNetManager* mgr;
+    if (!rel_dbg_active(mgr)) return;
+
+    // Writes toward a proxy (any value), plus NEGATIVE writes toward the actor —
+    // the proxy fallback inherits actor entries raw, so a negative actor entry
+    // (typically a ForceSetGoodwill offset) is a future proxy-hostility source.
+    const bool to_dummy = mgr->is_player_dummy_local(to);
+    bool neg_to_actor = false;
+    if (!to_dummy && goodwill < 0)
+    {
+        CActor* a = Actor();
+        neg_to_actor = a && a->ID() == to;
+    }
+    if (!to_dummy && !neg_to_actor) return;
+
+    // Skip no-op rewrites (the disguise evaluator re-pins ally goodwill ~4 Hz).
+    if (const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(from))
+    {
+        auto it = rel->personal.find(to);
+        if (it != rel->personal.end() && it->second.Goodwill() == goodwill) return;
+    }
+    Msg("[xrRazom][rel-dbg] %s: %u -> %s %u gw=%d",
+        src, from, to_dummy ? "proxy" : "actor", to, goodwill);
+}
+
+void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill, const char* src)
+{
+    XrrNetManager* mgr;
+    if (!rel_dbg_active(mgr)) return;
+    if (!mgr->is_player_dummy_local(to)) return;
+
+    if (const RELATION_DATA* rel =
+            RELATION_REGISTRY::relation_registry().registry().objects_ptr(to))
+    {
+        auto it = rel->communities.find(static_cast<CHARACTER_COMMUNITY_INDEX>(from_community));
+        if (it != rel->communities.end() && it->second.Goodwill() == goodwill) return;
+    }
+    Msg("[xrRazom][rel-dbg] %s: community %d -> proxy %u gw=%d", src, from_community, to, goodwill);
+}
+
 // ── Personal-goodwill fallback: a proxy inherits the actor's quest relations ──
 // Bridge function, called from RELATION_REGISTRY::GetGoodwill when no explicit
 // from→to personal entry exists (see xrr_engine_bridge.h for the full rationale).
@@ -159,7 +245,47 @@ bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill)
     auto it = rel->personal.find(actor->ID());
     if (it == rel->personal.end()) return false;
 
-    goodwill = it->second.Goodwill();
+    int gw = it->second.Goodwill();
+
+    // Rebase the inherited entry for the proxy. Actor entries are routinely
+    // ForceSetGoodwill OFFSETS (squad_descr `relationship`, quest force-sets):
+    // the stored number bakes in −commGW(npc_comm→actor) −c2c(npc_comm→actor_comm)
+    // so the attitude SUM lands on the intended relation for the ACTOR. Handing it
+    // to the proxy raw re-sums it against the proxy's own (smaller) overlay and can
+    // cross the enemy threshold — a merc host at the +3000 killer-overlay cap made
+    // the Pripyat merc base (`relationship = friend`, stored −3300) read its own
+    // merc peer as enemy.
+    //
+    // Only the community-GOODWILL term is swapped (actor's overlay out, proxy's
+    // in). The c2c difference is deliberately NOT compensated: GetAttitude already
+    // evaluates c2c against the PROXY's community, so a peer of a different
+    // faction keeps its own faction-matrix standing — full actor-parity would
+    // judge it by the HOST's faction on exactly the NPCs with actor entries.
+    // Same-faction peers see no difference (both c2c terms are equal).
+    //
+    // Community resolution is live-first with a CSE fallback: both RELATION_SYNC
+    // send paths run inside spawn frames where the client CObject doesn't exist
+    // yet (proxy spawn sends before Process_spawn drains; the per-online push
+    // runs inside the NPC's own net_Spawn), and a net_Find-only rebase silently
+    // degraded to the raw value there — the peer's crosshair went red over NPCs
+    // the host counts neutral/friendly.
+    // GetCommunityGoodwill never calls GetGoodwill — no recursion.
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        CHARACTER_COMMUNITY_INDEX comm = NO_COMMUNITY_INDEX;
+        if (g_pGameLevel)
+            if (CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(from)))
+                comm = io->Community();
+        if (comm == NO_COMMUNITY_INDEX)
+            if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(alife->objects().object(from, true)))
+                comm = trader->Community();
+
+        if (comm != NO_COMMUNITY_INDEX)
+            gw += RELATION_REGISTRY().GetCommunityGoodwill(comm, actor->ID())
+                - RELATION_REGISTRY().GetCommunityGoodwill(comm, to);
+    }
+
+    goodwill = gw;
     return true;
 }
 
@@ -242,6 +368,121 @@ void xrr_send_relation_sync(u16 proxy_id)
     memcpy(&w.buf[pers_pos], &pers_count, sizeof(u16));
 
     mgr->send_rpc_to(peer_netid, XrrMsgType::RELATION_SYNC, w.buf);
+}
+
+// Host-side: crosshair parity for late-online NPCs. Reuses the RELATION_SYNC
+// wire (comm_count=0 is valid; the reader's community loop just doesn't run).
+// Sent even when the goodwill is 0: the peer's per-id cache survives mirror
+// offline/online cycles and is replayed on mirror setup, so a zero must be able
+// to overwrite a stale non-zero from an earlier incarnation. GetGoodwill is the
+// effective value — the rebased actor-inherit fallback reaches the peer too.
+void xrr_send_npc_goodwill_on_online(u16 npc_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+
+    for (const auto& peer : mgr->get_player_manager()->peers())
+    {
+        const u32 proxy_id = mgr->player_dummy_host_id(peer.netid);
+        if (proxy_id == 0) continue;
+
+        const CHARACTER_GOODWILL gw =
+            RELATION_REGISTRY().GetGoodwill(npc_id, static_cast<u16>(proxy_id));
+
+        XrrWriter w;
+        w.w_u8(0);      // no community entries
+        w.w_u16(1);     // one personal entry
+        w.w_u16(npc_id);
+        w.w_s32(gw);
+        mgr->send_rpc_to(peer.netid, XrrMsgType::RELATION_SYNC, w.buf);
+    }
+}
+
+// ── COMMUNITY_RELATIONS: host → peer c2c-matrix sync ─────────────────────────
+// The matrix (communities_relations) is runtime-mutable — quests and goodwill
+// thresholds call set_community_relation over a playthrough — and it feeds every
+// relation evaluation on both machines. A joining peer starts from ltx defaults,
+// so its crosshair math diverges from host behaviour: loners the host's live
+// matrix holds at ~0 toward actor_killer showed red on a merc peer whose local
+// default row still said -2000.
+
+void xrr_send_community_relations_snapshot(u64 peer_netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const int n = CHARACTER_COMMUNITY::GetMaxIndex() + 1;
+    if (n <= 0 || n > 255) return;
+
+    XrrWriter w;
+    w.w_u8(0);   // sub-action: full snapshot
+    w.w_u8(static_cast<u8>(n));
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            w.w_s32(RELATION_REGISTRY().GetCommunityRelation(i, j));
+    mgr->send_rpc_to(peer_netid, XrrMsgType::COMMUNITY_RELATIONS, w.buf);
+    Msg("[xrRazom] community-relations snapshot: %d communities -> peer %llu", n, peer_netid);
+}
+
+// Bridge hook — see xrr_engine_bridge.h. The peer applying an inbound sync also
+// lands here (its apply calls SetCommunityRelation); the is_host gate kills the echo.
+void xrr_on_community_relation_set(int from, int to, int goodwill)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+
+    // Called BEFORE the write — GetCommunityRelation still returns the old value,
+    // so the no-op dedup works. Bounds first: this hook reads the table, and a
+    // bad index must fail in the vanilla writer, not here.
+    const int n = CHARACTER_COMMUNITY::GetMaxIndex() + 1;
+    if (from < 0 || from >= n || to < 0 || to >= n) return;
+    if (RELATION_REGISTRY().GetCommunityRelation(from, to) == goodwill) return;
+
+    XrrWriter w;
+    w.w_u8(1);   // sub-action: single delta
+    w.w_u8(static_cast<u8>(from));
+    w.w_u8(static_cast<u8>(to));
+    w.w_s32(goodwill);
+    mgr->send_rpc_all(XrrMsgType::COMMUNITY_RELATIONS, w.buf);
+    Msg("[xrRazom] community-relation delta: %d -> %d gw=%d", from, to, goodwill);
+}
+
+void xrr_handle_community_relations(XrrReader& rd)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;   // host → peer only
+
+    const int n_local = CHARACTER_COMMUNITY::GetMaxIndex() + 1;
+    const u8 sub = rd.r_u8();
+    if (sub == 0)
+    {
+        // Full snapshot. The config fingerprint guarantees identical ltx, so
+        // n_wire == n_local in practice; the bounds guard is malformed-payload
+        // hygiene, not a compatibility layer.
+        const int n_wire = rd.r_u8();
+        u32 applied = 0;
+        for (int i = 0; i < n_wire && rd.good(); ++i)
+            for (int j = 0; j < n_wire; ++j)
+            {
+                const s32 v = rd.r_s32();
+                if (i < n_local && j < n_local
+                    && RELATION_REGISTRY().GetCommunityRelation(i, j) != v)
+                {
+                    RELATION_REGISTRY().SetCommunityRelation(i, j, v);
+                    ++applied;
+                }
+            }
+        Msg("[xrRazom] community-relations snapshot applied: %d communities, %u entries changed",
+            n_wire, applied);
+    }
+    else if (sub == 1)
+    {
+        const u8  from = rd.r_u8();
+        const u8  to   = rd.r_u8();
+        const s32 v    = rd.r_s32();
+        if (from < n_local && to < n_local)
+            RELATION_REGISTRY().SetCommunityRelation(from, to, v);
+    }
 }
 
 // ── Peer-side: apply community goodwill to local actor ───────────────────────

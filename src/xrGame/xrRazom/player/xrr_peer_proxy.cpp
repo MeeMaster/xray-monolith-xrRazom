@@ -646,6 +646,12 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         pd->disguise_input_seen = false;
 
+    // The c2c matrix feeds every relation the peer computes; ship the host's live
+    // state (ltx defaults + the playthrough's set_community_relation history)
+    // ahead of the goodwill sync on the same reliable stream, so the peer's
+    // crosshair math matches host behaviour from the first frame.
+    xrr_send_community_relations_snapshot(peer_netid);
+
     // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);
 

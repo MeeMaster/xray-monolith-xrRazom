@@ -37,10 +37,27 @@ void xrr_on_level_objects_removed();
 // bakes in a community-cancelling offset — e.g. +2000 makes ISG neutral to the
 // actor in Operation Afterglow); without this fallback those NPCs stay
 // community-hostile to peer proxies. Returns true and fills `goodwill` with the
-// NPC's stored goodwill toward the actor when `to` is a player dummy that has no
-// entry of its own (an explicit npc→proxy entry always wins — per-peer combat
-// aggro is untouched). False outside a session, so vanilla is byte-identical.
+// NPC's stored goodwill toward the actor — REBASED for the proxy (the actor's
+// community-goodwill/c2c terms swapped for the proxy's, so the proxy's attitude
+// total equals the actor's; see the impl for why raw inheritance turned friendly
+// bases hostile) — when `to` is a player dummy that has no entry of its own (an
+// explicit npc→proxy entry always wins — per-peer combat aggro is untouched).
+// False outside a session, so vanilla is byte-identical.
 bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill);
+
+// Log-only tracers called from the RELATION_REGISTRY setters with the value about
+// to be stored. No-op (and vanilla-silent) unless hosting an active session and
+// `to` is a player-dummy proxy — they exist to attribute every host-side goodwill
+// write that can turn NPCs hostile to a peer. Implemented in xrr_relation_sync.cpp.
+void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src);
+void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill, const char* src);
+
+// Called from RELATION_REGISTRY::SetCommunityRelation with the value about to be
+// stored. On the host with peers, broadcasts a COMMUNITY_RELATIONS delta so every
+// peer's c2c matrix tracks the host's (quests / goodwill thresholds mutate it, and
+// a peer that misses a change computes wrong crosshairs). Skips no-op rewrites;
+// no-op on peers (which reach here applying the sync — no echo) and solo.
+void xrr_on_community_relation_set(int from, int to, int goodwill);
 
 // Returns true when the given local entity id is a peer-side mirror CORPSE (a
 // mirror NPC that has died — no longer xrr_is_mirror_npc, but still in the corpse set).
