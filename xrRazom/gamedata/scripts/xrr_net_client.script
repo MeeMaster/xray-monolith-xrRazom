@@ -38,6 +38,28 @@ local function clear_task_restore_silence(task_id)
     end
 end
 
+-- Materialise a host-originated task locally. Both flags are session-global and read
+-- far from here: xrr_applying_remote_task suppresses give_task's SendQuestAccept echo,
+-- xrr_restoring_tasks mutes the restore's news + storyline fade. give_task runs arbitrary
+-- vanilla on_init / functor code, and the DLL calls these handlers through
+-- xrr_lua_call_safe — a throw is logged and execution continues, so an unguarded give
+-- would latch both flags for the rest of the session: the peer would then take every
+-- later quest without the host ever hearing about it, and never show task news again.
+-- pcall so they always clear.
+local function apply_remote_task(tm, task_id, giver_id, silent)
+    if silent then
+        _G.xrr_restoring_tasks = true
+        arm_task_restore_silence(task_id)
+    end
+    _G.xrr_applying_remote_task = true
+    local ok, err = pcall(tm.give_task, tm, task_id, giver_id < 65535 and giver_id or nil)
+    _G.xrr_applying_remote_task = false
+    if silent then _G.xrr_restoring_tasks = false end
+    if not ok then
+        printf("![xrRazom][quest] apply_remote_task %s: %s", tostring(task_id), tostring(err))
+    end
+end
+
 -- Re-stamps every marked task's deadline so the window counts from gameplay resume, not
 -- give-time. Caller (actor_on_first_update in xrr_callbacks) is currently disabled.
 function XrrTaskRestoreSilenceTick()
@@ -224,9 +246,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     -- Ensure the task exists locally (give_task guards duplicates; peer doesn't rebroadcast).
     -- xrr_applying_remote_task suppresses the SendQuestAccept echo — avoids a re-give cascade.
     if not tm.task_info[task_id] then
-        _G.xrr_applying_remote_task = true
-        tm:give_task(task_id, task_giver < 65535 and task_giver or nil)
-        _G.xrr_applying_remote_task = false
+        apply_remote_task(tm, task_id, task_giver, false)
     end
 
     -- Update host-authoritative fields. Map-spot placement/updates are handled by vanilla
@@ -255,12 +275,7 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
     else
         -- Join-time restore — keep silent like a save-load: xrr_restoring_tasks mutes the
         -- storyline fade + "New mission" pop; arm_task_restore_silence mutes the later "Mission updated" burst.
-        _G.xrr_restoring_tasks = true
-        _G.xrr_applying_remote_task = true
-        arm_task_restore_silence(task_id)
-        tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
-        _G.xrr_applying_remote_task = false
-        _G.xrr_restoring_tasks = false
+        apply_remote_task(tm, task_id, giver_id, true)
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
@@ -681,12 +696,7 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     if not tm.task_info[task_id] then
         -- Silent restore: join/transition bulk replay, not a fresh acceptance. xrr_restoring_tasks
         -- mutes the storyline fade + "New mission" pop; arm_task_restore_silence mutes the later "Mission updated" burst.
-        _G.xrr_restoring_tasks = true
-        _G.xrr_applying_remote_task = true
-        arm_task_restore_silence(task_id)
-        tm:give_task(task_id, giver_id < 65535 and giver_id or nil)
-        _G.xrr_applying_remote_task = false
-        _G.xrr_restoring_tasks = false
+        apply_remote_task(tm, task_id, giver_id, true)
     else
         -- Transition re-bulk over an existing task: fresh meta can move the shadow anchor and
         -- trip check_task's pop — mute the settling burst same as the fresh-restore branch.
