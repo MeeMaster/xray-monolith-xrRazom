@@ -1202,10 +1202,11 @@ void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new
 // m_fHealthHitPart) while the local player is wounded. No-op otherwise.
 void xrr_wounded_scale_staged_hit(CActor* actor, float delta_before, float& delta_staged);
 
-// Bleeding multiplier for CEntityCondition::UpdateHealth — the wounded
-// player's bleed ticks at the same reduced scale as hits (the natural
-// bleed-out clock). 1.0 for everyone else / inactive.
-float xrr_wounded_bleed_scale(CObject* obj);
+// Bleeding rate for CEntityCondition::UpdateHealth — the wounded player's bleed
+// ticks at the same reduced scale as hits AND is capped so the downed HP budget
+// always covers the rescue window. `bleeding_speed` is this tick's health cost,
+// `dt` its game-second span. No-op for everyone else / inactive.
+void xrr_wounded_clamp_bleed(CObject* obj, float dt, float& bleeding_speed);
 
 // The full-body clip xrRazom wants on this actor for g_SetAnimation's M_full
 // override — the wounded crawl (local player's third-person body and peer

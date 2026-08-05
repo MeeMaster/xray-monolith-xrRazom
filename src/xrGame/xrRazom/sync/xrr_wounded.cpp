@@ -24,12 +24,14 @@
 
 namespace
 {
-constexpr float XRR_WND_ENTER_T    = 0.20f;  // wounded entry threshold
+constexpr float XRR_WND_ENTER_T    = 0.10f;  // wounded entry threshold
 constexpr float XRR_WND_FLOOR_HP   = 0.10f;  // lethal-clamp landing HP (last_chance_health)
-constexpr float XRR_WND_EXIT_T     = 0.30f;  // self-recovery exit (hysteresis vs ENTER_T)
-constexpr float XRR_WND_REVIVE_HP  = 0.35f;  // HP floor after a rescue
+constexpr float XRR_WND_EXIT_T     = 0.20f;  // self-recovery exit (hysteresis vs ENTER_T)
+constexpr float XRR_WND_REVIVE_HP  = 0.30f;  // HP floor after a rescue
 constexpr float XRR_WND_DMG_SCALE  = 0.12f;  // wounded incoming health-damage multiplier
-constexpr float XRR_WND_INVUL_S    = 1.0f;   // clamp invulnerability window (absorbs the volley)
+constexpr float XRR_WND_INVUL_S    = 2.0f;   // invulnerability window on going down
+constexpr float XRR_WND_BLEED_OUT_S = 60.f;  // floor on real seconds from a full downed budget
+                                             // to bleeding out — the rescue window
 constexpr float XRR_WND_MOVE_SCALE = 0.35f;  // crawl accel factor (tuned against wounded_walk_*)
 constexpr u32   XRR_RESCUE_HOLD_MS = 3000;
 constexpr float XRR_RESCUE_DIST    = 2.5f;
@@ -167,6 +169,10 @@ void enter_wounded(CActor* actor, u8 cause)
     s_wounded = true;
     actor->m_xrr_wounded = true;
     actor->cam_Set(eacLookAt);
+    // Breathing room to be reached: the lethal clamp arms this itself, an ordinary
+    // slide past the threshold does not, and going down mid-firefight at FLOOR_HP
+    // leaves no health budget to absorb the next burst.
+    actor->conditions().xrr_arm_invulnerable(XRR_WND_INVUL_S);
 
     // SetWeaponHideState is a documented no-op unless the actor is the live
     // control entity, and CInventory::UnblockSlot has no floor outside DEBUG —
@@ -255,6 +261,9 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
     CActorCondition& cond = g_actor->conditions();
     if (cond.GetHealth() < XRR_WND_REVIVE_HP)
         cond.SetHealth(XRR_WND_REVIVE_HP);
+    // Wounds carry over the rescue otherwise, and the bleed that put the player
+    // down would eat the revive HP back before they are on their feet.
+    cond.ClearWounds();
     apply_medkit_profile(medkit_sect);
     exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer);
 }
@@ -636,9 +645,21 @@ void xrr_wounded_scale_staged_hit(CActor* actor, float delta_before, float& delt
     delta_staged = delta_before + inc * XRR_WND_DMG_SCALE;
 }
 
-float xrr_wounded_bleed_scale(CObject* obj)
+void xrr_wounded_clamp_bleed(CObject* obj, float dt, float& bleeding_speed)
 {
-    return (s_wounded && obj == g_actor) ? XRR_WND_DMG_SCALE : 1.f;
+    if (!s_wounded || obj != g_actor) return;
+    bleeding_speed *= XRR_WND_DMG_SCALE;
+
+    // The scale alone is proportional, so a maxed bleed stays fast even at 12% —
+    // it burns the whole downed budget in seconds and nobody can reach you. Cap
+    // the rate instead. The budget must cover a teammate's run across the map,
+    // which is REAL seconds, hence the game-time division: everything else in
+    // the condition system is game time and would shrink the window whenever the
+    // player raises time_factor.
+    const float tf = Level().GetGameTimeFactor();
+    if (tf <= 0.f) return;
+    const float cap = XRR_WND_FLOOR_HP * (dt / tf) / XRR_WND_BLEED_OUT_S;
+    if (bleeding_speed > cap) bleeding_speed = cap;
 }
 
 pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate)

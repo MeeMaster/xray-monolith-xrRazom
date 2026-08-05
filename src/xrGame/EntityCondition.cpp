@@ -116,6 +116,11 @@ void CEntityCondition::ClearWounds()
 	m_bIsBleeding = false;
 }
 
+void CEntityCondition::xrr_arm_invulnerable(float seconds)
+{
+	m_fInvulnerableTime = Device.fTimeGlobal + seconds;
+}
+
 void CEntityCondition::LoadCondition(LPCSTR entity_section)
 {
 	LPCSTR section = READ_IF_EXISTS(pSettings, r_string, entity_section, "condition_sect", entity_section);
@@ -639,9 +644,11 @@ void CEntityCondition::UpdateHealth()
 {
 	float bleeding_speed = BleedingSpeed() * m_fDeltaTime * change_v().m_fV_Bleeding;
 	m_bIsBleeding = fis_zero(bleeding_speed) ? false : true;
-	// xrRazom: a wounded co-op player bleeds at the same reduced scale as hits
-	// (the natural bleed-out clock); 1.0 for everyone else / inactive.
-	bleeding_speed *= xrr_wounded_bleed_scale(m_object);
+	// xrRazom: a wounded co-op player bleeds at the same reduced scale as hits,
+	// rate-capped to the rescue window (the natural bleed-out clock); untouched
+	// for everyone else / inactive. m_bIsBleeding above stays on the unscaled
+	// value so the indicator still reads true.
+	xrr_wounded_clamp_bleed(m_object, m_fDeltaTime, bleeding_speed);
 	m_fDeltaHealth -= CanBeHarmed() ? bleeding_speed : 0;
 	m_fDeltaHealth += m_fDeltaTime * change_v().m_fV_HealthRestore;
 

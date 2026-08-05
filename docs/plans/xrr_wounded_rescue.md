@@ -119,13 +119,22 @@ no upside; revisit if/when respawns are added (user decision 2026-07-11).
 Failure clock = the wounded-scaled bleeding only.
 
 Tunables (single constants block first, MCM sliders later):
-- `ENTER_T = 0.20` — wounded entry threshold.
-- `FLOOR = 0.10` — HP set by the lethal-hit clamp (`last_chance_health`).
-- `EXIT_T = 0.30` — self-recovery threshold (hysteresis vs. ENTER_T so regen
-  ticking at 0.201 doesn't flap).
-- `REVIVE_HP = 0.35` — HP after being rescued (plus the consumed medkit's
-  booster profile applied to the woundee).
+- `ENTER_T = 0.10` — wounded entry threshold.
+- `FLOOR = 0.10` — HP set by the lethal-hit clamp (`last_chance_health`), i.e.
+  the clamp lands exactly on the entry threshold.
+- `EXIT_T = 0.20` — self-recovery threshold (hysteresis vs. ENTER_T so regen
+  ticking at 0.101 doesn't flap).
+- `REVIVE_HP = 0.30` — HP after being rescued, wounds cleared (plus the consumed
+  medkit's booster profile applied to the woundee).
 - `DMG_SCALE = 0.12` — wounded incoming health-damage multiplier (≈ 88% reduction).
+- `INVUL_S = 2.0` — invulnerability window armed on every wounded entry, not only
+  the clamp path (`CEntityCondition::xrr_arm_invulnerable`). The engine skips the
+  whole health application inside it, so it absorbs bleeding too.
+- `BLEED_OUT_S = 60` — floor on the real seconds a full downed budget survives
+  bleeding. `DMG_SCALE` alone is proportional, so a maxed bleed still burned
+  `FLOOR` in ~9 s; the drain is now additionally capped at
+  `FLOOR / BLEED_OUT_S` per real second. Real, not game, seconds — the window is
+  a teammate's run across the map, so it must not shrink with `time_factor`.
 - `HOLD_MS = 3000`, `RESCUE_DIST = 2.5 m`.
 
 Entry detection details:
@@ -136,9 +145,9 @@ Entry detection details:
   must not strand the player in a loop).
 - **Lethal clamp** — while session-active and NOT wounded, set
   `m_fKillHitTreshold = ENTER_T`, `m_fLastChanceHealth = FLOOR`,
-  `invulnerable_time` small (~1 s, absorbs the same volley). While wounded (or
-  session inactive) all three revert to 0 ⇒ real death possible. Rule 2 falls
-  out of the vanilla branch with zero new logic in the hot path.
+  `invulnerable_time = INVUL_S`. While wounded (or session inactive) all three
+  revert to 0 ⇒ real death possible. Rule 2 falls out of the vanilla branch with
+  zero new logic in the hot path.
 - Direct `SetHealth(0)` / scripted kills bypass the hit pipeline entirely and
   still kill — intentional (emissions, scripted deaths).
 
@@ -146,9 +155,10 @@ Damage reduction: scale the per-hit health-delta increment by `DMG_SCALE` in
 the owner's `CActorCondition::ConditionHit` path (staging sites
 `EntityCondition.cpp:444+`; measure delta before/after and scale the
 increment, NOT `m_fHealthHitPart`, which is config-shared). Bleeding
-(`EntityCondition.cpp:639-641`) is scaled by the same factor while wounded —
-it becomes the natural soft bleed-out clock instead of an artificial timer
-(see Q1).
+(`CEntityCondition::UpdateHealth`) is scaled by the same factor while wounded
+and then rate-capped to `BLEED_OUT_S` — it becomes the natural soft bleed-out
+clock instead of an artificial timer (see Q1). `m_bIsBleeding` is computed
+before the seam, so the indicator still reads true.
 
 ## 4. Presentation (wounded player, local)
 

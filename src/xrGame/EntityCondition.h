@@ -182,6 +182,12 @@ public:
 		m_fInvulnerableTimeDelta = invulnerable_delta;
 	};
 
+	// xrRazom: arm the same invulnerability window the last-chance clamp arms, for a
+	// wounded entry the clamp did not cause (health crossing the threshold by ordinary
+	// damage or bleeding). The window freezes health application entirely, so it also
+	// absorbs the bleed tick, not just the volley.
+	void xrr_arm_invulnerable(float seconds);
+
 
 	//скорость потери крови из всех открытых ран 
 	float BleedingSpeed();
