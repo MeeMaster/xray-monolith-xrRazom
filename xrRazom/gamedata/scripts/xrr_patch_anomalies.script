@@ -203,6 +203,33 @@ local function adopt_dyn_state(local_id, enabled)
     queue_dyn_state(local_id, enabled)
 end
 
+-- Render-registration gate. A CObject created while the level is still
+-- precaching (device().precache_frame > 0) is never registered by the renderer
+-- — present, enabled, damaging, but never drawn. The join bulk arrives during
+-- the peer's load, and the alife switch manager runs uncapped during precache
+-- (alife_update_manager.cpp: iterate_as_first_time), so a zone spawned here is
+-- onlined immediately when near the player — and zones never move, so they
+-- never self-heal. Same defect class and same cure as the world-item and
+-- mirror-spawn drains (xrr_world_items.cpp POSTLOAD_SETTLE_FRAMES,
+-- xrr_mirror_spawn.cpp): hold the spawn until past precache plus a settle
+-- window, so the CObject is created at runtime.
+local SPAWN_SETTLE_MS = 2000
+
+local dyn_spawn_pending = {}   -- [host_id] = {section, x, y, z, lvid, gvid, enabled}
+local dyn_spawn_zero_tg = nil  -- when precache was first observed finished
+
+local apply_dyn_spawn_pending  -- forward: body follows on_dyn_anomaly
+
+local function render_spawn_safe()
+    local d = device()
+    if not d or d.precache_frame > 0 then
+        dyn_spawn_zero_tg = nil  -- re-arms per load: a transition restarts the gate
+        return false
+    end
+    dyn_spawn_zero_tg = dyn_spawn_zero_tg or time_global()
+    return time_global() - dyn_spawn_zero_tg >= SPAWN_SETTLE_MS
+end
+
 -- Identity-keyed: the host names the zone by its own id and the peer holds that
 -- same id (adopted at spawn), so matching is exact instead of a rounded
 -- position string — this also retires the rescan/claim/dedup pass that existed
@@ -243,6 +270,15 @@ local function on_dyn_anomaly(host_id, section, x, y, z, lvid, gvid, enabled)
         return
     end
 
+    -- Load window: park the spawn until the renderer can register it (keyed by
+    -- host_id, so an overlapping re-send just overwrites its own entry). No
+    -- TTL — the load always ends, and these zones are host world state.
+    if not render_spawn_safe() then
+        dyn_spawn_pending[host_id] = { section, x, y, z, lvid, gvid, enabled }
+        arm_retry("xrr_dyn_spawn_apply", apply_dyn_spawn_pending)
+        return
+    end
+
     if not alife() then return end
     if not XrrWorld then return end
     -- Spawn AT the host's id, flCanSave=FALSE. C++ does both: Lua has no
@@ -277,6 +313,23 @@ local function on_dyn_anomaly(host_id, section, x, y, z, lvid, gvid, enabled)
         printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s host_id=%s local_id=%s enabled=%s (ADOPT FALLBACK — identity not shared)",
             section, host_id, local_id, enabled)
     end
+end
+
+-- Re-enters on_dyn_anomaly, whose identity probe absorbs any zone a duplicate
+-- delivery already created.
+apply_dyn_spawn_pending = function()
+    if not render_spawn_safe() then return false end  -- retry next tick
+    local pending = dyn_spawn_pending
+    dyn_spawn_pending = {}
+    local n = 0
+    for host_id, e in pairs(pending) do
+        n = n + 1
+        on_dyn_anomaly(host_id, e[1], e[2], e[3], e[4], e[5], e[6], e[7])
+    end
+    if n > 0 then
+        printf("[xrRazom][AnomalySync] PEER dyn spawn: %s deferred zone(s) spawned post-load", n)
+    end
+    return true
 end
 
 -- ============================================================
@@ -769,6 +822,8 @@ function apply()
     xrr_register_cleanup(function()
         dyn_host_to_local = {}
         dyn_ano_pending = {}
+        dyn_spawn_pending = {}
+        dyn_spawn_zero_tg = nil
         af_path_pending = {}
         zl_pending = {}
         host_dyn_applied = {}
