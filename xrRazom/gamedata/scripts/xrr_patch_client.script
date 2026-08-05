@@ -442,6 +442,22 @@ function apply()
     xr_effects.spawn_corpse    = NOP
     utils_obj.create_squad     = NOP
 
+    -- Scripted instant kills gated on inventory — X16's Miracle Machine chamber
+    -- is "no good_psy_helmet → kill_actor", re-evaluated every tick the actor
+    -- stands inside. A save-load rejoin puts this actor in the level a few
+    -- hundred ms before the host's gear bundle materialises, so the zone reads an
+    -- empty inventory and kills. Defer rather than bypass: the condlist runs
+    -- again next tick, so a player genuinely without the helmet still dies once
+    -- the gear has landed.
+    local _kill_actor = xr_effects.kill_actor
+    xr_effects.kill_actor = function(actor, npc, p)
+        if XrrNet():JoinSettling() then
+            printf("[xrRazom] kill_actor deferred — world/gear restore still in flight")
+            return
+        end
+        _kill_actor(actor, npc, p)
+    end
+
     -- Anomaly fields: host manages dynamic anomalies.
     bind_anomaly_field.save_state         = function(m) m.dyn_anomalies = {} end
     bind_anomaly_field.load_state         = NOP

@@ -607,6 +607,13 @@ static void lua_net_request_name_change(XrrNetManager*, pcstr name)
 static bool lua_net_is_join_complete(XrrNetManager* mgr)
 { return mgr && mgr->is_join_complete(); }
 
+// True while this peer is still assembling the world it just entered: the
+// load-screen hold has not released, or the gear bundle is still materialising.
+// The actor is live and standing in the level through both, so anything that
+// reads its inventory to decide something reads it empty.
+static bool lua_net_join_settling(XrrNetManager* mgr)
+{ return mgr && (mgr->pending_world_sync() || mgr->has_pending_restore()); }
+
 // Co-op text chat — Lua input box (xrr_chat.script) hands the submitted line
 // here; C++ owns the echo, transmission and overlay (no inbound Lua callback).
 static void lua_players_send_chat(XrrPlayersFacade*, pcstr text)
@@ -1067,6 +1074,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("RequestNameChange",        &lua_net_request_name_change)
             .def("IsJoinComplete",           &lua_net_is_join_complete)
+            .def("JoinSettling",             &lua_net_join_settling)
             .def("GetMySNETID",              &lua_GetMySNETID)
             .def("StartHost",                &XrrNetManager::start_host)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)
