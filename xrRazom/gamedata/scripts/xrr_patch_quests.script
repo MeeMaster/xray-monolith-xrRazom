@@ -1695,6 +1695,20 @@ function OnQuestListResponse(npc_host_id, blob)
     rebuild_watch_sets()
 end
 
+-- Wait-clock start for a peer-accepted timed task (`check_if_enough_time_passed`,
+-- e.g. Sakharov's psi-helmet calibration). The dialog effect stamps it with
+-- save_ctime, which ran on the accepting peer only — the host has no stamp, and a
+-- nil stamp reads as "the wait is over" (stage 2) on the next check_task. Since the
+-- peer takes its stage from the host, it could collect immediately. Stamp on adopt.
+local function stamp_timed_task_start(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id) and db.actor) then return end
+    if ini:r_string_ex(task_id, "status_functor") ~= "check_if_enough_time_passed" then return end
+    if load_ctime(db.actor, task_id) then return end
+    save_ctime(db.actor, task_id, game.get_game_time())
+    printf("[xrRazom][quest] wait-clock stamped for peer-accepted task=%s", task_id)
+end
+
 -- HOST: peer accepts a task.
 -- fetch_sec/fetch_count: the peer's randomly-chosen fetch item (QUEST_ACCEPT wire
 -- field; "" / 0 for non-fetch tasks and pseudo-id story handlers).
@@ -1746,6 +1760,7 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
     -- the stale temp_npc_entry.
     printf("[xrRazom][quest] OnQuestAccept -> give_task(%s, %s)",
         task_id, tostring(npc_host_id < 65535 and npc_host_id or nil))
+    stamp_timed_task_start(task_id)
     set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
     local ok, err = pcall(function()
         tm_:give_task(task_id, npc_host_id < 65535 and npc_host_id or nil)
