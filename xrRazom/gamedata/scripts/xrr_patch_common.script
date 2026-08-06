@@ -331,6 +331,18 @@ local function patch_arena_reward_all()
         local fn = dialogs_bar[name]
         if type(fn) ~= "function" then return end
         dialogs_bar[name] = function(fs, ss)
+            -- A peer talking to Arnie delegates the whole payout to the host
+            -- (pseudo-id, same channel as the barrier/DRX delegations): the
+            -- host runs the vanilla fn through this same wrap's host branch,
+            -- pays itself and broadcasts — so every player, this one included,
+            -- is paid exactly once. Taking the money locally instead would
+            -- leave the host unpaid: SendQuestReward fans out over the host's
+            -- peer list, which is empty on a peer.
+            if XrrIsConnected() then
+                local npc = dialogs.who_is_npc(fs, ss)
+                XrrAlife():SendQuestAccept("__" .. name, npc and npc:id() or 0)
+                return
+            end
             _capture = 0
             fn(fs, ss)                       -- host gets money (captured via relocate)
             local m = _capture
@@ -339,6 +351,10 @@ local function patch_arena_reward_all()
                 XrrAlife():SendQuestReward("__arena_reward", m, "", "")
                 printf("[xrRazom] arena: broadcast reward %s money to peers", tostring(m))
             end
+        end
+        _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+        _G.xrr_story_quest_handlers["__" .. name] = function(npc_host_id)
+            dialogs_bar[name](nil, nil)   -- the wrap above: pay host + broadcast
         end
     end
     wrap_reward("arena_give_reward")
@@ -397,6 +413,167 @@ local function patch_actor_in_zone_team()
     end
     team_wrap("actor_in_zone")
     team_wrap("actor_inside_zone")
+end
+
+-- Bar walk-in arena: hold the door state machine for the whole team. The sr
+-- machine's stage gates fire on HOST presence alone — on_actor_in_zone reads
+-- db.actor_inside_zones (written by the restrictor binder for db.actor only),
+-- and the @outer exit gate calls xr_conditions.bar_arena_actor_inside — so the
+-- host walking ahead closes doors on peers still inside. While hosting, own
+-- the three arena zone entries and compute them as "host AND every present
+-- alive peer avatar inside"; hand them back to vanilla when the session ends.
+-- Solo is untouched, and the peer's sr machine is parked by xrr_patch_client,
+-- so only the host's machine ever reads these. docs/plans/xrr_arena_coop_v2.md §D.
+local ARENA_GATE_ZONES = {
+    bar_arena_waiter     = true,  -- @start: buffer entry closes door 1
+    bar_arena_sr         = true,  -- @wait_actor: pit entry closes door 3
+    bar_arena_waiter_out = true,  -- @outside: exit closes door 1 + pause
+}
+
+local function all_players_in_zone(zone)
+    if not (db.actor and zone:inside(db.actor:position())) then return false end
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        if not zone:inside(proxies[i]:position()) then return false end
+    end
+    return true
+end
+
+local function patch_arena_start_gate()
+    local cls = bind_restrictor and bind_restrictor.restrictor_binder
+    if not (cls and xr_conditions) then
+        log("[xrRazom][zone] INSTALL WARNING: arena start gate skipped (module missing)")
+        return
+    end
+
+    -- vanilla's enter edge must not pre-empt the team computation below
+    local orig_enter = cls.on_enter
+    cls.on_enter = function(self, zone, obj)
+        if XrrIsHosted() and zone and ARENA_GATE_ZONES[zone:name()] then return end
+        return orig_enter(self, zone, obj)
+    end
+
+    local orig_inside = xr_conditions.bar_arena_actor_inside
+    if type(orig_inside) == "function" then
+        xr_conditions.bar_arena_actor_inside = function(actor, npc)
+            if not orig_inside(actor, npc) then return false end
+            if XrrIsHosted() then
+                local zone = db.zone_by_name["bar_arena_waiter"]
+                if zone and not all_players_in_zone(zone) then return false end
+            end
+            return true
+        end
+    end
+
+    local owned = false
+    CreateTimeEvent("xrr_arena", "start_gate", 0.5, function()
+        if XrrIsHosted() then
+            owned = true
+            for name in pairs(ARENA_GATE_ZONES) do
+                local zone = db.zone_by_name[name]
+                if zone then
+                    db.actor_inside_zones[name] = all_players_in_zone(zone) and zone or nil
+                end
+            end
+        elseif owned then
+            -- session over: one vanilla-semantics write, then hands off
+            owned = false
+            for name in pairs(ARENA_GATE_ZONES) do
+                local zone = db.zone_by_name[name]
+                if zone then
+                    db.actor_inside_zones[name] =
+                        (db.actor and zone:inside(db.actor:position())) and zone or nil
+                end
+            end
+        end
+        ResetTimeEvent("xrr_arena", "start_gate", 0.5)
+        return false
+    end)
+end
+
+-- Gladiator gear ownership (docs/plans/xrr_arena_coop_v2.md §C, v3 model).
+-- The gear boxes are ordinary synced containers — identity flows through the
+-- standard PUT/TAKE container channel. The one thing vanilla cannot do
+-- multiplayer is bar_arena_teleport_2's restore scoop, which empties the WHOLE
+-- box onto whichever actor exits — including the other player's gear. Record
+-- the ids this machine deposits at entry and restore exactly that set. Solo
+-- (no session) falls through to vanilla untouched.
+local _arena_deposit = {}
+
+local function patch_arena_gear_ownership()
+    if not (xr_effects and type(xr_effects.bar_arena_teleport) == "function"
+            and type(xr_effects.bar_arena_teleport_2) == "function") then
+        log("[xrRazom] arena gear ownership: bar_arena_teleport effects missing — skipped")
+        return
+    end
+
+    local _orig_tp = xr_effects.bar_arena_teleport
+    xr_effects.bar_arena_teleport = function(actor, npc, p)
+        if db.actor and (XrrIsHosted() or XrrIsConnected()) then
+            _arena_deposit = {}
+            local ids = {}
+            db.actor:inventory_for_each(function(item)
+                _arena_deposit[item:id()] = true
+                ids[#ids + 1] = item:id()
+            end)
+            -- Actor-pstor copy: the module record dies with the Lua VM, and a
+            -- save+load mid-match must still restore the right owner's gear.
+            -- (Survives the host's savegame; a rejoining peer loses it — its
+            -- gear stays safely in the box, phase-2 recovers it.)
+            save_var(db.actor, "xrr_arena_deposit",
+                     #ids > 0 and table.concat(ids, ",") or nil)
+        end
+        return _orig_tp(actor, npc, p)
+    end
+
+    local _orig_tp2 = xr_effects.bar_arena_teleport_2
+    xr_effects.bar_arena_teleport_2 = function(actor, npc, p)
+        if not (XrrIsHosted() or XrrIsConnected()) then
+            return _orig_tp2(actor, npc, p)
+        end
+        -- vanilla bar_arena_teleport_2 body, with two multiplayer deviations:
+        -- the restore is ownership-filtered, and a peer never runs the purge
+        -- (it would release shared-id entities locally; the host's purge
+        -- reaches peers as ITEM_REMOVE facts).
+        actor_effects.disable_effects_timer(100)
+        hide_hud_all()
+        local box2 = get_story_object("bar_arena_inventory_box_2")
+        if box2 then
+            db.actor:inventory_for_each(function(item)
+                db.actor:transfer_item(item, box2)
+            end)
+        end
+        if not XrrIsConnected() then
+            xr_zones.purge_arena_items("bar_arena")
+        end
+        level.add_pp_effector("blink.ppe", 234, false)
+        db.actor:set_actor_position(patrol("t_walk_2"):point(0))
+        local dir = patrol("t_look_2"):point(0):sub(patrol("t_walk_2"):point(0))
+        db.actor:set_actor_direction(-dir:getH())
+        local box = get_story_object("bar_arena_inventory_box")
+        if box then
+            if not next(_arena_deposit) then
+                local csv = load_var(db.actor, "xrr_arena_deposit", nil)
+                if type(csv) == "string" then
+                    for id in string.gmatch(csv, "%d+") do
+                        _arena_deposit[tonumber(id)] = true
+                    end
+                    printf("[xrRazom] arena: deposit record recovered from pstor")
+                end
+            end
+            local mine, n = _arena_deposit, 0
+            box:iterate_inventory_box(function(b, item)
+                if mine[item:id()] then
+                    b:transfer_item(item, db.actor)
+                    n = n + 1
+                end
+            end, box)
+            printf("[xrRazom] arena: restored %s own item(s) from the gear box",
+                   tostring(n))
+        end
+        _arena_deposit = {}
+        save_var(db.actor, "xrr_arena_deposit", nil)
+    end
 end
 
 -- Mirror vanilla sr_timer on-screen countdowns onto peers (cosmetic). The HUD
@@ -545,6 +722,8 @@ function apply()
     patch_heli_kill_attribution()
     patch_arena_reward_all()
     patch_actor_in_zone_team()
+    patch_arena_start_gate()
+    patch_arena_gear_ownership()
     patch_sr_timer_broadcast()
     patch_sleepbag_packup()
 end

@@ -150,6 +150,169 @@ function apply()
         return ARENA_DRIVER_RESTR[name] == true
     end
 
+    -- The gladiator announcer machines (bar_arena_comment_1 →
+    -- comment_fight_1.ltx, _0000 → comment_fight_2.ltx) are sequential ladders
+    -- @1→@8 that advance only through their own victory-sound chains — and
+    -- comment_1's chain is also the exit driver (=bar_arena_teleport_2 fires on
+    -- its sound_end). A fresh join starts them at the LTX default @1 regardless
+    -- of how far the host's ladder is, so past rung 1 the peer got no announcer
+    -- and no exit (docs/plans/xrr_arena_coop_v2.md). The correct rung is fully
+    -- derivable from the permanent bar_arena_fight_N_done infos — realign
+    -- whenever the state could be stale: at binder init and at every fight
+    -- start.
+    local ARENA_COMMENT_MACHINES = {
+        bar_arena_comment_1      = true,  -- announcer + exit driver
+        bar_arena_comment_1_0000 = true,  -- second announcer voice
+    }
+
+    -- An ACTIVE fight_N info names the current rung outright (it outlives
+    -- fight_N_done in the kill→exit window, where counting _done infos would
+    -- misread the ladder as already advanced); otherwise the first rung
+    -- without a _done. Second return: the fight is in flight past its intro —
+    -- fight_begin for the running fight, fight_N_done for the won-not-exited
+    -- window (the kill removes fight_begin).
+    local function arena_ladder_rung()
+        for i = 1, 8 do
+            if has_alife_info("bar_arena_fight_" .. i) then
+                return i, has_alife_info("bar_arena_fight_begin")
+                       or has_alife_info("bar_arena_fight_" .. i .. "_done")
+            end
+        end
+        for i = 1, 8 do
+            if not has_alife_info("bar_arena_fight_" .. i .. "_done") then
+                return i, false
+            end
+        end
+        return nil, false   -- ladder complete → machines rest at @nil
+    end
+
+    local function arena_realign_comment_machines()
+        local rung, in_fight = arena_ladder_rung()
+        local target, valid
+        if not rung then
+            target = "sr_idle@nil"
+            valid  = { [target] = true }
+        elseif in_fight then
+            -- Fight already running (rejoin mid-match): the intro belongs to a
+            -- previous session — position past it, waiting for the outcome.
+            -- @soundN stays valid so a normally-playing intro isn't cut when
+            -- fight_begin lands mid-sound.
+            target = "sr_idle@sound" .. rung .. "_end"
+            valid  = {
+                [target] = true,
+                ["sr_idle@sound" .. rung]                   = true,
+                ["sr_idle@sound" .. rung .. "_end" .. rung] = true,
+            }
+        else
+            target = "sr_idle@" .. rung
+            valid  = {
+                [target] = true,
+                ["sr_idle@sound" .. rung]                   = true,
+                ["sr_idle@sound" .. rung .. "_end"]         = true,
+                ["sr_idle@sound" .. rung .. "_end" .. rung] = true,
+            }
+        end
+        for name in pairs(ARENA_COMMENT_MACHINES) do
+            local obj = db.zone_by_name[name]
+            local st  = obj and db.storage[obj:id()]
+            if st and st.ini and st.active_section and not valid[st.active_section] then
+                printf("[xrRazom] arena: %s realigned %s -> %s",
+                       name, tostring(st.active_section), target)
+                xr_logic.switch_to_section(obj, st.ini, target)
+            end
+        end
+    end
+
+    -- Exit safety net: even a correctly-aligned exit hangs on two local sound
+    -- playbacks (vanilla keeps commented-out on_timer fallbacks for the same
+    -- chain). The host's own exit is visible on the wire as the removal of
+    -- bar_arena_fight_N; if this actor's own exit hasn't run a grace period
+    -- later, run the vanilla exit effect directly. Primary disarm is the
+    -- _arena_exit_ran flag (the exit point can sit within pit radius, so
+    -- distance alone can't tell "exited" from "still fighting"); the distance
+    -- check only covers leaving the pit without teleport_2 (death recovery).
+    local ARENA_PIT_RADIUS    = 30
+    local ARENA_EXIT_GRACE_MS = 12000
+    local _arena_exit_ran     = false
+    local function arena_arm_exit_watchdog()
+        local fight_n
+        for i = 1, 8 do
+            if has_alife_info("bar_arena_fight_" .. i) then
+                fight_n = i
+                break
+            end
+        end
+        if not fight_n then return end
+        local lvl         = level.name()
+        local anchor      = patrol("t_way"):point(0)   -- gladiator spawn point
+        local grace_start = nil
+        _arena_exit_ran   = false
+        RemoveTimeEvent("xrr_arena", "exit_watch")
+        CreateTimeEvent("xrr_arena", "exit_watch", 1, function()
+            if not db.actor or level.name() ~= lvl then return true end
+            if _arena_exit_ran then return true end   -- normal exit happened
+            if db.actor:position():distance_to(anchor) > ARENA_PIT_RADIUS then
+                return true   -- left the pit some other way
+            end
+            if has_alife_info("bar_arena_fight_" .. fight_n .. "_done")
+                and not has_alife_info("bar_arena_fight_" .. fight_n) then
+                grace_start = grace_start or time_global()
+                if time_global() - grace_start >= ARENA_EXIT_GRACE_MS then
+                    printf("[xrRazom] arena: exit watchdog fired for fight_%s",
+                           tostring(fight_n))
+                    xr_effects.bar_arena_teleport_2(db.actor, nil)
+                    arena_realign_comment_machines()
+                    return true
+                end
+            end
+            ResetTimeEvent("xrr_arena", "exit_watch", 1)
+            return false
+        end)
+    end
+
+    if xr_effects and type(xr_effects.bar_arena_teleport_2) == "function" then
+        local _orig_arena_tp2 = xr_effects.bar_arena_teleport_2
+        xr_effects.bar_arena_teleport_2 = function(actor, npc, p)
+            _arena_exit_ran = true
+            return _orig_arena_tp2(actor, npc, p)
+        end
+    end
+
+    -- Rejoin mid-match: the triger machine restarts at @idle, sees the active
+    -- fight infos and would replay the WHOLE entry — cutscene fly-over, second
+    -- gear deposit, re-teleport. If the fight is already running, position it
+    -- past the entry chain instead, undo the @wait_N disable_ui its first
+    -- update may have run, and arm the exit watchdog the skipped entry would
+    -- have armed.
+    local function arena_realign_triger(obj, st)
+        local rung, in_fight = arena_ladder_rung()
+        if not (rung and in_fight) then return end
+        local cur = st.active_section
+        if cur == "sr_idle@fight" or cur == "sr_idle@wait_finish"
+            or cur == "sr_idle@pause" or cur == "sr_idle@wait_pause" then
+            return
+        end
+        printf("[xrRazom] arena: bar_arena_triger realigned %s -> sr_idle@wait_finish (fight in flight)",
+               tostring(cur))
+        xr_logic.switch_to_section(obj, st.ini, "sr_idle@wait_finish")
+        if xr_effects and type(xr_effects.enable_ui) == "function" then
+            xr_effects.enable_ui(db.actor, nil)
+        end
+        arena_arm_exit_watchdog()
+    end
+
+    -- Fight start (+bar_arena_fight_N, given locally by the Arnie dialog or
+    -- synced from the host) re-checks alignment right before the state
+    -- matters, so any earlier hiccup self-heals. fight_begin re-checks too:
+    -- it flips the derivation to the in-fight branch above.
+    RegisterScriptCallback("actor_on_info_callback", function(actor, info)
+        if type(info) == "string"
+            and (string.match(info, "^bar_arena_fight_%d$")
+                 or info == "bar_arena_fight_begin") then
+            arena_realign_comment_machines()
+        end
+    end)
+
     local _orig_phys_update = bind_physic_object.generic_physics_binder.update
     bind_physic_object.generic_physics_binder.update = function(self, delta)
         if not self.initialized and db.actor then
@@ -171,6 +334,20 @@ function apply()
             self.loaded = false
         end
         _orig_restr_update(self, delta)
+        if not self.__xrr_arena_aligned and self.object then
+            local nm = self.object:name()
+            if ARENA_COMMENT_MACHINES[nm] or nm == "bar_arena_triger" then
+                local st = db.storage[self.object:id()]
+                if st and st.active_section then
+                    self.__xrr_arena_aligned = true
+                    if nm == "bar_arena_triger" then
+                        arena_realign_triger(self.object, st)
+                    else
+                        arena_realign_comment_machines()
+                    end
+                end
+            end
+        end
     end
 
     -- Block all alife spawning on the client side.
@@ -230,6 +407,7 @@ function apply()
             end
             printf("[xrRazom] arena: peer match loadout = %s/%s item(s) via client-spawn",
                    tostring(n), tostring(#loadout))
+            arena_arm_exit_watchdog()
         end
     end
 

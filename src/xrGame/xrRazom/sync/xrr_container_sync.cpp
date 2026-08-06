@@ -58,23 +58,6 @@ static bool is_container_side(CObject* obj)
     return classify_container(obj) != 0xFF;
 }
 
-// Bar gladiator arena gear boxes (bar_arena_inventory_box / _box_2) are story
-// objects with the SAME id on host and peer. Each fighter's gear-swap stores its
-// own gear into "the box"; if container sync replicates that, both players' gear
-// merges into one logical box and bar_arena_teleport_2 restores the wrong owner's
-// gear — the reported "peer's gear lands on the host" when both fight at once.
-// Treat them as per-actor LOCAL: never sync their contents in either direction
-// (skip the CONTAINER_DELTA send AND the host content-push). Cheap: net_Find +
-// a name check, only on the (infrequent) container-move/box-add seams.
-static bool xrr_is_arena_gear_box(u16 box_id)
-{
-    CObject* o = Level().Objects.net_Find(box_id);
-    if (!o)
-        return false;
-    LPCSTR nm = *o->cName();
-    return nm && strstr(nm, "bar_arena_inventory_box") != nullptr;
-}
-
 void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -115,10 +98,6 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     // → ITEM_MOVE — the vanilla TransferItem path arms no world suppression),
     // so a host fanout here would be a second claimant on the same fact.
     if (mgr->is_host())
-        return;
-
-    // Arena gear boxes are per-actor local — never broadcast their moves.
-    if (xrr_is_arena_gear_box(from_id) || xrr_is_arena_gear_box(to_id))
         return;
 
     CObject* from_obj = Level().Objects.net_Find(from_id);
@@ -260,9 +239,6 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
     // and NPC↔NPC transfers are script logic both machines run for themselves.
     CObject* me = Level().CurrentEntity();
     if (!me || to_id != me->ID() || from_id == to_id) return false;
-
-    // Arena gear boxes are per-actor local furniture — never routed.
-    if (xrr_is_arena_gear_box(from_id)) return false;
 
     CObject* from_obj = Level().Objects.net_Find(from_id);
     CObject* item_obj = Level().Objects.net_Find(item_id);
@@ -2196,9 +2172,6 @@ void xrr_on_box_item_added(u16 box_id, u16 item_id)
     // hook; without it every host-side box arrival is announced twice.
     if (xrr_is_container_transfer(item_id)) return;
 
-    // Arena gear boxes are per-actor local — never told to peers at all.
-    if (xrr_is_arena_gear_box(box_id)) return;
-
     xrr_on_container_item_arrived(box_id, item_id);
 }
 
@@ -2239,7 +2212,6 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
     const u8 kind = classify_container(parent);
     if (kind == 0xFF) return;   // actor / live NPC / not a container
     const u16 cont_id = static_cast<u16>(parent->ID());
-    if (kind == 0 && xrr_is_arena_gear_box(cont_id)) return;
 
     xrr_broadcast_item_state(static_cast<u16>(wpn->ID()),
                              INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
