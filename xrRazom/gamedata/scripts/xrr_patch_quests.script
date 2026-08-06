@@ -139,6 +139,89 @@ local function peer_task_section_count(_task_id, sec) return party_item_count(se
 local function xrr_peer_item_count(sec)               return party_item_count(sec) end
 
 
+-- ── fate_task ("Lost Signal") team helpers ──────────────────────
+-- search_dist in tasks_fate.script: both the corpse-discovery radius and the
+-- range written into the RF target.
+local FATE_SEARCH_DIST = 200
+
+local function fate_peer_near(pos)
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive()
+               and pos:distance_to(obj:position()) <= FATE_SEARCH_DIST then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Vanilla arms the RF signal only once the HOST actor closes to search_dist of
+-- the corpse. With the host holding position and a peer doing the sweeping that
+-- gate never opens, so the quest has no signal for anyone. Same registration,
+-- measured from the peer avatars, and only while the host is out of range —
+-- in range, vanilla owns it. Still host-position-bound through stage 2 itself
+-- (the corpse spawns 300-600 m from the host and stage 2 requires the host on
+-- the target level), so this covers a shared level, not a split party.
+local function fate_register_for_peer(tsk, task_id, var)
+    if tsk.stage ~= 2 or not var.target_id then return end
+    if not has_alife_info(task_id .. "_dead_spawned") then return end
+    if has_alife_info(task_id .. "_item_spawned") then return end
+
+    local se_target = alife_object(var.target_id)
+    if not se_target then return end
+    if se_target.position:distance_to(db.actor:position()) <= FATE_SEARCH_DIST then return end
+    if not fate_peer_near(se_target.position) then return end
+
+    local obj_target = db.storage[var.target_id] and db.storage[var.target_id].object
+                       or level.object_by_id(var.target_id)
+    if not obj_target then return end
+    obj_target:iterate_inventory(function(_, item)
+        if item:section() == var.item_2_sec then var.item_2_id = item:id() end
+    end, obj_target)
+    if not var.item_2_id then return end
+
+    save_var(db.actor, task_id, var)
+    item_radio.add_target(var.item_2_id, var.freq, FATE_SEARCH_DIST)
+    db.actor:give_info_portion(task_id .. "_item_spawned")
+    printf("[xrRazom][quest] fate PEER-NEAR id=%s -> %s[%s] armed at %s MHz",
+        tostring(task_id), tostring(var.item_2_sec), tostring(var.item_2_id),
+        tostring(var.freq))
+end
+
+-- "A peer is carrying the quest pda" — by id, not by section: broken_pda is
+-- common junk loot, and a party_item_count match would complete the search off
+-- an unrelated pickup. The host owns the world, so a peer's pickup has already
+-- re-parented the CSE onto its avatar, readable here whether it is online or not.
+local function fate_peer_holds(var)
+    if not var.item_2_id then return false end
+    local se = alife_object(var.item_2_id)
+    if not se or se.parent_id == 65535 then return false end
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 and se.parent_id == cid then return true end
+    end
+    return false
+end
+
+-- Vanilla unpins the dead squad the moment the pda is recovered so the corpses
+-- can be released normally; mirrored for the peer-recovered path.
+local function fate_unpin_dead(var)
+    if not var.dead_npcs then return end
+    for i = 1, #var.dead_npcs do
+        if se_load_var(var.dead_npcs[i], "", "dont_release") then
+            se_save_var(var.dead_npcs[i], "", "dont_release", nil)
+        end
+    end
+end
+
+
 -- DRX stash tasks declare their quest-item type via on_job_descr, e.g.
 --   on_job_descr = %=drx_sl_create_quest_stash(<task_id>:3)%
 -- Returns the matching `drx_sl_quest_item_<typ>` section, or nil.
@@ -1350,11 +1433,16 @@ function apply()
         end
     end
 
-    -- (9f) fate_task ("Find the missing squad") — the found item (broken_pda)
-    --      sits in a dead-squad corpse; a peer looting it destroys the host copy
-    --      before vanilla's host-only pickup detection can grant
-    --      `<tid>_target_found`. Wrap: grant the flag when any player holds the
-    --      pda, re-anchor a peer->host handoff, hold the stage-3 id-gone fail,
+    -- (9f) fate_task ("Lost Signal") — the broken_pda sits in a dead-squad corpse
+    --      and every gate in the vanilla functor measures the HOST actor: the
+    --      proximity that arms the RF signal, "do I hold the pda"
+    --      (utils_item.has_item_by_id resolves against the actor alone), and the
+    --      stage-0 detector check. Team semantics go AROUND the original, never
+    --      in front of it — granting `<tid>_target_found` up front satisfies the
+    --      `not flag_2` guard on vanilla's own stage-2 → 4 branch, which strands
+    --      the task at stage 2 with the pda already in hand and no way to hand it
+    --      in. Wrap: arm the signal for a peer standing on the corpse, complete
+    --      the stage-2 recovery vanilla can't see, hold the stage-3 id-gone fail,
     --      treat a peer-held pda as stage 4 (return to giver), and count a
     --      peer-held detector_radio for the stage-0 advance.
     if task_status_functor and task_status_functor.fate_task then
@@ -1363,23 +1451,31 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_fate(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_fate(tsk, task_id) end
-            local flag_1 = has_alife_info(task_id .. "_dead_spawned")
-            local flag_2 = has_alife_info(task_id .. "_target_found")
+            -- Detector is fungible — any peer's RF receiver counts; the pda is not.
             local peer1 = var.item_1_sec and party_item_count(var.item_1_sec) > 0
-            local peer2 = var.item_2_sec and party_item_count(var.item_2_sec) > 0
-            local host2 = var.item_2_id
-                and utils_item.has_item_by_id(nil, var.item_2_id, var.item_2_sec)
-            if flag_1 and (not flag_2) and (peer2 or host2) then
-                printf("[xrRazom][quest] fate TEAM id=%s -> %s recovered, target found",
-                    tostring(task_id), tostring(var.item_2_sec))
-                db.actor:give_info_portion(task_id .. "_target_found")
-                flag_2 = true
-            end
+
+            -- Before peer2: arming is what resolves var.item_2_id in the first place.
+            fate_register_for_peer(tsk, task_id, var)
+            local peer2 = fate_peer_holds(var)
+
             local ret = _orig_fate(tsk, task_id)
             if ret == "fail" then
                 printf("[xrRazom][quest] fate HOLD id=%s -> item gone, awaiting peer holdings",
                     tostring(task_id))
                 ret = nil
+            end
+            -- Re-read: the original grants it when the host is the one holding.
+            local flag_2 = has_alife_info(task_id .. "_target_found")
+
+            -- Peer looted the pda — same three effects as the vanilla branch.
+            if tsk.stage == 2 and peer2 and (not flag_2)
+               and has_alife_info(task_id .. "_dead_spawned") then
+                printf("[xrRazom][quest] fate TEAM id=%s -> %s recovered by peer, target found",
+                    tostring(task_id), tostring(var.item_2_sec))
+                db.actor:give_info_portion(task_id .. "_target_found")
+                fate_unpin_dead(var)
+                flag_2 = true
+                tsk.stage = 4
             end
             -- pda with a peer is not "lost": retrieve (3) → return to giver (4)
             if tsk.stage == 3 and peer2

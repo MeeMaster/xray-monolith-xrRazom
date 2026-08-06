@@ -121,17 +121,36 @@ function broadcast_bulk()
 end
 
 -- Broadcast target removals by diffing the host's authoritative RF_targets.
--- Sweep carried/destroyed targets first: a peer pickup re-parents the alife item
--- (parent_id ~= 65535) instead of unregistering it, so vanilla never clears the
--- entry. parent_id is a CSE field, valid whether the item is online or not.
+-- Sweep destroyed targets and ones a peer has pocketed first: a peer pickup
+-- re-parents the alife item instead of unregistering it, so vanilla — whose
+-- validate_RF_targets only drops targets whose se_object is gone — never clears
+-- the entry. parent_id is a CSE field, valid whether the item is online or not.
+--
+-- Only a peer AVATAR parent counts as gone. Treating any parent that way also
+-- kills the fate task's target, which tasks_fate registers while the pda is
+-- still inside the corpse — the one signal that quest is built around, silenced
+-- within a single sweep. A host pickup is left alone, matching solo.
 local _prev_targets = {}
+
+local function peer_avatar_ids()
+    local out = {}
+    local players = XrrPlayers()
+    if not players then return out end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then out[cid] = true end
+    end
+    return out
+end
+
 local function host_diff_removals()
     if not item_radio then return end
 
+    local avatars = peer_avatar_ids()
     local gone = {}
     for host_id in pairs(item_radio.RF_targets) do
         local se = alife_object(host_id)
-        if (not se) or (se.parent_id ~= 65535) then gone[#gone + 1] = host_id end
+        if (not se) or avatars[se.parent_id] then gone[#gone + 1] = host_id end
     end
     for _, host_id in ipairs(gone) do
         item_radio.clear_target(host_id)
