@@ -25,6 +25,12 @@ void pstor_write_lua_str(XrrWriter& w, const char* s, size_t len)
 
 bool pstor_strip_key(const char* k, size_t n)
 {
+    // Machine-local xrRazom namespace: pstor state that must NEVER replicate —
+    // the host's copy would shadow the peer's own view of the same key (the
+    // arena deposit record taught this the hard way: the synced host record
+    // made a rejoined peer restore the HOST's gear from the arena box).
+    if (n >= 10 && std::memcmp(k, "xrr_local_", 10) == 0) return true;
+
     static const char OWNER[] = "_owner_net_id";
     if (n >= sizeof(OWNER)-1 && std::memcmp(k + n - (sizeof(OWNER)-1), OWNER, sizeof(OWNER)-1) == 0)
         return true;

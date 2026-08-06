@@ -516,12 +516,18 @@ local function patch_arena_gear_ownership()
                 _arena_deposit[item:id()] = true
                 ids[#ids + 1] = item:id()
             end)
-            -- Actor-pstor copy: the module record dies with the Lua VM, and a
-            -- save+load mid-match must still restore the right owner's gear.
-            -- (Survives the host's savegame; a rejoining peer loses it — its
-            -- gear stays safely in the box, phase-2 recovers it.)
-            save_var(db.actor, "xrr_arena_deposit",
-                     #ids > 0 and table.concat(ids, ",") or nil)
+            -- The module record dies with the Lua VM, and a save+load mid-match
+            -- must still restore the right owner's gear. Host: actor pstor
+            -- under the xrr_local_ namespace (rides the savegame; the prefix is
+            -- STRIPPED from actor-pstor sync, or the host's record would shadow
+            -- a rejoined peer's own view of the same key). Peer: PEER_VAR only
+            -- — its actor pstor is a synced copy of the host's, never its own.
+            local csv = #ids > 0 and table.concat(ids, ",") or nil
+            if XrrIsConnected() then
+                XrrPlayers():SetPeerVar("arena_deposit", csv or "")
+            else
+                save_var(db.actor, "xrr_local_arena_deposit", csv)
+            end
         end
         return _orig_tp(actor, npc, p)
     end
@@ -553,26 +559,63 @@ local function patch_arena_gear_ownership()
         local box = get_story_object("bar_arena_inventory_box")
         if box then
             if not next(_arena_deposit) then
-                local csv = load_var(db.actor, "xrr_arena_deposit", nil)
-                if type(csv) == "string" then
+                -- Same role split as the write above: a peer must NEVER read
+                -- the pstor key — its actor pstor is a synced copy of the
+                -- HOST's, and the host's record in it once made a rejoined
+                -- peer walk off with the host's gear.
+                local csv
+                if XrrIsConnected() then
+                    csv = XrrPlayers():GetPeerVar("arena_deposit")
+                else
+                    csv = load_var(db.actor, "xrr_local_arena_deposit", nil)
+                end
+                if type(csv) == "string" and csv ~= "" then
                     for id in string.gmatch(csv, "%d+") do
                         _arena_deposit[tonumber(id)] = true
                     end
-                    printf("[xrRazom] arena: deposit record recovered from pstor")
+                    printf("[xrRazom] arena: deposit record recovered (%s)", csv)
                 end
             end
             local mine, n = _arena_deposit, 0
             box:iterate_inventory_box(function(b, item)
                 if mine[item:id()] then
+                    mine[item:id()] = nil
                     b:transfer_item(item, db.actor)
                     n = n + 1
                 end
             end, box)
             printf("[xrRazom] arena: restored %s own item(s) from the gear box",
                    tostring(n))
+            -- Rejoined peer: its box MIRROR may not hold the copies yet (box
+            -- contents are pulled on demand, not at join). Request the
+            -- authoritative contents and sweep once more when they land.
+            if next(mine) and XrrIsConnected() then
+                XrrWorld():RequestContainerContents(box:id(), 0)
+                RemoveTimeEvent("xrr_arena", "restore_retry")
+                CreateTimeEvent("xrr_arena", "restore_retry", 3, function()
+                    local b = get_story_object("bar_arena_inventory_box")
+                    if b and db.actor then
+                        local m = 0
+                        b:iterate_inventory_box(function(bb, item)
+                            if mine[item:id()] then
+                                mine[item:id()] = nil
+                                bb:transfer_item(item, db.actor)
+                                m = m + 1
+                            end
+                        end, b)
+                        printf("[xrRazom] arena: late restore sweep recovered %s item(s)",
+                               tostring(m))
+                    end
+                    return true
+                end)
+            end
         end
         _arena_deposit = {}
-        save_var(db.actor, "xrr_arena_deposit", nil)
+        if XrrIsConnected() then
+            XrrPlayers():SetPeerVar("arena_deposit", "")
+        else
+            save_var(db.actor, "xrr_local_arena_deposit", nil)
+        end
     end
 end
 

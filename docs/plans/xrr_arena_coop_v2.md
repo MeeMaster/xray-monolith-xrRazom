@@ -224,10 +224,27 @@ Changes:
 4. Loadout spawn (`xrr_spawn_actor_item`) and the loadout dump into box_2 at
    exit stay as-is — each machine only ever PUTs its own actor's items.
 
-Known phase-2 gaps (documented, not built): the deposit record is in-memory —
-a host reload or peer crash mid-match loses the *filter*, not the gear (items
-sit safely in the box; recovery is manual box loot). If that bites, persist
-owner per item via se_save_var, or attribute host-side at PUT time.
+**Test round 3 defect (fixed):** after save/load the peer restored the HOST's
+gear, the host got nothing, the peer's own gear stayed boxed — the actor pstor
+is SYNCED host→peer (JOIN_ACTOR_PSTOR), so the peer's `load_var` fallback read
+the host's record and its exit TAKEs drained the host's ids from the box
+before the host's own exit ran. Fix: role split — a peer never touches the
+pstor key (PEER_VAR only); the host's key moved to `xrr_local_arena_deposit`
+under a new `xrr_local_` pstor prefix that `pstor_strip_key` now excludes from
+both pstor sync paths (machine-local namespace, documented in lua_api.md).
+
+Phase-2 CLOSED (2026-08-06, "peer vars"): the deposit record now survives
+everything. Host: actor-pstor CSV (savegame). Peer: the record rides the new
+**PEER_VAR** channel (0xAF, proto 72) — a general per-peer key→value store the
+host persists in the PeerDb sidecar (v11, appended last per-peer field; v9/v10
+sidecars load as a strict prefix, existing saves unaffected) and hands back at
+every proxy spawn. Lua: `XrrPlayers():SetPeerVar/GetPeerVar` (see
+docs/lua_api.md, "Peer vars"). teleport_2's empty-record fallback tries pstor,
+then the peer var; if some owned ids aren't in the local box mirror yet
+(rejoined peer, contents are pulled on demand) it requests the authoritative
+contents and runs one late sweep 3 s later. netproto-reviewer passed the
+PEER_VAR wiring clean (one cosmetic note: the 32-var cap warns host-side
+only).
 
 ### D. Walk-in arena: all-players start gate
 
