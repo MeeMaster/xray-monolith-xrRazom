@@ -126,14 +126,18 @@ end
 -- validate_RF_targets only drops targets whose se_object is gone — never clears
 -- the entry. parent_id is a CSE field, valid whether the item is online or not.
 --
--- Only a peer AVATAR parent counts as gone. Treating any parent that way also
--- kills the fate task's target, which tasks_fate registers while the pda is
--- still inside the corpse — the one signal that quest is built around, silenced
--- within a single sweep. A host pickup is left alone, matching solo.
+-- Only a PLAYER parent counts as gone — the host actor or a peer avatar.
+-- Treating any parent that way also kills the fate task's target, which
+-- tasks_fate registers while the pda is still inside the corpse: the one signal
+-- that quest is built around, silenced within a single sweep. Including the
+-- host actor is what keeps the two pickups symmetric — the sweep is the only
+-- thing that produces a removal broadcast, so without it a host pickup leaves
+-- every peer still tracking an item sitting in the host's pocket.
 local _prev_targets = {}
 
-local function peer_avatar_ids()
+local function player_holder_ids()
     local out = {}
+    if db.actor then out[db.actor:id()] = true end
     local players = XrrPlayers()
     if not players then return out end
     for i = 1, players:GetPeerCount() do
@@ -146,11 +150,11 @@ end
 local function host_diff_removals()
     if not item_radio then return end
 
-    local avatars = peer_avatar_ids()
+    local holders = player_holder_ids()
     local gone = {}
     for host_id in pairs(item_radio.RF_targets) do
         local se = alife_object(host_id)
-        if (not se) or avatars[se.parent_id] then gone[#gone + 1] = host_id end
+        if (not se) or holders[se.parent_id] then gone[#gone + 1] = host_id end
     end
     for _, host_id in ipairs(gone) do
         item_radio.clear_target(host_id)
