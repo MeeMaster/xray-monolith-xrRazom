@@ -67,6 +67,15 @@ void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State*
 // recreated actor on spawn — faithful: SET the levels, checkpoints re-baseline).
 void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
+// PEER_VAR: peer-authored key→value store. peer→host set (persist into PeerDb,
+// sidecar v11; empty value deletes) or host→peer restore push (local mirror,
+// polled from Lua via XrrPlayers():GetPeerVar). Caps shared with the Lua
+// bindings (own-var set + the host-side Of() seam).
+constexpr u32 XRR_PEER_VAR_KEY_MAX   = 64;
+constexpr u32 XRR_PEER_VAR_VALUE_MAX = 4096;
+constexpr u32 XRR_PEER_VAR_COUNT_MAX = 32;
+void xrr_handle_peer_var(XrrReader& rd, HSteamNetConnection sender);
+
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);

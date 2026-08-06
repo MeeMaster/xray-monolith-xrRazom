@@ -788,6 +788,46 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
     mgr->seed_peer_condition_baseline(blob_str.c_str());
 }
 
+// ── PEER_VAR: peer-authored key→value store, host-persisted ──────────────────
+// Same shape both directions. Host: persist into PeerDb (sidecar v11); empty
+// value deletes. Peer: mirror the host's restore push locally — Lua polls via
+// XrrPlayers():GetPeerVar, no callback needed.
+
+void xrr_handle_peer_var(XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView key = rd.r_str();
+    XrrStrView val = rd.r_str();
+    if (!rd.good() || key.len == 0 || key.len > XRR_PEER_VAR_KEY_MAX
+        || val.len > XRR_PEER_VAR_VALUE_MAX)
+    {
+        Msg("![xrRazom][PeerVar] malformed/oversized (key=%u val=%u) — dropped",
+            key.len, val.len);
+        return;
+    }
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    const xr_string k(key.ptr, key.len);
+    const xr_string v(val.ptr, val.len);
+
+    if (mgr->is_host())
+    {
+        PeerPlayerData* pd = peer_data_for_conn(mgr, sender);
+        if (!pd) return;
+        if (v.empty())
+            pd->vars.erase(k);
+        else if (pd->vars.count(k) || pd->vars.size() < XRR_PEER_VAR_COUNT_MAX)
+            pd->vars[k] = v;
+        else
+            Msg("![xrRazom][PeerVar] %s: var cap reached, '%s' dropped",
+                pd->nickname.c_str(), k.c_str());
+        return;
+    }
+
+    mgr->local_peer_var_store(k.c_str(), v.c_str());
+}
+
 // ── PEER_DISGUISE: apply a peer's disguise community onto its proxy ───────────
 // The disguise EFFECT is just a community swap (vanilla gameplay_disguise.set_comm
 // → set_character_community); after it, each NPC's own brain re-evaluates hostility

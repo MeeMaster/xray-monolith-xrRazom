@@ -1111,6 +1111,15 @@ enum class XrrMsgType : u8
     //   NPC (the same scripts set_relation toward the actor in the same breath).
     //   Payload: u16 npc_id, str bare_community.
     NPC_COMMUNITY_CHANGE  = 0xAE,
+
+    // PEER_VAR — small peer-authored key→value store, host-persisted (PeerDb +
+    //   sidecar v11) and echoed back at proxy (re)spawn, so per-peer Lua state
+    //   survives rejoin and the host's save/load. Same shape both directions:
+    //   peer → host = set (empty value deletes), host → peer = restore push,
+    //   one message per var. Opaque strings — consumers own key + payload
+    //   format (first user: the arena gear deposit record, "arena_deposit").
+    //   Payload: str key, str value.
+    PEER_VAR              = 0xAF,
 };
 
 // Reason byte for ITEM_REMOVE.

@@ -276,10 +276,15 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // lives in memory (sync/xrr_possession.cpp), which is also where the peer's
 // reported frontier belongs: persisting either only lets a stale value
 // outlive the process that could still verify it.
-// load() accepts the current version and migrates v9 (per-peer layout is a strict
-// prefix — disguise_faction defaults to empty; the next save writes v10).
-// Anything older is refused (pre-publish, no legacy saves to preserve).
-static const u32 XRR_PEERS_VERSION        = 10;
+// v11 (2026-08-06): per-peer record gains the peer-var map (PEER_VAR — small
+//                  peer-authored key→value store, e.g. the arena gear deposit
+//                  record) appended as the LAST per-peer field; v9/v10 records
+//                  read as a strict prefix and load with an empty map.
+// load() accepts the current version and migrates v9/v10 (per-peer layout is a
+// strict prefix — missing tail fields keep their defaults; the next save writes
+// the current version). Anything older is refused (pre-publish, no legacy saves
+// to preserve).
+static const u32 XRR_PEERS_VERSION        = 11;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -423,6 +428,14 @@ void XrrPeerDb::save(pcstr save_name) const
         // v10: active disguise (bare community, empty = none). NEVER folded into
         // `faction` above — that stays the true one.
         w->w_stringZ(pd.disguise_faction.c_str());
+
+        // v11: peer vars (opaque key→value, PEER_VAR).
+        w->w_u16(static_cast<u16>(pd.vars.size()));
+        for (const auto& var : pd.vars)
+        {
+            w->w_stringZ(var.first.c_str());
+            w->w_stringZ(var.second.c_str());
+        }
     }
 
     FS.w_close(w);
@@ -587,6 +600,19 @@ void XrrPeerDb::load(pcstr save_name)
         // here — disguise_faction stays default-empty (not disguised).
         if (version >= 10)
             r->r_stringZ(pd.disguise_faction);
+
+        // v11: peer vars. A v9/v10 record ends here — the map stays empty.
+        if (version >= 11)
+        {
+            u16 var_count = r->r_u16();
+            for (u16 vi = 0; vi < var_count; ++vi)
+            {
+                xr_string k, v;
+                r->r_stringZ(k);
+                r->r_stringZ(v);
+                pd.vars[k] = std::move(v);
+            }
+        }
 
         xr_string key = to_lower(pd.nickname);
         m_db[key] = std::move(pd);

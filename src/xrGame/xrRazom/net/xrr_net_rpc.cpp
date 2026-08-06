@@ -137,6 +137,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::MONEY_TRANSFER:        return "MONEY_XFER";
     case XrrMsgType::COMMUNITY_RELATIONS:   return "COMM_RELS";
     case XrrMsgType::NPC_COMMUNITY_CHANGE:  return "NPC_COMM";
+    case XrrMsgType::PEER_VAR:              return "PEER_VAR";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -793,6 +794,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_PROGRESS:               xrr_handle_peer_progress(rd, sender, L); break;
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
+    case XrrMsgType::PEER_VAR:                    xrr_handle_peer_var(rd, sender); break;
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
     case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;

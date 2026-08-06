@@ -189,6 +189,36 @@ only for the duration of one UI build, and key persistent state on netid.
 | `IsPlayerDummy(local_id)` | `number` | `bool` | Is this object a peer avatar? **Pass `obj:id()`** — this is a local id, not a host id. |
 | `AnyPeerBeyond(radius)` | `number` (float) | `bool` | Any peer avatar farther than `radius` from the local actor. Used to gate actions that require the party to be together. |
 
+### Peer vars — persistent per-peer key→value store
+
+Small mod-specific state that must survive a peer's rejoin and the host's
+save/load. On a connected **peer**, `SetPeerVar` writes a local mirror and
+reports to the host, which persists the pair in `peer_db` (sidecar v11, per
+nickname) and hands every stored var back at the next proxy spawn — so the
+value is already readable when the rejoined peer's Lua polls it. Values are
+opaque strings; each consumer owns its key and payload format (first user:
+`"arena_deposit"`, the arena gear-box deposit record as a CSV of item ids).
+There is no change callback — poll `GetPeerVar` where the value is consumed.
+On the **host**, `Set/GetPeerVar` (own vars) is a session-local scratch only
+(the host's own persistent state belongs in the actor pstor, which rides the
+savegame) — but the `…Of(nickname, …)` pair below is the host-side seam over
+every peer's persisted store, for mod logic that must read or stamp per-peer
+state from the host. Limits: key ≤ 64 chars, value ≤ 4096, 32 vars per peer.
+
+| Method | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `SetPeerVar(key, value)` | `string, string` | — | Own vars. Empty `value` deletes the var. Oversized writes are refused with a log line. |
+| `GetPeerVar(key)` | `string` | `string` | Own vars, local mirror; `""` when unset. |
+| `SetPeerVarOf(nickname, key, value)` | `3×string` | `bool` | **Host-only** modder seam over ANY peer's stored vars, keyed by nickname like `GetPeerFaction`. Persists in the sidecar; a write to a *connected* peer is pushed to its mirror immediately, a disconnected one receives it at its next spawn. Last writer wins (the owning peer's own `SetPeerVar` and this seam share one store — pick distinct keys per consumer). `false` on bad args / unknown nickname / var cap. |
+| `GetPeerVarOf(nickname, key)` | `2×string` | `string` | **Host-only** read of any peer's stored var; `""` when unset, off-host, or unknown nickname. |
+
+Related: the **actor pstor is synced host→peer** (JOIN_ACTOR_PSTOR + live
+refresh), so a peer's `load_var(db.actor, …)` reads a copy of the HOST's
+value — never use it for per-machine state on a peer; that's what peer vars
+are for. Host-side per-machine pstor keys should use the **`xrr_local_`**
+prefix, which the pstor sync strips (machine-local namespace, e.g.
+`xrr_local_arena_deposit`).
+
 ### Avatar lifecycle (internal)
 
 | Method | Args | Notes |

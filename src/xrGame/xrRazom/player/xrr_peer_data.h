@@ -2,6 +2,7 @@
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
 #include <cstring>
+#include <map>
 #include <unordered_map>
 
 struct PeerInventoryItem
@@ -124,6 +125,14 @@ struct PeerPlayerData
     // Relation snapshot (persists across reconnect / level transition)
     xr_vector<PeerRelationEntry>     relation_personal;   // NPCs' personal goodwill toward proxy
     xr_vector<PeerCommunityGoodwill> relation_community;  // community goodwill toward proxy
+
+    // Peer vars (PEER_VAR): small peer-authored key→value store for xrRazom Lua
+    // state that must survive rejoin and the host's save/load (sidecar v11).
+    // Opaque strings — each consumer owns its own key and payload format; the
+    // host stores and echoes, never interprets. First user: the arena gear
+    // deposit record ("arena_deposit"). Capped in the handler (key/value length,
+    // entry count) so a misbehaving peer can't bloat the sidecar.
+    std::map<xr_string, xr_string> vars;
 
     // Lifecycle
     bool       connected{ false };

@@ -1641,6 +1641,7 @@ void XrrNetManager::end_session()
     m_last_actor_ptr_condition = nullptr;
     m_local_condition_blob.clear();
     m_last_sent_condition_blob.clear();
+    m_local_peer_vars.clear();   // next session re-seeds from the host's restore push
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
     m_pending_world_sync    = false;

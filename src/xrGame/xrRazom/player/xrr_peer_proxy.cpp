@@ -679,6 +679,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         rpc_peer_condition_restore(peer_netid, pd->condition_blob.c_str());
 
+    // Hand the peer its persisted vars back (PEER_VAR) — its local mirror died
+    // with the previous session's Lua VM. One message per var; nothing to arm,
+    // Lua polls the mirror on demand.
+    if (pd)
+        for (const auto& var : pd->vars)
+            rpc_peer_var_push(peer_netid, var.first.c_str(), var.second.c_str());
+
     // Seed the party-HUD portrait source from the persisted outfit — the live
     // PLAYER_EQUIPPED that would otherwise populate it only fires on change.
     if (pd)

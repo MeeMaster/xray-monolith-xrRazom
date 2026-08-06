@@ -303,6 +303,87 @@ static u32 lua_players_peer_local_id_by_conn(XrrPlayersFacade*, u32 conn)
     return (cid == u16(-1)) ? 0 : static_cast<u32>(cid);
 }
 
+// PEER_VAR — per-peer persistent key→value store (xrr_net_rpc.h). Set writes
+// the local mirror and, on a connected peer, reports to the host, which
+// persists it in PeerDb (sidecar) and hands it back at the next proxy spawn.
+// Get reads the local mirror ("" when unset) — no callback, poll on demand.
+// Host-side sets stay a session-local scratch (the host's own persistent state
+// belongs in the actor pstor, which rides the savegame natively).
+static void lua_players_set_peer_var(XrrPlayersFacade*, pcstr key, pcstr value)
+{
+    if (!key || !key[0] || xr_strlen(key) > 64)
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVar: bad key");
+        return;
+    }
+    if (value && xr_strlen(value) > 4096)
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVar('%s'): value over 4096 bytes — refused", key);
+        return;
+    }
+    XrrNetManager* mgr = M();
+    mgr->local_peer_var_store(key, value ? value : "");
+    if (!mgr->is_host() && mgr->is_session_active())
+        mgr->rpc_peer_var_set(key, value ? value : "");
+}
+
+static pcstr lua_players_get_peer_var(XrrPlayersFacade*, pcstr key)
+{
+    return M()->local_peer_var(key);   // luabind copies before the next mutation
+}
+
+// Host-side seam over ANY peer's stored vars, keyed by nickname like the other
+// PeerDb accessors (GetPeerFaction / HasPeerData). Lets host-side mod logic
+// read what a peer stored and stamp host-authoritative per-peer state that
+// survives the peer's rejoins. A write to a CONNECTED peer is pushed to its
+// mirror immediately; a disconnected peer receives it at its next proxy spawn.
+// Last writer wins — the store stays a plain KV, no merge semantics.
+static pcstr lua_players_get_peer_var_of(XrrPlayersFacade*, pcstr nickname, pcstr key)
+{
+    XrrNetManager* mgr = M();
+    if (!mgr->is_host() || !nickname || !key || !key[0]) return "";
+    const PeerPlayerData* pd = mgr->peer_db().find(nickname);
+    if (!pd) return "";
+    auto it = pd->vars.find(key);
+    return (it != pd->vars.end()) ? it->second.c_str() : "";
+}
+
+static bool lua_players_set_peer_var_of(XrrPlayersFacade*, pcstr nickname, pcstr key, pcstr value)
+{
+    XrrNetManager* mgr = M();
+    if (!mgr->is_host())
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVarOf is host-only");
+        return false;
+    }
+    if (!nickname || !key || !key[0] || xr_strlen(key) > XRR_PEER_VAR_KEY_MAX
+        || (value && xr_strlen(value) > XRR_PEER_VAR_VALUE_MAX))
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVarOf: bad key/value");
+        return false;
+    }
+    PeerPlayerData* pd = mgr->peer_db().find(nickname);
+    if (!pd)
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVarOf: no peer record for '%s'", nickname);
+        return false;
+    }
+    const bool empty = !value || !value[0];
+    if (empty)
+        pd->vars.erase(key);
+    else if (pd->vars.count(key) || pd->vars.size() < XRR_PEER_VAR_COUNT_MAX)
+        pd->vars[key] = value;
+    else
+    {
+        Msg("![xrRazom][PeerVar] SetPeerVarOf: %s var cap reached, '%s' dropped",
+            nickname, key);
+        return false;
+    }
+    if (pd->connected && pd->netid != 0)
+        mgr->rpc_peer_var_push(pd->netid, key, empty ? "" : value);
+    return true;
+}
+
 // Peer weapon-posture queries for the xr_meet patch (xrr_patch_meet.script).
 // Host NPCs evaluating greet / "lower your weapon" reactions against a peer
 // dummy need the PEER's synced posture, not the host actor's:
@@ -1163,6 +1244,11 @@ void XrrNetManager::script_register(lua_State* L)
             .def("RescueKeyUp",                  &lua_players_rescue_key_up)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
             .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
+            // PEER_VAR persistent per-peer key→value store
+            .def("SetPeerVar",                   &lua_players_set_peer_var)
+            .def("GetPeerVar",                   &lua_players_get_peer_var)
+            .def("SetPeerVarOf",                 &lua_players_set_peer_var_of)
+            .def("GetPeerVarOf",                 &lua_players_get_peer_var_of)
             .def("SendGiveItem",                 &lua_players_send_give_item)
             .def("SendMoneyTransfer",            &lua_players_send_money)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
