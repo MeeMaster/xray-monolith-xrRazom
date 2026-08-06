@@ -463,8 +463,22 @@ function xrr_on_peer_npc_talk_refused(npc_id, who_id)
     storage.after_first_meet = true
 
     local meet = storage.meet
-    if not (meet and meet.snd_on_use) then return end
-    local snd = xr_logic.pick_section_from_condlist(who, npc, meet.snd_on_use)
+    if not meet then return end
+
+    -- Same per-player profile choice as the talk verdict: explicit LTX
+    -- snd_on_use wins; enemy-for-who gets the enemy default (silence).
+    local cls = peer_meet_condlists(npc, meet)
+    local snd_cl
+    if cls and cls.snd_explicit then
+        snd_cl = cls.snd
+    elseif is_enemy_for(npc, who) then
+        snd_cl = nil
+    else
+        snd_cl = cls and cls.snd or meet.snd_on_use
+    end
+    if not snd_cl then return end
+
+    local snd = xr_logic.pick_section_from_condlist(who, npc, snd_cl)
     if snd and snd ~= "" and snd ~= "nil" then
         xr_sound.set_sound_play(npc_id, snd)
     end
@@ -480,11 +494,60 @@ end
 -- against the substitute (the peer proxy stands where the peer stands).
 -- Used twice: the host dialog gate (handle_npc_lock, requesting peer's proxy)
 -- and the broadcast hint bit (nearest proxy, pushed below).
--- Known holes: xr_meet bakes the is_enemy meet PROFILE at scheme init against
--- db.actor, which substitution can't undo (host-enemy NPC reads not-talkable
--- for a peer it likes — conservative direction); and re-evaluating `use` here
--- would double-fire any %effect% a modded condlist carries (base game has none
--- on `use`).
+-- Known hole: re-evaluating `use` here would double-fire any %effect% a
+-- modded condlist carries (base game has none on `use`).
+
+-- ── Per-player meet profile (multifaction) ─────────────────────────────────
+-- init_meet bakes the enemy-vs-normal DEFAULT profile per NPC against
+-- db.actor at scheme init (enemy → use="false", snd_on_use="nil"). With host
+-- and peers in different factions that bake is wrong for peers: an NPC
+-- hostile to the host but friendly to a peer read not-talkable forever.
+-- These helpers re-derive the two talk-relevant fields per evaluated player,
+-- reusing vanilla's LTX-over-default merge — an explicit `use`/`snd_on_use`
+-- in the NPC's meet section still wins under BOTH profiles, exactly as in
+-- init_meet. Greeting/anim fields keep the host-baked profile (cosmetic).
+
+-- Non-enemy default strings, verbatim from xr_meet.init_meet.
+local DEF_USE        = "{=is_wounded} false, {!is_squad_commander} false, {=actor_enemy} false, {=has_enemy} false, {=dist_to_actor_le(3)} true, false"
+local DEF_SND_ON_USE = "{=is_wounded} nil, {!is_squad_commander} meet_use_no_talk_leader, {=actor_enemy} nil, {=has_enemy} meet_use_no_fight, {!dist_to_actor_le(3)} nil"
+
+-- Would init_meet pick the enemy profile for THIS player? Same two inputs as
+-- vanilla (faction war OR personal relation), but against `who`. Callers pass
+-- peer proxies; character_community on a proxy is the plain faction name.
+local function is_enemy_for(npc, who)
+    return game_relations.is_factions_enemies(character_community(who), character_community(npc))
+        or game_relations.get_npcs_relation(npc, who) == game_object.enemy
+end
+
+-- use / snd_on_use condlists as init_meet would build them for a NON-enemy
+-- player, plus whether each is explicit in the NPC's meet LTX section.
+-- Cached per NPC, keyed on the ini object + section so id recycling and
+-- profile switches rebuild. no_meet / ini-less NPCs return nil (callers fall
+-- back to the baked condlists).
+local peer_meet_cache = {}
+
+local function peer_meet_condlists(npc, meet)
+    local ms = meet.meet_section or "nil"
+    if ms == "no_meet" then return nil end
+    local st = db.storage[npc:id()]
+    local ini = st and st.ini
+    if not ini then return nil end
+
+    local id = npc:id()
+    local c = peer_meet_cache[id]
+    if not (c and c.ms == ms and c.ini == ini) then
+        c = {
+            ms           = ms,
+            ini          = ini,
+            use          = ini:r_string_to_condlist(ms, "use", DEF_USE),
+            snd          = ini:r_string_to_condlist(ms, "snd_on_use", DEF_SND_ON_USE),
+            use_explicit = ini:r_string_ex(ms, "use") ~= nil,
+            snd_explicit = ini:r_string_ex(ms, "snd_on_use") ~= nil,
+        }
+        peer_meet_cache[id] = c
+    end
+    return c
+end
 local function can_peer_talk_eval(npc, who)
     if character_community(npc) == "zombied" then return false end
 
@@ -504,7 +567,18 @@ local function can_peer_talk_eval(npc, who)
     local mm = st and st.meet and st.meet.meet_manager
     if not (mm and mm.a and mm.a.use) then return true end
 
-    local use = xr_logic.pick_section_from_condlist(who, npc, mm.a.use)
+    -- Profile re-derivation for `who` (see the multifaction block above):
+    -- explicit LTX `use` wins under both profiles; otherwise enemy-for-who
+    -- gets the enemy default ("false" const), non-enemy the normal condlist.
+    local cls = peer_meet_condlists(npc, mm.a)
+    local use
+    if cls and cls.use_explicit then
+        use = xr_logic.pick_section_from_condlist(who, npc, cls.use)
+    elseif is_enemy_for(npc, who) then
+        use = "false"
+    else
+        use = xr_logic.pick_section_from_condlist(who, npc, cls and cls.use or mm.a.use)
+    end
     if mm.npc_is_camp_director == true then use = "false" end
     use = load_var(db.actor, "force_all_talk", false) and "true" or use
 
