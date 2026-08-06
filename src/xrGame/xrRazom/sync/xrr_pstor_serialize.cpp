@@ -31,6 +31,21 @@ bool pstor_strip_key(const char* k, size_t n)
     // made a rejoined peer restore the HOST's gear from the arena box).
     if (n >= 10 && std::memcmp(k, "xrr_local_", 10) == 0) return true;
 
+    // Vanilla keys that are own-actor-derived rather than quest state, so the
+    // host's copy shadows the peer's own view of itself:
+    //   grw_in_water    - footstep material; a peer that joins while the host
+    //                     stands in water takes radiation until its next step
+    //   heli_enemy_flag - per-actor heli aggro, also copied onto companions
+    //   itm_sleepbag_id - the "a bag was already issued to me" record
+    //   force_all_talk  - debug toggle; sibling of the debug_ prefix below
+    //   s_kill_count    - per-actor kill tally
+    static const char* const LOCAL_KEYS[] = {
+        "grw_in_water", "heli_enemy_flag", "itm_sleepbag_id",
+        "force_all_talk", "s_kill_count",
+    };
+    for (const char* lk : LOCAL_KEYS)
+        if (std::strlen(lk) == n && std::memcmp(k, lk, n) == 0) return true;
+
     static const char OWNER[] = "_owner_net_id";
     if (n >= sizeof(OWNER)-1 && std::memcmp(k + n - (sizeof(OWNER)-1), OWNER, sizeof(OWNER)-1) == 0)
         return true;
