@@ -179,6 +179,14 @@ void xrr_handle_artifact_pos(XrrReader& rd)
         if (!af) continue;
         if (af->H_Parent()) continue;
 
+        // A parentless artefact can still be shell-less while a container move
+        // or release is in flight (the arena gear swap mass-produces these) —
+        // and ForceTransform derefs the shell with only a debug VERIFY. Skip
+        // the whole correction until the shell exists; the next tick catches up.
+        CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
+        CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
+        if (!shell || !shell->isActive()) continue;
+
         // ── Waypoint sync: redirect to the same patrol vertex as host ─────────
         const bool vertex_changed =
             host_vertex != u16(-1) && af->GetPatrolVertexId() != host_vertex;
@@ -203,11 +211,6 @@ void xrr_handle_artifact_pos(XrrReader& rd)
             af->ForceTransform(m);
             continue;
         }
-
-        CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
-        if (!psh) continue;
-        CPhysicsShell* shell = psh->PPhysicsShell();
-        if (!shell || !shell->isActive()) continue;
 
         const float inv_dist = 1.f / _sqrt(dist_sq);
         Fvector dir;
