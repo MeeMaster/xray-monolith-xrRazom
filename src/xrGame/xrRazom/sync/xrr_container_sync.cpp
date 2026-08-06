@@ -648,6 +648,19 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     auto bake = [&](CSE_Abstract* se)
     {
         if (!se) return;
+        if (snap.section_defaults)
+        {
+            // No captured item behind this snapshot — keep the CSE ctor's
+            // section defaults, exactly what the host's vanilla alife_create
+            // produces: a FULL ammo box (ammo ctor fills to box_size) and an
+            // EMPTY weapon (weapon ctor zeroes a_elapsed). The "loaded with
+            // AP" the arena hands out is emergent, not spawned: reload on the
+            // empty weapon scans every ammo_class type and the loadout boxes
+            // are the only ammo the stripped player has. Pre-filling the
+            // magazine here would mint 30 default-type rounds from nowhere
+            // and diverge from the host.
+            return;
+        }
         if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
         {
             ii->m_fCondition = snap.condition;

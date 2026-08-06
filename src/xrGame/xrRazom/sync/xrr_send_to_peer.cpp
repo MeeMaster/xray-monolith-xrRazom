@@ -117,7 +117,10 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // snap.apply_to when net_Find resolves (post-online safety net on top of the
     // bake). xrr_defer_item_props also applies snap's per-item se_object blob
     // (parts/PDA-info/…) to the CSE immediately, before the item's Lua binder runs.
-    xrr_defer_item_props(se->ID, snap);
+    // A section-defaults spawn has nothing to apply — deferring it would write
+    // the snapshot's zeros over the defaults the spawn just kept.
+    if (!snap.section_defaults)
+        xrr_defer_item_props(se->ID, snap);
     return true;
 }
 
@@ -127,5 +130,6 @@ bool xrr_spawn_section_into_actor(const char* section)
         return false;
     XrrItemSnapshot snap;
     snap.section = section;
+    snap.section_defaults = true;
     return xrr_spawn_gift_into_actor(snap);
 }

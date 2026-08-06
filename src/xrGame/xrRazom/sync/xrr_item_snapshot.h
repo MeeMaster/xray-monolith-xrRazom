@@ -43,6 +43,13 @@ struct XrrItemSnapshot
     // se_object data. Applied to the freshly-spawned CSE via apply_se_data_to_cse.
     xr_vector<u8>        se_data_blob;
 
+    // Local-only, never on the wire: this snapshot describes no captured item —
+    // spawn at the SECTION defaults (full ammo box from the CSE ctor, the
+    // weapon's ltx ammo_elapsed) instead of baking the zeros above. Used by the
+    // arena-loadout client spawn (xrr_spawn_section_into_actor); a zeroed bake
+    // there produced 0-round ammo boxes and an empty G36.
+    bool                 section_defaults { false };
+
     // Wire layout:
     //   w_u16(item_id)
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)

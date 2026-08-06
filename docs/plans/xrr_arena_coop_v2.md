@@ -313,6 +313,26 @@ and broadcasts QUEST_REWARD to every peer, originator included. Each player is
 paid exactly once; a double-click is idempotent (the second run reads the
 already-disabled reward infos as m=0).
 
+### H. Fight-8 loadout: empty G36 + 0-round ammo on the peer (fixed)
+
+`xrr_spawn_section_into_actor` (the peer loadout client-spawn) built a
+default-initialized XrrItemSnapshot and the spawn path *bakes* the snapshot
+into the CSE — writing `ammo_count = 0` over the ammo ctor's full box
+(`a_elapsed = box_size`, 4×15 = the expected 60 AP) and `ammo_elapsed = 0`
+into the weapon. Vanilla spawns the weapon EMPTY too (the weapon CSE ctor zeroes a_elapsed;
+net_Spawn copies verbatim) — the host's "loaded with AP" is emergent:
+CWeaponMagazined::TryReload on an empty magazine scans every ammo_class type
+(WeaponMagazined.cpp:322) and the loadout boxes are the only ammo the
+stripped player carries, so reload loads AP. The peer's boxes held 0 rounds,
+so nothing could ever load. Fix: `XrrItemSnapshot.section_defaults`
+(local-only flag) — the bake keeps the CSE ctor's section defaults verbatim
+(full boxes, empty weapon — byte-identical to the host's alife_create) and
+the deferred `apply_to` is skipped (it would re-apply the zeros post-online).
+An earlier draft pre-filled the magazine from the ltx `ammo_elapsed`;
+rejected — it minted 30 default-type (non-AP) rounds from nowhere and
+diverged from the host. Other snapshot spawns (container loot, gifts, avatar
+restore) are unaffected — the flag defaults false.
+
 ### Known limitation (multi-peer, pre-existing): a third player far from the
 arena when someone accepts a gladiator match still runs his live `triger`
 machine — `bar_arena_teleport` strips his gear into the box locally even
