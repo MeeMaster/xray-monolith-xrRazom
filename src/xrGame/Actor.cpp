@@ -2041,7 +2041,10 @@ void CActor::shedule_Update(u32 DT)
 				if (m_pPersonWeLookingAt && pEntityAlive && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled()
 					// xrRazom: a peer avatar (player-dummy proxy) is not a talkable NPC —
 					// suppress the "speak" interaction hint. Vanilla-inert outside a session.
-					&& !xrr_is_player_dummy(game_object->ID()))
+					&& !xrr_is_player_dummy(game_object->ID())
+					// xrRazom: peer-side — mirrors never run xr_meet, so IsTalkEnabled stays
+					// at its default; gate on the host-synced talkable verdict instead.
+					&& xrr_npc_talk_allowed(game_object->ID()))
 				{
 					m_sDefaultObjAction = m_sCharacterUseAction;
 				}

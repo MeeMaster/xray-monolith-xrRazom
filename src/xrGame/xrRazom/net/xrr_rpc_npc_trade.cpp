@@ -217,9 +217,11 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
 // ── NPC lock handlers ────────────────────────────────────────────────────────
 
 // Host-authoritative test: may the peer behind `sender` open dialog with the
-// NPC identified by host id `npc_host_id`? The only genuine, host-position-
-// independent reason a peer cannot talk is that the NPC is dead or an enemy of
-// THAT peer (faction war or peer-attributed aggression).
+// NPC identified by host id `npc_host_id`? Alive + per-peer hostility are
+// checked in C++; the full vanilla usability rule (xr_meet `use` condlist:
+// squad leader only, wounded, combat, 3m range) is evaluated in Lua with the
+// peer's PROXY substituted for the actor, so actor-relative predicates like
+// dist_to_actor_le measure against where the peer actually stands.
 //
 // We deliberately do NOT consult CInventoryOwner::IsTalkEnabled(): xr_meet
 // drives that flag from the HOST actor's proximity (the default `use` condlist
@@ -227,7 +229,7 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
 // NPC reads talk-disabled whenever the host is more than a few metres away —
 // which is almost always the case when a *peer* is the one walking up. Using it
 // here wrongly refused nearly every peer-side conversation with idle friendlies.
-static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
+static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnection sender)
 {
     CObject* npc_obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
     if (!npc_obj) return false;
@@ -253,6 +255,26 @@ static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
             CEntityAlive* proxy_ea  = smart_cast<CEntityAlive*>(proxy_obj);
             if (proxy_ea && npc_ea->is_relation_enemy(proxy_ea))
                 return false;
+
+            // Vanilla usability, proxy-as-actor (xrr_patch_meet.script).
+            // Missing function / eval error falls through to allow.
+            if (proxy_ea && L)
+            {
+                lua_getglobal(L, "xrr_can_peer_talk");
+                if (lua_isfunction(L, -1))
+                {
+                    lua_pushnumber(L, npc_host_id);
+                    lua_pushnumber(L, proxy_hid);
+                    if (xrr_lua_pcall(L, 2, 1, "NpcLock: xrr_can_peer_talk()"))
+                    {
+                        const bool ok = lua_toboolean(L, -1) != 0;
+                        lua_pop(L, 1);
+                        if (!ok) return false;
+                    }
+                }
+                else
+                    lua_pop(L, 1);
+            }
         }
     }
 
@@ -316,13 +338,26 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         // host_can_peer_talk). Without this gate the peer talk path is gateless:
         // RunTalkDialog takes the request-sent branch before OfferTalk, and
         // ResumeTalkDialog opens the window with no alive/relation check.
-        if (!host_can_peer_talk(npc_host_id, sender))
+        if (!host_can_peer_talk(L, npc_host_id, sender))
         {
             XrrWriter wr;
             wr.w_u32(npc_host_id);
             wr.w_u8(2);  // 2 = refused: not talkable / hostile to this peer
             mgr->send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
             Msg("[xrRazom] handle_npc_lock HOST: talk REFUSED npc_host_id=%u (not talkable / hostile to peer)", npc_host_id);
+
+            // Vanilla answers a use-press on a non-talkable NPC with snd_on_use
+            // ("go talk to the leader"). A peer's press reaches the host only as
+            // this refused request, so fire the line here with the peer's proxy
+            // as the actor — sound replication carries it back.
+            const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
+            const u32 proxy_hid = (netid != 0) ? mgr->player_dummy_host_id(netid) : 0;
+            if (proxy_hid != 0)
+            {
+                lua_pushnumber(L, npc_host_id);
+                lua_pushnumber(L, proxy_hid);
+                xrr_lua_call_safe(L, "xrr_on_peer_npc_talk_refused", 2);
+            }
             return;
         }
 
@@ -640,6 +675,17 @@ static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection 
     }
 }
 
+// NPC_TALKABLE — host-computed "would vanilla let a peer talk to this NPC"
+// edge. Peer stores it; xrr_npc_talk_allowed gates the talk hint with it.
+static void handle_npc_talkable(XrrReader& rd)
+{
+    const u32 npc_host_id = rd.r_u32();
+    const u8  talkable    = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    xrr_npc_talkable_apply(static_cast<u16>(npc_host_id), talkable);
+}
+
 // ── Dispatcher ───────────────────────────────────────────────────────────────
 
 bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
@@ -653,6 +699,7 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
+    case XrrMsgType::NPC_TALKABLE:        handle_npc_talkable(rd); return true;
     // TRADER_DELTA: unused — trade facts ride ITEM_MOVE + the stock bulk; a
     // copy can only arrive from a pre-refactor host, and the handshake rejects
     // those on protocol mismatch. TRADER_STOCK/_RESP + CONTAINER_REQUEST/

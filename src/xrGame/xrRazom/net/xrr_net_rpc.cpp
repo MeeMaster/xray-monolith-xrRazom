@@ -138,6 +138,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::COMMUNITY_RELATIONS:   return "COMM_RELS";
     case XrrMsgType::NPC_COMMUNITY_CHANGE:  return "NPC_COMM";
     case XrrMsgType::PEER_VAR:              return "PEER_VAR";
+    case XrrMsgType::NPC_TALKABLE:          return "NPC_TALK";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";

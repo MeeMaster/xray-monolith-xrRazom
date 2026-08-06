@@ -857,6 +857,14 @@ bool xrr_is_peer_kinematic_prop(u16 id);
 // (another player is talking/trading with it).
 bool xrr_npc_is_busy(u16 local_id);
 
+// Peer-side talk gate for the interaction HINT only (CActor::shedule_Update).
+// On a peer, mirrors never run xr_meet, so the vanilla m_bAllowTalk flag stays
+// at its default "talkable" — this consults the host-synced NPC_TALKABLE
+// verdict plus the local enemy-relation check instead. The F-press itself is
+// deliberately not gated: the host's NPC_LOCK gate decides per requesting
+// peer. True on host / solo / non-mirrors.
+bool xrr_npc_talk_allowed(u16 local_id);
+
 // Peer-side first-trade stock request (CUIGameSP::StartTrade). Returns true
 // when a stock request (CONTAINER_OPEN kind=Npc) was just sent — the caller
 // must defer opening

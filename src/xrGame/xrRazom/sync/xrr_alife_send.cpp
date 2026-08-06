@@ -12,6 +12,7 @@
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
 #include "xrr_relation_sync.h"     // xrr_send_npc_goodwill_on_online (crosshair parity)
 #include "xrr_wounded.h"           // wounded cleanup on local-actor death
+#include "xrr_npc_lock.h"          // xrr_npc_talkable_get/_forget (NPC_TALKABLE)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -73,11 +74,14 @@ void XrrNetManager::rpc_alife_entity_online(u32 host_id, pcstr section,
     w.w_u64(owner_netid);
     // Live community for stalker NPCs ("" elsewhere) — see OnlineBulkAccumulator.
     w.w_str(community);
+    // Initial peer-talkable verdict; flips after this ride NPC_TALKABLE edges.
+    w.w_u8(xrr_npc_talkable_get(static_cast<u16>(host_id)));
     send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
 void XrrNetManager::rpc_entity_released(u32 host_id)
 {
+    xrr_npc_talkable_forget(static_cast<u16>(host_id));
     XrrWriter w;
     w.w_u32(host_id);
     send_rpc_all(XrrMsgType::ENTITY_RELEASED, w.buf);
@@ -94,6 +98,7 @@ void XrrNetManager::rpc_entity_offline(u32 host_id)
     // tear the live mirror down or — if its snapshot spawn hasn't drained yet —
     // cancel it via queued_spawn_released. The entity still exists offline, so a
     // re-online re-mirrors through ALIFE_ENTITY_ONLINE.
+    xrr_npc_talkable_forget(static_cast<u16>(host_id));
     if (m_players.peers().empty()) return;
     XrrWriter w;
     w.w_u32(host_id);

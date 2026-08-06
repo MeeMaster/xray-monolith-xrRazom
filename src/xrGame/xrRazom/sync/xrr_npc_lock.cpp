@@ -6,6 +6,8 @@
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_rpc.h"
 #include "../../HUDManager.h"
+#include "entity_alive.h"
+#include "Level.h"
 
 static constexpr u32 LOCK_TIMEOUT_MS = 300000; // 5 min auto-release
 
@@ -102,10 +104,71 @@ void xrr_npc_busy_add(u16 local_id)    { s_busy_npcs.insert(local_id); }
 void xrr_npc_busy_remove(u16 local_id) { s_busy_npcs.erase(local_id); }
 bool xrr_npc_is_busy(u16 local_id)     { return s_busy_npcs.count(local_id) > 0; }
 
+// ── Peer-talkable sync (NPC_TALKABLE) ───────────────────────────────────────
+
+static xr_map<u16, u8> s_host_talkable;   // host: last verdict per NPC (broadcast on flip)
+// Peer store needs no per-entity erase: every mirror birth carries the current
+// verdict (ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK entry tail → apply), so a
+// recycled id is always overwritten before its mirror exists. Residual is
+// bounded map growth, cleared with the session.
+static xr_map<u16, u8> s_peer_talkable;   // peer: last verdict received for a mirror
+
+void xrr_npc_talkable_set(u16 npc_id, bool talkable)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+
+    const u8 v = talkable ? 1 : 0;
+    auto it = s_host_talkable.find(npc_id);
+    if (it != s_host_talkable.end() && it->second == v) return;
+    s_host_talkable[npc_id] = v;
+
+    XrrWriter w;
+    w.w_u32(npc_id);
+    w.w_u8(v);
+    mgr->send_rpc_all(XrrMsgType::NPC_TALKABLE, w.buf);
+}
+
+u8 xrr_npc_talkable_get(u16 npc_id)
+{
+    // Default 1 = vanilla's constructor default (EnableTalk); the meet cadence
+    // corrects a fresh NPC within its first usability tick.
+    auto it = s_host_talkable.find(npc_id);
+    return it == s_host_talkable.end() ? 1 : it->second;
+}
+
+void xrr_npc_talkable_forget(u16 npc_id)      { s_host_talkable.erase(npc_id); }
+void xrr_npc_talkable_apply(u16 npc_id, u8 v) { s_peer_talkable[npc_id] = v; }
+
+// Engine bridge (Actor interaction hint): would the host let the local player
+// talk to this NPC? HINT-ONLY — the actual talk request always goes to the
+// host gate (handle_npc_lock), which evaluates the requesting peer's own
+// proxy. The broadcast verdict is computed against the NEAREST proxy, so with
+// two peers of different standing it can be wrong for one of them; gating the
+// F-press on it would silently block that peer, gating only the hint cannot.
+// The enemy-relation check is local and exact (relations are synced).
+bool xrr_npc_talk_allowed(u16 local_id)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host()) return true;
+    if (!mgr->mirrors().is_mirror(local_id)) return true;
+
+    auto it = s_peer_talkable.find(local_id);
+    if (it != s_peer_talkable.end() && it->second == 0) return false;
+
+    CEntityAlive* npc = smart_cast<CEntityAlive*>(Level().Objects.net_Find(local_id));
+    CEntityAlive* me  = smart_cast<CEntityAlive*>(Level().CurrentEntity());
+    if (npc && me && npc->is_relation_enemy(me)) return false;
+
+    return true;
+}
+
 void xrr_npc_lock_clear()
 {
     s_locks.clear();
     s_busy_npcs.clear();
+    s_host_talkable.clear();
+    s_peer_talkable.clear();
     s_pending_lock_host_id  = 0;
     s_pending_lock_local_id = u16(-1);
 }

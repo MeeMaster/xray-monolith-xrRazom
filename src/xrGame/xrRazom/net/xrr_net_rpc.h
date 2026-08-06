@@ -1120,6 +1120,21 @@ enum class XrrMsgType : u8
     //   format (first user: the arena gear deposit record, "arena_deposit").
     //   Payload: str key, str value.
     PEER_VAR              = 0xAF,
+
+    // NPC_TALKABLE — host → peers, reliable edge. Vanilla gates who will talk
+    //   (xr_meet `use` condlist: squad leader only, not wounded, no combat,
+    //   within 3m) via CInventoryOwner::m_bAllowTalk, driven by schemes that
+    //   never run on a peer's mirror — so every mirror defaulted to talkable.
+    //   The host re-evaluates the same rule against the nearest peer proxy
+    //   (_G.xrr_can_peer_talk, xrr_patch_meet.script) and broadcasts flips;
+    //   the initial value rides the ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK
+    //   entry tail. Peers store it and gate the talk HINT through
+    //   xrr_npc_talk_allowed (plus a local enemy-relation check). The F-press
+    //   is not gated — the host's NPC_LOCK gate decides per requesting peer,
+    //   so a nearest-proxy verdict that is wrong for a second peer can only
+    //   cost a hint, never block a talk.
+    //   Payload: u32 npc_host_id, u8 talkable.
+    NPC_TALKABLE          = 0xB0,
 };
 
 // Reason byte for ITEM_REMOVE.

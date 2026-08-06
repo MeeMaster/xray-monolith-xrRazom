@@ -45,3 +45,14 @@ void xrr_clear_pending_npc_lock();
 void xrr_npc_busy_add(u16 local_id);
 void xrr_npc_busy_remove(u16 local_id);
 bool xrr_npc_is_busy(u16 local_id);
+
+// ── Peer-talkable sync (NPC_TALKABLE) ───────────────────────────────────────
+// Host-computed "would vanilla let a peer talk to this NPC" verdict (xr_meet
+// use condlist vs the nearest peer proxy — see xrr_patch_meet.script). Host
+// stores it and broadcasts flips; peers store the received value and gate the
+// talk hint + F-use through xrr_npc_talk_allowed (xrr_engine_bridge.h).
+
+void xrr_npc_talkable_set(u16 npc_id, bool talkable);   // host: Lua-fed, sends on change
+u8   xrr_npc_talkable_get(u16 npc_id);                  // host: snapshot writers (default 1)
+void xrr_npc_talkable_forget(u16 npc_id);               // host: entity released/offlined
+void xrr_npc_talkable_apply(u16 npc_id, u8 talkable);   // peer: inbound edge / spawn entry

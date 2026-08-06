@@ -832,6 +832,11 @@ static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 
 static void lua_alife_set_peer_dialog_active(XrrAlifeFacade*, bool on)
 { xrr_set_peer_dialog_active(on); }
 
+// Host-side: xrr_patch_meet feeds the per-NPC peer-talkable verdict (xr_meet
+// use condlist vs the nearest peer proxy); C++ dedupes and broadcasts flips.
+static void lua_alife_set_npc_talkable(XrrAlifeFacade*, u16 npc_id, bool talkable)
+{ xrr_npc_talkable_set(npc_id, talkable); }
+
 static void lua_alife_send_quest_list_request(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_list_request(npc_host_id); }
 
@@ -1275,6 +1280,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendTaskEnemySpot",        &lua_alife_send_task_enemy_spot)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
             .def("SetPeerDialogActive",      &lua_alife_set_peer_dialog_active)
+            .def("SetNpcTalkable",           &lua_alife_set_npc_talkable)
             .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)
             .def("SendQuestListResponse",    &lua_alife_send_quest_list_response)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)
