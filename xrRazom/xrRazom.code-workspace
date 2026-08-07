@@ -9,14 +9,6 @@
       "path": "../xray-monolith-xrRazom"
     },
     {
-      "name": "StalkerSteamTunnel (transport)",
-      "path": "../StalkerSteamTunnel"
-    },
-    {
-      "name": "STogether (reference)",
-      "path": "../Enemy mod"
-    },
-    {
       "name": "MCM (dependency)",
       "path": "../MCM"
     }

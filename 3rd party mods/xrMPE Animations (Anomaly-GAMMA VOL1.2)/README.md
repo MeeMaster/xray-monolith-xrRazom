@@ -155,8 +155,7 @@ not to the co-op layer.
 
 ### Our proxy — `xrr_proxy_player.omf`
 
-134 motions, v4, 47 bones — a hand-built graft (STogether base locomotion +
-xrMPE item/detector/PDA/binoc torso motions). Skeleton-identical to every bank
+134 motions, v4, 47 bones — a hand-built graft. Skeleton-identical to every bank
 above, so any GAMMA motion can be grafted in with the existing
 `xRazom-anims/graft_*.py` tooling.
 

@@ -57,7 +57,7 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, target_id);  // formerly task_mid (STogether artifact, hard-zeroed)
+    lua_pushnumber(L, target_id); 
     lua_pushnumber(L, state);
     lua_pushnumber(L, stage);
     lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
