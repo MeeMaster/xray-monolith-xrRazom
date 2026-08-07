@@ -222,6 +222,55 @@ local function fate_unpin_dead(var)
 end
 
 
+-- ── measure_task ("Anomalous Study") team helpers ───────────────
+-- anomaly_measure_dist in tasks_measure.script: the radius the measurement arms
+-- in. Shared by the host ambush arm below and the peer driver near on_game_start.
+local MEASURE_DIST = 10
+
+local function measure_peer_near(pos)
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive()
+               and pos:distance_to(obj:position()) <= MEASURE_DIST then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Vanilla spawns the ambush from its own stage-2 block, which only opens once
+-- the HOST closes to MEASURE_DIST of the anomaly. A peer doing the measuring
+-- never opens it, so a peer-run task has no ambush at all. Arm it here off the
+-- peer's proximity instead, and only while the host is out of range — in range,
+-- vanilla owns it. The spawn stays vanilla and host-relative: spawn_squad_dynamic
+-- only accepts smarts that are already online, which in the host's world means
+-- near the host, so it places correctly when the players are together and
+-- quietly declines when they are not (that filter is also why relocating the
+-- spawn around the peer would buy nothing). Granting the flag is what stops
+-- vanilla dropping a second ambush later if the host wanders into range itself.
+local function measure_arm_peer_ambush(task_id, var)
+    if not (var.monster and var.target_id) then return end
+    if has_alife_info(task_id .. "_measurment_enemy") then return end
+
+    local se_target = alife_object(var.target_id)
+    if not se_target then return end
+    if se_target.position:distance_to(db.actor:position()) <= MEASURE_DIST then return end
+    if not measure_peer_near(se_target.position) then return end
+
+    local mutants = parse_list(task_manager.task_ini, task_id, "task_measure_mutants")
+    if #mutants > 0 then
+        tasks_measure.spawn_squad_dynamic(mutants[math.random(#mutants)], 50, 200)
+    end
+    db.actor:give_info_portion(task_id .. "_measurment_enemy")
+    printf("[xrRazom][quest] measure PEER-NEAR id=%s -> ambush armed", tostring(task_id))
+end
+
+
 -- DRX stash tasks declare their quest-item type via on_job_descr, e.g.
 --   on_job_descr = %=drx_sl_create_quest_stash(<task_id>:3)%
 -- Returns the matching `drx_sl_quest_item_<typ>` section, or nil.
@@ -1405,16 +1454,23 @@ function apply()
 
     -- (9e) measure_task ("Anomalous measurements") — same give-and-track-by-id
     --      scheme as delivery. Re-anchor heals a device round-trip, which matters
-    --      here because the measurement only starts when the host's active
-    --      detector matches the recorded id. While a peer carries the device the
-    --      task parks at stage 1 — the measurement minigame is host-only, so the
-    --      device must come back to the host's hands (known limitation).
+    --      here because the measurement only starts when the active detector
+    --      matches the recorded id. A peer can now run the measurement itself
+    --      (peer_measure_update below); what reaches the host is the
+    --      <tid>_measurment_finished info portion, which vanilla's own stage-1
+    --      branch turns into stage 3. This wrap keeps the device reachable while
+    --      the peer holds it and arms the ambush the host can no longer see.
     if task_status_functor and task_status_functor.measure_task then
         local _orig_measure = task_status_functor.measure_task
         task_status_functor.measure_task = function(tsk, task_id)
             if XrrIsClient() or not XrrIsHosted() then return _orig_measure(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_measure(tsk, task_id) end
+            -- Before the original: vanilla's spawn block is not guarded by the
+            -- stage resets around it, so it fires on any tick that reaches
+            -- stage 2 — latching the flag first is what keeps the two arms from
+            -- both spawning.
+            measure_arm_peer_ambush(task_id, var)
             local prev_stage = tsk.stage
             local ret = _orig_measure(tsk, task_id)
             if ret == "fail" then
@@ -1649,6 +1705,85 @@ function apply()
 end
 
 -- ═══════════════════════════════════════════════════════════════
+-- PEER — measure_task measurement driver
+-- ═══════════════════════════════════════════════════════════════
+-- The measurement minigame is already local on both machines: detector_anomaly
+-- carries `custom_ui_func = tasks_measure.get_UI`, and the engine ticks that
+-- window from CHudItem::UpdateCL for whoever has the device drawn. It grants
+-- <tid>_measurment_finished on its own actor, and that info portion replicates
+-- to the host, where vanilla's stage-1 branch turns it into stage 3.
+--
+-- The one input it lacks on a peer is the arming flag: only
+-- task_status_functor.measure_task calls start_measurement_hud, and check_task
+-- nulls the status functor on clients (completion is host-authoritative). This
+-- recomputes just that flag, with no host round-trip — the device section comes
+-- from the task's own ini schema and the anomaly from the synced task target.
+--
+-- Not covered: the PDA text tracks the HOST's stage, so it reads "head to the
+-- marked location" while a peer measures, until the finish flag lands.
+
+local _measure_armed = nil
+local _measure_tg    = 0
+
+-- The anomaly, as a server object this peer can measure a distance to. The
+-- synced target is the maintained path and handles id translation, but it is
+-- built for dynamic entities; the anomaly is a static all.spawn object, so the
+-- host's own pstor var — which reaches the peer with the task — is the direct
+-- fallback, valid because both worlds spawn statics from the same file at the
+-- same ids.
+local function measure_target_se(tid)
+    local id = xrr_net_client and xrr_net_client.xrr_resolve_synced_target
+               and xrr_net_client.xrr_resolve_synced_target(tid)
+    local se = id and id > 0 and alife_object(id)
+    if se then return se end
+    local var = load_var(db.actor, tid)
+    return var and var.target_id and alife_object(var.target_id) or nil
+end
+
+local function peer_measure_update()
+    if not (XrrIsClient() and db.actor) then return end
+    local tg = time_global()
+    if tg < _measure_tg then return end
+    _measure_tg = tg + 500
+
+    -- No anomaly detector drawn: nothing to arm, and the vanilla window isn't
+    -- ticking anyway. Keeps the task sweep off the common path.
+    local det = db.actor:active_detector()
+    local sec = det and det:section()
+    local armed = nil
+
+    if sec then
+        local tm = task_manager.get_task_manager()
+        for tid in pairs(tm and tm.task_info or {}) do
+            if measure_section_for(tid) == sec
+               and not has_alife_info(tid .. "_measurment_finished") then
+                local se = measure_target_se(tid)
+                -- The target is the anomaly only from stage 1 on; at stage 0 the
+                -- functor points at the device itself, which sits in this peer's
+                -- own pack at zero distance. Parentless = a world object.
+                if se and se.parent_id == 65535
+                   and se.position:distance_to(db.actor:position()) <= MEASURE_DIST then
+                    armed = tid
+                    break
+                end
+            end
+        end
+    end
+
+    if armed then
+        tasks_measure.start_measurement_hud(armed)
+    else
+        tasks_measure.close_measurement_hud()
+    end
+
+    if armed ~= _measure_armed then
+        printf("[xrRazom][quest] measure PEER %s id=%s",
+            armed and "ARM" or "DISARM", tostring(armed or _measure_armed))
+        _measure_armed = armed
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- CALLBACKS — on_game_start()
 -- ═══════════════════════════════════════════════════════════════
 
@@ -1672,6 +1807,9 @@ function on_game_start()
         rebuild_watch_sets()
     end)
 
+    -- (B) PEER: drive the anomaly-measurement minigame locally.
+    RegisterScriptCallback("actor_on_update", peer_measure_update)
+
     -- (C) Cleanup on session end.
     xrr_register_cleanup(function()
         _G.xrr_task_offer_msgs = {}
@@ -1680,6 +1818,8 @@ function on_game_start()
         task_watch = {}
         set_peer_dialog_npc(nil)
         _target_pos_sent = {}
+        tasks_measure.close_measurement_hud()
+        _measure_armed = nil
     end)
 end
 
