@@ -15,7 +15,7 @@ Five global accessor functions return five singleton objects:
 
 Plus five free functions registered in the global namespace (bottom of this doc).
 
-**The accessors never return nil**, in single-player too — they are registered
+**The accessors never return nil**, even in single-player — they are registered
 at script-engine export time and the manager is lazily constructed on first
 call. What *is* session-dependent is behaviour: nearly every `Send*` /
 `Broadcast*` / `Report*` method self-gates and silently no-ops when there is
@@ -69,7 +69,7 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsHost()` | — | `bool` | True on the hosting process. Also true solo. |
 | `IsListening()` | — | `bool` | Host socket is open — i.e. a session is actually up. |
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
-| `IsJoinComplete()` | — | `bool` | Peer join finished Phase A. Short-circuits to `true` on host / solo. |
+| `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
 | `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. |
@@ -119,7 +119,7 @@ pushed from Lua rather than read out of Lua by C++.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendTeleportAll(dx, dy, dz, heading, ox, oy, oz, gvid)` | 7×`float`, `int` | Host: teleport everyone. `dest` = `(dx,dy,dz)`, `origin` = `(ox,oy,oz)` (used with `SetTeleportRadius` to pick who comes along), `gvid` = destination game-vertex id. **Pass `heading >= 9.0e9` to mean "no look direction"** — the sentinel keeps the luabind arity at the proven 9. |
+| `SendTeleportAll(dx, dy, dz, heading, ox, oy, oz, gvid)` | 7×`float`, `int` | Host: teleport everyone. `dest` = `(dx,dy,dz)`, `origin` = `(ox,oy,oz)` (used with `SetTeleportRadius` to pick who comes along), `gvid` = destination game-vertex id. **Pass `heading >= 9.0e9` to mean "no look direction"**. |
 | `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. |
 
 The local actor is never moved by these calls directly — it moves when the
@@ -133,8 +133,7 @@ The local actor is never moved by these calls directly — it moves when the
 | `UnpackI18nText(blob)` | `string` | `string` | Peer-side: rebuild in the local locale. **Anything without the marker passes through unchanged**, so it is safe to run over plain strings. |
 
 Use this for any Lua-owned channel that ships composed player-facing text
-(e.g. the task-offer preview table inside the quest-list blob), otherwise a
-Russian peer reads the host's English.
+(e.g. the task-offer preview table inside the quest-list blob).
 
 ### Cross-machine event reporting
 
@@ -156,7 +155,7 @@ vanilla original, never the wrapper that calls these.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom's own blocked names live in a built-in table in `xrr_info_filter.cpp` — this API exists for mods to extend that list. |
+| `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
 | `SetClientCreateGate(armed)` | `bool` | Peer-side alife-spawn gate. While armed, `alife():create(...)` from Lua is blocked on peers (peer-minted ids collide with the host's id space). Arm it around code you know must not spawn locally. |
 | `SetClientCreateBypass(allow)` | `bool` | Temporarily permits creation while the gate is armed. Pair the two; leaving bypass on defeats the gate. |
 
@@ -193,8 +192,7 @@ only for the duration of one UI build, and key persistent state on netid.
 
 Small mod-specific state that must survive a peer's rejoin and the host's
 save/load. On a connected **peer**, `SetPeerVar` writes a local mirror and
-reports to the host, which persists the pair in `peer_db` (sidecar v11, per
-nickname) and hands every stored var back at the next proxy spawn — so the
+reports to the host, which persists the pair in `peer_db` and hands every stored var back at the next proxy spawn — so the
 value is already readable when the rejoined peer's Lua polls it. Values are
 opaque strings; each consumer owns its key and payload format (first user:
 `"arena_deposit"`, the arena gear-box deposit record as a CSV of item ids).
@@ -226,7 +224,7 @@ prefix, which the pstor sync strips (machine-local namespace, e.g.
 | `SpawnPeerProxy(netid, nickname, visual, faction, weapon_section, active_slot, x, y, z, lvid, gvid)` | `string, string, string, string, string, number(u8), 3×float, number, number` | Host-side spawn of a peer's avatar. Driven by the join flow — you should not need this. |
 | `ReleasePeerProxy(netid)` | `string` | Teardown counterpart. Driven from C++ on disconnect. |
 | `EmitJoinSyncTo(netid)` | `string` | Host: re-send the Phase-A join snapshot bundle to one peer. |
-| `SendLoadLevel(netid, level, lvid, gvid, x, y, z, faction)` | `string, string, 2×number, 3×float, string` | Host: send a returning peer into a level. Overrides the position from the peer's saved `peer_db` position when it is on the same level and resolves to a valid vertex. |
+| `SendLoadLevel(netid, level, lvid, gvid, x, y, z, faction)` | `string, string, 2×number, 3×float, string` | Host: send a returning peer into a level. The peer's saved `peer_db` position takes precedence over the passed one when it is on the same level and resolves to a valid vertex. |
 | `SendShowStart(netid, level, lvid, gvid, x, y, z, game_mode_flags, eco_tier)` | `string, string, 2×number, 3×float, 2×number(u8)` | Host: send a *new* peer its start location + session rules. |
 | `SendCharacterSelect(faction, money, items_str)` | `string, number, string` | Peer → host: submit the new-game menu's faction + loadout. `items_str` is `"section:count,section:count,…"`, already ammo-expanded by the menu. Host builds the authoritative record and replies with `LOAD_LEVEL`. |
 
@@ -364,7 +362,7 @@ reward.
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `PartyItemCount(section)` | `string` | `number` | **Host-only** (returns `0` elsewhere). Σ of all connected peers' holdings of `section`, read straight from the host's peer inventory mirror — quest items included. **Unit matches vanilla:** *uses* for a multi-use section, *instances* otherwise. Counting instances under-reports every `[medical]` section (medkits, bandages, stimpacks all carry `max_uses = 2`). |
+| `PartyItemCount(section)` | `string` | `number` | **Host-only** (returns `0` elsewhere). Sum of all connected peers' holdings of `section`, read straight from the host's peer inventory mirror — quest items included. **Unit matches vanilla:** *uses* for a multi-use section, *instances* otherwise. Counting instances under-reports every `[medical]` section (medkits, bandages, stimpacks all carry `max_uses = 2`). |
 | `ConsumePartyItems(section, count)` | `string, number(u16)` | — | Host: distribute a turn-in's remaining consume across the party after the host removed its own share. Removes by entity id, so each removal reaches its owner unambiguously. |
 | `ArmQuestConsume()` | — | — | Host: open the quest-consume window immediately before running a task's `on_complete` effects. Needed because most quest families remove their item by id from inside vanilla Lua — xrRazom never sees the id, only the moment. Self-closing; there is deliberately no `close()`. |
 
@@ -427,7 +425,7 @@ host's authoritative result states the outcome as fact.
 | `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
 | `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
 | `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |
-| `IsItemIntentPending(local_id)` | `number` | `bool` — an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
+| `IsItemIntentPending(local_id)` | `number` | Returns `bool`: `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
 
 ### Stashes
 
@@ -484,13 +482,6 @@ Registered in the Lua global namespace, not on an accessor object.
 - Gate every call: `if XrrIsHosted() then …` for host-authoritative sends,
   `if XrrIsConnected() then …` for peer requests. Solo play must be
   byte-identical to vanilla.
-- Patch vanilla scripts from your own `xrr_patch_*`-style file via
-  `module.ClassName = …`. Never edit `deps/` (reference-only, never deployed).
-- Cross-script globals: write `_G.MyName = value`, read as `MyName`. Never
-  `setfenv` an xrRazom module.
-- If your callback's only real work is to call back into C++
-  (`XrrNet()` / `XrrPlayers()` / engine methods), that is a DLL→Lua→DLL
-  round-trip — the logic belongs in C++, not in the callback.
 - Any player-facing string that crosses the wire should be wrapped in
   `PackI18nText` / `UnpackI18nText`, or peers on another locale read the
   sender's language.
