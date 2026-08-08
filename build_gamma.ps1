@@ -167,6 +167,28 @@ Add-Type -Namespace Win32 -Name Hardlink -MemberDefinition @'
 public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 '@
 
+# MCM's option cache, shipped by GAMMA as a mod but rewritten by the game at
+# runtime - the one gamedata file the peer must own outright.
+$McmStore = "configs\axr_options.ltx"
+
+# Point the peer's co-op nickname at $nick. Latin-1 round-trips every byte
+# unchanged, so the rest of the file survives whatever encoding it really is.
+function Set-PeerNickname([string]$store, [string]$nick) {
+    if (-not (Test-Path -LiteralPath $store)) { return }
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    $txt = [IO.File]::ReadAllText($store, $enc)
+    # [^\r\n] rather than .*$ - in multiline mode $ sits before the \n, so .*
+    # would swallow the \r and silently rewrite that one line's ending.
+    $rx = '(?m)^([ \t]*xrrazom/player_name[ \t]*=[ \t]*)[^\r\n]*'
+    if (-not [regex]::IsMatch($txt, $rx)) {
+        Write-Host "  ! MCM nickname key absent - set the peer's name in-game" -ForegroundColor Yellow
+        return
+    }
+    $new = [regex]::Replace($txt, $rx, ('${1}"' + $nick + '"'))
+    if ($new -ne $txt) { [IO.File]::WriteAllText($store, $new, $enc) }
+    Write-Host "  peer MCM nickname set to `"$nick`"" -ForegroundColor Gray
+}
+
 function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string]$what) {
     & robocopy $src $dst @extraArgs /NJH /NJS /NDL /NFL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($what): exit $LASTEXITCODE" }
@@ -370,10 +392,15 @@ if ($SkipFlatten) {
     }
 
     # appdata: real copy - the peer writes here (logs, saves, user.ltx), and a
-    # hardlink would write through into the host install
+    # hardlink would write through into the host install.
+    # xrrazom_lan_id.bin is the install's network identity in GNS (no-Steam) mode;
+    # copying the host's makes the peer claim the host's id, and the host then
+    # drops its own join as a self-connection. Exclude it so the peer mints a
+    # fresh one on first launch.
     $srcAppdata = Join-Path $GameRoot "appdata"
     if (Test-Path $srcAppdata) {
-        Copy-Robocopy $srcAppdata (Join-Path $PeerRoot "appdata") @("/E") "peer appdata"
+        Copy-Robocopy $srcAppdata (Join-Path $PeerRoot "appdata") `
+            @("/E", "/XF", "xrrazom_lan_id.bin") "peer appdata"
     }
 
     # gamedata: materialize the USVFS merge.
@@ -406,9 +433,22 @@ if ($SkipFlatten) {
         $dst = Join-Path $peerGd $e.Key
         $dir = [System.IO.Path]::GetDirectoryName($dst)
         [void][System.IO.Directory]::CreateDirectory($dir)
-        if ([Win32.Hardlink]::CreateHardLink($dst, $e.Value, [IntPtr]::Zero)) { $linked++ }
+        # Hardlinks are safe only because gamedata is read-only at runtime. The
+        # MCM store is the exception - the game rewrites it - and a shared inode
+        # would make every MCM change on either machine rewrite the other's
+        # settings, in both directions.
+        if ($e.Key -eq $McmStore) {
+            Copy-Item -LiteralPath $e.Value -Destination $dst -Force; $copied++
+        }
+        elseif ([Win32.Hardlink]::CreateHardLink($dst, $e.Value, [IntPtr]::Zero)) { $linked++ }
         else { Copy-Item -LiteralPath $e.Value -Destination $dst -Force; $copied++ }
     }
+
+    # The peer's MCM store is seeded from the host's, so it arrives carrying the
+    # host's co-op nickname - and the host rejects a peer whose nickname matches
+    # its own. Give the peer a distinct one here rather than leaving a manual
+    # rename that has to be redone after every flatten.
+    Set-PeerNickname (Join-Path $peerGd $McmStore) "Peer"
     $sw.Stop()
     Write-Host ("  flatten done: {0} linked, {1} copied, {2} layers, {3:N0}s" -f $linked, $copied, $layers.Count, $sw.Elapsed.TotalSeconds) -ForegroundColor Gray
 }
