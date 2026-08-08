@@ -757,6 +757,13 @@ void xrr_handle_static_released(XrrReader& rd)
         const u16 id = rd.r_u16();
         XrrStrView section = rd.r_str();
 
+        // Before the presence test, not after: a seed fixture can be sitting in
+        // the retry queue exactly BECAUSE it has no local entity yet, and a
+        // release the host issues while it waits must cancel it. Otherwise the
+        // ghost sweep frees the id, the retry drain finds it free, and the
+        // deleted fixture is resurrected on the peer.
+        xrr::worldseed::forget_pending_retry(id);
+
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;   // already gone locally
         if (0 != std::strncmp(se->s_name.c_str(), section.ptr, section.len)

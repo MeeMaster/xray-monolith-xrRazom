@@ -140,6 +140,37 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
     }
 }
 
+bool xrr_se_data_ready()
+{
+    lua_State* L = xrr_game_lua();
+    if (!L) return false;
+    if (!Level().CurrentEntity()) return false;   // world built, save load done
+
+    const int base = lua_gettop(L);
+    bool ok = false;
+
+    lua_getglobal(L, "se_save_var");
+    const bool has_setter = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+
+    if (has_setter)
+    {
+        lua_getglobal(L, "alife_storage_manager");
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "get_state");
+            if (lua_isfunction(L, -1) && lua_pcall(L, 0, 1, 0) == 0 && lua_istable(L, -1))
+            {
+                lua_getfield(L, -1, "se_object");
+                ok = lua_istable(L, -1) != 0;
+            }
+        }
+    }
+
+    lua_settop(L, base);
+    return ok;
+}
+
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)
 {
     XrrWriter w;

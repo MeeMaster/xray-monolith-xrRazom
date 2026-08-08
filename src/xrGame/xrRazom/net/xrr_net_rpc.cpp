@@ -850,8 +850,9 @@ static bool is_join_flow_msg(u8 type_byte)
     // JOIN_WORLD_SEED precedes LOAD_LEVEL on the wire and must precede it in
     // dispatch: the world-create seam applies whatever is stashed by then.
     // Left off this list, LOAD_LEVEL (whitelisted) overtakes the re-queued
-    // chunks and the world builds with an empty stash. The handler only
-    // buffers bytes — no world, no Lua — so menu-time dispatch is safe.
+    // chunks and the world builds with an empty stash. Menu-time dispatch is
+    // safe: the handler buffers bytes, and its one world-touching path (the
+    // runtime delta) falls back to the same buffer when there is no world yet.
     case XrrMsgType::JOIN_WORLD_SEED:
         return true;
 

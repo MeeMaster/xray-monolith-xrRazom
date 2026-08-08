@@ -752,6 +752,13 @@ public:
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
+    // Broadcast to every connected peer INCLUDING one still joining. send_rpc_all
+    // filters on is_ready, which a peer reaches only after its 15-60 s world
+    // build — so a message a mid-join peer must not miss is silently dropped for
+    // exactly the peer that needs it. Only for messages whose peer-side handler
+    // tolerates arriving before the world exists (JOIN_WORLD_SEED's delta stashes
+    // in that case); anything else must keep using send_rpc_all.
+    void    send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload);
     // Unreliable single-peer send — used by the per-peer AI bulk broadcast so each
     // peer receives only the NPC subset relevant to its view.
     void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);

@@ -45,6 +45,13 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
 // restore bundle). Re-apply with an XrrReader over the bytes → xrr_read_item_se_data.
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id);
 
+// True when a blob can actually be stored: Lua is up and
+// alife_storage_manager.get_state().se_object is a live table. A seed applied at
+// world-create can land before that holds, and se_save_var would then write into
+// a state the save load replaces — so the seed's join path queues blobs and asks
+// this before flushing. Cheap enough to poll per tick.
+bool xrr_se_data_ready();
+
 // Flag-gated blob field on a net wire (XrrWriter/XrrReader):
 //   w_u8(has) [w_u16(len) bytes]?
 // Shared by XrrItemSnapshot, PLAYER_INVENTORY, and the LOAD_LEVEL restore bundle.

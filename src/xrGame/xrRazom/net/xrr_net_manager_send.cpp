@@ -108,6 +108,16 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
     m_rpc.broadcast_reliable(conns, type, payload);
 }
 
+void XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return;
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        conns.push_back(p.conn);        // no is_ready filter — see the header
+    m_rpc.broadcast_reliable(conns, type, payload);
+}
+
 void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return;

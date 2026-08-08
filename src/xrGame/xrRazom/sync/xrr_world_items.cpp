@@ -12,6 +12,7 @@
 #include "xrr_pda_sync.h"       // resolve_fact_parent: runtime stash anchors
 #include "xrr_trade_sync.h"     // creation seam: xrr_host_restock_pending (§2.4)
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
+#include "xrr_world_seed.h"     // deferred se_object blob flush
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy (destroy hook's avatar arm)
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -393,6 +394,10 @@ void xrr_world_items_update()
     // cadence, same lifecycle constraints — co-locating avoids duplicating
     // the Device.dwFrame plumbing in xrr_net_manager::update().
     xrr_world_objects_tick();
+
+    // Same rationale for the seed's deferred se_object flush: it needs a tick
+    // that runs after world-create, and this is already that tick.
+    xrr::worldseed::tick();
 
     // Expire verb exemptions the reject hook never consumed. It prunes as it
     // goes, but only when a reject actually arrives — and an arming whose

@@ -1142,10 +1142,18 @@ enum class XrrMsgType : u8
     //   produce (mod-seeded stashes / anomaly zones / cars / level changers —
     //   the client-create gate refuses the seeder scripts). Peer stashes the
     //   chunks and applies them into its own a-life registry at world-create,
-    //   right after the id-lease apply. Chunk: u16 count (0xFFFF = per-burst
-    //   reset marker) + count × { u16 id, u16 spawn_len + Spawn_Write blob,
-    //   u16 update_len + UPDATE_Write blob }. Design:
-    //   docs/plans/xrr_static_world_seed.md.
+    //   right after the id-lease apply.
+    //   Chunk: u16 count + count × entry, where the count field doubles as a
+    //   marker: 0xFFFF = per-burst reset, 0xFFFE = RUNTIME DELTA — one fixture
+    //   the host created mid-session, applied on arrival instead of stashed
+    //   (stashed anyway if the peer has no world yet, i.e. mid-join). Sent to
+    //   joining peers too, so it bypasses send_rpc_all's is_ready filter.
+    //   Entry: { u16 id, u16 spawn_len + Spawn_Write blob,
+    //            u16 update_len + UPDATE_Write blob,
+    //            u8 has_se_blob [+ u16 len + bytes] }.
+    //   The trailing se_object blob carries the Lua-side per-object state
+    //   (se_save_var keys) the engine packets cannot see. Design:
+    //   docs/plans/xrr_static_world_seed.md + xrr_runtime_world_seed.md.
     JOIN_WORLD_SEED       = 0xB1,
 };
 

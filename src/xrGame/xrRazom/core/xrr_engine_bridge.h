@@ -23,6 +23,14 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// True while an xrRazom-driven release of this id is still tearing down (this
+// frame or the last). An online release goes out as GE_DESTROY, which frees the
+// server entity immediately but destroys the CObject a frame later; vanilla's
+// alife_storage_manager.server_entity_on_unregister nils se_object[id] with the
+// SE, so any binder that reads id-keyed mdata in that window indexes nil.
+// Only ever true for ids xrRazom itself released, so solo is untouched.
+bool xrr_release_in_flight(u16 id);
+
 // Called from CLevel::net_Stop right after remove_objects() has destroyed every
 // live CObject. Drops the mirror + player-dummy id registrations — deferred to
 // this point because the two predicates above must keep gating UpdateCL/

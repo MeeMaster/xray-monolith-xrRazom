@@ -290,6 +290,19 @@ void xrr_on_world_object_online(u16 object_id)
     if (!alife) return;
 
     CSE_Abstract* se = alife->objects().object(object_id, true);
+
+    // Ownership split, runtime half. The join half already exists as the
+    // xrr_is_static_world_seed_se skip in reconcile_world_objects pass 1: a
+    // persistent fixture is the seed's, and only the seed carries what it needs
+    // (the CSE state packet — a hanging lamp's light data lives nowhere else —
+    // plus the se_object blob). This channel keeps transient physics debris,
+    // where its lossy-but-immediate shape is the right one.
+    if (xrr_is_static_world_seed_se(se))
+    {
+        xrr_send_world_seed_delta(se);
+        return;
+    }
+
     if (!xrr_is_world_object_se(se)) return;
 
     broadcast_world_object_spawn(se);
@@ -299,6 +312,11 @@ void xrr_on_world_object_destroy(u16 object_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+
+    // Before the level-unload guard and the channel filter: the seed's delta
+    // bookkeeping must forget this id on every destroy path, or a recycled id
+    // inherits the suppression. Cheap, and a no-op for ids it never held.
+    xrr_world_seed_forget(object_id);
 
     // Level-unload teardown guard (matching xrr_on_alife_npc_offline): don't
     // volley removes for the departing level's ids at peers mid-transition.
