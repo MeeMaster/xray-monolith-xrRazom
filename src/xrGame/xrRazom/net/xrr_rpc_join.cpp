@@ -16,6 +16,7 @@
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_squad_sync.h"
+#include "../sync/xrr_world_seed.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -505,6 +506,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // fallback. Measured: 10 bootstrap mints at/above the frontier on
                 // this path, 0 on the join and transition paths.
                 xrr::idspace::peer_apply_stashed_lease();
+
+                // World seed likewise: no world-create follows on this path, so
+                // the stash would never apply. The world is live and scripts
+                // have already run their (refused) creates, so script-derived
+                // state (treasure_manager caches) stays short until the next
+                // world build — but the fixtures themselves land now, keeping
+                // every id-keyed sync coherent.
+                xrr::worldseed::peer_apply_stashed_seed();
             }
             else if (!mgr->is_auto_rejoin_pending())
                 try_start_game(L);
@@ -1065,6 +1074,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_SQUAD_REGISTRY:
         XrrSquadSync::recv_join_chunk(rd);
+        return true;
+
+    case XrrMsgType::JOIN_WORLD_SEED:
+        xrr::worldseed::peer_stash_chunk(rd);
         return true;
 
     case XrrMsgType::JOIN_STASH_SPOTS:

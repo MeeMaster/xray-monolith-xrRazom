@@ -295,6 +295,9 @@
     <ClCompile Include="sync\xrr_world_objects.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_world_seed.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_destroyable_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -365,6 +368,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_objects.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_world_seed.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_destroyable_sync.h">

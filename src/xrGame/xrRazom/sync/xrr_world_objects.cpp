@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_world_objects.h"
+#include "xrr_world_seed.h"
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
@@ -35,7 +36,7 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 // allowed to also mirror them (that produced two beds for one deploy). Excluding
 // them here keeps a single owner across every path this filter gates (online
 // broadcast, join auth walk, remove/release guard).
-static bool xrr_is_sleep_deployable_section(pcstr sec)
+bool xrr_is_sleep_deployable_section(pcstr sec)
 {
     return sec && (0 == xr_strcmp(sec, "ph_sleepbag") || 0 == xr_strcmp(sec, "ph_tent"));
 }
@@ -198,6 +199,15 @@ static void release_local_object(u16 local_id)
             local_id, se->s_name.c_str(), se->ID_Parent);
         return;
     }
+
+    // Seed-owned identity fixture: installed by the world seed into the peer's
+    // OWN registry, whose a-life manages its lifecycle. A WORLD_OBJECT_REMOVE
+    // for it is a host offline edge (this message can't tell offline from
+    // destroy) — the destroy voice for the seed set is STATIC_RELEASED.
+    // Mirrors minted by spawn_world_object fail the predicate on flCanSave,
+    // all.spawn statics on m_tSpawnID, so both keep the current lifecycle.
+    if (xrr_is_static_world_seed_se(se))
+        return;
 
     // Peer-side: drop any phys-sync state tied to this entity.  Host's
     // hook fires from xrServer event processing; peer has no equivalent
@@ -592,6 +602,13 @@ static void reconcile_world_objects(const xr_vector<AuthEntry>& host_entries)
             const u32 id = static_cast<u32>(se->ID);
             if (!se->m_flags.test(CSE_ALifeObject::flCanSave))
                 continue;  // runtime mirror — the host's snapshot predates it
+
+            // Seed-owned identity fixture: peer-online / host-offline is a
+            // legitimate state for it (this auth walk is online-only, and the
+            // peer's own a-life onlines seeded fixtures near the peer) — not
+            // staleness. Its removal voice is STATIC_RELEASED.
+            if (xrr_is_static_world_seed_se(se))
+                continue;
 
             auto it = host_by_id.find(id);
             if (it == host_by_id.end())

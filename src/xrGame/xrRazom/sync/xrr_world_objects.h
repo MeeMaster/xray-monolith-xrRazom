@@ -16,6 +16,10 @@ class  CSE_Abstract;
 // and the join-time auth walk.
 bool xrr_is_world_object_se(CSE_Abstract* se);
 
+// Deployed sleep placeables (sleeping bag / tent) — owned end to end by the
+// stash channel; excluded from both this channel and the world seed.
+bool xrr_is_sleep_deployable_section(pcstr sec);
+
 // Host-side: called from xrr_on_object_net_spawn for non-item, non-monster
 // dynamic visuals.  Broadcasts WORLD_OBJECT_SPAWN if the SE matches our
 // filter; otherwise no-op.

@@ -12,6 +12,7 @@
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
+#include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_tag_sync.h"
@@ -200,6 +201,10 @@ void xrr_inject_peer_gear()
     // CLIENT_READY. Unconditional, like the capture above: a transition with no
     // bundle still needs its pool.
     xrr::idspace::peer_apply_stashed_lease();
+
+    // World seed AFTER the lease apply — see the twin seam in set_game_loaded
+    // for the ordering rationale. Both seams idempotent, first one wins.
+    xrr::worldseed::peer_apply_stashed_seed();
 
     if (!mgr->has_pending_restore()) return;
     mgr->pending_restore().inject_at_world_create();

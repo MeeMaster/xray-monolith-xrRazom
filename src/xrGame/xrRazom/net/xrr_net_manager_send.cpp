@@ -799,6 +799,29 @@ void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u3
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 
+void XrrNetManager::collect_dyn_anomaly_ids(xr_vector<u16>& out)
+{
+    out.clear();
+    if (!m_L) return;
+    if (!xrr_lua_collect_table(m_L, "xrr_collect_dyn_anomaly_ids",
+                               "collect_dyn_anomaly_ids: xrr_collect_dyn_anomaly_ids()"))
+        return;
+
+    int idx = 1;
+    lua_rawgeti(m_L, -1, idx++);
+    const u32 count = static_cast<u32>(lua_tointeger(m_L, -1));
+    lua_pop(m_L, 1);
+
+    out.reserve(count);
+    for (u32 i = 0; i < count; ++i)
+    {
+        lua_rawgeti(m_L, -1, idx++);
+        out.push_back(static_cast<u16>(lua_tointeger(m_L, -1)));
+        lua_pop(m_L, 1);
+    }
+    lua_pop(m_L, 1);  // result table
+}
+
 void XrrNetManager::rpc_anomaly_zones_sync()
 {
     if (!m_is_host || !m_L || m_players.peers().empty()) return;

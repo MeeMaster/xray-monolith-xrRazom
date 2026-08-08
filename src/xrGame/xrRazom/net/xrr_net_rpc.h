@@ -1135,6 +1135,18 @@ enum class XrrMsgType : u8
     //   cost a hint, never block a talk.
     //   Payload: u32 npc_host_id, u8 talkable.
     NPC_TALKABLE          = 0xB0,
+
+    // JOIN_WORLD_SEED — host → joining peer, chunked, reliable, sent
+    //   immediately BEFORE LOAD_LEVEL on the same stream: every parentless
+    //   runtime-minted world fixture the peer's fresh world build cannot
+    //   produce (mod-seeded stashes / anomaly zones / cars / level changers —
+    //   the client-create gate refuses the seeder scripts). Peer stashes the
+    //   chunks and applies them into its own a-life registry at world-create,
+    //   right after the id-lease apply. Chunk: u16 count (0xFFFF = per-burst
+    //   reset marker) + count × { u16 id, u16 spawn_len + Spawn_Write blob,
+    //   u16 update_len + UPDATE_Write blob }. Design:
+    //   docs/plans/xrr_static_world_seed.md.
+    JOIN_WORLD_SEED       = 0xB1,
 };
 
 // Reason byte for ITEM_REMOVE.

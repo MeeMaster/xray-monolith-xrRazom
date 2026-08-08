@@ -128,6 +128,9 @@ public:
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s);
     void rpc_anomaly_zones_sync();
+    // Ids the dynamic-anomaly channel owns (bind_anomaly_field.dyn_anomalies,
+    // all levels) — the world seed excludes them; empty when Lua is down.
+    void collect_dyn_anomaly_ids(xr_vector<u16>& out);
     void rpc_artifact_paths_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();

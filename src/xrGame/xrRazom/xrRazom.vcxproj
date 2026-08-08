@@ -374,6 +374,7 @@
     <ClCompile Include="sync\xrr_mirror_map.cpp" />
     <ClCompile Include="sync\xrr_world_items.cpp" />
     <ClCompile Include="sync\xrr_world_objects.cpp" />
+    <ClCompile Include="sync\xrr_world_seed.cpp" />
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_heli_sync.cpp" />
     <ClCompile Include="sync\xrr_physics_sync.cpp" />
@@ -414,6 +415,7 @@
     <ClInclude Include="sync\xrr_grenade_link.h" />
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
+    <ClInclude Include="sync\xrr_world_seed.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />
     <ClInclude Include="sync\xrr_physics_sync.h" />

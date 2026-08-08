@@ -8,6 +8,7 @@
 #include "xrr_world_items.h"
 #include "xrr_mirror_map.h"       // adopt probe + released-id diag
 #include "xrr_world_objects.h"
+#include "xrr_world_seed.h"        // xrr_is_static_world_seed_se (STATIC_RELEASED widening)
 #include "xrr_destroyable_sync.h"  // xrr_destroyed_prune (id-recycle guard); released-statics decls
 #include "xrr_entity_release.h"    // xrr_release_entity (STATIC_RELEASED peer apply)
 #include "xrr_relation_sync.h"     // xrr_send_npc_goodwill_on_online (crosshair parity)
@@ -790,7 +791,15 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     if (!se->cast_creature_abstract())
     {
         // m_tSpawnID lives on CSE_Abstract (xrServer_Object_Base.h:98).
-        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1))
+        // The seed-set widening: runtime-mint fixtures are the m_tSpawnID==-1
+        // complement — WORLD_OBJECT_REMOVE can't carry their destroy (peers
+        // ignore it for seed-owned identity copies, since that message
+        // conflates offline with destroy), and the non-PHSkeleton classes
+        // (inventory boxes, zones, level changers) never had a remove voice
+        // at all. A runtime PHSkeleton destroy now double-voices with
+        // WORLD_OBJECT_REMOVE — same fingerprinted-no-op redundancy all.spawn
+        // PHSkeleton destroys already have.
+        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se))
             xrr_broadcast_static_released(static_cast<u16>(se->ID), se->s_name.c_str());
         return;
     }

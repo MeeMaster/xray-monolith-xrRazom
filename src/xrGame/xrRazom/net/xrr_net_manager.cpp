@@ -19,6 +19,7 @@
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
+#include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -304,6 +305,11 @@ void XrrNetManager::set_game_loaded(bool loaded)
             // AFTER peer_capture_frontier — the capture must not count the
             // 2048 reservations this is about to make as peer-local allocation.
             xrr::idspace::peer_apply_stashed_lease();
+
+            // World seed AFTER the lease apply: seed ids sit below the host's
+            // frontier, the lease block above it — disjoint by construction,
+            // and the adopt probe inside the apply relies on that order.
+            xrr::worldseed::peer_apply_stashed_seed();
         }
 
         // The rebuilt world is live — a save load's second LOAD_LEVEL (the gear
@@ -1317,11 +1323,15 @@ void XrrNetManager::send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& 
     pkt.push_back(static_cast<u8>(type));
     pkt.insert(pkt.end(), payload.begin(), payload.end());
 
-    SteamNetworkingSockets()->SendMessageToConnection(
+    // Loud on failure — same contract as XrrRpcDispatcher::send_reliable.
+    const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
         m_client.connection(),
         pkt.data(), pkt.size(),
         k_nSteamNetworkingSend_Reliable,
         nullptr);
+    if (res != k_EResultOK)
+        Msg("![xrRazom][RPC] RELIABLE SEND FAILED type=0x%02X (%u bytes) res=%d — host will desync",
+            (u32)static_cast<u8>(type), (u32)pkt.size(), (int)res);
 }
 
 void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
@@ -1342,11 +1352,15 @@ void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const
     for (const auto& peer : m_players.peers())
     {
         if (peer.conn == exclude) continue;
-        SteamNetworkingSockets()->SendMessageToConnection(
+        // Loud on failure — same contract as XrrRpcDispatcher::send_reliable.
+        const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
             peer.conn,
             full_raw_packet.data(), full_raw_packet.size(),
             k_nSteamNetworkingSend_Reliable,
             nullptr);
+        if (res != k_EResultOK && !full_raw_packet.empty())
+            Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
+                (u32)full_raw_packet[0], (u32)full_raw_packet.size(), (int)res);
     }
 }
 
@@ -1665,6 +1679,7 @@ void XrrNetManager::end_session()
     xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease (proto 63)
+    xrr::worldseed::peer_drop_stashed_seed();   // peer: un-applied JOIN_WORLD_SEED chunks
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();

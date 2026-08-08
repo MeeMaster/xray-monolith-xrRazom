@@ -139,6 +139,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::NPC_COMMUNITY_CHANGE:  return "NPC_COMM";
     case XrrMsgType::PEER_VAR:              return "PEER_VAR";
     case XrrMsgType::NPC_TALKABLE:          return "NPC_TALK";
+    case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -404,9 +405,16 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
     if (conn == k_HSteamNetConnection_Invalid) return;
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
-    SteamNetworkingSockets()->SendMessageToConnection(
+    // A failed reliable send is a DROP, not a retry — GNS returns an error
+    // (send buffer full, dead connection) and forgets the message. Silence
+    // here cost a stranded join (LOAD_LEVEL dropped behind an oversized seed
+    // burst), so every failure is loud.
+    const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Reliable, nullptr);
+    if (res != k_EResultOK)
+        Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
+            xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
@@ -839,6 +847,12 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::JOIN_ACTOR_PSTOR:
     case XrrMsgType::JOIN_TASK_BULK:
     case XrrMsgType::JOIN_PRE_COMPLETE:
+    // JOIN_WORLD_SEED precedes LOAD_LEVEL on the wire and must precede it in
+    // dispatch: the world-create seam applies whatever is stashed by then.
+    // Left off this list, LOAD_LEVEL (whitelisted) overtakes the re-queued
+    // chunks and the world builds with an empty stash. The handler only
+    // buffers bytes — no world, no Lua — so menu-time dispatch is safe.
+    case XrrMsgType::JOIN_WORLD_SEED:
         return true;
 
     // The dead-statics reconcile IS join flow: it must run before any join sweep

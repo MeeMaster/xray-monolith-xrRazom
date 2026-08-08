@@ -72,6 +72,27 @@ local function collect_anomaly_zone_states()
     return result
 end
 
+-- All-level dynamic-anomaly id list, for the world-seed exclusion (C++
+-- xrr_send_world_seed). These zones are owned end to end by this channel —
+-- spawned on the peer via OnDynAnomaly at adopted host ids and re-rolled per
+-- emission — so the seed must not install a second identity copy of them.
+-- Flat table: { count, id1, id2, ... }.
+local function collect_dyn_anomaly_ids()
+    local result = { 0 }
+    local n = 1
+    local dyn_table = bind_anomaly_field and bind_anomaly_field.dyn_anomalies
+    if dyn_table then
+        for _, per_level in pairs(dyn_table) do
+            for id, _ in pairs(per_level) do
+                n = n + 1
+                result[n] = id
+            end
+        end
+    end
+    result[1] = n - 1
+    return result
+end
+
 -- ============================================================
 -- PEER: handlers — called per-entry from C++ RPC reader
 -- ============================================================
@@ -788,6 +809,7 @@ end
 -- ============================================================
 function apply()
     _G.xrr_collect_anomaly_zone_states = collect_anomaly_zone_states
+    _G.xrr_collect_dyn_anomaly_ids     = collect_dyn_anomaly_ids
     _G.OnAnomalyZoneLayer = on_anomaly_zone_layer
     _G.OnDynAnomaly       = on_dyn_anomaly
 

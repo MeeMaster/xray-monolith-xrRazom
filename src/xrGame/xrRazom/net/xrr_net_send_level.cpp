@@ -4,6 +4,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
+#include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
 #include "../sync/xrr_item_se_data.h"
 #include "Actor.h"
 #include "Inventory.h"
@@ -138,6 +139,18 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
         for (int i = 0; i < 4; ++i)
             w.w_str(pd->quick_slots[i].c_str());
     }
+
+    // World seed: buffered ahead of LOAD_LEVEL on the same reliable stream so
+    // the peer's world-create seam has the full set when it builds. Same
+    // DETACH rule as the lease above — a detach is sent from the world the
+    // host is discarding, whose registry is the wrong one to walk.
+    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
+        for (const auto& p : m_players.peers())
+            if (p.netid == peer_netid)
+            {
+                xrr_send_world_seed(p.conn, peer_netid);
+                break;
+            }
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
     static const char* kKind[] = { "transition", "save-load", "save-load detach" };
