@@ -55,7 +55,7 @@ Lua:     xrr_net_client.script:LINE — on_x(field_a, field_b, field_c)  ✅ _G 
 Findings:
 - [OK]  Symmetric read/write order
 - [OK]  Enum entry present (XrrMsgType::X = 0xNN)
-- [WARN] u64 sender_id pushed as number — loses precision above 2^53. Wrap as double split.
+- [WARN] u64 sender_id pushed as number — loses precision above 2^53. Use xrr_lua_push_u64_str.
 - [BUG] Handler expects 4 args but dispatcher pushes 3 (missing rd.r_f32() for z)
 ```
 
@@ -64,6 +64,6 @@ Always include file:line references so the user can navigate. If you audit multi
 ## Key project memories
 
 - **luabind u64 rule** — decimal-string helpers only (`xrr_lua_push_u64_str` / `xrr_str_to_u64` in `core/xrr_lua_call.h`); never `double` — see CLAUDE.md and `lua_script_env.md`
-- **Two-phase join** — Phase A = host bulk snapshots, closed by `JOIN_PRE_COMPLETE` (which opens the peer's first-update gate); Phase B = real-time delta stream. Handlers for Phase-B messages must not fire during Phase A. (`CLIENT_READY` is 0x03.)
+- **Two-phase join** — Phase A = host bulk snapshots, closed by `JOIN_PRE_COMPLETE` (which opens the peer's first-update gate); Phase B = real-time delta stream. Handlers for Phase-B messages must not fire during Phase A.
 - **Script edits go in the project repo** — `xrRazom/gamedata/scripts/`, NOT `D:\Games\Anomaly xrRazom\gamedata\`
 - **No new string-eval RPC** — sync logic belongs in typed C++ messages; do not suggest adding untyped string dispatch

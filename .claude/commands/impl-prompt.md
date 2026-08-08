@@ -35,7 +35,7 @@ For each file, one sub-section:
 ### Constraints (must not violate)
 Bullet list. Include only constraints that actually apply to this task:
 - `u64` values must never cross luabind as `double`/`lua_Number` — use the decimal-string helpers in `core/xrr_lua_call.h` (`xrr_lua_push_u64_str` / `xrr_str_to_u64`)
-- Never use `Local()` / `Remote()` to gate NPC logic — use `xrr_is_mirror_npc(id)` from `xrRazom/xrr_engine_bridge.h`
+- Never use `Local()` / `Remote()` to gate NPC logic — use `xrr_is_mirror_npc(id)` from `xrRazom/core/xrr_engine_bridge.h`
 - `XrrMsgType` messages require symmetry: enum entry in `xrr_net_rpc.h`, writer in `xrr_net_manager_send.cpp`, reader+dispatch in `xrr_net_rpc.cpp`. Lua handler only when Lua needs to act on it.
 - Writer field order must exactly match reader field order
 - No new string-eval RPC calls

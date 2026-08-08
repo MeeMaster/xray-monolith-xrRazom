@@ -24,14 +24,17 @@
       script self-heals it (it also restores original exes + loose companion files;
       re-running heals those too).
 
-    PEER = a flattened install at D:\Games\Anomaly GAMMA Peer, launched under
-    Sandboxie WITHOUT MO2 (usvfs crashes when hooked inside Sandboxie — MO2 #588).
-    The flatten materializes the USVFS merge once: for every gamedata relpath the
-    highest-priority enabled mod's copy wins (mods shadow the loose base gamedata,
-    MO2 overwrite\ shadows everything). Files are NTFS hardlinks (same volume), so
-    the ~130 GB mod set costs only filesystem metadata. A wrong/stale flatten cannot
-    silently desync a session: the HELLO config fingerprint (CRC32 over merged
-    pSettings) hard-rejects the peer at join.
+    PEER = a flattened install at D:\Games\Anomaly GAMMA Peer, launched directly
+    WITHOUT MO2 (a second full GAMMA does not fit on disk, and one MO2 instance
+    cannot drive two game processes). The flatten materializes the USVFS merge
+    once: for every gamedata relpath the highest-priority enabled mod's copy wins
+    (mods shadow the loose base gamedata, MO2 overwrite\ shadows everything).
+    Files are NTFS hardlinks (same volume), so the ~130 GB mod set costs only
+    filesystem metadata; appdata is a real copy because the peer writes there
+    (logs, saves, user.ltx) and a hardlink would write through into the host
+    install. A wrong/stale flatten cannot silently desync a session: the HELLO
+    config fingerprint (CRC32 over merged pSettings) hard-rejects the peer at
+    join.
 
     User always triggers the build manually — this script's build stage mirrors
     build.ps1 and is skipped with -SkipBuild for script-only changes.
@@ -134,7 +137,7 @@ $CoopModGd    = Join-Path (Join-Path $ModsDir $CoopModName) "gamedata"
 # Pre-2026-07-19 layout shipped the companion as its own MO2 mod; now it goes loose.
 $ObsoleteExesModName = "xrRazom Modded Exes Gamedata"
 
-$PeerRoot   = "D:\Games\Anomaly GAMMA Peer"            # Sandboxie launches from here, no MO2
+$PeerRoot   = "D:\Games\Anomaly GAMMA Peer"            # peer launches from here, no MO2
 
 $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
 if (-not (Test-Path $MSBuild)) {
@@ -356,14 +359,21 @@ if ($SkipFlatten) {
     # bin: real copy (exes get replaced independently per install later on)
     Copy-Robocopy $GameBin (Join-Path $PeerRoot "bin") @("/MIR") "peer bin"
 
-    # db / tools / appdata: hardlink clones (reads shared; Sandboxie redirects all writes)
-    foreach ($d in @("db", "tools", "appdata")) {
+    # db / tools: hardlink clones (read-only at runtime, reads shared)
+    foreach ($d in @("db", "tools")) {
         $src = Join-Path $GameRoot $d
         if (Test-Path $src) {
             Write-Host "  cloning $d\ ..." -ForegroundColor Gray
             $r = New-HardLinkTree $src (Join-Path $PeerRoot $d)
             Write-Host "    $($r[0]) linked, $($r[1]) copied" -ForegroundColor DarkGray
         }
+    }
+
+    # appdata: real copy - the peer writes here (logs, saves, user.ltx), and a
+    # hardlink would write through into the host install
+    $srcAppdata = Join-Path $GameRoot "appdata"
+    if (Test-Path $srcAppdata) {
+        Copy-Robocopy $srcAppdata (Join-Path $PeerRoot "appdata") @("/E") "peer appdata"
     }
 
     # gamedata: materialize the USVFS merge.
@@ -477,6 +487,6 @@ Notes:
 
 Write-Host "`nDone." -ForegroundColor Green
 Write-Host "Host:  launch GAMMA through MO2 (profile '$ProfileName'). Gate: Host/Join buttons in main menu." -ForegroundColor Green
-Write-Host "Peer:  launch $PeerRoot\bin\<exe> under Sandboxie (no MO2)." -ForegroundColor Green
+Write-Host "Peer:  launch $PeerRoot\bin\<exe> directly (no MO2)." -ForegroundColor Green
 
 exit 0   # don't leak the last robocopy's exit code (1 = "files copied") as ours

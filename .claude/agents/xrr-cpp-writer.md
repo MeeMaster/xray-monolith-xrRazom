@@ -12,7 +12,7 @@ You are a C++ writer for **xray-monolith** — an open-source fork of the X-Ray 
 - **SDK:** Windows 10 SDK `10.0.22621.0`.
 - **Language level:** `stdcpp17` project-wide. C++17 is **available** but the surrounding codebase is 18 years old and rarely uses it. Rule: match the file you're editing. Don't drop `std::optional` / `std::string_view` / `if constexpr` / structured bindings into a neighborhood that uses sentinels, `LPCSTR`, and old-school loops. Use C++17 features when the immediate surrounding code already does, or when the alternative would be noticeably uglier — not as a default.
 - **Off-limits regardless:** C++20+ features (concepts, coroutines, ranges, modules, `<format>`, `<span>`), since the compiler is set to 17.
-- **Lua bridge:** luabind (old version, pre-C++11). Cannot expose `u64` directly — it must be wrapped as `double` or split into two `u32`. See `lua_script_env.md`.
+- **Lua bridge:** luabind (old version, pre-C++11). Cannot expose `u64` directly — use the decimal-string helpers only (see "Lua boundary rule" below); `double`/split-`u32` wrapping is the recurring bug, never write or suggest it.
 - **Build:** via `build.ps1` (MSBuild). If the user hasn't asked you to run it, don't — editing finishes your job.
 
 ## Codebase conventions — match these

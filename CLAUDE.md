@@ -24,7 +24,7 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 ## Build & deploy
 
-**User always triggers the build manually. Never run `build.ps1` or MSBuild yourself.**
+**Never run `build.ps1` or MSBuild unprompted — the user triggers builds. Run one only when the user explicitly asks for a build.**
 
 ```powershell
 # Default: build DX11-AVX + deploy scripts, exe, GNS dlls to both test installs
@@ -52,20 +52,20 @@ log, compare `bin\AnomalyDX11AVX.exe` timestamps across all three installs** —
 peer on a stale build produces a log that looks valid and answers a different
 question.
 
-**GAMMA test environment (develop-gamma):** `.\build_gamma.ps1` — same switch philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-UA`/`-XrMPE` optional MO2 mods; `-Zip` release artifact). Host = the real GAMMA install (MO2 `D:\GAMMA`, gamePath `D:\Anomaly`): exes + loose companion gamedata go into `D:\Anomaly`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `D:\Games\Anomaly GAMMA Peer`, a hardlink-flattened materialization of the MO2 VFS merge, launched under Sandboxie without MO2 (usvfs crashes inside Sandboxie). Full model in the script header. The manual-build rule applies to this script too.
+**GAMMA test environment:** `.\build_gamma.ps1` — same switch philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-UA`/`-XrMPE` optional MO2 mods; `-Zip` release artifact). Host = the real GAMMA install (MO2 `D:\GAMMA`, gamePath `D:\Anomaly`): exes + loose companion gamedata go into `D:\Anomaly`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `D:\Games\Anomaly GAMMA Peer`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2. Full model in the script header. The manual-build rule applies to this script too.
 
-**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` copies them.
+**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` mirrors the folder (adds, updates, **prunes**; any scratch file in the source dir WILL deploy).
 
 ## Logs
 
 **Sandboxie was removed 2026-07-21.** There is no `C:\Sandbox\...` path any more;
-every install writes its log in place. All three are canonical:
+every install writes its log in place. All five are canonical:
 
 - **Host:**   `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
 - **Peer 1:** `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
-- **GAMMA host:** `D:\Anomaly\appdata\logs\xray_riabk.log`
-- **GAMMA peer (Sandboxie):** `C:\Sandbox\riabk\AnomalyClient\drive\D\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
 - **Peer 2:** `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_riabk.log`
+- **GAMMA host:** `D:\Anomaly\appdata\logs\xray_riabk.log`
+- **GAMMA peer:** `D:\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
 
 ⚠ **The engine TRUNCATES the log on every launch** — one `Detected CPU` header
 per file, never appended. The next session destroys the previous one's evidence,
@@ -89,9 +89,11 @@ Reading them:
 
 ---
 
-## GAMMA mod-issue triage (develop-gamma)
+## GAMMA mod-issue triage
 
-GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **Every mod-related problem goes through explicit triage — never jump straight to a fix:**
+GAMMA co-op work happens here on `develop`, on the single-threaded engine — deliberately: it is the most stable test environment. Multithreading is a nice-to-have that lives on `develop-gamma`; MT-origin failures (races, tick-ordering, MT-only crashes) are investigated and fixed on that branch only and never mix into mod-compat work here.
+
+GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **The end goal of GAMMA support is not support for individual mods — that is the inevitable by-product — but a flexible, robust mod-support architecture: adding support for the next mod should reuse what already exists, not add to it.** Every mod-related problem goes through explicit triage — never jump straight to a fix:
 
 1. **Investigate the issue.** Find the actual root cause first: host + peer logs, the offending mod's source under `D:\GAMMA\mods\<name>\`, our hook surface (`docs/gamma/HOOK_SURFACE.md`). Prior inventory and verdicts: `docs/gamma/INVESTIGATION_RESULTS.md`, `docs/gamma/BLOCKER_PLAN.md`. Name the mod and the mechanism before classifying anything.
 
@@ -100,10 +102,10 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
    - **General gap:** a *class* of mod behaviour we don't handle (exemplar: B4 — peer-side `alife():release` sweeps from `actor_on_update`; one structural guard covers every mod in the class). If several mods could trigger the same failure, it's a gap — prefer the structural fix over per-mod patches. This is the align-with-vanilla principle applied to mod support.
 
 3. **Fix per class:**
-   - **(a) Mod patch** → `xrr_patch_*.script` / config override; lives on `develop-gamma` only.
-   - **(b) Gap fix** → a clean, self-contained, **cherry-pickable commit** intended for later transfer to `develop`. Keep it free of gamma-only entanglement — no MT code, no mod patches, nothing branch-specific mixed into the same commit — and mark it as a develop candidate in the commit message.
+   - **Mod patch** → `xrr_patch_*.script` / config override. One dedicated patch per mod — never fold several mods into a shared patch file.
+   - **Gap fix** → a structural change in xrRazom proper, in its own clean commit — never mixed with mod patches.
 
-**MT issues are a separate category.** `develop-gamma` also carries the multithreading engine changes; failures originating there (races, tick-ordering, MT-only crashes) are **not** mod-compat issues — they are investigated and fixed on `develop-gamma` only and are never cherry-picked to `develop`. When it's unclear whether a failure is MT-origin or mod-origin, resolving that question is part of step 1 — say which it is and why before fixing.
+**Protocol changes for mod compat must generalize.** If a compat fix seems to need a new RPC, first look for the general mechanism: extend an existing message (sub-action byte, sentinel flag — see *Message protocol*) or design one message that covers the whole *class* of mod behaviour. Per-mod, non-reusable wire cases are how we drown. Improving the network layer is welcome — but the design gets thought through and stated out loud before a slot is minted.
 
 ---
 
@@ -115,7 +117,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 - **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_net_manager_send.cpp` (generic outbound RPCs), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
 - **player/** — the peer avatar. Anchors: `xrr_proxy_stalker.*` (`CProxyStalker` entity), `xrr_player_manager.*` (netid↔proxy registry), `xrr_peer_db.*` (persistent peer data + save sidecar).
 - **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (the mirror set), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
-- **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` keys item/object mirrors; `xrr_pstor_*` is the pstor (persistent-storage) serializer.
+- **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` is host-ID adoption + id diagnostics (ids are shared host ids — the translation map it's named for is gone); `xrr_pstor_*` is the pstor (persistent-storage) serializer.
 - **ai/** — `xrr_ai_broadcast.*`: the per-tick `ALIFE_NPC_STATE_BULK` delta encoder.
 
 ---
