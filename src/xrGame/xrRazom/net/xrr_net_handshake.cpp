@@ -426,6 +426,18 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     XrrPlayerManager& players = *mgr.get_player_manager();
     xr_string nick_str(nickname.ptr, nickname.len);
 
+    // A peer claiming the host's own id is a cloned install: in GNS (no-Steam)
+    // mode the identity lives in appdata\xrrazom_lan_id.bin, which a
+    // copy-the-whole-install setup duplicates. Accepting it strands the peer —
+    // every "is this me?" test downstream answers yes, so the host never sends
+    // the join bundle and the peer sits on the connecting screen forever.
+    if (peer_id == mgr.get_my_snetid())
+    {
+        Msg("[xrRazom] HELLO rejected: peer id %llu is the host's own id (cloned install)", peer_id);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_duplicate_identity", false);
+        return;
+    }
+
     // Ignore duplicate HELLO from already-registered peer.
     for (const auto& p : players.peers())
     {

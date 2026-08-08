@@ -24,6 +24,9 @@
 	<string id="ui_xrr_world_mismatch">
 		<text>Your game world doesn't match the host's. The two installs were built from different spawn data, so the same object would have different IDs on each machine. Both players must run the same game build.</text>
 	</string>
+	<string id="ui_xrr_duplicate_identity">
+		<text>Your install has the same network identity as the host's. This happens when one install was copied from the other. Delete appdata\xrrazom_lan_id.bin in your game folder and restart — a new identity is generated automatically.</text>
+	</string>
 	<string id="ui_xrr_connection_lost">
 		<text>Connection to host was lost</text>
 	</string>
