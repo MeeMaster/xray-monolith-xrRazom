@@ -1299,6 +1299,13 @@ void CActor::UpdateCL()
 	if (psActorFlags.test(AF_MULTI_ITEM_PICKUP))
 		m_bPickupMode = false;
 
+	// xrRazom: everything below writes PLAYER-GLOBAL presentation state — Discord
+	// Rich Presence, the LV shader actor_data block, the HUD zone readout. Peer
+	// avatars are CActor-derived and run UpdateCL too; without this they overwrite
+	// the local player's values every frame with a remote player's condition.
+	if (xrr_is_player_dummy(ID()))
+		return;
+
 	//Discord
 	if (psDeviceFlags2.test(rsDiscord))
 	{
