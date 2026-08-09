@@ -16,8 +16,10 @@
 
 local registry = {}
 
--- handler(obj_id, state, args, sender_netid_str). Last registration wins
--- (loud), so a script hot-reload doesn't stack handlers.
+-- handler(obj_id, state, args, sender_netid_str). state arrives as the raw
+-- wire u8 (0/1 for bools — compare `state ~= 0`, never truthiness: 0 is
+-- truthy in Lua). Last registration wins (loud), so a script hot-reload
+-- doesn't stack handlers.
 function register(verb, handler)
     if registry[verb] then
         printf("[xrRazom][use] verb '%s' re-registered (overwrite)", verb)

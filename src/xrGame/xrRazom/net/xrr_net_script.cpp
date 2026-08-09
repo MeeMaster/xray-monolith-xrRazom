@@ -417,6 +417,13 @@ static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str
                              static_cast<u16>(item_id));
 }
 
+static void lua_players_send_gift_section(XrrPlayersFacade*, pcstr target_netid_str,
+                                          pcstr section, float condition)
+{
+    M()->send_gift_section_to_peer(xrr_str_to_u64(target_netid_str),
+                                   section ? section : "", condition);
+}
+
 // Money transfer ("send money" inventory button). Clamps to the local actor's
 // balance, deducts and sends in one step; returns the amount actually sent
 // (0 = refused: broke, bad target, no session). Lua pre-clamps the entered
@@ -1265,6 +1272,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetPeerVarOf",                 &lua_players_set_peer_var_of)
             .def("GetPeerVarOf",                 &lua_players_get_peer_var_of)
             .def("SendGiveItem",                 &lua_players_send_give_item)
+            .def("SendGiftSection",              &lua_players_send_gift_section)
             .def("SendMoneyTransfer",            &lua_players_send_money)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)

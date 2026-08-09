@@ -2274,6 +2274,34 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
         target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
 }
 
+// Host-sourced synthesized gift — see the declaration comment. No entity moves
+// and no transfer is attempted: the payload deliberately carries item_id 0xFFFF
+// so the recipient's presence/adopt checks fall through to a fresh local spawn.
+void XrrNetManager::send_gift_section_to_peer(u64 target_netid, pcstr section, float condition)
+{
+    if (!m_is_host)                          return;
+    if (!is_session_active())                return;
+    if (!section || !*section)               return;
+    if (target_netid == 0 || target_netid == get_my_snetid())
+    {
+        Msg("![xrRazom][use] gift-section %s: host cannot target itself", section);
+        return;
+    }
+
+    XrrItemSnapshot snap;
+    snap.section   = section;
+    snap.condition = condition;
+
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_GIVE);
+    w.w_u64(0);              // host-as-sender sentinel
+    w.w_u64(target_netid);
+    w.w_str("");             // empty nick = quiet grant, no gift tip
+    snap.write(w);
+    send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
+    Msg("[xrRazom][use] gift-section %s cond=%.2f -> %llu", section, condition, target_netid);
+}
+
 // ── Player-to-player money transfer (MONEY_TRANSFER = 0xAC) ──────────────────
 // Sender side. Money is per-machine authoritative, so clamp + deduct happen
 // here and the wire only carries the delta; the receive/relay/refund half

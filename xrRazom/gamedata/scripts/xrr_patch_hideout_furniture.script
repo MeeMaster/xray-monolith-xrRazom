@@ -1,22 +1,34 @@
 --[[
   xrRazom — STALKER Anomaly Co-op
 
-  Module: Hideout Furniture (Aoldri) workbench — host-authoritative workshop
-  stash (D5).
+  Module: Hideout Furniture (Aoldri) core — use-intent verbs + host-authoritative
+  workshop stash (D5).
 
-  A placed workbench's identity spans TWO entities: the fixture itself plus a
-  lazily created hidden inventory_box ("workshop_stash", parked 50 m under it).
-  The entities replicate on their own (seed runtime voice), but the
-  workbench→stash link lives in the mod's private m_data.workshop_stashes
-  table, which no channel carries — and the peer's GetStash falls back to
-  alife_create, which the client-create gate blocks → nil-index CTD.
+  Authority model (docs/plans/xrr_peer_use_intent_seam.md §3): the requester
+  performs the actor half locally (tools degraded, fuel consumed), the host
+  performs only the world half, and the answer comes back as replicated state —
+  hf_data rides the se_object mutation voice, entity release rides
+  ENTITY_RELEASED/seed, a pickup's item arrives via the quiet gift leg
+  (SendGiftSection). Peers never write hf_obj_manager for consequences and
+  never release world entities.
 
-  Model: stash creation belongs to the host. The host bridges the link into
-  se_object[workbench_id] (the general per-entity carrier: mutation voice at
-  runtime, seed blob rider at join). The peer resolves from that carrier only;
-  when unresolved it sends the "hf:workshop_stash" use-intent
-  (xrr_use_intent.request) and polls until the link and the box have
-  replicated, then continues the vanilla flow.
+  Wrapped mod functions (pinned; re-check on a Hideout Furniture update):
+    ui_furniture_workshop.GetStash / .UseWorkshop / .UIFurnitureWorkshop:AccessStash
+    ui_furniture_light.toggle_light         (body copied into peer_toggle_light)
+    ui_furniture_light.UIFurnitureLight:Refuel  (actor half copied)
+    bind_hf_base.hf_binder_wrapper:pickup   (base only — subclass overrides
+                                             like the workbench keep their
+                                             vanilla path via super-call
+                                             detection until their own verb)
+
+  D5 workshop model: a placed workbench's identity spans TWO entities — the
+  fixture plus a lazily created hidden inventory_box parked 50 m under it. The
+  entities replicate on their own (seed runtime voice), but the workbench→stash
+  link lives in the mod's private m_data.workshop_stashes table, which no
+  channel carries — and the peer's GetStash falls back to alife_create, which
+  the client-create gate blocks. So the host bridges the link into
+  se_object[workbench_id] and the peer resolves from that carrier only, asking
+  the host via "hf:workshop_stash" when unresolved.
 ]]
 
 -- se_object[workbench_id] key carrying the stash's shared id.
@@ -43,10 +55,201 @@ local function use_stash(stash_id)
     return true
 end
 
+-- ── Lamp verbs — peer side ───────────────────────────────────────────────────
+
+-- Peer body of ui_furniture_light.toggle_light: the tool checks and the
+-- degrade/discharge (actor half) run locally, each update_data(is_on) becomes
+-- the fire-and-forget verb. No local is_on write — the lamp answers when the
+-- host's hf_data flush arrives (≤ ~0.5 s), by design (no-echo class).
+local function peer_toggle_light(obj_id)
+    local se = alife_object(obj_id)
+    if not se then return end
+    local section = se:section_name()
+    local data = hf_obj_manager.get_data(obj_id)
+    if data and data.is_on then
+        xrr_use_intent.request{ verb = "hf:lamp_toggle", obj_id = obj_id, state = false }
+        return
+    end
+
+    local required_tools = parse_list(ini_sys, section, "require_tool")
+    local require_matches = ini_sys:r_bool_ex(section, "require_matches") or false
+    if require_matches then
+        table.insert(required_tools, "matches")
+        table.insert(required_tools, "box_matches")
+    end
+
+    if is_empty(required_tools) then
+        xrr_use_intent.request{ verb = "hf:lamp_toggle", obj_id = obj_id, state = true }
+        return
+    end
+
+    for _, tool in pairs(required_tools) do
+        local obj_item = db.actor:object(tool)
+        if obj_item then
+            if utils_item.is_degradable(obj_item) then
+                utils_item.degrade(obj_item, 0.05)
+            else
+                utils_item.discharge(obj_item)
+            end
+            xrr_use_intent.request{ verb = "hf:lamp_toggle", obj_id = obj_id, state = true }
+            return
+        end
+    end
+
+    actor_menu.set_msg(1, game.translate_string("st_ui_campfire_prereq"), 3)
+end
+
+-- ── Verb handlers — host side ────────────────────────────────────────────────
+
+-- se-level: works whether or not the fixture is online host-side; the flip
+-- reaches every machine through the hf_data mutation flush.
+local function host_lamp_toggle(obj_id, state)
+    hf_obj_manager.update_data(obj_id, { is_on = (state ~= 0) })
+end
+
+-- binder-level: the live value sits in the binder instance; fall back to
+-- mdata when the fixture is offline host-side (peer on another level).
+local function host_lamp_refuel(obj_id)
+    local wrapper = bind_hf_base.get_wrapper(obj_id)
+    if wrapper then
+        wrapper.fuel = 1.0   -- the binder's own save_data flushes it to hf_data
+    else
+        hf_obj_manager.update_data(obj_id, { condition = 1.0 })
+    end
+end
+
+-- Single-authority pickup: the host reads the authoritative condition, releases
+-- the entity, and delivers the item to the requester on the quiet gift leg.
+-- Two racing requests: the second finds the entity gone and no-ops.
+local function host_pickup(obj_id, state, args, sender_netid)
+    -- Never loss-favoring: without a gift target the release would strand the
+    -- item, so an unresolved sender refuses the whole request.
+    if not sender_netid or sender_netid == "0" then
+        printe("![xrRazom][use] hf:pickup obj=%s: sender netid unresolved — refused",
+            tostring(obj_id))
+        return
+    end
+    local se = alife_object(obj_id)
+    if not se then
+        printf("[xrRazom][use] hf:pickup obj=%s already gone — no-op", tostring(obj_id))
+        return
+    end
+    local data = hf_obj_manager.get_data(obj_id)
+    if data and data.is_world_obj then
+        printe("![xrRazom][use] hf:pickup obj=%s is a world object — refused", tostring(obj_id))
+        return
+    end
+    local item_section = ini_sys:r_string_ex(se:section_name(), "item_section")
+    if not item_section then
+        printe("![xrRazom][use] hf:pickup obj=%s (%s): no item_section — refused",
+            tostring(obj_id), se:section_name())
+        return
+    end
+
+    -- Condition before release: live binder first (lamps burn fuel between
+    -- flushes), mdata second, section default last (props carry no condition).
+    local wrapper = bind_hf_base.get_wrapper(obj_id)
+    local condition = (wrapper and wrapper.fuel) or (data and data.condition) or 1
+
+    alife_release_id(obj_id)
+    XrrPlayers():SendGiftSection(sender_netid, item_section, condition)
+end
+
 function apply()
     if _applied then return end
-    if not (ui_furniture_workshop and ui_furniture_workshop.GetStash) then return end
+    if not (bind_hf_base and hf_obj_manager) then return end
     _applied = true
+
+    -- ── Lamp verbs + shared pickup ───────────────────────────────────────────
+    xrr_use_intent.register("hf:lamp_toggle", host_lamp_toggle)
+    xrr_use_intent.register("hf:lamp_refuel", host_lamp_refuel)
+    xrr_use_intent.register("hf:pickup",      host_pickup)
+
+    -- ⚠ Class-method copy semantics: `class "sub" (base)` copies the base's
+    -- methods into the subclass table at DEFINITION time — before this apply()
+    -- runs — so a wrap installed on hf_binder_wrapper is invisible to subclass
+    -- instances (placeable_light_wrapper dispatches its own copied original).
+    -- Pickup therefore intercepts at the ENTRY SITES (lamp dialog button,
+    -- radial pickup_obj); the base-class wrap below stays only as a safety net
+    -- for direct hf_binder_wrapper instances reached some other way.
+
+    if ui_furniture_light and ui_furniture_light.toggle_light then
+        local _orig_toggle_light = ui_furniture_light.toggle_light
+        function ui_furniture_light.toggle_light(obj_id)
+            if not XrrIsClient() then return _orig_toggle_light(obj_id) end
+            peer_toggle_light(obj_id)
+        end
+
+        local _orig_ui_pickup = ui_furniture_light.UIFurnitureLight.Pickup
+        function ui_furniture_light.UIFurnitureLight:Pickup()
+            if not XrrIsClient() then return _orig_ui_pickup(self) end
+            xrr_use_intent.request{ verb = "hf:pickup", obj_id = self.light_id, state = true }
+            self:Close()
+        end
+
+        local _orig_refuel = ui_furniture_light.UIFurnitureLight.Refuel
+        function ui_furniture_light.UIFurnitureLight:Refuel()
+            if not XrrIsClient() then return _orig_refuel(self) end
+            -- Actor half verbatim; the world half (wrapper.fuel = 1.0) is the verb.
+            local fuel_type = ini_sys:r_string_ex(self.section, "fuel_section") or "charcoal"
+            if db.actor:object(fuel_type) then
+                itms_manager.relocate_item_from_actor(db.actor, nil, fuel_type, 1)
+                xrr_use_intent.request{ verb = "hf:lamp_refuel", obj_id = self.light_id, state = true }
+                -- Keep vanilla's local write too: the binder caches fuel in the
+                -- instance and never re-reads replicated condition, so without
+                -- this the peer's lamp UI and burn-down stay stale. The host
+                -- writes the identical 1.0, so the two simulations re-align.
+                local obj = get_object_by_id(self.light_id)
+                local wrapper = obj and obj:binded_object() and obj:binded_object().wrapper
+                if wrapper then wrapper.fuel = 1.0 end
+            else
+                actor_menu.set_msg(1, "I don't have any fuel for this.", 3)
+            end
+            self:Close()
+        end
+    end
+
+    local _orig_pickup = bind_hf_base.hf_binder_wrapper.pickup
+    function bind_hf_base.hf_binder_wrapper:pickup()
+        -- A super-call from a subclass override (workbench today) resolves
+        -- self.pickup to the override, not this wrap — those classes keep
+        -- their vanilla path until their own verb exists.
+        if not XrrIsClient() or self.pickup ~= bind_hf_base.hf_binder_wrapper.pickup then
+            return _orig_pickup(self)
+        end
+        xrr_use_intent.request{ verb = "hf:pickup", obj_id = self.object:id(), state = true }
+        return true
+    end
+
+    -- Radial/hold-key pickup entry — one site covers every wrapper class,
+    -- including subclasses holding a copied base pickup. A wrapper whose
+    -- pickup is neither the original nor our base wrap has a real override
+    -- (workbench): vanilla path until its own verb exists.
+    if placeable_furniture and placeable_furniture.pickup_obj then
+        local _orig_pickup_obj = placeable_furniture.pickup_obj
+        function placeable_furniture.pickup_obj(obj)
+            if not XrrIsClient() then return _orig_pickup_obj(obj) end
+            local wrapper = bind_hf_base.get_wrapper(obj:id())
+            if not wrapper then
+                printf("![xrRazom][use] hf:pickup obj=%s: no binder wrapper on this machine — dropped",
+                    tostring(obj:id()))
+                return
+            end
+            local m = wrapper.pickup
+            if m ~= _orig_pickup and m ~= bind_hf_base.hf_binder_wrapper.pickup then
+                return _orig_pickup_obj(obj)
+            end
+            if not wrapper:is_pickupable() then
+                printf("[xrRazom][use] hf:pickup obj=%s refused locally: is_world_obj",
+                    tostring(obj:id()))
+                return
+            end
+            xrr_use_intent.request{ verb = "hf:pickup", obj_id = obj:id(), state = true }
+        end
+    end
+
+    -- ── D5 workshop stash ────────────────────────────────────────────────────
+    if not (ui_furniture_workshop and ui_furniture_workshop.GetStash) then return end
 
     -- Host-side world half: run the mod's own resolver — the GetStash wrap
     -- below writes the bridge key.

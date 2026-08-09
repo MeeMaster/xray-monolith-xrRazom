@@ -116,8 +116,10 @@ end
 -- resolves even when the giver isn't in the local peer registry.
 function OnPeerGiftReceived(sender_nick)
     if not db.actor then return end
-    local name = (sender_nick and sender_nick ~= "") and sender_nick or "?"
-    local text = string.format(game.translate_string("st_xrr_gift_received"), name)
+    -- Empty nick = quiet grant (host-synthesized SendGiftSection — e.g. a
+    -- use-intent pickup delivering its item): the item arrives, no gift tip.
+    if not sender_nick or sender_nick == "" then return end
+    local text = string.format(game.translate_string("st_xrr_gift_received"), sender_nick)
     send_tip_local(db.actor, text, nil, "nano", 8000)
 end
 

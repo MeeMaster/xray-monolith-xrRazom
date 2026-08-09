@@ -234,6 +234,16 @@ public:
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
 
+    // Host-sourced SYNTHESIZED gift: deliver a fresh item (section + condition,
+    // no live source entity, item_id stays 0xFFFF) to one peer through the same
+    // ITEM_INTENT GIVE leg — the recipient takes the transfer-failed fallback
+    // path and spawns its own copy, reporting it back via ITEM_INTENT ADD.
+    // Empty nick on the wire = quiet grant (recipient suppresses the gift tip).
+    // Intended for simple items (a section + condition captures them fully);
+    // used by use-intent verbs whose actor half is "the requester receives an
+    // item" — furniture pickup. Lua: XrrPlayers():SendGiftSection.
+    void send_gift_section_to_peer(u64 target_netid, pcstr section, float condition);
+
     // ── Player-to-player money transfer (MONEY_TRANSFER = 0xAC) ──────────────
     // "Send money" inventory button via XrrPlayers():SendMoneyTransfer.
     // Clamps to the local actor's balance (overdraft sends everything),

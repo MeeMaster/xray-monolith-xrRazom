@@ -638,6 +638,56 @@ function xrr_wrap_mutant_loot_host()
 end
 
 -- ============================================================
+-- PLACED-STASH PACK-UP ("xrr:stash_pickup" use-intent verb)
+-- ============================================================
+-- General placed-stash class: vanilla backpacks, HF crates, trashcans — every
+-- flow that funnels through actor_on_stash_remove and mints its item back from
+-- the vanilla player_created_stashes table. Peer half (cancel + send) lives in
+-- xrr_patch_client. Contents are NOT handled here: the peer refuses a
+-- non-empty box before sending and this handler re-checks, so release can
+-- never race in-flight item transfers (never loss-favoring). The map-spot
+-- removal broadcasts to peers via the engine's stash_host_removed hook.
+
+local function host_stash_pickup(obj_id, state, args, sender_netid)
+    if not sender_netid or sender_netid == "0" then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: sender netid unresolved — refused",
+            tostring(obj_id))
+        return
+    end
+    local se = alife_object(obj_id)
+    if not se then
+        printf("[xrRazom][use] xrr:stash_pickup obj=%s already gone — no-op", tostring(obj_id))
+        return
+    end
+    local m_data = alife_storage_manager.get_state()
+    local item_section = m_data.player_created_stashes and m_data.player_created_stashes[obj_id]
+    if not item_section then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s (%s): not a player-created stash — refused",
+            tostring(obj_id), se:section_name())
+        return
+    end
+    -- Emptiness is a live-object read; an offline box can't be verified, so a
+    -- host on another level refuses (retryable) rather than risk contents.
+    local box = level.object_by_id(obj_id)
+    if not box then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: box offline host-side — refused",
+            tostring(obj_id))
+        return
+    end
+    if not box:is_inv_box_empty() then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: box not empty host-side — refused",
+            tostring(obj_id))
+        return
+    end
+
+    level.map_remove_object_spot(obj_id, "treasure")
+    m_data.player_created_stashes[obj_id] = nil
+    alife_release(se)
+    XrrPlayers():SendGiftSection(sender_netid, item_section, 1)
+end
+xrr_use_intent.register("xrr:stash_pickup", host_stash_pickup)
+
+-- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
 
