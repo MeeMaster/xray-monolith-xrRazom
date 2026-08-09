@@ -44,42 +44,7 @@ local KEY = "xrr_harv_stash_id"
 -- (bind_artifact_harvester:490, STASH_EVENT_NS).
 local OPEN_NS = "hf_artifact_harvester_stash"
 
-local _applied = false
-local _orig_open_stash = nil
-
--- No mirror_fn, by design — see the header.
-local peer_resolve = xrr_use_intent.linked_box_resolver(KEY)
-
--- World half: open_harvester_stash creates-or-gets the box, forces it online
--- and registers the link, then defers opening it as a named time event. Run the
--- mod's own code — the mapping has to be written by the mod, since the local it
--- keeps is only aliased into m_data across its own save hook — and drop the
--- open it queued: the box belongs to the requester, whose poll is waiting on
--- the bridge key. Its positional open sound is left to play; a harvester being
--- opened is audible where it stands, which is where the requester is.
-local function host_harvester_stash(harvester_id)
-    if not level.object_by_id(harvester_id) then
-        printe("![xrRazom][use] hf:harvester_stash obj=%s: harvester offline host-side — refused",
-            tostring(harvester_id))
-        return
-    end
-    _orig_open_stash(harvester_id)
-    RemoveTimeEvent(OPEN_NS, "open_" .. tostring(harvester_id))
-
-    -- The mod's own save hook is what publishes harvester_stashes into m_data;
-    -- reading it any other way can see a stale table.
-    local m_data = alife_storage_manager.get_state()
-    bind_artifact_harvester.harvester_save_state(m_data)
-    local stash_id = m_data.harvester_stashes and m_data.harvester_stashes[harvester_id]
-    if not stash_id then
-        printe("![xrRazom][use] hf:harvester_stash obj=%s: no box after open_harvester_stash",
-            tostring(harvester_id))
-        return
-    end
-    xrr_use_intent.host_bridge(harvester_id, KEY, stash_id)
-end
-
--- ── Weapon showcase display (hf:showcase_mount) ──────────────────────────────
+-- se_object[case_id] key carrying one showcase's display map.
 --
 -- Mounting a weapon has two halves. The item half — the weapon moving into the
 -- case's container — is already the container rails' job and works. The world
@@ -100,7 +65,28 @@ end
 -- the stash links.
 local DKEY = "xrr_ws_display"
 
-local _orig_spawn_display, _orig_remove_display = nil, nil
+local _applied = false
+
+-- The mod functions we wrap, assigned in apply(). Declared up here because a
+-- Lua closure captures the local itself: every half below that delegates to a
+-- mod function has to be defined after the declaration.
+local _orig_open_stash
+local _orig_spawn_display, _orig_remove_display, _orig_respawn
+
+-- ══ PEER ═════════════════════════════════════════════════════════════════════
+
+-- No mirror_fn, by design — see the header.
+local peer_resolve = xrr_use_intent.linked_box_resolver(KEY)
+
+local function peer_open_harvester_stash(harvester_id)
+    xrr_use_intent.request{
+        verb = "hf:harvester_stash", obj_id = harvester_id, state = true,
+        resolve = peer_resolve,
+        on_ready = xrr_use_intent.open_box_when_online,
+    }
+end
+
+-- ── Showcase display map codec ───────────────────────────────────────────────
 
 local function ws_tables()
     local ws = weapon_showcase
@@ -110,7 +96,8 @@ local function ws_tables()
     return ws.weapon_displays, ws.weapon_display_slots, ws.weapon_display_sections
 end
 
--- One case's map: "item_id:world_id:slot:section" per entry.
+-- One case's map: "item_id:world_id:slot:section" per entry. encode is the
+-- host's end of the same frame apply_displays reads.
 local function encode_displays(case_id)
     local guns, slots, secs = ws_tables()
     local case = guns[case_id]
@@ -163,6 +150,76 @@ local function display_resolver(case_id, item_id, want_mounted)
     end
 end
 
+-- ── Showcase mount / unmount (hf:showcase_mount) ─────────────────────────────
+
+local function peer_spawn_display(case_id, item_id, item_sec)
+    xrr_use_intent.request{
+        verb = "hf:showcase_mount", obj_id = item_id, state = 1,
+        args = tostring(case_id) .. "|" .. (item_sec or ""),
+        resolve = display_resolver(case_id, item_id, true),
+    }
+    return nil   -- as the gated vanilla create returns; callers tolerate it
+end
+
+local function peer_remove_display(item_id, case_id)
+    xrr_use_intent.request{
+        verb = "hf:showcase_mount", obj_id = item_id, state = 0,
+        args = tostring(case_id),
+        resolve = display_resolver(case_id, item_id, false),
+    }
+    return true
+end
+
+-- Last map blob applied per case, so a re-read is only paid for on a change.
+local _seen_display_blob = {}
+
+-- Re-read the replicated map for every showcase case near pos.
+local function resweep_displays(pos, radius)
+    local cases = weapon_showcase.valid_stash or {}
+    level.iterate_nearest(pos, radius, function(o)
+        if not (o and cases[o:section()]) then return false end
+        local id   = o:id()
+        local blob = se_load_var(id, nil, DKEY)
+        if blob ~= nil and blob ~= _seen_display_blob[id] then
+            _seen_display_blob[id] = blob
+            printf("[xrRazom][ws] case %s map -> '%s'", tostring(id), blob)
+            apply_displays(id, blob)
+        end
+        return false
+    end)
+end
+
+-- ══ HOST ═════════════════════════════════════════════════════════════════════
+
+-- World half: open_harvester_stash creates-or-gets the box, forces it online
+-- and registers the link, then defers opening it as a named time event. Run the
+-- mod's own code — the mapping has to be written by the mod, since the local it
+-- keeps is only aliased into m_data across its own save hook — and drop the
+-- open it queued: the box belongs to the requester, whose poll is waiting on
+-- the bridge key. Its positional open sound is left to play; a harvester being
+-- opened is audible where it stands, which is where the requester is.
+local function host_harvester_stash(harvester_id)
+    if not level.object_by_id(harvester_id) then
+        printe("![xrRazom][use] hf:harvester_stash obj=%s: harvester offline host-side — refused",
+            tostring(harvester_id))
+        return
+    end
+    _orig_open_stash(harvester_id)
+    RemoveTimeEvent(OPEN_NS, "open_" .. tostring(harvester_id))
+
+    -- The mod's own save hook is what publishes harvester_stashes into m_data;
+    -- reading it any other way can see a stale table.
+    local m_data = alife_storage_manager.get_state()
+    bind_artifact_harvester.harvester_save_state(m_data)
+    local stash_id = m_data.harvester_stashes and m_data.harvester_stashes[harvester_id]
+    if not stash_id then
+        printe("![xrRazom][use] hf:harvester_stash obj=%s: no box after open_harvester_stash",
+            tostring(harvester_id))
+        return
+    end
+    xrr_use_intent.host_bridge(harvester_id, KEY, stash_id)
+end
+
 -- state: 1 mount, 0 unmount. obj_id is the ITEM, not the case — two weapons
 -- going onto one case in quick succession are separate actions and must not
 -- dedupe against each other.
@@ -185,126 +242,114 @@ local function host_showcase_mount(item_id, state, args, sender_netid)
     xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
 end
 
+-- Both sites publish the map: the host's own mounts go through here too, and
+-- the peer's copy has no other way to learn them.
+local function host_spawn_display(case_id, item_id, gun_number, item_sec)
+    local world_id = _orig_spawn_display(case_id, item_id, gun_number, item_sec)
+    xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
+    return world_id
+end
+
+local function host_remove_display(item_id, world_item_id, case_id)
+    local ok = _orig_remove_display(item_id, world_item_id, case_id)
+    xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
+    return ok
+end
+
+-- ══ WIRING ═══════════════════════════════════════════════════════════════════
+
 function apply()
     if _applied then return end
-    if not (bind_artifact_harvester
-            and bind_artifact_harvester.open_harvester_stash
-            and bind_artifact_harvester.harvester_save_state) then
-        return
-    end
+    -- Each mod surface gates only its own block: the harvester and the showcase
+    -- are separate features of one mod and either can be absent alone.
+    local has_harvester = bind_artifact_harvester
+        and bind_artifact_harvester.open_harvester_stash
+        and bind_artifact_harvester.harvester_save_state
+    local has_showcase = weapon_showcase
+        and weapon_showcase.spawn_displayed_item
+        and weapon_showcase.remove_displayed_item
+    if not (has_harvester or has_showcase) then return end
     _applied = true
 
-    _orig_open_stash = bind_artifact_harvester.open_harvester_stash
-    xrr_use_intent.register("hf:harvester_stash", host_harvester_stash)
-
-    function bind_artifact_harvester.open_harvester_stash(obj_id)
-        if not XrrIsClient() then return _orig_open_stash(obj_id) end
-        xrr_use_intent.request{
-            verb = "hf:harvester_stash", obj_id = obj_id, state = true,
-            resolve = peer_resolve,
-            on_ready = xrr_use_intent.open_box_when_online,
-        }
+    -- ── host verbs ───────────────────────────────────────────────────────────
+    if has_harvester then
+        _orig_open_stash = bind_artifact_harvester.open_harvester_stash
+        xrr_use_intent.register("hf:harvester_stash", host_harvester_stash)
     end
 
-    -- ── Weapon showcase ──────────────────────────────────────────────────────
-    if not (weapon_showcase and weapon_showcase.spawn_displayed_item
-            and weapon_showcase.remove_displayed_item) then
-        return
+    if has_showcase then
+        _orig_spawn_display  = weapon_showcase.spawn_displayed_item
+        _orig_remove_display = weapon_showcase.remove_displayed_item
+        xrr_use_intent.register("hf:showcase_mount", host_showcase_mount)
     end
 
-    _orig_spawn_display  = weapon_showcase.spawn_displayed_item
-    _orig_remove_display = weapon_showcase.remove_displayed_item
-    xrr_use_intent.register("hf:showcase_mount", host_showcase_mount)
-
-    -- Both sites publish the map: the host's own mounts go through here too,
-    -- and the peer's copy has no other way to learn them.
-    function weapon_showcase.spawn_displayed_item(case_id, item_id, gun_number, item_sec)
-        if not XrrIsClient() then
-            local world_id = _orig_spawn_display(case_id, item_id, gun_number, item_sec)
-            xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
-            return world_id
+    -- ── peer wraps ───────────────────────────────────────────────────────────
+    if has_harvester then
+        function bind_artifact_harvester.open_harvester_stash(obj_id)
+            if not XrrIsClient() then return _orig_open_stash(obj_id) end
+            peer_open_harvester_stash(obj_id)
         end
-        xrr_use_intent.request{
-            verb = "hf:showcase_mount", obj_id = item_id, state = 1,
-            args = tostring(case_id) .. "|" .. (item_sec or ""),
-            resolve = display_resolver(case_id, item_id, true),
-        }
-        return nil   -- as the gated vanilla create returns; callers tolerate it
     end
 
-    function weapon_showcase.remove_displayed_item(item_id, world_item_id, case_id)
-        if not XrrIsClient() then
-            local ok = _orig_remove_display(item_id, world_item_id, case_id)
-            xrr_use_intent.host_bridge(case_id, DKEY, encode_displays(case_id))
-            return ok
+    if has_showcase then
+        function weapon_showcase.spawn_displayed_item(case_id, item_id, gun_number, item_sec)
+            if not XrrIsClient() then
+                return host_spawn_display(case_id, item_id, gun_number, item_sec)
+            end
+            return peer_spawn_display(case_id, item_id, item_sec)
         end
-        xrr_use_intent.request{
-            verb = "hf:showcase_mount", obj_id = item_id, state = 0,
-            args = tostring(case_id),
-            resolve = display_resolver(case_id, item_id, false),
-        }
-        return true
-    end
 
-    -- Peer pump. Nothing tells Lua when a bridge key changes — the mutation
-    -- voice applies in C++ — so the map has to be re-read on a signal of our
-    -- own, and the display ENTITY arriving is that signal.
-    --
-    -- Holding the display in place is no longer why this has to be prompt:
-    -- the host declares the item pinned and the peer applies that inside
-    -- net_Spawn. What still needs the map early is PICKUP. A display is a
-    -- second, real weapon standing in the world, and actor_on_item_before_pickup
-    -- only refuses the ones the map names — so a peer whose map is late can
-    -- walk up and take a free copy off the rack.
-    --
-    -- Scoped to the spawning object's own surroundings: a display is created
-    -- at its case, so only cases within a few metres can be claiming it.
-    if XrrIsClient() then
-        local last = {}
-        xrr_register_cleanup(function() last = {} end)
+        function weapon_showcase.remove_displayed_item(item_id, world_item_id, case_id)
+            if not XrrIsClient() then
+                return host_remove_display(item_id, world_item_id, case_id)
+            end
+            return peer_remove_display(item_id, case_id)
+        end
 
-        local function resweep(pos, radius)
-            local cases = weapon_showcase.valid_stash or {}
-            level.iterate_nearest(pos, radius, function(o)
-                if not (o and cases[o:section()]) then return false end
-                local id   = o:id()
-                local blob = se_load_var(id, nil, DKEY)
-                if blob ~= nil and blob ~= last[id] then
-                    last[id] = blob
-                    printf("[xrRazom][ws] case %s map -> '%s'", tostring(id), blob)
-                    apply_displays(id, blob)
-                end
+        -- Peer pump. Nothing tells Lua when a bridge key changes — the mutation
+        -- voice applies in C++ — so the map has to be re-read on a signal of our
+        -- own, and the display ENTITY arriving is that signal.
+        --
+        -- Holding the display in place is no longer why this has to be prompt:
+        -- the host declares the item pinned and the peer applies that inside
+        -- net_Spawn. What still needs the map early is PICKUP. A display is a
+        -- second, real weapon standing in the world, and actor_on_item_before_pickup
+        -- only refuses the ones the map names — so a peer whose map is late can
+        -- walk up and take a free copy off the rack.
+        --
+        -- Scoped to the spawning object's own surroundings: a display is created
+        -- at its case, so only cases within a few metres can be claiming it.
+        if XrrIsClient() then
+            xrr_register_cleanup(function() _seen_display_blob = {} end)
+
+            -- Weapons only: this is weapon_showcase, and the filter keeps a level
+            -- load's spawn burst from running a spatial query per object.
+            RegisterScriptCallback("game_object_on_net_spawn", function(obj)
+                if not (obj and IsWeapon(obj)) then return end
+                resweep_displays(obj:position(), 5)
+            end)
+
+            -- Slow fallback for map changes with no entity behind them — an
+            -- unmount shrinking the map, or a display that onlined before its
+            -- case did.
+            CreateTimeEvent("xrr_ws", "display_pump", 5, function()
+                if db.actor then resweep_displays(db.actor:position(), 30) end
+                ResetTimeEvent("xrr_ws", "display_pump", 5)
                 return false
             end)
         end
 
-        -- Weapons only: this is weapon_showcase, and the filter keeps a level
-        -- load's spawn burst from running a spatial query per object.
-        RegisterScriptCallback("game_object_on_net_spawn", function(obj)
-            if not (obj and IsWeapon(obj)) then return end
-            resweep(obj:position(), 5)
-        end)
-
-        -- Slow fallback for map changes with no entity behind them — an
-        -- unmount shrinking the map, or a display that onlined before its
-        -- case did.
-        CreateTimeEvent("xrr_ws", "display_pump", 5, function()
-            if db.actor then resweep(db.actor:position(), 30) end
-            ResetTimeEvent("xrr_ws", "display_pump", 5)
-            return false
-        end)
-    end
-
-    -- The peer's map is a mirror of the host's, so re-minting from it would
-    -- release host-owned display entities and ask for them back for no reason.
-    -- ⚠ load_state captures this by value into a time event, so a peer that
-    -- reloads before apply() runs still gets one vanilla pass; the two wraps
-    -- above are what keep that pass from creating or releasing anything.
-    if weapon_showcase.respawn_weapon_displays then
-        local _orig_respawn = weapon_showcase.respawn_weapon_displays
-        function weapon_showcase.respawn_weapon_displays()
-            if XrrIsClient() then return true end
-            return _orig_respawn()
+        -- The peer's map is a mirror of the host's, so re-minting from it would
+        -- release host-owned display entities and ask for them back for no reason.
+        -- ⚠ load_state captures this by value into a time event, so a peer that
+        -- reloads before apply() runs still gets one vanilla pass; the two wraps
+        -- above are what keep that pass from creating or releasing anything.
+        if weapon_showcase.respawn_weapon_displays then
+            _orig_respawn = weapon_showcase.respawn_weapon_displays
+            function weapon_showcase.respawn_weapon_displays()
+                if XrrIsClient() then return true end
+                return _orig_respawn()
+            end
         end
     end
 end
