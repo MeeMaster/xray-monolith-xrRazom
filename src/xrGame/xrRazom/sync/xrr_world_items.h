@@ -142,7 +142,8 @@ void xrr_exempt_peer_destroy(u16 local_id);
 // path (:694) and the join bulk on its deferred-online one (:176-178); an item
 // the verb moves takes neither, so its physics shell would keep the pose it had
 // inside its old parent. Applies the same +0.15 lift as spawn_ground_item.
-void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos);
+void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos,
+                                const Fvector& angle);
 
 // Peer-side: per-frame update — applies deferred position fixups for spawned items.
 void xrr_world_items_update();
