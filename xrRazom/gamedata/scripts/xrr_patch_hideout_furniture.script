@@ -52,16 +52,6 @@ local peer_resolve = xrr_use_intent.linked_box_resolver(KEY,
         m_data.workshop_stashes[workbench_id] = stash_id
     end)
 
--- AccessStash body, re-implemented: the vanilla one closes over a local
--- UseStash we cannot reach from here.
-local function use_stash(stash_id)
-    local box = stash_id and level.object_by_id(stash_id)
-    if not box then return false end
-    hide_hud_inventory()
-    box:use(db.actor)
-    return true
-end
-
 -- ── Lamp verbs — peer side ───────────────────────────────────────────────────
 
 -- Peer body of ui_furniture_light.toggle_light: the tool checks and the
@@ -570,10 +560,7 @@ function apply()
         xrr_use_intent.request{
             verb = "hf:workshop_stash", obj_id = workbench_id, state = true,
             resolve = peer_resolve,
-            on_ready = function(stash_id)
-                CreateTimeEvent("hf_workshop", "open_stash_" .. stash_id, 0,
-                    use_stash, stash_id)
-            end,
+            on_ready = xrr_use_intent.open_box_when_online,
         }
     end
 end

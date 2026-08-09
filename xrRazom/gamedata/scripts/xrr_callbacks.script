@@ -254,6 +254,14 @@ function on_game_start()
     -- stash + link bridge into se_object (no-op unless the mod is installed).
     xrr_patch_hideout_furniture.apply()
 
+    -- [HOOK 1b-hf-exp] Hideout Furniture Expansion — the stove's integrated
+    -- storage on the same link bridge (no-op unless the mod is installed).
+    xrr_patch_hf_expansion.apply()
+
+    -- [HOOK 1b-hf-gadgets] Gadgets for Hideout Furniture — the artifact
+    -- harvester's integrated storage (no-op unless the mod is installed).
+    xrr_patch_hf_gadgets.apply()
+
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
 

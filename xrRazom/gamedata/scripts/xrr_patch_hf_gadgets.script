@@ -1,0 +1,91 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Gadgets for Hideout Furniture (DoktorDauerfeuer) — the artifact
+  harvester's integrated storage on the use-intent seam.
+
+  Same link problem as the workbench and stove: the harvester's hidden box is a
+  second entity, and the link lives in the mod's private harvester_stashes,
+  which no channel carries. The host bridges it into se_object[harvester_id]
+  and the peer resolves from there.
+
+  ⚠ Unlike those two, the peer must NOT learn the link into the mod's table.
+  artifact_harvester_wrapper:net_destroy calls cleanup_harvester_stash, which
+  evacuates the box into db.actor and releases it — and net_destroy fires on
+  every offline switch, not just on release. That sweep is inert today only
+  because a peer can never populate harvester_stashes (the sole write follows a
+  successful alife_create, which the gate nils). Mirroring the link would arm
+  it: both machines would run the return, duping the artifacts, and the peer's
+  release would race the host's transfers. The artifact return is host-only, so
+  the resolver here takes no mirror_fn and the box id goes straight to the open
+  path. Do not "fix" that by adding one.
+
+  Wrapped mod functions (pinned; re-check on a Gadgets update):
+    bind_artifact_harvester.open_harvester_stash   (host: world half + cancel of
+                                                    the box-open it queues;
+                                                    peer: resolve-or-request)
+]]
+
+-- se_object[harvester_id] key carrying the box's shared id.
+local KEY = "xrr_harv_stash_id"
+
+-- The deferred box-open open_harvester_stash queues
+-- (bind_artifact_harvester:490, STASH_EVENT_NS).
+local OPEN_NS = "hf_artifact_harvester_stash"
+
+local _applied = false
+local _orig_open_stash = nil
+
+-- No mirror_fn, by design — see the header.
+local peer_resolve = xrr_use_intent.linked_box_resolver(KEY)
+
+-- World half: open_harvester_stash creates-or-gets the box, forces it online
+-- and registers the link, then defers opening it as a named time event. Run the
+-- mod's own code — the mapping has to be written by the mod, since the local it
+-- keeps is only aliased into m_data across its own save hook — and drop the
+-- open it queued: the box belongs to the requester, whose poll is waiting on
+-- the bridge key. Its positional open sound is left to play; a harvester being
+-- opened is audible where it stands, which is where the requester is.
+local function host_harvester_stash(harvester_id)
+    if not level.object_by_id(harvester_id) then
+        printe("![xrRazom][use] hf:harvester_stash obj=%s: harvester offline host-side — refused",
+            tostring(harvester_id))
+        return
+    end
+    _orig_open_stash(harvester_id)
+    RemoveTimeEvent(OPEN_NS, "open_" .. tostring(harvester_id))
+
+    -- The mod's own save hook is what publishes harvester_stashes into m_data;
+    -- reading it any other way can see a stale table.
+    local m_data = alife_storage_manager.get_state()
+    bind_artifact_harvester.harvester_save_state(m_data)
+    local stash_id = m_data.harvester_stashes and m_data.harvester_stashes[harvester_id]
+    if not stash_id then
+        printe("![xrRazom][use] hf:harvester_stash obj=%s: no box after open_harvester_stash",
+            tostring(harvester_id))
+        return
+    end
+    xrr_use_intent.host_bridge(harvester_id, KEY, stash_id)
+end
+
+function apply()
+    if _applied then return end
+    if not (bind_artifact_harvester
+            and bind_artifact_harvester.open_harvester_stash
+            and bind_artifact_harvester.harvester_save_state) then
+        return
+    end
+    _applied = true
+
+    _orig_open_stash = bind_artifact_harvester.open_harvester_stash
+    xrr_use_intent.register("hf:harvester_stash", host_harvester_stash)
+
+    function bind_artifact_harvester.open_harvester_stash(obj_id)
+        if not XrrIsClient() then return _orig_open_stash(obj_id) end
+        xrr_use_intent.request{
+            verb = "hf:harvester_stash", obj_id = obj_id, state = true,
+            resolve = peer_resolve,
+            on_ready = xrr_use_intent.open_box_when_online,
+        }
+    end
+end
