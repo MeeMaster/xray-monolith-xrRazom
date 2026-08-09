@@ -103,17 +103,45 @@ function request(opts)
     end)
 end
 
+-- Open a resolved linked box once this machine's own copy comes online. The
+-- host forces it online, but a peer's copy arrives on its own clock. Bounded:
+-- a box that never onlines (the player walked off before it did) would
+-- otherwise leave a time event retrying for the rest of the session.
+function open_box_when_online(stash_id, timeout_ms)
+    if not stash_id then return end
+    local t0       = time_global()
+    local deadline = timeout_ms or 10000
+    CreateTimeEvent("xrr_use_intent", "open_box_" .. stash_id, 0.1, function()
+        local box = level.object_by_id(stash_id)
+        if box then
+            hide_hud_inventory()
+            box:use(db.actor)
+            return true
+        end
+        if time_global() - t0 > deadline then
+            printe("![xrRazom][use] box %s never onlined — not opening",
+                tostring(stash_id))
+            return true
+        end
+        return false
+    end)
+end
+
 -- Shared resolver for the linked-stash class (workbench/stove/harvester):
--- se_object bridge key → validated inventory_box id. mirror_fn(owner_id,
--- stash_id) mirrors the hit into the mod's own table so vanilla read paths
--- agree. Returns a resolve() for request().
+-- se_object bridge key → validated inventory_box id. Returns a resolve() for
+-- request().
+--
+-- mirror_fn(owner_id, stash_id) mirrors the hit into the mod's own table so
+-- vanilla read paths agree, and is OPTIONAL: where a mod's own read path is a
+-- teardown sweep rather than a lookup, mirroring would hand the peer state it
+-- must never act on. Omit it there and pass the id straight to the caller.
 function linked_box_resolver(key, mirror_fn)
     return function(owner_id)
         local stash_id = se_load_var(owner_id, nil, key)
         local se = stash_id and alife_object(stash_id)
         if not se then return nil end
         if not IsInvbox(nil, se:clsid()) then return nil end
-        mirror_fn(owner_id, stash_id)
+        if mirror_fn then mirror_fn(owner_id, stash_id) end
         return stash_id
     end
 end
