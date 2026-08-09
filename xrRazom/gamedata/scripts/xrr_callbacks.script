@@ -250,6 +250,10 @@ function on_game_start()
     -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding + MINE_SYNC broadcast.
     xrr_patch_mines.apply()
 
+    -- [HOOK 1b-hf] Hideout Furniture workbench — host-authoritative workshop
+    -- stash + link bridge into se_object (no-op unless the mod is installed).
+    xrr_patch_hideout_furniture.apply()
+
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
 

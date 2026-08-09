@@ -336,12 +336,55 @@ Details that matter:
 - Queue construction is field-by-field: `xr_vector`'s braced forms bind to the explicit count ctor
   (the documented trap), which `cl /Zs` caught here.
 
-### D5 — queued: peer CTD using a placed workbench
+### D5 — peer CTD using a placed workbench — FIXED (uncommitted); gate 1 PASS 2026-08-09 04:24
+
+Gate 1 (peer first-use, full async path) user-verified + log-confirmed: workbench 6124 placed
+04:24:48 (post-flatten mint — no copied-save confound), peer clicked before the stash existed,
+host `GetStash` ran off the typea=3 request ~04:24:53.6, bridge-key mutation flushed 04:24:53.8,
+`workshop_stash` 6260 delta'd + spawned online on peer 04:24:54.2, peer poll resolved and
+solicited contents ~80 ms later (0 items, flags=0x03). Peer also round-tripped a ppsh41 into and
+out of the stash via item-intent (`parent 6260 → 30735`); repeated AccessStash opens clean. No
+FATAL, no workshop-path create-gate hits. Still unexercised: gate 2 (host-first + join-time blob
+rider), the 12 s timeout give-up, solo pass-through.
 
 Peer `.bkp`, 01:22:27: `ui_furniture_workshop.script:27: attempt to index local 'se_inv_box'
 (a nil value)` in `GetStash`. The workshop fixture replicates, but the companion inventory box it
 looks up does not exist on the peer — a fixture whose identity spans **two** linked entities.
-Distinct from D4 (that one loses the fixture itself). Not investigated.
+Distinct from D4 (that one loses the fixture itself).
+
+**Mechanism.** A workbench (`placeable_workshop`, O_PHYSIC) lazily creates a hidden
+`workshop_stash` (`hidden_box` → S_INVBOX) 50 m under itself on first use, and records the
+workbench→stash link in the mod's private `m_data.workshop_stashes` table — NOT in
+`se_object[id]`. The stash *entity* is fully covered by this batch (seed-eligible: runtime mint,
+parentless, flCanSave, not an item — the runtime voice broadcasts it at first online, the join
+walk at rejoin). The *link* is invisible to every channel, and the peer's `GetStash` fallback is
+`alife_create` — blocked by the client-create gate → nil → `se_inv_box:clsid()` CTD. Winning
+script copy is `Serious Workshop optimization` (modlist 212), functionally identical to the core
+mod's for this flow.
+
+**Classification.** Mod patch on existing general rails — no new wire slot, no proto bump. The
+general carrier for per-entity mod state is `se_object[id]` (mutation voice + seed blob rider);
+a mod keeping such state in its own private mdata table gets a thin per-mod bridge, not a new
+channel.
+
+**Fix** — `xrr_patch_hideout_furniture.script` (+ typea=3 routing in `OnPlayerInteracted`,
+registration in `xrr_callbacks`):
+
+- **Host:** `GetStash` wrap bridges the resolved stash id into
+  `se_save_var(workbench_id, nil, "xrr_ws_stash_id", …)` when hosted — the se_store wrap then
+  broadcasts it; the seed blob rider carries it at join. Solo path byte-identical (no write).
+- **Peer:** `GetStash` becomes a read-only resolver (link from `se_load_var` + IsInvbox/alife
+  validation, mirrored into the mod's own table so fetch counters etc. agree); it never creates.
+  `UseWorkshop` / `AccessStash` overrides resolve-or-request: unresolved → `INTERACT` typea=3
+  (sub-action reuse; wire shape unchanged, `send_up_or_fanout` routes peer→host) → host runs the
+  wrapped `GetStash` on the workbench → link rides the ≤0.5 s mutation flush, entity rides the
+  online→seed-delta hop → peer polls (12 s deadline, loud give-up) then continues the vanilla
+  flow. `UseWorkshop` additionally solicits `RequestContainerContents` since the craft UI reads
+  the box without passing the container-open seam.
+
+**Out of scope, noted:** peer Pickup of furniture (S4 placement/pickup intent, pre-existing);
+stash *contents* fidelity inside the craft UI beyond the best-effort solicit; the Expansion
+stove's `stove_stashes` twin (nil-tolerant — degraded, not a CTD).
 
 ## 8c. Run 3 results — 2026-08-09 01:43–01:46 — D4 VERIFIED
 
@@ -371,7 +414,7 @@ GAMMA load-time noise present on every launch, unrelated to this work.
 | --- | --- |
 | Gates 2,3,4,5,6a,6b,7,8 | ✅ verified in-game |
 | Gate 9 (solo unchanged) | ⚠️ **not run** — matters most for the `CGameObject::shedule_Update` edit, which is on every object's tick |
-| D5 workbench | open, queued |
+| D5 workbench | fixed (uncommitted), in-game gates pending — §D5 |
 | D3 lamp toggle | open, separate branch |
 
 ## 8d. Pre-commit review findings — all three fixed (uncommitted, untested)
