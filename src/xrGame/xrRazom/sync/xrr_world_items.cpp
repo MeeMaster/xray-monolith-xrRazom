@@ -724,6 +724,48 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se)
     return s;
 }
 
+// Is this item pinned in place on THIS machine? The mod-facing freeze
+// (cphysics_shell_scripted::freeze) is Fix() on every element, so isFixed() is
+// that exact state rather than a proxy for it — CPHObject::Freeze / isEnabled
+// are a different mechanism and would answer a different question.
+static bool item_is_fixed(u16 id)
+{
+    if (!g_pGameLevel) return false;
+    CObject* obj = Level().Objects.net_Find(id);
+    CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
+    CPhysicsShellHolder* psh = go ? go->cast_physics_shell_holder() : nullptr;
+    CPhysicsShell* sh = psh ? psh->PPhysicsShell() : nullptr;
+    if (!sh || !sh->get_ElementsNumber()) return false;
+    for (u16 i = 0; i < sh->get_ElementsNumber(); ++i)
+        if (!sh->get_ElementByStoreOrder(i)->isFixed()) return false;
+    return true;
+}
+
+// Peer: ids the host declared pinned, consumed by the net_Spawn seam below.
+// A set rather than a fixup entry because the whole point is to act INSIDE
+// net_Spawn — before the body can take a single simulation step — and the
+// fixup queue by construction runs a frame or more later.
+static xr_set<u16> s_spawn_fixed;
+
+void xrr_note_item_spawns_fixed(u16 id) { s_spawn_fixed.insert(id); }
+
+// Called from xrr_on_object_net_spawn, i.e. from inside CGameObject::net_Spawn.
+// Host authority for a static prop means the peer never simulates it: not
+// "simulate, then pin it back", which is a race the simulation wins.
+void xrr_apply_item_spawn_fixed(CGameObject* go)
+{
+    if (s_spawn_fixed.empty() || !go) return;
+    auto it = s_spawn_fixed.find(static_cast<u16>(go->ID()));
+    if (it == s_spawn_fixed.end()) return;
+    s_spawn_fixed.erase(it);
+
+    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
+    CPhysicsShell* sh = psh ? psh->PPhysicsShell() : nullptr;
+    if (!sh) return;
+    for (u16 i = 0; i < sh->get_ElementsNumber(); ++i)
+        sh->get_ElementByStoreOrder(i)->Fix();
+}
+
 // parent 0xFFFF = free-standing in the world. `exclude_conn` skips one peer —
 // the world arm pops a sender-scoped suppression entry, the parented arm
 // (stage 5c) uses it to keep an avatar's own gear away from its owner.
@@ -746,6 +788,7 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
     // from, so sender and receiver share one convention by construction.
     const Fvector ang = se->o_Angle;
     w.w_f32(ang.x); w.w_f32(ang.y); w.w_f32(ang.z);
+    w.w_u8(item_is_fixed(static_cast<u16>(se->ID)) ? 1u : 0u);
     w.w_u32(dyn ? dyn->m_tNodeID : 0);
     w.w_u16(dyn ? dyn->m_tGraphID : 0);
 
@@ -796,6 +839,7 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
         w.w_u16(dest);
         w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
         w.w_f32(mang.x); w.w_f32(mang.y); w.w_f32(mang.z);
+        w.w_u8(item_is_fixed(item_id) ? 1u : 0u);
         w.w_u32(lvid);
         w.w_u16(gvid);
         return w.buf;
@@ -1408,6 +1452,7 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
         c.w.w_f32(obj->o_Angle.x);
         c.w.w_f32(obj->o_Angle.y);
         c.w.w_f32(obj->o_Angle.z);
+        c.w.w_u8(item_is_fixed(static_cast<u16>(obj->ID)) ? 1u : 0u);
         c.w.w_u32(obj->m_tNodeID);
         c.w.w_u16(obj->m_tGraphID);
 
@@ -1466,6 +1511,7 @@ static u32 build_player_item_facts(u16 player_id, xr_vector<xr_vector<u8>>& out)
         w.w_f32(cse->o_Angle.x);
         w.w_f32(cse->o_Angle.y);
         w.w_f32(cse->o_Angle.z);
+        w.w_u8(item_is_fixed(child_id) ? 1u : 0u);
         w.w_u32(lvid);
         w.w_u16(gvid);
         out.push_back(std::move(w.buf));
@@ -1528,7 +1574,8 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 // spawns pass false and online immediately.
 static u16 spawn_ground_item(const XrrItemSnapshot& snap,
                               float x, float y, float z, const Fvector& angle,
-                              u32 lvid, u16 gvid, bool defer_online = false)
+                              bool fixed, u32 lvid, u16 gvid,
+                              bool defer_online = false)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
@@ -1571,6 +1618,10 @@ static u16 spawn_ground_item(const XrrItemSnapshot& snap,
     // instead of spawning identity and being corrected a frame later — which
     // is a race the physics simulation wins.
     se->o_Angle = angle;
+
+    // Declared before add_online so the net_Spawn seam can pin the shell the
+    // moment it exists — the body never gets a tick to fall in.
+    if (fixed) xrr_note_item_spawns_fixed(static_cast<u16>(se->ID));
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
@@ -1874,6 +1925,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
     const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
     Fvector angle;
     angle.x = rd.r_f32(); angle.y = rd.r_f32(); angle.z = rd.r_f32();
+    const bool fixed = rd.r_u8() != 0;
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good() || snap.section.empty()) return;
@@ -1910,7 +1962,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
     if (try_link_existing_world_item(snap, &wire_pos, lvid, gvid))
         local_id = host_item_id;                                 // identity-link or verb-moved
     else
-        local_id = spawn_ground_item(snap, x, y, z, angle, lvid, gvid);
+        local_id = spawn_ground_item(snap, x, y, z, angle, fixed, lvid, gvid);
 
     if (local_id == u16(-1)) return;
 
@@ -1928,6 +1980,7 @@ void xrr_handle_item_move(XrrReader& rd)
     const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
     Fvector angle;
     angle.x = rd.r_f32(); angle.y = rd.r_f32(); angle.z = rd.r_f32();
+    const bool fixed = rd.r_u8() != 0;
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
@@ -2168,6 +2221,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
         const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
         Fvector angle;
         angle.x = rd.r_f32(); angle.y = rd.r_f32(); angle.z = rd.r_f32();
+        const bool fixed = rd.r_u8() != 0;
         const u32   lvid = rd.r_u32();
         const u16   gvid = rd.r_u16();
         if (!rd.good() || snap.section.empty()) break;
@@ -2188,7 +2242,7 @@ void xrr_handle_join_world_items(XrrReader& rd)
         {
             // Defer add_online until the peer is past the load screen — a CObject
             // created during precache is never registered by the renderer.
-            local_id = spawn_ground_item(snap, x, y, z, angle, lvid, gvid, /*defer_online=*/true);
+            local_id = spawn_ground_item(snap, x, y, z, angle, fixed, lvid, gvid, /*defer_online=*/true);
             if (local_id != u16(-1)) ++spawned;
         }
 

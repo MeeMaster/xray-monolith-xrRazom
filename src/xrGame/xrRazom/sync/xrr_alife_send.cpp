@@ -263,6 +263,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
 
+    // Peer: pin an item the host declared static, here rather than from a
+    // deferred queue — this runs inside net_Spawn, so the shell is fixed before
+    // the physics world ever steps it. Anything later is a race with gravity.
+    if (!mgr->is_host())
+        xrr_apply_item_spawn_fixed(obj);
+
     if (!mgr->is_host()) return;
 
     // Player-dummy proxy came online on host — handled BEFORE the CActor bail
