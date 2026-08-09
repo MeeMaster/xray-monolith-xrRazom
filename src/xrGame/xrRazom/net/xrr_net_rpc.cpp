@@ -398,11 +398,11 @@ void XrrRpcDispatcher::purge_type(XrrMsgType type)
 
 // ── Outbound ──────────────────────────────────────────────────────────────────
 
-void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
+bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
                                      XrrMsgType type,
                                      const xr_vector<u8>& payload)
 {
-    if (conn == k_HSteamNetConnection_Invalid) return;
+    if (conn == k_HSteamNetConnection_Invalid) return false;
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
     // A failed reliable send is a DROP, not a retry — GNS returns an error
@@ -416,6 +416,7 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
         Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
             xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
+    return res == k_EResultOK;
 }
 
 void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
@@ -431,12 +432,14 @@ void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
-void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
+bool XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                           XrrMsgType type,
                                           const xr_vector<u8>& payload)
 {
+    bool all_ok = true;
     for (auto conn : peers)
-        send_reliable(conn, type, payload);
+        all_ok &= send_reliable(conn, type, payload);
+    return all_ok;
 }
 
 void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,

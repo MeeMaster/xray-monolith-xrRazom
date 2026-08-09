@@ -21,6 +21,19 @@
 
 // ── Filter ─────────────────────────────────────────────────────────────────
 
+// Classes another channel owns end to end. Shared by the seed cargo filter and
+// the se_object mutation filter below so the two can never drift apart.
+static bool owned_by_another_channel(CSE_Abstract* se)
+{
+    if (smart_cast<CSE_ALifeItem*>(se)) return true;               // world-items channel
+    if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return true;   // mirror channel
+    if (smart_cast<CSE_ALifeHelicopter*>(se)) return true;         // heli channel
+    if (smart_cast<CSE_ALifeOnlineOfflineGroup*>(se)) return true; // squad channel
+    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return true;  // stash channel owns beds
+    if (xrr_is_break_spawn_debris(se)) return true;                // world-object channel owns debris
+    return false;
+}
+
 bool xrr_is_static_world_seed_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
@@ -31,13 +44,20 @@ bool xrr_is_static_world_seed_se(CSE_Abstract* se)
     // member), so it cannot answer "is this one of our cleared-flag sync
     // artifacts" — same direct read peer_owned_anchor uses.
     if (!ao || !ao->m_flags.test(CSE_ALifeObject::flCanSave)) return false;
-    if (smart_cast<CSE_ALifeItem*>(se)) return false;              // world-items channel
-    if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;  // mirror channel
-    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // heli channel
-    if (smart_cast<CSE_ALifeOnlineOfflineGroup*>(se)) return false;// squad channel
-    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return false;  // stash channel owns beds
-    if (xrr_is_break_spawn_debris(se)) return false;                // world-object channel owns debris
-    return true;
+    return !owned_by_another_channel(se);
+}
+
+// se_object mutation scope: the seed's class exclusions WITHOUT its
+// runtime-mint and flCanSave tests, so all.spawn statics a mod hung state on
+// are in scope too — every id here is one both machines hold by construction
+// under the shared id space. The actor and the peer avatars are world-parented
+// and pass everything else, so they are excluded by name: their store is
+// per-machine and replicating the host's is the actor-pstor smell.
+static bool is_se_mutation_eligible(CSE_Abstract* se)
+{
+    if (!se || se->ID_Parent != u16(-1)) return false;
+    if (se->ID == 0 || xrr_is_player_dummy(u16(se->ID))) return false;
+    return !owned_by_another_channel(se);
 }
 
 // Debris minted by CPHDestroyable::GenSpawnReplace when a prop breaks. It is
@@ -71,6 +91,14 @@ static constexpr u16 XRR_SEED_BEGIN = 0xFFFF;
 // writer and one apply loop serve both paths.
 static constexpr u16 XRR_SEED_DELTA = 0xFFFE;
 
+// Third marker in the same field: a batch of se_object MUTATIONS — the Lua-side
+// per-object store changing after creation, which the entry format's one-shot
+// blob rider has no way to voice. Its own entry grammar (id + section + blob
+// field, no CSE packets) and REPLACE apply semantics, so a key the host deleted
+// dies on the peer. Sharing 0xB1's reliable ordered stream is the point: a
+// mutation can never overtake the creation it mutates.
+static constexpr u16 XRR_SEED_SE_MUTATE = 0xFFFD;
+
 // One entry: u16 id, u16 spawn_len + Spawn_Write(TRUE), u16 update_len +
 // UPDATE_Write, then the flag-gated se_object blob. The engine packets carry
 // every subclass field (lamp light data, anomaly shape, car config); the blob
@@ -101,9 +129,40 @@ static u32 write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
 // Host-side: ids peers already hold, via the join walk or an earlier delta.
 static xr_set<u16> s_host_seeded;
 
-void xrr_world_seed_forget(u16 id) { s_host_seeded.erase(id); }
+// Host-side mutation voice: ids the se_save_var wrap marked since the last
+// flush, plus the crc32 of the blob last sent per id. The crc is the change
+// gate — a mod that re-writes identical state every update must cost no wire.
+static xr_set<u16>      s_se_dirty;
+static xr_map<u16, u32> s_se_last_crc;
+static u32              s_se_last_flush_ms = 0;
 
-void xrr_world_seed_clear() { s_host_seeded.clear(); }
+// Coalescing window. A toggle the player can see is worth ~half a second of
+// latency; the bound that matters is that one id costs at most 2 messages/s
+// however hard its mod writes.
+static constexpr u32 XRR_SE_FLUSH_MS = 500;
+
+void xrr_world_seed_forget(u16 id)
+{
+    s_host_seeded.erase(id);
+    // Both mutation maps are id-keyed and id pools recycle: a stale crc would
+    // silently suppress the first mutation of the number's next tenant.
+    s_se_dirty.erase(id);
+    s_se_last_crc.erase(id);
+}
+
+void xrr_world_seed_clear()
+{
+    s_host_seeded.clear();
+    s_se_dirty.clear();
+    s_se_last_crc.clear();
+}
+
+void xrr_mark_se_object_dirty(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    s_se_dirty.insert(id);
+}
 
 void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 {
@@ -132,26 +191,53 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
     xr_map<shared_str, u32> census;
     u32 bytes = 0;
     u32 dyn_excluded = 0;
+    u32 blob_only = 0;
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_WORLD_SEED);
     for (const auto& kv : alife->objects().objects())
     {
         CSE_ALifeDynamicObject* se = kv.second;
-        if (!xrr_is_static_world_seed_se(se)) continue;
-        if (excluded.count(se->ID)) { ++dyn_excluded; continue; }
+
+        if (xrr_is_static_world_seed_se(se))
+        {
+            if (excluded.count(se->ID)) { ++dyn_excluded; continue; }
+
+            c.next_entry();
+            bytes += write_seed_entry(c.w, se);
+            s_host_seeded.insert(static_cast<u16>(se->ID));
+
+            ++census[se->s_name];
+            continue;
+        }
+
+        // Not seed cargo — the peer's own world build produces this entity —
+        // but a mod may have hung se_object state on it host-side (Hideout
+        // Furniture converting a map-native lamp via is_world_obj). Ride that
+        // state in on a BLOB-ONLY entry (spawn_len 0), so rejoin delivers what
+        // the runtime mutation channel delivers. Deliberately NOT recorded in
+        // s_host_seeded: that set gates creation deltas, and an all.spawn
+        // static never takes that path.
+        if (excluded.count(se->ID)) continue;
+        if (!is_se_mutation_eligible(se)) continue;
+        xr_vector<u8> blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
+        if (blob.empty()) continue;
 
         c.next_entry();
-        bytes += write_seed_entry(c.w, se);
-        s_host_seeded.insert(static_cast<u16>(se->ID));
-
-        ++census[se->s_name];
+        c.w.w_u16(u16(se->ID));
+        c.w.w_u16(0);   // spawn_len — nothing to create
+        c.w.w_u16(0);   // update_len
+        const size_t before = c.w.buf.size();
+        xrr_write_se_blob_field(c.w, blob);
+        bytes += 6 + u32(c.w.buf.size() - before);
+        ++blob_only;
     }
     const u32 total = c.finish();
 
     // Census histogram (gate 1): the check is the section families, not an
     // exact total — an aged host save legitimately seeds more.
-    Msg("[xrRazom][worldseed] seed -> peer %llu: %u entries, %u bytes, %u chunks (%u dyn-anomaly ids excluded)",
-        netid, total, bytes, c.chunks(), dyn_excluded);
+    Msg("[xrRazom][worldseed] seed -> peer %llu: %u entries, %u bytes, %u chunks "
+        "(%u dyn-anomaly ids excluded, %u blob-only)",
+        netid, total, bytes, c.chunks(), dyn_excluded, blob_only);
     u32 logged = 0, rest_secs = 0, rest_objs = 0;
     for (const auto& kv : census)
     {
@@ -230,6 +316,34 @@ namespace
     // one queue slot. Past this the id is genuinely someone else's.
     constexpr u32 XRR_SEED_RETRY_FRAMES = 3000;
 
+    // se_object mutations that could not be applied on arrival: no world yet
+    // (0xB1 is on the join-flow whitelist, so a batch can land at menu time),
+    // the fixture still parked in s_pending_retries behind the ghost sweep, or
+    // the storage manager not up. Newest wins — a second mutation for a queued
+    // id replaces the blob rather than queueing a generation nobody observes.
+    // first_frame == 0 means the deadline has not started: it is stamped on the
+    // first drain pass that could have applied, so a mutation does not expire
+    // waiting for a world to exist.
+    struct PendingMutation { u16 id; shared_str section; xr_vector<u8> blob; u32 first_frame; };
+    xr_vector<PendingMutation> s_pending_mutations;
+
+    void queue_se_mutation(u16 id, const shared_str& section, xr_vector<u8>&& blob)
+    {
+        for (PendingMutation& pm : s_pending_mutations)
+        {
+            if (pm.id != id) continue;
+            pm.section = section;
+            pm.blob    = std::move(blob);
+            return;
+        }
+        PendingMutation pm;
+        pm.id          = id;
+        pm.section     = section;
+        pm.blob        = std::move(blob);
+        pm.first_frame = 0;
+        s_pending_mutations.push_back(std::move(pm));
+    }
+
     struct SeedApplyStats { u32 applied = 0, present = 0, taken = 0, bad = 0, blobs = 0, deferred = 0; };
 
     void store_seed_blob(u16 id, xr_vector<u8>&& blob, bool defer, SeedApplyStats& st)
@@ -279,6 +393,23 @@ namespace
             const bool blob_ok  = xrr_read_se_blob_field(rd, blob);
             if (!rd.good() || !blob_ok) { ++st.bad; break; }
 
+            // Blob-only entry: se_object state for an id the peer's OWN world
+            // build produced (an all.spawn static a mod hung state on). Nothing
+            // to create, and nothing to retry — if the id is empty here the two
+            // worlds disagree about their own static content, which is a
+            // divergence to report, not to wait out.
+            if (!spawn_len)
+            {
+                if (alife_c->objects().object(id, true))
+                    store_seed_blob(id, std::move(blob), defer_blobs, st);
+                else
+                {
+                    Msg("![xrRazom][worldseed] blob-only id=%u absent locally — dropped", u32(id));
+                    ++st.bad;
+                }
+                continue;
+            }
+
             const u8* entry_end = rd.p;
             auto queue_retry = [&]()
             {
@@ -293,7 +424,7 @@ namespace
             };
 
             NET_Packet pkt;
-            if (!spawn_len || spawn_len > sizeof(pkt.B.data) || upd_len > sizeof(pkt.B.data))
+            if (spawn_len > sizeof(pkt.B.data) || upd_len > sizeof(pkt.B.data))
             {
                 ++st.bad;
                 continue;
@@ -424,6 +555,39 @@ void xrr::worldseed::peer_stash_chunk(XrrReader& rd)
             st.applied, st.present, st.taken, st.bad);
         return;
     }
+    if (count == XRR_SEED_SE_MUTATE)
+    {
+        const u16 n = rd.r_u16();
+        u16 taken = 0;
+        bool truncated = false;
+        for (u16 i = 0; i < n && rd.good(); ++i)
+        {
+            // Every field before any branch: a reject that left the reader
+            // mid-entry would desync every entry behind it.
+            const u16  id  = rd.r_u16();
+            XrrStrView sec = rd.r_str();
+            xr_vector<u8> blob;
+            const bool blob_ok = xrr_read_se_blob_field(rd, blob);
+            if (!rd.good() || !blob_ok) { truncated = true; break; }
+
+            string128 secbuf;
+            xrr_copy_strview(secbuf, sec);
+            // Queued rather than applied here, even when it could land now: the
+            // drain runs later in this same frame (dispatch precedes
+            // worldseed::tick in XrrNetManager::update), and a single apply site
+            // is what stops a batch from overtaking an older generation the
+            // queue is still holding for the same id.
+            queue_se_mutation(id, shared_str(secbuf), std::move(blob));
+            ++taken;
+        }
+        if (truncated)
+            Msg("![xrRazom][sestore] mutate batch TRUNCATED: %u/%u entries read, "
+                "%u dropped — sender and receiver disagree on the entry format",
+                u32(taken), u32(n), u32(n - taken));
+        Msg("[xrRazom][sestore] mutate rx: %u ids (%u pending)",
+            u32(taken), u32(s_pending_mutations.size()));
+        return;
+    }
     if (!count) return;
 
     s_stash_bytes.insert(s_stash_bytes.end(), rd.p, rd.end);
@@ -448,6 +612,11 @@ void xrr::worldseed::peer_drop_stashed_seed()
         Msg("[xrRazom][worldseed] stash: dropping %u pending retries (session end)",
             u32(s_pending_retries.size()));
     s_pending_retries.clear();
+
+    if (!s_pending_mutations.empty())
+        Msg("[xrRazom][sestore] stash: dropping %u pending mutations (session end)",
+            u32(s_pending_mutations.size()));
+    s_pending_mutations.clear();
 }
 
 // ── Peer-side apply ────────────────────────────────────────────────────────
@@ -562,6 +731,139 @@ namespace
             stored, orphan);
         s_pending_blobs.clear();
     }
+
+    void drain_pending_mutations()
+    {
+        if (s_pending_mutations.empty()) return;
+        // Gating the whole pass, not each entry: below this point the only
+        // thing a mutation can still be waiting for is its own fixture, which
+        // is what makes the deadline stamp below meaningful.
+        if (!g_pGameLevel || !xrr_se_data_ready()) return;
+        const CALifeSimulator* alife = ai().get_alife();
+        if (!alife) return;
+
+        const u32 now = Device.dwFrame;
+        auto w = s_pending_mutations.begin();
+        for (auto m = s_pending_mutations.begin(); m != s_pending_mutations.end(); ++m)
+        {
+            // Section fingerprint, not mere presence: a queued mutation must
+            // never land on whatever entity inherited a recycled id.
+            CSE_Abstract* se = alife->objects().object(m->id, true);
+            if (se && 0 == xr_strcmp(se->s_name.c_str(), m->section.c_str()))
+            {
+                XrrReader br(m->blob.data(), m->blob.size());
+                xrr_apply_se_blob_replace(br, m->id);
+                Msg("[xrRazom][sestore] mutate applied: id=%u sec=%s",
+                    u32(m->id), m->section.c_str());
+                continue;
+            }
+
+            if (!m->first_frame) m->first_frame = now;
+            if (now - m->first_frame > XRR_SEED_RETRY_FRAMES)
+            {
+                Msg("![xrRazom][sestore] mutation gave up: id=%u sec=%s never arrived",
+                    u32(m->id), m->section.c_str());
+                continue;
+            }
+            if (w != m) *w = std::move(*m);
+            ++w;
+        }
+        s_pending_mutations.erase(w, s_pending_mutations.end());
+    }
+
+    // Host: coalesced broadcast of the se_save_var dirty set.
+    void flush_se_mutations()
+    {
+        if (s_se_dirty.empty()) return;
+
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr || !mgr->is_session_active() || !mgr->is_host()) { s_se_dirty.clear(); return; }
+        // Same reasoning as the creation delta: with nobody listening the
+        // capture + crc work is pure cost, and the join walk states current
+        // state to whoever arrives later.
+        if (!mgr->has_active_peers()) { s_se_dirty.clear(); return; }
+
+        const u32 now = Device.dwTimeGlobal;
+        if (now - s_se_last_flush_ms < XRR_SE_FLUSH_MS) return;
+        s_se_last_flush_ms = now;
+
+        const CALifeSimulator* alife = ai().get_alife();
+        if (!alife) { s_se_dirty.clear(); return; }
+
+        // Snapshot and clear up front: a failed send re-arms its ids below, and
+        // that must land in the NEXT flush's set, not this one's iteration.
+        xr_vector<u16> dirty;
+        dirty.assign(s_se_dirty.begin(), s_se_dirty.end());
+        s_se_dirty.clear();
+
+        XrrWriter     body;
+        xr_vector<u16> staged_ids;
+        xr_vector<u32> staged_crcs;
+
+        // One batch out. The crc is committed only on success: a failed reliable
+        // send is a drop, not a retry, and this channel is edge-triggered — a
+        // crc that claims "peers have this" after a drop hides the state until
+        // the next genuine change, which for a write-once mod never comes.
+        auto emit = [&]()
+        {
+            if (staged_ids.empty()) return;
+
+            XrrWriter w;
+            w.w_u16(XRR_SEED_SE_MUTATE);
+            w.w_u16(u16(staged_ids.size()));
+            w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+            // incl_joining for the delta's reason: a peer still in its join
+            // window has no other way to hear a change the join walk missed.
+            const bool sent = mgr->send_rpc_all_incl_joining(XrrMsgType::JOIN_WORLD_SEED, w.buf);
+
+            if (sent)
+            {
+                for (size_t i = 0; i < staged_ids.size(); ++i)
+                    s_se_last_crc[staged_ids[i]] = staged_crcs[i];
+                Msg("[xrRazom][sestore] mutate -> peers: %u ids (%u bytes)",
+                    u32(staged_ids.size()), u32(w.buf.size()));
+            }
+            else
+            {
+                for (u16 id : staged_ids)
+                    s_se_dirty.insert(id);
+                Msg("![xrRazom][sestore] mutate send failed: %u ids re-armed for the next flush",
+                    u32(staged_ids.size()));
+            }
+
+            staged_ids.clear();
+            staged_crcs.clear();
+            body.buf.clear();
+        };
+
+        for (u16 id : dirty)
+        {
+            CSE_Abstract* se = alife->objects().object(id, true);
+            if (!se) continue;                          // gone — the release voice already spoke
+            if (!is_se_mutation_eligible(se)) continue;
+
+            xr_vector<u8> blob = xrr_capture_item_se_blob(id);
+            const u32 crc = blob.empty() ? 0 : crc32(blob.data(), u32(blob.size()));
+            auto it = s_se_last_crc.find(id);
+            if (it != s_se_last_crc.end() && it->second == crc) continue;
+
+            // Chunk on the channel's own cap, flushing BEFORE the write so a
+            // single oversized entry still ships whole (JoinBulkChunker's rule;
+            // it can't be reused here because it targets one connection and
+            // this is a broadcast). Unbounded batches are reachable: the first
+            // flush of a session has no crc baseline, so every dirty id ships
+            // at once.
+            if (body.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+                emit();
+
+            staged_ids.push_back(id);
+            staged_crcs.push_back(crc);
+            body.w_u16(id);
+            body.w_str(se->s_name.c_str());
+            xrr_write_se_blob_field(body, blob);
+        }
+        emit();
+    }
 }
 
 void xrr::worldseed::forget_pending_retry(u16 id)
@@ -579,10 +881,26 @@ void xrr::worldseed::forget_pending_retry(u16 id)
     }
 }
 
+void xrr::worldseed::forget_pending_mutation(u16 id)
+{
+    for (auto it = s_pending_mutations.begin(); it != s_pending_mutations.end(); ++it)
+    {
+        if (it->id != id) continue;
+        Msg("[xrRazom][sestore] mutation dropped: id=%u released by host before it landed", u32(id));
+        s_pending_mutations.erase(it);
+        return;
+    }
+}
+
 void xrr::worldseed::tick()
 {
     // Retries first: a fixture that lands this tick can still defer its blob,
-    // and the flush below (or the next tick's) picks it up.
+    // and the flush below (or the next tick's) picks it up. The mutation drain
+    // follows for the same reason — a fixture that just landed can take its
+    // queued mutation on the same tick.
     drain_pending_retries();
     flush_pending_blobs();
+    drain_pending_mutations();
+
+    flush_se_mutations();
 }

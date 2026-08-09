@@ -11,7 +11,7 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 75;
+static constexpr u8 XRR_PROTOCOL_VERSION = 76;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

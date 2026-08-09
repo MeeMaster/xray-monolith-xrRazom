@@ -37,6 +37,15 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid);
 // the split docs/plans/xrr_runtime_world_seed.md exists to close.
 void xrr_send_world_seed_delta(CSE_Abstract* se);
 
+// Host-side runtime voice for the Lua-side per-object store: mark one id whose
+// se_object[] table just changed. Called from the se_save_var wrap
+// (xrr_patch_se_store.script) via XrrWorld():MarkSeObjectDirty — the store is a
+// plain Lua table the engine never sees, so a script seam is the only trigger
+// there is. Coalesced and broadcast from tick(); a no-op off-session and on
+// peers, so solo play pays one predicate per se_save_var call.
+// Design: docs/plans/xrr_se_object_mutation.md.
+void xrr_mark_se_object_dirty(u16 id);
+
 // Host-side bookkeeping for the delta: which fixture ids peers already hold,
 // so re-onlining one of the ~1k join-seeded fixtures does not re-broadcast it.
 // The online hook is only a proxy for "created" — the engine has no CSE-creation
@@ -76,9 +85,16 @@ void peer_drop_stashed_seed();
 // survives until the next rejoin.
 void forget_pending_retry(u16 id);
 
-// Per-tick: flush se_object blobs a world-create apply had to defer (Lua and the
-// storage manager are not reliably up at that seam — xrr_se_data_ready gates it).
-// Idempotent and inert once the queue drains.
+// The mutation queue's half of the same rule: a mutation parked because its
+// fixture had not arrived yet must not outlive the host releasing that fixture,
+// or it lands on whatever inherits the id. Called from the same STATIC_RELEASED
+// loop, for every id it carries.
+void forget_pending_mutation(u16 id);
+
+// Per-tick. Peer: flush se_object blobs a world-create apply had to defer (Lua
+// and the storage manager are not reliably up at that seam — xrr_se_data_ready
+// gates it) and drain queued se_object mutations. Host: coalesced flush of the
+// se_save_var dirty set. Idempotent and inert once the queues drain.
 void tick();
 }
 }

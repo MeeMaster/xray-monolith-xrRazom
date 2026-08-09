@@ -758,7 +758,10 @@ public:
     // exactly the peer that needs it. Only for messages whose peer-side handler
     // tolerates arriving before the world exists (JOIN_WORLD_SEED's delta stashes
     // in that case); anything else must keep using send_rpc_all.
-    void    send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload);
+    // Returns false if any recipient's send failed (or true when there is no
+    // peer to send to) — see XrrRpcDispatcher::send_reliable for why an
+    // edge-triggered sender needs to know.
+    bool    send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload);
     // Unreliable single-peer send — used by the per-peer AI bulk broadcast so each
     // peer receives only the NPC subset relevant to its view.
     void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);

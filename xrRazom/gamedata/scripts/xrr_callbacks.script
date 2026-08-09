@@ -256,6 +256,10 @@ function on_game_start()
     -- [HOOK 1b-currency] Rebrand the money suffix
     xrr_patch_currency.apply()
 
+    -- [HOOK 1b-sestore] se_save_var wrap — host-side runtime voice for the
+    -- Lua per-object store the seed's blob rider only carries at creation.
+    xrr_patch_se_store.apply()
+
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then

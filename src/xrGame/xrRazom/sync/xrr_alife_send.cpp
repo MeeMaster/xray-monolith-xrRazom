@@ -763,6 +763,7 @@ void xrr_handle_static_released(XrrReader& rd)
         // ghost sweep frees the id, the retry drain finds it free, and the
         // deleted fixture is resurrected on the peer.
         xrr::worldseed::forget_pending_retry(id);
+        xrr::worldseed::forget_pending_mutation(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;   // already gone locally

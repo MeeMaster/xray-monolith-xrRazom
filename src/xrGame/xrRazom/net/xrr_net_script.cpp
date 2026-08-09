@@ -24,6 +24,7 @@
 #include "../sync/xrr_rename_sync.h"      // mid-session rename request (PLAYER_NAME_CHANGE)
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
+#include "../sync/xrr_world_seed.h"       // xrr_mark_se_object_dirty (se_save_var wrap)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
 #include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
 #include "../sync/xrr_wounded.h"          // wounded flags + rescue kUSE intercept
@@ -1042,6 +1043,12 @@ static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
 static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 { xrr_mark_planted_explosive(static_cast<u16>(id)); }
 
+// Host: the se_save_var wrap's one call — this id's Lua-side per-object store
+// changed. Self-gates off-session and on peers; the coalesced flush and the
+// change gate live in the seed channel that owns the store rider.
+static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
+{ xrr_mark_se_object_dirty(static_cast<u16>(id)); }
+
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
 
@@ -1324,6 +1331,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
             .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
+            .def("MarkSeObjectDirty",        &lua_world_mark_se_dirty)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
             .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin)
             .def("SendMutantLootRequest",    &lua_world_send_mutant_loot_request)

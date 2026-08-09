@@ -1152,8 +1152,21 @@ enum class XrrMsgType : u8
     //            u16 update_len + UPDATE_Write blob,
     //            u8 has_se_blob [+ u16 len + bytes] }.
     //   The trailing se_object blob carries the Lua-side per-object state
-    //   (se_save_var keys) the engine packets cannot see. Design:
-    //   docs/plans/xrr_static_world_seed.md + xrr_runtime_world_seed.md.
+    //   (se_save_var keys) the engine packets cannot see.
+    //   spawn_len == 0 marks a BLOB-ONLY entry (update_len 0 too): no entity to
+    //   create, just se_object state for an id the peer's own world build
+    //   produced — an all.spawn static a mod hung state on. A real entry always
+    //   carries an M_SPAWN packet, so the zero is unambiguous.
+    //   0xFFFD = se_object MUTATION batch — the same store changing AFTER
+    //   creation, which the one-shot blob rider cannot voice. Payload:
+    //   u16 count, then count × { u16 id, sz section, blob field }; no CSE
+    //   packets. Apply is REPLACE (se_object[id] nil'd first), so a key the
+    //   host deleted dies on the peer; has_se_blob == 0 means the host's table
+    //   is now empty. Section is the recycled-id fingerprint for the peer's
+    //   pending queue. Sharing this slot's reliable ordered stream is the
+    //   point: a mutation can never overtake the creation it mutates.
+    //   Design: docs/plans/xrr_static_world_seed.md + xrr_runtime_world_seed.md
+    //   + xrr_se_object_mutation.md.
     JOIN_WORLD_SEED       = 0xB1,
 };
 
@@ -1415,14 +1428,22 @@ public:
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
 
-    // Outbound helpers — called from XrrNetManager RPC methods
-    static void send_reliable(HSteamNetConnection conn, XrrMsgType type,
+    // Outbound helpers — called from XrrNetManager RPC methods.
+    // The reliable pair returns whether GNS accepted the message. A failed
+    // reliable send is a DROP, not a retry, so an edge-triggered sender (one
+    // that records "peers have this now" and then stays quiet) must be able to
+    // re-arm instead of trusting its own bookkeeping. Callers that have nothing
+    // to re-arm ignore the result, as they always have.
+    static bool send_reliable(HSteamNetConnection conn, XrrMsgType type,
                               const xr_vector<u8>& payload);
     // Unreliable single-connection send — per-peer counterpart to send_reliable,
     // used by the per-peer AI bulk broadcast.
     static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
                                 const xr_vector<u8>& payload);
-    static void broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
+    // False if ANY recipient's send failed — a partial fanout is a failure for
+    // re-arming purposes, and re-sending to a peer that already got it is a
+    // no-op for every idempotent channel.
+    static bool broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
     static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
                                      XrrMsgType type, const xr_vector<u8>& payload);
