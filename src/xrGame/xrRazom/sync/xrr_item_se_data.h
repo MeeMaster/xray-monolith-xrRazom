@@ -39,6 +39,19 @@ struct XrrReader;
 // but it stays because a wire reader that cannot skip its own field is a trap.
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
 
+// Same wire form, REPLACE semantics: drops every data key of se_object[id],
+// then applies the reader's keys through the additive path above. The runtime
+// mutation channel needs this — a key the host deleted must die on the peer,
+// which re-storing the survivors can never express. Creation/join callers
+// deliberately stay on the additive reader: their table is virgin, so the
+// result is identical.
+//
+// The clear stops at the same line the capture does: the table itself and its
+// "name" key survive, because that is what a host-side delete leaves behind and
+// mod binders index the table unguarded. A count-0 blob is the "host has no
+// data keys left" case; the clear still runs.
+void xrr_apply_se_blob_replace(XrrReader& rd, u16 id);
+
 // Capture the item's se_object blob as the exact bytes described above
 // (u16 count + entries). Empty when the item has no se_object data. For
 // callers that carry the blob as opaque bytes (XrrItemSnapshot, PeerDb sidecar /
