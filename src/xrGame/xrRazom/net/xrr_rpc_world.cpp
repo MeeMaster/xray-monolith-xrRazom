@@ -12,6 +12,7 @@
 #include "game_news.h"
 #include "script_engine.h"
 #include "../sync/xrr_news_i18n.h"
+#include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Deferred GAME_NEWS broadcast ─────────────────────────────────────────────
@@ -141,6 +142,37 @@ static void handle_interact(lua_State* L, XrrReader& rd)
         lua_pushboolean(L, state);
         xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
     }
+}
+
+// WORLD_USE_INTENT — peer → host use-verb envelope, never relayed. The host
+// gate is defensive (routing is already peer→host only). Verb resolution — and
+// the fixture-online question — belongs to the Lua registry: see
+// xrr_use_intent.script and docs/plans/xrr_peer_use_intent_seam.md.
+static void handle_use_intent(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView verb   = rd.r_str();
+    u32        obj_id = rd.r_u32();
+    u8         state  = rd.r_u8();
+    XrrStrView args   = rd.r_str();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom][use] intent reached a peer — dropped");
+        return;
+    }
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    Msg("[xrRazom][use] ← verb=%.*s obj=%u from=%llu",
+        (int)verb.len, verb.ptr, obj_id, netid);
+
+    lua_pushlstring(L, verb.ptr, verb.len);
+    lua_pushnumber(L, obj_id);
+    lua_pushnumber(L, state);
+    lua_pushlstring(L, args.ptr, args.len);
+    xrr_lua_push_u64_str(L, netid);
+    xrr_lua_call_safe(L, "OnWorldUseIntent", 5);
 }
 
 // Runtime door state — section-string apply, mirroring the join-time door path.
@@ -489,6 +521,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
+    case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;

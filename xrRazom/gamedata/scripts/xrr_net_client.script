@@ -314,9 +314,7 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     end
 end
 
--- typea=0 campfire, typea=2 button (doors moved to OnPlayerOpenDoorSection),
--- typea=3 Hideout Furniture workbench: peer asks the host to materialize the
--- workshop stash (host-only; the relay to other peers is a no-op).
+-- typea=0 campfire, typea=2 button (doors moved to OnPlayerOpenDoorSection).
 function OnPlayerInteracted(player_netid, typea, obj_id, state)
     local obj = level.object_by_id(obj_id)
     if not obj then return end
@@ -331,10 +329,6 @@ function OnPlayerInteracted(player_netid, typea, obj_id, state)
         end
     elseif typea == 2 then
         OnPlayerSwitchButton(player_netid, obj_id, state)
-    elseif typea == 3 then
-        if XrrIsHost() then
-            xrr_patch_hideout_furniture.on_peer_workshop_use(obj_id)
-        end
     end
 end
 

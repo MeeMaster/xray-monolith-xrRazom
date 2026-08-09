@@ -122,6 +122,7 @@ public:
     void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_peer_anim_cancel();
     void rpc_interact(u16 obj_id, u8 type, bool state);
+    void rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args);
     void rpc_door_state(u16 obj_id, pcstr section);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id);

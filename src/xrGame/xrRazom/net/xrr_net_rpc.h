@@ -1168,6 +1168,23 @@ enum class XrrMsgType : u8
     //   Design: docs/plans/xrr_static_world_seed.md + xrr_runtime_world_seed.md
     //   + xrr_se_object_mutation.md.
     JOIN_WORLD_SEED       = 0xB1,
+
+    // WORLD_USE_INTENT — peer → host, reliable, NEVER relayed. "I used world
+    //   object X, run the world-half consequences." One envelope for every
+    //   use-verb: the verb is a namespaced string ("hf:workshop_stash",
+    //   "modname:verb") resolved against the host-side observer registry in
+    //   xrr_use_intent.script — no central verb table; a verb exists once a
+    //   patch registers it, and an unknown verb (mod absent host-side) is
+    //   dropped loudly naming the verb. The reader resolves the sender
+    //   connection → peer netid and hands it to the handler. There is NO
+    //   response message — consequences land in replicated state (se_object
+    //   mutation voice, online delta, ENTITY_RELEASED, container snapshot)
+    //   and the requester polls its own local copy. Whether the fixture must
+    //   be online is a per-verb concern, not checked at dispatch.
+    //   Design: docs/plans/xrr_peer_use_intent_seam.md.
+    //   Payload: str verb, u32 obj_id, u8 state, str args ("" for most
+    //   verbs; args encoding is owned by the registering patch).
+    WORLD_USE_INTENT      = 0xB2,
 };
 
 // Reason byte for ITEM_REMOVE.

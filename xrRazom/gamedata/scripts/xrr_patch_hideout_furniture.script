@@ -14,60 +14,24 @@
   Model: stash creation belongs to the host. The host bridges the link into
   se_object[workbench_id] (the general per-entity carrier: mutation voice at
   runtime, seed blob rider at join). The peer resolves from that carrier only;
-  when unresolved it sends INTERACT typea=3 and polls until the link and the
-  box have replicated, then continues the vanilla flow.
+  when unresolved it sends the "hf:workshop_stash" use-intent
+  (xrr_use_intent.request) and polls until the link and the box have
+  replicated, then continues the vanilla flow.
 ]]
 
 -- se_object[workbench_id] key carrying the stash's shared id.
 local KEY = "xrr_ws_stash_id"
 
--- The link needs the mutation flush (≤0.5 s) and the box the online→delta hop,
--- so the normal wait is ~1–2 s. Past this something upstream is broken.
-local TIMEOUT_MS = 12000
-
 local _applied = false
 
 -- Read-only resolve from the replicated carrier. Mirrors the hit into the
 -- mod's own table so every vanilla read path (fetch counters, pickup) agrees.
-local function peer_resolve(workbench_id)
-    local stash_id = se_load_var(workbench_id, nil, KEY)
-    local se = stash_id and alife_object(stash_id)
-    if not se then return nil end
-    if not IsInvbox(nil, se:clsid()) then return nil end
-    local m_data = alife_storage_manager.get_state()
-    if not m_data.workshop_stashes then m_data.workshop_stashes = {} end
-    m_data.workshop_stashes[workbench_id] = stash_id
-    return stash_id
-end
-
--- Resolve now or ask the host and poll. on_ready(stash_id) runs at most once.
-local function peer_with_stash(workbench_id, on_ready)
-    local stash_id = peer_resolve(workbench_id)
-    if stash_id then return on_ready(stash_id) end
-
-    XrrWorld():SendInteract(workbench_id, 3, true)
-    local t0 = time_global()
-    CreateTimeEvent("xrr_hf_ws", "resolve_" .. workbench_id, 0.5, function()
-        local sid = peer_resolve(workbench_id)
-        if sid then
-            on_ready(sid)
-            return true
-        end
-        if time_global() - t0 > TIMEOUT_MS then
-            printe("![xrRazom] hf workshop: stash for workbench %s never replicated",
-                tostring(workbench_id))
-            return true
-        end
-        return false
+local peer_resolve = xrr_use_intent.linked_box_resolver(KEY,
+    function(workbench_id, stash_id)
+        local m_data = alife_storage_manager.get_state()
+        if not m_data.workshop_stashes then m_data.workshop_stashes = {} end
+        m_data.workshop_stashes[workbench_id] = stash_id
     end)
-end
-
--- Host-side entry for INTERACT typea=3 (routed from OnPlayerInteracted): run
--- the mod's own resolver — the GetStash wrap below writes the bridge key.
-function on_peer_workshop_use(workbench_id)
-    if not (ui_furniture_workshop and ui_furniture_workshop.GetStash) then return end
-    ui_furniture_workshop.GetStash(workbench_id)
-end
 
 -- AccessStash body, re-implemented: the vanilla one closes over a local
 -- UseStash we cannot reach from here.
@@ -84,6 +48,12 @@ function apply()
     if not (ui_furniture_workshop and ui_furniture_workshop.GetStash) then return end
     _applied = true
 
+    -- Host-side world half: run the mod's own resolver — the GetStash wrap
+    -- below writes the bridge key.
+    xrr_use_intent.register("hf:workshop_stash", function(workbench_id)
+        ui_furniture_workshop.GetStash(workbench_id)
+    end)
+
     local _orig_get_stash = ui_furniture_workshop.GetStash
     local _orig_use_workshop = ui_furniture_workshop.UseWorkshop
     local _orig_access_stash = ui_furniture_workshop.UIFurnitureWorkshop.AccessStash
@@ -93,31 +63,39 @@ function apply()
             return peer_resolve(workbench_id)   -- never creates on a peer
         end
         local stash_id = _orig_get_stash(workbench_id)
-        if stash_id and XrrIsHosted()
-            and stash_id ~= se_load_var(workbench_id, nil, KEY) then
-            se_save_var(workbench_id, nil, KEY, stash_id)
+        if stash_id then
+            xrr_use_intent.host_bridge(workbench_id, KEY, stash_id)
         end
         return stash_id
     end
 
     function ui_furniture_workshop.UseWorkshop(workbench_id)
         if not XrrIsClient() then return _orig_use_workshop(workbench_id) end
-        peer_with_stash(workbench_id, function(stash_id)
-            -- The craft UI reads the box's contents directly, without the
-            -- container-open seam — solicit a snapshot (best-effort; self-gated).
-            XrrWorld():RequestContainerContents(stash_id, 0)
-            CreateTimeEvent("hf_workshop", "open_workshop_" .. workbench_id, 0.1,
-                ui_furniture_workshop.OpenWorkshop, stash_id)
-        end)
+        xrr_use_intent.request{
+            verb = "hf:workshop_stash", obj_id = workbench_id, state = true,
+            resolve = peer_resolve,
+            on_ready = function(stash_id)
+                -- The craft UI reads the box's contents directly, without the
+                -- container-open seam — solicit a snapshot (best-effort;
+                -- self-gated).
+                XrrWorld():RequestContainerContents(stash_id, 0)
+                CreateTimeEvent("hf_workshop", "open_workshop_" .. workbench_id, 0.1,
+                    ui_furniture_workshop.OpenWorkshop, stash_id)
+            end,
+        }
     end
 
     function ui_furniture_workshop.UIFurnitureWorkshop:AccessStash()
         if not XrrIsClient() then return _orig_access_stash(self) end
         local workbench_id = self.obj_id
         self:Close()
-        peer_with_stash(workbench_id, function(stash_id)
-            CreateTimeEvent("hf_workshop", "open_stash_" .. stash_id, 0,
-                use_stash, stash_id)
-        end)
+        xrr_use_intent.request{
+            verb = "hf:workshop_stash", obj_id = workbench_id, state = true,
+            resolve = peer_resolve,
+            on_ready = function(stash_id)
+                CreateTimeEvent("hf_workshop", "open_stash_" .. stash_id, 0,
+                    use_stash, stash_id)
+            end,
+        }
     end
 end

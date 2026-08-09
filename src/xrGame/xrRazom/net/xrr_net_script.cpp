@@ -952,6 +952,9 @@ static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { M()->rpc_interact(obj_id, type, state); }
 
+static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u8 state, pcstr args)
+{ M()->rpc_use_intent(verb ? verb : "", obj_id, state, args ? args : ""); }
+
 static void lua_world_send_door_state(XrrWorldFacade*, u16 obj_id, pcstr section)
 { M()->rpc_door_state(obj_id, section ? section : ""); }
 
@@ -1309,6 +1312,7 @@ void XrrNetManager::script_register(lua_State* L)
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")
             .def("SendInteract",             &lua_world_send_interact)
+            .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendDoorState",            &lua_world_send_door_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)

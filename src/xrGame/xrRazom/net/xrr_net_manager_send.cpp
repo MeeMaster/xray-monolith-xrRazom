@@ -257,6 +257,19 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
     send_up_or_fanout(XrrMsgType::INTERACT, w.buf);
 }
 
+// WORLD_USE_INTENT — peer → host use-verb envelope; the verb string routes
+// through the host-side registry in xrr_use_intent.script (see xrr_net_rpc.h).
+void XrrNetManager::rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args)
+{
+    XrrWriter w;
+    w.w_str(verb ? verb : "");
+    w.w_u32(obj_id);
+    w.w_u8(state);
+    w.w_str(args ? args : "");
+    Msg("[xrRazom][use] → verb=%s obj=%u state=%u", verb ? verb : "", obj_id, state);
+    send_to_host_reliable(XrrMsgType::WORLD_USE_INTENT, w.buf);
+}
+
 // Runtime door state — carries the active xr_logic section name (not a bool); the
 // receiver re-runs switch_to_section so st.closed/active_section stay authoritative
 // and the door physics never welds shut out-of-band. See DOOR_STATE in xrr_net_rpc.h.
