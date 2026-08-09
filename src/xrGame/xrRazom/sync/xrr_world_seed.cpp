@@ -169,19 +169,6 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    // Dynamic anomalies pass the filter (runtime mints, identical CSE classes
-    // to permanently seeded zones like the radiation fields) but are owned end
-    // to end by the anomaly channel — ANOMALY_ZONES_SYNC spawns them on the
-    // peer at adopted host ids and re-rolls them per emission. Exclude by id,
-    // from the same table that channel syncs; a class split cannot separate
-    // the two (zone_radioactive and zone_mine share ZS_* classes).
-    xr_vector<u16> dyn_ids;
-    if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->collect_dyn_anomaly_ids(dyn_ids);
-    xr_set<u16> excluded;
-    for (u16 id : dyn_ids)
-        excluded.insert(id);
-
     {
         XrrWriter begin;
         begin.w_u16(XRR_SEED_BEGIN);
@@ -190,7 +177,6 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
     xr_map<shared_str, u32> census;
     u32 bytes = 0;
-    u32 dyn_excluded = 0;
     u32 blob_only = 0;
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_WORLD_SEED);
@@ -200,8 +186,6 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
         if (xrr_is_static_world_seed_se(se))
         {
-            if (excluded.count(se->ID)) { ++dyn_excluded; continue; }
-
             c.next_entry();
             bytes += write_seed_entry(c.w, se);
             s_host_seeded.insert(static_cast<u16>(se->ID));
@@ -217,7 +201,6 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
         // the runtime mutation channel delivers. Deliberately NOT recorded in
         // s_host_seeded: that set gates creation deltas, and an all.spawn
         // static never takes that path.
-        if (excluded.count(se->ID)) continue;
         if (!is_se_mutation_eligible(se)) continue;
         xr_vector<u8> blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
         if (blob.empty()) continue;
@@ -236,8 +219,8 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
     // Census histogram (gate 1): the check is the section families, not an
     // exact total — an aged host save legitimately seeds more.
     Msg("[xrRazom][worldseed] seed -> peer %llu: %u entries, %u bytes, %u chunks "
-        "(%u dyn-anomaly ids excluded, %u blob-only)",
-        netid, total, bytes, c.chunks(), dyn_excluded, blob_only);
+        "(%u blob-only)",
+        netid, total, bytes, c.chunks(), blob_only);
     u32 logged = 0, rest_secs = 0, rest_objs = 0;
     for (const auto& kv : census)
     {

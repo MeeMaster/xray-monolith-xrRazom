@@ -822,29 +822,6 @@ void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u3
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 
-void XrrNetManager::collect_dyn_anomaly_ids(xr_vector<u16>& out)
-{
-    out.clear();
-    if (!m_L) return;
-    if (!xrr_lua_collect_table(m_L, "xrr_collect_dyn_anomaly_ids",
-                               "collect_dyn_anomaly_ids: xrr_collect_dyn_anomaly_ids()"))
-        return;
-
-    int idx = 1;
-    lua_rawgeti(m_L, -1, idx++);
-    const u32 count = static_cast<u32>(lua_tointeger(m_L, -1));
-    lua_pop(m_L, 1);
-
-    out.reserve(count);
-    for (u32 i = 0; i < count; ++i)
-    {
-        lua_rawgeti(m_L, -1, idx++);
-        out.push_back(static_cast<u16>(lua_tointeger(m_L, -1)));
-        lua_pop(m_L, 1);
-    }
-    lua_pop(m_L, 1);  // result table
-}
-
 void XrrNetManager::rpc_anomaly_zones_sync()
 {
     if (!m_is_host || !m_L || m_players.peers().empty()) return;
@@ -879,9 +856,12 @@ void XrrNetManager::rpc_anomaly_zones_sync()
 
     w.w_u16(dyn_count);
 
+    // {id, section, enabled}. Existence belongs to the world seed; this channel
+    // speaks only the on/off boolean. The section rides along as the apply
+    // fingerprint — a boolean queued against a bare id would land on whatever
+    // inherits that id if it is recycled meanwhile.
     for (u16 i = 0; i < dyn_count; ++i)
     {
-        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
         lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
 
         lua_rawgeti(m_L, -1, idx++);
@@ -889,12 +869,7 @@ void XrrNetManager::rpc_anomaly_zones_sync()
         w.w_str(sec ? sec : "");
         lua_pop(m_L, 1);
 
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1)));   lua_pop(m_L, 1);
+        lua_rawgeti(m_L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
     }
 
     lua_pop(m_L, 1);  // result table

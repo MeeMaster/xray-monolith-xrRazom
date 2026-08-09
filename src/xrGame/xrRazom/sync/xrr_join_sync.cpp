@@ -545,8 +545,7 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
     // then: dyn_count
-    // then per dyn:   host_id (number), section (string),
-    //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
+    // then per dyn:   host_id (number), section (string), enabled (number)
     int idx = 1;
 
     lua_rawgeti(L, -1, idx++);
@@ -617,7 +616,8 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
             begin_dyn_chunk();
         }
 
-        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
+        // {id, section, enabled} — matches rpc_anomaly_zones_sync's broadcast
+        // entry; the section is the peer's apply fingerprint, not an identity.
         lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
 
         lua_rawgeti(L, -1, idx++);
@@ -625,12 +625,7 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
         w.w_str(section ? section : "");
         lua_pop(L, 1);
 
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
+        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1))); lua_pop(L, 1);
         ++chunk_cnt;
     }
     if (chunk_cnt > 0)

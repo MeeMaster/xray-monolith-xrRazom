@@ -637,7 +637,6 @@ function apply()
     end
 
     -- Anomaly fields: host manages dynamic anomalies.
-    bind_anomaly_field.save_state         = function(m) m.dyn_anomalies = {} end
     bind_anomaly_field.load_state         = NOP
     bind_anomaly_field.dyn_anomalies_refresh = NOP
     bind_anomaly_field.dyn_anomalies_suffle  = NOP
