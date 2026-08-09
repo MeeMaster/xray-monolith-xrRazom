@@ -333,7 +333,7 @@ void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector&
 // runtime renders normally. So we create the alife SE during join (condition /
 // ammo / upgrades / se_object all apply to the SE) and online it — creating its
 // CObject — a short settle window after load completes.
-struct DeferredOnline { u16 local_id; Fvector pos; Fvector angle; };
+struct DeferredOnline { u16 local_id; Fvector pos; Fvector angle; bool fixed; };
 static xr_vector<DeferredOnline> s_deferred_online;
 static u32 s_postload_frames = 0;
 static constexpr u32 POSTLOAD_SETTLE_FRAMES = 120;  // ~2s past precache before onlining
@@ -384,9 +384,10 @@ void xrr_world_items_update()
                 if (dyn && !dyn->m_bOnline)
                 {
                     alife->add_online(dyn, true);
-                    s_pending_fixups.push_back({ d.local_id,
-                                                 {d.pos.x, d.pos.y + 0.15f, d.pos.z},
-                                                 d.angle, Device.dwFrame });
+                    if (!d.fixed)
+                        s_pending_fixups.push_back({ d.local_id,
+                                                     {d.pos.x, d.pos.y + 0.15f, d.pos.z},
+                                                     d.angle, Device.dwFrame });
                 }
             }
         }
@@ -1628,11 +1629,20 @@ static u16 spawn_ground_item(const XrrItemSnapshot& snap,
     {
         if (defer_online)
             // Postpone the CObject creation until the peer is past load.
-            s_deferred_online.push_back({ static_cast<u16>(se->ID), Fvector{x, y, z}, angle });
+            s_deferred_online.push_back({ static_cast<u16>(se->ID), Fvector{x, y, z},
+                                          angle, fixed });
         else
         {
             alife->add_online(dyn, true);
-            s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, angle, Device.dwFrame });
+            // A pinned item needs no fixup at all: the CSE already carries the
+            // host's position and angle, net_Spawn builds from both, and the
+            // shell is fixed before it can move. The +0.15 lift exists so a
+            // SETTLING item doesn't spawn sunk into terrain and get shoved out
+            // — applied to a pose the host declared exact, it just floats the
+            // object 15 cm above where the host has it.
+            if (!fixed)
+                s_pending_fixups.push_back({ se->ID, {x, y + 0.15f, z}, angle,
+                                             Device.dwFrame });
         }
     }
 
@@ -2042,8 +2052,10 @@ void xrr_handle_item_move(XrrReader& rd)
         if (xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid, /*host_stated=*/true))
         {
             // The move places the item; only the fixup poses it. Ids are shared,
-            // so the host id is the local one.
-            xrr_queue_world_item_fixup(host_item_id, pos, angle);
+            // so the host id is the local one. A pinned item is skipped for the
+            // same reason as at spawn — the lift would float it off its pose.
+            if (!fixed)
+                xrr_queue_world_item_fixup(host_item_id, pos, angle);
             refresh_if_container(old_parent_local);
         }
         return;
