@@ -17,6 +17,8 @@
     ui_furniture_workshop.UIFurnitureWorkshop:AccessStash / :Pickup
     ui_furniture_light.toggle_light         (body copied into peer_toggle_light)
     ui_furniture_light.UIFurnitureLight:Refuel  (actor half copied)
+    ui_furniture_piano.UIFurniturePiano:Pickup  (own body, not the wrapper's)
+    placeable_radio.UIFurnitureRadio:Pickup     (own body, not the wrapper's)
     bind_hf_base.hf_binder_wrapper:pickup   (base only — subclass overrides
                                              like the workbench keep their
                                              vanilla path via super-call
@@ -446,6 +448,29 @@ function apply()
                 return
             end
             peer_pickup(obj:id())
+        end
+    end
+
+    -- Piano and radio hand-roll a pickup body in their dialogs instead of going
+    -- through the wrapper, so each needs its own entry site. Their radial /
+    -- hold-key path is the base wrapper's and is already routed above.
+    if ui_furniture_piano and ui_furniture_piano.UIFurniturePiano then
+        local _orig_piano_pickup = ui_furniture_piano.UIFurniturePiano.Pickup
+        function ui_furniture_piano.UIFurniturePiano:Pickup()
+            if not XrrIsClient() then return _orig_piano_pickup(self) end
+            local piano_id = self.obj_id
+            self:Close()
+            peer_pickup(piano_id)
+        end
+    end
+
+    if placeable_radio and placeable_radio.UIFurnitureRadio then
+        local _orig_radio_pickup = placeable_radio.UIFurnitureRadio.Pickup
+        function placeable_radio.UIFurnitureRadio:Pickup()
+            if not XrrIsClient() then return _orig_radio_pickup(self) end
+            local radio_id = self.obj_id
+            self:Close()
+            peer_pickup(radio_id)
         end
     end
 
