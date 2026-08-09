@@ -13,13 +13,18 @@
   never release world entities.
 
   Wrapped mod functions (pinned; re-check on a Hideout Furniture update):
-    ui_furniture_workshop.GetStash / .UseWorkshop / .UIFurnitureWorkshop:AccessStash
+    ui_furniture_workshop.GetStash / .UseWorkshop
+    ui_furniture_workshop.UIFurnitureWorkshop:AccessStash / :Pickup
     ui_furniture_light.toggle_light         (body copied into peer_toggle_light)
     ui_furniture_light.UIFurnitureLight:Refuel  (actor half copied)
     bind_hf_base.hf_binder_wrapper:pickup   (base only — subclass overrides
                                              like the workbench keep their
                                              vanilla path via super-call
                                              detection until their own verb)
+    placeable_furniture.create_object       (peer: routed as "hf:place";
+                                             host: called as the world half)
+    placeable_furniture.func_place_item     (peer: the source item is held
+                                             here instead of handed to the mod)
 
   D5 workshop model: a placed workbench's identity spans TWO entities — the
   fixture plus a lazily created hidden inventory_box parked 50 m under it. The
@@ -99,6 +104,147 @@ local function peer_toggle_light(obj_id)
     actor_menu.set_msg(1, game.translate_string("st_ui_campfire_prereq"), 3)
 end
 
+-- ── Placement (hf:place) ─────────────────────────────────────────────────────
+
+-- Source item of a placement in flight. Vanilla's on_key_press releases its own
+-- item_id upvalue right after create_object, unconditionally — but the peer
+-- must hold the item until the host's fixture actually shows up (design §3,
+-- dupe-favoring). The peer's func_place_item therefore never hands the id to
+-- the mod, and the release happens in on_ready instead.
+local _place_item = nil
+local _orig_create_object = nil
+
+-- The fixture lands at the position the requester asked for; the search window
+-- only has to survive a prop settling onto the floor.
+local PLACE_SEARCH_R = 3
+
+-- Args codec, owned by this patch (the envelope carries an opaque blob, §5).
+-- Frame: section|x|y|z|ax|ay|az|lvid|gvid then one "key=Tvalue" field per
+-- hf_data entry, T in b/n/s. hf_data is shallow, so a flat encode covers it.
+local function encode_place(section, loc, ang, lvid, gvid, data)
+    -- tostring, never strformat: Anomaly's strformat substitutes %s alone and
+    -- passes every other specifier through as literal text.
+    local f = {
+        section,
+        tostring(loc.x), tostring(loc.y), tostring(loc.z),
+        tostring(ang.x), tostring(ang.y), tostring(ang.z),
+        tostring(lvid), tostring(gvid),
+    }
+    for k, v in pairs(data) do
+        local t = type(v)
+        if t == "boolean" then
+            f[#f + 1] = k .. "=b" .. (v and "1" or "0")
+        elseif t == "number" then
+            f[#f + 1] = k .. "=n" .. tostring(v)
+        elseif t == "string" and not string.find(v, "|", 1, true) then
+            f[#f + 1] = k .. "=s" .. v
+        else
+            printe("![xrRazom][use] hf:place: hf_data['%s'] (%s) not encodable — dropped",
+                tostring(k), t)
+        end
+    end
+    return table.concat(f, "|")
+end
+
+local function decode_place(args)
+    local f = str_explode(args or "", "|", true)
+    if #f < 9 then return nil end
+    local section = f[1]
+    local lvid, gvid = tonumber(f[8]), tonumber(f[9])
+    if section == "" or not (lvid and gvid) then return nil end
+
+    local loc = vector():set(tonumber(f[2]) or 0, tonumber(f[3]) or 0, tonumber(f[4]) or 0)
+    local ang = vector():set(tonumber(f[5]) or 0, tonumber(f[6]) or 0, tonumber(f[7]) or 0)
+    local data = {}
+    for i = 10, #f do
+        local k, tv = string.match(f[i], "^([^=]+)=(.*)$")
+        if k then
+            local tag, raw = string.sub(tv, 1, 1), string.sub(tv, 2)
+            if tag == "b" then
+                data[k] = (raw == "1")
+            elseif tag == "n" then
+                data[k] = tonumber(raw)
+            elseif tag == "s" then
+                data[k] = raw
+            end
+        end
+    end
+    return section, loc, ang, lvid, gvid, data
+end
+
+-- Peer body of the placement's world half. Returns nil like the gated vanilla
+-- create_object, so on_key_press skips transfer_item_data and — because the mod
+-- never learned the item id — skips the release too.
+local function peer_place(section, location, rotation, lvid, gvid, item_id)
+    local angle
+    if rotation.w then
+        angle = rotation:to_euler_angles()
+    else
+        angle = vector():set(rotation.x, rotation.y, rotation.z)
+    end
+
+    -- transfer_item_data's payload, assembled at the source: the item's whole
+    -- hf_data table plus the live condition that vanilla writes over it with.
+    local data = {}
+    local src = hf_obj_manager.get_data(item_id)
+    if src then
+        for k, v in pairs(src) do data[k] = v end
+    end
+    local item = get_object_by_id(item_id)
+    if item then data.condition = item:condition() end
+
+    local pos = vector():set(location)
+    -- Furniture of this section already standing here must not satisfy the
+    -- poll — only an id that wasn't there when we asked counts as the answer.
+    local known = {}
+    level.iterate_nearest(pos, PLACE_SEARCH_R, function(o)
+        if o and o:section() == section then known[o:id()] = true end
+        return false
+    end)
+
+    xrr_use_intent.request{
+        verb = "hf:place", obj_id = item_id, state = true,
+        args = encode_place(section, pos, angle, lvid, gvid, data),
+        resolve = function()
+            local hit
+            level.iterate_nearest(pos, PLACE_SEARCH_R, function(o)
+                if o and o:section() == section and not known[o:id()] then
+                    hit = o:id()
+                    return true
+                end
+                return false
+            end)
+            return hit
+        end,
+        on_ready = function()
+            hf_obj_manager.delete_data(item_id)
+            alife_release_id(item_id)
+        end,
+    }
+end
+
+-- ── Pickup — peer side ───────────────────────────────────────────────────────
+
+-- Pickup implementations the host verb fully covers, filled in apply(). An
+-- override that isn't in here keeps its vanilla path: routing it would run only
+-- the cascade the host knows about and silently drop the rest of what it does.
+local _routable_pickup = {}
+
+-- A fixture whose identity spans a linked box (the workbench today) is
+-- EMPTY-FIRST, as xrr:stash_pickup already is: the box's contents belong to
+-- whoever packs it up, and the gift leg carries a section + condition only — it
+-- cannot move real item state. Refused here for immediate feedback whenever the
+-- box is visible, and re-checked host-side either way.
+local function peer_pickup(obj_id)
+    local stash_id = peer_resolve(obj_id)
+    local box = stash_id and level.object_by_id(stash_id)
+    if box and not box:is_inv_box_empty() then
+        actor_menu.set_msg(1, "Empty the workbench stash before packing it up.", 4)
+        return
+    end
+    xrr_use_intent.request{ verb = "hf:pickup", obj_id = obj_id, state = true }
+end
+
 -- ── Verb handlers — host side ────────────────────────────────────────────────
 
 -- se-level: works whether or not the fixture is online host-side; the flip
@@ -151,8 +297,58 @@ local function host_pickup(obj_id, state, args, sender_netid)
     local wrapper = bind_hf_base.get_wrapper(obj_id)
     local condition = (wrapper and wrapper.fuel) or (data and data.condition) or 1
 
+    -- A linked box goes down in the same host-side step. Vanilla does this in
+    -- hf_workshop_wrapper:pickup, whose other half — evacuating the contents
+    -- into db.actor — is the requester's, so it can't run here: empty-first
+    -- instead, refusing the whole pickup with nothing released.
+    local stashes = alife_storage_manager.get_state().workshop_stashes
+    local stash_id = stashes and stashes[obj_id]
+    if stash_id then
+        local box = level.object_by_id(stash_id)
+        if not box then
+            printe("![xrRazom][use] hf:pickup obj=%s: linked stash %s offline host-side — refused",
+                tostring(obj_id), tostring(stash_id))
+            return
+        end
+        if not box:is_inv_box_empty() then
+            printe("![xrRazom][use] hf:pickup obj=%s: linked stash %s not empty — refused",
+                tostring(obj_id), tostring(stash_id))
+            return
+        end
+        stashes[obj_id] = nil
+        alife_release_id(stash_id)
+    end
+
     alife_release_id(obj_id)
     XrrPlayers():SendGiftSection(sender_netid, item_section, condition)
+end
+
+-- create_object is pure world half — I1 (alife_create + angle), I2 (the
+-- utils_stpk CSE rewrite, load-bearing for lamps) and I3's init all live there,
+-- and its only actor reference is the lvid/gvid fallback, which never fires
+-- because the requester always supplies both. So the handler calls the mod's
+-- own function rather than copying a body that would drift on a mod update.
+-- The actor half stays with the requester: no source-item release here.
+-- hf_on_furniture_place is deliberately not fired — it signals "the local
+-- placement flow finished" and its listener opens a recording prompt, which
+-- has no business appearing on the host because a peer placed something.
+local function host_place(item_id, state, args, sender_netid)
+    local section, loc, ang, lvid, gvid, data = decode_place(args)
+    if not section then
+        printe("![xrRazom][use] hf:place from %s: unparsable args '%s' — refused",
+            tostring(sender_netid), tostring(args))
+        return
+    end
+    local obj_id = _orig_create_object(section, loc, ang, lvid, gvid)
+    if not obj_id then
+        printe("![xrRazom][use] hf:place %s from %s: create_object failed — refused",
+            section, tostring(sender_netid))
+        return
+    end
+    -- transfer_item_data's world half; the item half ran on the requester.
+    if next(data) then hf_obj_manager.update_data(obj_id, data) end
+    printf("[xrRazom][use] hf:place %s -> id %s (item %s, from %s)",
+        section, tostring(obj_id), tostring(item_id), tostring(sender_netid))
 end
 
 function apply()
@@ -183,8 +379,9 @@ function apply()
         local _orig_ui_pickup = ui_furniture_light.UIFurnitureLight.Pickup
         function ui_furniture_light.UIFurnitureLight:Pickup()
             if not XrrIsClient() then return _orig_ui_pickup(self) end
-            xrr_use_intent.request{ verb = "hf:pickup", obj_id = self.light_id, state = true }
+            local light_id = self.light_id
             self:Close()
+            peer_pickup(light_id)
         end
 
         local _orig_refuel = ui_furniture_light.UIFurnitureLight.Refuel
@@ -210,21 +407,26 @@ function apply()
     end
 
     local _orig_pickup = bind_hf_base.hf_binder_wrapper.pickup
+    _routable_pickup[_orig_pickup] = true   -- the copy every subclass holds
+    if bind_workshop_furniture and bind_workshop_furniture.hf_workshop_wrapper then
+        _routable_pickup[bind_workshop_furniture.hf_workshop_wrapper.pickup] = true
+    end
+
     function bind_hf_base.hf_binder_wrapper:pickup()
-        -- A super-call from a subclass override (workbench today) resolves
-        -- self.pickup to the override, not this wrap — those classes keep
-        -- their vanilla path until their own verb exists.
+        -- A super-call from a subclass override resolves self.pickup to the
+        -- override, not this wrap. Covered classes are intercepted at their
+        -- entry sites before this is reached; the rest keep their vanilla path
+        -- until their own verb exists.
         if not XrrIsClient() or self.pickup ~= bind_hf_base.hf_binder_wrapper.pickup then
             return _orig_pickup(self)
         end
-        xrr_use_intent.request{ verb = "hf:pickup", obj_id = self.object:id(), state = true }
+        peer_pickup(self.object:id())
         return true
     end
+    _routable_pickup[bind_hf_base.hf_binder_wrapper.pickup] = true
 
     -- Radial/hold-key pickup entry — one site covers every wrapper class,
-    -- including subclasses holding a copied base pickup. A wrapper whose
-    -- pickup is neither the original nor our base wrap has a real override
-    -- (workbench): vanilla path until its own verb exists.
+    -- including subclasses holding a copied base pickup.
     if placeable_furniture and placeable_furniture.pickup_obj then
         local _orig_pickup_obj = placeable_furniture.pickup_obj
         function placeable_furniture.pickup_obj(obj)
@@ -235,8 +437,7 @@ function apply()
                     tostring(obj:id()))
                 return
             end
-            local m = wrapper.pickup
-            if m ~= _orig_pickup and m ~= bind_hf_base.hf_binder_wrapper.pickup then
+            if not _routable_pickup[wrapper.pickup] then
                 return _orig_pickup_obj(obj)
             end
             if not wrapper:is_pickupable() then
@@ -244,7 +445,46 @@ function apply()
                     tostring(obj:id()))
                 return
             end
-            xrr_use_intent.request{ verb = "hf:pickup", obj_id = obj:id(), state = true }
+            peer_pickup(obj:id())
+        end
+    end
+
+    -- ── Placement ────────────────────────────────────────────────────────────
+    if placeable_furniture and placeable_furniture.create_object then
+        _orig_create_object = placeable_furniture.create_object
+        local _orig_func_place_item = placeable_furniture.func_place_item
+        -- Registered here, not with the verbs above: host_place calls
+        -- _orig_create_object, which only exists inside this guard.
+        xrr_use_intent.register("hf:place", host_place)
+
+        function placeable_furniture.create_object(section, location, rotation, lvid, gvid)
+            if not XrrIsClient() then
+                return _orig_create_object(section, location, rotation, lvid, gvid)
+            end
+            local item_id = _place_item
+            _place_item = nil
+            -- Only the player's own placement routes to the host. The other
+            -- caller, hf_map_objects' spawns.ltx pass, runs on every machine and
+            -- must stay the peer no-op it is today — the host's copies of those
+            -- arrive through the seed like any other world entity.
+            if not (item_id and section and location and rotation) then
+                return _orig_create_object(section, location, rotation, lvid, gvid)
+            end
+            local actor = db.actor
+            peer_place(section, location, rotation,
+                lvid or actor:level_vertex_id(), gvid or actor:game_vertex_id(),
+                item_id)
+        end
+
+        function placeable_furniture.func_place_item(obj)
+            if not XrrIsClient() then return _orig_func_place_item(obj) end
+            -- Not a call into vanilla: it stores the item id in the module
+            -- upvalue that on_key_press releases unconditionally. Keeping that
+            -- upvalue nil is what holds the item until the fixture confirms.
+            local section = ini_sys:r_string_ex(obj:section(), "placeable_section")
+            if not section then return end
+            _place_item = obj:id()
+            placeable_furniture.start_placing_item(section)
         end
     end
 
@@ -286,6 +526,16 @@ function apply()
                     ui_furniture_workshop.OpenWorkshop, stash_id)
             end,
         }
+    end
+
+    -- The dialog's own pickup button: the other entry into the workbench's
+    -- pickup override, alongside the radial/hold-key one.
+    local _orig_ws_pickup = ui_furniture_workshop.UIFurnitureWorkshop.Pickup
+    function ui_furniture_workshop.UIFurnitureWorkshop:Pickup()
+        if not XrrIsClient() then return _orig_ws_pickup(self) end
+        local workbench_id = self.obj_id
+        self:Close()
+        peer_pickup(workbench_id)
     end
 
     function ui_furniture_workshop.UIFurnitureWorkshop:AccessStash()
