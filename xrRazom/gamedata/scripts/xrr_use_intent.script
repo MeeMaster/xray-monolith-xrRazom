@@ -15,6 +15,7 @@
 ]]
 
 local registry = {}
+local inflight = {}
 
 -- handler(obj_id, state, args, sender_netid_str). state arrives as the raw
 -- wire u8 (0/1 for bools — compare `state ~= 0`, never truthiness: 0 is
@@ -57,18 +58,22 @@ end
 --                               (open the box, release the source item, …).
 --   timeout_ms (12000), poll_s (0.5)
 -- When resolve() already succeeds the call completes synchronously with no
--- send, so host/solo callers need no XrrIsClient fork. The time-event key is
--- (verb, obj_id): _g's CreateTimeEvent drops a same-key re-arm, so a repeat
--- call while a poll for the same target is live is a no-op (double-click
--- dedupe for free — no separate in-flight table).
+-- send, so host/solo callers need no XrrIsClient fork. A polling request is
+-- keyed (verb, obj_id) and is a no-op — send included — while a poll for the
+-- same target is live, so a double-click cannot ask the host twice. (_g's
+-- CreateTimeEvent silently drops a same-key re-arm but the send would still
+-- go out, which for a deploy verb means two fixtures.) Fire-and-forget verbs
+-- carry no key and stay repeatable.
 function request(opts)
     local resolve, on_ready = opts.resolve, opts.on_ready
+    local act_id = opts.verb .. ":" .. opts.obj_id
     if resolve then
         local v = resolve(opts.obj_id)
         if v ~= nil then
             if on_ready then on_ready(v) end
             return
         end
+        if inflight[act_id] then return end
     end
 
     local state = opts.state
@@ -78,15 +83,17 @@ function request(opts)
 
     local timeout_ms = opts.timeout_ms or 12000
     local poll_s     = opts.poll_s or 0.5
-    local act_id     = opts.verb .. ":" .. opts.obj_id
     local t0         = time_global()
+    inflight[act_id] = true
     CreateTimeEvent("xrr_use_intent", act_id, poll_s, function()
         local v = resolve(opts.obj_id)
         if v ~= nil then
+            inflight[act_id] = nil
             if on_ready then on_ready(v) end
             return true
         end
         if time_global() - t0 > timeout_ms then
+            inflight[act_id] = nil
             printe("![xrRazom][use] '%s' on obj %s never resolved — giving up",
                 tostring(opts.verb), tostring(opts.obj_id))
             return true
