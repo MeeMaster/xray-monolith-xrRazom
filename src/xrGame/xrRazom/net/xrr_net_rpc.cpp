@@ -220,7 +220,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_PUSH:                    return "PEER_PUSH";
     case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
     case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
-    case XrrMsgType::JOIN_OBJECTS_AUTH:            return "JOIN_W_OBJ";
+    case XrrMsgType::XRR_RETIRED_0x13:             return "RETIRED_13";
     case XrrMsgType::PLAYER_GRENADE_LINK:          return "PL_GR_LNK";
     case XrrMsgType::MONSTER_CONTROL_EDGE:         return "MON_EDGE";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";

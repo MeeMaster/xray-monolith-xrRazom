@@ -51,7 +51,7 @@ enum class XrrMsgType : u8
     // stage 6 commit 3, which retired this channel's own lossier item encoding
     // (merged ammo u16, no remaining_uses, no gl_grenades).
     JOIN_WORLD_ITEMS       = 0x12,
-    JOIN_OBJECTS_AUTH      = 0x13,  // host → joining peer: full non-item world-object set (see note below)
+    XRR_RETIRED_0x13       = 0x13,
     JOIN_DESTROYED_OBJECTS = 0x14,  // host → joining peer: bulk of already-destroyed object IDs
     JOIN_PHYS_OBJECTS      = 0x15,  // host → joining peer: displaced physics objects bulk (reliable)
     JOIN_ARTIFACT_PATHS    = 0x16,  // host → joining peer: bulk path/force data for wild artifacts
@@ -319,9 +319,11 @@ enum class XrrMsgType : u8
     // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
     // channel; shares the id resolver in xrr_mirror_map
     // so physics sync / telekinesis / artifact sync all resolve non-item mirrors
-    // transparently.  JOIN_OBJECTS_AUTH carries the chunked join-bulk reconciliation
-    // for this channel (each packet: u16 count, count × {u16 id, str section};
-    // count == 0 terminates — mirrors JOIN_PHYS_OBJECTS chunking).
+    // transparently.  Runtime-only: this channel has no join half. Its 0x13 bulk
+    // was retired once the world seed proved the better owner for everything
+    // persistent — the seed carries full CSE state and real level vertices, where
+    // the auth bulk minted vertex-less mirrors that outranked it. Debris is what
+    // is left here, and a joiner simply does not get debris that predates it.
     // Payload (SPAWN): u32 host_id, str section, str visual,
     //                  f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
     // Payload (REMOVE): u32 host_id.

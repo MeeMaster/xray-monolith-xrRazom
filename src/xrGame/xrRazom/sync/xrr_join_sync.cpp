@@ -715,13 +715,6 @@ void explosives_auth(HSteamNetConnection conn, u64 netid)
     xrr_send_join_explosives_auth(conn, netid);
 }
 
-// ── World objects (non-item dynamic visuals) auth ──────────────────────────
-
-void world_objects_auth(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_objects_auth(conn, netid);
-}
-
 // ── Helicopters (host-only / warfare runtime spawns) ────────────────────────
 
 void helis(HSteamNetConnection conn, u64 netid)
