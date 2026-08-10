@@ -45,7 +45,7 @@ bool xrr_dispatch_npc_trade_msg   (lua_State* L, XrrMsgType type, XrrReader& rd,
                                    HSteamNetConnection sender);
 // ITEM_INTENT per-op handlers (op byte consumed by dispatch_typed below)
 void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_container_intent  (lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_trader_intent     (u8 op, XrrReader& rd, HSteamNetConnection sender);
@@ -759,7 +759,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         case XRR_INTENT_ADD:
         case XRR_INTENT_REMOVE:
         case XRR_INTENT_MUTATE:        xrr_handle_inv_item_op(op, rd, sender); return;
-        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(rd, sender); return;
+        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(L, rd, sender); return;
         case XRR_INTENT_DROP:          xrr_handle_player_item_drop(rd, sender); return;
         case XRR_INTENT_TAKE:
         case XRR_INTENT_PUT:

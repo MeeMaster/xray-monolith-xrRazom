@@ -687,6 +687,17 @@ local function host_stash_pickup(obj_id, state, args, sender_netid)
 end
 xrr_use_intent.register("xrr:stash_pickup", host_stash_pickup)
 
+-- A peer's ground pickup lands host-side as a C++ reparent, so no engine take
+-- callback fires here. npc_on_item_take is the vanilla contract for "another
+-- agent took this item"; handlers get a CActor-backed avatar as the npc, which
+-- the id-tracking ones (the only ones this matters to) never read.
+function xrr_host_on_peer_item_take(avatar_id, item_id)
+    local npc = level.object_by_id(avatar_id)
+    local obj = level.object_by_id(item_id)
+    if not (npc and obj) then return end
+    SendScriptCallback("npc_on_item_take", npc, obj)
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -720,5 +731,6 @@ _G.OnRankingRequest          = OnRankingRequest
 _G.OnPdaStashReveal          = OnPdaStashReveal
 _G.OnMutantLootRequest       = OnMutantLootRequest
 _G.OnMutantLootClose         = OnMutantLootClose
+_G.xrr_host_on_peer_item_take        = xrr_host_on_peer_item_take
 _G.xrr_host_on_container_detach      = xrr_host_on_container_detach
 _G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble

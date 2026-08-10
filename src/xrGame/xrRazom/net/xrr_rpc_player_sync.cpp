@@ -651,7 +651,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 // build the handshake admits, so it can only mean a bug, and the tripwire
 // below names it.
 
-void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
+void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     XrrStrView section_sv = rd.r_str();
     float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
@@ -758,10 +758,24 @@ void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender)
     // REFUSAL: the old degrade destroyed the entity to match a local take that
     // no longer happens, which under routing would delete the item for every
     // machine. The picker's feel-deny expires and it can simply try again.
-    if (avatar_h != 0 && best->m_bOnline
-        && xrr_transfer_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h),
-                             nullptr, nullptr))
-        return;
+    if (avatar_h != 0 && best->m_bOnline)
+    {
+        const u16 item_id = static_cast<u16>(best->ID);
+        if (xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, nullptr))
+        {
+            // The take happens as a reparent, so no engine take callback fires
+            // host-side. Mods that track takes by item id — a spawned-artefact
+            // table, the aged-item GC marking — would keep the id forever and
+            // act on it later; npc_on_item_take is vanilla's "another agent
+            // took this" contract and states it for all of them at once.
+            lua_pushnumber(L, avatar_h);
+            lua_pushnumber(L, item_id);
+            if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_take", 2))
+                Msg("![xrRazom][possess] pickup: xrr_host_on_peer_item_take missing — "
+                    "%s(%u) taken with no take callback", best->s_name.c_str(), item_id);
+            return;
+        }
+    }
 
     Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d) — "
         "REFUSED, nothing moved anywhere", best->s_name.c_str(), best->ID,
