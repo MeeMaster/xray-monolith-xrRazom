@@ -1,4 +1,4 @@
-Research the task described in $ARGUMENTS and produce a self-contained implementation prompt for an external LLM (e.g. Gemini, GPT-4). Do NOT implement anything — research and write the prompt only.
+Research the task described in $ARGUMENTS and produce a self-contained implementation prompt. Do NOT implement anything — research and write the prompt only.
 
 ## Research phase
 
@@ -42,7 +42,6 @@ Bullet list. Include only constraints that actually apply to this task:
 - Never edit `D:/Games/.../gamedata` — edits go in repo at `xrRazom/gamedata/scripts/`
 
 ### Acceptance / verification
-- Build command: `build.ps1`
 - Log line to watch for: exact `[xrRazom]` trace string(s) that confirm the path was hit
 - Visual/behavioural pass criteria: what the tester observes in-game
 
