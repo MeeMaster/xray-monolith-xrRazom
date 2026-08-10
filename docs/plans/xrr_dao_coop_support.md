@@ -429,8 +429,13 @@ peer rolled and shipped in the args, so local thirst/sleep math matches the appl
   machine's DAO tables, so its cleanup never removes them — orphan anomalies accumulate only
   across co-op world-sets, are thematically harmless, and reconcile on rejoin. Syncing mod mdata
   would be a new general seam; not worth it for this.
-- **MCM parity**: the config fingerprint covers `pSettings`, not MCM state. Divergent DAO MCM
-  settings between machines stay the operator's responsibility (docs note, no code).
+- **MCM parity — deferred pending a general mechanism (user's call, 2026-08-10).** The config
+  fingerprint covers `pSettings`, not MCM state, so divergent DAO MCM settings between machines
+  are unnoticed. This is not a DAO problem: MCM holds per-machine settings for a large share of
+  the 577-mod list, and any two of them can disagree the same way. A DAO-specific sync would be
+  exactly the per-mod treadmill the triage discipline exists to avoid, so nothing ships here
+  until an MCM-settings seam is designed for the class. Until then divergence stays the
+  operator's responsibility (docs note, no code).
 - **Per-zone behaviour *properties* sync** (syncing DAO's random schedules) — rejected twice
   over: clock-based per-machine schedules can't stay aligned, and `ZONE_STATE` syncs the
   outcome instead, which is strictly better.
@@ -616,15 +621,35 @@ Items 1–4 are **implemented and deployed, not committed** (items 3 and 4 share
 | 3 — flash time travel | **never executed**; §8 gate 3 unrun. Deferred by the user, folded into next steps below |
 | 4 — peer NOP half | **confirmed** (§9b, 0 DAO creates vs 20). Post-emission half of gate 5 still open |
 
-**Next steps, in the order they unblock each other:**
+Items 1–4 plus this doc are **committed** (`1a131633e`, `f65220edd`, `b5340b20c`, `de399e8d4`,
+`48521c255`, branch `feat/runtime-world-seed`, unpushed). DAO's implementation work is closed:
+every §2 mechanism has code except #8, which §7 parks.
 
-1. **Restore per-transition `ZONE_STATE` instrumentation behind a temporary switch.** Two open
-   questions depend on it and neither is separable without it: §8 gate 1 (peer-side visuals the
-   host lacks) and §8 gate 3's failure mode (did the peer's zone ever leave Accumulate). Temporary
-   — out before any commit.
-2. **Rerun §8 gate 3** with god mode off, peer standing in a mine spawned on its own machine's
-   copy. `xrr_patch_drx_da.host_apply_flash_time` now logs on apply as well as on the dedupe
-   skip — **edited but not yet deployed**; it needs `build_gamma.ps1 -SkipBuild -SkipFlatten`.
-3. **Close the emission-driven halves** — gate 4's artefact refresh and gate 5's post-emission
-   peer silence. Both need an emission, neither has had one across three sessions.
-4. **Commit items 1–4** once gate 3 lands, four commits, `git add -p` for the shared patch file.
+**Parked — noted for the future, not queued work (user's call, 2026-08-10).** Further DAO
+verification is not being pursued; pick these up when a session happens to make them cheap.
+
+- **§8 gate 3 (flash vs peer actor) — item 3's code has never executed.** Retest wants god mode
+  off (DAO neutralises the hit itself with `s_hit.power = 0.001`) and the peer standing in its own
+  machine's copy of the mine. `host_apply_flash_time` logs on both the apply and the dedupe skip,
+  so the attempt is self-reporting — but that logging is **committed and not yet deployed**:
+  `build_gamma.ps1 -SkipBuild -SkipFlatten` first.
+- **§8 gate 1 (flicker parity) — never run.**
+- **The emission-driven halves** — gate 4's artefact refresh and gate 5's post-emission peer
+  silence. Both need an emission; none occurred across three sessions.
+
+**The one item worth promoting out of DAO, because it is not a DAO question.** Both gate 1 and
+gate 3's failure mode are unanswerable today for the same reason: the `ZONE_STATE` channel is
+silent end to end — `xrr_on_zone_state_switch` (`:133`) and the runtime `apply_state` (`:85`)
+both log nothing; only the join bulk and the queued/crc-mismatch paths print. A temporary `Msg`
+on each end, enough to line up `id → old→new` across machines, settles both.
+
+What it would settle is bigger than DAO: on a peer `SwitchZoneState` is gated, so a peer's zone
+generates no transitions of its own and can only follow broadcasts. Either the host broadcasts
+every transition and peer zones cycle normally, or a peer's zone sits in the last state it
+received — `Accumulate`, for the observed flash mine — and **never damages anyone**. The second
+case would mean anomalies do not hurt peers at all, which is a property of the channel, not of
+this mod.
+
+⚠ That instrumentation is *logging only*. It is NOT the peer-side verify/confirm loop written
+during the `ZONE_STATE` refactor and deliberately reverted — that stays dead; the generation gate
+removed the race it existed for.
