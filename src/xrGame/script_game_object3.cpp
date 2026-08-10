@@ -2069,6 +2069,9 @@ u32 CScriptGameObject::GetSpatialType()
 
 void CScriptGameObject::DestroyObject()
 {
+	// xrRazom: peer-session ownership gate. Only this script binding is gated —
+	// CGameObject::DestroyObject keeps serving the engine's own auto-destroys.
+	if (xrr_peer_release_blocked(object().ID(), "destroy_object")) return;
 	object().DestroyObject();
 }
 

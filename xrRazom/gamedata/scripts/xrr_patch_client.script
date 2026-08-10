@@ -58,10 +58,22 @@ function apply()
         safe_release_manager.release = function(se_obj)
             if not se_obj then return end
             local ok, sec = pcall(function() return se_obj:section_name() end)
-            pending[se_obj.id] = ok and sec or "?"
+            sec = ok and sec or "?"
+
+            -- The ownership rule has to be applied HERE, not at the release
+            -- verb: the drain's online arm force-switches the entity offline
+            -- (stickily) before any release runs, so a host-owned id that got
+            -- into the queue is already destroyed locally by the time the
+            -- release gate would see it.
+            if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+                printf("[xrRazom][srm] refused host-owned id=%s sec=%s parent=%s",
+                       tostring(se_obj.id), tostring(sec), tostring(se_obj.parent_id))
+                return
+            end
+
+            pending[se_obj.id] = sec
             printf("[xrRazom][srm] queued id=%s sec=%s online=%s",
-                   tostring(se_obj.id), tostring(pending[se_obj.id]),
-                   tostring(se_obj.online))
+                   tostring(se_obj.id), tostring(sec), tostring(se_obj.online))
         end
 
         safe_release_manager.execute_destroy_callback = function()

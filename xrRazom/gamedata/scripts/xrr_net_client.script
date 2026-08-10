@@ -16,11 +16,12 @@ local function send_tip_local(...)
 end
 
 -- Shadows are peer-local entities — alife_release_client won't work (host
--- doesn't know about them). Release directly via alife():release().
+-- doesn't know about them), and they are parentless, so the peer ownership gate
+-- reads them as host-owned and refuses. xrr_release_direct is the ungated door,
+-- and its online-safe teardown is the right one for a live shadow anyway.
 local function release_shadow(shadow_id)
-    local se = alife_object(shadow_id)
-    if not se then return end
-    alife():release(se, true)
+    if not alife_object(shadow_id) then return end
+    xrr_release_direct(shadow_id)
 end
 
 -- Marks a restored task so the post-restore settling burst stays silent (consumed by

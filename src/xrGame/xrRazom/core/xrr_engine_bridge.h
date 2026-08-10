@@ -1021,6 +1021,36 @@ bool xrr_client_alife_create_blocked(const char* what);
 void xrr_set_client_alife_create_gate(bool armed);
 void xrr_set_client_alife_create_bypass(bool allow);
 
+// Peer-side release/destroy gate (sync/xrr_entity_release.cpp) — the create
+// gate's ownership rule on the teardown side. During a peer session a
+// Lua-facing release/destroy of a host-owned entity is a logged no-op; the
+// host's own teardown comes back as ENTITY_RELEASED / STATIC_RELEASED.
+//
+// Owned by the host when:
+//   ID_Parent == 0        no  — the peer's own inventory, exactly as on create
+//   ID_Parent != 0xFFFF   yes — inside something that is not the peer's actor
+//   ID_Parent == 0xFFFF   only if the host voiced this entity here: seed cargo,
+//                         a mirror creature, or a peer avatar
+// Parentage alone cannot answer the third case. A parentless entity is just as
+// often this machine's own — a leftover in the peer's save that the host
+// cleaned up in an earlier session — and the one-shot scripts that clean those
+// up mark themselves done whether or not the release took, so blocking one
+// strands the entity permanently.
+//
+// Gate the luabind THUNKS, never the C++ symbols: xrr_release_entity's engine
+// callers are host-directed applies (mirror teardown, ENTITY_RELEASED,
+// STATIC_RELEASED) that must always run. Ungated Lua alias for peer-local
+// entities the host never knew about: xrr_release_direct(id).
+// No arming flag — unlike create there is no Lua load-order to wait for.
+bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what);
+bool xrr_peer_release_blocked(u16 id, const char* what);
+
+// The same rule, silent, by id. For the two Lua sites that must decide BEFORE
+// they touch local bookkeeping (_G.alife_release's alife_record, the
+// safe_release_manager queue, whose offline-switch arm destroys a mirror before
+// any release verb runs). Lua name: xrr_is_host_owned(id).
+bool xrr_is_host_owned_entity(u16 id);
+
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device
 // timer only — see the comment at the definition for why g_pGameLevel must

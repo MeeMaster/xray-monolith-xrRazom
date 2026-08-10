@@ -1121,6 +1121,21 @@ static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
 static void lua_net_block_info_portion(XrrNetManager*, pcstr name)
 { xrr::infofilter::block(name); }
 
+// Peer-session ownership gate on the two global teardown verbs. _G.alife_release
+// routes an in-session release through xrr_release_entity, so this thunk — not
+// alife():release — is the door most script code actually reaches.
+static void lua_gated_force_destroy_object(u16 id)
+{
+    if (xrr_peer_release_blocked(id, "xrr_force_destroy_object")) return;
+    xrr_force_destroy_object(id);
+}
+
+static void lua_gated_release_entity(u16 id)
+{
+    if (xrr_peer_release_blocked(id, "xrr_release_entity")) return;
+    xrr_release_entity(id);
+}
+
 // ═══════════════════════════════════════════════════════════════════════
 
 // Engine-bridge: single luabind registration entry point so
@@ -1322,8 +1337,12 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrMirrors", &lua_XrrMirrors),
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
-        def("xrr_force_destroy_object",       static_cast<void(*)(u16)>(&xrr_force_destroy_object)),
-        def("xrr_release_entity",             &xrr_release_entity),
+        // Gated by the peer-session ownership rule; xrr_release_direct is the
+        // ungated alias for peer-local entities the host never knew about.
+        def("xrr_force_destroy_object",       &lua_gated_force_destroy_object),
+        def("xrr_release_entity",             &lua_gated_release_entity),
+        def("xrr_release_direct",             &xrr_release_entity),
+        def("xrr_is_host_owned",              &xrr_is_host_owned_entity),
         def("xrr_set_news_sound",             &xrr_set_news_sound),
         def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id),
         def("xrr_spawn_actor_item",           &xrr_spawn_section_into_actor)

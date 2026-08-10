@@ -3,6 +3,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_container_sync.h"   // xrr_force_destroy_object (no-CSE orphan fallback)
 #include "xrr_mirror_map.h"       // xrr_diag_note_released_id (XRR_DIAG tap)
+#include "xrr_world_seed.h"       // xrr_is_static_world_seed_se (host-owned test)
 #include "../core/xrr_engine_bridge.h"  // xrr_on_alife_actor_item_release
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -54,6 +55,82 @@ bool xrr_release_in_flight(u16 id)
 {
     rel_roll();
     return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
+}
+
+// ── Peer-side release/destroy ownership gate ─────────────────────────────────
+// The create seam's rule, mirrored on the release side (see the header).
+// A mod sweep names ids by the hundred, so the log names the first few of a
+// frame and counts the rest.
+namespace
+{
+    constexpr u32 BLK_NAMED = 3;
+
+    u32 s_blk_frame = 0;
+    u32 s_blk_count = 0;
+
+    void blk_roll()
+    {
+        const u32 f = Device.dwFrame;
+        if (s_blk_frame == f) return;
+        if (s_blk_count > BLK_NAMED)
+            Msg("![xrRazom][release] ... %u further blocks that frame", s_blk_count - BLK_NAMED);
+        s_blk_frame = f;
+        s_blk_count = 0;
+    }
+
+    // The rule itself, silent — shared by the gate and the Lua predicate.
+    bool host_owns(CSE_Abstract* se)
+    {
+        if (!se)                      return false;
+        if (se->ID_Parent == 0)       return false;  // the peer's own inventory
+        if (se->ID_Parent != u16(-1)) return true;   // inside something that is not the peer's actor
+
+        // Parentless is where "the host owns it" stops being derivable from
+        // parentage: a world entity here is the host's only if the host actually
+        // voiced it to this machine. Each arm below is the channel's own
+        // ownership test, so this adds no second source of truth.
+        //
+        // Everything else parentless is this machine's own — most often a
+        // leftover in the peer's save that the host cleaned up in an earlier
+        // session, whose local cleanup script must keep working. Those scripts
+        // are typically one-shot (they set an info portion whether or not the
+        // release took), so blocking one strands the entity for that save.
+        //
+        // Not covered, deliberately: host-dropped ground items and helicopters.
+        // The peer keeps no id set for either, and minting one would be a new
+        // id-keyed registry with the recycled-id hazard that costs more than the
+        // class is worth — the one destructive ground-item sweep
+        // (release_item_manager) is gated in xrr_patch_client.
+        return xrr_is_static_world_seed_se(se)   // host world fixtures (seed cargo)
+            || xrr_is_mirror_npc(u16(se->ID))    // host-driven creature
+            || xrr_is_player_dummy(u16(se->ID)); // a peer avatar
+    }
+}
+
+bool xrr_is_host_owned_entity(u16 id)
+{
+    if (!xrr_is_peer_session()) return false;
+    return host_owns(xrr_server_entity(id));
+}
+
+bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what)
+{
+    if (!xrr_is_peer_session()) return false;
+    if (!host_owns(se))         return false;
+
+    blk_roll();
+    if (++s_blk_count <= BLK_NAMED)
+        Msg("![xrRazom][release] %s blocked on peer: id=%u sec=%s parent=%u",
+            what ? what : "release", se->ID, se->s_name.c_str(), se->ID_Parent);
+    return true;
+}
+
+bool xrr_peer_release_blocked(u16 id, const char* what)
+{
+    if (!xrr_is_peer_session()) return false;
+    // A missing server entity is nothing the host can own — the orphan-destroy
+    // fallback below must stay reachable.
+    return xrr_peer_release_blocked_se(xrr_server_entity(id), what);
 }
 
 void xrr_release_entity(u16 id)
