@@ -1187,6 +1187,26 @@ enum class XrrMsgType : u8
     //   Payload: str verb, u32 obj_id, u8 state, str args ("" for most
     //   verbs; args encoding is owned by the registering patch).
     WORLD_USE_INTENT      = 0xB2,
+
+    // ZONE_STATE — host → peers, reliable. Every machine used to run its own
+    //   CCustomZone state machine, so co-located players saw the same anomaly
+    //   fire at different times and a mod's zone toggle never left the machine
+    //   that ran it. Vanilla MP already solved this: state is GENERATED only
+    //   under OnServer() (CustomZone.cpp SwitchZoneState) and ASSIGNED only in
+    //   OnStateSwitch, reached through OnEvent(GE_ZONE_STATE_CHANGE) — a client's
+    //   own machine keeps running but changes nothing. Both Anomaly machines run
+    //   a local server, so xrr_zone_state_is_remote() re-imposes the client half
+    //   on a peer and this message carries the stream the vanilla relay carried.
+    //   Applied through that same OnEvent door: no Lua in the path.
+    //   Carries the whole EZoneState (0..4, CustomZone.h), not an enabled bit —
+    //   enabled-ness is derived, and full state makes blowouts coincide instead
+    //   of converging a cycle later. section_crc is the recycled-id fingerprint
+    //   for the peer's cache of states that arrive before their zone spawns.
+    //   Join bulk and runtime delta share one shape (the bulk is JoinBulkChunker's
+    //   [count][entries] framing), so one reader parses both. Peers never send it.
+    //   Payload: u16 n, then n × { u16 id, u8 state, u32 section_crc }.
+    //   Design: docs/plans/xrr_dyn_anomaly_seed_migration.md §12.
+    ZONE_STATE            = 0xB3,
 };
 
 // Reason byte for ITEM_REMOVE.

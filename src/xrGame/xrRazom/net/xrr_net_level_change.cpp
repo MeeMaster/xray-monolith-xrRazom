@@ -17,6 +17,7 @@
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_zone_state_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -276,6 +277,10 @@ void XrrNetManager::on_level_objects_removed()
     // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
     // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
     xrr_world_items_drop_stale_peer_destroys();
+    // Zone states cached against ids of the world that just died — cleared here
+    // rather than in clear_level_sync_state so quit-to-menu and save-load are
+    // covered too.
+    XrrZoneStateSync::reset();
     if (mirrors || dummies)
         Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
             (u32)mirrors, (u32)dummies);

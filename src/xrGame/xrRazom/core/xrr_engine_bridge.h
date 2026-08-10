@@ -589,6 +589,24 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
+// True on a connected peer inside an active session: zone state is
+// host-authoritative there, so the local CCustomZone machine must not GENERATE
+// GE_ZONE_STATE_CHANGE — the vanilla-MP-client condition, which Anomaly loses
+// because both machines run a local server (OnServer() is true on each). The
+// machine itself keeps running: its timers, feel_touch tracking and the
+// subclass side effects hung on its suppressed attempts are what make the
+// replicated state land complete. False on host / solo.
+bool xrr_zone_state_is_remote();
+
+// Called from CCustomZone::OnStateSwitch after m_eZoneState is assigned — the
+// single point where zone state actually lands, whichever source produced it
+// (the zone's own machine, a script's enable_anomaly, the on/off timer), and
+// after the event queue drain, so the broadcast order is the applied order.
+// On a host with peers, broadcasts ZONE_STATE {id, state, section crc} when the
+// state really changed; identical re-applies (mods re-assert aggressively) cost
+// no wire. No-op on peer / solo / peerless host.
+void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state);
+
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
 // taken: fired by Process_event_ownership BEFORE it writes the new parent, so

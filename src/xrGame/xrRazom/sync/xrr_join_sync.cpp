@@ -11,6 +11,7 @@
 #include "xrr_achievement_sync.h"
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
+#include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
@@ -35,6 +36,7 @@
 #include "ai/trader/ai_trader.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
+#include "../../CustomZone.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 #include <cstring>
@@ -821,6 +823,40 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
     const u32 total = c.finish();
     if (total == 0) return;
     Msg("[xrRazom] SyncJoinTorridZones: %u zones (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
+}
+
+// ── Zone state (whole CCustomZone family, host-authoritative) ───────────────
+
+// Zones never switch offline (CSE_ALifeSpaceRestrictor::can_switch_offline is
+// false), so the level's online zone set is the whole set and this walk is a
+// complete snapshot. Deliberately wider than the anomaly family: a map-placed
+// static a mod has toggled arrives on the peer for free.
+void zone_states(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    JoinBulkChunker c(conn, XrrMsgType::ZONE_STATE);
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        CCustomZone* cz = smart_cast<CCustomZone*>(obj);
+        if (!cz) continue;
+
+        c.next_entry();
+        c.w.w_u16(static_cast<u16>(obj->ID()));
+        c.w.w_u8(static_cast<u8>(cz->ZoneState()));
+        c.w.w_u32(XrrZoneStateSync::section_crc(obj->cNameSect().c_str()));
+    }
+
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom][zonestate] join bulk: %u zones (%u chunks) -> peer %llu",
         total, c.chunks(), netid);
 }
 

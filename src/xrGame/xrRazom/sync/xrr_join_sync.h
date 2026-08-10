@@ -36,6 +36,7 @@ namespace XrrJoinSync
     void physics_objects    (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
     void torrid_zones       (HSteamNetConnection conn, u64 netid);
+    void zone_states        (HSteamNetConnection conn, u64 netid);
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
     void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);
     void encyclopedia       (HSteamNetConnection conn, u64 netid, lua_State* L);

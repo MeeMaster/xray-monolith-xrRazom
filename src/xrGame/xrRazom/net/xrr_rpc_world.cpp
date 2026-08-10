@@ -12,6 +12,7 @@
 #include "game_news.h"
 #include "script_engine.h"
 #include "../sync/xrr_news_i18n.h"
+#include "../sync/xrr_zone_state_sync.h"
 #include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -523,6 +524,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
     case XrrMsgType::WARFARE_TIP:       handle_warfare_tip(L, rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
+    case XrrMsgType::ZONE_STATE:         XrrZoneStateSync::handle(rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
     case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;

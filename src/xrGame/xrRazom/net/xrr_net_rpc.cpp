@@ -141,6 +141,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::NPC_TALKABLE:          return "NPC_TALK";
     case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
     case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
+    case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";

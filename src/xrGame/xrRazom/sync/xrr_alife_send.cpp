@@ -14,6 +14,7 @@
 #include "xrr_relation_sync.h"     // xrr_send_npc_goodwill_on_online (crosshair parity)
 #include "xrr_wounded.h"           // wounded cleanup on local-actor death
 #include "xrr_npc_lock.h"          // xrr_npc_talkable_get/_forget (NPC_TALKABLE)
+#include "xrr_zone_state_sync.h"   // ZONE_STATE cache: spawn apply + release purge
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -268,6 +269,12 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // the physics world ever steps it. Anything later is a race with gravity.
     if (!mgr->is_host())
         xrr_apply_item_spawn_fixed(obj);
+
+    // Peer: a zone whose host state arrived before the peer had the object —
+    // the join bulk races the seed's world-create apply. Cheap: the cache is
+    // empty outside that window and the lookup is by id, before any cast.
+    if (!mgr->is_host())
+        XrrZoneStateSync::apply_pending(obj);
 
     if (!mgr->is_host()) return;
 
@@ -770,6 +777,7 @@ void xrr_handle_static_released(XrrReader& rd)
         // deleted fixture is resurrected on the peer.
         xrr::worldseed::forget_pending_retry(id);
         xrr::worldseed::forget_pending_mutation(id);
+        XrrZoneStateSync::forget(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;   // already gone locally
