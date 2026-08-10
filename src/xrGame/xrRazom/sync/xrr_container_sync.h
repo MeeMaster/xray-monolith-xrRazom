@@ -224,11 +224,12 @@ void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
                                const XrrItemSnapshot& snap);
 
 // ── Container-item disassembly (ITEM_INTENT op DISASSEMBLE — 4c, §5/B) ──────
-// A peer cannot disassemble a container item locally: its evaluate_parts patch
-// skips container items (host manages loot), so get_parts_con is nil there
-// (the vanilla pairs(nil) CTD), and the parts spawns need the alife the client
-// gate blocks. The peer's local half is only what it owns: tool validation +
-// the Alt-warning gate + tool wear + statistic + animation.
+// A peer cannot disassemble a container item locally: the parts spawns need the
+// alife the client gate blocks, and loot is the host's to manage. (The parts
+// TABLE is not a reason — a peer holds the host's copy of it, see
+// docs/plans/xrr_parts_ownership.md.) The peer's local half is only what it
+// owns: tool validation + the Alt-warning gate + tool wear + statistic +
+// animation.
 
 // Peer → host: forward the intent. tool_section rides so the host can resolve
 // the tool inside the sender's avatar (its degrade of that copy is collateral

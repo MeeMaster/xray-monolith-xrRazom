@@ -3,6 +3,7 @@
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_item_snapshot.h"
+#include "xrr_item_se_data.h"   // xrr_mint_parts_on_look (the served look)
 #include "xrr_mirror_map.h"     // adopt-by-id + fallback record (Wave 2 Stage 3)
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_pda_sync.h"
@@ -625,9 +626,10 @@ static bool cse_child_of(u16 item_id, u16 cont_id)
 // Spawn a container/corpse item with its condition/ammo/addon written into the
 // spawn packet, so the materialised online object never briefly appears at the
 // section-default (full) condition. Without this, the deferred apply_to is the
-// ONLY condition write — leaving a window where item_parts.evaluate_parts (peer,
-// on take) seeds parts from the wrong full value and XrrItemSnapshot::from_item
-// (the peer→host PeerDb capture) records full. That window is the "looted poor
+// ONLY condition write — leaving a window where XrrItemSnapshot::from_item
+// (the peer→host PeerDb capture) records full, and where anything that READS
+// the live condition to derive state from it (item_parts evaluation, whose roll
+// parts mods then freeze) derives it from the wrong value. That window is the "looted poor
 // weapon reads as repaired after rejoin" race, and the engine's own
 // set_condition-on-fresh-online quirk (death_manager.spawn_with_condition
 // documents it) makes the post-online correction unreliable on top.
@@ -2085,10 +2087,20 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
 
     begin_chunk();
 
+    // A SOLICITED snapshot answers a peer opening this container or its trade —
+    // the peer's LOOK, which the host serves on its behalf. That is the moment
+    // the game itself evaluates parts, and the only one where the item's
+    // condition is settled: the unsolicited loot broadcast fires while
+    // death_manager is still writing it, and a parts roll taken there is both
+    // wrong and (WPO-class mods freeze the first roll) permanent.
+    // Design: docs/plans/xrr_parts_ownership.md §3.
+    const bool serving_a_look = (flags & XRR_SNAP_SOLICITED) != 0;
+
     if (kind == XrrSnapKind::Box)
     {
         for (u16 item_id : box->m_items)
         {
+            if (serving_a_look) xrr_mint_parts_on_look(item_id);
             CObject* itm_obj = Level().Objects.net_Find(item_id);
             CInventoryItem* itm = itm_obj ? smart_cast<CInventoryItem*>(itm_obj) : nullptr;
             // from_item(nullptr) writes a default snapshot (empty section);
@@ -2102,6 +2114,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         for (PIItem item : owner->inventory().m_all)
         {
             if (!item || item->IsInvalid()) continue;
+            if (serving_a_look) xrr_mint_parts_on_look(item->object().ID());
             emit_snapshot(XrrItemSnapshot::from_item(item));
         }
         w.w_u32(static_cast<u32>(owner->get_money()));   // owner tail, final chunk only
@@ -2118,6 +2131,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         for (PIItem item : list)
         {
             if (!item || item->IsInvalid()) continue;
+            if (serving_a_look) xrr_mint_parts_on_look(item->object().ID());
             emit_snapshot(XrrItemSnapshot::from_item(item));
         }
         w.w_u32(static_cast<u32>(owner->get_money()));   // owner tail, final chunk only

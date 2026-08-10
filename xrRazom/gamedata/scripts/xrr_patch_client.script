@@ -14,9 +14,14 @@ local RETURN_FALSE = function() return false end
 -- to the host; u16(-1) is the engine's invalid-object id, so it never collides.
 local XRR_SLEEPBAG_STUB_ID = 65535
 
-local _old_item_parts_evaluate = item_parts.evaluate_parts
-local _old_item_parts_func_disassembly = item_parts.func_disassembly
-local _old_utils_item_detach_addon = utils_item.detach_addon
+-- Captured inside apply(), not at file scope: mods that REPLACE these functions
+-- (Anti Savecum / Loot Stabilizer both replace item_parts.evaluate_parts) do it
+-- at their own file scope, and a file-scope capture here wraps whichever version
+-- happened to load first. apply() runs from on_game_start, once every namespace
+-- is up.
+local _old_item_parts_evaluate
+local _old_item_parts_func_disassembly
+local _old_utils_item_detach_addon
 
 -- Mirror of item_parts' file-local d_flag (the Alt-hold disassembly safety).
 -- Vanilla tracks DIK_LMENU the same way; its flag is unreachable from here,
@@ -35,6 +40,10 @@ local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is a vanilla-loc
                                  -- session (crow / unmapped corpse)
 
 function apply()
+    _old_item_parts_evaluate         = item_parts.evaluate_parts
+    _old_item_parts_func_disassembly = item_parts.func_disassembly
+    _old_utils_item_detach_addon     = utils_item.detach_addon
+
     -- safe_release_manager queues objects for deferred release keyed by raw id
     -- and never re-validates the id before acting on it. On a peer, two
     -- independent systems can free the same id before the queue drains — the
@@ -423,12 +432,17 @@ function apply()
         end
     end
 
-    -- Item parts: skip auto-evaluate when item is in a container (host manages loot).
+    -- Item parts: evaluation follows ownership. Vanilla mints AND re-rolls the
+    -- per-part table on whichever machine LOOKS at the item first — for anything
+    -- the host owns that is this machine improvising state it does not own, and
+    -- two machines rolling the same dice separately. So the peer evaluates only
+    -- its own inventory; host-owned tables arrive minted on the capture blob and
+    -- track host re-rolls via ITEM_STATE(SE_DATA), and the peer's own re-rolls
+    -- go back on the se_save_var wrap → MUTATE(SE_DATA).
+    -- Design: docs/plans/xrr_parts_ownership.md.
     item_parts.evaluate_parts = function(obj)
         local parent = obj and obj:parent()
-        if not item_parts.get_parts_con(obj, obj:id(), false)
-            and (not parent or parent:id() == AC_ID)
-        then
+        if parent and parent:id() == AC_ID then
             return _old_item_parts_evaluate(obj)
         end
     end
@@ -470,10 +484,10 @@ function apply()
     end
 
     -- Host-authoritative disassembly of container items (docs/plans/
-    -- xrr_wave6_reparent_verb.md §5/B). The peer cannot run it locally: its
-    -- evaluate_parts patch above skips container items (host manages loot),
-    -- so get_parts_con is nil (the vanilla pairs(nil) CTD) and the parts
-    -- spawn needs alife the client gate blocks. Forward the intent instead;
+    -- xrr_wave6_reparent_verb.md §5/B). The peer cannot run it locally: the
+    -- parts spawn needs alife the client gate blocks, and loot is the host's
+    -- to manage. (The parts table is not a reason — the peer holds the host's
+    -- copy of it.) Forward the intent instead;
     -- vanilla gives parts to the item's PARENT, so they land in the container
     -- and arrive via the creation facts. The peer's local half is exactly
     -- what it owns: tool validation, the Alt-warning gate (vanilla's d_flag

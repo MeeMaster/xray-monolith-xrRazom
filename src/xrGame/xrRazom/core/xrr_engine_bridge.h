@@ -415,11 +415,9 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 //   • CScriptGameObject::SetCondition (Lua) — workshop / field repair jumps,
 //     utils_item.degrade, any obj:set_condition(v): discrete = true.
 //   • CInventoryItem::ChangeCondition — per-shot / per-hit wear: discrete = false.
-// Both feed the same per-item 1%-rate-capped condition MUTATE. Only discrete
-// writes additionally schedule a deferred se_object (parts) resync to PeerDb —
-// item_parts.set_parts_con runs on the same frame as repair's set_condition, so
-// the resync is captured one tick later, after the parts table settles. Bridge
-// filters to actor-owned items.
+// Both feed the same per-item 1%-rate-capped condition MUTATE, and nothing else:
+// the item's se_object (parts) table moves on its own seam, the se_save_var wrap
+// → xrr_mark_se_object_dirty. Bridge filters to actor-owned items.
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 
 // Called from CALifeSimulatorBase::release for every alife object about

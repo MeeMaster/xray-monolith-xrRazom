@@ -219,6 +219,46 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 
     se->m_flags.set(CSE_ALifeObject::flCanSave, to_avatar ? FALSE : TRUE);
 
+    // The host authored this move, so the host records BOTH ends of it. Leaving
+    // PeerDb to learn from the peer's own ITEM_INTENT ADD / REMOVE leaves the
+    // ledger describing a possession the host itself already changed, and the
+    // two ends fail differently: a missing entry makes the peer's next word
+    // about the item name an unknown pid (the disagreement the drift-recovery
+    // resend answers), while a stale entry survives a peer that never gets to
+    // send its REMOVE — a disconnect inside this window — and the next rejoin
+    // restores an item that now lives in a box.
+    //
+    // The peer still reports both, and both stay idempotent: on_item_add
+    // overwrites by pid, on_item_remove on an absent pid is a no-op. They become
+    // confirmations rather than the source — which is also what settles
+    // slot/place, since the engine assigns those when the broadcast event drains
+    // on the owner, so the pair read here is provisional.
+    //
+    // Only this verb: the rejoin GE_DESTROY cascade detaches an avatar's items
+    // without passing through here, which is what keeps the §4.1 death
+    // settlement's frame-delayed "looted vs teardown" test intact.
+    auto peer_nick_of_avatar = [&](u16 avatar_id) -> xr_string
+    {
+        const u64 netid = mgr->player_dummy_netid(avatar_id);
+        return netid ? mgr->get_player_manager()->peer_nickname(netid) : xr_string();
+    };
+
+    if (to_avatar)
+    {
+        const xr_string nick = peer_nick_of_avatar(new_parent);
+        if (!nick.empty())
+            mgr->peer_db().on_item_add(nick.c_str(), item_id,
+                xrr_peer_item_from_snapshot(item_id, XrrItemSnapshot::from_item(itm),
+                                            static_cast<u8>(std::min(itm->CurrSlot(), u16(0xFE))),
+                                            static_cast<u8>(itm->CurrPlace())));
+    }
+    if (from_avatar)
+    {
+        const xr_string nick = peer_nick_of_avatar(cur_parent_id);
+        if (!nick.empty())
+            mgr->peer_db().on_item_remove(nick.c_str(), item_id);
+    }
+
     Msg("[xrRazom][possess] transfer %s(%u): parent %u -> %u%s flCanSave=%d",
         se->s_name.c_str(), item_id, cur_parent_id, new_parent,
         refresh ? " (refreshed)" : "", to_avatar ? 0 : 1);

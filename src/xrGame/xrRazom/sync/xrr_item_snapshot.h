@@ -1,6 +1,8 @@
 #pragma once
 #include "xrCore/_stl_extensions.h"
 
+#include "../player/xrr_peer_data.h"   // PeerInventoryItem (the ledger entry below)
+
 struct XrrWriter;
 struct XrrReader;
 class CInventoryItem;
@@ -76,3 +78,11 @@ struct XrrItemSnapshot
     // must exist (se_save_var needs alife_object(item_id)). No-op when empty.
     void apply_se_data_to_cse(u16 item_id) const;
 };
+
+// Snapshot → PeerDb ledger entry. ONE mapping, two authors: the peer reporting
+// its own acquisition (ITEM_INTENT ADD) and the host recording a transfer it
+// performed itself. Two hand-written copies of this field list is how the
+// ledger's two writers drift apart.
+PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
+                                              const XrrItemSnapshot& snap,
+                                              u8 slot, u8 place);

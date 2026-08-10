@@ -4,6 +4,9 @@
 #include "xrr_pstor_serialize.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../net/xrr_net_manager.h"      // session gate for the capture mint
+#include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy
+#include "inventory_item.h"              // the mint's class guard
 #include "ai_space.h"
 #include "script_engine.h"
 #include "Level.h"   // g_pGameLevel
@@ -96,6 +99,26 @@ static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
     pstor_patch_u16(w.buf, count_off, count);
 }
 
+// Set while the loop below re-stores remote keys through se_save_var. The
+// se_save_var wrap marks every write dirty, and a mark on an apply would voice
+// the sender's own state back at it — one flag at the one apply site closes
+// every echo class (join restore, ITEM_STATE, MUTATE, snapshot blob, seed).
+static bool s_applying = false;
+
+bool xrr_se_apply_in_progress() { return s_applying; }
+
+namespace
+{
+    // Save/restore rather than a plain clear: cheap, and it cannot turn a
+    // nested apply into a hole the wrap would voice through.
+    struct ApplyingGuard
+    {
+        const bool prev;
+        ApplyingGuard() : prev(s_applying) { s_applying = true; }
+        ~ApplyingGuard() { s_applying = prev; }
+    };
+}
+
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
 {
     const u16 count = rd.r_u16();
@@ -114,6 +137,7 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
     // uses it since the join bulk stopped carrying blobs inline, but a reader
     // that cannot skip its own field is a trap, so the mode stays.
     const bool apply = (new_item_id != u16(-1));
+    ApplyingGuard applying;
 
     for (u16 i = 0; i < count; ++i)
     {
@@ -210,6 +234,74 @@ bool xrr_se_data_ready()
 
     lua_settop(L, base);
     return ok;
+}
+
+// True when se_object[id] already carries a per-part condition table. A missing
+// se_object entry counts as "no table" — the mint below is exactly what fills it.
+static bool se_object_has_parts(lua_State* L, u16 id)
+{
+    const int base = lua_gettop(L);
+    bool has = false;
+    if (push_se_object_for_id(L, id))
+    {
+        lua_getfield(L, -1, "parts");
+        has = !lua_isnil(L, -1);
+    }
+    lua_settop(L, base);
+    return has;
+}
+
+// Vanilla mints an item's parts table lazily — whoever LOOKS at it first rolls
+// the dice. Under co-op the look can happen on a machine that does not own the
+// item, so evaluation follows ownership: the owner mints, on the look, and
+// receivers take the table off the wire instead of improvising one (consumers
+// index get_parts_con unguarded). Only a MISSING table is minted — re-rolling
+// is the owner's own UI seam. Design: docs/plans/xrr_parts_ownership.md §3.
+void xrr_mint_parts_on_look(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    // Evaluation reads the live object's section and condition, so an offline
+    // entity has nothing to mint from.
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(item_id) : nullptr;
+    if (!obj) return;
+
+    // Parts are inventory state. evaluate_parts reads obj:condition() BEFORE it
+    // consults con_parts_list, so a non-item is not a quiet no-op there — it is
+    // a GetCondition engine error per call.
+    CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+    if (!itm) return;
+
+    // A peer avatar's inventory is that peer's to roll. The host re-reads those
+    // items on every mutate it applies (xrr_mutate_avatar_item captures the item
+    // before merging), and minting there would be exactly the second source of
+    // truth this design removes. The peer's mirror of the rule is the
+    // evaluate_parts ownership gate in xrr_patch_client.
+    CObject* parent = obj->H_Parent();
+    if (parent && xrr_is_player_dummy(parent->ID())) return;
+
+    if (!xrr_se_data_ready()) return;
+
+    lua_State* L = xrr_game_lua();
+    if (!L) return;
+    if (se_object_has_parts(L, item_id)) return;
+
+    const int base = lua_gettop(L);
+    lua_getglobal(L, "xrr_evaluate_parts_for_capture");
+    if (!lua_isfunction(L, -1)) { lua_settop(L, base); return; }
+    lua_pushnumber(L, static_cast<lua_Number>(item_id));
+    xrr_lua_pcall(L, 1, 0, "xrr_evaluate_parts_for_capture");
+    lua_settop(L, base);
+
+    // An item whose section has no con_parts_list passes through evaluate_parts
+    // untouched, so only a real mint says so — a rare, one-per-item event. The
+    // condition is named because the roll is derived from it: a value that reads
+    // full on loot that should be damaged means the roll was taken before the
+    // spawner finished writing it, which parts mods then freeze permanently.
+    if (se_object_has_parts(L, item_id))
+        Msg("[xrRazom][parts] minted on look id=%u sec=%s con=%.2f",
+            u32(item_id), obj->cNameSect().c_str(), itm->GetCondition());
 }
 
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)
