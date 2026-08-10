@@ -3,7 +3,8 @@
 #include "xrr_world_objects.h"   // xrr_is_sleep_deployable_section
 #include "xrr_mirror_map.h"      // xrr_adopt_host_id
 #include "xrr_join_chunk.h"
-#include "xrr_item_se_data.h"    // se_object blob rider
+#include "xrr_item_se_data.h"    // se_object blob rider + apply-in-progress flag
+#include "../player/xrr_player_sync.h"  // xrr_enqueue_parts_resync
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -157,11 +158,32 @@ void xrr_world_seed_clear()
     s_se_last_crc.clear();
 }
 
+// The se_save_var wrap fires for every role and every entity class, so this is
+// where a write is routed to the channel that OWNS its class — the same
+// taxonomy owned_by_another_channel encodes for the seed cargo. Items ride the
+// item channels (the drain decides which of them a role may actually voice);
+// parentless eligible fixtures ride the D3 seed mutation channel, host-only.
+// Design: docs/plans/xrr_parts_ownership.md §2.
 void xrr_mark_se_object_dirty(u16 id)
 {
+    // Re-storing what a peer/host just sent goes through se_save_var too.
+    if (xrr_se_apply_in_progress()) return;
+
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-    s_se_dirty.insert(id);
+    if (!mgr || !mgr->is_session_active()) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+    CSE_Abstract* se = alife->objects().object(id, true);
+    if (!se) return;
+
+    if (smart_cast<CSE_ALifeItem*>(se))
+    {
+        xrr_enqueue_parts_resync(id);
+        return;
+    }
+    if (mgr->is_host() && is_se_mutation_eligible(se))
+        s_se_dirty.insert(id);
 }
 
 void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)

@@ -37,13 +37,17 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid);
 // the split docs/plans/xrr_runtime_world_seed.md exists to close.
 void xrr_send_world_seed_delta(CSE_Abstract* se);
 
-// Host-side runtime voice for the Lua-side per-object store: mark one id whose
+// Runtime voice for the Lua-side per-object store: mark one id whose
 // se_object[] table just changed. Called from the se_save_var wrap
 // (xrr_patch_se_store.script) via XrrWorld():MarkSeObjectDirty — the store is a
 // plain Lua table the engine never sees, so a script seam is the only trigger
-// there is. Coalesced and broadcast from tick(); a no-op off-session and on
-// peers, so solo play pays one predicate per se_save_var call.
-// Design: docs/plans/xrr_se_object_mutation.md.
+// there is.
+//
+// It CLASSIFIES the write by the entity's class into the channel that owns it —
+// items to the per-item parts resync drain (both roles), parentless eligible
+// fixtures to this file's coalesced host broadcast. A no-op off-session, so solo
+// play pays one predicate per se_save_var call.
+// Design: docs/plans/xrr_parts_ownership.md, docs/plans/xrr_se_object_mutation.md.
 void xrr_mark_se_object_dirty(u16 id);
 
 // Host-side bookkeeping for the delta: which fixture ids peers already hold,

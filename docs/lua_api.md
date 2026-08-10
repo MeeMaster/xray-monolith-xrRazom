@@ -245,7 +245,6 @@ prefix, which the pstor sync strips (machine-local namespace, e.g.
 | `SendPeerLoadLastSaveRequest()` | — | Peer asks the host to load its last save. |
 | `SendTransitionPending()` | — | Call at the moment a level change is *accepted* (the `_G.ChangeLevel` wrap). Host → all peers; peer → host, which relays to the others and fades itself. |
 | `ForceSendInventorySnapshot()` | — | Push a full inventory snapshot immediately instead of waiting for the next delta. |
-| `ResyncItemParts(item_id)` | `number` | Call right after `item_parts.set_parts_con`. The neighbouring condition write is *not* a reliable trigger: swapping one part of five can leave the averaged condition unchanged, which falls below the condition channel's rate cap, and the parts table then never reaches the host. |
 
 ### Peer posture queries (for NPC-reaction logic)
 

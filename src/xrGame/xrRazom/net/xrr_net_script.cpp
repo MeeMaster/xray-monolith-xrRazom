@@ -218,17 +218,6 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { M()->emit_join_sync_to(xrr_str_to_u64(peer_netid_str)); }
 
-// Called right after item_parts.set_parts_con — the one seam that rewrites an
-// item's per-part condition table. The condition write next to it is not a
-// reliable trigger: swapping one part of five can leave the averaged condition
-// unchanged, which is below the condition channel's rate cap, and the table then
-// never reaches the host's PeerDb.
-static void lua_players_resync_item_parts(XrrPlayersFacade*, u32 item_id)
-{
-    if (item_id <= 0xFFFFu)
-        xrr_enqueue_parts_resync(static_cast<u16>(item_id));
-}
-
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
 
@@ -1020,9 +1009,10 @@ static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
 static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 { xrr_mark_planted_explosive(static_cast<u16>(id)); }
 
-// Host: the se_save_var wrap's one call — this id's Lua-side per-object store
-// changed. Self-gates off-session and on peers; the coalesced flush and the
-// change gate live in the seed channel that owns the store rider.
+// Both roles: the se_save_var wrap's one call — this id's Lua-side per-object
+// store changed. Self-gates off-session; the C++ side routes the write to the
+// channel owning the entity's class (items vs world fixtures) and holds the
+// coalescing and change gates.
 static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
 { xrr_mark_se_object_dirty(static_cast<u16>(id)); }
 
@@ -1208,7 +1198,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
-            .def("ResyncItemParts",              &lua_players_resync_item_parts)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)

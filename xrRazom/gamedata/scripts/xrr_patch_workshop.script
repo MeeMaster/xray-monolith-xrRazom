@@ -19,7 +19,6 @@ local _orig_workshop_craft  = ui_workshop.UIWorkshopCraft.Craft
 local _orig_workshop_repair = ui_workshop.UIWorkshopRepair.Repair
 local _orig_cook            = item_cooking.UICook.OnCook
 local _orig_field_repair    = item_repair.UIRepair.OnRepair
-local _orig_set_parts_con   = item_parts.set_parts_con
 
 -- Lift the peer's C++ alife-spawn gate so vanilla alife_create_item can spawn
 -- the result; pcall guarantees the gate is restored even on error.
@@ -50,18 +49,21 @@ local function release_item(local_id)
     end
 end
 
-function apply()
-    -- ---- PER-PART CONDITION TABLE ----
-    -- The one seam that rewrites it, hooked for BOTH roles. The set_condition
-    -- next to every caller is not a usable trigger: swapping one part of five
-    -- can leave the averaged condition unchanged, and the condition channel's
-    -- rate cap then drops the write. A host repair runs vanilla
-    -- UIWorkshopRepair:Repair, so this is the only xrRazom seam it passes at all.
-    function item_parts.set_parts_con(id, data)
-        _orig_set_parts_con(id, data)
-        XrrPlayers():ResyncItemParts(id)
-    end
+-- Called from C++ (xrr_mint_parts_on_look) when the host serves a peer's LOOK
+-- into a container or trader: evaluation follows ownership, so the owner rolls
+-- the dice rather than whichever machine opened the panel. The look is also the
+-- only moment the item's condition is settled — rolling earlier (on fresh corpse
+-- loot) produces a pristine weapon that parts mods then freeze forever.
+-- C++ calls this only for a live inventory item; evaluate_parts reads
+-- obj:condition() before it checks con_parts_list, so a non-item would raise.
+-- Design: docs/plans/xrr_parts_ownership.md.
+function xrr_evaluate_parts_for_capture(id)
+    local obj = level.object_by_id(id)
+    if obj then item_parts.evaluate_parts(obj) end
+end
+_G.xrr_evaluate_parts_for_capture = xrr_evaluate_parts_for_capture
 
+function apply()
     -- ---- WORKSHOP CRAFT ----
     function ui_workshop.UIWorkshopCraft:Craft()
         if not self.craft_allow_r then return end

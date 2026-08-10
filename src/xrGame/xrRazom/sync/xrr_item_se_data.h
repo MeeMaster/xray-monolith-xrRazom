@@ -65,6 +65,25 @@ xr_vector<u8> xrr_capture_item_se_blob(u16 item_id);
 // this before flushing. Cheap enough to poll per tick.
 bool xrr_se_data_ready();
 
+// True while xrr_read_item_se_data is re-storing REMOTE state through
+// se_save_var. The se_save_var wrap's dirty-mark asks this and drops: applying
+// what a peer/host just sent must never be voiced back as a local change.
+// Design: docs/plans/xrr_parts_ownership.md.
+bool xrr_se_apply_in_progress();
+
+// Mint this item's per-part condition table if it has none, by running the
+// game's own evaluator. Ownership decides who may call it: the owner of the
+// item, at the moment somebody LOOKS at it — which is vanilla's own lazy
+// semantics and, critically, the only moment the item's condition is settled.
+//
+// It is deliberately NOT part of blob capture. A capture is world state going
+// out, and the loot broadcast for a fresh corpse fires while death_manager's
+// condition is still landing; parts mods roll from the live condition and
+// several (Weapon Parts Overhaul) freeze the first roll forever, so a mint
+// taken there produces a permanently pristine weapon. The host's stand-in for
+// a peer's look is the SOLICITED container / trade snapshot.
+void xrr_mint_parts_on_look(u16 item_id);
+
 // Flag-gated blob field on a net wire (XrrWriter/XrrReader):
 //   w_u8(has) [w_u16(len) bytes]?
 // Shared by XrrItemSnapshot, PLAYER_INVENTORY, and the LOAD_LEVEL restore bundle.

@@ -184,14 +184,16 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 // inv_force_send is armed (post-restore, REQUEST_INVENTORY); no periodic heartbeat.
 void xrr_player_inventory_tick(XrrNetManager* mgr);
 
-// Peer-side: drain deferred per-item parts (se_object) resyncs queued by a
-// discrete condition write (workshop / field repair). Defined in
-// xrr_net_manager_send.cpp; no-op on host / outside a session.
+// Drain deferred per-item se_object (parts) resyncs. Ownership decides the
+// voice: host states its own AND box/corpse items with ITEM_STATE(SE_DATA),
+// a peer states only its own with MUTATE(SE_DATA). Defined in
+// xrr_net_manager_send.cpp; no-op outside a session.
 void xrr_tick_pending_parts_resync();
 
-// Queue one item's parts (se_object) table for the resync above. Called from the
-// Lua seam that actually rewrites it — item_parts.set_parts_con — so a repair
-// that leaves the averaged condition unchanged still ships its table.
+// Queue one item's se_object table for the resync above. Called from
+// xrr_mark_se_object_dirty, i.e. for every se_save_var write on an item —
+// whatever wrote it (a repair's set_parts_con, evaluate_parts minting or
+// re-rolling, any mod key). Design: docs/plans/xrr_parts_ownership.md.
 void xrr_enqueue_parts_resync(u16 item_id);
 
 // Peer-side: force-send full inventory to host immediately.

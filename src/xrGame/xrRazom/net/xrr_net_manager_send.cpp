@@ -1754,21 +1754,24 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 }
 
 // ── Deferred per-item parts (se_object) resync ──────────────────────────────
-// A discrete condition write (workshop / field repair) can also rewrite the
-// item's per-part condition table via item_parts.set_parts_con — state the
-// engine condition float doesn't carry, and which a plain condition MUTATE
-// leaves stale in the host's PeerDb until the next full snapshot. The workshop
-// calls set_condition BEFORE set_parts_con on the same frame, so we can't
-// capture the new table at the condition seam — defer the capture a frame, then
-// ship it as an INV_F_SE_DATA-only MUTATE. Combat wear never touches parts, so
-// only discrete writes enqueue here (see xrr_on_item_condition_set).
+// An item's Lua-side se_object table (per-part condition, mod state) is invisible
+// to the engine item sync, so a plain condition MUTATE leaves it stale on the
+// other machine. The trigger is the se_save_var wrap → xrr_mark_se_object_dirty,
+// which routes every item write here whatever wrote it (a repair's set_parts_con,
+// item_parts.evaluate_parts minting or re-rolling, any mod key).
+//
+// The capture is deferred ~100 ms rather than taken at the seam: writers rewrite
+// the table across several calls on one frame (a workshop repair runs
+// set_condition, then set_parts_con), and one capture after they settle is both
+// cheaper and correct. Whether a queued id may actually be voiced is the drain's
+// call, not the enqueue's — the owner of the item decides.
 struct XrrPendingPartsResync { u16 item_id; u32 ready_at_ms; };
 static xr_vector<XrrPendingPartsResync> s_pending_parts_resync;
 
 void xrr_enqueue_parts_resync(u16 item_id)
 {
-    // The Lua seam calls this for every parts write, including in solo, where
-    // nothing drains the queue — refuse here rather than accumulate.
+    // Reached for every se_object write on an item, solo included, where nothing
+    // drains the queue — refuse here rather than accumulate.
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
@@ -1790,31 +1793,43 @@ void xrr_tick_pending_parts_resync()
     }
 
     const u32 now = Device.dwTimeGlobal;
-    auto write = s_pending_parts_resync.begin();
-    for (auto read = s_pending_parts_resync.begin(); read != s_pending_parts_resync.end(); ++read)
+    // Index-based, and each entry is COPIED before it is acted on: capturing a
+    // blob runs Lua (the parts mint), whose se_save_var write re-enters
+    // xrr_enqueue_parts_resync and can reallocate this very vector. The
+    // compaction still holds — write never overtakes read, and an entry appended
+    // mid-pass is simply visited by this pass.
+    size_t write = 0;
+    for (size_t read = 0; read < s_pending_parts_resync.size(); ++read)
     {
-        if (now < read->ready_at_ms)
+        const XrrPendingPartsResync e = s_pending_parts_resync[read];
+        if (now < e.ready_at_ms)
         {
-            if (write != read) *write = *read;   // not ready — keep
-            ++write;
+            s_pending_parts_resync[write++] = e;   // not ready — keep
             continue;
         }
-        // Still in the actor's inventory? If it was dropped / traded / destroyed in
-        // the defer window, skip — a MUTATE for a gone pid trips host drift-recovery.
-        if (xrr_actor_owned_item(read->item_id))
+        // Ownership decides the voice. Host: its own inventory OR a box/corpse
+        // item — the same widening the ADDON seams use (:1652), because a peer
+        // mirrors both holder classes and cannot evaluate what it doesn't own.
+        // Peer: its own inventory only; everything else is the host's to state.
+        // The rest drops silently and by design — a live NPC's stock converges
+        // through its own channel, ground items through world-items, and an item
+        // dropped / traded / destroyed inside the defer window has no pid left
+        // (a MUTATE for a gone pid trips host drift-recovery).
+        const u16 id = e.item_id;
+        if (mgr->is_host())
         {
-            // Host: the repaired parts table has to reach the mirrors too — the
-            // condition float alone leaves a peer's copy of a host-repaired item
-            // showing the old per-part damage.
-            if (mgr->is_host())
-                xrr_broadcast_item_state(read->item_id, INV_F_SE_DATA);
-            else
-                mgr->rpc_inv_item_mutate_se(static_cast<u32>(read->item_id),
-                                            xrr_capture_item_se_blob(read->item_id));
+            if (xrr_actor_owned_item(id) || xrr_host_container_held_item(id))
+                xrr_broadcast_item_state(id, INV_F_SE_DATA);
+        }
+        else if (xrr_actor_owned_item(id))
+        {
+            mgr->rpc_inv_item_mutate_se(static_cast<u32>(id),
+                                        xrr_capture_item_se_blob(id));
         }
         // ready entries are processed (or dropped) — not carried forward
     }
-    s_pending_parts_resync.erase(write, s_pending_parts_resync.end());
+    s_pending_parts_resync.erase(s_pending_parts_resync.begin() + write,
+                                 s_pending_parts_resync.end());
 }
 
 // ── Engine-bridge: CInventoryItem condition set ─────────────────────────────
@@ -1826,8 +1841,8 @@ void xrr_tick_pending_parts_resync()
 // battery drift catches up gradually.
 // The per-part table is NOT queued from here. It moves independently of the
 // condition float — a one-part swap can leave the average unchanged, below this
-// cap — so it is queued by the seam that actually rewrites it,
-// item_parts.set_parts_con (xrr_patch_workshop → XrrPlayers():ResyncItemParts).
+// cap — so it is queued by the seam that actually rewrites it: the se_save_var
+// wrap → xrr_mark_se_object_dirty.
 
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
