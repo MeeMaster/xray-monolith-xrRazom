@@ -621,7 +621,8 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
     // fresh actor with nothing to reconcile away — so the ADDITIVE transition
     // semantics are correct, and saying so stops the next reader having to
     // re-derive it from the default parameter.
-    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd,
+    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction,
+                         /*with_seed=*/true, pd,
                          XRR_LOAD_TRANSITION, pd ? pd->health : 1.f);
 }
 

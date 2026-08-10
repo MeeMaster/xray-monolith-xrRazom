@@ -415,8 +415,14 @@ public:
     // belongs to the world being discarded). Both still need to carry the
     // peer's health, so deriving it from pd would heal the peer to full on
     // every level change.
+    // with_seed gates the world-seed burst: true only when the peer builds a
+    // fresh world after this LOAD_LEVEL. A cross-level transition is NOT that —
+    // the peer's ChangeLevel autosave persists every seed entry
+    // (docs/plans/xrr_seed_transition_skip.md). No default: every caller
+    // states intent.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
+                         bool with_seed,
                          PeerPlayerData* pd = nullptr,
                          u8 kind = XRR_LOAD_TRANSITION,
                          float health = 1.f);
