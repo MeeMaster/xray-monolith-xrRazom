@@ -721,3 +721,20 @@ enabled the zone has no visual to leak.
 
 Instrumentation (per-transition host line, per-apply peer line) was removed before commit;
 the join-bulk summary, the offline-queue line and every `!` warning stay.
+
+### Follow-up: peer-aware safety distance (third commit)
+
+Deleting `host_dyn_update_wrapper` gave back more than §12.7 accounted for. Vanilla's 15 m
+"don't switch a zone on top of the player" window measures from `db.actor` only
+(`bind_anomaly_field:227-231`); the deleted wrapper measured from the nearest player
+including peer avatars. Under `ZONE_STATE` the host's flip reaches every machine, so a zone
+far from the host but next to a peer would activate under that peer with no protection —
+not a desync (both machines agree, which is §12's property) but a fairness/death-vector
+regression that §12.7 did not intend.
+
+`dyn_update_peer_aware` restores only the geometry: `xrr_patch_meet.nearest_player_dist_sqr`
+in place of the `db.actor` test, vanilla's one-shot `return true` kept deliberately. None of
+the old wrapper's machinery comes back — no retry, no `host_dyn_applied` set, no re-broadcast
+— because all of that existed to chase the table-intent divergence that `ZONE_STATE`
+removed. A skipped zone now waits for the next emission on **every** machine alike, since
+peers follow the host's engine state rather than this table.

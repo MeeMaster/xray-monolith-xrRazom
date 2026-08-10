@@ -227,6 +227,52 @@ local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, for
 end
 
 -- ============================================================
+-- HOST: dyn_anomalies_update — peer-aware safety distance
+-- ============================================================
+-- Vanilla measures its "don't switch a zone on top of the player" window from
+-- db.actor alone (bind_anomaly_field:227-231). Since ZONE_STATE carries the
+-- host's flip to every machine, a zone far from the host but next to a peer
+-- would activate under that peer with no protection at all. Only the distance
+-- test changes: vanilla's one-shot semantics are kept deliberately, so a
+-- skipped zone waits for the next emission — on every machine alike, since the
+-- peer follows the host's engine state rather than this table.
+local _orig_dyn_update = nil
+local DYN_SAFE_DIST_SQR = 15 * 15   -- dyn_ano_safe_dist (file-local in bind_anomaly_field)
+
+local function dyn_update_peer_aware()
+    if not (XrrNet() and XrrIsHosted()) then
+        if _orig_dyn_update then return _orig_dyn_update() end
+        return true
+    end
+
+    local lvl = level.name()
+    local t = bind_anomaly_field.dyn_anomalies[lvl]
+    if not t then return true end
+
+    local skipped = 0
+    for id, state in pairs(t) do
+        local obj = level.object_by_id(id)
+        if obj and xrr_patch_meet.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
+            obj:enable_anomaly()
+            if state == false then
+                obj:disable_anomaly()
+            end
+            bind_anomaly_field.add_marker(lvl, obj:section(), id, state)
+        else
+            skipped = skipped + 1
+        end
+    end
+
+    -- At most one line per emission, and the only explanation for a zone whose
+    -- state disagrees with the table until the next one.
+    if skipped > 0 then
+        printf("[xrRazom][AnomalySync] HOST dyn update: %s zone(s) near a player / offline, left for the next emission",
+            skipped)
+    end
+    return true
+end
+
+-- ============================================================
 -- HOST: emission hook — broadcast updated state after shuffle
 -- ============================================================
 local function on_emission_end_sync(typ, _, name)
@@ -529,6 +575,13 @@ function apply()
         _G.OnPulseAnomaly = on_pulse_anomaly
     else
         printf("[xrRazom][AnomalySync] pulse: bind_anomaly_field.pulse_anomaly_update missing — pulse sync skipped")
+    end
+
+    -- Host-gated inside the wrapper; xrr_patch_client NOPs this on the peer
+    -- (either install order is fine — the gate falls through to _orig there).
+    if bind_anomaly_field and type(bind_anomaly_field.dyn_anomalies_update) == "function" then
+        _orig_dyn_update = bind_anomaly_field.dyn_anomalies_update
+        bind_anomaly_field.dyn_anomalies_update = dyn_update_peer_aware
     end
 
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
