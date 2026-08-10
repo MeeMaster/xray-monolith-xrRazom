@@ -140,6 +140,78 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
     }
 }
 
+// Clear the data keys of se_object[id] — the table itself and its "name" key
+// survive. Nil-ing the whole entry instead would manufacture a state the host
+// never has: vanilla's own delete (se_save_var(id,…,nil)) leaves the table
+// alive with its name and only drops the data key, and mod binders index
+// se_load_var's table with no nil guard (Hideout Furniture's
+// bind_light_furniture reads get_data(id).is_on every tick), so an absent table
+// on the peer is a crash the host never sees. "name" is exactly what the
+// capture strips, which makes this the writer's inverse.
+static void clear_se_object_for_id(lua_State* L, u16 id)
+{
+    const int base = lua_gettop(L);
+    if (!push_se_object_for_id(L, id)) return;   // no table — nothing to clear
+
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0)                 // [tbl, key, value]
+    {
+        lua_pop(L, 1);                           // [tbl, key] — key drives lua_next
+        // Type-check before converting: lua_tolstring on a number key would
+        // mutate it in place and corrupt the traversal (same rule as the writer).
+        if (lua_type(L, -1) != LUA_TSTRING) continue;
+
+        size_t klen = 0;
+        const char* key = lua_tolstring(L, -1, &klen);
+        if (item_se_strip_key(key, klen)) continue;
+
+        lua_pushvalue(L, -1);                    // [tbl, key, key]
+        lua_pushnil(L);                          // [tbl, key, key, nil]
+        lua_settable(L, -4);                     // tbl[key] = nil — clearing an
+                                                 // existing field mid-next is defined
+    }
+
+    lua_settop(L, base);
+}
+
+void xrr_apply_se_blob_replace(XrrReader& rd, u16 id)
+{
+    if (lua_State* L = xrr_game_lua())
+        clear_se_object_for_id(L, id);
+    xrr_read_item_se_data(rd, id);
+}
+
+bool xrr_se_data_ready()
+{
+    lua_State* L = xrr_game_lua();
+    if (!L) return false;
+    if (!Level().CurrentEntity()) return false;   // world built, save load done
+
+    const int base = lua_gettop(L);
+    bool ok = false;
+
+    lua_getglobal(L, "se_save_var");
+    const bool has_setter = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+
+    if (has_setter)
+    {
+        lua_getglobal(L, "alife_storage_manager");
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "get_state");
+            if (lua_isfunction(L, -1) && lua_pcall(L, 0, 1, 0) == 0 && lua_istable(L, -1))
+            {
+                lua_getfield(L, -1, "se_object");
+                ok = lua_istable(L, -1) != 0;
+            }
+        }
+    }
+
+    lua_settop(L, base);
+    return ok;
+}
+
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)
 {
     XrrWriter w;

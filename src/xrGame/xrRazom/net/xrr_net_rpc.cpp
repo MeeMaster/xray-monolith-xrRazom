@@ -45,7 +45,7 @@ bool xrr_dispatch_npc_trade_msg   (lua_State* L, XrrMsgType type, XrrReader& rd,
                                    HSteamNetConnection sender);
 // ITEM_INTENT per-op handlers (op byte consumed by dispatch_typed below)
 void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_player_item_pickup(XrrReader& rd, HSteamNetConnection sender);
+void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_container_intent  (lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_trader_intent     (u8 op, XrrReader& rd, HSteamNetConnection sender);
@@ -140,6 +140,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_VAR:              return "PEER_VAR";
     case XrrMsgType::NPC_TALKABLE:          return "NPC_TALK";
     case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
+    case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
+    case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -219,7 +221,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PEER_PUSH:                    return "PEER_PUSH";
     case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
     case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
-    case XrrMsgType::JOIN_OBJECTS_AUTH:            return "JOIN_W_OBJ";
+    case XrrMsgType::XRR_RETIRED_0x13:             return "RETIRED_13";
     case XrrMsgType::PLAYER_GRENADE_LINK:          return "PL_GR_LNK";
     case XrrMsgType::MONSTER_CONTROL_EDGE:         return "MON_EDGE";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";
@@ -398,11 +400,11 @@ void XrrRpcDispatcher::purge_type(XrrMsgType type)
 
 // ── Outbound ──────────────────────────────────────────────────────────────────
 
-void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
+bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
                                      XrrMsgType type,
                                      const xr_vector<u8>& payload)
 {
-    if (conn == k_HSteamNetConnection_Invalid) return;
+    if (conn == k_HSteamNetConnection_Invalid) return false;
     if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
     auto pkt = make_packet(type, payload);
     // A failed reliable send is a DROP, not a retry — GNS returns an error
@@ -416,6 +418,7 @@ void XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
         Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
             xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
+    return res == k_EResultOK;
 }
 
 void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
@@ -431,12 +434,14 @@ void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
 }
 
-void XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
+bool XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                           XrrMsgType type,
                                           const xr_vector<u8>& payload)
 {
+    bool all_ok = true;
     for (auto conn : peers)
-        send_reliable(conn, type, payload);
+        all_ok &= send_reliable(conn, type, payload);
+    return all_ok;
 }
 
 void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
@@ -754,7 +759,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         case XRR_INTENT_ADD:
         case XRR_INTENT_REMOVE:
         case XRR_INTENT_MUTATE:        xrr_handle_inv_item_op(op, rd, sender); return;
-        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(rd, sender); return;
+        case XRR_INTENT_TAKE_GROUND:   xrr_handle_player_item_pickup(L, rd, sender); return;
         case XRR_INTENT_DROP:          xrr_handle_player_item_drop(rd, sender); return;
         case XRR_INTENT_TAKE:
         case XRR_INTENT_PUT:
@@ -850,8 +855,9 @@ static bool is_join_flow_msg(u8 type_byte)
     // JOIN_WORLD_SEED precedes LOAD_LEVEL on the wire and must precede it in
     // dispatch: the world-create seam applies whatever is stashed by then.
     // Left off this list, LOAD_LEVEL (whitelisted) overtakes the re-queued
-    // chunks and the world builds with an empty stash. The handler only
-    // buffers bytes — no world, no Lua — so menu-time dispatch is safe.
+    // chunks and the world builds with an empty stash. Menu-time dispatch is
+    // safe: the handler buffers bytes, and its one world-touching path (the
+    // runtime delta) falls back to the same buffer when there is no world yet.
     case XrrMsgType::JOIN_WORLD_SEED:
         return true;
 

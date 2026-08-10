@@ -17,6 +17,7 @@
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_zone_state_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
@@ -276,6 +277,10 @@ void XrrNetManager::on_level_objects_removed()
     // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
     // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
     xrr_world_items_drop_stale_peer_destroys();
+    // Zone states cached against ids of the world that just died — cleared here
+    // rather than in clear_level_sync_state so quit-to-menu and save-load are
+    // covered too.
+    XrrZoneStateSync::reset();
     if (mirrors || dummies)
         Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
             (u32)mirrors, (u32)dummies);
@@ -391,9 +396,14 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         // health rides even on the cross-level arm, which passes no bundle: the
         // peer's world-create seed would otherwise fall back to full HP and heal
         // it on every transition.
+        // with_seed follows the same autosave-persistence split as the bundle:
+        // cross-level, the peer's ChangeLevel autosave carries every seed entry
+        // (all flCanSave by construction), so re-sending applies nothing;
+        // same-level is a disconnect + fresh rebuild and needs the full set.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         peer_pos.x, peer_pos.y, peer_pos.z,
-                        faction, same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
+                        faction, /*with_seed=*/same_level,
+                        same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
                         pd ? pd->health : 1.f);
         ++peer_idx;
     }
@@ -462,6 +472,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
         XrrPdaSync::on_world_reload();   // spot ids die with the world (join-bulk leak otherwise)
+        xrr_released_statics_clear();    // tombstones die with it too (stale join replay otherwise)
         on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
@@ -572,7 +583,8 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             // what seeds the peer's world, so this is what net_start2 reads.
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
-                            faction, /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
+                            faction, /*with_seed=*/false,
+                            /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
                             pd->health);
 
             PendingSaveLoadNotify n;
@@ -633,6 +645,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     // append_*_to_join_bulk) and attach to arbitrary objects in the new world.
     // The loaded world's own spots repopulate through the Lua add seam.
     XrrPdaSync::on_world_reload();
+
+    // Same reasoning for the released-statics tombstones: a release recorded in
+    // the discarded timeline is not a fact in the loaded world — a save taken
+    // before the release still HAS the object, and the join replay would kill
+    // the peer's correctly-seeded copy (the section fingerprint matches: it is
+    // the same object). Transitions keep the list — their timeline is
+    // continuous, so tombstones stay valid.
+    xrr_released_statics_clear();
 
     // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 
@@ -730,7 +750,8 @@ void XrrNetManager::flush_pending_save_load_notify()
         // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
         send_load_level(n.netid, n.level_name.c_str(), n.lvid, n.gvid,
                         n.pos.x, n.pos.y, n.pos.z,
-                        n.faction.c_str(), pd, XRR_LOAD_SAVE_LOAD, pd->health);
+                        n.faction.c_str(), /*with_seed=*/true, pd,
+                        XRR_LOAD_SAVE_LOAD, pd->health);
 
         Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,

@@ -699,7 +699,8 @@ static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
     // exist yet and this synthetic starting bundle is additive by nature.
     // health left at its default — a brand-new character starts at full.
     mgr->send_load_level(snetid, Level().name().c_str(), lvid, gvid,
-                         pos.x, pos.y, pos.z, pd.faction.c_str(), &pd,
+                         pos.x, pos.y, pos.z, pd.faction.c_str(),
+                         /*with_seed=*/true, &pd,
                          XRR_LOAD_TRANSITION);
 
     Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",

@@ -250,11 +250,32 @@ function on_game_start()
     -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding + MINE_SYNC broadcast.
     xrr_patch_mines.apply()
 
+    -- [HOOK 1b-hf] Hideout Furniture workbench — host-authoritative workshop
+    -- stash + link bridge into se_object (no-op unless the mod is installed).
+    xrr_patch_hideout_furniture.apply()
+
+    -- [HOOK 1b-hf-exp] Hideout Furniture Expansion — the stove's integrated
+    -- storage on the same link bridge (no-op unless the mod is installed).
+    xrr_patch_hf_expansion.apply()
+
+    -- [HOOK 1b-hf-gadgets] Gadgets for Hideout Furniture — the artifact
+    -- harvester's integrated storage (no-op unless the mod is installed).
+    xrr_patch_hf_gadgets.apply()
+
+    -- [HOOK 1b-drx-da] Dynamic Anomalies Overhaul — the flash mine's time travel
+    -- on the host's clock, and its anomaly/artefact lifecycle host-only (no-op
+    -- unless the mod is installed).
+    xrr_patch_drx_da.apply()
+
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
 
     -- [HOOK 1b-currency] Rebrand the money suffix
     xrr_patch_currency.apply()
+
+    -- [HOOK 1b-sestore] se_save_var wrap — host-side runtime voice for the
+    -- Lua per-object store the seed's blob rider only carries at creation.
+    xrr_patch_se_store.apply()
 
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.

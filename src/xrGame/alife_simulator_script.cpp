@@ -657,6 +657,15 @@ static CSE_Abstract* xrr_gated_register(CALifeSimulator* self, CSE_Abstract* obj
 	return reprocess_spawn(self, object);
 }
 
+// xrRazom: the same ownership rule on the teardown side (see
+// xrr_peer_release_blocked_se). Peer-local entities the host never knew about
+// go through the ungated global xrr_release_direct(id) instead.
+static void xrr_gated_release(CALifeSimulator* self, CSE_Abstract* object, bool flag)
+{
+	if (xrr_peer_release_blocked_se(object, "alife():release")) return;
+	CALifeSimulator__release(self, object, flag);
+}
+
 #pragma optimize("s",on)
 void CALifeSimulator::script_register(lua_State* L)
 {
@@ -699,7 +708,7 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("xrr_create_direct", &CALifeSimulator__spawn_item)
 		.def("xrr_create_direct", &CALifeSimulator__spawn_item3)
 		.def("create_ammo", &CALifeSimulator__spawn_ammo)
-		.def("release", &CALifeSimulator__release)
+		.def("release", &xrr_gated_release) // xrRazom: peer-session ownership gate
 		.def("spawn_id", &CALifeSimulator__spawn_id)
 		.def("actor", &get_actor)
 		.def("has_info", &has_info)

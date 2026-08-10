@@ -108,6 +108,16 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
     m_rpc.broadcast_reliable(conns, type, payload);
 }
 
+bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    if (m_players.peers().empty()) return true;   // nobody to be out of sync with
+    xr_vector<HSteamNetConnection> conns;
+    conns.reserve(m_players.peers().size());
+    for (const auto& p : m_players.peers())
+        conns.push_back(p.conn);        // no is_ready filter — see the header
+    return m_rpc.broadcast_reliable(conns, type, payload);
+}
+
 void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return;
@@ -245,6 +255,19 @@ void XrrNetManager::rpc_interact(u16 obj_id, u8 type, bool state)
     w.w_u8(type);
     w.w_bool(state);
     send_up_or_fanout(XrrMsgType::INTERACT, w.buf);
+}
+
+// WORLD_USE_INTENT — peer → host use-verb envelope; the verb string routes
+// through the host-side registry in xrr_use_intent.script (see xrr_net_rpc.h).
+void XrrNetManager::rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args)
+{
+    XrrWriter w;
+    w.w_str(verb ? verb : "");
+    w.w_u32(obj_id);
+    w.w_u8(state);
+    w.w_str(args ? args : "");
+    Msg("[xrRazom][use] → verb=%s obj=%u state=%u", verb ? verb : "", obj_id, state);
+    send_to_host_reliable(XrrMsgType::WORLD_USE_INTENT, w.buf);
 }
 
 // Runtime door state — carries the active xr_logic section name (not a bool); the
@@ -799,29 +822,6 @@ void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u3
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 
-void XrrNetManager::collect_dyn_anomaly_ids(xr_vector<u16>& out)
-{
-    out.clear();
-    if (!m_L) return;
-    if (!xrr_lua_collect_table(m_L, "xrr_collect_dyn_anomaly_ids",
-                               "collect_dyn_anomaly_ids: xrr_collect_dyn_anomaly_ids()"))
-        return;
-
-    int idx = 1;
-    lua_rawgeti(m_L, -1, idx++);
-    const u32 count = static_cast<u32>(lua_tointeger(m_L, -1));
-    lua_pop(m_L, 1);
-
-    out.reserve(count);
-    for (u32 i = 0; i < count; ++i)
-    {
-        lua_rawgeti(m_L, -1, idx++);
-        out.push_back(static_cast<u16>(lua_tointeger(m_L, -1)));
-        lua_pop(m_L, 1);
-    }
-    lua_pop(m_L, 1);  // result table
-}
-
 void XrrNetManager::rpc_anomaly_zones_sync()
 {
     if (!m_is_host || !m_L || m_players.peers().empty()) return;
@@ -850,34 +850,10 @@ void XrrNetManager::rpc_anomaly_zones_sync()
         lua_pop(m_L, 1);
     }
 
-    lua_rawgeti(m_L, -1, idx++);
-    const u16 dyn_count = static_cast<u16>(lua_tointeger(m_L, -1));
-    lua_pop(m_L, 1);
-
-    w.w_u16(dyn_count);
-
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
-        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-
-        lua_rawgeti(m_L, -1, idx++);
-        const char* sec = lua_tostring(m_L, -1);
-        w.w_str(sec ? sec : "");
-        lua_pop(m_L, 1);
-
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-        lua_rawgeti(m_L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1)));   lua_pop(m_L, 1);
-    }
-
     lua_pop(m_L, 1);  // result table
 
     send_rpc_all(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-    Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones, %d dyn", zone_count, dyn_count);
+    Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones", zone_count);
 }
 
 void XrrNetManager::rpc_artifact_paths_sync()
@@ -2249,6 +2225,34 @@ void XrrNetManager::send_peer_give_item(u64 target_netid, u16 item_id)
 
     Msg("[xrRazom][send-to] sent target=%llu sec=%s item=%u moved=%d",
         target_netid, snap.section.c_str(), item_id, moved ? 1 : 0);
+}
+
+// Host-sourced synthesized gift — see the declaration comment. No entity moves
+// and no transfer is attempted: the payload deliberately carries item_id 0xFFFF
+// so the recipient's presence/adopt checks fall through to a fresh local spawn.
+void XrrNetManager::send_gift_section_to_peer(u64 target_netid, pcstr section, float condition)
+{
+    if (!m_is_host)                          return;
+    if (!is_session_active())                return;
+    if (!section || !*section)               return;
+    if (target_netid == 0 || target_netid == get_my_snetid())
+    {
+        Msg("![xrRazom][use] gift-section %s: host cannot target itself", section);
+        return;
+    }
+
+    XrrItemSnapshot snap;
+    snap.section   = section;
+    snap.condition = condition;
+
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_GIVE);
+    w.w_u64(0);              // host-as-sender sentinel
+    w.w_u64(target_netid);
+    w.w_str("");             // empty nick = quiet grant, no gift tip
+    snap.write(w);
+    send_rpc_to(target_netid, XrrMsgType::ITEM_INTENT, w.buf);
+    Msg("[xrRazom][use] gift-section %s cond=%.2f -> %llu", section, condition, target_netid);
 }
 
 // ── Player-to-player money transfer (MONEY_TRANSFER = 0xAC) ──────────────────

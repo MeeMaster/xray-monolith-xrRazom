@@ -122,15 +122,13 @@ public:
     void rpc_peer_anim_loop_item(pcstr motion, float duration, pcstr sound, pcstr item);
     void rpc_peer_anim_cancel();
     void rpc_interact(u16 obj_id, u8 type, bool state);
+    void rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args);
     void rpc_door_state(u16 obj_id, pcstr section);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
     void rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s);
     void rpc_anomaly_zones_sync();
-    // Ids the dynamic-anomaly channel owns (bind_anomaly_field.dyn_anomalies,
-    // all levels) — the world seed excludes them; empty when Lua is down.
-    void collect_dyn_anomaly_ids(xr_vector<u16>& out);
     void rpc_artifact_paths_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);
     void rpc_time_changed();
@@ -232,6 +230,16 @@ public:
     // 0 or matches own snetid) or relays unchanged to the target peer.
     // Bails if item_id isn't in the local actor's inventory.
     void send_peer_give_item(u64 target_netid, u16 item_id);
+
+    // Host-sourced SYNTHESIZED gift: deliver a fresh item (section + condition,
+    // no live source entity, item_id stays 0xFFFF) to one peer through the same
+    // ITEM_INTENT GIVE leg — the recipient takes the transfer-failed fallback
+    // path and spawns its own copy, reporting it back via ITEM_INTENT ADD.
+    // Empty nick on the wire = quiet grant (recipient suppresses the gift tip).
+    // Intended for simple items (a section + condition captures them fully);
+    // used by use-intent verbs whose actor half is "the requester receives an
+    // item" — furniture pickup. Lua: XrrPlayers():SendGiftSection.
+    void send_gift_section_to_peer(u64 target_netid, pcstr section, float condition);
 
     // ── Player-to-player money transfer (MONEY_TRANSFER = 0xAC) ──────────────
     // "Send money" inventory button via XrrPlayers():SendMoneyTransfer.
@@ -407,8 +415,14 @@ public:
     // belongs to the world being discarded). Both still need to carry the
     // peer's health, so deriving it from pd would heal the peer to full on
     // every level change.
+    // with_seed gates the world-seed burst: true only when the peer builds a
+    // fresh world after this LOAD_LEVEL. A cross-level transition is NOT that —
+    // the peer's ChangeLevel autosave persists every seed entry
+    // (docs/plans/xrr_seed_transition_skip.md). No default: every caller
+    // states intent.
     void send_load_level(u64 peer_netid, pcstr level_name, u32 lvid, u32 gvid,
                          float x, float y, float z, pcstr faction,
+                         bool with_seed,
                          PeerPlayerData* pd = nullptr,
                          u8 kind = XRR_LOAD_TRANSITION,
                          float health = 1.f);
@@ -752,6 +766,16 @@ public:
     void    send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload) override;
     void    send_rpc_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
+    // Broadcast to every connected peer INCLUDING one still joining. send_rpc_all
+    // filters on is_ready, which a peer reaches only after its 15-60 s world
+    // build — so a message a mid-join peer must not miss is silently dropped for
+    // exactly the peer that needs it. Only for messages whose peer-side handler
+    // tolerates arriving before the world exists (JOIN_WORLD_SEED's delta stashes
+    // in that case); anything else must keep using send_rpc_all.
+    // Returns false if any recipient's send failed (or true when there is no
+    // peer to send to) — see XrrRpcDispatcher::send_reliable for why an
+    // edge-triggered sender needs to know.
+    bool    send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload);
     // Unreliable single-peer send — used by the per-peer AI bulk broadcast so each
     // peer receives only the NPC subset relevant to its view.
     void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);

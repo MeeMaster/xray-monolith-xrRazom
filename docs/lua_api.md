@@ -404,7 +404,6 @@ reward.
 | `SendAnomalyZonesSync()` | — | Broadcast the full anomaly-zone set. |
 | `SendArtifactPathsSync()` | — | Broadcast artifact spawn paths. |
 | `SendPulseAnomaly(level, x, y, z)` | `string, 3×float` | One-shot anomaly pulse. |
-| `SpawnDynAnomaly(section, x, y, z, lvid, gvid, host_id)` | `string, 3×float, 3×number` | **Peer-side**, returns the local id (`0` on failure). Spawns a dynamic anomaly *at the host's id* — Lua has no requested-id spawn path of its own (`alife():xrr_create_direct`'s 5th argument is the parent, not an id). A failed adopt falls back to a fresh mint that carries no identity. The spawned zone is marked never-saved: it's a mirror, and the join bundle re-delivers the whole set on every world entry. |
 
 ### HUD & effectors
 

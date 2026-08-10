@@ -1,0 +1,140 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Hideout Furniture Expansion (Maid & HarukaSai) — the stove's
+  integrated storage on the use-intent seam.
+
+  Same model as the workbench (xrr_patch_hideout_furniture, D5): the stove and
+  its hidden inventory_box parked 50 m below are two entities that replicate on
+  their own, but the link between them lives in the mod-private
+  m_data.stove_stashes, which no channel carries — and the peer's own
+  access_inventory would have to alife_create the box, which the client-create
+  gate blocks. The host bridges the link into se_object[stove_id]; the peer
+  resolves from that carrier only and asks via "hf:stove_stash" when it can't.
+
+  Wrapped mod functions (pinned; re-check on an Expansion update):
+    ui_stove_furniture.access_inventory        (host: world half + cancel of
+                                                the box-open it queues;
+                                                peer: resolve-or-request)
+    ui_stove_furniture.start_dialog            (peer: warm the link on open)
+    ui_stove_furniture.UICookStove:UseCook     (peer: resolved-or-refuse)
+
+  Cooking itself needs no work: it moves the box's contents to the actor and
+  the leftovers back with transfer_item, which is routed on a peer.
+]]
+
+-- se_object[stove_id] key carrying the box's shared id.
+local KEY = "xrr_stove_stash_id"
+
+-- The deferred box-open access_inventory queues (ui_stove_furniture:54) — its
+-- event ns is the stove's own id.
+local OPEN_KEY = "container"
+
+local _applied = false
+
+-- The mod functions we wrap, assigned in apply(). Declared up here because a
+-- Lua closure captures the local itself: every half below that delegates to a
+-- mod function has to be defined after the declaration.
+local _orig_access_inventory, _orig_start_dialog, _orig_use_cook
+
+-- ══ PEER ═════════════════════════════════════════════════════════════════════
+
+-- Read-only resolve from the replicated carrier. Mirroring is right here: the
+-- mod's own read paths (GetStashObj, the cook flow) look the link up in
+-- m_data.stove_stashes, and the stove has no teardown sweep keyed off it.
+local peer_resolve = xrr_use_intent.linked_box_resolver(KEY,
+    function(stove_id, stash_id)
+        local m_data = alife_storage_manager.get_state()
+        if not m_data.stove_stashes then m_data.stove_stashes = {} end
+        m_data.stove_stashes[stove_id] = stash_id
+    end)
+
+local function peer_access_inventory(stove_id)
+    xrr_use_intent.request{
+        verb = "hf:stove_stash", obj_id = stove_id, state = true,
+        resolve = peer_resolve,
+        on_ready = xrr_use_intent.open_box_when_online,
+    }
+end
+
+-- Warm the link when the dialog opens, so the buttons find it resolved.
+-- Nothing is deferred onto the dialog: request() may take up to its timeout,
+-- and UICookStove is SetAutoDelete(true), so a callback holding self would fire
+-- on a dead object if the player closed it.
+local function peer_warm_stash(stove_id)
+    xrr_use_intent.request{
+        verb = "hf:stove_stash", obj_id = stove_id, state = true,
+        resolve = peer_resolve,
+    }
+end
+
+-- UseCook reads the link straight out of m_data and never creates, so on a peer
+-- that has not resolved yet it would open the cooking UI on an empty stove. The
+-- prefetch above normally has it by now; if not, say so rather than cook with
+-- nothing — the request is already in flight, so reopening works.
+local function peer_use_cook(dlg)
+    if peer_resolve(dlg.obj_id) then return _orig_use_cook(dlg) end
+    actor_menu.set_msg(1, "The stove's storage is still syncing — try again.", 4)
+end
+
+-- ══ HOST ═════════════════════════════════════════════════════════════════════
+
+-- World half: access_inventory creates-or-gets the box, forces it online and
+-- writes the link, then defers opening it as a named time event. The two halves
+-- have no seam to split, but the actor half is precisely cancellable — so run
+-- the mod's own code and drop the open it queued, rather than copying creation
+-- logic that would drift on an update. The box opens for the requester, whose
+-- poll is waiting on the bridge key.
+local function host_stove_stash(stove_id)
+    local obj = level.object_by_id(stove_id)
+    if not obj then
+        printe("![xrRazom][use] hf:stove_stash obj=%s: stove offline host-side — refused",
+            tostring(stove_id))
+        return
+    end
+    _orig_access_inventory(obj)
+    RemoveTimeEvent(stove_id, OPEN_KEY)
+
+    local stashes = alife_storage_manager.get_state().stove_stashes
+    local stash_id = stashes and stashes[stove_id]
+    if not stash_id then
+        printe("![xrRazom][use] hf:stove_stash obj=%s: no box after access_inventory",
+            tostring(stove_id))
+        return
+    end
+    xrr_use_intent.host_bridge(stove_id, KEY, stash_id)
+end
+
+-- ══ WIRING ═══════════════════════════════════════════════════════════════════
+
+function apply()
+    if _applied then return end
+    if not (ui_stove_furniture and ui_stove_furniture.access_inventory) then return end
+    _applied = true
+
+    -- ── host verbs ───────────────────────────────────────────────────────────
+    _orig_access_inventory = ui_stove_furniture.access_inventory
+    xrr_use_intent.register("hf:stove_stash", host_stove_stash)
+
+    -- ── peer wraps ───────────────────────────────────────────────────────────
+    function ui_stove_furniture.access_inventory(obj)
+        if not XrrIsClient() then return _orig_access_inventory(obj) end
+        peer_access_inventory(obj:id())
+    end
+
+    if ui_stove_furniture.start_dialog then
+        _orig_start_dialog = ui_stove_furniture.start_dialog
+        function ui_stove_furniture.start_dialog(obj_id)
+            if XrrIsClient() then peer_warm_stash(obj_id) end
+            return _orig_start_dialog(obj_id)
+        end
+    end
+
+    if ui_stove_furniture.UICookStove and ui_stove_furniture.UICookStove.UseCook then
+        _orig_use_cook = ui_stove_furniture.UICookStove.UseCook
+        function ui_stove_furniture.UICookStove:UseCook()
+            if not XrrIsClient() then return _orig_use_cook(self) end
+            return peer_use_cook(self)
+        end
+    end
+end

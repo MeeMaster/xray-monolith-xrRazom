@@ -1,0 +1,35 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: se_object store patch — the runtime voice for
+  alife_storage_manager.get_state().se_object[id].
+
+  That store is a plain Lua table written by the global se_save_var; the engine
+  only touches it at save/load, so there is no C++ seam to observe. Without a
+  trigger the seed's blob rider states an entity's mod state exactly once, at
+  creation, and every later change (a placed lamp toggled, a container's mod
+  flag flipped) is invisible to peers forever.
+
+  A _G wrap is the whole hook: no mod localizes se_save_var at load time, so
+  every caller goes through this no matter which _g.script override defined it.
+  The C++ side coalesces and gates on change — this only says "id touched".
+]]
+
+local _applied = false
+
+function apply()
+	if _applied then return end
+	_applied = true
+
+	local orig = se_save_var
+	_G.se_save_var = function(id, name, varname, val)
+		orig(id, name, varname, val)
+		-- Numeric ids only: se_object is a plain Lua table and vanilla accepts
+		-- any key type, but the luabind u32 parameter would raise "no matching
+		-- overload" and break the caller mid-write. A non-numeric key is never
+		-- an alife id, so there is nothing to replicate anyway.
+		if type(id) == "number" and XrrIsHosted() then
+			XrrWorld():MarkSeObjectDirty(id)
+		end
+	end
+end

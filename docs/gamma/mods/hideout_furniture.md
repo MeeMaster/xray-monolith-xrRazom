@@ -1,0 +1,244 @@
+# Mod investigation — Hideout Furniture (Aoldri) + satellites
+
+Investigated 2026-08-08 against GAMMA host `D:\Anomaly` + GAMMA peer `D:\Games\Anomaly GAMMA Peer`,
+engine build @ `b517ff171`. Method and verdict vocabulary: `../INVESTIGATION_GUIDE.md`.
+
+Inventory + root causes only. Fix design lives in `docs/plans/xrr_runtime_world_seed.md`.
+
+> **Log provenance.** Line citations below are into the CTD run's logs. The host's survives as
+> `D:\Anomaly\appdata\logs\xray_riabk_2026-08-08_HOST_hideout-furniture-ctd.log` (recovered from
+> `.bkp`). **The peer's was destroyed** by the 23:12 flatten before it could be archived (§7.3) —
+> peer line numbers are unverifiable from here on; the quoted excerpts are all that remains.
+
+## 1. Mod identity
+
+Active MO2 profile is `G.A.M.M.A` (`D:\GAMMA\ModOrganizer.ini` → `selected_profile`). The
+enabled core is:
+
+| Mod | modlist | Role |
+| --- | --- | --- |
+| `245- Hideout Furniture - Aoldri` | **+** (line 574) | core — placement, binders, types, obj manager |
+| `245- Hideout Furniture 1.2.0 - Aoldri` | **−** (line 47) | **disabled** — older, different architecture |
+| `349- Hideout Furniture Expansion - Maid & HarukaSai` | + | stoves, clocks, fans, storage boxes |
+| `385- Even More Hideout Furnitures - facelessez` | + | walls, doors, artefact displays |
+| `470- Gadgets for Hideout Furniture` | + | alarm, harvester, trading computer |
+| `473- Hideout Cat for Hideout Furniture` | + | cat |
+| `SixSloth's & Veerserif's … 2.2.1 GAMMA patch` | + | GAMMA rebalance of lights/stashes/workshop |
+| `Veerserif's Hideout Furniture Craft and Trade` | + | craft/trade recipes |
+| `Barnacle's Double Click to Place Furniture` | **−** | disabled |
+
+> ⚠ Read `245- Hideout Furniture - Aoldri`, **not** the `1.2.0` folder. The disabled 1.2.0 copy has a
+> different, older API (`createObject`/`createLightData` globals, `aol_bbox`, no `hf_obj_manager`).
+> Reasoning from it produces wrong conclusions.
+
+The satellites all reuse the core's `bind_hf_base` wrapper class, `hf_obj_manager` store and
+`hf_furniture_types` dispatch — so a fix at the core level covers the family.
+
+## 2. Mechanism — four instruments
+
+Placement flow: inventory item → `func_place_item` → `start_placing_item` (bbox preview,
+`actor_on_update`) → `on_key_press(kUSE)` → `create_object` → item released.
+
+`create_object` (`placeable_furniture.script:125`) uses **four** distinct persistence/state
+instruments. Only one of them is something xrRazom replicates today.
+
+### I1 — Server-entity creation
+`alife_create(placeable_section, location, lvid, gvid)`, then `obj.angle = …`. Plain runtime
+CSE mint, world-parented (`ID_Parent == -1`). The source inventory item is then
+`alife():release(alife():object(item_id), true)`.
+
+### I2 — CSE state-packet rewriting
+`utils_stpk.set_lamp_data(data, obj)` / `set_physic_data(data, obj)`, which terminate in
+`sobj:STATE_Read(stpk, size)` (`utils_stpk.script:825-837`). This rewrites **the server entity's
+own serialized state**:
+
+- lamps: `main_color`, `main_range`, `main_bone`, `main_cone_angle`, `light_flags`,
+  `volumetric_*`, `visual_name` — assembled in `hf_furniture_types.modify_light_data`
+- every placeable: `object_flags` bit 128 cleared in `create_object`
+
+**This is load-bearing.** `[placeable_light_altar]` (`items_hf_nomad_lights.ltx:142`) declares
+*no* engine light parameters at all — no `color`, `range`, `light_flags`, `main_bone`. They exist
+only in `[definition_light_altar]`, which is read by the **script**, not the engine. A lamp
+reconstructed from section + visual alone is a default-constructed
+`CSE_ALifeObjectHangingLamp` with zeroed light data.
+
+### I3 — `se_object` mdata
+`hf_obj_manager` (`hf_obj_manager.script`) stores `hf_data = {is_on, condition, is_world_obj}` via
+`se_save_var(id, nil, "hf_data", …)` → `alife_storage_manager.get_state().se_object[id]`
+(`_g.script:2647`). Read back with `se_load_var`. Purely Lua-side; invisible to the CSE packet.
+
+### I4 — Callback surface
+`aaa_hf_callbacks.script` declares three callbacks, which is a clean hook surface for a future
+peer→host placement-intent patch (no monkey-patching needed):
+
+- `hf_on_furniture_spawn` (id) — fired inside `create_object`
+- `hf_on_furniture_place` (id) — fired after placement completes
+- `hf_on_before_furniture_release` (id) — must be called by anything releasing furniture
+
+## 3. Entity classes — why replication splits
+
+| Furniture | Section base | `class` | CSE type | `CSE_PHSkeleton`? |
+| --- | --- | --- | --- | --- |
+| Psy-lamp / lights | `placeable_light_altar` | `SO_HLAMP` | `CSE_ALifeObjectHangingLamp` | **yes** |
+| Props / countertops | `placeable_*` | `O_PHYSIC` | `CSE_ALifeObjectPhysic` | **yes** |
+| Crates / stashes | `placeable_case`→`inv_backpack`→`inventory_box` | `S_INVBOX` | `CSE_ALifeInventoryBox` | **no** |
+
+Declarations: `xrServer_Objects_ALife.h:407` / `:459` use `SERVER_ENTITY_DECLARE_BEGIN2(…,
+CSE_PHSkeleton)`; `:655` declares `CSE_ALifeInventoryBox` with
+`SERVER_ENTITY_DECLARE_BEGIN(CSE_ALifeInventoryBox, CSE_ALifeDynamicObjectVisual)` — no skeleton
+mixin.
+
+This single fact explains the observed split, because
+[`xrr_is_world_object_se`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:44) requires the
+`CSE_PHSkeleton` mixin.
+
+## 4. Coverage today — per instrument, per channel
+
+Two xrRazom channels can carry a parentless world entity:
+
+| | **World seed** `JOIN_WORLD_SEED` 0xB1 | **World objects** `WORLD_OBJECT_SPAWN` 0x61 |
+| --- | --- | --- |
+| When | join only | runtime + join (`JOIN_OBJECTS_AUTH`) |
+| Admits | runtime-mint (`m_tSpawnID == -1`) + `flCanSave`, not item/creature/heli/group/sleepbag | `CSE_PHSkeleton` mixin, not item/creature/heli/sleepbag |
+| Carries | `Spawn_Write(TRUE)` + `UPDATE_Write` — **full CSE state** | section + visual + pos + quat + lvid + gvid |
+| Peer applies | `F_entity_Create` + `Spawn_Read` + `UPDATE_Read`, registered **offline**, a-life onlines by proximity | `alife->spawn_item` + `add_online`, `flCanSave` cleared (mirror) |
+
+Filters: [`xrr_is_static_world_seed_se`](../../../src/xrGame/xrRazom/sync/xrr_world_seed.cpp:23),
+[`xrr_is_world_object_se`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:44).
+
+Resulting per-instrument coverage:
+
+| Instrument | Join | Runtime |
+| --- | --- | --- |
+| I1 entity identity | ✅ seed (all furniture — lamps, props, **and crates**) | ⚠️ world-objects, **PHSkeleton only** — crates excluded |
+| I2 CSE state packet | ✅ seed carries it verbatim | ❌ **not carried** — section+visual only |
+| I3 `se_object` mdata | ❌ **not replicated at all** | ❌ **not replicated at all** |
+| I4 callbacks | n/a — host-local | n/a |
+
+`JOIN_ACTOR_PSTOR` (0x0B) is the *actor's* pstor, not `se_object[id]`. A generic `se_object[id]`
+carrier does exist — [`xrr_item_se_data.h`](../../../src/xrGame/xrRazom/sync/xrr_item_se_data.h)
+— but it is wired only to **items** (`XrrItemSnapshot`, `PLAYER_INVENTORY`, PeerDb sidecar), never
+to world entities.
+
+## 5. Observed symptoms → root causes
+
+### S1 — Peer CTD when host places a psy-lamp — **CONFIRMED**
+
+Host `xray_riabk.log:7706-7708`:
+```
+[21:57:20.315] placeable_furniture: state=PLACING
+[21:57:20.659] [LSS] Spawning object [placeable_light_altar3052][placeable_light_altar][3052]
+```
+Peer `xray_riabk.log:47262-47290`:
+```
+[LSS] Spawning object [placeable_light_altar3052][placeable_light_altar][3052]
+! [LUA] bind_light_furniture.script:10: attempt to index a nil value
+FATAL ERROR … CScriptEngine::lua_pcall_failed
+… CPHScriptCondition::is_true → CPHCommander::update → CLevel::OnFrame
+```
+
+Root cause: `bind_light_furniture.script:10` is
+`if not hf_obj_manager.get_data(obj_id).is_on then` — an unguarded index of `se_load_var(…,
+"hf_data")`, which is **nil on the peer** because **I3 is not replicated**. The lamp itself
+arrived fine (it passes `xrr_is_world_object_se`), which is precisely what makes the binder run.
+
+Two crash sites, not one: `:102` in `placeable_light_wrapper:update` has the identical unguarded
+pattern and would fire on the next tick regardless.
+
+The mod is not wholly at fault — `create_object` calls `hf_obj_manager.set_data(obj.id, {})`
+before the binder can run, so on a single machine the invariant "data exists before binder" holds.
+Replication breaks the invariant, not the mod.
+
+### S2 — Mirrored lamp would be wrong even without the crash — **CONFIRMED (static)**
+
+Even with S1 guarded, `spawn_world_object`
+([`xrr_world_objects.cpp:225`](../../../src/xrGame/xrRazom/sync/xrr_world_objects.cpp:225)) mints
+the lamp from section + visual + transform. Because **I2 is not carried** and the section declares
+no engine light params (§2), the peer's lamp has zeroed light data — no bone, no range, no colour.
+
+Not yet observed in-game (the CTD pre-empts it). Static-only finding.
+
+### S3 — Crates only appear after a peer restart — **ROOT CAUSE CONFIRMED, mechanism partially verified**
+
+Crates are `CSE_ALifeInventoryBox`, which fails `xrr_is_world_object_se` (§3). They are therefore
+invisible to **both** the runtime broadcast and the join objects-auth. Nothing about a crate is
+live-replicated.
+
+They *do* pass `xrr_is_static_world_seed_se` — runtime mint, `flCanSave` true, not an
+item/creature/heli/group. So a **rejoin** ships them complete via the world seed, which is why a
+peer restart materialises them. Host `xray_riabk.log:7455` shows the seed carrying 1139 entries
+including `475 x inventory_box`; peer `:43112` shows `seed applied: 1139/1139 (present=0 taken=0
+bad=0) in 15 ms`.
+
+> ✅ **Verified 2026-08-08 23:19** (plan doc Gate 1). With the census cap raised 48→256 the full
+> 54-section manifest prints, and it contains `1 x placeable_countertop`, `1 x placeable_storage01`,
+> `1 x placeable_prop_med_case_1`. The latter two are `placeable_type = stash` →
+> `[placeable_storage01]:inv_backpack` → `S_INVBOX` → `CSE_ALifeInventoryBox`. So **the crate class
+> that fails `xrr_is_world_object_se` is carried by the seed**, which is the direct confirmation.
+> (At cap 48 these were among the 6 hidden sections — `xr_map<shared_str,…>` orders by interned
+> pointer, so what got cut was arbitrary.)
+
+> ⚠ **The observed symptom does not uniquely implicate the seed.** `build_gamma.ps1` copies the
+> host's entire `appdata\` over the peer's on every flatten (`/E` robocopy, `build_gamma.ps1:394-403`,
+> excluding only `xrrazom_lan_id.bin`) — **savedgames included**. So a peer that was re-flattened
+> starts from *the host's save*, which already contains the host's furniture. That reproduces
+> "crates appear after a peer restart" with no replication at all.
+>
+> What survives this confound is the **source** reading: crates fail `xrr_is_world_object_se`
+> (§3) and pass `xrr_is_static_world_seed_se` (§4). Those are verifiable statically and are what
+> the design rests on. The log corroboration below is *not* independent evidence — read it as
+> consistent-with, not proof-of.
+
+Previously read as corroboration, now known to be explainable by the save copy: the three
+pre-existing placeables (`placeable_countertop` 31746, `placeable_storage01` 32004,
+`placeable_prop_med_case_1` 32256) come online on **both** machines at the same ids (host
+`:6961-6963`, peer `:43535-43537`), and the peer's join auth reports
+`WorldObjectAuth: host=139 local_released=0 identity_links=94 spawned=0 skipped_unsafe=0`
+(peer `:46964`). Identical alife content — hence identical ids and a 94-way identity link — is
+exactly what a copied save produces.
+
+### S4 — Peer-placed furniture does not appear — **expected, not a defect**
+
+No peer→host placement intent exists. `create_object` runs peer-locally, minting a peer-local id
+the host never learns. Out of scope until host→peer is correct.
+
+## 6. Classification
+
+**General gap, not a mod patch.** Per `CLAUDE.md` triage:
+
+- I3 (`se_object` on world entities) is a *class* of mod behaviour. Any mod hanging `se_save_var`
+  state off a world object hits it. The generic carrier already exists for items and is documented
+  in its own header as "a GENERIC carrier … so any current/future mod key rides along with no
+  per-feature code".
+- I2 + I1-at-runtime is an *architectural* split: two channels model the same engine concept
+  ("host created a persistent world entity"), one complete but join-only, one lossy but
+  runtime-capable. That is the "two sources of truth" smell CLAUDE.md names, and the reason the
+  same object behaves differently depending on whether the peer was connected when it was placed.
+
+No per-mod patch is proposed. Explicitly **rejected**: nil-guarding `bind_light_furniture` as a
+band-aid — it hides S1 without addressing S2/S3 and leaves the next mod in the class to
+rediscover it. (User decision, 2026-08-08.)
+
+## 7. Open / unverified
+
+1. **Seed manifest** does not directly show `placeable_*` (histogram truncated at 48 sections).
+   Eligibility derived from source. → gate in plan doc.
+2. **Debris `flCanSave`.** `CPHDestroyable::GenSpawnReplace` (`PHDestroyable.cpp:53`) creates
+   debris via `F_entity_Create` and never clears `flCanSave`; `SetNotNeedSave()` is called on the
+   **source** object's skeleton, not the debris. If debris is `flCanSave`-true it is seed-eligible
+   *today*, meaning the join seed already ships debris and the objects-auth defers to it. This
+   decides the runtime ownership split and **must be settled before implementing** (plan doc §
+   Ownership).
+3. **Peer save provenance — resolved, and it is a test-validity hazard.** At observation time the
+   peer had an independent save (`player - autosave` 20:19, 1 084 958 B vs the host's 1 539 435 B).
+   That is **not a stable property**: `build_gamma.ps1:394-403` robocopies host `appdata\` → peer
+   `appdata\` with `/E` on every flatten, so logs *and* savedgames are overwritten. Verified
+   2026-08-08 23:13 — after a flatten both installs' `savedgames\` are byte-identical, and the
+   peer's `xray_riabk.log` reported `cwd="D:\Anomaly\bin"` (the host's path).
+   **Consequence: a freshly flattened peer starts from the host's world, so any test that asks
+   "did this reach the peer?" can false-pass.** See the plan doc's Gate 0.
+4. **Satellite binders** were not audited for the same unguarded `get_data(...)` pattern.
+   `bind_hf_base:is_pickupable` guards correctly (`if not data then return true end`);
+   `bind_hf_base:set_frozen` (`:118`) does **not**. Others unchecked.
+5. Whether `S_INVBOX` furniture should route through the container channel (which already owns
+   inventory-box *contents*) or the seed. → plan doc.

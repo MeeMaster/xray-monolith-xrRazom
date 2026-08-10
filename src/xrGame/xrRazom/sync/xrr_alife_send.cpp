@@ -14,6 +14,7 @@
 #include "xrr_relation_sync.h"     // xrr_send_npc_goodwill_on_online (crosshair parity)
 #include "xrr_wounded.h"           // wounded cleanup on local-actor death
 #include "xrr_npc_lock.h"          // xrr_npc_talkable_get/_forget (NPC_TALKABLE)
+#include "xrr_zone_state_sync.h"   // ZONE_STATE cache: spawn apply + release purge
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -263,6 +264,18 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
 
+    // Peer: pin an item the host declared static, here rather than from a
+    // deferred queue — this runs inside net_Spawn, so the shell is fixed before
+    // the physics world ever steps it. Anything later is a race with gravity.
+    if (!mgr->is_host())
+        xrr_apply_item_spawn_fixed(obj);
+
+    // Peer: a zone whose host state arrived before the peer had the object —
+    // the join bulk races the seed's world-create apply. Cheap: the cache is
+    // empty outside that window and the lookup is by id, before any cast.
+    if (!mgr->is_host())
+        XrrZoneStateSync::apply_pending(obj);
+
     if (!mgr->is_host()) return;
 
     // Player-dummy proxy came online on host — handled BEFORE the CActor bail
@@ -504,7 +517,9 @@ void xrr_on_alife_npc_offline(u16 id)
 // no channel — peers kept ghost copies squatting freed host IDs. Entries carry
 // the section as a fingerprint so a stale id can never kill an unrelated
 // successor object on the peer. List is session-scoped for join replay;
-// cleared with the destroyed-objects list (level change / session end).
+// cleared at session end and on a host save load (the loaded world's timeline
+// never saw these releases). Deliberately NOT cleared on level change —
+// transitions continue one timeline, so the tombstones stay valid.
 
 static xr_vector<std::pair<u16, xr_string>> s_released_statics;
 
@@ -756,6 +771,15 @@ void xrr_handle_static_released(XrrReader& rd)
     {
         const u16 id = rd.r_u16();
         XrrStrView section = rd.r_str();
+
+        // Before the presence test, not after: a seed fixture can be sitting in
+        // the retry queue exactly BECAUSE it has no local entity yet, and a
+        // release the host issues while it waits must cancel it. Otherwise the
+        // ghost sweep frees the id, the retry drain finds it free, and the
+        // deleted fixture is resurrected on the peer.
+        xrr::worldseed::forget_pending_retry(id);
+        xrr::worldseed::forget_pending_mutation(id);
+        XrrZoneStateSync::forget(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;   // already gone locally

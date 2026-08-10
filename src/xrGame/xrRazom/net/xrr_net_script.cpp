@@ -17,13 +17,13 @@
 #include "../sync/xrr_possession.h"       // xrr_intent_inflight (4b Cond_Move veto)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
-#include "../sync/xrr_mirror_map.h"  // host→local world-item id translation
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
 #include "../sync/xrr_send_to_peer.h"     // xrr_spawn_section_into_actor (arena loadout)
 #include "../sync/xrr_chat.h"             // co-op text chat send / input-open flag
 #include "../sync/xrr_rename_sync.h"      // mid-session rename request (PLAYER_NAME_CHANGE)
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
+#include "../sync/xrr_world_seed.h"       // xrr_mark_se_object_dirty (se_save_var wrap)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor (Phase 2)
 #include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
 #include "../sync/xrr_wounded.h"          // wounded flags + rescue kUSE intercept
@@ -416,6 +416,13 @@ static void lua_players_send_give_item(XrrPlayersFacade*, pcstr target_netid_str
                              static_cast<u16>(item_id));
 }
 
+static void lua_players_send_gift_section(XrrPlayersFacade*, pcstr target_netid_str,
+                                          pcstr section, float condition)
+{
+    M()->send_gift_section_to_peer(xrr_str_to_u64(target_netid_str),
+                                   section ? section : "", condition);
+}
+
 // Money transfer ("send money" inventory button). Clamps to the local actor's
 // balance, deducts and sends in one step; returns the amount actually sent
 // (0 = refused: broke, bad target, no session). Lua pre-clamps the entered
@@ -614,7 +621,8 @@ static void lua_players_send_load_level(XrrPlayersFacade*, pcstr netid_str, pcst
     // fresh actor with nothing to reconcile away — so the ADDITIVE transition
     // semantics are correct, and saying so stops the next reader having to
     // re-derive it from the default parameter.
-    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction, pd,
+    M()->send_load_level(id, level, lvid, gvid, x, y, z, faction,
+                         /*with_seed=*/true, pd,
                          XRR_LOAD_TRANSITION, pd ? pd->health : 1.f);
 }
 
@@ -951,6 +959,9 @@ static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { M()->rpc_interact(obj_id, type, state); }
 
+static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u8 state, pcstr args)
+{ M()->rpc_use_intent(verb ? verb : "", obj_id, state, args ? args : ""); }
+
 static void lua_world_send_door_state(XrrWorldFacade*, u16 obj_id, pcstr section)
 { M()->rpc_door_state(obj_id, section ? section : ""); }
 
@@ -972,39 +983,6 @@ static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, 
 // no container analogue of the ground feel-deny; this is it).
 static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
 { return xrr_intent_inflight(static_cast<u16>(local_id)); }
-
-// Peer: spawn a dynamic anomaly zone AT the host's id (proto 64). Lua has no
-// requested-id spawn path — alife():xrr_create_direct's 5th argument is the
-// PARENT — so the adopt has to happen here. Returns the local id, or 0 on
-// failure. A failed probe falls back to a fresh mint that carries no
-// identity, exactly like every other adopting channel.
-static u32 lua_world_spawn_dyn_anomaly(XrrWorldFacade*, pcstr section,
-                                       float x, float y, float z,
-                                       u32 lvid, u32 gvid, u32 host_id)
-{
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife || !section || !*section) return 0;
-
-    const u16 adopt = xrr_adopt_host_id(host_id, section);
-    Fvector pos; pos.set(x, y, z);
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid,
-                                         static_cast<GameGraph::_GRAPH_ID>(gvid),
-                                         u16(-1), true, adopt);
-    if (!se) return 0;
-
-    // A peer-side dynamic anomaly is a MIRROR of a host zone, so it takes the
-    // mirror teardown rule every other mirror class already follows: never
-    // serialized (xrr_mirror_spawn.cpp:170, xrr_peer_proxy.cpp:534). The join
-    // bulk re-delivers the full set on every world entry
-    // (XrrJoinSync::anomaly_zones, behind the load-screen hold), so nothing is
-    // lost by not persisting it — and persisting it was the whole defect:
-    // a saved zone rode the peer's autosave into the next world and squatted
-    // an id the host had meanwhile freed and re-minted.
-    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-
-    return se->ID;
-}
 
 static void lua_world_send_time_changed(XrrWorldFacade*)
 { M()->rpc_time_changed(); }
@@ -1041,6 +1019,12 @@ static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
 // channel (level-static explosives stay excluded). Called before the mine onlines.
 static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 { xrr_mark_planted_explosive(static_cast<u16>(id)); }
+
+// Host: the se_save_var wrap's one call — this id's Lua-side per-object store
+// changed. Self-gates off-session and on peers; the coalesced flush and the
+// change gate live in the seed channel that owns the store rider.
+static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
+{ xrr_mark_se_object_dirty(static_cast<u16>(id)); }
 
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
@@ -1136,6 +1120,21 @@ static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
 // in the built-in table in xrr_info_filter.cpp, not here.
 static void lua_net_block_info_portion(XrrNetManager*, pcstr name)
 { xrr::infofilter::block(name); }
+
+// Peer-session ownership gate on the two global teardown verbs. _G.alife_release
+// routes an in-session release through xrr_release_entity, so this thunk — not
+// alife():release — is the door most script code actually reaches.
+static void lua_gated_force_destroy_object(u16 id)
+{
+    if (xrr_peer_release_blocked(id, "xrr_force_destroy_object")) return;
+    xrr_force_destroy_object(id);
+}
+
+static void lua_gated_release_entity(u16 id)
+{
+    if (xrr_peer_release_blocked(id, "xrr_release_entity")) return;
+    xrr_release_entity(id);
+}
 
 // ═══════════════════════════════════════════════════════════════════════
 
@@ -1255,6 +1254,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SetPeerVarOf",                 &lua_players_set_peer_var_of)
             .def("GetPeerVarOf",                 &lua_players_get_peer_var_of)
             .def("SendGiveItem",                 &lua_players_send_give_item)
+            .def("SendGiftSection",              &lua_players_send_gift_section)
             .def("SendMoneyTransfer",            &lua_players_send_money)
             // NPC-reaction (xr_meet) peer posture queries (xrr_patch_meet)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)
@@ -1302,12 +1302,12 @@ void XrrNetManager::script_register(lua_State* L)
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")
             .def("SendInteract",             &lua_world_send_interact)
+            .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendDoorState",            &lua_world_send_door_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
-            .def("SpawnDynAnomaly",          &lua_world_spawn_dyn_anomaly)
             .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendHudTimer",             &lua_world_send_hud_timer)
@@ -1324,6 +1324,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendMineSync",             &lua_world_send_mine_sync)
             .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
             .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
+            .def("MarkSeObjectDirty",        &lua_world_mark_se_dirty)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
             .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin)
             .def("SendMutantLootRequest",    &lua_world_send_mutant_loot_request)
@@ -1336,8 +1337,12 @@ void XrrNetManager::script_register(lua_State* L)
         def("XrrMirrors", &lua_XrrMirrors),
         def("XrrAlife",   &lua_XrrAlife),
         def("XrrWorld",   &lua_XrrWorld),
-        def("xrr_force_destroy_object",       static_cast<void(*)(u16)>(&xrr_force_destroy_object)),
-        def("xrr_release_entity",             &xrr_release_entity),
+        // Gated by the peer-session ownership rule; xrr_release_direct is the
+        // ungated alias for peer-local entities the host never knew about.
+        def("xrr_force_destroy_object",       &lua_gated_force_destroy_object),
+        def("xrr_release_entity",             &lua_gated_release_entity),
+        def("xrr_release_direct",             &xrr_release_entity),
+        def("xrr_is_host_owned",              &xrr_is_host_owned_entity),
         def("xrr_set_news_sound",             &xrr_set_news_sound),
         def("xrr_pending_npc_lock_host_id",   &xrr_pending_npc_lock_host_id),
         def("xrr_spawn_actor_item",           &xrr_spawn_section_into_actor)

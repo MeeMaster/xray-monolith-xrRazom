@@ -23,6 +23,14 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// True while an xrRazom-driven release of this id is still tearing down (this
+// frame or the last). An online release goes out as GE_DESTROY, which frees the
+// server entity immediately but destroys the CObject a frame later; vanilla's
+// alife_storage_manager.server_entity_on_unregister nils se_object[id] with the
+// SE, so any binder that reads id-keyed mdata in that window indexes nil.
+// Only ever true for ids xrRazom itself released, so solo is untouched.
+bool xrr_release_in_flight(u16 id);
+
 // Called from CLevel::net_Stop right after remove_objects() has destroyed every
 // live CObject. Drops the mirror + player-dummy id registrations — deferred to
 // this point because the two predicates above must keep gating UpdateCL/
@@ -581,6 +589,24 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
+// True on a connected peer inside an active session: zone state is
+// host-authoritative there, so the local CCustomZone machine must not GENERATE
+// GE_ZONE_STATE_CHANGE — the vanilla-MP-client condition, which Anomaly loses
+// because both machines run a local server (OnServer() is true on each). The
+// machine itself keeps running: its timers, feel_touch tracking and the
+// subclass side effects hung on its suppressed attempts are what make the
+// replicated state land complete. False on host / solo.
+bool xrr_zone_state_is_remote();
+
+// Called from CCustomZone::OnStateSwitch after m_eZoneState is assigned — the
+// single point where zone state actually lands, whichever source produced it
+// (the zone's own machine, a script's enable_anomaly, the on/off timer), and
+// after the event queue drain, so the broadcast order is the applied order.
+// On a host with peers, broadcasts ZONE_STATE {id, state, section crc} when the
+// state really changed; identical re-applies (mods re-assert aggressively) cost
+// no wire. No-op on peer / solo / peerless host.
+void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state);
+
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
 // taken: fired by Process_event_ownership BEFORE it writes the new parent, so
@@ -994,6 +1020,36 @@ u16 xrr_lease_draw();
 bool xrr_client_alife_create_blocked(const char* what);
 void xrr_set_client_alife_create_gate(bool armed);
 void xrr_set_client_alife_create_bypass(bool allow);
+
+// Peer-side release/destroy gate (sync/xrr_entity_release.cpp) — the create
+// gate's ownership rule on the teardown side. During a peer session a
+// Lua-facing release/destroy of a host-owned entity is a logged no-op; the
+// host's own teardown comes back as ENTITY_RELEASED / STATIC_RELEASED.
+//
+// Owned by the host when:
+//   ID_Parent == 0        no  — the peer's own inventory, exactly as on create
+//   ID_Parent != 0xFFFF   yes — inside something that is not the peer's actor
+//   ID_Parent == 0xFFFF   only if the host voiced this entity here: seed cargo,
+//                         a mirror creature, or a peer avatar
+// Parentage alone cannot answer the third case. A parentless entity is just as
+// often this machine's own — a leftover in the peer's save that the host
+// cleaned up in an earlier session — and the one-shot scripts that clean those
+// up mark themselves done whether or not the release took, so blocking one
+// strands the entity permanently.
+//
+// Gate the luabind THUNKS, never the C++ symbols: xrr_release_entity's engine
+// callers are host-directed applies (mirror teardown, ENTITY_RELEASED,
+// STATIC_RELEASED) that must always run. Ungated Lua alias for peer-local
+// entities the host never knew about: xrr_release_direct(id).
+// No arming flag — unlike create there is no Lua load-order to wait for.
+bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what);
+bool xrr_peer_release_blocked(u16 id, const char* what);
+
+// The same rule, silent, by id. For the two Lua sites that must decide BEFORE
+// they touch local bookkeeping (_G.alife_release's alife_record, the
+// safe_release_manager queue, whose offline-switch arm destroys a mirror before
+// any release verb runs). Lua name: xrr_is_host_owned(id).
+bool xrr_is_host_owned_entity(u16 id);
 
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device

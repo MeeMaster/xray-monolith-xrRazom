@@ -619,7 +619,11 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     // runtime fixup (:694) nor the deferred-online one (:176-178) — its physics
     // shell would keep the pose it had inside its old parent.
     if (to_world)
-        xrr_queue_world_item_fixup(local_id, *world_pos);
+    {
+        // Death settlement places the item, it does not pose it: identity is
+        // what this path has always effectively applied.
+        xrr_queue_world_item_fixup(local_id, *world_pos, Fvector{0.f, 0.f, 0.f});
+    }
 
     // Duty 6 (the N→N mirror_map row) died with the map in Wave 4 — nothing here
     // needs it.

@@ -58,10 +58,22 @@ function apply()
         safe_release_manager.release = function(se_obj)
             if not se_obj then return end
             local ok, sec = pcall(function() return se_obj:section_name() end)
-            pending[se_obj.id] = ok and sec or "?"
+            sec = ok and sec or "?"
+
+            -- The ownership rule has to be applied HERE, not at the release
+            -- verb: the drain's online arm force-switches the entity offline
+            -- (stickily) before any release runs, so a host-owned id that got
+            -- into the queue is already destroyed locally by the time the
+            -- release gate would see it.
+            if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+                printf("[xrRazom][srm] refused host-owned id=%s sec=%s parent=%s",
+                       tostring(se_obj.id), tostring(sec), tostring(se_obj.parent_id))
+                return
+            end
+
+            pending[se_obj.id] = sec
             printf("[xrRazom][srm] queued id=%s sec=%s online=%s",
-                   tostring(se_obj.id), tostring(pending[se_obj.id]),
-                   tostring(se_obj.online))
+                   tostring(se_obj.id), tostring(sec), tostring(se_obj.online))
         end
 
         safe_release_manager.execute_destroy_callback = function()
@@ -637,7 +649,6 @@ function apply()
     end
 
     -- Anomaly fields: host manages dynamic anomalies.
-    bind_anomaly_field.save_state         = function(m) m.dyn_anomalies = {} end
     bind_anomaly_field.load_state         = NOP
     bind_anomaly_field.dyn_anomalies_refresh = NOP
     bind_anomaly_field.dyn_anomalies_suffle  = NOP
@@ -979,10 +990,25 @@ function apply()
         end
     end)
 
-    -- Cancel vanilla's local alife_release of the host-owned box (CSE free under
-    -- a live CObject — a known crash class); the host runs the real teardown.
+    -- Cancel vanilla's local alife_release of the host-owned box (CSE free
+    -- under a live CObject — a known crash class) and ask the host instead:
+    -- pack-up is the pickup class of the use-intent seam (host releases the
+    -- box and gifts the container item back; the peer's copy dies on
+    -- ENTITY_RELEASED). Contents policy is EMPTY-FIRST: item transfers ride
+    -- the routed container rails on their own clock, so a pack-up racing its
+    -- own in-flight takes could release the box mid-transfer — a non-empty
+    -- box is refused here and re-checked host-side.
     RegisterScriptCallback("actor_on_stash_remove", function(data)
-        if data then data.cancel = true end
+        if not data then return end
+        data.cancel = true
+        local id = data.stash_id
+        local box = id and level.object_by_id(id)
+        if not box then return end
+        if not box:is_inv_box_empty() then
+            actor_menu.set_msg(1, "Empty the stash before packing it up.", 4)
+            return
+        end
+        xrr_use_intent.request{ verb = "xrr:stash_pickup", obj_id = id, state = true }
     end)
 
     if item_tent then

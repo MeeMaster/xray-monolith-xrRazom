@@ -18,6 +18,7 @@
 #include "breakableobject.h"
 #include "GamePersistent.h"
 #include "../../script_game_object.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom
 
 #define WIND_RADIUS (4*Radius())	//расстояние до актера, когда появляется ветер 
 #define FASTMODE_DISTANCE (100.f)	//distance to camera from sphere, when zone switches to fast update sequence
@@ -1292,6 +1293,8 @@ void CCustomZone::OnEvent(NET_Packet& P, u16 type)
 
 void CCustomZone::OnStateSwitch(EZoneState new_state)
 {
+	const EZoneState old_state = m_eZoneState;	// xrRazom
+
 	if (new_state == eZoneStateDisabled)
 		Disable();
 	else
@@ -1305,11 +1308,18 @@ void CCustomZone::OnStateSwitch(EZoneState new_state)
 
 	m_eZoneState = new_state;
 	m_iPreviousStateTime = m_iStateTime = 0;
+
+	xrr_on_zone_state_switch(this, u8(old_state), u8(new_state));	// xrRazom
 };
 
 void CCustomZone::SwitchZoneState(EZoneState new_state)
 {
-	if (OnServer())
+	// xrRazom: on a peer the host owns zone state, so this machine generates
+	// nothing and follows the replicated stream instead — the vanilla MP client
+	// condition, which OnServer() alone no longer expresses (both machines run
+	// their own local server). The timer reset below still runs: that is exactly
+	// what a vanilla client executes.
+	if (OnServer() && !xrr_zone_state_is_remote())
 	{
 		// !!! Just single entry for given state !!!
 		NET_Packet P;
@@ -1519,6 +1529,13 @@ void CCustomZone::PlayAwakingParticles()
 
 void CCustomZone::UpdateOnOffState()
 {
+	// xrRazom: unlike every other transition source this one bypasses
+	// SwitchZoneState — GoEnabledState/GoDisabledState generate the event
+	// unconditionally — and its phase comes from this machine's own m_StartTime,
+	// so a peer would fight the host from a different phase. The host's timer
+	// drives both through ZONE_STATE.
+	if (xrr_zone_state_is_remote()) return;
+
 	if (!m_zone_flags.test(eUseOnOffTime)) return;
 
 	bool dest_state;

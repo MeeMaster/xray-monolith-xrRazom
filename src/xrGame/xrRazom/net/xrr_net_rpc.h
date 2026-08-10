@@ -51,7 +51,7 @@ enum class XrrMsgType : u8
     // stage 6 commit 3, which retired this channel's own lossier item encoding
     // (merged ammo u16, no remaining_uses, no gl_grenades).
     JOIN_WORLD_ITEMS       = 0x12,
-    JOIN_OBJECTS_AUTH      = 0x13,  // host → joining peer: full non-item world-object set (see note below)
+    XRR_RETIRED_0x13       = 0x13,
     JOIN_DESTROYED_OBJECTS = 0x14,  // host → joining peer: bulk of already-destroyed object IDs
     JOIN_PHYS_OBJECTS      = 0x15,  // host → joining peer: displaced physics objects bulk (reliable)
     JOIN_ARTIFACT_PATHS    = 0x16,  // host → joining peer: bulk path/force data for wild artifacts
@@ -84,7 +84,7 @@ enum class XrrMsgType : u8
     WEATHER_SYNC           = 0x1F,
     EMISSION               = 0x20,
     EMISSION_SYNC_WITH     = 0x21,
-    ANOMALY_ZONES_SYNC     = 0x22,  // host → peer(s): anomaly zone layers + dynamic anomaly states
+    ANOMALY_ZONES_SYNC     = 0x22,  // host → peer(s): anomaly zone layers (state = ZONE_STATE)
 
     // --- Tasks & quests ---
     TASK_UPDATE            = 0x23,
@@ -319,9 +319,11 @@ enum class XrrMsgType : u8
     // CSE_ALifeItem or CSE_ALifeCreatureAbstract).  Parallel to the WORLD_ITEM
     // channel; shares the id resolver in xrr_mirror_map
     // so physics sync / telekinesis / artifact sync all resolve non-item mirrors
-    // transparently.  JOIN_OBJECTS_AUTH carries the chunked join-bulk reconciliation
-    // for this channel (each packet: u16 count, count × {u16 id, str section};
-    // count == 0 terminates — mirrors JOIN_PHYS_OBJECTS chunking).
+    // transparently.  Runtime-only: this channel has no join half. Its 0x13 bulk
+    // was retired once the world seed proved the better owner for everything
+    // persistent — the seed carries full CSE state and real level vertices, where
+    // the auth bulk minted vertex-less mirrors that outranked it. Debris is what
+    // is left here, and a joiner simply does not get debris that predates it.
     // Payload (SPAWN): u32 host_id, str section, str visual,
     //                  f32 px,py,pz, f32 qx,qy,qz,qw, u32 lvid, u16 gvid.
     // Payload (REMOVE): u32 host_id.
@@ -1142,11 +1144,69 @@ enum class XrrMsgType : u8
     //   produce (mod-seeded stashes / anomaly zones / cars / level changers —
     //   the client-create gate refuses the seeder scripts). Peer stashes the
     //   chunks and applies them into its own a-life registry at world-create,
-    //   right after the id-lease apply. Chunk: u16 count (0xFFFF = per-burst
-    //   reset marker) + count × { u16 id, u16 spawn_len + Spawn_Write blob,
-    //   u16 update_len + UPDATE_Write blob }. Design:
-    //   docs/plans/xrr_static_world_seed.md.
+    //   right after the id-lease apply.
+    //   Chunk: u16 count + count × entry, where the count field doubles as a
+    //   marker: 0xFFFF = per-burst reset, 0xFFFE = RUNTIME DELTA — one fixture
+    //   the host created mid-session, applied on arrival instead of stashed
+    //   (stashed anyway if the peer has no world yet, i.e. mid-join). Sent to
+    //   joining peers too, so it bypasses send_rpc_all's is_ready filter.
+    //   Entry: { u16 id, u16 spawn_len + Spawn_Write blob,
+    //            u16 update_len + UPDATE_Write blob,
+    //            u8 has_se_blob [+ u16 len + bytes] }.
+    //   The trailing se_object blob carries the Lua-side per-object state
+    //   (se_save_var keys) the engine packets cannot see.
+    //   spawn_len == 0 marks a BLOB-ONLY entry (update_len 0 too): no entity to
+    //   create, just se_object state for an id the peer's own world build
+    //   produced — an all.spawn static a mod hung state on. A real entry always
+    //   carries an M_SPAWN packet, so the zero is unambiguous.
+    //   0xFFFD = se_object MUTATION batch — the same store changing AFTER
+    //   creation, which the one-shot blob rider cannot voice. Payload:
+    //   u16 count, then count × { u16 id, sz section, blob field }; no CSE
+    //   packets. Apply is REPLACE (se_object[id] nil'd first), so a key the
+    //   host deleted dies on the peer; has_se_blob == 0 means the host's table
+    //   is now empty. Section is the recycled-id fingerprint for the peer's
+    //   pending queue. Sharing this slot's reliable ordered stream is the
+    //   point: a mutation can never overtake the creation it mutates.
+    //   Design: docs/plans/xrr_static_world_seed.md + xrr_runtime_world_seed.md
+    //   + xrr_se_object_mutation.md.
     JOIN_WORLD_SEED       = 0xB1,
+
+    // WORLD_USE_INTENT — peer → host, reliable, NEVER relayed. "I used world
+    //   object X, run the world-half consequences." One envelope for every
+    //   use-verb: the verb is a namespaced string ("hf:workshop_stash",
+    //   "modname:verb") resolved against the host-side observer registry in
+    //   xrr_use_intent.script — no central verb table; a verb exists once a
+    //   patch registers it, and an unknown verb (mod absent host-side) is
+    //   dropped loudly naming the verb. The reader resolves the sender
+    //   connection → peer netid and hands it to the handler. There is NO
+    //   response message — consequences land in replicated state (se_object
+    //   mutation voice, online delta, ENTITY_RELEASED, container snapshot)
+    //   and the requester polls its own local copy. Whether the fixture must
+    //   be online is a per-verb concern, not checked at dispatch.
+    //   Design: docs/plans/xrr_peer_use_intent_seam.md.
+    //   Payload: str verb, u32 obj_id, u8 state, str args ("" for most
+    //   verbs; args encoding is owned by the registering patch).
+    WORLD_USE_INTENT      = 0xB2,
+
+    // ZONE_STATE — host → peers, reliable. Every machine used to run its own
+    //   CCustomZone state machine, so co-located players saw the same anomaly
+    //   fire at different times and a mod's zone toggle never left the machine
+    //   that ran it. Vanilla MP already solved this: state is GENERATED only
+    //   under OnServer() (CustomZone.cpp SwitchZoneState) and ASSIGNED only in
+    //   OnStateSwitch, reached through OnEvent(GE_ZONE_STATE_CHANGE) — a client's
+    //   own machine keeps running but changes nothing. Both Anomaly machines run
+    //   a local server, so xrr_zone_state_is_remote() re-imposes the client half
+    //   on a peer and this message carries the stream the vanilla relay carried.
+    //   Applied through that same OnEvent door: no Lua in the path.
+    //   Carries the whole EZoneState (0..4, CustomZone.h), not an enabled bit —
+    //   enabled-ness is derived, and full state makes blowouts coincide instead
+    //   of converging a cycle later. section_crc is the recycled-id fingerprint
+    //   for the peer's cache of states that arrive before their zone spawns.
+    //   Join bulk and runtime delta share one shape (the bulk is JoinBulkChunker's
+    //   [count][entries] framing), so one reader parses both. Peers never send it.
+    //   Payload: u16 n, then n × { u16 id, u8 state, u32 section_crc }.
+    //   Design: docs/plans/xrr_dyn_anomaly_seed_migration.md §12.
+    ZONE_STATE            = 0xB3,
 };
 
 // Reason byte for ITEM_REMOVE.
@@ -1407,14 +1467,22 @@ public:
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
 
-    // Outbound helpers — called from XrrNetManager RPC methods
-    static void send_reliable(HSteamNetConnection conn, XrrMsgType type,
+    // Outbound helpers — called from XrrNetManager RPC methods.
+    // The reliable pair returns whether GNS accepted the message. A failed
+    // reliable send is a DROP, not a retry, so an edge-triggered sender (one
+    // that records "peers have this now" and then stays quiet) must be able to
+    // re-arm instead of trusting its own bookkeeping. Callers that have nothing
+    // to re-arm ignore the result, as they always have.
+    static bool send_reliable(HSteamNetConnection conn, XrrMsgType type,
                               const xr_vector<u8>& payload);
     // Unreliable single-connection send — per-peer counterpart to send_reliable,
     // used by the per-peer AI bulk broadcast.
     static void send_unreliable(HSteamNetConnection conn, XrrMsgType type,
                                 const xr_vector<u8>& payload);
-    static void broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
+    // False if ANY recipient's send failed — a partial fanout is a failure for
+    // re-arming purposes, and re-sending to a peer that already got it is a
+    // no-op for every idempotent channel.
+    static bool broadcast_reliable(const xr_vector<HSteamNetConnection>& peers,
                                    XrrMsgType type, const xr_vector<u8>& payload);
     static void broadcast_unreliable(const xr_vector<HSteamNetConnection>& peers,
                                      XrrMsgType type, const xr_vector<u8>& payload);

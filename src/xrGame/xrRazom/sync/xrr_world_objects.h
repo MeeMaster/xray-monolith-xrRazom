@@ -34,14 +34,9 @@ void xrr_on_world_object_destroy(u16 object_id);
 // transition is authoritative for peer — peer releases its mirror).
 void xrr_on_world_object_offline(u16 object_id);
 
-// Host-side: chunked snapshot of every host-side non-item world object.
-// Reuses XRR_BULK_CHUNK_BYTES.  Last chunk has count == 0 as terminator.
-void xrr_send_join_objects_auth(HSteamNetConnection conn, u64 netid);
-
 // Peer-side handlers (dispatched from xrr_rpc_alife.cpp).
 void xrr_handle_world_object_spawn (XrrReader& rd);
 void xrr_handle_world_object_remove(XrrReader& rd);
-void xrr_handle_join_objects_auth  (XrrReader& rd);
 
 // Per-frame tick — drains the deferred transform fixup queue.  Called from
 // xrr_world_items_update so we don't need a second per-tick wiring site.

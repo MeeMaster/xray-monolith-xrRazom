@@ -288,6 +288,14 @@ _G.alife_release = function(se_obj, msg)
         se_obj:remove_squad()
         return true
     else
+        -- Peer: a release the ownership gate will refuse must not first
+        -- unregister a live entity from the script-side registry.
+        if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+            printf("[xrRazom] alife_release refused: host-owned id=%s sec=%s parent=%s",
+                   tostring(se_obj.id), tostring(se_obj:section_name()),
+                   tostring(se_obj.parent_id))
+            return false
+        end
         alife_record(se_obj, false)
         -- Items / props: raw alife():release() frees the CSE and its id synchronously while the
         -- client CObject is still only *queued* for async destroy. The orphan's later net_Destroy

@@ -11,6 +11,7 @@
 #include "xrr_achievement_sync.h"
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
+#include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
@@ -35,6 +36,7 @@
 #include "ai/trader/ai_trader.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
+#include "../../CustomZone.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 #include <cstring>
@@ -533,7 +535,7 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         total, c.chunks(), netid);
 }
 
-// ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
+// ── Anomaly zones (zone layers) ─────────────────────────────────────────────
 
 void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
@@ -544,27 +546,21 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // Flat table layout:
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
-    // then: dyn_count
-    // then per dyn:   host_id (number), section (string),
-    //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
     int idx = 1;
 
     lua_rawgeti(L, -1, idx++);
     const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    // Chunked emit. The message carries two sections — [zone_count][zones]
-    // [dyn_count][dyns] — and the receiver applies each entry independently,
-    // so we ship zone-only chunks ([n][zones][0]) followed by dyn-only chunks
-    // ([0][n][dyns]); every chunk is a complete, well-formed message.
+    // Chunked emit; the receiver applies each entry independently, so every
+    // chunk is a complete, well-formed message.
     XrrWriter w;
     u16 chunk_cnt = 0;
-    u32 zone_chunks = 0, dyn_chunks = 0;
+    u32 zone_chunks = 0;
 
     auto begin_zone_chunk = [&]() { w.buf.clear(); w.w_u16(0); chunk_cnt = 0; };
     auto flush_zone_chunk = [&]() {
         std::memcpy(w.buf.data(), &chunk_cnt, 2);
-        w.w_u16(0);   // dyn_count = 0 in zone-only chunks
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
         ++zone_chunks;
     };
@@ -592,54 +588,10 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     if (chunk_cnt > 0)
         flush_zone_chunk();
 
-    lua_rawgeti(L, -1, idx++);
-    const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
-    lua_pop(L, 1);
-
-    auto begin_dyn_chunk = [&]() {
-        w.buf.clear();
-        w.w_u16(0);   // zone_count = 0 in dyn-only chunks
-        w.w_u16(0);   // dyn count placeholder
-        chunk_cnt = 0;
-    };
-    auto flush_dyn_chunk = [&]() {
-        std::memcpy(w.buf.data() + 2, &chunk_cnt, 2);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-        ++dyn_chunks;
-    };
-
-    begin_dyn_chunk();
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-        {
-            flush_dyn_chunk();
-            begin_dyn_chunk();
-        }
-
-        // Shared id (proto 64) — leads each dyn entry, mirroring the collector.
-        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const char* section = lua_tostring(L, -1);
-        w.w_str(section ? section : "");
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
-        ++chunk_cnt;
-    }
-    if (chunk_cnt > 0)
-        flush_dyn_chunk();
-
     lua_pop(L, 1);  // result table
 
-    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks), %d dyn (%u chunks) -> peer %llu",
-        zone_count, zone_chunks, dyn_count, dyn_chunks, netid);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks) -> peer %llu",
+        zone_count, zone_chunks, netid);
 }
 
 // ── Containers ───────────────────────────────────────────────────────────────
@@ -713,13 +665,6 @@ void world_items(HSteamNetConnection conn, u64 netid)
 void explosives_auth(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_explosives_auth(conn, netid);
-}
-
-// ── World objects (non-item dynamic visuals) auth ──────────────────────────
-
-void world_objects_auth(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_objects_auth(conn, netid);
 }
 
 // ── Helicopters (host-only / warfare runtime spawns) ────────────────────────
@@ -833,6 +778,40 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
     const u32 total = c.finish();
     if (total == 0) return;
     Msg("[xrRazom] SyncJoinTorridZones: %u zones (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
+}
+
+// ── Zone state (whole CCustomZone family, host-authoritative) ───────────────
+
+// Zones never switch offline (CSE_ALifeSpaceRestrictor::can_switch_offline is
+// false), so the level's online zone set is the whole set and this walk is a
+// complete snapshot. Deliberately wider than the anomaly family: a map-placed
+// static a mod has toggled arrives on the peer for free.
+void zone_states(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    JoinBulkChunker c(conn, XrrMsgType::ZONE_STATE);
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        CCustomZone* cz = smart_cast<CCustomZone*>(obj);
+        if (!cz) continue;
+
+        c.next_entry();
+        c.w.w_u16(static_cast<u16>(obj->ID()));
+        c.w.w_u8(static_cast<u8>(cz->ZoneState()));
+        c.w.w_u32(XrrZoneStateSync::section_crc(obj->cNameSect().c_str()));
+    }
+
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom][zonestate] join bulk: %u zones (%u chunks) -> peer %llu",
         total, c.chunks(), netid);
 }
 

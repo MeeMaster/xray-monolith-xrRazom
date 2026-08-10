@@ -36,6 +36,7 @@
 void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
                                     u32 lvid, u32 gvid,
                                     float x, float y, float z, pcstr faction,
+                                    bool with_seed,
                                     PeerPlayerData* pd,
                                     u8 kind,
                                     float health)
@@ -141,10 +142,12 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     }
 
     // World seed: buffered ahead of LOAD_LEVEL on the same reliable stream so
-    // the peer's world-create seam has the full set when it builds. Same
-    // DETACH rule as the lease above — a detach is sent from the world the
-    // host is discarding, whose registry is the wrong one to walk.
-    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
+    // the peer's world-create seam has the full set when it builds. The caller
+    // decides: only a peer building a fresh world needs it — a cross-level
+    // transition's autosave already persists every entry, and a DETACH is sent
+    // from the world the host is discarding, whose registry is the wrong one
+    // to walk (docs/plans/xrr_seed_transition_skip.md).
+    if (with_seed)
         for (const auto& p : m_players.peers())
             if (p.netid == peer_netid)
             {
@@ -154,9 +157,9 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
 
     send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
     static const char* kKind[] = { "transition", "save-load", "save-load detach" };
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s",
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s seed=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?");
+        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?", with_seed ? 1 : 0);
     if (pd)
         Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),

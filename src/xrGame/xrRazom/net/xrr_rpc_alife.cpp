@@ -345,8 +345,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::WORLD_OBJECT_REMOVE:
         xrr_handle_world_object_remove(rd);
         return true;
-    case XrrMsgType::JOIN_OBJECTS_AUTH:
-        xrr_handle_join_objects_auth(rd);
         return true;
     case XrrMsgType::JOIN_ARTIFACT_PATHS:
     {
