@@ -988,23 +988,38 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             // Ruck()/Slot()/Belt() — each firing xrr_on_actor_item_place_changed
             // → MUTATE(SLOT|PLACE) (Inventory.cpp:443/484/548) — and only then
             // calls m_pOwner->OnItemTake, which is where the ADD that registers
-            // the item is sent. So a SLOT|PLACE-only mutate for an unknown id is
-            // never drift: the ADD is one message behind it on the same reliable
-            // stream and carries slot + place itself, so dropping this loses
-            // nothing at all.
-            if (0 == (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
+            // the item is sent. So a mutate for an unknown id is never drift
+            // when every field it carries is one the ADD one message behind it
+            // states itself: SLOT and PLACE (its own trailing bytes) and SE_DATA
+            // (snap.se_data_blob, the ADD case above). Dropping those loses
+            // nothing at all — every OTHER field is a real disagreement about
+            // which items exist, and falls through to the detector below.
+            if (0 == (mask & ~u16(INV_F_SLOT | INV_F_PLACE | INV_F_SE_DATA)))
                 return;
 
+            // The detector is a host-side CACHE-MISS report, not a repair of the
+            // peer: PeerDb mirrors state the peer owns, so the authority restates
+            // it wholesale. Rate-limited against a burst, and the suppressed
+            // count is carried into the next line — without it a steady stream
+            // and a single event read identically.
             static std::unordered_map<HSteamNetConnection, u32> s_last_recover_ms;
+            static std::unordered_map<HSteamNetConnection, u32> s_suppressed;
             const u32 now = Device.dwTimeGlobal;
             u32& last = s_last_recover_ms[sender];
+            u32& hidden = s_suppressed[sender];
             if (last == 0 || (now - last) >= 5000)
             {
                 last = now;
                 mgr->send_rpc_to_conn(sender, XrrMsgType::REQUEST_INVENTORY, xr_vector<u8>{});
-                Msg("[xrRazom][INV] MUTATE for unknown pid=%u from '%s' — REQUEST_INVENTORY (drift recovery)",
-                    pid, nick.c_str());
+                // The mask names the channel that raised it — the field set is
+                // what tells a benign acquisition window from a real hole.
+                Msg("[xrRazom][INV] MUTATE for unknown pid=%u mask=0x%03X from '%s' — "
+                    "REQUEST_INVENTORY (drift recovery, %u suppressed since the last)",
+                    pid, u32(mask), nick.c_str(), hidden);
+                hidden = 0;
             }
+            else
+                ++hidden;
             return;
         }
 
