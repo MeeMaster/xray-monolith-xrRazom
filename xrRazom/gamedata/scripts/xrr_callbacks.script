@@ -47,6 +47,10 @@ local function actor_on_first_update()
     RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
 
+    -- [HOOK 1b-currency-late] The currency sites that have to wrap outside every
+    -- on_game_start monkey-patch — see xrr_patch_currency.apply_late.
+    xrr_patch_currency.apply_late()
+
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()

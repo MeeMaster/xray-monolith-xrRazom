@@ -20,6 +20,13 @@ local function restamp(wnd)
 	if wnd then wnd:SetText(rebrand(wnd:GetText())) end
 end
 
+-- For free-form prose (item descriptions), where a bare " RU" would also eat
+-- the start of a capitalised word. Only a unit trailing a number is money.
+local function rebrand_amount(s)
+	if type(s) ~= "string" then return s end
+	return (s:gsub("(%d) RU%f[%A]", "%1 " .. xrr_currency.suffix()))
+end
+
 ----------------------------------------------------------------------------
 -- In-game screens (applied on game start)
 ----------------------------------------------------------------------------
@@ -97,6 +104,28 @@ function apply()
 		if inventory_upgrades.question_repair_item then
 			local _orig = inventory_upgrades.question_repair_item
 			inventory_upgrades.question_repair_item = function(...) return rebrand(_orig(...)) end
+		end
+	end
+end
+
+----------------------------------------------------------------------------
+-- Sites that must wrap outside every on_game_start patch
+----------------------------------------------------------------------------
+local _applied_late = false
+
+-- ui_item.build_desc_header is a wrap chain: several mods take the module field
+-- at on_game_start and append their own lines, one of them a "<cost> RU" header.
+-- To rebrand what the whole chain produced we have to be the outermost layer,
+-- and on_game_start is dispatched in script-filename order, which puts xrr_*
+-- ahead of the zz_* that install those wraps. Hence a separate, later entry.
+function apply_late()
+	if _applied_late then return end
+	_applied_late = true
+
+	if ui_item and ui_item.build_desc_header then
+		local _build_desc_header = ui_item.build_desc_header
+		function ui_item.build_desc_header(obj, sec, str)
+			return rebrand_amount(_build_desc_header(obj, sec, str))
 		end
 	end
 end
