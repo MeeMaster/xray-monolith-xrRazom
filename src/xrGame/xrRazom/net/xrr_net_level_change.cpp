@@ -472,6 +472,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
         XrrPdaSync::on_world_reload();   // spot ids die with the world (join-bulk leak otherwise)
+        xrr_released_statics_clear();    // tombstones die with it too (stale join replay otherwise)
         on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
@@ -644,6 +645,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     // append_*_to_join_bulk) and attach to arbitrary objects in the new world.
     // The loaded world's own spots repopulate through the Lua add seam.
     XrrPdaSync::on_world_reload();
+
+    // Same reasoning for the released-statics tombstones: a release recorded in
+    // the discarded timeline is not a fact in the loaded world — a save taken
+    // before the release still HAS the object, and the join replay would kill
+    // the peer's correctly-seeded copy (the section fingerprint matches: it is
+    // the same object). Transitions keep the list — their timeline is
+    // continuous, so tombstones stay valid.
+    xrr_released_statics_clear();
 
     // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 

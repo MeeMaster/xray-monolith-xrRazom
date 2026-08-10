@@ -517,7 +517,9 @@ void xrr_on_alife_npc_offline(u16 id)
 // no channel — peers kept ghost copies squatting freed host IDs. Entries carry
 // the section as a fingerprint so a stale id can never kill an unrelated
 // successor object on the peer. List is session-scoped for join replay;
-// cleared with the destroyed-objects list (level change / session end).
+// cleared at session end and on a host save load (the loaded world's timeline
+// never saw these releases). Deliberately NOT cleared on level change —
+// transitions continue one timeline, so the tombstones stay valid.
 
 static xr_vector<std::pair<u16, xr_string>> s_released_statics;
 
