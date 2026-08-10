@@ -255,4 +255,9 @@
 	<string id="st_xrr_news_recovered">
 		<text>%s снова на ногах</text>
 	</string>
+
+	<!-- Co-op save gate -->
+	<string id="st_xrr_save_refused_by_host">
+		<text>’ост сейчас не может сохранить игру</text>
+	</string>
 </string_table>

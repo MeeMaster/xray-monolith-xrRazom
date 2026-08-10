@@ -24,7 +24,7 @@ enum class XrrMsgType : u8
     CLIENT_READY                = 0x03,
     PEER_LEVEL_REQUEST          = 0x04,  // peer → host: peer entered a level changer, request group transition
     SESSION_RESET               = 0x05,  // host → peers: session ending, clean up and disconnect
-    PEER_QUICKSAVE_REQUEST      = 0x06,  // peer → host: request quicksave
+    PEER_QUICKSAVE_REQUEST      = 0x06,  // peer → host: request quicksave (u64 snetid of the requester)
     PEER_LOAD_LAST_SAVE_REQUEST = 0x07,  // peer → host: request load of most recent save
     HOST_GAME_SAVED             = 0x08,  // host → all peers: game saved notification (string name)
 
@@ -503,15 +503,17 @@ enum class XrrMsgType : u8
     // OnPeerStatsRestore); C++ carries it opaque.
     PEER_STATS            = 0x81,
 
-    // WARFARE_TIP — host → one peer: show a warfare auto-capture screen message
-    // (actor_menu.set_msg) on the peer who walked into a capturable base. The
-    // capture sim is host-only (smart_terrain_warfare.smart_terrain_on_update is
-    // NOP on the peer), so the host detects peer proximity in the multi-actor
-    // process_manual_capture override (xrr_patch_warfare) and pushes the smart's
-    // raw name to the in-range peer, which composes/translates the message in
-    // its own locale (OnWarfareTip, xrr_net_client).
-    // Payload: str smart_name.
-    WARFARE_TIP           = 0x82,
+    // PEER_SCREEN_MSG — host → one peer: show a screen message (actor_menu.set_msg)
+    // on that peer alone. The host never sends composed text: it sends a kind plus
+    // an opaque argument and the peer composes/translates in its own locale
+    // (OnPeerScreenMsg, xrr_net_client).
+    //   kind 0 — warfare auto-capture. The capture sim is host-only, so the host
+    //            detects peer proximity in the multi-actor process_manual_capture
+    //            override (xrr_patch_warfare); arg = the smart's raw name.
+    //   kind 1 — the host's own on_before_save_input chain refused this peer's
+    //            delegated save (OnPeerQuicksaveRequest); arg unused.
+    // Payload: u8 kind, str arg.
+    PEER_SCREEN_MSG       = 0x82,
 
     // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).
     // Carries the peer's chosen faction + starting money + the expanded loadout item

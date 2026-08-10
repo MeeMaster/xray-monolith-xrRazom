@@ -462,9 +462,9 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     return buf;
 }
 
-static void lua_players_send_warfare_tip(XrrPlayersFacade*, pcstr netid_str, pcstr smart_name)
+static void lua_players_send_peer_screen_msg(XrrPlayersFacade*, pcstr netid_str, int kind, pcstr arg)
 {
-    M()->rpc_warfare_tip(xrr_str_to_u64(netid_str), smart_name);
+    M()->rpc_peer_screen_msg(xrr_str_to_u64(netid_str), static_cast<u8>(kind), arg);
 }
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
@@ -657,9 +657,6 @@ static void lua_players_send_character_select(XrrPlayersFacade*, pcstr faction,
     }
     M()->send_character_select(faction ? faction : "stalker", money, items);
 }
-
-static void lua_players_send_quicksave_req(XrrPlayersFacade*)
-{ M()->send_peer_quicksave_request(); }
 
 static void lua_players_send_load_last_save_req(XrrPlayersFacade*)
 { M()->send_peer_load_last_save_request(); }
@@ -1208,7 +1205,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerAnimItem",             &lua_players_send_peer_anim_item)
             .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
             .def("SendCharacterSelect",          &lua_players_send_character_select)
-            .def("SendPeerQuicksaveRequest",     &lua_players_send_quicksave_req)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
             .def("SendTransitionPending",        &lua_players_send_transition_pending)
             .def("ForceSendInventorySnapshot",   &lua_players_force_send_inventory)
@@ -1250,7 +1246,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsProxyWeaponStrapped",        &lua_players_proxy_strapped)
             // Warfare auto-capture (host-side multi-actor proximity + peer tip)
             .def("NearestPlayerInRangeXZ",       &lua_players_nearest_in_range_xz)
-            .def("SendWarfareTip",               &lua_players_send_warfare_tip),
+            // Host → one peer screen message (kind + opaque arg, composed peer-side)
+            .def("SendPeerScreenMsg",            &lua_players_send_peer_screen_msg),
 
         // ── XrrMirrors() — mirror NPC registry ───────────────────────
         class_<XrrMirrorsFacade>("XrrMirrorsType")

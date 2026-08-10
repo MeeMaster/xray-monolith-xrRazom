@@ -359,12 +359,14 @@ static void handle_world_effector(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnWorldEffector", 5);
 }
 
-static void handle_warfare_tip(lua_State* L, XrrReader& rd)
+static void handle_peer_screen_msg(lua_State* L, XrrReader& rd)
 {
-    XrrStrView text = rd.r_str();
+    const u8 kind = rd.r_u8();
+    XrrStrView arg = rd.r_str();
     if (!L) return;
-    lua_pushlstring(L, text.ptr, text.len);
-    xrr_lua_call_safe(L, "OnWarfareTip", 1);
+    lua_pushnumber(L, kind);
+    lua_pushlstring(L, arg.ptr, arg.len);
+    xrr_lua_call_safe(L, "OnPeerScreenMsg", 2);
 }
 
 static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
@@ -508,7 +510,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
     case XrrMsgType::WORLD_HUD_TIMER:   handle_hud_timer(L, rd); return true;
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
-    case XrrMsgType::WARFARE_TIP:       handle_warfare_tip(L, rd); return true;
+    case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
     case XrrMsgType::ZONE_STATE:         XrrZoneStateSync::handle(rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;

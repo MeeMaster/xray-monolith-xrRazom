@@ -256,4 +256,9 @@
 	<string id="st_xrr_news_recovered">
 		<text>%s got back up</text>
 	</string>
+
+	<!-- Co-op save gate -->
+	<string id="st_xrr_save_refused_by_host">
+		<text>The host cannot save right now</text>
+	</string>
 </string_table>

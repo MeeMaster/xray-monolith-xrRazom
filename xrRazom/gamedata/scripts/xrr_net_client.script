@@ -1296,16 +1296,22 @@ _G.xrr_on_npc_lock_denied = function()
     end
 end
 
--- Warfare auto-capture screen message, pushed by the host (WARFARE_TIP) when this
--- peer walks into a capturable base. Carries the smart's raw name; the message is
--- composed here (same two lines as xrr_patch_warfare.announce_capture's host path)
--- so it resolves in this peer's locale.
-_G.OnWarfareTip = function(smart_name)
+-- Screen message pushed by the host to this peer alone (PEER_SCREEN_MSG). The host
+-- never sends composed text — it sends a kind plus an opaque argument, and the
+-- message is built here so it resolves in this peer's locale.
+--   kind 0 — warfare auto-capture; arg = the smart's raw name. Same two lines as
+--            xrr_patch_warfare.announce_capture's host path.
+--   kind 1 — the host's own save gate refused this peer's delegated save.
+_G.OnPeerScreenMsg = function(kind, arg)
     if not (db.actor and actor_menu and actor_menu.set_msg) then return end
-    local stw  = smart_terrain_warfare
-    local name = (stw and stw.translate_smart_name(smart_name)) or smart_name
-    actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
-                                        tostring(name)), 3)
+    if kind == 0 then
+        local stw  = smart_terrain_warfare
+        local name = (stw and stw.translate_smart_name(arg)) or arg
+        actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
+                                            tostring(name)), 3)
+    elseif kind == 1 then
+        actor_menu.set_msg(1, game.translate_string("st_xrr_save_refused_by_host"), 4)
+    end
 end
 
 -- Warfare base circle spots (STERRAIN channel) arrive with a hint in the HOST's locale.

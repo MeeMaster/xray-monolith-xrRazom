@@ -808,8 +808,10 @@ public:
                           u32 delay, u32 show_time, u8 type,
                           pcstr sound = "");
 
-    // Host → one peer: warfare auto-capture smart name (see WARFARE_TIP).
-    void    rpc_warfare_tip(u64 target_netid, pcstr smart_name);
+    // Host → one peer: generic screen message, composed peer-side from a kind and
+    // an opaque argument (see PEER_SCREEN_MSG). kind 0 = warfare auto-capture
+    // (arg = raw smart name), kind 1 = host refused a delegated save (arg unused).
+    void    rpc_peer_screen_msg(u64 target_netid, u8 kind, pcstr arg);
 
     // Cosmetic sr_timer HUD mirror — host → all peers (see WORLD_HUD_TIMER).
     void    rpc_hud_timer(u8 action, pcstr timer_id, pcstr string_id,

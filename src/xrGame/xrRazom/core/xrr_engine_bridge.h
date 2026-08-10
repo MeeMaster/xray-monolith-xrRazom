@@ -1108,6 +1108,11 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 
+// Peer-side: send PEER_QUICKSAVE_REQUEST to host (called from CCC_ALifeSave). The
+// `save` command is the single point every save path reaches after the whole
+// on_before_save_input chain ran and allowed it, so the peer's own mod gates hold.
+void xrr_send_peer_quicksave_request();
+
 // Host delegated-load main-menu suppression. A peer-delegated load_last_save
 // resets the host Lua VM over ~seconds; if the (dead) host opens its main menu
 // mid-load (Space -> CMainMenu::Activate), the scripted page is created against

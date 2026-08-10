@@ -2048,12 +2048,13 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
 }
 
-void XrrNetManager::rpc_warfare_tip(u64 target_netid, pcstr smart_name)
+void XrrNetManager::rpc_peer_screen_msg(u64 target_netid, u8 kind, pcstr arg)
 {
     if (!is_host()) return;
     XrrWriter w;
-    w.w_str(smart_name ? smart_name : "");
-    send_rpc_to(target_netid, XrrMsgType::WARFARE_TIP, w.buf);
+    w.w_u8(kind);
+    w.w_str(arg ? arg : "");
+    send_rpc_to(target_netid, XrrMsgType::PEER_SCREEN_MSG, w.buf);
 }
 
 // ── Peer-delegated save/load ────────────────────────────────────────────────
@@ -2090,7 +2091,9 @@ void XrrNetManager::send_character_select(pcstr faction, u32 money,
 
 void XrrNetManager::send_peer_quicksave_request()
 {
-    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, xr_vector<u8>{});
+    XrrWriter w;
+    w.w_u64(get_my_snetid());            // host answers a refusal to this peer alone
+    send_to_host_reliable(XrrMsgType::PEER_QUICKSAVE_REQUEST, w.buf);
 }
 
 void XrrNetManager::send_peer_load_last_save_request()

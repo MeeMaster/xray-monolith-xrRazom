@@ -496,6 +496,12 @@ void xrr_send_peer_load_last_save_request()
     if (mgr) mgr->send_peer_load_last_save_request();
 }
 
+void xrr_send_peer_quicksave_request()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr) mgr->send_peer_quicksave_request();
+}
+
 #include "entity_alive.h"
 
 CEntityAlive* xrr_find_nearest_proxy(const Fvector& pos, float max_dist)

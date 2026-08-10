@@ -207,7 +207,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::DISGUISE_SUSPICION:           return "DISG_SUSP";
     case XrrMsgType::DISGUISE_MIRROR:              return "DISG_MIRROR";
     case XrrMsgType::DISGUISE_RESTORE:             return "DISG_RESTORE";
-    case XrrMsgType::WARFARE_TIP:                  return "WARFARE_TIP";
+    case XrrMsgType::PEER_SCREEN_MSG:              return "SCREEN_MSG";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
     case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     case XrrMsgType::ITEM_INTENT:                  return "ITEM_INTENT";
@@ -483,11 +483,15 @@ static bool check_peer_save_load_allowed(lua_State* L, XrrNetManager* mgr, const
     return true;
 }
 
-static void handle_peer_quicksave_request(lua_State* L)
+static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd)
 {
+    const u64 requester = rd.r_u64();
     auto* mgr = XrrNetManager::get();
     if (!check_peer_save_load_allowed(L, mgr, "PEER_QUICKSAVE_REQUEST")) return;
-    if (!xrr_lua_call_safe(L, "OnPeerQuicksaveRequest", 0))
+    // Requester netid so the host's own on_before_save_input chain can answer a
+    // refusal to that peer alone (PEER_SCREEN_MSG kind 1).
+    xrr_lua_push_u64_str(L, requester);
+    if (!xrr_lua_call_safe(L, "OnPeerQuicksaveRequest", 1))
         Msg("![xrRazom] PEER_QUICKSAVE_REQUEST: Lua call failed (function missing or error)");
 }
 
@@ -799,7 +803,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::CORPSE_DRAG:            xrr_handle_corpse_drag(rd); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
-    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L); break;
+    case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd); break;
     case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;

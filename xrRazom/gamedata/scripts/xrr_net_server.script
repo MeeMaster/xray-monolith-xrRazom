@@ -173,8 +173,19 @@ function OnEntityDespawnRequest(server_id)
     alife_release(se)
 end
 
-function OnPeerQuicksaveRequest()
+-- A peer's save reached here only because the peer's own on_before_save_input chain
+-- allowed it (delegated at the `save` console command). The host's chain is a second,
+-- independent gate: without it a host savescums by asking a peer to press F5.
+function OnPeerQuicksaveRequest(requester_netid)
     if not (db.actor and db.actor:alive()) then return end
+
+    local flags = { ret = false }
+    SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))
+    if flags.ret == true then
+        log("[xrRazom] PEER_QUICKSAVE_REQUEST refused by host save gate")
+        XrrPlayers():SendPeerScreenMsg(requester_netid, 1, "")
+        return
+    end
 
     local flist = getFS():file_list_open_ex("$game_saves$",
         bit_or(FS.FS_ListFiles, FS.FS_RootOnly),

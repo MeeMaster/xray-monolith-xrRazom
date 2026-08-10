@@ -409,17 +409,13 @@ function on_game_start()
     RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
     RegisterScriptCallback("on_option_change",      RestoreSettings)
 
-    -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via
-    -- on_before_save_input, F9/quickload via on_before_load_input. Death screen
-    -- "load_last_save" delegated in C++ (console_commands.cpp).
-    RegisterScriptCallback("on_before_save_input", function(flags, save_type, save_name)
-        if XrrIsClient() then
-            flags.ret = true
-            if db.actor and XrrNet() then
-                XrrPlayers():SendPeerQuicksaveRequest()
-            end
-        end
-    end)
+    -- [HOOK 5] Peer load delegation — F9/quickload via on_before_load_input;
+    -- death screen "load_last_save" delegated in C++ (console_commands.cpp).
+    -- Saves are deliberately NOT delegated from a callback: a handler inside the
+    -- on_before_save_input chain cannot observe the chain's verdict (no early-out
+    -- on flags.ret), so it would overrule every save-gating mod. The peer's `save`
+    -- console command delegates instead (console_commands.cpp), which is where
+    -- every save path lands once the chain has allowed it.
     RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
         if XrrIsClient() then
             flags.ret = true

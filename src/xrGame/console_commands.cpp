@@ -1022,7 +1022,7 @@ public:
 		}
 		if (xrr_is_peer_session())
 		{
-			Msg("[xrRazom] Save blocked: peer cannot save during co-op session");
+			xrr_send_peer_quicksave_request();
 			return;
 		}
 
