@@ -108,12 +108,16 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
 // ground. Live only for the duration of one synchronous event dispatch.
 bool xrr_verb_is_moving_own_item(u16 local_id);
 
-// True while xrr_move_item is dispatching its engine events (any arm). The
-// routing seams (stage-6 commit 4b: TransferItem / TakeItem / SendPickUpEvent)
-// read it to let a verb-applied fact reach the LOCAL engine instead of being
-// re-routed to the host — the verb's ground→owner arm literally calls
-// SendPickUpEvent, and without this flag the echo of a routed pickup would
-// route itself again, forever. Live only for one synchronous event dispatch.
+// True while xrr_move_item is dispatching its engine events (any arm). Two
+// reader classes, one rule — a verb-applied fact is the HOST's, not ours:
+//   • the routing seams (TransferItem / TakeItem / SendPickUpEvent) let it
+//     reach the LOCAL engine instead of re-routing it to the host — the verb's
+//     ground→owner arm literally calls SendPickUpEvent, and without this flag
+//     the echo of a routed pickup would route itself again, forever;
+//   • the inventory mutation seams stay silent through it, so the peer does not
+//     report the condition / slot the host just wrote back to the host that
+//     wrote it (xrr_own_item_to_voice).
+// Live only for one synchronous event dispatch.
 bool xrr_verb_applying();
 
 // ── In-flight intent guard (stage-6 commit 4b, §4.4) ─────────────────────────

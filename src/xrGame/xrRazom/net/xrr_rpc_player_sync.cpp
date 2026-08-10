@@ -896,20 +896,9 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         const u8 place = rd.r_u8();
         if (!rd.good()) return;
 
-        PeerInventoryItem it;
-        it.peer_item_id   = pid;
-        it.section        = snap.section;
-        it.condition      = snap.condition;
-        it.count          = snap.ammo_count;       // CWeaponAmmo box stack
-        it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
-        it.ammo_type      = snap.ammo_type;        // loaded ammo index
-        it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
-        it.addon_state    = snap.addon_state;
-        it.remaining_uses = snap.remaining_uses;
-        it.upgrades       = snap.upgrades;
-        it.se_data_blob   = snap.se_data_blob;   // per-item Lua se_object data
-        it.slot           = slot;
-        it.place          = place;
+        const PeerInventoryItem it = xrr_peer_item_from_snapshot(pid, snap, slot, place);
+        // Overwrites by pid, so this is a confirmation when the host already
+        // recorded the transfer it performed itself (xrr_transfer_item).
         mgr->peer_db().on_item_add(nick.c_str(), pid, it);
         if (item_id != u16(-1) && avatar_id != u16(-1))
         {

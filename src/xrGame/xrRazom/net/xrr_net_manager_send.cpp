@@ -1519,6 +1519,19 @@ static CInventoryItem* xrr_actor_owned_item(u16 item_id)
     return itm;
 }
 
+// The gate above answers "is this mine"; this one answers "is this mine to
+// SAY". They differ for the length of one host-issued verb apply: the peer is
+// then replaying an instruction, and everything the replay writes — the
+// refresh's condition, the slot CInventory::Take assigns — was authored by the
+// host. Reporting it back is noise, and it lands ahead of the ADD that
+// registers the item, which is the false "drift" the recovery resend answers.
+// Inert on the host: only the peer's move verb arms the flag.
+static CInventoryItem* xrr_own_item_to_voice(u16 item_id)
+{
+    if (xrr_verb_applying()) return nullptr;
+    return xrr_actor_owned_item(item_id);
+}
+
 // Host-only widening of the gate above for the ADDON seams: the host can flip
 // a weapon's addon bitfield while the weapon is parented to a BOX or CORPSE
 // (its own container/loot UI — vanilla Detach fires wherever the weapon
@@ -1553,7 +1566,7 @@ void xrr_on_actor_item_place_changed(CInventoryItem* item)
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return;
 
     const u16 item_id = item->object().ID();
-    if (!xrr_actor_owned_item(item_id)) return;
+    if (!xrr_own_item_to_voice(item_id)) return;
 
     const u8 slot  = static_cast<u8>(std::min(item->CurrSlot(), u16(0xFE)));
     const u8 place = static_cast<u8>(item->CurrPlace());
@@ -1567,7 +1580,7 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (!xrr_own_item_to_voice(weapon_id)) return;
 
     if (mgr->is_host())
     {
@@ -1621,7 +1634,7 @@ void xrr_on_gl_grenade_change(u16 weapon_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (!xrr_own_item_to_voice(weapon_id)) return;
 
     if (mgr->is_host())
     {
@@ -1649,11 +1662,11 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
     {
         // Actor-held OR box/corpse-held (in-container addon change) — see
         // xrr_host_container_held_item.
-        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
-    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (!xrr_own_item_to_voice(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_state);
 }
 
@@ -1675,11 +1688,11 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
         // in-box/corpse case the same way the actor/avatar arm covers a player.
         // Actor-held OR box/corpse-held: an in-place attach onto a weapon
         // inside a container is the detach seam's mirror image.
-        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
-    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (!xrr_own_item_to_voice(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
     // The addon was absorbed into the weapon's bitfield — the item is gone.
     mgr->rpc_inv_item_remove(static_cast<u32>(consumed_item_id), XRR_INV_RM_CONSUMED);
@@ -1702,11 +1715,11 @@ void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state)
         // Actor-held OR box/corpse-held: the in-place GL detach inside a
         // container is exactly the case the actor-only gate dropped — see
         // xrr_host_container_held_item.
-        if (xrr_actor_owned_item(weapon_id) || xrr_host_container_held_item(weapon_id))
+        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
-    if (!xrr_actor_owned_item(weapon_id)) return;
+    if (!xrr_own_item_to_voice(weapon_id)) return;
     mgr->rpc_inv_item_mutate_addon_state(static_cast<u32>(weapon_id), new_addon_state);
 }
 
@@ -1717,7 +1730,7 @@ void xrr_on_item_upgrade_installed(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
-    CInventoryItem* itm = xrr_actor_owned_item(item_id);
+    CInventoryItem* itm = xrr_own_item_to_voice(item_id);
     if (!itm) return;
 
     if (mgr->is_host())
@@ -1744,7 +1757,7 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(item_id)) return;
+    if (!xrr_own_item_to_voice(item_id)) return;
     if (mgr->is_host())
     {
         xrr_broadcast_item_state(item_id, INV_F_REMAINING_USES);
@@ -1848,7 +1861,7 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_actor_owned_item(item_id)) return;
+    if (!xrr_own_item_to_voice(item_id)) return;
 
     auto& last_sent = mgr->m_item_condition_sent;   // session-scoped, cleared in end_session
     const float CONDITION_DELTA_THRESHOLD = 0.01f;

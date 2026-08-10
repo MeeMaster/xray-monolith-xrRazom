@@ -219,6 +219,27 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 
     se->m_flags.set(CSE_ALifeObject::flCanSave, to_avatar ? FALSE : TRUE);
 
+    // The host authored this move, so the host records it. Leaving PeerDb to
+    // learn of it from the peer's own ITEM_INTENT ADD opens a window in which
+    // everything the peer says about the item — the condition this refresh just
+    // wrote, the slot CInventory::Take assigns — names a pid the ledger has
+    // never seen, which is exactly the disagreement the drift-recovery resend
+    // exists to repair. The ADD still arrives and overwrites this entry by pid,
+    // as a confirmation rather than the source — which is also what settles
+    // slot/place: the engine assigns them when the broadcast event drains on the
+    // owner, so the pair read here is provisional.
+    if (to_avatar)
+    {
+        const u64 netid = mgr->player_dummy_netid(new_parent);
+        const xr_string nick = netid ? mgr->get_player_manager()->peer_nickname(netid)
+                                     : xr_string();
+        if (!nick.empty())
+            mgr->peer_db().on_item_add(nick.c_str(), item_id,
+                xrr_peer_item_from_snapshot(item_id, XrrItemSnapshot::from_item(itm),
+                                            static_cast<u8>(std::min(itm->CurrSlot(), u16(0xFE))),
+                                            static_cast<u8>(itm->CurrPlace())));
+    }
+
     Msg("[xrRazom][possess] transfer %s(%u): parent %u -> %u%s flCanSave=%d",
         se->s_name.c_str(), item_id, cur_parent_id, new_parent,
         refresh ? " (refreshed)" : "", to_avatar ? 0 : 1);
