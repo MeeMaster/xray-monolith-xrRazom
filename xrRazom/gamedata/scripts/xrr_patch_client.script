@@ -693,10 +693,32 @@ function apply()
     function sim_board.simulation_board:create_squad_at_named_location() return nil end
     function sim_board.simulation_board:assign_squad_to_smart()   return nil end
 
-    -- Smart terrain: disabled on client.
+    -- Smart terrain: the host owns the simulation (jobs, respawns, campfire
+    -- dousing, faction recompute). Actor-local bookkeeping stays — it is pure
+    -- local geometry with a correct answer on any machine, and vanilla and mods
+    -- read it here (dist-to-smart condlists in xr_conditions, companion escort,
+    -- campfire-save gates).
     function smart_terrain.se_smart_terrain:try_respawn() end
     function smart_terrain.se_smart_terrain:update()
-        if not self.disabled then self.disabled = true end
+        local se_actor = alife():actor()
+        self.dist_to_actor = self.online and self.position:distance_to(se_actor.position) or math.huge
+
+        if self.online then
+            local nearest = smart_terrain.nearest_to_actor_smart
+            if nearest.id then
+                if nearest.id == self.id then
+                    nearest.dist = self.dist_to_actor
+                elseif self.dist_to_actor < nearest.dist then
+                    nearest.id   = self.id
+                    nearest.dist = self.dist_to_actor
+                end
+            else
+                nearest.id   = self.id
+                nearest.dist = self.dist_to_actor
+            end
+        end
+
+        self.disabled = true
     end
 
     -- Mob walker: host controls mob pathing.
