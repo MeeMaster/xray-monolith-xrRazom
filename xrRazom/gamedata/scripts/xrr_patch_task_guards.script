@@ -4,10 +4,10 @@
 
   Peer-side host-guards for vanilla task functor tables:
     (1) Allowlist wrap for xr_conditions / xr_effects / task_status_functor
-    (2) Universal task_functor target-field wrap with no-override fallback
+    (2) Universal task_functor wrap: target-field fallback, plus a title/descr
+        floor over the host's replicated text
     (3) Host-side after-hook for setup_bounty_task
-    (4) Peer rebuild of tasks_top_10 title/descr text from synced data
-    (5) Party-aware barrier_defense proximity (host actor + peer avatars)
+    (4) Party-aware barrier_defense proximity (host actor + peer avatars)
 
   Apply order: xrr_patch_task_guards.apply() runs from xrr_callbacks
   on_game_start BEFORE xrr_patch_quests.apply().
@@ -113,19 +113,55 @@ local function wrap_task_functors()
         -- Forward the full vararg tail: some functors take extra positional
         -- params beyond (task_id, field, p, tsk).
         task_functor[k] = function(task_id, field, p, tsk, ...)
-            if field == "target" and not XrrIsHost() then
-                -- Re-resolved on every call (mirror > direct host_id > shadow),
-                -- so a level transition switches shadow id to mirror id automatically.
-                local resolved = xrr_net_client and
-                                 xrr_net_client.xrr_resolve_synced_target and
-                                 xrr_net_client.xrr_resolve_synced_target(task_id)
-                if resolved and resolved > 0 then
-                    return resolved
+            if not XrrIsHost() then
+                if field == "target" then
+                    -- Re-resolved on every call (mirror > direct host_id > shadow),
+                    -- so a level transition switches shadow id to mirror id automatically.
+                    local resolved = xrr_net_client and
+                                     xrr_net_client.xrr_resolve_synced_target and
+                                     xrr_net_client.xrr_resolve_synced_target(task_id)
+                    if resolved and resolved > 0 then
+                        return resolved
+                    end
+                    -- Keep the last known target during a transient resolution gap
+                    -- so the map spot doesn't flicker off.
+                    if tsk then return tsk.current_target or tsk.task_giver_id end
+                    return nil
+                elseif field == "title" or field == "descr" then
+                    -- The host's own resolved text wins: the local functor reads
+                    -- machine-local state the giving machine has and this one
+                    -- doesn't. Both handlers stash it before give_task runs.
+                    local synced = xrr_net_client and
+                                   xrr_net_client.xrr_get_synced_task_text and
+                                   xrr_net_client.xrr_get_synced_task_text(task_id, field)
+                    if synced ~= nil then return synced end
+
+                    -- A throwing text functor is a real signal — log it, but it
+                    -- must not abort the give.
+                    local ok, v = pcall(orig, task_id, field, p, tsk, ...)
+                    if not ok then
+                        printf("![xrRazom][quest] %s functor threw for %s: %s",
+                            field, tostring(task_id), tostring(v))
+                    elseif v then
+                        return v
+                    end
+
+                    -- Last known good, so a transient gap doesn't blank the entry.
+                    -- Explicit per field: `field == "title" and tsk.current_title
+                    -- or tsk.current_descr` returns the description as the title
+                    -- in exactly the case this branch exists for.
+                    if tsk then
+                        if field == "title" and tsk.current_title then return tsk.current_title end
+                        if field == "descr" and tsk.current_descr then return tsk.current_descr end
+                    end
+
+                    -- Never nil (or false — vanilla's `db.actor and functor(...)`
+                    -- yields that): a single-overload luabind LPCSTR parameter
+                    -- takes either as a NULL pcstr, and set_title(NULL) leaves a
+                    -- null shared_str the Discord task-name path dereferences.
+                    if field == "title" then return "st_xrr_task_untitled" end
+                    return "st_xrr_task_no_descr"
                 end
-                -- Keep the last known target during a transient resolution gap
-                -- so the map spot doesn't flicker off.
-                if tsk then return tsk.current_target or tsk.task_giver_id end
-                return nil
             end
             return orig(task_id, field, p, tsk, ...)
         end
@@ -220,58 +256,6 @@ local function install_enemy_spot_relay()
             end
         end
         return r
-    end
-end
-
--- ═══════════════════════════════════════════════════════════════
--- TOP-10 TASK TEXT (peer rebuild)
--- ═══════════════════════════════════════════════════════════════
--- Vanilla top_10_task_text reads a pstor list of host alife ids the peer
--- can't resolve, collapsing title/descr to st_task_info_awaiting. Rebuild
--- the text from synced task stage + ranking cache + synced target anchor.
-
-local function install_top10_text_rebuild()
-    if type(tasks_top_10) ~= "table"
-       or type(tasks_top_10.top_10_task_text) ~= "function" then return end
-    local orig = tasks_top_10.top_10_task_text
-    local last_stage
-    tasks_top_10.top_10_task_text = function(txt, task_id, field, p, tsk)
-        if XrrIsHost() then return orig(txt, task_id, field, p, tsk) end
-        if not (tsk and tsk.stage) then return "" end
-        if tsk.stage >= 10 then return game.translate_string(txt .. "_finish") end
-
-        -- A stage advance means a target died and the board may have shifted:
-        -- refresh the cache (async host request, 5 s cooldown inside).
-        if last_stage ~= tsk.stage then
-            last_stage = tsk.stage
-            pda.calculate_rankings()
-        end
-
-        local num = 10 - tsk.stage
-        local e = xrr_patch_pda and xrr_patch_pda.get_ranking_entry
-                  and xrr_patch_pda.get_ranking_entry(num)
-        if not (e and e.name and e.name ~= "") then
-            pda.calculate_rankings()
-            return game.translate_string("st_task_info_awaiting")
-        end
-
-        local comm_str = game.translate_string("st_dyn_news_comm_" .. tostring(e.comm) .. "_1")
-        local map_str = ""
-        local meta = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
-        local gvid = meta and meta.shadow_gvid
-        if not (gvid and gvid > 0) then
-            local se = tsk.current_target and alife_object(tsk.current_target)
-            gvid = se and se.m_game_vertex_id
-        end
-        if gvid and gvid > 0 then
-            local ok, level_name = pcall(function()
-                return alife():level_name(game_graph():vertex(gvid):level_id())
-            end)
-            if ok and level_name then map_str = game.translate_string(level_name) end
-        end
-
-        return utils_data.parse_string_keys(game.translate_string(txt),
-            { ["num"] = num, ["name"] = e.name, ["comm"] = comm_str, ["map"] = map_str })
     end
 end
 
@@ -431,5 +415,4 @@ function apply()
     install_barrier_party_distance()
     install_barrier_completion_share()
     install_enemy_spot_relay()
-    install_top10_text_rebuild()
 end

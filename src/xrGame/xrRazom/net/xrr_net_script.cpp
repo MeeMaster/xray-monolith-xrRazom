@@ -808,8 +808,12 @@ static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
     se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 }
 
-static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage, u32 target_id)
-{ M()->rpc_get_task(task, giver_id, stage, target_id); }
+// title / descr are the host's resolved task_info[id].current_title/.current_descr —
+// Lua nil arrives here as a NULL pcstr (single-overload luabind binding), which
+// rpc_get_task coalesces to "".
+static void lua_alife_send_get_task(XrrAlifeFacade*, pcstr task, u32 giver_id, u16 stage,
+                                    u32 target_id, pcstr title, pcstr descr)
+{ M()->rpc_get_task(task, giver_id, stage, target_id, title, descr); }
 
 // Host-side: broadcast the assault-task "Unknown enemy" red spot state
 // (TASK_ENEMY_SPOT). Called from the functor after-hook in

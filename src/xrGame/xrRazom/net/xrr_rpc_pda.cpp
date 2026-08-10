@@ -51,6 +51,8 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     float      shadow_z    = rd.r_f32();
     u32        shadow_lvid = rd.r_u32();
     u16        shadow_gvid = rd.r_u16();
+    XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
+    XrrStrView descr       = rd.r_str();
 
     apply_task_pstor_var(L, task_id, rd);
 
@@ -66,7 +68,9 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, shadow_z);
     lua_pushnumber(L, shadow_lvid);
     lua_pushnumber(L, shadow_gvid);
-    xrr_lua_call_safe(L, "OnPlayerTask", 12);
+    lua_pushlstring(L, title.ptr, title.len);
+    lua_pushlstring(L, descr.ptr, descr.len);
+    xrr_lua_call_safe(L, "OnPlayerTask", 14);
 }
 
 // Assault-task "Unknown enemy" red spot (TASK_ENEMY_SPOT). show==0 carries only

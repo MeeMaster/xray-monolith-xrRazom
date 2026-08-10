@@ -201,6 +201,23 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 c.w.w_u16(stage);
                 c.w.w_u32(anchor);
                 write_task_shadow_meta(c.w, anchor);
+
+                // Host-resolved task text — the peer's own title/descr functors
+                // read machine-local state and rebuild it wrong, or nil. Same
+                // field pair TASK_UPDATE carries (see rpc_get_task); a zero-
+                // length string means the host had none either.
+                lua_getfield(L, -1, "current_title");
+                size_t      t_len = 0;
+                const char* t_str = lua_tolstring(L, -1, &t_len);
+                pstor_write_lua_str(c.w, t_str ? t_str : "", t_str ? t_len : 0);
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "current_descr");
+                size_t      d_len = 0;
+                const char* d_str = lua_tolstring(L, -1, &d_len);
+                pstor_write_lua_str(c.w, d_str ? d_str : "", d_str ? d_len : 0);
+                lua_pop(L, 1);
+
                 Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u anchor=%u",
                     static_cast<int>(id_len), task_id, giver_id, stage, target_id, anchor);
             }

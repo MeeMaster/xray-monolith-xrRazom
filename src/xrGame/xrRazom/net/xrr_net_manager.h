@@ -124,7 +124,8 @@ public:
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args);
     void rpc_door_state(u16 obj_id, pcstr section);
-    void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id);
+    void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id,
+                      pcstr title, pcstr descr);
     void rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
     void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s);

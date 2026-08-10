@@ -68,6 +68,7 @@ _G.xrr_session_cleanup = function()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
     _G.xrr_synced_task_targets = nil
+    _G.xrr_synced_task_text = nil
     _G.xrr_shadow_dedup = nil
     _G.xrr_weather_forced = nil
     _G.JoinTargetLevel = nil

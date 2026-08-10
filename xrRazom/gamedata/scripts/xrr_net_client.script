@@ -201,8 +201,24 @@ function OnNameRejected(reason, attempted)
     end
 end
 
+-- Host-resolved title/descr, keyed by task id. Must be stashed BEFORE give_task —
+-- CGeneralTask.__init runs the text functors synchronously, and the wrap in
+-- xrr_patch_task_guards reads this table from inside them. "" on the wire is the
+-- host's "I had no text either", not an empty title.
+local function stash_synced_task_text(task_id, title, descr)
+    if title == "" then title = nil end
+    if descr == "" then descr = nil end
+    _G.xrr_synced_task_text = _G.xrr_synced_task_text or {}
+    if title or descr then
+        _G.xrr_synced_task_text[task_id] = { title = title, descr = descr }
+    else
+        _G.xrr_synced_task_text[task_id] = nil
+    end
+end
+
 function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, task_stage,
-                     shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
+                     shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid,
+                     task_title, task_descr)
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
@@ -241,6 +257,8 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     else
         _G.xrr_synced_task_targets[task_id] = nil
     end
+
+    stash_synced_task_text(task_id, task_title, task_descr)
 
     printf("[xrRazom][quest] OnPlayerTask task=%s giver=%s task_mid=%s anchor=%s state=%s stage=%s",
         task_id, tostring(task_giver), tostring(task_mid),
@@ -617,6 +635,17 @@ function xrr_resolve_synced_target(task_id)
     return nil
 end
 
+-- Host-resolved task text stashed by OnPlayerTask / OnJoinTask. Read by the
+-- task_functor wrap (xrr_patch_task_guards) on every title/descr call, so the peer
+-- renders what the host rendered instead of re-running the functor locally.
+-- Returns nil when the host had no text for that field.
+function xrr_get_synced_task_text(task_id, field)
+    local t = _G.xrr_synced_task_text and _G.xrr_synced_task_text[task_id]
+    if not t then return nil end
+    if field == "title" then return t.title end
+    return t.descr
+end
+
 -- Creates a peer-local "shadow" alife object so a synced task target can anchor a map
 -- spot, for targets not in peer's alife (respawn-driven story NPCs, off-bubble entities).
 -- Bypasses the C++ alife-spawn gate via alife():xrr_create_direct.
@@ -660,7 +689,8 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
 end
 
 function OnJoinTask(task_id, giver_id, stage, target_id,
-                   shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
+                   shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid,
+                   task_title, task_descr)
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
@@ -687,6 +717,8 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     else
         _G.xrr_synced_task_targets[task_id] = nil
     end
+
+    stash_synced_task_text(task_id, task_title, task_descr)
 
     if _G.XrrDebugTasks then
         log("[xrRazom][task] OnJoinTask task=" .. tostring(task_id)

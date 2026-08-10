@@ -443,11 +443,6 @@ function apply()
     end
 end
 
--- Peer-side ranking cache accessor; xrr_patch_task_guards uses it for top-10 task text.
-function get_ranking_entry(index)
-    return _ranking_cache[index]
-end
-
 -- ============================================================
 -- CALLBACKS FROM C++ (called via _G globals in xrr_net_client/server)
 -- ============================================================

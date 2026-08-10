@@ -103,8 +103,11 @@ local function broadcast_task(task_id)
     printf("[xrRazom][quest] broadcast_task id=%s giver=%s stage=%s target=%s",
         task_id, tostring(tma.task_giver_id),
         tostring(tma.stage), tostring(tma.current_target))
+    -- current_title/current_descr ride along so the peer renders the host's text
+    -- instead of re-running the functors against state it doesn't have. Passed
+    -- raw: the nil → "" coalesce lives in rpc_get_task.
     XrrAlife():SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
-                          tma.current_target or 0)
+                          tma.current_target or 0, tma.current_title, tma.current_descr)
     local se = tma.current_target and alife_object(tma.current_target)
     if se then
         _target_pos_sent[task_id] = { pos = vector():set(se.position), t = time_global() }

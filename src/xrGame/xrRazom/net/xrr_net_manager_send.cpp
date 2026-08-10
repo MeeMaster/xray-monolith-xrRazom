@@ -301,7 +301,8 @@ static void write_task_pstor_var(XrrWriter& w, pcstr task_id)
     lua_pop(L, 2);              // value, pstor table
 }
 
-void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id)
+void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id,
+                                 pcstr title, pcstr descr)
 {
     // Squad targets resolve to a mirrorable member (see resolve_task_marker_anchor);
     // a plain NPC / item target passes through unchanged.
@@ -314,6 +315,13 @@ void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
     w.w_u32(anchor);  // peer-mirrorable anchor for host's current_target; 0 = no target
     XrrJoinSync::write_task_shadow_meta(w, anchor);
+    // The host's already-resolved text. Without it the peer re-runs the task's
+    // title/descr functors against its own machine-local state — wrong for any
+    // functor that reads what only the giving machine has, and nil for some,
+    // which reaches CGameTask::SetTitle_script as a NULL pcstr. "" means the
+    // host had none either; the peer's functor wrap floors it.
+    w.w_str(title ? title : "");
+    w.w_str(descr ? descr : "");
     write_task_pstor_var(w, task);
     send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
