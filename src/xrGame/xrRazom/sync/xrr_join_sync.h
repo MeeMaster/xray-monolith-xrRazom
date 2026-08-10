@@ -60,4 +60,11 @@ namespace XrrJoinSync
     // squad is online, or shadow-spawns a single creature when offline. Non-
     // squad targets (NPCs, items) pass through unchanged. Host-side only.
     u32 resolve_task_marker_anchor(u32 target_id);
+
+    // True when the task id is listed in the Lua _G.xrr_local_tasks registry — a
+    // personal task that must never leave the machine that gave it (a map
+    // annotation implemented as a task; see xrr_patch_paw.script). Consulted by
+    // the wire senders themselves rather than by their callers, so no current or
+    // future egress can forget it. Safe before the registry exists.
+    bool xrr_task_is_local(pcstr task_id);
 }

@@ -304,6 +304,11 @@ static void write_task_pstor_var(XrrWriter& w, pcstr task_id)
 void XrrNetManager::rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id,
                                  pcstr title, pcstr descr)
 {
+    // A personal task never goes on the wire, in either direction — guarded here
+    // rather than at the callers so the give, the check_task rebroadcast and the
+    // target-drift rebroadcast are all covered at once.
+    if (XrrJoinSync::xrr_task_is_local(task)) return;
+
     // Squad targets resolve to a mirrorable member (see resolve_task_marker_anchor);
     // a plain NPC / item target passes through unchanged.
     const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(target_id);
@@ -345,6 +350,7 @@ void XrrNetManager::rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_
 
 void XrrNetManager::rpc_forced_task_state(pcstr task_id, u8 state)
 {
+    if (XrrJoinSync::xrr_task_is_local(task_id)) return;
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_str(task_id);
@@ -373,6 +379,9 @@ void XrrNetManager::rpc_quest_list_response(HSteamNetConnection conn, u32 npc_ho
 
 void XrrNetManager::rpc_quest_accept(pcstr task_id, u32 npc_host_id, pcstr fetch_sec, u32 fetch_count)
 {
+    // Peer → host: a peer's own personal task is never asked for either. Pseudo-ids
+    // (__barrier_*, __companion_*) are never in the registry and pass through.
+    if (XrrJoinSync::xrr_task_is_local(task_id)) return;
     XrrWriter w;
     w.w_str(task_id);
     w.w_u32(npc_host_id);

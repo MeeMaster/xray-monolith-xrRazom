@@ -89,6 +89,12 @@ end
 -- handlers (e.g. __drx_sl); consumed by OnQuestAccept. Lazy so apply order doesn't matter.
 _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
+-- Personal tasks: [task_id] = true means the task never crosses the wire in either
+-- direction (a private map annotation that a mod implements as a real task). Read
+-- from C++ by XrrJoinSync::xrr_task_is_local at every task sender, so declaring one
+-- here suppresses every egress at once. Populated by per-mod xrr_patch_*.script.
+_G.xrr_local_tasks = _G.xrr_local_tasks or {}
+
 -- ═══════════════════════════════════════════════════════════════
 -- HELPERS
 -- ═══════════════════════════════════════════════════════════════

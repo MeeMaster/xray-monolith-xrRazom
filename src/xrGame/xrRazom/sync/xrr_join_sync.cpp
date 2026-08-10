@@ -20,6 +20,7 @@
 #include "xrr_pda_sync.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "ai_space.h"
+#include "script_engine.h"    // xrr_task_is_local reads the Lua registry itself
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
 #include "alife_graph_registry.h"
@@ -118,6 +119,20 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
 
+bool xrr_task_is_local(pcstr task_id)
+{
+    if (!task_id || !*task_id) return false;
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+
+    lua_getglobal(L, "xrr_local_tasks");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    lua_getfield(L, -1, task_id);
+    const bool is_local = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 2);
+    return is_local;
+}
+
 void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     lua_getglobal(L, "task_manager");
@@ -172,7 +187,9 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
             // synchronously by the load itself, so it is correct from the first
             // frame. Repeat-timeout ghost entries (Lua record, no engine task)
             // are still skipped, matching the old .t semantics.
-            if (task_id && Level().GameTaskManager().HasGameTask(task_id, true))
+            // A task declared local never appears in a peer's journal at all.
+            if (task_id && !xrr_task_is_local(task_id)
+                && Level().GameTaskManager().HasGameTask(task_id, true))
             {
                 lua_getfield(L, -1, "task_giver_id");
                 u32 giver_id = lua_isnil(L, -1) ? 65535u
