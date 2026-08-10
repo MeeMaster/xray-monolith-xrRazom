@@ -1,0 +1,31 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Personal Adjustable Waypoint (Catspaw).
+
+  PAW's waypoint is a personal map annotation that the mod implements as a real
+  Anomaly task ("task_placeable_waypoint"), whose title / descr / target functors
+  all read PAW's module-local placed_waypoint. On a machine that did not place the
+  waypoint that state is nil, so the text functors return nothing — and the peer
+  also gets an objective it did not set, cannot dismiss (PAW's removal UI keys off
+  the same local state), and that never completes.
+
+  Declare the task local: the wire senders drop every egress for it, both
+  directions, so the peer never learns of it at all.
+
+  TEMPORARY. Shared waypoints are worth having, but as a marker/ping sync rendered
+  through each machine's own PAW instance, not as a replicated task — see
+  docs/plans/xrr_task_replication_guards.md §7. Delete this file when that lands.
+]]
+
+local _applied = false
+
+function apply()
+    if _applied then return end
+    if not (tasks_placeable_waypoints and task_functor.waypoint_task_target_functor) then return end
+    _applied = true
+
+    _G.xrr_local_tasks = _G.xrr_local_tasks or {}
+    _G.xrr_local_tasks["task_placeable_waypoint"] = true
+    log("[xrRazom] PAW: task_placeable_waypoint declared local (never replicated)")
+end

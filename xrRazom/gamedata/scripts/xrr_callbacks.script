@@ -368,6 +368,11 @@ function on_game_start()
     -- overlay on xr_meet; outputs ride existing sound/anim replication.
     xrr_patch_meet.apply()
 
+    -- [HOOK 1i-paw] Personal Adjustable Waypoint — its waypoint is a private map
+    -- annotation implemented as a task; declare it local so nothing about it
+    -- reaches a peer. Temporary suppression, see xrr_patch_paw.script.
+    xrr_patch_paw.apply()
+
     -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
     -- _orig_first_update prevents a double-wrap on a repeated on_game_start; new_game
     -- restarts the Lua VM (resetting the local), so a fresh session re-installs.
