@@ -380,20 +380,6 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, layer);
         xrr_lua_call_safe(L, "OnAnomalyZoneLayer", 2);
     }
-
-    const u16 dyn_count = rd.r_u16();
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        const u16  host_id = rd.r_u16();
-        XrrStrView section = rd.r_str();
-        const u8   enabled = rd.r_u8();
-        if (!rd.good()) break;
-
-        lua_pushnumber(L, host_id);
-        lua_pushlstring(L, section.ptr, section.len);
-        lua_pushnumber(L, enabled);
-        xrr_lua_call_safe(L, "OnDynAnomaly", 3);
-    }
 }
 
 // ── Pulse anomaly ("The Pulse") ──────────────────────────────────────────────

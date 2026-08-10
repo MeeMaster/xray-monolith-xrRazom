@@ -84,7 +84,7 @@ enum class XrrMsgType : u8
     WEATHER_SYNC           = 0x1F,
     EMISSION               = 0x20,
     EMISSION_SYNC_WITH     = 0x21,
-    ANOMALY_ZONES_SYNC     = 0x22,  // host → peer(s): anomaly zone layers + dynamic anomaly states
+    ANOMALY_ZONES_SYNC     = 0x22,  // host → peer(s): anomaly zone layers (state = ZONE_STATE)
 
     // --- Tasks & quests ---
     TASK_UPDATE            = 0x23,

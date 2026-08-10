@@ -535,7 +535,7 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         total, c.chunks(), netid);
 }
 
-// ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
+// ── Anomaly zones (zone layers) ─────────────────────────────────────────────
 
 void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
@@ -546,26 +546,21 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // Flat table layout:
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
-    // then: dyn_count
-    // then per dyn:   host_id (number), section (string), enabled (number)
     int idx = 1;
 
     lua_rawgeti(L, -1, idx++);
     const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    // Chunked emit. The message carries two sections — [zone_count][zones]
-    // [dyn_count][dyns] — and the receiver applies each entry independently,
-    // so we ship zone-only chunks ([n][zones][0]) followed by dyn-only chunks
-    // ([0][n][dyns]); every chunk is a complete, well-formed message.
+    // Chunked emit; the receiver applies each entry independently, so every
+    // chunk is a complete, well-formed message.
     XrrWriter w;
     u16 chunk_cnt = 0;
-    u32 zone_chunks = 0, dyn_chunks = 0;
+    u32 zone_chunks = 0;
 
     auto begin_zone_chunk = [&]() { w.buf.clear(); w.w_u16(0); chunk_cnt = 0; };
     auto flush_zone_chunk = [&]() {
         std::memcpy(w.buf.data(), &chunk_cnt, 2);
-        w.w_u16(0);   // dyn_count = 0 in zone-only chunks
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
         ++zone_chunks;
     };
@@ -593,50 +588,10 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     if (chunk_cnt > 0)
         flush_zone_chunk();
 
-    lua_rawgeti(L, -1, idx++);
-    const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
-    lua_pop(L, 1);
-
-    auto begin_dyn_chunk = [&]() {
-        w.buf.clear();
-        w.w_u16(0);   // zone_count = 0 in dyn-only chunks
-        w.w_u16(0);   // dyn count placeholder
-        chunk_cnt = 0;
-    };
-    auto flush_dyn_chunk = [&]() {
-        std::memcpy(w.buf.data() + 2, &chunk_cnt, 2);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-        ++dyn_chunks;
-    };
-
-    begin_dyn_chunk();
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-        {
-            flush_dyn_chunk();
-            begin_dyn_chunk();
-        }
-
-        // {id, section, enabled} — matches rpc_anomaly_zones_sync's broadcast
-        // entry; the section is the peer's apply fingerprint, not an identity.
-        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const char* section = lua_tostring(L, -1);
-        w.w_str(section ? section : "");
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        ++chunk_cnt;
-    }
-    if (chunk_cnt > 0)
-        flush_dyn_chunk();
-
     lua_pop(L, 1);  // result table
 
-    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks), %d dyn (%u chunks) -> peer %llu",
-        zone_count, zone_chunks, dyn_count, dyn_chunks, netid);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks) -> peer %llu",
+        zone_count, zone_chunks, netid);
 }
 
 // ── Containers ───────────────────────────────────────────────────────────────

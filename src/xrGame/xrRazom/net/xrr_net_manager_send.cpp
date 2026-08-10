@@ -850,32 +850,10 @@ void XrrNetManager::rpc_anomaly_zones_sync()
         lua_pop(m_L, 1);
     }
 
-    lua_rawgeti(m_L, -1, idx++);
-    const u16 dyn_count = static_cast<u16>(lua_tointeger(m_L, -1));
-    lua_pop(m_L, 1);
-
-    w.w_u16(dyn_count);
-
-    // {id, section, enabled}. Existence belongs to the world seed; this channel
-    // speaks only the on/off boolean. The section rides along as the apply
-    // fingerprint — a boolean queued against a bare id would land on whatever
-    // inherits that id if it is recycled meanwhile.
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        lua_rawgeti(m_L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-
-        lua_rawgeti(m_L, -1, idx++);
-        const char* sec = lua_tostring(m_L, -1);
-        w.w_str(sec ? sec : "");
-        lua_pop(m_L, 1);
-
-        lua_rawgeti(m_L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(m_L, -1))); lua_pop(m_L, 1);
-    }
-
     lua_pop(m_L, 1);  // result table
 
     send_rpc_all(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-    Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones, %d dyn", zone_count, dyn_count);
+    Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones", zone_count);
 }
 
 void XrrNetManager::rpc_artifact_paths_sync()
