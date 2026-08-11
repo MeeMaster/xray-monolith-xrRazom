@@ -68,62 +68,11 @@ local function actor_on_update()
     end
 end
 
--- Peer UI lock: panels stay visible but read-only. Disabled controls never
--- populate opt_temp (so Apply/Default no-op); presets hidden since a click fills opt_temp for the whole panel. ui_options only — ui_mcm lacks these groups.
-local LOCK_NOTE = { id = "xrr_host_owned_note", type = "desc",
-                    text = "ui_xrr_diff_host_owned", clr = { 255, 200, 75, 75 } }
-
-local function disable_ctl(c)
-    local t = type(c)
-    if t == "userdata" then
-        if c.Enable then c:Enable(false) end
-    elseif t == "table" then
-        -- _Track entries are tables of controls plus strings; recurse.
-        for _, sub in pairs(c) do disable_ctl(sub) end
-    end
-end
-
--- The control registries are emptied at the top of every Reset_opt, so after
--- it returns they hold exactly the just-rendered panel's controls.
-local CTL_REGISTRIES = { "_Track", "_Check", "_List", "_Input", "_Radio" }
-
-local function lock_panel_controls(dlg)
-    for _, name in ipairs(CTL_REGISTRIES) do
-        local reg = dlg[name]
-        if type(reg) == "table" then
-            for _, c in pairs(reg) do disable_ctl(c) end
-        end
-    end
-end
-
-local function wrap_reset_opt()
-    local UIO = ui_options and ui_options.UIOptions
-    if not (UIO and UIO.Reset_opt) then
-        log("[xrRazom] difficulty: ui_options.UIOptions.Reset_opt missing — peer UI lock skipped")
-        return
-    end
-    local orig_reset = UIO.Reset_opt
-    UIO.Reset_opt = function(self, curr_tree, path, flags)
-        local lock = curr_tree
-            and (curr_tree.id == "gameplay_diff" or curr_tree.id == "economy_diff")
-            and is_session_peer()
-        if not lock then
-            return orig_reset(self, curr_tree, path, flags)
-        end
-        -- Inject the notice and strip presets for this render only; the tree
-        -- is shared with solo play, so always restore it afterwards.
-        local saved_presets = curr_tree.presets
-        curr_tree.presets = nil
-        table.insert(curr_tree.gr, 1, LOCK_NOTE)
-        local ok, err = pcall(orig_reset, self, curr_tree, path, flags)
-        if curr_tree.gr[1] == LOCK_NOTE then table.remove(curr_tree.gr, 1) end
-        curr_tree.presets = saved_presets
-        if not ok then
-            log("[xrRazom] difficulty: Reset_opt failed on locked panel: " .. tostring(err))
-            return
-        end
-        lock_panel_controls(self)
-    end
+-- Peer UI lock: the two difficulty panels stay visible but read-only. Mechanism
+-- in xrr_ui_option_lock; ui_options only, because ui_mcm has no such groups.
+local function lock_difficulty_panel(curr_tree)
+    return (curr_tree.id == "gameplay_diff" or curr_tree.id == "economy_diff")
+           and is_session_peer()
 end
 
 -- Installed from xrr_callbacks.on_game_start.
@@ -135,7 +84,8 @@ function apply()
     end
     game_difficulties.set_game_factor = wrapped_set_game
     game_difficulties.set_eco_factor  = wrapped_set_eco
-    wrap_reset_opt()
+    xrr_ui_option_lock.install(ui_options, "UIOptions", lock_difficulty_panel,
+                               "ui_xrr_diff_host_owned")
     RegisterScriptCallback("on_option_change", on_option_change)
     RegisterScriptCallback("actor_on_update", actor_on_update)
     _installed = true
