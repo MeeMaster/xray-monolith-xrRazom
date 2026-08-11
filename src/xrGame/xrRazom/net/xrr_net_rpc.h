@@ -1209,6 +1209,48 @@ enum class XrrMsgType : u8
     //   Payload: u16 n, then n × { u16 id, u8 state, u32 section_crc }.
     //   Design: docs/plans/xrr_dyn_anomaly_seed_migration.md §12.
     ZONE_STATE            = 0xB3,
+
+    // MCM_AUTHORITY — host → peer, reliable. The HELLO fingerprint proves the
+    //   two installs ship the same LTX content; it says nothing about runtime
+    //   MCM state, so two machines could run the same mods with different
+    //   world-affecting settings (DAO anomaly density is the recorded case) and
+    //   silently simulate different worlds. This carries the host's values for
+    //   the DECLARED authored set (xrr_mcm_authority.script) so a peer's MCM
+    //   reads answer with the host's numbers. It is an overlay, never a write:
+    //   the peer's own axr_options.ltx is untouched for the whole session.
+    //   Sub-action byte first, so one slot serves the whole domain:
+    //     0x00 SNAPSHOT — full replace of the peer overlay (join)
+    //     0x01 DELTA    — upsert (host Apply / late declaration)
+    //     0x02 REMOVE   — un-declare; the peer reverts those keys to its own
+    //   Payload: u8 sub, u16 count, then count × entry, where an entry is
+    //   { str path, u8 tag, value } for SNAPSHOT/DELTA and a bare str path for
+    //   REMOVE. tag 0 = bool (u8), 1 = number (f64 — MCM values are Lua
+    //   doubles and mods compare them literally), 2 = string (str).
+    //   The SNAPSHOT rides the HELLO-accept path, BEFORE the Lua
+    //   OnPlayerConnected that leads to SHOW_START, and is drained by
+    //   dispatch_pending_join (is_join_flow_msg) — so it lands in the peer's
+    //   C++ while it is still at the menu, before the join's fresh Lua VM
+    //   exists and before any mod's module-load-time read.
+    //   Design: docs/plans/xrr_mcm_host_authority.md.
+    MCM_AUTHORITY         = 0xB4,
+};
+
+// Sub-action byte for MCM_AUTHORITY.
+enum XrrMcmAuthoritySub : u8
+{
+    XRR_MCM_SNAPSHOT = 0x00,
+    XRR_MCM_DELTA    = 0x01,
+    XRR_MCM_REMOVE   = 0x02,
+};
+
+// Value tag inside an MCM_AUTHORITY entry. MCM values are never tables, so the
+// three scalar kinds are the whole vocabulary (deliberately smaller than the
+// pstor serializer's).
+enum XrrMcmValueTag : u8
+{
+    XRR_MCM_TAG_BOOL   = 0,
+    XRR_MCM_TAG_NUMBER = 1,
+    XRR_MCM_TAG_STRING = 2,
 };
 
 // Reason byte for ITEM_REMOVE.

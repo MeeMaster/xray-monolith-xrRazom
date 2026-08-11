@@ -406,6 +406,15 @@ grey it), the other a *mechanism*. Decide both here and let C consume them:
   ([xrr_patch_difficulty.script:99-127](../../xrRazom/gamedata/scripts/xrr_patch_difficulty.script:99)).
   Disabled controls never populate `opt_temp`, so Apply and Default are no-ops for free.
 
+> ⚠ **Corrected 2026-08-12 by C's first GAMMA run — the registry claim below is wrong.**
+> MCM *declares* and *empties* all six registries, but only ever **writes** `_Cap`, `_Hint`
+> and `_Track` (`ui_mcm.script:1121, 1124, 1702`): `Register_Check` builds
+> `local ctrl = xml:InitCheck(...)`, wires a callback closure over it and stores it nowhere,
+> and lists/inputs/radios do the same. The wrap therefore greys only trackbars on the MCM
+> tree. True of the declarations, false of the contents. `ui_options.UIOptions` is unaffected
+> — it really does populate all six, which is why A's own bindings verified clean. Detail and
+> the decision to ship without a fix: [xrr_mcm_host_authority.md](xrr_mcm_host_authority.md) §6.
+
 **It genuinely is one implementation.** `ui_mcm.UI_MCM` has the same `_Cap/_Check/_List/
 _Input/_Track/_Radio` registries, emptied at the top of its own `Reset_opt`
 (`ui_mcm.script:946, 978-984`) — the same shape the wrap depends on. So the module exposes

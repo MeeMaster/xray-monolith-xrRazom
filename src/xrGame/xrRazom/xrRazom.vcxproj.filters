@@ -304,6 +304,9 @@
     <ClCompile Include="sync\xrr_zone_state_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_mcm_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_world_seed.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -380,6 +383,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_zone_state_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_mcm_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_seed.h">

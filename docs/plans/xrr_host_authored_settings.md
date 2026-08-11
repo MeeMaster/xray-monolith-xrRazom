@@ -33,10 +33,14 @@ a replacement for the HELLO config fingerprint (§4.5), which stays the gate for
   divergent per-mod MCM settings are invisible; a per-mod sync was rejected as the
   per-mod treadmill triage exists to avoid. **This doc is the general mechanism that
   deferral was waiting for.**
-- Fill in 2–3 concrete divergence examples from the 577-mod list (DAO's anomaly-density
-  and cleanup settings are the known one; find the others before designing the wire).
-- Note which of them are *world-affecting* (host authority is the fix) versus *cosmetic
-  or per-machine* (host authority would be wrong).
+- Concrete divergence examples, measured 2026-08-11 (survey in C §3.1 — 105 enabled mods
+  carry MCM pages, ~1,868 settings; 29 world-affecting, 11 mixed, 65 local): DAO
+  (`drx_da` anomaly density/cleanup — the known one), G.A.M.M.A. ZCP Balanced Spawns
+  (`smr_*`, 8 pages of spawn/population chances), Weapon Parts Overhaul (`wpo`
+  jam/degradation chances), Stealth Overhaul (`stealth` AI perception), Body Health
+  System (`body_health_system` damage rules).
+- The 65 local mods (HUD/shaders/sound/input — the majority) are exactly where host
+  authority would be wrong, which is what fixes the default at peer-local (§3, C §3).
 
 ## 3. Ownership taxonomy — the one decision both A and C consume
 
@@ -70,9 +74,14 @@ site**, and only one of the three sub-kinds strictly needs a host→peer push:
 Classify a third-party MCM key the same way before assuming it needs the wire — for kinds 1
 and 2 the cheapest correct fix is a lock, not a message.
 
-Open: is *"world-affecting"* decidable by us for a third-party mod, or must it be
-**declared** — by the mod, or by an xrRazom-side list, or opt-out-by-default? C §5 owns
-the mechanism; the *policy* belongs here.
+**Resolved 2026-08-11 by C (policy recorded here, mechanism in C §3):** *world-affecting*
+is not decidable by us for a third-party mod — evaluation site is invisible from outside
+the mod — so it is **declared**: a curated xrRazom seed list plus a
+`declare(prefix, "host"|"local")` hook, with undeclared keys defaulting to **peer-local**.
+The default falls on that side because wrongly locking a local preference is an active
+wrong under this table, while an unknown divergent key is the status quo and costs one
+data line to fix once triage finds it. `key_bind` and console-`cmd`-backed options are
+never authored, regardless of declaration.
 
 ## 4. What exists today — verified inventory
 
@@ -190,7 +199,11 @@ A, B and C are independent in mechanism (Q1, §7) — no forced order. What coup
   example B generalises (B §1).
 - C is the only one that needs a wire format and a protocol slot.
 
-**TO FILL**: the actual order once someone commits to it, with the reason.
+Actual order, as it happened: **A → B → C** — A first because its inventory produced the
+taxonomy and the lock module both others consume; B second as pure debt-repayment with no
+coupling; C last because it is the only one with a wire surface and it inherits A's lock
+and B's menu-time pump (`CMainMenu::OnFrame`), which C's join-time snapshot delivery
+relies on.
 
 ## 6. Cross-cutting invariants
 
@@ -252,11 +265,15 @@ save: n/a. Confirm there is no third case.
 
 ## 8. Wire / protocol sketch
 
-**TO FILL** (C owns the detail; record the *class* decision here). Questions: one bulk
-message plus one delta message, or a single message with a sub-action byte; key encoding
-(string path vs interned id); value typing (MCM values are bool / number / string);
-payload size for a realistic GAMMA authored set; whether `PEER_VAR` (0xAF) is the wrong
-direction to reuse (it is peer→host and host-persisted — probably yes, wrong direction).
+**Class decision, 2026-08-11 (detail in C §5):** one slot with a sub-action byte —
+`MCM_AUTHORITY` (0xB4 at design time; re-read the next-free slot at implementation),
+host → peer only, sub-actions SNAPSHOT / DELTA / REMOVE. Keys are full string paths
+(self-describing across mod-set drift; a realistic authored set is ~1 KB, so interning
+buys nothing); values are tagged bool (u8) / number (f64) / string. No proto bump — 76 is
+still unpublished and HELLO is untouched. `PEER_VAR` confirmed wrong on both axes
+(peer→host, host-persisted). The snapshot rides the HELLO-accept path *before*
+`SHOW_START`, not Phase A — it must be in the peer's C++ before the join VM exists (C
+§4.2).
 
 ## 9. Test gates
 
@@ -299,6 +316,16 @@ MCM absent on one side, and a mid-session host change reaching the peer.
   table as the standing list of existing debts; B designs the two menu files, the other four
   are named with a seam each. Nothing in B changes A's or C's surface: no wire message, no
   store, no lock.
+- **2026-08-11 — C designed (rev 1), nothing implemented.** §3's open policy question and
+  §8's wire class resolved above. The design's centre of gravity moved off `ui_mcm`
+  entirely: the overlay is an instance-scoped wrap of `axr_main.config.r_value`/`w_value`
+  (the store every MCM reader *and* writer funnels through — including a per-instance read
+  cache in `ini_file_ex` that rev 0's `ui_mcm.get` candidate would have sat below), and
+  the "mods cache at load time" constraint dissolved by delivering the snapshot into peer
+  C++ before the join VM exists. §4.4's dph hazard is decided, not discovered: its writes
+  to authored keys die at the same `w_value` gate as every other writer. Invariant 5's
+  second binding (`ui_mcm.UI_MCM`) is consumed as designed by A; gate C-G9 closes its
+  untested half.
 - **2026-08-11 — B implemented.** Both menu files deleted and replaced by a dxml injection
   plus `main_menu_on_init` + class-method assignment; the menu-time network pump moved to
   `CMainMenu::OnFrame`. Invariant 7's debt list is down to the four in B §3.2. Two findings

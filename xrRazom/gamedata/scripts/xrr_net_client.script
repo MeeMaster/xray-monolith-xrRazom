@@ -954,6 +954,29 @@ function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     end
 end
 
+-- Host-authored MCM keys changed mid-session (MCM_AUTHORITY delta/remove, and
+-- the clear at session end). The values are already substituted in C++ — this
+-- only tells mods that cached one to re-read, through the callbacks they
+-- already listen to. Option functors are deliberately NOT run: they are UI-Apply
+-- machinery, and a host-authored arrival is not an Apply.
+function OnMcmAuthorityDelta(keys_csv)
+    if type(keys_csv) ~= "string" or keys_csv == "" then return end
+
+    local changed, n = {}, 0
+    for _, id in ipairs(str_explode(keys_csv, ",")) do
+        if id ~= "" then
+            changed[id] = true
+            n = n + 1
+        end
+    end
+    if n == 0 then return end
+
+    -- mcm_option_change only exists once MCM has registered it.
+    if ui_mcm then SendScriptCallback("mcm_option_change", changed) end
+    if level.present() then SendScriptCallback("on_option_change", true) end
+    log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
+end
+
 -- Join-time interactable sync — applies campfire/door state with a delta check so
 -- already-correct objects don't replay animation. Doors route through
 -- xrr_apply_join_door_state, which queues state until the door binder is bound.
@@ -1286,6 +1309,7 @@ _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
+_G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnSessionEnd              = OnSessionEnd

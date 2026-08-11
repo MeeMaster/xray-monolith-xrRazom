@@ -142,6 +142,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
     case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
+    case XrrMsgType::MCM_AUTHORITY:         return "MCM_AUTH";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -860,6 +861,15 @@ static bool is_join_flow_msg(u8 type_byte)
     // safe: the handler buffers bytes, and its one world-touching path (the
     // runtime delta) falls back to the same buffer when there is no world yet.
     case XrrMsgType::JOIN_WORLD_SEED:
+    // MCM_AUTHORITY is join flow for the same reason and one stronger: the
+    // host sends the snapshot at HELLO accept, and it must be in the peer's
+    // C++ before SHOW_START builds the world whose mods read those values at
+    // module load. Only dispatch_pending_join runs while the peer is still at
+    // the menu — dispatch_pending is gated on a live level — so left off this
+    // list the snapshot would sit queued until long after it mattered.
+    // Menu-time dispatch is safe: the handler only fills a map, and it fires
+    // no Lua callback without a world.
+    case XrrMsgType::MCM_AUTHORITY:
         return true;
 
     // The dead-statics reconcile IS join flow: it must run before any join sweep

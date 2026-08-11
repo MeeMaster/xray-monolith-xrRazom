@@ -42,6 +42,9 @@
 	<string id="ui_xrr_diff_host_owned">
 		<text>Gameplay and progression difficulty are session rules set by the host.</text>
 	</string>
+	<string id="ui_xrr_mcm_host_owned">
+		<text>Managed by the host while in a co-op session.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>All players must be within 4 meters to sleep.</text>
 	</string>

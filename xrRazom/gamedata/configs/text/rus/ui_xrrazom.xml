@@ -42,6 +42,9 @@
 	<string id="ui_xrr_diff_host_owned">
 		<text>Сложность геймплея и прогрессии — правила сессии, их задаёт хост.</text>
 	</string>
+	<string id="ui_xrr_mcm_host_owned">
+		<text>Управляется хостом во время кооперативной сессии.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>Все игроки должны быть в пределах 4 метров, чтобы лечь спать.</text>
 	</string>

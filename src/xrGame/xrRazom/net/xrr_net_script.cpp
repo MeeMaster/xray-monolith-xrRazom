@@ -14,6 +14,7 @@
 #include "InventoryOwner.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_possession.h"       // xrr_intent_inflight (4b Cond_Move veto)
+#include "../sync/xrr_mcm_sync.h"        // host-authored MCM overlay (Set*/Overlay* bindings)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_entity_release.h"  // xrr_release_entity (online-safe teardown)
@@ -139,6 +140,31 @@ static void   lua_SendRouteOpened(XrrNetManager* m, pcstr map1, pcstr map2)
 // genuine local unlocks.
 static void   lua_SendEncyclopediaUnlocked(XrrNetManager* m, pcstr section)
                                                   { m->rpc_encyclopedia_unlocked(section); }
+
+// Host-authored MCM configuration. The Set*/Remove pair is the host's authoring
+// half (xrr_mcm_authority.script walks its own MCM tree and pushes the declared
+// keys); Flush ships everything touched since the last call. The McmOverlay*
+// accessors are the peer's read half, consumed by the axr_main.config wrap in
+// modxml_xrr_mcm_authority.script and by the MCM panel lock. Paths and values
+// are plain scalars — no u64 anywhere.
+static void   lua_McmAuthoritySetBool  (XrrNetManager*, pcstr path, bool v)
+                                                  { XrrMcmSync::set_bool(path, v); }
+static void   lua_McmAuthoritySetNumber(XrrNetManager*, pcstr path, double v)
+                                                  { XrrMcmSync::set_number(path, v); }
+static void   lua_McmAuthoritySetString(XrrNetManager*, pcstr path, pcstr v)
+                                                  { XrrMcmSync::set_string(path, v); }
+static void   lua_McmAuthorityRemove   (XrrNetManager*, pcstr path)
+                                                  { XrrMcmSync::remove(path); }
+static void   lua_McmAuthorityFlush    (XrrNetManager*)
+                                                  { XrrMcmSync::flush(); }
+static int    lua_McmOverlayTag        (XrrNetManager*, pcstr path)
+                                                  { return XrrMcmSync::overlay_tag(path); }
+static bool   lua_McmOverlayBool       (XrrNetManager*, pcstr path)
+                                                  { return XrrMcmSync::overlay_bool(path); }
+static double lua_McmOverlayNumber     (XrrNetManager*, pcstr path)
+                                                  { return XrrMcmSync::overlay_number(path); }
+static pcstr  lua_McmOverlayString     (XrrNetManager*, pcstr path)
+                                                  { return XrrMcmSync::overlay_string(path); }
 
 // All luabind bindings that surface a u64 (steam64) to Lua return it as a
 // decimal string — lua_Number truncates 64-bit IDs. See xrr_lua_push_u64_str.
@@ -1160,7 +1186,16 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendRouteOpened",             &lua_SendRouteOpened)
             .def("SendEncyclopediaUnlocked",    &lua_SendEncyclopediaUnlocked)
             .def("SetLocalStatsBlob",           &XrrNetManager::set_local_stats_blob)
-            .def("SetLocalConditionBlob",       &XrrNetManager::set_local_condition_blob),
+            .def("SetLocalConditionBlob",       &XrrNetManager::set_local_condition_blob)
+            .def("McmAuthoritySetBool",         &lua_McmAuthoritySetBool)
+            .def("McmAuthoritySetNumber",       &lua_McmAuthoritySetNumber)
+            .def("McmAuthoritySetString",       &lua_McmAuthoritySetString)
+            .def("McmAuthorityRemove",          &lua_McmAuthorityRemove)
+            .def("McmAuthorityFlush",           &lua_McmAuthorityFlush)
+            .def("McmOverlayTag",               &lua_McmOverlayTag)
+            .def("McmOverlayBool",              &lua_McmOverlayBool)
+            .def("McmOverlayNumber",            &lua_McmOverlayNumber)
+            .def("McmOverlayString",            &lua_McmOverlayString),
 
         // ── XrrPlayers() — player proxy / peer data / animation ──────
         class_<XrrPlayersFacade>("XrrPlayersType")

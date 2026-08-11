@@ -12,6 +12,7 @@
 #include "../core/xrr_id_space.h"     // shared-ID-space high-water telemetry
 #include "../player/xrr_player_sync.h"
 #include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope crow tier
+#include "../sync/xrr_mcm_sync.h"        // host-authored MCM overlay (session-scoped)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -1581,6 +1582,14 @@ void XrrNetManager::end_session()
     // alife / level objects are still valid.
     if (m_L)
         xrr_lua_call_safe(m_L, "OnSessionEnd", 0);
+
+    // Peer only, and while m_is_host is still readable: the received MCM
+    // overlay dies with the session, but a HOST's map is its own authored
+    // configuration — clearing it would leave a re-hosted session with nothing
+    // to snapshot. A peer that later hosts is covered by the map being empty;
+    // a host that later joins is covered by SNAPSHOT replacing it wholesale.
+    if (!m_is_host)
+        XrrMcmSync::reset();
 
     if (m_is_host)
     {

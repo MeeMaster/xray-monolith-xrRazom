@@ -112,6 +112,81 @@ from a UI surface, with `exec_console_cmd("<cmd> on")` followed by
 | `SetNewsBroadcast(enabled)` | `bool` | Whether local news items are broadcast to the party. Not a player setting — Lua-toggled. |
 | `ResyncDifficulty()` | — | Re-push game difficulty to peers. |
 
+### Host-authored MCM settings
+
+Third-party **MCM** settings are a separate story from the 16 above. While a
+session is live, a declared set of MCM keys reads back the *host's* values on
+every peer, the peer's own `axr_options.ltx` is never written, and the peer's MCM
+panels covering those keys render locked with a note. Everything undeclared stays
+fully peer-local. Nothing changes solo or on the host. Design:
+`docs/plans/xrr_mcm_host_authority.md`.
+
+The substitution happens at MCM's storage boundary — one instance-scoped wrap
+over `axr_main.config` — so it covers every consumer, `ui_mcm.get` and direct
+`r_value` readers alike, and needs nothing from `ui_mcm` itself.
+
+The set is **declared, not inferred**: whether a mod's setting is world-affecting
+is invisible from outside the mod.
+
+```lua
+xrr_mcm_authority.declare("drx_da", "host")              -- whole subtree
+xrr_mcm_authority.declare("drx_da/debug_mode", "local")  -- carve one key back out
+XrrMcmDeclare("wpo", "host")                             -- global alias, same function
+```
+
+Longest matching prefix wins, and prefixes match whole slash components —
+`drx_da` covers `drx_da/x` but never `drx_da_loadout/x`. Declare at module load;
+a declaration made later re-collects on a debounce, and a late `"local"` sends a
+`REMOVE` so the peer's own value comes back. The global alias only exists once
+xrRazom's module has loaded (`on_game_start` onward); `xrr_mcm_authority.declare`
+always works.
+
+Two rules override any declaration, and a third is on you:
+
+- **`key_bind` options are never authored** — per-machine by nature.
+- **`cmd`-backed options are never authored** — their value lives in the console
+  and `user.ltx`, which this overlay must never touch.
+- **Never declare a trigger `"host"`.** An MCM checkbox a mod resets to `false`
+  after acting is a *command*, not a setting. This replicates values, and a value
+  carries no "already consumed" edge: on a peer the mod's reset write is exactly
+  what the store gate drops, so an authored `true` re-fires forever.
+  `drx_da/delete_dynamic_anomalies` is the worked example — see the seed table in
+  `xrr_mcm_authority.script`.
+
+A peer needs no list of its own: the keys the host sends **are** its authored
+set, which is what makes an asymmetric mod set harmless in both directions.
+
+| Method | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `McmOverlayTag(path)` | `string` | `int` | `-1` when `path` is not host-authored right now; otherwise the stored kind (`0` bool, `1` number, `2` string). **This is the "is the host managing this?" predicate** — use it to grey your own UI. |
+| `McmOverlayBool(path)` | `string` | `bool` | Host's value, coerced from whatever kind was stored. `false` when not authored. |
+| `McmOverlayNumber(path)` | `string` | `number` | Same, `0` when not authored. |
+| `McmOverlayString(path)` | `string` | `string` | Same, `""` when not authored. |
+
+Host-side authoring. `xrr_mcm_authority` drives these from its own tree walk at
+`on_game_start` and from `mcm_option_change`; reach for them directly only to
+author a value MCM does not own.
+
+| Method | Args | Notes |
+| --- | --- | --- |
+| `McmAuthoritySetBool(path, v)` | `string, bool` | Upsert into the authored map. Nothing goes on the wire until `McmAuthorityFlush`. |
+| `McmAuthoritySetNumber(path, v)` | `string, number` | `f64` on the wire — MCM numbers are Lua doubles and mods compare them literally. |
+| `McmAuthoritySetString(path, v)` | `string, string` | |
+| `McmAuthorityRemove(path)` | `string` | Un-declare one key; the peer reverts to its own value. |
+| `McmAuthorityFlush()` | — | Send everything touched since the last call. Unchanged values are skipped, so a flush after a no-op costs nothing. Silently does nothing unless hosting a live session. |
+
+The overlay is inert on a host and in solo play: the same map holds that
+machine's *own* authored values there, and the wrap gates on `XrrIsConnected()`,
+which is false. Do not remove that check if you copy the idiom — without it a
+host would read its own settings back through the overlay and have every MCM
+write dropped.
+
+⚠ **Known gap:** the peer-side MCM panel lock greys **trackbars only**. MCM
+populates `_Track` but never `_Check`/`_List`/`_Input`/`_Radio`, so a checkbox on
+a locked panel stays clickable and its change silently reverts. Values are never
+wrong — the store gate, not the lock, is the correctness mechanism — but the
+affordance lies. Detail and the fix, if it is ever wanted, in the design doc §6.
+
 ### Teleport
 
 | Method | Args | Notes |
@@ -155,6 +230,7 @@ vanilla original, never the wrapper that calls these.
 | `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
 | `SetClientCreateGate(armed)` | `bool` | Peer-side alife-spawn gate. While armed, `alife():create(...)` from Lua is blocked on peers (peer-minted ids collide with the host's id space). Arm it around code you know must not spawn locally. |
 | `SetClientCreateBypass(allow)` | `bool` | Temporarily permits creation while the gate is armed. Pair the two; leaving bypass on defeats the gate. |
+| `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [Host-authored MCM settings](#host-authored-mcm-settings). |
 
 ---
 
