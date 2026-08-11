@@ -10,6 +10,20 @@ local NOP         = function() end
 local RETURN_TRUE  = function() return true end
 local RETURN_FALSE = function() return false end
 
+-- Drop a script callback another module registered before this patch runs.
+-- axr_main's registry keys on the function OBJECT (callback_set stores
+-- intercepts[name][fn]), so overwriting the module field afterwards suppresses
+-- nothing — and it additionally breaks that module's own
+-- UnregisterScriptCallback cleanup, which then unregisters our NOP and leaves
+-- the original live. Anything registered by a module that sorts before
+-- xrr_callbacks in the alphabetical on_game_start order has to go through here.
+local function unregister_cb(name, tbl, field)
+    local fn = tbl and tbl[field]
+    if type(fn) ~= "function" then return false end
+    UnregisterScriptCallback(name, fn)
+    return true
+end
+
 -- Sentinel id handed to item_tent when a peer sleeping-bag deploy is forwarded
 -- to the host; u16(-1) is the engine's invalid-object id, so it never collides.
 local XRR_SLEEPBAG_STUB_ID = 65535
@@ -675,7 +689,6 @@ function apply()
 
     -- Dialogs: block host-only side-effects, forward companion ops via RPC.
     dialogs.drx_sl_give_sl_task = NOP
-    smart_terrain_warfare.smart_terrain_on_update = NOP
 
     -- Bounty squad spawning: host only.
     sim_squad_bounty.try_spawn    = NOP
@@ -692,6 +705,34 @@ function apply()
     function sim_board.simulation_board:create_squad()             return nil end
     function sim_board.simulation_board:create_squad_at_named_location() return nil end
     function sim_board.simulation_board:assign_squad_to_smart()   return nil end
+
+    -- New-game world generation belongs to the host. A peer's new_game is only
+    -- scaffolding the host's snapshot replaces, so filling start positions here
+    -- is wasted work at best. Suppressing the whole method — rather than
+    -- relying on the spawn NOPs above — also drops the SendScriptCallback
+    -- inside it, so no mod's fill_start_position hook runs on a peer either.
+    -- Those hooks are the hazard: they spawn through the gated creators and
+    -- most do not expect nil back (Warfare A-Life Overhaul derefs it outright).
+    function sim_board.simulation_board:fill_start_position()      return nil end
+
+    -- Warfare: the faction war is the host's simulation, and warfare registers
+    -- its callbacks unconditionally in its own on_game_start (each body then
+    -- early-returns on IsWarfare), so drop them by function object. Left
+    -- running, a peer authors smart ownership (smart_terrain_warfare writes
+    -- smart.owning_faction), rewrites the synced relation matrix
+    -- (warfare.apply_all_out_war) and destroys a random half of the host's
+    -- registered squads on every emission (warfare.snap → squad:remove_squad).
+    -- save_state / load_state stay registered: peer-local persistence only.
+    -- Consequence: warfare.actor_faction and warfare_factions.faction_information
+    -- are left unset on a peer. Safe because every reader still live here sits
+    -- behind squad.registered_with_warfare, and the only writers of that flag are
+    -- set_target / squad_on_update — both gone with the above. Peer squad marks
+    -- render in C++ from the host's warfare tag (xrr_squad_sync), not this state.
+    unregister_cb("smart_terrain_on_update",     smart_terrain_warfare, "smart_terrain_on_update")
+    unregister_cb("squad_on_update",             sim_squad_warfare,     "squad_on_update")
+    unregister_cb("squad_on_npc_death",          sim_squad_warfare,     "squad_on_npc_death")
+    unregister_cb("actor_on_update",             warfare,               "actor_on_update")
+    unregister_cb("server_entity_on_unregister", warfare,               "squad_on_unregister")
 
     -- Smart terrain: the host owns the simulation (jobs, respawns, campfire
     -- dousing, faction recompute). Actor-local bookkeeping stays — it is pure
