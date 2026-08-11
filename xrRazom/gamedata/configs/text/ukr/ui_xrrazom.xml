@@ -42,6 +42,9 @@
 	<string id="ui_xrr_diff_host_owned">
 		<text>Складність геймплею та прогресії — правила сесії, їх задає хост.</text>
 	</string>
+	<string id="ui_xrr_mcm_host_owned">
+		<text>Керується хостом під час кооперативної сесії.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>
@@ -114,122 +117,127 @@
 	</string>
 
 	<!-- Peer faction screen -->
-	<string id="ui_xrr_name_mcm_hint">
-		<text>Змінюється в MCM</text>
+	<string id="ui_xrr_name_options_hint">
+		<text>Змінюється в Налаштуваннях -> xrRazom</text>
 	</string>
 	<string id="ui_xrr_coop_options">
 		<text>Налаштування кооперативу</text>
 	</string>
 
-	<!-- MCM: category + banner -->
-	<string id="ui_mcm_menu_xrrazom">
+	<!-- Options -> xrRazom. Caption id is ui_mm_xrrazom_<page>_<option>, hover text the same + _desc. -->
+	<string id="ui_mm_menu_xrrazom">
 		<text>xrRazom Co-op</text>
 	</string>
-	<string id="ui_mcm_xrrazom_banner">
-		<text>xrRazom - кооператив для STALKER Anomaly</text>
+	<string id="ui_mm_menu_xrr_player">
+		<text>Гравець</text>
+	</string>
+	<string id="ui_mm_menu_xrr_hosting">
+		<text>Хостинг</text>
+	</string>
+	<string id="ui_mm_menu_xrr_session">
+		<text>Правила сесії</text>
+	</string>
+	<string id="ui_xrr_session_host_owned">
+		<text>Це правила сесії — їх задає хост для всіх.</text>
 	</string>
 
-	<!-- MCM: player identity -->
-	<string id="ui_mcm_xrrazom_player_name">
+	<string id="ui_mm_xrrazom_xrr_player_player_name">
 		<text>Ім'я гравця</text>
 	</string>
-	<string id="ui_mcm_xrrazom_player_name_desc">
-		<text>Нікнейм, який бачать інші гравці. Залиште порожнім, щоб використати ім'я за замовчуванням - «Player».</text>
+	<string id="ui_mm_xrrazom_xrr_player_player_name_desc">
+		<text>Нікнейм, який бачать інші гравці. Хост перевіряє його при підключенні та при перейменуванні: зайняте ім'я відхиляється.</text>
 	</string>
 
-	<!-- MCM: player visibility -->
-	<string id="ui_mcm_xrrazom_show_marks">
+	<string id="ui_mm_xrrazom_xrr_player_show_marks">
 		<text>Показувати мітки гравців на КПК</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_marks_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_marks_desc">
 		<text>Малювати позначку на мапі КПК для кожного підключеного гравця.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_name">
+	<string id="ui_mm_xrrazom_xrr_player_show_names">
 		<text>Показувати нікнейми гравців</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_name_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_names_desc">
 		<text>Відображати нікнейм гравця над його аватаром у світі.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_players_hp">
+	<string id="ui_mm_xrrazom_xrr_player_show_players_hp">
 		<text>Показувати індикатори здоров'я інших гравців</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_players_hp_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_players_hp_desc">
 		<text>Відображати список підключених гравців із тонкою смугою здоров'я у правому верхньому куті HUD.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_net_health">
+	<string id="ui_mm_xrrazom_xrr_player_show_net_health">
 		<text>Показувати попередження про з'єднання</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_net_health_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_net_health_desc">
 		<text>Екранне попередження при погіршенні з'єднання (висока затримка, втрата пакетів або відсутність відповіді). Діагностика пишеться в лог навіть коли вимкнено.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_tag_duration">
+	<string id="ui_mm_xrrazom_xrr_player_tag_duration">
 		<text>Час життя мітки (с)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_tag_duration_desc">
+	<string id="ui_mm_xrrazom_xrr_player_tag_duration_desc">
 		<text>Скільки часу ваша мітка видима всім гравцям. Клавіша мітки призначається в Налаштування -> Керування (xrRazom Co-op).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_enable">
+	<string id="ui_mm_xrrazom_xrr_player_chat_enable">
 		<text>Текстовий чат</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_enable_desc">
+	<string id="ui_mm_xrrazom_xrr_player_chat_enable_desc">
 		<text>Увімкнути ігровий кооп-чат. Призначте клавішу чату в Налаштування -> Керування (xrRazom Co-op) і натисніть її, щоб відкрити поле вводу. Повідомлення з'являються внизу ліворуч у всіх учасників сесії.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_sound">
+	<string id="ui_mm_xrrazom_xrr_player_chat_sound">
 		<text>Звук чату</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_sound_desc">
+	<string id="ui_mm_xrrazom_xrr_player_chat_sound_desc">
 		<text>Програвати короткий сигнал, коли надходить повідомлення від іншого гравця (ніколи для власних). Гучність залежить від налаштування гучності ефектів у грі.</text>
 	</string>
 
-	<!-- MCM: session rules -->
-	<string id="ui_mcm_xrrazom_friendly_fire">
+	<string id="ui_mm_xrrazom_xrr_session_friendly_fire">
 		<text>Дружній вогонь</text>
 	</string>
-	<string id="ui_mcm_xrrazom_friendly_fire_desc">
+	<string id="ui_mm_xrrazom_xrr_session_friendly_fire_desc">
 		<text>Дозволити гравцям завдавати шкоди одне одному. Якщо вимкнено, влучання між гравцями ігноруються.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_allow_peer_save_load">
+	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load">
 		<text>Дозволити гравцям зберігати/завантажувати</text>
 	</string>
-	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
+	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load_desc">
 		<text>Дозволити підключеним гравцям надсилати запити на швидке збереження та завантаження останнього збереження на хості.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_max_players">
+	<string id="ui_mm_xrrazom_xrr_hosting_max_players">
 		<text>Максимум гравців</text>
 	</string>
-	<string id="ui_mcm_xrrazom_max_players_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_max_players_desc">
 		<text>Максимальна кількість інших гравців, які можуть приєднатися до вашої сесії.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_sync_teleport">
+	<string id="ui_mm_xrrazom_xrr_session_sync_teleport">
 		<text>Синхронізувати телепорти квестів</text>
 	</string>
-	<string id="ui_mcm_xrrazom_sync_teleport_desc">
+	<string id="ui_mm_xrrazom_xrr_session_sync_teleport_desc">
 		<text>Коли квест або діалог телепортує вас, перенести й напарників поруч до тієї ж точки. Вимкніть, щоб телепорт лишався локальним (як у ванілі).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_teleport_radius">
+	<string id="ui_mm_xrrazom_xrr_session_teleport_radius">
 		<text>Радіус телепорту напарників (м)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_teleport_radius_desc">
+	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Напарники в межах цієї відстані від вас (коли ви запускаєте телепорт) телепортуються разом із вами. 0 = усі на вашій локації. Враховується налаштування ініціатора.</text>
 	</string>
 
-	<!-- MCM: hosting -->
-	<string id="ui_mcm_xrrazom_host_session">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_session">
 		<text>Хостити сесію при запуску гри</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_session_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_session_desc">
 		<text>Автоматично відкривати кооперативну сесію при завантаженні гри. Необхідно, щоб інші гравці могли підключатися до вас.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_steam">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_steam">
 		<text>Хостити через Steam ID (P2P)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_steam_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_steam_desc">
 		<text>Дозволяє іншим гравцям підключатися за Steam ID замість IP-адреси - підтримує обхід NAT та запрошення через Friends. Вимкніть для прямого LAN/IP-хостингу через порт нижче (бібліотека Steam все одно використовується автоматично, якщо запущено Steam).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_lan_port">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port">
 		<text>LAN-порт</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_lan_port_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port_desc">
 		<text>UDP-порт для прямих LAN/IP-підключень. Використовується лише коли мережу Steam вимкнено.</text>
 	</string>
 	<string id="st_xrr_mutant_body_busy">

@@ -5,6 +5,7 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
+#include "../sync/xrr_mcm_sync.h"
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 #include <cstring>   // memcpy — raw spawn-header decode (world fingerprint)
 #include <algorithm> // sort — wire-received manifest order is untrusted
@@ -479,6 +480,12 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     mgr.peer_db().ensure(nick_str.c_str(), peer_id);
     Msg("[xrRazom] HELLO accepted: peer_id=%llu nick=%s mod=v%.*s",
         peer_id, nick_str.c_str(), (int)mod_ver.len, mod_ver.ptr);
+
+    // Host-authored MCM values, before the Lua notify below — that one leads to
+    // SHOW_START, and on the single ordered reliable stream the snapshot must
+    // reach the peer's C++ while it is still at the menu, so the join's fresh
+    // Lua VM already has them when its mods read at module load.
+    XrrMcmSync::send_snapshot(conn, peer_id);
 
     if (L)
     {

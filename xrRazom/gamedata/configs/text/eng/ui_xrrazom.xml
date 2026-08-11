@@ -42,6 +42,9 @@
 	<string id="ui_xrr_diff_host_owned">
 		<text>Gameplay and progression difficulty are session rules set by the host.</text>
 	</string>
+	<string id="ui_xrr_mcm_host_owned">
+		<text>Managed by the host while in a co-op session.</text>
+	</string>
 	<string id="st_xrr_sleep_peers_far">
 		<text>All players must be within 4 meters to sleep.</text>
 	</string>
@@ -115,122 +118,127 @@
 	</string>
 
 	<!-- Peer faction screen -->
-	<string id="ui_xrr_name_mcm_hint">
-		<text>Change in MCM</text>
+	<string id="ui_xrr_name_options_hint">
+		<text>Change in Options -> xrRazom</text>
 	</string>
 	<string id="ui_xrr_coop_options">
 		<text>Co-op Options</text>
 	</string>
 
-	<!-- MCM: category + banner -->
-	<string id="ui_mcm_menu_xrrazom">
+	<!-- Options -> xrRazom. Caption id is ui_mm_xrrazom_<page>_<option>, hover text the same + _desc. -->
+	<string id="ui_mm_menu_xrrazom">
 		<text>xrRazom Co-op</text>
 	</string>
-	<string id="ui_mcm_xrrazom_banner">
-		<text>xrRazom - STALKER Anomaly Co-op</text>
+	<string id="ui_mm_menu_xrr_player">
+		<text>Player</text>
+	</string>
+	<string id="ui_mm_menu_xrr_hosting">
+		<text>Hosting</text>
+	</string>
+	<string id="ui_mm_menu_xrr_session">
+		<text>Session rules</text>
+	</string>
+	<string id="ui_xrr_session_host_owned">
+		<text>These are session rules; the host sets them for everyone.</text>
 	</string>
 
-	<!-- MCM: player identity -->
-	<string id="ui_mcm_xrrazom_player_name">
+	<string id="ui_mm_xrrazom_xrr_player_player_name">
 		<text>Player name</text>
 	</string>
-	<string id="ui_mcm_xrrazom_player_name_desc">
-		<text>Nickname shown to other players. Leave empty to use the default name, "Player".</text>
+	<string id="ui_mm_xrrazom_xrr_player_player_name_desc">
+		<text>Nickname shown to other players. The host validates it on join and on rename, so a name already in use is refused.</text>
 	</string>
 
-	<!-- MCM: player visibility -->
-	<string id="ui_mcm_xrrazom_show_marks">
+	<string id="ui_mm_xrrazom_xrr_player_show_marks">
 		<text>Show player markers on PDA map</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_marks_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_marks_desc">
 		<text>Draw a map spot for every connected player on your PDA.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_name">
+	<string id="ui_mm_xrrazom_xrr_player_show_names">
 		<text>Show player nameplates</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_name_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_names_desc">
 		<text>Display each player's nickname floating above their avatar in the world.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_players_hp">
+	<string id="ui_mm_xrrazom_xrr_player_show_players_hp">
 		<text>Show other players' health bars</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_players_hp_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_players_hp_desc">
 		<text>Display a list of connected players with a thin health bar in the top-right of the HUD.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_net_health">
+	<string id="ui_mm_xrrazom_xrr_player_show_net_health">
 		<text>Show connection warnings</text>
 	</string>
-	<string id="ui_mcm_xrrazom_show_net_health_desc">
+	<string id="ui_mm_xrrazom_xrr_player_show_net_health_desc">
 		<text>On-screen warning when the connection degrades (high latency, packet loss, or no response). Diagnostics are still written to the log when disabled.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_tag_duration">
+	<string id="ui_mm_xrrazom_xrr_player_tag_duration">
 		<text>Ping tag lifetime (s)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_tag_duration_desc">
+	<string id="ui_mm_xrrazom_xrr_player_tag_duration_desc">
 		<text>How long your ping tag stays visible to everyone. Bind the ping key in Options -> Controls (xrRazom Co-op).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_enable">
+	<string id="ui_mm_xrrazom_xrr_player_chat_enable">
 		<text>Text chat</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_enable_desc">
+	<string id="ui_mm_xrrazom_xrr_player_chat_enable_desc">
 		<text>Enable the in-game co-op text chat. Bind the chat key in Options -> Controls (xrRazom Co-op); press it to open the input box. Messages appear bottom-left for everyone in the session.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_sound">
+	<string id="ui_mm_xrrazom_xrr_player_chat_sound">
 		<text>Chat sound</text>
 	</string>
-	<string id="ui_mcm_xrrazom_chat_sound_desc">
+	<string id="ui_mm_xrrazom_xrr_player_chat_sound_desc">
 		<text>Play a short blip when a chat message arrives from another player (never for your own). Volume follows the game's effects-volume setting.</text>
 	</string>
 
-	<!-- MCM: session rules -->
-	<string id="ui_mcm_xrrazom_friendly_fire">
+	<string id="ui_mm_xrrazom_xrr_session_friendly_fire">
 		<text>Friendly fire</text>
 	</string>
-	<string id="ui_mcm_xrrazom_friendly_fire_desc">
+	<string id="ui_mm_xrrazom_xrr_session_friendly_fire_desc">
 		<text>Allow players to damage each other. When disabled, player-on-player hits are suppressed.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_allow_peer_save_load">
+	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load">
 		<text>Allow player save/load</text>
 	</string>
-	<string id="ui_mcm_xrrazom_allow_peer_save_load_desc">
+	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load_desc">
 		<text>Allow connected players to request quicksave and load-last-save on the host.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_max_players">
+	<string id="ui_mm_xrrazom_xrr_hosting_max_players">
 		<text>Max players</text>
 	</string>
-	<string id="ui_mcm_xrrazom_max_players_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_max_players_desc">
 		<text>Maximum number of other players who can join your hosted session.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_sync_teleport">
+	<string id="ui_mm_xrrazom_xrr_session_sync_teleport">
 		<text>Sync quest teleports</text>
 	</string>
-	<string id="ui_mcm_xrrazom_sync_teleport_desc">
+	<string id="ui_mm_xrrazom_xrr_session_sync_teleport_desc">
 		<text>When a quest or dialog teleports you, pull nearby teammates along to the same destination. Disable to keep teleports local (vanilla behaviour).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_teleport_radius">
+	<string id="ui_mm_xrrazom_xrr_session_teleport_radius">
 		<text>Teleport follow radius (m)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_teleport_radius_desc">
+	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Teammates within this distance of you (when you trigger a teleport) are teleported too. 0 = everyone on your level. Uses your setting as the initiator.</text>
 	</string>
 
-	<!-- MCM: hosting -->
-	<string id="ui_mcm_xrrazom_host_session">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_session">
 		<text>Host session on game start</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_session_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_session_desc">
 		<text>Automatically open a co-op session when you load into the game. Required for other players to be able to connect to you.</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_steam">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_steam">
 		<text>Host via Steam ID (P2P)</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_steam_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_steam_desc">
 		<text>Let other players connect to you via your Steam ID instead of an IP address -- supports NAT traversal and Friends overlay invites. Disable for direct LAN/IP hosting via the port below (Steam's networking library is still used automatically whenever Steam is running).</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_lan_port">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port">
 		<text>LAN port</text>
 	</string>
-	<string id="ui_mcm_xrrazom_host_lan_port_desc">
+	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port_desc">
 		<text>UDP port for direct LAN/IP connections. Only used when Steam networking is disabled.</text>
 	</string>
 	<string id="st_xrr_mutant_body_busy">

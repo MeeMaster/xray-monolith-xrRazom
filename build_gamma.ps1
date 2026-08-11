@@ -173,20 +173,24 @@ $McmStore = "configs\axr_options.ltx"
 
 # Point the peer's co-op nickname at $nick. Latin-1 round-trips every byte
 # unchanged, so the rest of the file survives whatever encoding it really is.
+# The store is appdata\user.ltx, written by cfg_save as bare "<cvar> <value>"
+# lines; a missing line just means the compiled default, which is the normal
+# state on a peer that has never opened Options.
 function Set-PeerNickname([string]$store, [string]$nick) {
     if (-not (Test-Path -LiteralPath $store)) { return }
     $enc = [Text.Encoding]::GetEncoding(28591)
     $txt = [IO.File]::ReadAllText($store, $enc)
     # [^\r\n] rather than .*$ - in multiline mode $ sits before the \n, so .*
     # would swallow the \r and silently rewrite that one line's ending.
-    $rx = '(?m)^([ \t]*xrrazom/player_name[ \t]*=[ \t]*)[^\r\n]*'
-    if (-not [regex]::IsMatch($txt, $rx)) {
-        Write-Host "  ! MCM nickname key absent - set the peer's name in-game" -ForegroundColor Yellow
-        return
+    $rx = '(?m)^(xrr_player_name[ \t]+)[^\r\n]*'
+    if ([regex]::IsMatch($txt, $rx)) {
+        $new = [regex]::Replace($txt, $rx, ('${1}' + $nick))
+    } else {
+        if ($txt -and -not $txt.EndsWith("`n")) { $txt += "`r`n" }
+        $new = $txt + "xrr_player_name $nick`r`n"
     }
-    $new = [regex]::Replace($txt, $rx, ('${1}"' + $nick + '"'))
     if ($new -ne $txt) { [IO.File]::WriteAllText($store, $new, $enc) }
-    Write-Host "  peer MCM nickname set to `"$nick`"" -ForegroundColor Gray
+    Write-Host "  peer nickname set to `"$nick`"" -ForegroundColor Gray
 }
 
 function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string]$what) {
@@ -444,11 +448,11 @@ if ($SkipFlatten) {
         else { Copy-Item -LiteralPath $e.Value -Destination $dst -Force; $copied++ }
     }
 
-    # The peer's MCM store is seeded from the host's, so it arrives carrying the
+    # The peer's appdata is a real copy of the host's, so it arrives carrying the
     # host's co-op nickname - and the host rejects a peer whose nickname matches
     # its own. Give the peer a distinct one here rather than leaving a manual
     # rename that has to be redone after every flatten.
-    Set-PeerNickname (Join-Path $peerGd $McmStore) "Peer"
+    Set-PeerNickname (Join-Path $PeerRoot "appdata\user.ltx") "Peer"
     $sw.Stop()
     Write-Host ("  flatten done: {0} linked, {1} copied, {2} layers, {3:N0}s" -f $linked, $copied, $layers.Count, $sw.Elapsed.TotalSeconds) -ForegroundColor Gray
 }

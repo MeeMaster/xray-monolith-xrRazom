@@ -190,9 +190,8 @@ function UIPeerList:Update(force)
     if self._tmr >= tg then return end
     self._tmr = tg + REFRESH_MS
 
-    local mcm_on = (ui_mcm == nil) or (ui_mcm.get("xrrazom/show_players_hp") ~= false)
     local in_session = XrrIsHosted() or XrrIsConnected()
-    local show = main_hud_shown() and mcm_on and in_session
+    local show = main_hud_shown() and get_console_cmd(1, "xrr_show_players_hp") and in_session
 
     self:PlaceCompanionList(in_session)
 

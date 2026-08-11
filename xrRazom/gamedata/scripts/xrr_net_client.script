@@ -153,28 +153,15 @@ function OnMoneyRefunded(amount)
 end
 
 -- ── Mid-session rename (PLAYER_NAME_CHANGE) ─────────────────────────────────
--- C++ owns the wire + the apply (peer_db re-key, live/CSE display refresh,
--- SetNickName on the renamed player). Lua's share: the notice, the MCM store
--- write-back (a later HELLO must carry the accepted name or the re-keyed
--- sidecar identity is orphaned), and releasing the watcher latch in xrr_core.
-
-local function write_mcm_player_name(name)
-    if not (axr_main and axr_main.config) then return end
-    -- Quoted: the LTX writer deletes unquoted spaces (see xrr_mcm.script). The
-    -- name is already sanitized host-side, so it carries no '"' of its own.
-    axr_main.config:w_value("mcm", "xrrazom/player_name", '"' .. tostring(name) .. '"')
-    axr_main.config:save()
-end
+-- C++ owns the wire, the apply (peer_db re-key, live/CSE display refresh,
+-- set_nickname on the renamed player) and persisting the accepted name into
+-- xrr_player_name. Lua's share is the notice.
 
 -- Fires on every machine for an accepted rename (host: synchronously from the
 -- apply; peers: on NOTIFY). is_self = this machine is the renamed player.
 function OnNameChanged(player_netid, old_name, new_name, is_self)
     log("[xrRazom] OnNameChanged: '" .. tostring(old_name) .. "' -> '"
         .. tostring(new_name) .. "' self=" .. tostring(is_self))
-    if is_self then
-        write_mcm_player_name(new_name)  -- accepted (sanitized) name is canonical
-        xrr_name_change_done()
-    end
     if db.actor then
         local text = string.format(game.translate_string("st_xrr_renamed"),
             tostring(old_name), tostring(new_name))
@@ -182,8 +169,8 @@ function OnNameChanged(player_netid, old_name, new_name, is_self)
     end
 end
 
--- Requester only (host self-rejects locally, peer via REJECT). Revert the MCM
--- store to the applied name so the watcher baseline matches again.
+-- Requester only (host self-rejects locally, peer via REJECT). C++ has already
+-- rolled xrr_player_name back to the name still in use.
 local REJECT_REASON_STR = {
     [0] = "st_xrr_name_taken_active",   -- XRR_NAME_TAKEN_ACTIVE
     [1] = "st_xrr_name_taken_host",     -- XRR_NAME_TAKEN_HOST
@@ -192,8 +179,6 @@ local REJECT_REASON_STR = {
 }
 function OnNameRejected(reason, attempted)
     log("[xrRazom] OnNameRejected: '" .. tostring(attempted) .. "' reason=" .. tostring(reason))
-    write_mcm_player_name(XrrNet():GetNickName())
-    xrr_name_change_done()
     if db.actor then
         local sid = REJECT_REASON_STR[reason] or "st_xrr_name_invalid"
         local text = string.format(game.translate_string(sid), tostring(attempted))
@@ -969,6 +954,29 @@ function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     end
 end
 
+-- Host-authored MCM keys changed mid-session (MCM_AUTHORITY delta/remove, and
+-- the clear at session end). The values are already substituted in C++ — this
+-- only tells mods that cached one to re-read, through the callbacks they
+-- already listen to. Option functors are deliberately NOT run: they are UI-Apply
+-- machinery, and a host-authored arrival is not an Apply.
+function OnMcmAuthorityDelta(keys_csv)
+    if type(keys_csv) ~= "string" or keys_csv == "" then return end
+
+    local changed, n = {}, 0
+    for _, id in ipairs(str_explode(keys_csv, ",")) do
+        if id ~= "" then
+            changed[id] = true
+            n = n + 1
+        end
+    end
+    if n == 0 then return end
+
+    -- mcm_option_change only exists once MCM has registered it.
+    if ui_mcm then SendScriptCallback("mcm_option_change", changed) end
+    if level.present() then SendScriptCallback("on_option_change", true) end
+    log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
+end
+
 -- Join-time interactable sync — applies campfire/door state with a delta check so
 -- already-correct objects don't replay animation. Doors route through
 -- xrr_apply_join_door_state, which queues state until the door binder is bound.
@@ -1179,11 +1187,11 @@ local function OnSessionEnd()
 end
 
 -- If the peer faction/loadout screen is up (menu hidden behind it), close it back to the
--- menu and queue the message for the PendingError watchdog (ui_main_menu:Update). Without
+-- menu and queue the message for the PendingError watchdog (xrr_menu's Update). Without
 -- this the screen stays up with a dead connection and Start falls back to local single-player.
 -- Returns true when handled.
 local function close_faction_screen(msg)
-    local mm = ui_main_menu and ui_main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
     local dlg = mm and mm.peer_faction_dlg
     if not (dlg and dlg:IsShown()) then return false end
     local gm = XrrNet and XrrNet()
@@ -1200,7 +1208,7 @@ local function OnSessionReset(reason)
     end
     log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
 
-    local mm = main_menu and main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
     if mm and mm.xrr_connecting then
         mm:OnXrrConnectFailed(msg)
         return
@@ -1241,11 +1249,11 @@ local function OnSessionLost(reason)
         return
     end
 
-    local mm = main_menu and main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
 
     -- Show the failure dialog if we're at the main menu; don't gate on mm.xrr_connecting since
-    -- a join can reach here before the connecting dialog was raised. Rarely fires here (INSTANCE
-    -- usually nil at menu) — the reliable path is the PendingError watchdog in ui_main_menu:Update.
+    -- a join can reach here before the connecting dialog was raised. The PendingError watchdog
+    -- in xrr_menu's Update remains the fallback for a loss that arrives with no menu instance.
     if mm and not level.present() then
         if mm.xrr_connecting then
             mm:OnXrrConnectFailed(reason)
@@ -1301,6 +1309,7 @@ _G.OnJoinPreComplete        = OnJoinPreComplete
 _G.XrrTaskRestoreSilenceTick = XrrTaskRestoreSilenceTick
 _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
+_G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
 _G.OnJoinInteractable       = OnJoinInteractable
 _G.OnJoinEntity             = OnJoinEntity
 _G.OnSessionEnd              = OnSessionEnd

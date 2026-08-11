@@ -44,7 +44,6 @@ local function actor_on_first_update()
     -- _G prefix required: a bare write lands in this module's env, not xrr_core's global.
     _G.GameLoaded = true
     XrrNet():SetGameLoaded(true)
-    RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
 
     -- [HOOK 1b-currency-late] The currency sites that have to wrap outside every
@@ -350,6 +349,12 @@ function on_game_start()
     -- vanilla difficulty options sections are hidden and setters gated.
     xrr_patch_difficulty.apply()
 
+    -- [HOOK 1e-mcm] Host-authored MCM configuration — host collects its declared
+    -- keys and pushes them; peer's MCM panels covering them render locked. The
+    -- peer-side value substitution is installed far earlier, at dxml gather
+    -- (modxml_xrr_mcm_authority), so mods reading at module load see host values.
+    xrr_mcm_authority.apply()
+
     -- [HOOK 1f-routes] Level-transition route accessibility — wrap
     -- txr_routes.open_route so route opens propagate, and sync the
     -- "Accessible zone" (opened_routes) flag at join. Closes "Unknown path".
@@ -416,7 +421,6 @@ function on_game_start()
     RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)
     RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
-    RegisterScriptCallback("on_option_change",      RestoreSettings)
 
     -- [HOOK 5] Peer load delegation — F9/quickload via on_before_load_input;
     -- death screen "load_last_save" delegated in C++ (console_commands.cpp).

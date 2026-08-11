@@ -289,6 +289,8 @@
     <ClCompile Include="core\xrr_id_space.cpp" />
     <ClInclude Include="core\xrr_id_space.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
+    <ClCompile Include="core\xrr_settings.cpp" />
+    <ClInclude Include="core\xrr_settings.h" />
     <!-- net/ -->
     <ClCompile Include="net\xrr_info_filter.cpp" />
     <ClCompile Include="net\xrr_net_handshake.cpp" />
@@ -375,6 +377,7 @@
     <ClCompile Include="sync\xrr_world_items.cpp" />
     <ClCompile Include="sync\xrr_world_objects.cpp" />
     <ClCompile Include="sync\xrr_zone_state_sync.cpp" />
+    <ClCompile Include="sync\xrr_mcm_sync.cpp" />
     <ClCompile Include="sync\xrr_world_seed.cpp" />
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_heli_sync.cpp" />
@@ -417,6 +420,7 @@
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
     <ClInclude Include="sync\xrr_zone_state_sync.h" />
+    <ClInclude Include="sync\xrr_mcm_sync.h" />
     <ClInclude Include="sync\xrr_world_seed.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />

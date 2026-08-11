@@ -1,0 +1,73 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Read-only lock for an options panel whose values this machine does not own.
+  The panel stays visible and gets a note above it: a hidden control cannot show
+  the player what the host chose. Disabled controls never populate opt_temp, so
+  Apply and Default become no-ops for free.
+
+  install() takes the UI module instead of assuming ui_options: ui_mcm.UI_MCM
+  carries the same _Cap/_Check/_List/_Input/_Track/_Radio registries, emptied at
+  the top of its own Reset_opt, so one wrap serves both trees.
+]]
+
+-- The control registries are emptied at the top of every Reset_opt, so once it
+-- returns they hold exactly the panel just rendered.
+local CTL_REGISTRIES = { "_Track", "_Check", "_List", "_Input", "_Radio" }
+
+local function disable_ctl(c)
+    local t = type(c)
+    if t == "userdata" then
+        if c.Enable then c:Enable(false) end
+    elseif t == "table" then
+        -- _Track entries are tables of controls plus strings; recurse.
+        for _, sub in pairs(c) do disable_ctl(sub) end
+    end
+end
+
+local function lock_panel_controls(dlg)
+    for _, name in ipairs(CTL_REGISTRIES) do
+        local reg = dlg[name]
+        if type(reg) == "table" then
+            for _, c in pairs(reg) do disable_ctl(c) end
+        end
+    end
+end
+
+-- ui_module/class_name name the dialog class to wrap ("ui_options", "UIOptions").
+-- should_lock(curr_tree, path) returns true when that render must be read-only.
+-- note_key is a string-table id, shown as a desc row above the controls.
+-- Several installs chain safely: each wrapper delegates the renders it does not
+-- claim, and the panels claimed are disjoint.
+function install(ui_module, class_name, should_lock, note_key)
+    local cls = ui_module and ui_module[class_name]
+    if not (cls and cls.Reset_opt) then
+        log("[xrRazom] option lock: " .. tostring(class_name) .. ".Reset_opt missing — skipped")
+        return
+    end
+
+    local note = { id = "xrr_locked_note", type = "desc",
+                   text = note_key, clr = { 255, 200, 75, 75 } }
+    local orig_reset = cls.Reset_opt
+
+    cls.Reset_opt = function(self, curr_tree, path, flags)
+        if not (curr_tree and should_lock(curr_tree, path)) then
+            return orig_reset(self, curr_tree, path, flags)
+        end
+        -- Inject the notice and strip presets for this render only (a preset
+        -- click fills opt_temp for the whole panel). The tree is shared with
+        -- solo play, so always restore it afterwards.
+        local saved_presets = curr_tree.presets
+        curr_tree.presets = nil
+        table.insert(curr_tree.gr, 1, note)
+        local ok, err = pcall(orig_reset, self, curr_tree, path, flags)
+        if curr_tree.gr[1] == note then table.remove(curr_tree.gr, 1) end
+        curr_tree.presets = saved_presets
+        if not ok then
+            log("[xrRazom] option lock: Reset_opt failed on locked panel: " .. tostring(err))
+            return
+        end
+        lock_panel_controls(self)
+    end
+end

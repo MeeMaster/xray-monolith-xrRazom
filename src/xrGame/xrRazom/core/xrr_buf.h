@@ -14,6 +14,7 @@ struct XrrWriter
     void w_u32 (u32   v) { w_u16(u16(v)); w_u16(u16(v >> 16)); }
     void w_u64 (u64   v) { w_u32(u32(v)); w_u32(u32(v >> 32)); }
     void w_f32 (float v) { u32 bits; memcpy(&bits, &v, 4); w_u32(bits); }
+    void w_f64 (double v) { u64 bits; memcpy(&bits, &v, 8); w_u64(bits); }
     void w_str (pcstr s) {
         u16 len = s ? static_cast<u16>(strlen(s)) : 0;
         w_u16(len);
@@ -66,6 +67,7 @@ struct XrrReader
     u32  r_u32()  { u32 lo = r_u16(); return lo | (u32(r_u16()) << 16); }
     u64  r_u64()  { u64 lo = r_u32(); return lo | (u64(r_u32()) << 32); }
     float r_f32() { u32 bits = r_u32(); float v; memcpy(&v, &bits, 4); return v; }
+    double r_f64() { u64 bits = r_u64(); double v; memcpy(&v, &bits, 8); return v; }
     XrrStrView r_str() {
         u16 len = r_u16();
         // Bound against the remaining size, never `p + len` — same reason as

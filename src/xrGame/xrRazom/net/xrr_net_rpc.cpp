@@ -142,6 +142,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
     case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
+    case XrrMsgType::MCM_AUTHORITY:         return "MCM_AUTH";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -463,15 +464,12 @@ void XrrRpcDispatcher::broadcast_unreliable(const xr_vector<HSteamNetConnection>
 
 // ── Peer-delegated save/load handlers ─────────────────────────────────────────
 
-static bool check_peer_save_load_allowed(lua_State* L, XrrNetManager* mgr, const char* tag)
+static bool check_peer_save_load_allowed(XrrNetManager* mgr, const char* tag)
 {
     if (!mgr || !mgr->is_host()) return false;
 
-    lua_getglobal(L, "AllowPeerSaveLoad");
-    bool allowed = lua_isnil(L, -1) || lua_toboolean(L, -1);
-    lua_pop(L, 1);
-    if (!allowed) {
-        Msg("[xrRazom] %s denied by MCM", tag);
+    if (!xrr_setting(XRR_SET_ALLOW_PEER_SAVE_LOAD)) {
+        Msg("[xrRazom] %s denied by the host's settings", tag);
         return false;
     }
 
@@ -487,7 +485,7 @@ static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd)
 {
     const u64 requester = rd.r_u64();
     auto* mgr = XrrNetManager::get();
-    if (!check_peer_save_load_allowed(L, mgr, "PEER_QUICKSAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(mgr, "PEER_QUICKSAVE_REQUEST")) return;
     // Requester netid so the host's own on_before_save_input chain can answer a
     // refusal to that peer alone (PEER_SCREEN_MSG kind 1).
     xrr_lua_push_u64_str(L, requester);
@@ -495,10 +493,10 @@ static void handle_peer_quicksave_request(lua_State* L, XrrReader& rd)
         Msg("![xrRazom] PEER_QUICKSAVE_REQUEST: Lua call failed (function missing or error)");
 }
 
-static void handle_peer_load_last_save_request(lua_State* L)
+static void handle_peer_load_last_save_request()
 {
     auto* mgr = XrrNetManager::get();
-    if (!check_peer_save_load_allowed(L, mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
+    if (!check_peer_save_load_allowed(mgr, "PEER_LOAD_LAST_SAVE_REQUEST")) return;
     Msg("[xrRazom] PEER_LOAD_LAST_SAVE_REQUEST accepted — executing load_last_save");
     // Arm the menu block for the whole load: a dead host can press Space mid-load to
     // open the main menu (CMainMenu::Activate), whose scripted page the Lua-VM reset
@@ -804,7 +802,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd); break;
-    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(L); break;
+    case XrrMsgType::PEER_LOAD_LAST_SAVE_REQUEST: handle_peer_load_last_save_request(); break;
     case XrrMsgType::HOST_GAME_SAVED:             handle_host_game_saved(rd); break;
     case XrrMsgType::RELATION_SYNC:               xrr_handle_relation_sync(rd); break;
     case XrrMsgType::COMMUNITY_RELATIONS:         xrr_handle_community_relations(rd); break;
@@ -863,6 +861,15 @@ static bool is_join_flow_msg(u8 type_byte)
     // safe: the handler buffers bytes, and its one world-touching path (the
     // runtime delta) falls back to the same buffer when there is no world yet.
     case XrrMsgType::JOIN_WORLD_SEED:
+    // MCM_AUTHORITY is join flow for the same reason and one stronger: the
+    // host sends the snapshot at HELLO accept, and it must be in the peer's
+    // C++ before SHOW_START builds the world whose mods read those values at
+    // module load. Only dispatch_pending_join runs while the peer is still at
+    // the menu — dispatch_pending is gated on a live level — so left off this
+    // list the snapshot would sit queued until long after it mattered.
+    // Menu-time dispatch is safe: the handler only fills a map, and it fires
+    // no Lua callback without a world.
+    case XrrMsgType::MCM_AUTHORITY:
         return true;
 
     // The dead-statics reconcile IS join flow: it must run before any join sweep
