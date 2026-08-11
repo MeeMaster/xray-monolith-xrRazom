@@ -384,6 +384,13 @@ void xrr_tick(lua_State* L)
         mgr->update(L);
 }
 
+void xrr_menu_tick()
+{
+    // tick() resolves the Lua state itself — the menu has no actor to hand one in.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->tick();
+}
+
 void xrr_on_local_actor_net_spawned()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())

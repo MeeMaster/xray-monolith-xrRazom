@@ -760,7 +760,7 @@ void XrrNetManager::update(lua_State* L)
         // Surface the close reason at the main menu. While connecting, m_L is
         // still null (the menu drives us via tick(), not update(L)), so the
         // OnSessionLost Lua callback below never fires — the connect watchdog in
-        // ui_main_menu:Update reads m_pending_error instead. Mid-game loss keeps
+        // xrr_menu's Update reads m_pending_error instead. Mid-game loss keeps
         // the generic message; the host's debug string is for the connect case.
         if (was_connecting)
         {

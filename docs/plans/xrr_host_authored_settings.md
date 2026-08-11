@@ -184,10 +184,10 @@ A, B and C are independent in mechanism (Q1, §7) — no forced order. What coup
 
 - A and C both consume §3's taxonomy, and both need invariant 5's lock, which must be
   **one** implementation.
-- B touches files A touches: `ui_main_menu.script` reads the MCM player name today (§4.1),
-  and the peer join screen edits four of A's options (A §3.1). Whichever lands second
-  inherits the other's shape — worth deciding the store (A §4) before B rewrites those
-  readers as patches.
+- B touched files A touched, and A landed first: `ui_main_menu.script`'s MCM player-name
+  reader is gone (A §5), so B inherits a file with no settings coupling left in it. What B
+  still shares with A is the *pattern* — A's `modxml_xrr_options.script` is the worked
+  example B generalises (B §1).
 - C is the only one that needs a wire format and a protocol slot.
 
 **TO FILL**: the actual order once someone commits to it, with the reason.
@@ -290,3 +290,20 @@ MCM absent on one side, and a mid-session host change reaching the peer.
   should_lock, note_key)` — bound to `ui_options.UIOptions` twice (the difficulty
   panels, and A's `xrrazom/xrr_session`), with the `ui_mcm.UI_MCM` binding left for C.
   B is untouched: `ui_main_menu.script` is still a whole-file override.
+- **2026-08-11 — B designed (rev 1), nothing implemented.** A full collision scan sharpened
+  invariant 7 from a principle into a measured debt: **7 of the 80 files xrRazom ships into
+  GAMMA collide with an enabled mod (six distinct files), and `xrRazom Co-op` is the
+  highest-priority mod in the list** — so every whole-file override we ship is deleting
+  someone's work today, not
+  merely at risk of it (B §3). Invariant 7 now reads as a hard rule for new work, with B §3's
+  table as the standing list of existing debts; B designs the two menu files, the other four
+  are named with a seam each. Nothing in B changes A's or C's surface: no wire message, no
+  store, no lock.
+- **2026-08-11 — B implemented.** Both menu files deleted and replaced by a dxml injection
+  plus `main_menu_on_init` + class-method assignment; the menu-time network pump moved to
+  `CMainMenu::OnFrame`. Invariant 7's debt list is down to the four in B §3.2. Two findings
+  that outlive B and apply to whoever takes those four: dxml's `insertElementBefore` is
+  broken (writes to `el.parent`, not `.kids`, so the node never serialises — B §4.2), and
+  class-method assignment reaches only methods resolved by *name* at call time, never one
+  the base's `InitCallBacks` already captured by value into the window callback registry
+  (B §4.3a). The second cost an in-game cycle and fails silently.

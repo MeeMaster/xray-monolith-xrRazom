@@ -182,12 +182,6 @@ end
 function UIPeerFaction:Update()
     CUIScriptWnd.Update(self)
 
-    -- Pump the network: while this dialog is shown, main_menu:Update (the only
-    -- pre-game message pump) does not run, so without this the host's LOAD_LEVEL
-    -- reply would sit undispatched and the peer would never boot.
-    local gm = XrrNet and XrrNet()
-    if gm then gm:Update() end
-
     if not self.access then
         self.hint_wnd:Update()
         return

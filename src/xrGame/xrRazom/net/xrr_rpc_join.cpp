@@ -185,12 +185,12 @@ static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
     Msg("[xrRazom] JoinActorPstor: applied %u/%u entries", applied, count);
 }
 
-// Calls ui_main_menu.INSTANCE:ShowFactionUI() if the main-menu instance exists.
+// Calls xrr_menu.INSTANCE:ShowFactionUI() if the main-menu instance exists.
 // xrr_net_client.script may not be loaded when SHOW_START arrives (reconnect path),
 // so we navigate the OO hierarchy directly rather than calling a named _G function.
 static void try_show_faction_ui(lua_State* L)
 {
-    lua_getglobal(L, "ui_main_menu");
+    lua_getglobal(L, "xrr_menu");
     if (lua_istable(L, -1))
     {
         lua_getfield(L, -1, "INSTANCE");
@@ -206,15 +206,15 @@ static void try_show_faction_ui(lua_State* L)
         }
         lua_pop(L, 1);  // INSTANCE or nil
     }
-    lua_pop(L, 1);  // ui_main_menu
+    lua_pop(L, 1);  // xrr_menu
 }
 
-// Calls ui_main_menu.INSTANCE:StartGame() to trigger engine boot.
+// Calls xrr_menu.INSTANCE:StartGame() to trigger engine boot.
 // For returning peers who skip faction select — fires the same console command
 // chain that the faction UI callback normally triggers.
 static void try_start_game(lua_State* L)
 {
-    lua_getglobal(L, "ui_main_menu");
+    lua_getglobal(L, "xrr_menu");
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     lua_getfield(L, -1, "INSTANCE");
     if (lua_isnil(L, -1))    { lua_pop(L, 2); return; }
@@ -225,7 +225,7 @@ static void try_start_game(lua_State* L)
         xrr_lua_pcall(L, 1, 0, "StartGame");
     }
     else lua_pop(L, 1);
-    lua_pop(L, 2);  // INSTANCE + ui_main_menu
+    lua_pop(L, 2);  // INSTANCE + xrr_menu
 }
 
 // ── Join message handlers ────────────────────────────────────────────────────

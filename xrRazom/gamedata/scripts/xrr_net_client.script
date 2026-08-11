@@ -1164,11 +1164,11 @@ local function OnSessionEnd()
 end
 
 -- If the peer faction/loadout screen is up (menu hidden behind it), close it back to the
--- menu and queue the message for the PendingError watchdog (ui_main_menu:Update). Without
+-- menu and queue the message for the PendingError watchdog (xrr_menu's Update). Without
 -- this the screen stays up with a dead connection and Start falls back to local single-player.
 -- Returns true when handled.
 local function close_faction_screen(msg)
-    local mm = ui_main_menu and ui_main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
     local dlg = mm and mm.peer_faction_dlg
     if not (dlg and dlg:IsShown()) then return false end
     local gm = XrrNet and XrrNet()
@@ -1185,7 +1185,7 @@ local function OnSessionReset(reason)
     end
     log("[xrRazom] OnSessionReset — reason=" .. tostring(reason) .. " msg=" .. msg)
 
-    local mm = main_menu and main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
     if mm and mm.xrr_connecting then
         mm:OnXrrConnectFailed(msg)
         return
@@ -1226,11 +1226,11 @@ local function OnSessionLost(reason)
         return
     end
 
-    local mm = main_menu and main_menu.INSTANCE
+    local mm = xrr_menu and xrr_menu.INSTANCE
 
     -- Show the failure dialog if we're at the main menu; don't gate on mm.xrr_connecting since
-    -- a join can reach here before the connecting dialog was raised. Rarely fires here (INSTANCE
-    -- usually nil at menu) — the reliable path is the PendingError watchdog in ui_main_menu:Update.
+    -- a join can reach here before the connecting dialog was raised. The PendingError watchdog
+    -- in xrr_menu's Update remains the fallback for a loss that arrives with no menu instance.
     if mm and not level.present() then
         if mm.xrr_connecting then
             mm:OnXrrConnectFailed(reason)

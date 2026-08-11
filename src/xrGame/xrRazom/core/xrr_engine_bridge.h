@@ -705,6 +705,12 @@ struct lua_State;
 // Lua state. No-op when no net manager exists.
 void xrr_tick(lua_State* L);
 
+// Menu-time dispatch pump: same drain as xrr_tick, driven from CMainMenu::OnFrame
+// while the menu is up and no level is ready. Connecting must not depend on a Lua
+// patch installing, and a hidden sub-dialog must not stall it. No-op when no net
+// manager exists.
+void xrr_menu_tick();
+
 // Called from CActor::net_Spawn when the LOCAL player actor spawns
 // (M_SPAWN_OBJECT_LOCAL + ASPLAYER). Lets the session re-bind actor-dependent
 // state after load / level transition. No-op when no net manager exists.
