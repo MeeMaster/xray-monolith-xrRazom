@@ -95,6 +95,11 @@ _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 -- here suppresses every egress at once. Populated by per-mod xrr_patch_*.script.
 _G.xrr_local_tasks = _G.xrr_local_tasks or {}
 
+-- HOST-side is_sim corrections for OnQuestListRequest, keyed by NPC section:
+-- [section] = true forces sim task generation for an NPC whose section name does
+-- not follow the sim_ convention. Populated by per-mod xrr_patch_*.script.
+_G.xrr_task_sim_overrides = _G.xrr_task_sim_overrides or {}
+
 -- ═══════════════════════════════════════════════════════════════
 -- HELPERS
 -- ═══════════════════════════════════════════════════════════════
@@ -590,6 +595,120 @@ local function capture_offer_message(task_id)
 end
 
 -- ═══════════════════════════════════════════════════════════════
+-- PEER-SIDE OFF-DIALOG HELPERS (exported)
+-- ═══════════════════════════════════════════════════════════════
+--
+-- Availability, the offer preview and the long job text are all host state that
+-- the peer only ever received as a by-product of opening a dialog. Anything that
+-- needs a task list without a dialog — the PDA taskboard, guide/task-spot mods —
+-- goes through these three.
+
+-- The host answers nothing when level.object_by_id fails on the requested id
+-- (OnQuestListRequest), so a batch that names a stale id would never complete.
+-- Generous on purpose: completion is driven by the answer count, so the deadline
+-- only bites when a reply is never coming — while a cold ~20-NPC scan costs the
+-- host over a second of task generation and must not be cut short into a board
+-- that silently lists fewer NPCs than it scanned.
+local AVAIL_REQ_TIMEOUT = 5  -- seconds
+
+-- { pending = {[npc_id] = true}, left = n, answered = n, on_complete = fn } or nil.
+-- Non-nil means a batch is in flight; a second request is dropped rather than stacked.
+local _avail_req = nil
+
+local function avail_req_finish(timed_out)
+    local req = _avail_req
+    if not req then return end
+    _avail_req = nil
+    printf("[xrRazom][quest] avail_req done answered=%s timeout=%s",
+        tostring(req.answered), timed_out and "1" or "0")
+    if req.on_complete then
+        local ok, err = pcall(req.on_complete)
+        if not ok then
+            printf("![xrRazom][quest] avail_req on_complete error: %s", tostring(err))
+        end
+    end
+end
+
+local function avail_req_note_answer(npc_id)
+    local req = _avail_req
+    if not (req and req.pending[npc_id]) then return end
+    req.pending[npc_id] = nil
+    req.answered = req.answered + 1
+    req.left     = req.left - 1
+    if req.left <= 0 then
+        RemoveTimeEvent("xrr_avail_req", "timeout")
+        avail_req_finish(false)
+    end
+end
+
+-- PEER: ask the host for the available-task list of every id in `ids`, then call
+-- on_complete() once every id has answered or the deadline passes. The answers
+-- land in xrr_quest_avail_full (OnQuestListResponse), which is what the peer's
+-- generate_available_tasks rebuilds from.
+function xrr_request_task_availability(ids, on_complete)
+    if XrrIsHost() then return false end
+    if _avail_req then
+        printf("[xrRazom][quest] avail_req SKIP — batch already in flight")
+        return false
+    end
+
+    local pending, n = {}, 0
+    for _, id in ipairs(ids or {}) do
+        if id and not pending[id] then
+            pending[id] = true
+            n = n + 1
+        end
+    end
+    printf("[xrRazom][quest] avail_req start n=%s", tostring(n))
+
+    if n == 0 then
+        _avail_req = { pending = pending, left = 0, answered = 0, on_complete = on_complete }
+        avail_req_finish(false)
+        return true
+    end
+
+    _avail_req = { pending = pending, left = n, answered = 0, on_complete = on_complete }
+    for id in pairs(pending) do
+        XrrAlife():SendQuestListRequest(id)
+    end
+    CreateTimeEvent("xrr_avail_req", "timeout", AVAIL_REQ_TIMEOUT, function()
+        avail_req_finish(true)
+        return true
+    end)
+    return true
+end
+
+-- PEER: the host-rendered iconed offer preview for a task, rebuilt in this
+-- machine's locale. Nil when the host captured none for it.
+function xrr_peer_task_offer_preview(task_id)
+    local m = task_id and _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
+    if not m then return nil end
+    -- Captured strings arrive as locale-portable blobs (PackI18nText).
+    local cap, txt = m.caption, m.text
+    local mgr = XrrNet and XrrNet()
+    if mgr and mgr.UnpackI18nText then
+        cap = mgr:UnpackI18nText(cap)
+        txt = mgr:UnpackI18nText(txt)
+    end
+    return { caption = cap, text = txt, icon = m.icon, templ = m.templ }
+end
+
+-- PEER: the long job description for a task the peer cannot generate locally.
+-- Fetch tasks name their item from the host-synced <tid>_fetch var; the rest fall
+-- back to job_descr.
+function xrr_peer_task_long_description(task_id)
+    if not task_id then return game.translate_string("st_no_available_task") end
+    local fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr")
+    if fetch then
+        local fetch_sec = db.actor and utils_data.load_var(db.actor, task_id .. "_fetch")
+        return strformat(game.translate_string(fetch),
+            fetch_sec and ui_item.get_sec_name(fetch_sec) or "")
+    end
+    local job_descr = task_manager.task_ini:r_string_ex(task_id, "job_descr")
+    return game.translate_string(job_descr or "st_no_available_task")
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- MAIN PATCH — apply()
 -- ═══════════════════════════════════════════════════════════════
 
@@ -659,7 +778,20 @@ function apply()
                 printf("[xrRazom][quest] give_task PEER id=%s SKIP echo (applying remote broadcast)",
                     task_id)
             else
+                -- Giver: the dialog lock first. The dialog path's task_giver_id is
+                -- usually a squad group_id, not an object id (axr_task_manager
+                -- .npc_give_first_available_ordered_task, dialogs.script) — sending
+                -- that would put the host's peer-dialog window on an id
+                -- level.object_by_id can't resolve. Off-dialog callers (the PDA
+                -- taskboard) hold no lock and pass a real npc id, so fall back to
+                -- the argument only once it resolves to a live object.
                 local host_id = xrr_pending_npc_lock_host_id()
+                if not (host_id and host_id > 0) then
+                    host_id = (type(task_giver_id) == "number"
+                               and task_giver_id > 0 and task_giver_id < 65535
+                               and level.object_by_id(task_giver_id) ~= nil)
+                              and task_giver_id or nil
+                end
                 if host_id and host_id > 0 then
                     -- Carry the locally-picked fetch item so the host adopts it
                     -- instead of re-rolling its own (shared-journal agreement).
@@ -1021,7 +1153,9 @@ function apply()
         end
     end
 
-    -- (6) Helper: get task description text for peer using synced available_tasks.
+    -- (6) Helper: the dialog rendering of a peer's task offer. Both halves are the
+    --     exported off-dialog helpers, so the talk window and the PDA taskboard
+    --     cannot drift apart; only the talk-menu replay below is dialog-specific.
     local function peer_task_text(npc_id, task_id)
         if not task_id then return game.translate_string("st_no_available_task") end
 
@@ -1029,34 +1163,17 @@ function apply()
         -- trader's job line — the peer can't re-derive it, so the host captured
         -- the strings in OnQuestListRequest and ships them per task_id. Deferred
         -- one frame so the TalkMenu is settled when _AddIconedTalkMessage runs.
-        local m = _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
+        local m = xrr_peer_task_offer_preview(task_id)
         if m then
             CreateTimeEvent(0, "xrr_task_offer_msg", 0, function()
                 if db.actor then
-                    -- Captured strings arrive as locale-portable blobs (PackI18nText);
-                    -- unpack rebuilds them in this machine's locale.
-                    local cap, txt = m.caption, m.text
-                    local mgr = XrrNet and XrrNet()
-                    if mgr and mgr.UnpackI18nText then
-                        cap = mgr:UnpackI18nText(cap)
-                        txt = mgr:UnpackI18nText(txt)
-                    end
-                    db.actor:give_talk_message2(cap, txt, m.icon, m.templ)
+                    db.actor:give_talk_message2(m.caption, m.text, m.icon, m.templ)
                 end
                 return true
             end)
         end
 
-        local fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr")
-        if fetch then
-            local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-            if fetch_sec then
-                _G._FETCH_TEXT = ui_item.get_sec_name(fetch_sec)
-            end
-            return strformat(game.translate_string(fetch), _FETCH_TEXT or "")
-        end
-        local job_descr = task_manager.task_ini:r_string_ex(task_id, "job_descr")
-        return game.translate_string(job_descr or "st_no_available_task")
+        return xrr_peer_task_long_description(task_id)
     end
 
     -- Peer-side get_first_finished_task: checks task_info directly (no CFG_CACHE).
@@ -1825,6 +1942,7 @@ function on_game_start()
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
         task_watch = {}
+        _avail_req = nil
         set_peer_dialog_npc(nil)
         _target_pos_sent = {}
         tasks_measure.close_measurement_hud()
@@ -1861,7 +1979,10 @@ function OnQuestListRequest(sender_conn, npc_host_id)
         axr_task_manager.available_tasks[npc_host_id] = nil
         axr_task_manager.clear_skipped_tasks()
         local section = npc:section()
-        local is_sim  = string.find(section, "sim_") or string.find(section, "simulation_")
+        -- A mod patch can correct NPCs whose task pool doesn't follow the
+        -- section-name convention; empty unless one registered an override.
+        local is_sim  = (_G.xrr_task_sim_overrides and _G.xrr_task_sim_overrides[section])
+                        or string.find(section, "sim_") or string.find(section, "simulation_")
         printf("[xrRazom][quest] OnQuestListRequest generating npc=%s sec=%s is_sim=%s",
             npc:name(), section, tostring(is_sim))
         axr_task_manager.generate_available_tasks(npc, is_sim)
@@ -2086,3 +2207,16 @@ _G.OnQuestListResponse   = OnQuestListResponse
 _G.OnQuestAccept         = OnQuestAccept
 _G.OnQuestSkip           = OnQuestSkip
 _G.OnQuestReward         = OnQuestReward
+
+_G.xrr_request_task_availability  = xrr_request_task_availability
+_G.xrr_peer_task_offer_preview    = xrr_peer_task_offer_preview
+_G.xrr_peer_task_long_description = xrr_peer_task_long_description
+
+-- Batch completion tracker for xrr_request_task_availability. The C++ dispatcher
+-- resolves the handler by name on every dispatch, so wrapping the _G binding sees
+-- every reply while leaving OnQuestListResponse itself untouched.
+local _dispatch_quest_list_response = _G.OnQuestListResponse
+_G.OnQuestListResponse = function(npc_host_id, blob)
+    _dispatch_quest_list_response(npc_host_id, blob)
+    avail_req_note_answer(npc_host_id)
+end
