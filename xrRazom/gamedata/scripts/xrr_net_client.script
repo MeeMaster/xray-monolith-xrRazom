@@ -153,28 +153,15 @@ function OnMoneyRefunded(amount)
 end
 
 -- ── Mid-session rename (PLAYER_NAME_CHANGE) ─────────────────────────────────
--- C++ owns the wire + the apply (peer_db re-key, live/CSE display refresh,
--- SetNickName on the renamed player). Lua's share: the notice, the MCM store
--- write-back (a later HELLO must carry the accepted name or the re-keyed
--- sidecar identity is orphaned), and releasing the watcher latch in xrr_core.
-
-local function write_mcm_player_name(name)
-    if not (axr_main and axr_main.config) then return end
-    -- Quoted: the LTX writer deletes unquoted spaces (see xrr_mcm.script). The
-    -- name is already sanitized host-side, so it carries no '"' of its own.
-    axr_main.config:w_value("mcm", "xrrazom/player_name", '"' .. tostring(name) .. '"')
-    axr_main.config:save()
-end
+-- C++ owns the wire, the apply (peer_db re-key, live/CSE display refresh,
+-- set_nickname on the renamed player) and persisting the accepted name into
+-- xrr_player_name. Lua's share is the notice.
 
 -- Fires on every machine for an accepted rename (host: synchronously from the
 -- apply; peers: on NOTIFY). is_self = this machine is the renamed player.
 function OnNameChanged(player_netid, old_name, new_name, is_self)
     log("[xrRazom] OnNameChanged: '" .. tostring(old_name) .. "' -> '"
         .. tostring(new_name) .. "' self=" .. tostring(is_self))
-    if is_self then
-        write_mcm_player_name(new_name)  -- accepted (sanitized) name is canonical
-        xrr_name_change_done()
-    end
     if db.actor then
         local text = string.format(game.translate_string("st_xrr_renamed"),
             tostring(old_name), tostring(new_name))
@@ -182,8 +169,8 @@ function OnNameChanged(player_netid, old_name, new_name, is_self)
     end
 end
 
--- Requester only (host self-rejects locally, peer via REJECT). Revert the MCM
--- store to the applied name so the watcher baseline matches again.
+-- Requester only (host self-rejects locally, peer via REJECT). C++ has already
+-- rolled xrr_player_name back to the name still in use.
 local REJECT_REASON_STR = {
     [0] = "st_xrr_name_taken_active",   -- XRR_NAME_TAKEN_ACTIVE
     [1] = "st_xrr_name_taken_host",     -- XRR_NAME_TAKEN_HOST
@@ -192,8 +179,6 @@ local REJECT_REASON_STR = {
 }
 function OnNameRejected(reason, attempted)
     log("[xrRazom] OnNameRejected: '" .. tostring(attempted) .. "' reason=" .. tostring(reason))
-    write_mcm_player_name(XrrNet():GetNickName())
-    xrr_name_change_done()
     if db.actor then
         local sid = REJECT_REASON_STR[reason] or "st_xrr_name_invalid"
         local text = string.format(game.translate_string(sid), tostring(attempted))

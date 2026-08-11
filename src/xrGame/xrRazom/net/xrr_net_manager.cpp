@@ -156,13 +156,20 @@ XrrNetManager::XrrNetManager()
     // SteamID over it when Steam is up. We keep both — m_is_lan can force LAN
     // ID even when Steam is available (testing on the same machine).
     m_lan_id   = xrr::transport::lan_id();
-    // MCM "player_name" is the single source of truth (Lua calls SetNickName at
-    // module load). Seed "Player" — never the Steam persona — so a HELLO that
-    // races ahead of the Lua override still sends a deterministic name.
-    m_nickname = "Player";
+    // xrr_player_name is the single source of truth, and it is already restored
+    // from user.ltx by the time anything constructs us (execUserScript runs
+    // before the device, the menu and the Lua VM). Never the Steam persona.
+    m_nickname = g_xrr_player_name[0] ? g_xrr_player_name : "Player";
     xr_strcpy(m_nickname_hello, sizeof(m_nickname_hello), m_nickname.c_str());
     Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
         m_lan_id, m_nickname.c_str(), (int)xrr::transport::mode());
+
+    // Seed the caches that mirror a setting. A fresh install has no user.ltx line
+    // to replay, so this is the only thing that pushes the compiled defaults into
+    // them. m_show_marks is ours, so it is seeded here rather than through
+    // set_draw_player_marks — that one is edge-driven and compares against it.
+    m_show_marks = xrr_setting(XRR_SET_SHOW_MARKS);
+    xrr_settings_apply_all();
 
     // Steam overlay-join is meaningful only with the Steam Friends pipe up.
     if (xrr::transport::has_friends())
@@ -190,8 +197,8 @@ void XrrNetManager::poll_loop()
         u32 conn = m_pending_hello_conn.exchange(k_HSteamNetConnection_Invalid);
         if (conn != k_HSteamNetConnection_Invalid)
         {
-            // Never read the m_nickname xr_string here — SetNickName reassigns it
-            // on the main thread (MCM RestoreSettings). Use the fixed snapshot.
+            // Never read the m_nickname xr_string here — set_nickname reassigns it
+            // on the main thread. Use the fixed snapshot.
             char nick[64];
             {
                 std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
@@ -231,6 +238,10 @@ pcstr XrrNetManager::get_nickname() const
 void XrrNetManager::set_nickname(pcstr name)
 {
     m_nickname = (name && *name) ? name : "Player";
+    // Keep the authored value in step so Options → xrRazom always shows the name
+    // actually in use (a host-accepted rename sanitizes it). Persisting is the
+    // caller's business — see xrr_settings_persist_player_name.
+    xr_strcpy(g_xrr_player_name, sizeof(g_xrr_player_name), m_nickname.c_str());
     // Poll-thread HELLO snapshot — fixed buffer, mutex-guarded (see header).
     std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
     xr_strcpy(m_nickname_hello, sizeof(m_nickname_hello), m_nickname.c_str());
@@ -390,24 +401,6 @@ static bool s_peer_dialog_active = false;
 void xrr_set_peer_dialog_active(bool on) { s_peer_dialog_active = on; }
 bool xrr_peer_dialog_active()            { return s_peer_dialog_active; }
 
-void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
-void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
-{
-    m_host_auto_enabled = enabled;
-    m_host_auto_steam   = want_steam;
-    m_host_auto_port    = port;
-}
-void XrrNetManager::set_friendly_fire(bool enabled)
-{
-    if (m_friendly_fire == enabled) return;
-    m_friendly_fire = enabled;
-    Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
-
-    // FF gates only whether player→player hits are relayed as authoritative damage
-    // to the target peer (see CXrrPeerAvatar::Hit / xrr_relay_npc_hit_to_peer).
-    // Avatars stay permanently invulnerable to local damage either way, so there
-    // is nothing to re-apply on the spawned avatars here.
-}
 static pcstr xrr_lookup_dummy_name(u16 client_id)
 {
     if (const CALifeSimulator* ca = ai().get_alife())
@@ -799,9 +792,9 @@ void XrrNetManager::update(lua_State* L)
 
     // Host auto-start: fire once the level is ready, off the engine tick rather
     // than Lua's actor_on_first_update — that callback can be skipped by a load race,
-    // which would otherwise leave hosting silently off. m_host_auto_* config is
-    // mirrored from MCM unconditionally (see set_host_auto_config), so this gate
-    // depends only on engine state, not on any Lua callback firing. (Unlike the peer
+    // which would otherwise leave hosting silently off. The hosting settings are
+    // console variables restored before any Lua runs, so this gate depends only on
+    // engine state, not on any Lua callback firing. (Unlike the peer
     // dispatch gate, host auto-start spawns nothing into the actor's load window, so
     // it is safe to drive from the engine tick.)
     //
@@ -819,13 +812,14 @@ void XrrNetManager::update(lua_State* L)
         && 0 != xr_strcmp("fake_start", Level().name().c_str()))
     {
         m_host_auto_attempted = true;   // decision window for this world-entry consumed
-        if (m_host_auto_enabled && !m_is_host && !m_client.is_connected())
+        if (xrr_setting(XRR_SET_HOST_SESSION) && !m_is_host && !m_client.is_connected())
         {
-            int mode = start_host_auto(m_host_auto_port, m_host_auto_steam);
+            int mode = start_host_auto(u16(g_xrr_host_lan_port),
+                                       xrr_setting(XRR_SET_HOST_STEAM));
             if (L)
             {
                 lua_pushinteger(L, mode);
-                lua_pushinteger(L, m_host_auto_port);
+                lua_pushinteger(L, g_xrr_host_lan_port);
                 xrr_lua_call_safe(L, "OnHostAutoStarted", 2);
             }
         }

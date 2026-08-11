@@ -7,18 +7,6 @@
   Based on UI_MAIN_MENU.SCRIPT (GSC Game World, 2004; Tronex, 2018/2019).
 ]]
 
--- Persisted MCM player name, read from the raw store: ui_mcm.get asserts at the
--- cold-start menu. Deliberate duplicate of _G.xrr_mcm_player_name — xrr_core
--- isn't guaranteed loaded here. Empty → C++ SetNickName coerces to "Player".
--- Quotes: the name is stored quoted so spaces survive the LTX writer (xrr_mcm.script).
-local function xrr_mcm_player_name()
-    if axr_main and axr_main.config then
-        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return (n:match('^"(.*)"$') or n):sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
-    end
-    return ""
-end
-
 -- Last host address, persisted in axr_options.ltx — the store MCM uses, and one
 -- of the few readable at the cold-start menu. Empty = "remember" was unchecked.
 local XRR_IP_SECTION, XRR_IP_KEY = "xrrazom", "last_ip"
@@ -236,14 +224,6 @@ function main_menu:Update()
     CUIScriptWnd.Update(self)
     local gm = XrrNet and XrrNet()
     if gm then
-        -- Refresh the nickname from the MCM store before gm:Update() drains any
-        -- pending connect, so the HELLO carries the latest saved name (the menu
-        -- has no on_option_change hook). Session-gated: mid-session the name is
-        -- a host-validated identity (PLAYER_NAME_CHANGE), and this per-frame
-        -- refresh would clobber it before the host answers.
-        if not (gm:IsListening() or gm:IsConnected()) then
-            gm:SetNickName(xrr_mcm_player_name())
-        end
         gm:Update()
         -- Auto-rejoin after same-level reload disconnect: C++ sets the flag
         -- before the deferred disconnect; the GNS connection is still alive.
@@ -358,9 +338,6 @@ function main_menu:OnMsgYes()
         -- GetHost() reformats "IP:PORT" as "IP/port=PORT" — store the typed form.
         xrr_store_ip(self.message_box:GetRemember() and (input:gsub("/port=", ":")) or "")
         local gm = XrrNet()
-        if not (gm:IsListening() or gm:IsConnected()) then  -- session-gated, same as Update
-            gm:SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
-        end
         local ok, err = pcall(gm.Connect, gm, input)
         self.message_box:Show(false)
         if not ok then

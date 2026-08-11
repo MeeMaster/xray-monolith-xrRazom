@@ -43,6 +43,12 @@
     <ClInclude Include="core\xrr_lua_call.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClCompile Include="core\xrr_settings.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClInclude Include="core\xrr_settings.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <!-- net/ -->
     <ClCompile Include="net\xrr_net_handshake.cpp">
       <Filter>net</Filter>

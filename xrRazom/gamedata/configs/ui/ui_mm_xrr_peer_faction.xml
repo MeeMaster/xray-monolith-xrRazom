@@ -62,7 +62,7 @@
 			<text complex_mode="1" r="150" g="150" b="150" align="l"  vert_align="c" font="letterica18" />
 		</input_name>
 		<cap_name_hint x="194" y="318" width="260" height="14">
-			<text r="120" g="120" b="120" font="letterica16" align="l">ui_xrr_name_mcm_hint</text>
+			<text r="120" g="120" b="120" font="letterica16" align="l">ui_xrr_name_options_hint</text>
 		</cap_name_hint>
 		<text_points_left x="608" y="348" width="55" height="18">
 			<text complex_mode="1" r="150" g="150" b="150" align="l"  vert_align="c" font="letterica16" />
@@ -109,9 +109,10 @@
 		<!-- Scrolls -->
 		<scroll_desc x="164" y="42" width="264" height="220" right_ident="0" left_ident="0" top_indent="0" bottom_indent="0" vert_interval="0" always_show_scroll="0"/>
 
-		<!-- Co-op option toggles (bottom panel). Mirror the xrRazom MCM options;
-		     read on open, persisted to the MCM store on Start. Coords are relative
-		     to frame_back (the dialog parent). -->
+		<!-- Co-op option toggles (bottom panel). The three local visibility
+		     preferences from Options -> xrRazom -> Player; read on open, applied to
+		     their console variables on Start. Coords are relative to frame_back
+		     (the dialog parent). -->
 		<cap_coop_opts x="20" y="392" width="300" height="22">
 			<text r="250" g="250" b="250" font="letterica18" align="l">ui_xrr_coop_options</text>
 		</cap_coop_opts>
@@ -120,29 +121,22 @@
 			<texture>ui_inGame2_checkbox</texture>
 		</check_show_marks>
 		<cap_show_marks x="72" y="451" width="420" height="20">
-			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mcm_xrrazom_show_marks</text>
+			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mm_xrrazom_xrr_player_show_marks</text>
 		</cap_show_marks>
 
-		<check_show_name x="30" y="478" width="35" height="23" stretch="1">
+		<check_show_names x="30" y="478" width="35" height="23" stretch="1">
 			<texture>ui_inGame2_checkbox</texture>
-		</check_show_name>
-		<cap_show_name x="72" y="481" width="420" height="20">
-			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mcm_xrrazom_show_name</text>
-		</cap_show_name>
+		</check_show_names>
+		<cap_show_names x="72" y="481" width="420" height="20">
+			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mm_xrrazom_xrr_player_show_names</text>
+		</cap_show_names>
 
 		<check_show_players_hp x="30" y="508" width="35" height="23" stretch="1">
 			<texture>ui_inGame2_checkbox</texture>
 		</check_show_players_hp>
 		<cap_show_players_hp x="72" y="511" width="420" height="20">
-			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mcm_xrrazom_show_players_hp</text>
+			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mm_xrrazom_xrr_player_show_players_hp</text>
 		</cap_show_players_hp>
-
-		<check_friendly_fire x="30" y="538" width="35" height="23" stretch="1">
-			<texture>ui_inGame2_checkbox</texture>
-		</check_friendly_fire>
-		<cap_friendly_fire x="72" y="541" width="420" height="20">
-			<text r="170" g="170" b="170" font="letterica16" align="l" vert_align="c">ui_mcm_xrrazom_friendly_fire</text>
-		</cap_friendly_fire>
 
 		<popup_faction>
 			<frame x="264" y="115" width="376" height="395"> <!-- base -->

@@ -15,6 +15,7 @@
 #include "../sync/xrr_physics_sync.h"  // XrrPhysBroadcast (m_phys_broadcast)
 #include "../sync/xrr_corpse_sync.h"   // XrrCorpseBroadcast (m_corpse_broadcast)
 #include "xrr_transport.h"           // transport accessors + Steam interface types
+#include "../core/xrr_settings.h"    // console-variable store behind the inline accessors below
 #include <steam/isteamfriends.h>     // GameRichPresenceJoinRequested_t (Steam-mode only)
 #include <atomic>
 #include <mutex>
@@ -64,10 +65,12 @@ public:
 
     void set_game_loaded(bool loaded);
     bool is_game_loaded() const { return m_game_loaded; }
-    void set_max_players(int n);
-    int  max_players() const { return m_max_players; }
-    void set_friendly_fire(bool enabled);
-    bool friendly_fire() const { return m_friendly_fire; }
+    int  max_players()   const { return g_xrr_max_players; }
+    // FF gates only whether player→player hits are relayed as authoritative
+    // damage to the target peer (see CXrrPeerAvatar::Hit /
+    // xrr_relay_npc_hit_to_peer). Avatars stay permanently invulnerable to local
+    // damage either way, so a flip needs nothing re-applied — hence no cache.
+    bool friendly_fire() const { return xrr_setting(XRR_SET_FRIENDLY_FIRE); }
     void set_draw_player_marks(bool marks, bool names);
 
     void start_host(u16 virtual_port = 0);
@@ -78,15 +81,12 @@ public:
 
     // Picks Steam P2P vs LAN and starts hosting in one call — collapses the
     // DLL->Lua->DLL transport-selection round-trip the MCM auto-host block used
-    // to do. want_steam is MCM intent only; falls back to LAN when the Steam
+    // to do. want_steam is intent only; falls back to LAN when the Steam
     // transport isn't actually up. Fires OnConnected(true) on the cached Lua
     // state (same as the old manual xrr_net_client.OnConnected(true) call) so
     // Lua's tip dialog still appears. Returns 0=failed, 1=LAN, 2=Steam so the
     // caller can show the right "started" tip without re-deriving the decision.
     int start_host_auto(u16 port, bool want_steam);
-
-    // Mirrors MCM host-session config from Lua. See m_host_auto_enabled.
-    void set_host_auto_config(bool enabled, bool want_steam, u16 port);
 
     // Graceful teardown of the current session.
     // Peer: closes connection to host (GNS signals close immediately vs TCP timeout).
@@ -659,9 +659,6 @@ public:
     // OnTeleportApply on pass.
     void    apply_teleport_filtered(const Fvector& dest, float heading, bool has_dir,
                                     const Fvector& origin, u16 gvid, float radius);
-    // MCM: party-follow radius in metres (0 = whole level). Carried in the wire
-    // so behaviour follows the initiator's setting, not the recipient's.
-    void    set_teleport_radius(float m) { m_teleport_radius = m; }
 
     void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
     bool    host_directed_level_change()     const { return m_host_directed_level_change; }
@@ -904,7 +901,6 @@ private:
     u8                  m_host_eco_tier{ 1 };
 
     bool                m_is_lan{ false };
-    int                 m_max_players{ 4 };
     bool                m_game_loaded{ false };
     bool                m_pending_auto_rejoin{ false };
     bool                m_pending_show_connecting{ false };
@@ -915,14 +911,6 @@ private:
     bool                m_fresh_rejoin_in_flight{ false };
     bool                m_join_bulk_received{ false };
 
-    // MCM auto-host config, mirrored from Lua via set_host_auto_config() (pushed
-    // unconditionally at module load + every RestoreSettings, like SetNickName —
-    // NOT gated on GameLoaded). update() reads these to fire start_host_auto()
-    // itself once g_pGameLevel->bReady, instead of relying on Lua's
-    // actor_on_first_update callback to both decide and trigger hosting.
-    bool                m_host_auto_enabled{ false };
-    bool                m_host_auto_steam{ false };
-    u16                 m_host_auto_port{ 27015 };
     // Once-per-world-entry decision latch: consumed the first ready frame in
     // update() whether or not we host, so a failed auto-start doesn't retry every
     // tick AND a connected peer that skips hosting still closes the window. Re-armed
@@ -952,14 +940,15 @@ private:
     // Wave 5 stage 3 — the host actor's peer-facing id. 0 = not minted yet for
     // this world entry. See host_actor_wire_id().
     u16                 m_host_actor_wire_id{ 0 };
-    bool                m_friendly_fire{ false };  // PvP toggle, MCM-driven
-    bool                m_show_marks{ true };      // PDA "green_location" spot per peer, MCM-driven
+    // Applied state of xrr_show_marks, not the authored value: the map spots are
+    // added/removed on the edge, so set_draw_player_marks needs to know what is
+    // currently drawn. The variable is the setting; this is the cache.
+    bool                m_show_marks{ true };      // PDA "green_location" spot per peer
     bool                m_news_broadcast{ true };  // Lua-toggled: auto-broadcast give_game_news
-    float               m_teleport_radius{ 30.f }; // teleport party-follow radius (m); 0 = whole level, MCM-driven
     Fvector             m_last_tp_dest{};          // dedup: last applied teleport destination
     u32                 m_last_tp_ms{ 0 };         // dedup: time_global() of last applied teleport
     u64                 m_lan_id{ 0 };   // random per-instance ID — unique per process, used as peer identity
-    xr_string           m_nickname;      // main-thread only (SetNickName reassigns on MCM RestoreSettings)
+    xr_string           m_nickname;      // main-thread only (set_nickname reassigns)
     // Fixed-buffer snapshot of m_nickname for the poll thread's HELLO send —
     // written under m_pending_disc_mutex in set_nickname, read under the same
     // mutex in poll_loop. The xr_string itself must never cross threads (UAF

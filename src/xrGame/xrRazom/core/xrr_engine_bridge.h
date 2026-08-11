@@ -254,6 +254,11 @@ void xrr_crow_set_clear();
 // only this free function, not the stats header.
 void xrr_stat_sched_bubble_hit();
 
+// xrRazom's 16 player-facing configuration values, as console variables. The
+// enum, the externs and the appliers console_commands.cpp registers them with
+// all live in this one header, which declares no types of its own.
+#include "xrr_settings.h"
+
 // Console cvar "xrr_rpc_stats" (0 = off): when on, inbound + outbound RPC volume
 // is accumulated per XrrMsgType and dumped to the log every 5 s. Defined in
 // xrr_net_rpc.cpp; off = a per-message branch check only.
@@ -1201,7 +1206,7 @@ CObject* xrr_resolve_aim_target(u16 host_id);
 // matches the same Device.mFullTransform the world was drawn with. Moving
 // the call site earlier (before inherited::OnRender) would desync the
 // projection from the rendered mesh. No-op when no proxies are live or
-// the MCM toggle _G.ShowNames is off.
+// xrr_show_names is off.
 void xrr_render_nameplates();
 
 // Clear the head-bone-id cache. Called from XrrNetManager::end_session so
@@ -1214,11 +1219,10 @@ void xrr_nameplates_reset();
 // xrr::nethealth::evaluate (main tick) and read here through atomics.
 void xrr_render_net_health();
 
-// Push the MCM toggle into the render-side atomic. Called from Lua (MCM
-// script) on module load and on each settings change. NEVER read Lua from
+// Push xrr_show_names into the render-side atomic (xrr_settings.cpp, on the
+// change edge and once at manager construction). NEVER read the setting from
 // inside xrr_render_nameplates — OnRender runs concurrently with the alife
-// secondary thread, so direct lua_getglobal from the render path is a race
-// on the global lua_State that corrupts unrelated Lua callbacks.
+// secondary thread, so the render path gets an atomic snapshot, not a live read.
 void xrr_nameplates_set_show(bool on);
 
 // ── Co-op ping/tag (PLAYER_TAG; xrr_tag_sync.cpp / xrr_tag_render.cpp) ───────

@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_settings.h"   // xrr_settings_persist_player_name
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_db.h"
 #include "Level.h"
@@ -27,10 +28,10 @@
 namespace {
 
 // Trim, strip '%' (nicknames render through printf-style CGameFont::Out — see
-// xrr_nameplates.cpp) and '"' (the accepted name is written back quoted into the
-// MCM store — see xrr_mcm.script — and an unbalanced quote makes the LTX loader
-// swallow the following lines), cap at 63 bytes (the HELLO snapshot buffer
-// m_nickname_hello[64]). Inner spaces survive. Returns "" when nothing does.
+// xrr_nameplates.cpp) and '"' (a quote in a name is never wanted and every store
+// it passes through — user.ltx, the peer_db sidecar — treats it specially), cap
+// at 63 bytes (the HELLO snapshot buffer m_nickname_hello[64], which is also the
+// xrr_player_name buffer). Inner spaces survive. Returns "" when nothing does.
 xr_string sanitize_player_name(pcstr raw)
 {
     if (!raw) return {};
@@ -177,7 +178,13 @@ void host_apply_name_change(XrrNetManager* mgr, lua_State* L, u64 netid,
         if (reply_conn != k_HSteamNetConnection_Invalid)
             mgr->rpc_send_name_change_reject(reply_conn, verdict, attempted.c_str());
         else
+        {
+            // Own request refused: put the name still in use back in
+            // xrr_player_name, or the Options box would keep offering a name the
+            // host will refuse again on every Apply.
+            xrr_settings_persist_player_name(mgr->get_nickname());
             fire_on_name_rejected(L, verdict, attempted.c_str());
+        }
         return;
     }
 
@@ -186,6 +193,7 @@ void host_apply_name_change(XrrNetManager* mgr, lua_State* L, u64 netid,
         // The host has no peer_db entry and no PeerInfo; its avatar clones on the
         // peers refresh via NOTIFY.
         mgr->set_nickname(new_name.c_str());
+        xrr_settings_persist_player_name(new_name.c_str());
         set_local_actor_display_name(new_name.c_str());
     }
     else
@@ -212,7 +220,7 @@ void host_apply_name_change(XrrNetManager* mgr, lua_State* L, u64 netid,
 void xrr_request_name_change(pcstr new_name)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;  // solo keeps direct SetNickName
+    if (!mgr || !mgr->is_session_active()) return;  // solo assigns the name directly
 
     if (mgr->is_host())
         host_apply_name_change(mgr, mgr->lua_state(), mgr->get_my_snetid(),
@@ -263,8 +271,10 @@ void xrr_handle_player_name_change(lua_State* L, XrrReader& rd, HSteamNetConnect
         {
             // Own rename accepted: the next HELLO (reconnect / level transition)
             // must carry the accepted name or the re-keyed sidecar entry is
-            // orphaned. Lua's OnNameChanged writes it back to the MCM store.
+            // orphaned, so the sanitized name is persisted here and not left to
+            // the next options Apply.
             mgr->set_nickname(new_name.c_str());
+            xrr_settings_persist_player_name(new_name.c_str());
             set_local_actor_display_name(new_name.c_str());
         }
         else
@@ -285,6 +295,8 @@ void xrr_handle_player_name_change(lua_State* L, XrrReader& rd, HSteamNetConnect
         if (!rd.good() || mgr->is_host()) return;
 
         const xr_string attempted(att.ptr, att.len);
+        // See the host self-reject path: roll xrr_player_name back to the name in use.
+        xrr_settings_persist_player_name(mgr->get_nickname());
         fire_on_name_rejected(L, reason, attempted.c_str());
         return;
     }

@@ -923,8 +923,8 @@ enum class XrrMsgType : u8
     //   0x01 NOTIFY   host → all  : u64 netid, str old_name, str new_name
     //   0x02 REJECT   host → one  : u8 reason (XrrNameChangeReason), str attempted_name
     // All reliable. NOTIFY carries old_name so the "X is now Y" notice never
-    // races the display refresh; the renamed player itself applies SetNickName
-    // + MCM write-back on its own NOTIFY (is_self).
+    // races the display refresh; the renamed player itself applies set_nickname
+    // and persists xrr_player_name on its own NOTIFY (is_self).
     PLAYER_NAME_CHANGE    = 0x9D,
 
     // --- Assault-task enemy squad spot ---

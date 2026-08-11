@@ -45,9 +45,6 @@ void xrr_tag_keypress();
 // (relayable) but is not applied locally.
 bool xrr_tag_apply_wire(XrrReader& rd);
 
-// MCM: tag lifetime in seconds pushed from Lua (0 = until replaced).
-void xrr_tags_set_duration(int sec);
-
 // Drop all tags + release render resources.  Called from end_session and on
 // level transition (entity host-ids and spot positions don't survive either).
 void xrr_tags_clear();

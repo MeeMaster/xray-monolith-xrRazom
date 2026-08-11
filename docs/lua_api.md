@@ -72,9 +72,8 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
 | `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
-| `GetNickName()` | — | `string` | Local player name. |
-| `SetNickName(name)` | `string` | — | Menu-time only. Mid-session use `RequestNameChange`. |
-| `RequestNameChange(name)` | `string` | — | Mid-session rename. Host validates + applies locally; peer sends a request. Result arrives as the `OnNameChanged` / `OnNameRejected` Lua callbacks. Use this instead of `SetNickName` while a session is live — raw `SetNickName` orphans the host-side `peer_db` entry, which is keyed on the nickname. |
+| `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. |
+| `RequestNameChange(name)` | `string` | — | Mid-session rename. Host validates + applies locally; peer sends a request. Result arrives as the `OnNameChanged` / `OnNameRejected` Lua callbacks. The `xrr_player_name` applier routes through this while a session is live — an unvalidated assignment orphans the host-side `peer_db` entry, which is keyed on the nickname. |
 | `PendingJoinFaction()` | — | `string` | Faction the host assigned this peer at join; `""` if none pending. |
 | `HostEcoTier()` | — | `number` (u8) | Economy tier the host announced in `SHOW_START`. |
 
@@ -82,10 +81,9 @@ XrrIsClient()     -- not XrrIsHost()
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `SetHostAutoConfig(enabled, want_steam, port)` | `bool, bool, number` (u16) | — | The **current** way to host. Mirrors the MCM options into C++; the engine tick fires the actual host-start once the level is ready. `want_steam` is intent — falls back to LAN when Steam isn't running. |
-| `StartHost(virtual_port)` | `number` (u16, default 0) | — | Direct Steam-P2P host start. Superseded by `SetHostAutoConfig`. |
-| `StartHostLAN(port)` | `number` (u16, default 27015) | — | Direct LAN host start. Superseded by `SetHostAutoConfig`. |
-| `StartHostAuto(port, want_steam)` | `number, bool` | `number` (mode) | Immediate version of what `SetHostAutoConfig` schedules. Superseded. |
+| `StartHost(virtual_port)` | `number` (u16, default 0) | — | Direct Steam-P2P host start. Rarely what you want — hosting is normally automatic. |
+| `StartHostLAN(port)` | `number` (u16, default 27015) | — | Direct LAN host start. Same. |
+| `StartHostAuto(port, want_steam)` | `number, bool` | `number` (mode) | Picks Steam vs LAN and starts hosting. `want_steam` is intent — falls back to LAN when Steam isn't running. The engine tick calls this itself once the level is ready, off the `xrr_host_session` / `xrr_host_steam` / `xrr_host_lan_port` variables; no Lua push is involved. |
 | `Connect(input)` | `string` | — | Join. `input` is either a Steam64 id or `"IP:PORT"` / `"IP/port=PORT"`. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
@@ -96,30 +94,29 @@ XrrIsClient()     -- not XrrIsHost()
 | `PendingError()` | — | `string` | Current pending error (`""` if none). May be a string-table token — translate it. |
 | `ClearPendingError()` | — | — | |
 
-### Settings pushed from MCM
+### Settings
 
-All of these are one-way pushes from Lua into a C++-cached value. They are
-read on the main thread at the point of use, which is why they must be
-pushed from Lua rather than read out of Lua by C++.
+xrRazom's 16 player-facing options are **engine console variables**, not Lua
+values: `xrRazom/core/xrr_settings.h` owns the storage and the defaults,
+`console_commands.cpp` registers them, Options → xrRazom edits them, and
+`user.ltx` persists them. There is nothing to push from Lua, and no `Set*`
+binding for any of them.
+
+Read one from Lua at the point of use — `get_console_cmd(1, "xrr_chat_enable")`
+for a bool, `get_console_cmd(0, "xrr_tag_duration")` for a number. Write one only
+from a UI surface, with `exec_console_cmd("<cmd> on")` followed by
+`exec_console_cmd("cfg_save")`.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SetMaxPlayers(n)` | `number` | |
-| `SetFriendFire(enabled)` | `bool` | |
-| `SetDrawPlayerMarks(marks, names)` | `bool, bool` | Minimap player marks. |
-| `SetShowNames(on)` | `bool` | Nameplate rendering. |
-| `SetShowNetHealth(on)` | `bool` | Hides the on-screen connection-health warning only; stall detection and log dumps stay active. |
-| `SetTagDuration(sec)` | `number` | Ping-tag lifetime in seconds; `0` = until replaced. |
-| `SetChatSound(on)` | `bool` | Inbound-chat notification sound. |
-| `SetNewsBroadcast(enabled)` | `bool` | Whether local news items are broadcast to the party. |
-| `SetTeleportRadius(m)` | `number` (float) | Radius around a teleporting player within which others are dragged along. |
+| `SetNewsBroadcast(enabled)` | `bool` | Whether local news items are broadcast to the party. Not a player setting — Lua-toggled. |
 | `ResyncDifficulty()` | — | Re-push game difficulty to peers. |
 
 ### Teleport
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendTeleportAll(dx, dy, dz, heading, ox, oy, oz, gvid)` | 7×`float`, `int` | Host: teleport everyone. `dest` = `(dx,dy,dz)`, `origin` = `(ox,oy,oz)` (used with `SetTeleportRadius` to pick who comes along), `gvid` = destination game-vertex id. **Pass `heading >= 9.0e9` to mean "no look direction"**. |
+| `SendTeleportAll(dx, dy, dz, heading, ox, oy, oz, gvid)` | 7×`float`, `int` | Host: teleport everyone. `dest` = `(dx,dy,dz)`, `origin` = `(ox,oy,oz)` (used with `xrr_teleport_radius` to pick who comes along), `gvid` = destination game-vertex id. **Pass `heading >= 9.0e9` to mean "no look direction"**. |
 | `SendTeleportRequest(...)` | same | Peer: ask the host to run the same teleport. |
 
 The local actor is never moved by these calls directly — it moves when the

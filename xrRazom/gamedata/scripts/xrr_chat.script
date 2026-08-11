@@ -22,7 +22,7 @@ end
 -- Toggle the input line. Entry point for the kXRR_CHAT bind (via C++ ->
 -- _G.xrr_open_chat) and any direct caller.
 function open_close()
-    if not ChatEnabled then return end
+    if not get_console_cmd(1, "xrr_chat_enable") then return end
     if not in_session() then return end
     local box = get_box()
     if box:IsShown() then box:Close() else box:Open() end

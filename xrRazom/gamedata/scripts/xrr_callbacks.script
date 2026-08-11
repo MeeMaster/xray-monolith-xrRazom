@@ -44,7 +44,6 @@ local function actor_on_first_update()
     -- _G prefix required: a bare write lands in this module's env, not xrr_core's global.
     _G.GameLoaded = true
     XrrNet():SetGameLoaded(true)
-    RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
 
     -- [HOOK 1b-currency-late] The currency sites that have to wrap outside every
@@ -416,7 +415,6 @@ function on_game_start()
     RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)
     RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
-    RegisterScriptCallback("on_option_change",      RestoreSettings)
 
     -- [HOOK 5] Peer load delegation — F9/quickload via on_before_load_input;
     -- death screen "load_last_save" delegated in C++ (console_commands.cpp).

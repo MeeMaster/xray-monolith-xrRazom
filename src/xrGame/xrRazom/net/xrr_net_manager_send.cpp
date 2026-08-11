@@ -587,7 +587,7 @@ void XrrNetManager::rpc_request_name_change(pcstr new_name)
 }
 
 // Host broadcasts an accepted rename to every ready peer — including the renamed
-// one, which applies SetNickName + MCM write-back off its own NOTIFY (is_self).
+// one, which applies set_nickname + persists xrr_player_name off its own NOTIFY.
 // Not-yet-ready peers are skipped safely: their join bulk / avatar spawn is built
 // from the already re-keyed PeerDb + PeerInfo and carries the new name.
 void XrrNetManager::rpc_broadcast_name_change(u64 netid, pcstr old_name, pcstr new_name)
@@ -2425,25 +2425,29 @@ void XrrNetManager::send_teleport_all(const Fvector& dest, float heading, bool h
                                       const Fvector& origin, u16 gvid)
 {
     if (!m_is_host) return;
+    // Party-follow radius in metres (0 = whole level). Carried in the wire so
+    // behaviour follows the initiator's setting, not the recipient's.
+    const float radius = float(g_xrr_teleport_radius);
     // Host sits at `origin` (its own pre-teleport pos) → applies to itself.
-    apply_teleport_filtered(dest, heading, has_dir, origin, gvid, m_teleport_radius);
+    apply_teleport_filtered(dest, heading, has_dir, origin, gvid, radius);
     if (m_players.peers().empty()) return;
     XrrWriter w;
-    xrr_write_teleport_payload(w, dest, heading, has_dir, origin, gvid, m_teleport_radius);
+    xrr_write_teleport_payload(w, dest, heading, has_dir, origin, gvid, radius);
     send_rpc_all(XrrMsgType::TELEPORT_ALL, w.buf);
     Msg("[xrRazom][tp] host TELEPORT_ALL dest=(%.1f,%.1f,%.1f) r=%.0f",
-        dest.x, dest.y, dest.z, m_teleport_radius);
+        dest.x, dest.y, dest.z, radius);
 }
 
 void XrrNetManager::send_teleport_request(const Fvector& dest, float heading, bool has_dir,
                                           const Fvector& origin, u16 gvid)
 {
     if (m_is_host) return;  // host path is send_teleport_all
+    const float radius = float(g_xrr_teleport_radius);
     XrrWriter w;
-    xrr_write_teleport_payload(w, dest, heading, has_dir, origin, gvid, m_teleport_radius);
+    xrr_write_teleport_payload(w, dest, heading, has_dir, origin, gvid, radius);
     send_to_host_reliable(XrrMsgType::PEER_TELEPORT_REQUEST, w.buf);
     Msg("[xrRazom][tp] peer PEER_TELEPORT_REQUEST dest=(%.1f,%.1f,%.1f) r=%.0f",
-        dest.x, dest.y, dest.z, m_teleport_radius);
+        dest.x, dest.y, dest.z, radius);
 }
 
 void XrrNetManager::handle_teleport_request(XrrReader& rd)

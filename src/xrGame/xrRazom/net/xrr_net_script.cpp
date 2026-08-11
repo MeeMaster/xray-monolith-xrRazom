@@ -1,12 +1,11 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
-#include "xrr_net_health.h"         // xrr::nethealth::set_show (MCM toggle)
 #include "xrr_info_filter.h"        // BlockInfoPortion (mod extension hook)
 #include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
-#include "../core/xrr_engine_bridge.h"  // xrr_nameplates_set_show, xrr_set_peer_dialog_active
+#include "../core/xrr_engine_bridge.h"  // xrr_set_peer_dialog_active
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_player_sync.h"
 #include "../player/xrr_peer_avatar.h"
@@ -36,7 +35,6 @@
 #include <iterator>  // std::advance for unordered_set iteration in send-to enum
 
 void xrr_set_news_sound(LPCSTR sound);
-void xrr_nameplates_set_show(bool on);   // defined in xrRazom/ui/xrr_nameplates.cpp
 
 using namespace luabind;
 
@@ -49,27 +47,8 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
 // True only when the Steam SDK transport came up (overlay/friends P2P available).
-// Lua uses this to treat the HostSteam MCM flag as intent, falling back to LAN
-// hosting when Steam isn't running.
+// Lua uses this to report which transport a started host session is actually on.
 static bool   lua_IsSteamMode(XrrNetManager*)     { return xrr_steam_ready(); }
-
-// Push the MCM show_name toggle into the nameplate render atomic. Must be
-// called from Lua (main thread), never read Lua from the render path — see
-// xrr_engine_bridge.h note on xrr_nameplates_set_show.
-static void   lua_SetShowNames(XrrNetManager*, bool on) { xrr_nameplates_set_show(on); }
-
-// Push the MCM show_net_health toggle into the connection-health indicator.
-// Hides the on-screen warning only — stall detection + log dumps stay active.
-static void   lua_SetShowNetHealth(XrrNetManager*, bool on) { xrr::nethealth::set_show(on); }
-
-// Push the MCM ping-tag lifetime (seconds, 0 = until replaced) into
-// xrr_tag_sync.cpp.  Read at tag-place time on the main thread.
-void xrr_tags_set_duration(int sec);     // defined in xrRazom/sync/xrr_tag_sync.cpp
-static void   lua_SetTagDuration(XrrNetManager*, int sec) { xrr_tags_set_duration(sec); }
-
-// Push the MCM chat-sound toggle into xrr_chat.cpp (cached; read on the inbound
-// chat path on the main thread).
-static void   lua_SetChatSound(XrrNetManager*, bool on) { xrr_chat_set_sound(on); }
 
 // Locale-portable text blobs for Lua-owned channels (e.g. the task-offer
 // preview table inside the quest-list blob): the HOST packs a composed string
@@ -669,11 +648,12 @@ static void lua_players_send_transition_pending(XrrPlayersFacade*)
 static void lua_players_force_send_inventory(XrrPlayersFacade*)
 { xrr_player_inventory_send_now(M()); }
 
-// Mid-session rename — MCM watcher (xrr_core.RestoreSettings) routes a changed
-// player_name here while a session is active, instead of raw SetNickName (which
-// would silently orphan the peer_db identity keyed on the nick). Host validates
-// + applies locally; peer sends REQUEST. Result fires OnNameChanged /
-// OnNameRejected.
+// Mid-session rename. The xrr_player_name applier routes a changed name here
+// while a session is active, rather than assigning it — the peer_db identity is
+// keyed on the nick, so an unvalidated change would orphan it. Host validates +
+// applies locally; peer sends REQUEST. Result fires OnNameChanged /
+// OnNameRejected. Bound because it is the documented Lua rename surface
+// (docs/lua_api.md); no in-tree script calls it today.
 static void lua_net_request_name_change(XrrNetManager*, pcstr name)
 { xrr_request_name_change(name ? name : ""); }
 
@@ -1147,7 +1127,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsConnected",              &lua_IsConnected)
             .def("IsSteamMode",              &lua_IsSteamMode)
             .def("GetNickName",              &XrrNetManager::get_nickname)
-            .def("SetNickName",              &XrrNetManager::set_nickname)
             .def("RequestNameChange",        &lua_net_request_name_change)
             .def("IsJoinComplete",           &lua_net_is_join_complete)
             .def("JoinSettling",             &lua_net_join_settling)
@@ -1155,21 +1134,12 @@ void XrrNetManager::script_register(lua_State* L)
             .def("StartHost",                &XrrNetManager::start_host)
             .def("StartHostLAN",             &XrrNetManager::start_host_lan)
             .def("StartHostAuto",            &XrrNetManager::start_host_auto)
-            .def("SetHostAutoConfig",        &XrrNetManager::set_host_auto_config)
             .def("Connect",                  &XrrNetManager::connect)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
-            .def("SetMaxPlayers",            &XrrNetManager::set_max_players)
-            .def("SetFriendFire",            &XrrNetManager::set_friendly_fire)
-            .def("SetDrawPlayerMarks",       &XrrNetManager::set_draw_player_marks)
-            .def("SetShowNames",             &lua_SetShowNames)
-            .def("SetShowNetHealth",         &lua_SetShowNetHealth)
-            .def("SetTagDuration",           &lua_SetTagDuration)
-            .def("SetChatSound",             &lua_SetChatSound)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)
             .def("PackI18nText",             &lua_net_pack_i18n_text)
             .def("UnpackI18nText",           &lua_net_unpack_i18n_text)
             .def("ResyncDifficulty",         &XrrNetManager::resync_difficulty)
-            .def("SetTeleportRadius",        &XrrNetManager::set_teleport_radius)
             .def("SendTeleportAll",          &lua_net_send_teleport_all)
             .def("SendTeleportRequest",      &lua_net_send_teleport_request)
             .def("Update",                   &XrrNetManager::tick)
