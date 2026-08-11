@@ -25,6 +25,18 @@
     containing the full deployable set (bin/ + gamedata/ + db/mods/). Runs
     alongside the regular deploy.
 
+.PARAMETER MCM
+    Also deploy the optional third-party "Mod Configuration Menu"
+    ("3rd party mods\MCM\gamedata") loose into each install. Off by default; when
+    omitted, MCM's scripts are pruned from the installs by the same keep-set rule
+    that prunes FDDA/UA leftovers, so the game comes up with no ui_mcm at all.
+    Requested but missing is a hard error, same as the other optional mods.
+    NOTE: MCM also ships ui_main_menu.script, and that is the copy xrRazom's
+    main-menu patch attaches to when MCM is present; without it the patch
+    attaches to the base game's copy instead. Both are supported — this switch is
+    how you choose which one a test run exercises. The -Zip artifact follows the
+    switch, except under -NoDeploy (release), where MCM is always staged.
+
 .PARAMETER FDDA
     Also pack the optional third-party "Food, Drug and Drinks Animations" cosmetic
     mod ("3rd party mods\FDDA\gamedata") into db/mods\10_fdda_gamedata.db0 in each
@@ -75,6 +87,7 @@
     .\build.ps1 -SkipBuild
     .\build.ps1 -SkipBuild -SkipGamedata -SkipSteamDeploy
     .\build.ps1 -Zip
+    .\build.ps1 -SkipBuild -MCM
     .\build.ps1 -FDDA
     .\build.ps1 -SkipBuild -FDDA -UA
     .\build.ps1 -SkipBuild -XrMPE
@@ -88,6 +101,7 @@ param(
     [switch] $SkipSteamDeploy,
     [switch] $Force,
     [switch] $Zip,
+    [switch] $MCM,
     [switch] $FDDA,
     [switch] $UA,
     [switch] $XrMPE,
@@ -283,10 +297,20 @@ if ($SkipGamedata) {
 function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     $label = Split-Path $gameData -Parent | Split-Path -Leaf
 
-    Write-Host "  [$label] Deploying MCM ..." -ForegroundColor Gray
-    Copy-Item (Join-Path $McmGamedata "*") $gameData -Recurse -Force
-    $mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
-    Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+    # Opt-in, like the other third-party mods. The empty script set keeps MCM out
+    # of the keep set below, so the prune loop removes what an earlier -MCM run
+    # deployed — including its ui_main_menu.script, which the main-menu patch
+    # attaches to when present.
+    $mcmScripts = @()
+    if ($MCM) {
+        if (-not (Test-Path $McmGamedata)) { throw "MCM requested but not found: $McmGamedata" }
+        Write-Host "  [$label] Deploying MCM ..." -ForegroundColor Gray
+        Copy-Item (Join-Path $McmGamedata "*") $gameData -Recurse -Force
+        $mcmScripts = @(Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue)
+        Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+    } else {
+        Write-Host "  [$label] MCM not requested (-MCM); its scripts will be pruned." -ForegroundColor Gray
+    }
 
     $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
     if (Test-Path $SrcConfigs) {
@@ -450,8 +474,14 @@ if ($Zip) {
         }
     }
 
-    # MCM gamedata (scripts + configs + textures)
-    Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+    # MCM gamedata (scripts + configs + textures) — opt-in, but a release build
+    # always ships it, same rule as the third-party db0s above.
+    if ($MCM -or $NoDeploy) {
+        if (-not (Test-Path $McmGamedata)) { throw "MCM requested but not found: $McmGamedata" }
+        Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+    } else {
+        Write-Host "  MCM not requested (-MCM) - zip will ship without it." -ForegroundColor Yellow
+    }
 
     # xrRazom configs
     $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
