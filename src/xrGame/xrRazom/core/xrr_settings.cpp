@@ -50,9 +50,9 @@ void xrr_settings_on_flag_changed(u32 mask)
     case XRR_SET_SHOW_NET_HEALTH: xrr::nethealth::set_show(xrr_setting(mask)); break;
     case XRR_SET_CHAT_SOUND:      xrr_chat_set_sound(xrr_setting(mask)); break;
     case XRR_SET_FRIENDLY_FIRE:
-        // FF has no cache — every receiving machine reads the variable through
-        // xrr_friendly_fire(). The line is here because a PvP rule flip is worth
-        // one log entry per session.
+        // FF has no cache — the host reads the variable through
+        // xrr_friendly_fire() at the one gate that governs every PvP path. The
+        // line is here because a PvP rule flip is worth one log entry per session.
         Msg("[xrRazom] friendly_fire = %s", xrr_setting(mask) ? "on" : "off");
         break;
     default: break;   // read at point of use — nothing to push

@@ -3,7 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
-#include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — PvP gate on PEER_ACTOR_HIT receive
+#include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — the host-side PvP gate
 #include "../sync/xrr_relation_sync.h"
 #include "Level.h"
 #include "entity_alive.h"
@@ -215,12 +215,15 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
     const u8  hit_type_raw = rd.r_u8();
     const float impulse    = rd.r_f32();
 
-    // FF gate also on the receive side: paranoid double-check in case the
-    // toggle flipped between send and arrival.
-    if (!xrr_friendly_fire()) return;
-
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+
+    // The whole friendly-fire rule, in one place. The host sits on every PvP
+    // path — peer→host, peer→host→peer, and its own shots through
+    // xrr_relay_npc_hit_to_peer — so gating here is complete. A client's own
+    // cvar is inert in session (vanilla-MP shape: server rules, client cvars);
+    // it only governs the sessions that machine hosts.
+    if (mgr->is_host() && !xrr_friendly_fire()) return;
 
     // Not aimed at us — forward to the victim peer. Without this the host's own
     // actor ate every peer-on-peer bullet in a 3+-player session.
@@ -387,16 +390,14 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
 // ── PEER_ACTOR_HIT send (peer side, PvP) ──────────────────────────────────────
 // Called from CXrrPeerAvatar::Hit alongside xrr_send_peer_npc_hit. Mirror function
 // for player-dummy targets: when the peer's local actor lands a hit on another
-// player's avatar on the peer's machine AND FF is on, relays the hit up to the
-// host, which applies it to its own actor or forwards it to the victim peer.
+// player's avatar on the peer's machine, relays the hit up to the host, which
+// gates it on the session FF rule and then applies it to its own actor or
+// forwards it to the victim peer. Reported unconditionally — the host decides.
 
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
-
-    // FF/PvP gate — when off, peer projectiles never propagate to another player.
-    if (!xrr_friendly_fire()) return;
 
     // Target must be a player dummy on this peer — the host's avatar, or (3+
     // players) another peer's.

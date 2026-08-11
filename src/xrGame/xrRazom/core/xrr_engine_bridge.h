@@ -108,10 +108,10 @@ bool xrr_corpse_drag_release();
 // actor info-portion lookups, only ever reached for a player-dummy target).
 bool xrr_arena_walkin_active();
 
-// Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
-// dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
-// other local hit sources land on the proxy normally. Real damage propagation
-// to the remote actor is TBD.
+// The friendly-fire / PvP session rule (xrr_friendly_fire console variable).
+// Read on the HOST only: it sits on every player→player damage path, so its
+// value alone decides whether PvP damage lands. A client's own variable governs
+// the sessions it hosts and is inert while it is connected to someone else's.
 bool xrr_friendly_fire();
 
 // Returns true when the given entity id is a CTorch we spawned on a player
@@ -145,11 +145,11 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 // PvP companion to xrr_send_peer_npc_hit: when the local (peer-side) actor lands a
 // hit on a player-dummy (the host's avatar, or another peer's in a 3+-player
 // session), relays PEER_ACTOR_HIT to the host, tagged with the victim's netid. The
-// host applies the damage to its own actor when the victim is the host, otherwise
-// forwards the message to the victim peer. No-op on host, outside an active session,
-// when target is not a player dummy, when attacker is not the local actor, or when
-// xrr_friendly_fire() is off. No goodwill cascade — PvP doesn't touch faction
-// relations.
+// host gates it on the session FF rule, then applies the damage to its own actor
+// when the victim is the host, otherwise forwards the message to the victim peer.
+// No-op on host, outside an active session, when target is not a player dummy, or
+// when attacker is not the local actor. No goodwill cascade — PvP doesn't touch
+// faction relations.
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
 
 // Called from CMissile::Throw when the local actor (player) throws a grenade.
