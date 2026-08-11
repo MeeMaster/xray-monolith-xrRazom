@@ -306,6 +306,10 @@ function on_game_start()
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()
 
+    -- [HOOK 1c-taskboard] iTheon's PDA Taskboard — peer rows come from the host's
+    -- task lists instead of local generation (no-op unless the mod is installed).
+    xrr_patch_pda_taskboard.apply()
+
     -- [HOOK 1c-spawns] Host-only guards on xr_effects.spawn_* + mlr_utils.spawn_item.
     xrr_patch_quest_spawns.apply()
 

@@ -1,11 +1,29 @@
 # iTheon's PDA Taskboard in co-op — design
 
-Status: **design only**, nothing implemented. 2026-08-11, rev 2 (design review:
-B1 precedence inverted, host is_sim seam added, part C fallback + tracker seam named).
+Status: **implemented** 2026-08-12, rev 2 (design review: B1 precedence inverted,
+host is_sim seam added, part C fallback + tracker seam named).
 Symptom: a peer's taskboard is empty; it lists tasks only from NPCs that peer has
 personally opened a dialog with.
 Context: `docs/gamma/HOOK_SURFACE.md`, `docs/plans/xrr_task_replication_guards.md`
 (the sibling task-replication work), CLAUDE.md § *GAMMA mod-issue triage*.
+
+**As built**, two deviations from §6:
+
+- The batch deadline is **5 s**, not the ~2 s sketched in Part A. A cold ~20-NPC
+  refresh measured 1.7 s of host-side generation; since completion is driven by
+  the answer count, the deadline only matters when a reply is never coming, so
+  the margin is free.
+- B1's fallback tests `type(task_giver_id) == "number"` before the range check.
+  This is the first code to compare that argument numerically, and a non-number
+  giver from any of ~577 mods would otherwise throw *after* the local give already
+  ran.
+
+Gate coverage (§8) at merge: **1, 3, 4 proven** host+peer — 65/65 request/response
+across three refreshes, `is_sim=true` on four of the six override sections, and one
+board accept plus one dialog accept resolving the same giver id on the same NPC.
+**2 partial** (lists match the host's; no fetch task was ever exercised, so the
+`<tid>_fetch` → `strformat` branch has not run in-game). **5, 6, 7 not exercised**;
+7's timeout path is covered only by an offline harness over the extracted source.
 
 ## 1. Which mod is actually live
 
