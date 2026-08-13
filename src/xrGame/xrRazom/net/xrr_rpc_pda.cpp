@@ -9,6 +9,7 @@
 #include "../sync/xrr_squad_sync.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_peer_pstor.h"
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
 
@@ -17,24 +18,12 @@
 // task's name/description functors have their generated parameters on first render.
 static void apply_task_pstor_var(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
 {
-    pstor_read_value(rd, L);        // pushes value
-    if (lua_isnil(L, -1)) { lua_pop(L, 1); return; }
-
-    lua_getglobal(L, "save_var");
-    lua_getglobal(L, "db");
-    lua_getfield(L, -1, "actor");
-    lua_remove(L, -2);              // stack: value, save_var, db.actor
-    if (lua_isfunction(L, -2) && !lua_isnil(L, -1))
-    {
-        lua_pushlstring(L, task_id.ptr, task_id.len);
-        lua_pushvalue(L, -4);       // value copy
-        if (xrr_lua_pcall(L, 3, 0, "TaskUpdate: save_var(task var)"))
-            Msg("[xrRazom][quest] TaskUpdate: applied pstor var for %.*s",
-                int(task_id.len), task_id.ptr);
-        lua_pop(L, 1);              // value
-    }
-    else
-        lua_pop(L, 3);              // db.actor, save_var, value
+    // Merge-aware apply (§6): the rider re-sends on every stage update, and a
+    // whole-value replace was silently clobbering the peer's own mid-quest
+    // fields under pstor[task_id]. Host fields win, own fields survive.
+    if (xrr_pstor_apply_host_value(L, task_id.ptr, task_id.len, rd))
+        Msg("[xrRazom][quest] TaskUpdate: applied pstor var for %.*s",
+            int(task_id.len), task_id.ptr);
 }
 
 static void handle_task_update(lua_State* L, XrrReader& rd)

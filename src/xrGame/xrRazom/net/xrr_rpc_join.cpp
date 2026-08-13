@@ -153,8 +153,9 @@ static void handle_info_portion_disabled(XrrReader& rd, lua_State* L,
         Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
 }
 
-// Reads each pstor entry from the wire and calls save_var(db.actor, key, value)
-// via the shared apply helper (also used by the PEER_PSTOR bucket restore).
+// Reads each pstor entry from the wire and applies it via the merge-aware
+// helper: task-id tables merge field-wise (peer's own fields survive),
+// everything else lands as save_var(db.actor, key, value).
 static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
 {
     const u16 count = rd.r_u16();
@@ -162,7 +163,7 @@ static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView key = rd.r_str();
-        if (pstor_apply_actor_var(L, key.ptr, key.len, rd))
+        if (xrr_pstor_apply_host_value(L, key.ptr, key.len, rd))
             ++applied;
     }
     Msg("[xrRazom] JoinActorPstor: applied %u/%u entries", applied, count);

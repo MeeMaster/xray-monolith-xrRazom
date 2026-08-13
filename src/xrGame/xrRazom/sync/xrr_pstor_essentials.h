@@ -19,6 +19,14 @@ namespace XrrPstorEssentials
     // runs with a live VM and a loaded FS.
     bool is_essential(const char* key, size_t len, lua_State* L);
 
+    // True iff the key (or its _fetch/_fetch_count base) names a task-ltx
+    // section — the dual-writer class that merge-applies (§6).
+    bool is_task_id_key(const char* key, size_t len, lua_State* L);
+
+    // Length of the key with a _fetch/_fetch_count suffix stripped (== len
+    // when no suffix) — the task id the live-task registry knows.
+    size_t task_id_base_len(const char* key, size_t len);
+
     // True iff the key is a task-id key (or derivative) of a peer-local task
     // (_G.xrr_local_tasks). The join emission excludes these exactly as
     // JOIN_TASK_BULK does — a personal task never leaves its machine.

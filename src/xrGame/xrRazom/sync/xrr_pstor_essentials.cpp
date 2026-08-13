@@ -154,6 +154,17 @@ bool is_essential(const char* key, size_t len, lua_State* L)
     return false;
 }
 
+bool is_task_id_key(const char* key, size_t len, lua_State* L)
+{
+    ensure_ready(L);
+    return task_ltx_has(key, task_base_len(key, len));
+}
+
+size_t task_id_base_len(const char* key, size_t len)
+{
+    return task_base_len(key, len);
+}
+
 bool is_local_task_key(const char* key, size_t len, lua_State* L)
 {
     ensure_ready(L);

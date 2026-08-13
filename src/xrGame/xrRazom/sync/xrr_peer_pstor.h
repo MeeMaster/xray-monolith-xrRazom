@@ -37,5 +37,12 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
 // so the peer arms even on an empty bucket.
 void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid);
 
-// end_session: disarm + drop baseline.
+// Merge-apply for host-delivered essentials (§6). Task-id table values merge
+// field-wise into the live pstor — host fields win, the peer's own fields
+// survive, and fields the host dropped since its last delivery are removed
+// (tracked by the host-provenance baseline). Everything else replaces via the
+// plain apply. Shared by JOIN_ACTOR_PSTOR and the TASK_UPDATE rider.
+bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrReader& rd);
+
+// end_session: disarm + drop baselines.
 void xrr_peer_pstor_reset();
