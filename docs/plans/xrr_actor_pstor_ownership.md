@@ -15,7 +15,7 @@ dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSIST
 | --- | --- | --- | --- | --- |
 | 0 | Measurement pass: pstor/m_data dump harness, classifier prototype, `save_state` fire cost | §3a; `xrr_actor_pstor_stage0_results.md` | G0 | **DONE 2026-08-13** — both failures resolved by decisions folded into this doc |
 | 1a | Essentials classifier in C++ (`sync/xrr_pstor_essentials.h/cpp` + `xrr_pstor_essentials.script` extension table) swapped into the join snapshot; `write_task_pstor_var` unchanged | §4 | G1, G1b, G5 | **implemented 2026-08-13** — uncommitted; gates pending in-game |
-| 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot, 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | not started — after 1a |
+| 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot (0xB5), 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | **implemented 2026-08-13** (`44f912384`) — gates pending; task-id keys not captured until 1c |
 | 1c | Task-id merge-apply (field-wise merge + provenance baseline + lifecycle GC) at all three apply sites | §6 | G4 | not started — after 1b (needs the baseline the bucket capture introduces) |
 | 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7 | G6, G7, G8 | not started — after Stage 1 ships and its gates pass |
 
