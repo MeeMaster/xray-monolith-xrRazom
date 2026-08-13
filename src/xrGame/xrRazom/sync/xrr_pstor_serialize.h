@@ -13,7 +13,9 @@ void pstor_write_lua_str(XrrWriter& w, const char* s, size_t len);
 
 // ── Writer: Lua → wire ────────────────────────────────────────────────────────
 
-// Returns true if this top-level pstor key should be excluded from host→peer sync.
+// Returns true if this top-level pstor key should be excluded from the NPC-pstor
+// dialog-lock snapshot (its only caller). Actor-pstor keys classify through the
+// ESSENTIALS allowlist in xrr_pstor_essentials.h instead.
 bool pstor_strip_key(const char* k, size_t n);
 
 // Recursively serialise a Lua value at stack index idx into w.

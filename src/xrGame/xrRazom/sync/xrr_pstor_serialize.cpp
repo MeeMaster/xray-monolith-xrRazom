@@ -23,22 +23,15 @@ void pstor_write_lua_str(XrrWriter& w, const char* s, size_t len)
 
 // ── Writer: Lua → wire ────────────────────────────────────────────────────────
 
+// NPC-pstor filter for the dialog-lock-grant snapshot (xrr_rpc_npc_trade.cpp).
+// The actor-pstor join path no longer calls this — actor keys classify through
+// the ESSENTIALS ownership allowlist (xrr_pstor_essentials.h) instead.
 bool pstor_strip_key(const char* k, size_t n)
 {
-    // Machine-local xrRazom namespace: pstor state that must NEVER replicate —
-    // the host's copy would shadow the peer's own view of the same key (the
-    // arena deposit record taught this the hard way: the synced host record
-    // made a rejoined peer restore the HOST's gear from the arena box).
+    // Machine-local xrRazom namespace: never crosses the wire.
     if (n >= 10 && std::memcmp(k, "xrr_local_", 10) == 0) return true;
 
-    // Vanilla keys that are own-actor-derived rather than quest state, so the
-    // host's copy shadows the peer's own view of itself:
-    //   grw_in_water    - footstep material; a peer that joins while the host
-    //                     stands in water takes radiation until its next step
-    //   heli_enemy_flag - per-actor heli aggro, also copied onto companions
-    //   itm_sleepbag_id - the "a bag was already issued to me" record
-    //   force_all_talk  - debug toggle; sibling of the debug_ prefix below
-    //   s_kill_count    - per-actor kill tally
+    // Own-machine-derived vanilla keys with no meaning on the receiving side.
     static const char* const LOCAL_KEYS[] = {
         "grw_in_water", "heli_enemy_flag", "itm_sleepbag_id",
         "force_all_talk", "s_kill_count",
