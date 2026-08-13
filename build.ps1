@@ -143,7 +143,17 @@ $FddaDbName  = "10_fdda_gamedata.db0"
 $UaDbName    = "11_ua_localization_gamedata.db0"
 $XrmpeDbName = "12_xrmpe_anims_gamedata.db0"
 
-$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+# amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
+# vcxproj evaluation on this machine (0xC0000005 at clr!+0x5b9f0, survives
+# reboot). Host bitness does not affect build output — the v143 toolchain is
+# picked by the project, not the MSBuild process.
+$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe"
+if (-not (Test-Path $MSBuild)) {
+    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+}
+if (-not (Test-Path $MSBuild)) {
+    $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+}
 if (-not (Test-Path $MSBuild)) {
     # VS full install path
     $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"

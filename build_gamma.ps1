@@ -139,7 +139,17 @@ $ObsoleteExesModName = "xrRazom Modded Exes Gamedata"
 
 $PeerRoot   = "D:\Games\Anomaly GAMMA Peer"            # peer launches from here, no MO2
 
-$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+# amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
+# vcxproj evaluation on this machine (0xC0000005 at clr!+0x5b9f0, survives
+# reboot). Host bitness does not affect build output — the v143 toolchain is
+# picked by the project, not the MSBuild process.
+$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe"
+if (-not (Test-Path $MSBuild)) {
+    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+}
+if (-not (Test-Path $MSBuild)) {
+    $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+}
 if (-not (Test-Path $MSBuild)) {
     $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
 }
