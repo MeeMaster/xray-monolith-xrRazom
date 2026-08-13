@@ -1233,6 +1233,29 @@ enum class XrrMsgType : u8
     //   exists and before any mod's module-load-time read.
     //   Design: docs/plans/xrr_mcm_host_authority.md.
     MCM_AUTHORITY         = 0xB4,
+
+    // PEER_PSTOR — the peer-own-pstor channel (actor-pstor ownership design
+    //   §5, docs/plans/xrr_actor_pstor_ownership.md). A peer's own non-essential
+    //   save_var(db.actor, …) writes persist host-side in PeerDb (sidecar v12)
+    //   and are echoed back in Phase A right after JOIN_ACTOR_PSTOR, so the
+    //   peer's per-player state survives rejoin without a savegame. Values are
+    //   opaque PSTOR-codec bytes; the host stores, never interprets.
+    //   Sub-action byte first, one slot for the whole domain:
+    //     0x00 DELTA    peer → host: u16 count × { str key, u16 len, bytes };
+    //                   len == 0 deletes the key. 5 s diff reporter + forced
+    //                   flush on clean leave / level-transition start.
+    //     0x01 RESTORE  host → peer: same framing, full bucket, chunked; a
+    //                   count==0 terminator chunk arms the peer's reporter
+    //                   (§5.6 — never report before the baseline is seeded).
+    //   Subs 0x02/0x03 are reserved for the stage-2 m_data blob.
+    PEER_PSTOR            = 0xB5,
+};
+
+// Sub-action byte for PEER_PSTOR.
+enum XrrPeerPstorSub : u8
+{
+    XRR_PSTOR_DELTA   = 0x00,
+    XRR_PSTOR_RESTORE = 0x01,
 };
 
 // Sub-action byte for MCM_AUTHORITY.

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
@@ -95,6 +96,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::tasks        (conn, netid, L);
     XrrJoinSync::actor_pstor  (conn, netid, L);
+    // Right after the essentials, still before the gate opens: the peer's own
+    // bucket overlays a disjoint key set, so precedence is stream order (§5.5).
+    xrr_peer_pstor_send_restore(conn, netid);
     XrrJoinSync::role_markers (conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.

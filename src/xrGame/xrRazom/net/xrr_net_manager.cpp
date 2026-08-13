@@ -33,6 +33,7 @@
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_pstor_essentials.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
@@ -905,6 +906,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_trade_open();
         xrr_tick_restock_diffs();
         xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
+        xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
@@ -1551,6 +1553,10 @@ void XrrNetManager::end_session()
     // locally-initiated disconnects.
     drain_lost_connection();
 
+    // Peer: final own-pstor delta while the link may still be up (clean leave).
+    // On a lost link the send is a harmless no-op; a crash loses ≤5 s (§5.3).
+    xrr_peer_pstor_flush(this, m_L, "session end");
+
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
@@ -1694,6 +1700,7 @@ void XrrNetManager::end_session()
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
     XrrPstorEssentials::reset();   // task-ltx CInifile + extension-table cache
+    xrr_peer_pstor_reset();        // disarm reporter + drop diff baseline
     xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
     xrr_wounded_render_destroy();
 

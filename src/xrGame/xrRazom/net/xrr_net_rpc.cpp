@@ -13,6 +13,7 @@
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_possession.h"   // gift = avatar → avatar transfer (Stage 3)
 #include "../sync/xrr_item_snapshot.h"
@@ -143,6 +144,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
     case XrrMsgType::MCM_AUTHORITY:         return "MCM_AUTH";
+    case XrrMsgType::PEER_PSTOR:            return "PEER_PSTOR";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -811,6 +813,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_STATS:                  xrr_handle_peer_stats(rd, sender, L); break;
     case XrrMsgType::PEER_CONDITION:              xrr_handle_peer_condition(rd, sender, L); break;
     case XrrMsgType::PEER_VAR:                    xrr_handle_peer_var(rd, sender); break;
+    case XrrMsgType::PEER_PSTOR:                  xrr_peer_pstor_handle(rd, sender, L); break;
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
     case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;
@@ -854,6 +857,11 @@ static bool is_join_flow_msg(u8 type_byte)
     case XrrMsgType::JOIN_ACTOR_PSTOR:
     case XrrMsgType::JOIN_TASK_BULK:
     case XrrMsgType::JOIN_PRE_COMPLETE:
+    // PEER_PSTOR RESTORE lands in Phase A, before the first-update gate — left
+    // off this list it would silently queue past first-update readers (§5.5).
+    // Menu-time dispatch safety matches JOIN_ACTOR_PSTOR: the apply no-ops
+    // key-by-key until db.actor exists.
+    case XrrMsgType::PEER_PSTOR:
     // JOIN_WORLD_SEED precedes LOAD_LEVEL on the wire and must precede it in
     // dispatch: the world-create seam applies whatever is stashed by then.
     // Left off this list, LOAD_LEVEL (whitelisted) overtakes the re-queued

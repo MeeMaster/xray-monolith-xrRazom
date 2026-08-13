@@ -29,3 +29,9 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left = 3);
 // / squad_id were rewritten through the avatar id table): a host id IS the local
 // id now, so the rewrite was the identity function.
 void pstor_read_value(XrrReader& rd, lua_State* L);
+
+// Reads one PSTOR value from rd and applies it as save_var(db.actor, key, v).
+// Returns true when actually applied; false (consuming the value) when
+// db.actor / save_var are missing — safe pre-actor. Shared by the
+// JOIN_ACTOR_PSTOR apply and the PEER_PSTOR bucket restore.
+bool pstor_apply_actor_var(lua_State* L, const char* key, size_t klen, XrrReader& rd);

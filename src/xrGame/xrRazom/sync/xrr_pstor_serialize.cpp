@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_types.h"
+#include "../core/xrr_lua_call.h"   // xrr_lua_pcall (pstor_apply_actor_var)
 #include "../player/xrr_player_manager.h"
 #include <cstring>
 
@@ -114,6 +115,29 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
 }
 
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
+
+bool pstor_apply_actor_var(lua_State* L, const char* key, size_t klen, XrrReader& rd)
+{
+    lua_getglobal(L, "save_var");
+    lua_getglobal(L, "db");
+    if (!lua_isfunction(L, -2) || !lua_istable(L, -1))
+    {
+        lua_pop(L, 2);
+        pstor_read_value(rd, L);
+        lua_pop(L, 1);
+        return false;
+    }
+    lua_getfield(L, -1, "actor");
+    lua_remove(L, -2);                  // stack: save_var, db.actor
+    lua_pushlstring(L, key, klen);
+    pstor_read_value(rd, L);            // stack: save_var, db.actor, key, value
+    if (lua_isnil(L, -3) || lua_isnil(L, -1))
+    {
+        lua_pop(L, 4);
+        return false;
+    }
+    return xrr_lua_pcall(L, 3, 0, nullptr);
+}
 
 void pstor_read_value(XrrReader& rd, lua_State* L)
 {
