@@ -116,12 +116,12 @@ bool XrrClient::is_connected() const
     return m_connection != k_HSteamNetConnection_Invalid;
 }
 
-void XrrClient::disconnect()
+void XrrClient::disconnect(bool linger)
 {
     if (m_connection != k_HSteamNetConnection_Invalid)
     {
         HSteamNetConnection c = m_connection;
         m_connection = k_HSteamNetConnection_Invalid;
-        SteamNetworkingSockets()->CloseConnection(c, 0, nullptr, false);
+        SteamNetworkingSockets()->CloseConnection(c, 0, linger ? "session_end" : nullptr, linger);
     }
 }

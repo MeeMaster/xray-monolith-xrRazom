@@ -1621,7 +1621,14 @@ void XrrNetManager::end_session()
     }
     else
     {
-        m_client.disconnect();
+        // Linger, for the same reason the host's close above does: the pstor
+        // flush and the m_data harvest were queued microseconds ago on this
+        // thread and the poll thread has not flushed them yet. Closing without
+        // it discards them, and whether the data survived came down to whether
+        // RunCallbacks happened to run in between. Nothing tears the client
+        // transport down here (the poll group is host-only), so the poll thread
+        // flushes the lingering connection during the level unload that follows.
+        m_client.disconnect(/*linger*/ true);
     }
 
     // Destroy poll group — created on start_host/start_host_lan, never torn down elsewhere.
