@@ -34,6 +34,16 @@ std::map<xr_string, xr_vector<u8>> s_baseline;
 // dropped since its last delivery.
 std::map<xr_string, xr_vector<u8>> s_host_baseline;
 
+// Stage 2 m_data surrogate (§7). The blob arrives in Phase A but is applied at
+// the world-ready point, so it waits here in the meantime. s_mdata_armed gates
+// the harvest: it flips at the fire, not at receipt, because a peer that left
+// before the restore applied would otherwise report its un-restored m_data and
+// erase the host's copy.
+constexpr int MDATA_DEPTH = 8;
+xr_vector<u8> s_mdata_stash;
+bool s_mdata_pending = false;
+bool s_mdata_armed   = false;
+
 using ByteMap = std::map<xr_string, xr_vector<u8>>;
 
 // ── PSTOR field-set parsing (top level of a serialized table value) ──────────
@@ -388,6 +398,57 @@ void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
             pd->nickname.c_str(), stored, erased, static_cast<u32>(pd->pstor.size()));
 }
 
+// ── Host side: store a peer's m_data blob (§7) ───────────────────────────────
+// Opaque bytes — the host never deserialises them; the manifest that produced
+// them lives peer-side and only the peer reads them back.
+
+void handle_mdata(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    if (!pd) return;
+
+    const u32 len = rd.r_u32();
+    if (!rd.good()) return;
+    if (len > XRR_PEER_PSTOR_TOTAL_MAX)
+    {
+        Msg("![xrRazom][PeerPstor] %s: mdata blob %u B over cap — dropped",
+            pd->nickname.c_str(), len);
+        return;
+    }
+    xr_vector<u8> blob(len);
+    if (len) rd.r_raw(blob.data(), len);
+    if (!rd.good()) return;
+
+    pd->mdata_blob = std::move(blob);
+    Msg("[xrRazom][PeerPstor] %s: mdata stored %u B", pd->nickname.c_str(), len);
+}
+
+// ── Peer side: stash the blob, arm the world-ready fire ──────────────────────
+// A len == 0 restore is not "nothing happened" — it is a first-time peer, and
+// landing it is what lets the fire arm the harvest.
+
+void handle_mdata_restore(XrrReader& rd)
+{
+    const u32 len = rd.r_u32();
+    if (!rd.good() || len > XRR_PEER_PSTOR_TOTAL_MAX)
+    {
+        Msg("![xrRazom][PeerMData] restore: bad length %u — ignored", len);
+        return;
+    }
+    s_mdata_stash.resize(len);
+    if (len) rd.r_raw(s_mdata_stash.data(), len);
+    if (!rd.good())
+    {
+        s_mdata_stash.clear();
+        return;
+    }
+    s_mdata_pending = true;
+    Msg("[xrRazom][PeerMData] restore: %u B stashed — fires at world-ready", len);
+}
+
 // ── Peer side: own-bucket overlay for task-id keys (§6) ──────────────────────
 // The bucket value holds own-only fields; overlay them onto the already-
 // applied host value WITHOUT touching host-named fields (host wins). No live
@@ -494,12 +555,18 @@ void xrr_peer_pstor_on_level_change(lua_State* L)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
     xrr_peer_pstor_flush(mgr, L, "level change");
+    xrr_peer_mdata_send(mgr, L, "level change");
     // Disarmed until the rejoin's RESTORE re-seeds the baseline — the fresh
-    // VM's near-empty pstor must never diff as a mass delete.
+    // VM's near-empty pstor must never diff as a mass delete. The m_data
+    // surrogate disarms for the same reason: the new VM's m_data is a fresh
+    // skeleton until the rejoin's blob lands and fires.
     s_armed = false;
     s_baseline.clear();
     s_host_baseline.clear();
     s_restore_applied = 0;
+    s_mdata_stash.clear();
+    s_mdata_pending = false;
+    s_mdata_armed   = false;
 }
 
 bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrReader& rd)
@@ -586,6 +653,10 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
         handle_delta(mgr, rd, sender);
     else if (sub == XRR_PSTOR_RESTORE && !mgr->is_host())
         handle_restore(rd, L);
+    else if (sub == XRR_PSTOR_MDATA && mgr->is_host())
+        handle_mdata(mgr, rd, sender);
+    else if (sub == XRR_PSTOR_MDATA_RESTORE && !mgr->is_host())
+        handle_mdata_restore(rd);
 }
 
 void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid)
@@ -645,4 +716,94 @@ void xrr_peer_pstor_reset()
     s_restore_applied = 0;
     s_baseline.clear();
     s_host_baseline.clear();
+    s_mdata_stash.clear();
+    s_mdata_pending = false;
+    s_mdata_armed   = false;
+}
+
+// ── Stage 2: the m_data surrogate (§7) ───────────────────────────────────────
+
+void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason)
+{
+    if (!mgr || mgr->is_host() || !s_mdata_armed || !L) return;
+
+    if (!xrr_lua_collect_table(L, "xrr_peer_mdata_collect", "PeerMData: collect"))
+        return;
+
+    XrrWriter body;
+    pstor_write_value(body, L, -1, MDATA_DEPTH);
+    lua_pop(L, 1);
+
+    const u32 len = static_cast<u32>(body.buf.size());
+    if (len > XRR_PEER_PSTOR_TOTAL_MAX)
+    {
+        Msg("![xrRazom][PeerMData] save(%s): blob %u B over cap — not reported",
+            reason, len);
+        return;
+    }
+
+    XrrWriter w;
+    w.w_u8(XRR_PSTOR_MDATA);
+    w.w_u32(len);
+    w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+    mgr->send_to_host_reliable(XrrMsgType::PEER_PSTOR, w.buf);
+    Msg("[xrRazom][PeerMData] save: %u B (%s)", len, reason);
+}
+
+void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
+{
+    if (!mgr || mgr->is_host() || !s_mdata_pending || !L) return;
+    s_mdata_pending = false;
+    // Armed even with nothing to apply: a first-time peer has no stored blob,
+    // and its session's state is exactly what the harvest exists to capture.
+    s_mdata_armed = true;
+
+    const u32 len = static_cast<u32>(s_mdata_stash.size());
+    if (len == 0)
+    {
+        Msg("[xrRazom][PeerMData] load: no stored blob — harvest armed");
+        return;
+    }
+
+    XrrReader rd(s_mdata_stash.data(), s_mdata_stash.size());
+    pstor_read_value(rd, L);
+    s_mdata_stash.clear();
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("![xrRazom][PeerMData] load: blob did not decode to a table (%u B)", len);
+        return;
+    }
+
+    lua_getglobal(L, "xrr_peer_mdata_apply");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 2);
+        Msg("![xrRazom][PeerMData] load: xrr_peer_mdata_apply missing — %u B dropped", len);
+        return;
+    }
+    lua_insert(L, -2);                  // fn, surrogate
+    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: apply")) return;
+
+    const u32 keys = static_cast<u32>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+    Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
+}
+
+void xrr_peer_mdata_send_restore(HSteamNetConnection conn, u64 netid)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    const u32 len = pd ? static_cast<u32>(pd->mdata_blob.size()) : 0;
+
+    XrrWriter w;
+    w.w_u8(XRR_PSTOR_MDATA_RESTORE);
+    w.w_u32(len);
+    if (len)
+        w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
+
+    Msg("[xrRazom][PeerMData] restore → %s: %u B", nick.c_str(), len);
 }

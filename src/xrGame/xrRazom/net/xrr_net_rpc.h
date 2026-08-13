@@ -1247,15 +1247,27 @@ enum class XrrMsgType : u8
     //     0x01 RESTORE  host → peer: same framing, full bucket, chunked; a
     //                   count==0 terminator chunk arms the peer's reporter
     //                   (§5.6 — never report before the baseline is seeded).
-    //   Subs 0x02/0x03 are reserved for the stage-2 m_data blob.
+    //   The same slot carries the stage-2 m_data surrogate (§7) — one opaque
+    //   blob, not a key set, so it gets its own framing:
+    //     0x02 MDATA    peer → host: u32 len + one depth-8 PSTOR_TABLE, the
+    //                   manifest-filtered m_data harvested by firing the
+    //                   save_state registry at clean leave / transition start.
+    //                   No periodic — that fire costs 51–70 ms and scales with
+    //                   online-NPC count (stage-0 results §5).
+    //     0x03 MDATA_RESTORE  host → peer: same framing, sent in Phase A even
+    //                   when the peer has no blob (len == 0), because landing
+    //                   it is what arms the peer's harvest — same role the
+    //                   RESTORE terminator plays for the key bucket.
     PEER_PSTOR            = 0xB5,
 };
 
 // Sub-action byte for PEER_PSTOR.
 enum XrrPeerPstorSub : u8
 {
-    XRR_PSTOR_DELTA   = 0x00,
-    XRR_PSTOR_RESTORE = 0x01,
+    XRR_PSTOR_DELTA         = 0x00,
+    XRR_PSTOR_RESTORE       = 0x01,
+    XRR_PSTOR_MDATA         = 0x02,
+    XRR_PSTOR_MDATA_RESTORE = 0x03,
 };
 
 // Sub-action byte for MCM_AUTHORITY.

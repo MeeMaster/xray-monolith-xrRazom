@@ -46,3 +46,25 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 
 // end_session: disarm + drop baselines.
 void xrr_peer_pstor_reset();
+
+// ── Stage 2: the m_data surrogate (§7) ───────────────────────────────────────
+// A peer never saves, so vanilla never fires save_state/load_state for it and
+// every m_data-backed mod starts empty. These fire the same registry from
+// xrr_peer_mdata.script, outside the save path, and carry a manifest-filtered
+// blob through PeerDb. Blob cap is XRR_PEER_PSTOR_TOTAL_MAX.
+
+// Peer: fire save_state, keep the manifest keys, report the blob. Clean leave
+// and level-transition start only — deliberately not a tick (the registry fire
+// scales with online-NPC count, stage-0 results §5). No-op until the join's
+// MDATA_RESTORE has been consumed at world-ready: harvesting before the
+// restore applies would overwrite the host's copy with un-restored state.
+void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason);
+
+// Peer: the world-ready one-shot — apply the stashed blob and fire load_state,
+// then arm the harvest. Called every tick behind the caller's world-live gate;
+// consumes its own pending flag, so it runs once per RESTORE.
+void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L);
+
+// Host: echo the stored blob to a joining peer (Phase A, beside the bucket
+// RESTORE). Always sent — len == 0 when the peer has none.
+void xrr_peer_mdata_send_restore(HSteamNetConnection conn, u64 netid);

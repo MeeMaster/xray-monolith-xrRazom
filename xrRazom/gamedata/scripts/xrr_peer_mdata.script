@@ -1,0 +1,182 @@
+--[[
+  xrRazom — the peer m_data surrogate
+  (docs/plans/xrr_actor_pstor_ownership.md §7).
+
+  A peer never saves, so vanilla never fires the `save_state` / `load_state`
+  registry for it (alife_storage_manager fires both from inside the engine
+  save/load path) and every mod that persists through m_data starts empty each
+  session. These two entry points fire the same registry outside that path:
+  C++ calls collect() at clean leave / transition start, ships the manifest
+  slice to the host, and calls apply() once at the next join's world-ready
+  point.
+
+  Both fire against the REAL m_data, exactly like vanilla. Firing into a
+  scratch table would harvest nothing from the mods that ignore the callback
+  argument and read `alife_storage_manager.get_state()` directly (Soulslike
+  Gamemode does precisely that, in both its save_state and its load_state) —
+  one table is also the only way there is a single source of truth for what a
+  callback sees. The manifest is what bounds the blob, not the table identity.
+
+  Vanilla's on_before_load_state / on_after_load_state are deliberately NOT
+  fired here: they are GAME_VERSION save-migration passes over the module's own
+  m_data, no-ops unless a save predates the running game version, and the
+  "after" one releases and re-creates alife objects. Neither converts CTime —
+  that is marshal's __persist metamethod (_G.script), which the PSTOR codec has
+  no equivalent of, so the walk below encodes CTime itself.
+]]
+
+-- Top-level m_data keys classified PER_PLAYER, each verified against the
+-- owning mod's source. Default is EXCLUSION: a key absent here keeps today's
+-- behaviour (empty every session), which is correct for the WORLD class — the
+-- surrogate must never persist world state (warfare, treasure caches, squad
+-- sim, se_object) on a peer. Adding a mod is one line.
+manifest = {
+	-- Skill System (haru_skills) — skill name → level. The G6 gate key.
+	"skills_levels",
+
+	-- Water / sleep deprivation timers (actor_status_thirst / _sleep).
+	-- Values carry CTime already flattened by the mods themselves via
+	-- utils_data.CTime_to_table.
+	"drink",
+	"sleep",
+
+	-- Doom-like weapon inspection — section name → seen flag.
+	"inspected_weapons",
+
+	-- Psy health (arszi_psy); read by Dynamic Anomalies, Perk-Based Artefacts,
+	-- Gunslinger Controller.
+	"psy_table",
+
+	-- Body Health System head-injury state (zzz_player_injuries).
+	"head_tbl",
+
+	-- Undercover / Modular Tweaks disguise flag (gameplay_disguise).
+	"disguise_state",
+
+	-- Campfires seen on the map — keyed by campfire ids, which are host/world
+	-- entities the shared id space hands the peer verbatim (§7a tier 1).
+	"visited_campfires",
+
+	-- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
+	"rax_favorite_itms",
+	"rax_junk_itms",
+
+	-- BaS NVG scope toggle.
+	"snk_bas_nvg_flag",
+
+	-- Bolt slot contents (itms_manager) — a section name string.
+	"bolt_slot",
+}
+
+-- Gate G7 evidence: log the collected key list at every harvest.
+--   run_string xrr_peer_mdata.dump_keys = true
+dump_keys = false
+
+-- The PSTOR codec's table recursion limit for this channel (C++ side passes
+-- the same 8). Deeper sub-tables serialise as nil, so the walk stops there too.
+local MAX_DEPTH = 8
+
+-- CTime is the one userdata class vanilla supports inside m_data, and it rides
+-- marshal's __persist (_G.script). The PSTOR codec drops userdata silently, so
+-- encode it to the same seven components marshal does and rebuild on apply.
+local CTIME_TAG = "__xrr_ctime"
+local ctime_mt
+
+local function is_ctime(v)
+	if type(v) ~= "userdata" then
+		return false
+	end
+	if not ctime_mt then
+		ctime_mt = getmetatable(game.CTime())
+	end
+	return getmetatable(v) == ctime_mt
+end
+
+local function encode_value(v, depth)
+	if is_ctime(v) then
+		return { [CTIME_TAG] = utils_data.CTime_to_table(v) }
+	end
+	if type(v) ~= "table" or depth <= 0 then
+		return v
+	end
+	local out = {}
+	for k, sub in pairs(v) do
+		local kt = type(k)
+		if kt == "string" or kt == "number" then
+			out[k] = encode_value(sub, depth - 1)
+		end
+	end
+	return out
+end
+
+local function decode_value(v, depth)
+	if type(v) ~= "table" then
+		return v
+	end
+	if v[CTIME_TAG] then
+		return utils_data.CTime_from_table(v[CTIME_TAG])
+	end
+	if depth <= 0 then
+		return v
+	end
+	local out = {}
+	for k, sub in pairs(v) do
+		out[k] = decode_value(sub, depth - 1)
+	end
+	return out
+end
+
+-- Fire every registered save_state callback, then return a table holding only
+-- the manifest keys. C++ serialises the result and ships it to the host.
+function xrr_peer_mdata_collect()
+	local m = alife_storage_manager.get_state()
+	SendScriptCallback("save_state", m)
+
+	local out, names = {}, {}
+	for _, key in ipairs(manifest) do
+		local v = m[key]
+		if v ~= nil then
+			out[key] = encode_value(v, MAX_DEPTH)
+			names[#names + 1] = key
+		end
+	end
+
+	if dump_keys then
+		printf("[xrRazom][PeerMData] collected: %s", table.concat(names, ", "))
+	end
+	return out
+end
+
+-- Overlay the restored manifest keys onto the live m_data, then fire every
+-- registered load_state callback against it. Returns the restored key count
+-- for the C++ log.
+function xrr_peer_mdata_apply(surrogate)
+	local m = alife_storage_manager.get_state()
+
+	-- Fire save_state first — this is not redundant, it is what makes the
+	-- load fire safe. Vanilla only ever runs load_state against an m_data that
+	-- save_state has just filled, so a callback is entitled to assign straight
+	-- through: `tb_relations = m_data.tb_relations`
+	-- (TB_RF_Receiver_Packages.script, one of ~48 such sites across the pack).
+	-- A peer's m_data is a fresh skeleton that no save ever populated, so
+	-- firing load_state alone does not leave a non-manifest mod at its default
+	-- — it nils the live state the mod is holding, and the next consumer
+	-- indexes nil. Harvesting into m_data first restores the invariant: every
+	-- mod reads back exactly what it just wrote, and only the manifest keys
+	-- below are replaced with the host's copy.
+	SendScriptCallback("save_state", m)
+
+	local n = 0
+	for _, key in ipairs(manifest) do
+		local v = surrogate[key]
+		if v ~= nil then
+			m[key] = decode_value(v, MAX_DEPTH)
+			n = n + 1
+		end
+	end
+	SendScriptCallback("load_state", m)
+	return n
+end
+
+_G.xrr_peer_mdata_collect = xrr_peer_mdata_collect
+_G.xrr_peer_mdata_apply   = xrr_peer_mdata_apply

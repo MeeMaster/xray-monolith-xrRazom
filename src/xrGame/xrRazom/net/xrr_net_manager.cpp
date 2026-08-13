@@ -966,6 +966,14 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
+    // Stage 2 m_data surrogate (§7): fire the stashed load_state blob at the
+    // world-ready pair described for the kill seam below — the join bulk has
+    // landed and the actor's first update has run. Firing it back in Phase A
+    // would run every mod's load_state against a half-built world. One-shot:
+    // the pending flag is consumed inside.
+    if (!m_is_host && game_live && !m_pending_world_sync)
+        xrr_peer_mdata_fire_if_ready(this, L);
+
     // Join-into-death kill seam. The peer rejoined after dying, so the host's
     // stored health was 0; xrr_override_actor_level spawned the actor ALIVE at
     // the floor anyway (a dead world-create hangs the load screen) and latched
@@ -1556,6 +1564,9 @@ void XrrNetManager::end_session()
     // Peer: final own-pstor delta while the link may still be up (clean leave).
     // On a lost link the send is a harmless no-op; a crash loses ≤5 s (§5.3).
     xrr_peer_pstor_flush(this, m_L, "session end");
+    // Same cadence for the m_data surrogate (§7): leave and transition only —
+    // the save_state registry fire is far too costly to run on a timer.
+    xrr_peer_mdata_send(this, m_L, "session end");
 
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.

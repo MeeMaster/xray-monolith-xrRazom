@@ -99,6 +99,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // Right after the essentials, still before the gate opens: the peer's own
     // bucket overlays a disjoint key set, so precedence is stream order (§5.5).
     xrr_peer_pstor_send_restore(conn, netid);
+    // The stage-2 m_data blob rides Phase A too, but the peer only stashes it
+    // here — the load_state fire waits for the world-ready point (§7).
+    xrr_peer_mdata_send_restore(conn, netid);
     XrrJoinSync::role_markers (conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
