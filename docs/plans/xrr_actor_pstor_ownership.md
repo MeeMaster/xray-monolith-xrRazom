@@ -17,7 +17,7 @@ dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSIST
 | 1a | Essentials classifier in C++ (`sync/xrr_pstor_essentials.h/cpp` + `xrr_pstor_essentials.script` extension table) swapped into the join snapshot; `write_task_pstor_var` unchanged | §4 | G1, G1b, G5 | **implemented 2026-08-13** — uncommitted; gates pending in-game |
 | 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot (0xB5), 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | **implemented 2026-08-13** (`44f912384`); **G2 PASSED in-game** (limb damage survived two rejoins, counts 12/12/12) |
 | 1c | Task-id merge-apply (field-wise merge + provenance baseline + lifecycle GC + own-only task capture) at all three apply sites | §6 | G4 | **implemented 2026-08-13** (`d13db4c32`) — gate pending |
-| 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7 | G6, G7, G8 | not started — after Stage 1 ships and its gates pass |
+| 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7, §7b | G6, G7, G8 | **implemented 2026-08-13; G6 PASSED in-game 2026-08-14** (3rd run — both delivery defects fixed first). Uncommitted. Deviations + defect history in §7b |
 
 Each stage lands as its own clean commit(s); a later stage never starts while the previous
 one's gates are unverified in-game.
@@ -229,6 +229,29 @@ The table ships non-empty: its seed entries are Stage 0's two missed families �
 prefix `drx_sl_` (DRX Story Lines cursor) and the `drx_df_*_relations` pattern (faction
 matrix) — so the mechanism is exercised from day one rather than waiting for the first
 unsupported mod.
+
+**Parked follow-up (raised 2026-08-14, deferred until the Stage 2 gates run):
+move both seed entries into C++ as built-in rules.** They are not mod keys —
+`drx_sl_*` is written by `axr_task_manager.script` (234/238/283) and
+`drx_df_*_relations` by `game_relations.script:202/204` +
+`ui_mm_faction_select.script:242`, all base Anomaly 1.5.3 (`anomaly_unpacked\scripts`,
+base game only per CLAUDE.md). "DRX" is the author prefix on code that shipped
+*into* the base game. Three reasons the layer is wrong:
+
+1. Base-game quest sync becomes dependent on a deployed script file — a missing,
+   renamed, or throwing `xrr_pstor_essentials.script` silently stops DRX storyline
+   and faction-relation replication. Built-in rules cannot fail that way.
+2. It is not an edge case: 13 of 36 keys on the GAMMA run, 33 of 70 essentials on
+   the long Anomaly save (stage-0 appendix A) — roughly half the channel riding
+   the mod-extension mechanism.
+3. It destroys the table's signal. The table is the "which mods have we supported"
+   ledger; seeded with base-game families it reads as though drx were a mod.
+
+The invariant to restore: **built-in rules = base game, extension table = mods**,
+which leaves the table legitimately empty until the first mod needs it. Cost is
+low — `ExtEntry` + `entry_matches` already exist in `xrr_pstor_essentials.cpp`, so
+a static array of built-in entries reuses that matcher with no new machinery. Do
+it as its own commit; never fold it into a stage commit.
 
 ### 4.4 Safety valve for what the audit missed
 
@@ -462,6 +485,178 @@ roster class (finding #2 — needs its own design pass, interacts with host-side
 authority) and `meat_spoiling.expiration_table` (finding #10 — objective item property; the
 architecturally correct fix is host-authoritative, not per-peer persistence).
 
+## 7b. Stage 2 as built — three deviations from §7
+
+Implementation: `xrr_peer_mdata.script` (manifest + both fires), `PEER_PSTOR`
+subs `0x02 MDATA` / `0x03 MDATA_RESTORE`, the peer half in `xrr_peer_pstor.cpp`.
+§7 stands except where noted here.
+
+**1. Both fires run against the real `m_data`, not a manifest-only surrogate.**
+§7 specified firing `load_state` against a table containing only manifest keys.
+Reading the mods says that cannot work in general: a callback is free to ignore
+its argument and read `alife_storage_manager.get_state()` itself, and Soulslike
+Gamemode does exactly that — `save_state(data)` and `load_state(data)` both open
+with `local data = get_soulslike_state()`, shadowing the parameter. A scratch
+table harvests nothing from that class and a surrogate restores nothing to it.
+So the collect fires `save_state` into the live `m_data` (which is precisely
+what `CALifeStorageManager_before_save` does) and reads the manifest keys back
+out of it; the apply overlays the restored manifest keys onto the live `m_data`
+*first*, then fires `load_state` against it. The manifest still bounds what
+leaves the peer — G7 is unaffected — it is the table identity that changed, not
+the filter. It also removes the two-tables-for-one-fire split §7 would have
+created.
+
+The §7 fire-point residual is unchanged, and so is G8.
+
+**§7's "callbacks set their defaults" premise is false, and it crashed the peer
+(first gate run).** §7 assumed a non-manifest key reading as absent is harmless
+because the callback falls back to a default. Many callbacks do not: they assign
+straight through — `tb_relations = m_data.tb_relations`
+(`TB_RF_Receiver_Packages.script:1450`), one of ~48 unconditional
+`x = m_data.y` sites inside `load_state` across the pack (~25 mods). On a peer,
+whose `m_data` is a skeleton no save ever populated, that does not restore a
+default; it **nils the live table the mod is holding**. The RF-receiver mod's
+`checkrelationchange` then indexed nil from a `CPHCommander` scripted condition
+→ `lua_pcall_failed`, fatal. The correlation was exact: the fire only runs when
+a blob exists, and the crash appeared in the first session that had one.
+
+The fix is ordering, not a guard: **`xrr_peer_mdata_apply` fires `save_state`
+into the live `m_data` before overlaying the manifest keys and firing
+`load_state`.** That restores the invariant vanilla actually provides — load
+always runs against an `m_data` that save just filled — so every non-manifest
+mod round-trips its own live state (write, read back, identity) instead of being
+nulled, and only manifest keys are replaced with the host's copy. Structural,
+covers all ~48 sites, no per-mod knowledge. Cost is one extra registry fire per
+join (~51–70 ms, one-time; the same fire already paid at leave).
+
+Residual: a mod registered for `load_state` but **not** `save_state`, that also
+assigns unconditionally, is still exposed — nothing populates its key. Not
+observed; noted so the next crash of this shape is recognised immediately.
+
+**2. `on_before_load_state` / `on_after_load_state` are deliberately not
+fired — and they are not the CTime conversion.** They are GAME_VERSION
+save-migration passes over the module's own `m_data`, whole bodies gated on
+`prev_version and prev_version ~= new_version`; the "after" one releases and
+re-creates alife objects (`npc_pda`, `item_parts_state`). A same-version blob
+makes both no-ops at best and destructive at worst. CTime survives a real save
+through marshal's `__persist` metamethod (`_G.script:564`), which the PSTOR
+codec has no equivalent of — it drops userdata silently. The manifest walk
+therefore encodes CTime itself, to the same seven components `__persist` uses,
+and rebuilds it on apply via `utils_data.CTime_to_table` / `_from_table`. In
+practice the GAMMA mods flatten their own CTime before storing it (74 uses of
+those helpers across 30 files), but raw CTime in `m_data` does occur —
+`m_data.SurgeManager.last_surge_time` falls back to a bare `game.get_game_time()`
+— so the walk closes the class rather than trusting the convention.
+
+**Delivery defect — the peer's close discarded the harvest (fixed).** Second
+gate run: the peer harvested 1071 / 1404 / 1285 / 1336 / 1282 B across five
+leaves and the host recorded **one** store; every restore echoed 1040 B, a blob
+from an earlier run. `end_session` logged `client_connected=1`, so the link was
+up and the send was issued — but the peer's close was
+`CloseConnection(c, 0, nullptr, false)` (`XrrClient::disconnect`), and
+`bEnableLinger=false` discards queued reliable data. The harvest is queued on
+the main thread microseconds before that call, so survival depended on whether
+the poll thread's `RunCallbacks` happened to run in between — hence "sometimes".
+Fix: `disconnect(bool linger = false)`, called with `true` from `end_session`,
+matching what the host's own close has always done there.
+
+This is a **pre-existing latent defect, not a Stage 2 regression** — the pstor
+leave-flush has always been lossy the same way and got away with it because its
+5 s tick had usually already delivered the data (visible in the same run: two
+`report(tick)` lines land host-side within 3 ms, the leave-flush lands never).
+Stage 2 is simply the first thing that depends on a last-moment send.
+
+**Third run — chain verified end to end (G6 passes).** Harvest sizes now track
+restore sizes instead of echoing a constant: `save: 1432 B (session end)` →
+`mdata stored 1432 B` (20 ms) → `restore → Peer: 1432 B` → `load: applied 11
+keys`; then across a transition `save: 1472 B (level change)` → `mdata stored
+1472 B` → `level transition — keeping live entries` → `restore → Peer: 1472 B` →
+`load: applied 12 keys`. Zero `FATAL ERROR` / `lua_pcall_failed`, and the
+`MDataDump` shows `tb_relations` intact as a 12-field 885 B table 32 ms *after*
+the load fire — the ordering fix holds. (The three remaining nil-index script
+errors — `faction_stocks`, `magazine_binder`, `better_stats_bars_mcm` — are
+GAMMA load-order noise present before any of this work.)
+
+Two residuals, neither blocking:
+
+- **11 vs 12 keys.** The first restore applied 11 manifest keys, later ones 12 —
+  a key was simply `nil` at the first harvest and present after. Expected (the
+  collect skips absent keys); `xrr_peer_mdata.dump_keys` names which.
+- **The transition blob reaches disk only at the next host save.** The sidecar
+  race still happens — the blob lands ~15 ms *after* the autosave is written —
+  it now survives in memory because the reload is skipped, not because it made
+  the file. So the autosave written during a transition does not contain it, and
+  a host that quits without saving afterwards loses it. Inherent to PeerDb
+  (sidecar written only at save creation) and equally true of the pstor bucket,
+  but Stage 2 makes it load-bearing. Closing it means re-writing the sidecar
+  once the post-transition reports have landed.
+
+**Failure mode worth naming: a lost harvest plus a working restore is not
+"no persistence", it is a rollback.** With delivery broken, each rejoin
+re-applied the stale blob over live state — a peer's skill raised 5 % → 7 %
+came back as 5 %, and the next harvest then stored the rolled-back value,
+destroying the progress permanently. Any future delivery gap does the same, so
+harvest failures must stay loud.
+
+**Transition defect — the sidecar reload discarded the harvest (fixed).** On a
+host-initiated level change the host writes its autosave sidecar *before* the
+peer's harvest can arrive, then reloads PeerDb from that same file at the new
+level, discarding the in-memory copy the blob landed in. Host log: sidecar
+`Saved 2 peers` at `00:42:18.302` → `mdata stored 1021 B` at `00:42:18.320`
+(18 ms too late) → `Loaded 2 peers` from that autosave at `00:42:27.933` →
+`restore → Peer: 0 B` at `00:42:47.993`. The peer cannot win this race: it only
+begins harvesting when `LOAD_LEVEL` reaches it, which is *after* the host has
+committed to saving.
+
+Fix: `on_host_level_change` arms a one-shot (`s_peerdb_keep_live_on_next_load`,
+file-static in `xrr_net_level_change.cpp` — no `XrrNetManager` member, so no
+stale-obj hazard) that the next `on_alife_load` consumes to skip the
+clear-and-reload. A transition is not a save load: the world is continuous and
+the sidecar it would re-read was written from *this* PeerDb moments earlier, so
+the live map is a superset of the file and the reload is a no-op by intent. The
+one-shot is armed nowhere else, so a deliberate save load still replaces PeerDb
+wholesale, and it is armed only when the host has peers, so solo is untouched.
+
+Not mdata-specific — the pstor bucket's leave-flush raced the same write and
+only survived because its 5 s tick had usually already landed the data. Both now
+survive a transition.
+
+**3. The harvest arms at the fire, not at receipt, and a zero-length restore
+still arms it.** A peer that leaves after Phase A but before world-ready would
+otherwise report its un-restored `m_data` and erase the host's stored copy —
+the same hazard §5.6 disarms the pstor reporter for. And a `len == 0` RESTORE
+is not "nothing happened": it is a first-time peer, whose session is exactly
+what the harvest exists to capture, so it sets the pending flag like any other.
+
+**Manifest v1** (12 keys, each verified against the owning mod's source):
+`skills_levels`, `drink`, `sleep`, `inspected_weapons`, `psy_table`, `head_tbl`,
+`disguise_state`, `visited_campfires`, `rax_favorite_itms`, `rax_junk_itms`,
+`snk_bas_nvg_flag`, `bolt_slot`.
+
+Every entry is a plain key string. §7a's annotation is **not** implemented:
+`soulslike` was going to be its first and only user (persisted minus its
+`created_stashes` / `hidden_stashes`, keyed by `box:id()`), and with that key
+gone there is no second user to justify the mechanism. It goes in when a key
+actually needs it.
+
+Excluded by decision, not by classification: **`soulslike`** — Soulslike
+Gamemode is not a support target for the foreseeable future.
+
+`visited_campfires` was briefly considered for host authorship instead. It
+stays in the manifest: the set lives in `m_data`, not the pstor, so there is no
+host→peer channel it could ride — delivering it from the host means building
+one from scratch, while the surrogate already carries it for free. Worth
+revisiting only if the *shared* semantic (campfires the host discovered showing
+up for the peer) turns out to be wanted; per-peer persistence is a different
+thing from that.
+
+Four more were read and excluded as §7a id-bearing, each with the shape named so
+a later remap annotation has somewhere to start: `lastHelmetId` (a bare
+`lastHelmet:id()`), `item_uses_data` (keyed by item id), `carried_mags` (keyed
+by magazine item id), and `zoomed_out_scope_draw_saved_magnifications` (keyed by
+`obj:name()`, which embeds the id). `haru_qaw` is excluded pending a look at its
+nested `tabs[i].__ids`.
+
 ## 7a. Id-bearing values — the rekeying trap
 
 Some mod keys embed entity ids in their values (favorites lists, "my container" refs,
@@ -571,9 +766,9 @@ flatten robocopies host `appdata\` onto the peer and false-passes replication te
 | G3 | **Arena deposit round-trip** (regression): deposit at the Bar arena as a peer, fight, disconnect mid-event, rejoin, finish | gear returns exactly once, no dupes | `[PeerVar]` traces until §8.2 lands, then the G2 lines for key `xrr_local_arena_deposit` |
 | G4 | **Mid-session clobber killed**: peer mid-way through a Tasks-QoL-class task writes its own `pstor[task_id]` field; host advances the task (TASK_UPDATE fires) | peer's own field survives, host params still update | peer merge line from G1; absence of the old whole-replace symptom (task target snapping to host's) |
 | G5 | **Host solo byte-identical**: run the host solo (no session) through save/load | no `[PeerPstor]` line ever appears; savegame pstor identical to pre-change | absence of all new lines; everything gates on session-active predicates |
-| G6 | **Stage 2 canonical**: Skill System XP (`m_data.skills_levels`) earned as a peer survives disconnect + rejoin | XP intact on rejoin | peer `[PeerMData] save: %u manifest keys (%u B)` / `[PeerMData] load: fired %u callbacks, %u keys restored` (new) |
-| G7 | **Stage 2 boundary**: a WORLD key (e.g. `treasure_manager.caches`) never appears in the peer blob | key absent from the save log line's debug dump | `[PeerMData]` debug key list under `xrr_dbg_pstor` |
-| G8 | **Stage 2 fire point**: a manifest mod that reads `m_data` at first update (init-once flag class, §7 residual) across disconnect + rejoin | no double-init / no default-value action before the surrogate fires — else the fire point moves to Phase A and this gate re-runs | `[PeerMData] load: fired %u callbacks` timestamp vs the mod's own first-update log line |
+| G6 | **Stage 2 canonical**: Skill System XP (`m_data.skills_levels`) earned as a peer survives disconnect + rejoin | XP intact on rejoin | peer `[PeerMData] save: %u B (session end)`; host `[PeerPstor] %s: mdata stored %u B`; peer next join `[PeerMData] load: applied %u keys (%u B)` — **after** `JOIN_BULK_COMPLETE`, not during Phase A |
+| G7 | **Stage 2 boundary**: a WORLD key (e.g. `treasure_manager.caches`) never appears in the peer blob | key absent from the collected key list | `run_string xrr_peer_mdata.dump_keys = true` → peer `[PeerMData] collected: …` at each harvest |
+| G8 | **Stage 2 fire point**: a manifest mod that reads `m_data` at first update (init-once flag class, §7 residual) across disconnect + rejoin | no double-init / no default-value action before the surrogate fires — else the fire point moves to Phase A and this gate re-runs | `[PeerMData] load: applied …` timestamp vs the mod's own first-update log line |
 
 ## 11. Out of scope (unchanged from the brief)
 
