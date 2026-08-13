@@ -1,0 +1,584 @@
+# Actor-pstor ownership: host essentials down, peer's own pstor into PeerDb
+
+**Status: DESIGN + STAGE 0 COMPLETE — Stage 1 not started.** Stage 0 ran 2026-08-13
+(4 runs, solo + with-peer, Anomaly + GAMMA) → `xrr_actor_pstor_stage0_results.md`;
+its two G0 failures are resolved by decisions folded into this doc: ESSENTIALS
+broadened to host-owned (§2, was quest-layer-only) with `drx_sl_*` / `drx_df_*_relations`
+as the extension table's seed entries (§4.3), and Stage 2's periodic save cadence
+dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSISTENCE.md`
+(141 mods classified: 71 PER_PLAYER + 12 MIXED). Companion designs: the co-op save gate
+(peer save UX, out of scope here), peer vitals via CSE (limb-HP cross-reference).
+
+## Stages
+
+| Stage | Scope | Sections | Gates | Status |
+| --- | --- | --- | --- | --- |
+| 0 | Measurement pass: pstor/m_data dump harness, classifier prototype, `save_state` fire cost | §3a; `xrr_actor_pstor_stage0_results.md` | G0 | **DONE 2026-08-13** — both failures resolved by decisions folded into this doc |
+| 1a | Essentials classifier in C++ (`sync/xrr_pstor_essentials.h/cpp` + `xrr_pstor_essentials.script` extension table) swapped into the join snapshot; `write_task_pstor_var` unchanged | §4 | G1, G1b, G5 | **implemented 2026-08-13** — uncommitted; gates pending in-game |
+| 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot, 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | not started — after 1a |
+| 1c | Task-id merge-apply (field-wise merge + provenance baseline + lifecycle GC) at all three apply sites | §6 | G4 | not started — after 1b (needs the baseline the bucket capture introduces) |
+| 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7 | G6, G7, G8 | not started — after Stage 1 ships and its gates pass |
+
+Each stage lands as its own clean commit(s); a later stage never starts while the previous
+one's gates are unverified in-game.
+
+## 1. Problem
+
+The actor pstor (`db.storage[actor_id].pstor`, written by the global `save_var`, `_g.script:2568`)
+replicates host→peer **wholesale**:
+
+- Join snapshot: `XrrJoinSync::actor_pstor` (`xrr_join_sync.cpp:85`) ships every key that survives
+  `pstor_strip_key`, applied peer-side by `handle_join_actor_pstor` (`xrr_rpc_join.cpp:156`) as a
+  blind per-key `save_var(db.actor, key, value)`.
+- Per-task refresh: `write_task_pstor_var` (`xrr_net_manager_send.cpp:291`) ships the host's
+  `pstor[task_id]` entry on **every** `TASK_UPDATE`, applied by `apply_task_pstor_var`
+  (`xrr_rpc_pda.cpp:18`) as a whole-value replace.
+
+Wholesale replication is right for shared quest state (peer dialogs/functors/schemes read host
+pstor — §3) and wrong for everything else: a peer's own `save_var(db.actor, ...)` writes are
+overwritten at rejoin and at every task refresh, and since a peer never saves/loads a file,
+whatever survives the session dies with it. Two live failure classes from the sweep:
+
+1. **Task-id clobber (correctness bug, not just save-loss).** Quest scripts key pstor by task id;
+   a peer's own mid-quest write under `pstor[task_id]` is silently replaced by the next
+   `TASK_UPDATE` rider (`PEER_PERSISTENCE.md` cross-mod finding #1 — Tasks QoL, Tosox caches).
+2. **Live per-player clobber.** GAMMA Body Health writes `health.head/…/timedhp.*` on `db.actor`
+   continuously; the join snapshot stomps the peer's limb state with the host's (finding #3).
+   Same class: `surge_immuned`, drug timers, `toolkit_reward_count`.
+
+The current filter — `pstor_strip_key` (`xrr_pstor_serialize.cpp:26`): `xrr_local_` prefix + a
+hand-grown denylist of vanilla per-actor keys — classifies by accumulating exceptions. 577 mods
+make that unwinnable; the denylist is the symptom this design removes.
+
+## 2. Ownership model
+
+One namespace, three owner classes. The rule, stated once:
+
+> **A pstor key replicates host→peer iff the host owns it (ESSENTIALS) — its quest/dialog
+> layer or host-authoritative world state that happens to live in the actor pstor.
+> Every other key is PER-PLAYER: each machine's own value stands, and a peer's own values
+> persist host-side in PeerDb.**
+
+The original draft said "quest layer owns it"; Stage 0 (results §1b) found world state
+persisted in the actor pstor (`drx_df_*_relations`, the faction matrix), which must sync
+down and must never be captured into a peer's bucket. That is exactly what ESSENTIALS
+non-task keys already do (§5.3 excludes them from capture), so the class broadens rather
+than a fourth class appearing. Non-task essentials deliver at join only — mid-session
+staleness of e.g. the `drx_sl_*` storyline cursor is pre-existing behaviour this design
+neither fixes nor worsens (results §7.5).
+
+| Class | Owner | Host→peer sync | Peer persistence | Examples |
+| --- | --- | --- | --- | --- |
+| ESSENTIALS | the host: quest/dialog layer, or world state in the actor pstor | join snapshot + task-give rider | n/a (re-delivered every join) | `pstor[task_id]`, `*_target_id`, `task_target_anomaly*`, `drx_sl_*`, `drx_df_*_relations` |
+| PER-PLAYER | each machine, about its own actor | **stops** (the change) | peer bucket in PeerDb (new) | `health.*`, `surge_immuned`, `toolkit_reward_count`, all 83 mods' keys |
+| MACHINE-LOCAL | debug / scratch | never | host: savegame via `xrr_local_`; peer: bucket like any per-player key | `debug_*`, `force_all_talk` |
+
+This flips the filter from a denylist (enumerate what must NOT sync — unbounded) to an
+**allowlist** (enumerate what MUST sync — bounded, owned by a known code surface). The failure
+modes are asymmetric and decide the direction: a too-tight allowlist breaks a quest *visibly*
+(empty task name, dead dialog branch — diagnosable, fixed by adding one pattern); a too-loose
+denylist clobbers peer state *silently* (the class we keep re-discovering). §3 bounds the
+allowlist with evidence; §4.4 adds the safety valve for what the audit missed.
+
+## 3. Consumer audit — what a peer actually reads from host pstor
+
+Sweep: `load_var(db.actor, …)` over vanilla (`D:\Playground\anomaly_unpacked\scripts`), repo-root
+`gamedata/`, `3rd party mods/`, `xrRazom/gamedata/scripts/`, cross-checked against the GAMMA rows
+in `PEER_PERSISTENCE.md`. Readers that run on a peer (dialog preconditions, task title/description
+functors, PDA render, its own quest patches):
+
+| Key / pattern | Reader (peer-side) | Verdict |
+| --- | --- | --- |
+| `<task_id>` (dynamic) | `task_functor` name/descr functors, `task_status_functor`, `dialogs.script:755`, `xrr_patch_quests` (×8), `xrr_quest_reward`, `tasks_stash`, GAMMA `tasks_*` | **ESSENTIALS** — host-authored task params (target ids, giver comm, reward fields). This is why `write_task_pstor_var` exists. Dual-writer caveat → §6 |
+| `<task_id>_fetch`, `<task_id>_fetch_count` | `dialogs.script:755`, `xrr_patch_quests:469/703/798/822`, `xrr_quest_serialize:27` | **ESSENTIALS** — fetch-task item/count chosen at give |
+| `*_target_id` (~25 literal keys: `mar_smart_terrain_doc_2_target_id`, `zat_b103_merc_smart_target_id`, `esc_m_trader_task_1_target_id`, …) | `task_functor:19-252`, `task_functor:304` (generic `var_name`) | **ESSENTIALS** — story-task NPC/smart targets rolled host-side |
+| `task_target_anomaly`, `_level`, `_analyzed` | `task_functor:337/432`, `xr_conditions:229-246` | **ESSENTIALS** — anomaly-measure task target |
+| `warfare_escort_task_smart` | `task_functor`, `axr_companions` | **ESSENTIALS** — escort target (host-run quest) |
+| `drx_sl_*` (storyline cursor: `current_honcho`, `current_task`, `start_task`, `task_giver_<npc_id>`, task counters) | `dialogs.script:91/158/431`, `axr_task_manager.script:283` (**constructs a task id** from `current_honcho`), `xr_effects.script:723/744` | **ESSENTIALS** — DRX Story Lines is base Anomaly's own quest layer; missed by the static sweep, found by Stage 0 (results §1a). `task_giver_<npc_id>` embeds an entity id in the *key* — stable under the shared id space (§7a) |
+| `drx_df_*_relations` (8 keys) | `game_relations.script:202-213`, seeded by `ui_mm_faction_select.script:242`, `warfare.script:68` | **ESSENTIALS** — the faction matrix persisted in actor pstor: world state, host-authoritative; the case that broadened §2's rule (results §1b) |
+| `base_defense_level` | `xr_conditions:3294` | **ESSENTIALS** — active base-defense location |
+| `zat_b30_days_cnt` | `xr_conditions` (story counter) | **ESSENTIALS** (named single) |
+| `surge_immuned` | `surge_manager` (×12), `xr_conditions:3279` | **PER-PLAYER** — emission immunity from the actor's own drug use. *Replicates today; stopping it is a deliberate behaviour change* (matches `PEER_PERSISTENCE.md` mod-265 row) |
+| `drug_*_expiration` | `surge_manager` | PER-PLAYER — already stripped today; unchanged |
+| `yan_ecolog_semenov_task_1_tissue_need/_count`, `p[1].."_count"` (`xr_conditions:3246`) | dialog preconditions | **PER-PLAYER** — the actor's own collection progress (mod-231 row). Not in the allowlist; if a specific counter proves host-owned, it goes in the extension table (§4.3) |
+| `health.*`, `timedhp.*`, `toolkit_reward_count/_last`, `companion_N`, sleep/thirst, all §PER_PLAYER mod keys | each machine's own gameplay | **PER-PLAYER** — replicating today (except the stripped few) = the live clobber. Stops |
+| `heli_enemy_flag`, `grw_in_water`, `itm_sleepbag_id`, `s_kill_count`, `force_all_talk`, `debug_*`, `*_owner_net_id` | — | PER-PLAYER / local — already stripped; the allowlist subsumes the strip list (§8.1) |
+
+Generic dialog-effect pstor writes (`xr_effects.pstor_set`, `remove_quest_item`,
+`prepare_reward_*` — all `load_var(db.actor, p[1])` where `p[1]` is a task id) run **host-side**
+under the DRX dialog delegation, so their values reach peers through the task-id rider, not
+through arbitrary-key replication.
+
+**Essentials set v1** (the allowlist):
+
+1. `<task_id>` where the key names a task both machines can resolve (§4.2), plus its
+   `_fetch` / `_fetch_count` derivatives;
+2. suffix pattern `*_target_id`;
+3. literals: `task_target_anomaly`, `task_target_anomaly_level`, `task_target_anomaly_analyzed`,
+   `warfare_escort_task_smart`, `base_defense_level`, `zat_b30_days_cnt`;
+4. whatever the extension table (§4.3) declares — seeded at birth with Stage 0's two
+   missed families: prefix `drx_sl_` and prefix+suffix `drx_df_*_relations`.
+
+Stage 0 measured this set against live saves (results §1e): every observed essential
+matched rule 1; rules 2–3 hit zero keys in either save — unexercised, not disproven.
+
+## 3a. Stage 0 — measure what actually rides the pstor (before anything changes)
+
+Staging: see the **Stages** table at the top of the doc. Stage 1 does not start until
+Stage 0's exit criteria pass.
+
+> **Stage 0 RAN 2026-08-13** — harness `xrr_dbg_pstor.script`, 4 runs (solo + with-peer,
+> Anomaly + GAMMA), full inventories and analysis in `xrr_actor_pstor_stage0_results.md`.
+> G0 outcome per criterion: (1) essentials completeness FAILED → resolved by the §2
+> broadening + §4.3 seed entries; (2) id-bearing review: no peer-item references observed,
+> one new id-in-key class → §7a; (3) task-ltx lookup PASSED on all four machines, including
+> classifier parity host↔peer; (4) peer caps PASSED (~1.4 KB worst case vs 64 KB);
+> (5) `save_state` fire FAILED (51–70 ms on GAMMA, scales with online-NPC binder count) →
+> resolved by dropping the periodic cadence, §7; (6) inventory archived. Still open,
+> non-gating: mature-GAMMA upper bound and long-session peer own-writes (results §6).
+
+The §3 audit is static — it enumerates *readers*. What a live GAMMA pstor actually *carries* is
+runtime mod behaviour (577 mods writing at their own trigger points), and the essentials set must
+be validated against that reality, not against grep. This is also the deferred audit's original
+instruction ("log a JOIN_ACTOR_PSTOR key dump in a live session"), and it is genuinely runtime —
+instrumentation is the right tool here, not more reading.
+
+**Harness** — log-only, zero behaviour change, Lua-first (prototype the classifier in Lua;
+Stage 1 promotes it to C++):
+
+- A dump routine behind the `xrr_dbg_pstor` toggle walks `xrr_get_actor_pstor()` and logs one
+  line per key: name, Lua type, table field count, approximate serialized size, and the
+  **prototype classifier's verdict** (v1 patterns + the task-ltx lookup):
+  `[xrRazom][PstorDump] key='%s' type=%s fields=%u ~%uB verdict=ESSENTIAL|PER-PLAYER (rule)`
+  plus a summary line:
+  `[xrRazom][PstorDump] n=%u total≈%uB | essential=%u per-player=%u | task-ltx hits=%u misses=%u`.
+- Fired at `actor_on_first_update`, again at each save (host), and once whenever
+  `xrr_dbg_pstor` flips on — the on-flip fire is the peer's mid-session run point, since a peer
+  never saves. No session predicate needed — pstor content is a
+  machine-local property and the dump is read-only — but the toggle keeps it out of normal runs.
+- A second measurement rides the same toggle: one full `save_state` registry fire into a scratch
+  table (discarded), logging elapsed ms, callback count, and manifest-key bytes:
+  `[xrRazom][MDataDump] fired %u callbacks in %ums, %u top-level keys, manifest≈%uB`.
+  This is the evidence for Stage 2's 60 s save cadence (§7) — the cadence stands only if the
+  fire is cheap.
+
+**Run points:**
+
+1. **GAMMA host, early game** — a fresh or few-hours GAMMA start. The point of this run: even an
+   early pstor already carries mod keys, and this is the population `JOIN_ACTOR_PSTOR` would ship
+   to a peer joining a young campaign.
+2. **GAMMA host, the long-running save** — the mature population; upper bound on snapshot size
+   and on allowlist misses.
+3. **GAMMA peer, mid-session** — same dump on the peer previews the Stage 1 *capture set* (its
+   non-essential keys) and sizes it against the proposed caps (256 keys / 4 KB / 64 KB).
+
+Log discipline: the engine truncates the log on every launch and only flushes fully on clean
+exit — archive each run's log before the next launch.
+
+**Exit criteria (gate G0):**
+
+- Every key a §3 reader needs is classified ESSENTIAL by the prototype — zero quest-layer keys in
+  the dropped set (reviewed by hand against the dump).
+- The hand review also flags id-bearing candidates — values that look like entity ids
+  (favorites-class mods, §7a) — and each gets a remap / session-scoped verdict before Stage 1
+  echoes it.
+- The task-ltx lookup (§4.2) recognizes the live GAMMA task-id keys — **including DRX-generated
+  dynamic tasks**, which are the open risk in the "task ids are ltx sections" assumption. A miss
+  here amends §4.2 (e.g. fall back to "key present in the replicated task registry") before
+  Stage 1.
+- Peer capture set fits the caps, or the caps are revised with numbers.
+- The `save_state` registry fire is cheap enough for a 60 s cadence (single-digit ms on the GAMMA
+  registry), or the Stage 2 cadence is revised with numbers (leave/transition-only + a coarser
+  periodic is the fallback).
+- The measured key inventory (classified) is archived into this doc or a companion results file;
+  essentials v1 is confirmed or amended from it.
+
+## 4. Host→peer stream under the allowlist
+
+### 4.1 What changes
+
+- `XrrJoinSync::actor_pstor` filters with `pstor_is_essential(key)` instead of
+  `!pstor_strip_key(key)`. New log form so a wrongly-dropped essential is diagnosable:
+  `SyncJoinActorPstor: %u essentials (%u dropped by ownership filter) (%u chunks) → peer %llu`.
+- `write_task_pstor_var` keeps emitting on task give/update (task-id keys are essentials);
+  the *apply* side changes to a merge (§6).
+- Nothing else in the emission path moves. `handle_join_actor_pstor` keeps its shape (per-key
+  `save_var`), keeps `JoinActorPstor: applied %u/%u entries`.
+
+### 4.2 Resolving "is this key a task id" on both machines
+
+The classifier must be identical host- and peer-side (the peer needs it to *exclude* the
+non-task essentials from its own capture and to recognize task-id keys for the own-only
+baseline rule — §5.3; task-id keys are essentials yet still captured). Task ids are ltx sections in the task database
+(`task_manager.ltx` + `tm_*.ltx` includes), and the HELLO config fingerprint already guarantees
+both machines share that database — so `ini_sys section_exist(key)`-class lookup against the task
+ltx set answers identically on host and peer, with no wire traffic. Peer-local tasks
+(`xrr_local_tasks`, `xrr_join_sync.cpp:122`) are excluded on the host side exactly as the task
+join bulk already excludes them. Implementation detail for later: cache the section-set once per
+session; the classifier is called per key per snapshot.
+
+### 4.3 The extension table — how the next mod is supported without code
+
+`xrr_pstor_essentials.script`: a declarative table of extra literal keys / prefix / suffix
+patterns, read once into the C++ classifier at session start (one-direction Lua read at init — no
+DLL→Lua→DLL loop). A future mod whose host-authored quest key falls outside v1 gets **one line
+here**, not a patch file and not a new denylist entry. This is the mod-support-architecture
+requirement: the mechanism is fixed, classification is data.
+
+The table ships non-empty: its seed entries are Stage 0's two missed families —
+prefix `drx_sl_` (DRX Story Lines cursor) and the `drx_df_*_relations` pattern (faction
+matrix) — so the mechanism is exercised from day one rather than waiting for the first
+unsupported mod.
+
+### 4.4 Safety valve for what the audit missed
+
+Shrinking the stream without visibility is how quests silently break, so the drop is loud:
+the join emission logs the dropped-key *count* always, and the full dropped-key list under a
+debug toggle (`xrr_pstor_essentials.dump_dropped`, flipped live via
+`run_string xrr_pstor_essentials.dump_dropped = true`). A broken quest then reads as
+"key X was dropped" in the host log instead of a silent empty functor on the peer.
+
+## 5. The peer-own-pstor channel
+
+### 5.1 Storage: a dedicated PeerDb field, not bigger PEER_VAR
+
+Rejected: raising PEER_VAR caps. PEER_VAR (`0xAF`) is a string→string KV with per-message
+restore pushes and consumer-owned serialization — every mod key routed through it needs its own
+encode/decode shim, which is exactly the per-mod-patch treadmill this design exists to end. It
+also can't carry typed Lua values, and widening its caps (32 × 4 KB) turns a deliberate
+small-record store into an unbounded one. PEER_VAR stays as-is for its existing users.
+
+Instead, `PeerPlayerData` gains:
+
+```cpp
+// Peer-authored actor-pstor bucket: every non-essential pstor key the peer's own
+// scripts wrote, serialized per-key with the PSTOR_* codec. Host stores bytes
+// opaquely and echoes them back at rejoin; the peer owns the content.
+std::map<xr_string, xr_vector<u8>> pstor;      // key → PSTOR-codec value bytes
+xr_vector<u8> mdata_blob;                      // stage 2 (§7): manifest-filtered m_data
+```
+
+- **Codec:** the existing `PSTOR_*` serializer (`xrr_pstor_serialize.cpp`) — one source of truth
+  with the join path. `pstor_write_value`'s depth cap is caller-supplied; the bucket uses
+  depth 3 like the join path (pstor writers today fit it), the m_data path uses depth 8 (§7).
+  Functions/userdata are dropped by the codec — matches the sweep's serialization caveats
+  (finding #5: `utils_slht` function refs are unbridgeable by design).
+- **Caps** (host-enforced in the handler, mirrored peer-side at capture): key ≤ 64 bytes,
+  serialized value ≤ 4 KB, ≤ 256 keys, whole bucket ≤ 64 KB. Overflow drops the key **loudly**
+  (`![xrRazom][PeerPstor] %s: key '%s' over cap — dropped`) — per the PeerDb cap rationale at
+  `xrr_peer_data.h:130`, a misbehaving peer must not bloat the host sidecar.
+
+### 5.2 Sidecar: v12
+
+`XRR_PEERS_VERSION` 11 → 12 (`xrr_peer_db.cpp:287`). The bucket (+ `mdata_blob`) is appended as
+the **last** per-peer fields, so v9–v11 records read as a strict prefix and load with empty
+buckets — the exact migration pattern the version comment block documents. Format:
+`u16 count × { stringZ key, u16 len, bytes }`, then `u32 mdata_len + bytes`.
+
+### 5.3 Capture: periodic C++ diff of the pstor table — not a `save_var` wrap
+
+Rejected: wrapping the global `save_var` on the peer (write-through deltas). Three reasons:
+(a) not all writers go through it — mods also write `st.pstor[k] = v` directly and via wrapper
+modules (`utils_obj.save_var` in the Body Health family), so a wrap misses exactly the per-tick
+writers we most need; (b) per-tick writers (limb HP "on every change") would turn write-through
+into wire spam, forcing a coalescing layer anyway; (c) heavy sync logic belongs C++-side.
+
+Also rejected: making the table itself reactive — swapping `st.pstor` for a `__newindex` proxy.
+A proxy only intercepts writes when the backing table stays empty, and LuaJIT is Lua 5.1: no
+`__pairs`, so `pairs(st.pstor)` over the proxy yields nothing — every mod that iterates the
+pstor breaks. There is no transparent write hook on a plain Lua table; a periodic diff is not a
+compromise but the only capture that sees all three writer shapes.
+
+Chosen: the peer's `XrrNetManager::update` snapshots `db.storage[actor].pstor` through the
+existing `xrr_get_actor_pstor` (`xrr_core.script:228`) every **5 s**, serializes every
+non-essential key with the codec, and diffs the bytes against the last-reported map. Changed keys
+and deletions go to the host as deltas. Forced flush on clean leave (before the disconnect) and
+at the start of a level transition; a crash loses ≤ 5 s — the same durability class every other
+peer-authored blob (stats, condition) already has, since PeerDb only reaches disk at the host's
+next save anyway.
+
+Capture rule: **everything except non-task essentials keys** (§3 rules 2–4). Task-id keys are
+classified essential (rule 1) yet still captured — but **own-only fields, not the whole table**
+(dual-writer, §6): after a rider merge, host-delivered fields are indistinguishable from own
+writes in the live table, so capturing the whole table would let stale host data masquerade as
+peer-owned (resurrected at the next rejoin's restore-merge, immune to host deletion, never
+GC'd). Two rules close that class:
+
+- **Provenance baseline.** The peer retains the last-applied host value per task-id key (the
+  merge-apply sites receive it anyway, §6) and captures only fields *absent from* that
+  baseline — own-only by construction. A peer overwrite of a host-named field needs no capture:
+  the host wins on redelivery regardless.
+- **Lifecycle GC.** At capture, a task-id key absent from the live task list is skipped, and an
+  existing bucket entry for it is deleted (the len==0 DELETE); the host prunes the same way
+  against its task registry when emitting RESTORE. Orphan entries from finished tasks never
+  accumulate toward the 256-key cap.
+
+`xrr_local_*` keys are captured too — on a peer there is no savegame
+for them to ride, so the bucket is their home (this is what collapses the arena bridge, §8.2).
+
+### 5.4 Wire: one new slot, sub-action byte — `PEER_PSTOR = 0xB5`
+
+Reuse-before-mint: PEER_VAR's `(str, str)` payload has no sub-action byte and can't carry typed
+values without breaking its existing shape, and no other message is in the "peer-authored
+persistent state" domain with a compatible shape — so one new slot for the whole domain,
+sub-action byte first so it never needs a second:
+
+```
+PEER_PSTOR = 0xB5   // appended at enum end after MCM_AUTHORITY (0xB4)
+  u8 sub:
+    0x00 DELTA    peer → host: u16 count × { str key, u16 len, PSTOR bytes }.
+                  len == 0 marks a DELETE of that key.
+    0x01 RESTORE  host → peer: same framing, full bucket, chunked at
+                  XRR_BULK_CHUNK_BYTES; final chunk flagged (or an empty
+                  terminator chunk) so the peer knows when to arm (§5.6).
+    0x02 MDATA          peer → host: u32 len + bytes (stage 2, §7)
+    0x03 MDATA_RESTORE  host → peer: u32 len + bytes (stage 2)
+```
+
+`0xB5` is the next-free slot **as of this design's writing** — re-read `xrr_net_rpc.h` at
+implementation time; it moves. Symmetry — three of the four files: enum entry (end of enum),
+writer in `xrr_net_manager_send.cpp`, reader in `xrr_net_rpc.cpp` `dispatch_one`. The fourth,
+the Lua handler, is deliberately absent for subs 0/1 — the C++ reader applies via the same
+`save_var` call shape `handle_join_actor_pstor`
+uses (extract a shared apply helper). Subs 2/3 get a thin Lua entry (§7 — the callbacks live in
+Lua's registry). No `u64` crosses luabind anywhere in this design. No HELLO change → no
+`XRR_PROTOCOL_VERSION` bump.
+
+### 5.5 Restore placement: Phase A, right after the essentials
+
+The bucket restore must land **before** the peer's first-update gate opens — mods read their
+state early — and **after** `JOIN_ACTOR_PSTOR`, so the disjoint-key precedence (§6) is enforced
+by stream order alone. Both conditions are met by emitting it from `sync_join_all`
+(`xrr_player_manager.cpp:81`), where the host already has conn + netid and can resolve the
+PeerDb record by nickname:
+
+```
+Phase A:  JOIN_INFO_PORTIONS
+          JOIN_TASK_BULK          (task pstor riders, merge-apply §6)
+          JOIN_ACTOR_PSTOR        (essentials only now)
+          PEER_PSTOR / RESTORE    (NEW — peer's own bucket)
+          role_markers
+          JOIN_PRE_COMPLETE       (first-update gate opens)
+```
+
+Because only join-flow messages drain before the level is live
+(`engine_menu_time_dispatch_is_join_flow_only`), `PEER_PSTOR` **must be added to
+`is_join_flow_msg`** (`xrr_net_rpc.cpp:846`) or the restore silently queues past first-update.
+Menu-time dispatch safety matches `JOIN_ACTOR_PSTOR`'s: the apply no-ops key-by-key until
+`db.actor` exists, and Phase A only ever arrives after the peer's `CLIENT_READY`, i.e. with a
+live actor. The proxy-spawn push site (`xrr_peer_proxy.cpp:687`, where PEER_VAR restores) is
+deliberately NOT used — it fires after Phase B has begun, too late for first-update readers,
+and one restore site is enough.
+
+### 5.6 Arm-on-restore
+
+Same discipline as PEER_STATS / PEER_CONDITION / DISGUISE_RESTORE: the peer's 5 s reporter stays
+**disarmed** until the RESTORE finishes applying, and the diff baseline is seeded from the
+restored bucket. Without this, a fresh VM's first snapshot would diff against nothing and report
+the recreated actor's near-empty pstor — deleting the peer's own PeerDb keys, the exact
+self-clobber the arm rule exists to prevent. The host always sends RESTORE, even for an empty
+bucket, so the reporter always arms. (With own-only task capture, §5.3, the first tick after arm
+diffs clean: the captured own fields equal the restored bucket entry by construction.)
+
+## 6. The task-id split: merge-apply
+
+`pstor[task_id]` has two legitimate writers: the host's quest layer authors the params at give
+(targets, giver community, reward fields — what the peer's functors render), and the machine's
+own quest scripts add tracking fields while playing. Today's whole-value replace is what turns
+the second writer into a victim.
+
+**Rule: table values under essentials keys apply as a field-wise merge — host fields overwrite
+same-named fields, peer-only fields survive. Scalar values replace.** Applied identically at all
+three apply sites: join snapshot, `TASK_UPDATE` rider, and the own-bucket RESTORE (own bucket
+merges *over* the already-applied host value: host-named fields win, own-only fields overlay).
+
+Why merge and not first-delivery-only apply (rejected): the rider re-sends on every task stage
+update precisely because the host can legitimately re-roll params mid-task; applying only at give
+would strand the peer on stale targets. Merge keeps host params fresh *and* keeps the peer's own
+fields alive — one rule covers the mid-session clobber (finding #1) and the rejoin restore.
+
+The provenance baseline (§5.3) also gives the merge a delete rule a bare field-wise overlay
+lacks: a field present in the *previous* baseline but absent from the incoming host value is
+host-owned and host-deleted — the apply removes it from the local table. Without this, a
+host-dropped param survives on the peer for the rest of the session, indistinguishable from an
+own field.
+
+Precedence summary:
+
+| Key class | Join restore | Mid-session | Captured into bucket |
+| --- | --- | --- | --- |
+| Essentials, non-task (`*_target_id`, literals) | host applies | host-only writer | no |
+| `pstor[task_id]` (dual-writer) | host applies, then own bucket merges own-only fields over | rider merge: host fields win, own fields survive | yes |
+| Per-player (everything else) | own bucket applies; host never ships | local only | yes |
+
+Residual, stated honestly: with baseline + GC in place the only remaining loss is the
+*same-named* case — a per-player field the host re-rolls under the same name; the host wins. For
+shared tasks that is the correct answer (the host's roll IS the task). `PEER_PERSISTENCE.md`
+finding #11 (`tasks_assault` possibly already host-shared) gets settled by the in-game gate G4,
+not guessed here.
+
+## 7. Scope call: the m_data surrogate — IN scope, as Stage 2
+
+Most of the 83 mods persist via `save_state`/`load_state` (`m_data`), not pstor. Without a
+surrogate, this design fixes the clobber but leaves the majority of the save-loss table
+untouched, and each of those mods would need a per-mod PeerVar patch — the outcome the task
+brief forbids. So Stage 2 is in scope:
+
+- **Load:** once per join, after `JOIN_BULK_COMPLETE` + mirror-queue drain (the existing
+  world-ready point), the peer deserializes `mdata_blob` into a surrogate table containing
+  **only manifest keys** and fires every registered `load_state` callback against it (via the
+  real `axr_main` registry — the callbacks are registered function values, per
+  `engine_script_callback_registry`). Non-manifest keys read as absent → callbacks set their
+  defaults, exactly today's behaviour.
+  *Fire-point residual:* vanilla fires `load_state` **before** the actor updates
+  (`bind_stalker.script:362` re-applies at net_spawn because the real callback lands even
+  earlier); the surrogate fires after the first-update gate, so a mod that consumes `m_data`
+  *at first update* (init-once flags, spawn-time caches) acts on defaults first and is restored
+  too late. No regression — today a peer's `m_data` is empty all session — but this consumer
+  class is not fixed by the world-ready fire. Whether the fire can move earlier (blob delivered
+  in Phase A, callbacks fired pre-gate — risky for callbacks that touch world objects) is
+  settled by gate G8, not guessed here.
+- **Save: on clean leave + at level-transition start only — no periodic.** Fire all registered
+  `save_state` callbacks into a scratch table, keep only manifest keys, serialize (PSTOR codec,
+  depth 8), report via `PEER_PSTOR sub 0x02`. Host stores the blob opaquely; ≤ 64 KB, oversize
+  dropped loudly. The originally proposed 60 s cadence died on Stage 0's measurement: the
+  registry fire is 51–70 ms on GAMMA (results §5), dominated by per-NPC binder subscribers, so
+  the cost scales with online-NPC count and a mature populated save is strictly worse — an
+  unmeasurable upper bound is no basis for a periodic hitch. Leave/transition-only means a peer
+  crash loses m_data since the last transition; today it loses everything every session, so v1
+  is still a strict improvement. A coarse periodic may be added later, sized against a real
+  mature-save measurement, if crash-loss proves painful in practice.
+- **The manifest** (`xrr_peer_mdata.script`): declarative list of top-level m_data keys
+  classified PER_PLAYER, seeded from `PEER_PERSISTENCE.md`'s PER_PLAYER rows + the named keys of
+  the MIXED rows (top-level granularity suffices for every row in the sweep). Adding a mod =
+  one manifest line. This is data-driven classification, not a per-mod patch: the mechanism
+  (surrogate fire + blob + restore) is written once.
+
+**Boundary (must not violate):** keys absent from the manifest keep today's behaviour — empty
+every session — which is *correct* for the 29 WORLD mods; the surrogate must never persist a
+world table (warfare state, treasure caches, squad sim) on a peer. The manifest's default is
+therefore exclusion. Two named exclusions even from future manifest additions: the companion
+roster class (finding #2 — needs its own design pass, interacts with host-side companion
+authority) and `meat_spoiling.expiration_table` (finding #10 — objective item property; the
+architecturally correct fix is host-authoritative, not per-peer persistence).
+
+## 7a. Id-bearing values — the rekeying trap
+
+Some mod keys embed entity ids in their values (favorites lists, "my container" refs,
+last-used-item caches). A second shape, found by Stage 0 (results §1a): an id in the **key
+name** — `drx_sl_task_giver_<npc_id>`. Key-name ids observed so far reference host/world
+NPCs, which the host's savegame preserves and the shared id space gives the peer verbatim,
+so they replicate safely as ordinary essentials (tier 1 below); a key naming a *peer item's*
+id would fall under tier 2–3 like any value-borne reference. For values:
+
+1. **Host/world entities: stable.** The host's savegame preserves its ids and the shared id
+   space gives the peer the same ones — safe to echo.
+2. **The peer's own items: opportunistically preserved, never guaranteed.** The rejoin restore
+   probes the stored id first and rebuilds the item at it when free
+   (`xrr_pending_restore.cpp:245` → `xrr_adopt_host_id`); leased ids (`ID_LEASE_GRANT`) are for
+   *new* peer-minted entities, not the restore. The probe mostly holds across a rejoin into a
+   continuous host session — but after a host save-load the rebuilt id generator (the
+   `vfFreeID` hazard class) can occupy those numbers during world build, and adoption fails.
+3. **Adoption failure: the trap.** The item respawns *identity-less* at a fresh id (loud
+   peer-log line, divergence alarm at 32/entry) while the echoed reference keeps the old
+   number — now dangling, or pointing at a **different live object** — the
+   `engine_deferred_id_keyed_queues` class. Benign for a favorites highlight; destructive for a
+   mod that mutates or releases by stored id. **Classification must therefore treat peer-item
+   references as unstable, full stop** — tier 2's "mostly holds" is an observation, not a
+   contract an `id_bearing` key may rely on.
+
+No generic fix exists — an id inside an opaque value is just a number; only per-mod knowledge
+identifies the field. So the treatment is a **classification annotation**, on the existing
+data surfaces: an extension-table (§4.3) or manifest (§7) entry may declare a key `id_bearing`
+with the field path, and the fix is one of two:
+
+- **Remap:** the restore already computes old→new for exactly the failed-adoption entries
+  (`want` vs spawned id); an annotated field gets rewritten through that table.
+- **Session-scoped:** drop the key at capture — the mod reinitializes cleanly instead of acting
+  on the wrong object. Default for the destructive class, and for any id-bearing key not worth
+  a remap annotation.
+
+A known id-bearing key must never be blind-restored. Unknown ones are a Stage 0 concern: the
+hand review of the dump (G0) flags values that look like entity ids before Stage 1 echoes them.
+
+## 8. Migration
+
+### 8.1 `pstor_strip_key`
+
+The actor-pstor join path stops calling it — the allowlist subsumes every entry (a stripped key
+is by construction not an essential). The function itself **stays** for its other caller, the
+NPC-pstor snapshot at dialog-lock grant (`xrr_rpc_npc_trade.cpp:291`) — different owner, out of
+scope, shared serializer only. Its actor-specific comment block gets trimmed to the NPC context
+when the join path stops using it.
+
+### 8.2 The arena bridge
+
+`xrr_patch_common.script` ~520–620 currently branches: `XrrIsConnected()` → PeerVar
+(`arena_deposit`), else `xrr_local_arena_deposit` pstor. Under the general channel the peer's
+`save_var(db.actor, "xrr_local_arena_deposit", csv)` is captured into the bucket and restored at
+rejoin — so the branch collapses to the plain pstor write on both machines. Migration order:
+ship the channel, verify gate G3, then delete the PeerVar branch (and its `arena_deposit`
+PeerDb entries simply age out — empty-value delete on the next write). PEER_VAR itself remains
+for non-pstor consumers.
+
+### 8.3 Behaviour changes to flag in testing
+
+Keys that replicated yesterday and stop under the allowlist: `surge_immuned`,
+`health.*`/`timedhp.*` (GAMMA), `toolkit_reward_count/_last`, tissue counters, and the long tail
+of mod caches. Each is a per-player key whose host value was wrong on the peer — stopping is the
+fix — but G-gates below make the two riskiest (surge immunity, limb HP) explicit.
+
+## 9. Join-sequence diagram (restore ordering, full)
+
+```
+ peer                                   host
+ ────                                   ────
+ CLIENT_READY ──────────────────────▶
+                                        id-lease grant
+                                        ┌ Phase A ──────────────────────────┐
+ (join-flow drain,                      │ JOIN_INFO_PORTIONS                │
+  level loading,                        │ JOIN_TASK_BULK   (riders: merge)  │
+  db.actor live)                        │ JOIN_ACTOR_PSTOR (essentials)     │
+                                        │ PEER_PSTOR RESTORE (own bucket)   │ ◀ NEW
+                                        │ role markers                      │
+                                        │ JOIN_PRE_COMPLETE                 │
+                                        └───────────────────────────────────┘
+ first-update gate opens                Phase B bulks …
+ (pstor fully populated:                OnClientReady → spawn_peer_proxy →
+  essentials + own bucket)                PEER_VAR pushes, stats/condition/
+                                          progress/disguise restores
+                                        JOIN_BULK_COMPLETE
+ world ready ──▶ Stage 2: fire load_state surrogate (mdata manifest keys)
+ arm pstor reporter (baseline = restored bucket); 5 s delta loop begins
+```
+
+All of Phase A rides one reliable ordered stream, so "essentials before own bucket before
+first-update" is a wire property, not a timing hope.
+
+## 10. Verification gates (2-machine, per repo discipline)
+
+Gate **G0** is the Stage 0 measurement pass — **complete 2026-08-13** (per-criterion outcomes
+in the §3a status block; full analysis in `xrr_actor_pstor_stage0_results.md`); the essentials
+set is amended accordingly and the gates below are unblocked. GAMMA gates need `-SkipFlatten` — the
+flatten robocopies host `appdata\` onto the peer and false-passes replication tests
+(`gamma_flatten_clobbers_peer_appdata`).
+
+| # | Gate | Pass condition | Log lines to watch |
+| --- | --- | --- | --- |
+| G1 | **Essentials**: peer accepts a dynamic task (taskboard or dialog) | task renders name/target on the peer's PDA immediately | host `SyncJoinActorPstor: %u essentials (%u dropped by ownership filter)`; peer `JoinActorPstor: applied %u/%u`; peer `[PeerPstor] task '%s' merged: %u host fields, %u own kept` (new) |
+| G1b | **Amended essentials (drx families)**: peer opens the current DRX storyline honcho's dialog | the giver offers the same storyline task as on the host (the peer builds the task id from `drx_sl_current_honcho`, `axr_task_manager.script:283`) | peer-side dump (harness toggle) shows `drx_sl_*` / `drx_df_*_relations` present post-join; host `SyncJoinActorPstor` dropped count excludes them |
+| G2 | **Per-player survives rejoin**: on the peer, damage limb HP (GAMMA Body Health) or set a distinct `surge_immuned`, disconnect, rejoin | value returns as the peer's own, not the host's | peer `[PeerPstor] report: %u keys, %u deleted (%u B)` before leave; host `[PeerPstor] %s: stored %u keys`; peer `[PeerPstor] restore: applied %u keys` (all new) |
+| G3 | **Arena deposit round-trip** (regression): deposit at the Bar arena as a peer, fight, disconnect mid-event, rejoin, finish | gear returns exactly once, no dupes | `[PeerVar]` traces until §8.2 lands, then the G2 lines for key `xrr_local_arena_deposit` |
+| G4 | **Mid-session clobber killed**: peer mid-way through a Tasks-QoL-class task writes its own `pstor[task_id]` field; host advances the task (TASK_UPDATE fires) | peer's own field survives, host params still update | peer merge line from G1; absence of the old whole-replace symptom (task target snapping to host's) |
+| G5 | **Host solo byte-identical**: run the host solo (no session) through save/load | no `[PeerPstor]` line ever appears; savegame pstor identical to pre-change | absence of all new lines; everything gates on session-active predicates |
+| G6 | **Stage 2 canonical**: Skill System XP (`m_data.skills_levels`) earned as a peer survives disconnect + rejoin | XP intact on rejoin | peer `[PeerMData] save: %u manifest keys (%u B)` / `[PeerMData] load: fired %u callbacks, %u keys restored` (new) |
+| G7 | **Stage 2 boundary**: a WORLD key (e.g. `treasure_manager.caches`) never appears in the peer blob | key absent from the save log line's debug dump | `[PeerMData]` debug key list under `xrr_dbg_pstor` |
+| G8 | **Stage 2 fire point**: a manifest mod that reads `m_data` at first update (init-once flag class, §7 residual) across disconnect + rejoin | no double-init / no default-value action before the surrogate fires — else the fire point moves to Phase A and this gate re-runs | `[PeerMData] load: fired %u callbacks` timestamp vs the mod's own first-update log line |
+
+## 11. Out of scope (unchanged from the brief)
+
+Implementation and commits; MCM/axr_options (host-authored settings overlay owns options); the
+NPC pstor dialog-lock snapshot (shared serializer noted in §8.1, otherwise untouched); the co-op
+save gate / peer local save files (the peer stays saveless — persistence is PeerDb); WORLD-class
+state from `PEER_PERSISTENCE.md` (host-authoritative, not persistence); the companion-roster
+class and meat spoiling (named deferrals, §7).
