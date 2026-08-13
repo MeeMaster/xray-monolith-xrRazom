@@ -591,6 +591,37 @@ Two residuals, neither blocking:
   but Stage 2 makes it load-bearing. Closing it means re-writing the sidecar
   once the post-transition reports have landed.
 
+### Open after Stage 2
+
+Persistence gaps (the subject of the follow-up design, §7c when it exists):
+
+1. **Quit and crash lose everything since the last boundary.** Harvest points are
+   clean leave and transition start only. Alt-F4 and a direct in-game quit reach
+   no `end_session` at all, so nothing is harvested; a host crash loses the same
+   window. `xrr_peer_mdata_send`'s two call sites are the whole surface.
+2. **The transition sidecar is one harvest stale.** The blob lands ~15 ms after
+   the autosave writes the `.xrr_peers` file, so it survives in memory (the
+   reload is skipped) but never enters *that* file. Loading that autosave later
+   restores pre-transition m_data.
+
+Verification gaps:
+
+3. **G7 unexercised** — needs `run_string xrr_peer_mdata.dump_keys = true` and a
+   collected-key list captured from an after-save dump, not a load-time one
+   (world tables populate lazily, stage-0 results §7.5).
+4. **G8 unexercised** — no manifest mod that reads `m_data` at first update has
+   been deliberately tested against the world-ready fire point.
+
+Coverage and hygiene:
+
+5. **A mod registered for `load_state` but not `save_state`**, assigning
+   unconditionally, is still exposed — the save-first ordering cannot populate
+   its key. Not observed.
+6. **12 manifest keys against ~83 PER_PLAYER mods.** The mechanism is finished;
+   the rest is data entry, one verified source read per key.
+7. **Parked (§4.3):** move the extension table's `drx_sl_` / `drx_df_*_relations`
+   seed entries into C++ — they are base Anomaly keys, not mod keys.
+
 **Failure mode worth naming: a lost harvest plus a working restore is not
 "no persistence", it is a rollback.** With delivery broken, each rejoin
 re-applied the stale blob over live state — a peer's skill raised 5 % → 7 %
