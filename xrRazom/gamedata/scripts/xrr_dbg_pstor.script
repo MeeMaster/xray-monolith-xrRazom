@@ -120,22 +120,11 @@ local function task_base(k)
 	return k:match("^(.+)_fetch_count$") or k:match("^(.+)_fetch$") or k
 end
 
--- Rule 4: the live extension table (xrr_pstor_essentials.keys) — the same data
--- the C++ classifier reads, so the two stay in step by construction.
-local function ext_match(k)
-	local m = xrr_pstor_essentials
-	local entries = m and type(m.keys) == "table" and m.keys
-	if not entries then return false end
-	for _, e in ipairs(entries) do
-		if e.literal then
-			if k == e.literal then return true end
-		elseif e.prefix or e.suffix then
-			local hit = true
-			if e.prefix and k:sub(1, #e.prefix) ~= e.prefix then hit = false end
-			if e.suffix and k:sub(-#e.suffix) ~= e.suffix then hit = false end
-			if hit then return true end
-		end
-	end
+-- Rule 4: the host-owned key families (base Anomaly's storyline cursor and
+-- dynamic faction matrix), mirroring ESSENTIAL_FAMILIES in the C++ classifier.
+local function family_match(k)
+	if k:sub(1, 7) == "drx_sl_" then return true end
+	if k:sub(1, 7) == "drx_df_" and k:sub(-10) == "_relations" and #k >= 17 then return true end
 	return false
 end
 
@@ -147,7 +136,7 @@ local function classify(k, ini, live)
 	if in_live then return true, "task-live-only", true, false end
 	if k:sub(-10) == "_target_id" then return true, "target_id", false, nil end
 	if ESSENTIAL_LITERALS[k] then return true, "literal", false, nil end
-	if ext_match(k) then return true, "ext", false, nil end
+	if family_match(k) then return true, "family", false, nil end
 	return false, "-", false, nil
 end
 

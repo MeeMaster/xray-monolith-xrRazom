@@ -4,7 +4,7 @@
 (4 runs, solo + with-peer, Anomaly + GAMMA) → `xrr_actor_pstor_stage0_results.md`;
 its two G0 failures are resolved by decisions folded into this doc: ESSENTIALS
 broadened to host-owned (§2, was quest-layer-only) with `drx_sl_*` / `drx_df_*_relations`
-as the extension table's seed entries (§4.3), and Stage 2's periodic save cadence
+added as an allowlist rule (§4.3), and Stage 2's periodic save cadence
 dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSISTENCE.md`
 (141 mods classified: 71 PER_PLAYER + 12 MIXED). Companion designs: the co-op save gate
 (peer save UX, out of scope here), peer vitals via CSE (limb-HP cross-reference).
@@ -14,7 +14,7 @@ dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSIST
 | Stage | Scope | Sections | Gates | Status |
 | --- | --- | --- | --- | --- |
 | 0 | Measurement pass: pstor/m_data dump harness, classifier prototype, `save_state` fire cost | §3a; `xrr_actor_pstor_stage0_results.md` | G0 | **DONE 2026-08-13** — both failures resolved by decisions folded into this doc |
-| 1a | Essentials classifier in C++ (`sync/xrr_pstor_essentials.h/cpp` + `xrr_pstor_essentials.script` extension table) swapped into the join snapshot; `write_task_pstor_var` unchanged | §4 | G1, G1b, G5 | **implemented 2026-08-13** — uncommitted; gates pending in-game |
+| 1a | Essentials classifier in C++ (`sync/xrr_pstor_essentials.h/cpp`) swapped into the join snapshot; `write_task_pstor_var` unchanged | §4 | G1, G1b, G5 | **implemented 2026-08-13** — uncommitted; gates pending in-game. Shipped with a Lua extension table; **removed 2026-08-14**, its two families compiled in as rule 4 (§4.3) |
 | 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot (0xB5), 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | **implemented 2026-08-13** (`44f912384`); **G2 PASSED in-game** (limb damage survived two rejoins, counts 12/12/12) |
 | 1c | Task-id merge-apply (field-wise merge + provenance baseline + lifecycle GC + own-only task capture) at all three apply sites | §6 | G4 | **implemented 2026-08-13** (`d13db4c32`) — gate pending |
 | 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7, §7b | G6, G7, G8 | **implemented 2026-08-13; G6 PASSED in-game 2026-08-14** (3rd run — both delivery defects fixed first). Uncommitted. Deviations + defect history in §7b |
@@ -101,7 +101,7 @@ functors, PDA render, its own quest patches):
 | `zat_b30_days_cnt` | `xr_conditions` (story counter) | **ESSENTIALS** (named single) |
 | `surge_immuned` | `surge_manager` (×12), `xr_conditions:3279` | **PER-PLAYER** — emission immunity from the actor's own drug use. *Replicates today; stopping it is a deliberate behaviour change* (matches `PEER_PERSISTENCE.md` mod-265 row) |
 | `drug_*_expiration` | `surge_manager` | PER-PLAYER — already stripped today; unchanged |
-| `yan_ecolog_semenov_task_1_tissue_need/_count`, `p[1].."_count"` (`xr_conditions:3246`) | dialog preconditions | **PER-PLAYER** — the actor's own collection progress (mod-231 row). Not in the allowlist; if a specific counter proves host-owned, it goes in the extension table (§4.3) |
+| `yan_ecolog_semenov_task_1_tissue_need/_count`, `p[1].."_count"` (`xr_conditions:3246`) | dialog preconditions | **PER-PLAYER** — the actor's own collection progress (mod-231 row). Not in the allowlist; if a specific counter proves host-owned, it becomes a rule-4 family (§4.3) |
 | `health.*`, `timedhp.*`, `toolkit_reward_count/_last`, `companion_N`, sleep/thirst, all §PER_PLAYER mod keys | each machine's own gameplay | **PER-PLAYER** — replicating today (except the stripped few) = the live clobber. Stops |
 | `heli_enemy_flag`, `grw_in_water`, `itm_sleepbag_id`, `s_kill_count`, `force_all_talk`, `debug_*`, `*_owner_net_id` | — | PER-PLAYER / local — already stripped; the allowlist subsumes the strip list (§8.1) |
 
@@ -117,8 +117,9 @@ through arbitrary-key replication.
 2. suffix pattern `*_target_id`;
 3. literals: `task_target_anomaly`, `task_target_anomaly_level`, `task_target_anomaly_analyzed`,
    `warfare_escort_task_smart`, `base_defense_level`, `zat_b30_days_cnt`;
-4. whatever the extension table (§4.3) declares — seeded at birth with Stage 0's two
-   missed families: prefix `drx_sl_` and prefix+suffix `drx_df_*_relations`.
+4. the host-owned families Stage 0 found missing: prefix `drx_sl_` and prefix+suffix
+   `drx_df_*_relations` (§4.3 — data in a Lua extension table until 2026-08-14, compiled in
+   since).
 
 Stage 0 measured this set against live saves (results §1e): every observed essential
 matched rule 1; rules 2–3 hit zero keys in either save — unexercised, not disproven.
@@ -211,56 +212,80 @@ exit — archive each run's log before the next launch.
 The classifier must be identical host- and peer-side (the peer needs it to *exclude* the
 non-task essentials from its own capture and to recognize task-id keys for the own-only
 baseline rule — §5.3; task-id keys are essentials yet still captured). Task ids are ltx sections in the task database
-(`task_manager.ltx` + `tm_*.ltx` includes), and the HELLO config fingerprint already guarantees
-both machines share that database — so `ini_sys section_exist(key)`-class lookup against the task
-ltx set answers identically on host and peer, with no wire traffic. Peer-local tasks
+(`task_manager.ltx` + `tm_*.ltx` includes), which both machines must already share for tasks to
+resolve at all — so an `ini_sys section_exist(key)`-class lookup against the task ltx set answers
+identically on host and peer, with no wire traffic. Peer-local tasks
 (`xrr_local_tasks`, `xrr_join_sync.cpp:122`) are excluded on the host side exactly as the task
 join bulk already excludes them. Implementation detail for later: cache the section-set once per
 session; the classifier is called per key per snapshot.
 
-### 4.3 The extension table — how the next mod is supported without code
+**Correction (2026-08-14).** This section claimed the HELLO config fingerprint guarantees the
+shared task database. It does not: the fingerprint and its file manifest are both built from
+`pSettings` — the merged `system.ltx` tree (`xrr_net_handshake.cpp:43`/`:102`) — and
+`misc\task\task_manager.ltx` is not `#include`d there, so it is outside both. Nothing enforces
+task-ltx parity across machines; the classifier rests on the two installs deploying the same
+gamedata, as the extension table did before it was removed. Not worth a wire change on its own —
+a task-ltx divergence breaks tasks long before it breaks this classifier — but the guarantee
+should not be cited as if it existed.
 
-`xrr_pstor_essentials.script`: a declarative table of extra literal keys / prefix / suffix
-patterns, read once into the C++ classifier at session start (one-direction Lua read at init — no
-DLL→Lua→DLL loop). A future mod whose host-authored quest key falls outside v1 gets **one line
-here**, not a patch file and not a new denylist entry. This is the mod-support-architecture
-requirement: the mechanism is fixed, classification is data.
+### 4.3 Rule 4: the host-owned families — and the extension table that was removed
 
-The table ships non-empty: its seed entries are Stage 0's two missed families —
-prefix `drx_sl_` (DRX Story Lines cursor) and the `drx_df_*_relations` pattern (faction
-matrix) — so the mechanism is exercised from day one rather than waiting for the first
-unsupported mod.
+Originally `xrr_pstor_essentials.script`: a declarative table of extra literal / prefix /
+suffix patterns, read once into the C++ classifier at session start, so a mod whose
+host-authored quest key falls outside v1 gets **one data line**, not a patch file. It
+shipped seeded with Stage 0's two missed families (`drx_sl_`, `drx_df_*_relations`) "so the
+mechanism is exercised from day one rather than waiting for the first unsupported mod".
 
-**Parked follow-up (raised 2026-08-14, deferred until the Stage 2 gates run):
-move both seed entries into C++ as built-in rules.** They are not mod keys —
-`drx_sl_*` is written by `axr_task_manager.script` (234/238/283) and
-`drx_df_*_relations` by `game_relations.script:202/204` +
-`ui_mm_faction_select.script:242`, all base Anomaly 1.5.3 (`anomaly_unpacked\scripts`,
-base game only per CLAUDE.md). "DRX" is the author prefix on code that shipped
-*into* the base game. Three reasons the layer is wrong:
+**Both halves are gone as of 2026-08-14** — the seeds moved into C++ and the table went
+with them, because they were its only users. Built and verified in-game the same day, on a run
+that exercised **rule 4 and nothing else**: all 12 host pstor keys were drx (4 `drx_sl_*`,
+8 `drx_df_*_relations`), each classified `r=family` by the harness on both machines, shipped as
+`12 essentials (0 dropped)` and applied `12/12` peer-side with values intact. `STOPS=0 STARTS=0`
+against the old filter. The mirror image of stage-0 §1e, where rule 1 was the only rule to
+fire — so rules 1–3 are still unexercised *since the refactor*, and a long-save run would cover
+both halves in one pass.
 
-1. Base-game quest sync becomes dependent on a deployed script file — a missing,
-   renamed, or throwing `xrr_pstor_essentials.script` silently stops DRX storyline
-   and faction-relation replication. Built-in rules cannot fail that way.
-2. It is not an edge case: 13 of 36 keys on the GAMMA run, 33 of 70 essentials on
-   the long Anomaly save (stage-0 appendix A) — roughly half the channel riding
-   the mod-extension mechanism.
-3. It destroys the table's signal. The table is the "which mods have we supported"
-   ledger; seeded with base-game families it reads as though drx were a mod.
+*The seeds are not mod keys.* `drx_sl_*` is written by `axr_task_manager.script`
+(234/238/283) and `drx_df_*_relations` by `game_relations.script:202/204` +
+`ui_mm_faction_select.script:242` — all base Anomaly 1.5.3 (`anomaly_unpacked\scripts`,
+base game only per CLAUDE.md). "DRX" is the author prefix on code that shipped *into* the
+base game. They are now rule 4, `ESSENTIAL_FAMILIES` in `xrr_pstor_essentials.cpp`,
+alongside rule 3's literals. Three reasons the Lua layer was wrong for them:
 
-The invariant to restore: **built-in rules = base game, extension table = mods**,
-which leaves the table legitimately empty until the first mod needs it. Cost is
-low — `ExtEntry` + `entry_matches` already exist in `xrr_pstor_essentials.cpp`, so
-a static array of built-in entries reuses that matcher with no new machinery. Do
-it as its own commit; never fold it into a stage commit.
+1. Base-game quest sync must not depend on a deployed script file — a missing, renamed or
+   throwing table silently stops DRX storyline and faction-relation replication. The live
+   failure was worse than that: `ensure_ready` set `s_ready = true` even when called with a
+   null VM, so a single early call would cache an empty family set for the whole session.
+   Compiled rules cannot fail either way.
+2. It is not an edge case: 13 of 36 keys on the GAMMA run, 33 of 70 essentials on the long
+   Anomaly save (stage-0 appendix A) — roughly half the channel rode the mod mechanism.
+3. It destroyed the table's signal. The table is the "which mods have we supported" ledger;
+   seeded with base-game families it read as though drx were a mod.
+
+*And the emptied table has no user.* The invariant to restore was "built-in rules = base
+game, extension table = mods", which leaves the table legitimately empty — so the question
+became which mod it is empty *for*, and the research answers zero. `PEER_PERSISTENCE.md`
+(141 mods read at source) and `SUPPORT_STATUS.md` between them name no mod with a host-owned
+pstor key outside rules 1–3: every candidate resolves to a task-ltx id (Quests Rebalance's
+`tasks_dominance`, Tasks QoL's task cache), to the named literals (Warfare A-Life's escort /
+anomaly-analysis targets, Anomaly 1.5.2 fixes) or to `*_target_id`. That is structural, not
+luck — a mod writing to the *actor* pstor is almost always writing per-player state, which is
+the 71-mod PER_PLAYER column, the opposite class. Stage 0 measured the same shape: all 47
+essentials matched rule 1 (results §1e).
+
+Keeping a mechanism ahead of its first user costs the ~45 lines of Lua-reading machinery, a
+deployed file, and a classification input outside the handshake's reach (§4.2). When a mod
+does need a key, the choice is one more `ESSENTIAL_FAMILIES` line or reinstating a data table
+over `family_matches` — both small, and by then the decision has a real case behind it.
 
 ### 4.4 Safety valve for what the audit missed
 
 Shrinking the stream without visibility is how quests silently break, so the drop is loud:
-the join emission logs the dropped-key *count* always, and the full dropped-key list under a
-debug toggle (`xrr_pstor_essentials.dump_dropped`, flipped live via
-`run_string xrr_pstor_essentials.dump_dropped = true`). A broken quest then reads as
-"key X was dropped" in the host log instead of a silent empty functor on the peer.
+the join emission logs the dropped-key *count* always, and the full dropped-key list under the
+`xrr_pstor_dump_dropped` console cvar (0/1, registered beside `xrr_rpc_stats` /
+`xrr_perf_probe`). A broken quest then reads as "key X was dropped" in the host log instead of
+a silent empty functor on the peer. It was a Lua field on the extension table until that table
+was removed (§4.3); as a cvar it needs no VM and survives that removal.
 
 ## 5. The peer-own-pstor channel
 
@@ -623,8 +648,9 @@ Coverage and hygiene:
    its key. Not observed.
 6. **12 manifest keys against ~83 PER_PLAYER mods.** The mechanism is finished;
    the rest is data entry, one verified source read per key.
-7. **Parked (§4.3):** move the extension table's `drx_sl_` / `drx_df_*_relations`
-   seed entries into C++ — they are base Anomaly keys, not mod keys.
+7. ~~**Parked (§4.3):** move the extension table's `drx_sl_` / `drx_df_*_relations`
+   seed entries into C++ — they are base Anomaly keys, not mod keys.~~ **Done
+   2026-08-14**, and the emptied table was removed with them — see §4.3.
 
 **Failure mode worth naming: a lost harvest plus a working restore is not
 "no persistence", it is a rollback.** With delivery broken, each rejoin

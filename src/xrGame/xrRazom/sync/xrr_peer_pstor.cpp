@@ -255,10 +255,10 @@ bool snapshot_capturable(lua_State* L, ByteMap& out, u32& over_cap)
             bool whole = false, own_only = false;
             if (vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD && klen > 0)
             {
-                if (!XrrPstorEssentials::is_essential(key, klen, L))
+                if (!XrrPstorEssentials::is_essential(key, klen))
                     whole = true;
                 else if (vt == LUA_TTABLE
-                         && XrrPstorEssentials::is_task_id_key(key, klen, L))
+                         && XrrPstorEssentials::is_task_id_key(key, klen))
                 {
                     const size_t bl = XrrPstorEssentials::task_id_base_len(key, klen);
                     own_only = live_tasks.count(xr_string(key, bl)) != 0;
@@ -539,7 +539,7 @@ void handle_restore(XrrReader& rd, lua_State* L)
         // (First re-serialize of a table value may differ in field order and
         // emit one spurious idempotent delta; the baseline self-corrects.)
         XrrReader vr(value.data(), static_cast<u32>(value.size()));
-        const bool task_key = L && XrrPstorEssentials::is_task_id_key(key.ptr, key.len, L);
+        const bool task_key = XrrPstorEssentials::is_task_id_key(key.ptr, key.len);
         const bool applied = L && (task_key
             ? apply_own_overlay(L, key.ptr, key.len, vr)
             : pstor_apply_actor_var(L, key.ptr, key.len, vr));
@@ -782,7 +782,7 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 {
     XrrNetManager* mgr = XrrNetManager::get();
     const bool merge_key = mgr && !mgr->is_host() && L
-        && XrrPstorEssentials::is_task_id_key(key, klen, L)
+        && XrrPstorEssentials::is_task_id_key(key, klen)
         && rd.p < rd.end && *rd.p == PSTOR_TABLE;
     if (!merge_key)
         return pstor_apply_actor_var(L, key, klen, rd);

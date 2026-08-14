@@ -1,5 +1,4 @@
 #include "stdafx.h"
-#include "pch_script.h"
 #include "xrr_pstor_essentials.h"
 #include "xrr_join_sync.h"   // XrrJoinSync::xrr_task_is_local
 #include <cstring>
@@ -7,16 +6,8 @@
 namespace
 {
 
-struct ExtEntry
-{
-    xr_string literal;
-    xr_string prefix;
-    xr_string suffix;
-};
-
-CInifile*           s_task_ini = nullptr;
-xr_vector<ExtEntry> s_ext;
-bool                s_ready = false;
+CInifile* s_task_ini = nullptr;
+bool      s_ready    = false;
 
 bool ends_with(const char* k, size_t n, const char* suf, size_t suf_n)
 {
@@ -49,57 +40,7 @@ bool task_ltx_has(const char* k, size_t base_len)
     return b && s_task_ini->section_exist(b);
 }
 
-bool entry_matches(const ExtEntry& e, const char* k, size_t n)
-{
-    if (!e.literal.empty())
-        return e.literal.size() == n && std::memcmp(k, e.literal.c_str(), n) == 0;
-    const size_t pn = e.prefix.size(), sn = e.suffix.size();
-    if (pn + sn == 0 || n < pn + sn) return false;
-    if (pn && std::memcmp(k, e.prefix.c_str(), pn) != 0) return false;
-    if (sn && std::memcmp(k + n - sn, e.suffix.c_str(), sn) != 0) return false;
-    return true;
-}
-
-void read_ext_field(lua_State* L, int entry_idx, const char* name, xr_string& out)
-{
-    lua_getfield(L, entry_idx, name);
-    if (lua_isstring(L, -1)) out = lua_tostring(L, -1);
-    lua_pop(L, 1);
-}
-
-// One-direction read of the declarative extension table (§4.3): Lua is a data
-// source here, never called back into. The module is guaranteed loaded — the
-// axr_main on_game_start scan touches _G[<name>] for every script file.
-void read_extension_table(lua_State* L)
-{
-    lua_getglobal(L, "xrr_pstor_essentials");
-    if (!lua_istable(L, -1))
-    {
-        Msg("![xrRazom][PstorEssentials] xrr_pstor_essentials.script missing — extension table empty");
-        lua_pop(L, 1);
-        return;
-    }
-    lua_getfield(L, -1, "keys");
-    if (lua_istable(L, -1))
-    {
-        const int keys_idx = lua_gettop(L);
-        for (int i = 1;; ++i)
-        {
-            lua_rawgeti(L, keys_idx, i);
-            if (!lua_istable(L, -1)) { lua_pop(L, 1); break; }
-            ExtEntry e;
-            read_ext_field(L, lua_gettop(L), "literal", e.literal);
-            read_ext_field(L, lua_gettop(L), "prefix",  e.prefix);
-            read_ext_field(L, lua_gettop(L), "suffix",  e.suffix);
-            if (!e.literal.empty() || !e.prefix.empty() || !e.suffix.empty())
-                s_ext.push_back(std::move(e));
-            lua_pop(L, 1);
-        }
-    }
-    lua_pop(L, 2);
-}
-
-void ensure_ready(lua_State* L)
+void ensure_ready()
 {
     if (s_ready) return;
     s_ready = true;
@@ -111,11 +52,8 @@ void ensure_ready(lua_State* L)
     if (FS.exist(fname))
         s_task_ini = xr_new<CInifile>(fname, TRUE);
 
-    if (L)
-        read_extension_table(L);
-
-    Msg("[xrRazom][PstorEssentials] classifier ready: task ltx %s, %u extension entries",
-        s_task_ini ? "loaded" : "MISSING", (u32)s_ext.size());
+    Msg("[xrRazom][PstorEssentials] classifier ready: task ltx %s",
+        s_task_ini ? "loaded" : "MISSING");
 }
 
 // The §3 audit's named singles (essentials set v1 rule 3).
@@ -128,14 +66,35 @@ const char* const ESSENTIAL_LITERALS[] = {
     "zat_b30_days_cnt",
 };
 
+// Rule 4: host-owned key families. Both are base Anomaly 1.5.3 despite the
+// author prefix — `drx_sl_*` is the storyline cursor axr_task_manager writes,
+// `drx_df_*_relations` the dynamic faction matrix game_relations persists in
+// the actor pstor. Half the essentials channel on a live save rides these
+// (stage-0 results appendix A), so they are compiled in, not data.
+struct Family { const char* prefix; const char* suffix; };
+
+const Family ESSENTIAL_FAMILIES[] = {
+    { "drx_sl_", nullptr },
+    { "drx_df_", "_relations" },
+};
+
+bool family_matches(const Family& f, const char* k, size_t n)
+{
+    const size_t pn = std::strlen(f.prefix);
+    const size_t sn = f.suffix ? std::strlen(f.suffix) : 0;
+    if (n < pn + sn) return false;
+    if (std::memcmp(k, f.prefix, pn) != 0) return false;
+    return sn == 0 || ends_with(k, n, f.suffix, sn);
+}
+
 } // namespace
 
 namespace XrrPstorEssentials
 {
 
-bool is_essential(const char* key, size_t len, lua_State* L)
+bool is_essential(const char* key, size_t len)
 {
-    ensure_ready(L);
+    ensure_ready();
 
     // Rule 1: task-id keys — the task database is the shared source of truth.
     if (task_ltx_has(key, task_base_len(key, len))) return true;
@@ -147,16 +106,16 @@ bool is_essential(const char* key, size_t len, lua_State* L)
     for (const char* lit : ESSENTIAL_LITERALS)
         if (std::strlen(lit) == len && std::memcmp(key, lit, len) == 0) return true;
 
-    // Rule 4: the extension table.
-    for (const ExtEntry& e : s_ext)
-        if (entry_matches(e, key, len)) return true;
+    // Rule 4: audited families.
+    for (const Family& f : ESSENTIAL_FAMILIES)
+        if (family_matches(f, key, len)) return true;
 
     return false;
 }
 
-bool is_task_id_key(const char* key, size_t len, lua_State* L)
+bool is_task_id_key(const char* key, size_t len)
 {
-    ensure_ready(L);
+    ensure_ready();
     return task_ltx_has(key, task_base_len(key, len));
 }
 
@@ -165,9 +124,9 @@ size_t task_id_base_len(const char* key, size_t len)
     return task_base_len(key, len);
 }
 
-bool is_local_task_key(const char* key, size_t len, lua_State* L)
+bool is_local_task_key(const char* key, size_t len)
 {
-    ensure_ready(L);
+    ensure_ready();
     const size_t base_len = task_base_len(key, len);
     if (!task_ltx_has(key, base_len)) return false;
     string256 base;
@@ -175,21 +134,9 @@ bool is_local_task_key(const char* key, size_t len, lua_State* L)
     return b && XrrJoinSync::xrr_task_is_local(b);
 }
 
-bool dump_dropped(lua_State* L)
-{
-    if (!L) return false;
-    lua_getglobal(L, "xrr_pstor_essentials");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
-    lua_getfield(L, -1, "dump_dropped");
-    const bool v = lua_toboolean(L, -1) != 0;
-    lua_pop(L, 2);
-    return v;
-}
-
 void reset()
 {
     xr_delete(s_task_ini);
-    s_ext.clear();
     s_ready = false;
 }
 

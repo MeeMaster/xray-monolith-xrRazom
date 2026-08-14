@@ -16,6 +16,7 @@
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_essentials.h"
 #include "xrr_pda_sync.h"
@@ -42,6 +43,9 @@
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 #include <cstring>
+
+// Registered in console_commands.cpp; see xrr_engine_bridge.h for what it does.
+int g_xrr_pstor_dump_dropped = 0;
 
 namespace XrrJoinSync
 {
@@ -90,8 +94,8 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
     // stack: pstor_table
 
     // Ownership filter (§2/§4): only host-owned keys ship. The drop must stay
-    // diagnosable — count always, full key list under the dump_dropped toggle.
-    const bool verbose = XrrPstorEssentials::dump_dropped(L);
+    // diagnosable — count always, full key list under the cvar (§4.4).
+    const bool verbose = g_xrr_pstor_dump_dropped != 0;
     u32 dropped = 0;
     xr_string dropped_keys;
 
@@ -107,8 +111,8 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
 
             if (vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
             {
-                if (XrrPstorEssentials::is_essential(key, klen, L) &&
-                    !XrrPstorEssentials::is_local_task_key(key, klen, L))
+                if (XrrPstorEssentials::is_essential(key, klen) &&
+                    !XrrPstorEssentials::is_local_task_key(key, klen))
                 {
                     c.next_entry();
                     pstor_write_lua_str(c.w, key, klen);
