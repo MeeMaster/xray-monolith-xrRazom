@@ -134,6 +134,16 @@ struct PeerPlayerData
     // entry count) so a misbehaving peer can't bloat the sidecar.
     std::map<xr_string, xr_string> vars;
 
+    // Peer-authored actor-pstor bucket (PEER_PSTOR, sidecar v12): every
+    // non-essential pstor key the peer's own scripts wrote, serialized per-key
+    // with the PSTOR codec (depth 3, same as the join path). Host stores bytes
+    // opaquely and echoes them back in Phase A at rejoin; the peer owns the
+    // content. Caps in xrr_peer_pstor.h.
+    std::map<xr_string, xr_vector<u8>> pstor;
+    // Stage 2 (§7): manifest-filtered m_data blob. Serialized in v12 (empty
+    // until stage 2 ships) so the layout never needs a v13.
+    xr_vector<u8> mdata_blob;
+
     // Lifecycle
     bool       connected{ false };
     bool       has_character{ false };

@@ -16,7 +16,9 @@
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
+#include "xrr_pstor_essentials.h"
 #include "xrr_pda_sync.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "ai_space.h"
@@ -41,6 +43,9 @@
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 #include <cstring>
+
+// Registered in console_commands.cpp; see xrr_engine_bridge.h for what it does.
+int g_xrr_pstor_dump_dropped = 0;
 
 namespace XrrJoinSync
 {
@@ -88,6 +93,12 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
         return;
     // stack: pstor_table
 
+    // Ownership filter (§2/§4): only host-owned keys ship. The drop must stay
+    // diagnosable — count always, full key list under the cvar (§4.4).
+    const bool verbose = g_xrr_pstor_dump_dropped != 0;
+    u32 dropped = 0;
+    xr_string dropped_keys;
+
     JoinBulkChunker c(conn, XrrMsgType::JOIN_ACTOR_PSTOR);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
@@ -98,12 +109,29 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
             const char* key = lua_tolstring(L, -2, &klen);
             int vt = lua_type(L, -1);
 
-            if (!pstor_strip_key(key, klen) &&
-                vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
+            if (vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
             {
-                c.next_entry();
-                pstor_write_lua_str(c.w, key, klen);
-                pstor_write_value(c.w, L, -1, 3);
+                if (XrrPstorEssentials::is_essential(key, klen) &&
+                    !XrrPstorEssentials::is_local_task_key(key, klen))
+                {
+                    c.next_entry();
+                    pstor_write_lua_str(c.w, key, klen);
+                    pstor_write_value(c.w, L, -1, 3);
+                }
+                else
+                {
+                    ++dropped;
+                    if (verbose)
+                    {
+                        if (dropped_keys.size() > 200)
+                        {
+                            Msg("[xrRazom] SyncJoinActorPstor dropped: %s", dropped_keys.c_str());
+                            dropped_keys.clear();
+                        }
+                        if (!dropped_keys.empty()) dropped_keys += ", ";
+                        dropped_keys += key;
+                    }
+                }
             }
         }
         lua_pop(L, 1);
@@ -112,9 +140,10 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
     lua_pop(L, 1);  // pstor_table
 
     const u32 total = c.finish();
-    if (total == 0) return;
-    Msg("[xrRazom] SyncJoinActorPstor: %u entries (%u chunks) → peer %llu",
-        total, c.chunks(), netid);
+    Msg("[xrRazom] SyncJoinActorPstor: %u essentials (%u dropped by ownership filter) (%u chunks) → peer %llu",
+        total, dropped, c.chunks(), netid);
+    if (verbose && !dropped_keys.empty())
+        Msg("[xrRazom] SyncJoinActorPstor dropped: %s", dropped_keys.c_str());
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────

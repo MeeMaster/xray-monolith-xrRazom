@@ -264,6 +264,14 @@ void xrr_stat_sched_bubble_hit();
 // xrr_net_rpc.cpp; off = a per-message branch check only.
 extern int g_xrr_rpc_stats;
 
+// Console cvar "xrr_pstor_dump_dropped" (0 = off): the actor-pstor ownership
+// filter's safety valve (docs/plans/xrr_actor_pstor_ownership.md §4.4). The
+// join emission always logs how many keys the filter dropped; with this on it
+// also names them, so a quest broken by a too-tight allowlist reads as
+// "key X was dropped" instead of a silent empty functor on the peer. Defined
+// in xrr_join_sync.cpp.
+extern int g_xrr_pstor_dump_dropped;
+
 // Console command "xrr_spike_move" (Wave 6 stage 0): dev-only spike that
 // exercises xrr_move_item, which otherwise has no call sites yet.
 void xrr_spike_move(const char* args);

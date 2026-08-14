@@ -1,0 +1,269 @@
+--[[
+  xrRazom — the peer m_data surrogate
+  (docs/plans/xrr_actor_pstor_ownership.md §7).
+
+  A peer never saves, so vanilla never fires the `save_state` / `load_state`
+  registry for it (alife_storage_manager fires both from inside the engine
+  save/load path) and every mod that persists through m_data starts empty each
+  session. collect() and apply() fire the same registry outside that path:
+  C++ calls collect() at clean leave / transition start, ships the manifest
+  slice to the host, and calls apply() once at the next join's world-ready
+  point.
+
+  Between those boundaries the blob is kept current by a rotation that never
+  fires anything (§7c): C++ visits one manifest key per reporter tick through
+  live_key(), diffs its encoded bytes, and re-ships the blob only when they
+  changed. The registry fire costs 51–70 ms and scales with the online-NPC
+  count — banned on a timer, which is why the periodic reads m_data directly
+  instead.
+
+  Both fire against the REAL m_data, exactly like vanilla. Firing into a
+  scratch table would harvest nothing from the mods that ignore the callback
+  argument and read `alife_storage_manager.get_state()` directly (Soulslike
+  Gamemode does precisely that, in both its save_state and its load_state) —
+  one table is also the only way there is a single source of truth for what a
+  callback sees. The manifest is what bounds the blob, not the table identity.
+
+  Vanilla's on_before_load_state / on_after_load_state are deliberately NOT
+  fired here: they are GAME_VERSION save-migration passes over the module's own
+  m_data, no-ops unless a save predates the running game version, and the
+  "after" one releases and re-creates alife objects. Neither converts CTime —
+  that is marshal's __persist metamethod (_G.script), which the PSTOR codec has
+  no equivalent of, so the walk below encodes CTime itself.
+]]
+
+-- Top-level m_data keys classified PER_PLAYER, each verified against the
+-- owning mod's source. Default is EXCLUSION: a key absent here keeps today's
+-- behaviour (empty every session), which is correct for the WORLD class — the
+-- surrogate must never persist world state (warfare, treasure caches, squad
+-- sim, se_object) on a peer. Adding a mod is one line.
+manifest = {
+	-- Skill System (haru_skills) — skill name → level. The G6 gate key.
+	"skills_levels",
+
+	-- Water / sleep deprivation timers (actor_status_thirst / _sleep).
+	-- Values carry CTime already flattened by the mods themselves via
+	-- utils_data.CTime_to_table.
+	"drink",
+	"sleep",
+
+	-- Doom-like weapon inspection — section name → seen flag.
+	"inspected_weapons",
+
+	-- Psy health (arszi_psy); read by Dynamic Anomalies, Perk-Based Artefacts,
+	-- Gunslinger Controller.
+	"psy_table",
+
+	-- Body Health System head-injury state (zzz_player_injuries).
+	"head_tbl",
+
+	-- Undercover / Modular Tweaks disguise flag (gameplay_disguise).
+	"disguise_state",
+
+	-- Campfires seen on the map — keyed by campfire ids, which are host/world
+	-- entities the shared id space hands the peer verbatim (§7a tier 1).
+	"visited_campfires",
+
+	-- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
+	"rax_favorite_itms",
+	"rax_junk_itms",
+
+	-- BaS NVG scope toggle.
+	"snk_bas_nvg_flag",
+
+	-- Per-weapon ADS / grenade-mode FOV overrides dialled in with the adjust
+	-- keybinds (scope_fov_mcm), keyed by weapon section. The mod's per-scope
+	-- MCM defaults are a separate store in axr_options, already per-machine —
+	-- only these runtime overrides on top of them live in m_data.
+	"snk_saved_hud_fov",
+	"snk_saved_gl_fov",
+
+	-- Radio tuning frequency (item_radio). The rest of the RF chain's keys are
+	-- bookkeeping for peer-side package spawning and stay out.
+	"RF_freq",
+
+	-- "Angered the garrison" flags, one boolean each, read only against the
+	-- local actor: gameplay_peace_zone at the Bar, gameplay_duty_outpost at
+	-- the Duty outpost.
+	"gameplay_peace_zone",
+	"gameplay_duty_outpost_storage_data",
+
+	-- Artefact perk cooldowns (perk_based_artefacts) — a closed set of five
+	-- hardcoded effect names → threshold, on a campaign-absolute timebase, so
+	-- a threshold stored last session still names the same instant. Its
+	-- siblings stay out: status_effects embeds obj:name(), and
+	-- virtual_artefacts without the effects table that expires it is a
+	-- permanent perk.
+	"perk_based_artefacts_cooldowns",
+}
+
+-- Gate G7 evidence: log the collected key list at every harvest.
+--   run_string xrr_peer_mdata.dump_keys = true
+dump_keys = false
+
+-- Gate G10 evidence: log the slowest key of each rotation, per-key encode µs.
+--   run_string xrr_peer_mdata.dump_timing = true
+dump_timing = false
+
+-- Capture stamp, written by C++ at blob assembly and read back at apply. Not a
+-- manifest key, so the overlay loop can never leak it into m_data — a rollback
+-- then reads as "captured 43 min ago" in the first log line examined.
+local META_KEY = "__xrr_meta"
+
+-- The PSTOR codec's table recursion limit for this channel (C++ side passes
+-- the same 8). Deeper sub-tables serialise as nil, so the walk stops there too.
+local MAX_DEPTH = 8
+
+-- CTime is the one userdata class vanilla supports inside m_data, and it rides
+-- marshal's __persist (_G.script). The PSTOR codec drops userdata silently, so
+-- encode it to the same seven components marshal does and rebuild on apply.
+local CTIME_TAG = "__xrr_ctime"
+local ctime_mt
+
+local function is_ctime(v)
+	if type(v) ~= "userdata" then
+		return false
+	end
+	if not ctime_mt then
+		ctime_mt = getmetatable(game.CTime())
+	end
+	return getmetatable(v) == ctime_mt
+end
+
+local function encode_value(v, depth)
+	if is_ctime(v) then
+		return { [CTIME_TAG] = utils_data.CTime_to_table(v) }
+	end
+	if type(v) ~= "table" or depth <= 0 then
+		return v
+	end
+	local out = {}
+	for k, sub in pairs(v) do
+		local kt = type(k)
+		if kt == "string" or kt == "number" then
+			out[k] = encode_value(sub, depth - 1)
+		end
+	end
+	return out
+end
+
+local function decode_value(v, depth)
+	if type(v) ~= "table" then
+		return v
+	end
+	if v[CTIME_TAG] then
+		return utils_data.CTime_from_table(v[CTIME_TAG])
+	end
+	if depth <= 0 then
+		return v
+	end
+	local out = {}
+	for k, sub in pairs(v) do
+		out[k] = decode_value(sub, depth - 1)
+	end
+	return out
+end
+
+-- Fire every registered save_state callback, then return a table holding only
+-- the manifest keys. C++ serialises the result and ships it to the host.
+function xrr_peer_mdata_collect(reason)
+	local m = alife_storage_manager.get_state()
+	SendScriptCallback("save_state", m)
+
+	local out, names = {}, {}
+	for _, key in ipairs(manifest) do
+		local v = m[key]
+		if v ~= nil then
+			out[key] = encode_value(v, MAX_DEPTH)
+			names[#names + 1] = key
+		end
+	end
+	out[META_KEY] = xrr_peer_mdata_stamp(reason)
+	names[#names + 1] = META_KEY
+
+	if dump_keys then
+		printf("[xrRazom][PeerMData] collected: %s", table.concat(names, ", "))
+	end
+	return out
+end
+
+-- The manifest as a flat array — C++ reads it once when the rotation arms.
+function xrr_peer_mdata_manifest()
+	return manifest
+end
+
+-- One manifest key's current value, encoded exactly as collect() would encode
+-- it, straight out of the live m_data. This is the rotation's read: no
+-- save_state fire, so its cost is one key's walk and nothing scales with the
+-- online-NPC count. Most manifest mods alias their live table into m_data
+-- (haru_skills.script:434), so this sees current state; the copy-class ones
+-- read as stale-at-last-boundary, which is what a boundary-only harvest ships
+-- anyway. Returns nil for an absent key.
+function xrr_peer_mdata_live_key(key)
+	local v = alife_storage_manager.get_state()[key]
+	if v == nil then
+		return nil
+	end
+	return encode_value(v, MAX_DEPTH)
+end
+
+-- One save_state fire for a first-time peer, whose m_data no restore has
+-- populated. Establishes the aliasing the live read above depends on; a
+-- restoring peer already pays this exact fire inside apply().
+function xrr_peer_mdata_prime()
+	SendScriptCallback("save_state", alife_storage_manager.get_state())
+end
+
+-- The capture stamp. Game time rather than wall time: it is what the reader
+-- can diff, and it flattens through the PSTOR codec as plain numbers.
+function xrr_peer_mdata_stamp(reason)
+	return {
+		at = utils_data.CTime_to_table(game.get_game_time()),
+		reason = reason or "?",
+	}
+end
+
+-- Overlay the restored manifest keys onto the live m_data, then fire every
+-- registered load_state callback against it. Returns the restored key count
+-- for the C++ log.
+function xrr_peer_mdata_apply(surrogate)
+	local m = alife_storage_manager.get_state()
+
+	local meta = surrogate[META_KEY]
+	if meta and meta.at then
+		local age = game.get_game_time():diffSec(utils_data.CTime_from_table(meta.at))
+		printf("[xrRazom][PeerMData] blob captured '%s', game-age %ss",
+			tostring(meta.reason), tostring(math.floor(age)))
+	end
+
+	-- Fire save_state first — this is not redundant, it is what makes the
+	-- load fire safe. Vanilla only ever runs load_state against an m_data that
+	-- save_state has just filled, so a callback is entitled to assign straight
+	-- through: `tb_relations = m_data.tb_relations`
+	-- (TB_RF_Receiver_Packages.script, one of ~48 such sites across the pack).
+	-- A peer's m_data is a fresh skeleton that no save ever populated, so
+	-- firing load_state alone does not leave a non-manifest mod at its default
+	-- — it nils the live state the mod is holding, and the next consumer
+	-- indexes nil. Harvesting into m_data first restores the invariant: every
+	-- mod reads back exactly what it just wrote, and only the manifest keys
+	-- below are replaced with the host's copy.
+	SendScriptCallback("save_state", m)
+
+	local n = 0
+	for _, key in ipairs(manifest) do
+		local v = surrogate[key]
+		if v ~= nil then
+			m[key] = decode_value(v, MAX_DEPTH)
+			n = n + 1
+		end
+	end
+	SendScriptCallback("load_state", m)
+	return n
+end
+
+_G.xrr_peer_mdata_collect  = xrr_peer_mdata_collect
+_G.xrr_peer_mdata_apply    = xrr_peer_mdata_apply
+_G.xrr_peer_mdata_manifest = xrr_peer_mdata_manifest
+_G.xrr_peer_mdata_live_key = xrr_peer_mdata_live_key
+_G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
+_G.xrr_peer_mdata_stamp    = xrr_peer_mdata_stamp

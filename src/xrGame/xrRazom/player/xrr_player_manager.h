@@ -3,6 +3,8 @@
 #include <steam/steamnetworkingtypes.h>
 
 struct lua_State;
+struct PeerPlayerData;
+class XrrNetManager;
 
 // Per-player state and targeted in-session sync.
 // Exposed to Lua via the XrrPlayers() facade.
@@ -47,3 +49,10 @@ private:
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;  // netids that already received join bundle
 };
+
+// Shared host-side scaffold of a peer-authored report handler: conn → netid →
+// nickname → PeerPlayerData. Returns nullptr when the sender is unknown OR has
+// no PeerDb record; out_netid (optional) is 0 only in the unknown-sender case,
+// letting callers that also need the netid distinguish.
+PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn,
+                                       u64* out_netid = nullptr);

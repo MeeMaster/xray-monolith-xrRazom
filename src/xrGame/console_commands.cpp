@@ -2651,6 +2651,10 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
 	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
 
+	// xrRazom: name the keys the actor-pstor ownership filter drops at join
+	// (0 = count only). See g_xrr_pstor_dump_dropped in xrr_join_sync.cpp.
+	CMD4(CCC_Integer, "xrr_pstor_dump_dropped", &g_xrr_pstor_dump_dropped, 0, 1);
+
 	// xrRazom: the 16 player-facing settings, edited through Options → xrRazom
 	// (modxml_xrr_options.script) and persisted in user.ltx. Defaults live in the
 	// variable initialisers — see xrRazom/core/xrr_settings.h. Bools are masks,

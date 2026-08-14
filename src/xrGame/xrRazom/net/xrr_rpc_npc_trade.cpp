@@ -286,8 +286,9 @@ static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnectio
 // pstor-based dialog preconditions — wounded_state (wound manager), victim_
 // surrender, arbitrary mod save_var flags — are blind there. Snapshotting the
 // host's pstor at grant time, before the peer builds its phrase list, covers
-// the whole class with one message and no per-tick traffic. Same serializer +
-// strip list as JOIN_ACTOR_PSTOR (xrr_join_sync.cpp::actor_pstor).
+// the whole class with one message and no per-tick traffic. Different owner
+// than JOIN_ACTOR_PSTOR (an NPC's pstor, not the actor's) — shares only the
+// serializer and pstor_strip_key, whose sole remaining caller this is.
 static void write_npc_pstor_blob(lua_State* L, u32 npc_host_id, XrrWriter& w)
 {
     const size_t count_off = w.buf.size();

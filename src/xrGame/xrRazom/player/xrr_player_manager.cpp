@@ -2,10 +2,13 @@
 #include "pch_script.h"
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "xrr_peer_data.h"
 #include <algorithm>
 
 // ── Peer registry ─────────────────────────────────────────────────────────────
@@ -95,6 +98,12 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::tasks        (conn, netid, L);
     XrrJoinSync::actor_pstor  (conn, netid, L);
+    // Right after the essentials, still before the gate opens: the peer's own
+    // bucket overlays a disjoint key set, so precedence is stream order (§5.5).
+    xrr_peer_pstor_send_restore(conn, netid);
+    // The stage-2 m_data blob rides Phase A too, but the peer only stashes it
+    // here — the load_state fire waits for the world-ready point (§7).
+    xrr_peer_mdata_send_restore(conn, netid);
     XrrJoinSync::role_markers (conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
@@ -159,4 +168,15 @@ void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
+}
+
+PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
+{
+    if (out_netid) *out_netid = 0;
+    if (!mgr) return nullptr;
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
+    if (netid == 0) return nullptr;
+    if (out_netid) *out_netid = netid;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
 }

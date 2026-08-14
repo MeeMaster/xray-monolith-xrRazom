@@ -32,6 +32,7 @@
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
@@ -904,6 +905,8 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_trade_open();
         xrr_tick_restock_diffs();
         xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
+        xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
+        xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
@@ -962,6 +965,14 @@ void XrrNetManager::update(lua_State* L)
         m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
+
+    // Stage 2 m_data surrogate (§7): fire the stashed load_state blob at the
+    // world-ready pair described for the kill seam below — the join bulk has
+    // landed and the actor's first update has run. Firing it back in Phase A
+    // would run every mod's load_state against a half-built world. One-shot:
+    // the pending flag is consumed inside.
+    if (!m_is_host && game_live && !m_pending_world_sync)
+        xrr_peer_mdata_fire_if_ready(this, L);
 
     // Join-into-death kill seam. The peer rejoined after dying, so the host's
     // stored health was 0; xrr_override_actor_level spawned the actor ALIVE at
@@ -1550,6 +1561,14 @@ void XrrNetManager::end_session()
     // locally-initiated disconnects.
     drain_lost_connection();
 
+    // Peer: final own-pstor delta while the link may still be up (clean leave).
+    // On a lost link the send is a harmless no-op; a crash loses ≤5 s (§5.3).
+    xrr_peer_pstor_flush(this, m_L, "session end");
+    // The m_data surrogate's last full harvest (§7): the registry fire runs at
+    // boundaries only — between them the fire-free rotation keeps the host's
+    // blob current. Last chance, so a skipped one is an error.
+    xrr_peer_mdata_send(this, m_L, "session end", true /* final boundary */);
+
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.
     xrr::idspace::dump_mint_stats("session end");
@@ -1603,7 +1622,14 @@ void XrrNetManager::end_session()
     }
     else
     {
-        m_client.disconnect();
+        // Linger, for the same reason the host's close above does: the pstor
+        // flush and the m_data harvest were queued microseconds ago on this
+        // thread and the poll thread has not flushed them yet. Closing without
+        // it discards them, and whether the data survived came down to whether
+        // RunCallbacks happened to run in between. Nothing tears the client
+        // transport down here (the poll group is host-only), so the poll thread
+        // flushes the lingering connection during the level unload that follows.
+        m_client.disconnect(/*linger*/ true);
     }
 
     // Destroy poll group — created on start_host/start_host_lan, never torn down elsewhere.
@@ -1692,6 +1718,8 @@ void XrrNetManager::end_session()
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
+    xrr_peer_pstor_reset();        // disarm reporter + drop diff baseline
+    disarm_peerdb_keep_live_on_next_load();   // an aborted transition can't outlive the session
     xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
     xrr_wounded_render_destroy();
 

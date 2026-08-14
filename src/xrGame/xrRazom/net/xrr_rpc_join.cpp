@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
@@ -152,36 +153,19 @@ static void handle_info_portion_disabled(XrrReader& rd, lua_State* L,
         Msg("[xrRazom] InfoPortionDisable: applied %u/%u", r.first, r.second);
 }
 
-// Reads each pstor entry from the wire and calls save_var(db.actor, key, value).
+// Reads each pstor entry from the wire and applies it via the merge-aware
+// helper: task-id tables merge field-wise (peer's own fields survive),
+// everything else lands as save_var(db.actor, key, value).
 static void handle_join_actor_pstor(XrrReader& rd, lua_State* L)
 {
-    lua_getglobal(L, "save_var");
-    const bool has_save_var = lua_isfunction(L, -1);
-    if (!has_save_var) { lua_pop(L, 1); return; }
-    lua_getglobal(L, "db");
-    lua_getfield(L, -1, "actor");
-    lua_remove(L, -2);                  // stack: save_var, db.actor
-    const bool has_actor = !lua_isnil(L, -1);
-
     const u16 count = rd.r_u16();
     u16 applied = 0;
-    for (u16 i = 0; i < count; ++i)
+    for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView key = rd.r_str();
-        pstor_read_value(rd, L);        // pushes value
-
-        if (has_actor && !lua_isnil(L, -1))
-        {
-            lua_pushvalue(L, -3);       // save_var
-            lua_pushvalue(L, -3);       // db.actor
-            lua_pushlstring(L, key.ptr, key.len);
-            lua_pushvalue(L, -4);       // value copy
-            if (xrr_lua_pcall(L, 3, 0, nullptr))
-                ++applied;
-        }
-        lua_pop(L, 1);                  // value
+        if (xrr_pstor_apply_host_value(L, key.ptr, key.len, rd))
+            ++applied;
     }
-    lua_pop(L, 2);                      // save_var, db.actor
     Msg("[xrRazom] JoinActorPstor: applied %u/%u entries", applied, count);
 }
 
@@ -1058,6 +1042,9 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     switch (type)
     {
     case XrrMsgType::LOAD_LEVEL:
+        // Peer: last own-pstor delta + disarm before the transition tears the
+        // VM down (§5.3 forced flush; re-armed by the rejoin's RESTORE).
+        xrr_peer_pstor_on_level_change(L);
         handle_load_level(L, rd);
         return true;
 

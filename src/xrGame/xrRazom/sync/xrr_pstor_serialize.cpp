@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_types.h"
+#include "../core/xrr_lua_call.h"   // xrr_lua_pcall (pstor_apply_actor_var)
 #include "../player/xrr_player_manager.h"
 #include <cstring>
 
@@ -23,22 +24,15 @@ void pstor_write_lua_str(XrrWriter& w, const char* s, size_t len)
 
 // ── Writer: Lua → wire ────────────────────────────────────────────────────────
 
+// NPC-pstor filter for the dialog-lock-grant snapshot (xrr_rpc_npc_trade.cpp).
+// The actor-pstor join path no longer calls this — actor keys classify through
+// the ESSENTIALS ownership allowlist (xrr_pstor_essentials.h) instead.
 bool pstor_strip_key(const char* k, size_t n)
 {
-    // Machine-local xrRazom namespace: pstor state that must NEVER replicate —
-    // the host's copy would shadow the peer's own view of the same key (the
-    // arena deposit record taught this the hard way: the synced host record
-    // made a rejoined peer restore the HOST's gear from the arena box).
+    // Machine-local xrRazom namespace: never crosses the wire.
     if (n >= 10 && std::memcmp(k, "xrr_local_", 10) == 0) return true;
 
-    // Vanilla keys that are own-actor-derived rather than quest state, so the
-    // host's copy shadows the peer's own view of itself:
-    //   grw_in_water    - footstep material; a peer that joins while the host
-    //                     stands in water takes radiation until its next step
-    //   heli_enemy_flag - per-actor heli aggro, also copied onto companions
-    //   itm_sleepbag_id - the "a bag was already issued to me" record
-    //   force_all_talk  - debug toggle; sibling of the debug_ prefix below
-    //   s_kill_count    - per-actor kill tally
+    // Own-machine-derived vanilla keys with no meaning on the receiving side.
     static const char* const LOCAL_KEYS[] = {
         "grw_in_water", "heli_enemy_flag", "itm_sleepbag_id",
         "force_all_talk", "s_kill_count",
@@ -121,6 +115,29 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
 }
 
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
+
+bool pstor_apply_actor_var(lua_State* L, const char* key, size_t klen, XrrReader& rd)
+{
+    lua_getglobal(L, "save_var");
+    lua_getglobal(L, "db");
+    if (!lua_isfunction(L, -2) || !lua_istable(L, -1))
+    {
+        lua_pop(L, 2);
+        pstor_read_value(rd, L);
+        lua_pop(L, 1);
+        return false;
+    }
+    lua_getfield(L, -1, "actor");
+    lua_remove(L, -2);                  // stack: save_var, db.actor
+    lua_pushlstring(L, key, klen);
+    pstor_read_value(rd, L);            // stack: save_var, db.actor, key, value
+    if (lua_isnil(L, -3) || lua_isnil(L, -1))
+    {
+        lua_pop(L, 4);
+        return false;
+    }
+    return xrr_lua_pcall(L, 3, 0, nullptr);
+}
 
 void pstor_read_value(XrrReader& rd, lua_State* L)
 {

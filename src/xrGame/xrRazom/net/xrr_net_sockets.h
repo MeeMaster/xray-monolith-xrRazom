@@ -42,7 +42,12 @@ public:
 
     // Lua API
     bool is_connected() const;
-    void disconnect();
+    // linger: let GNS flush queued reliable data before the connection actually
+    // closes. Required on a clean leave — anything sent in end_session (the
+    // PEER_PSTOR flush and m_data harvest) is still queued at that point and is
+    // discarded outright without it. Default off: the pre-connect cleanup wants
+    // the old handle gone immediately, not flushed.
+    void disconnect(bool linger = false);
 
     HSteamNetConnection connection() const { return m_connection.load(std::memory_order_relaxed); }
     void assign_connection(HSteamNetConnection c) { m_connection.store(c, std::memory_order_relaxed); }

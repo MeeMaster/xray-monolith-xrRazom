@@ -77,7 +77,7 @@ struct XrrReader
         p += len;
         return sv;
     }
-    void r_raw(void* dst, u16 len) {
+    void r_raw(void* dst, u32 len) {
         if (!ok || len > size_t(end - p)) { ok = false; return; }
         memcpy(dst, p, len);
         p += len;

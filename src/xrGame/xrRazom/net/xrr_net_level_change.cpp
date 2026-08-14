@@ -30,6 +30,23 @@
 #include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeCreatureActor
 #include <cmath>
 
+// One-shot, armed only by a host level transition that has peers, consumed by
+// the next on_alife_load. A transition is not a save load: the world is
+// continuous and the sidecar about to be re-read was written from THIS PeerDb
+// moments earlier, so re-reading it is a no-op by intent. In practice it is
+// lossy — a peer only begins its leave-flush and m_data harvest when LOAD_LEVEL
+// reaches it, so those reports land in the window between the autosave's
+// sidecar write and this reload, and the reload drops them. Disarmed at the
+// top of on_host_save_load (a deliberate save load always replaces PeerDb
+// wholesale) and in end_session (an aborted transition must not latch into
+// the next session's first load).
+static bool s_peerdb_keep_live_on_next_load = false;
+
+void XrrNetManager::disarm_peerdb_keep_live_on_next_load()
+{
+    s_peerdb_keep_live_on_next_load = false;
+}
+
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
 // Does NOT touch mirrors, dummy maps, or broadcast state — callers handle
@@ -436,6 +453,9 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     m_host_post_transition  = true;
     m_level_change_in_flight = true;   // drop further changer requests until live
     m_broadcast_resume_at   = 0;
+    // The peers we just told to transition are about to report their final
+    // state; keep the live PeerDb across the world reload so it survives.
+    s_peerdb_keep_live_on_next_load = true;
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
 }
@@ -456,6 +476,10 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     if (!save_name || !save_name[0])
         return;
+
+    // A deliberate save load always replaces PeerDb wholesale — a flag left
+    // armed by an in-flight level transition must not skip this load's reread.
+    disarm_peerdb_keep_live_on_next_load();
 
     // Before any early return below: a previous save-load that never reached the
     // alife-load seam must not replay its placement into this world.
@@ -692,9 +716,24 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
 void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
 {
-    m_peer_db.clear();
-    if (loaded_from_save && game_name && game_name[0])
-        m_peer_db.load(game_name);
+    const bool keep_live = s_peerdb_keep_live_on_next_load;
+    s_peerdb_keep_live_on_next_load = false;
+
+    if (keep_live)
+    {
+        // Host level transition: the live PeerDb is the sidecar plus whatever
+        // the departing peers reported in the gap, so it is a superset. Falling
+        // through to the reload here is what silently threw away every m_data
+        // harvest and every pstor leave-flush across a transition.
+        Msg("[xrRazom][PeerDb] level transition — keeping live entries "
+            "(sidecar reload skipped)");
+    }
+    else
+    {
+        m_peer_db.clear();
+        if (loaded_from_save && game_name && game_name[0])
+            m_peer_db.load(game_name);
+    }
 
     // Re-bind live connections to their sidecar entries. Peers without an
     // entry (pending joiners, SESSION_RESET targets) simply don't match —

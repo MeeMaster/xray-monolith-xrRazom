@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
+#include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
 #include <cctype>
 
 xr_string XrrPeerDb::to_lower(const xr_string& s)
@@ -280,11 +281,16 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  peer-authored key→value store, e.g. the arena gear deposit
 //                  record) appended as the LAST per-peer field; v9/v10 records
 //                  read as a strict prefix and load with an empty map.
-// load() accepts the current version and migrates v9/v10 (per-peer layout is a
+// v12 (2026-08-13): per-peer record gains the actor-pstor bucket (PEER_PSTOR —
+//                  peer-authored non-essential pstor keys as opaque PSTOR-codec
+//                  bytes) and the stage-2 mdata blob (empty until stage 2),
+//                  appended as the LAST per-peer fields; v9–v11 records read as
+//                  a strict prefix and load with empty buckets.
+// load() accepts the current version and migrates v9–v11 (per-peer layout is a
 // strict prefix — missing tail fields keep their defaults; the next save writes
 // the current version). Anything older is refused (pre-publish, no legacy saves
 // to preserve).
-static const u32 XRR_PEERS_VERSION        = 11;
+static const u32 XRR_PEERS_VERSION        = 12;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -436,6 +442,19 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_stringZ(var.first.c_str());
             w->w_stringZ(var.second.c_str());
         }
+
+        // v12: actor-pstor bucket (opaque PSTOR bytes) + stage-2 mdata blob.
+        w->w_u16(static_cast<u16>(pd.pstor.size()));
+        for (const auto& kv : pd.pstor)
+        {
+            w->w_stringZ(kv.first.c_str());
+            w->w_u16(static_cast<u16>(kv.second.size()));
+            if (!kv.second.empty())
+                w->w(kv.second.data(), static_cast<u32>(kv.second.size()));
+        }
+        w->w_u32(static_cast<u32>(pd.mdata_blob.size()));
+        if (!pd.mdata_blob.empty())
+            w->w(pd.mdata_blob.data(), static_cast<u32>(pd.mdata_blob.size()));
     }
 
     FS.w_close(w);
@@ -612,6 +631,57 @@ void XrrPeerDb::load(pcstr save_name)
                 r->r_stringZ(v);
                 pd.vars[k] = std::move(v);
             }
+        }
+
+        // v12: actor-pstor bucket + mdata blob. Older records end here.
+        // save() only ever writes capped data, so an over-cap length here means
+        // the file is corrupt/hand-edited — same caps as the wire path (handle_delta
+        // / handle_mdata in xrr_peer_pstor.cpp), stop parsing rather than trust it.
+        if (version >= 12)
+        {
+            u16 pstor_count = r->r_u16();
+            if (pstor_count > XRR_PEER_PSTOR_COUNT_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' pstor_count=%u exceeds cap, skipping rest",
+                    full_path, pstor_count);
+                FS.r_close(r);
+                return;
+            }
+            for (u16 pi = 0; pi < pstor_count; ++pi)
+            {
+                xr_string k;
+                r->r_stringZ(k);
+                if (k.size() > XRR_PEER_PSTOR_KEY_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor key %u B exceeds cap, skipping rest",
+                        full_path, static_cast<u32>(k.size()));
+                    FS.r_close(r);
+                    return;
+                }
+                u16 len = r->r_u16();
+                if (len > XRR_PEER_PSTOR_VALUE_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor value %u B exceeds cap, skipping rest",
+                        full_path, len);
+                    FS.r_close(r);
+                    return;
+                }
+                xr_vector<u8> bytes(len);
+                if (len)
+                    r->r(bytes.data(), len);
+                pd.pstor[std::move(k)] = std::move(bytes);
+            }
+            u32 mdata_len = r->r_u32();
+            if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
+                    full_path, mdata_len);
+                FS.r_close(r);
+                return;
+            }
+            pd.mdata_blob.resize(mdata_len);
+            if (mdata_len)
+                r->r(pd.mdata_blob.data(), mdata_len);
         }
 
         xr_string key = to_lower(pd.nickname);
