@@ -655,7 +655,10 @@ Coverage and hygiene:
    unconditionally, is still exposed — the save-first ordering cannot populate
    its key. Not observed.
 6. **12 manifest keys against ~83 PER_PLAYER mods.** The mechanism is finished;
-   the rest is data entry, one verified source read per key.
+   the rest is data entry, one verified source read per key. **Re-swept in §7d**
+   — the residual is smaller than "83 minus 12" suggests: a large share of the
+   survey's PER_PLAYER rows are dead writers, already covered by another sync,
+   or unreachable at the surrogate's fire point.
 7. ~~**Parked (§4.3):** move the extension table's `drx_sl_` / `drx_df_*_relations`
    seed entries into C++ — they are base Anomaly keys, not mod keys.~~ **Done
    2026-08-14**, and the emptied table was removed with them — see §4.3.
@@ -700,7 +703,8 @@ what the harvest exists to capture, so it sets the pending flag like any other.
 **Manifest v1** (12 keys, each verified against the owning mod's source):
 `skills_levels`, `drink`, `sleep`, `inspected_weapons`, `psy_table`, `head_tbl`,
 `disguise_state`, `visited_campfires`, `rax_favorite_itms`, `rax_junk_itms`,
-`snk_bas_nvg_flag`, `bolt_slot`.
+`snk_bas_nvg_flag`, `bolt_slot`. **Superseded by v2 — see §7d**, which drops
+`bolt_slot` and adds six.
 
 Every entry is a plain key string. §7a's annotation is **not** implemented:
 `soulslike` was going to be its first and only user (persisted minus its
@@ -1032,6 +1036,89 @@ Gates G9–G12, defined in the §10 table. Before any gate run: compare
 stale install is *silently tolerant* here — the stamp lives inside the blob, so an old
 exe applies everything and simply never logs a capture age; an "applied N keys" line
 with no `captured` clause is the stale-build tell.
+
+## 7d. Manifest v2 — the PEER_PERSISTENCE.md re-sweep
+
+The mod families `PEER_PERSISTENCE.md` lists as PER_PLAYER / MIXED but Stage 2 left
+uncovered were re-read at source — ~100 top-level keys across seven families, every
+proposal then put through a pass whose brief was to *disqualify* it. 34 proposals, 13
+survived, 6 shipped. Manifest is now **17 keys**: v1's 12, minus `bolt_slot`, plus six.
+
+**Removed: `bolt_slot`** (user call). `itms_manager.script` registers `save_state` only,
+and its consumer is `alife_create_item(bolt_slot, db.actor)` inside
+`actor_on_first_update` — which runs *before* the surrogate applies, so the restore never
+landed. Not merely inert: were the fire point ever moved earlier (G8), the key becomes an
+item-duplication loop re-spawning a bolt at a peer-minted alife id on every join. Its
+sibling `bolts` was rejected on the same finding.
+
+**Added (6).** Each verified against the owning mod's source, and each rejected sibling
+recorded so the exclusion is legible in the manifest comments:
+
+| Key | Mod | Why it is safe |
+| --- | --- | --- |
+| `snk_saved_hud_fov`, `snk_saved_gl_fov` | Adjustable Scope View / 3DSS | keyed by weapon **section**; `parent` is `parent_section` from system.ltx, a string on both branches |
+| `RF_freq` | RF Receiver family | lone scalar; the rest of the RF chain is spawn bookkeeping (below) |
+| `gameplay_peace_zone`, `gameplay_duty_outpost_storage_data` | Rostok / Duty Expansion | one boolean each, read only against the local actor; consumers run in live play, not at first update |
+| `perk_based_artefacts_cooldowns` | Artefacts Reinvention | closed set of five hardcoded names → threshold, campaign-absolute timebase, self-clearing |
+
+**The §7 fire-point residual is a filter, not a caveat — this is what it costs.** The apply
+is gated on `game_live` (`xrr_net_manager.cpp`), which is raised by `SetGameLoaded(true)`
+inside xrRazom's *own* `actor_on_first_update` handler (`xrr_callbacks.script`), so the
+overlay is strictly later than the whole first-update chain. Any mod that reads `m_data`
+there cannot be served by the manifest at all. That rejected four otherwise-clean keys:
+`bolts`, `npe`, `disguise_can_communicate`, and `drx_da_opened_articles`. The last is the
+shape to remember — its `load_state` is commented out of the registry, so the restore can
+never land while `save_state` still fires at every harvest and overwrites the host's stored
+copy with the current session's subset: a manifest key that *destroys* data rather than
+failing to restore it. **Screen new keys for a first-update read before anything else.**
+
+**Rejected because another xrRazom channel already covers it.** `known_recipe` — reading a
+recipe fires `actor_on_interaction` → `unlock_note`, and `XrrEncyclopediaSync` already makes
+that team-shared *and* host-persisted; the mod's own comment calls `known_recipe` a "backup
+cache" and its consumer checks the encyclopedia first. `RF_package_patch` — MCM's
+`store_in_save` does not move the value out of `axr_options.ltx`, it mirrors it *into* the
+save; the live store stays the per-machine file, which already survives on a peer, so the
+key would restore nothing and could write a boundary-stale copy over a mid-session change.
+**Check the existing sync surface before adding a key.**
+
+**Rejected as rule 6 (not top-level).** The PDA encyclopedia rows (mods 131 / 287) write
+`m_data.game_statistics.actor_articles` / `.actor_notes`. `game_statistics` is a vanilla
+top-level key whose sibling `actor_artefacts` alone runs 6–36 KB late campaign, so the
+manifest cannot name it. Moot in practice — `XrrEncyclopediaSync` covers the same state.
+
+**Rejected as world / spawn state.** The whole `tb_*` RF-package chain: `tb_relations` is a
+per-faction high-water mark of "a package has already been spawned for you", `tb_package_queue`
+is a backlog of pending `alife_create` calls, and `tb_target_item` is a peer-minted se_object
+id used destructively. Persisting them makes peer-side world spawning durable. Also
+`slht_reward_table` (a one-shot roll for a *shared* quest, gated on a bidirectionally-replicated
+info portion) and `disguise_previous_relation` (restored stale, it drives
+`game_relations.save_relation(..., nil)`, deleting `drx_df_*_relations` pstor entries).
+
+**`PEER_PERSISTENCE.md` over-counts PER_PLAYER.** Verified dead in the profile we build
+against: all seven Fair Autocomplete keys, `idtable` / `nametable`, `ftl_next_travel` (mod
+disabled in `modlist.txt`), `cb_note_given` (broken on both the write and the read side),
+`saved_lasers` (shadowed by the id-keyed variant). The survey counted mods, not live writers.
+
+**`disguise_state` shipping alone is now correct by evidence, not oversight.** Of its four
+siblings, `previous_relation` and `can_communicate` are rejected above;
+`disguise_npcs_memory` is id-keyed per NPC and unbounded; `disguise_highest_suspicion`
+survived verification but was declined — a restored value above the break point fires
+`expose_actor` within seconds of join, writing the faction matrix and reputation, for a
+number the mod zeroes at every level change anyway.
+
+**Held, not rejected: three iTheon feat keys** — `brain_game_task_data`,
+`gambling_with_life_task_data`, `vengence_amplified_task_data`. Per-player completion
+evidence for per-player tasks (`succeeded` is credited on `killer:id() == AC_ID`, so the host
+can never set it for a peer), evaluated peer-side because `xrr_patch_task_guards` host-gates
+only seven named `task_status_functor` entries and these are not among them. Blocked on one
+unverified in-game fact: whether a peer killing a **mirror** monster gets
+`monster_on_death_callback` locally with `killer:id() == AC_ID`. If not, all three are inert.
+
+**Cost.** 12 → 17 keys stretches per-key rotation freshness from 60 s to **85 s** (one key
+per 5 s tick) and the blob from ~1.3 KB toward ~2 KB, re-shipped whole on any change. Within
+the design's stated knob. If it needs tightening as the manifest grows, visiting `ceil(N/12)`
+keys per tick holds the window near 60 s for ~150 µs worst case against measured 5–51 µs
+single-key encodes — a mechanism change, deliberately not taken here.
 
 ## 7a. Id-bearing values — the rekeying trap
 

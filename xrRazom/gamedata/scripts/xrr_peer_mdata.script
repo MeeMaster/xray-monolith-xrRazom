@@ -71,8 +71,30 @@ manifest = {
 	-- BaS NVG scope toggle.
 	"snk_bas_nvg_flag",
 
-	-- Bolt slot contents (itms_manager) — a section name string.
-	"bolt_slot",
+	-- Per-weapon ADS / grenade-mode FOV overrides dialled in with the adjust
+	-- keybinds (scope_fov_mcm), keyed by weapon section. The mod's per-scope
+	-- MCM defaults are a separate store in axr_options, already per-machine —
+	-- only these runtime overrides on top of them live in m_data.
+	"snk_saved_hud_fov",
+	"snk_saved_gl_fov",
+
+	-- Radio tuning frequency (item_radio). The rest of the RF chain's keys are
+	-- bookkeeping for peer-side package spawning and stay out.
+	"RF_freq",
+
+	-- "Angered the garrison" flags, one boolean each, read only against the
+	-- local actor: gameplay_peace_zone at the Bar, gameplay_duty_outpost at
+	-- the Duty outpost.
+	"gameplay_peace_zone",
+	"gameplay_duty_outpost_storage_data",
+
+	-- Artefact perk cooldowns (perk_based_artefacts) — a closed set of five
+	-- hardcoded effect names → threshold, on a campaign-absolute timebase, so
+	-- a threshold stored last session still names the same instant. Its
+	-- siblings stay out: status_effects embeds obj:name(), and
+	-- virtual_artefacts without the effects table that expires it is a
+	-- permanent perk.
+	"perk_based_artefacts_cooldowns",
 }
 
 -- Gate G7 evidence: log the collected key list at every harvest.
