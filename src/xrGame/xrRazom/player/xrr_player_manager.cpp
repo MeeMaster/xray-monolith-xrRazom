@@ -6,7 +6,9 @@
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "xrr_peer_data.h"
 #include <algorithm>
 
 // ── Peer registry ─────────────────────────────────────────────────────────────
@@ -166,4 +168,15 @@ void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
+}
+
+PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
+{
+    if (out_netid) *out_netid = 0;
+    if (!mgr) return nullptr;
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
+    if (netid == 0) return nullptr;
+    if (out_netid) *out_netid = netid;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
 }

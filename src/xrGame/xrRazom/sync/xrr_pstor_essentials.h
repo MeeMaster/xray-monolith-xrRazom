@@ -9,6 +9,11 @@
 // Must answer identically on host and peer (§4.2). Its only input is the task
 // ltx set — a data file both machines must already share for tasks to resolve
 // at all; every other rule is compiled in.
+//
+// The cache is process-lifetime, warmed on the main thread from
+// xrr_handshake_log_identity before the GNS poll thread exists — the poll
+// thread reads sections_crc() at HELLO send, and the task ltx cannot change
+// while the process runs, so there is deliberately no reset.
 namespace XrrPstorEssentials
 {
     // True iff the key is host-owned. Lazily opens the task ltx on the first
@@ -28,6 +33,12 @@ namespace XrrPstorEssentials
     // JOIN_TASK_BULK does — a personal task never leaves its machine.
     bool is_local_task_key(const char* key, size_t len);
 
-    // Drop the session cache. Called from XrrNetManager::end_session.
-    void reset();
+    // CRC32 over the merged task-ltx section names — the id universe rule 1
+    // classifies against. Sent in HELLO (xrr_net_handshake.cpp) alongside the
+    // pSettings config fingerprint, which does not cover task_manager.ltx and
+    // its tm_*/mod_task_manager_* overlays: without this, a task-ltx-only mod
+    // mismatch passes the handshake and is_essential silently disagrees across
+    // machines. 0 when the task ltx is missing on this machine (0==0 matches
+    // a peer in the same state instead of false-flagging).
+    u32 sections_crc();
 }

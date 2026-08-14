@@ -33,7 +33,7 @@ enum class XrrMsgType : u8
     // send sequence, not by these values.
     ALIFE_ONLINE_BULK      = 0x09,  // snapshot of online stalkers/monsters on host level
     JOIN_ENTITIES_BULK     = 0x0A,  // inv boxes / corpses the host already looted
-    JOIN_ACTOR_PSTOR       = 0x0B,  // actor pstor sync (full, strip list applied)
+    JOIN_ACTOR_PSTOR       = 0x0B,  // actor pstor sync (host-owned essentials allowlist, xrr_pstor_essentials.h)
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,
     JOIN_FACTION_SPOTS     = 0x0E,  // host → joining peer: bulk friendly-squad faction-spot list

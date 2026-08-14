@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
+#include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
 #include <cctype>
 
 xr_string XrrPeerDb::to_lower(const xr_string& s)
@@ -633,20 +634,51 @@ void XrrPeerDb::load(pcstr save_name)
         }
 
         // v12: actor-pstor bucket + mdata blob. Older records end here.
+        // save() only ever writes capped data, so an over-cap length here means
+        // the file is corrupt/hand-edited — same caps as the wire path (handle_delta
+        // / handle_mdata in xrr_peer_pstor.cpp), stop parsing rather than trust it.
         if (version >= 12)
         {
             u16 pstor_count = r->r_u16();
+            if (pstor_count > XRR_PEER_PSTOR_COUNT_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' pstor_count=%u exceeds cap, skipping rest",
+                    full_path, pstor_count);
+                FS.r_close(r);
+                return;
+            }
             for (u16 pi = 0; pi < pstor_count; ++pi)
             {
                 xr_string k;
                 r->r_stringZ(k);
+                if (k.size() > XRR_PEER_PSTOR_KEY_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor key %u B exceeds cap, skipping rest",
+                        full_path, static_cast<u32>(k.size()));
+                    FS.r_close(r);
+                    return;
+                }
                 u16 len = r->r_u16();
+                if (len > XRR_PEER_PSTOR_VALUE_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor value %u B exceeds cap, skipping rest",
+                        full_path, len);
+                    FS.r_close(r);
+                    return;
+                }
                 xr_vector<u8> bytes(len);
                 if (len)
                     r->r(bytes.data(), len);
                 pd.pstor[std::move(k)] = std::move(bytes);
             }
             u32 mdata_len = r->r_u32();
+            if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
+                    full_path, mdata_len);
+                FS.r_close(r);
+                return;
+            }
             pd.mdata_blob.resize(mdata_len);
             if (mdata_len)
                 r->r(pd.mdata_blob.data(), mdata_len);

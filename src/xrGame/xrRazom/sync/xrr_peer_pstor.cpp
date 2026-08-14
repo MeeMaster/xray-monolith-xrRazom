@@ -244,6 +244,24 @@ bool snapshot_capturable(lua_State* L, ByteMap& out, u32& over_cap)
 
     const std::set<xr_string> live_tasks = live_task_ids(L);
 
+    // GC the host-provenance baseline against the same live-task registry: a
+    // repeatable task's completed instance must not poison the next one's
+    // merge with a stale "host-owned" field set (§5.3).
+    for (auto it = s_host_baseline.begin(); it != s_host_baseline.end(); )
+    {
+        const xr_string& k = it->first;
+        if (XrrPstorEssentials::is_task_id_key(k.c_str(), k.size()))
+        {
+            const size_t bl = XrrPstorEssentials::task_id_base_len(k.c_str(), k.size());
+            if (!live_tasks.count(xr_string(k.c_str(), bl)))
+            {
+                it = s_host_baseline.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
     {
@@ -316,6 +334,21 @@ void send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, size_t count_off, u16& c
     count = 0;
 }
 
+// Host side: flush one RESTORE chunk to a specific connection and re-arm the
+// writer for the next one. No-op when count == 0 — the terminator send at the
+// end of xrr_peer_pstor_send_restore is a separate, unconditional call.
+void flush_restore_chunk(HSteamNetConnection conn, XrrWriter& w, u16& count, u32& chunks)
+{
+    if (count == 0) return;
+    pstor_patch_u16(w.buf, 1, count);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
+    w.buf.clear();
+    w.w_u8(XRR_PSTOR_RESTORE);
+    w.w_u16(0);
+    count = 0;
+    ++chunks;
+}
+
 void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
 {
     ByteMap now;
@@ -366,10 +399,7 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
 
 void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    if (netid == 0) return;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
     if (!pd) return;
 
     const u16 count = rd.r_u16();
@@ -424,10 +454,7 @@ void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
 
 void handle_mdata(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    if (netid == 0) return;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
     if (!pd) return;
 
     const u32 len = rd.r_u32();
@@ -890,26 +917,10 @@ void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid)
             w.buf.insert(w.buf.end(), kv.second.begin(), kv.second.end());
             ++count; ++total;
             if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            {
-                pstor_patch_u16(w.buf, 1, count);
-                XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
-                w.buf.clear();
-                w.w_u8(XRR_PSTOR_RESTORE);
-                w.w_u16(0);
-                count = 0;
-                ++chunks;
-            }
+                flush_restore_chunk(conn, w, count, chunks);
         }
     }
-    if (count)
-    {
-        pstor_patch_u16(w.buf, 1, count);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
-        w.buf.clear();
-        w.w_u8(XRR_PSTOR_RESTORE);
-        w.w_u16(0);
-        ++chunks;
-    }
+    flush_restore_chunk(conn, w, count, chunks);
     // Terminator — always, even for an empty bucket, so the reporter arms.
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
 
@@ -996,15 +1007,19 @@ void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
     if (us > s_mdata_max_us) { s_mdata_max_us = us; s_mdata_max_key = key; }
 
     auto it = s_mdata_cache.find(key);
+    const bool had_prev = it != s_mdata_cache.end();
+    xr_vector<u8> prev_bytes;
+    if (had_prev) prev_bytes = it->second;
+
     bool changed;
     if (!live)
     {
-        changed = it != s_mdata_cache.end();
-        if (changed) s_mdata_cache.erase(it);
+        changed = had_prev;
+        if (changed) s_mdata_cache.erase(key);
     }
     else
     {
-        changed = it == s_mdata_cache.end() || it->second != bytes;
+        changed = !had_prev || it->second != bytes;
         if (changed) s_mdata_cache[key] = std::move(bytes);
     }
 
@@ -1015,6 +1030,14 @@ void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
         if (ship_mdata_blob(mgr, body.buf, "tick"))
             Msg("[xrRazom][PeerMData] tick: '%s' %uus, %u B",
                 key.c_str(), us, static_cast<u32>(body.buf.size()));
+        else
+        {
+            // Ship rejected (over cap): the cache commit above got ahead of the
+            // send — roll this key back so the next visit re-diffs as changed
+            // and retries, instead of the failed send being recorded as sent.
+            if (had_prev) s_mdata_cache[key] = std::move(prev_bytes);
+            else          s_mdata_cache.erase(key);
+        }
     }
 
     if (wrapped)

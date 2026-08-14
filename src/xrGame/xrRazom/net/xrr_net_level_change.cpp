@@ -36,9 +36,16 @@
 // moments earlier, so re-reading it is a no-op by intent. In practice it is
 // lossy — a peer only begins its leave-flush and m_data harvest when LOAD_LEVEL
 // reaches it, so those reports land in the window between the autosave's
-// sidecar write and this reload, and the reload drops them. Set nowhere else,
-// so a deliberate save load still replaces PeerDb wholesale.
+// sidecar write and this reload, and the reload drops them. Disarmed at the
+// top of on_host_save_load (a deliberate save load always replaces PeerDb
+// wholesale) and in end_session (an aborted transition must not latch into
+// the next session's first load).
 static bool s_peerdb_keep_live_on_next_load = false;
+
+void XrrNetManager::disarm_peerdb_keep_live_on_next_load()
+{
+    s_peerdb_keep_live_on_next_load = false;
+}
 
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
@@ -469,6 +476,10 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
     if (!save_name || !save_name[0])
         return;
+
+    // A deliberate save load always replaces PeerDb wholesale — a flag left
+    // armed by an in-flight level transition must not skip this load's reread.
+    disarm_peerdb_keep_live_on_next_load();
 
     // Before any early return below: a previous save-load that never reached the
     // alife-load seam must not replay its placement into this world.

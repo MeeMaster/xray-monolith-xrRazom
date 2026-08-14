@@ -627,6 +627,11 @@ public:
     // source of truth; PeerDb lifetime == world lifetime (never session).
     void    on_alife_load(pcstr game_name, bool loaded_from_save);
 
+    // Disarms the level-transition "keep PeerDb live" latch (xrr_net_level_change.cpp)
+    // without waiting for the next on_alife_load to consume it. Called from
+    // on_host_save_load and end_session — see the flag's comment there.
+    void    disarm_peerdb_keep_live_on_next_load();
+
     // Peer-side: send PEER_LEVEL_REQUEST to host when the peer enters a level
     // changer. Suppresses local transition — host will respond with LOAD_LEVEL.
     void    send_peer_level_request(u16 gvid, u32 lvid,

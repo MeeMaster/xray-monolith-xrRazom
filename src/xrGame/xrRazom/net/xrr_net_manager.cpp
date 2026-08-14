@@ -32,7 +32,6 @@
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
-#include "../sync/xrr_pstor_essentials.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
@@ -1719,8 +1718,8 @@ void XrrNetManager::end_session()
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
-    XrrPstorEssentials::reset();   // task-ltx CInifile + extension-table cache
     xrr_peer_pstor_reset();        // disarm reporter + drop diff baseline
+    disarm_peerdb_keep_live_on_next_load();   // an aborted transition can't outlive the session
     xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
     xrr_wounded_render_destroy();
 

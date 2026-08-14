@@ -6,13 +6,14 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_mcm_sync.h"
+#include "../sync/xrr_pstor_essentials.h"  // XrrPstorEssentials::sections_crc
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
 #include <cstring>   // memcpy — raw spawn-header decode (world fingerprint)
 #include <algorithm> // sort — wire-received manifest order is untrusted
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 76;
+static constexpr u8 XRR_PROTOCOL_VERSION = 77;
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag
@@ -322,6 +323,7 @@ void xrr_send_hello(HSteamNetConnection conn, u64 snetid, pcstr nickname)
     w.w_u64(snetid);
     w.w_str(nickname);
     w.w_u32(xrr_local_config_fingerprint());
+    w.w_u32(XrrPstorEssentials::sections_crc());  // task-ltx view — not covered by the fingerprint above
     w.w_u32(xrr_local_spawn_fingerprint());
     xrr_write_config_manifest(w);  // ~tens of KB, once per join attempt
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO, w.buf);
@@ -332,6 +334,7 @@ void xrr_handshake_log_identity()
     Msg("[xrRazom] mod v%s, protocol %u", XRR_MOD_VERSION, XRR_PROTOCOL_VERSION);
     Msg("[xrRazom] config fingerprint: %08x (%u files in manifest)",
         xrr_local_config_fingerprint(), (u32)xrr_local_config_manifest().size());
+    XrrPstorEssentials::sections_crc();  // logs its own line
     xrr_local_spawn_fingerprint();  // logs its own line
 }
 
@@ -383,6 +386,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     u64        peer_id   = rd.r_u64();
     XrrStrView nickname  = rd.r_str();
     u32        cfg_hash  = rd.r_u32();
+    u32        task_ltx_crc = rd.r_u32();
     u32        spawn_hash = rd.r_u32();
     xr_vector<XrrCfgFileEntry> peer_manifest;
     const bool manifest_ok = xrr_read_config_manifest(rd, peer_manifest);
@@ -408,6 +412,19 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         xrr_write_config_manifest(w);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO_MODS_DIFF, w.buf);
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", true);
+        return;
+    }
+    // task_manager.ltx (+ tm_*/mod_task_manager_* overlays) isn't part of
+    // pSettings, so it's invisible to cfg_hash above — a mismatch here is still
+    // a mod mismatch from the player's perspective, so it reuses that reason
+    // string rather than minting a new locale key. See XrrPstorEssentials::
+    // sections_crc (xrr_pstor_essentials.cpp) for what's hashed.
+    const u32 host_task_crc = XrrPstorEssentials::sections_crc();
+    if (task_ltx_crc != host_task_crc)
+    {
+        Msg("[xrRazom] HELLO rejected: task-ltx mismatch (peer=%08x host=%08x)",
+            task_ltx_crc, host_task_crc);
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
         return;
     }
     // Separate rejection reason from the config mismatch: the remedy differs —

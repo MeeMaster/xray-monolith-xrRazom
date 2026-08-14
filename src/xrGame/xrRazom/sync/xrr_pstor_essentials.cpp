@@ -6,8 +6,9 @@
 namespace
 {
 
-CInifile* s_task_ini = nullptr;
-bool      s_ready    = false;
+CInifile* s_task_ini      = nullptr;
+bool      s_ready         = false;
+u32       s_sections_crc  = 0;
 
 bool ends_with(const char* k, size_t n, const char* suf, size_t suf_n)
 {
@@ -52,8 +53,23 @@ void ensure_ready()
     if (FS.exist(fname))
         s_task_ini = xr_new<CInifile>(fname, TRUE);
 
-    Msg("[xrRazom][PstorEssentials] classifier ready: task ltx %s",
-        s_task_ini ? "loaded" : "MISSING");
+    // Section names only — is_essential only ever calls section_exist, never
+    // reads a value. sections() is already sorted by name (Xr_ini.cpp
+    // InsertIntoDATA runs unconditionally at the end of every CInifile::Load,
+    // not just the root pSettings load), so hashing in that order matches
+    // across machines the same way xrr_local_config_fingerprint's walk does.
+    if (s_task_ini)
+    {
+        for (const CInifile::Sect& sect : s_task_ini->sections())
+        {
+            pcstr sn = sect.Name.c_str();
+            if (sn)
+                s_sections_crc = crc32(sn, (u32)xr_strlen(sn), s_sections_crc);
+        }
+    }
+
+    Msg("[xrRazom][PstorEssentials] classifier ready: task ltx %s (sections crc %08x)",
+        s_task_ini ? "loaded" : "MISSING", s_sections_crc);
 }
 
 // The §3 audit's named singles (essentials set v1 rule 3).
@@ -134,10 +150,10 @@ bool is_local_task_key(const char* key, size_t len)
     return b && XrrJoinSync::xrr_task_is_local(b);
 }
 
-void reset()
+u32 sections_crc()
 {
-    xr_delete(s_task_ini);
-    s_ready = false;
+    ensure_ready();
+    return s_sections_crc;
 }
 
 } // namespace XrrPstorEssentials

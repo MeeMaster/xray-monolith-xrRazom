@@ -31,23 +31,6 @@
 #include "script_engine.h"                   // ai().script_engine().lua() — expose-penalty callout
 #include "character_info.h"                  // CCharacterInfo::Community() (NPC community read)
 
-// ── Helper: resolve an inbound sender connection to its PeerDb record ────────
-// Shared host-side scaffold of every peer-authored report handler:
-// conn → netid → nickname → PeerPlayerData. Returns nullptr when the sender
-// is unknown OR has no PeerDb record; out_netid (optional) is 0 only in the
-// unknown-sender case, letting callers that also need the netid distinguish.
-static PeerPlayerData* peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn,
-                                          u64* out_netid = nullptr)
-{
-    if (out_netid) *out_netid = 0;
-    if (!mgr) return nullptr;
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
-    if (netid == 0) return nullptr;
-    if (out_netid) *out_netid = netid;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    return mgr->peer_db().find(nick.c_str());
-}
-
 // ── Host-side: snapshot / restore a proxy's relations across its lifetime ─────
 // Persisted into PeerPlayerData on release/save and re-applied on the recreated
 // proxy on spawn, so a peer's earned goodwill survives level transitions and saves.
@@ -678,7 +661,7 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
         // snapshot match. PeerDb is written ONLY here — single writer, no race with
         // the host→peer delta forward (which the peer echoes back through this path).
         u64 netid = 0;
-        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid))
+        if (PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid))
         {
             pd->rank       = rank;
             pd->reputation = rep;
@@ -744,7 +727,7 @@ void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State*
         // Report from a peer: persist the opaque blob into PeerDb (single writer,
         // same discipline as PEER_PROGRESS). Restored verbatim on the peer's next
         // spawn; the format is the Lua collector's private contract.
-        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
+        if (PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender))
             pd->stats_blob.assign(blob.ptr, blob.len);
         return;
     }
@@ -773,7 +756,7 @@ void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_St
         // Report from a peer: persist the opaque blob into PeerDb (single writer).
         // Restored verbatim on the peer's next spawn; the format is the Lua
         // collector's private contract.
-        if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
+        if (PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender))
             pd->condition_blob.assign(blob.ptr, blob.len);
         return;
     }
@@ -813,7 +796,7 @@ void xrr_handle_peer_var(XrrReader& rd, HSteamNetConnection sender)
 
     if (mgr->is_host())
     {
-        PeerPlayerData* pd = peer_data_for_conn(mgr, sender);
+        PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
         if (!pd) return;
         if (v.empty())
             pd->vars.erase(k);
@@ -895,7 +878,7 @@ void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender)
     if (!mgr || !mgr->is_host()) return;
 
     u64 netid = 0;
-    PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid);
+    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid);
     if (netid == 0) return;
 
     const xr_string bare(comm.ptr, comm.len);
@@ -931,7 +914,7 @@ void xrr_handle_peer_faction_change(XrrReader& rd, HSteamNetConnection sender)
     if (!mgr || !mgr->is_host()) return;
 
     u64 netid = 0;
-    PeerPlayerData* pd = peer_data_for_conn(mgr, sender, &netid);
+    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid);
     if (netid == 0) return;
 
     const xr_string bare(comm.ptr, comm.len);
@@ -989,7 +972,7 @@ void xrr_handle_peer_disguise_input(XrrReader& rd, HSteamNetConnection sender)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    if (PeerPlayerData* pd = peer_data_for_conn(mgr, sender))
+    if (PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender))
     {
         pd->disguise_item_factor = item_factor;
         pd->disguise_spike       = spike;

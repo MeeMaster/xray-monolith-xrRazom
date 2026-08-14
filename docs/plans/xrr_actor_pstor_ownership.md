@@ -236,6 +236,12 @@ gamedata, as the extension table did before it was removed. Not worth a wire cha
 a task-ltx divergence breaks tasks long before it breaks this classifier — but the guarantee
 should not be cited as if it existed.
 
+**Gap closed (2026-08-14).** HELLO now carries `XrrPstorEssentials::sections_crc()` — a CRC32
+over the merged task-ltx section names — right after the config fingerprint
+(`xrr_net_handshake.cpp`, proto 77). A mismatch closes the connection with the same
+`ui_xrr_mods_mismatch` reason as a config mismatch, since a diverging task database is a mod
+mismatch from the player's perspective; host-side logging keeps the two cases distinguishable.
+
 ### 4.3 Rule 4: the host-owned families — and the extension table that was removed
 
 Originally `xrr_pstor_essentials.script`: a declarative table of extra literal / prefix /
