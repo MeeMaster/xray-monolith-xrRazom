@@ -209,13 +209,18 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
 
     -- A same-stage target-id change (drift rebroadcast, squad anchor reshuffle, shadow→mirror
     -- swap) isn't a new objective but still trips check_task's pop — mute it via the
-    -- restore-silence window. Genuine stage advance / forced state pops normally.
+    -- restore-silence window. A genuine stage advance pops explicitly below instead of
+    -- through check_task's functor diff: the follow-up same-stage target broadcast (one
+    -- host tick behind every stage change) re-arms this mute before the peer's diff tick
+    -- fires, and the muted tick still consumes the diff — the news would be lost for good.
+    local stage_advanced = false
     do
         local tsk0 = tm.task_info[task_id]
         if task_state == 0 and (not tsk0 or tsk0.stage == task_stage) then
             arm_task_restore_silence(task_id)
         else
             clear_task_restore_silence(task_id)
+            stage_advanced = task_state == 0 and tsk0 ~= nil and tsk0.stage ~= task_stage
         end
     end
 
@@ -265,6 +270,12 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     if tsk then
         tsk.stage         = task_stage
         tsk.task_giver_id = task_giver
+        -- The same "Mission updated" news vanilla's check_task fires on its functor
+        -- diff (task_objects.script); re-arm the mute so that diff doesn't double-pop.
+        if stage_advanced and tsk.t then
+            news_manager.send_task(db.actor, "updated", tsk.t)
+            arm_task_restore_silence(task_id)
+        end
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
