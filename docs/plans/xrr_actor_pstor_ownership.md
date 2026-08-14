@@ -18,6 +18,7 @@ dropped for leave/transition-only (§7). Evidence base: `docs/gamma/PEER_PERSIST
 | 1b | Peer-own-pstor channel: PeerDb bucket, sidecar v12, `PEER_PSTOR` wire slot (0xB5), 5 s capture diff, Phase A restore, arm-on-restore | §5, §8 | G2, G3, G5 | **implemented 2026-08-13** (`44f912384`); **G2 PASSED in-game** (limb damage survived two rejoins, counts 12/12/12) |
 | 1c | Task-id merge-apply (field-wise merge + provenance baseline + lifecycle GC + own-only task capture) at all three apply sites | §6 | G4 | **implemented 2026-08-13** (`d13db4c32`) — gate pending |
 | 2 | m_data surrogate: manifest, `load_state` fire at world-ready, `save_state` harvest on leave/transition only | §7, §7b | G6, G7, G8 | **implemented 2026-08-13; G6 PASSED in-game 2026-08-14** (3rd run — both delivery defects fixed first). Uncommitted. Deviations + defect history in §7b |
+| 3 | Reliable m_data sync: fire-free periodic on the pstor reporter tick — rotation-amortized live-read (one key/tick, per-key byte caches, **no registry fire**), first-session arm fire, capture stamp, loud boundary skip | §7c | G9–G12 | **implemented + first gate run 2026-08-14**: chain 8/8 sends stored, **G10 PASSED** (200 s idle silence, 5–51 µs encodes), XP correct on rejoin. G9/G11/G12 still unexercised. Zero wire changes. Deviation + run detail in §7c |
 
 Each stage lands as its own clean commit(s); a later stage never starts while the previous
 one's gates are unverified in-game.
@@ -593,16 +594,19 @@ Two residuals, neither blocking:
 
 ### Open after Stage 2
 
-Persistence gaps (the subject of the follow-up design, §7c when it exists):
+Persistence gaps (designed away as §7c, stage 3 — the fire-free periodic):
 
-1. **Quit and crash lose everything since the last boundary.** Harvest points are
-   clean leave and transition start only. Alt-F4 and a direct in-game quit reach
-   no `end_session` at all, so nothing is harvested; a host crash loses the same
-   window. `xrr_peer_mdata_send`'s two call sites are the whole surface.
+1. **Quit and crash lose everything since the last boundary.** → **§7c.**
+   As-written this overstated: the confirmed menu quits *do* reach `end_session`
+   (the `xrr_menu.script` wraps call the synchronous `EndSession` binding,
+   `xrr_net_script.cpp:1172`). The remaining surface — Alt-F4, console and
+   script-driven `quit`, typed `disconnect`, crash — is bounded to one rotation
+   (~60 s) by the periodic; Alt-F4 fidelity beyond that is a user-severity non-goal.
 2. **The transition sidecar is one harvest stale.** The blob lands ~15 ms after
    the autosave writes the `.xrr_peers` file, so it survives in memory (the
    reload is skipped) but never enters *that* file. Loading that autosave later
-   restores pre-transition m_data.
+   restores pre-transition m_data. → **§7c**: subsumed — the sidecar written at
+   any save now carries the rotating blob, each key ≤ one rotation old.
 
 Verification gaps:
 
@@ -687,6 +691,313 @@ a later remap annotation has somewhere to start: `lastHelmetId` (a bare
 by magazine item id), and `zoomed_out_scope_draw_saved_magnifications` (keyed by
 `obj:name()`, which embeds the id). `haru_qaw` is excluded pending a look at its
 nested `tabs[i].__ids`.
+
+## 7c. Reliable m_data sync — the fire-free periodic
+
+**Status: IMPLEMENTED 2026-08-14 — uncommitted, G9–G12 pending in-game.**
+Designed and reworked the same day on user direction; the as-built deviation is recorded
+under *As built* at the end of this section.
+The first draft closed §7b's two gaps as point fixes (a `CLevel::net_Stop` session
+seam for quit coverage; a one-shot transition sidecar rewrite). User call: neither is
+the right shape. Alt-F4 fidelity is explicitly **not a target** (user-severity, their
+own call to make), and both gaps dissolve if the m_data channel is simply made
+*continuously reliable* — the structural fix, with performance as a first-class
+constraint. So §7c is now one stage: **give m_data the reliability model the pstor
+bucket already ships and G2-verified** — a diff-gated periodic on the same reporter
+tick, the same arm discipline, the same boundary flushes. One model for both
+channels; every loss window (menu quit, console/script quit, Alt-F4, peer crash, the
+transition sidecar race) collapses to a bounded refresh window — one key-rotation
+period, ≈ one minute at today's manifest — without an engine-file edit and without
+touching sidecar write timing. The engine is single-threaded and all of this is
+main-thread by necessity, so the per-tick CPU cost is bounded *by construction*
+(rotation amortization, below), not by an assumption that the manifest stays small.
+
+Zero wire changes: no new `XrrMsgType`, no new sub-action, no payload or sidecar
+format change — sub `0x02` is reused byte-for-byte.
+
+### The record, corrected
+
+§7b's open item 1 overstates the gap. The two confirmed menu quits *do* reach
+`end_session` today: `xrr_menu.script` wraps `OnMessageQuitGame` / `OnMessageQuitWin`
+(since `aa2a56d50`, re-registered per instance against the callback-registry
+value-capture trap) and calls `EndSession`, which binds **synchronously** to
+`XrrNetManager::end_session` (`xrr_net_script.cpp:1172`) — so `end_session` has three
+triggers, not two: the two pending-drain sites plus the Lua binding. The uncovered
+surface is everything that never passes a wrapped message box:
+
+- **Alt-F4 / window close** — `WM_CLOSE` defers `KERNEL:disconnect` + `KERNEL:quit`
+  (`Device_wndproc.cpp:53`); no xrRazom code runs anywhere on that path.
+- **Console `quit`** — `CCC_Quit` defers the same two events (`xr_ioc_cmd.cpp:68`);
+  this includes every *script-driven* quit (`xr_effects.script:3835` in vanilla, plus
+  whatever any of 577 GAMMA mods binds to a "quit to desktop" button).
+- **Console `disconnect` typed by hand** — `CCC_Disconnect` (`xr_ioc_cmd.cpp:433`);
+  today this abandons the session without teardown at all.
+- **Process crash** — out of reach of any in-process seam; the periodic narrows it,
+  nothing eliminates it.
+
+One soft spot on the *covered* paths, noted for the record: harvest-then-`quit`
+delivery (harvest queued, linger close, flush window = level unload + app teardown)
+has never been verified in-game. Under the periodic it stops mattering: if the final
+boundary send is lost, the host already holds a blob at most one tick older — the
+failure degrades to the crash case instead of to a session-sized rollback.
+
+### Stage 3 — the mechanism
+
+Today a peer's m_data reaches the host only at boundaries — on a long session with no
+transitions, a crash or an unwrapped quit rolls it back to join-time. §7's promise
+("a coarse periodic may be added later, sized against a real mature-save
+measurement") assumed the periodic had to fire the registry. It does not.
+
+Two leads were read out of the peer install's mod sources and verified:
+
+- **Table aliasing — adopted.** Most manifest mods do `m_data.X = X` where `X` is the
+  module's live table, mutated in place thereafter — verified for the G6 key:
+  `haru_skills.script:434` (`m_data.skills_levels = skills_levels`) and `:438`
+  (re-point on load), with in-place mutation at `:369`. From the first `save_state`
+  fire onward, `m_data` *holds the live object* — reading it needs no fire at all.
+  The counter-example is real but harmless: `grok_doom_weapons_inspect.script:74`
+  re-points its module local (`inspected_weapons = {}`) during `load_state` pruning,
+  orphaning `m_data`'s copy — that key reads stale-at-last-boundary-fire, which is
+  exactly what a boundary-only harvest ships today. Copy-class keys are never *worse*
+  under a live read, so no per-key annotation is needed and none is added.
+- **Direct `save_state` call by module name — rejected.** It cannot cover the class
+  (4 of the 11 manifest modules use `local function save_state`, unreachable by name);
+  it violates the side-effect rule (repeatedly firing handlers that act on the world —
+  tolerable once at a boundary, not on a timer); and the module-name → key table it
+  requires is per-mod knowledge in the mechanism, the outcome this design forbids.
+
+**Mechanism — rotation-amortized live read.** No `SendScriptCallback` anywhere.
+State: a per-key byte cache (`key → PSTOR value bytes`) and a rotation index. Per
+reporter tick (same arm discipline as the pstor reporter):
+
+1. Visit **one** manifest key — `alife_storage_manager.get_state()[key]` — and encode
+   just its value (same CTime walk, same depth 8) via the existing codec.
+2. `memcmp` against that key's cache entry. Unchanged → done; the tick cost was one
+   key's encode. Changed → update the cache, assemble the whole blob from the caches
+   (a memcpy concatenation — no re-encoding of the other 11 keys — plus the
+   `__xrr_meta` stamp appended at assembly time only), send sub `0x02`.
+3. Advance the index.
+
+Boundary events keep today's full harvest (registry fire + all keys) and re-seed
+every cache entry, so the rotation always resumes from a coherent snapshot; the join
+restore seeds the caches the same way. The stamp never enters the per-key caches, so
+the timestamp-defeats-the-diff trap is designed out rather than warned about — but it
+returns instantly if an implementer "simplifies" to stamping before diffing, so:
+**diff on pre-stamp bytes, always**.
+
+Per-key freshness under rotation is `manifest_count × tick` — ≈ 60 s at 12 keys on
+the 5 s tick. That is the knob: the rotation trades freshness against per-tick CPU
+linearly, and G10's numbers decide whether it can tighten (visit 2–3 keys per tick)
+or must coarsen. Even the loose end of the knob beats boundary-only by hours.
+
+**Standing-rule call-out — this routes around the fire, and here is why the measured
+quantity does not apply**: the 51–70 ms is the cost of `SendScriptCallback` across
+~180 registered `save_state` closures, dominated by per-NPC binder subscribers — cost
+scales with online-NPC count. None of that executes here. The periodic is a pure table
+walk over 12 manifest keys (~1.4 KB measured at Stage 0), the same class of work as
+the pstor snapshot the identical 5 s tick already performs over the whole actor pstor.
+No handler fires, so the side-effect rule is satisfied trivially, and the mature-save
+measurement the rule demands gates a *fire* — nothing here fires, at any cadence.
+
+**First-session gap, closed as part of stage 3**: a first-time peer (`len == 0`
+restore) arms the harvest without any fire (`xrr_peer_mdata_fire_if_ready`), so its
+`m_data` stays an unpopulated skeleton and neither aliasing nor the live read see
+anything until the first boundary. Stage 3 extends the world-ready arm to fire
+`save_state` once in
+*both* branches — restoring peers already pay this exact fire inside `apply`
+(`xrr_peer_mdata.script:167`); a first-timer now pays the same once-at-join cost,
+which populates `m_data` and establishes aliasing at the earliest possible point.
+
+Freshness after stage 3: aliasing keys crash-fresh to within one rotation (~60 s
+today, tunable); copy-class keys frozen at the last boundary fire — the
+today-baseline. Crash loss drops from "since last boundary" (hours) to "since this
+key's last rotation slot" (a minute) for the keys that matter most (XP, thirst, psy,
+disguise).
+
+### Performance — single-threaded CPU is the budget
+
+The engine is single-threaded, and every part of this must run on the main thread —
+the Lua state is untouchable from any other thread (the established `mt_Thread` race
+class), so "offload it" is not an option and the design has to bound main-thread work
+structurally instead:
+
+- **Per-tick worst case is O(largest single key), not O(manifest).** That is what the
+  rotation buys: the manifest can grow from 12 keys toward the ~83-mod horizon and the
+  per-tick cost does not grow with it — only the refresh window does (the knob). A
+  full-manifest walk every tick would have been simpler code, but its per-tick cost
+  scales with total manifest data, which is exactly the kind of creeping main-thread
+  load a single-threaded engine cannot shrug off. The costs that would actually hurt
+  are structurally absent: no `SendScriptCallback` (51–70 ms, scales with online-NPC
+  count), no Lua-side implementation (the walk is C++ via `lua_next`, allocates
+  nothing on the Lua heap — zero GC pressure), no re-encode of unchanged keys at
+  assembly (memcpy of cached bytes).
+- **The comparator already on this tick**: the pstor reporter serializes the *entire
+  capturable actor pstor* every 5 s (`snapshot_capturable`) — shipped, G2-verified,
+  no observed frame cost on GAMMA. One manifest key's encode is a fraction of that
+  established, accepted work. Expectation is still not evidence: G10 logs the per-key
+  encode µs and the largest-key outlier, and the gate passes on numbers.
+- **Escape hatches, in order**: coarsen the rotation (skip ticks); and a pathological
+  single key is caught loudly by the existing 64 KB blob cap rather than silently
+  eating the frame budget forever.
+- **Wire (the cheap axis).** A send happens only when the visited key's bytes changed
+  — with rotation, `drink`/`sleep`-style continuous decay produces roughly one ~1.4 KB
+  reliable send per rotation (~1/min per peer), noise next to the per-tick
+  `ALIFE_NPC_STATE_BULK` stream. An idle peer goes fully silent.
+- **Host, per received blob**: a length check plus a vector move — no deserialization
+  (the host never reads the bytes). Sidecar write timing untouched: disk I/O stays at
+  save creation only.
+- **Boundary fires unchanged**: join apply, leave, transition — 51–70 ms each,
+  mature-save bound still unmeasured, once per boundary, exactly where Stage 2 put
+  them. Stage 3 adds no new fire sites; the only new recurring cost is the per-key
+  encode above.
+
+### What this subsumes — and the residuals, stated honestly
+
+With the host holding a blob no key of which is older than one rotation (~60 s
+today):
+
+- **Quit, every flavour** — menu (already covered by the `EndSession` wraps, kept
+  as-is), console, script-driven, Alt-F4 — worst case loses one rotation of
+  aliasing-key state. Alt-F4 fidelity is explicitly accepted at that level (user
+  call: user-severity, not a design target). No engine seam needed.
+- **Peer crash** — same one-rotation bound. This was the real prize: hours of XP loss
+  becomes a minute.
+- **The transition sidecar race (§7b residual 2)** — the autosave's sidecar now
+  carries the rotating blob, each key ≤ one rotation old, instead of a blob one
+  *harvest boundary* old. Loading that autosave restores near-transition state. The
+  exact-instant boundary blob still lands ~15 ms after the file is written and
+  reaches disk at the next save — accepted; the point fix that closed those last
+  milliseconds was dropped as not worth its machinery (below).
+- **Host crash / quit-without-save** — unchanged bound, and deliberately so: PeerDb
+  reaches disk only at save creation, so peer durability equals world durability by
+  construction. A sidecar fresher than its save would restore peer state from a
+  future the world rolled back past — task keys for dead tasks, ids the rebuilt
+  generator reassigned: the §7a dangling-id class, fed from a file. Every host save
+  now embalms peer state at one-rotation freshness, which is as good as this bound
+  can get.
+- **Copy-class keys** (`inspected_weapons` today) stay boundary-fresh only — a live
+  read cannot see state the mod only writes inside its `save_state`. Known, harmless,
+  and not worth a mechanism.
+
+### Dropped point fixes, recorded so they don't come back
+
+The first draft of this section designed two more stages; both were dropped in the
+same-day rework and should not be re-proposed without new evidence:
+
+- **A session seam at `CLevel::net_Stop`** (end_session from the engine's disconnect
+  choke point, guarded by `Engine.Event.Peek("KERNEL:start")` + the auto-rejoin
+  flag). Sound — every level teardown funnels through `eDisconnect`
+  (`x_ray.cpp:1485`) and the reload flows all queue `KERNEL:start` behind the
+  disconnect — but its entire value was exit-boundary fidelity, and the periodic
+  bounds exit loss to one rotation (copy-class keys stay boundary-fresh either way).
+  Not worth an engine-file edit plus reload-flow guards. If exact-at-exit fidelity
+  ever matters, this is the design to revive.
+- **The transition sidecar rewrite** (arm at autosave-during-transition beside
+  `s_peerdb_keep_live_on_next_load`, one rewrite at its `on_alife_load` consumption).
+  Subsumed: it bought back ~15 ms of staleness the periodic already shrinks to a
+  tick.
+
+### Diagnosability — the capture stamp and the loud skip
+
+§7b's delivery defects each cost a full in-game run because a stale blob is
+indistinguishable from a fresh one of coincidentally similar size, and a lost harvest
+plus a working restore is a *rollback*, not merely lost persistence. Two cheap
+counters:
+
+- **The in-blob capture stamp.** `collect` appends one reserved key **after** the
+  manifest filter — `__xrr_meta = { at = <game seconds>, reason = <"session end" |
+  "level change" | "tick"> }` (the harvest call's existing `reason` string) — and
+  `apply` pops it before the overlay (it is not in the manifest, so the overlay loop
+  can never write it into `m_data`) and logs
+  `applied %u keys (captured '%s', game-age %us)`. A rollback then reads as
+  "captured 43 min ago" in the very first log examined. The key is xrRazom's own, not
+  a mod key; G7's collected-key dump will name it, and the gate's pass condition
+  excludes it explicitly. In-blob means no wire, sidecar, or protocol change. Note
+  the periodic log discipline differs from the boundary one: a per-tick send logs at
+  the same terse level as the pstor reporter's `report(tick)` line, not louder.
+- **The not-armed skip becomes visible.** `xrr_peer_mdata_send` currently returns
+  silently when disarmed (`xrr_peer_pstor.cpp:728`). At a *boundary* call that
+  silence is the §7b rollback lesson waiting to repeat — it becomes one line,
+  `[PeerMData] save skipped (%s): not armed`. The periodic path stays silent when
+  disarmed (pre-restore ticks are the normal case, not a defect).
+
+### As built
+
+The mechanism landed as designed — rotation over `xrr_peer_mdata_manifest()`, per-key
+byte caches, blob assembled by concatenation, stamp only at assembly, zero wire changes,
+no `SendScriptCallback` on any periodic path. New Lua entry points (`live_key`,
+`manifest`, `prime`, `stamp`); the rotation itself is `xrr_peer_mdata_tick` in
+`xrr_peer_pstor.cpp`, called from the same polls block as `xrr_peer_pstor_tick`.
+
+**One deviation — the rotation encodes at PSTOR depth 7, not 8.** `pstor_write_value`
+spends one recursion level on the enclosing table, so the full-blob encode
+(`MDATA_DEPTH = 8` over the collect table) leaves each key's *value* at depth 7. A
+rotation encoding single values at 8 would serialise a deeply-nested key to different
+bytes than the boundary path did, and every such key would re-send once per rotation
+forever. `MDATA_VALUE_DEPTH = MDATA_DEPTH - 1` keeps the two paths byte-comparable —
+which is the whole premise of the `memcmp` diff.
+
+Two robustness points added while implementing, neither a design change:
+
+- The boundary re-seed commits the split **whole or not at all**. A half-parsed split
+  would leave a truncated cache, and the next rotation send would ship a blob missing
+  keys — the host stores what it is sent, so that is silent data loss. On a parse
+  failure the previous cache is kept and the failure is loud.
+- The rotation is seeded on **every** arm path, including the apply's error branches.
+  An unseeded cache leaves `s_mdata_keys` empty, the tick self-gates off, and the
+  channel silently reverts to boundary-only — the exact class of silence this section
+  exists to remove.
+
+`xrr_peer_mdata_prime`'s absence is logged too: without it a first-time peer's `m_data`
+stays a skeleton and G9 fails with no other tell.
+
+### Verification
+
+**First gate run 2026-08-14 (GAMMA, host `D:\Anomaly` + peer, both exes 11:38:43).**
+Join → ~3 min of play earning Skill XP → ~3 min standing still → clean rejoin → quit.
+Zero `FATAL` / `lua_pcall_failed` on either machine; no over-cap, no split failure, no
+missing-global tag.
+
+- **Chain end to end: 8 sends, 8 stores, 7–19 ms.** Six rotation sends
+  (1172 → 1273 B) plus two boundary harvests; every one matched by
+  `[PeerPstor] Peer: mdata stored %u B`, sizes tracking exactly. The rejoin restore
+  echoed the session-end blob (1261 B), not a stale one. XP correct in-game after the
+  rejoin (user-confirmed).
+- **G10 idle silence — PASS, decisively.** Last send `12:02:25.513`, next event
+  `12:05:45.258`: **200 s, ~40 tick opportunities, 3⅓ rotations, zero sends.** The
+  field-order worry (two `encode_value` calls on an unchanged source producing
+  differently-ordered fresh tables → always-send) did not materialise.
+- **G10 numbers — PASS.** Per-key encode 5 / 5 / 16 / 21 / 24 / 51 µs, three orders of
+  magnitude under the 1 ms bar. Outstanding: the `dump_timing` per-rotation max, which
+  is the only way to see the largest *unchanged* key.
+- **No join burst — the seed works.** Armed `11:59:27.531`, first send `12:00:25.402`:
+  one full rotation of silence. `skills_levels` is manifest slot 1, visited immediately
+  at arm and emitting nothing; the send came on its second visit. Rotation period exact
+  — `skills_levels` at `12:00:25.402` / `12:01:25.436` / `12:02:25.513`.
+- **Stamp works.** `blob captured 'session end', game-age 140s`. The *first* join has no
+  capture line, because that blob (1040 B) predates the stamp — the documented
+  stale-blob tell, working on its first outing.
+- **G9 not exercised** — the rejoin was clean, so the restore came from the session-end
+  boundary blob, not a tick blob. Its precondition is proven (had the process died at
+  12:05, the host held the 12:02:25 blob); the gate still needs an actual process kill.
+  G11, G12 and G7 likewise unexercised this run.
+
+**New finding — a boundary harvest can be *poorer* than the rotation's cache.** The last
+rotation blob was 1273 B / 12 keys; the session-end collect produced 1261 B / 11
+(`applied 11 keys`, `rotation armed: 11/12`). Backing out the stamp — the `session end`
+reason string is 7 B longer than `tick` — the missing entry is exactly **19 B**, i.e.
+`1 + 2 + 14` for a 14-character key name plus a 2-byte boolean; `disguise_state` is the
+only manifest key that fits. So a mod nils its own key *inside* `save_state`, and the
+boundary fire — which the rotation deliberately never performs — demoted the stored
+blob below what the rotation had already delivered. Both paths are individually correct
+and the §7b "11 vs 12 keys" residual is the same class seen from the other side, but the
+asymmetry is new and only visible now. A `dump_keys` run names the key in one line.
+
+Gates G9–G12, defined in the §10 table. Before any gate run: compare
+`bin\AnomalyDX11AVX.exe` timestamps across installs (the stale-peer trap). Note a
+stale install is *silently tolerant* here — the stamp lives inside the blob, so an old
+exe applies everything and simply never logs a capture age; an "applied N keys" line
+with no `captured` clause is the stale-build tell.
 
 ## 7a. Id-bearing values — the rekeying trap
 
@@ -800,6 +1111,10 @@ flatten robocopies host `appdata\` onto the peer and false-passes replication te
 | G6 | **Stage 2 canonical**: Skill System XP (`m_data.skills_levels`) earned as a peer survives disconnect + rejoin | XP intact on rejoin | peer `[PeerMData] save: %u B (session end)`; host `[PeerPstor] %s: mdata stored %u B`; peer next join `[PeerMData] load: applied %u keys (%u B)` — **after** `JOIN_BULK_COMPLETE`, not during Phase A |
 | G7 | **Stage 2 boundary**: a WORLD key (e.g. `treasure_manager.caches`) never appears in the peer blob | key absent from the collected key list | `run_string xrr_peer_mdata.dump_keys = true` → peer `[PeerMData] collected: …` at each harvest |
 | G8 | **Stage 2 fire point**: a manifest mod that reads `m_data` at first update (init-once flag class, §7 residual) across disconnect + rejoin | no double-init / no default-value action before the surrogate fires — else the fire point moves to Phase A and this gate re-runs | `[PeerMData] load: applied …` timestamp vs the mod's own first-update log line |
+| G9 | **§7c crash rescue (the periodic's reason to exist)**: peer earns XP, waits ≥ one full rotation (≈ 60 s at 12 keys), peer process is killed (Task Manager, not menu); peer relaunches and rejoins | XP restored at the pre-crash value (aliasing key, `skills_levels`) — loss ≤ one rotation | peer periodic `[PeerMData] save: %u B (tick)` before the kill; host `mdata stored`; rejoin `load: applied … (captured 'tick', game-age …)`; G7 dump lists `__xrr_meta` and **nothing else** beyond the manifest |
+| G10 | **§7c performance on numbers**: a GAMMA session with the per-key timing log enabled; record encode µs per key (incl. the largest key) and the send cadence/sizes | per-key encode ≪ 1 ms with no visible frame cost (record the mature-save number when one exists, and the largest-key outlier by name); sends only when the visited key's bytes changed — an idle-at-menu peer goes silent (diff on **pre-stamp** bytes, or this gate fails as an always-send) | peer `[PeerMData] tick: '%s' %uus, %u B%s` (new, terse); gaps in the send log while the peer idles |
+| G11 | **§7c transition autosave freshness**: play ≥ 2 rotations on the source level, transition, kill the host (no further saves), relaunch, load the transition autosave; peer joins | peer m_data is within one rotation of the transition (XP earned ≥ 60 s before the transition present; the last-rotation sliver may be missing — that is the accepted bound) | on the reloaded save, peer `load: applied …` with a `tick` stamp aged ≈ the transition time, not a boundary-old one |
+| G12 | **Solo byte-identical** (extends G5 to §7c): solo play, save/load, quit | no §7c line ever appears; everything gates on the session-active + armed predicates | absence of all `[PeerMData]` tick/walk lines in a solo log |
 
 ## 11. Out of scope (unchanged from the brief)
 
