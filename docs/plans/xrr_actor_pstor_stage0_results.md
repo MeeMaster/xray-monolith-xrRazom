@@ -1,7 +1,9 @@
 # Stage 0 results — actor-pstor measurement pass
 
 Companion to `xrr_actor_pstor_ownership.md` §3a. Harness:
-`xrRazom/gamedata/scripts/xrr_dbg_pstor.script` (read-only, log-only).
+`xrRazom/gamedata/scripts/xrr_dbg_pstor.script` (read-only, log-only) — removed from the
+deployed set 2026-08-14, preserved as `docs/xrr_dbg_pstor_patch.diff`; `git apply` it to
+reproduce any measurement below.
 
 **Verdict: G0 FAILS on two criteria** (unchanged by the with-peer runs).
 Essentials v1 drops two host-owned key families (§1), and the `save_state`

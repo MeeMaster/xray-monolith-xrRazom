@@ -129,6 +129,14 @@ matched rule 1; rules 2–3 hit zero keys in either save — unexercised, not di
 Staging: see the **Stages** table at the top of the doc. Stage 1 does not start until
 Stage 0's exit criteria pass.
 
+> **The harness is no longer deployed.** `xrr_dbg_pstor.script` was removed 2026-08-14 once
+> Stage 0 closed — it hand-mirrored the C++ classifier (a second source of truth that had to be
+> re-synced by hand at every rule change) and, being `ENABLED` by default, wrapped
+> `axr_main.make_callback` and walked all of `m_data` after every host save in shipped builds.
+> It is preserved verbatim as `docs/xrr_dbg_pstor_patch.diff` — `git apply` it to bring the
+> probe back for a measurement run, exactly as `docs/attachment_tuner_patch.diff` works. Do not
+> re-implement it from scratch. Everything below describes it as it was, and still applies.
+>
 > **Stage 0 RAN 2026-08-13** — harness `xrr_dbg_pstor.script`, 4 runs (solo + with-peer,
 > Anomaly + GAMMA), full inventories and analysis in `xrr_actor_pstor_stage0_results.md`.
 > G0 outcome per criterion: (1) essentials completeness FAILED → resolved by the §2
