@@ -5,10 +5,17 @@
   A peer never saves, so vanilla never fires the `save_state` / `load_state`
   registry for it (alife_storage_manager fires both from inside the engine
   save/load path) and every mod that persists through m_data starts empty each
-  session. These two entry points fire the same registry outside that path:
+  session. collect() and apply() fire the same registry outside that path:
   C++ calls collect() at clean leave / transition start, ships the manifest
   slice to the host, and calls apply() once at the next join's world-ready
   point.
+
+  Between those boundaries the blob is kept current by a rotation that never
+  fires anything (§7c): C++ visits one manifest key per reporter tick through
+  live_key(), diffs its encoded bytes, and re-ships the blob only when they
+  changed. The registry fire costs 51–70 ms and scales with the online-NPC
+  count — banned on a timer, which is why the periodic reads m_data directly
+  instead.
 
   Both fire against the REAL m_data, exactly like vanilla. Firing into a
   scratch table would harvest nothing from the mods that ignore the callback
@@ -72,6 +79,15 @@ manifest = {
 --   run_string xrr_peer_mdata.dump_keys = true
 dump_keys = false
 
+-- Gate G10 evidence: log the slowest key of each rotation, per-key encode µs.
+--   run_string xrr_peer_mdata.dump_timing = true
+dump_timing = false
+
+-- Capture stamp, written by C++ at blob assembly and read back at apply. Not a
+-- manifest key, so the overlay loop can never leak it into m_data — a rollback
+-- then reads as "captured 43 min ago" in the first log line examined.
+local META_KEY = "__xrr_meta"
+
 -- The PSTOR codec's table recursion limit for this channel (C++ side passes
 -- the same 8). Deeper sub-tables serialise as nil, so the walk stops there too.
 local MAX_DEPTH = 8
@@ -128,7 +144,7 @@ end
 
 -- Fire every registered save_state callback, then return a table holding only
 -- the manifest keys. C++ serialises the result and ships it to the host.
-function xrr_peer_mdata_collect()
+function xrr_peer_mdata_collect(reason)
 	local m = alife_storage_manager.get_state()
 	SendScriptCallback("save_state", m)
 
@@ -140,6 +156,8 @@ function xrr_peer_mdata_collect()
 			names[#names + 1] = key
 		end
 	end
+	out[META_KEY] = xrr_peer_mdata_stamp(reason)
+	names[#names + 1] = META_KEY
 
 	if dump_keys then
 		printf("[xrRazom][PeerMData] collected: %s", table.concat(names, ", "))
@@ -147,11 +165,54 @@ function xrr_peer_mdata_collect()
 	return out
 end
 
+-- The manifest as a flat array — C++ reads it once when the rotation arms.
+function xrr_peer_mdata_manifest()
+	return manifest
+end
+
+-- One manifest key's current value, encoded exactly as collect() would encode
+-- it, straight out of the live m_data. This is the rotation's read: no
+-- save_state fire, so its cost is one key's walk and nothing scales with the
+-- online-NPC count. Most manifest mods alias their live table into m_data
+-- (haru_skills.script:434), so this sees current state; the copy-class ones
+-- read as stale-at-last-boundary, which is what a boundary-only harvest ships
+-- anyway. Returns nil for an absent key.
+function xrr_peer_mdata_live_key(key)
+	local v = alife_storage_manager.get_state()[key]
+	if v == nil then
+		return nil
+	end
+	return encode_value(v, MAX_DEPTH)
+end
+
+-- One save_state fire for a first-time peer, whose m_data no restore has
+-- populated. Establishes the aliasing the live read above depends on; a
+-- restoring peer already pays this exact fire inside apply().
+function xrr_peer_mdata_prime()
+	SendScriptCallback("save_state", alife_storage_manager.get_state())
+end
+
+-- The capture stamp. Game time rather than wall time: it is what the reader
+-- can diff, and it flattens through the PSTOR codec as plain numbers.
+function xrr_peer_mdata_stamp(reason)
+	return {
+		at = utils_data.CTime_to_table(game.get_game_time()),
+		reason = reason or "?",
+	}
+end
+
 -- Overlay the restored manifest keys onto the live m_data, then fire every
 -- registered load_state callback against it. Returns the restored key count
 -- for the C++ log.
 function xrr_peer_mdata_apply(surrogate)
 	local m = alife_storage_manager.get_state()
+
+	local meta = surrogate[META_KEY]
+	if meta and meta.at then
+		local age = game.get_game_time():diffSec(utils_data.CTime_from_table(meta.at))
+		printf("[xrRazom][PeerMData] blob captured '%s', game-age %ss",
+			tostring(meta.reason), tostring(math.floor(age)))
+	end
 
 	-- Fire save_state first — this is not redundant, it is what makes the
 	-- load fire safe. Vanilla only ever runs load_state against an m_data that
@@ -178,5 +239,9 @@ function xrr_peer_mdata_apply(surrogate)
 	return n
 end
 
-_G.xrr_peer_mdata_collect = xrr_peer_mdata_collect
-_G.xrr_peer_mdata_apply   = xrr_peer_mdata_apply
+_G.xrr_peer_mdata_collect  = xrr_peer_mdata_collect
+_G.xrr_peer_mdata_apply    = xrr_peer_mdata_apply
+_G.xrr_peer_mdata_manifest = xrr_peer_mdata_manifest
+_G.xrr_peer_mdata_live_key = xrr_peer_mdata_live_key
+_G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
+_G.xrr_peer_mdata_stamp    = xrr_peer_mdata_stamp

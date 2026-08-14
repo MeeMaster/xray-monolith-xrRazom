@@ -907,6 +907,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_restock_diffs();
         xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
         xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
+        xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
@@ -1564,9 +1565,10 @@ void XrrNetManager::end_session()
     // Peer: final own-pstor delta while the link may still be up (clean leave).
     // On a lost link the send is a harmless no-op; a crash loses ≤5 s (§5.3).
     xrr_peer_pstor_flush(this, m_L, "session end");
-    // Same cadence for the m_data surrogate (§7): leave and transition only —
-    // the save_state registry fire is far too costly to run on a timer.
-    xrr_peer_mdata_send(this, m_L, "session end");
+    // The m_data surrogate's last full harvest (§7): the registry fire runs at
+    // boundaries only — between them the fire-free rotation keeps the host's
+    // blob current. Last chance, so a skipped one is an error.
+    xrr_peer_mdata_send(this, m_L, "session end", true /* final boundary */);
 
     // Peer mint census: flush the final segment while the session state is
     // still readable. Dump before the is_session_active flags flip.
