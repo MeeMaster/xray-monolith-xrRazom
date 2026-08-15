@@ -15,10 +15,13 @@
 local _COOK_INGREDIENT_SLOTS = 2     -- item_cooking._size
 local _FIELD_DEGRADE_FACTOR  = 0.2   -- item_repair.degrade_factor
 
-local _orig_workshop_craft  = ui_workshop.UIWorkshopCraft.Craft
-local _orig_workshop_repair = ui_workshop.UIWorkshopRepair.Repair
-local _orig_cook            = item_cooking.UICook.OnCook
-local _orig_field_repair    = item_repair.UIRepair.OnRepair
+-- Bound in apply(), never at file scope. apply() runs from on_game_start, which
+-- axr_main reaches only after force-loading every script, so these hold the last
+-- link of a mod's monkey-patch chain. Binding at load time would instead capture
+-- whatever sorts ahead of `xrr_*` — and the monkey-patch convention installs from
+-- `zz*`, leaving Craft/Repair as the empty stubs their base script ships.
+local _orig_workshop_craft, _orig_workshop_repair, _orig_cook, _orig_field_repair
+local _applied
 
 -- Lift the peer's C++ alife-spawn gate so vanilla alife_create_item can spawn
 -- the result; pcall guarantees the gate is restored even on error.
@@ -64,6 +67,16 @@ end
 _G.xrr_evaluate_parts_for_capture = xrr_evaluate_parts_for_capture
 
 function apply()
+    -- Re-entry would rebind the originals to our own overrides from the previous
+    -- game start, chaining a fresh link onto every load.
+    if _applied then return end
+    _applied = true
+
+    _orig_workshop_craft  = ui_workshop.UIWorkshopCraft.Craft
+    _orig_workshop_repair = ui_workshop.UIWorkshopRepair.Repair
+    _orig_cook            = item_cooking.UICook.OnCook
+    _orig_field_repair    = item_repair.UIRepair.OnRepair
+
     -- ---- WORKSHOP CRAFT ----
     function ui_workshop.UIWorkshopCraft:Craft()
         if not self.craft_allow_r then return end
