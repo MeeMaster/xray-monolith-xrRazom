@@ -164,6 +164,29 @@ end
 -- — hence the swap.
 local AVATAR_CLSID = nil
 
+-- character_community(<peer avatar>) → the avatar's real (seeded) community.
+-- The vanilla helper answers "monster" for anything failing IsStalker, and the
+-- avatar's clsid isn't in that list — "monster" is -2000 to every faction, so
+-- vanilla/mod code reading a player's faction through the helper saw every
+-- avatar as a universal enemy (talkability, kill news, community condlists).
+-- Data-only fix: unlike a global IsStalker flip, it cannot re-route avatars
+-- into stalker-NPC code paths (corpse detection, death loot, …) — those keep
+-- their per-site judgment via the scoped swap below.
+local function patch_character_community_avatar()
+    if not AVATAR_CLSID then
+        log("[xrRazom][common] character_community avatar fix skipped: clsid.xrr_avatar not exposed")
+        return
+    end
+    local orig = character_community
+    _G.character_community = function(obj)
+        if obj and obj:clsid() == AVATAR_CLSID then
+            local c = obj:character_community()
+            if c and c ~= "" then return c end
+        end
+        return orig(obj)
+    end
+end
+
 -- Run `fn` with `_G.IsStalker` temporarily avatar-aware; pcall guarantees the
 -- global is restored even on error. Returns (ok, result_or_error).
 local function call_with_proxy_isstalker(fn, ...)
@@ -755,6 +778,7 @@ end
 
 function apply()
     AVATAR_CLSID = clsid and clsid.xrr_avatar
+    patch_character_community_avatar()
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
     patch_sr_teleport_transition_notice()

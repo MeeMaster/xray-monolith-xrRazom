@@ -232,11 +232,18 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
 static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnection sender)
 {
     CObject* npc_obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
-    if (!npc_obj) return false;
+    if (!npc_obj)
+    {
+        Msg("[xrRazom] peer talk gate: npc %u not found", npc_host_id);
+        return false;
+    }
 
     CEntityAlive* npc_ea = smart_cast<CEntityAlive*>(npc_obj);
     if (!npc_ea || !npc_ea->g_Alive())
+    {
+        Msg("[xrRazom] peer talk gate: npc %u not alive", npc_host_id);
         return false;
+    }
 
     // Per-peer hostility: resolve the requesting peer's proxy stalker and test
     // the NPC's relation to it. CAI_Stalker::tfGetRelationType routes through
@@ -254,7 +261,10 @@ static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnectio
             CObject*      proxy_obj = Level().Objects.net_Find(static_cast<u16>(proxy_hid));
             CEntityAlive* proxy_ea  = smart_cast<CEntityAlive*>(proxy_obj);
             if (proxy_ea && npc_ea->is_relation_enemy(proxy_ea))
+            {
+                Msg("[xrRazom] peer talk gate: npc %u enemy to proxy %u", npc_host_id, proxy_hid);
                 return false;
+            }
 
             // Vanilla usability, proxy-as-actor (xrr_patch_meet.script).
             // Missing function / eval error falls through to allow.
