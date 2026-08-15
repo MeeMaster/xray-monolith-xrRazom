@@ -153,6 +153,14 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
+-- Scoped by xrr_patch_workshop around the craft / cook / repair chain, where the
+-- ingredients a mod consumes may sit in a trader's or a container's inventory.
+-- Inside that window a host-owned release forwards to the host instead of being
+-- refused, so the chain's own alife_release means the same thing on both
+-- machines. Refusal stays the default: corpse loot and mod sweeps depend on it.
+local _release_forwarding = false
+_G.xrr_set_release_forwarding = function(on) _release_forwarding = on and true or false end
+
 -- Standard release that handles squads and non-squad objects.
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
@@ -180,6 +188,10 @@ _G.alife_release = function(se_obj, msg)
         -- Peer: a release the ownership gate will refuse must not first
         -- unregister a live entity from the script-side registry.
         if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+            if _release_forwarding then
+                XrrAlife():RequestEntityDespawn(se_obj.id)
+                return true
+            end
             printf("[xrRazom] alife_release refused: host-owned id=%s sec=%s parent=%s",
                    tostring(se_obj.id), tostring(se_obj:section_name()),
                    tostring(se_obj.parent_id))
