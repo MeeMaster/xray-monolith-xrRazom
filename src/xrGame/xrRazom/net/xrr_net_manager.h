@@ -459,6 +459,7 @@ public:
                             { m_pending_join.set(level, lvid, gvid, x, y, z, health); }
     void   clear_pending_join()    { m_pending_join.clear(); }
     bool   has_pending_join() const { return m_pending_join.has(); }
+    pcstr  pending_join_level() const { return m_pending_join.level.c_str(); }
     u32    pending_join_gvid() const { return m_pending_join.gvid(); }
     u32    pending_join_lvid() const { return m_pending_join.lvid(); }
     float  pending_join_x()    const { return m_pending_join.x(); }
@@ -640,8 +641,27 @@ public:
     // Host-side: handle incoming PEER_LEVEL_REQUEST by injecting M_CHANGE_LEVEL
     // into the local engine pipeline (triggers on_host_level_change naturally).
     // Returns true when the request was accepted (M_CHANGE_LEVEL injected).
+    // `requester` is the sender connection — a refusal is reported back to it
+    // alone via PEER_SCREEN_MSG.
     bool    handle_peer_level_request(u16 gvid, u32 lvid,
-                                      const Fvector& pos, const Fvector& angles);
+                                      const Fvector& pos, const Fvector& angles,
+                                      HSteamNetConnection requester);
+
+    // Host-side readiness barrier: true when some connected peer already has a
+    // character but has not reported CLIENT_READY for the current world yet.
+    // Blocks the host from starting a transition or a save load out from under
+    // it. Peers still on the faction screen (no character) never block — their
+    // join resumes against the new world on its own, and waiting on a loadout
+    // browser would hold the host hostage. Yields the first such nickname.
+    bool    any_peer_in_flight(xr_string& out_nick) const;
+
+    // Host-side: consecutive level-mismatch redirects issued to one peer from
+    // handle_client_ready, reset the moment a CLIENT_READY passes validation.
+    // Bounds the redirect so a peer that cannot reach the host's level surfaces
+    // as a log line instead of an invisible LOAD_LEVEL ping-pong.
+    u8      client_ready_redirects(u64 netid) const;
+    void    note_client_ready_redirect(u64 netid);
+    void    clear_client_ready_redirects(u64 netid);
 
     // TRANSITION_PENDING accept-time notice: host fans to every peer except
     // `originator` (Invalid = locally accepted → all peers); a peer sends up to
@@ -694,10 +714,23 @@ public:
     void    defer_client_ready(HSteamNetConnection conn, const xr_vector<u8>& raw)
             { m_deferred_client_ready.push_back(XrrRawMessage{ conn, raw }); }
 
+    // Host-side join-phase notice for the Lua OnJoinNotice tip. Queued rather
+    // than called directly because the raising paths (HELLO rejects) run where
+    // Lua may be absent or the host may still be at the menu; drained from
+    // update() once the level is live. A notice never outlives its session.
+    void    queue_join_notice(pcstr nick, pcstr stage, pcstr arg);
+
     // Peer-side: set when same-level reload requires disconnect + fresh start.
     // Checked by main_menu:Update after engine restart; triggers StartGame.
     void    set_pending_auto_rejoin(bool v)  { m_pending_auto_rejoin = v; }
-    bool    consume_pending_auto_rejoin()    { bool v = m_pending_auto_rejoin; m_pending_auto_rejoin = false; return v; }
+    bool    consume_pending_auto_rejoin()
+            {
+                bool v = m_pending_auto_rejoin;
+                m_pending_auto_rejoin = false;
+                // The menu calls StartGame the moment this returns true.
+                if (v) { arm_boot_in_flight(); arm_coop_boot_latch(); }
+                return v;
+            }
     // Non-consuming peek: handle_load_level checks this before issuing its own
     // pre-game StartGame, so a fresh LOAD_LEVEL arriving at the menu while an
     // auto-rejoin is still queued doesn't queue a second "start server".
@@ -712,6 +745,33 @@ public:
     // live (set_game_loaded(true)) and on session teardown.
     void    set_fresh_rejoin_in_flight(bool v) noexcept { m_fresh_rejoin_in_flight = v; }
     bool    fresh_rejoin_in_flight()     const noexcept { return m_fresh_rejoin_in_flight; }
+
+    // Peer: a world build issued by the join flow is between "we asked the
+    // engine for it" and "the new world is live". Spans all three boot shapes —
+    // auto-rejoin StartGame, pre-game StartGame, host-directed ChangeLevel —
+    // which is what makes it the gate for deferring a LOAD_LEVEL that lands
+    // mid-build. Neither existing flag covers that span:
+    // m_fresh_rejoin_in_flight is armed only by a save-load DETACH, and
+    // m_pending_world_sync is re-armed and cleared per LOAD_LEVEL (every
+    // reset_level_state drops it), so it reads "closed" precisely on the
+    // arriving message that must be deferred. Cleared at set_game_loaded(true)
+    // and on teardown.
+    void    arm_boot_in_flight() noexcept { m_boot_in_flight = true; }
+    bool    boot_in_flight() const noexcept { return m_boot_in_flight; }
+
+    // A LOAD_LEVEL that arrived while boot_in_flight(); replayed from update()
+    // once the world is live, where handle_load_level's in-game branches are
+    // reachable. Arrival order is preserved.
+    void    defer_load_level(HSteamNetConnection conn, const xr_vector<u8>& raw)
+            { m_deferred_load_level.push_back(XrrRawMessage{ conn, raw }); }
+    bool    has_deferred_load_level() const { return !m_deferred_load_level.empty(); }
+
+    // One-shot: a co-op REJOIN boot was issued. Consumed at the first live
+    // frame; if the session is gone by then and the actor is standing in
+    // fake_start, the boot's level override never ran and the player is in the
+    // void. Deliberately NOT cleared by end_session — a session dying mid-boot
+    // is the case this exists to catch.
+    void    arm_coop_boot_latch() noexcept { m_coop_boot_latch = true; }
 
     // Peer-side: set in connect() when a new client connection handle is
     // established. Polled by main_menu:Update to raise the "Connecting..."
@@ -813,7 +873,8 @@ public:
 
     // Host → one peer: generic screen message, composed peer-side from a kind and
     // an opaque argument (see PEER_SCREEN_MSG). kind 0 = warfare auto-capture
-    // (arg = raw smart name), kind 1 = host refused a delegated save (arg unused).
+    // (arg = raw smart name), kind 1 = host refused a delegated save (arg unused),
+    // kind 2 = host refused a transition request (arg = the still-loading nick).
     void    rpc_peer_screen_msg(u64 target_netid, u8 kind, pcstr arg);
 
     // Cosmetic sr_timer HUD mirror — host → all peers (see WORLD_HUD_TIMER).
@@ -914,6 +975,15 @@ private:
     bool                m_pending_world_sync{ false };
     // See set_fresh_rejoin_in_flight.
     bool                m_fresh_rejoin_in_flight{ false };
+    // See arm_boot_in_flight.
+    bool                m_boot_in_flight{ false };
+    // See arm_coop_boot_latch. Survives end_session on purpose.
+    bool                m_coop_boot_latch{ false };
+    // LOAD_LEVELs held across a peer world build (see defer_load_level).
+    // Cleared ONLY in end_session — explicitly NOT in reset_level_state(),
+    // which runs as part of the very boot this queue has to outlive; clearing
+    // it there would drop the message the replay exists to deliver.
+    xr_vector<XrrRawMessage> m_deferred_load_level;
     bool                m_join_bulk_received{ false };
 
     // Once-per-world-entry decision latch: consumed the first ready frame in
@@ -935,6 +1005,16 @@ private:
     // CLIENT_READY packets received while host_broadcast_settling(); replayed in
     // update() once the settle window elapses.
     xr_vector<XrrRawMessage> m_deferred_client_ready;
+    // See queue_join_notice.
+    struct PendingJoinNotice
+    {
+        xr_string nick;
+        xr_string stage;
+        xr_string arg;
+    };
+    xr_vector<PendingJoinNotice> m_pending_join_notices;
+    // See client_ready_redirects.
+    std::unordered_map<u64, u8> m_client_ready_redirects;
     // Peer-side: flips true when JOIN_PRE_COMPLETE arrives. Read via
     // is_join_complete() (which short-circuits to true for solo / host).
     // Reset to false in end_session.

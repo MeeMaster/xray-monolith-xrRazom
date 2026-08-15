@@ -512,7 +512,11 @@ enum class XrrMsgType : u8
     //            override (xrr_patch_warfare); arg = the smart's raw name.
     //   kind 1 — the host's own on_before_save_input chain refused this peer's
     //            delegated save (OnPeerQuicksaveRequest); arg unused.
+    //   kind 2 — the host refused this peer's PEER_LEVEL_REQUEST because another
+    //            player is still loading; arg = that player's nickname.
     // Payload: u8 kind, str arg.
+    // New kinds need no proto bump: the peer handler is an if/elseif chain with
+    // no else, so an older install ignores a kind it does not know.
     PEER_SCREEN_MSG       = 0x82,
 
     // PEER_CHARACTER_SELECT — peer → host (pre-game, from the faction/loadout menu).
@@ -1386,6 +1390,12 @@ enum XrrLoadKind : u8
     // the peer is already rebuilding.
     XRR_LOAD_SAVE_LOAD_DETACH = 2,
 };
+
+// Read a LOAD_LEVEL's XrrLoadKind without consuming the message. `raw` is the
+// whole frame including the leading XrrMsgType byte. False when the payload
+// ends before the kind field. Needed by the peer's boot-in-flight defer, which
+// has to route the message before any handler parses it.
+bool xrr_peek_load_level_kind(const xr_vector<u8>& raw, u8& out_kind);
 
 // REJECT reason codes (cross into Lua as plain numbers — keep in step with the
 // REJECT_REASON_STR table in xrr_net_client.script).

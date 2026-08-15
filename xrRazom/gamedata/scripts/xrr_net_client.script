@@ -1247,6 +1247,25 @@ local function OnSessionReset(reason)
     end)
 end
 
+-- The co-op rejoin boot completed into fake_start with the session already gone
+-- (C++ detects it; see arm_coop_boot_latch). There is no world to stand in, so
+-- take the same route out as OnSessionReset.
+local function OnCoopBootLost()
+    local msg = game.translate_string("ui_xrr_session_lost_during_load")
+    log("[xrRazom] OnCoopBootLost — stranded in fake_start, returning to main menu")
+
+    xrr_session_cleanup()
+    local gm = XrrNet and XrrNet()
+    if gm then gm:SetPendingError(msg) end
+    if db.actor then
+        news_manager.send_tip(db.actor, msg, nil, "nano", 10000)
+    end
+    CreateTimeEvent(0, "xrr_coop_boot_lost_kick", 0, function()
+        exec_console_cmd("disconnect")
+        return true
+    end)
+end
+
 local function OnSessionLost(reason)
     log("[xrRazom] OnSessionLost — connection to host dropped"
         .. (reason and reason ~= "" and (": " .. reason) or ""))
@@ -1326,6 +1345,7 @@ _G.OnJoinEntity             = OnJoinEntity
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
+_G.OnCoopBootLost            = OnCoopBootLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
@@ -1363,6 +1383,9 @@ _G.OnPeerScreenMsg = function(kind, arg)
                                             tostring(name)), 3)
     elseif kind == 1 then
         actor_menu.set_msg(1, game.translate_string("st_xrr_save_refused_by_host"), 4)
+    elseif kind == 2 then
+        actor_menu.set_msg(1, string.format(game.translate_string("st_xrr_transition_waiting"),
+                                            tostring(arg)), 4)
     end
 end
 

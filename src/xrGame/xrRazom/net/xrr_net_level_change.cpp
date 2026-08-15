@@ -92,6 +92,19 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
     }
     mgr->set_host_directed_level_change(false);
 
+    // Readiness barrier: never pull the world out from under a peer that is
+    // still loading into the current one. Refused, not queued — the host walks
+    // into the changer again once the peer reports in. A scripted change_level_now
+    // refused here is dropped, hence the loud line.
+    xr_string waiting_nick;
+    if (mgr->is_host() && mgr->is_session_active() && mgr->any_peer_in_flight(waiting_nick))
+    {
+        Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
+            waiting_nick.c_str());
+        mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+        return true;
+    }
+
     // Co-op suppresses pause (CGamePersistent::CanBePaused), so a REMOTE-
     // initiated transition can land while a dialog is still shown here — the
     // level-changer confirm, inventory, etc. Vanilla never unloads with a live
@@ -461,6 +474,28 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 }
 
 // ── Host in-game save load ──────────────────────────────────────────────────
+// Engine bridge: readiness barrier in front of the save-load seam below
+// (M_LOAD_GAME / M_RELOAD_GAME — menu dialog, quickload, death-screen load, and
+// a peer's delegated death-screen load, which funnels through the same seam).
+// Returns false with no side effect outside a live host session, so the
+// baseline single-player path is unchanged.
+
+bool xrr_block_host_save_load()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active())
+        return false;
+
+    xr_string waiting_nick;
+    if (!mgr->any_peer_in_flight(waiting_nick))
+        return false;
+
+    Msg("! [xrRazom] save load blocked — waiting for '%s' to finish loading",
+        waiting_nick.c_str());
+    mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+    return true;
+}
+
 // Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
 // processing. Loads the target save's .xrr_peers sidecar, sends LOAD_LEVEL
 // (with inventory) to peers that exist in the sidecar, sends SESSION_RESET
@@ -826,7 +861,8 @@ void XrrNetManager::send_peer_level_request(u16 gvid, u32 lvid,
 // existing on_host_level_change hook fires naturally.
 
 bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
-                                               const Fvector& pos, const Fvector& angles)
+                                               const Fvector& pos, const Fvector& angles,
+                                               HSteamNetConnection requester)
 {
     if (!m_is_host) return false;
 
@@ -839,6 +875,20 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     if (m_level_change_in_flight)
     {
         Msg("[xrRazom] PEER_LEVEL_REQUEST: level change already in flight — dropped");
+        return false;
+    }
+
+    // Same readiness barrier the host's own changer contact hits in
+    // xrr_intercept_level_change; the requester is the only one who needs to
+    // hear about it, so the refusal goes to its screen alone.
+    xr_string waiting_nick;
+    if (any_peer_in_flight(waiting_nick))
+    {
+        Msg("! [xrRazom] PEER_LEVEL_REQUEST: transition blocked — waiting for '%s' to finish loading",
+            waiting_nick.c_str());
+        const u64 requester_netid = m_players.netid_by_conn(requester);
+        if (requester_netid)
+            rpc_peer_screen_msg(requester_netid, 2, waiting_nick.c_str());
         return false;
     }
 

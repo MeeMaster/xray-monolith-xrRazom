@@ -377,6 +377,10 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: protocol version mismatch (got %u, want %u)",
             proto_ver, XRR_PROTOCOL_VERSION);
+        // Placeholder nick: the rest of the HELLO is the stale build's wire
+        // format, so the nickname cannot be parsed here — the host still wants
+        // to know somebody with the wrong version tried to join.
+        mgr.queue_join_notice("player", "reject", "ui_xrr_version_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_version_mismatch", false);
         return;
     }
@@ -398,6 +402,11 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         SteamNetworkingSockets()->CloseConnection(conn, 0, "bad hello", false);
         return;
     }
+
+    xr_string nick_str(nickname.ptr, nickname.len);
+    // Host-local notice text only — an unnamed peer still deserves a tip.
+    pcstr notice_nick = nick_str.empty() ? "player" : nick_str.c_str();
+
     if (cfg_hash != xrr_local_config_fingerprint())
     {
         Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x) — diff follows",
@@ -411,6 +420,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         XrrWriter w;
         xrr_write_config_manifest(w);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO_MODS_DIFF, w.buf);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_mods_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", true);
         return;
     }
@@ -424,6 +434,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: task-ltx mismatch (peer=%08x host=%08x)",
             task_ltx_crc, host_task_crc);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_mods_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", false);
         return;
     }
@@ -437,12 +448,12 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: world (all.spawn) mismatch (peer=%08x host=%08x)",
             spawn_hash, host_spawn);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_world_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", false);
         return;
     }
 
     XrrPlayerManager& players = *mgr.get_player_manager();
-    xr_string nick_str(nickname.ptr, nickname.len);
 
     // A peer claiming the host's own id is a cloned install: in GNS (no-Steam)
     // mode the identity lives in appdata\xrrazom_lan_id.bin, which a
@@ -452,6 +463,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     if (peer_id == mgr.get_my_snetid())
     {
         Msg("[xrRazom] HELLO rejected: peer id %llu is the host's own id (cloned install)", peer_id);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_duplicate_identity");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_duplicate_identity", false);
         return;
     }
@@ -472,7 +484,8 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
     {
         Msg("[xrRazom] HELLO rejected: session full (%d peers, max_players=%d)",
             (int)players.peers().size(), cap);
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "session full", false);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_session_full");
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_session_full", false);
         return;
     }
 
@@ -482,14 +495,16 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
         if (_stricmp(p.nickname.c_str(), nick_str.c_str()) == 0)
         {
             Msg("[xrRazom] HELLO rejected: nickname '%s' already taken", nick_str.c_str());
-            SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
+            mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_nickname_taken");
+            SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_nickname_taken", false);
             return;
         }
     }
     if (_stricmp(mgr.get_nickname(), nick_str.c_str()) == 0)
     {
         Msg("[xrRazom] HELLO rejected: nickname '%s' matches host", nick_str.c_str());
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "nickname taken", false);
+        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_nickname_taken");
+        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_nickname_taken", false);
         return;
     }
 

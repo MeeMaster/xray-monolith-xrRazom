@@ -238,7 +238,22 @@ void XrrNetManager::on_local_actor_net_spawned()
     m_host_auto_attempted = false;
 
     if (!m_client.is_connected())  return;  // solo or host — nothing to send
-    if (has_pending_join())        return;  // pending level change; defer until that level fires net_Spawn
+
+    if (has_pending_join())
+    {
+        // Normally the pending target's own net_Spawn is the one that reports.
+        // The exception: we spawned in fake_start with the target still armed,
+        // which means xrr_override_actor_level never applied it (design doc
+        // §1.3). Staying silent here is what strands the peer forever — report
+        // instead and let the host's CLIENT_READY level check redirect us.
+        const bool stranded_in_fake_start =
+            g_pGameLevel
+            && 0 == xr_strcmp("fake_start", Level().name().c_str())
+            && 0 != xr_strcmp("fake_start", pending_join_level());
+        if (!stranded_in_fake_start) return;
+        Msg("! [xrRazom] actor spawned on fake_start with pending join to '%s' — "
+            "override failed, sending CLIENT_READY for redirect", pending_join_level());
+    }
 
     CActor* actor = Actor();
     if (!actor) return;

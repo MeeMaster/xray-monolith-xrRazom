@@ -328,6 +328,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
         // The rebuilt world is live — a save load's second LOAD_LEVEL (the gear
         // bundle) can no longer be mistaken for a fresh boot request.
         m_fresh_rejoin_in_flight = false;
+        m_boot_in_flight         = false;
 
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
@@ -530,6 +531,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
+        clear_client_ready_redirects(netid);
         xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease
         xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed
         xrr_trade_forget_peer(conn);            // trader-stock recipients (connection handles recycle)
@@ -701,6 +703,45 @@ void XrrNetManager::refresh_sched_peer_views()
     }
 }
 
+void XrrNetManager::queue_join_notice(pcstr nick, pcstr stage, pcstr arg)
+{
+    PendingJoinNotice n;
+    n.nick  = nick  ? nick  : "";
+    n.stage = stage ? stage : "";
+    n.arg   = arg   ? arg   : "";
+    m_pending_join_notices.push_back(std::move(n));
+}
+
+bool XrrNetManager::any_peer_in_flight(xr_string& out_nick) const
+{
+    for (const XrrPlayerManager::PeerInfo& p : m_players.peers())
+    {
+        const PeerPlayerData* pd = m_peer_db.find(p.nickname.c_str());
+        if (!pd || !pd->has_character) continue;
+        if (m_players.is_ready(p.netid)) continue;
+        out_nick = p.nickname;
+        return true;
+    }
+    return false;
+}
+
+u8 XrrNetManager::client_ready_redirects(u64 netid) const
+{
+    auto it = m_client_ready_redirects.find(netid);
+    return it == m_client_ready_redirects.end() ? u8(0) : it->second;
+}
+
+void XrrNetManager::note_client_ready_redirect(u64 netid)
+{
+    u8& n = m_client_ready_redirects[netid];
+    if (n < 0xFF) ++n;
+}
+
+void XrrNetManager::clear_client_ready_redirects(u64 netid)
+{
+    m_client_ready_redirects.erase(netid);
+}
+
 void XrrNetManager::update(lua_State* L)
 {
     // Perf probe (docs/plans/perf/70): first thing every tick. Off (default) it
@@ -838,6 +879,24 @@ void XrrNetManager::update(lua_State* L)
 
     if (game_live)
     {
+        // A co-op rejoin boot has completed. Landing in fake_start with no
+        // session means end_session ran mid-build and took pending_join with it,
+        // so the actor's level override never happened — the player is standing
+        // in the engine's placeholder level with nothing around them. fake_start
+        // is a normal transient on a vanilla new game, which is why this is
+        // gated on the latch and not on the level name.
+        if (!m_is_host && m_coop_boot_latch)
+        {
+            m_coop_boot_latch = false;
+            if (!m_client.is_connected()
+                && 0 == xr_strcmp("fake_start", Level().name().c_str()))
+            {
+                Msg("! [xrRazom] co-op rejoin boot finished in fake_start with no session — "
+                    "the session died mid-load; returning to the main menu");
+                if (L) xrr_lua_call_safe(L, "OnCoopBootLost", 0);
+            }
+        }
+
         // Host post-transition settle: replay CLIENT_READY packets that were held
         // while the freshly-loaded level placed its entities (see dispatch_typed).
         // dwTimeGlobal only advances per-frame, so this drains on a later frame
@@ -860,6 +919,48 @@ void XrrNetManager::update(lua_State* L)
                     continue;
                 }
                 m_rpc.dispatch_one(L, msg.sender, msg.data);
+            }
+        }
+
+        // Peer: LOAD_LEVELs held across the world build (see dispatch_typed).
+        // Only the newest authoritative one is replayed — every earlier entry
+        // describes a world the host has already left, and replaying the chain
+        // would walk the peer through each of them. A SAVE_LOAD wins over a
+        // later transition because it is the only kind carrying the loaded
+        // save's complete inventory; if the host has since moved on, its
+        // CLIENT_READY level check redirects us.
+        if (L && !m_deferred_load_level.empty())
+        {
+            xr_vector<XrrRawMessage> pending;
+            pending.swap(m_deferred_load_level);
+
+            size_t pick = pending.size() - 1;
+            for (size_t i = pending.size(); i-- > 0; )
+            {
+                u8 kind = XRR_LOAD_TRANSITION;
+                if (xrr_peek_load_level_kind(pending[i].data, kind)
+                    && kind == XRR_LOAD_SAVE_LOAD)
+                {
+                    pick = i;
+                    break;
+                }
+            }
+            Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
+                "%u superseded entries dropped",
+                (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
+            m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data);
+        }
+
+        if (L && !m_pending_join_notices.empty())
+        {
+            xr_vector<PendingJoinNotice> notices;
+            notices.swap(m_pending_join_notices);
+            for (const PendingJoinNotice& n : notices)
+            {
+                lua_pushstring(L, n.nick.c_str());
+                lua_pushstring(L, n.stage.c_str());
+                lua_pushstring(L, n.arg.c_str());
+                xrr_lua_call_safe(L, "OnJoinNotice", 3);
             }
         }
 
@@ -1668,6 +1769,12 @@ void XrrNetManager::end_session()
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    // A rejoin still QUEUED here never issued its boot, so there is no build for
+    // the fake_start latch to be reporting on — drop it, or the next solo new
+    // game (which legitimately passes through fake_start) reads as a lost
+    // session. A rejoin already consumed leaves the latch armed: that is the
+    // case it exists for.
+    if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
     m_pending_show_connecting = false;
     m_host_directed_level_change = false;  // host-directed transition can't outlive the session
@@ -1690,10 +1797,16 @@ void XrrNetManager::end_session()
     m_pending_world_sync    = false;
     m_join_bulk_received    = false;
     m_fresh_rejoin_in_flight = false;
+    m_boot_in_flight        = false;
     m_host_post_transition  = false;
     m_level_change_in_flight = false;
     m_broadcast_resume_at   = 0;
     m_deferred_client_ready.clear();
+    // m_coop_boot_latch is deliberately NOT reset here — end_session landing
+    // mid-boot is exactly what it reports at the first live frame.
+    m_deferred_load_level.clear();
+    m_client_ready_redirects.clear();
+    m_pending_join_notices.clear();
     clear_pending_restore();
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();

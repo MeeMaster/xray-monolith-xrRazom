@@ -413,6 +413,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                                   join_health);  // re-set
             mgr->set_host_directed_level_change(true);
             mgr->set_pending_auto_rejoin(true);
+            // The world rebuild starts as soon as the menu consumes the
+            // auto-rejoin; from here to world-ready, further LOAD_LEVELs are
+            // held rather than half-applied into the build.
+            mgr->arm_boot_in_flight();
+            mgr->arm_coop_boot_latch();
             // A DETACH is followed by the bundle on a second LOAD_LEVEL that
             // lands while we are already booting; without this it would re-enter
             // the pre-game boot branch below (consume_pending_auto_rejoin has
@@ -500,7 +505,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 xrr::worldseed::peer_apply_stashed_seed();
             }
             else if (!mgr->is_auto_rejoin_pending())
+            {
+                mgr->arm_boot_in_flight();
+                mgr->arm_coop_boot_latch();
                 try_start_game(L);
+            }
             else
                 Msg("[xrRazom] LOAD_LEVEL | pre-game boot skipped — auto-rejoin already pending");
         }
@@ -518,6 +527,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             if (change_level_issued)
             {
                 mgr->set_pending_world_sync(true);
+                // No coop-boot latch here: a ChangeLevel from a live world
+                // places the actor itself and can never end at fake_start.
+                mgr->arm_boot_in_flight();
                 Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
             }
             else
@@ -609,7 +621,7 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
 // host's current position so the peer boots straight into the session and restores
 // the inventory — the same path reconnect uses. No SHOW_START/StartGame round-trip,
 // no vanilla on_game_load new-game character setup on the peer.
-static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
+static void handle_peer_character_select(lua_State* L, XrrReader& rd)
 {
     u64        snetid  = rd.r_u64();
     XrrStrView faction = rd.r_str();
@@ -689,6 +701,14 @@ static void handle_peer_character_select(lua_State* /*L*/, XrrReader& rd)
 
     Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",
         nick.c_str(), pd.faction.c_str(), money, (u32)pd.inventory.size());
+
+    if (L)
+    {
+        lua_pushstring(L, nick.c_str());
+        lua_pushstring(L, "char");
+        lua_pushstring(L, pd.faction.c_str());
+        xrr_lua_call_safe(L, "OnJoinNotice", 3);
+    }
 }
 
 static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
@@ -847,6 +867,59 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     // the re-granted ids).
     if (mgr->get_player_manager()->is_ready(snetid))
         return;
+
+    // The reported vertices belong to whatever world the peer actually finished
+    // building. Taken at face value they place the avatar at another level's
+    // coordinates (design doc §1.2, "avatar far away") and mark a peer ready for
+    // a world it is not in. Send it back to ours instead.
+    CActor* host_actor = mgr->is_host() ? Actor() : nullptr;
+    if (host_actor && g_pGameLevel)
+    {
+        const CGameGraph::CVertex* gv =
+            (gvid < ai().game_graph().header().vertex_count())
+                ? ai().game_graph().vertex(static_cast<u16>(gvid)) : nullptr;
+        LPCSTR peer_level = gv
+            ? *ai().game_graph().header().level(gv->level_id()).name() : "<invalid gvid>";
+        LPCSTR host_level = Level().name().c_str();
+
+        if (0 != xr_strcmp(peer_level, host_level))
+        {
+            xr_string rnick = mgr->get_player_manager()->peer_nickname(snetid);
+            PeerPlayerData* rpd = mgr->peer_db().find(rnick.c_str());
+            const u8 tries = mgr->client_ready_redirects(snetid);
+            if (rpd && rpd->has_character && tries < 3)
+            {
+                mgr->note_client_ready_redirect(snetid);
+                Msg("! [xrRazom] CLIENT_READY from '%s' on level '%s' but host is on '%s' "
+                    "— redirect #%u", rnick.c_str(), peer_level, host_level, (u32)tries + 1);
+
+                const Fvector& hpos = host_actor->Position();
+                const u32 hlvid = host_actor->ai_location().level_vertex_id();
+                const u32 hgvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
+                // The redirect's LOAD_LEVEL mints this peer's lease, and the
+                // mint is bounded by the recorded frontier — without this it
+                // would fall back to the host's static watermark and hand out
+                // ids the peer's own generator already owns. The frontier this
+                // CLIENT_READY carries is valid regardless of which level it
+                // came from.
+                xrr_note_peer_frontier(snetid, frontier);
+                // No bundle, no seed: this is a cross-level ChangeLevel for the
+                // peer, so the engine carries its own inventory across and its
+                // world-seed entries survive in its transition autosave — the
+                // same arm on_host_level_change takes for a cross-level peer.
+                mgr->send_load_level(snetid, host_level, hlvid, hgvid,
+                                     hpos.x, hpos.y, hpos.z, rpd->faction.c_str(),
+                                     /*with_seed=*/false, nullptr,
+                                     XRR_LOAD_TRANSITION, rpd->health);
+                return;
+            }
+            Msg("! [xrRazom] CLIENT_READY from '%s' on level '%s' but host is on '%s' "
+                "— NOT redirecting (redirects=%u has_character=%d); handling as-is",
+                rnick.c_str(), peer_level, host_level, (u32)tries,
+                (int)(rpd && rpd->has_character));
+        }
+        mgr->clear_client_ready_redirects(snetid);
+    }
 
     // Grant the lease BEFORE the join drain so it rides the reliable FIFO
     // ahead of every Phase A/B emit — the peer's drain mints then draw the
@@ -1130,7 +1203,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
             if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
             {
-                if (mgr->handle_peer_level_request(gvid, lvid, pos, angles))
+                if (mgr->handle_peer_level_request(gvid, lvid, pos, angles, sender))
                 {
                     // Seam B: fade + input-lock the OTHER players until LOAD_LEVEL
                     // lands — the other peers plus the host itself. Fires for

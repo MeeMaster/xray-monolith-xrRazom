@@ -732,9 +732,54 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 
 // ── Inbound typed dispatch (main-thread only) ─────────────────────────────────
 
+bool xrr_peek_load_level_kind(const xr_vector<u8>& raw, u8& out_kind)
+{
+    if (raw.empty()) return false;
+    XrrReader rd(raw.data() + 1, raw.size() - 1);
+    rd.r_str();                                   // level
+    rd.r_u32(); rd.r_u32();                       // lvid, gvid
+    rd.r_f32(); rd.r_f32(); rd.r_f32();           // x, y, z
+    rd.r_str();                                   // faction
+    const u8 kind = rd.r_u8();
+    if (!rd.ok) return false;
+    out_kind = kind;
+    return true;
+}
+
 static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
 {
     if (type == XrrMsgType::HELLO) return;
+
+    // Peer world build in flight: handle_load_level's branches all assume a
+    // settled state, so a LOAD_LEVEL landing mid-build half-applies the new
+    // target into the world being built (the stranded-peer / far-away-avatar
+    // class, design doc §1.2). Hold it and replay it at world-ready, where the
+    // in-game branches are reachable.
+    if (type == XrrMsgType::LOAD_LEVEL)
+    {
+        auto* mgr = XrrNetManager::get();
+        if (mgr && !mgr->is_host() && mgr->boot_in_flight())
+        {
+            u8 kind = XRR_LOAD_TRANSITION;
+            const bool have_kind = xrr_peek_load_level_kind(raw, kind);
+            // The one message that must still run inline: the gear bundle a
+            // running fresh rejoin is already waiting for. Its handler branch
+            // exists precisely to absorb a LOAD_LEVEL mid-boot. The empty-queue
+            // clause keeps arrival order — once anything is held, so is
+            // everything after it.
+            const bool inline_ok = have_kind
+                                && kind == XRR_LOAD_SAVE_LOAD
+                                && mgr->fresh_rejoin_in_flight()
+                                && !mgr->has_deferred_load_level();
+            if (!inline_ok)
+            {
+                mgr->defer_load_level(sender, raw);
+                Msg("[xrRazom] deferring LOAD_LEVEL (boot in flight) kind=%u fresh_rejoin=%d",
+                    have_kind ? (u32)kind : 0xFFu, (int)mgr->fresh_rejoin_in_flight());
+                return;
+            }
+        }
+    }
 
     // Host post-transition settle: defer CLIENT_READY (and therefore sync_join_all
     // + EmitJoinSyncTo, which iterate Level().Objects) until the host's freshly

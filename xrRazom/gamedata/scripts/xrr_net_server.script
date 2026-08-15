@@ -9,6 +9,21 @@ local player_nicknames = {}
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
 
+-- Every join-phase tip goes through the time-event pump: give_game_news for a
+-- pre-game peer can run inside MapManager::Update iteration and crash if fired
+-- straight from RPC dispatch. The counter keeps keys unique so a second tip for
+-- the same peer is not swallowed by the still-pending first one.
+local tip_seq = 0
+local function deferred_tip(key_suffix, text, duration)
+    tip_seq = tip_seq + 1
+    CreateTimeEvent(0, "xrr_join_tip_" .. tostring(key_suffix) .. "_" .. tip_seq, 0, function()
+        if db.actor then
+            news_manager.send_tip(db.actor, text, nil, "nano", duration or 6000)
+        end
+        return true
+    end)
+end
+
 -- Returns true when the host has saved state for this peer (in-memory persistence).
 -- Returning peers skip faction select and go straight to LOAD_LEVEL.
 local function has_peer_file(peer_netid)
@@ -25,20 +40,21 @@ function OnPlayerConnected(player_netid, nickname)
 
     player_nicknames[player_netid] = nickname
 
-    -- No send_tip here: give_game_news for a pre-game peer can run inside
-    -- MapManager::Update iteration and crash. The "joined" tip fires in OnClientReady.
-
     if level.present() and level.name() ~= "fake_start" and db.actor then
         local pos = db.actor:position()
+        local nick = player_nicknames[player_netid] or ""
         if has_peer_file(player_netid) then
             -- Returning peer: has a character — skip faction UI, transition directly.
-            local nick = player_nicknames[player_netid] or ""
+            deferred_tip(tostring(player_netid) .. "_conn",
+                string.format(game.translate_string("ui_xrr_join_loading"), nick))
             local faction = XrrPlayers():GetPeerFaction(nick)
             XrrPlayers():SendLoadLevel(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
                 pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
+            deferred_tip(tostring(player_netid) .. "_conn",
+                string.format(game.translate_string("ui_xrr_join_creating"), nick))
             -- game_mode_flags: bit 0 = story_mode, bit 1 = warfare
             local flags = 0
             if not has_alife_info("story_mode_disabled") then flags = flags + 1 end
@@ -75,7 +91,8 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     local is_level_transition = player_ready[player_netid]
     player_ready[player_netid] = true
     if db.actor and not is_level_transition then
-        news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
+        deferred_tip(tostring(player_netid) .. "_joined",
+            string.format(game.translate_string("ui_xrr_join_joined"), nick))
     end
 
     XrrPlayers():EmitJoinSyncTo(player_netid)
@@ -128,11 +145,38 @@ function OnPlayerDisconnected(player_netid, nickname)
         xrr_callbacks.heli_purge_proxy_targets()
     end
     -- Proxy release is done in C++ before this callback fires (relation snapshot needs peer_nickname).
-    -- Only show tip if peer made it in-game; pre-game disconnects are silent.
-    if was_ready and db.actor then
+    if db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
-        news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
+        if was_ready then
+            deferred_tip(tostring(player_netid) .. "_left",
+                string.format(game.translate_string("ui_xrr_join_left"), name), 10000)
+        else
+            deferred_tip(tostring(player_netid) .. "_left_early",
+                string.format(game.translate_string("ui_xrr_join_left_early"), name))
+        end
     end
+end
+
+-- Join-phase notice raised from C++: faction picked (PEER_CHARACTER_SELECT),
+-- HELLO rejection (queued on the manager, drained once the level is live), and
+-- the host-side "still loading" refusal. Strings only — a netid must never
+-- cross luabind as a number.
+function OnJoinNotice(nick, stage, arg)
+    nick = tostring(nick or "")
+    local text
+    if stage == "char" then
+        text = string.format(game.translate_string("ui_xrr_join_char_picked"),
+            nick, game.translate_string(tostring(arg or "")))
+    elseif stage == "reject" then
+        -- arg is the close-reason token; free-text reasons pass through unchanged.
+        text = string.format(game.translate_string("ui_xrr_join_rejected"),
+            nick, game.translate_string(tostring(arg or "")))
+    elseif stage == "waiting" then
+        text = string.format(game.translate_string("ui_xrr_waiting_for_player"), nick)
+    else
+        return
+    end
+    deferred_tip(nick .. "_" .. tostring(stage), text)
 end
 
 -- Peer requests the host to release an alife entity it owns. Wired by
@@ -729,6 +773,7 @@ end
 _G.OnPlayerConnected        = OnPlayerConnected
 _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
+_G.OnJoinNotice             = OnJoinNotice
 _G.IsUsedStorage            = IsUsedStorage
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnEntityDespawnRequest   = OnEntityDespawnRequest

@@ -341,6 +341,10 @@ void CLevel::ClientReceive()
 						load_name = g_last_saved_game;
 					}
 
+					// xrRazom: refuse the load while a peer is still loading in.
+					if (xrr_block_host_save_load())
+						break;
+
 					if (load_name && xr_strlen(load_name))
 						xrr_on_host_save_load(load_name);
 

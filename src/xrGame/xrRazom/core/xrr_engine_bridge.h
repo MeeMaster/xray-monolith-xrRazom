@@ -1106,6 +1106,13 @@ bool xrr_should_hold_load();
 // them via SESSION_RESET if the target save has no data for that peer.
 void xrr_on_host_save_load(const char* save_name);
 
+// Readiness barrier in front of the same seam: returns true when the host must
+// refuse this save load because a peer is still loading into the current world
+// (it would strand that peer on the world the host just discarded). The host is
+// told to retry via a screen tip; nothing is queued. Always false — with no side
+// effect — outside a live host session, so the baseline path is unchanged.
+bool xrr_block_host_save_load();
+
 // Broadcast HOST_GAME_SAVED to all peers (called from CCC_ALifeSave after save).
 void xrr_broadcast_game_saved(const char* save_name);
 

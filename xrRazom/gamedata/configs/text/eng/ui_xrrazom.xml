@@ -277,4 +277,46 @@
 	<string id="st_xrr_task_no_descr">
 		<text>No description</text>
 	</string>
+
+	<!-- Staged join notifications (host) -->
+	<string id="ui_xrr_join_loading">
+		<text>%s is joining - loading in...</text>
+	</string>
+	<string id="ui_xrr_join_creating">
+		<text>%s is joining - creating a character...</text>
+	</string>
+	<string id="ui_xrr_join_char_picked">
+		<text>%s picked %s - loading in...</text>
+	</string>
+	<string id="ui_xrr_join_joined">
+		<text>%s joined the session</text>
+	</string>
+	<string id="ui_xrr_join_rejected">
+		<text>%s could not join: %s</text>
+	</string>
+	<string id="ui_xrr_join_left">
+		<text>%s left the session</text>
+	</string>
+	<string id="ui_xrr_join_left_early">
+		<text>%s disconnected while joining</text>
+	</string>
+	<string id="ui_xrr_waiting_for_player">
+		<text>Waiting for %s to finish loading</text>
+	</string>
+	<string id="ui_xrr_session_full">
+		<text>The session is full</text>
+	</string>
+	<string id="ui_xrr_nickname_taken">
+		<text>That player name is already in use in this session</text>
+	</string>
+
+	<!-- Readiness barrier: host refused a peer's transition request -->
+	<string id="st_xrr_transition_waiting">
+		<text>Transition refused - %s is still loading</text>
+	</string>
+
+	<!-- Co-op boot landed in fake_start with the session already gone -->
+	<string id="ui_xrr_session_lost_during_load">
+		<text>The session was lost while loading - returning to the main menu</text>
+	</string>
 </string_table>
