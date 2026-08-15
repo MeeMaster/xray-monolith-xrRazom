@@ -15,20 +15,18 @@
     xrr_patch_quest_drx.script           — DRX Questlines (pstor, dialogs, side effects)
 ]]
 
-local _orig_give_task    = task_manager.CRandomTask.give_task
-local _orig_check_task   = task_objects.CGeneralTask.check_task
-local _orig_gen_tasks    = axr_task_manager.generate_available_tasks
-local _orig_npc_has_task = dialogs.text_npc_has_task
-local _orig_npc_skip     = dialogs.npc_skip_task
-local _orig_talking_npc  = mob_trade.GetTalkingNpc
-local _orig_actor_has_finished     = dialogs.actor_has_finished_ordered_task
-local _orig_actor_sim_has_finished = dialogs.actor_sim_has_finished_ordered_task
-local _orig_text_task_finish       = dialogs.text_task_finish
-local _orig_text_sim_task_finish   = dialogs.text_sim_task_finish
-local _orig_npc_set_finished       = dialogs.npc_set_finished_task_complete
-local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
-local _orig_task_callback          = task_manager.task_callback
-local _orig_give_reward            = task_objects.CGeneralTask.give_reward
+-- The originals the installs wrap are captured inside apply(), not here: apply()
+-- runs from on_game_start, which axr_main reaches only after force-loading every
+-- script, so it sees the last link of a mod's patch chain. A capture at
+-- file-scope load time binds whatever sorts ahead of `xrr_*` instead, and the
+-- patch convention installs from `z*` — task_manager.task_callback would drop
+-- the wrapper Fair Autocomplete Tasks Enhanced installs.
+--
+-- _installed is defensive only. Every game start re-executes the whole script
+-- set, so this local is nil again by the time apply() runs and on_game_start
+-- cannot re-enter a live VM; it costs two lines against the transitions that
+-- have not been measured (level change, peer same-level rejoin).
+local _installed
 
 -- ═══════════════════════════════════════════════════════════════
 -- SHARED STATE
@@ -715,9 +713,28 @@ end
 function apply()
     log("[xrRazom] Patching quest scripts and task sync (full quest patch)")
 
+    -- Peer rebuilds the task-ini cache on every load; the installs below do not.
     if not XrrIsHost() and axr_task_manager.generate_cache then
         axr_task_manager.generate_cache()
     end
+
+    if _installed then return end
+    _installed = true
+
+    local _orig_give_task    = task_manager.CRandomTask.give_task
+    local _orig_check_task   = task_objects.CGeneralTask.check_task
+    local _orig_gen_tasks    = axr_task_manager.generate_available_tasks
+    local _orig_npc_has_task = dialogs.text_npc_has_task
+    local _orig_npc_skip     = dialogs.npc_skip_task
+    local _orig_talking_npc  = mob_trade.GetTalkingNpc
+    local _orig_actor_has_finished     = dialogs.actor_has_finished_ordered_task
+    local _orig_actor_sim_has_finished = dialogs.actor_sim_has_finished_ordered_task
+    local _orig_text_task_finish       = dialogs.text_task_finish
+    local _orig_text_sim_task_finish   = dialogs.text_sim_task_finish
+    local _orig_npc_set_finished       = dialogs.npc_set_finished_task_complete
+    local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
+    local _orig_task_callback          = task_manager.task_callback
+    local _orig_give_reward            = task_objects.CGeneralTask.give_reward
 
     -- (1) generate_available_tasks — host runs vanilla; peer rebuilds the working
     --     list from the host-provided full snapshot (cached in OnQuestListResponse),
