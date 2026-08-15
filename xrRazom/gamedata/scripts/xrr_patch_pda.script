@@ -27,6 +27,19 @@ local RANKING_COOLDOWN_MS = 5000
 local _ranking_got_reply = false
 local _forced_dirty = false
 
+-- Avatar rows are read through the CLIENT object (avatars are always online on
+-- the host). The avatar CSE exposes NONE of the trader/creature luabind
+-- methods — se:alive()/rank()/character_name() all resolve to nil and crash a
+-- sweep (runtime-verified) — while the client CActor exports the same
+-- character_* API db.actor uses. C++ smart_cast access to the CSE is
+-- unaffected; only Lua-side method calls are dead.
+local function avatar_entry_obj(id)
+    if not id or id == 0 then return nil end
+    local players = XrrPlayers()
+    if not (players and players:IsPlayerDummy(id)) then return nil end
+    return level.object_by_id(id)
+end
+
 -- ============================================================
 -- NPC PDA STATE (peer-side cache)
 -- ============================================================
@@ -263,6 +276,56 @@ end
 -- ============================================================
 function apply()
     -- ---- PDA RANKINGS ----
+    -- Teammates on the ranking board: vanilla calculate_rankings sweeps CSEs
+    -- and filters on IsStalker, which excludes avatars — and avatars cannot be
+    -- routed through the vanilla sweep at all (see avatar_entry_obj). Run
+    -- vanilla untouched, then insert each avatar into the visible slice by
+    -- rank; rows past the slice never render, and vanilla's forced actor slot
+    -- at size+1 is left alone.
+    local vanilla_calculate_rankings = _orig_calculate_rankings
+    _orig_calculate_rankings = function()
+        vanilla_calculate_rankings()
+        local players = XrrPlayers()
+        local n = players and players:GetPeerCount() or 0
+        if n == 0 then return end
+        local list = pda.coc_ranking_list
+        if type(list) ~= "table" then return end
+        local size = pda.get_rankings_array_size() or 100
+
+        local function rank_of(id)
+            if id == AC_ID then return db.actor and db.actor:character_rank() or 0 end
+            local av = avatar_entry_obj(id)
+            if av then return av:character_rank() or 0 end
+            local se = alife_object(id)
+            return se and se:rank() or 0
+        end
+
+        local ids = {}
+        for k = 1, size do
+            if list[k] == nil then break end
+            ids[k] = list[k]
+        end
+        for i = 1, n do
+            local cid = players:GetPeerLocalIdAt(i)
+            local obj = cid and cid > 0 and cid ~= 65535 and level.object_by_id(cid) or nil
+            if obj and obj:alive() then
+                local r = obj:character_rank() or 0
+                local pos = #ids + 1
+                for k = 1, #ids do
+                    if r > rank_of(ids[k]) then pos = k break end
+                end
+                if pos <= size then
+                    table.insert(ids, pos, cid)
+                    -- an avatar above the actor's row pushes the actor down one
+                    if pda.actor_rank_place and pos <= pda.actor_rank_place then
+                        pda.actor_rank_place = pda.actor_rank_place + 1
+                    end
+                end
+            end
+        end
+        for k = 1, size do list[k] = ids[k] end
+    end
+
     pda.calculate_rankings = function()
         if XrrIsHost() then return _orig_calculate_rankings() end
         local now = time_global()
@@ -297,8 +360,19 @@ function apply()
         return index <= _ranking_count
     end
 
+    -- Host-side avatar row: the vanilla renderers read the CSE (character_name /
+    -- community / rank / reputation), which the avatar CSE does not serve — build
+    -- those rows from the client object instead.
+    local function host_avatar_row(index)
+        return avatar_entry_obj(pda.coc_ranking_list and pda.coc_ranking_list[index])
+    end
+
     pda.coc_rankings_set_name = function(index)
-        if XrrIsHost() then return _orig_coc_set_name(index) end
+        if XrrIsHost() then
+            local av = host_avatar_row(index)
+            if av then return strformat("%s. %s", index, av:character_name()) end
+            return _orig_coc_set_name(index)
+        end
         local max_top = pda.get_rankings_array_size()
         if index == max_top + 1 then
             return strformat("%s. %s", _ranking_place, db.actor and db.actor:character_name() or "")
@@ -309,10 +383,19 @@ function apply()
     end
 
     pda.coc_rankings_set_description = function(index)
-        if XrrIsHost() then return _orig_coc_set_desc(index) end
         local max_top = pda.get_rankings_array_size()
         local e
-        if index == max_top + 1 then
+        if XrrIsHost() then
+            local av = host_avatar_row(index)
+            if not av then return _orig_coc_set_desc(index) end
+            e = {
+                rank      = av:character_rank(),
+                rank_name = ranks.get_obj_rank_name(av),
+                rep       = av:character_reputation(),
+                rep_name  = string.gsub(utils_obj.get_reputation_name(av:character_reputation()), "st_reputation_", ""),
+                comm      = av:character_community(),
+            }
+        elseif index == max_top + 1 then
             if not db.actor then return "" end
             e = {
                 rank      = db.actor:character_rank(),
@@ -342,12 +425,21 @@ function apply()
     end
 
     pda.coc_rankings_set_hint = function(index)
-        if XrrIsHost() then return _orig_coc_set_hint(index) end
+        if XrrIsHost() then
+            -- vanilla hint is avatar-safe (field reads + a nil save-state), except
+            -- the DEV_DEBUG profile_name probe — skip it wholesale for avatar rows
+            if host_avatar_row(index) then return "" end
+            return _orig_coc_set_hint(index)
+        end
         return ""
     end
 
     pda.coc_rankings_set_icon = function(index)
-        if XrrIsHost() then return _orig_coc_set_icon(index) end
+        if XrrIsHost() then
+            local av = host_avatar_row(index)
+            if av then return av:character_icon() or "ui\\ui_noise" end
+            return _orig_coc_set_icon(index)
+        end
         local max_top = pda.get_rankings_array_size()
         if index == max_top + 1 then
             return db.actor and db.actor:character_icon() or "ui\\ui_noise"
@@ -459,35 +551,58 @@ function on_ranking_request(conn, actor_rank)
     for i = 1, max_top do
         local id = list[i]
         if not id then break end
-        local se = (id == 0) and sim:actor() or sim:object(id)
-        if se then
-            local is_me = (id == 0)
+        local av = avatar_entry_obj(id)
+        if av then
             entries[#entries + 1] = {
-                name      = is_me and db.actor:character_name() or se:character_name(),
-                rank      = is_me and db.actor:character_rank() or se:rank(),
-                comm      = is_me and db.actor:character_community() or se:community(),
-                rep       = is_me and db.actor:character_reputation() or se:reputation(),
-                icon      = is_me and (db.actor:character_icon() or "ui\\ui_noise") or (se:character_icon() or "ui\\ui_noise"),
-                rank_name = is_me and ranks.get_obj_rank_name(db.actor) or ranks.get_se_obj_rank_name(se),
-                rep_name  = string.gsub(utils_obj.get_reputation_name(
-                    is_me and db.actor:character_reputation() or se:reputation()), "st_reputation_", ""),
+                name      = av:character_name(),
+                rank      = av:character_rank(),
+                comm      = av:character_community(),
+                rep       = av:character_reputation(),
+                icon      = av:character_icon() or "ui\\ui_noise",
+                rank_name = ranks.get_obj_rank_name(av),
+                rep_name  = string.gsub(utils_obj.get_reputation_name(av:character_reputation()), "st_reputation_", ""),
                 is_actor  = false,
             }
+        else
+            local se = (id == 0) and sim:actor() or sim:object(id)
+            if se then
+                local is_me = (id == 0)
+                entries[#entries + 1] = {
+                    name      = is_me and db.actor:character_name() or se:character_name(),
+                    rank      = is_me and db.actor:character_rank() or se:rank(),
+                    comm      = is_me and db.actor:character_community() or se:community(),
+                    rep       = is_me and db.actor:character_reputation() or se:reputation(),
+                    icon      = is_me and (db.actor:character_icon() or "ui\\ui_noise") or (se:character_icon() or "ui\\ui_noise"),
+                    rank_name = is_me and ranks.get_obj_rank_name(db.actor) or ranks.get_se_obj_rank_name(se),
+                    rep_name  = string.gsub(utils_obj.get_reputation_name(
+                        is_me and db.actor:character_reputation() or se:reputation()), "st_reputation_", ""),
+                    is_actor  = false,
+                }
+            end
         end
     end
 
-    -- Peer's exact place over the full stalker set (same filter as vanilla calculate_rankings),
-    -- not just the packed top slice. sim:object(i) skips the host actor, so count it explicitly;
-    -- the peer's proxy carries actor_rank, so the strict > test never counts the peer itself.
+    -- Peer's exact place over the full stalker set + avatars, not just the packed
+    -- top slice. sim:object(i) skips the host actor, so count it explicitly.
+    -- Avatars go through their client object (see avatar_entry_obj); the
+    -- requester's own avatar mirrors the peer's live rank (xrr_relation_sync),
+    -- so the strict > test never counts the peer itself.
     local place = 1
     if db.actor and db.actor:character_rank() > actor_rank then place = place + 1 end
     for i = 1, 65534 do
         local se = sim:object(i)
-        if se and IsStalker(nil, se:clsid()) and se:alive()
-           and se:community() ~= "zombied" and se:community() ~= "trader"
-           and not story_objects.story_id_by_object_id[se.id]
-           and se:rank() > actor_rank then
-            place = place + 1
+        if se then
+            local av = avatar_entry_obj(i)
+            if av then
+                if av:alive() and (av:character_rank() or 0) > actor_rank then
+                    place = place + 1
+                end
+            elseif IsStalker(nil, se:clsid()) and se:alive()
+               and se:community() ~= "zombied" and se:community() ~= "trader"
+               and not story_objects.story_id_by_object_id[se.id]
+               and se:rank() > actor_rank then
+                place = place + 1
+            end
         end
     end
 

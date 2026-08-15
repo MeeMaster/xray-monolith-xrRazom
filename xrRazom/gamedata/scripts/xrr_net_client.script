@@ -1082,60 +1082,6 @@ function on_container_ui_refresh(partner_id)
     end
 end
 
--- Host-side kill attribution stat send, fired at the eDeath instant (independent of
--- inventory, no benefit deferring). Loot + corpse broadcast happen later in
--- xrr_corpse_finalize to avoid the peer-side reconcile race. Registered as npc_on_death_callback (host only).
-function xrr_on_host_npc_death(victim, killer)
-    if not XrrIsHosted() then return end
-    if not victim then return end
-    log("[xrRazom] xrr_on_host_npc_death: victim_id=" .. tostring(victim:id())
-        .. " killer=" .. tostring(killer and killer:id()))
-
-    -- Kill attribution: send stat increment to the peer who made the kill
-    if killer and killer:alive() then
-        local players = XrrPlayers()
-        if players then
-            local killer_id = killer:id()
-            local is_host_actor = (killer_id == AC_ID)
-            local peer_netid = nil
-
-            if not is_host_actor and players:IsPlayerDummy(killer_id) then
-                peer_netid = players:PlayerDummyPeerNetid(killer_id)
-            end
-
-            if peer_netid and peer_netid ~= 0 then
-                local a = XrrAlife()
-                if a then
-                    local is_monster = IsMonster(victim)
-                    local key = is_monster and "killed_monsters" or "killed_stalkers"
-                    local stat = game_statistics.actor_statistics[key]
-                    local rank_delta = stat and stat.rank or 0
-                    local rep_delta  = stat and stat.rept or 0
-                    a:SendStatIncrement(peer_netid, key, 1, rank_delta, rep_delta)
-
-                    -- Faction-relation sub-key
-                    local killer_faction = character_community(killer)
-                    local victim_faction = character_community(victim)
-                    if not is_monster and killer_faction and victim_faction then
-                        local sub_key
-                        if xr_conditions.is_factions_friends(nil, nil, {killer_faction, victim_faction}) then
-                            sub_key = "killed_stalkers_f"
-                        elseif xr_conditions.is_factions_enemies(nil, nil, {killer_faction, victim_faction}) then
-                            sub_key = "killed_stalkers_e"
-                        else
-                            sub_key = "killed_stalkers_n"
-                        end
-                        local sub_stat = game_statistics.actor_statistics[sub_key]
-                        local sub_rank = sub_stat and sub_stat.rank or 0
-                        local sub_rep  = sub_stat and sub_stat.rept or 0
-                        a:SendStatIncrement(peer_netid, sub_key, 1, sub_rank, sub_rep)
-                    end
-                end
-            end
-        end
-    end
-end
-
 -- Called from C++ xrr_finalize_corpse after the active-slot weapon has physically left the
 -- corpse (OnItemDrop hook), the 1.5s deadline elapsed, or immediately if empty-handed.
 -- Generates loot via vanilla create_release_item and applies money loot; C++ then schedules the corpse broadcast.
@@ -1350,7 +1296,6 @@ _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
 _G.xrr_corpse_finalize       = xrr_corpse_finalize
-_G.xrr_on_host_npc_death     = xrr_on_host_npc_death
 _G.xrr_give_actor_item       = function(section)
     if db.actor and section and section ~= "" then
         alife_create_item(section, db.actor)

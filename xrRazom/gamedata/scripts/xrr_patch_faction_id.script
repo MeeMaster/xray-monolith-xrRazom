@@ -1,0 +1,41 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Crook's Faction Identification UI (GAMMA) — avatar target ID.
+
+  actor_on_update drops the faction-ID card for a crosshair target that fails
+  IsStalker, so aiming at a teammate shows nothing. Run the update under the
+  scoped avatar-aware swap (XrrAvatarAwareCall) when the crosshair target is an
+  avatar; the avatar's character_community() is its real seeded faction, so the
+  card resolves like any stalker's.
+
+  actor_on_update is registered by function value in the mod's on_game_start
+  (which runs before ours) — re-register the wrapper in its place.
+]]
+
+function apply()
+    local fid = factionID_hud_mcm
+    if not fid then return end -- mod absent (plain Anomaly / different loadout)
+
+    local orig = fid.actor_on_update
+    if type(orig) ~= "function" then
+        log("[xrRazom][factionid] INSTALL FAILED: factionID_hud_mcm.actor_on_update missing")
+        return
+    end
+    local function wrapped()
+        local obj = level.get_target_obj and level.get_target_obj()
+        if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+            local ok, err = XrrAvatarAwareCall(orig)
+            if not ok then
+                log("[xrRazom][factionid] actor_on_update crashed for avatar target: " .. tostring(err))
+            end
+            return
+        end
+        return orig()
+    end
+    fid.actor_on_update = wrapped
+    UnregisterScriptCallback("actor_on_update", orig)
+    RegisterScriptCallback("actor_on_update", wrapped)
+    log("[xrRazom][factionid] avatar target identification installed")
+end

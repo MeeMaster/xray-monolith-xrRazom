@@ -153,10 +153,11 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
         // Credit the peer's KILL counter (PDA Statistics "Stalkers/Mutants killed").
         // The peer can't self-credit: on its machine the mirror dies via a self-Die
         // (NPC_DIED → ea->Die(ea)), so game_statistics attributes the kill to the dead
-        // NPC, not the peer's actor; and the host's death callback can't dispatch for a
-        // proxy killer (clsid.proxy_stalker fails IsStalker at xr_motivator:394). We just
-        // applied the lethal hit here with the proxy as attacker, so this is the
-        // authoritative kill point. Count-only (rank_delta=rep_delta=0 → the peer's
+        // NPC, not the peer's actor. The host's npc_on_death_callback DOES dispatch for
+        // an avatar killer (re-dispatched by xrr_patch_common for news/relations), but
+        // no Lua listener may credit stats from it — this is the authoritative kill
+        // point: we just applied the lethal hit with the proxy as attacker.
+        // Count-only (rank_delta=rep_delta=0 → the peer's
         // increment_statistic uses the stat's own defaults): stalker rank/rep already
         // self-credit through the relation cascade the peer ran on its local mirror, so
         // forwarding a delta would double them. The faction sub-keys (killed_stalkers_e/

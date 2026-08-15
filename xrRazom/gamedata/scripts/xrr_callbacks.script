@@ -284,8 +284,6 @@ function on_game_start()
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then
         xrr_patch_client.apply()
-    else
-        RegisterScriptCallback("npc_on_death_callback", xrr_on_host_npc_death)
     end
 
     -- [HOOK 1b-anomaly] Anomaly zone layer + dynamic anomaly sync (host → peer).
@@ -383,8 +381,17 @@ function on_game_start()
 
     -- [HOOK 1i-paw] Personal Adjustable Waypoint — its waypoint is a private map
     -- annotation implemented as a task; declare it local so nothing about it
-    -- reaches a peer. Temporary suppression, see xrr_patch_paw.script.
+    -- reaches a peer (temporary suppression). Also avatar-aware reticle /
+    -- waypoint target identification — see xrr_patch_paw.script.
     xrr_patch_paw.apply()
+
+    -- [HOOK 1i-target-id] GAMMA target-identification class: mods that filter a
+    -- crosshair target or kill event on IsStalker drop remote players. One
+    -- mechanism (XrrAvatarAwareCall, xrr_patch_common), one patch file per mod;
+    -- each no-ops when its mod is absent.
+    xrr_patch_kill_tracker.apply()
+    xrr_patch_faction_id.apply()
+    xrr_patch_stealth.apply()
 
     -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
     -- _orig_first_update prevents a double-wrap on a repeated on_game_start; new_game

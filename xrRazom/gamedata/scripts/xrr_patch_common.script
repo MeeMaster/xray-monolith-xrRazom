@@ -201,6 +201,16 @@ local function call_with_proxy_isstalker(fn, ...)
     return ok, result
 end
 
+-- The one target-identification mechanism for mod compat: per-site wrappers
+-- engage this scoped swap when their target/killer is an avatar, instead of a
+-- global IsStalker flip (75 audited sites need the avatar excluded — see
+-- docs/plans/xrr_isstalker_avatar_sweep.md). Used by the per-mod GAMMA patches
+-- (xrr_patch_kill_tracker / _faction_id / _stealth / _paw). Client objects
+-- only: the swap admits by clsid, but the avatar CSE does not serve the
+-- stalker luabind surface (no alive()) — CSE sweeps need explicit handling,
+-- see xrr_patch_pda.avatar_entry_obj.
+_G.XrrAvatarAwareCall = call_with_proxy_isstalker
+
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
         log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
@@ -224,6 +234,21 @@ local function patch_combat_ignore_proxy_bypass()
     local orig_is_enemy = xr_combat_ignore.is_enemy
     xr_combat_ignore.is_enemy = function(obj, enemy, no_memory)
         if obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+            -- This bypass short-circuits before the vanilla body, which is the
+            -- SOLE dispatch point of on_enemy_eval — every mod hooking it
+            -- (truce zones, faction alliances, companion protection) was inert
+            -- for avatars. Dispatch it here, avatar-aware, and honor overrides.
+            local flags = {override = false, result = false}
+            local ok, err = call_with_proxy_isstalker(SendScriptCallback, "on_enemy_eval", obj, enemy, flags)
+            if not ok then
+                log("[xrRazom][combat] on_enemy_eval hook crashed: " .. tostring(err))
+            elseif flags.override then
+                if flags.result then
+                    local st = db.storage[obj:id()]
+                    if st then st.enemy_id = enemy:id() end
+                end
+                return flags.result
+            end
             local result = obj:alive() and enemy:alive() and obj:relation(enemy) >= 2
             if result then
                 local st = db.storage[obj:id()]
@@ -776,6 +801,97 @@ local function patch_sleepbag_packup()
     end
 end
 
+-- ── Avatar-killer death dispatch ─────────────────────────────────────────────
+-- xr_motivator's death_callback gates npc_on_death_callback on IsStalker /
+-- IsMonster, so an avatar killer never dispatches it — faction relations,
+-- death news, kill trackers and the corpse's death_time were all dark for peer
+-- kills. Replicate the vanilla dispatch (xr_motivator.script:394-399) after the
+-- original runs; the rest of death_callback keeps its per-site avatar judgment.
+-- Kill-STAT attribution is deliberately absent here: xrr_rpc_npc_hit.cpp
+-- credits the peer at the authoritative kill point, so no listener on this
+-- callback may count stats for an avatar killer.
+local function patch_motivator_death_dispatch()
+    local binder = xr_motivator and xr_motivator.motivator_binder
+    if not binder or type(binder.death_callback) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: xr_motivator.motivator_binder.death_callback missing")
+        return
+    end
+    local orig = binder.death_callback
+    binder.death_callback = function(self, victim, who)
+        orig(self, victim, who)
+        if victim and who and XrrPlayers():IsPlayerDummy(who:id()) then
+            SendScriptCallback("npc_on_death_callback", victim, who)
+            local st = db.storage[victim:id()]
+            if st then
+                st.death_time = game.get_game_time()
+                st.death_by_id = who:id()
+            end
+        end
+    end
+end
+
+-- game_relations.online_npc_on_death refuses avatar killers at its own
+-- IsStalker gate — the second lock on the door the dispatch patch above opens.
+-- It is registered by function value in game_relations.on_game_start (which
+-- runs before ours), so patching the module table alone would not change the
+-- dispatched callback: re-register the wrapper in its place. The killer_db
+-- read inside resolves through the heli-poll db.storage stub (.object is
+-- refreshed for every avatar in xrr_callbacks.heli_sync_proxy_targets).
+local function patch_game_relations_avatar_killer()
+    local orig = game_relations and game_relations.online_npc_on_death
+    if type(orig) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: game_relations.online_npc_on_death missing")
+        return
+    end
+    local function wrapped(victim, killer)
+        if victim and killer and XrrPlayers():IsPlayerDummy(killer:id()) then
+            local ok, err = call_with_proxy_isstalker(orig, victim, killer)
+            if not ok then
+                log("[xrRazom][death] online_npc_on_death crashed for avatar killer: " .. tostring(err))
+            end
+            return
+        end
+        return orig(victim, killer)
+    end
+    game_relations.online_npc_on_death = wrapped
+    UnregisterScriptCallback("npc_on_death_callback", orig)
+    RegisterScriptCallback("npc_on_death_callback", wrapped)
+end
+
+-- Dynamic news drops peer kills: monster_on_death_callback requires an
+-- IsStalker killer, and RadioInHeli describes a non-IsStalker attacker with
+-- GetMonsterDescription. Both take `who` as their second argument. The manager
+-- registers `self`, so methods resolve at dispatch time — a class patch
+-- suffices, and covers the GAMMA override too (same method names on the
+-- loaded module).
+local function patch_dynamic_news_avatar()
+    local cls = dynamic_news_manager and dynamic_news_manager.DynamicNewsManager
+    if not cls then
+        log("[xrRazom][news] INSTALL FAILED: DynamicNewsManager missing")
+        return
+    end
+    local function wrap(name)
+        local orig = cls[name]
+        if type(orig) ~= "function" then
+            log("[xrRazom][news] INSTALL WARNING: DynamicNewsManager:" .. name .. " missing")
+            return
+        end
+        cls[name] = function(self, first, who)
+            if who and XrrPlayers():IsPlayerDummy(who:id()) then
+                local ok, result = call_with_proxy_isstalker(orig, self, first, who)
+                if not ok then
+                    log("[xrRazom][news] " .. name .. " crashed for avatar: " .. tostring(result))
+                    return
+                end
+                return result
+            end
+            return orig(self, first, who)
+        end
+    end
+    wrap("monster_on_death_callback") -- (victim, who)
+    wrap("RadioInHeli")               -- (sender, who)
+end
+
 function apply()
     AVATAR_CLSID = clsid and clsid.xrr_avatar
     patch_character_community_avatar()
@@ -785,6 +901,9 @@ function apply()
     patch_news_sound_broadcast()
     patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
+    patch_motivator_death_dispatch()
+    patch_game_relations_avatar_killer()
+    patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
     patch_arena_reward_all()
