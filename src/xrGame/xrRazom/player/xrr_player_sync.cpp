@@ -45,6 +45,12 @@ static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
 // of an idle peer to ~500 ms — when peer first moves, host has had a recent
 // position to lerp from instead of one up to 2 s old.
 static const u32  HEARTBEAT_TICKS = 8;
+// Loss armor: full-snapshot resends after the delta stream goes quiet. The
+// stream is unreliable and deltas baseline on "last SENT", not "last ACKed" —
+// a dropped packet's fields stay wrong on the receiver until they change again
+// or the heartbeat. The stop edge is the worst case (nothing follows it), so
+// the last delta is trailed by this many absolutes at tick cadence.
+static const u8   CHANGE_LINGER_TICKS = 3;
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 0.01f;  // normalized 0..1 health (1.0f made the delta unreachable)
@@ -314,6 +320,13 @@ static u32 derive_player_mstate(CActor* actor)
 
 // ── Helper: compute delta mask (which fields changed vs baseline) ────────────
 
+// The full steady-state snapshot: heartbeat, first send, and the change-linger
+// tail all ship exactly this. (send_full's join-seed differs deliberately:
+// + AI_WEAPON_STATE, − PLAYER_PHYS.)
+static const u16 XRR_PLAYER_FULL_STATE_MASK =
+      AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS
+    | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
+
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
     const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
     float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier, u32 mstate)
@@ -322,8 +335,7 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     // live reload edges ride the reliable WPN_STATE_EDGE now; the current reload
     // state is re-seeded on late join by xrr_player_sync_send_full's absolute.
     if (is_heartbeat || !st.baseline_valid)
-        return AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS
-             | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
+        return XRR_PLAYER_FULL_STATE_MASK;
 
     u16 mask = 0;
 
@@ -681,6 +693,31 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
                                          torso_pitch, torso_roll, health, radiation,
                                          flags, slot, vtier, mstate);
+
+    // Loss armor for the unreliable delta stream: every data packet re-states
+    // the animation word (AI_FLAGS: flags/slot/vtier/mstate, 7 bytes), so a
+    // dropped movement edge heals on the NEXT packet instead of waiting out
+    // the heartbeat with the avatar sliding or running in place. The receive
+    // side is edge-guarded throughout (apply_strap_transition state checks,
+    // slot-compare before Activate), so re-stating is idempotent.
+    if (mask != 0)
+    {
+        mask |= AI_FLAGS;
+        // Heartbeats don't arm the linger — an idle actor would otherwise trail
+        // every heartbeat with 3 echoes, quadrupling its resting send rate. A
+        // change landing exactly on a heartbeat tick (1-in-8) rides that full
+        // snapshot and, if lost, falls back to the next heartbeat — same as
+        // before this armor existed.
+        if (!is_heartbeat)
+            st.change_linger = CHANGE_LINGER_TICKS;
+    }
+    else if (st.change_linger > 0)
+    {
+        // Deltas just went quiet — trail the stream with full absolutes so the
+        // final pose survives losing any single packet (see CHANGE_LINGER_TICKS).
+        --st.change_linger;
+        mask = XRR_PLAYER_FULL_STATE_MASK;
+    }
 
     if (mask == 0) return; // Nothing changed
 

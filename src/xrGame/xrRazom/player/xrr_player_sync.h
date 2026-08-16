@@ -57,6 +57,8 @@ struct XrrPlayerSyncState
     u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
                                       // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
     bool    baseline_valid{ false };  // first send forces full snapshot
+    u8      change_linger { 0 };      // full-snapshot resends left after the delta
+                                      // stream goes quiet (stop-edge loss armor)
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
     // transitions — outfit swap, weapon section/slot change, and same-weapon addon
