@@ -241,11 +241,32 @@ per the audit's 75 keep-excluding sites.
    patches (registered as `self` → dispatch-time lookup; covers the GAMMA override by name).
 7. **GAMMA target-ID class**, one patch file per mod, each no-ops when its mod is absent:
    `xrr_patch_kill_tracker.script` (ish_kill_tracker `new_kill` re-registered on both death
-   callbacks + `safename`), `xrr_patch_faction_id.script` (`actor_on_update` re-registered),
+   callbacks + `safename`), `xrr_patch_faction_id.script` (see below — reworked),
    `xrr_patch_stealth.script` (`get_visible_value` — engine resolves the functor per call;
    gated on `stealth_mcm` so plain Anomaly's gap-free variant is untouched),
    `xrr_patch_paw.script` (reticle `IsValidTagTarget`/`GetTargetName` + waypoint
    `valid_waypoint_target`).
+
+   *Faction-ID card: REMOVED 2026-08-16 (user's call — no demand, no complaints).*
+   Three attempts failed to render, each eliminating a layer; postmortem for any
+   future attempt:
+   - Attempt 1 (scoped IsStalker swap around `actor_on_update`): probe showed every
+     gate input passing except the community — avatars carry `actor_<faction>`
+     **by design** (the live value tracks GAMMA's outfit disguise; an armor-less peer
+     correctly reads `actor_stalker`), while the mod keys `HUD.factions` by plain
+     names. A swap can't fix a table-key mismatch.
+   - Attempt 2 (drive the mod's `display()` directly with the stripped community):
+     zero-lenience exit cleared the card on single-frame pick-ray dropouts.
+   - Attempt 3 (1s hold through dropouts): transition logs prove `display("stalker",
+     name, rank)` executed with a valid key and HELD for 3+ seconds — user still saw
+     nothing. `display()` does not visibly render when driven from outside the mod's
+     own flow, mechanism unknown. One logged oddity worth noting: an exit fired with
+     the crosshair still on the avatar's id (`cleared: to=30163`) — IsPlayerDummy
+     transiently false for a live avatar id, unexplained.
+   **Class lessons that stand regardless:** avatars carry `actor_*` communities, so
+   mods keying tables by plain faction names drop them even after an IsStalker fix;
+   and `npc_ident.script` does not exist in the GAMMA loadout, so PAW's reticle
+   identification layer is inert there.
 
 **Deliberately NOT fixed** (per audit: low confidence, unproven): `xr_danger:103`,
 `xr_camper:273`, `mob_camp:204`. Revisit only on a tester report.

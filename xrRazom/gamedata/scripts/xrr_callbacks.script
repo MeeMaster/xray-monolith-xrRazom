@@ -388,9 +388,10 @@ function on_game_start()
     -- [HOOK 1i-target-id] GAMMA target-identification class: mods that filter a
     -- crosshair target or kill event on IsStalker drop remote players. One
     -- mechanism (XrrAvatarAwareCall, xrr_patch_common), one patch file per mod;
-    -- each no-ops when its mod is absent.
+    -- each no-ops when its mod is absent. (Crook's faction-ID card support was
+    -- removed after render-level failure — postmortem in
+    -- docs/plans/xrr_isstalker_avatar_sweep.md; don't re-add without new evidence.)
     xrr_patch_kill_tracker.apply()
-    xrr_patch_faction_id.apply()
     xrr_patch_stealth.apply()
 
     -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
