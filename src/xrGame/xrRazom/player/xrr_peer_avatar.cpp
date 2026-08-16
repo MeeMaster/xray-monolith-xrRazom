@@ -293,13 +293,22 @@ void CXrrPeerAvatar::UpdateCL()
 
     // Use-anim release at the wire duration — the clips are looped/non-
     // stop-at-end, so the blend end callback never clears the one-shot hold
-    // (see m_xrr_use_end_ms in the header). Only release OUR motion: a drop
-    // anim may legitimately own m_bAnimTorsoPlayed by now.
+    // (see m_xrr_use_end_ms in the header).
+    //
+    // Released unconditionally: on an avatar this hold is the ONLY thing that
+    // can raise m_bAnimTorsoPlayed. The drop anim is the sole other writer and
+    // it is unreachable here — b_DropActivated is set from local keyboard input
+    // alone, and CActor::shedule_Update forces f_DropPower to zero whenever it
+    // is clear. Matching m_current_torso against our own motion first, as a
+    // "did someone take the torso over" test, instead strands the latch for the
+    // life of the avatar: anything that presets M_torso ahead of the latch-gated
+    // selection (the wounded/gesture full-body override, a ladder climb) writes
+    // m_current_torso, this test then fails, and every torso re-selection stays
+    // gated off with the torso pinned on whatever pose was current.
     if (m_xrr_use_end_ms && Device.dwTimeGlobal > m_xrr_use_end_ms)
     {
         m_xrr_use_end_ms = 0;
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;   // g_SetAnimation re-selects next pass
+        m_bAnimTorsoPlayed = FALSE;   // g_SetAnimation re-selects next pass
         m_xrr_use_motion = MotionID();
     }
 
@@ -937,8 +946,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         if (mgr && m_xrr_prop_end_ms)
             mgr->mirrors().ensure_prop(ID(), nullptr, false);
         m_xrr_prop_end_ms = 0;
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;
+        m_bAnimTorsoPlayed = FALSE;
         m_xrr_use_end_ms = 0;
         m_xrr_use_motion = MotionID();
         m_xrr_full_body_end_ms = 0;
@@ -976,12 +984,10 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         // diff/callback bookkeeping (m_current_legs/torso/head) picks up the
         // change on its own next frame, same as xrr_device_torso_motion.
         // Clear a still-live torso overlay from a PRIOR call first — only one
-        // hold should ever be active (xrr_full_body_motion is consulted
-        // before the torso selection that m_bAnimTorsoPlayed gates, so a
-        // stale overlay would otherwise just sit there unused, harmless but
-        // pointless to leave armed).
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;
+        // hold should ever be active, and this override is about to write
+        // m_current_torso, which would leave the latch with no owner left to
+        // clear it (see the release in UpdateCL).
+        m_bAnimTorsoPlayed = FALSE;
         m_xrr_use_end_ms = 0;
         m_xrr_use_motion = MotionID();
 
