@@ -8,15 +8,15 @@ class XrrNetManager;
 
 // Sender's PLAYER_STATE send-rate cap.
 //
-// Historical tuning basis (proxy era, retired at the Stage-4 unhook):
-// matched to CRemotePhysSync's predicted-state curve duration
-// (ConstTime ~= (fixed_step - FrameTime) * 1000 + GetInterpolationSteps()
-// * fixed_step * 1000 ~= 64 ms at default GetInterpolationSteps()=3) so a
-// 60 ms send period let each curve complete before the next sample
-// restarted it — shorter periods produced visible locomotion-clip flicker
-// via SpeedVector discontinuities. The avatar's native CrPr prediction
-// (CActorMP) may have different timing characteristics; this cadence has
-// NOT been re-derived for it and is left unchanged pending measurement.
+// Receiver pairing: the avatar's make_Interpolation blend window is
+// ConstTime = (fixed_step - FrameTime)*1000 + GetInterpolationSteps() *
+// fixed_step*1000, and apply_player_state feeds CLevel::UpdateDeltaUpd so
+// lvInterpSteps tracks g_cl_lvInterp (net_cl_interpolation, default 0.1 s ->
+// window ~100 ms, i.e. each correction blends across one-to-two send
+// periods). Before that feed lvInterpSteps was 0 and every correction was a
+// near-snap. This 60 ms cadence has NOT been re-derived against the restored
+// window — shorter periods historically produced locomotion-clip flicker via
+// SpeedVector discontinuities; re-measure before changing.
 //
 // Trade-off: ~40 ms more input-to-visual latency on peers vs a 20 ms
 // regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
@@ -57,6 +57,8 @@ struct XrrPlayerSyncState
     u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
                                       // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
     bool    baseline_valid{ false };  // first send forces full snapshot
+    u8      change_linger { 0 };      // full-snapshot resends left after the delta
+                                      // stream goes quiet (stop-edge loss armor)
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
     // transitions — outfit swap, weapon section/slot change, and same-weapon addon

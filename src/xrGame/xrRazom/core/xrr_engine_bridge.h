@@ -276,6 +276,11 @@ extern int g_xrr_pstor_dump_dropped;
 // exercises xrr_move_item, which otherwise has no call sites yet.
 void xrr_spike_move(const char* args);
 
+// Console command "xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]"
+// — GNS built-in network-condition simulator, per-process, applies live. Empty
+// args print the current values; "off" clears. Body in net/xrr_transport.cpp.
+void xrr_net_sim_cmd(const char* args);
+
 // Console cvars for the perf probe (docs/plans/perf/70). Defined in
 // xrr_perf_probe.cpp, registered in console_commands.cpp.
 //   xrr_perf_probe       0/1     — frame-stutter detection + [xrr-frame]/[xrr-stutter]

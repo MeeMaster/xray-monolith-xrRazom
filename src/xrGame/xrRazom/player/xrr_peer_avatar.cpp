@@ -25,6 +25,9 @@
 #include "PHMovementControl.h"
 #include "../../../xrEngine/CameraBase.h"
 #include "../../../xrPhysics/iPHWorld.h"   // physics_world(): CalcNumSteps / StepsNum
+#include "../../../xrPhysics/PhysicsCommon.h"  // fixed_step (interp-window diagnostic)
+
+extern float g_cl_lvInterp;  // net_cl_interpolation (Level.cpp) — adaptive-mode pin below
 
 BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
 {
@@ -227,6 +230,35 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // NET_A push + m_bInterpolate + Objects4CrPr registration — from here
         // PH_B/I/A_CrPr and make_Interpolation drive position natively.
         postprocess_packet(N_A);
+
+        // Second missing link from the same M_CL_UPDATE handler: UpdateDeltaUpd
+        // is the ONLY writer of lvInterpSteps. Without this feed co-op ran with
+        // lvInterpSteps == 0 — make_Interpolation's blend window (ConstTime)
+        // collapsed to under one physics step and make_NetCorrectionPrediction
+        // ran zero forward-lead steps, so every network correction was a
+        // near-snap: invisible on LAN, visible send-rate stutter at 100 ms
+        // ping. With g_cl_lvInterp at its 0.1 default the window is a fixed
+        // ~100 ms.
+        Level().UpdateDeltaUpd(Level().timeServer());
+        // Adaptive mode (net_cl_interpolation 0) derives ONE process-wide
+        // update spacing; with 2+ avatars streaming, interleaved arrivals
+        // halve the measured delta and floor lvInterpSteps at 3 — quietly
+        // reintroducing the near-snap this feed exists to fix. Co-op pins the
+        // default fixed window instead (also neutralizes UpdateDeltaUpd's
+        // huge first-call delta, which only the adaptive branch consumes);
+        // >0 (fixed window) and <0 (interpolation off) behave vanilla.
+        if (g_cl_lvInterp == 0.f)
+            Level().SetInterpolationSteps(u32(iCeil(0.1f / fixed_step)));
+        {
+            static u32 s_logged_steps = u32(-1);
+            const u32 steps = Level().GetInterpolationSteps();
+            if (steps != s_logged_steps)
+            {
+                s_logged_steps = steps;
+                Msg("[xrRazom][avatar-interp] lvInterpSteps=%u (fixed_step=%.0f ms, blend window ~%u ms)",
+                    steps, fixed_step * 1000.f, u32((steps + 1) * fixed_step * 1000.f));
+            }
+        }
 
         // The missing link postprocess_packet does NOT provide: in vanilla MP
         // the M_CL_UPDATE handler (Level_network_messages.cpp) calls

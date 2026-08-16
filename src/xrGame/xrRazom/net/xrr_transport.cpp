@@ -229,3 +229,88 @@ ISteamNetworkingMessages* messages()
 }
 
 } // namespace xrr::transport
+
+// ── Console command "xrr_net_sim" — GNS built-in network-condition simulator ──
+// Drives the fake-network global config (steamnetworkingtypes.h "Simulating
+// network conditions"): applied at the UDP layer of THIS process only, live —
+// existing connections pick the values up immediately.
+//
+//   xrr_net_sim                                   → print current values
+//   xrr_net_sim off                               → clear everything
+//   xrr_net_sim <lag> [loss] [reorder] [rtime]
+//     lag      ms added EACH WAY (send + recv) → RTT grows by ~2×lag
+//     loss     % of packets dropped each way (default 0)
+//     reorder  % of packets held back each way (jitter source, default 0)
+//     rtime    extra ms a held-back packet is delayed (default 20)
+//
+// e.g. "xrr_net_sim 50 2 5" on one machine ≈ a 100 ms-ping peer with 2% loss
+// and 5% of packets jittered +20 ms. Registered in console_commands.cpp.
+
+namespace
+{
+    // Read-back for the status print: the applied value, straight from the
+    // transport. -1 = the transport would not report it (old Steam client
+    // that predates the knob) — the one case where "applied" is unknowable.
+    int netsim_read_i32(ISteamNetworkingUtils* u, ESteamNetworkingConfigValue v)
+    {
+        int32 out = 0; size_t cb = sizeof(out);
+        const auto r = u->GetConfigValue(v, k_ESteamNetworkingConfig_Global, 0, nullptr, &out, &cb);
+        return (r == k_ESteamNetworkingGetConfigValue_OK
+             || r == k_ESteamNetworkingGetConfigValue_OKInherited) ? int(out) : -1;
+    }
+    float netsim_read_float(ISteamNetworkingUtils* u, ESteamNetworkingConfigValue v)
+    {
+        float out = 0.f; size_t cb = sizeof(out);
+        const auto r = u->GetConfigValue(v, k_ESteamNetworkingConfig_Global, 0, nullptr, &out, &cb);
+        return (r == k_ESteamNetworkingGetConfigValue_OK
+             || r == k_ESteamNetworkingGetConfigValue_OKInherited) ? out : -1.f;
+    }
+}
+
+void xrr_net_sim_cmd(const char* args)
+{
+    ISteamNetworkingUtils* u = xrr::transport::utils();
+    if (!u)
+    {
+        Msg("![xrRazom][netsim] transport not initialized yet");
+        return;
+    }
+
+    if (args && *args)
+    {
+        // "off" is the all-defaults parse, not a second assignment path.
+        int lag = 0, rtime = 20;
+        float loss = 0.f, reorder = 0.f;
+        if (0 != xr_strcmp(args, "off")
+            && sscanf(args, "%d %f %f %d", &lag, &loss, &reorder, &rtime) < 1)
+        {
+            Msg("![xrRazom][netsim] usage: xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms] | off");
+            return;
+        }
+        clamp(lag,     0, 100000);   // two-sided: lag*2 in the print must not overflow
+        clamp(loss,    0.f, 100.f);
+        clamp(reorder, 0.f, 100.f);
+        clamp(rtime,   0, 10000);
+
+        bool ok = true;
+        ok &= u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, lag);
+        ok &= u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv, lag);
+        ok &= u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, loss);
+        ok &= u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv, loss);
+        ok &= u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketReorder_Send, reorder);
+        ok &= u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketReorder_Recv, reorder);
+        ok &= u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketReorder_Time, rtime);
+        if (!ok)
+            Msg("![xrRazom][netsim] transport rejected one or more values (older Steam client?)");
+    }
+
+    // Status is read BACK from the transport, never echoed from the request —
+    // in Steam mode utils() belongs to the installed client, which may not
+    // honor every knob; a silently-failed Set must not print as confirmation.
+    const int   lag_ms  = netsim_read_i32(u, k_ESteamNetworkingConfig_FakePacketLag_Send);
+    const float loss_p  = netsim_read_float(u, k_ESteamNetworkingConfig_FakePacketLoss_Send);
+    const float reo_p   = netsim_read_float(u, k_ESteamNetworkingConfig_FakePacketReorder_Send);
+    const int   reo_ms  = netsim_read_i32(u, k_ESteamNetworkingConfig_FakePacketReorder_Time);
+    Msg("[xrRazom][netsim] applied: lag=%d ms each way (RTT +%d ms), loss=%.1f%%, reorder=%.1f%% (+%d ms) — this process only (-1 = not reported)",
+        lag_ms, lag_ms >= 0 ? lag_ms * 2 : -1, loss_p, reo_p, reo_ms);
+}
