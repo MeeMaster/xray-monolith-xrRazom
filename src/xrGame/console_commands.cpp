@@ -2501,6 +2501,17 @@ public:
 	virtual void Execute(LPCSTR args) { xrr_wounded_debug_cmd(args); }
 };
 
+// xrRazom: GNS network-condition simulator (fake lag/loss/reorder) — body in
+// xrRazom/net/xrr_transport.cpp behind the bridge declaration. bEmptyArgsHandled
+// because the argument-less form prints the current values.
+class CCC_XrrNetSim : public IConsole_Command
+{
+public:
+	CCC_XrrNetSim(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_net_sim_cmd(args); }
+	virtual void Info(TInfo& I) { xr_strcpy(I, "<lag_ms> [loss_pct] [reorder_pct] [reorder_ms] | off — fake network conditions, this process only"); }
+};
+
 // xrRazom settings: the two variable classes whose value is cached elsewhere and
 // so needs pushing on change. Thin registration only — every applier body lives
 // in xrRazom/core/xrr_settings.cpp behind the bridge declarations. The
@@ -2675,6 +2686,10 @@ void CCC_RegisterCommands()
 	CMD3(CCC_XrrMask, "xrr_show_net_health", &g_xrr_flags, XRR_SET_SHOW_NET_HEALTH);
 	CMD3(CCC_XrrMask, "xrr_chat_enable", &g_xrr_flags, XRR_SET_CHAT_ENABLE);
 	CMD3(CCC_XrrMask, "xrr_chat_sound", &g_xrr_flags, XRR_SET_CHAT_SOUND);
+
+	// xrRazom: GNS fake-network simulator for local latency testing (lag is
+	// per direction: "xrr_net_sim 50 2" ≈ a 100 ms-ping peer with 2% loss).
+	CMD1(CCC_XrrNetSim, "xrr_net_sim");
 
 	// xrRazom: Wave 6 stage 0 spike — peer-side re-parent verb, to the ground.
 	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one

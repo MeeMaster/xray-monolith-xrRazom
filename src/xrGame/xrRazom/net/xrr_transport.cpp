@@ -7,6 +7,7 @@
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <random>
 
@@ -229,3 +230,71 @@ ISteamNetworkingMessages* messages()
 }
 
 } // namespace xrr::transport
+
+// ── Console command "xrr_net_sim" — GNS built-in network-condition simulator ──
+// Drives the fake-network global config (steamnetworkingtypes.h "Simulating
+// network conditions"): applied at the UDP layer of THIS process only, live —
+// existing connections pick the values up immediately.
+//
+//   xrr_net_sim                                   → print current values
+//   xrr_net_sim off                               → clear everything
+//   xrr_net_sim <lag> [loss] [reorder] [rtime]
+//     lag      ms added EACH WAY (send + recv) → RTT grows by ~2×lag
+//     loss     % of packets dropped each way (default 0)
+//     reorder  % of packets held back each way (jitter source, default 0)
+//     rtime    extra ms a held-back packet is delayed (default 20)
+//
+// e.g. "xrr_net_sim 50 2 5" on one machine ≈ a 100 ms-ping peer with 2% loss
+// and 5% of packets jittered +20 ms. Registered in console_commands.cpp.
+
+namespace
+{
+    int   g_sim_lag_ms      = 0;
+    float g_sim_loss_pct    = 0.f;
+    float g_sim_reorder_pct = 0.f;
+    int   g_sim_reorder_ms  = 20;
+}
+
+void xrr_net_sim_cmd(const char* args)
+{
+    ISteamNetworkingUtils* u = xrr::transport::utils();
+    if (!u)
+    {
+        Msg("![xrRazom][netsim] transport not initialized yet");
+        return;
+    }
+
+    if (args && *args)
+    {
+        if (0 == xr_strcmp(args, "off"))
+        {
+            g_sim_lag_ms = 0; g_sim_loss_pct = 0.f;
+            g_sim_reorder_pct = 0.f; g_sim_reorder_ms = 20;
+        }
+        else
+        {
+            int lag = 0, rtime = 20;
+            float loss = 0.f, reorder = 0.f;
+            if (sscanf(args, "%d %f %f %d", &lag, &loss, &reorder, &rtime) < 1)
+            {
+                Msg("![xrRazom][netsim] usage: xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms] | off");
+                return;
+            }
+            g_sim_lag_ms      = std::max(lag, 0);
+            g_sim_loss_pct    = std::min(std::max(loss, 0.f), 100.f);
+            g_sim_reorder_pct = std::min(std::max(reorder, 0.f), 100.f);
+            g_sim_reorder_ms  = std::max(rtime, 0);
+        }
+
+        u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Send, g_sim_lag_ms);
+        u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketLag_Recv, g_sim_lag_ms);
+        u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Send, g_sim_loss_pct);
+        u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketLoss_Recv, g_sim_loss_pct);
+        u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketReorder_Send, g_sim_reorder_pct);
+        u->SetGlobalConfigValueFloat(k_ESteamNetworkingConfig_FakePacketReorder_Recv, g_sim_reorder_pct);
+        u->SetGlobalConfigValueInt32(k_ESteamNetworkingConfig_FakePacketReorder_Time, g_sim_reorder_ms);
+    }
+
+    Msg("[xrRazom][netsim] lag=%d ms each way (RTT +%d ms), loss=%.1f%%, reorder=%.1f%% (+%d ms) — this process only",
+        g_sim_lag_ms, g_sim_lag_ms * 2, g_sim_loss_pct, g_sim_reorder_pct, g_sim_reorder_ms);
+}
