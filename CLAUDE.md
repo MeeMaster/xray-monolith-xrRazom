@@ -52,6 +52,13 @@ log, compare `bin\AnomalyDX11AVX.exe` timestamps across all three installs** —
 peer on a stale build produces a log that looks valid and answers a different
 question.
 
+**`-Remote`** adds the second physical machine (192.168.88.210) over SMB, in
+both scripts: `build.ps1 -Remote` → `\\192.168.88.210\d\Anomaly xrRazom Peer`
+(gets exactly what the local peer gets), `build_gamma.ps1 -Remote` →
+`\\192.168.88.210\d\Anomaly` + MO2 at `\\192.168.88.210\d\GAMMA` (the host
+deploy, incl. modlist registration; its peer flatten, if any, is its own).
+Close Mod Organizer **on that machine too** — it can't be detected from here.
+
 **GAMMA test environment:** `.\build_gamma.ps1` — same switch philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-UA`/`-XrMPE` optional MO2 mods; `-Zip` release artifact). Host = the real GAMMA install (MO2 `D:\GAMMA`, gamePath `D:\Anomaly`): exes + loose companion gamedata go into `D:\Anomaly`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `D:\Games\Anomaly GAMMA Peer`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2. Full model in the script header. The manual-build rule applies to this script too.
 
 **Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` mirrors the folder (adds, updates, **prunes**; any scratch file in the source dir WILL deploy).
@@ -59,13 +66,20 @@ question.
 ## Logs
 
 **Sandboxie was removed 2026-07-21.** There is no `C:\Sandbox\...` path any more;
-every install writes its log in place. All five are canonical:
+every install writes its log in place. All seven are canonical:
 
 - **Host:**   `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
 - **Peer 1:** `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
 - **Peer 2:** `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_riabk.log`
 - **GAMMA host:** `D:\Anomaly\appdata\logs\xray_riabk.log`
 - **GAMMA peer:** `D:\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
+- **Remote peer** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
+- **Remote GAMMA** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly\appdata\logs\xray_riabk.log`
+
+The remote pair carries the **same filename** as the local installs and arrives
+over SMB, so the `cwd="…\bin"` attribution rule below is not optional there — an
+`\\192.168.88.210\…` log is trivially mistaken for a local one once it has been
+copied anywhere.
 
 ⚠ **The engine TRUNCATES the log on every launch** — one `Detected CPU` header
 per file, never appended. The next session destroys the previous one's evidence,

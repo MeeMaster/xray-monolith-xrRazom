@@ -80,6 +80,13 @@
     retunes movement/weapon-pos game-wide (changes the co-op config fingerprint, so
     deploy to both installs — which this does). Evaluation/cosmetic only.
 
+.PARAMETER Remote
+    Also deploy to the peer install on the second test machine over SMB
+    (\\192.168.88.210\d\Anomaly xrRazom Peer). It receives exactly what the local
+    peer receives: exes, Steam/GNS runtime, db/mods archives, loose gamedata +
+    scripts (with the same prune rule), OMF. An unreachable share is a hard error,
+    and the switch is rejected under -NoDeploy — there is nothing to deploy then.
+
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
@@ -92,6 +99,7 @@
     .\build.ps1 -SkipBuild -FDDA -UA
     .\build.ps1 -SkipBuild -XrMPE
     .\build.ps1 -NoDeploy -Zip
+    .\build.ps1 -SkipBuild -Remote
 #>
 param(
     [string] $Config          = "DX11-AVX",
@@ -106,6 +114,7 @@ param(
     [switch] $UA,
     [switch] $XrMPE,
     [switch] $NoDeploy,
+    [switch] $Remote,
     [string] $ZipLabel = ""
 )
 
@@ -119,7 +128,6 @@ $Sln       = Join-Path $Root "src\engine.sln"
 $BuildOut  = Join-Path $Root "_build\_game\bin_dbg"
 $GameBin     = "D:\Games\Anomaly xrRazom\bin"
 $GameData    = "D:\Games\Anomaly xrRazom\gamedata"
-$GameScripts = Join-Path $GameData "scripts"
 $SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
 $ThirdPartyMods = Join-Path $Root "3rd party mods"
@@ -131,17 +139,39 @@ $XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
 $PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
 $PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
-$PeerScripts = Join-Path $PeerData "scripts"
-$PeerDbOut   = "D:\Games\Anomaly xrRazom Peer\db\mods\00_modded_exes_gamedata.db0"
 
 # db/mods folders (where packed mod archives land). Load order is alphabetical
 # and last-registered wins (LocatorAPI), so 10_/11_ sort after 00_modded_exes
 # and override base game data — same effect the loose deploy had.
 $GameMods    = "D:\Games\Anomaly xrRazom\db\mods"
 $PeerMods    = "D:\Games\Anomaly xrRazom Peer\db\mods"
+$EngineDbName = "00_modded_exes_gamedata.db0"
 $FddaDbName  = "10_fdda_gamedata.db0"
 $UaDbName    = "11_ua_localization_gamedata.db0"
 $XrmpeDbName = "12_xrmpe_anims_gamedata.db0"
+
+# Second test machine (-Remote), reached over SMB. Same install shape as the local
+# peer, so it is just one more entry in the deploy fan-out below.
+$RemoteRoot  = "\\192.168.88.210\d\Anomaly xrRazom Peer"
+
+$DeployBins  = @($GameBin,  $PeerBin)
+$DeployDatas = @($GameData, $PeerData)
+$DeployMods  = @($GameMods, $PeerMods)
+if ($Remote) {
+    if ($NoDeploy) { throw "-Remote is a deploy target; it cannot be combined with -NoDeploy." }
+    if (-not (Test-Path -LiteralPath $RemoteRoot)) { throw "-Remote requested but the share is unreachable: $RemoteRoot" }
+    $DeployBins  += (Join-Path $RemoteRoot "bin")
+    $DeployDatas += (Join-Path $RemoteRoot "gamedata")
+    $DeployMods  += (Join-Path $RemoteRoot "db\mods")
+}
+
+# Install name for progress lines. Remote targets are called out so a -Remote run
+# does not print two identically labelled peer deploys.
+function Get-InstallLabel([string]$path) {
+    $leaf = Split-Path $path -Parent | Split-Path -Leaf
+    if ($path.StartsWith("\\")) { return "remote $leaf" }
+    return $leaf
+}
 
 # amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
 # vcxproj evaluation on this machine (0xC0000005 at clr!+0x5b9f0, survives
@@ -223,8 +253,7 @@ function Deploy-Exe([string]$cfg, [string]$binPath) {
     $exeName = $ExeMap[$cfg]
     $src  = Join-Path $BuildOut $exeName
     $dest = Join-Path $binPath  $exeName
-    $label = Split-Path $binPath -Parent | Split-Path -Leaf
-    Write-Host "  [$label] Deploying $exeName ..." -ForegroundColor Gray
+    Write-Host "  [$(Get-InstallLabel $binPath)] Deploying $exeName ..." -ForegroundColor Gray
     Copy-Item $src $dest -Force
 }
 
@@ -235,7 +264,7 @@ if ($NoDeploy) {
 Write-Host "`nDeploying to test environment ..." -ForegroundColor Cyan
 
 # Exes
-foreach ($binPath in @($GameBin, $PeerBin)) {
+foreach ($binPath in $DeployBins) {
     if ($All) {
         foreach ($cfg in $AllConfigs) { Deploy-Exe $cfg $binPath }
     } else {
@@ -256,7 +285,7 @@ if ($SkipSteamDeploy) {
     Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
 } else {
     Write-Host "  Deploying Steamworks + GNS runtime ..." -ForegroundColor Gray
-    foreach ($binPath in @($GameBin, $PeerBin)) {
+    foreach ($binPath in $DeployBins) {
         if (Test-Path $SteamApiSrc)   { Copy-Item $SteamApiSrc   $binPath -Force }
         if (Test-Path $SteamAppIdSrc) { Copy-Item $SteamAppIdSrc $binPath -Force }
         if (Test-Path $GnsDllSrc)     { Copy-Item $GnsDllSrc     $binPath -Force }
@@ -271,8 +300,8 @@ $Compressor   = Join-Path $Root "compressor"
 $CompStaging  = Join-Path $Compressor "gamedata"
 $CompressedDb = Join-Path $Compressor "gamedata.db0"
 $LocalDbDir   = Join-Path $Root "_build\_db"
-$DbOut        = if ($NoDeploy) { Join-Path $LocalDbDir "00_modded_exes_gamedata.db0" }
-                else           { "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0" }
+$DbOut        = if ($NoDeploy) { Join-Path $LocalDbDir $EngineDbName }
+                else           { Join-Path $GameMods   $EngineDbName }
 
 if ($SkipGamedata) {
     Write-Host "  Skipping engine gamedata pack (-SkipGamedata)" -ForegroundColor DarkYellow
@@ -296,7 +325,14 @@ if ($SkipGamedata) {
     $dbOutDir = Split-Path $DbOut -Parent
     if (-not (Test-Path $dbOutDir)) { New-Item -Path $dbOutDir -ItemType Directory -Force | Out-Null }
     Move-Item $CompressedDb $DbOut -Force
-    if (-not $NoDeploy) { Copy-Item $DbOut $PeerDbOut -Force }
+    if (-not $NoDeploy) {
+        foreach ($mods in $DeployMods) {
+            $copy = Join-Path $mods $EngineDbName
+            if ($copy -eq $DbOut) { continue }            # host install: packed straight there
+            if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
+            Copy-Item $DbOut $copy -Force
+        }
+    }
     Remove-Item $CompStaging -Recurse -Force
 
     Write-Host "  -> $DbOut" -ForegroundColor Gray
@@ -304,8 +340,9 @@ if ($SkipGamedata) {
 
 # ── Deploy MCM + xrRazom scripts ─────────────────────────────────────────────
 
-function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
-    $label = Split-Path $gameData -Parent | Split-Path -Leaf
+function Deploy-Gamedata-To([string]$gameData) {
+    $label = Get-InstallLabel $gameData
+    $scriptsDir = Join-Path $gameData "scripts"
 
     # Opt-in, like the other third-party mods. The empty script set keeps MCM out
     # of the keep set below, so the prune loop removes what an earlier -MCM run
@@ -363,8 +400,7 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
 }
 
 if (-not $NoDeploy) {
-    Deploy-Gamedata-To $GameData $GameScripts
-    Deploy-Gamedata-To $PeerData $PeerScripts
+    foreach ($gd in $DeployDatas) { Deploy-Gamedata-To $gd }
 }
 
 # ── Pack optional third-party mods into db/mods ──────────────────────────────
@@ -393,7 +429,7 @@ function Pack-OptionalMod([string]$modName, [string]$modGamedata, [string]$dbFil
     $packed = Join-Path $Compressor "gamedata.db0"
     if (-not (Test-Path $packed)) { throw "xrCompress produced no .db0 for $modName" }
 
-    $dbTargets = if ($NoDeploy) { @($LocalDbDir) } else { @($GameMods, $PeerMods) }
+    $dbTargets = if ($NoDeploy) { @($LocalDbDir) } else { $DeployMods }
     foreach ($mods in $dbTargets) {
         if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
         Copy-Item $packed (Join-Path $mods $dbFileName) -Force
@@ -419,14 +455,13 @@ if ($SkipGamedata) {
 
 $OmfSrc = Join-Path $Root "xrRazom\gamedata\meshes\actors\modded_stalker_animations"
 if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
-    foreach ($gd in @($GameData, $PeerData)) {
+    foreach ($gd in $DeployDatas) {
         $OmfDst = Join-Path $gd "meshes\actors\modded_stalker_animations"
         if (-not (Test-Path $OmfDst)) {
             New-Item -Path $OmfDst -ItemType Directory -Force | Out-Null
         }
         Copy-Item (Join-Path $OmfSrc "*") $OmfDst -Force
-        $label = Split-Path $gd -Parent | Split-Path -Leaf
-        Write-Host "  [$label] OMF animations deployed." -ForegroundColor Gray
+        Write-Host "  [$(Get-InstallLabel $gd)] OMF animations deployed." -ForegroundColor Gray
     }
 }
 
