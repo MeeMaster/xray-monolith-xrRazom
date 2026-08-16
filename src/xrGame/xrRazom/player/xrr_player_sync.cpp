@@ -710,6 +710,9 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
         // before this armor existed.
         if (!is_heartbeat)
             st.change_linger = CHANGE_LINGER_TICKS;
+        else if (st.change_linger > 0)
+            --st.change_linger;  // a heartbeat IS a full absolute — it counts
+                                 // toward the tail rather than pausing the drain
     }
     else if (st.change_linger > 0)
     {

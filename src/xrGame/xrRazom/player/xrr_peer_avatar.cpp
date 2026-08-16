@@ -27,6 +27,8 @@
 #include "../../../xrPhysics/iPHWorld.h"   // physics_world(): CalcNumSteps / StepsNum
 #include "../../../xrPhysics/PhysicsCommon.h"  // fixed_step (interp-window diagnostic)
 
+extern float g_cl_lvInterp;  // net_cl_interpolation (Level.cpp) — adaptive-mode pin below
+
 BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
 {
     // Structural invariant: never THE player. Stripped before CActor::net_Spawn
@@ -236,10 +238,17 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // ran zero forward-lead steps, so every network correction was a
         // near-snap: invisible on LAN, visible send-rate stutter at 100 ms
         // ping. With g_cl_lvInterp at its 0.1 default the window is a fixed
-        // ~100 ms; only the net_cl_interpolation==0 adaptive branch reads the
-        // measured update spacing (which mixes senders when several avatars
-        // stream — acceptable, it min-clamps at 3 steps).
+        // ~100 ms.
         Level().UpdateDeltaUpd(Level().timeServer());
+        // Adaptive mode (net_cl_interpolation 0) derives ONE process-wide
+        // update spacing; with 2+ avatars streaming, interleaved arrivals
+        // halve the measured delta and floor lvInterpSteps at 3 — quietly
+        // reintroducing the near-snap this feed exists to fix. Co-op pins the
+        // default fixed window instead (also neutralizes UpdateDeltaUpd's
+        // huge first-call delta, which only the adaptive branch consumes);
+        // >0 (fixed window) and <0 (interpolation off) behave vanilla.
+        if (g_cl_lvInterp == 0.f)
+            Level().SetInterpolationSteps(u32(iCeil(0.1f / fixed_step)));
         {
             static u32 s_logged_steps = u32(-1);
             const u32 steps = Level().GetInterpolationSteps();

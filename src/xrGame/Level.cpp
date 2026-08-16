@@ -1628,6 +1628,14 @@ u32 CLevel::GetInterpolationSteps()
 	return lvInterpSteps;
 }
 
+// xrRazom: body for the declared-but-never-defined vanilla setter. The co-op
+// avatar receive pins the window with it when the adaptive branch is unusable
+// (one process-wide spacing accumulator vs several interleaved avatar streams).
+void CLevel::SetInterpolationSteps(u32 InterpSteps)
+{
+	lvInterpSteps = InterpSteps;
+}
+
 void CLevel::UpdateDeltaUpd(u32 LastTime)
 {
 	u32 CurrentDelta = LastTime - m_dwLastNetUpdateTime;
