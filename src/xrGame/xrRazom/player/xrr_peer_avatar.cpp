@@ -25,6 +25,7 @@
 #include "PHMovementControl.h"
 #include "../../../xrEngine/CameraBase.h"
 #include "../../../xrPhysics/iPHWorld.h"   // physics_world(): CalcNumSteps / StepsNum
+#include "../../../xrPhysics/PhysicsCommon.h"  // fixed_step (interp-window diagnostic)
 
 BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
 {
@@ -227,6 +228,28 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // NET_A push + m_bInterpolate + Objects4CrPr registration — from here
         // PH_B/I/A_CrPr and make_Interpolation drive position natively.
         postprocess_packet(N_A);
+
+        // Second missing link from the same M_CL_UPDATE handler: UpdateDeltaUpd
+        // is the ONLY writer of lvInterpSteps. Without this feed co-op ran with
+        // lvInterpSteps == 0 — make_Interpolation's blend window (ConstTime)
+        // collapsed to under one physics step and make_NetCorrectionPrediction
+        // ran zero forward-lead steps, so every network correction was a
+        // near-snap: invisible on LAN, visible send-rate stutter at 100 ms
+        // ping. With g_cl_lvInterp at its 0.1 default the window is a fixed
+        // ~100 ms; only the net_cl_interpolation==0 adaptive branch reads the
+        // measured update spacing (which mixes senders when several avatars
+        // stream — acceptable, it min-clamps at 3 steps).
+        Level().UpdateDeltaUpd(Level().timeServer());
+        {
+            static u32 s_logged_steps = u32(-1);
+            const u32 steps = Level().GetInterpolationSteps();
+            if (steps != s_logged_steps)
+            {
+                s_logged_steps = steps;
+                Msg("[xrRazom][avatar-interp] lvInterpSteps=%u (fixed_step=%.0f ms, blend window ~%u ms)",
+                    steps, fixed_step * 1000.f, u32((steps + 1) * fixed_step * 1000.f));
+            }
+        }
 
         // The missing link postprocess_packet does NOT provide: in vanilla MP
         // the M_CL_UPDATE handler (Level_network_messages.cpp) calls
