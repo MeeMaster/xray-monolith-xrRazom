@@ -259,6 +259,29 @@ mirrors still receive heartbeats (watch a parked NPC for 10 s on the peer).
 **Risk.** Low-medium: eligibility feeds the round-robin; an error shows up as
 a peer-side stale mirror. The heartbeat invariant is the thing to test.
 
+**Implemented & measured (2026-08-17 late capture, Cordon → Bar).** Fix shape:
+new `PeerSentState::last_checked_tick` consumed by the eligibility test;
+`last_sent_tick` (heartbeat anchor) now written on real sends only; clean
+mask==0 checks advance only the eligibility anchor. Chunk-overflow retries and
+the new-entity full send are untouched. Change-detection latency for a quiet
+NPC equals its band interval — every tick in the NEAR band, ≤12 ticks
+(~190 ms) out-of-cone — i.e. the cadence its movement updates already shipped
+at. Micro-cleanups taken: single `CWeapon*`/velocity resolve shared between
+`derive_flags_stalker` and `extract_stalker_state`; single `CBaseMonster*`
+cast in `extract_and_dispatch_global`.
+Log `xray_riabkov_2026-08-17_perf-W6-cordon-bar_GAMMA-HOST.log`:
+
+- Cordon (npc=33): `bcast=33/12–14/12–14` vs the pre-W6 pinned `33/22–27/20`
+  — eligibility finally below npc count, emitted below the 20-cap for the
+  first time. Zone mean 0.05–0.07 ms (unchanged — Cordon was never the
+  scaling case).
+- Bar (npc=44–45): `bcast=44/8–15/8–15` — pre-W6 this would have pinned at
+  44 eligible / 20 extractions every tick; extraction CPU now tracks
+  activity, not NPC count. Zone mean 0.12–0.13 ms.
+- Wire volume unchanged (Cordon ~270–315 `AI_STATE_B`/5 s, same as pre-W6;
+  Bar ~310–358 with more NPCs) — the fix gates CPU only, as designed.
+- Peer log clean: no stale-mirror / apply errors.
+
 ---
 
 ## W7 — `XrrSquadSync::host_scan` amortization — **expected win: removes a periodic spike (p99, not mean)**
