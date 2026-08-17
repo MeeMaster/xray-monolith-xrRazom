@@ -102,6 +102,12 @@
     .\build_gamma.ps1 -SkipBuild -UA        # + Ukrainian localization mod
     .\build_gamma.ps1 -SkipBuild -SkipFlatten -Remote   # + second machine
     .\build_gamma.ps1 -Zip -ZipLabel v0.9   # release artifact
+
+.NOTES
+    Machine-specific paths live in build.local.ps1 next to this script — the same
+    file build.ps1 reads, see the "Machine configuration" block below for the
+    settable names. It is gitignored and dot-sourced when present, so a checkout
+    on a different box overrides only the lines that differ.
 #>
 param(
     [string] $Config = "DX11-AVX",
@@ -121,6 +127,25 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# ── Machine configuration ────────────────────────────────────────────────────
+# Defaults describe the primary dev machine. build.local.ps1 (gitignored, next to
+# this script — shared with build.ps1) is dot-sourced right after and overrides
+# only what differs, so a second machine costs one small file instead of a forked
+# copy of this script.
+
+$GammaRoot       = "D:\GAMMA"                     # MO2 root
+$GameRoot        = "D:\Anomaly"                   # MO2 gamePath (matches ModOrganizer.ini)
+$GammaPeerRoot   = "D:\Games\Anomaly GAMMA Peer"  # peer launches from here, no MO2
+$RemoteGammaRoot = "\\192.168.88.210\d\GAMMA"     # -Remote: second machine, over SMB
+$RemoteGameRoot  = "\\192.168.88.210\d\Anomaly"
+$MSBuildPath     = ""                             # pin an MSBuild.exe; empty = auto-discover
+
+$LocalConfig = Join-Path $PSScriptRoot "build.local.ps1"
+if (Test-Path -LiteralPath $LocalConfig) {
+    . $LocalConfig
+    Write-Host "Machine config: $LocalConfig" -ForegroundColor DarkGray
+}
+
 # ── Paths ────────────────────────────────────────────────────────────────────
 
 $Root       = $PSScriptRoot                            # xray-monolith-xrRazom/
@@ -133,8 +158,6 @@ $ThirdPartyMods = Join-Path $Root "3rd party mods"
 $UaGamedata     = Join-Path $ThirdPartyMods "UA localization\gamedata"
 $XrmpeGamedata  = Join-Path $ThirdPartyMods "xrMPE Animations (Anomaly-GAMMA VOL1.2)\gamedata"
 
-$GammaRoot  = "D:\GAMMA"                               # MO2 root
-$GameRoot   = "D:\Anomaly"                             # MO2 gamePath (checked against ModOrganizer.ini)
 $GameBin    = Join-Path $GameRoot "bin"
 $GameGd     = Join-Path $GameRoot "gamedata"
 $ModsDir    = Join-Path $GammaRoot "mods"
@@ -146,27 +169,37 @@ $XrmpeModName = "xrRazom xrMPE Animations"
 # Pre-2026-07-19 layout shipped the companion as its own MO2 mod; now it goes loose.
 $ObsoleteExesModName = "xrRazom Modded Exes Gamedata"
 
-$PeerRoot   = "D:\Games\Anomaly GAMMA Peer"            # peer launches from here, no MO2
-
-# Second test machine (-Remote): a GAMMA install of the same shape, reached over
-# SMB. Host deploy only — it drives its own MO2, so it needs no flatten from us.
-$RemoteGammaRoot = "\\192.168.88.210\d\GAMMA"
-$RemoteGameRoot  = "\\192.168.88.210\d\Anomaly"
-
+# vswhere is the only discovery that survives a non-default install path or a
+# different VS edition; it always sits under Program Files (x86) even when VS
+# itself does not. Fixed paths remain as a fallback for boxes without it.
 # amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
-# vcxproj evaluation on this machine (0xC0000005 at clr!+0x5b9f0, survives
-# reboot). Host bitness does not affect build output — the v143 toolchain is
-# picked by the project, not the MSBuild process.
-$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe"
-if (-not (Test-Path $MSBuild)) {
-    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
+# vcxproj evaluation on the primary dev machine (0xC0000005 at clr!+0x5b9f0,
+# survives reboot). Host bitness does not affect build output — the v143
+# toolchain is picked by the project, not the MSBuild process.
+function Resolve-MSBuild {
+    if ($MSBuildPath) {
+        if (-not (Test-Path -LiteralPath $MSBuildPath)) {
+            throw "MSBuildPath from $LocalConfig does not exist: $MSBuildPath"
+        }
+        return $MSBuildPath
+    }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($leaf in @("MSBuild\**\Bin\amd64\MSBuild.exe", "MSBuild\**\Bin\MSBuild.exe")) {
+            $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find $leaf)
+            if ($found.Count) { return $found[0] }
+        }
+    }
+    foreach ($p in @(
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe")) {
+        if (Test-Path $p) { return $p }
+    }
+    return ""
 }
-if (-not (Test-Path $MSBuild)) {
-    $MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
-}
-if (-not (Test-Path $MSBuild)) {
-    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
-}
+$MSBuild = Resolve-MSBuild
 
 $ExeMap = @{
     "DX8"          = "AnomalyDX8.exe"
@@ -227,7 +260,7 @@ function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string
 foreach ($p in @($GammaRoot, $GameRoot, $ModsDir, $Modlist)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "GAMMA environment path missing: $p" }
 }
-if ((Split-Path $GammaRoot -Qualifier) -ne (Split-Path $PeerRoot -Qualifier)) {
+if ((Split-Path $GammaRoot -Qualifier) -ne (Split-Path $GammaPeerRoot -Qualifier)) {
     throw "Peer root must be on the same volume as $GammaRoot (hardlinks)."
 }
 if ($Remote) {
@@ -255,7 +288,9 @@ function Build-Config([string]$cfg) {
 }
 
 if (-not $SkipBuild) {
-    if (-not (Test-Path $MSBuild)) { throw "MSBuild not found at: $MSBuild" }
+    if (-not $MSBuild) {
+        throw "MSBuild not found. Install VS 2022 Build Tools (workload VCTools + MSVC v143 + Windows11SDK.22621), or set MSBuildPath in $LocalConfig."
+    }
     if ($All) { foreach ($cfg in $AllConfigs) { Build-Config $cfg } }
     else {
         if (-not $ExeMap.ContainsKey($Config)) { throw "Unknown config '$Config'. Valid: $($ExeMap.Keys -join ', ')" }
@@ -409,7 +444,7 @@ if ($SkipFlatten) {
     # Fast path: overlay only what this repo owns. Co-op mod is top priority, so a
     # direct overlay is always identical to a full re-flatten of those paths.
     Write-Host "`nPeer quick overlay (-SkipFlatten) ..." -ForegroundColor Cyan
-    $peerGd = Join-Path $PeerRoot "gamedata"
+    $peerGd = Join-Path $GammaPeerRoot "gamedata"
     if (-not (Test-Path $peerGd)) { throw "No peer flatten at $peerGd - run once without -SkipFlatten first." }
 
     Copy-Robocopy $XrrGamedata $peerGd @("/E") "peer overlay"
@@ -423,27 +458,27 @@ if ($SkipFlatten) {
             Write-Host "    - pruned $($f.Name)" -ForegroundColor DarkYellow
         }
     }
-    Copy-Robocopy $GameBin (Join-Path $PeerRoot "bin") @("/MIR") "peer bin"
+    Copy-Robocopy $GameBin (Join-Path $GammaPeerRoot "bin") @("/MIR") "peer bin"
     Write-Host "  peer overlay done." -ForegroundColor Gray
 } else {
-    Write-Host "`nFlattening peer install -> $PeerRoot ..." -ForegroundColor Cyan
+    Write-Host "`nFlattening peer install -> $GammaPeerRoot ..." -ForegroundColor Cyan
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-    if (Test-Path $PeerRoot) { Remove-Item $PeerRoot -Recurse -Force }
-    New-Item -Path $PeerRoot -ItemType Directory -Force | Out-Null
+    if (Test-Path $GammaPeerRoot) { Remove-Item $GammaPeerRoot -Recurse -Force }
+    New-Item -Path $GammaPeerRoot -ItemType Directory -Force | Out-Null
 
     # Root files (fsgame.ltx etc.) - real copies, tiny
-    Get-ChildItem $GameRoot -File | Copy-Item -Destination $PeerRoot -Force
+    Get-ChildItem $GameRoot -File | Copy-Item -Destination $GammaPeerRoot -Force
 
     # bin: real copy (exes get replaced independently per install later on)
-    Copy-Robocopy $GameBin (Join-Path $PeerRoot "bin") @("/MIR") "peer bin"
+    Copy-Robocopy $GameBin (Join-Path $GammaPeerRoot "bin") @("/MIR") "peer bin"
 
     # db / tools: hardlink clones (read-only at runtime, reads shared)
     foreach ($d in @("db", "tools")) {
         $src = Join-Path $GameRoot $d
         if (Test-Path $src) {
             Write-Host "  cloning $d\ ..." -ForegroundColor Gray
-            $r = New-HardLinkTree $src (Join-Path $PeerRoot $d)
+            $r = New-HardLinkTree $src (Join-Path $GammaPeerRoot $d)
             Write-Host "    $($r[0]) linked, $($r[1]) copied" -ForegroundColor DarkGray
         }
     }
@@ -456,7 +491,7 @@ if ($SkipFlatten) {
     # fresh one on first launch.
     $srcAppdata = Join-Path $GameRoot "appdata"
     if (Test-Path $srcAppdata) {
-        Copy-Robocopy $srcAppdata (Join-Path $PeerRoot "appdata") `
+        Copy-Robocopy $srcAppdata (Join-Path $GammaPeerRoot "appdata") `
             @("/E", "/XF", "xrrazom_lan_id.bin") "peer appdata"
     }
 
@@ -484,7 +519,7 @@ if ($SkipFlatten) {
     }
 
     Write-Host "  materializing $($win.Count) files ..." -ForegroundColor Gray
-    $peerGd = Join-Path $PeerRoot "gamedata"
+    $peerGd = Join-Path $GammaPeerRoot "gamedata"
     $linked = 0; $copied = 0
     foreach ($e in $win.GetEnumerator()) {
         $dst = Join-Path $peerGd $e.Key
@@ -505,7 +540,7 @@ if ($SkipFlatten) {
     # host's co-op nickname - and the host rejects a peer whose nickname matches
     # its own. Give the peer a distinct one here rather than leaving a manual
     # rename that has to be redone after every flatten.
-    Set-PeerNickname (Join-Path $PeerRoot "appdata\user.ltx") "Peer"
+    Set-PeerNickname (Join-Path $GammaPeerRoot "appdata\user.ltx") "Peer"
     $sw.Stop()
     Write-Host ("  flatten done: {0} linked, {1} copied, {2} layers, {3:N0}s" -f $linked, $copied, $layers.Count, $sw.Elapsed.TotalSeconds) -ForegroundColor Gray
 }
@@ -584,7 +619,7 @@ Notes:
 
 Write-Host "`nDone." -ForegroundColor Green
 Write-Host "Host:  launch GAMMA through MO2 (profile '$ProfileName'). Gate: Host/Join buttons in main menu." -ForegroundColor Green
-Write-Host "Peer:  launch $PeerRoot\bin\<exe> directly (no MO2)." -ForegroundColor Green
+Write-Host "Peer:  launch $GammaPeerRoot\bin\<exe> directly (no MO2)." -ForegroundColor Green
 if ($Remote) {
     Write-Host "Remote: launch GAMMA through its own MO2 on 192.168.88.210 (profile '$ProfileName')." -ForegroundColor Green
 }

@@ -44,9 +44,26 @@ $Files = $Files | ForEach-Object {
 }
 
 # cl.exe needs the toolchain env; skip the ~2s batch call if it is already live.
+# vswhere first: it is the only lookup that survives a non-default install path
+# (VS does not have to live on C:) or a different edition. vswhere itself is
+# always under Program Files (x86) even when the toolchain is not.
 if (-not $env:VCToolsInstallDir) {
-    $vcvars = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
-    if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
+    $vcvars  = $null
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path $vswhere) {
+        $vcvars = @(& $vswhere -latest -products '*' `
+                        -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+                        -find 'VC\Auxiliary\Build\vcvars64.bat')[0]
+    }
+    if (-not $vcvars) {
+        $vcvars = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'),
+            (Join-Path $env:ProgramFiles        'Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat')
+        ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    }
+    if (-not $vcvars) {
+        throw "vcvars64.bat not found. Install VS 2022 Build Tools (workload VCTools + MSVC v143 + Windows11SDK.22621)."
+    }
     cmd /c "call `"$vcvars`" >nul 2>&1 && set" | ForEach-Object {
         if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] -ErrorAction SilentlyContinue }
     }

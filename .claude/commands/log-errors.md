@@ -2,7 +2,10 @@
 description: Extract every error/warning block from the Anomaly log with line numbers and full stack traces
 ---
 
-Run the following in one Bash call against `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log` (use the `.bkp` sibling when the user mentions "previous run"):
+Run the following in one Bash call against the **host** install's
+`appdata/logs/xray_riabk.log` (use the `.bkp` sibling when the user mentions
+"previous run"). The host root is `$HostRoot` — check `build.local.ps1` in the
+repo root for a per-machine override before using the default below:
 
 ```bash
 LOG="D:/Games/Anomaly xrRazom/appdata/logs/xray_riabk.log"

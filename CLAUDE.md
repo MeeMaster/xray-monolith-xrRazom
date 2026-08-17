@@ -41,16 +41,24 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
 Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
 
-Deploy targets — **two, not three**: `D:\Games\Anomaly xrRazom\` (host) and
-`D:\Games\Anomaly xrRazom Peer\` (peer 1).
+Deploy targets — **two, not three**: the host and peer 1 install roots. Both are
+`$HostRoot` / `$PeerRoot`, defaulting to `D:\Games\Anomaly xrRazom\` and
+`D:\Games\Anomaly xrRazom Peer\`.
 
-⚠ **`D:\Games\Anomaly xrRazom Peer - Copy\` (peer 2) is NOT a deploy target** —
-`build.ps1` has no knowledge of it and must be updated by hand for a
-three-machine run. It drifts silently and routinely: at the time of writing it
-was one build behind the other two installs. **Before trusting any multi-peer
-log, compare `bin\AnomalyDX11AVX.exe` timestamps across all three installs** — a
-peer on a stale build produces a log that looks valid and answers a different
-question.
+⚠ **Install roots are per-machine.** The defaults live at the top of `build.ps1`
+/ `build_gamma.ps1`; a machine that differs overrides only the changed lines in
+**`build.local.ps1`** (repo root, gitignored, dot-sourced by both scripts —
+`$HostRoot`, `$PeerRoot`, `$RemoteRoot`, `$GammaRoot`, `$GameRoot`,
+`$GammaPeerRoot`, `$RemoteGammaRoot`, `$RemoteGameRoot`, `$MSBuildPath`). Every
+concrete path below is therefore the *default*, not a guarantee — **read
+`build.local.ps1` before trusting one**, on this or any other checkout.
+
+⚠ **A peer-2 install (e.g. `D:\Games\Anomaly xrRazom Peer - Copy\`) is NOT a
+deploy target** — `build.ps1` has no knowledge of it and must be updated by hand
+for a three-machine run. It drifts silently and routinely. **Before trusting any
+multi-peer log, compare `bin\AnomalyDX11AVX.exe` timestamps across all installs**
+— a peer on a stale build produces a log that looks valid and answers a
+different question.
 
 **`-Remote`** adds the second physical machine (192.168.88.210) over SMB, in
 both scripts: `build.ps1 -Remote` → `\\192.168.88.210\d\Anomaly xrRazom Peer`
@@ -66,13 +74,15 @@ Close Mod Organizer **on that machine too** — it can't be detected from here.
 ## Logs
 
 **Sandboxie was removed 2026-07-21.** There is no `C:\Sandbox\...` path any more;
-every install writes its log in place. All seven are canonical:
+every install writes its log in place, at `<install root>\appdata\logs\xray_riabk.log`.
+The roots below are the **defaults** — a machine with a `build.local.ps1` override
+puts the same log under its configured root instead, so resolve the root first:
 
-- **Host:**   `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
-- **Peer 1:** `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
-- **Peer 2:** `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_riabk.log`
-- **GAMMA host:** `D:\Anomaly\appdata\logs\xray_riabk.log`
-- **GAMMA peer:** `D:\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
+- **Host:**   `$HostRoot` → `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
+- **Peer 1:** `$PeerRoot` → `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
+- **Peer 2:** (hand-managed, may not exist) `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_riabk.log`
+- **GAMMA host:** `$GameRoot` → `D:\Anomaly\appdata\logs\xray_riabk.log`
+- **GAMMA peer:** `$GammaPeerRoot` → `D:\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
 - **Remote peer** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
 - **Remote GAMMA** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly\appdata\logs\xray_riabk.log`
 

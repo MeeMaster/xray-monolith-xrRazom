@@ -9,6 +9,9 @@
 .claude/worktrees
 .claude/memory
 
+# per-machine build script overrides (test install paths, MSBuild location)
+build.local.ps1
+
 # exclude binaries and temporary files
 _build/
 /src/*.tss
