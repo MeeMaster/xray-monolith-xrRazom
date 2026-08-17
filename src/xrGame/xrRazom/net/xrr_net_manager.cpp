@@ -1167,7 +1167,11 @@ void XrrNetManager::update(lua_State* L)
     }
 
     XrrPdaSync::update();
+    // W7 gate: the 2 s host_scan walks the whole a-life registry — bracketed so
+    // the next capture sizes it before any amortization work.
+    xrr_probe_zone_begin(XPZ_SQUAD);
     XrrSquadSync::update();
+    xrr_probe_zone_end(XPZ_SQUAD);
 
     update_connection_health();
 

@@ -208,58 +208,108 @@ namespace
         lua_pop(L, 1);   // the collector's table
     }
 
-    // Snapshot every live stalker squad from the host's a-life. Monster /
-    // zombied squads are skipped — vanilla never renders them outside the
-    // debug HUD (same filter as the retired join bulk).
+    // Warfare-set snapshot for the current scan pass (read once per pass —
+    // one Lua bulk query, exactly as the old synchronous scan did).
+    std::unordered_set<u32> s_warfare_ids;
+
+    // One registry entry → eligible squad? The per-entry body of the scan;
+    // s_warfare_ids must be current. Monster / zombied squads are skipped —
+    // vanilla never renders them outside the debug HUD (same filter as the
+    // retired join bulk).
+    bool classify_squad(CSE_ALifeDynamicObject* se, CurSquad& out)
+    {
+        if (!se) return false;
+        auto* squad = smart_cast<CSE_ALifeOnlineOfflineGroup*>(se);
+        if (!squad) return false;
+        if (squad->npc_count() == 0) return false;
+
+        pcstr fac_name = nullptr;
+        for (const auto& mkv : squad->squad_members())
+        {
+            if (auto* member = smart_cast<CSE_ALifeTraderAbstract*>(mkv.second->base()))
+            {
+                pcstr c = member->CommunityName();
+                if (c && *c) { fac_name = c; break; }
+            }
+        }
+        if (!fac_name) return false;
+        if (std::strcmp(fac_name, "monster") == 0 || std::strcmp(fac_name, "zombied") == 0) return false;
+        const u8 fac_id = faction_name_to_id(fac_name);
+        if (fac_id == 0) return false;
+
+        // Position source: the commander se-object (what vanilla anchors
+        // the spot to); squad se as fallback while a commander is absent.
+        const u16 comm = static_cast<u16>(squad->commander_id());
+        CSE_ALifeDynamicObject* anchor = se;
+        if (CSE_Abstract* cse = ai().alife().objects().object(comm, true))
+            if (auto* cdyn = smart_cast<CSE_ALifeDynamicObject*>(cse))
+                anchor = cdyn;
+        if (!valid_gvid(anchor->m_tGraphID)) return false;
+
+        out.squad   = static_cast<u32>(squad->ID);
+        out.comm    = static_cast<u32>(comm);
+        out.fac     = fac_id;
+        out.gvid    = anchor->m_tGraphID;
+        out.pos     = anchor->o_Position;
+        out.warfare = s_warfare_ids.count(out.squad) != 0;
+        return true;
+    }
+
+    // Full synchronous snapshot — join-path only (plan 81 W7: the periodic
+    // scan is amortized below; a join already sits inside a burst, so one
+    // full walk there is acceptable and keeps the catch-up diff exact).
     void collect(xr_vector<CurSquad>& out)
     {
         out.clear();
         if (!ai().get_alife()) return;
-
-        static std::unordered_set<u32> warfare_ids;
-        read_warfare_squad_set(warfare_ids);
-
-        const auto& objects = ai().alife().objects().objects();
-        for (const auto& kv : objects)
+        read_warfare_squad_set(s_warfare_ids);
+        for (const auto& kv : ai().alife().objects().objects())
         {
-            CSE_ALifeDynamicObject* se = kv.second;
-            if (!se) continue;
-            auto* squad = smart_cast<CSE_ALifeOnlineOfflineGroup*>(se);
-            if (!squad) continue;
-            if (squad->npc_count() == 0) continue;
-
-            pcstr fac_name = nullptr;
-            for (const auto& mkv : squad->squad_members())
-            {
-                if (auto* member = smart_cast<CSE_ALifeTraderAbstract*>(mkv.second->base()))
-                {
-                    pcstr c = member->CommunityName();
-                    if (c && *c) { fac_name = c; break; }
-                }
-            }
-            if (!fac_name) continue;
-            if (std::strcmp(fac_name, "monster") == 0 || std::strcmp(fac_name, "zombied") == 0) continue;
-            const u8 fac_id = faction_name_to_id(fac_name);
-            if (fac_id == 0) continue;
-
-            // Position source: the commander se-object (what vanilla anchors
-            // the spot to); squad se as fallback while a commander is absent.
-            const u16 comm = static_cast<u16>(squad->commander_id());
-            CSE_ALifeDynamicObject* anchor = se;
-            if (CSE_Abstract* cse = ai().alife().objects().object(comm, true))
-                if (auto* cdyn = smart_cast<CSE_ALifeDynamicObject*>(cse))
-                    anchor = cdyn;
-            if (!valid_gvid(anchor->m_tGraphID)) continue;
-
             CurSquad cs;
-            cs.squad    = static_cast<u32>(squad->ID);
-            cs.comm     = static_cast<u32>(comm);
-            cs.fac      = fac_id;
-            cs.gvid     = anchor->m_tGraphID;
-            cs.pos      = anchor->o_Position;
-            cs.warfare  = warfare_ids.count(cs.squad) != 0;
-            out.push_back(cs);
+            if (classify_squad(kv.second, cs))
+                out.push_back(cs);
         }
+    }
+
+    // ── W7 amortized registry walk ───────────────────────────────────────────
+    // The full a-life registry (tens of thousands of entries in GAMMA) was
+    // walked in ONE frame every 2 s — measured ~8 ms per hit. Now a chunk per
+    // frame; the diff runs when a pass completes. xr_map is ordered, so an id
+    // cursor resumed via lower_bound is robust to registry churn mid-pass.
+    xr_vector<CurSquad> s_partial;              // accumulates across chunks
+    ALife::_OBJECT_ID   s_scan_cursor = 0;
+    bool                s_pass_active = false;
+
+    void begin_pass()
+    {
+        read_warfare_squad_set(s_warfare_ids);
+        s_partial.clear();
+        s_scan_cursor = 0;
+        s_pass_active = true;
+    }
+
+    // Returns true when the pass just completed (s_partial is the snapshot).
+    bool collect_chunk()
+    {
+        const auto& objects = ai().alife().objects().objects();
+        const u32 n = static_cast<u32>(objects.size());
+        u32 chunk = n / 64 + 1;                 // full pass in <64 frames (~1 s)
+        if (chunk < 256) chunk = 256;           // small registries: finish fast
+
+        auto it = objects.lower_bound(s_scan_cursor);
+        for (; it != objects.end() && chunk > 0; ++it, --chunk)
+        {
+            CurSquad cs;
+            if (classify_squad(it->second, cs))
+                s_partial.push_back(cs);
+        }
+        if (it == objects.end())
+        {
+            s_pass_active = false;
+            return true;
+        }
+        s_scan_cursor = it->first;
+        return false;
     }
 
     // UPSERT flags byte (bit0 = registered_with_warfare).
@@ -301,14 +351,11 @@ namespace
             s_removed.end());
     }
 
-    // One scan-diff pass: update s_host, broadcast deltas to ready peers,
-    // advance the ready peers' sync ticks.
-    void host_scan()
+    // Diff one completed snapshot against s_host, broadcast deltas to ready
+    // peers, advance the ready peers' sync ticks.
+    void diff_and_broadcast(const xr_vector<CurSquad>& cur)
     {
         XrrNetManager* mgr = XrrNetManager::get();
-
-        static xr_vector<CurSquad> cur;
-        collect(cur);
 
         ++s_tick;
 
@@ -358,6 +405,20 @@ namespace
         for (auto it = s_host.begin(); it != s_host.end(); )
         {
             if (seen.count(it->first)) { ++it; continue; }
+            // Confirm before removing: the amortized walk can miss an entry
+            // when the registry churns mid-pass. A direct lookup says whether
+            // the squad is really gone/empty; if it still classifies, keep the
+            // stale entry — the next pass refreshes it. A REMOVE tears the
+            // spot off every peer's map, so a false one is visible flicker.
+            if (CSE_Abstract* cse = ai().alife().objects().object(it->first, true))
+            {
+                CurSquad chk;
+                if (classify_squad(smart_cast<CSE_ALifeDynamicObject*>(cse), chk))
+                {
+                    ++it;
+                    continue;
+                }
+            }
             removes.w_u32(it->first); ++n_remove;
             s_removed.push_back({ it->first, s_tick });
             it = s_host.erase(it);
@@ -381,6 +442,17 @@ namespace
                 s_peer_tick[p.netid] = s_tick;
 
         prune_tombstones();
+    }
+
+    // Full synchronous scan-diff — join path only (emit_join_bulk needs the
+    // registry folded NOW for an exact catch-up). Aborts any in-flight
+    // amortized pass: its partial snapshot is superseded by this full one.
+    void host_scan()
+    {
+        static xr_vector<CurSquad> cur;
+        collect(cur);
+        s_pass_active = false;
+        diff_and_broadcast(cur);
     }
 
     // ═════════════════════════════ PEER ══════════════════════════════════════
@@ -750,9 +822,22 @@ void update()
     {
         if (!mgr->has_active_peers()) return;
         if (!g_pGameLevel || !ai().get_alife()) return;
+
+        // Amortized scan (plan 81 W7): a chunk per frame while a pass is
+        // active, diff on completion. The 2 s interval gates pass STARTS, so
+        // the diff cadence matches the old synchronous scan — minus its ~8 ms
+        // single-frame registry walk.
+        if (s_pass_active)
+        {
+            if (collect_chunk())
+                diff_and_broadcast(s_partial);
+            return;
+        }
         if (now - s_last_scan_ms < SCAN_INTERVAL_MS) return;
         s_last_scan_ms = now;
-        host_scan();
+        begin_pass();
+        if (collect_chunk())            // small registry: finished in one chunk
+            diff_and_broadcast(s_partial);
         return;
     }
 
@@ -778,6 +863,9 @@ void clear()
     s_peer_tick.clear();
     s_tick = 0;
     s_last_scan_ms = 0;
+    s_pass_active = false;
+    s_partial.clear();
+    s_scan_cursor = 0;
 }
 
 void on_peer_disconnected(u64 netid)

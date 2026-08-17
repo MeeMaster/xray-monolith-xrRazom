@@ -51,6 +51,7 @@ enum XrrProbeZoneId
     XPZ_CROW,           // peer-view refresh + crow-set rebuild
     XPZ_BROADCAST,      // host ai/phys/corpse/artifact/heli on_host_tick
     XPZ_PLAYER_SYNC,    // player-state tick + shot flushes + peer phys/inventory ticks
+    XPZ_SQUAD,          // XrrSquadSync::update — full a-life registry walk every 2 s (plan 81 W7 gate)
     XPZ_COUNT
 };
 
