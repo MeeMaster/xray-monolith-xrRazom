@@ -234,6 +234,17 @@ resets (level transitions) — key it on the script-engine generation.
 it is not part of the co-op frame-time *delta* — the ladder's focus. Revisit
 only after the co-op-specific rungs (W1/W2/W3) are resolved, if at all.
 
+**Lever 1 RETRACTED (2026-08-18 claim audit).** The "fix `_g.` → `_G.`"
+recommendation was wrong: `_g` is a legitimate script namespace (`_g.script`
+— the Anomaly base global module, actively overridden by GAMMA mods), and
+these engine callbacks are optional mod hooks looked up there **by modded-exes
+convention**. Nothing currently defines `CAI_Stalker__GetWeaponAccuracy`
+(verified: no hit in any repo gamedata layer or in all GAMMA mods), so the
+per-call cost is a failed functor resolution — small — and changing the
+prefix would have redirected the lookup away from the namespace mods actually
+use, silently breaking any mod that defines the hook. If W4 ever unparks,
+lever 1 is off the list; levers 2–3 (functor caching, table reuse) stand.
+
 ---
 
 ## W5 — Double-`update()` frame guard — **expected win: ~0.1–0.2 ms host + halved outbound volume + halved peer apply cost — LANDS FIRST regardless of rank**

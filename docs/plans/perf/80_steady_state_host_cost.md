@@ -187,7 +187,7 @@ present in solo, but *amplified* by the session:
 | `GameObject.cpp:1121` | GAMMA script binder `update()` per NPC think | several hundred extra when split up | the `shedule_Scale` peer bubble raises think rates — the largest session-caused Lua delta, and not an xrRazom call site at all |
 | `ai_stalker.cpp:1364` | `CNPCBeforeLookAtActor` | 250–450 | more thinking NPCs; handler allocates a `{ret_value}` table it then discards |
 | `sound_player.cpp:254` | `CAI_Stalker_OnPhraseCallback` | 10–60, bursty | per NPC sound, unconditionally; bubble doubles the barking population. (The adjacent xrRazom hook `xrr_on_npc_sound_play` at `:161/:269` reaches **no** Lua — 4 early-outs + a 16-byte send.) |
-| `ai_stalker_fire.cpp:138` | `_g.CAI_Stalker__GetWeaponAccuracy` | 10–100 in combat | **defect**: lowercase `_g.` misses the `"_G"` fast path in `script_engine.cpp:571`, so every call runs `process_file("_g")` — pure waste on every NPC accuracy computation |
+| `ai_stalker_fire.cpp:138` | `_g.CAI_Stalker__GetWeaponAccuracy` | 10–100 in combat | ~~defect: lowercase `_g.`~~ **RETRACTED 2026-08-18: `_g` is the legitimate `_g.script` namespace where modded-exes hooks live; the hook is simply undefined (verified repo + all GAMMA mods), so this is a cheap failed resolution — and "fixing" the prefix would break mods that define the hook. See ladder 81 W4.** |
 
 All of these resolve their functor from scratch on every call
 (`script_engine_inline.h:48` → 3–4 table lookups + 2 luabind object
