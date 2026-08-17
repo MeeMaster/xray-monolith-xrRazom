@@ -41,10 +41,12 @@ bubble before tuning it. If the number is small, stop this rung and record it.
    host can't see — the broadcast ships at 16 ms cadence but state changes at
    think cadence anyway. Cvar: `xrr_bubble_think_floor_ms`, default 0 (= off,
    current behaviour).
-2. **Per-peer crow cap** — `xrr_crow_cap` already exists (Plan 2 Stage B,
-   default off). A/B it in the split scenario.
-3. **Occlusion gate** — `xrr_crow_occl` already exists (Stage C, default off).
-   A/B after the cap. (Plan 6's peer-reported visibility stays dropped.)
+2. ~~Per-peer crow cap (`xrr_crow_cap`)~~ — **does not exist**: built,
+   A/B'd, and REMOVED 2026-07-04 (`174251e52`) as measured-not-worth-it.
+3. ~~Occlusion gate (`xrr_crow_occl`)~~ — same commit, same verdict. The
+   removal rationale: crow controls UpdateCL, a small slice next to NPC
+   think — the crow lever is second-order. Only lever 1 (think floor)
+   remains buildable.
 
 **Verification.** Split-up A/B, within-session cvar toggles: dt mean/p99,
 `aiThink`, `sched_bubble_hits`. Peer-side acceptance: NPC motion around the
@@ -78,6 +80,26 @@ multiplier by construction. Verdict: **no levers built on this evidence**;
 re-gate once on an NPC-dense scenario (Bar-density save, or peer parked next
 to a populated camp) before deciding to close W1 permanently. If that re-gate
 also reads flat, close the rung.
+
+**Dense re-gate (2026-08-18, populated map, peer parked at a camp ~2 min —
+`…perf-gates-W1-W2-W7_GAMMA-HOST.log`).** Camp vs co-located: `crow_forced`
+3 → **19–20** (15–16 wedge members animating for the peer), `sched_bubble_hits`
+~1030 → ~1470/10 s, `aiThink` n~2 → n~3 (+0.3–0.4 ms mean, one 21.8 ms
+spike), `sheduler` typ +0.7, `updateCL` typ +0.5, **dt mean 13.0 → 14.1
+(+~1.1 ms)**. The bubble is real but ~1 ms at a moderate camp, not the
+feared several ms. **CORRECTION 2026-08-18:** this section (and report 80)
+recommended A/B-ing `xrr_crow_cap`/`xrr_crow_occl` as "already existing" —
+they were removed 2026-07-04 (`174251e52`, measured-not-worth-it: the crow
+lever is second-order vs think). The camp delta decomposes as ~0.5 ms
+updateCL (crow — already adjudicated not worth capping) + ~0.7 ms
+sheduler/think. The only remaining lever is the never-built think-rate
+floor, targeting ≤1 ms at this density with peer-side feel risk. **Verdict:
+close W1 as an accepted cost at current scale; reopen only if a
+multi-peer / warfare capture shows the think share scaling past ~2 ms.** Bonus
+finding from the same capture: the controlled co-located co-op delta on this
+map is **+1.0–1.3 ms** (solo dt ~12.0 → peer ~13.0) — report 80's +5.3 ms
+headline was dominated by scene/shooting confounds, and the steady-state
+co-op tax is far smaller than first measured.
 
 ---
 
@@ -152,14 +174,27 @@ tax per connected peer.
 stash-run inventory vs the full loadout; `sheduler`/`updateCL` typ delta
 between the two runs sizes the rung exactly.
 
-**Lever.** Align-with-vanilla: vanilla NPCs keep their inventory as *server*
-objects — offline, no client `CObject`, no scheduler slot — and only the
-active/visible items go online. Investigate which avatar items actually need
-to be online: active weapon + helmet/outfit (visuals) yes; the 150 items in
-the ruck almost certainly not. The possession/trade/container sync paths must
-keep working against server objects (they already do for NPC inventories —
-that is the vanilla model). This is a design change: **own plan file before
-code**, per report 80 §7.8.
+**Lever.** ~~Align-with-vanilla~~ — **CORRECTED 2026-08-18: the premise was
+wrong.** `add_online_impl` (`alife_trader_abstract.cpp:162`) spawns EVERY
+inventory child as an online client object when any NPC goes online, and
+`CSE_ALifeCreatureActor::add_online` routes through the same code — the
+vanilla actor's whole inventory is online client objects too. Server-only
+inventory is the *offline* model only. The materialized avatar is therefore
+exactly vanilla-aligned (a second actor paying what the host's actor already
+pays), and de-materializing ruck items is a **deliberate anti-vanilla
+optimization**: an engine-side exclusion in `add_online_impl` gated on
+`xrr_is_player_dummy(parent)`, with every online-parent-children assumption
+audited. Higher bar accordingly: the rung proceeds only if its gate measures
+a cost worth that departure. Which avatar items must stay online regardless:
+active weapon + outfit/helmet (visuals, shooting); the ruck is the candidate.
+Still **own plan file before code**.
+
+**REFUSED (2026-08-18).** With the align-with-vanilla premise disproved, the
+owner declined the anti-vanilla departure. The full dependency investigation
+and candidate design are archived in
+[`82_avatar_inventory_dematerialization.md`](82_avatar_inventory_dematerialization.md)
+should the rung ever reopen. The ~+2 ms per-peer floor is accepted as the
+cost of a vanilla-aligned second actor.
 
 **Verification.** `sheduler` typ with loaded peer ≈ solo + avatar-only cost;
 trade/loot/drop/pickup regression pass (the wave-6 reparent verbs).
@@ -194,6 +229,10 @@ count; solo GAMMA smoke test (this layer runs in SP).
 behaviour change, but per repo constraint it is argued and landed as its own
 change, never mixed with a co-op fix. Functor cache must respect Lua VM
 resets (level transitions) — key it on the script-engine generation.
+
+**Parked (2026-08-18, by decision).** This layer costs the same in solo, so
+it is not part of the co-op frame-time *delta* — the ladder's focus. Revisit
+only after the co-op-specific rungs (W1/W2/W3) are resolved, if at all.
 
 ---
 
@@ -300,6 +339,25 @@ off squad register/unregister instead of rescanning.
 **Risk.** Low for the zone; medium for event-driven (missed edge = stale squad
 sync) — amortized cursor is the safe shape.
 
+**Gate measured & fix implemented (2026-08-18).** The `squad=` zone
+(populated-map capture, `…perf-gates-W1-W2-W7_GAMMA-HOST.log`) read
+mean 0.04–0.06 / **max 7.4–9.5 ms in every session window** — a metronomic
+~8 ms single-frame hit every 2 s, sitting invisibly inside the session-long
+p99 of 20–25 ms. Rung fired; implemented the amortized cursor: `collect()`
+split into `classify_squad` + a chunked walk (`n/64+1`, min 256, per frame;
+`xr_map` id-cursor via `lower_bound`, churn-robust), diff runs on pass
+completion at the same 2 s start cadence, the join path keeps a full
+synchronous scan (and aborts any in-flight pass), and REMOVEs are confirmed
+by direct lookup before firing so a mid-pass miss can't flicker a map spot.
+Expected: `squad=` max drops ~8 → ~0.2 ms. Verify next session: `squad=` max,
+p99 delta, squad map-spots still live-update on peers, join catch-up intact.
+
+**Verified (2026-08-18, `…perf-W7-verify-W2-decomp_GAMMA-HOST.log`):**
+`squad=` max **0.19–0.39 ms** in every window (one 0.70), down from 7.4–9.5 —
+the 2-second 8 ms hitch is gone. 219 scan-diff broadcasts across the session
+(deltas flowing normally), join completed through the sync path, no errors.
+**Rung closed.**
+
 ---
 
 ## W8 — Fixed per-frame floor micro-items — **expected win: tens of µs each**
@@ -395,3 +453,54 @@ Every rung: capture → change → capture, same save, cvar toggles within a
 session where possible. A rung whose gate measures "not worth it" is closed
 with the numbers recorded in this file — that is a legitimate outcome
 (00_overview convention).
+
+---
+
+## Measurement plan (2026-08-18; W3 refused, so two gates remain)
+
+Environment stays **GAMMA** (the intended base-Anomaly move fell through —
+mature save unavailable), which keeps every prior number comparable. Host
+cvars every session: `xrr_perf_probe 1`, `xrr_rpc_stats 1`, `rs_stats on`.
+Archive the log before every relaunch; phase marks via unknown console
+commands.
+
+**Session A — remaining gates (one session, ~10 min, same GAMMA save):**
+1. `MARK_BASE` — peer joins, both idle co-located ~90 s. → reference windows
+   for this session; `squad=` zone (W7) reads out here for free (the zone is
+   in the working tree — confirm the `[xrr-frame]` line carries it).
+2. Peer walks to the nearest populated camp and parks ~2 min,
+   `MARK_SPLIT_CAMP`. → the W1 dense re-gate (`aiThink`, `sched=`, dt vs the
+   co-located windows). This is the decision point for the ladder's last
+   big unmeasured rung.
+
+**Session B — W2 attribution decomposition (before any lever).** The +3.4 ms
+shooting delta is confounded: the firing phase also grew the crow set
+(peer ADS → scope tier force-crowed 5–6 distant NPCs into full-rate
+animation) and provoked NPC reactions (aiThink n~2→3, dispatch ×3). A lone
+NPC firing costs nowhere near this in solo, so the shell-FX share is
+suspect. Decompose with three ~60 s phases, fixed host viewpoint, in a spot
+with NO NPCs in sight or earshot: peer fires bursts hip-fire (no ADS →
+no scope crow) at a wall → isolates shell FX; peer fires the same bursts
+ADS → adds the scope-crow share; then HOST fires the same weapon solo-style
+as the vanilla control. If the hip-fire delta is small, W2 closes — the
+original delta was scene reaction, already covered by W1's domain — and the
+lever is never built.
+
+Gate verdicts to record here afterwards: W7 (`squad=` size → close or
+amortize), W1 (camp delta → think-floor lever or close), W2 (shell-FX share
+→ budget lever or close).
+
+**Session B ran 2026-08-18 (`…perf-W7-verify-W2-decomp_GAMMA-HOST.log`),
+W2 verdict — CLOSED as native fidelity.** Render typ: peer idle in view
+~5.2 → peer firing **7.0–7.6 (+~2.2 ms)** → host firing the control
+**4.4–5.2 (+~0)**. So ~2.2 ms of the original +3.4 was the peer's fire
+itself, the rest scene/crow growth (W1's domain, closed). The replay chain
+is fully native — inventory Action → FireStart → state_Fire, no
+replay-specific FX (`xrr_rpc_player_sync.cpp`, ACTOR_SHOTS) — so this is
+the standard cost of sustained close-range **world-model** gunfire in view;
+an NPC firing at the same range costs the same, SP just never shows one
+sustained 2 m from the camera. The host's own fire is cheap because
+first-person fire renders the HUD-model path. Situational (~2 ms only while
+a nearby peer sustains fire on screen), vanilla-aligned, and a cap would
+degrade exactly the visual that says your buddy is shooting. The FX-budget
+lever stays sketched under W2 should multi-peer firefights ever justify it.
