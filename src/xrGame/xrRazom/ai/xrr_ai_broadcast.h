@@ -80,7 +80,12 @@ struct PeerSentState
     u8      torch_on        { 0 };     // last transmitted head-torch on/off (stalker-only, AI_TORCH)
     u16     aim_target_host_id { 0xFFFF }; // last transmitted CSightAction target host_id
                                            // (0xFFFF = sight non-object-typed / cleared)
-    u32     last_sent_tick { 0 };      // per-peer throttle + heartbeat anchor
+    u32     last_sent_tick { 0 };      // heartbeat anchor (real wire sends only)
+    // Eligibility-throttle anchor: advanced on every delta check (send or clean
+    // mask==0 skip), so an unchanged NPC leaves the eligibility pool for a full
+    // band interval instead of being re-extracted every tick. Kept separate from
+    // last_sent_tick — advancing that on clean checks would silence the heartbeat.
+    u32     last_checked_tick { 0 };
     // View-cone leave-grace anchor: last tick the geometric cone test was true
     // (0 = never in cone). relevance_skip keeps the entity "in" for
     // XRR_CONE_LEAVE_GRACE_TICKS after it leaves, so a fast peer turn doesn't clip

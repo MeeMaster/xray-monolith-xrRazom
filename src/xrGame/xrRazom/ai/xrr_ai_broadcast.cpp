@@ -75,14 +75,16 @@ static u8 derive_velocity_tier(float v)
 
 static_assert(eAnimCount < 255, "EMotionAnim must fit in u8");
 
-static u8 derive_flags_stalker(CAI_Stalker* s)
+// `w` is the active weapon (or null) and `vel` the actual velocity, both resolved
+// once by extract_stalker_state and shared with it.
+static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
 {
     u8 flags = 0;
 
     // Strapped bit: computed first and preserved across the scripted short-circuit.
     // Peer needs this even for scripted NPCs so the torso animation selector picks
     // no_object_animation (weapon on back + idle gestures) vs weapon_animation.
-    if (auto* w = smart_cast<CWeapon*>(s->inventory().ActiveItem()))
+    if (w)
     {
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;
@@ -111,11 +113,7 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
         case MonsterSpace::eMentalStatePanic:  flags |= FLAG_MENTAL_HI; break;
         default: break; // eMentalStateFree → 00
     }
-    float v = 0.f;
-    if (auto* phys = s->character_physics_support())
-        if (auto* mc = phys->movement())
-            v = mc->GetVelocityActual();
-    u8 tier = derive_velocity_tier(v);
+    u8 tier = derive_velocity_tier(vel);
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
     return flags;
@@ -296,31 +294,38 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
                                   AiSentState& sent)
 {
     out.scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
-    out.flags    = derive_flags_stalker(s);
-    out.slot     = derive_slot_stalker(s);
+
+    PIItem   aw = s->inventory().ActiveItem();
+    CWeapon* w  = smart_cast<CWeapon*>(aw);
+
+    // Velocity, read once and shared with derive_flags_stalker. Its gate is the
+    // wider of the two consumers' (flags needs it unless script-animated; the
+    // wire field additionally suppresses on animation_movement_controlled).
+    float vel = 0.f;
+    if (!s->bfScriptAnimation())
+        if (auto* phys = s->character_physics_support())
+            if (auto* mc = phys->movement())
+                vel = mc->GetVelocityActual();
+
+    out.flags = derive_flags_stalker(s, w, vel);
+    out.slot  = derive_slot_stalker(s);
 
     // Weapon section for delta detection
-    PIItem aw = s->inventory().ActiveItem();
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
 
     // Weapon state machine
-    if (CWeapon* w = smart_cast<CWeapon*>(aw))
+    if (w)
     {
         out.weapon_state    = static_cast<u8>(w->GetState() & 0xFF);
         out.weapon_substate = static_cast<u8>(w->GetReloadState() & 0xFF);
     }
 
-    // Planner state (suppressed for scripted NPCs)
-    if (!out.scripted)
-        out.planner_state = static_cast<u8>(
-            s->CObjectHandler::planner().current_action_state_id() & 0xFF);
-
-    // Velocity (suppressed for scripted NPCs)
+    // Planner state + velocity (suppressed for scripted NPCs)
     if (!out.scripted)
     {
-        if (auto* phys = s->character_physics_support())
-            if (auto* mc = phys->movement())
-                out.velocity = mc->GetVelocityActual();
+        out.planner_state = static_cast<u8>(
+            s->CObjectHandler::planner().current_action_state_id() & 0xFF);
+        out.velocity = vel;
     }
 
     // Head-torch on/off. NPCs carry no default torch — sr_light creates+switches
@@ -754,7 +759,8 @@ static void update_cache(PeerSentState& prev, const AiEntityState& cur, u32 tick
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
     prev.torch_on       = cur.torch_on ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
-    prev.last_sent_tick = tick;
+    prev.last_sent_tick    = tick;
+    prev.last_checked_tick = tick;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────
@@ -775,6 +781,8 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     cur.invulnerable = mon->invulnerable() != 0;
     cur.pos          = mon->Position();
 
+    CBaseMonster* bm = is_stalker ? nullptr : smart_cast<CBaseMonster*>(mon);
+
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
@@ -782,7 +790,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     }
     else
     {
-        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         if (bm)
             extract_monster_state(bm, cur);
 
@@ -838,7 +845,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     // is no longer entity-global).
     if (!is_stalker)
     {
-        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         const u8 act_now  = bm ? bm->xrr_action : u8(0);
         const u8 act_prev = prev.last_xrr_action;
 
@@ -1049,7 +1055,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, t.scoped, m_tick,
                                             ps ? ps->last_in_tick : 0u, geom_in);
             if (geom_in) geom_mask |= (1u << pi);
-            if (ps == nullptr || (m_tick - ps->last_sent_tick >= skip))
+            if (ps == nullptr || (m_tick - ps->last_checked_tick >= skip))
                 due_mask |= (1u << pi);
         }
         if (due_mask)
@@ -1114,6 +1120,13 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             {
                 if (m_tick - ps.last_sent_tick < HEARTBEAT_TICKS)
                 {
+                    // Clean check: nothing changed, heartbeat not due. Advance the
+                    // eligibility anchor so this (NPC, peer) is not re-extracted
+                    // until its band interval elapses — the skip bands now gate
+                    // extraction CPU, not just bytes. A change right after this
+                    // check ships at the next check, i.e. at the same cadence a
+                    // moving NPC's sends already use (NEAR band = every tick).
+                    ps.last_checked_tick = m_tick;
                     cur.aim_target_host_id = saved_aim;
                     continue;                                    // per-peer heartbeat
                 }
