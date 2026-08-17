@@ -328,6 +328,23 @@ construction (pure reordering/caching).
 after death" latency — the scan cadence can match the emit gate, not exceed
 it.
 
+**Implemented & verified (2026-08-18 stress session: 5 rapid transitions,
+combat, artifact reveal/pickup, prop kick).** All five items, one commit:
+corpse scan at the 30 Hz emit cadence (chunk n/24 keeps the ~0.8 s discovery
+pass) + settled-corpse `shell->isEnabled()` short-circuit; physics dormant
+short-circuit with cached `is_generic_world_item`; crow vanilla-reference
+diagnostics behind `xrr_perf_probe` + sorted-vector membership set;
+`dispatch_pending_join` enqueue-armed latch (join-flow candidates only) +
+static coalescing maps; artifact 5 cm delta gate + 2 s keepalive + single
+writer. Log `xray_riabkov_2026-08-18_perf-W8-verify_GAMMA-HOST.log`:
+`corpse_scan` visited ~19–21k/10 s vs 44–75k pre-W8 (floor-chunk × 30 Hz,
+exact); six join flows through the latch all completed; steady `disp`
+deferrals 0 (bursts only inside transition joins, as before); `van=` still
+collects under the probe (48/66 windows nonzero). Pre-existing finding
+surfaced by the stress run, tracked separately: `avatar-promote failed=5`,
+one per transition — a possession-seam teardown race, benign by design
+(item stays PeerDb-only).
+
 ---
 
 ## W9 — Relocate `xrr_tick` to a single per-frame seam — **expected win: none (hygiene); removes a structural trap**
