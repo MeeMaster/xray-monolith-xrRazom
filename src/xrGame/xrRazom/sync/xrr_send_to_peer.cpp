@@ -39,7 +39,7 @@ void xrr_mark_send_to_peer_transfer(u16 item_id)
 
 // ── Spawn helper ────────────────────────────────────────────────────────────
 
-bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
+bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, u16* out_id)
 {
     if (snap.section.empty()) return false;
     if (!g_pGameLevel) return false;
@@ -72,6 +72,7 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
                 xrr_defer_item_props(snap.item_id, snap);
                 Msg("[xrRazom][send-to] gift %s(%u): already re-parented into our actor by "
                     "ITEM_MOVE — refresh only", snap.section.c_str(), snap.item_id);
+                if (out_id) *out_id = snap.item_id;
                 return true;
             }
 
@@ -111,6 +112,7 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     // host's position/section search-and-destroy) and emit only the ITEM_INTENT
     // ADD, which now carries the baked-correct state.
     xrr_mark_send_to_peer_transfer(static_cast<u16>(se->ID));
+    if (out_id) *out_id = static_cast<u16>(se->ID);
 
     // Defer apply: server entity exists now, but the CInventoryItem online object
     // materialises a few ticks later. xrr_tick_pending_item_props polls and calls
@@ -124,12 +126,15 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap)
     return true;
 }
 
-bool xrr_spawn_section_into_actor(const char* section)
+int xrr_spawn_section_into_actor(const char* section)
 {
     if (!section || !*section)
-        return false;
+        return -1;
     XrrItemSnapshot snap;
     snap.section = section;
     snap.section_defaults = true;
-    return xrr_spawn_gift_into_actor(snap);
+    u16 id = u16(-1);
+    if (!xrr_spawn_gift_into_actor(snap, &id))
+        return -1;
+    return int(id);
 }
