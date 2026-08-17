@@ -744,11 +744,16 @@ void XrrNetManager::clear_client_ready_redirects(u64 netid)
 
 void XrrNetManager::update(lua_State* L)
 {
-    // Perf probe (docs/plans/perf/70): first thing every tick. Off (default) it
-    // is a single cvar compare + return, so the SP path is byte-identical. This
-    // is update()'s single call site (CActor::UpdateCL -> xrr_tick -> update),
-    // and dwFrame keys the frame boundary — robust to update() being skipped on
-    // paused frames.
+    // Called from every CActor::UpdateCL (host actor and each peer avatar) via
+    // xrr_tick; the first call per frame wins and the guard makes the rest
+    // no-ops, so every cadence below runs at its designed per-frame rate.
+    if (m_last_update_frame == Device.dwFrame)
+        return;
+    m_last_update_frame = Device.dwFrame;
+
+    // Perf probe (docs/plans/perf/70): off (default) it is a single cvar
+    // compare + return, so the SP path is byte-identical. dwFrame keys the
+    // frame boundary — robust to update() being skipped on paused frames.
     xrr_probe_frame();
 
     if (!m_L && L) m_L = L;

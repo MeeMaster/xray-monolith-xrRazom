@@ -968,6 +968,9 @@ private:
 
     bool                m_is_lan{ false };
     bool                m_game_loaded{ false };
+    // Enforces one update() per Device.dwFrame: every CActor-derived object's
+    // UpdateCL (host actor + each peer avatar) calls xrr_tick.
+    u32                 m_last_update_frame{ 0 };
     bool                m_pending_auto_rejoin{ false };
     bool                m_pending_show_connecting{ false };
 
