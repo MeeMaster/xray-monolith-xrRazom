@@ -148,7 +148,7 @@ split up (mechanisms verified, magnitude unmeasured here):
 
 Both collapse to zero when co-located — which is exactly why this capture's
 +5.3 ms is the *floor*, not the typical in-game cost. Prior work
-(`20_bubble_control.md`) measured think cost as the dominant slice under load.
+(`legacy/20_bubble_control.md`) measured think cost as the dominant slice under load.
 
 ### (c) Lua / mod interaction — real, partially quantified
 

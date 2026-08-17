@@ -7,7 +7,7 @@ ladder. **Ordering is by expected host frame-time win**; the *landing order*
 (§ Landing order, bottom) differs because one small fix changes every
 measurement taken after it.
 
-Shared rules (inherited from [`00_overview.md`](00_overview.md)): vanilla /
+Shared rules (inherited from [`legacy/00_overview.md`](legacy/00_overview.md)): vanilla /
 single-player path byte-identical when xrRazom is inactive; sync correctness
 preserved when active; no multithreading (lives on `develop-gamma`); no wire
 format changes anywhere in this ladder; behaviour-altering co-op changes ship
@@ -25,7 +25,7 @@ peer-keyed a-life online set (`alife_dynamic_object.cpp:176-204`) multiply NPC
 think cost and online population when players separate — up to ~16× think rate
 per NPC near a remote peer, roughly 2× online population when apart. Report 80
 measured only the co-located floor (+5.3 ms); prior work
-(`20_bubble_control.md`) already established NPC *think* dominates under load.
+(`legacy/20_bubble_control.md`) already established NPC *think* dominates under load.
 This rung is where the "sometimes more than 20 FPS" goes.
 
 **Gate first (no code).** A split-up capture: same save, host stays put, peer
