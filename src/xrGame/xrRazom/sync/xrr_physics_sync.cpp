@@ -80,6 +80,13 @@ static constexpr u32   PHYS_SKIP_VERY_FAR   = 20;   // ~3 Hz
 
 static constexpr u32   PHYS_AMORT_CAP       = 16;   // max entries written per host frame
 
+// Settled keep-alive cadence (consumed by the settled branch in on_host_tick
+// and by the dormant short-circuit ahead of it).
+static constexpr u8    SETTLED_ITEM_FINAL_EMITS    = 3;
+static constexpr u32   SETTLED_ITEM_REEMIT_MS      = 500;
+static constexpr u32   SETTLED_REBROADCAST_NEAR_MS = 500;
+static constexpr u32   SETTLED_REBROADCAST_FAR_MS  = 3000;
+
 static u32 phys_skip_for_dist_sq(float dist_sq)
 {
     if (dist_sq <= PHYS_BAND_NEAR_SQ) return PHYS_SKIP_NEAR;
@@ -795,6 +802,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (!is_physics_prop(obj)) { to_erase.push_back(id); continue; }
             entry.obj = obj;
             entry.psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
+            entry.generic = is_generic_world_item(obj);
         }
         CPhysicsShellHolder* psh = entry.psh;
         CPhysicsShell* shell_chk = psh ? psh->PPhysicsShell() : nullptr;
@@ -802,10 +810,28 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) { to_erase.push_back(id); continue; }
 
+        const bool tele_grabbed = xrr_tele_is_grabbed(id);
+
+        // Dormant short-circuit (plan 81 W8): a sleeping shell cannot move, so
+        // the state read and every gate below could only re-confirm the resting
+        // pose. Skip until the settled keep-alive could actually be due — the
+        // bound mirrors the settled branch's own intervals. Housekeeping ticks
+        // still run the full pass, and a host push re-enables the shell,
+        // disarming this gate the same tick. Cull/grace consequently advance at
+        // the keep-alive cadence for dormant props, well inside GRACE_MS.
+        if (!tele_grabbed && !do_housekeep && !shell_chk->isEnabled()
+            && entry.last_settled_emit_ms != 0)
+        {
+            const u32 bound = entry.generic
+                ? SETTLED_ITEM_REEMIT_MS
+                : (is_character_near(obj, 3.f, players)
+                    ? SETTLED_REBROADCAST_NEAR_MS : SETTLED_REBROADCAST_FAR_MS);
+            if (now - entry.last_settled_emit_ms < bound)
+                continue;
+        }
+
         SPHNetState st;
         sync->get_State(st);
-
-        const bool tele_grabbed = xrr_tele_is_grabbed(id);
 
         // Distance cull (uses synced position, not XFORM, to match write path)
         float d_sq = dist_sq_to_nearest_player(st.position, players);
@@ -853,7 +879,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
         if (is_settled)
         {
-            if (is_generic_world_item(obj))
+            if (entry.generic)
             {
                 // Loose loot doesn't need the drift-correction keep-alive props
                 // get — nobody stands on a dropped can, and the world-item
@@ -868,8 +894,6 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 // SETTLED_DISPLACED_SQ again (kicked / caught in a blast).
                 // settled_emit_count is bumped in the emit loop below — only
                 // writes that actually shipped count toward retirement.
-                static constexpr u8  SETTLED_ITEM_FINAL_EMITS = 3;
-                static constexpr u32 SETTLED_ITEM_REEMIT_MS   = 500;
                 if (entry.settled_emit_count >= SETTLED_ITEM_FINAL_EMITS)
                 {
                     to_erase.push_back(id);
@@ -889,8 +913,6 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 // imminent push/jump, so we want it sub-cm aligned at the moment
                 // of interaction.  Far-away settled props tick at the cheap 3 s
                 // cadence.
-                static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
-                static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
                 const u32 interval = is_character_near(obj, 3.f, players)
                     ? SETTLED_REBROADCAST_NEAR_MS
                     : SETTLED_REBROADCAST_FAR_MS;

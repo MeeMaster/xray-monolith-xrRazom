@@ -110,10 +110,10 @@ void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
     const u32 n = list.o_count();
     if (n == 0) return;
 
-    // Amortized: a chunk of the object list per tick, cursor-wrapped — full pass
-    // in <48 ticks (~0.8 s), no 1 Hz full-list spike. An object shifted by list
-    // churn mid-pass is caught the next pass (discovery SLA is "within ~1 s").
-    u32 chunk = n / 48 + 1;
+    // Amortized: a chunk of the object list per 30 Hz emit tick, cursor-wrapped —
+    // full pass in <24 ticks (~0.8 s), no 1 Hz full-list spike. An object shifted
+    // by list churn mid-pass is caught the next pass (discovery SLA "within ~1 s").
+    u32 chunk = n / 24 + 1;
     if (chunk < 64) chunk = 64;
     if (chunk > n)  chunk = n;
     xrr_stats().corpse_scan_visited += chunk;
@@ -152,17 +152,19 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     if (m_first_tick_ms == 0)
         m_first_tick_ms = Device.dwTimeGlobal;   // scan-soak backfill anchor (plan 3)
 
+    // 30 Hz emit cap — gates the scan AND the awake stream (plan 81 W8: the
+    // discovery chunk walk has no business running faster than anything that
+    // consumes its results).
+    m_emit_accum += dt_ms;
+    if (m_emit_accum < EMIT_PERIOD_MS) return;
+    m_emit_accum -= EMIT_PERIOD_MS;
+
     // Discovery: pick up corpses that existed before a peer joined, plus a safety
     // net for any the death hook missed. Amortized across ticks (see
     // scan_for_corpses) — no longer a 1 Hz full-object-list spike.
     scan_for_corpses(mgr);
 
     if (m_corpses.empty()) return;
-
-    // 30 Hz emit cap on the awake stream.
-    m_emit_accum += dt_ms;
-    if (m_emit_accum < EMIT_PERIOD_MS) return;
-    m_emit_accum -= EMIT_PERIOD_MS;
 
     xr_vector<Fvector> players;
     if (!gather_players(mgr, players)) return;
@@ -183,8 +185,9 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const u16 host_id = kv.first;
         CorpseEntry& e = kv.second;
 
+        CPhysicsShell* shell = nullptr;
         CPhysicsShellHolder* psh = nullptr;
-        CEntityAlive* ea = corpse_at(mgr, host_id, nullptr, &psh);
+        CEntityAlive* ea = corpse_at(mgr, host_id, &shell, &psh);
         if (!ea) { to_erase.push_back(host_id); continue; }
 
         // Distance cull — far corpses stop streaming (scan re-adds on return).
@@ -195,13 +198,21 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             continue;
         }
 
+        // Dormant short-circuit (plan 81 W8): after the SETTLED frame, skip the
+        // per-element get_State pass while ODE keeps the shell asleep — a body
+        // under an inactive shell is not simulated, so nothing can change. A
+        // re-wake (host push / shot / grenade) reactivates the shell and resumes
+        // the full pass the same tick.
+        if (e.settled_sent && !e.awake_prev && !shell->isEnabled())
+            continue;
+
         const u16 ne = psh->PHGetSyncItemsNumber();
         if (ne == 0 || ne > MAX_ELEMS) { to_erase.push_back(host_id); continue; }
 
         // Collect every element's state up front — one get_State pass drives both
         // the awake/settle decision (any body enabled) and, if we emit, the wire.
-        // Cheap enough to run each tick even for dormant near corpses so a re-wake
-        // (host push / shot / grenade) resumes streaming within one tick.
+        // Cheap enough to run each 33 ms tick for awake corpses; dormant ones are
+        // short-circuited above.
         states.clear();
         states.reserve(ne);
         bool awake = false;

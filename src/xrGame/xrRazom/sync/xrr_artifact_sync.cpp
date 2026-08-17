@@ -12,6 +12,7 @@
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrSound/Sound.h"
 #include <unordered_set>
+#include <unordered_map>
 
 // ── Position correction constants ────────────────────────────────────────────
 
@@ -28,6 +29,12 @@ static u32 s_pos_accum = 0;
 // transient ineligibility, and stale IDs are lazy-GC'd when net_Find is null.
 static std::unordered_set<u16> s_known_artifacts;
 
+// Per-artifact last-sent state for the position delta gate (plan 81 W8).
+static constexpr float ART_SENT_DELTA_SQ = 0.05f * 0.05f;  // 5 cm — below the peer's CORRECT_THRESHOLD
+static constexpr u32   ART_KEEPALIVE_MS  = 2000;           // refresh vs lost unreliable packets + late arrivals
+struct ArtSentState { Fvector pos; u32 last_ms; };
+static std::unordered_map<u16, ArtSentState> s_art_sent;
+
 void xrr_artifact_register(u16 local_id)
 {
     s_known_artifacts.insert(local_id);
@@ -36,6 +43,7 @@ void xrr_artifact_register(u16 local_id)
 void xrr_artifact_unregister(u16 local_id)
 {
     s_known_artifacts.erase(local_id);
+    s_art_sent.erase(local_id);
 }
 
 // ── Reveal echo suppression ─────────────────────────────────────────────────
@@ -99,9 +107,11 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
     if (s_known_artifacts.empty()) return;
 
+    const u32 now = Device.dwTimeGlobal;
+
     XrrWriter w;
+    w.w_u8(0);          // count — patched below (single writer, plan 81 W8)
     u8 count = 0;
-    XrrWriter body;
 
     // Walk the registry instead of Level().Objects.  Stale IDs (artifact
     // destroyed mid-tick, or registered but never spawned a CObject) are
@@ -120,23 +130,37 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!af->CanBeInvisible()) continue;
 
         const Fvector& p = af->Position();
-        body.w_u16(id);
-        body.w_f32(p.x);
-        body.w_f32(p.y);
-        body.w_f32(p.z);
-        body.w_u16(af->GetPatrolVertexId());
+
+        // Delta gate (plan 81 W8): anomaly-idle artifacts sit still — re-send
+        // only on real motion, plus a keepalive so a lost unreliable packet
+        // (or a peer that joined between moves) can't strand a stale position.
+        ArtSentState& sent = s_art_sent[id];
+        if (sent.last_ms != 0
+            && sent.pos.distance_to_sqr(p) < ART_SENT_DELTA_SQ
+            && now - sent.last_ms < ART_KEEPALIVE_MS)
+            continue;
+        sent.pos     = p;
+        sent.last_ms = now;
+
+        w.w_u16(id);
+        w.w_f32(p.x);
+        w.w_f32(p.y);
+        w.w_f32(p.z);
+        w.w_u16(af->GetPatrolVertexId());
 
         ++count;
         if (count == 255) break;
     }
 
     for (u16 id : to_erase)
+    {
         s_known_artifacts.erase(id);
+        s_art_sent.erase(id);
+    }
 
     if (count == 0) return;
 
-    w.w_u8(count);
-    w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+    w.buf[0] = count;
     mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, w.buf);
 }
 
@@ -378,6 +402,7 @@ void xrr_artifact_sync_clear()
     s_pos_accum = 0;
     s_remote_reveals.clear();
     s_known_artifacts.clear();
+    s_art_sent.clear();
     s_last_beep_send = 0;
     s_last_reveal_ping = 0;
 

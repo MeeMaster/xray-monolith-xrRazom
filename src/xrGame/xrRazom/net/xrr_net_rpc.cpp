@@ -354,6 +354,10 @@ static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
 
 // ── Thread-safe inbound queue ─────────────────────────────────────────────────
 
+// Pure type test, defined with is_join_flow_msg below; no world state, so the
+// GNS poll thread may call it from enqueue().
+static bool is_join_flow_candidate(u8 type_byte);
+
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size)
 {
     XrrRawMessage msg;
@@ -361,6 +365,8 @@ void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32
     msg.data.assign(static_cast<const u8*>(data),
                     static_cast<const u8*>(data) + size);
     std::lock_guard<std::mutex> lk(m_mutex);
+    if (size > 0 && is_join_flow_candidate(static_cast<const u8*>(data)[0]))
+        m_join_flow_pending = true;
     m_queue.push(std::move(msg));
 }
 
@@ -891,7 +897,9 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
 // ── Queue drain (main-thread only) ────────────────────────────────────────────
 
-static bool is_join_flow_msg(u8 type_byte)
+// Type-membership half of the join-flow test — no world state, so enqueue()
+// may call it from the GNS poll thread to arm the m_join_flow_pending latch.
+static bool is_join_flow_candidate(u8 type_byte)
 {
     switch (static_cast<XrrMsgType>(type_byte))
     {
@@ -927,16 +935,25 @@ static bool is_join_flow_msg(u8 type_byte)
 
     // The dead-statics reconcile IS join flow: it must run before any join sweep
     // adopts an id, or those adopts probe ids still held by ghosts this message
-    // is about to free. Gated on the world existing — dispatch_pending_join runs
-    // from the start of the load, and dispatch_one CONSUMES what it dispatches,
-    // so draining this before the peer's world is built would no-op the
-    // reconcile away entirely; it just stays queued and retries next tick.
+    // is about to free. Its extra world gate lives in is_join_flow_msg below.
     case XrrMsgType::STATIC_LIVE_SET:
-        return ai().get_alife() != nullptr;
+        return true;
 
     default:
         return false;
     }
+}
+
+static bool is_join_flow_msg(u8 type_byte)
+{
+    if (!is_join_flow_candidate(type_byte)) return false;
+    // STATIC_LIVE_SET additionally waits for the world: dispatch_pending_join
+    // runs from the start of the load, and dispatch_one CONSUMES what it
+    // dispatches, so draining it before the peer's world is built would no-op
+    // the reconcile away entirely; it stays queued and retries instead.
+    if (static_cast<XrrMsgType>(type_byte) == XrrMsgType::STATIC_LIVE_SET)
+        return ai().get_alife() != nullptr;
+    return true;
 }
 
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
@@ -944,16 +961,27 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     std::queue<XrrRawMessage> local;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
+        // Steady state: no join-flow candidate has arrived since the last drain
+        // — skip the swap-and-resplice entirely (plan 81 W8). The latch is
+        // armed by enqueue() and cleared here under the same lock, so a
+        // candidate can never sit in m_queue with the latch off.
+        if (!m_join_flow_pending) return;
+        m_join_flow_pending = false;
         std::swap(m_queue, local);
     }
     std::queue<XrrRawMessage> keep;
+    bool keep_has_candidate = false;   // world-gated candidate (STATIC_LIVE_SET) must retry
     while (!local.empty())
     {
         auto& msg = local.front();
         if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
             dispatch_one(L, msg.sender, msg.data);
         else
+        {
+            if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
+                keep_has_candidate = true;
             keep.push(std::move(msg));
+        }
         local.pop();
     }
     if (!keep.empty())
@@ -971,6 +999,8 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             m_queue.pop();
         }
         std::swap(m_queue, keep);
+        if (keep_has_candidate)
+            m_join_flow_pending = true;
     }
 }
 
@@ -1044,7 +1074,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     static const u8 AI_BULK = static_cast<u8>(XrrMsgType::ALIFE_NPC_STATE_BULK);
 
     // Pass 1: coalesce PLAYER_STATE — keep only last per sender.
-    std::unordered_map<HSteamNetConnection, size_t> last_ps;
+    // Function-static (main-thread only): clear() keeps the bucket array, so
+    // steady-state frames stop paying a map construction (plan 81 W8).
+    static std::unordered_map<HSteamNetConnection, size_t> last_ps;
+    last_ps.clear();
     for (size_t i = 0; i < msgs.size(); ++i)
         if (!msgs[i].data.empty() && msgs[i].data[0] == PS_TYPE)
             last_ps[msgs[i].sender] = i;
@@ -1058,7 +1091,9 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // apply-side wire-tick guard keeps ordering sane across the drop.
     static const u32 XRR_AI_BULK_KEEP = 4;
     {
-        std::unordered_map<HSteamNetConnection, u32> ai_total, ai_seen;
+        static std::unordered_map<HSteamNetConnection, u32> ai_total, ai_seen;  // main-thread only
+        ai_total.clear();
+        ai_seen.clear();
         for (const auto& m : msgs)
             if (!m.data.empty() && m.data[0] == AI_BULK)
                 ++ai_total[m.sender];

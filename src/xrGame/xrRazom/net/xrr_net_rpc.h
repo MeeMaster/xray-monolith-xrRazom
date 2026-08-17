@@ -1579,6 +1579,10 @@ public:
 private:
     mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
+    // Guarded by m_mutex. Armed by enqueue() when a join-flow-candidate type
+    // lands; lets dispatch_pending_join early-out in steady state instead of
+    // re-splicing the whole queue every frame (plan 81 W8).
+    bool                        m_join_flow_pending{ false };
 
     // Messages deferred from previous frame's budget-limited dispatch.
     xr_vector<XrrRawMessage>    m_deferred;

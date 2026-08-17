@@ -23,6 +23,7 @@ struct PhysSyncEntry
     // item) is still verified every tick.
     class CObject*             obj { nullptr };
     class CPhysicsShellHolder* psh { nullptr };
+    bool                       generic { false };  // is_generic_world_item verdict, cached with obj
 };
 
 // Peer-side per-object snapshot state for kinematic interpolation.  We hold

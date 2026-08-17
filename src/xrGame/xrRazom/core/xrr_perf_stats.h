@@ -66,6 +66,8 @@ inline XrrPerfStats& xrr_stats()
 // Log + reset accumulators. Call once per tick with Device.dwTimeGlobal;
 // self-throttles to one line per 10 s. Caller gates on session-active so the
 // line never appears in plain single-player.
+// NOTE: van= (crow_vanilla) is collected only while xrr_perf_probe is on
+// (plan 81 W8 gated its per-NPC camera/visual reads) — it reads 0 otherwise.
 inline void xrr_stats_maybe_log(u32 now_ms)
 {
     XrrPerfStats& s = xrr_stats();
