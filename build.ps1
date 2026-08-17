@@ -376,6 +376,7 @@ function Deploy-Gamedata-To([string]$gameData) {
     Write-Host "  [$label] Deploying xrRazom scripts ..." -ForegroundColor Gray
     $xrrScripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
     if ($xrrScripts.Count -eq 0) { throw "No .script files found in $SrcScripts" }
+    if (-not (Test-Path $scriptsDir)) { New-Item -Path $scriptsDir -ItemType Directory -Force | Out-Null }
 
     $keep = @{}
     foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
