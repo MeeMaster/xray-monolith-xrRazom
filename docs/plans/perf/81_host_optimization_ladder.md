@@ -1,0 +1,357 @@
+# 81 — Host optimization ladder (from biggest win to lowest)
+
+Branch: `perf/host-optimization`. Evidence base:
+[`80_steady_state_host_cost.md`](80_steady_state_host_cost.md) (the 2026-08-17
+GAMMA capture). This plan turns report 80's findings into an ordered work
+ladder. **Ordering is by expected host frame-time win**; the *landing order*
+(§ Landing order, bottom) differs because one small fix changes every
+measurement taken after it.
+
+Shared rules (inherited from [`00_overview.md`](00_overview.md)): vanilla /
+single-player path byte-identical when xrRazom is inactive; sync correctness
+preserved when active; no multithreading (lives on `develop-gamma`); no wire
+format changes anywhere in this ladder; behaviour-altering co-op changes ship
+behind a cvar defaulting OFF until A/B'd; nothing is committed before in-game
+verification. The measurement instrument for every rung is the Plan-7 probe
+(`xrr_perf_probe` + `xrr_rpc_stats` + `[xrr-stats]` counters) — capture before
+and after, same save, same scenario.
+
+---
+
+## W1 — Split-up simulation bubble control — **expected win: several ms, the dominant real-world cost**
+
+**What.** The `shedule_Scale` peer bubble (`CustomMonster.cpp:337-355`) and the
+peer-keyed a-life online set (`alife_dynamic_object.cpp:176-204`) multiply NPC
+think cost and online population when players separate — up to ~16× think rate
+per NPC near a remote peer, roughly 2× online population when apart. Report 80
+measured only the co-located floor (+5.3 ms); prior work
+(`20_bubble_control.md`) already established NPC *think* dominates under load.
+This rung is where the "sometimes more than 20 FPS" goes.
+
+**Gate first (no code).** A split-up capture: same save, host stays put, peer
+walks 150–300 m away; read `sched_bubble_hits`, `crow_forced` vs
+`crow_vanilla`, `aiThink` mean/count, dt mean. This puts a real number on the
+bubble before tuning it. If the number is small, stop this rung and record it.
+
+**Levers, in order of preference (align-with-vanilla first):**
+1. **Think-rate floor for peer-bubble promotions** — vanilla throttles think by
+   distance-to-camera; keep the peer bubble but never promote past a configured
+   interval (e.g. peer-bubble NPCs think at ≥66–100 ms, not the 30 ms the
+   nearest-player rule gives them). Peers don't need 33 Hz GOAP on NPCs the
+   host can't see — the broadcast ships at 16 ms cadence but state changes at
+   think cadence anyway. Cvar: `xrr_bubble_think_floor_ms`, default 0 (= off,
+   current behaviour).
+2. **Per-peer crow cap** — `xrr_crow_cap` already exists (Plan 2 Stage B,
+   default off). A/B it in the split scenario.
+3. **Occlusion gate** — `xrr_crow_occl` already exists (Stage C, default off).
+   A/B after the cap. (Plan 6's peer-reported visibility stays dropped.)
+
+**Verification.** Split-up A/B, within-session cvar toggles: dt mean/p99,
+`aiThink`, `sched_bubble_hits`. Peer-side acceptance: NPC motion around the
+peer must not visibly stutter (the reason the bubble exists — see the
+`AlwaysTheCrow` comment block). Feel-first on the peer, numbers on the host.
+
+**Risk / rollback.** Medium: too aggressive a floor re-introduces the stranded
+low-Hz NPC problem the bubble was built to fix. Everything behind cvars
+defaulting to current behaviour; rollback = cvar off.
+
+**Gate result (2026-08-17 evening capture, post-W5, Cordon, peer at ~400 m).**
+Log: `xray_riabkov_2026-08-17_perf-W5-W1-W2_session2_GAMMA-HOST.log`, phases
+`MARK_PEER_SPLIT_START` 21:58:52 → `MARK_SPLIT_400m_REACHED_IDLE` 22:01:00 →
+`MARK_SPLIT_400m_120s_IDLE` 22:03:15. **The split-up cost did not materialize
+on this scene:**
+
+| Metric | Co-located idle (behind phase) | 400 m idle (13 windows) | Delta |
+|---|---|---|---|
+| dt mean | 11.4–11.6 ms | 11.3–13.4 ms (≈12.2) | **+~0.7 ms**, tracks render noise not AI |
+| `aiThink` mean (n) | 1.0–1.2 (n~2) | 1.0–1.4 (n~2–3) | +0.1–0.2 ms |
+| `sheduler` typ | 5.5–5.8 | 5.3–6.1 | ~0 |
+| `sched_bubble_hits`/10 s | 470–476 | 579–588 | +~110 (max of whole session was 1326–1524, in the co-located *front* phase) |
+| `crow_forced` | 21 (wedge 6, dummy 1) | 1–3 | collapsed — peer out of wedge |
+| `AI_STATE_B` /5 s | 269–298 | 185–256 (walk transient 300–318) | LOD bands engaged |
+
+The walk transient (21:59–22:01) briefly hit dt 14.5–16.0 with one aiThink
+spike (2.4/10.7 ms) while the a-life set churned; it settled within ~60 s.
+**Caveat that keeps the rung open:** `crow=1–3` and n~2–3 mean almost no NPCs
+sat near the peer at 400 m — Cordon daytime under-exercises the 16× think
+multiplier by construction. Verdict: **no levers built on this evidence**;
+re-gate once on an NPC-dense scenario (Bar-density save, or peer parked next
+to a populated camp) before deciding to close W1 permanently. If that re-gate
+also reads flat, close the rung.
+
+---
+
+## W2 — Render bucket: attribute, then cut — **expected win: unknown, bounded by +3–6 ms**
+
+**What.** The largest measured co-located delta (render typ 2.0–4.3 →
+5.6–13.2 ms) and the source of the new stutters (render spikes 19–49 ms,
+clustered while shooting). Unattributed: the capture confounds "rendering the
+avatar" with "looking at a different scene".
+
+**Gate first (no code).** The controlled A/B from report 80 §7.2: same save,
+fixed host viewpoint, `rs_stats` on, three phases — solo → peer joins and
+stands *behind* the host → peer steps into view → peer fires. One capture
+attributes the whole bucket: avatar-render cost, shooting cost (shell replay:
+muzzle flash lights + particles + tracers per `ACTOR_SHOTS` burst), and scene
+noise.
+
+**Levers, only after attribution:**
+- If the avatar model is the cost: it renders with a GAMMA player-quality
+  skinned mesh + attachments; options are model LOD for non-host players or
+  shadow-cast trimming. Design discussion — own plan file.
+- If shot replay is the cost: the shell replay is behaviourally required
+  (tracers/impacts must exist on the host); candidates are light/particle
+  budget caps for remote-origin shots, behind a cvar.
+- If neither: close the rung, the render delta was scene noise.
+
+**Verification.** Per-phase `[xrr-frame]` render typ; stutter count per window.
+
+**Risk.** Attribution phase: none. Cutting phase: visual fidelity of the peer
+avatar / peer gunfire on the host screen — cvar-gated, feel-first.
+
+**Gate result (2026-08-17 evening capture, post-W5, fixed host viewpoint).**
+Log: `xray_riabkov_2026-08-17_perf-W5-W1-W2_session2_GAMMA-HOST.log`, phases
+`MARK_SOLO` 21:53:01 → `MARK_PEER_JOINS` 21:54:11 → `MARK_PEER_BEHIND_STARTED`
+21:55:08 → `MARK_PEER_FRONT_STARTED` 21:56:15 → `MARK_PEER_FRONT_SHOOTING`
+21:57:21 → 21:58:52. The bucket is attributed:
+
+| Phase | render typ | dt mean | stutters/10 s |
+|---|---|---|---|
+| Solo | 4.5–4.8 | 9.2–10.1 | 0–3 |
+| Avatar exists, behind host (not rendered) | 5.1–5.2 | 11.4–11.6 | 0 |
+| Avatar in view, idle | 5.1–5.3 (6.5–7.0 last two windows) | 11.3–12.3 | 0–2 |
+| Peer firing bursts | **8.5–9.1 sustained** | 12.2–13.9 | 0–2 |
+
+- **Rendering the avatar model costs ~0.1 ms** (behind → in-view delta).
+  The model-LOD / shadow-trim lever is **closed** — not worth a design file.
+- Avatar *existing* costs ~+0.5 ms render typ (behind vs solo) on top of the
+  ~+1.9 ms engine-update cost — consistent with report 80 §3b.
+- **Peer firing is the render bucket: +3.4 ms typ** (shell replay: muzzle
+  lights + particles + tracers), sustained across nine windows. The remaining
+  W2 lever is a light/particle budget cap for remote-origin shots, cvar-gated.
+- Report 80's +3–6 ms co-located render delta is thereby explained as
+  shooting + uncontrolled camera; with a fixed viewpoint and no fire the
+  render delta is ~+0.5 ms.
+- Stutter regression from report 80 (0–19/window while shooting) is gone in
+  this capture: 0–2/window during sustained peer fire, post-W5.
+
+---
+
+## W3 — Avatar inventory materialization — **expected win: ~1–1.5 ms co-located, per peer**
+
+**What.** The peer's entire 80–200-item inventory is materialized as live
+online `CObject`s parented to the avatar (`xrr_possession.cpp:1133`,
+`:1431`). Every item holds a registry entry + scheduler slot
+(`CInventoryItem::shedule_Update`), and the avatar's per-frame
+`UpdateDropTasks()` iterates all of them (`Inventory.cpp:891-921`). This is
+the standing suspect for the co-located `sheduler` delta (+1.4 ms) and part of
+`updateCL` (+1.8 ms). It scales with peer hoarding, not distance — a constant
+tax per connected peer.
+
+**Gate first.** Cheap measurement: same save, peer joins with an emptied
+stash-run inventory vs the full loadout; `sheduler`/`updateCL` typ delta
+between the two runs sizes the rung exactly.
+
+**Lever.** Align-with-vanilla: vanilla NPCs keep their inventory as *server*
+objects — offline, no client `CObject`, no scheduler slot — and only the
+active/visible items go online. Investigate which avatar items actually need
+to be online: active weapon + helmet/outfit (visuals) yes; the 150 items in
+the ruck almost certainly not. The possession/trade/container sync paths must
+keep working against server objects (they already do for NPC inventories —
+that is the vanilla model). This is a design change: **own plan file before
+code**, per report 80 §7.8.
+
+**Verification.** `sheduler` typ with loaded peer ≈ solo + avatar-only cost;
+trade/loot/drop/pickup regression pass (the wave-6 reparent verbs).
+
+**Risk.** Highest in the ladder — touches the possession model. Mitigation:
+design doc first, then staged (ruck-only demotion behind a cvar).
+
+---
+
+## W4 — Combat-path C→Lua hygiene — **expected win: ~0.5–1 ms during firefights, also helps solo GAMMA**
+
+**What.** Report 80 §3c: the modded-exes callback layer re-resolves every
+functor per call and allocates per-call tables, on paths the session
+amplifies (peer shots replay real shells → `CBulletOnUpdate` per bullet per
+trajectory step per frame; bubble-promoted NPCs → more think-path callbacks).
+
+**Levers (behaviour-preserving, in one clean commit, SP smoke-tested):**
+1. Fix `_g.` → `_G.` at `ai_stalker_fire.cpp:138` (and the other `_g.` sites)
+   — currently every NPC weapon-accuracy computation runs `process_file("_g")`.
+2. Cache resolved `luabind::functor`s (file-static, invalidated on script-VM
+   generation change) for the top sites: `CBulletOnUpdate`,
+   `CNPCBeforeLookAtActor`, `CAI_Stalker_OnPhraseCallback`,
+   `CAI_Stalker__GetWeaponAccuracy`, the cover-distance pair
+   (`ai_stalker_cover.cpp:122,136`).
+3. Reuse the `CBulletOnUpdate` argument table instead of `luabind::newtable`
+   per bullet per subdivision.
+
+**Verification.** Combat A/B (host + peer both firing): dt p99 + stutter
+count; solo GAMMA smoke test (this layer runs in SP).
+
+**Risk.** Low-medium: touches shared engine files outside session gates — no
+behaviour change, but per repo constraint it is argued and landed as its own
+change, never mixed with a co-op fix. Functor cache must respect Lua VM
+resets (level transitions) — key it on the script-engine generation.
+
+---
+
+## W5 — Double-`update()` frame guard — **expected win: ~0.1–0.2 ms host + halved outbound volume + halved peer apply cost — LANDS FIRST regardless of rank**
+
+**What.** Report 80 §4.1, verified bug: with N peers, `XrrNetManager::update()`
+runs 1+N times per frame (avatar is a `CActor`; `Actor.cpp:1132` calls
+`xrr_tick` unconditionally; no frame guard in the chain). Broadcast cadence,
+crow rebuild, polls all run twice; `AI_STATE_B` ships at 2× design rate
+(measured 125/s vs 62.5 intended), `PLAYER_ST` at 2× (33/s vs 17).
+
+**Lever.** One line in `XrrNetManager::update()`:
+`if (m_last_update_frame == Device.dwFrame) return;` +
+`m_last_update_frame = Device.dwFrame;` — restores the documented invariant.
+Also fix the stale single-call-site comment at `xrr_net_manager.cpp:750`.
+
+**Why it lands first although the direct host win is small:** every cadence,
+every zone number, and every RPC-out rate in later A/Bs is wrong by 2× until
+this is in. It also halves the peer's inbound dispatch/apply work for free.
+
+**Verification.** `RPC-out`: `AI_STATE_B` ~312/5 s, `PLAYER_ST` (moving)
+~85/5 s; zone means drop; no sync regression (mirror motion smoothness on the
+peer — the broadcast was designed for 62.5 Hz, it has been running at 125).
+
+**Risk.** Very low. Rollback: revert the guard.
+
+**Landed & verified (2026-08-17 evening, two sessions).** Guard in
+`XrrNetManager::update()` (`m_last_update_frame` vs `Device.dwFrame`); also
+covers a third call path found in review, `CMainMenu::OnFrame → xrr_menu_tick
+→ tick() → update()`, which had made the pump run 2+N×/frame with the in-game
+menu open during a session. Measured against the 08-17 morning capture, same
+save (logs: `xray_riabkov_2026-08-17_perf-W5-W1-W2_session{1,2}_GAMMA-HOST.log`):
+
+- `AI_STATE_B` out: 605–626/5 s → **269–318/5 s** (≈ the 62.5 Hz design rate,
+  with idle-LOD dips) — both sessions.
+- `PLAYER_ST` out idle: 20–21 → **10–11/5 s**; peer-inbound `PLAYER_ST` while
+  the peer moved: 120–167 → **83–84/5 s** (≈ the 17 Hz cap).
+- `bcast` zone mean co-located: 0.10–0.13 → **0.05–0.08 ms**.
+- Stutters with peer: 0–19/window → **0–3/window** across all phases,
+  including sustained peer fire.
+
+---
+
+## W6 — AI-broadcast idle eligibility — **expected win: ~0.05–0.1 ms on Cordon, up to ~0.5 ms+ on NPC-dense maps**
+
+**What.** Report 80 §4.2: `mask==0` (`xrr_ai_broadcast.cpp:1113-1119`) never
+advances `last_sent_tick`, so idle NPCs stay permanently due — the encoder
+performs the full 20 extractions/tick forever and the distance/cone LOD gates
+bytes only, not CPU. The one xrRazom-side cost that scales with NPC count.
+
+**Lever.** Advance the throttle clock on the clean path — either write
+`last_sent_tick` on mask==0 (heartbeat then keys off a separate
+`last_wire_tick`) or add a parallel `last_checked_tick` consumed by the
+eligibility test at `:1052`. Keep the heartbeat semantics: a full-mask send
+still fires every `HEARTBEAT_TICKS` per (entity, peer). While in the file,
+take the free micro-cleanups (duplicate `smart_cast`s at `:85/:307`,
+`:785/:841`; double `GetVelocityActual` at `:117/:323`).
+
+**Verification.** `bcast_eligible` no longer pinned at `bcast_npc` with a
+stationary world; `bcast` zone flat vs NPC count on a Bar-density save; peer
+mirrors still receive heartbeats (watch a parked NPC for 10 s on the peer).
+
+**Risk.** Low-medium: eligibility feeds the round-robin; an error shows up as
+a peer-side stale mirror. The heartbeat invariant is the thing to test.
+
+---
+
+## W7 — `XrrSquadSync::host_scan` amortization — **expected win: removes a periodic spike (p99, not mean)**
+
+**What.** Report 80 §4.3: a full a-life registry walk (tens of thousands of
+server objects in GAMMA, smart_cast each) every 2 s, outside all probe zones —
+invisible, periodic, unattributed frame time.
+
+**Levers.** (1) Bracket it in a probe zone first — one capture says whether
+it is 0.3 ms or 3 ms in GAMMA. (2) If it matters: cursor-amortize the walk
+like the Plan-3 physics/corpse scans, or maintain the squad set event-driven
+off squad register/unregister instead of rescanning.
+
+**Verification.** New zone line in `[xrr-frame]`; p99 / stutter count delta.
+
+**Risk.** Low for the zone; medium for event-driven (missed edge = stale squad
+sync) — amortized cursor is the safe shape.
+
+---
+
+## W8 — Fixed per-frame floor micro-items — **expected win: tens of µs each**
+
+From report 80 §4.4, in one hygiene commit (or as warm-up rungs):
+
+1. Move `scan_for_corpses` under the corpse emit gate
+   (`xrr_corpse_sync.cpp:158` → below `:163-165`); skip per-bone `get_State`
+   for settled corpses.
+2. Physics tracked walk: run the cheap gates (activity, distance, settled)
+   before the unconditional `sync->get_State()` (`xrr_physics_sync.cpp:806`).
+3. Gate the crow-rebuild vanilla-reference diagnostics
+   (`xrr_mirror_registry.cpp:690-696`) behind `xrr_perf_probe` or a stats
+   cvar; stop rebuilding the `unordered_set` node-by-node (reuse a flat
+   `xr_vector<u16>` + sort, or keep the set and only diff membership).
+4. `dispatch_pending_join` (`xrr_net_rpc.cpp:942-975`): early-out when no
+   join is in flight instead of re-splicing the whole queue every frame;
+   hoist the three per-frame `std::unordered_map`s in `dispatch_pending`.
+5. Artifact tick: add a position delta gate; drop the second `XrrWriter` +
+   copy (`xrr_artifact_sync.cpp:93-141`).
+
+**Verification.** Zone means before/after; behaviour identical by
+construction (pure reordering/caching).
+
+**Risk.** Low. Item 1 must preserve the "corpse appears on peer promptly
+after death" latency — the scan cadence can match the emit gate, not exceed
+it.
+
+---
+
+## W9 — Relocate `xrr_tick` to a single per-frame seam — **expected win: none (hygiene); removes a structural trap**
+
+**What.** The net pump is global per-frame work anchored to a per-object
+update: `xrr_tick` is the first line of `CActor::UpdateCL` (`Actor.cpp:1132`),
+chosen when "exactly one `CActor`" was an engine invariant. The avatar
+(`CXrrPeerAvatar : CActorMP : CActor`) broke that invariant — the W5 double
+call was the symptom — and the menu pump (`CMainMenu::OnFrame → xrr_menu_tick`)
+is a second symptom: a special-case caller invented because the actor anchor
+vanishes when no level runs.
+
+**Lever.** One call at a genuine per-frame seam that exists in menu and in
+game (candidate: `CGamePersistent`'s frame hook), replacing both the
+`Actor.cpp` anchor and the menu special case. The W5 guard **stays** — it is
+the invariant made explicit, and keeps any future caller safe by construction.
+
+**Risk / why it is not a W5 rider.** It changes *when* in the frame the pump
+runs: today dispatch and player-state application land at the top of the first
+actor update, just before actor logic consumes them. A persistent-level hook
+shifts the pump relative to the whole object-update phase — untested ordering,
+zero measured win. Do the call-site archaeology first (what depends on
+pump-before-actor ordering), land it alone, verify with a full join +
+level-transition + menu-open pass.
+
+---
+
+## Landing order (differs from win order)
+
+1. **W5** — the frame guard. Two lines, and every measurement after it is
+   wrong by 2× until it lands.
+2. **Gates for W1 and W2** — the split-up capture and the fixed-viewpoint
+   render capture. Both are measurement sessions, no code; they size the two
+   biggest buckets and decide where the next month of effort goes.
+3. **W6 + W8** — safe CPU-floor fixes, small clean commits, each verified
+   with the probe.
+4. **W1 levers** (cvar-gated) if its gate says the bubble is the cost —
+   expected, per prior Stage-0 data.
+5. **W2 levers** per its attribution; **W7** zone then fix; **W4** as its own
+   standalone commit whenever convenient (independent of everything else).
+6. **W3** last — biggest design surface, needs its own plan file, and its
+   gate (empty-vs-loaded peer) can run any time earlier to confirm the rung
+   is worth it.
+7. **W9** whenever convenient — pure hygiene, no perf win; its own commit
+   with a full join/transition/menu verification pass.
+
+Every rung: capture → change → capture, same save, cvar toggles within a
+session where possible. A rung whose gate measures "not worth it" is closed
+with the numbers recorded in this file — that is a legitimate outcome
+(00_overview convention).
