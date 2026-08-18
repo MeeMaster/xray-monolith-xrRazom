@@ -130,17 +130,19 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 
     // Goodwill cascade fires inside CEntityAlive::Hit → RELATION_REGISTRY::Action(proxy, target, ATTACK).
     // The cascade guard in relation_registry_actions.cpp now recognises proxy players.
-    // If the hit killed the target, Die() fires the KILL cascade synchronously inside
-    // Hit(), so by this point rep/rank are already updated.
     //
-    // The cascade's rank/rep changes land on the proxy here, but we do NOT forward
-    // them to the peer: the peer's own actor independently runs the same vanilla
-    // cascade on its local mirror of this NPC, so it self-credits rank/rep. Forwarding
-    // would double-count. The peer's resulting total is persisted via PEER_PROGRESS.
+    // Rank/rep credit does NOT ride this handler. The ATTACK cascade grants rep
+    // per hit, and a lethal hit only flips g_Alive() here — KillEntity → Die →
+    // the KILL cascade (rank_kill_points) runs on the victim's NEXT update tick,
+    // outside any window this handler could measure. All of it lands on the
+    // PROXY over time, and the peer cannot self-credit any of it (its mirror hit
+    // path relays-and-returns; mirror deaths are self-Die) — so the periodic
+    // PEER_PROGRESS_DELTA tick forwards the proxy's rank/rep drift instead
+    // (forward_progress_delta, xrr_relation_sync.cpp).
 
-    // On kill the KILL cascade above already ran on the proxy exactly as it does for the
-    // host actor: personal goodwill toward the victim's squad + a rank bump, and — like
-    // vanilla — NO community-goodwill change (every faction's sympathy is 0.0 in
+    // The KILL cascade (when it runs on the victim's update tick) treats the proxy
+    // exactly like the host actor: personal goodwill toward the victim's squad + a
+    // rank bump, and — like vanilla — NO community-goodwill change (every faction's sympathy is 0.0 in
     // game_relations.ltx, so the sympathy-gated ChangeCommunityGoodwill in
     // RELATION_REGISTRY::Action never fires). We deliberately do NOT add a synthetic
     // community-goodwill penalty here: an earlier build did (-2000 per kill "so the UI
@@ -150,23 +152,40 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // proxy behave identically to the host actor and to single-player.
     if (!target->g_Alive())
     {
-        // Credit the peer's KILL counter (PDA Statistics "Stalkers/Mutants killed").
-        // The peer can't self-credit: on its machine the mirror dies via a self-Die
-        // (NPC_DIED → ea->Die(ea)), so game_statistics attributes the kill to the dead
-        // NPC, not the peer's actor. The host's npc_on_death_callback DOES dispatch for
-        // an avatar killer (re-dispatched by xrr_patch_common for news/relations), but
-        // no Lua listener may credit stats from it — this is the authoritative kill
-        // point: we just applied the lethal hit with the proxy as attacker.
-        // Count-only (rank_delta=rep_delta=0 → the peer's
-        // increment_statistic uses the stat's own defaults): stalker rank/rep already
-        // self-credit through the relation cascade the peer ran on its local mirror, so
-        // forwarding a delta would double them. The faction sub-keys (killed_stalkers_e/
-        // f/n) are deliberately not sent — they're rep drivers, not visible counters,
-        // and rep is owned by PEER_PROGRESS. Persisted via PEER_STATS.
+        // Credit the peer's kill COUNTER (PDA Statistics). Count-only: engine
+        // rank/rep ride PEER_PROGRESS_DELTA (see above — the KILL cascade
+        // hasn't even run yet at this point); the peer's increment_statistic
+        // applies the stat's own defaults (killed_monsters rank=5,
+        // killed_stalkers 0/0). The host's re-dispatched npc_on_death_callback
+        // (xrr_patch_common) must NOT credit stats on top.
         const bool victim_is_stalker = smart_cast<CAI_Stalker*>(target) != nullptr;
         mgr->rpc_stat_increment(sender_netid,
                                 victim_is_stalker ? "killed_stalkers" : "killed_monsters",
                                 1, /*rank_delta=*/0, /*rep_delta=*/0);
+
+        // Faction-classification sub-key (vanilla npc_on_death_callback parity:
+        // killed_stalkers_e/f/n — count + the stat's default rept applied by the
+        // peer's increment_statistic). Same community_relation thresholds
+        // game_relations uses (FRIENDS >= 1000, ENEMIES <= -1000), killer first.
+        // The peer's own Lua death callback can't classify either — its mirror's
+        // self-Die names the dead NPC as the killer, not the actor.
+        CInventoryOwner* attacker_io = smart_cast<CInventoryOwner*>(attacker);
+        if (victim_is_stalker && attacker_io)
+        {
+            if (CInventoryOwner* victim_io = smart_cast<CInventoryOwner*>(target))
+            {
+                const char* sub = "killed_stalkers_n";
+                const CHARACTER_COMMUNITY_INDEX kc = attacker_io->Community();
+                const CHARACTER_COMMUNITY_INDEX vc = victim_io->Community();
+                if (kc != NO_COMMUNITY_INDEX && vc != NO_COMMUNITY_INDEX)
+                {
+                    const int rel = RELATION_REGISTRY().GetCommunityRelation(kc, vc);
+                    if      (rel >=  1000) sub = "killed_stalkers_f";
+                    else if (rel <= -1000) sub = "killed_stalkers_e";
+                }
+                mgr->rpc_stat_increment(sender_netid, sub, 1, 0, 0);
+            }
+        }
     }
 
     // Sync resulting relation state to the owning peer (coalesced — this

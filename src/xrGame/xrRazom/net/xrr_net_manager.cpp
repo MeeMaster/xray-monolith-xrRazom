@@ -73,6 +73,10 @@ void xrr_disguise_host_tick();
 // RELATION_SYNC windows (no-op while no window is pending).
 void xrr_relation_sync_flush_tick();
 
+// Defined in xrr_relation_sync.cpp — ~500 ms host tick forwarding each proxy's
+// cascade-earned rank/rep drift to its peer (PEER_PROGRESS_DELTA).
+void xrr_peer_progress_delta_tick();
+
 // Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
 // + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
 // XrrNetManager::tick_pending_death_drops when a 1.5 s fallback fires.
@@ -1009,6 +1013,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_pending_news();
         xrr_disguise_host_tick();
         xrr_relation_sync_flush_tick();
+        xrr_peer_progress_delta_tick();
         xrr_tick_pending_item_props();
         xrr_tick_possession();      // §4.1 death-settlement drain (one-frame deferred)
         xrr_world_items_update();

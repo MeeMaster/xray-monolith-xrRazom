@@ -650,6 +650,12 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         pd->disguise_input_seen = false;
 
+    // New proxy incarnation: the progress-delta baseline must re-seed against
+    // THIS object's rank/rep (lazily, first delta tick) — diffing against the
+    // previous incarnation's base would forward the restore as earned progress.
+    if (pd)
+        pd->fwd_base_valid = false;
+
     // The c2c matrix feeds every relation the peer computes; ship the host's live
     // state (ltx defaults + the playthrough's set_community_relation history)
     // ahead of the goodwill sync on the same reliable stream, so the peer's

@@ -707,6 +707,58 @@ void xrr_sync_actor_se_progress(s32 rank, s32 rep)
 
 // ── PEER_PROGRESS: peer-authored rank/rep, host-persisted ────────────────────
 
+// Forward the proxy's rank/rep drift since its baseline to the owning peer
+// (PEER_PROGRESS_DELTA). The engine cascades credit the PROXY — per-hit ATTACK
+// rep, per-kill KILL rep + rank_kill_points (deferred to the victim's next
+// update tick, so no hit-scoped capture can see it), fight-help rep — and the
+// peer cannot run any of them locally (its mirror hit path relays-and-returns;
+// mirror deaths are self-Die). Called from the periodic host tick and, with
+// identical semantics, right before a PEER_PROGRESS report overwrites the
+// proxy — credit landing between ticks must be forwarded before the absolute
+// write erases it.
+static void forward_progress_delta(XrrNetManager* mgr, u64 netid,
+                                   PeerPlayerData* pd, CInventoryOwner* iown)
+{
+    const s32 cur_rank = iown->Rank();
+    const s32 cur_rep  = iown->Reputation();
+    if (!pd->fwd_base_valid)
+    {
+        // First look at this proxy incarnation: adopt, don't forward — the
+        // current value is restored/seeded state, not earned progress.
+        pd->fwd_rank_base  = cur_rank;
+        pd->fwd_rep_base   = cur_rep;
+        pd->fwd_base_valid = true;
+        return;
+    }
+    const s32 dr = cur_rank - pd->fwd_rank_base;
+    const s32 dp = cur_rep  - pd->fwd_rep_base;
+    if (dr == 0 && dp == 0) return;
+    pd->fwd_rank_base = cur_rank;
+    pd->fwd_rep_base  = cur_rep;
+
+    XrrWriter w;
+    w.w_s32(dr);
+    w.w_s32(dp);
+    mgr->send_rpc_to(netid, XrrMsgType::PEER_PROGRESS_DELTA, w.buf);
+}
+
+void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L)
+{
+    const s32 rank_delta = rd.r_s32();
+    const s32 rep_delta  = rd.r_s32();
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;   // host → peer only
+    if (!L) return;
+
+    // Vanilla application (game_statistics.increment_rank/reputation) so tier
+    // clamping and the "rank improved" PDA news behave exactly as for a local
+    // gain; the peer's next PEER_PROGRESS report echoes the new total back.
+    lua_pushnumber(L, static_cast<lua_Number>(rank_delta));
+    lua_pushnumber(L, static_cast<lua_Number>(rep_delta));
+    xrr_lua_call_safe(L, "OnProgressDelta", 2);
+}
+
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L)
 {
     const s32 rank = rd.r_s32();
@@ -722,7 +774,8 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
         // snapshot match. PeerDb is written ONLY here — single writer, no race with
         // the host→peer delta forward (which the peer echoes back through this path).
         u64 netid = 0;
-        if (PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid))
+        PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid);
+        if (pd)
         {
             pd->rank       = rank;
             pd->reputation = rep;
@@ -735,8 +788,19 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
             CObject* obj = Level().Objects.net_Find(static_cast<u16>(proxy_id));
             if (CInventoryOwner* iown = smart_cast<CInventoryOwner*>(obj))
             {
+                // Cascade credit that landed since the last delta tick would be
+                // erased by the absolute write below — forward it first.
+                if (pd)
+                    forward_progress_delta(mgr, netid, pd, iown);
                 iown->SetRank(rank);
                 iown->SetReputation(rep);
+                if (pd)
+                {
+                    // The absolute write is the new baseline.
+                    pd->fwd_rank_base  = rank;
+                    pd->fwd_rep_base   = rep;
+                    pd->fwd_base_valid = true;
+                }
             }
             // Also mirror onto the proxy's SERVER ENTITY — the PDA ranking leaderboard
             // reads se:rank()/reputation() (on_ranking_request), not the client. Spawn
@@ -1498,6 +1562,31 @@ void xrr_disguise_set_awareness(float a0, float a1, float a2, float a3, float a4
 {
     s_dcfg.awareness[0] = a0; s_dcfg.awareness[1] = a1; s_dcfg.awareness[2] = a2;
     s_dcfg.awareness[3] = a3; s_dcfg.awareness[4] = a4; s_dcfg.awareness[5] = a5;
+}
+
+void xrr_peer_progress_delta_tick()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!g_pGameLevel) return;
+
+    static u32 s_next_tg = 0;
+    const u32 tg = Device.dwTimeGlobal;
+    if (tg < s_next_tg) return;
+    s_next_tg = tg + 500;   // matches the peer's own PEER_PROGRESS report cadence
+
+    for (u32 hid : mgr->player_dummy_host_ids())
+    {
+        if (hid == 0 || hid == 0xFFFFFFFFu) continue;
+        PeerPlayerData* pd = peer_data_for_proxy(hid);
+        if (!pd) continue;
+        const u64 netid = mgr->player_dummy_peer_netid(static_cast<u16>(hid));
+        if (netid == 0) continue;
+        CInventoryOwner* iown =
+            smart_cast<CInventoryOwner*>(Level().Objects.net_Find(static_cast<u16>(hid)));
+        if (!iown) continue;
+        forward_progress_delta(mgr, netid, pd, iown);
+    }
 }
 
 void xrr_disguise_host_tick()

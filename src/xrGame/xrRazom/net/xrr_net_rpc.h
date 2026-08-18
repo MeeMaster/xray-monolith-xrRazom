@@ -1280,6 +1280,18 @@ enum class XrrMsgType : u8
     //   XrrMsgType byte, one of the three above), u16 payload_len, payload_len
     //   bytes — the named message's own payload, verbatim, no inner type byte }.
     NPC_EDGE_BATCH        = 0xB6,
+
+    // PEER_PROGRESS_DELTA — host → one peer, reliable. Rank/reputation the
+    //   engine cascades granted this peer's PROXY since the last forward:
+    //   per-hit ATTACK rep, per-kill KILL rep + rank_kill_points (which lands
+    //   on the victim's NEXT update tick — no per-event hook can catch it),
+    //   fight-help rep. The peer applies the delta via vanilla
+    //   game_statistics.increment_rank/reputation and echoes the new total
+    //   back through PEER_PROGRESS, which resets the host baseline.
+    //   Belongs with PEER_PROGRESS (0x80) but lives at the tail — explicit hex
+    //   values above forbid mid-enum insertion (see NPC_EDGE_BATCH).
+    //   Payload: s32 rank_delta, s32 rep_delta.
+    PEER_PROGRESS_DELTA   = 0xB7,
 };
 
 // Sub-action byte for PEER_PSTOR.

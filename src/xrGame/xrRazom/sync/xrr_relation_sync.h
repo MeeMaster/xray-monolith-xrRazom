@@ -64,6 +64,15 @@ void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id);
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
+// PEER_PROGRESS_DELTA (peer-side): apply host-forwarded cascade rank/rep earned
+// by this peer's proxy (kills, per-hit attack rep, fight help) via vanilla
+// game_statistics.increment_rank/reputation (Lua OnProgressDelta).
+void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L);
+
+// Host ~500 ms tick: forward each proxy's rank/rep drift since its baseline to
+// the owning peer (see PEER_PROGRESS_DELTA in xrr_net_rpc.h). No-op off host.
+void xrr_peer_progress_delta_tick();
+
 // PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
 // opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —
 // the Lua applier SETs counts, so it can't re-award rank/rep).

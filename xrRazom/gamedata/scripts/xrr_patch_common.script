@@ -858,6 +858,32 @@ local function patch_game_relations_avatar_killer()
     RegisterScriptCallback("npc_on_death_callback", wrapped)
 end
 
+-- game_statistics.npc_on_death_callback is the third lock: for a non-actor
+-- killer its else-branch runs increment_npc_statistic on the killer — for an
+-- avatar that writes npc-table rank/rep (killed_stalkers_e: rank 30, rept 10)
+-- onto the PROXY, violating the no-stats-for-avatar-killers rule above. The
+-- PEER_PROGRESS_DELTA drift forward (xrr_relation_sync.cpp) ships EVERY
+-- proxy rank/rep change to the peer as earned progress, so without this wrap
+-- each kill would over-credit the peer by exactly that npc-table amount on top
+-- of the engine cascade. Registered by function value like game_relations —
+-- re-register the wrapper in its place.
+local function patch_game_statistics_avatar_killer()
+    local orig = game_statistics and game_statistics.npc_on_death_callback
+    if type(orig) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: game_statistics.npc_on_death_callback missing")
+        return
+    end
+    local function wrapped(victim, killer)
+        if victim and killer and XrrPlayers():IsPlayerDummy(killer:id()) then
+            return   -- avatar kill: xrr_rpc_npc_hit.cpp is the only stat-credit point
+        end
+        return orig(victim, killer)
+    end
+    game_statistics.npc_on_death_callback = wrapped
+    UnregisterScriptCallback("npc_on_death_callback", orig)
+    RegisterScriptCallback("npc_on_death_callback", wrapped)
+end
+
 -- Dynamic news drops peer kills: monster_on_death_callback requires an
 -- IsStalker killer, and RadioInHeli describes a non-IsStalker attacker with
 -- GetMonsterDescription. Both take `who` as their second argument. The manager
@@ -903,6 +929,7 @@ function apply()
     patch_combat_ignore_proxy_bypass()
     patch_motivator_death_dispatch()
     patch_game_relations_avatar_killer()
+    patch_game_statistics_avatar_killer()
     patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()

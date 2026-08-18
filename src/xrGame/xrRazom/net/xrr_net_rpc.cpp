@@ -239,6 +239,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::TRANSITION_PENDING:           return "TRANS_PEND";
     case XrrMsgType::PLAYER_NAME_CHANGE:           return "NAME_CHG";
     case XrrMsgType::NPC_EDGE_BATCH:               return "NPC_EDGE_B";
+    case XrrMsgType::PEER_PROGRESS_DELTA:          return "PROG_DELTA";
     default:                                       return "UNKNOWN";
     }
 }
@@ -950,6 +951,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
+    case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;
