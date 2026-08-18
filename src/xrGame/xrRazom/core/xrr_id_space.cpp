@@ -228,6 +228,11 @@ namespace
     };
     std::unordered_map<u64, HostLease> s_host_leases;
 
+    // Reverse index for host_lease_owner_of (id -> owning netid), mirrored at
+    // every s_host_leases[].ids mutation site below — the scan it replaces was
+    // O(peers * LEASE_INITIAL) and runs once per promoted item all session long.
+    xr_hash_map<u16, u64> s_host_lease_owner;
+
     // Peer: draw pool. Every ID here is already reserved in the local
     // generator (reserve-at-grant). Popped from the back.
     std::vector<u16> s_peer_pool;
@@ -327,6 +332,7 @@ static void host_mint_into_lease(u64 netid, HostLease& lease, u32 count,
     {
         const u16 id = srv->xrr_idgen_bounded(frontier, block_count);
         lease.ids.push_back(id);
+        s_host_lease_owner[id] = netid;
         if (out_ids) out_ids->push_back(id);
         else         w.w_u16(id);
         if (id < batch_min) batch_min = id;
@@ -420,6 +426,8 @@ void xrr::idspace::host_free_lease(u64 netid)
     if (srv)
         for (u16 id : it->second.ids)
             srv->FreeID(id, 0);
+    for (u16 id : it->second.ids)
+        s_host_lease_owner.erase(id);
     Msg("[xrRazom][idspace] lease: freed %u ids of peer %llu", (u32)it->second.ids.size(), netid);
     s_host_leases.erase(it);
 }
@@ -434,11 +442,8 @@ void xrr::idspace::host_free_all_leases()
 
 u64 xrr::idspace::host_lease_owner_of(u16 id)
 {
-    for (const auto& kv : s_host_leases)
-        for (u16 lid : kv.second.ids)
-            if (lid == id)
-                return kv.first;
-    return 0;
+    auto it = s_host_lease_owner.find(id);
+    return it != s_host_lease_owner.end() ? it->second : 0;
 }
 
 void xrr::idspace::host_lease_consume(u64 netid, u16 id)
@@ -447,6 +452,7 @@ void xrr::idspace::host_lease_consume(u64 netid, u16 id)
     if (it == s_host_leases.end()) return;
     auto& v = it->second.ids;
     v.erase(std::remove(v.begin(), v.end(), id), v.end());
+    s_host_lease_owner.erase(id);
 }
 
 // Cold-start bound for the gear mint: the host's own bootstrap watermark. Both
@@ -541,6 +547,7 @@ void xrr::idspace::host_reserve_lease_records_after_load()
     if (!srv)
     {
         s_host_leases.clear();
+        s_host_lease_owner.clear();
         return;
     }
 
@@ -565,6 +572,7 @@ void xrr::idspace::host_reserve_lease_records_after_load()
             }
             else
             {
+                s_host_lease_owner.erase(ids[i]);
                 ids.erase(ids.begin() + i);
                 ++lost;
             }

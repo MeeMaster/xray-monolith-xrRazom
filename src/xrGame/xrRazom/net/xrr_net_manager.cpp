@@ -69,6 +69,10 @@ void xrr_tick_pending_news();
 // (self-throttled ~4 Hz, no-op off host / without peers / before config push).
 void xrr_disguise_host_tick();
 
+// Defined in xrr_relation_sync.cpp — flushes the per-hit-coalesced
+// RELATION_SYNC windows (no-op while no window is pending).
+void xrr_relation_sync_flush_tick();
+
 // Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
 // + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
 // XrrNetManager::tick_pending_death_drops when a 1.5 s fallback fires.
@@ -1004,6 +1008,7 @@ void XrrNetManager::update(lua_State* L)
         tick_pending_death_drops();
         xrr_tick_pending_news();
         xrr_disguise_host_tick();
+        xrr_relation_sync_flush_tick();
         xrr_tick_pending_item_props();
         xrr_tick_possession();      // §4.1 death-settlement drain (one-frame deferred)
         xrr_world_items_update();
@@ -1062,6 +1067,11 @@ void XrrNetManager::update(lua_State* L)
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
         m_ai_broadcast.flush_npc_shots(this);
+        // NPC_EDGE_BATCH (audit item 11): same reasoning as flush_npc_shots above —
+        // flushed here so it picks up both this tick's on_host_tick rising edges
+        // (already run, xrr_probe_zone XPZ_BROADCAST above) and any engine-chokepoint
+        // falling edges queued earlier in the frame.
+        m_ai_broadcast.flush_edges(this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 

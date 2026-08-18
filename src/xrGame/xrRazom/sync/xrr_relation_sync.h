@@ -11,6 +11,13 @@ class CSE_Abstract;
 // host-authoritative — combat cascade + quest rewards land on the proxy).
 void xrr_send_relation_sync(u16 proxy_id);
 
+// Coalesced wrapper for the per-hit path (the send is an O(Level().Objects)
+// sweep — full-auto fire must not pay it per bullet). Leading edge sends
+// immediately; hits inside the 250 ms window collapse into one deferred send
+// flushed by xrr_relation_sync_flush_tick (XrrNetManager::update, host side).
+void xrr_request_relation_sync(u16 proxy_id);
+void xrr_relation_sync_flush_tick();
+
 // Peer-side: apply community goodwill to local actor. No longer carries rank/rep.
 void xrr_handle_relation_sync(XrrReader& rd);
 

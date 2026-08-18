@@ -12,18 +12,40 @@ xr_string XrrPeerDb::to_lower(const xr_string& s)
     return out;
 }
 
+// Case-fold nickname against an already-lowercased key (every m_db key was
+// written through to_lower, see ensure()/rename()/load()) one char at a time,
+// matching to_lower's exact per-char std::tolower(unsigned char) fold — no
+// allocation, so the hot capture_player_state path doesn't pay for a key copy
+// on every PLAYER_STATE. m_db is peer-count sized (a handful of entries), so
+// the linear scan this forces is cheaper than the two heap allocs it replaces.
+static bool xrr_key_matches_ci(const xr_string& key, pcstr nickname)
+{
+    size_t i = 0;
+    for (; nickname[i]; ++i)
+    {
+        if (i >= key.size()) return false;
+        if (key[i] != static_cast<char>(std::tolower(static_cast<unsigned char>(nickname[i]))))
+            return false;
+    }
+    return i == key.size();
+}
+
 PeerPlayerData* XrrPeerDb::find(pcstr nickname)
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
-    return it != m_db.end() ? &it->second : nullptr;
+    for (auto& kv : m_db)
+        if (xrr_key_matches_ci(kv.first, nickname))
+            return &kv.second;
+    return nullptr;
 }
 
 const PeerPlayerData* XrrPeerDb::find(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
-    return it != m_db.end() ? &it->second : nullptr;
+    for (const auto& kv : m_db)
+        if (xrr_key_matches_ci(kv.first, nickname))
+            return &kv.second;
+    return nullptr;
 }
 
 bool XrrPeerDb::has(pcstr nickname) const

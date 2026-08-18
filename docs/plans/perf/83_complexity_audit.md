@@ -131,3 +131,49 @@ and every early-out-on-empty queue drain in `sync/`.
 — every claim above was read from the tree. This audit exists because two
 stale-doc incidents and one wrong-recommendation incident (ladder 81) showed
 doc-derived claims can't be trusted un-grepped.
+
+---
+
+## Verification addendum (2026-08-18, claim-by-claim re-audit before fixing)
+
+Every claim above was independently re-verified against the tree before any
+fix landed. Confirmed as written: 1, 2, 3, 5, 6, 7, 8, 9, 11, 12, 13, 15,
+T3-a/b/c. Corrections to the record:
+
+- **Item 2:** the copied+sorted 8192-entry structure is the *name journal*
+  (`s_name_map`, `NAME_MAP_MAX=8192`); the template ring journal touched by
+  the same `decompile()` is 512 entries. Cost as claimed, attribution refined.
+- **Item 3:** "~8 full traversals" holds only with `g_xrr_rpc_stats` /
+  `g_xrr_perf_probe` enabled; the default release path was 6 traversals +
+  2 moves. The O(D)-bookkeeping-per-frame spiral was real either way.
+- **Item 7:** worse than claimed — not just a leak. A stale `m_sent` /
+  `m_peer_sent` baseline surviving id reuse produced wrong first deltas and
+  suppressed/spurious weapon-change edges.
+- **Item 10: partly DEBUNKED.** The crow rebuild's per-frame cadence is
+  deliberate design, not overrun: its consumer (`AlwaysTheCrow` via
+  `xrr_peer_wants_crow_id`) runs per engine frame too, and
+  `xrr_mirror_registry.cpp` (crow-set comment block) documents the inversion
+  that made each consumer call O(1) at the price of one per-frame rebuild.
+  There is no 60 Hz consumer to be "2× faster than". The Phase A.5
+  O(NPCs × peers) eligibility floor is real, but a dirty-check can't help
+  (detecting a position change costs the same distance math) and throttling
+  the crow cadence changes host-side simulation fidelity — no behaviour-safe
+  fix exists inside this item; left as-is.
+- **Item 14: DEBUNKED in practice.** The handshake already hard-rejects
+  joins at `max_players` (`xrr_net_handshake.cpp`, `ui_xrr_session_full`),
+  and `xrr_max_players` is console-clamped to [1,4]
+  (`console_commands.cpp`) — the 33-peer u32-mask UB is unreachable. A
+  one-line release clamp was still added next to the `VERIFY` in
+  `xrr_ai_broadcast.cpp` as insurance against a future cap raise. The
+  64/frame host ingest cap and O(P²) relay are inherent star-topology
+  properties, not defects.
+- **Item 15:** the dominant cost is `host_lease_owner_of` (O(peers × 2048)
+  per promoted item, all session long, not join-only); the
+  `host_mint_possession_id` block walk is O(≤256) (block table), not ~2048 —
+  that constant belongs to `LEASE_INITIAL`.
+- **T3-e:** "4 dynamic_casts" overstated — 1 `smart_cast` + 3 virtual
+  accessor calls before the epsilon gate. The hoist was still safe and done.
+- **T3-d** (`xrr_is_mirror_npc` per-frame hashing from engine UpdateCL
+  sites): mechanism plausible but the per-mirror-per-frame count was not run
+  to ground; needs its own engine-side pass before caching a bool on the
+  object. Not fixed in this round.

@@ -1179,7 +1179,10 @@ void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
     w.w_u16(host_id);
     w.w_u8(action);
     w.w_u8(arg);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
+    // NPC_EDGE_BATCH (audit item 11): coalesced, not a direct send — fires from
+    // both the on_host_tick rising-edge pass and these engine-chokepoint falling
+    // edges, so the per-tick flush in XrrNetManager::update covers both.
+    mgr->ai_broadcast().queue_edge(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
 }
 
 // Engine-bridge falling-edge senders — signatures unchanged so the vanilla

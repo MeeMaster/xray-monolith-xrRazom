@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/xrr_buf.h"
+#include "../net/xrr_net_rpc.h"  // XrrMsgType (queue_edge)
 #include <unordered_set>
 
 // Maximum payload size for unreliable bulk messages.
@@ -172,13 +173,23 @@ public:
     // are discrete edge events, not throttled state). No-op when nothing fired.
     void flush_npc_shots(class XrrNetManager* mgr);
 
+    // NPC_EDGE_BATCH (audit item 11): per-tick coalescing for the three reliable
+    // per-NPC edge families — MONSTER_CONTROL_EDGE, STALKER_PLANNER_EDGE,
+    // ALIFE_NPC_WEAPON_CHANGE. Call sites that used to send_rpc_all one of those
+    // three directly now call queue_edge with the same XrrMsgType + payload;
+    // flush_edges coalesces whatever queued this tick into one reliable send.
+    // Same host-gating discipline as flush_npc_shots — queue_edge does no gating
+    // of its own, it only accumulates what its callers already decided to send.
+    void queue_edge(XrrMsgType inner, const xr_vector<u8>& payload);
+    void flush_edges(class XrrNetManager* mgr);
+
     // Read-only view of the alive-NPC registry (host_id → cached classification).
     // Consumed by the per-frame crow-set rebuild (xrr_crow_set_rebuild) so the
     // sim-side bubble iterates the same population the broadcast tracks.
     const xr_hash_map<u32, NpcClass>& alive_npcs() const { return m_alive_npcs; }
 
 private:
-    u32 target_period_ms(u32 npc_count, u32 peer_count) const;
+    u32 target_period_ms(u32 eligible_count, u32 peer_count) const;
 
     // Once per entity per tick: extract state into `cur`, fire the reliable rising-edge
     // messages (jump / monster-control / planner) + run weapon-change detection
@@ -202,9 +213,17 @@ private:
     // Per-NPC shells fired since the last flush_npc_shots (host_id → count).
     // Filled by note_npc_shot from the per-shell OnShot hook, drained each tick.
     xr_hash_map<u32, u32>          m_pending_shots;
+    // NPC_EDGE_BATCH accumulator: pre-framed { u8 inner, u16 len, bytes } entries
+    // queued by queue_edge, drained by flush_edges. m_edge_count doubles as the
+    // wire entry_count, so it never needs a separate tally pass at flush time.
+    xr_vector<u8>                  m_edge_buf;
+    u16                            m_edge_count { 0 };
     bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };
     u32                            m_npc_count { 0 };
+    // Prior tick's eligible (due-for-some-peer) count — the adaptive-period
+    // load input; m_npc_count stays for the perf-stats line.
+    u32                            m_eligible_count { 0 };
     u32                            m_cursor { 0 };
 };

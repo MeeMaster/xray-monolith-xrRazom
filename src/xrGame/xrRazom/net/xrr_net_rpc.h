@@ -1263,6 +1263,23 @@ enum class XrrMsgType : u8
     //                   it is what arms the peer's harvest — same role the
     //                   RESTORE terminator plays for the key bucket.
     PEER_PSTOR            = 0xB5,
+
+    // NPC_EDGE_BATCH — host → all peers, reliable (audit item 11). Belongs with
+    //   the AI/NPC-sync section above (ALIFE_NPC_STATE_BULK / MONSTER_CONTROL_EDGE /
+    //   STALKER_PLANNER_EDGE / ALIFE_NPC_WEAPON_CHANGE) but lives here: every entry
+    //   in this enum carries an explicit hex value, so inserting into that section
+    //   would force renumbering every later entry — forbidden. Appended at the tail
+    //   instead.
+    //   Per-tick coalescing wrapper for the three reliable per-NPC edge families:
+    //   under load a busy tick could fire dozens of individual MONSTER_CONTROL_EDGE /
+    //   STALKER_PLANNER_EDGE / ALIFE_NPC_WEAPON_CHANGE sends, each its own reliable
+    //   GNS message; this batches a tick's worth into one send (XrrAiBroadcast::
+    //   queue_edge / flush_edges). Sender/reader unwrap it back into the exact same
+    //   per-type payloads — no change to those three messages' own wire shape.
+    //   Payload: u16 entry_count, then entry_count × { u8 inner_type (raw
+    //   XrrMsgType byte, one of the three above), u16 payload_len, payload_len
+    //   bytes — the named message's own payload, verbatim, no inner type byte }.
+    NPC_EDGE_BATCH        = 0xB6,
 };
 
 // Sub-action byte for PEER_PSTOR.
@@ -1583,6 +1600,13 @@ private:
     // lands; lets dispatch_pending_join early-out in steady state instead of
     // re-splicing the whole queue every frame (plan 81 W8).
     bool                        m_join_flow_pending{ false };
+
+    // Guarded by m_mutex. A world-gated candidate (STATIC_LIVE_SET) is parked
+    // in m_queue waiting for ai().get_alife(). Kept separate from
+    // m_join_flow_pending so the parked message re-arms only a cheap world
+    // check per frame, not the full swap-and-resplice, during the peer's
+    // world-build window (plan 83 item 4).
+    bool                        m_world_gated_pending{ false };
 
     // Messages deferred from previous frame's budget-limited dispatch.
     xr_vector<XrrRawMessage>    m_deferred;

@@ -662,6 +662,13 @@ namespace
         lua_pop(L, 1);   // options table
     }
 
+    // Minimal snapshot of an actor-faction squad for the warfare_visible
+    // friendly-intel fallback (level + position are the only fields it reads).
+    // Built once per render() call — the source fields (gvid/fac_id/pos)
+    // cannot change mid-call — instead of a fresh O(n) s_reg scan per
+    // warfare-registered squad.
+    struct ActorFactionCandidate { u32 level; Fvector pos; };
+
     // Warfare campaign-map visibility for a registered squad — transliterated
     // from sim_squad_warfare's show() override. NO PDA gate; uses this peer's
     // own options. fog off → whole map (show unless hidden by hide_unfriendly);
@@ -669,9 +676,12 @@ namespace
     // target's level; enemies hidden when hide_unfriendly. Relation checks use
     // vanilla's (squad, actor) argument order — community_relation is a
     // directional matrix, so the order matters for asymmetric factions.
+    // af_cand/af_cand_built: render()'s per-call candidate cache, filled lazily
+    // on the first squad that actually needs the fallback scan.
     bool warfare_visible(const PeerSquad& e, pcstr fac, pcstr my_comm,
                          const Fvector& actor_pos, u32 my_level,
-                         bool fog, float fog_dist_sq, bool hide_unfriendly)
+                         bool fog, float fog_dist_sq, bool hide_unfriendly,
+                         xr_vector<ActorFactionCandidate>& af_cand, bool& af_cand_built)
     {
         const bool is_friend = factions_friend_of(fac, my_comm);
         const bool is_enemy  = factions_enemy_of(fac, my_comm);
@@ -687,13 +697,21 @@ namespace
             // it reveals it (vanilla scans squads_by_level[level] over every
             // actor-faction group, registered or not — and the target itself is
             // in that set, so an actor-faction squad self-reveals at distance 0).
-            for (const auto& kv : s_reg)
+            if (!af_cand_built)
             {
-                const PeerSquad& f = kv.second;
-                if (!valid_gvid(f.gvid)) continue;
-                if (level_id_of(f.gvid) != s_level) continue;
-                if (std::strcmp(faction_id_to_name(f.fac_id), my_comm) != 0) continue;
-                if (dist_xz_sq(f.pos, e.pos) < fog_dist_sq) { vis = true; break; }
+                af_cand_built = true;
+                for (const auto& kv : s_reg)
+                {
+                    const PeerSquad& f = kv.second;
+                    if (!valid_gvid(f.gvid)) continue;
+                    if (std::strcmp(faction_id_to_name(f.fac_id), my_comm) != 0) continue;
+                    af_cand.push_back({ level_id_of(f.gvid), f.pos });
+                }
+            }
+            for (const auto& c : af_cand)
+            {
+                if (c.level != s_level) continue;
+                if (dist_xz_sq(c.pos, e.pos) < fog_dist_sq) { vis = true; break; }
             }
         }
         if (is_enemy && hide_unfriendly) vis = false;
@@ -729,6 +747,13 @@ namespace
         bool  wf_read = false, wf_fog = false, wf_hide = false;
         float wf_fog_dist_sq = 0.f;
 
+        // Actor-faction candidate cache for warfare_visible's friendly-intel
+        // fallback (see ActorFactionCandidate) — built at most once per render
+        // tick; the static retains capacity across ticks (peer main thread only).
+        static xr_vector<ActorFactionCandidate> af_cand;
+        af_cand.clear();
+        bool af_cand_built = false;
+
         for (auto& kv : s_reg)
         {
             PeerSquad& e = kv.second;
@@ -742,7 +767,8 @@ namespace
                 {
                     if (!wf_read) { read_warfare_opts(wf_fog, wf_fog_dist_sq, wf_hide); wf_read = true; }
                     show = warfare_visible(e, fac, my_comm, actor_pos, my_level,
-                                           wf_fog, wf_fog_dist_sq, wf_hide);
+                                           wf_fog, wf_fog_dist_sq, wf_hide,
+                                           af_cand, af_cand_built);
                 }
                 else if (tier >= 2 && level_id_of(e.gvid) == my_level)
                 {

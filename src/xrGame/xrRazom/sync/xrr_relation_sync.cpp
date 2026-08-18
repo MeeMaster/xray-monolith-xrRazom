@@ -7,6 +7,7 @@
 #include "../core/xrr_engine_bridge.h"      // xrr_is_player_dummy / xrr_proxy_goodwill_fallback
 #include "../core/xrr_lua_call.h"
 #include "../player/xrr_player_manager.h"
+#include "../ai/xrr_ai_broadcast.h"         // alive-NPC registry (disguise evaluator walk)
 #include "../player/xrr_peer_db.h"
 #include "../player/xrr_peer_data.h"
 #include "Level.h"
@@ -351,6 +352,66 @@ void xrr_send_relation_sync(u16 proxy_id)
     memcpy(&w.buf[pers_pos], &pers_count, sizeof(u16));
 
     mgr->send_rpc_to(peer_netid, XrrMsgType::RELATION_SYNC, w.buf);
+}
+
+// ── Per-hit RELATION_SYNC coalescing ─────────────────────────────────────────
+// Full-auto peer fire lands one PEER_NPC_HIT per bullet, and every
+// xrr_send_relation_sync is an O(Level().Objects) sweep + a reliable packet.
+// Leading edge sends immediately (single-shot latency unchanged); further hits
+// inside the window only mark the proxy dirty and the flush tick sends one
+// coalesced update per window. Join/quest call sites keep calling
+// xrr_send_relation_sync directly — they must never be suppressed by a recent
+// hit-triggered send.
+namespace
+{
+    constexpr u32 REL_SYNC_WINDOW_MS = 250;
+
+    struct RelSyncSlot
+    {
+        u16  proxy_id;
+        u32  window_end_tg;
+        bool dirty;
+    };
+    xr_vector<RelSyncSlot> s_rel_sync_slots;
+}
+
+void xrr_request_relation_sync(u16 proxy_id)
+{
+    const u32 tg = Device.dwTimeGlobal;
+    for (RelSyncSlot& s : s_rel_sync_slots)
+    {
+        if (s.proxy_id != proxy_id) continue;
+        if (tg >= s.window_end_tg)
+        {
+            s.window_end_tg = tg + REL_SYNC_WINDOW_MS;
+            s.dirty = false;
+            xrr_send_relation_sync(proxy_id);
+        }
+        else
+            s.dirty = true;
+        return;
+    }
+    s_rel_sync_slots.push_back({ proxy_id, tg + REL_SYNC_WINDOW_MS, false });
+    xrr_send_relation_sync(proxy_id);
+}
+
+void xrr_relation_sync_flush_tick()
+{
+    if (s_rel_sync_slots.empty()) return;
+    const u32 tg = Device.dwTimeGlobal;
+    for (auto it = s_rel_sync_slots.begin(); it != s_rel_sync_slots.end(); )
+    {
+        if (tg < it->window_end_tg) { ++it; continue; }
+        if (it->dirty)
+        {
+            it->dirty = false;
+            it->window_end_tg = tg + REL_SYNC_WINDOW_MS;
+            xrr_send_relation_sync(it->proxy_id);
+            ++it;
+        }
+        else
+            it = s_rel_sync_slots.erase(it);   // idle slot — released proxy ids must not pile up
+    }
 }
 
 // Host-side: crosshair parity for late-online NPCs. Reuses the RELATION_SYNC
@@ -1333,17 +1394,26 @@ namespace
         const float item_factor  = static_cast<float>(xrr_proxy_disguise_item_factor(proxy_id));
         const float spike        = static_cast<float>(xrr_proxy_disguise_spike(proxy_id));
 
-        const u32 n = Level().Objects.o_count();
-        for (u32 i = 0; i < n; ++i)
+        // Iterate the AI broadcaster's alive-NPC registry instead of all of
+        // Level().Objects — the same stalker population (player dummies never
+        // enter the registry, monsters are filtered by the cached
+        // classification), a fraction of the entries and no per-object
+        // smart_cast chain.
+        for (const auto& kv : mgr->ai_broadcast().alive_npcs())
         {
-            CObject* o = Level().Objects.o_get_by_iterator(i);
-            if (!o) continue;
-            const u16 id = static_cast<u16>(o->ID());
+            const u16 id = static_cast<u16>(kv.first);
             if (mgr->is_player_dummy_local(id)) continue;   // skip all proxies (incl. self)
-            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            CObject* o = Level().Objects.net_Find(id);
+            if (!o) continue;
+            const NpcClass& nc = kv.second;
+            // The cached classification is only trusted for the pointer it was
+            // made for (id reuse recreates the object) — cast directly on
+            // mismatch instead of mutating the broadcaster's cache from here.
+            CAI_Stalker* st = (nc.classified && nc.obj == o)
+                ? (nc.is_stalker ? static_cast<CAI_Stalker*>(nc.mon) : nullptr)
+                : smart_cast<CAI_Stalker*>(o);
             if (!st || !st->g_Alive()) continue;
-            CInventoryOwner* io = smart_cast<CInventoryOwner*>(o);
-            if (!io) continue;
+            CInventoryOwner* io = st;   // CAI_Stalker is-a CInventoryOwner
 
             if (io->HasInfo("npcx_is_companion"))
             {

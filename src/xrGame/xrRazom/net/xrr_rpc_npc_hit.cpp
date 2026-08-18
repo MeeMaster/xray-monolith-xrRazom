@@ -169,8 +169,9 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
                                 1, /*rank_delta=*/0, /*rep_delta=*/0);
     }
 
-    // Sync resulting relation state to the owning peer.
-    xrr_send_relation_sync(static_cast<u16>(attacker_host_id));
+    // Sync resulting relation state to the owning peer (coalesced — this
+    // handler runs once per bullet under sustained fire).
+    xrr_request_relation_sync(static_cast<u16>(attacker_host_id));
 }
 
 // ── NPC_HIT_PEER peer-side handler ───────────────────────────────────────────

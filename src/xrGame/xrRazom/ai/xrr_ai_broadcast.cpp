@@ -464,10 +464,13 @@ void XrrAiBroadcast::reset()
     m_peer_sent.clear();
     m_alive_npcs.clear();
     m_pending_shots.clear();
+    m_edge_buf.clear();
+    m_edge_count = 0;
     m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
     m_npc_count = 0;
+    m_eligible_count = 0;
     m_cursor = 0;
 }
 
@@ -556,6 +559,41 @@ void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
     }
     mgr->send_rpc_all(XrrMsgType::NPC_SHOTS, w.buf);
     m_pending_shots.clear();
+}
+
+// ── NPC_EDGE_BATCH (audit item 11) ───────────────────────────────────────────
+// Coalesces a tick's worth of MONSTER_CONTROL_EDGE / STALKER_PLANNER_EDGE /
+// ALIFE_NPC_WEAPON_CHANGE sends into one reliable message, same shape as the
+// NPC_SHOTS coalescing above.
+
+void XrrAiBroadcast::queue_edge(XrrMsgType inner, const xr_vector<u8>& payload)
+{
+    // Pre-flush (not post-append) so a tick that would overflow the cap still
+    // ships the earlier entries in order, then starts a fresh buffer for this
+    // one — flush never has to split a single entry across two sends.
+    if (m_edge_count == 0xFFFF || m_edge_buf.size() + 3 + payload.size() > 32 * 1024)
+        flush_edges(XrrNetManager::get());
+
+    XrrWriter w;
+    w.w_u8(static_cast<u8>(inner));
+    w.w_u16(static_cast<u16>(payload.size()));
+    w.w_raw(payload.data(), static_cast<u16>(payload.size()));
+    m_edge_buf.insert(m_edge_buf.end(), w.buf.begin(), w.buf.end());
+    ++m_edge_count;
+}
+
+void XrrAiBroadcast::flush_edges(XrrNetManager* mgr)
+{
+    if (m_edge_count == 0) return;
+    if (!mgr) return;  // reset() clears the accumulator on session teardown
+
+    XrrWriter w;
+    w.w_u16(m_edge_count);
+    w.buf.insert(w.buf.end(), m_edge_buf.begin(), m_edge_buf.end());
+    mgr->send_rpc_all(XrrMsgType::NPC_EDGE_BATCH, w.buf);
+
+    m_edge_buf.clear();
+    m_edge_count = 0;
 }
 
 // Engine bridge: per-shell hook from CWeaponMagazined::OnShot. Routes one shell to
@@ -904,7 +942,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             XrrWriter pw;
             pw.w_u16(static_cast<u16>(host_id));
             pw.w_u8(cur.planner_state);
-            XrrNetManager::get()->send_rpc_all(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
+            queue_edge(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
         }
         prev.planner_state = cur.planner_state;
     }
@@ -927,9 +965,13 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 
 // ── Tick rate selection ───────────────────────────────────────────────────────
 
-u32 XrrAiBroadcast::target_period_ms(u32 npc_count, u32 peer_count) const
+u32 XrrAiBroadcast::target_period_ms(u32 eligible_count, u32 peer_count) const
 {
-    u32 load = npc_count * peer_count;
+    // Load is the DUE set (prior tick's eligible count), not the registered
+    // population: a big map full of NPCs no peer can see must not slow the
+    // stream for the ones a peer is actually watching. Due-per-tick is period-
+    // independent (band skips are measured in ticks), so this doesn't feed back.
+    u32 load = eligible_count * peer_count;
     if (load > 600) return 66;  // ~15 Hz — extreme load
     if (load > 300) return 33;  // ~30 Hz — heavy load
     return 16;                  // ~60 Hz cap — NEAR band ceiling, independent of host FPS
@@ -956,7 +998,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 
     m_accum += dt_ms;
-    const u32 period = target_period_ms(m_npc_count, peer_count);
+    const u32 period = target_period_ms(m_eligible_count, peer_count);
     if (m_accum < period) return;
     m_accum -= period;
     ++m_tick;
@@ -1012,6 +1054,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // due_mask/geom_mask (bit i = tx[i]) carry the per-peer relevance verdicts to
     // Phase C so relevance_skip runs once per (NPC, peer) per tick, not twice.
     VERIFY(tx.size() <= 32);  // masks are u32 — peers are single digits in practice
+    if (tx.size() > 32) tx.resize(32);   // release insurance: a shift past bit 31 is UB
+                                         // (unreachable while xrr_max_players caps at 4)
     struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
                       u32 due_mask; u32 geom_mask; };
     xr_vector<NpcEntry> eligible;
@@ -1062,10 +1106,14 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask });
     }
 
+    // Full prune, not just m_alive_npcs: a stale m_sent/m_peer_sent baseline
+    // surviving here would make a reused id look like a known entity (wrong
+    // first delta / suppressed weapon-change edge) besides leaking the maps.
     for (u32 h : to_prune)
-        m_alive_npcs.erase(h);
+        prune_entity(h);
 
-    m_npc_count = npc_count;
+    m_npc_count      = npc_count;
+    m_eligible_count = static_cast<u32>(eligible.size());
     {
         XrrPerfStats& st = xrr_stats();
         st.bcast_npc      = npc_count;

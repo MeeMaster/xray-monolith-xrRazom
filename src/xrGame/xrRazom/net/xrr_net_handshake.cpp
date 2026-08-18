@@ -13,7 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 77;
+static constexpr u8 XRR_PROTOCOL_VERSION = 78;   // 78: NPC_EDGE_BATCH — the three
+                                                 // edge families route only through
+                                                 // it; a stale peer must reject, not
+                                                 // silently lose all edge sync
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

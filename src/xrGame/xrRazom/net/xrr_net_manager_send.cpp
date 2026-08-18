@@ -99,8 +99,10 @@ void XrrNetManager::resync_difficulty()
 void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return;
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
+    // Main-thread-only (see on_connection_changed's threading note) — capacity-retaining
+    // static scratch avoids a fresh heap alloc on this per-tick path.
+    static xr_vector<HSteamNetConnection> conns;
+    conns.clear();
     for (const auto& p : m_players.peers())
         if (m_players.is_ready(p.netid))
             conns.push_back(p.conn);
@@ -111,8 +113,8 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
 bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return true;   // nobody to be out of sync with
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
+    static xr_vector<HSteamNetConnection> conns;   // main-thread-only, see send_rpc_all
+    conns.clear();
     for (const auto& p : m_players.peers())
         conns.push_back(p.conn);        // no is_ready filter — see the header
     return m_rpc.broadcast_reliable(conns, type, payload);
@@ -121,8 +123,8 @@ bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u
 void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
     if (m_players.peers().empty()) return;
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
+    static xr_vector<HSteamNetConnection> conns;   // main-thread-only, see send_rpc_all
+    conns.clear();
     for (const auto& p : m_players.peers())
         if (m_players.is_ready(p.netid))
             conns.push_back(p.conn);

@@ -445,6 +445,30 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         Fquaternion quat;
         quat.slerp(s.prev_quat, s.curr_quat, t);
 
+        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
+        // Drives Option C's no-op skip below.  Checked here, ahead of the
+        // smart_cast/cast_physics_shell_holder/PHGetSyncItem resolution chain,
+        // so a settled prop's per-frame cost is just the lerp + this compare.
+        float dpos_sq = 0.f;
+        float qdot    = 1.f;
+        if (s.has_applied)
+        {
+            dpos_sq = s.applied_pos.distance_to_sqr(pos);
+            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
+                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
+            if (qdot < 0.f) qdot = -qdot;
+        }
+        const bool within_eps =
+            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
+
+        // Option C (strict win): the interpolated transform hasn't meaningfully
+        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
+        // settled prop stops teleporting under a rider's feet every frame.  The
+        // body is disabled, so nothing else perturbs it between our writes; the
+        // last-written transform stays valid.
+        if (within_eps)
+            continue;
+
         // Resolve shell (obj already validated by the purge check above)
         CGameObject* go = smart_cast<CGameObject*>(obj);
         if (!go) continue;
@@ -481,28 +505,6 @@ void XrrPhysBroadcast::apply_kinematic_interp()
             lin_vel.div(dt_s);
         }
 
-        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
-        // Drives Option C's no-op skip below.
-        float dpos_sq = 0.f;
-        float qdot    = 1.f;
-        if (s.has_applied)
-        {
-            dpos_sq = s.applied_pos.distance_to_sqr(pos);
-            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
-                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
-            if (qdot < 0.f) qdot = -qdot;
-        }
-        const bool within_eps =
-            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
-
-        // Option C (strict win): the interpolated transform hasn't meaningfully
-        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
-        // settled prop stops teleporting under a rider's feet every frame.  The
-        // body is disabled, so nothing else perturbs it between our writes; the
-        // last-written transform stays valid.
-        if (within_eps)
-            continue;
-
         SPHNetState state;
         state.position           = pos;
         state.previous_position  = pos;
@@ -532,10 +534,25 @@ void XrrPhysBroadcast::apply_kinematic_interp()
     }
 }
 
+// Queues the area for drain_pending_explosions() instead of walking
+// Level().Objects here — a grenade volley calls this N times in one frame,
+// and a naive per-call walk stacks N full passes on top of each other.
 void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
 {
     if (!g_pGameLevel) return;
-    const float r_sq = radius * radius;
+    m_pending_explosions.push_back({ center, radius * radius });
+}
+
+// One Level().Objects walk per host emit tick, testing every object against
+// ALL centers queued since the last drain (instead of one walk per queued
+// call).  Runs before the eligible-list build in on_host_tick, so a mark
+// from this tick's mark_explosion_area() calls still makes this tick's
+// broadcast — same ≤1-tick latency as the old immediate walk.
+void XrrPhysBroadcast::drain_pending_explosions()
+{
+    if (m_pending_explosions.empty()) return;
+    if (!g_pGameLevel) { m_pending_explosions.clear(); return; }
+
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
 
@@ -543,11 +560,18 @@ void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
     {
         CObject* obj = list.o_get_by_iterator(i);
         if (!obj) continue;
-        if (center.distance_to_sqr(obj->Position()) > r_sq) continue;
 
-        if (is_physics_prop(obj))
-            mark_interesting(obj->ID());
+        for (const PendingExplosion& pe : m_pending_explosions)
+        {
+            if (pe.center.distance_to_sqr(obj->Position()) > pe.radius_sq) continue;
+
+            if (is_physics_prop(obj))
+                mark_interesting(obj->ID());
+            break;
+        }
     }
+
+    m_pending_explosions.clear();
 }
 
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
@@ -571,6 +595,7 @@ void XrrPhysBroadcast::reset()
     m_settled.clear();
     m_kin_snapshots.clear();
     m_body_disabled.clear();
+    m_pending_explosions.clear();
     g_proxy_autodisable_off.clear();
     m_tick = 0;
     m_emit_accum = 0;
@@ -699,6 +724,10 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     m_emit_accum -= EMIT_PERIOD_MS;
 
     ++m_tick;
+
+    // Drain queued mark_explosion_area() calls before the eligible-list build
+    // below, so props marked this tick still ship in this tick's broadcast.
+    drain_pending_explosions();
 
     // Host-authoritative kinematic model: host's actor and peer avatars push
     // host's props via natural ODE contact (filters disabled in Actor.cpp —

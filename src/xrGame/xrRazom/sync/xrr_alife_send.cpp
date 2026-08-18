@@ -130,7 +130,9 @@ void XrrNetManager::send_npc_weapon_change(u32 host_id, pcstr section, u8 slot)
     w.w_u16(static_cast<u16>(host_id));
     w.w_str(section);
     w.w_u8(slot);
-    send_rpc_all(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);
+    // NPC_EDGE_BATCH (audit item 11): coalesced with MONSTER_CONTROL_EDGE /
+    // STALKER_PLANNER_EDGE instead of its own per-change reliable send.
+    m_ai_broadcast.queue_edge(XrrMsgType::ALIFE_NPC_WEAPON_CHANGE, w.buf);
 }
 
 // ── Layer 3: NPC script animation replication ────────────────────────────────

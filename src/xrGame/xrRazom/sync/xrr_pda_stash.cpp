@@ -346,38 +346,50 @@ namespace
         s_host_scanned = true;
         if (!ai().get_alife()) return;
 
+        // The old shape probed every (registry object x 6 spot types), and
+        // each probe called HasMapLocation, itself a linear scan of every
+        // map location -- O(registry * 6 * locations) in one frame, which
+        // is a multi-second freeze on a mature save at first peer join.
+        // HasMapLocation(spot,id) is exactly "does Locations() contain an
+        // entry with this (spot_type,id)" -- membership only, order never
+        // mattered here -- so walking Locations() once and matching each
+        // entry's spot_type against the (hoisted, pointer-comparable)
+        // treasure-spot set yields the identical hit set in O(locations).
+        xr_vector<shared_str> spot_ss;
+        for (const char* spot : TREASURE_SPOTS)
+            spot_ss.emplace_back(spot);
+        const shared_str sleep_spot_ss("ui_pda2_actor_sleep_location");
+
         u32 found = 0;
-        const auto& objects = ai().alife().objects().objects();
-        for (const auto& kv : objects)
+        for (const SLocationKey& lk : Level().MapManager().Locations())
         {
-            CSE_ALifeDynamicObject* se = kv.second;
+            bool is_treasure = false;
+            for (const shared_str& ss : spot_ss)
+                if (ss == lk.spot_type) { is_treasure = true; break; }
+            if (!is_treasure) continue;
+
+            const u16 id = lk.object_id;
+            CSE_ALifeDynamicObject* se = ai().alife().objects().object(id, true);
             if (!se) continue;
-            const u16 id = se->ID;
-            for (const char* spot : TREASURE_SPOTS)
-            {
-                // Skip vanilla static sleep zones — only deployed beds sync.
-                if (!is_bed_section(se->s_name.c_str())
-                    && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location"))
-                    continue;
-                const shared_str spot_ss(spot);
-                if (Level().MapManager().HasMapLocation(spot_ss, id))
-                {
-                    auto& slots = s_host_known[static_cast<u32>(id)];
-                    if (!slots.count(spot))
-                    {
-                        StashMeta meta;
-                        meta.section = se->s_name.c_str();
-                        meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
-                        meta.lvid = se->m_tNodeID;
-                        meta.gvid = se->m_tGraphID;
-                        // Raw live hint: ID hints localize on the peer; text
-                        // composed before the journal existed stays literal.
-                        capture_hint_parts(id, spot, nullptr, meta.hint_parts);
-                        slots.emplace(spot, std::move(meta));
-                        ++found;
-                    }
-                }
-            }
+
+            // Skip vanilla static sleep zones — only deployed beds sync.
+            if (lk.spot_type == sleep_spot_ss && !is_bed_section(se->s_name.c_str()))
+                continue;
+
+            pcstr spot = lk.spot_type.c_str();
+            auto& slots = s_host_known[static_cast<u32>(id)];
+            if (slots.count(spot)) continue;
+
+            StashMeta meta;
+            meta.section = se->s_name.c_str();
+            meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+            meta.lvid = se->m_tNodeID;
+            meta.gvid = se->m_tGraphID;
+            // Raw live hint: ID hints localize on the peer; text
+            // composed before the journal existed stays literal.
+            capture_hint_parts(id, spot, nullptr, meta.hint_parts);
+            slots.emplace(spot, std::move(meta));
+            ++found;
         }
         if (found > 0)
             Msg("[xrRazom][PDA] stash discovery sweep: backfilled %u entries", found);

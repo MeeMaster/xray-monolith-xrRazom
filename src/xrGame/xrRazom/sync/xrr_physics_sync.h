@@ -73,12 +73,16 @@ public:
     void reset();
 
 private:
-    void apply_kinematic_interp();   // peer-side per-frame interpolation
+    void apply_kinematic_interp();     // peer-side per-frame interpolation
+    void drain_pending_explosions();   // host-side: one Objects walk per tick for all queued mark_explosion_area() calls
+
+    struct PendingExplosion { Fvector center; float radius_sq; };
 
     xr_hash_map<u16, PhysSyncEntry>  m_tracked;
     xr_hash_map<u16, Fvector>        m_settled;   // id → position when settled
     xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: last 2 broadcasts per object
     xr_set<u16>                      m_body_disabled;   // peer-side: shells we've Disabled (one-shot)
+    xr_vector<PendingExplosion>      m_pending_explosions;  // host-side: queued explosion marks, drained once per emit tick
     u32 m_tick{ 0 };               // 60 Hz tick counter (drives distance-band skip)
     u32 m_emit_accum{ 0 };         // gates the broadcast loop at EMIT_PERIOD_MS
     u32 m_housekeep_accum{ 0 };    // drives 10 Hz settle/change detection
