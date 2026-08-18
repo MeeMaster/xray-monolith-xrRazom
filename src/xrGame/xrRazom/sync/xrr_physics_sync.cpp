@@ -864,7 +864,9 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         // bound mirrors the settled branch's own intervals. Housekeeping ticks
         // still run the full pass, and a host push re-enables the shell,
         // disarming this gate the same tick. Cull/grace consequently advance at
-        // the keep-alive cadence for dormant props, well inside GRACE_MS.
+        // the keep-alive cadence: a far dormant prop's skip bound equals GRACE_MS,
+        // so its erase can lag up to ~2x GRACE_MS — later cleanup of an entry that
+        // by definition cannot move, not a state divergence.
         if (!tele_grabbed && !do_housekeep && !shell_chk->isEnabled()
             && entry.last_settled_emit_ms != 0)
         {

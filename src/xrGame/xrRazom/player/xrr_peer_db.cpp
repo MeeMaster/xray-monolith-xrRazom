@@ -16,8 +16,9 @@ xr_string XrrPeerDb::to_lower(const xr_string& s)
 // written through to_lower, see ensure()/rename()/load()) one char at a time,
 // matching to_lower's exact per-char std::tolower(unsigned char) fold — no
 // allocation, so the hot capture_player_state path doesn't pay for a key copy
-// on every PLAYER_STATE. m_db is peer-count sized (a handful of entries), so
-// the linear scan this forces is cheaper than the two heap allocs it replaces.
+// on every PLAYER_STATE. m_db holds every peer that ever joined this save (it is
+// the persistent sidecar map, not the connected set) — still a handful of entries,
+// so the linear scan this forces is cheaper than the two heap allocs it replaces.
 static bool xrr_key_matches_ci(const xr_string& key, pcstr nickname)
 {
     size_t i = 0;

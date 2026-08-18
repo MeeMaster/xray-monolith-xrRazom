@@ -380,6 +380,8 @@ void XrrRpcDispatcher::flush()
     // Budget-deferred messages are session state too — without this they replay
     // into the NEXT session (stale conns, recycled ids, wrong-level positions).
     m_deferred.clear();
+    // Both latches describe the queue that just went away.
+    m_join_flow_pending   = false;
     m_world_gated_pending = false;   // the parked STATIC_LIVE_SET went with the queue
 }
 
@@ -777,16 +779,24 @@ static void xrr_handle_npc_edge_batch(lua_State* L, XrrReader& rd)
         const u16 len   = rd.r_u16();
         if (!rd.good()) break;
 
-        xr_vector<u8> entry(len);
-        if (len) rd.r_raw(entry.data(), len);   // len==0: data() may be null, r_raw would UB
-        if (!rd.good())
+        if (len > rd.remaining())
         {
             Msg("![xrRazom][RPC] NPC_EDGE_BATCH: entry %u/%u len=%u exceeds remaining bytes — dropping rest",
                 i, count, len);
             return;
         }
+        // The writer always frames a non-empty payload, so a zero-length entry is
+        // malformed — the inner handlers would read past an exhausted sub-reader.
+        if (len == 0)
+        {
+            Msg("![xrRazom][RPC] NPC_EDGE_BATCH: entry %u/%u type 0x%02X has zero length — skipped", i, count, inner);
+            continue;
+        }
 
-        XrrReader sub(entry.data(), entry.size());
+        // Sub-reader over the parent buffer: this message exists to cut per-edge
+        // overhead, so it must not pay a heap alloc + copy per entry.
+        XrrReader sub(rd.p, len);
+        rd.p += len;
         switch (static_cast<XrrMsgType>(inner))
         {
         case XrrMsgType::MONSTER_CONTROL_EDGE:    xrr_handle_monster_control_edge(sub); break;
