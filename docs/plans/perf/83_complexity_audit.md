@@ -177,3 +177,79 @@ T3-a/b/c. Corrections to the record:
   sites): mechanism plausible but the per-mirror-per-frame count was not run
   to ground; needs its own engine-side pass before caching a bool on the
   object. Not fixed in this round.
+
+---
+
+## Tier-3 verification round (2026-08-18, the items the fix round left)
+
+Every remaining Tier-3 claim re-verified against the tree; fixed only where a
+behaviour-neutral fix carries its weight. **Fixed:**
+
+- **Per-tick scaffolds → capacity-retaining file-scope statics**, cleared in
+  the owning `reset()`: AI broadcast `tx`/`eligible`/`to_prune` — the PeerTx
+  slots are reused so each peer's `XrrWriter` buffer stays warm across ticks
+  (that buffer's regrowth was the dominant share of the ~400-900 allocs/s; a
+  departing peer's slot is dropped by resize); physics `eligible`/`to_erase`/
+  `players` + the emit writer (60 Hz); corpse `players`/`to_erase`/`states` +
+  the emit writer (30 Hz). The per-fanout `conns` vectors
+  (`xrr_net_manager_send.cpp`) were NOT in this round's scope — still open.
+- **HELLO manifest pre-auth alloc** (`xrr_read_config_manifest`):
+  `out.reserve(count)` honoured a wire-controlled count up to 65535 — a
+  multi-MB reserve purchasable with an 8-byte pre-auth payload. Now bounded by
+  `rd.remaining() / 6` (minimum encodable entry: u16 len + u32 crc). Legit
+  manifests reserve exactly as before, since every real entry is > 6 B.
+
+**Verified real but left as-is** (magnitude bounded far below measurable; a
+fix would add code for nothing):
+
+- **pstor 5 s full rescan** (`xrr_peer_pstor.cpp` `report`): the walk IS the
+  mechanism — actor pstor has no universal write hook, and amortizing
+  `lua_next` across frames is unsound under table mutation. Cost capped by
+  `XRR_PEER_PSTOR_COUNT_MAX`=256 / `TOTAL_MAX`=64 KB at 0.2 Hz.
+- **Party-HUD O(P²) accessors** (`lua_players_peer_host_id_at`): ≤16 iterator
+  steps per enumeration at the console-clamped P≤4, consumed by a 500 ms HUD
+  refresh (`REFRESH_MS`, `xrr_peer_hud.script`); other Lua callers are
+  event-driven.
+- **Burst-quadratic queue dedups**: corpse-broadcast / npc-snapshot schedule
+  dup-scans are O(k) per call with k = in-flight deferrals (a squad wipe is
+  tens → hundreds of u16 compares in total); the parts-resync enqueue
+  coalesce scan is the same shape and its tick already compacts in O(n) with
+  the re-entrancy-safe copy pattern; `XrrNpcInventoryQueue`'s mid-vector
+  erase moves cheap movable entries at ≤2 applies/frame.
+- **T3-d, the deferred engine-side pass — now run.** 22 per-frame call sites
+  (plus ~30 event/sched sites). Per mirror stalker ~13 calls/frame (+1 with a
+  locked aim target, +1 while the weapon renders): 4 in
+  `CAI_Stalker::UpdateCL`, 3 in `CCustomMonster::UpdateCL` (two more
+  short-circuit on the normal interp path), 6 in the stalker animation
+  manager (`standing()` ×3 — `stalker_animation_manager.cpp:148` — plus
+  `strapped`, `mirror_planner_state`, `play_legs`), 1 in `weapon_bones`
+  (render-gated). Mirror monster: 6/frame (poltergeist 7). Each call is a
+  singleton read + `unordered_set<u16>::count` → ~750 hash lookups/frame at
+  50 mirror stalkers ≈ 10-25 µs. **Not caching a bool on the object**: the
+  flag would have to flip on register/unregister AND the live→corpse
+  transition (`move_to_dead` keeps the id, flips `is_mirror`), and survive
+  the teardown window where ids stay registered until the objects die — a
+  real desync risk priced against tens of µs. Revisit only on profiler
+  evidence.
+
+**Growth claims — the record corrects mostly to "already guarded":**
+
+- **`s_destroyed_ids`: stale as headlined.** Cleared per level change
+  (`clear_level_sync_state`) and session end, pruned on id re-mint
+  (`xrr_destroyed_prune`, `xrr_alife_send.cpp`). Growth is destroyables
+  destroyed in the current level visit at 2 B each; the JOIN payload does not
+  grow monotonically across a session.
+- **Talkable maps**: host side pruned by `xrr_npc_talkable_forget` on
+  release/offline; peer side bounded by design (a recycled id is overwritten
+  before its mirror exists — comment at the store); both cleared in
+  `xrr_npc_lock_clear`.
+- **`m_culled`**: erased on corpse register (id-recycle guard) and on scan
+  re-add, cleared on reset — bounded by per-level corpse population.
+- **`s_synced_containers`**: TTL erase happens only on lookup, but the map is
+  cleared per level and holds 12 B per touched container — residual is noise.
+- **`s_se_last_crc`**: pruned in `xrr_world_seed_forget` (id-recycle
+  rationale already in place), cleared per session.
+- **`XrrPeerDb` remote-extensible**: `ensure()` is reachable only from the
+  HELLO accept and join paths, i.e. per fingerprint-matched peer nickname;
+  the sidecar load caps at 256. Accepted under the co-op trust model — a hard
+  live cap would turn a legitimate new-nickname rejoin into data loss.

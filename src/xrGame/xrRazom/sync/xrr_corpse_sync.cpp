@@ -47,6 +47,14 @@ static bool gather_players(XrrNetManager* mgr, xr_vector<Fvector>& out)
     return true;
 }
 
+// Per-tick scaffolds for on_host_tick, file-scope so their capacity survives
+// across the 30 Hz ticks instead of reallocating each one. Rebuilt from scratch
+// every tick; reset() releases them.
+static xr_vector<Fvector>     s_tick_players;
+static xr_vector<u16>         s_tick_to_erase;
+static xr_vector<SPHNetState> s_tick_states;
+static XrrWriter              s_tick_writer;
+
 static float nearest_player_sq(const Fvector& p, const xr_vector<Fvector>& players)
 {
     float best = FLT_MAX;
@@ -98,6 +106,10 @@ void XrrCorpseBroadcast::reset()
     m_scan_cursor = 0;
     m_peer_drag_id = 0;
     m_first_tick_ms = 0;
+    s_tick_players.clear();
+    s_tick_to_erase.clear();
+    s_tick_states.clear();
+    s_tick_writer.buf.clear();
 }
 
 void XrrCorpseBroadcast::scan_for_corpses(XrrNetManager* mgr)
@@ -166,19 +178,22 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     if (m_corpses.empty()) return;
 
-    xr_vector<Fvector> players;
+    xr_vector<Fvector>& players = s_tick_players;   // cleared by gather_players
     if (!gather_players(mgr, players)) return;
 
     const u32 now = Device.dwTimeGlobal;
 
-    XrrWriter w;
+    XrrWriter& w = s_tick_writer;
+    w.buf.clear();
     w.w_u32(now);
     size_t count_off = w.buf.size();
     w.w_u16(0);
     u16 count = 0;
 
-    xr_vector<u16> to_erase;
-    xr_vector<SPHNetState> states;
+    xr_vector<u16>& to_erase = s_tick_to_erase;
+    to_erase.clear();
+    xr_vector<SPHNetState>& states = s_tick_states;
+    states.clear();
 
     for (auto& kv : m_corpses)
     {

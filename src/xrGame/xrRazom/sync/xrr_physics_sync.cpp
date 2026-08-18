@@ -183,6 +183,18 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
 // telekinesis_sync, and physics_sync share one canonical implementation.
 static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
 
+// Per-tick scaffolds for on_host_tick, file-scope so their capacity survives
+// across the 60 Hz ticks instead of reallocating each one. Rebuilt from scratch
+// every tick; reset() releases them.
+namespace
+{
+    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; bool settled; };
+}
+static xr_vector<Eligible> s_tick_eligible;
+static xr_vector<u16>      s_tick_to_erase;
+static xr_vector<Fvector>  s_tick_players;
+static XrrWriter           s_tick_writer;
+
 // ── Character-on-prop detection ──────────────────────────────────────────────
 //
 // Drift correction + settled snap must not move a prop while a character is
@@ -597,6 +609,10 @@ void XrrPhysBroadcast::reset()
     m_body_disabled.clear();
     m_pending_explosions.clear();
     g_proxy_autodisable_off.clear();
+    s_tick_eligible.clear();
+    s_tick_to_erase.clear();
+    s_tick_players.clear();
+    s_tick_writer.buf.clear();
     m_tick = 0;
     m_emit_accum = 0;
     m_housekeep_accum = 0;
@@ -735,7 +751,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // no xrRazom-specific setup needed); the state reaches peers through
     // PHYS_STATE_BULK.
 
-    xr_vector<Fvector> players;
+    xr_vector<Fvector>& players = s_tick_players;   // cleared by get_player_positions
     if (!get_player_positions(mgr, players))
         return;
 
@@ -808,11 +824,12 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     // ── Build eligible list: walk m_tracked, filter, settle, delta-check ──
 
-    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; bool settled; };
-    xr_vector<Eligible> eligible;
+    xr_vector<Eligible>& eligible = s_tick_eligible;
+    eligible.clear();
     eligible.reserve(m_tracked.size());
 
-    xr_vector<u16> to_erase;
+    xr_vector<u16>& to_erase = s_tick_to_erase;
+    to_erase.clear();
 
     for (auto& kv : m_tracked)
     {
@@ -992,7 +1009,8 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const u32 total = static_cast<u32>(eligible.size());
     if (m_cursor >= total) m_cursor = 0;
 
-    XrrWriter w;
+    XrrWriter& w = s_tick_writer;
+    w.buf.clear();
     w.w_u32(now);
     size_t count_offset = w.buf.size();
     w.w_u16(0);

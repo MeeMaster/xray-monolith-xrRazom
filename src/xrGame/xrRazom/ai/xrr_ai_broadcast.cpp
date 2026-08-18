@@ -49,6 +49,19 @@ static const char* XRR_TRACE_NPC_NAME = "";
 // Monster locomotion trace — set true to log monster broadcast/apply data.
 static const bool XRR_TRACE_MONSTER_LOCO = false;
 
+// Per-tick scaffolds for on_host_tick, file-scope so their capacity — including
+// each PeerTx writer's buffer — survives across ticks instead of reallocating at
+// up to 60 Hz. Rebuilt from scratch every tick; reset() releases them.
+namespace
+{
+    struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
+    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
+                      u32 due_mask; u32 geom_mask; };
+}
+static xr_vector<PeerTx>   s_tick_tx;
+static xr_vector<NpcEntry> s_tick_eligible;
+static xr_vector<u32>      s_tick_to_prune;
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 static const u32  HEARTBEAT_TICKS = 150;  // force full re-send every ~2 s at 75 fps host
@@ -472,6 +485,9 @@ void XrrAiBroadcast::reset()
     m_npc_count = 0;
     m_eligible_count = 0;
     m_cursor = 0;
+    s_tick_tx.clear();
+    s_tick_eligible.clear();
+    s_tick_to_prune.clear();
 }
 
 // Classify one object into `nc`, once per entity lifetime. nc.obj records the
@@ -1013,9 +1029,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // transmission relevance is per receiving peer, and the host never receives
     // this stream. fwd is the proxy body facing flattened to XZ (camera-yaw proxy);
     // zero when degenerate (relevance then treats it as in-cone, never under-sends).
-    struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
-    xr_vector<PeerTx> tx;
-    tx.reserve(peer_count);
+    xr_vector<PeerTx>& tx = s_tick_tx;   // slot-reused: writer buffers stay warm
+    u32 ntx = 0;
     // Host sample clock, captured once per broadcast tick. The peer maps its NET
     // deque timestamps onto this timeline (xrr_apply_npc_state_bulk) so network
     // jitter / frame quantization at the receiver doesn't distort inter-sample dt.
@@ -1028,8 +1043,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
         if (!dummy) continue;
 
-        tx.emplace_back();
-        PeerTx& t = tx.back();
+        if (ntx == tx.size()) tx.emplace_back();
+        PeerTx& t = tx[ntx++];
         t.netid = p.netid;
         t.conn  = p.conn;
         t.proxy_hid = hid;   // this receiver's own avatar — AIM_TARGET_SELF substitution
@@ -1039,12 +1054,14 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (dm > EPS_S) dir.div(dm); else dir.set(0.f, 0.f, 0.f);
         t.fwd   = dir;
         t.scoped = xrr_dummy_is_scoped(dummy);
+        t.w.buf.clear();                                       // reuse keeps capacity
         t.w.w_u32(m_tick);
         t.w.w_u32(host_ms);                                    // sender timeline (see above)
         t.w.w_u16(0);                                          // entry count patched in Phase D
         t.count = 0;
     }
-    if (tx.empty()) return;
+    if (ntx == 0) return;
+    if (tx.size() > ntx) tx.resize(ntx);                       // a peer left — drop its slot
 
     // ── Phase A.5: scan the alive-NPC registry. Prune stale ids; mark a live NPC
     // eligible if it's due for >=1 peer (per-peer relevance + throttle). Keeps the
@@ -1056,12 +1073,12 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     VERIFY(tx.size() <= 32);  // masks are u32 — peers are single digits in practice
     if (tx.size() > 32) tx.resize(32);   // release insurance: a shift past bit 31 is UB
                                          // (unreachable while xrr_max_players caps at 4)
-    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
-                      u32 due_mask; u32 geom_mask; };
-    xr_vector<NpcEntry> eligible;
+    xr_vector<NpcEntry>& eligible = s_tick_eligible;
+    eligible.clear();
     eligible.reserve(m_alive_npcs.size());
 
-    xr_vector<u32> to_prune;
+    xr_vector<u32>& to_prune = s_tick_to_prune;
+    to_prune.clear();
     u32 npc_count = 0;
 
     for (auto& kv : m_alive_npcs)

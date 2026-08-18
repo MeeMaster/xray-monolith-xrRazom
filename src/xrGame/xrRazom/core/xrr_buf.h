@@ -98,5 +98,6 @@ struct XrrReader
     float r_float_q16(float mn, float mx) {
         return mn + (r_u16() / 65535.f) * (mx - mn);
     }
+    size_t remaining() const { return size_t(end - p); }
     bool good() const { return ok && p <= end; }
 };
