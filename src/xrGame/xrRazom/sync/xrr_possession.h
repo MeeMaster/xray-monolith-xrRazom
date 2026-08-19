@@ -290,6 +290,18 @@ void xrr_forget_avatar_item_by_avatar(u16 avatar_id, u16 item_id);
 // holding count and consume has to speak.
 bool xrr_section_is_multiuse(pcstr section);
 
+// A mod's use-animation prop: FDDA spawns items_anm_dummy into the actor for the
+// length of one eat/drink animation and consumes it from the same script. The
+// section declares itself with anim_item, so the rule is the class, not the name.
+//
+// Nothing outside that animation may hold one. The prop's only lifecycle is the
+// script that made it, so a copy that outlives the animation — recorded in the
+// possession map or the sidecar, then re-materialised on the next join — is a
+// phantom no animation will ever consume. It also has no cform, so once one
+// reaches the world the first AI that sees it kills the process in
+// Feel::Vision::o_new, which is unguarded for a null CFORM().
+bool xrr_section_is_anim_prop(pcstr section);
+
 // HOST, Wave 6 stage 8b: consume `want` units of `section` from the CONNECTED
 // peers' avatars. Units are uses for a multiuse section, instances otherwise.
 // Each removal is a host-authoritative ITEM_REMOVE(CONSUME) the owner obeys even

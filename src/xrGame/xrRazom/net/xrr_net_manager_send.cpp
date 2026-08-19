@@ -1336,6 +1336,12 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
 
+    // Never ask the host to put a use-animation prop anywhere. It tracks no copy
+    // of one (xrr_on_actor_item_take refuses it), so a REMOVE would name an
+    // unknown id — and the world arm below would ground a section that has no
+    // cform, which is the shape that kills a host in Feel::Vision::o_new.
+    if (xrr_section_is_anim_prop(section)) return;
+
     // Consumed eatable (medkit, food, drink) — the engine ejects the empty
     // husk via SetDropManual.  Skip the world-spawn message (no lootable
     // ghost on host), but still emit ITEM_INTENT REMOVE so host's PeerDb
@@ -1469,6 +1475,12 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
 
+    // The animation that spawned this prop will consume it here, locally, within
+    // the second. Reporting it would have the host mint an avatar copy whose only
+    // remaining lifecycle is our REMOVE — and if the session ends inside that
+    // window, the copy outlives the animation as a phantom in PeerDb.
+    if (xrr_section_is_anim_prop(section)) return;
+
     // xrRazom: PeerDb tracks ONLY the local player's inventory. CXrrPeerAvatar is
     // a CActor and does NOT override OnItemTake, so CActor::OnItemTake fires for a
     // peer avatar too — without this owner check the avatar's fallback-spawned
@@ -1549,7 +1561,12 @@ static CInventoryItem* xrr_actor_owned_item(u16 item_id)
 static CInventoryItem* xrr_own_item_to_voice(u16 item_id)
 {
     if (xrr_verb_applying()) return nullptr;
-    return xrr_actor_owned_item(item_id);
+    CInventoryItem* itm = xrr_actor_owned_item(item_id);
+    // A use-animation prop is never a fact worth voicing: it lives for the length
+    // of one animation and the script that spawned it consumes it. Voicing its
+    // mutations would name an item the other side deliberately does not track.
+    if (itm && xrr_section_is_anim_prop(itm->object().cNameSect().c_str())) return nullptr;
+    return itm;
 }
 
 // Host-only widening of the gate above for the ADDON seams: the host can flip

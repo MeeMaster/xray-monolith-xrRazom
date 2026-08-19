@@ -775,6 +775,14 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
+    // The host's own use-animation prop is as transient as a peer's: born into
+    // the actor, consumed by the script that made it, gone within the second.
+    // Announcing one has every peer mint a mirror copy inside the host's avatar
+    // and tear it down again — churn for an item nobody may hold. The REMOVE arm
+    // stays un-guarded on purpose, so a peer carrying one from an older host
+    // build still gets told to drop it.
+    if (se && xrr_section_is_anim_prop(se->s_name.c_str())) return;
+
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     const Fvector pos = dyn ? dyn->o_Position : Fvector{0, 0, 0};
 
@@ -904,6 +912,11 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
 
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+
+    // No peer was told this prop exists (broadcast_item_spawn_to refuses it), so
+    // a state fact about it names an entity nobody has. The deferred se_object
+    // resync is the one that reached this far.
+    if (xrr_section_is_anim_prop(se->s_name.c_str())) return;
 
     XrrWriter w;
     w.w_u16(item_id);
@@ -1440,6 +1453,13 @@ void xrr_send_join_world_items(u32 conn_as_u32, u64 netid)
         // reconciles them), so they were pure payload. Runtime-planted mines are
         // tagged in s_planted_explosives and still travel.
         if (!is_ground_item_se(obj)) continue;
+
+        // A use-animation prop standing in the world is a leftover from a save
+        // written before we stopped persisting them (fix_scripts sweeps them).
+        // Shipping one in the join bundle hands every peer the same leftover —
+        // and items_anm_dummy has no cform, so it is a crash the peer inherits
+        // from the host's save rather than its own. Never travel one.
+        if (xrr_section_is_anim_prop(obj->s_name.c_str())) continue;
 
         c.next_entry();
         // Prefers the LIVE object, which for an online ground item is the real

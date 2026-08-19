@@ -1389,9 +1389,27 @@ void xrr_reserve_gear_ids_at_alife_load()
     }
 }
 
+// Named, not silent: a refusal is the difference between a clean sidecar and a
+// phantom, so the first few say which item and which seam refused it.
+static u32 s_anim_prop_lines = 0;
+static constexpr u32 XRR_ANIM_PROP_MAX_LINES = 8;
+
+static void note_anim_prop(pcstr seam, pcstr section, u16 id)
+{
+    if (s_anim_prop_lines >= XRR_ANIM_PROP_MAX_LINES) return;
+    ++s_anim_prop_lines;
+    Msg("[xrRazom][possess] %s: %s(%u) is a use-animation prop — not tracked", seam, section, id);
+}
+
 void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
                             const PeerInventoryItem& item)
 {
+    if (xrr_section_is_anim_prop(item.section.c_str()))
+    {
+        note_anim_prop("record", item.section.c_str(), item_id);
+        return;
+    }
+
     // Only what the avatar physically holds: a container/trade/gift ADD names an
     // id with no host entity behind it (Stage 3), and recording those would make
     // the next materialise spawn items the peer got through a channel that hasn't
@@ -1436,6 +1454,14 @@ bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
     if (!mgr || !mgr->is_host() || !g_pGameLevel || !Level().Server) return false;
     if (avatar_id == u16(-1) || item_id == u16(-1) || snap.section.empty()) return false;
     if (!ai().get_alife()) return false;
+
+    // The prop lives and dies inside the peer's own animation; the avatar has no
+    // business holding a copy the host would then have to consume or tear down.
+    if (xrr_section_is_anim_prop(snap.section.c_str()))
+    {
+        note_anim_prop("avatar-promote", snap.section.c_str(), item_id);
+        return false;
+    }
 
     // The id already names an entity, so this ADD is the record half of a
     // channel that owns the entity half — a container take or trade whose
@@ -1585,6 +1611,13 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
 }
 
 // ── Host-side party consume (Wave 6 stage 8b) ───────────────────────────────
+
+bool xrr_section_is_anim_prop(pcstr section)
+{
+    if (!section || !section[0] || !pSettings->section_exist(section)) return false;
+    return pSettings->line_exist(section, "anim_item")
+        && pSettings->r_bool(section, "anim_item");
+}
 
 bool xrr_section_is_multiuse(pcstr section)
 {
