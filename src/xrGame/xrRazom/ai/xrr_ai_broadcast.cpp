@@ -824,8 +824,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 {
     // Entity-global baseline (edges / torch cache / weapon-change). Fetched
     // BEFORE extraction because extract_stalker_state reads/writes the torch
-    // cache on it. is_new_entity must be sampled before the operator[] insert.
-    const bool is_new_entity = (m_sent.find(host_id) == m_sent.end());
+    // cache on it.
     AiSentState& prev = m_sent[host_id];
 
     // ── Extract current state — the EXPENSIVE pass, done ONCE per entity per tick.
@@ -965,9 +964,17 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     if (is_stalker)
     {
         // Weapon-change (reliable, all peers) — once per extracted stalker.
-        if (is_new_entity)
-            prev.last_weapon_section = cur.weapon_section;
-        else if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
+        // The baseline starts empty, so a stalker's FIRST extraction ships the
+        // weapon it is holding instead of adopting it silently. That first send
+        // is the only thing that arms a mirror for an NPC which comes online
+        // beside a peer: xrr_broadcast_entity_online samples ActiveItem() during
+        // net_Spawn, before the engine has drawn anything, so its weap_sec is
+        // empty and the spawn-time ensure_weapon is skipped. Adopting left such
+        // a mirror empty-handed until the host NPC happened to switch weapons.
+        // Redundant when the spawn entry did carry one — ensure_weapon no-ops on
+        // a weapon already desired and active. An NPC holding nothing extracts
+        // "", matches the baseline, and still sends nothing.
+        if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
         {
             mgr->send_npc_weapon_change(host_id, cur.weapon_section, cur.slot);
             prev.last_weapon_section = cur.weapon_section;
