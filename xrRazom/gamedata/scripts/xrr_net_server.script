@@ -743,14 +743,21 @@ end
 xrr_use_intent.register("xrr:stash_pickup", host_stash_pickup)
 
 -- A peer's ground pickup lands host-side as a C++ reparent, so no engine take
--- callback fires here. npc_on_item_take is the vanilla contract for "another
--- agent took this item"; handlers get a CActor-backed avatar as the npc, which
--- the id-tracking ones (the only ones this matters to) never read.
+-- callback fires here. The one fact worth stating is narrow: this item id is
+-- owned now, so loose-item tracking must stop counting it.
+--
+-- Neither vanilla contract describes it. npc_on_item_take's handlers read the
+-- taker as a stalker (best_weapon, character_community, corpse jobs) and a peer
+-- avatar is CActor-derived, so broadcasting it ran four of the five base-game
+-- handlers against a player — logging best_weapon errors and writing stalker
+-- trade state onto an avatar. actor_on_item_take is worse: it means the LOCAL
+-- player, so it would credit the host for the peer's pickup. Rather than reuse
+-- a contract that does not fit, state only the true part, to the tracking that
+-- depends on it. Anything else that tracks takes by id belongs on this list.
 function xrr_host_on_peer_item_take(avatar_id, item_id)
-    local npc = level.object_by_id(avatar_id)
-    local obj = level.object_by_id(item_id)
-    if not (npc and obj) then return end
-    SendScriptCallback("npc_on_item_take", npc, obj)
+    if release_item_manager and release_item_manager.unmark_item then
+        release_item_manager.unmark_item(item_id)
+    end
 end
 
 -- ============================================================
