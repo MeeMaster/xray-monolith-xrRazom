@@ -926,6 +926,16 @@ public:
 private:
     XrrNetManager();
 
+    // The recipient set every fan-out is built from: connected peers, optionally
+    // minus one (the originator) and optionally including those still joining.
+    // Returns a capacity-retaining scratch buffer — main-thread-only (see
+    // on_connection_changed's threading note). Private, and the reference dies at
+    // the next call: the send helpers hand it straight to a broadcast and keep it
+    // no longer, which is the only use that stays safe if a send ever nests.
+    const xr_vector<HSteamNetConnection>& ready_conns(
+        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
+        bool include_joining = false);
+
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
 

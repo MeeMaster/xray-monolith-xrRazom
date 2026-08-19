@@ -8,9 +8,6 @@
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
-#include "relation_registry.h"
-#include "InventoryOwner.h"
-#include "character_community.h"
 #include "Actor.h"
 #include "ActorEffector.h"
 #include "CameraEffector.h"
@@ -152,40 +149,22 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // proxy behave identically to the host actor and to single-player.
     if (!target->g_Alive())
     {
-        // Credit the peer's kill COUNTER (PDA Statistics). Count-only: engine
-        // rank/rep ride PEER_PROGRESS_DELTA (see above — the KILL cascade
+        // Credit the peer's monster-kill COUNTER (PDA Statistics). Count-only:
+        // engine rank/rep ride PEER_PROGRESS_DELTA (see above — the KILL cascade
         // hasn't even run yet at this point); the peer's increment_statistic
-        // applies the stat's own defaults (killed_monsters rank=5,
-        // killed_stalkers 0/0). The host's re-dispatched npc_on_death_callback
-        // (xrr_patch_common) must NOT credit stats on top.
-        const bool victim_is_stalker = smart_cast<CAI_Stalker*>(target) != nullptr;
-        mgr->rpc_stat_increment(sender_netid,
-                                victim_is_stalker ? "killed_stalkers" : "killed_monsters",
-                                1, /*rank_delta=*/0, /*rep_delta=*/0);
-
-        // Faction-classification sub-key (vanilla npc_on_death_callback parity:
-        // killed_stalkers_e/f/n — count + the stat's default rept applied by the
-        // peer's increment_statistic). Same community_relation thresholds
-        // game_relations uses (FRIENDS >= 1000, ENEMIES <= -1000), killer first.
-        // The peer's own Lua death callback can't classify either — its mirror's
-        // self-Die names the dead NPC as the killer, not the actor.
-        CInventoryOwner* attacker_io = smart_cast<CInventoryOwner*>(attacker);
-        if (victim_is_stalker && attacker_io)
-        {
-            if (CInventoryOwner* victim_io = smart_cast<CInventoryOwner*>(target))
-            {
-                const char* sub = "killed_stalkers_n";
-                const CHARACTER_COMMUNITY_INDEX kc = attacker_io->Community();
-                const CHARACTER_COMMUNITY_INDEX vc = victim_io->Community();
-                if (kc != NO_COMMUNITY_INDEX && vc != NO_COMMUNITY_INDEX)
-                {
-                    const int rel = RELATION_REGISTRY().GetCommunityRelation(kc, vc);
-                    if      (rel >=  1000) sub = "killed_stalkers_f";
-                    else if (rel <= -1000) sub = "killed_stalkers_e";
-                }
-                mgr->rpc_stat_increment(sender_netid, sub, 1, 0, 0);
-            }
-        }
+        // applies the stat's own default (killed_monsters rank=5).
+        //
+        // Stalker victims are NOT credited here. Their vanilla counter +
+        // faction classification (killed_stalkers, killed_stalkers_e/f/n) come
+        // from the host's own npc_on_death_callback, which xrr_patch_common
+        // wraps to forward the result to the peer — one classifier, vanilla's,
+        // so a mod moving game_relations' thresholds moves peer kills too.
+        // Monsters have no counterpart there — bind_monster's death_callback
+        // owns their counter, and its avatar branch declines the CActor-derived
+        // avatar on the same IsStalker gate — so they stay here.
+        if (!smart_cast<CAI_Stalker*>(target))
+            mgr->rpc_stat_increment(sender_netid, "killed_monsters",
+                                    1, /*rank_delta=*/0, /*rep_delta=*/0);
     }
 
     // Sync resulting relation state to the owning peer (coalesced — this

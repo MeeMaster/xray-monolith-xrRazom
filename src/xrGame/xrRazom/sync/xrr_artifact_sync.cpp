@@ -32,7 +32,7 @@ static std::unordered_set<u16> s_known_artifacts;
 // Per-artifact last-sent state for the position delta gate (plan 81 W8).
 static constexpr float ART_SENT_DELTA_SQ = 0.05f * 0.05f;  // 5 cm — below the peer's CORRECT_THRESHOLD
 static constexpr u32   ART_KEEPALIVE_MS  = 2000;           // refresh vs lost unreliable packets + late arrivals
-struct ArtSentState { Fvector pos; u32 last_ms; };
+struct ArtSentState { Fvector pos; u16 vertex; u32 last_ms; };
 static std::unordered_map<u16, ArtSentState> s_art_sent;
 
 void xrr_artifact_register(u16 local_id)
@@ -130,23 +130,29 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!af->CanBeInvisible()) continue;
 
         const Fvector& p = af->Position();
+        const u16 vertex = af->GetPatrolVertexId();
 
         // Delta gate (plan 81 W8): anomaly-idle artifacts sit still — re-send
         // only on real motion, plus a keepalive so a lost unreliable packet
         // (or a peer that joined between moves) can't strand a stale position.
+        // The vertex is compared as well as the position: the peer runs its own
+        // FollowByPath, so a re-bind is a course change it must hear about even
+        // when the artefact has barely moved yet.
         ArtSentState& sent = s_art_sent[id];
         if (sent.last_ms != 0
             && sent.pos.distance_to_sqr(p) < ART_SENT_DELTA_SQ
+            && sent.vertex == vertex
             && now - sent.last_ms < ART_KEEPALIVE_MS)
             continue;
         sent.pos     = p;
+        sent.vertex  = vertex;
         sent.last_ms = now;
 
         w.w_u16(id);
         w.w_f32(p.x);
         w.w_f32(p.y);
         w.w_f32(p.z);
-        w.w_u16(af->GetPatrolVertexId());
+        w.w_u16(vertex);
 
         ++count;
         if (count == 255) break;

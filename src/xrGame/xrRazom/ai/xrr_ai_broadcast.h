@@ -189,7 +189,7 @@ public:
     const xr_hash_map<u32, NpcClass>& alive_npcs() const { return m_alive_npcs; }
 
 private:
-    u32 target_period_ms(u32 eligible_count, u32 peer_count) const;
+    u32 target_period_ms(u32 registry_size, u32 peer_count) const;
 
     // Once per entity per tick: extract state into `cur`, fire the reliable rising-edge
     // messages (jump / monster-control / planner) + run weapon-change detection
@@ -213,17 +213,16 @@ private:
     // Per-NPC shells fired since the last flush_npc_shots (host_id → count).
     // Filled by note_npc_shot from the per-shell OnShot hook, drained each tick.
     xr_hash_map<u32, u32>          m_pending_shots;
-    // NPC_EDGE_BATCH accumulator: pre-framed { u8 inner, u16 len, bytes } entries
-    // queued by queue_edge, drained by flush_edges. m_edge_count doubles as the
-    // wire entry_count, so it never needs a separate tally pass at flush time.
-    xr_vector<u8>                  m_edge_buf;
+    // NPC_EDGE_BATCH accumulator, held in final wire order: a u16 entry-count
+    // placeholder patched by flush_edges, then the pre-framed
+    // { u8 inner, u16 len, bytes } entries queue_edge appends. Assembling the
+    // message in place is what keeps a busy tick free of per-edge writers and of
+    // a second full copy at flush. m_edge_count doubles as the wire entry_count,
+    // so the flush never needs a tally pass.
+    XrrWriter                      m_edge_buf;
     u16                            m_edge_count { 0 };
     bool                           m_alive_npcs_seeded { false };
     u32                            m_tick  { 0 };
     u32                            m_accum { 0 };
-    u32                            m_npc_count { 0 };
-    // Prior tick's eligible (due-for-some-peer) count — the adaptive-period
-    // load input; m_npc_count stays for the perf-stats line.
-    u32                            m_eligible_count { 0 };
     u32                            m_cursor { 0 };
 };

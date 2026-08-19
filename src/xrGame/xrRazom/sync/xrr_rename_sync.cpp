@@ -124,18 +124,18 @@ u8 validate_name_collision(XrrNetManager* mgr, u64 requester_netid,
                            bool requester_is_host,
                            const xr_string& current, const xr_string& new_name)
 {
-    const xr_string new_key = XrrPeerDb::to_lower(new_name);
+    const xr_string new_key = XrrPeerDb::to_lower(new_name.c_str());
 
     // Case-only self-rename (alice → Alice): allowed, skips the collision scan.
-    if (new_key == XrrPeerDb::to_lower(current))
+    if (new_key == XrrPeerDb::to_lower(current.c_str()))
         return XRR_NAME_OK;
 
     for (const auto& p : mgr->get_player_manager()->peers())
-        if (p.netid != requester_netid && XrrPeerDb::to_lower(p.nickname) == new_key)
+        if (p.netid != requester_netid && XrrPeerDb::to_lower(p.nickname.c_str()) == new_key)
             return XRR_NAME_TAKEN_ACTIVE;
 
     if (!requester_is_host &&
-        XrrPeerDb::to_lower(xr_string(mgr->get_nickname())) == new_key)
+        XrrPeerDb::to_lower(mgr->get_nickname()) == new_key)
         return XRR_NAME_TAKEN_HOST;
 
     for (const auto& kv : mgr->peer_db())

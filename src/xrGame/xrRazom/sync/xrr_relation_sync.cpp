@@ -736,10 +736,35 @@ static void forward_progress_delta(XrrNetManager* mgr, u64 netid,
     pd->fwd_rank_base = cur_rank;
     pd->fwd_rep_base  = cur_rep;
 
+    // Bank the forwarded amount immediately. The peer's echo would carry it back
+    // in its next absolute report, but a peer that drops in between never sends
+    // one — and the base has already moved past it, so nothing downstream could
+    // recover it. Banking here makes PeerDb hold host-side truth at all times;
+    // the echo then writes the same total (or the peer's clamped version of it,
+    // which is the value that should win).
+    pd->rank       += dr;
+    pd->reputation += dp;
+
     XrrWriter w;
     w.w_s32(dr);
     w.w_s32(dp);
     mgr->send_rpc_to(netid, XrrMsgType::PEER_PROGRESS_DELTA, w.buf);
+}
+
+void xrr_absorb_proxy_progress_drift(u16 proxy_id, PeerPlayerData& pd)
+{
+    if (!pd.fwd_base_valid || !g_pGameLevel) return;
+    CInventoryOwner* iown =
+        smart_cast<CInventoryOwner*>(Level().Objects.net_Find(proxy_id));
+    if (!iown) return;
+
+    // Persist rather than forward: the release is the peer leaving, so a
+    // PEER_PROGRESS_DELTA aimed at it has no one left to apply it. PeerDb is
+    // where the rejoin re-seed (rpc_peer_progress_restore) reads from, and this
+    // is the last moment the drift is still readable off the live proxy.
+    pd.rank       += iown->Rank()       - pd.fwd_rank_base;
+    pd.reputation += iown->Reputation() - pd.fwd_rep_base;
+    pd.fwd_base_valid = false;
 }
 
 void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L)
@@ -771,8 +796,9 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
     {
         // Report from a peer (always absolute): persist into PeerDb (the save sidecar
         // / rejoin seed) and mirror onto the proxy so AI strength + the pre-save
-        // snapshot match. PeerDb is written ONLY here — single writer, no race with
-        // the host→peer delta forward (which the peer echoes back through this path).
+        // snapshot match. This absolute lands FIRST, so the delta forward below
+        // banks any cascade credit the peer had not seen yet on top of it — the
+        // peer's next report then echoes that same total back here.
         u64 netid = 0;
         PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender, &netid);
         if (pd)

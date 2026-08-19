@@ -1071,12 +1071,17 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
-        m_ai_broadcast.flush_npc_shots(this);
-        // NPC_EDGE_BATCH (audit item 11): same reasoning as flush_npc_shots above —
-        // flushed here so it picks up both this tick's on_host_tick rising edges
-        // (already run, xrr_probe_zone XPZ_BROADCAST above) and any engine-chokepoint
-        // falling edges queued earlier in the frame.
+        // NPC_EDGE_BATCH (audit item 11): same reasoning as flush_npc_shots
+        // below — flushed here so it picks up both this tick's on_host_tick
+        // rising edges (already run, XPZ_BROADCAST above) and any
+        // engine-chokepoint falling edges queued earlier in the frame.
+        //
+        // BEFORE the shells, not after: both ride the same reliable stream, and
+        // a same-tick draw-and-fire has to arrive in that order. The peer
+        // replays shells through the mirror's live ActiveItem, so a weapon
+        // change trailing its own first shots fires them from the old weapon.
         m_ai_broadcast.flush_edges(this);
+        m_ai_broadcast.flush_npc_shots(this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
@@ -1497,15 +1502,11 @@ void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const
 
 void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
 {
-    if (m_players.peers().empty()) return;
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
     // is_ready as well as the exclude: a peer still inside its join handshake
     // must not receive deltas ahead of its own bulk snapshot (see the gate in
     // xrr_broadcast_container_snapshot). It gets the authoritative state from
     // sync_join_all instead. Matches send_rpc_all / send_rpc_all_unreliable.
-    for (const auto& p : m_players.peers())
-        if (p.conn != exclude && m_players.is_ready(p.netid)) conns.push_back(p.conn);
+    const auto& conns = ready_conns(exclude);
     if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }

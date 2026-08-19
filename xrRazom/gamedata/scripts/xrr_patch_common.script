@@ -807,9 +807,9 @@ end
 -- death news, kill trackers and the corpse's death_time were all dark for peer
 -- kills. Replicate the vanilla dispatch (xr_motivator.script:394-399) after the
 -- original runs; the rest of death_callback keeps its per-site avatar judgment.
--- Kill-STAT attribution is deliberately absent here: xrr_rpc_npc_hit.cpp
--- credits the peer at the authoritative kill point, so no listener on this
--- callback may count stats for an avatar killer.
+-- Exactly one dispatch per avatar kill — vanilla's own is gated out, so any
+-- listener that credits a peer here counts once. game_statistics' listener is
+-- wrapped below to forward that credit to the peer instead of applying it.
 local function patch_motivator_death_dispatch()
     local binder = xr_motivator and xr_motivator.motivator_binder
     if not binder or type(binder.death_callback) ~= "function" then
@@ -858,15 +858,25 @@ local function patch_game_relations_avatar_killer()
     RegisterScriptCallback("npc_on_death_callback", wrapped)
 end
 
--- game_statistics.npc_on_death_callback is the third lock: for a non-actor
--- killer its else-branch runs increment_npc_statistic on the killer — for an
--- avatar that writes npc-table rank/rep (killed_stalkers_e: rank 30, rept 10)
--- onto the PROXY, violating the no-stats-for-avatar-killers rule above. The
--- PEER_PROGRESS_DELTA drift forward (xrr_relation_sync.cpp) ships EVERY
--- proxy rank/rep change to the peer as earned progress, so without this wrap
--- each kill would over-credit the peer by exactly that npc-table amount on top
--- of the engine cascade. Registered by function value like game_relations —
--- re-register the wrapper in its place.
+-- Stalker kills by an avatar. Vanilla credits its killer in place and the
+-- killer here is an avatar, so the counters have to travel to the owning peer
+-- instead — but the CLASSIFICATION stays vanilla's: the same
+-- character_community inputs through the same xr_conditions predicates over the
+-- same game_relations thresholds, so a mod that moves any of them moves peer
+-- kills exactly as it moves the host's. Anything restating the thresholds is a
+-- second source that can disagree with the first.
+--
+-- character_community is safe on an avatar here: patch_character_community_avatar
+-- above makes it answer the avatar's own community, and apply() installs it first.
+--
+-- Running the original first is safe: its avatar branch is
+-- increment_npc_statistic, which gates on IsStalker and so already declines the
+-- CActor-derived avatar (XRRAVATR is not in that clsid list) — no npc-table
+-- rank/rep can reach the proxy and ride the PEER_PROGRESS_DELTA forward.
+--
+-- Monsters keep riding xrr_rpc_npc_hit.cpp: their vanilla counter lives in
+-- bind_monster's death_callback, not in this callback.
+-- Registered by function value like game_relations — re-register in its place.
 local function patch_game_statistics_avatar_killer()
     local orig = game_statistics and game_statistics.npc_on_death_callback
     if type(orig) ~= "function" then
@@ -874,10 +884,34 @@ local function patch_game_statistics_avatar_killer()
         return
     end
     local function wrapped(victim, killer)
-        if victim and killer and XrrPlayers():IsPlayerDummy(killer:id()) then
-            return   -- avatar kill: xrr_rpc_npc_hit.cpp is the only stat-credit point
+        orig(victim, killer)
+        if not (victim and killer) then return end
+        -- Host-only: the patch file is shared with the client, where a dummy
+        -- killer would reach send_rpc_to with no peers and log a drop per kill.
+        if not XrrIsHost() then return end
+        if not XrrPlayers():IsPlayerDummy(killer:id()) then return end
+
+        local netid = XrrPlayers():PlayerDummyPeerNetid(killer:id())
+        if not netid or netid == "0" then return end
+
+        local p = { character_community(killer), character_community(victim) }
+        local stat
+        if xr_conditions.is_factions_friends(nil, nil, p) then
+            stat = "killed_stalkers_f"
+        elseif xr_conditions.is_factions_enemies(nil, nil, p) then
+            stat = "killed_stalkers_e"
+        else
+            stat = "killed_stalkers_n"
         end
-        return orig(victim, killer)
+
+        -- 0/0: the peer's increment_statistic then applies each stat's own
+        -- actor-table rank/rept, exactly as its local kill would. Engine rank/rep
+        -- is a separate stream (the KILL cascade lands on the proxy and rides
+        -- PEER_PROGRESS_DELTA) — sending it here too would double-credit.
+        local a = XrrAlife()
+        if not a then return end
+        a:SendStatIncrement(netid, "killed_stalkers", 1, 0, 0)
+        a:SendStatIncrement(netid, stat, 1, 0, 0)
     end
     game_statistics.npc_on_death_callback = wrapped
     UnregisterScriptCallback("npc_on_death_callback", orig)

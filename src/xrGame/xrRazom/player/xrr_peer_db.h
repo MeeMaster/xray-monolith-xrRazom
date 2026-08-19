@@ -67,7 +67,7 @@ public:
     void save(pcstr save_name) const;
     void load(pcstr save_name);
 
-    static xr_string to_lower(const xr_string& s);
+    static xr_string to_lower(pcstr s);
 
 private:
     bool has_any_character() const;

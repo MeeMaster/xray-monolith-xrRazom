@@ -44,6 +44,11 @@ void xrr_handle_npc_community_change(XrrReader& rd);
 void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
+// Host-side, on proxy release: fold the cascade credit the periodic
+// PEER_PROGRESS_DELTA tick has not forwarded yet into the persisted totals, so
+// the last window's worth of rank/rep survives to the peer's rejoin re-seed.
+void xrr_absorb_proxy_progress_drift(u16 proxy_id, PeerPlayerData& pd);
+
 // Apply a quest-reward community-goodwill blob ("comm:delta,comm:delta") onto
 // every connected peer's proxy (the canonical goodwill store) and push each down.
 void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);

@@ -272,10 +272,11 @@ namespace
     }
 
     // ── W7 amortized registry walk ───────────────────────────────────────────
-    // The full a-life registry (tens of thousands of entries in GAMMA) was
-    // walked in ONE frame every 2 s — measured ~8 ms per hit. Now a chunk per
-    // frame; the diff runs when a pass completes. xr_map is ordered, so an id
-    // cursor resumed via lower_bound is robust to registry churn mid-pass.
+    // The full a-life registry runs to tens of thousands of entries on GAMMA,
+    // and collect() above walks all of it — a single-frame hitch on the order of
+    // milliseconds, which is why the periodic scan takes a chunk per frame here
+    // and diffs when a pass completes. xr_map is ordered, so an id cursor
+    // resumed via lower_bound is robust to registry churn mid-pass.
     xr_vector<CurSquad> s_partial;              // accumulates across chunks
     ALife::_OBJECT_ID   s_scan_cursor = 0;
     bool                s_pass_active = false;
@@ -851,8 +852,8 @@ void update()
 
         // Amortized scan (plan 81 W7): a chunk per frame while a pass is
         // active, diff on completion. The 2 s interval gates pass STARTS, so
-        // the diff cadence matches the old synchronous scan — minus its ~8 ms
-        // single-frame registry walk.
+        // the diff cadence matches the old synchronous scan — minus its
+        // single-frame registry walk (see the W7 note above collect()).
         if (s_pass_active)
         {
             if (collect_chunk())

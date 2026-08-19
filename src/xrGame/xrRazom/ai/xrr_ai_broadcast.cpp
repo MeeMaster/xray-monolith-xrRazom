@@ -477,13 +477,11 @@ void XrrAiBroadcast::reset()
     m_peer_sent.clear();
     m_alive_npcs.clear();
     m_pending_shots.clear();
-    m_edge_buf.clear();
+    m_edge_buf.buf.clear();
     m_edge_count = 0;
     m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
-    m_npc_count = 0;
-    m_eligible_count = 0;
     m_cursor = 0;
     s_tick_tx.clear();
     s_tick_eligible.clear();
@@ -587,14 +585,15 @@ void XrrAiBroadcast::queue_edge(XrrMsgType inner, const xr_vector<u8>& payload)
     // Pre-flush (not post-append) so a tick that would overflow the cap still
     // ships the earlier entries in order, then starts a fresh buffer for this
     // one — flush never has to split a single entry across two sends.
-    if (m_edge_count == 0xFFFF || m_edge_buf.size() + 3 + payload.size() > 32 * 1024)
+    if (m_edge_count == 0xFFFF || m_edge_buf.buf.size() + 3 + payload.size() > 32 * 1024)
         flush_edges(XrrNetManager::get());
 
-    XrrWriter w;
-    w.w_u8(static_cast<u8>(inner));
-    w.w_u16(static_cast<u16>(payload.size()));
-    w.w_raw(payload.data(), static_cast<u16>(payload.size()));
-    m_edge_buf.insert(m_edge_buf.end(), w.buf.begin(), w.buf.end());
+    if (m_edge_buf.buf.empty())
+        m_edge_buf.w_u16(0);   // entry-count placeholder, patched in flush_edges
+
+    m_edge_buf.w_u8(static_cast<u8>(inner));
+    m_edge_buf.w_u16(static_cast<u16>(payload.size()));
+    m_edge_buf.w_raw(payload.data(), static_cast<u16>(payload.size()));
     ++m_edge_count;
 }
 
@@ -603,12 +602,12 @@ void XrrAiBroadcast::flush_edges(XrrNetManager* mgr)
     if (m_edge_count == 0) return;
     if (!mgr) return;  // reset() clears the accumulator on session teardown
 
-    XrrWriter w;
-    w.w_u16(m_edge_count);
-    w.buf.insert(w.buf.end(), m_edge_buf.begin(), m_edge_buf.end());
-    mgr->send_rpc_all(XrrMsgType::NPC_EDGE_BATCH, w.buf);
+    VERIFY(m_edge_buf.buf.size() >= 2);            // queue_edge writes the placeholder first
+    m_edge_buf.buf[0] = u8(m_edge_count);          // patch the placeholder
+    m_edge_buf.buf[1] = u8(m_edge_count >> 8);
+    mgr->send_rpc_all(XrrMsgType::NPC_EDGE_BATCH, m_edge_buf.buf);
 
-    m_edge_buf.clear();
+    m_edge_buf.buf.clear();   // capacity survives — the next tick reuses it
     m_edge_count = 0;
 }
 
@@ -981,13 +980,16 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 
 // ── Tick rate selection ───────────────────────────────────────────────────────
 
-u32 XrrAiBroadcast::target_period_ms(u32 eligible_count, u32 peer_count) const
+u32 XrrAiBroadcast::target_period_ms(u32 registry_size, u32 peer_count) const
 {
-    // Load is the DUE set (prior tick's eligible count), not the registered
-    // population: a big map full of NPCs no peer can see must not slow the
-    // stream for the ones a peer is actually watching. Due-per-tick is period-
-    // independent (band skips are measured in ticks), so this doesn't feed back.
-    u32 load = eligible_count * peer_count;
+    // Load is the size of the registry the sweep walks — not the due set, and not
+    // the post-filter live count. The period gates the WHOLE tick, and its
+    // dominant cost is Phase A.5: an uncapped O(entries x peers) net_Find +
+    // relevance pass that pays for every entry it visits, including the ones it
+    // then filters out (offline, dead, proxy). Metering on any narrower set reads
+    // a dense map as idle and pins the period at 16 ms, running that sweep ~4x
+    // more often on exactly the crowd the throttle exists to protect.
+    u32 load = registry_size * peer_count;
     if (load > 600) return 66;  // ~15 Hz — extreme load
     if (load > 300) return 33;  // ~30 Hz — heavy load
     return 16;                  // ~60 Hz cap — NEAR band ceiling, independent of host FPS
@@ -1014,7 +1016,10 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 
     m_accum += dt_ms;
-    const u32 period = target_period_ms(m_eligible_count, peer_count);
+    // Registry size read live, not a prior-tick snapshot: it is maintained by the
+    // spawn/despawn hooks, so it already names what this tick's sweep will walk.
+    const u32 period =
+        target_period_ms(static_cast<u32>(m_alive_npcs.size()), peer_count);
     if (m_accum < period) return;
     m_accum -= period;
     ++m_tick;
@@ -1106,7 +1111,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         for (size_t pi = 0; pi < tx.size(); ++pi)
         {
             const PeerTx& t = tx[pi];
-            const PeerSentState* ps = nullptr;
+            PeerSentState* ps = nullptr;
             if (eit != m_peer_sent.end())
             {
                 auto j = eit->second.find(t.netid);
@@ -1118,6 +1123,11 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (geom_in) geom_mask |= (1u << pi);
             if (ps == nullptr || (m_tick - ps->last_checked_tick >= skip))
                 due_mask |= (1u << pi);
+            // Leave-grace anchor. Stamped here, where the cone verdict is
+            // computed for every NPC every tick — not on the due path, which
+            // would let a band-parked NPC age out of its own grace window while
+            // it sat in the peer's cone the whole time.
+            if (geom_in && ps) ps->last_in_tick = m_tick;
         }
         if (due_mask)
             eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask });
@@ -1129,8 +1139,6 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     for (u32 h : to_prune)
         prune_entity(h);
 
-    m_npc_count      = npc_count;
-    m_eligible_count = static_cast<u32>(eligible.size());
     {
         XrrPerfStats& st = xrr_stats();
         st.bcast_npc      = npc_count;
@@ -1166,7 +1174,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const bool is_new = (peer_map.find(t.netid) == peer_map.end());
 
             PeerSentState& ps = peer_map[t.netid];           // create-on-miss → is_new full mask
-            if (e.geom_mask & (1u << pi)) ps.last_in_tick = m_tick;
+            // Seeds the grace anchor for an entry that did not exist during
+            // Phase A.5 (which stamps every pre-existing one).
+            if (is_new && (e.geom_mask & (1u << pi))) ps.last_in_tick = m_tick;
 
             // Per-receiver aim-target substitution (doc-100 §9.3.1a): when this NPC
             // is aiming at THIS receiver's own avatar, ship XRR_AIM_TARGET_SELF —

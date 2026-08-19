@@ -1606,6 +1606,12 @@ public:
                                      XrrMsgType type, const xr_vector<u8>& payload);
 
 private:
+    // Shared body of send_reliable and the broadcast fan-out: the invalid-conn
+    // check, the stats record, the send, and the drop-never-retry failure log.
+    // Takes the framed packet so the fan-out still builds it once.
+    static bool send_reliable_pkt(HSteamNetConnection conn, XrrMsgType type,
+                                  const xr_vector<u8>& pkt, u32 payload_bytes);
+
     mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
     // Guarded by m_mutex. Armed by enqueue() when a join-flow-candidate type

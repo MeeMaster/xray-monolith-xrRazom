@@ -653,6 +653,15 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // New proxy incarnation: the progress-delta baseline must re-seed against
     // THIS object's rank/rep (lazily, first delta tick) — diffing against the
     // previous incarnation's base would forward the restore as earned progress.
+    //
+    // Lazily, and NOT from the CSE values seeded above: those are only an input
+    // to CCharacterInfo::Init, which hands an unset rank (the m_rank == NO_RANK
+    // a fresh pd->rank == 0 leaves in place) to InitSpecificCharacter to fill
+    // from the profile's RankDef. Seeding the baseline off the CSE therefore
+    // anchors it to a large negative sentinel, and the first delta tick ships
+    // live_rank - NO_RANK to the peer as earned progress. The live value only
+    // exists after net_Spawn, so the first tick that can read it is the first
+    // place the baseline can be taken.
     if (pd)
         pd->fwd_base_valid = false;
 
@@ -722,7 +731,10 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
     xr_string nick = get_player_manager()->peer_nickname(peer_netid);
     PeerPlayerData* pd = m_peer_db.find(nick.c_str());
     if (pd && g_pGameLevel)
+    {
         xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+        xrr_absorb_proxy_progress_drift(static_cast<u16>(host_id), *pd);
+    }
     else
         Msg("![xrRazom] release_peer_proxy: cannot snapshot relations — nick='%s' pd=%p level=%p",
             nick.c_str(), pd, g_pGameLevel);

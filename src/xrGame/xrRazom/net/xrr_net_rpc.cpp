@@ -414,25 +414,37 @@ void XrrRpcDispatcher::purge_type(XrrMsgType type)
 
 // ── Outbound ──────────────────────────────────────────────────────────────────
 
-bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
-                                     XrrMsgType type,
-                                     const xr_vector<u8>& payload)
+// One reliable send of an already-framed packet — the whole of the reliable
+// policy in one place, so the single-target and fan-out paths cannot drift.
+// A failed reliable send is a DROP, not a retry: GNS returns an error (send
+// buffer full, dead connection) and forgets the message. Silence here cost a
+// stranded join (LOAD_LEVEL dropped behind an oversized seed burst), so every
+// failure is loud. `payload_bytes` is what the stats count — the framed packet
+// carries an extra type byte the callers' accounting never included.
+bool XrrRpcDispatcher::send_reliable_pkt(HSteamNetConnection conn,
+                                         XrrMsgType type,
+                                         const xr_vector<u8>& pkt,
+                                         u32 payload_bytes)
 {
     if (conn == k_HSteamNetConnection_Invalid) return false;
-    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
-    auto pkt = make_packet(type, payload);
-    // A failed reliable send is a DROP, not a retry — GNS returns an error
-    // (send buffer full, dead connection) and forgets the message. Silence
-    // here cost a stranded join (LOAD_LEVEL dropped behind an oversized seed
-    // burst), so every failure is loud.
+    if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, payload_bytes, 1);
     const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
         conn, pkt.data(), static_cast<u32>(pkt.size()),
         k_nSteamNetworkingSend_Reliable, nullptr);
     if (res != k_EResultOK)
         Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
             xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
-    if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
     return res == k_EResultOK;
+}
+
+bool XrrRpcDispatcher::send_reliable(HSteamNetConnection conn,
+                                     XrrMsgType type,
+                                     const xr_vector<u8>& payload)
+{
+    const bool ok = send_reliable_pkt(conn, type, make_packet(type, payload),
+                                      (u32)payload.size());
+    if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
+    return ok;
 }
 
 void XrrRpcDispatcher::send_unreliable(HSteamNetConnection conn,
@@ -455,25 +467,12 @@ bool XrrRpcDispatcher::broadcast_reliable(const xr_vector<HSteamNetConnection>& 
     if (peers.empty()) return true;
     // One packet build for the whole fan-out (mirrors broadcast_unreliable) —
     // SendMessageToConnection copies synchronously, so the buffer is reusable.
-    auto pkt = make_packet(type, payload);
+    const auto pkt = make_packet(type, payload);
+    const u32  payload_bytes = (u32)payload.size();
     bool all_ok = true;
     for (auto conn : peers)
-    {
-        if (conn == k_HSteamNetConnection_Invalid) { all_ok = false; continue; }
-        if (g_xrr_rpc_stats) s_rpc_out_stats.record(type, (u32)payload.size(), 1);
-        // A failed reliable send is a DROP, not a retry — GNS returns an error
-        // (send buffer full, dead connection) and forgets the message. Silence
-        // here cost a stranded join, so every failure is loud.
-        const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
-            conn, pkt.data(), static_cast<u32>(pkt.size()),
-            k_nSteamNetworkingSend_Reliable, nullptr);
-        if (res != k_EResultOK)
-        {
-            Msg("![xrRazom][RPC] RELIABLE SEND FAILED %s (%u bytes) res=%d — receiver will desync",
-                xrr_msg_type_name(static_cast<u8>(type)), (u32)pkt.size(), (int)res);
+        if (!send_reliable_pkt(conn, type, pkt, payload_bytes))
             all_ok = false;
-        }
-    }
     if (g_xrr_rpc_stats) s_rpc_out_stats.maybe_log();
     return all_ok;
 }

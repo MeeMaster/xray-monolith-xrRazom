@@ -96,38 +96,39 @@ void XrrNetManager::resync_difficulty()
 
 // ── Internal send helpers ─────────────────────────────────────────────────────
 
-void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
+const xr_vector<HSteamNetConnection>& XrrNetManager::ready_conns(
+    HSteamNetConnection exclude, bool include_joining)
 {
-    if (m_players.peers().empty()) return;
-    // Main-thread-only (see on_connection_changed's threading note) — capacity-retaining
-    // static scratch avoids a fresh heap alloc on this per-tick path.
-    static xr_vector<HSteamNetConnection> conns;
+    static xr_vector<HSteamNetConnection> conns;   // see the header on lifetime
     conns.clear();
     for (const auto& p : m_players.peers())
-        if (m_players.is_ready(p.netid))
-            conns.push_back(p.conn);
+    {
+        // An invalid `exclude` means "no exclusion" — an invalid peer conn is
+        // still listed, so the fan-out reports it as the failed send it is.
+        if (exclude != k_HSteamNetConnection_Invalid && p.conn == exclude) continue;
+        if (!include_joining && !m_players.is_ready(p.netid)) continue;
+        conns.push_back(p.conn);
+    }
+    return conns;
+}
+
+void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
+{
+    const auto& conns = ready_conns();
     if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }
 
 bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
 {
-    if (m_players.peers().empty()) return true;   // nobody to be out of sync with
-    static xr_vector<HSteamNetConnection> conns;   // main-thread-only, see send_rpc_all
-    conns.clear();
-    for (const auto& p : m_players.peers())
-        conns.push_back(p.conn);        // no is_ready filter — see the header
+    const auto& conns = ready_conns(k_HSteamNetConnection_Invalid, /*include_joining=*/true);
+    if (conns.empty()) return true;   // nobody to be out of sync with
     return m_rpc.broadcast_reliable(conns, type, payload);
 }
 
 void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload)
 {
-    if (m_players.peers().empty()) return;
-    static xr_vector<HSteamNetConnection> conns;   // main-thread-only, see send_rpc_all
-    conns.clear();
-    for (const auto& p : m_players.peers())
-        if (m_players.is_ready(p.netid))
-            conns.push_back(p.conn);
+    const auto& conns = ready_conns();
     if (conns.empty()) return;
     m_rpc.broadcast_unreliable(conns, type, payload);
 }

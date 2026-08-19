@@ -4,7 +4,10 @@
 #include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
 #include <cctype>
 
-xr_string XrrPeerDb::to_lower(const xr_string& s)
+// The single case fold for m_db keys: every read and every write goes through
+// it, so a key can never be built by one rule and looked up by another. That
+// failure mode is silent — a lookup misses an entry ensure() then duplicates.
+xr_string XrrPeerDb::to_lower(pcstr s)
 {
     xr_string out(s);
     for (auto& c : out)
@@ -12,52 +15,29 @@ xr_string XrrPeerDb::to_lower(const xr_string& s)
     return out;
 }
 
-// Case-fold nickname against an already-lowercased key (every m_db key was
-// written through to_lower, see ensure()/rename()/load()) one char at a time,
-// matching to_lower's exact per-char std::tolower(unsigned char) fold — no
-// allocation, so the hot capture_player_state path doesn't pay for a key copy
-// on every PLAYER_STATE. m_db holds every peer that ever joined this save (it is
-// the persistent sidecar map, not the connected set) — still a handful of entries,
-// so the linear scan this forces is cheaper than the two heap allocs it replaces.
-static bool xrr_key_matches_ci(const xr_string& key, pcstr nickname)
-{
-    size_t i = 0;
-    for (; nickname[i]; ++i)
-    {
-        if (i >= key.size()) return false;
-        if (key[i] != static_cast<char>(std::tolower(static_cast<unsigned char>(nickname[i]))))
-            return false;
-    }
-    return i == key.size();
-}
-
 PeerPlayerData* XrrPeerDb::find(pcstr nickname)
 {
     if (!nickname || !nickname[0]) return nullptr;
-    for (auto& kv : m_db)
-        if (xrr_key_matches_ci(kv.first, nickname))
-            return &kv.second;
-    return nullptr;
+    auto it = m_db.find(to_lower(nickname));
+    return it != m_db.end() ? &it->second : nullptr;
 }
 
 const PeerPlayerData* XrrPeerDb::find(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return nullptr;
-    for (const auto& kv : m_db)
-        if (xrr_key_matches_ci(kv.first, nickname))
-            return &kv.second;
-    return nullptr;
+    auto it = m_db.find(to_lower(nickname));
+    return it != m_db.end() ? &it->second : nullptr;
 }
 
 bool XrrPeerDb::has(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return false;
-    return m_db.count(to_lower(xr_string(nickname))) > 0;
+    return m_db.count(to_lower(nickname)) > 0;
 }
 
 PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
 {
-    xr_string key = to_lower(xr_string(nickname));
+    xr_string key = to_lower(nickname);
     auto it = m_db.find(key);
     if (it != m_db.end())
     {
@@ -86,8 +66,8 @@ bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
     if (!old_nickname || !old_nickname[0] || !new_nickname || !new_nickname[0])
         return false;
 
-    const xr_string old_key = to_lower(xr_string(old_nickname));
-    const xr_string new_key = to_lower(xr_string(new_nickname));
+    const xr_string old_key = to_lower(old_nickname);
+    const xr_string new_key = to_lower(new_nickname);
 
     auto it = m_db.find(old_key);
     if (it == m_db.end()) return false;
@@ -707,7 +687,7 @@ void XrrPeerDb::load(pcstr save_name)
                 r->r(pd.mdata_blob.data(), mdata_len);
         }
 
-        xr_string key = to_lower(pd.nickname);
+        xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);
     }
 
