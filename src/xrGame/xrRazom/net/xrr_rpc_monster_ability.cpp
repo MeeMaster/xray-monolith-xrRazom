@@ -637,8 +637,10 @@ void xrr_cleanup_monster_ability_effects()
     cleanup_psy_hit();
     cleanup_vampire();
     s_active_waves.clear();
-    for (auto& tp : s_timed_particles)
-        CParticlesObject::Destroy(tp.ps);
+    // Drop, never Destroy: this runs at level teardown, where remove_objects()
+    // has already run destroy_particles() over every CPS_Instance we created
+    // (Create's remove_on_game_load defaults to true). The pointers here are
+    // dead by now — freeing them again is the bug this cleanup exists to fix.
     s_timed_particles.clear();
     xrr_tele_cleanup_peer_effects();
 }
