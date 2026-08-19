@@ -105,17 +105,15 @@ enum class XrrMsgType : u8
     PLAYER_EQUIPPED        = 0x2D,  // player armor/weapon change event
     PLAYER_DIED            = 0x2E,  // local actor died — call Die() on proxy
     PEER_ACTOR_HIT         = 0x2F,  // peer → host (→ victim peer): peer hit a player avatar (PvP/FF)
-    PLAYER_GRENADE_THROW   = 0x30,  // player grenade throw event
+    PLAYER_GRENADE_THROW   = 0x30,  // player missile throw; host mints, relays to ALL peers
 
-    // PLAYER_GRENADE_LINK — after the host spawns its own grenade in response to a
-    // peer-thrown PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID
-    // back to the originating peer so it can record host_id ↔ peer_local_id in
-    // xrr_grenade_link.  Without this, host-authoritative messages about the grenade
-    // (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail to resolve on
-    // the originator.  Other peers learn the host id from the relayed
-    // PLAYER_GRENADE_THROW directly (no LINK needed).
-    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
-    PLAYER_GRENADE_LINK    = 0x31,
+    // Retired (was PLAYER_GRENADE_LINK): the host used to echo its own id for a
+    // peer-thrown missile back to the thrower, which held a predicted local one
+    // at a different id. The thrower no longer mints anything — it adopts the
+    // host id off the relayed PLAYER_GRENADE_THROW like every other receiver, so
+    // there is nothing left to translate. Slot kept in place; nothing is ever
+    // renumbered.
+    XRR_RETIRED_0x31       = 0x31,
 
     // Wave 2 Stage 2: both are possession intents addressed by the SHARED id
     // (§2) — the peer sends its own CGameObject::ID(), which is host-reserved by

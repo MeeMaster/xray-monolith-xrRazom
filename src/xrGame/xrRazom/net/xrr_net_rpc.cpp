@@ -225,7 +225,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::WORLD_OBJECT_SPAWN:           return "W_OBJ_SPW";
     case XrrMsgType::WORLD_OBJECT_REMOVE:          return "W_OBJ_REM";
     case XrrMsgType::XRR_RETIRED_0x13:             return "RETIRED_13";
-    case XrrMsgType::PLAYER_GRENADE_LINK:          return "PL_GR_LNK";
+    case XrrMsgType::XRR_RETIRED_0x31:             return "RETIRED_31";
     case XrrMsgType::MONSTER_CONTROL_EDGE:         return "MON_EDGE";
     case XrrMsgType::STALKER_PLANNER_EDGE:         return "ST_PLAN";
     case XrrMsgType::NPC_SHOTS:                    return "NPC_SHOTS";

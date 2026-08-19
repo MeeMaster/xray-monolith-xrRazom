@@ -650,6 +650,26 @@ void CMissile::Throw()
 		xrr_send_player_grenade_throw(cNameSect().c_str(), grenade_id,
 			origin.x, origin.y, origin.z,
 			vel.x, vel.y, vel.z);
+
+		// xrRazom: only the host mints the flying missile — vanilla MP's
+		// one-minter model (spawn_fake_missile early-outs on a client). The host
+		// spawns its authoritative twin off the message just sent and relays it
+		// back here, so launching this fake too would fly two missiles under two
+		// ids and leave the thrower holding one the host cannot name. Destroy it
+		// and ride the relay like any other receiving peer; the projectile
+		// appears one RTT late, inside the remainder of the throw swing.
+		//
+		// m_fake_missile is deliberately NOT nulled: CGrenade::Throw dereferences
+		// it right after this returns. The destroy is deferred, and the server
+		// rejects a held child from its holder before destroying it, so
+		// GE_OWNERSHIP_REJECT round-trips into OnEvent and nulls the pointer
+		// exactly as a vanilla throw does.
+		if (m_fake_missile && xrr_session_active() && !xrr_is_host())
+		{
+			m_fake_missile->DestroyObject();
+			m_fThrowForce = m_fMinForce;
+			return;
+		}
 	}
 
 	m_fThrowForce = m_fMinForce;

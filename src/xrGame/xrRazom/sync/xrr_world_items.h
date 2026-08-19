@@ -112,8 +112,21 @@ void xrr_handle_join_explosives_auth(XrrReader& rd);
 // item was already broadcast via another path (e.g. reject hook already sent
 // SPAWN before net_Spawn fires, or PLAYER_ITEM_DROP/PICKUP from a specific
 // peer).
-void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0);
-bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0);
+//
+// `spawn_only` separates two things the flat map used to conflate. A default
+// entry means peers were never told the item exists, so no fact about it may go
+// out at all. A spawn-only entry means another channel ALREADY announced it —
+// a thrown missile rides PLAYER_GRENADE_THROW — so its automatic ITEM_SPAWN
+// would be a duplicate, but peers know the item and its moves and removes must
+// still reach them. Conflating the two swallowed the ITEM_MOVE of a bolt picked
+// up inside the throw's window, leaving the picker's copy on the ground.
+//
+// `spawn_seam` is set by the two ITEM_SPAWN emitters; every other seam leaves it
+// false and therefore looks straight through spawn-only entries.
+void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0,
+                             bool spawn_only = false);
+bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0,
+                                  bool spawn_seam = false);
 
 // HOST, Wave 6 stage 8: open the quest-consume window. For a short, self-closing
 // interval, destroying an item that sits inside a PEER AVATAR is stated as

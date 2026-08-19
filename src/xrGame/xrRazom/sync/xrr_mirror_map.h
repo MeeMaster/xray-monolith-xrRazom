@@ -5,8 +5,7 @@
 // The host↔peer translation map this file is named after is gone: every
 // mirror class adopts the host's ID at mint time, so a wire ID and the peer's
 // local ID are the same number, and the per-domain translation calls collapsed
-// into direct lookups. The one translation that can never be identity — an
-// originator's in-flight grenade — lives in `xrr_grenade_link.h`.
+// into direct lookups.
 //
 // What survives here is the machinery that keeps adoption honest: a failed
 // probe still mints a fresh ID, but nothing records it, so the entity exists,

@@ -29,7 +29,6 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
-#include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -591,16 +590,27 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Phase 1: spawn the grenade entity. Wave 1: adopt the host's
-            // grenade id when free locally — PHYS_STATE_BULK / TELE_GRAB then
-            // resolve by identity; on fallback (0xffff → fresh mint) Phase 2's
-            // fallback mint goes in the grenade link instead. Host-side
-            // entries never reach Phase 1 (entity_id pre-filled by the handler).
+            // Phase 1: spawn the missile entity at the host's id. Adoption is
+            // not an optimisation here, it is the whole identity: the thrower
+            // no longer keeps a predicted local entity, so every machine's
+            // missile IS the host's, and PHYS_STATE_BULK / TELE_GRAB / pickup
+            // all resolve by that number. A refused adoption means the id is
+            // taken locally — a lease-integrity divergence — and minting a
+            // fresh identity-less one would leave a bolt nobody can name, so
+            // the spawn is skipped and the line below is the detector.
+            // Host-side entries never reach Phase 1 (entity_id pre-filled by
+            // the handler).
             if (e.entity_id == 0)
             {
                 const u16 adopt = e.host_grenade_id != 0
                     ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
                     : u16(-1);
+                if (e.host_grenade_id != 0 && adopt == u16(-1))
+                {
+                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — spawn skipped",
+                        e.host_grenade_id, e.section.c_str());
+                    return true;
+                }
                 CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
                 if (!se)
                 {
@@ -650,22 +660,13 @@ void MirrorRegistry::drain_pending_grenades()
 
                 if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
                 {
-                    // Peer path: on a successful adopt this mirror IS at the
-                    // host's id and the resolvers need no help. Only a fallback
-                    // mint is a real translation, and only that goes in the link
-                    // table — the one place a non-identity id still lives.
-                    // Either way, seed push_kinematic_snapshot with the
-                    // just-activated throw state so the body Disable()s
-                    // immediately and the first inbound PHYS_STATE_BULK becomes
-                    // the second snapshot — interpolation begins one host tick
-                    // later instead of letting local ODE drift independently.
-                    if (e.entity_id != u16(e.host_grenade_id))
-                    {
-                        xrr_grenade_link_record(e.host_grenade_id, e.entity_id);
-                        Msg("[xrRazom][grenade] LINK (adopt failed) host=%u local=%u",
-                            e.host_grenade_id, e.entity_id);
-                    }
-
+                    // Peer path: this mirror IS at the host's id (Phase 1 refuses
+                    // any other outcome), so the resolvers need no help. Seed
+                    // push_kinematic_snapshot with the just-activated throw state
+                    // so the body Disable()s immediately and the first inbound
+                    // PHYS_STATE_BULK becomes the second snapshot — interpolation
+                    // begins one host tick later instead of letting local ODE
+                    // drift independently.
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())

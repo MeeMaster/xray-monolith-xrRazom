@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_map.h"
-#include "xrr_grenade_link.h"            // the one surviving by-design translation
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -156,22 +155,17 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
 
 // ── ID resolution ────────────────────────────────────────────────────────
 //
-// Both are identity. Link-before-identity, not the reverse: an originator's
-// in-flight grenade is the peer's OWN entity at its OWN id, so the host's id
-// for it can name an unrelated local object. Every other class is identity by
-// construction — the host id is adopted at mint.
+// Both are pure identity — every class, without exception, adopts the host's
+// id at mint. The last hold-out was an originator's in-flight grenade, and it
+// stopped being one when the thrower stopped minting its own missile.
 
 CObject* xrr_resolve_host_id(u16 host_id)
 {
     if (!g_pGameLevel) return nullptr;
-    const u16 linked = xrr_grenade_link_to_local(host_id);
-    if (linked != u16(-1))
-        return Level().Objects.net_Find(linked);
     return Level().Objects.net_Find(host_id);
 }
 
 u16 xrr_wire_id_from_local(u16 local_id)
 {
-    const u16 linked = xrr_grenade_link_to_host(local_id);
-    return (linked != u16(-1)) ? linked : local_id;
+    return local_id;
 }

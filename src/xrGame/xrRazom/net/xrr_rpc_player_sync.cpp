@@ -14,17 +14,12 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
-#include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_wounded.h"         // xrr_wounded_observe (XRR_MSTATE_WOUNDED)
 #include "../ai/xrr_ai_flags.h"
-#include "Missile.h"
-#include "PhysicsShellHolder.h"
 #include "GameObject.h"
-#include "../../xrphysics/PhysicsShell.h"
-#include "../../xrServerEntities/PHSynchronize.h"
 #include "Actor.h"
 #include "actor_defs.h"                 // mcClimb
 #include "CharacterPhysicsSupport.h"
@@ -322,13 +317,14 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
 //                f32×3 origin + f32×3 velocity.
 //
 // Semantics of grenade_id depends on direction:
-//   peer → host         : peer-local id (the thrower's own m_fake_missile).
-//   host → other peers  : host-canonical id (host rewrites the field before relay).
+//   peer → host         : vestigial (the thrower's own in-hand fake, already
+//                         destroyed by CMissile::Throw — the host must not read
+//                         meaning into it beyond overwriting it).
+//   host → all peers    : host-canonical id (host rewrites the field before relay).
 //
-// Host applies → spawns its own grenade → echoes PLAYER_GRENADE_LINK back to
-// the originator (so the originator can record host_id ↔ peer_local_id) →
-// broadcasts a re-stamped packet to the other peers (so they record
-// host_id ↔ their_local_id after their own mirror spawn).
+// The host is the only minter: it spawns the flying missile and relays the
+// re-stamped packet to EVERY peer, the originator included. One entity per
+// machine, all wearing the host's id — the thrower is just another receiver.
 
 static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sender,
                                         const xr_vector<u8>& raw)
@@ -342,46 +338,93 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
-    CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
-        resolve_dummy_object(mgr, sender_netid, "PLAYER_GRENADE_THROW"));
-    if (!avatar) return;
-
     char sec_buf[128];
     xrr_copy_strview(sec_buf, section);
 
     const Fvector origin{ox, oy, oz};
     const Fvector velocity{vx, vy, vz};
 
+    if (!mgr->is_host() && sender_netid == mgr->get_my_snetid())
+    {
+        // Our own throw, relayed back. There is no avatar of ourselves to
+        // resolve, and no pose to drive — the swing already played locally.
+        // Everything else is the ordinary receiving-peer path: adopt the host
+        // id in the drain and launch from it.
+        CGameObject* me = smart_cast<CGameObject*>(Level().CurrentEntity());
+        if (!me) return;
+
+        PendingPeerGrenade e;
+        e.section         = sec_buf;
+        e.pos             = origin;
+        e.vel             = velocity;
+        e.lvid            = me->ai_location().level_vertex_id();
+        e.gvid            = me->ai_location().game_vertex_id();
+        e.entity_id       = 0;
+        e.initiator_id    = me->ID();
+        e.host_grenade_id = grenade_id;
+        e.deadline_ms     = 0;
+        mgr->mirrors().enqueue_grenade(std::move(e));
+        return;
+    }
+
+    CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
+        resolve_dummy_object(mgr, sender_netid, "PLAYER_GRENADE_THROW"));
+    if (!avatar) return;
+
     if (!mgr->is_host())
     {
-        // Peer receiving relayed payload: grenade_id IS the host's canonical id.
-        // Drain registers the grenade link (host_id → peer_local_id) after
-        // spawn so PHYS_STATE_BULK and TELE_GRAB land correctly.
+        // Peer receiving relayed payload: grenade_id IS the host's canonical id,
+        // adopted by the drain so PHYS_STATE_BULK and TELE_GRAB land by identity.
         avatar->apply_grenade_throw(sec_buf, grenade_id, origin, velocity);
         return;
     }
 
     // ── Host path ──────────────────────────────────────────────────────────
-    // grenade_id is the originator's peer-local id.  Spawn the host-side
-    // grenade synchronously so we know its host-canonical id for the LINK
-    // echo + relay re-stamp.  Enqueue a Phase-2-only PendingPeerGrenade so
-    // the drain activates the physics shell once net_Find resolves the new
-    // entity.  Throw animation drives independently via the native
-    // missile-state pose.
+    // The inbound grenade_id is vestigial — the originator destroyed its in-hand
+    // fake instead of launching it.  Spawn the one authoritative missile
+    // synchronously so we know its id for the relay re-stamp.  Enqueue a
+    // Phase-2-only PendingPeerGrenade so the drain activates the physics shell
+    // once net_Find resolves the new entity.  Throw animation drives
+    // independently via the native missile-state pose.
 
     avatar->drive_throw_pose(sec_buf);
 
+    // Both failures below cost the thrower its missile outright: it already
+    // destroyed the in-hand fake, and under limited bolts CBolt::State(eThrowEnd)
+    // has consumed the inventory bolt too. Nothing retries, so the only trace
+    // this can leave is a line naming the throw.
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!a) return;
+    if (!a)
+    {
+        Msg("![xrRazom][grenade] throw by peer %llu (%s) dropped — no a-life; the "
+            "thrower's missile is lost", sender_netid, sec_buf);
+        return;
+    }
 
     CSE_Abstract* se = a->spawn_item(sec_buf, origin,
                                      avatar->ai_location().level_vertex_id(),
                                      avatar->ai_location().game_vertex_id(),
                                      u16(-1), true);
-    if (!se) return;
+    if (!se)
+    {
+        Msg("![xrRazom][grenade] spawn(%s) failed for peer %llu — the thrower's "
+            "missile is lost", sec_buf, sender_netid);
+        return;
+    }
 
     const u32 host_grenade_id = se->ID;
-    xrr_suppress_world_item(se->ID);
+    // Spawn-only: the relay below IS this item's announcement, so its automatic
+    // ITEM_SPAWN must not double it — but peers know the missile, and a bolt
+    // picked back up inside the window still owes them its ITEM_MOVE.
+    xrr_suppress_world_item(se->ID, 0, /*spawn_only=*/true);
+
+    // Vanilla's thrown missile is flCanSave FALSE (spawn_fake_missile), and this
+    // twin stands in for it. Without the clear, a host autosave inside the ~45 s
+    // destroy_time window persists a bolt vanilla would have dropped, and it
+    // resurrects on load holding an id nothing owns. Same exclusion the drain's
+    // peer-side spawn applies.
+    if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
     // Force the alife entity online so the CObject materialises and drain
     // Phase 2 can finish in the next tick instead of waiting on the alife
@@ -392,8 +435,8 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
 
     // Phase-2-only drain entry: entity_id pre-filled so drain skips spawn and
     // jumps straight to peer_activate_throw once the CObject comes online.
-    // host_grenade_id == 0 because on host the canonical id IS the local id;
-    // no grenade-link entry needed.
+    // host_grenade_id == 0 because on host the canonical id IS the local id —
+    // there is nothing to adopt.
     PendingPeerGrenade e;
     e.section         = sec_buf;
     e.pos             = origin;
@@ -406,18 +449,9 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     e.deadline_ms     = Device.dwTimeGlobal + 500u;
     mgr->mirrors().enqueue_grenade(std::move(e));
 
-    // Echo the host-assigned id back to the originating peer so it records
-    // host_id ↔ peer_local_id in xrr_grenade_link.
-    {
-        XrrWriter link;
-        link.w_u32(host_grenade_id);
-        link.w_u32(grenade_id);  // peer_local_id from the inbound payload
-        XrrRpcDispatcher::send_reliable(sender, XrrMsgType::PLAYER_GRENADE_LINK,
-                                        link.buf);
-    }
-
-    // Re-stamp the payload's grenade_id field with the host's id, then relay
-    // to all peers except the originator.  raw layout:
+    // Re-stamp the payload's grenade_id field with the host's id, then relay to
+    // ALL peers — the originator included, since it holds no missile of its own
+    // and learns the throw from this message like everyone else.  raw layout:
     //   [type:u8][netid:u64][grenade_id:u32][...]
     {
         xr_vector<u8> relay = raw;
@@ -429,7 +463,9 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
             p[2] = u8((host_grenade_id >> 16) & 0xFF);
             p[3] = u8((host_grenade_id >> 24) & 0xFF);
         }
-        relay_reliable_to_others(mgr, sender, relay);
+        // Excluding a connection that matches nobody reaches every peer, the
+        // originator included, in one pass over the already-stamped packet.
+        mgr->relay_raw_reliable_except(k_HSteamNetConnection_Invalid, relay);
     }
     // mark_interesting deferred to drain Phase 2 — at this point spawn_item has
     // created the alife record but the CObject hasn't materialized yet (alife
@@ -437,76 +473,6 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     // immediately get erased by the on_host_tick broadcast loop because
     // net_Find returns nullptr.  Drain Phase 2 runs after the CObject is
     // online + shell active, the correct moment to begin tracking.
-}
-
-// ── PLAYER_GRENADE_LINK ──────────────────────────────────────────────────────
-// Host echoes this back to the originating peer right after spawning the
-// host-side grenade in handle_player_grenade_throw.  Originator records
-// host_id ↔ peer_local_id (xrr_grenade_link) so subsequent PHYS_STATE_BULK /
-// TELE_GRAB about this grenade resolve to its existing flying entity instead
-// of failing the host-id lookup in xrr_resolve_host_id.
-//
-// **Seed kin_snapshot at LINK time.**  Until this point, the originator's
-// local grenade has been running its own ODE simulation (started by the
-// standard CMissile::Throw → activate_physic_shell path).  Once the link
-// is set, the next inbound PHYS_STATE_BULK will hit push_kinematic_snapshot
-// and the body will be Disable()'d — but kinematic interpolation needs *two*
-// snapshots before it produces frames.  Seeding here with the body's current
-// state means:
-//   1. The body is Disable()'d immediately (no more local ODE drift).
-//   2. The first inbound PHYS_STATE_BULK becomes the second snapshot,
-//      so apply_kinematic_interp starts producing frames after just one
-//      network round of host broadcast.
-//   3. Interpolation begins at the originator's *local* position rather
-//      than snapping back to host's RTT-delayed initial snapshot — which
-//      is what produced the "behaves independently" jitter when LINK
-//      arrived late.
-
-static void handle_player_grenade_link(XrrReader& rd)
-{
-    const u32 host_grenade_id  = rd.r_u32();
-    const u32 peer_local_id    = rd.r_u32();
-    if (!rd.good()) return;
-
-    if (!g_pGameLevel) return;
-
-    // Validate BEFORE recording: peer_local_id must still be our own in-flight
-    // grenade (CMissile). It may have exploded (id freed / recycled) before the
-    // LINK round-tripped — recording an unvalidated id would feed an arbitrary
-    // object into the link table / kinematic pipeline.
-    CObject* obj = Level().Objects.net_Find(u16(peer_local_id));
-    CMissile* missile = obj ? smart_cast<CMissile*>(obj) : nullptr;
-    if (!missile)
-    {
-        Msg("![xrRazom] PLAYER_GRENADE_LINK: local id %u is not a live grenade — link dropped",
-            peer_local_id);
-        return;
-    }
-
-    // The one translation the shared id space cannot make identity, in the one
-    // table that still holds any.
-    xrr_grenade_link_record(host_grenade_id, u16(peer_local_id));
-    // The success path was invisible: only the failure above ever logged, so a
-    // gate could see "link dropped" but never "link made". One line per own
-    // throw — the volume this channel can reach is one grenade at a time.
-    Msg("[xrRazom][grenade] LINK host=%u local=%u", host_grenade_id, peer_local_id);
-
-    CGameObject* go = smart_cast<CGameObject*>(obj);
-    if (!go) return;
-    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
-    if (!psh) return;
-    CPhysicsShell* shell = psh->PPhysicsShell();
-    if (!shell || !shell->isActive()) return;
-    CPHSynchronize* sync = psh->PHGetSyncItem(0);
-    if (!sync) return;
-
-    SPHNetState st;
-    sync->get_State(st);
-
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
-    mgr->phys_broadcast().push_kinematic_snapshot(
-        u16(peer_local_id), st.position, st.quaternion, shell);
 }
 
 // ── PLAYER_DIED ──────────────────────────────────────────────────────────────
@@ -686,6 +652,17 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(shared_id), true);
     if (!se)
     {
+        // Not every host entity lives in the alife registry: a thrown missile is
+        // the fake missile, spawned straight onto the server (CMissile::
+        // spawn_fake_missile) and never registered. The host's own thrown bolt
+        // is exactly that, and it is a retrievable item for ~45 s. Resolve it
+        // the way vanilla's pickup did — through the server entity, which is
+        // what GE_OWNERSHIP validates against anyway. Same reasoning as duty 1
+        // in xrr_move_item.
+        se = xrr_server_entity(static_cast<u16>(shared_id));
+    }
+    if (!se)
+    {
         // Divergence-adjacent: the peer routed a pickup for an id the host
         // never had (a peer-local item that slipped the routing predicate's
         // exception list). Nothing moves anywhere; the item stays unpickable
@@ -728,14 +705,14 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // the pickup seam pre-take, so this only ever sees real ground pickups).
     // The radius is deliberately loose — id, class and section already agree,
     // so it has to reject gross mismatches, not adjudicate near-ties.
+    //
+    // The live object is asked for unconditionally: m_bOnline is meaningless on
+    // an entity the alife registry never held (the fake missile), and its
+    // o_Position is the throw origin, metres from where the bolt came to rest.
+    CObject* live = Level().Objects.net_Find(static_cast<u16>(best->ID));
     {
         constexpr float NAMED_ID_MATCH_DIST_SQ = 16.f * 16.f;
-        Fvector host_pos = best->o_Position;
-        if (best->m_bOnline)
-        {
-            if (CObject* eng = Level().Objects.net_Find(best->ID))
-                host_pos = eng->Position();
-        }
+        Fvector host_pos = live ? live->Position() : best->o_Position;
         const Fvector pickup_pos{x, y, z};
         const float   d2 = pickup_pos.distance_to_sqr(host_pos);
         if (d2 > NAMED_ID_MATCH_DIST_SQ)
@@ -758,7 +735,11 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // REFUSAL: the old degrade destroyed the entity to match a local take that
     // no longer happens, which under routing would delete the item for every
     // machine. The picker's feel-deny expires and it can simply try again.
-    if (avatar_h != 0 && best->m_bOnline)
+    //
+    // "Has a live client object" is that condition stated directly, which is why
+    // it stands beside m_bOnline: a non-registry entity carries no online flag
+    // to consult, and xrr_transfer_item already resolves its class.
+    if (avatar_h != 0 && (best->m_bOnline || live))
     {
         const u16 item_id = static_cast<u16>(best->ID);
         if (xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, nullptr))
@@ -766,8 +747,10 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
             // The take happens as a reparent, so no engine take callback fires
             // host-side. Mods that track takes by item id — a spawned-artefact
             // table, the aged-item GC marking — would keep the id forever and
-            // act on it later; npc_on_item_take is vanilla's "another agent
-            // took this" contract and states it for all of them at once.
+            // act on it later. The Lua side owns which trackers hear it, and
+            // deliberately does NOT broadcast a vanilla take contract: every one
+            // of them describes either an NPC or the local player, and this is
+            // neither.
             lua_pushnumber(L, avatar_h);
             lua_pushnumber(L, item_id);
             if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_take", 2))
@@ -777,9 +760,9 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         }
     }
 
-    Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d) — "
+    Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d live=%d) — "
         "REFUSED, nothing moved anywhere", best->s_name.c_str(), best->ID,
-        avatar_h, best->m_bOnline ? 1 : 0);
+        avatar_h, best->m_bOnline ? 1 : 0, live ? 1 : 0);
 }
 
 // ── PLAYER_INVENTORY ─────────────────────────────────────────────────────────
@@ -1391,7 +1374,6 @@ bool xrr_dispatch_player_sync_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::PLAYER_STATE:          handle_player_state(rd, sender, raw);    return true;
     case XrrMsgType::PLAYER_EQUIPPED:       handle_player_equipped(rd, sender, raw); return true;
     case XrrMsgType::PLAYER_GRENADE_THROW:  handle_player_grenade_throw(rd, sender, raw); return true;
-    case XrrMsgType::PLAYER_GRENADE_LINK:   handle_player_grenade_link(rd);          return true;
     case XrrMsgType::PLAYER_DIED:           handle_player_died(rd, sender, raw);     return true;
     // ITEM_INTENT (drop / pickup / inv ops) is routed by the op-byte dispatcher
     // in xrr_net_rpc.cpp straight to the xrr_handle_* functions above.

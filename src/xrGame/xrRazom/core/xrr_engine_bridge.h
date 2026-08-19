@@ -123,9 +123,9 @@ bool xrr_is_mirror_torch_item(u16 id);
 
 // Called from CMissile::Throw when an NPC's stalker throws a grenade.
 // thrower_id is the host stalker's id; grenade_id is the host's m_fake_missile
-// id (i.e. the actual flying CGrenade entity). Peers record host_grenade_id ↔
-// peer_local_grenade_id in xrr_grenade_link so host-authoritative messages about
-// the grenade (PHYS_STATE_BULK, TELE_GRAB) resolve correctly on peer.
+// id (i.e. the actual flying CGrenade entity), which peers adopt for their own
+// mirror so host-authoritative messages about the grenade (PHYS_STATE_BULK,
+// TELE_GRAB) resolve by identity.
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 

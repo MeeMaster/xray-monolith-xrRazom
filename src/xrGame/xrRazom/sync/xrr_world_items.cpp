@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_world_items.h"
 #include "xrr_mirror_map.h"
-#include "xrr_grenade_link.h"
 #include "xrr_item_se_data.h"
 #include "xrr_item_snapshot.h"  // ITEM_SPAWN payload (stage 5a)
 #include "xrr_container_sync.h" // xrr_defer_item_props, xrr_spawn_item_with_snapshot
@@ -24,6 +23,8 @@
 #include "Inventory_item.h"
 #include "Weapon.h"
 #include "WeaponAmmo.h"
+#include "Missile.h"            // thrown-bolt destroy relay: the non-alife fake missile
+#include "Explosive.h"
 #include "entity_alive.h"
 #include "GameObject.h"
 #include "PhysicsShellHolder.h"
@@ -45,23 +46,26 @@ struct WorldItemSuppress
     u16  item_id;
     u32  sender_conn;   // 0 = any; non-zero = skip only this peer
     u32  expire_tick;
+    bool spawn_only;    // see the header: announced elsewhere, not unannounced
 };
 
 static xr_vector<WorldItemSuppress> s_suppress;
 static constexpr u32 SUPPRESS_TTL_MS = 2000;
 
-void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero)
+void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero, bool spawn_only)
 {
-    s_suppress.push_back({ item_id, sender_conn_or_zero, Device.dwTimeGlobal + SUPPRESS_TTL_MS });
+    s_suppress.push_back({ item_id, sender_conn_or_zero,
+                           Device.dwTimeGlobal + SUPPRESS_TTL_MS, spawn_only });
 }
 
-bool xrr_is_world_item_suppressed(u16 item_id, u32 conn)
+bool xrr_is_world_item_suppressed(u16 item_id, u32 conn, bool spawn_seam)
 {
     u32 now = Device.dwTimeGlobal;
     for (auto it = s_suppress.begin(); it != s_suppress.end(); )
     {
         if (now > it->expire_tick) { it = s_suppress.erase(it); continue; }
-        if (it->item_id == item_id && (it->sender_conn == 0 || it->sender_conn == conn))
+        if (it->item_id == item_id && (it->sender_conn == 0 || it->sender_conn == conn)
+            && (spawn_seam || !it->spawn_only))
             return true;
         ++it;
     }
@@ -592,7 +596,6 @@ void xrr_world_items_clear()
     // existed, xrr_on_actor_item_take had to erase its entry the moment an item
     // entered the peer's inventory.
     xrr_diag_clear_released_ids();
-    xrr_grenade_link_clear();
     s_suppress.clear();
     s_consume_window_until = 0;
     s_pending_fixups.clear();
@@ -626,7 +629,6 @@ void xrr_world_items_drop_stale_peer_destroys()
 void xrr_world_items_reset_maps()
 {
     xrr_diag_clear_released_ids();
-    xrr_grenade_link_clear();
     s_suppress.clear();
     s_consume_window_until = 0;
     s_pending_fixups.clear();
@@ -663,6 +665,22 @@ static bool is_ground_item_se(CSE_Abstract* se)
     if (smart_cast<CSE_ALifeItemExplosive*>(se))
         return s_planted_explosives.count(se->ID) != 0;
     return true;
+}
+
+// The one non-alife destroy the world-item channel has to voice: a bolt the
+// host threw itself, expiring on its vanilla destroy_time. It flies as the fake
+// missile (server entity, no registry record), and peers hold a real adopted
+// copy spawned off PLAYER_GRENADE_THROW that nothing else would ever remove.
+// The gate is deliberately tight — the live object must still be a missile and
+// must not be explosive, so a detonating grenade stays out.
+// Free-standing is the caller's `parent_at_destroy == u16(-1)`, not ID_Parent —
+// the enclosing comment explains why that field must not be read here.
+static bool is_thrown_bolt_expiring(u16 item_id)
+{
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(item_id) : nullptr;
+    if (!smart_cast<CMissile*>(obj) || smart_cast<CExplosive*>(obj)) return false;
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    return se && smart_cast<CSE_ALifeItem*>(se) != nullptr;
 }
 
 // Host-side: is this parent id the host actor or a player avatar? These are
@@ -1036,7 +1054,7 @@ void xrr_on_world_item_online(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
-    if (xrr_is_world_item_suppressed(item_id))
+    if (xrr_is_world_item_suppressed(item_id, 0, /*spawn_seam=*/true))
         return;
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -1209,7 +1227,7 @@ static void drain_pending_creations()
 
         // Already announced by another channel this frame (a container PUT arm
         // that spawned the entity itself, a gift materialization).
-        if (xrr_is_world_item_suppressed(r->item_id))
+        if (xrr_is_world_item_suppressed(r->item_id, 0, /*spawn_seam=*/true))
         {
             ++s_create_gone;
             log_creation_drop(*r, se, "another channel already claimed it");
@@ -1289,13 +1307,13 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent)
     // be re-tracked (peer would then miss the drop's physics playback).
     mgr->phys_broadcast().on_object_destroyed(item_id);
 
-    // Never announced (spawn was suppressed) → never move. Universal (conn=0)
-    // entries reach this check only from spawn-dedup writers now (e.g. the
-    // host-side grenade spawn) — since stage-6 commit 4a the gift arms
-    // NOTHING, because broadcast_item_move below does the per-recipient
-    // dest-self rewrite the gift's own stating used to exist for. This hook
-    // is therefore the one voice for gifts, container and trade moves alike;
-    // owner→owner intents still arm SENDER-SCOPED entries, and
+    // Never announced → never move. Spawn-dedup entries (the host-side thrown
+    // missile) are spawn-only and do not reach this check: peers were told about
+    // that item by PLAYER_GRENADE_THROW, so a take of it is news they need. Since
+    // stage-6 commit 4a the gift arms NOTHING, because broadcast_item_move below
+    // does the per-recipient dest-self rewrite the gift's own stating used to
+    // exist for. This hook is therefore the one voice for gifts, container and
+    // trade moves alike; owner→owner intents still arm SENDER-SCOPED entries, and
     // pop_world_item_exclude turns those into the sender exclusion (the
     // sender predicted locally — dies with the prediction in 4b).
     if (xrr_is_world_item_suppressed(item_id)) return;
@@ -1382,7 +1400,17 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
             && !xrr_is_world_item_suppressed(item_id))  // never announced → never remove
             broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
         else if (!is_ground_item_se(se))
+        {
+            // The host's own thrown bolt is the vanilla fake missile — a server
+            // entity with no alife record, so the arm above cannot see it — yet
+            // peers hold a real adopted copy spawned off PLAYER_GRENADE_THROW,
+            // and its ~45 s destroy_time is the only thing that ever ends that
+            // copy's life. Deliberately narrow: a grenade detonation and every
+            // other non-alife destroy must not start emitting removes.
+            if (is_thrown_bolt_expiring(item_id))
+                broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
             xrr_on_world_object_destroy(item_id);
+        }
     }
     else if (se && smart_cast<CSE_ALifeItem*>(se)
              && (parent_is_player(parent_at_destroy)
