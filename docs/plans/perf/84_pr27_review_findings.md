@@ -143,6 +143,45 @@ round doesn't re-litigate them.
 
 ## Refuted candidates (do not re-raise without new evidence)
 
+> Two more rounds ran after this sweep (both recorded below). Everything they
+> refuted is folded into this section as well, so this list stays the one place
+> to check before re-raising anything. Entries tagged **[R1]** were refuted by
+> the validation round, **[R2]** by the review of that round.
+
+- **[R1] Finding 1's corpse half — a late edge re-populating `m_weapons` for a
+  corpse.** Unreachable: `queue_edge` and `flush_edges` are adjacent inside a
+  single `XrrNetManager::update()`, and Phase A.5 skips `!g_Alive()` NPCs, so no
+  `ALIFE_NPC_WEAPON_CHANGE` can survive a `NPC_DIED`. The chokepoint `*_END`
+  edges that *can* straddle a frame are all capturer-guarded on the peer
+  (`mirror/xrr_mirror_apply.cpp`). No guard was added — it would guard a state
+  that cannot occur. The *ordering* half of finding 1 was real and is fixed.
+- **[R1] Finding 2's lost-edge half — band-parked NPCs losing ability BEGINs.**
+  By design, not a defect. `due_mask` is a UNION over peers, so an entity is
+  extracted at the *fastest* interested peer's band; NEAR is `XRR_SKIP_NEAR == 1`
+  and never parks. An entity parked for a full window is one that every peer is
+  >50 m from or has out of cone — and the peer's capturer guard then correctly
+  ignores the trailing END, because no capture was started. The *leave-grace*
+  half was real and is fixed.
+- **[R1] Finding 4(a)'s fix shape — "adopt the baseline from `pd->rank` at
+  spawn".** The window is real; the fix is unsound and must not be re-attempted.
+  See the Corrections section below for the `NO_RANK` mechanism. Adoption stays
+  lazy.
+- **[R1] Finding 7's premise — `increment_npc_statistic` writing npc-table
+  rank/rep onto the proxy.** Stale, from the retired `CProxyStalker` era. It
+  gates on `IsStalker`, whose clsid list excludes `CLSID_XRR_PEER_AVATAR`
+  (`clsid_game.h:26`), so it already declines an avatar — as does
+  `bind_monster`'s NPC-killer branch, on the same gate. A guard for either would
+  be dead code.
+- **[R2] "Flushing edges before shots newly breaks fire-then-swap."** Refuted as
+  *newly*: on develop the weapon change was sent from inside `on_host_tick`,
+  which runs earlier in `update()` than `flush_npc_shots`, so develop's order was
+  already change-then-shots. The PR inverted it; the fix restored it. The
+  underlying observation stands as a **pre-existing limitation** —
+  `m_pending_shots` is `host_id -> count` with no intra-tick ordering, so
+  fire-then-swap within one tick is unrepresentable in either order. Removing the
+  ambiguity needs a sequence number on the shell batch (or folding shots into
+  `NPC_EDGE_BATCH`), which is its own item.
+
 - **`m_pending_explosions` unbounded growth on peerless host** — the only
   caller chain is already peer-gated one frame up
   (`sync/xrr_destroyable_sync.cpp:93-95`, `has_active_peers()`), and
@@ -290,3 +329,44 @@ The fix round above was itself reviewed (10 finder angles, xhigh). Verdicts:
   credit, and the INSTALL FAILED log does not cover that. Flagged for a decision
   rather than fixed — reverting is a one-line change if the robustness matters
   more than the parity.
+
+---
+
+## Outcome + one bug this review did NOT catch (2026-08-19)
+
+Both rounds landed as **cb65f8a37**, in-game verified host+peer: artifacts, kill
+rep attribution matching the host's own-kill parity, monster abilities.
+
+The same test session surfaced a defect neither review round found, in the
+adjacent code: **mirrors of NPCs that come online beside a peer arrived
+weaponless.** Worth recording here because two findings above circle it without
+reaching it.
+
+Two halves had to line up:
+
+1. `xrr_broadcast_entity_online` (`sync/xrr_alife_send.cpp`) samples
+   `inventory().ActiveItem()` during `net_Spawn`, before the engine has drawn
+   anything — so `weap_sec` ships empty and the peer's spawn-time arm, gated on
+   `!entry.weap_sec.empty()` (`mirror/xrr_mirror_spawn.cpp`), is skipped.
+2. `extract_and_dispatch_global` treated a first-seen stalker as
+   `is_new_entity` and adopted its drawn weapon into `last_weapon_section`
+   *silently*, assuming (1) had already carried it — so no
+   `ALIFE_NPC_WEAPON_CHANGE` ever fired.
+
+The mirror therefore stayed empty-handed until the host NPC happened to switch
+weapons. Fixed in **48faed043** by dropping the `is_new_entity` case: the
+baseline already defaults empty, so the first extraction ships whatever the
+stalker holds, and an NPC holding nothing extracts `""` and still sends nothing.
+
+Why it evaded a 10-angle review of exactly this file: the bug is **pre-existing**
+(the block is byte-identical on develop), and it never reproduces at JOIN —
+there the host's NPCs are already online with weapons drawn, so the bulk carries
+a real `weap_sec`. It only opens for NPCs onlining *fresh* beside a connected
+peer. A diff-scoped review sees an unchanged block; a join-scoped test sees it
+work. Evidence: Zaton Stancia, mercs 21319/21326 re-onlined with
+`reconcile_set … slotted=0` and stayed unarmed until 21319 looted a
+`wpn_protecta` off a corpse at 03:23:47 — a *change*, which finally fired the
+edge.
+
+Standing lesson for the next round: "unchanged on develop" ends a *regression*
+question, not a *correctness* one.
