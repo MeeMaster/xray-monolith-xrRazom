@@ -314,7 +314,6 @@ reach the window.
   violation (the alternative mints an identity-less entity the resolvers cannot
   name), but the accepted cost is larger than §2 states.
 
-- The host twin's `flCanSave` (above).
 - **The peer reports its machine-local bolt as an inventory item**, which is what
   produced the `id=1008` collision on the host. Same root cause as A seen from
   the other direction; untouched.
