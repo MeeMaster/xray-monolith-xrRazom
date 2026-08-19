@@ -232,17 +232,62 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     XrrNetManager* mgr = XrrNetManager::get();
     const bool is_avatar = mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
                                                   : mgr->is_player_dummy_local(client_id));
+
+    const Fvector& pos  = owner->Position();
+    u32            lvid = owner->ai_location().level_vertex_id();
+    u16            gvid = owner->ai_location().game_vertex_id();
+
     if (is_avatar)
     {
+        // The bolt is the one hand item that has no shared identity to claim.
+        // Every stalker mints its own in CInventoryOwner::spawn_supplies, and a
+        // player's is machine-local the same way — it is never in the join facts,
+        // so waiting for the avatar's replicated inventory waits forever and the
+        // avatar stands empty-handed through every bolt the player draws. Mint
+        // it exactly as the engine does: a non-alife child, cosmetic on this
+        // machine only. It is NOT free — spawn_item goes through PerformIDgen,
+        // which on a peer draws a host-leased id (xrServer.h:183) — so it is
+        // minted once per avatar and tracked below like any other arm.
+        //
+        // PEER SIDE ONLY. On the host the avatar's inventory is the
+        // authoritative one that xrr_materialize_avatar_inventory reconciles
+        // against and that a corpse hands out when looted; a bolt with no
+        // ITEM_MOVE and no PeerDb entry behind it does not belong there. The
+        // host has never needed it — its avatar arm has not failed on a bolt.
+        //
+        // Both sections: the engine hardcodes "bolt", but a new game hands the
+        // player either that or "bolt_bullet", and vanilla's own scripts test
+        // the pair together (itms_manager, ui_mm_faction_select, the azazel /
+        // warfare loadouts). Any other bolt-like section keeps the refusal below,
+        // which is today's behaviour.
+        const bool bolt = snap.section == "bolt" || snap.section == "bolt_bullet";
+        if (bolt && mgr && !mgr->is_host())
+        {
+            // queue_arm clears `spawned` on a re-arm, so a second PLAYER_EQUIPPED
+            // arriving before this mint reaches the inventory would mint again
+            // and leave a permanent duplicate in the avatar's hands. The server
+            // entity's child list is the latch owner_already_holds_desired
+            // cannot be yet: spawn_item's packet is processed inline
+            // (psNET_direct_connect), so the child is parented before the
+            // CObject exists.
+            if (CSE_Abstract* ase = xrr_server_entity(client_id))
+                for (u16 child : ase->children)
+                    if (CSE_Abstract* c = xrr_server_entity(child))
+                        if (snap.section == c->s_name.c_str())
+                            return;
+
+            Level().spawn_item(snap.section.c_str(), pos, lvid, client_id);
+            Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
+                "the player's own bolt is never replicated)",
+                client_id, snap.section.c_str());
+            return;
+        }
+
         Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
             "NOT minting one; the avatar's real inventory is the only source",
             client_id, snap.section.c_str());
         return;
     }
-
-    const Fvector& pos  = owner->Position();
-    u32            lvid = owner->ai_location().level_vertex_id();
-    u16            gvid = owner->ai_location().game_vertex_id();
 
     // Baked spawn — same online-parent packet dance as before, plus the snapshot
     // fields written to the CSE, so the weapon materialises AND persists
