@@ -1,58 +1,38 @@
 #pragma once
 
-// Peer-side host-ID adoption, the identity resolvers, and the ID diagnostics.
+// Peer-side host-ID adoption, ID resolution, and the ID diagnostics.
 //
 // The host↔peer translation map this file is named after is gone: every
-// mirror class adopts the host's ID at mint time, so a wire ID and the peer's
-// local ID are the same number, and the per-domain translation calls collapsed
-// into direct lookups.
-//
-// What survives here is the machinery that keeps adoption honest: a failed
-// probe still mints a fresh ID, but nothing records it, so the entity exists,
-// visible, identity-less — the alarm below is its only trace.
+// mirror class adopts the host's ID at mint, so a wire ID and the peer's local
+// ID are the same number. What survives is the machinery that keeps adoption
+// honest — a failed probe still mints a fresh ID, but nothing records it, so
+// the entity ends up visible and identity-less, and the alarm is its only trace.
 
-// Shared ID space (§3.3.4): decide whether a mirror mint can adopt the
-// host's ID outright. Returns host_id when this is a peer session and the ID
-// is free in the local generator (pass it to spawn_item's xrr_requested_id);
-// 0xffff otherwise (mint fresh, identity-less). Probes first — the
+// Decide whether a mirror mint can adopt the host's ID outright. Returns
+// host_id on a peer session when the ID is free in the local generator (pass it
+// to spawn_item's xrr_requested_id), 0xffff otherwise. Probes first — the
 // requested-ID path asserts on a taken ID.
 u16 xrr_adopt_host_id(u32 host_id, const char* what);
 
-// XRR_DIAG (Stage 3, box-2011 CTD). Record an id the peer just released, and
-// whether its client object was still live at the time (an ONLINE release goes
-// through GE_DESTROY: the server frees the id immediately, the client object
-// dies a frame later). xrr_adopt_host_id then reports any adoption that lands on
-// such an id — the mechanism behind container items that are created at join and
-// silently gone by first open, and the ordering constraint every reconcile's
-// spawn-before-destroy pass depends on. Purely observational; it does NOT decline
-// the adoption.
+// Record an id the peer just released, and whether its client object was still
+// live (an ONLINE release frees the id server-side now and destroys the object a
+// frame later). xrr_adopt_host_id then reports adoptions landing on such an id —
+// the mechanism behind container items created at join and gone by first open.
+// Purely observational; it does NOT decline the adoption.
 void xrr_diag_note_released_id(u16 id, bool was_online);
 
-// Per-world-entry teardown: prints the ADOPT-OVER-RELEASED census and re-arms.
-// Called from the world-items clear paths.
+// Per-world-entry teardown: print the ADOPT-OVER-RELEASED census and re-arm.
 void xrr_diag_clear_released_ids();
 
-// Divergence alarm: close the previous world entry's adopt-fallback tally and
-// re-arm. Called once per entry from the STATIC_LIVE_SET handler, ahead of the
-// adopt-heavy join sweeps; the alarm itself fires from inside
-// xrr_adopt_host_id when the per-entry count crosses its threshold.
+// Close the previous world entry's adopt-fallback tally and re-arm. Called once
+// per entry from the STATIC_LIVE_SET handler, ahead of the adopt-heavy join
+// sweeps; the alarm fires from inside xrr_adopt_host_id past its threshold.
 void xrr_adopt_fallback_new_entry();
 
-// ── Peer-side ID resolution ─────────────────────────────────────────────────
-//
-// Wire IDs in xrRazom messages are HOST-canonical: a payload that names
-// `object_id = N` refers to whatever entity has ID N in host's alife — and,
-// by construction, to the entity with ID N here as well.
-
-// Resolve a wire (host) id to the local CObject*. Identity, except for a
-// linked originator grenade; nullptr when neither resolves. Shared by
-// physics_sync, destroyable_sync and telekinesis_sync so the two-step lookup
-// has one implementation.
+// Resolve a wire (host) id to the local CObject*, or nullptr. A direct net_Find:
+// adoption means the wire id IS the local id. It keeps a name because that
+// equality is what physics_sync, destroyable_sync and telekinesis_sync depend
+// on, so anything breaking it has one place to say so. The outbound direction
+// needs no counterpart — a peer writes its own id.
 class CObject;
 CObject* xrr_resolve_host_id(u16 host_id);
-
-// Peer-side wire-id for outbound messages: the object's own id, except for a
-// linked originator grenade, which must go out under the HOST's id because
-// that is the entity the host is simulating.  Use this whenever peer sends a
-// u16 object id host will dispatch on.
-u16 xrr_wire_id_from_local(u16 local_id);

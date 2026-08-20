@@ -645,44 +645,37 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         return;
     }
 
-    // A named id is answered by that id alone (4b): the intent leaves the
-    // peer's SendPickUpEvent seam BEFORE any local take (OnItemTake no longer
-    // sends it at all), so everything arriving here is a real ground pickup,
-    // and the failure classes below are worth naming.
+    // The intent leaves the peer's SendPickUpEvent seam BEFORE any local take,
+    // so everything arriving here is a real ground pickup and every failure
+    // class below is worth naming.
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(shared_id), true);
     if (!se)
     {
-        // Not every host entity lives in the alife registry: a thrown missile is
-        // the fake missile, spawned straight onto the server (CMissile::
-        // spawn_fake_missile) and never registered. The host's own thrown bolt
-        // is exactly that, and it is a retrievable item for ~45 s. Resolve it
-        // the way vanilla's pickup did — through the server entity, which is
-        // what GE_OWNERSHIP validates against anyway. Same reasoning as duty 1
-        // in xrr_move_item.
+        // A thrown missile is the fake missile — spawned straight onto the
+        // server by spawn_fake_missile, never registered in alife — and the
+        // host's own thrown bolt is retrievable for ~45 s. Resolve it the way
+        // vanilla's pickup did, through the server entity, which is what
+        // GE_OWNERSHIP validates against anyway.
         se = xrr_server_entity(static_cast<u16>(shared_id));
     }
     if (!se)
     {
-        // Divergence-adjacent: the peer routed a pickup for an id the host
-        // never had (a peer-local item that slipped the routing predicate's
-        // exception list). Nothing moves anywhere; the item stays unpickable
-        // on that peer — which is why this line must stay loud.
+        // Divergence-adjacent: an id the host never had. Nothing moves, and the
+        // item stays unpickable on that peer — so this line must stay loud.
         Msg("![xrRazom][possess] pickup: id %u (%s) names nothing here — refused",
             shared_id, sec_buf);
         return;
     }
     if (se->ID_Parent != u16(-1))
     {
-        // Someone's earlier intent won the item (or the host player took it).
-        // The winner's ITEM_MOVE already reached the loser — contention gets
-        // no corrective, only the §4.4a counter.
+        // An earlier intent won it. The winner's ITEM_MOVE already reached the
+        // loser, so contention gets a counter, not a corrective.
         xrr_note_possession_contended("ground-pickup", static_cast<u16>(shared_id),
                                       se->s_name.c_str(), u16(-1), se->ID_Parent);
         return;
     }
 
-    // Same guards the world-item identity link uses
-    // (try_link_existing_world_item): item class + section match.
+    // Same guards try_link_existing_world_item uses: item class + section match.
     if (!smart_cast<CSE_ALifeItem*>(se)
         || xr_strcmp(se->s_name.c_str(), sec_buf) != 0)
     {
@@ -693,22 +686,16 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     CSE_ALifeDynamicObject* best = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (!best) return;
 
-    // Colocation. id + class + section can all agree by ACCIDENT, because a
-    // peer always wires its LOCAL id, and its own bootstrap loadout sits on
-    // numbers the host handed to unrelated entities. A same-section collision
-    // reaching the transfer arm below would move an unrelated host world item
-    // into the sender's avatar (4b: the destroy fallback is gone, but the
-    // wrong-item transfer hazard is exactly why this guard must outlive it).
+    // Colocation. id + class + section can all agree by ACCIDENT — a peer wires
+    // its LOCAL id, and its bootstrap loadout sits on numbers the host handed to
+    // unrelated entities — and such a collision reaching the transfer below
+    // would move an unrelated host item into the sender's avatar. A genuine
+    // pickup is always colocated, so the radius only has to reject gross
+    // mismatches, not adjudicate near-ties.
     //
-    // A genuine shared-id pickup is always colocated: the peer is standing on
-    // the item and the host's entity is that same item (4b: the intent leaves
-    // the pickup seam pre-take, so this only ever sees real ground pickups).
-    // The radius is deliberately loose — id, class and section already agree,
-    // so it has to reject gross mismatches, not adjudicate near-ties.
-    //
-    // The live object is asked for unconditionally: m_bOnline is meaningless on
-    // an entity the alife registry never held (the fake missile), and its
-    // o_Position is the throw origin, metres from where the bolt came to rest.
+    // The live object is resolved unconditionally: m_bOnline is meaningless on
+    // an entity alife never held (the fake missile), and its o_Position is the
+    // throw origin, metres from where the bolt came to rest.
     CObject* live = Level().Objects.net_Find(static_cast<u16>(best->ID));
     {
         constexpr float NAMED_ID_MATCH_DIST_SQ = 16.f * 16.f;
@@ -724,33 +711,24 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         }
     }
 
-    // 4b: no sender exclusion — the picker predicted NOTHING (the intent left
-    // SendPickUpEvent before any local take), so the ITEM_MOVE the ownership
-    // seam states, dest-self rewritten (4a), IS its take.
+    // No sender exclusion: the picker predicted nothing, so the ITEM_MOVE the
+    // ownership seam states IS its take.
     //
-    // The transfer runs through GE_OWNERSHIP_TAKE, and Process_event_ownership
-    // validates BOTH ends against live client objects
-    // (is_object_valid_on_svclient, xrServer_process_event_ownership.cpp:43/51)
-    // — an offline item has none, so the take cannot run. That is now a
-    // REFUSAL: the old degrade destroyed the entity to match a local take that
-    // no longer happens, which under routing would delete the item for every
-    // machine. The picker's feel-deny expires and it can simply try again.
-    //
-    // "Has a live client object" is that condition stated directly, which is why
-    // it stands beside m_bOnline: a non-registry entity carries no online flag
-    // to consult, and xrr_transfer_item already resolves its class.
+    // `live` stands beside m_bOnline because it states the real precondition:
+    // Process_event_ownership validates both ends against live client objects
+    // (is_object_valid_on_svclient), and a non-registry entity has no online
+    // flag to consult. Failing it is a REFUSAL, never a destroy — the picker's
+    // feel-deny expires and it retries.
     if (avatar_h != 0 && (best->m_bOnline || live))
     {
         const u16 item_id = static_cast<u16>(best->ID);
         if (xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, nullptr))
         {
-            // The take happens as a reparent, so no engine take callback fires
-            // host-side. Mods that track takes by item id — a spawned-artefact
-            // table, the aged-item GC marking — would keep the id forever and
-            // act on it later. The Lua side owns which trackers hear it, and
-            // deliberately does NOT broadcast a vanilla take contract: every one
-            // of them describes either an NPC or the local player, and this is
-            // neither.
+            // A reparent fires no engine take callback, so id-trackers (the
+            // aged-item GC, spawned-artefact tables) would keep the id forever.
+            // Lua fans this out on xrRazom's own xrr_on_peer_item_take rather
+            // than a vanilla take contract — each of those describes an NPC or
+            // the local player, and this taker is neither.
             lua_pushnumber(L, avatar_h);
             lua_pushnumber(L, item_id);
             if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_take", 2))

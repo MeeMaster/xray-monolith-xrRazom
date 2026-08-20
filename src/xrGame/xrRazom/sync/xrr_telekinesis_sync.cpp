@@ -28,11 +28,9 @@ static xr_hash_map<u16, TeleGrabEntry>  s_host_grabs;
 static xr_hash_map<u16, TelePeerEntry>  s_peer_grabs;
 
 // ── Object resolution ─────────────────────────────────────────────────────
-// Wire ids on TELE_GRAB / TELE_RELEASE are host-canonical.  Use the shared
-// mirror-map resolver so Pass-2 spawned mirrors (host runtime-spawned phys
-// props where host_id != peer_local_id) resolve correctly.  Host-side
-// callers pass their own local ids, which resolve via the direct net_Find
-// branch of xrr_resolve_host_id (identity case).
+// Wire ids on TELE_GRAB / TELE_RELEASE are host-canonical, and a peer's props
+// wear the host's id by adoption — so both roles resolve the same number
+// through the shared mirror-map resolver.
 
 static CPhysicsShellHolder* resolve_psh(u16 id)
 {

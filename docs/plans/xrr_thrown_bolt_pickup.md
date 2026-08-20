@@ -282,7 +282,8 @@ plus stalker trade state written onto a player. Only `release_item_manager` need
 it, and it reads `item:id()` alone. `actor_on_item_take` does not fit either: it
 means the LOCAL player and would credit the host for the peer's pickup. The
 broadcast was replaced by a direct statement to the tracker that depends on it.
-Trade-off: an unknown mod id-tracking via `npc_on_item_take` loses the signal.
+Trade-off at the time: an unknown mod id-tracking via `npc_on_item_take` lost the
+signal — closed in round 3 below.
 `xrr_net_server.script`.
 
 **C. World-item suppression scope — newly reachable, and the one real defect in
@@ -437,6 +438,107 @@ working tree, not build-verified and not in-game verified.**
   missing, or a `JOIN_DIFFICULTY` that has not landed when the throw happens,
   reads as "unlimited" and marks the bolt **non-takeable**, silently undoing this
   whole feature under limited bolts.
+
+## Deferred review findings — round 3
+
+Four items a review of 39d4e7bde / a0b219c48 / 2233aa8dc left open. All four are
+now closed; none is build- or in-game-verified.
+
+- **The peer pickup is announced on a callback of our own.**
+  `xrr_host_on_peer_item_take` no longer calls `release_item_manager.unmark_item`
+  directly — it fires `SendScriptCallback("xrr_on_peer_item_take", avatar_id,
+  item_id)`, declared with `AddScriptCallback` at module load (so a mod's
+  `on_game_start`, which runs before ours, can already register on it), and
+  `xrr_patch_release_item_manager.script` listens for the base-game tracker. That
+  closes B's trade-off for every id-tracking consumer at once instead of one
+  mod at a time. The callback carries **ids, not objects**, deliberately: the
+  taker is a `CXrrPeerAvatar` whose class would mislead anyone who read it, and
+  every vanilla take contract describes either an NPC or the local player.
+  `avatar_id` is kept — it is the taker half of a take event, and an id lets a
+  consumer that wants the avatar resolve it knowing what it is.
+
+- **`xrr_wire_id_from_local` deleted, `xrr_resolve_host_id` kept.** The former was
+  `return local_id;` — indirection with nothing behind it; its three call sites
+  (destroyable, heli, physics-impulse) now write the id, and the physics one's
+  `is_host() ? id : translate(id)` ternary collapsed with it. The latter keeps its
+  name: it carries the `g_pGameLevel` guard and gives the wire-id == local-id
+  equality one place to be stated if anything ever breaks it. Every comment that
+  described a translation — five of them, plus the two include lines — now
+  describes adoption.
+
+- **The drain's Phase-1 `xrr_suppress_world_item` deleted.** Verified inert
+  before removal, on both halves of the claim. Phase 1 (`entity_id == 0`) is
+  peer-only: of the four enqueue sites, `handle_player_grenade_throw`'s host arm
+  pre-fills `entity_id`, its self-relay arm and `apply_grenade_throw` sit under
+  `!is_host()`, and `GRENADE_THROW` needs a `CAI_Stalker` mirror the host has
+  none of (its avatars are `CActor`-derived and fail the cast). And every reader
+  of the list is host-gated: all eight `xrr_is_world_item_suppressed` call sites
+  are behind `is_host()` — including `drain_pending_creations`, whose queue only
+  `xrr_on_item_created_in_parent` (host-gated) fills — while
+  `pop_world_item_exclude` skips `sender_conn == 0` entries, which is what the
+  deleted call wrote. `xrr_world_items.h` left the file with it.
+
+- **The mid-throw id free is safe** — confirmed by reading, not by running.
+  `psNET_direct_connect` does make `Server->OnMessage` run inline, so
+  `entity_Destroy` → `vfFreeID` frees the fake missile's id before
+  `CBolt::Throw` reaches `spawn_fake_missile()`. Three independent reasons it
+  does not matter: (1) a peer's fresh mint goes through `xrr_lease_draw()` in
+  `PerformIDgen` and never reaches the generator; (2) `vfFreeID` stamps the freed
+  id's 256-id block with the current time and `tfGetID` picks the block with the
+  *oldest* stamp, so a just-freed block is the last candidate, not the first —
+  reuse needs the other 255 blocks exhausted; (3) even on a collision,
+  `Process_event_destroy` has already pushed REJECT+DESTROY into
+  `IPureClient::net_Queue` before `Process_spawn` pushes the SPAWN, and that
+  queue is FIFO. The reasoning is recorded at the destroy site in `Missile.cpp`.
+
+### Round-3 verification — session 17:25–17:28, 2026-08-20
+
+Two-machine vanilla run (host `Anomaly xrRazom Host`, peer default root), both
+installs on the same exe (17:24:51), both logs one clean session each.
+
+| Checked | Result |
+|---|---|
+| `xrr_patch_release_item_manager` install line | present, host 17:25:32 + peer 17:25:56 |
+| `![axr_main …]` callback complaints | 0 on both — the intercept existed before the register |
+| `xrr_host_on_peer_item_take missing` | 0, against 4 host-side transfers |
+| peer bolt pickups | 3/3 transferred; 0 `names nothing`, 0 CONTENDED, 0 adopt failures |
+| `[grenade] LINK` | 0 |
+| duplicate ground copy on the peer | none — exactly one `[LSS] Spawning object [boltN]` per id |
+
+All three bolts were **peer** throws (peer destroys its own fake — 29942 / 29941 /
+29940, parented to bolt 21512 — then both machines spawn the host's twin at the
+same id: 1116, 1384, 1650). Every pickup landed inside the 2 s suppression window
+(~110–400 ms in) and applied its `ITEM_MOVE`, which re-exercises the bolt-8077
+class from fix C.
+
+Unproven and unprovable from a log: that `unmark_item` actually dropped the id.
+It is silent, and its effect is 4–12 game-hours out. What the run shows is that
+the callback chain reaches the handler.
+
+**Grenades — four throws, both directions, all through drain Phase 1.** The
+throw path logs nothing on success, so it reads only through entity lifecycles:
+
+| | held | flying | host mint | peer spawn |
+|---|---|---|---|---|
+| host throw | 1970 | 3174 | 17:27:07.576 | 17:27:08.033 |
+| host throw | 1994 | 3175 | 17:27:12.066 | 17:27:12.620 |
+| peer throw | 1971 | 4143 | 17:27:31.151 | 17:27:31.366 |
+| peer throw | 1995 | 4405 | 17:27:35.961 | 17:27:36.198 |
+
+A host throw stays vanilla-local but relays `PLAYER_GRENADE_THROW` to peers, so
+the receiving side runs `apply_grenade_throw` → Phase 1 exactly like a peer
+throw does; the two peer throws additionally show the originator destroying its
+own fake first (29932 under 1971, 29931 under 1995). So the deleted suppression
+call sat in a path all four crossed. Each flying entity spawned **once per
+machine at the same id** — the lootable duplicate never appeared — and **none of
+the four drew an `ItemRemove`**, which is round 2's "a detonating grenade must
+not emit `ITEM_REMOVE`" holding; the contrast case is visible in the same log,
+where inventory grenades 1970 and 1994 do get `releasing the mirror copy`.
+
+**Still owed:** zero adopt failures this run, so Phase 1's fresh-id grenade
+fallback and the kinematic-seeding gate that guards it are still untaken. No
+host-thrown *bolt* was picked up by the peer (the H1 non-alife class), no
+`bolt_bullet`, and no remote-peer throw-feel check at real RTT.
 
 ## Verification status
 

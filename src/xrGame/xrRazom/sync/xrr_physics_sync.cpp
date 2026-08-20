@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_physics_sync.h"
-#include "xrr_mirror_map.h"       // xrr_resolve_host_id / xrr_wire_id_from_local
+#include "xrr_mirror_map.h"       // xrr_resolve_host_id
 #include "xrr_telekinesis_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "xrr_world_items.h"
@@ -179,8 +179,6 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
     return true;
 }
 
-// Thin shim — the actual resolve lives in xrr_mirror_map.cpp so destroyable_sync,
-// telekinesis_sync, and physics_sync share one canonical implementation.
 static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
 
 // Per-tick scaffolds for on_host_tick, file-scope so their capacity survives
@@ -1189,13 +1187,8 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     mgr->phys_broadcast().mark_interesting(target_id);
 
-    // Peer must translate its local id into host's wire id space.
-    const u16 wire_id = mgr->is_host()
-        ? target_id
-        : xrr_wire_id_from_local(target_id);
-
     XrrWriter w;
-    w.w_u16(wire_id);
+    w.w_u16(target_id);   // host-canonical by adoption, both roles
     w.w_f32(hit_pos.x); w.w_f32(hit_pos.y); w.w_f32(hit_pos.z);
     w.w_f32(dir.x);     w.w_f32(dir.y);     w.w_f32(dir.z);
     w.w_f32(impulse);

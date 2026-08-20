@@ -10,7 +10,7 @@
 #include "Hit.h"
 #include "GameObject.h"
 #include "xrr_physics_sync.h"
-#include "xrr_mirror_map.h"  // xrr_wire_id_from_local / xrr_resolve_host_id
+#include "xrr_mirror_map.h"  // xrr_resolve_host_id
 
 // ── Destroyed-object tracking ───────────────────────────────────────────────
 
@@ -34,18 +34,15 @@ bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
 
-    // From here on the hit is "handled" — the caller suppresses its local
-    // damage path unconditionally in a peer session (exactly what the old
-    // inline call-site guards did), even when the forward below is dropped.
+    // From here on the hit is "handled": the caller suppresses its local damage
+    // path in a peer session even when the forward below is dropped.
     if (!g_pGameLevel) return true;
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return true;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    // Translate peer-local id into host's wire id space — for mirror props
-    // (host_id != local_id) host's net_Find would otherwise miss the target.
-    w.w_u16(xrr_wire_id_from_local(target_id));
+    w.w_u16(target_id);   // host-canonical by adoption
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);
@@ -157,8 +154,6 @@ void xrr_handle_destroyable_destroy(XrrReader& rd)
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
 
-    // Shared resolver: identity net_Find, plus the grenade link —
-    // map translation for host-runtime-spawned mirrors.
     CObject* obj = xrr_resolve_host_id(object_id);
     if (!obj) return;
 
