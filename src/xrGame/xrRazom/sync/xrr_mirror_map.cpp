@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_mirror_map.h"
-#include "xrr_grenade_link.h"            // the one surviving by-design translation
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -13,20 +12,17 @@
 #include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
 #include "../../xrEngine/xr_object_list.h"
 
-// ── XRR_DIAG — TEMPORARY (Stage 3, box-2011 CTD) ────────────────────────────
-// See xrr_mirror_map.h. Ids the peer released this world-entry, with the time
-// and whether the client object was still live (an ONLINE release frees the id
-// server-side NOW and destroys the client object a frame later — so the adopt
-// probe below can succeed on an id whose destroy is still in flight).
+// ── XRR_DIAG — TEMPORARY ────────────────────────────────────────────────────
+// Ids the peer released this world entry. An ONLINE release frees the id
+// server-side NOW and destroys the client object a frame later, so the adopt
+// probe can succeed on an id whose destroy is still in flight.
 namespace {
     struct DiagReleased { u32 when_ms; bool was_online; };
     xr_map<u16, DiagReleased> s_diag_released;
 
-    // The tap is armed from xrr_release_entity itself, so it covers bulk release
-    // paths (container surplus loop, NPC-inventory clear, delta release) where an
-    // uncapped report would scale with the operation and stall the peer — so the
-    // report is hard-capped per world entry; the remainder is counted, never
-    // printed.
+    // The tap sits in xrr_release_entity, so it also sees bulk paths (container
+    // surplus, NPC-inventory clear) where an uncapped report would scale with
+    // the operation and stall the peer. The remainder is counted, never printed.
     constexpr u32 ADOPT_OVER_RELEASED_MAX_LINES = 4;
     u32 s_aor_logged = 0;
     u32 s_aor_total  = 0;
@@ -49,11 +45,9 @@ void xrr_diag_clear_released_ids()
 }
 
 // ── Divergence alarm ─────────────────────────────────────────────────────────
-// Adopt fallbacks per world entry. After the [spawn]-children sweep the
-// steady state is zero-to-a-handful; a burst means the identical-build
-// precondition broke (mod / all.spawn mismatch, or an allocation-order
-// change) — which otherwise looks exactly like a healthy session, just with
-// every identity silently degraded to an identity-less local mint.
+// Steady state is zero-to-a-handful fallbacks per world entry. A burst means
+// the identical-build precondition broke, which otherwise looks exactly like a
+// healthy session — just with every identity silently degraded.
 namespace
 {
     u32  s_fallbacks_this_entry = 0;
@@ -90,31 +84,26 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
     {
         note_adopt_fallback();
-        // §3.4 fallback, loud by design: measures how often shared identity cannot
-        // be established (pickup leak, release gaps). The fresh mint is recorded
-        // nowhere else — the entity is present and visible but identity-less, and
-        // this line is the only trace of it. Diagnose the occupant: an alife
-        // entity (section + spawn id tell which class of squatter), or a bare
-        // generator reservation with no entity (lease pool / free-list oddity) —
-        // the two need different fixes.
+        // Loud by design: the fresh mint is recorded nowhere else, so the entity
+        // ends up present and visible but identity-less and this is its only
+        // trace. An alife occupant and a bare generator reservation need
+        // different fixes, hence the two arms.
+        //
         // xrr_server_entity, not the alife registry: a non-alife occupant (the
-        // engine NPC bolt class) would otherwise misreport as "reserved, NO entity".
+        // engine NPC bolt class) would misreport as "reserved, NO entity".
         CSE_Abstract* occ = xrr_server_entity(static_cast<u16>(host_id));
         if (occ)
-            // parent is the discriminator when spawn_id is -1: it says WHICH
-            // world-creation path minted the squatter (a level object's [spawn]
-            // custom data vs a creature's loadout), which is what decides where
-            // the suppressing guard belongs.
+            // parent discriminates when spawn_id is -1 — it names which
+            // world-creation path minted the squatter, which is what decides
+            // where the suppressing guard belongs.
             Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — occupant %s spawn_id=%d parent=%u — minting identity-less",
                 host_id, what ? what : "?", occ->s_name.c_str(),
                 occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
                 u32(occ->ID_Parent));
         else
-            // Pool membership is the discriminator for a bare reservation:
-            // IN-POOL means the host handed us this id in the current lease
-            // (it freed the entity that used to hold it and re-leased the
-            // number, yet some channel still names it); NOT-pool means
-            // mid-destroy or a foreign reservation.
+            // IN-POOL means the host re-leased this number to us yet some
+            // channel still names it; NOT-pool means mid-destroy or a foreign
+            // reservation.
             Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (%s) — minting identity-less",
                 host_id, what ? what : "?",
                 xrr::idspace::peer_pool_holds(static_cast<u16>(host_id))
@@ -122,9 +111,9 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
         return u16(-1);
     }
 
-    // XRR_DIAG: adopting an id the peer released moments ago is the crash class
-    // behind the Stage 3 box-2011 CTD, and it is the ordering constraint every
-    // reconcile's spawn-before-destroy pass depends on. Kept as a live detector.
+    // XRR_DIAG: adopting an id the peer released moments ago is a crash class,
+    // and the ordering constraint every reconcile's spawn-before-destroy pass
+    // depends on. Kept as a live detector.
     {
         auto it = s_diag_released.find(static_cast<u16>(host_id));
         if (it != s_diag_released.end())
@@ -133,9 +122,8 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
             if (s_aor_logged < ADOPT_OVER_RELEASED_MAX_LINES)
             {
                 ++s_aor_logged;
-                // `(%s)` is the INCOMING item's section — whatever this caller
-                // passed — never the occupant's. The occupant is gone by
-                // definition: that is what "released" means here.
+                // `(%s)` is the INCOMING section, never the occupant's — the
+                // occupant is gone by definition of "released".
                 Msg("![xrRazom][diag] ADOPT-OVER-RELEASED id=%u (%s) — released %u ms ago, "
                     "was_online=%d (#%u this world entry)", host_id, what ? what : "?",
                     Device.dwTimeGlobal - it->second.when_ms,
@@ -155,23 +143,9 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
 }
 
 // ── ID resolution ────────────────────────────────────────────────────────
-//
-// Both are identity. Link-before-identity, not the reverse: an originator's
-// in-flight grenade is the peer's OWN entity at its OWN id, so the host's id
-// for it can name an unrelated local object. Every other class is identity by
-// construction — the host id is adopted at mint.
 
 CObject* xrr_resolve_host_id(u16 host_id)
 {
     if (!g_pGameLevel) return nullptr;
-    const u16 linked = xrr_grenade_link_to_local(host_id);
-    if (linked != u16(-1))
-        return Level().Objects.net_Find(linked);
     return Level().Objects.net_Find(host_id);
-}
-
-u16 xrr_wire_id_from_local(u16 local_id)
-{
-    const u16 linked = xrr_grenade_link_to_host(local_id);
-    return (linked != u16(-1)) ? linked : local_id;
 }

@@ -244,9 +244,6 @@
     <ClCompile Include="sync\xrr_grenade_send.cpp">
       <Filter>sync</Filter>
     </ClCompile>
-    <ClCompile Include="sync\xrr_grenade_link.cpp">
-      <Filter>sync</Filter>
-    </ClCompile>
     <ClCompile Include="sync\xrr_join_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -380,9 +377,6 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_mirror_map.h">
-      <Filter>sync</Filter>
-    </ClInclude>
-    <ClInclude Include="sync\xrr_grenade_link.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_objects.h">

@@ -213,7 +213,7 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit)
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u16(xrr_wire_id_from_local(id));          // local → host wire id (identity for static)
+    w.w_u16(id);                                  // host-canonical by adoption
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);

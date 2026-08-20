@@ -68,6 +68,17 @@ struct PeerPlayerData
     u8         disguise_spike{ 0 };
     bool       disguise_input_seen{ false };
 
+    // Runtime-only PEER_PROGRESS_DELTA baseline: the proxy's rank/rep at the
+    // last host→peer delta forward (or last PEER_PROGRESS write). The engine
+    // cascades land per-hit ATTACK rep and per-kill (deferred to the victim's
+    // next update tick) KILL rank/rep on the PROXY — the peer can't run any of
+    // it locally — so the host periodically forwards proxy_now − base.
+    // NOT serialized; invalid until re-seeded each proxy incarnation
+    // (spawn_peer_proxy) so a restored rank can't diff against a stale base.
+    s32        fwd_rank_base{ 0 };
+    s32        fwd_rep_base{ 0 };
+    bool       fwd_base_valid{ false };
+
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;
     xr_string  armor_section;

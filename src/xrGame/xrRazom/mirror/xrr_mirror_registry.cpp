@@ -640,7 +640,10 @@ static CrowVerdict crow_classify(const Fvector& pos, const XrrNetManager::PeerVi
 }
 
 namespace {
-    std::unordered_set<u16> s_crow_set;
+    // Sorted membership vector (plan 81 W8). Rebuilt every frame; xr_vector keeps
+    // its capacity across clear(), so steady-state rebuilds are allocation-free —
+    // the old unordered_set paid a node allocation per insert per frame.
+    xr_vector<u16> s_crow_set;
 }
 
 void xrr_crow_set_clear()
@@ -668,7 +671,7 @@ void xrr_crow_set_rebuild()
     // dummy whenever peers existed. Keeps proxy locomotion + prop contact
     // physics full-rate; their held weapons crow through owner-id membership.
     for (u32 hid : mgr->player_dummy_host_ids())
-        s_crow_set.insert(static_cast<u16>(hid));
+        s_crow_set.push_back(static_cast<u16>(hid));
     const u32 n_dummy = static_cast<u32>(s_crow_set.size());  // every member so far is a dummy
 
     u32 n_core = 0, n_wedge = 0, n_scope = 0;   // per-tier crow counts
@@ -678,7 +681,10 @@ void xrr_crow_set_rebuild()
     for (const auto& kv : mgr->ai_broadcast().alive_npcs())
     {
         const u16 id = static_cast<u16>(kv.first);
-        if (s_crow_set.count(id)) continue;
+        // Dedup vs the dummy prefix only — each alive-NPC id is visited once, so
+        // the NPC loop itself cannot produce duplicates.
+        if (std::find(s_crow_set.begin(), s_crow_set.begin() + n_dummy, id)
+            != s_crow_set.begin() + n_dummy) continue;
         CObject* obj = Level().Objects.net_Find(id);
         if (!obj) continue;
         const Fvector pos = obj->Position();
@@ -687,6 +693,8 @@ void xrr_crow_set_rebuild()
         // the HOST's own stock rules crow this NPC? camera < 30 m, or host-rendered
         // within 60 m (CROW_RADIUS / CROW_RADIUS2, xr_object.cpp). Lets us read the
         // co-op crow load against what vanilla-solo force-crows from the host view.
+        // Diagnostics only → runs only while the perf probe collects it (W8).
+        if (g_xrr_perf_probe)
         {
             const float cam_sq = Device.vCameraPosition.distance_to_sqr(pos);
             if (cam_sq < 30.f * 30.f
@@ -700,13 +708,14 @@ void xrr_crow_set_rebuild()
             const CrowVerdict cv = crow_classify(pos, pv[i]);
             if (cv == CrowVerdict::None) continue;
 
-            s_crow_set.insert(id);
+            s_crow_set.push_back(id);
             if      (cv == CrowVerdict::Core)  ++n_core;
             else if (cv == CrowVerdict::Scope) ++n_scope;
             else                               ++n_wedge;
             break;
         }
     }
+    std::sort(s_crow_set.begin(), s_crow_set.end());   // for the binary_search lookup
 
     XrrPerfStats& st = xrr_stats();
     st.crow_forced = static_cast<u32>(s_crow_set.size());
@@ -721,7 +730,8 @@ void xrr_crow_set_rebuild()
 
 bool xrr_peer_wants_crow_id(u16 id)
 {
-    return !s_crow_set.empty() && s_crow_set.count(id) != 0;
+    return !s_crow_set.empty()
+        && std::binary_search(s_crow_set.begin(), s_crow_set.end(), id);
 }
 
 void xrr_stat_sched_bubble_hit()

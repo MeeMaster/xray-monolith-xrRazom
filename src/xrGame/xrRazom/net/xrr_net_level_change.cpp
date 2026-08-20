@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_rpc_monster_ability.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_id_space.h"   // peer_capture_frontier (pre-gear capture)
@@ -311,6 +312,11 @@ void XrrNetManager::on_level_objects_removed()
     // rather than in clear_level_sync_state so quit-to-menu and save-load are
     // covered too.
     XrrZoneStateSync::reset();
+    // Peer monster-ability FX: raw CParticlesObject* and in-flight gravi waves
+    // keyed to the world that just died. Cleared here rather than in
+    // end_session so a level transition — which keeps the session alive — is
+    // covered too; a surviving timed particle is a dangling free next tick.
+    xrr_cleanup_monster_ability_effects();
     if (mirrors || dummies)
         Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
             (u32)mirrors, (u32)dummies);

@@ -13,7 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 77;
+static constexpr u8 XRR_PROTOCOL_VERSION = 79;   // 79: the thrower no longer mints
+                                                 // its own missile (PLAYER_GRENADE_LINK
+                                                 // retired); a stale peer would keep
+                                                 // its local launch and double-throw
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag
@@ -155,7 +158,11 @@ static bool xrr_read_config_manifest(XrrReader& rd, xr_vector<XrrCfgFileEntry>& 
     // Sanity bound — a config tree has a few thousand files, not millions.
     if (!rd.good() || count > 65535)
         return false;
-    out.reserve(count);
+    // Bound the reserve by what the payload could actually encode (≥6 B per
+    // entry: u16 name length + u32 crc) — `count` alone is wire-controlled and
+    // this parses pre-auth, so it must not commit a large allocation on its own.
+    const u32 plausible = static_cast<u32>(rd.remaining() / 6);
+    out.reserve(count < plausible ? count : plausible);
     for (u32 i = 0; i < count; ++i)
     {
         XrrStrView name = rd.r_str();

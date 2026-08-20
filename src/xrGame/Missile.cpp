@@ -592,11 +592,9 @@ void CMissile::OnMotionMark(u32 state, const motion_marks& M)
 
 void CMissile::Throw()
 {
-	// xrRazom: peer player proxies are mirror NPCs. They run through eThrow only
-	// to drive the stalker torso throw animation — the actual grenade was already
-	// spawned by the receiver via PLAYER_GRENADE_THROW. Skip launch entirely so
-	// no fake missile is spawned, no GE_OWNERSHIP_REJECT fires, no second grenade
-	// flies. The animation pipeline still advances through OnAnimationEnd.
+	// xrRazom: a mirror/avatar puppet runs eThrow only to drive the torso
+	// animation — its grenade already arrived via PLAYER_GRENADE_THROW. Skipping
+	// the launch costs nothing: OnAnimationEnd still advances the state machine.
 	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
 		return;
 
@@ -611,11 +609,9 @@ void CMissile::Throw()
 	//.	m_fake_missile->m_throw				= true;
 	//.	Msg("fm %d",m_fake_missile->ID());
 
-	// xrRazom: hook NPC grenade throws here — H_Parent() is the stalker at this point
-	// (after setup_throw_params so throw_target() and update_throw_params() are computed).
-	// Must NOT use activate_physic_shell(): by then H_Parent is null (GE_OWNERSHIP_REJECT).
-	// m_fake_missile->ID() is the flying CGrenade entity host's ODE will simulate —
-	// peers register it in xrr_mirror_map so PHYS_STATE_BULK / TELE_GRAB land correctly.
+	// xrRazom: NPC throws relay from here, not activate_physic_shell() — by then
+	// GE_OWNERSHIP_REJECT has nulled H_Parent, and this point is already past
+	// setup_throw_params, so the trajectory is computed.
 	const bool parent_is_actor = smart_cast<CActor*>(H_Parent()) != nullptr;
 	if (!parent_is_actor && m_fake_missile)
 		xrr_send_grenade_throw(H_Parent()->ID(), m_fake_missile->ID(), cNameSect().c_str());
@@ -627,9 +623,8 @@ void CMissile::Throw()
 	else
 		m_fake_missile->m_fThrowForce = inventory_owner->missile_throw_force();
 
-	// xrRazom: actor (player) throw — broadcast origin + velocity matching the
-	// math activate_physic_shell uses on m_fake_missile so the mirror grenade
-	// follows the same arc as the local one.
+	// xrRazom: actor throw — the origin/velocity below repeat what
+	// activate_physic_shell computes, so every machine flies the same arc.
 	if (parent_is_actor)
 	{
 		Fvector vel;
@@ -650,6 +645,26 @@ void CMissile::Throw()
 		xrr_send_player_grenade_throw(cNameSect().c_str(), grenade_id,
 			origin.x, origin.y, origin.z,
 			vel.x, vel.y, vel.z);
+
+		// xrRazom: one minter, as vanilla MP had it — the host spawns the
+		// authoritative twin off the message just sent and relays it back, so
+		// launching this fake too would fly two missiles under two ids. Destroy
+		// it and ride the relay like any other receiving peer.
+		//
+		// Not nulled: CGrenade::Throw dereferences it right after this returns.
+		// The server rejects the child before destroying it, so the round-tripped
+		// GE_OWNERSHIP_REJECT nulls it exactly as a vanilla throw does.
+		//
+		// The destroy runs inline under psNET_direct_connect, freeing the id
+		// before spawn_fake_missile mints the next. It cannot collide: a peer's
+		// fresh mints come from the leased pool, and REJECT+DESTROY precede the
+		// new SPAWN in the client's FIFO regardless.
+		if (m_fake_missile && xrr_session_active() && !xrr_is_host())
+		{
+			m_fake_missile->DestroyObject();
+			m_fThrowForce = m_fMinForce;
+			return;
+		}
 	}
 
 	m_fThrowForce = m_fMinForce;

@@ -49,6 +49,19 @@ static const char* XRR_TRACE_NPC_NAME = "";
 // Monster locomotion trace — set true to log monster broadcast/apply data.
 static const bool XRR_TRACE_MONSTER_LOCO = false;
 
+// Per-tick scaffolds for on_host_tick, file-scope so their capacity — including
+// each PeerTx writer's buffer — survives across ticks instead of reallocating at
+// up to 60 Hz. Rebuilt from scratch every tick; reset() releases them.
+namespace
+{
+    struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
+    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
+                      u32 due_mask; u32 geom_mask; };
+}
+static xr_vector<PeerTx>   s_tick_tx;
+static xr_vector<NpcEntry> s_tick_eligible;
+static xr_vector<u32>      s_tick_to_prune;
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 static const u32  HEARTBEAT_TICKS = 150;  // force full re-send every ~2 s at 75 fps host
@@ -75,14 +88,16 @@ static u8 derive_velocity_tier(float v)
 
 static_assert(eAnimCount < 255, "EMotionAnim must fit in u8");
 
-static u8 derive_flags_stalker(CAI_Stalker* s)
+// `w` is the active weapon (or null) and `vel` the actual velocity, both resolved
+// once by extract_stalker_state and shared with it.
+static u8 derive_flags_stalker(CAI_Stalker* s, CWeapon* w, float vel)
 {
     u8 flags = 0;
 
     // Strapped bit: computed first and preserved across the scripted short-circuit.
     // Peer needs this even for scripted NPCs so the torso animation selector picks
     // no_object_animation (weapon on back + idle gestures) vs weapon_animation.
-    if (auto* w = smart_cast<CWeapon*>(s->inventory().ActiveItem()))
+    if (w)
     {
         if (w->strapped_mode())
             flags |= FLAG_STRAPPED;
@@ -111,11 +126,7 @@ static u8 derive_flags_stalker(CAI_Stalker* s)
         case MonsterSpace::eMentalStatePanic:  flags |= FLAG_MENTAL_HI; break;
         default: break; // eMentalStateFree → 00
     }
-    float v = 0.f;
-    if (auto* phys = s->character_physics_support())
-        if (auto* mc = phys->movement())
-            v = mc->GetVelocityActual();
-    u8 tier = derive_velocity_tier(v);
+    u8 tier = derive_velocity_tier(vel);
     if (tier == 2) flags |= FLAG_RUN;
     if (tier == 3) flags |= FLAG_SPRINT;
     return flags;
@@ -296,31 +307,38 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
                                   AiSentState& sent)
 {
     out.scripted = s->bfScriptAnimation() || s->animation_movement_controlled();
-    out.flags    = derive_flags_stalker(s);
-    out.slot     = derive_slot_stalker(s);
+
+    PIItem   aw = s->inventory().ActiveItem();
+    CWeapon* w  = smart_cast<CWeapon*>(aw);
+
+    // Velocity, read once and shared with derive_flags_stalker. Its gate is the
+    // wider of the two consumers' (flags needs it unless script-animated; the
+    // wire field additionally suppresses on animation_movement_controlled).
+    float vel = 0.f;
+    if (!s->bfScriptAnimation())
+        if (auto* phys = s->character_physics_support())
+            if (auto* mc = phys->movement())
+                vel = mc->GetVelocityActual();
+
+    out.flags = derive_flags_stalker(s, w, vel);
+    out.slot  = derive_slot_stalker(s);
 
     // Weapon section for delta detection
-    PIItem aw = s->inventory().ActiveItem();
     out.weapon_section = aw ? aw->object().cNameSect().c_str() : "";
 
     // Weapon state machine
-    if (CWeapon* w = smart_cast<CWeapon*>(aw))
+    if (w)
     {
         out.weapon_state    = static_cast<u8>(w->GetState() & 0xFF);
         out.weapon_substate = static_cast<u8>(w->GetReloadState() & 0xFF);
     }
 
-    // Planner state (suppressed for scripted NPCs)
-    if (!out.scripted)
-        out.planner_state = static_cast<u8>(
-            s->CObjectHandler::planner().current_action_state_id() & 0xFF);
-
-    // Velocity (suppressed for scripted NPCs)
+    // Planner state + velocity (suppressed for scripted NPCs)
     if (!out.scripted)
     {
-        if (auto* phys = s->character_physics_support())
-            if (auto* mc = phys->movement())
-                out.velocity = mc->GetVelocityActual();
+        out.planner_state = static_cast<u8>(
+            s->CObjectHandler::planner().current_action_state_id() & 0xFF);
+        out.velocity = vel;
     }
 
     // Head-torch on/off. NPCs carry no default torch — sr_light creates+switches
@@ -459,11 +477,15 @@ void XrrAiBroadcast::reset()
     m_peer_sent.clear();
     m_alive_npcs.clear();
     m_pending_shots.clear();
+    m_edge_buf.buf.clear();
+    m_edge_count = 0;
     m_alive_npcs_seeded = false;
     m_tick  = 0;
     m_accum = 0;
-    m_npc_count = 0;
     m_cursor = 0;
+    s_tick_tx.clear();
+    s_tick_eligible.clear();
+    s_tick_to_prune.clear();
 }
 
 // Classify one object into `nc`, once per entity lifetime. nc.obj records the
@@ -551,6 +573,42 @@ void XrrAiBroadcast::flush_npc_shots(XrrNetManager* mgr)
     }
     mgr->send_rpc_all(XrrMsgType::NPC_SHOTS, w.buf);
     m_pending_shots.clear();
+}
+
+// ── NPC_EDGE_BATCH (audit item 11) ───────────────────────────────────────────
+// Coalesces a tick's worth of MONSTER_CONTROL_EDGE / STALKER_PLANNER_EDGE /
+// ALIFE_NPC_WEAPON_CHANGE sends into one reliable message, same shape as the
+// NPC_SHOTS coalescing above.
+
+void XrrAiBroadcast::queue_edge(XrrMsgType inner, const xr_vector<u8>& payload)
+{
+    // Pre-flush (not post-append) so a tick that would overflow the cap still
+    // ships the earlier entries in order, then starts a fresh buffer for this
+    // one — flush never has to split a single entry across two sends.
+    if (m_edge_count == 0xFFFF || m_edge_buf.buf.size() + 3 + payload.size() > 32 * 1024)
+        flush_edges(XrrNetManager::get());
+
+    if (m_edge_buf.buf.empty())
+        m_edge_buf.w_u16(0);   // entry-count placeholder, patched in flush_edges
+
+    m_edge_buf.w_u8(static_cast<u8>(inner));
+    m_edge_buf.w_u16(static_cast<u16>(payload.size()));
+    m_edge_buf.w_raw(payload.data(), static_cast<u16>(payload.size()));
+    ++m_edge_count;
+}
+
+void XrrAiBroadcast::flush_edges(XrrNetManager* mgr)
+{
+    if (m_edge_count == 0) return;
+    if (!mgr) return;  // reset() clears the accumulator on session teardown
+
+    VERIFY(m_edge_buf.buf.size() >= 2);            // queue_edge writes the placeholder first
+    m_edge_buf.buf[0] = u8(m_edge_count);          // patch the placeholder
+    m_edge_buf.buf[1] = u8(m_edge_count >> 8);
+    mgr->send_rpc_all(XrrMsgType::NPC_EDGE_BATCH, m_edge_buf.buf);
+
+    m_edge_buf.buf.clear();   // capacity survives — the next tick reuses it
+    m_edge_count = 0;
 }
 
 // Engine bridge: per-shell hook from CWeaponMagazined::OnShot. Routes one shell to
@@ -754,7 +812,8 @@ static void update_cache(PeerSentState& prev, const AiEntityState& cur, u32 tick
     prev.invulnerable   = cur.invulnerable ? 1u : 0u;
     prev.torch_on       = cur.torch_on ? 1u : 0u;
     prev.aim_target_host_id = cur.aim_target_host_id;
-    prev.last_sent_tick = tick;
+    prev.last_sent_tick    = tick;
+    prev.last_checked_tick = tick;
 }
 
 // ── Main entity write ─────────────────────────────────────────────────────────
@@ -765,8 +824,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 {
     // Entity-global baseline (edges / torch cache / weapon-change). Fetched
     // BEFORE extraction because extract_stalker_state reads/writes the torch
-    // cache on it. is_new_entity must be sampled before the operator[] insert.
-    const bool is_new_entity = (m_sent.find(host_id) == m_sent.end());
+    // cache on it.
     AiSentState& prev = m_sent[host_id];
 
     // ── Extract current state — the EXPENSIVE pass, done ONCE per entity per tick.
@@ -775,6 +833,8 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     cur.invulnerable = mon->invulnerable() != 0;
     cur.pos          = mon->Position();
 
+    CBaseMonster* bm = is_stalker ? nullptr : smart_cast<CBaseMonster*>(mon);
+
     if (is_stalker)
     {
         CAI_Stalker* s = static_cast<CAI_Stalker*>(mon);
@@ -782,7 +842,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     }
     else
     {
-        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         if (bm)
             extract_monster_state(bm, cur);
 
@@ -838,7 +897,6 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     // is no longer entity-global).
     if (!is_stalker)
     {
-        CBaseMonster* bm = smart_cast<CBaseMonster*>(mon);
         const u8 act_now  = bm ? bm->xrr_action : u8(0);
         const u8 act_prev = prev.last_xrr_action;
 
@@ -898,7 +956,7 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
             XrrWriter pw;
             pw.w_u16(static_cast<u16>(host_id));
             pw.w_u8(cur.planner_state);
-            XrrNetManager::get()->send_rpc_all(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
+            queue_edge(XrrMsgType::STALKER_PLANNER_EDGE, pw.buf);
         }
         prev.planner_state = cur.planner_state;
     }
@@ -906,9 +964,17 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
     if (is_stalker)
     {
         // Weapon-change (reliable, all peers) — once per extracted stalker.
-        if (is_new_entity)
-            prev.last_weapon_section = cur.weapon_section;
-        else if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
+        // The baseline starts empty, so a stalker's FIRST extraction ships the
+        // weapon it is holding instead of adopting it silently. That first send
+        // is the only thing that arms a mirror for an NPC which comes online
+        // beside a peer: xrr_broadcast_entity_online samples ActiveItem() during
+        // net_Spawn, before the engine has drawn anything, so its weap_sec is
+        // empty and the spawn-time ensure_weapon is skipped. Adopting left such
+        // a mirror empty-handed until the host NPC happened to switch weapons.
+        // Redundant when the spawn entry did carry one — ensure_weapon no-ops on
+        // a weapon already desired and active. An NPC holding nothing extracts
+        // "", matches the baseline, and still sends nothing.
+        if (xr_strcmp(cur.weapon_section, prev.last_weapon_section.c_str()) != 0)
         {
             mgr->send_npc_weapon_change(host_id, cur.weapon_section, cur.slot);
             prev.last_weapon_section = cur.weapon_section;
@@ -921,9 +987,16 @@ void XrrAiBroadcast::extract_and_dispatch_global(XrrNetManager* mgr, u32 host_id
 
 // ── Tick rate selection ───────────────────────────────────────────────────────
 
-u32 XrrAiBroadcast::target_period_ms(u32 npc_count, u32 peer_count) const
+u32 XrrAiBroadcast::target_period_ms(u32 registry_size, u32 peer_count) const
 {
-    u32 load = npc_count * peer_count;
+    // Load is the size of the registry the sweep walks — not the due set, and not
+    // the post-filter live count. The period gates the WHOLE tick, and its
+    // dominant cost is Phase A.5: an uncapped O(entries x peers) net_Find +
+    // relevance pass that pays for every entry it visits, including the ones it
+    // then filters out (offline, dead, proxy). Metering on any narrower set reads
+    // a dense map as idle and pins the period at 16 ms, running that sweep ~4x
+    // more often on exactly the crowd the throttle exists to protect.
+    u32 load = registry_size * peer_count;
     if (load > 600) return 66;  // ~15 Hz — extreme load
     if (load > 300) return 33;  // ~30 Hz — heavy load
     return 16;                  // ~60 Hz cap — NEAR band ceiling, independent of host FPS
@@ -950,7 +1023,10 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 
     m_accum += dt_ms;
-    const u32 period = target_period_ms(m_npc_count, peer_count);
+    // Registry size read live, not a prior-tick snapshot: it is maintained by the
+    // spawn/despawn hooks, so it already names what this tick's sweep will walk.
+    const u32 period =
+        target_period_ms(static_cast<u32>(m_alive_npcs.size()), peer_count);
     if (m_accum < period) return;
     m_accum -= period;
     ++m_tick;
@@ -965,9 +1041,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // transmission relevance is per receiving peer, and the host never receives
     // this stream. fwd is the proxy body facing flattened to XZ (camera-yaw proxy);
     // zero when degenerate (relevance then treats it as in-cone, never under-sends).
-    struct PeerTx { u64 netid; HSteamNetConnection conn; u32 proxy_hid; Fvector pos; Fvector fwd; bool scoped; XrrWriter w; u16 count; };
-    xr_vector<PeerTx> tx;
-    tx.reserve(peer_count);
+    xr_vector<PeerTx>& tx = s_tick_tx;   // slot-reused: writer buffers stay warm
+    u32 ntx = 0;
     // Host sample clock, captured once per broadcast tick. The peer maps its NET
     // deque timestamps onto this timeline (xrr_apply_npc_state_bulk) so network
     // jitter / frame quantization at the receiver doesn't distort inter-sample dt.
@@ -980,8 +1055,8 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CObject* dummy = Level().Objects.net_Find(static_cast<u16>(hid));
         if (!dummy) continue;
 
-        tx.emplace_back();
-        PeerTx& t = tx.back();
+        if (ntx == tx.size()) tx.emplace_back();
+        PeerTx& t = tx[ntx++];
         t.netid = p.netid;
         t.conn  = p.conn;
         t.proxy_hid = hid;   // this receiver's own avatar — AIM_TARGET_SELF substitution
@@ -991,12 +1066,14 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (dm > EPS_S) dir.div(dm); else dir.set(0.f, 0.f, 0.f);
         t.fwd   = dir;
         t.scoped = xrr_dummy_is_scoped(dummy);
+        t.w.buf.clear();                                       // reuse keeps capacity
         t.w.w_u32(m_tick);
         t.w.w_u32(host_ms);                                    // sender timeline (see above)
         t.w.w_u16(0);                                          // entry count patched in Phase D
         t.count = 0;
     }
-    if (tx.empty()) return;
+    if (ntx == 0) return;
+    if (tx.size() > ntx) tx.resize(ntx);                       // a peer left — drop its slot
 
     // ── Phase A.5: scan the alive-NPC registry. Prune stale ids; mark a live NPC
     // eligible if it's due for >=1 peer (per-peer relevance + throttle). Keeps the
@@ -1006,12 +1083,14 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     // due_mask/geom_mask (bit i = tx[i]) carry the per-peer relevance verdicts to
     // Phase C so relevance_skip runs once per (NPC, peer) per tick, not twice.
     VERIFY(tx.size() <= 32);  // masks are u32 — peers are single digits in practice
-    struct NpcEntry { u32 host_id; CCustomMonster* mon; bool is_stalker;
-                      u32 due_mask; u32 geom_mask; };
-    xr_vector<NpcEntry> eligible;
+    if (tx.size() > 32) tx.resize(32);   // release insurance: a shift past bit 31 is UB
+                                         // (unreachable while xrr_max_players caps at 4)
+    xr_vector<NpcEntry>& eligible = s_tick_eligible;
+    eligible.clear();
     eligible.reserve(m_alive_npcs.size());
 
-    xr_vector<u32> to_prune;
+    xr_vector<u32>& to_prune = s_tick_to_prune;
+    to_prune.clear();
     u32 npc_count = 0;
 
     for (auto& kv : m_alive_npcs)
@@ -1039,7 +1118,7 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         for (size_t pi = 0; pi < tx.size(); ++pi)
         {
             const PeerTx& t = tx[pi];
-            const PeerSentState* ps = nullptr;
+            PeerSentState* ps = nullptr;
             if (eit != m_peer_sent.end())
             {
                 auto j = eit->second.find(t.netid);
@@ -1049,17 +1128,24 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const u32 skip = relevance_skip(npc_pos, t.pos, t.fwd, t.scoped, m_tick,
                                             ps ? ps->last_in_tick : 0u, geom_in);
             if (geom_in) geom_mask |= (1u << pi);
-            if (ps == nullptr || (m_tick - ps->last_sent_tick >= skip))
+            if (ps == nullptr || (m_tick - ps->last_checked_tick >= skip))
                 due_mask |= (1u << pi);
+            // Leave-grace anchor. Stamped here, where the cone verdict is
+            // computed for every NPC every tick — not on the due path, which
+            // would let a band-parked NPC age out of its own grace window while
+            // it sat in the peer's cone the whole time.
+            if (geom_in && ps) ps->last_in_tick = m_tick;
         }
         if (due_mask)
             eligible.push_back({ host_id, mon, nc.is_stalker, due_mask, geom_mask });
     }
 
+    // Full prune, not just m_alive_npcs: a stale m_sent/m_peer_sent baseline
+    // surviving here would make a reused id look like a known entity (wrong
+    // first delta / suppressed weapon-change edge) besides leaking the maps.
     for (u32 h : to_prune)
-        m_alive_npcs.erase(h);
+        prune_entity(h);
 
-    m_npc_count = npc_count;
     {
         XrrPerfStats& st = xrr_stats();
         st.bcast_npc      = npc_count;
@@ -1095,7 +1181,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             const bool is_new = (peer_map.find(t.netid) == peer_map.end());
 
             PeerSentState& ps = peer_map[t.netid];           // create-on-miss → is_new full mask
-            if (e.geom_mask & (1u << pi)) ps.last_in_tick = m_tick;
+            // Seeds the grace anchor for an entry that did not exist during
+            // Phase A.5 (which stamps every pre-existing one).
+            if (is_new && (e.geom_mask & (1u << pi))) ps.last_in_tick = m_tick;
 
             // Per-receiver aim-target substitution (doc-100 §9.3.1a): when this NPC
             // is aiming at THIS receiver's own avatar, ship XRR_AIM_TARGET_SELF —
@@ -1114,6 +1202,13 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             {
                 if (m_tick - ps.last_sent_tick < HEARTBEAT_TICKS)
                 {
+                    // Clean check: nothing changed, heartbeat not due. Advance the
+                    // eligibility anchor so this (NPC, peer) is not re-extracted
+                    // until its band interval elapses — the skip bands now gate
+                    // extraction CPU, not just bytes. A change right after this
+                    // check ships at the next check, i.e. at the same cadence a
+                    // moving NPC's sends already use (NEAR band = every tick).
+                    ps.last_checked_tick = m_tick;
                     cur.aim_target_host_id = saved_aim;
                     continue;                                    // per-peer heartbeat
                 }

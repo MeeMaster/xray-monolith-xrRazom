@@ -105,17 +105,15 @@ enum class XrrMsgType : u8
     PLAYER_EQUIPPED        = 0x2D,  // player armor/weapon change event
     PLAYER_DIED            = 0x2E,  // local actor died — call Die() on proxy
     PEER_ACTOR_HIT         = 0x2F,  // peer → host (→ victim peer): peer hit a player avatar (PvP/FF)
-    PLAYER_GRENADE_THROW   = 0x30,  // player grenade throw event
+    PLAYER_GRENADE_THROW   = 0x30,  // player missile throw; host mints, relays to ALL peers
 
-    // PLAYER_GRENADE_LINK — after the host spawns its own grenade in response to a
-    // peer-thrown PLAYER_GRENADE_THROW, the host echoes the host-assigned alife ID
-    // back to the originating peer so it can record host_id ↔ peer_local_id in
-    // xrr_grenade_link.  Without this, host-authoritative messages about the grenade
-    // (PHYS_STATE_BULK, TELE_GRAB, ...) carry the host's id and fail to resolve on
-    // the originator.  Other peers learn the host id from the relayed
-    // PLAYER_GRENADE_THROW directly (no LINK needed).
-    // Payload: u32 host_grenade_id, u32 peer_local_grenade_id.
-    PLAYER_GRENADE_LINK    = 0x31,
+    // Retired (was PLAYER_GRENADE_LINK): the host used to echo its own id for a
+    // peer-thrown missile back to the thrower, which held a predicted local one
+    // at a different id. The thrower no longer mints anything — it adopts the
+    // host id off the relayed PLAYER_GRENADE_THROW like every other receiver, so
+    // there is nothing left to translate. Slot kept in place; nothing is ever
+    // renumbered.
+    XRR_RETIRED_0x31       = 0x31,
 
     // Wave 2 Stage 2: both are possession intents addressed by the SHARED id
     // (§2) — the peer sends its own CGameObject::ID(), which is host-reserved by
@@ -1263,6 +1261,35 @@ enum class XrrMsgType : u8
     //                   it is what arms the peer's harvest — same role the
     //                   RESTORE terminator plays for the key bucket.
     PEER_PSTOR            = 0xB5,
+
+    // NPC_EDGE_BATCH — host → all peers, reliable (audit item 11). Belongs with
+    //   the AI/NPC-sync section above (ALIFE_NPC_STATE_BULK / MONSTER_CONTROL_EDGE /
+    //   STALKER_PLANNER_EDGE / ALIFE_NPC_WEAPON_CHANGE) but lives here: every entry
+    //   in this enum carries an explicit hex value, so inserting into that section
+    //   would force renumbering every later entry — forbidden. Appended at the tail
+    //   instead.
+    //   Per-tick coalescing wrapper for the three reliable per-NPC edge families:
+    //   under load a busy tick could fire dozens of individual MONSTER_CONTROL_EDGE /
+    //   STALKER_PLANNER_EDGE / ALIFE_NPC_WEAPON_CHANGE sends, each its own reliable
+    //   GNS message; this batches a tick's worth into one send (XrrAiBroadcast::
+    //   queue_edge / flush_edges). Sender/reader unwrap it back into the exact same
+    //   per-type payloads — no change to those three messages' own wire shape.
+    //   Payload: u16 entry_count, then entry_count × { u8 inner_type (raw
+    //   XrrMsgType byte, one of the three above), u16 payload_len, payload_len
+    //   bytes — the named message's own payload, verbatim, no inner type byte }.
+    NPC_EDGE_BATCH        = 0xB6,
+
+    // PEER_PROGRESS_DELTA — host → one peer, reliable. Rank/reputation the
+    //   engine cascades granted this peer's PROXY since the last forward:
+    //   per-hit ATTACK rep, per-kill KILL rep + rank_kill_points (which lands
+    //   on the victim's NEXT update tick — no per-event hook can catch it),
+    //   fight-help rep. The peer applies the delta via vanilla
+    //   game_statistics.increment_rank/reputation and echoes the new total
+    //   back through PEER_PROGRESS, which resets the host baseline.
+    //   Belongs with PEER_PROGRESS (0x80) but lives at the tail — explicit hex
+    //   values above forbid mid-enum insertion (see NPC_EDGE_BATCH).
+    //   Payload: s32 rank_delta, s32 rep_delta.
+    PEER_PROGRESS_DELTA   = 0xB7,
 };
 
 // Sub-action byte for PEER_PSTOR.
@@ -1577,8 +1604,25 @@ public:
                                      XrrMsgType type, const xr_vector<u8>& payload);
 
 private:
+    // Shared body of send_reliable and the broadcast fan-out: the invalid-conn
+    // check, the stats record, the send, and the drop-never-retry failure log.
+    // Takes the framed packet so the fan-out still builds it once.
+    static bool send_reliable_pkt(HSteamNetConnection conn, XrrMsgType type,
+                                  const xr_vector<u8>& pkt, u32 payload_bytes);
+
     mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
+    // Guarded by m_mutex. Armed by enqueue() when a join-flow-candidate type
+    // lands; lets dispatch_pending_join early-out in steady state instead of
+    // re-splicing the whole queue every frame (plan 81 W8).
+    bool                        m_join_flow_pending{ false };
+
+    // Guarded by m_mutex. A world-gated candidate (STATIC_LIVE_SET) is parked
+    // in m_queue waiting for ai().get_alife(). Kept separate from
+    // m_join_flow_pending so the parked message re-arms only a cheap world
+    // check per frame, not the full swap-and-resplice, during the peer's
+    // world-build window (plan 83 item 4).
+    bool                        m_world_gated_pending{ false };
 
     // Messages deferred from previous frame's budget-limited dispatch.
     xr_vector<XrrRawMessage>    m_deferred;

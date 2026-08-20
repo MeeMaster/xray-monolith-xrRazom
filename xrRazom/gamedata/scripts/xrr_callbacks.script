@@ -280,6 +280,10 @@ function on_game_start()
     -- per-object store the creation channels only carry once, at creation.
     xrr_patch_se_store.apply()
 
+    -- [HOOK 1b-release] release_item_manager — a peer's ground pickup fires no
+    -- base-game take callback, so the id would stay marked as litter.
+    xrr_patch_release_item_manager.apply()
+
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then

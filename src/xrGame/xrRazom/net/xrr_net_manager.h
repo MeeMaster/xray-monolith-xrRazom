@@ -386,14 +386,15 @@ public:
     void rpc_peer_npc_killed(u16 npc_id);   // peer→host; shared id space, no resolve
     void send_npc_weapon_change(u32 host_id, pcstr section, u8 slot);
     // Send grenade throw event to all peers (host → all peers).
-    // grenade_id is the host-side flying CGrenade entity id so peers can
-    // record host_id ↔ peer_local_id in xrr_grenade_link after mirror spawn.
+    // grenade_id is the host-side flying CGrenade entity id, adopted verbatim by
+    // each peer's mirror spawn.
     void send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section,
                             Fvector origin, Fvector vel);
     // Send player grenade throw event. Sender is the local actor; receiver
-    // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE).
-    // grenade_id is the local flying CGrenade id: peer→host carries peer-local,
-    // host→other-peers carries host's id (host rewrites before relay).
+    // resolves the player dummy via sender_netid (same scheme as PLAYER_STATE),
+    // except the thrower itself, which has no avatar of itself to resolve.
+    // grenade_id is the host's flying-missile id on every hop that carries
+    // meaning; peer→host it is vestigial (the host rewrites it before relay).
     void send_player_grenade_throw(pcstr section, u32 grenade_id,
                                    Fvector origin, Fvector vel);
 
@@ -926,6 +927,16 @@ public:
 private:
     XrrNetManager();
 
+    // The recipient set every fan-out is built from: connected peers, optionally
+    // minus one (the originator) and optionally including those still joining.
+    // Returns a capacity-retaining scratch buffer — main-thread-only (see
+    // on_connection_changed's threading note). Private, and the reference dies at
+    // the next call: the send helpers hand it straight to a broadcast and keep it
+    // no longer, which is the only use that stays safe if a send ever nests.
+    const xr_vector<HSteamNetConnection>& ready_conns(
+        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
+        bool include_joining = false);
+
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
 
@@ -968,6 +979,9 @@ private:
 
     bool                m_is_lan{ false };
     bool                m_game_loaded{ false };
+    // Enforces one update() per Device.dwFrame: every CActor-derived object's
+    // UpdateCL (host actor + each peer avatar) calls xrr_tick.
+    u32                 m_last_update_frame{ 0 };
     bool                m_pending_auto_rejoin{ false };
     bool                m_pending_show_connecting{ false };
 

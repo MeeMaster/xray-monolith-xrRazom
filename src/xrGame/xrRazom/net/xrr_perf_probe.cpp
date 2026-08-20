@@ -140,13 +140,14 @@ void emit_window_report()
     // mean is meaningful. Zero on solo / peerless-host (the phases are gated off).
     char zbuf[512];
     xr_sprintf(zbuf, "xrr: disp=%.2f/%.2f drain=%.2f/%.2f poll=%.2f/%.2f crow=%.2f/%.2f "
-                     "bcast=%.2f/%.2f psync=%.2f/%.2f",
+                     "bcast=%.2f/%.2f psync=%.2f/%.2f squad=%.2f/%.2f",
                s.zone[XPZ_DISPATCH].mean(),  s.zone[XPZ_DISPATCH].mx,
                s.zone[XPZ_DRAINS].mean(),    s.zone[XPZ_DRAINS].mx,
                s.zone[XPZ_POLLS].mean(),     s.zone[XPZ_POLLS].mx,
                s.zone[XPZ_CROW].mean(),      s.zone[XPZ_CROW].mx,
                s.zone[XPZ_BROADCAST].mean(), s.zone[XPZ_BROADCAST].mx,
-               s.zone[XPZ_PLAYER_SYNC].mean(), s.zone[XPZ_PLAYER_SYNC].mx);
+               s.zone[XPZ_PLAYER_SYNC].mean(), s.zone[XPZ_PLAYER_SYNC].mx,
+               s.zone[XPZ_SQUAD].mean(),     s.zone[XPZ_SQUAD].mx);
 
     // aiThink is avg/peak — avg is the co-op-vs-solo think-cost metric. The engine
     // phase timers are min/max ("typical/peak"). CStatTimer.result is a max-hold /

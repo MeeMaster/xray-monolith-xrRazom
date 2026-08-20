@@ -2,9 +2,13 @@
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
 #include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
+#include "../sync/xrr_possession.h"  // xrr_section_is_anim_prop
 #include <cctype>
 
-xr_string XrrPeerDb::to_lower(const xr_string& s)
+// The single case fold for m_db keys: every read and every write goes through
+// it, so a key can never be built by one rule and looked up by another. That
+// failure mode is silent — a lookup misses an entry ensure() then duplicates.
+xr_string XrrPeerDb::to_lower(pcstr s)
 {
     xr_string out(s);
     for (auto& c : out)
@@ -15,26 +19,26 @@ xr_string XrrPeerDb::to_lower(const xr_string& s)
 PeerPlayerData* XrrPeerDb::find(pcstr nickname)
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
+    auto it = m_db.find(to_lower(nickname));
     return it != m_db.end() ? &it->second : nullptr;
 }
 
 const PeerPlayerData* XrrPeerDb::find(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
+    auto it = m_db.find(to_lower(nickname));
     return it != m_db.end() ? &it->second : nullptr;
 }
 
 bool XrrPeerDb::has(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return false;
-    return m_db.count(to_lower(xr_string(nickname))) > 0;
+    return m_db.count(to_lower(nickname)) > 0;
 }
 
 PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
 {
-    xr_string key = to_lower(xr_string(nickname));
+    xr_string key = to_lower(nickname);
     auto it = m_db.find(key);
     if (it != m_db.end())
     {
@@ -63,8 +67,8 @@ bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
     if (!old_nickname || !old_nickname[0] || !new_nickname || !new_nickname[0])
         return false;
 
-    const xr_string old_key = to_lower(xr_string(old_nickname));
-    const xr_string new_key = to_lower(xr_string(new_nickname));
+    const xr_string old_key = to_lower(old_nickname);
+    const xr_string new_key = to_lower(new_nickname);
 
     auto it = m_db.find(old_key);
     if (it == m_db.end()) return false;
@@ -194,11 +198,14 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     for (const auto& it : items)
     {
         if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
+        // A use-animation prop is only real for the length of the animation that
+        // spawned it. Persisting one restores a phantom on every later join.
+        if (xrr_section_is_anim_prop(it.section.c_str())) continue;
         pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
-    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u money=%u",
-        nickname, (u32)items.size(), money);
+    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u stored=%u money=%u",
+        nickname, (u32)items.size(), (u32)pd->inventory.size(), money);
 }
 
 // ── Delta API (used by the ITEM_INTENT handler) ─────────────────────────────
@@ -208,6 +215,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd || peer_item_id == 0) return;
+    if (xrr_section_is_anim_prop(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
     pd->inventory[peer_item_id] = std::move(stored);
@@ -512,6 +520,8 @@ void XrrPeerDb::load(pcstr save_name)
         return;
     }
 
+    u32 dropped_anim_props = 0;
+
     for (u32 i = 0; i < count; ++i)
     {
         if (r->eof())
@@ -579,6 +589,18 @@ void XrrPeerDb::load(pcstr save_name)
                     r->r(item.se_data_blob.data(), se_len);
             }
             item.gl_grenades = r->r_u8();
+            // Read in full, THEN decide: the stream has no per-item length, so a
+            // skipped record would desync every field after it.
+            //
+            // Sidecars written before the anim-prop rule carry one record per prop
+            // that was still in an avatar when the session ended mid-animation,
+            // and every later join re-materialised it into the new avatar. Drop
+            // them here; the next save writes the file without them.
+            if (xrr_section_is_anim_prop(item.section.c_str()))
+            {
+                ++dropped_anim_props;
+                continue;
+            }
             u32 key = item.peer_item_id;
             pd.inventory[key] = std::move(item);
         }
@@ -684,10 +706,13 @@ void XrrPeerDb::load(pcstr save_name)
                 r->r(pd.mdata_blob.data(), mdata_len);
         }
 
-        xr_string key = to_lower(pd.nickname);
+        xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);
     }
 
     FS.r_close(r);
     Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
+    if (dropped_anim_props)
+        Msg("[xrRazom][PeerDb] dropped %u use-animation prop record(s) on load — "
+            "stale phantoms, gone from the next save", dropped_anim_props);
 }

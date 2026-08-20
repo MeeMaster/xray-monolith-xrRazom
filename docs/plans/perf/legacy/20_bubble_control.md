@@ -1,5 +1,13 @@
 # Plan 2 — Peer sim bubble control
 
+> **FINAL STATUS (recorded 2026-08-18):** Stage A (the per-frame wedge crow
+> set) is the only survivor and is live. Stages B (`xrr_crow_cap`) and C
+> (`xrr_crow_occl`) were A/B'd and **REMOVED the same day they were built**
+> (`174251e52`, 2026-07-04): the crow lever is second-order — UpdateCL is a
+> small slice next to NPC think. Neither cvar exists in the codebase. The
+> status lines below describe the pre-removal state; they misled two later
+> docs (80, 81 — both since corrected), so trust this note over them.
+
 Status: **Stages A+B implemented 2026-07-04 (uncommitted, awaiting live
 session)**. A: per-frame crow set in `xrr_mirror_registry.cpp`
 (`xrr_crow_set_rebuild`, id-based `xrr_peer_wants_crow_id` at all three

@@ -21,7 +21,7 @@ Rank/rep/goodwill are split by **who can actually compute the value**:
 | Axis | Authority | Why |
 |---|---|---|
 | **Goodwill** (faction relations) | **Host** | Combat goodwill is computed on the host proxy (host owns the NPCs); quest goodwill is host-broadcast. The peer can't derive it. |
-| **Rank & Reputation** | **Peer** (host persists) | A *recorded* scalar (engine `character_rank`/`character_reputation`, **not** recomputed from stats on load — see `game_statistics.save_state`). The peer accumulates the complete value on its own actor: kills via its local relation cascade on the mirror NPC, plus ~20 local `game_statistics` sources (tasks_completed, donations, pdas_delivered, …) the host never sees. |
+| **Rank & Reputation** | **Peer** (host persists) | A *recorded* scalar (engine `character_rank`/`character_reputation`, **not** recomputed from stats on load — see `game_statistics.save_state`). The peer accumulates the complete value on its own actor: kill credit is **host-forwarded** (see below — the local mirror cascade cannot run), plus ~20 local `game_statistics` sources (tasks_completed, donations, pdas_delivered, …) the host never sees. |
 
 Key consequence: trying to make the host-side proxy the canonical rank/rep
 accumulator is futile — it can't see the peer's local earnings. The peer owns the
@@ -52,9 +52,30 @@ host → peer  (restore)  rpc_peer_progress_restore from spawn_peer_proxy
                           seeds the report baseline
 ```
 
-- The peer self-credits kill rank/rep **locally** (its own bullets hit the local
-  mirror NPC → vanilla `rank_kill_points` cascade). The host does **not** forward
-  the proxy's cascade delta — that would double-count.
+- Cascade rank/rep is **host-forwarded**, not peer-self-credited. This model
+  originally assumed the peer's own bullets run the vanilla `rank_kill_points`
+  cascade on its local mirror — that stopped being true the same day this model
+  landed: the mirror hit relay moved to the top of `CAI_Stalker::Hit` /
+  `CBaseMonster::Hit` with an early return (stale-invulnerable-mirror fix), so
+  no local hit processing, no local cascade, and the mirror's later self-`Die`
+  credits nobody. The cascades are also unforwardable per-event: ATTACK rep is
+  granted **per hit**, and the KILL branch (`rank_kill_points` + kill rep) runs
+  on the victim's **next update tick** (`KillEntity` is deferred), outside any
+  hit-scoped window. So the host forwards the **drift**: `PEER_PROGRESS_DELTA`
+  (0xB7) ships `proxy_now − baseline` every ~500 ms (`forward_progress_delta`,
+  `xrr_relation_sync.cpp`); the peer applies it via vanilla
+  `increment_rank/reputation` and echoes the new total back through
+  `PEER_PROGRESS`, whose host write forwards any still-pending drift *first*
+  (race-free) and then resets the baseline. The baseline invalidates each proxy
+  incarnation (`spawn_peer_proxy`) so restores never read as earned progress.
+  Kill counters + the vanilla-parity `killed_stalkers_e/f/n` sub-key (count +
+  default rept applied peer-side) still ride `STAT_INCREMENT` from the hit
+  relay's lethal branch; `game_statistics.npc_on_death_callback` is wrapped
+  (`xrr_patch_common`) to skip avatar killers so the proxy never accrues
+  npc-table stat credit the diff would wrongly forward. Bonus of the drift
+  design: grenade kills, bleed-outs after the last hit, and fight-help rep all
+  credit now — kill *counters* for those paths remain a gap (no death-side
+  counter hook yet).
 - `snapshot_proxy_relations` no longer reads rep/rank (PEER_PROGRESS owns PeerDb's
   rank/reputation). `snapshot_all_proxy_relations()` runs before `peer_db().save()`
   so a mid-session save is current.

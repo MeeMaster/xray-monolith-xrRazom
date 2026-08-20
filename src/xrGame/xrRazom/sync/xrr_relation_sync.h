@@ -11,6 +11,13 @@ class CSE_Abstract;
 // host-authoritative — combat cascade + quest rewards land on the proxy).
 void xrr_send_relation_sync(u16 proxy_id);
 
+// Coalesced wrapper for the per-hit path (the send is an O(Level().Objects)
+// sweep — full-auto fire must not pay it per bullet). Leading edge sends
+// immediately; hits inside the 250 ms window collapse into one deferred send
+// flushed by xrr_relation_sync_flush_tick (XrrNetManager::update, host side).
+void xrr_request_relation_sync(u16 proxy_id);
+void xrr_relation_sync_flush_tick();
+
 // Peer-side: apply community goodwill to local actor. No longer carries rank/rep.
 void xrr_handle_relation_sync(XrrReader& rd);
 
@@ -37,6 +44,11 @@ void xrr_handle_npc_community_change(XrrReader& rd);
 void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
+// Host-side, on proxy release: fold the cascade credit the periodic
+// PEER_PROGRESS_DELTA tick has not forwarded yet into the persisted totals, so
+// the last window's worth of rank/rep survives to the peer's rejoin re-seed.
+void xrr_absorb_proxy_progress_drift(u16 proxy_id, PeerPlayerData& pd);
+
 // Apply a quest-reward community-goodwill blob ("comm:delta,comm:delta") onto
 // every connected peer's proxy (the canonical goodwill store) and push each down.
 void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
@@ -56,6 +68,15 @@ void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id);
 // PEER_PROGRESS: peer-authored rank/rep. peer→host report (persist into PeerDb +
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
+
+// PEER_PROGRESS_DELTA (peer-side): apply host-forwarded cascade rank/rep earned
+// by this peer's proxy (kills, per-hit attack rep, fight help) via vanilla
+// game_statistics.increment_rank/reputation (Lua OnProgressDelta).
+void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L);
+
+// Host ~500 ms tick: forward each proxy's rank/rep drift since its baseline to
+// the owning peer (see PEER_PROGRESS_DELTA in xrr_net_rpc.h). No-op off host.
+void xrr_peer_progress_delta_tick();
 
 // PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
 // opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —

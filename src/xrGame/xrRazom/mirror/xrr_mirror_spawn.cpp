@@ -27,9 +27,7 @@
 #include "entity_alive.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
-#include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
-#include "../sync/xrr_grenade_link.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -578,8 +576,6 @@ const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)
 }
 
 // ── Peer grenade throw handling ───────────────────────────────────────────────
-// Host sends GRENADE_THROW with target position. Peer reconstructs trajectory
-// from mirror stalker's position, spawns grenade, activates physics shell.
 
 void MirrorRegistry::drain_pending_grenades()
 {
@@ -591,16 +587,36 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Phase 1: spawn the grenade entity. Wave 1: adopt the host's
-            // grenade id when free locally — PHYS_STATE_BULK / TELE_GRAB then
-            // resolve by identity; on fallback (0xffff → fresh mint) Phase 2's
-            // fallback mint goes in the grenade link instead. Host-side
-            // entries never reach Phase 1 (entity_id pre-filled by the handler).
+            // Phase 1 (peers only — the host handler pre-fills entity_id):
+            // spawn at the host's id. Adoption is the whole identity here, since
+            // PHYS_STATE_BULK, TELE_GRAB and pickup all resolve by that number;
+            // a refusal means the id is taken locally, a lease divergence.
+            //
+            // What that costs depends on what was thrown. A bolt outlives its
+            // throw as a lootable world item, so an identity-less copy is a bolt
+            // nobody can name — skip it. A grenade detonates on its own fuse and
+            // its damage is host-authoritative either way, so skipping it only
+            // hides the render; fly that one at a fresh id.
             if (e.entity_id == 0)
             {
                 const u16 adopt = e.host_grenade_id != 0
                     ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
                     : u16(-1);
+                if (e.host_grenade_id != 0 && adopt == u16(-1))
+                {
+                    // The engine's own discriminator (Level.cpp:671). An
+                    // unreadable section reads as a bolt — the safe half.
+                    pcstr cls = pSettings->section_exist(e.section.c_str())
+                             && pSettings->line_exist(e.section.c_str(), "class")
+                              ? pSettings->r_string(e.section.c_str(), "class") : nullptr;
+                    const bool is_bolt = !cls || strstr(cls, "II_BOLT") != nullptr;
+                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — %s",
+                        e.host_grenade_id, e.section.c_str(),
+                        is_bolt ? "spawn skipped"
+                                : "flying it at a fresh local id (no host physics)");
+                    if (is_bolt)
+                        return true;
+                }
                 CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
                 if (!se)
                 {
@@ -609,16 +625,10 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 e.entity_id = se->ID;
                 e.deadline_ms = Device.dwTimeGlobal + 500u;
-                // T9: the only parentless mirror spawn that didn't clear
-                // flCanSave — same save-path exclusion as every other mirror
-                // (a grenade caught in an autosave would resurrect as a stale
-                // CSE burning its id). Narrow window, done for uniformity.
+                // Same save exclusion every other mirror gets: one caught in an
+                // autosave would resurrect as a stale CSE burning its id.
                 if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
                     ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-                // PLAYER_GRENADE_THROW relay handles peer sync — suppress
-                // the automatic ITEM_SPAWN that fires when the
-                // grenade comes online, otherwise peers get a lootable duplicate.
-                xrr_suppress_world_item(se->ID);
                 return false;  // keep waiting for CObject
             }
 
@@ -638,34 +648,23 @@ void MirrorRegistry::drain_pending_grenades()
             if (missile)
             {
                 missile->peer_activate_throw(e.pos, e.vel, e.initiator_id);
-                // Attribute the explosion to the mirror stalker so
-                // CExplosive::Explode's xrr_is_mirror_npc(Initiator()) gate
-                // suppresses frag bullets + blast-wave hits. Without an
-                // initiator, Initiator() falls back to the grenade's own ID
-                // and the gate misses.
+                // Without this, Initiator() falls back to the grenade's own id
+                // and CExplosive::Explode's xrr_is_mirror_npc gate misses —
+                // frag bullets and blast-wave hits stop being suppressed.
                 if (CExplosive* explosive = smart_cast<CExplosive*>(obj))
                     explosive->SetInitiator(e.initiator_id);
 
                 XrrNetManager* mgr = XrrNetManager::get();
 
-                if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
+                if (e.host_grenade_id != 0 && e.entity_id == u16(e.host_grenade_id)
+                    && mgr && !mgr->is_host())
                 {
-                    // Peer path: on a successful adopt this mirror IS at the
-                    // host's id and the resolvers need no help. Only a fallback
-                    // mint is a real translation, and only that goes in the link
-                    // table — the one place a non-identity id still lives.
-                    // Either way, seed push_kinematic_snapshot with the
-                    // just-activated throw state so the body Disable()s
-                    // immediately and the first inbound PHYS_STATE_BULK becomes
-                    // the second snapshot — interpolation begins one host tick
-                    // later instead of letting local ODE drift independently.
-                    if (e.entity_id != u16(e.host_grenade_id))
-                    {
-                        xrr_grenade_link_record(e.host_grenade_id, e.entity_id);
-                        Msg("[xrRazom][grenade] LINK (adopt failed) host=%u local=%u",
-                            e.host_grenade_id, e.entity_id);
-                    }
-
+                    // Seeding with the just-activated throw state Disable()s the
+                    // body now, so the first inbound PHYS_STATE_BULK is already
+                    // the second snapshot and interpolation starts one host tick
+                    // in rather than letting local ODE drift. The id test excludes
+                    // Phase 1's fresh-id fallback: no PHYS_STATE_BULK will ever
+                    // name that one, so seeding would freeze a body nothing drives.
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())
@@ -682,11 +681,8 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 else if (mgr && mgr->is_host())
                 {
-                    // Host path: this entry is the host's mirror of a peer-thrown
-                    // grenade.  CObject just came online; mark it interesting now
-                    // so PHYS_STATE_BULK starts the next tick.  Doing it in the
-                    // handler (before drain Phase 2) would mark before CObject
-                    // exists and on_host_tick would immediately erase the entry.
+                    // Deferred to here, not the handler: marking before CObject
+                    // exists has on_host_tick erase the entry immediately.
                     mgr->phys_broadcast().mark_interesting(e.entity_id);
                 }
             }
