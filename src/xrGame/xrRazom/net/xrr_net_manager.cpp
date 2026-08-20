@@ -1844,6 +1844,7 @@ void XrrNetManager::end_session()
     xrr_released_statics_clear();               // §3.3.5 join-replay list
     xrr::idspace::host_free_all_leases();       // host: return leased IDs
     xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs
+    xrr_possession_clear_pending();             // host: drop deferred drops/materialises/settles
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease (proto 63)
     xrr::worldseed::peer_drop_stashed_seed();   // peer: un-applied JOIN_WORLD_SEED chunks

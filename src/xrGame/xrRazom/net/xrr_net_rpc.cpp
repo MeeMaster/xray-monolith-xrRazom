@@ -1278,17 +1278,19 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     const DWORD t0 = GetTickCount();
 
     // Backlog first (FIFO) — it precedes this frame's arrivals on the wire.
-    // Dispatched entries are cleared in place; the container is only compacted
-    // when the budget dies mid-backlog (the rare overload case), so a draining
-    // backlog costs no moves at all.
+    // Emptied in place; only compacted when the budget dies mid-backlog.
     size_t def_done = 0;
+    xr_vector<u8> payload;   // buffers rotate through here — no free per message
     for (; def_done < m_deferred.size(); ++def_done)
     {
-        auto& msg = m_deferred[def_done];
-        if (msg.data.empty()) continue;
+        if (m_deferred[def_done].data.empty()) continue;
         if (GetTickCount() - t0 >= DISPATCH_BUDGET_MS) { did_defer = true; break; }
-        dispatch_one(L, msg.sender, msg.data);
-        msg.data.clear();
+        // Taken out of the container before dispatching, and size() re-read every
+        // iteration: a handler may reach flush() or purge_type().
+        const HSteamNetConnection sender = m_deferred[def_done].sender;
+        payload.clear();
+        payload.swap(m_deferred[def_done].data);
+        dispatch_one(L, sender, payload);
     }
 
     if (!did_defer)

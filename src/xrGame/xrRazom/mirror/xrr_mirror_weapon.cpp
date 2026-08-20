@@ -239,28 +239,18 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
 
     if (is_avatar)
     {
-        // The bolt is the one hand item that has no shared identity to claim.
-        // Every stalker mints its own in CInventoryOwner::spawn_supplies, and a
-        // player's is machine-local the same way — it is never in the join facts,
-        // so waiting for the avatar's replicated inventory waits forever and the
-        // avatar stands empty-handed through every bolt the player draws. Mint
-        // it exactly as the engine does: a non-alife child, cosmetic on this
-        // machine only. It is NOT free — spawn_item goes through PerformIDgen,
-        // which on a peer draws a host-leased id (xrServer.h:183) — so it is
+        // The bolt has no shared identity to claim: every stalker mints its own
+        // in CInventoryOwner::spawn_supplies, so it never rides the join facts
+        // and waiting for it waits forever. Mint it as the engine does — a
+        // non-alife child, cosmetic on this machine. Not free: spawn_item draws
+        // a host-leased id through PerformIDgen (xrServer.h:183), so it is
         // minted once per avatar and tracked below like any other arm.
         //
-        // PEER SIDE ONLY. On the host the avatar's inventory is the
-        // authoritative one that xrr_materialize_avatar_inventory reconciles
-        // against and that a corpse hands out when looted; a bolt with no
-        // ITEM_MOVE and no PeerDb entry behind it does not belong there. The
-        // host has never needed it — its avatar arm has not failed on a bolt.
-        //
-        // Both sections: the engine hardcodes "bolt", but a new game hands the
-        // player either that or "bolt_bullet", and vanilla's own scripts test
-        // the pair together (itms_manager, ui_mm_faction_select, the azazel /
-        // warfare loadouts). Any other bolt-like section keeps the refusal below,
-        // which is today's behaviour.
-        const bool bolt = snap.section == "bolt" || snap.section == "bolt_bullet";
+        // PEER SIDE ONLY — on the host the avatar's inventory is the
+        // authoritative one xrr_materialize_avatar_inventory reconciles against
+        // and a corpse hands out when looted. A bolt-like section outside the
+        // two keeps the refusal below, which is today's behaviour.
+        const bool bolt = xrr_section_is_bolt(snap.section.c_str());
         if (bolt && mgr && !mgr->is_host())
         {
             // queue_arm clears `spawned` on a re-arm, so a second PLAYER_EQUIPPED

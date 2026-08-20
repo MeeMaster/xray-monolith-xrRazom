@@ -228,6 +228,11 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
 void xrr_drop_gear_reservations(u64 netid);
 void xrr_drop_all_gear_reservations();
 
+// Session end: drop the deferred-work lists parked between ticks. They hold
+// session ids against Device deadlines, so a survivor re-enters the next
+// session already expired and pointed at a recycled id.
+void xrr_possession_clear_pending();
+
 // Host: forget the generator RESERVATIONS without freeing them — the generator
 // was just rebuilt from a save, so they no longer exist in it. Freeing them
 // anyway pushes unallocated ids into the block free lists, and vfFreeID's
@@ -313,7 +318,8 @@ bool xrr_section_is_anim_prop(pcstr section);
 // entity on the host and can only collide if pushed into the avatar, which mints
 // its own cosmetic copy instead (xrr_mirror_weapon). Both sections: the engine
 // hardcodes "bolt", but a new game hands the player either that or
-// "bolt_bullet", and vanilla's own scripts test the pair together.
+// "bolt_bullet", and vanilla's own scripts test the pair together (itms_manager,
+// ui_mm_faction_select, the azazel / warfare loadouts).
 bool xrr_section_is_bolt(pcstr section);
 
 // HOST, Wave 6 stage 8b: consume `want` units of `section` from the CONNECTED

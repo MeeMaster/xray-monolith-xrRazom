@@ -1682,9 +1682,9 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
 
 // ── Host-side party consume (Wave 6 stage 8b) ───────────────────────────────
 
-bool xrr_section_is_anim_prop(pcstr section)
+static bool section_is_anim_prop_uncached(pcstr section)
 {
-    if (!section || !section[0] || !pSettings->section_exist(section)) return false;
+    if (!pSettings->section_exist(section)) return false;
     // Vanilla means something narrower by `anim_item`: "an NPC's prop, keep it
     // off corpses" (defines.ltx:121). That coincides with "transient" for every
     // section carrying it except the bolt, which is held during the throw
@@ -1695,6 +1695,26 @@ bool xrr_section_is_anim_prop(pcstr section)
     if (xrr_section_is_bolt(section)) return false;
     return pSettings->line_exist(section, "anim_item")
         && pSettings->r_bool(section, "anim_item");
+}
+
+bool xrr_section_is_anim_prop(pcstr section)
+{
+    if (!section || !section[0]) return false;
+    // Memoised — every item channel asks this, and the uncached form is three
+    // lookups over every section the modlist defines. Keyed to the pSettings
+    // instance, not to startup: reload_system_ini() rebuilds it from Lua, and
+    // GAMMA reaches that mid-level from the options screen (language change).
+    static std::unordered_map<xr_string, bool> s_verdict;
+    static const CInifile* s_parsed_from = nullptr;
+    if (s_parsed_from != pSettings)
+    {
+        s_verdict.clear();
+        s_parsed_from = pSettings;
+    }
+    auto it = s_verdict.find(section);
+    if (it == s_verdict.end())
+        it = s_verdict.emplace(section, section_is_anim_prop_uncached(section)).first;
+    return it->second;
 }
 
 bool xrr_section_is_bolt(pcstr section)
@@ -2130,4 +2150,15 @@ void xrr_tick_possession()
             return true;
         });
     s_pending_settles.erase(dead, s_pending_settles.end());
+}
+
+// Session ids against Device deadlines that keep advancing past it: a survivor
+// is already expired next session and acts on whatever now answers to those
+// recycled ids — releasing that item, or materialising an inventory into it.
+void xrr_possession_clear_pending()
+{
+    s_pending_avatar_drops.clear();
+    s_pending_materialize.clear();
+    s_pending_settles.clear();
+    s_gear_inflight.clear();
 }
