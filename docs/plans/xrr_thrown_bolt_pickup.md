@@ -303,48 +303,140 @@ destroyed within 2 s of its throw now emits `ITEM_REMOVE`, which the blanket gag
 used to mask — grenades already do this after 2 s, and a ~3.5 s fuse does not
 reach the window.
 
-## Still open
+## Follow-up defects — round 2
 
-- **Adopt-failure drops grenades, not just bolts.** §2's degrade ("misses the
-  visual for one throw") understates the explosive case: Phase 1 now returns
-  without spawning for *any* missile, so on the peer whose id was taken a grenade
-  has no model, no fuse FX and no sound, while the host still applies
-  authoritative blast damage and relays the hits — killed by an explosion that
-  never rendered. The degrade is still the right call for a lease-integrity
-  violation (the alternative mints an identity-less entity the resolvers cannot
-  name), but the accepted cost is larger than §2 states.
+Six items were carried here after the implementation, and a seventh — the peer's
+bolt vanishing across a save-load — was reported on top of them. Five are now
+fixed and one is half-fixed by intent; one stays deferred. **All of it is in the
+working tree, not build-verified and not in-game verified.**
 
-- **The peer reports its machine-local bolt as an inventory item**, which is what
-  produced the `id=1008` collision on the host. Same root cause as A seen from
-  the other direction; untouched.
-- **`transfer` vs a fast follow-up remove.** `xrr_transfer_item` reparents the
-  server entity first and the client object's `H_Parent()` catches up a frame
-  later, so a remove arriving inside that gap yields
-  `ERROR: Actor [N] tries to reject item [N][bolt] that has no parent`. Observed
-  once in the 21:33 session, absent in 21:59. Harmless there (the reject was
-  refused, the peer kept the bolt) but a real race.
-- **`flCanSave pre-state 0, expected 1 — missed toggle upstream`** on some bolt
-  transfers (4143, 4144) and not others. First filed here as "pre-existing,
-  unrelated" — **wrong**, and the code review caught it. `spawn_fake_missile`
-  creates the fake `flCanSave FALSE` (Missile.cpp:209), while `xrr_transfer_item`
-  expects TRUE for anything not coming out of an avatar
-  (xrr_possession.cpp:123). The non-alife pickup fallback is what routes those
-  entities through the transfer for the first time. Two mechanisms, both landing
-  on this feature's happy path:
-  - the non-alife bolt (ids 4143/4144 at 21:59) — the review's mechanism;
-  - **the host twin of a peer throw** (id 4405 at 22:36) — self-inflicted by the
-    *Late addition* above. Before that line the twin was alife with the flag
-    still TRUE and did not alarm (id 8499 at 21:59 is the counterexample);
-    clearing it for vanilla parity is correct, and it is the expectation that
-    does not account for a thrown missile being a legitimately non-savable world
-    item.
+### Fixed
 
-  Measured at 22:36: **2 of 2** bolt pickups alarmed. A divergence alarm that
-  cries wolf on the happy path trains people to ignore it. The alarm is the thing
-  that is wrong, not the flag; unfixed — the correction belongs in
-  `xrr_transfer_item`'s `expected_pre`, which is possession-layer, not this
-  feature.
-- **CanTake under unlimited bolts** — unchanged, still deferred per *Known edges*.
+- **`flCanSave pre-state 0, expected 1` on every bolt pickup.** The alarm was
+  wrong, not the flag: `xrr_transfer_item`'s `expected_pre = !from_avatar` does
+  not describe a free-standing thrown missile, which vanilla mints non-savable
+  (`spawn_fake_missile`, Missile.cpp:209) and whose host twin now clears the flag
+  for that parity. Carved out on `cur_parent_id == 0xffff && CMissile &&
+  destroy_time() != 0xffffffff` — the engine's own "thrown, awaiting expiry"
+  state, which a bolt that only ever sat in an NPC's inventory never has, so a
+  genuinely missed toggle on an ordinary ground bolt still alarms.
+  `xrr_possession.cpp`.
+
+- **`transfer` vs a fast follow-up remove.** `avatar_held_item` answers "held by"
+  from the SERVER entity — deliberately, and it fixes the reverse race — while
+  the release it feeds detaches through the CLIENT object
+  (`Process_event_destroy` → `Process_event_reject` → `CActor::OnEvent` reading
+  `H_Parent()`, Actor_Events.cpp:117). `xrr_destroy_avatar_item` now waits for the
+  two views to agree, parking the removal in a small per-frame queue drained from
+  `xrr_tick_possession`. The 4-frame deadline is a **detector**, not a timeout to
+  lean on: an avatar that refused the take outright (`CInventory::CanTakeItem`
+  false, Actor_Events.cpp:56 — the other way to reach that engine error) never
+  parents the object at all, and now says so by name instead of surfacing as a
+  generic engine line. `xrr_possession.cpp`.
+
+- **Adopt failure dropped grenades, not just bolts.** Split by what is actually
+  lost. A bolt outlives its throw as a lootable world item, so an identity-less
+  copy is the very defect the one-minter model removes — still skipped. A grenade
+  lives out its fuse and detonates on its own, and its damage is
+  host-authoritative and relayed either way, so skipping it only means being
+  killed by an explosion that never rendered — it now flies at a fresh local id.
+  The discriminator is the engine's own (`strstr(class, "II_BOLT")`,
+  Level.cpp:671); an unreadable section is treated as a bolt, the conservative
+  half. Phase 2's kinematic seeding is now gated on the entity actually wearing
+  the host's id, because seeding a fresh-id grenade would `Disable()` a body no
+  `PHYS_STATE_BULK` ever drives and freeze it in mid-air. `xrr_mirror_spawn.cpp`.
+
+- **A detonating grenade must not emit `ITEM_REMOVE`.** Filed here as a
+  short-fuse edge (`destroy_time` below the 2 s `SUPPRESS_TTL_MS`), but the
+  window is not what protects it and the fuse length is irrelevant: a peer's copy
+  is spawned one RTT after the host's and arms its fuse only then, so the host's
+  remove *always* lands in the gap before the peer's own detonation and releases
+  the copy instead. Reachable for the host twin of a **peer** throw, which is
+  alife (`CSE_ALifeItemGrenade : CSE_ALifeItem`, so `is_ground_item_se` sees it);
+  the host's own throw is the non-alife fake missile whose arm already excluded
+  explosives in as many words. The alife arm now carries the same exclusion,
+  discriminating a thrown missile from a lootable one by `flCanSave` — the
+  engine's own test for it (`CGrenade::Useful`, Grenade.cpp:224). This predates
+  fix C: the blanket 2 s gag had already expired by a 3.5 s fuse.
+  `xrr_world_items.cpp`.
+
+### Fixed with a caveat, and the one still deferred
+
+- **The peer reports its machine-local bolt as an inventory item.** Half-fixed,
+  and the other half is deliberately NOT done. The collision itself is gone: the
+  ITEM_INTENT ADD no longer tries to promote a bolt into the avatar
+  (`xrr_section_is_bolt`), which was the only arm that could act on an id naming
+  an unrelated host entity — the avatar wears the local copy `xrr_mirror_weapon`
+  mints instead. The **PeerDb entry is deliberately kept**, against this item's
+  original wording ("bolts should be excluded from the peer's inventory
+  reporting"), because it is the only thing that persists a peer's bolts at all:
+  `CSE_ALifeItemBolt::can_save()` returns **false** unconditionally
+  (xrServer_Objects_ALife_Items.cpp:1241), so no engine save on any machine ever
+  contains a bolt, and vanilla's substitute — `m_data.bolts` / `m_data.bolt_slot`,
+  written by `itms_manager.save_state` and respawned in `actor_on_first_update`
+  — does not work on a peer (see the next item, which is what actually broke).
+  Excluding bolts from the ledger today would delete the peer's bolts outright.
+
+- **Peer's bolt disappeared from its inventory after a save-load.** Reported
+  2026-08-20; **root cause found, fixed, unverified.** Vanilla's `[bolt]` section
+  declares `anim_item = true` (`configs/items/weapons/m_bolt.ltx:15`, inherited by
+  `bolt_bullet`), and `xrr_section_is_anim_prop` keys on exactly that flag — so
+  every bolt the peer owned was classified as an FDDA use-animation prop and
+  dropped at four seams: the peer's take report (`xrr_on_actor_item_take`), the
+  mutation gate (`xrr_own_item_to_voice`), the PeerDb delta (`on_item_add`) and
+  the full snapshot (`store_inventory`). PeerDb therefore never held a bolt, the
+  save sidecar never carried one, and the save-load restore — which rebuilds a
+  peer's whole inventory from that bundle — handed the peer back everything
+  except its bolts.
+
+  The two readings of the flag are not the same thing. Vanilla's own definition
+  is *"indicator that a section is an animation item, to prevent it from spawning
+  on some occassions like corpses. Those are used by NPCs, player don't need such
+  thing"* (`configs/defines.ltx:121`). For every other section carrying it —
+  `guitar_a`, `harmonica_a`, `pda_for_nps`, `sigaret_for_nps`, `anomaly_scaner`,
+  `stick_bred`, `stick_kolbasa`, `medkit_script`, `wpn_binoc` (whose
+  player-facing twin `wpn_binoc_inv` sets it false) — "NPC prop" and "transient,
+  never persist" happen to coincide. A bolt carries it because it is held during
+  the throw animation, but it is a real, persistent, tradeable player item. Fixed
+  by carving bolt sections out of the predicate.
+
+  Evidence chain, session 14:54–14:58 (host `Anomaly xrRazom Host`, peer default
+  root):
+
+  | | |
+  |---|---|
+  | `store_inventory nick=AinsOoalGon items=15 stored=14` | the drop, host 14:55:22.909 |
+  | peer picks up bolts 2204 (14:57:17) and 2206 (14:57:27) | both transferred host-side |
+  | `gear mint: 14 shared ids` at the next save-load | neither bolt reached PeerDb |
+  | `player - quicksave_2.xrr_peers` | 14 inventory sections, no `bolt`; the `bolt` string in the file is `capture_equipped`'s weapon field, not an item |
+  | `LOAD_LEVEL carries inventory: 14 items … weapon=bolt slot=6` | the host names a bolt it is not sending |
+
+  This is also why the host's avatar arm started failing on bolts
+  (`weapon arm for avatar 29354 (bolt) found no inventory item`, 14:57:17.125):
+  with the entry restored, `xrr_materialize_avatar_inventory` gives the avatar a
+  real bolt again and the peer-side local mint (follow-on A) stays the fallback
+  it was meant to be.
+
+  **Adjacent, not touched:** `device_torch` carries the same flag and is
+  likewise excluded from PeerDb — the 15→14 drop above is very likely the torch,
+  not a bolt (the peer had no bolt at 14:55). It survives today because
+  `capture_equipped` ships `torch=` as its own field, and the mirror-torch
+  registry owns that entity as peer-local furniture (`is_torch_item` refuses the
+  move verb for it), so pulling it into the ledger risks two owners for one
+  concept. Left alone deliberately; worth a look if a peer ever loses a torch.
+
+- **CanTake under unlimited bolts** — deferral confirmed, but the doc's stated
+  cost of fixing it is obsolete. *Known edges* proposed "a flag on
+  `PLAYER_GRENADE_THROW` if it ever matters"; no flag is needed, because
+  difficulty (`diff_eco`, which is where `limited_bolts` lives) is host-owned
+  session state pushed to every peer on change and locked read-only there
+  (`xrr_patch_difficulty.script`) — so the host can evaluate `_G.CBolt__State`
+  itself and get the peer's answer. It is still not worth doing: the gain is
+  suppressing a pickup prompt on a bolt that is free and infinite in that very
+  mode, and the cost is a failure mode pointing the wrong way — a functor that is
+  missing, or a `JOIN_DIFFICULTY` that has not landed when the throw happens,
+  reads as "unlimited" and marks the bolt **non-takeable**, silently undoing this
+  whole feature under limited bolts.
 
 ## Verification status
 
@@ -378,7 +470,9 @@ looted off the ground (H1, non-alife). That path is confirmed too and had never
 worked before.
 
 Still not exercised: a grenade explosion after fix C; `bolt_bullet`; the
-remote-peer (192.168.88.210) throw-feel check at real RTT.
+remote-peer (192.168.88.210) throw-feel check at real RTT. The grenade one is now
+load-bearing: the four fixes above change the grenade path in three places (adopt
+fallback, kinematic seeding gate, `ITEM_REMOVE` exclusion) and none of it has run.
 
 The reject race (`tries to reject item … that has no parent`) fired once more at
-22:36 — still open, still harmless, still unfixed.
+22:36 — addressed above, unverified.

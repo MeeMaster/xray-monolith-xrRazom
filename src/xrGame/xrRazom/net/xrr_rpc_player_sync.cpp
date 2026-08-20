@@ -900,9 +900,14 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             // inventory silently falls behind the peer's. The promotion writes
             // the record itself: its entity is still queued, so the held-guard
             // xrr_record_avatar_item applies would drop the entry.
+            //
+            // Except a bolt: machine-local on every machine, so the id names an
+            // unrelated entity on the host and the promote can only refuse it
+            // loudly. The PeerDb entry above still stands — it is what carries a
+            // peer's bolts, which no save ever does.
             if (xrr_avatar_holds_item(avatar_id, item_id))
                 xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
-            else
+            else if (!xrr_section_is_bolt(snap.section.c_str()))
                 xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap, it);
         }
         break;

@@ -300,7 +300,21 @@ bool xrr_section_is_multiuse(pcstr section);
 // phantom no animation will ever consume. It also has no cform, so once one
 // reaches the world the first AI that sees it kills the process in
 // Feel::Vision::o_new, which is unguarded for a null CFORM().
+//
+// The flag is vanilla's, though, and it means something narrower there — "an
+// NPC's prop, keep it off corpses" (defines.ltx:121). The bolt is the one
+// section where the two readings part company; see the definition.
 bool xrr_section_is_anim_prop(pcstr section);
+
+// The player's bolt. Machine-local on every machine: each stalker mints its own
+// in CInventoryOwner::spawn_supplies, the engine refuses to serialize one at all
+// (CSE_ALifeItemBolt::can_save returns false), and vanilla persists the actor's
+// through m_data rather than alife. So a peer's bolt id names an unrelated
+// entity on the host and can only collide if pushed into the avatar, which mints
+// its own cosmetic copy instead (xrr_mirror_weapon). Both sections: the engine
+// hardcodes "bolt", but a new game hands the player either that or
+// "bolt_bullet", and vanilla's own scripts test the pair together.
+bool xrr_section_is_bolt(pcstr section);
 
 // HOST, Wave 6 stage 8b: consume `want` units of `section` from the CONNECTED
 // peers' avatars. Units are uses for a multiuse section, instances otherwise.

@@ -595,11 +595,15 @@ void MirrorRegistry::drain_pending_grenades()
             // no longer keeps a predicted local entity, so every machine's
             // missile IS the host's, and PHYS_STATE_BULK / TELE_GRAB / pickup
             // all resolve by that number. A refused adoption means the id is
-            // taken locally — a lease-integrity divergence — and minting a
-            // fresh identity-less one would leave a bolt nobody can name, so
-            // the spawn is skipped and the line below is the detector.
-            // Host-side entries never reach Phase 1 (entity_id pre-filled by
-            // the handler).
+            // taken locally — a lease-integrity divergence.
+            //
+            // What that costs depends on what was thrown. A bolt outlives its
+            // throw as lootable world item, so an identity-less copy is a bolt
+            // nobody can name — skip it. A grenade detonates on its own fuse and
+            // its damage is host-authoritative either way, so skipping it means
+            // being killed by an explosion that never rendered; fly that one at
+            // a fresh id. Host-side entries never reach Phase 1 (entity_id
+            // pre-filled by the handler).
             if (e.entity_id == 0)
             {
                 const u16 adopt = e.host_grenade_id != 0
@@ -607,9 +611,18 @@ void MirrorRegistry::drain_pending_grenades()
                     : u16(-1);
                 if (e.host_grenade_id != 0 && adopt == u16(-1))
                 {
-                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — spawn skipped",
-                        e.host_grenade_id, e.section.c_str());
-                    return true;
+                    // The engine's own discriminator (Level.cpp:671). An
+                    // unreadable section reads as a bolt — the safe half.
+                    pcstr cls = pSettings->section_exist(e.section.c_str())
+                             && pSettings->line_exist(e.section.c_str(), "class")
+                              ? pSettings->r_string(e.section.c_str(), "class") : nullptr;
+                    const bool is_bolt = !cls || strstr(cls, "II_BOLT") != nullptr;
+                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — %s",
+                        e.host_grenade_id, e.section.c_str(),
+                        is_bolt ? "spawn skipped"
+                                : "flying it at a fresh local id (no host physics)");
+                    if (is_bolt)
+                        return true;
                 }
                 CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
                 if (!se)
@@ -658,15 +671,18 @@ void MirrorRegistry::drain_pending_grenades()
 
                 XrrNetManager* mgr = XrrNetManager::get();
 
-                if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
+                if (e.host_grenade_id != 0 && e.entity_id == u16(e.host_grenade_id)
+                    && mgr && !mgr->is_host())
                 {
-                    // Peer path: this mirror IS at the host's id (Phase 1 refuses
-                    // any other outcome), so the resolvers need no help. Seed
-                    // push_kinematic_snapshot with the just-activated throw state
-                    // so the body Disable()s immediately and the first inbound
-                    // PHYS_STATE_BULK becomes the second snapshot — interpolation
-                    // begins one host tick later instead of letting local ODE
-                    // drift independently.
+                    // Peer path, and this mirror is at the host's id — so the
+                    // resolvers need no help. Seed push_kinematic_snapshot with
+                    // the just-activated throw state so the body Disable()s
+                    // immediately and the first inbound PHYS_STATE_BULK becomes
+                    // the second snapshot — interpolation begins one host tick
+                    // later instead of letting local ODE drift independently.
+                    // The id test guards Phase 1's fresh-id grenade fallback: no
+                    // PHYS_STATE_BULK will ever name that one, so seeding it
+                    // would Disable() a body nothing goes on to drive.
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())

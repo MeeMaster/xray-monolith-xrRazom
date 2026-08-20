@@ -683,6 +683,21 @@ static bool is_thrown_bolt_expiring(u16 item_id)
     return se && smart_cast<CSE_ALifeItem*>(se) != nullptr;
 }
 
+// The same rule on the ALIFE arm. Every machine holds a copy of a thrown grenade
+// running the same fuse, so each reaches the explosion by itself and the host's
+// death is not a fact to state: the peer's copy is spawned one RTT later and
+// arms its fuse then, so the remove always lands in that gap and releases the
+// copy before it can go off. Only the host twin of a PEER throw is alife and can
+// reach here. flCanSave is the engine's own test for a thrown missile vs a
+// lootable one (CGrenade::Useful, Grenade.cpp:224).
+static bool is_thrown_grenade_detonating(CSE_Abstract* se)
+{
+    CSE_ALifeObject* ao = se ? smart_cast<CSE_ALifeObject*>(se) : nullptr;
+    if (!ao || ao->m_flags.test(CSE_ALifeObject::flCanSave)) return false;
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
+    return smart_cast<CMissile*>(obj) && smart_cast<CExplosive*>(obj);
+}
+
 // Host-side: is this parent id the host actor or a player avatar? These are
 // the destinations whose held items have NO owning reconcile channel, so their
 // destroys must ride ITEM_REMOVE (see the destroy hook's avatar arm).
@@ -1397,6 +1412,7 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
     if (parent_at_destroy == u16(-1))
     {
         if (is_ground_item_se(se)
+            && !is_thrown_grenade_detonating(se)      // it goes off on its own everywhere
             && !xrr_is_world_item_suppressed(item_id))  // never announced → never remove
             broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
         else if (!is_ground_item_se(se))

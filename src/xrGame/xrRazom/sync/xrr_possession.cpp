@@ -22,6 +22,7 @@
 #include "GameObject.h"
 #include "entity_alive.h"                // g_Alive() gate on the settlement seam
 #include "Inventory_item.h"
+#include "Missile.h"                     // thrown-missile carve-out in the flCanSave expectation
 #include "eatable_item.h"                // party consume: uses, not instances
 #include <algorithm>                     // party consume: smallest-instance-first
 #include "InventoryOwner.h"              // verb: destination CanTakeItem pre-check
@@ -117,12 +118,19 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
 
     // flCanSave discipline (§1.2/§4.6). Expected pre-state mirrors the last
     // transfer's post-state — a mismatch means some path toggled (or should
-    // have toggled) the flag outside this helper.
+    // have toggled) the flag outside this helper. A thrown missile is exempt:
+    // vanilla mints the flying fake non-savable (CMissile::spawn_fake_missile)
+    // and the host twin of a peer throw matches it, so FALSE is legitimate. An
+    // armed destroy timer is the engine's own "thrown" state; a bolt that only
+    // sat in an inventory never has one.
     const bool from_avatar = cur_parent_id != u16(-1) && xrr_is_player_dummy(cur_parent_id);
     const bool to_avatar   = new_parent    != u16(-1) && xrr_is_player_dummy(new_parent);
+    CMissile*  missile     = smart_cast<CMissile*>(obj);
+    const bool thrown       = cur_parent_id == u16(-1) && missile
+                              && missile->destroy_time() != 0xffffffff;
     const bool expected_pre = !from_avatar;   // held by avatar → FALSE, else TRUE
     const bool actual_pre   = !!se->m_flags.test(CSE_ALifeObject::flCanSave);
-    if (actual_pre != expected_pre)
+    if (actual_pre != expected_pre && !thrown)
         Msg("![xrRazom][possess] transfer %s(%u): flCanSave pre-state %d, expected %d — missed toggle upstream",
             se->s_name.c_str(), item_id, actual_pre ? 1 : 0, expected_pre ? 1 : 0);
 
@@ -1038,6 +1046,61 @@ namespace
         if (!obj || obj->getDestroy()) return nullptr;
         return smart_cast<CInventoryItem*>(obj);
     }
+
+    // The CLIENT half of the same question — see avatar_held_item for why the
+    // two views disagree for a frame.
+    bool avatar_client_holds(u16 avatar_id, CInventoryItem* itm)
+    {
+        CObject* parent = itm->object().H_Parent();
+        return parent && parent->ID() == avatar_id;
+    }
+
+    void release_avatar_item(u16 avatar_id, CInventoryItem* itm, u16 item_id, u8 reason)
+    {
+        static const char* kReason[] = { "consumed", "depleted", "transferred" };
+        Msg("[xrRazom][possess] avatar %u drops %s(%u) — %s", avatar_id,
+            itm->object().cNameSect().c_str(), item_id,
+            reason < 3 ? kReason[reason] : "?");
+        xrr_release_entity(item_id);
+    }
+
+    // Removes parked until the client object catches up. The deadline is a
+    // detector, not a timeout to lean on: an avatar that REFUSED the take
+    // (CInventory::CanTakeItem false, Actor_Events.cpp:56) never parents the
+    // object at all, and that divergence wants a name, not an endless wait.
+    struct PendingAvatarDrop { u16 avatar_id; u16 item_id; u8 reason; u32 deadline_frame; };
+    xr_vector<PendingAvatarDrop> s_pending_avatar_drops;
+    constexpr u32 AVATAR_DROP_WAIT_FRAMES = 4;
+
+    void defer_avatar_drop(u16 avatar_id, u16 item_id, u8 reason)
+    {
+        for (const PendingAvatarDrop& p : s_pending_avatar_drops)
+            if (p.item_id == item_id) return;
+        s_pending_avatar_drops.push_back(
+            { avatar_id, item_id, reason, Device.dwFrame + AVATAR_DROP_WAIT_FRAMES });
+    }
+
+    void drain_avatar_drops()
+    {
+        if (s_pending_avatar_drops.empty()) return;
+
+        auto done = std::remove_if(s_pending_avatar_drops.begin(), s_pending_avatar_drops.end(),
+            [](const PendingAvatarDrop& p)
+            {
+                CInventoryItem* itm = avatar_held_item(p.avatar_id, p.item_id);
+                if (!itm) return true;   // re-homed or destroyed by another channel
+                if (!avatar_client_holds(p.avatar_id, itm))
+                {
+                    if (Device.dwFrame < p.deadline_frame) return false;
+                    Msg("![xrRazom][possess] avatar %u never took %s(%u) on the client — "
+                        "releasing against a parent it does not have",
+                        p.avatar_id, itm->object().cNameSect().c_str(), p.item_id);
+                }
+                release_avatar_item(p.avatar_id, itm, p.item_id, p.reason);
+                return true;
+            });
+        s_pending_avatar_drops.erase(done, s_pending_avatar_drops.end());
+    }
 }
 
 u32 xrr_peer_frontier_block(u64 netid)
@@ -1602,11 +1665,18 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
     CInventoryItem* itm = avatar_held_item(avatar_id, item_id);
     if (!itm) return false;   // already re-homed by another channel, or never ours
 
-    static const char* kReason[] = { "consumed", "depleted", "transferred" };
-    Msg("[xrRazom][possess] avatar %u drops %s(%u) — %s", avatar_id,
-        itm->object().cNameSect().c_str(), item_id,
-        reason < 3 ? kReason[reason] : "?");
-    xrr_release_entity(item_id);
+    // The release detaches through the CLIENT object: Process_event_destroy
+    // rejects the item from ID_Parent and CActor::OnEvent answers by reading
+    // H_Parent() (Actor_Events.cpp:117). A pickup earlier in this same dispatch
+    // drain has already written the server parent, so a removal issued now is
+    // refused with "tries to reject item that has no parent".
+    if (!avatar_client_holds(avatar_id, itm))
+    {
+        defer_avatar_drop(avatar_id, item_id, reason);
+        return true;   // the avatar does hold it — this is not the caller's no-op
+    }
+
+    release_avatar_item(avatar_id, itm, item_id, reason);
     return true;
 }
 
@@ -1615,8 +1685,22 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
 bool xrr_section_is_anim_prop(pcstr section)
 {
     if (!section || !section[0] || !pSettings->section_exist(section)) return false;
+    // Vanilla means something narrower by `anim_item`: "an NPC's prop, keep it
+    // off corpses" (defines.ltx:121). That coincides with "transient" for every
+    // section carrying it except the bolt, which is held during the throw
+    // animation yet is real persistent gear. Left in, the flag deleted every
+    // peer bolt from PeerDb — a peer's only bolt persistence, since
+    // CSE_ALifeItemBolt::can_save() is false and vanilla's m_data substitute
+    // (itms_manager) never runs on a peer.
+    if (xrr_section_is_bolt(section)) return false;
     return pSettings->line_exist(section, "anim_item")
         && pSettings->r_bool(section, "anim_item");
+}
+
+bool xrr_section_is_bolt(pcstr section)
+{
+    if (!section || !section[0]) return false;
+    return xr_strcmp(section, "bolt") == 0 || xr_strcmp(section, "bolt_bullet") == 0;
 }
 
 bool xrr_section_is_multiuse(pcstr section)
@@ -1981,6 +2065,9 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id)
 void xrr_tick_possession()
 {
     XrrNetManager* mgr = XrrNetManager::get();
+
+    // ── Removes waiting on the client object's parent ───────────────────────
+    drain_avatar_drops();
 
     // ── Deferred avatar materialisation ─────────────────────────────────────
     if (!s_pending_materialize.empty() && mgr && g_pGameLevel)
