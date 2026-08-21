@@ -416,7 +416,7 @@ static void handle_pulse_anomaly(lua_State* L, XrrReader& rd, HSteamNetConnectio
 // ── Mines sync ───────────────────────────────────────────────────────────────
 
 // Peer → host: forward plant_bomb action. Host's Lua handler alife_creates the
-// _blow entity, registers it in txr_mines._mines, then broadcasts MINE_SYNC.
+// _blow entity and registers it in txr_mines._mines (trigger runs host-only).
 static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
 {
     XrrStrView section = rd.r_str();
@@ -436,19 +436,6 @@ static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, lvid);
     lua_pushnumber(L, gvid);
     xrr_lua_call_safe(L, "OnPeerMinePlant", 8);
-}
-
-// Host → peer: register a planted mine in peer's local txr_mines._mines table
-// so trigger logic (proximity/timer) runs locally on the peer side.
-static void handle_mine_sync(lua_State* L, XrrReader& rd)
-{
-    u32   server_id = rd.r_u32();
-    float exp_time  = rd.r_f32();
-    u8    mode      = rd.r_u8();
-    lua_pushnumber(L, server_id);
-    lua_pushnumber(L, exp_time);
-    lua_pushnumber(L, mode);
-    xrr_lua_call_safe(L, "OnMineSync", 3);
 }
 
 // Host → peer: end this peer's session. Reasons: 0 = host ended/quit,
@@ -517,7 +504,6 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::MCM_AUTHORITY:      XrrMcmSync::handle(L, rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
-    case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;
     case XrrMsgType::SESSION_RESET:      handle_session_reset(L, rd); return true;
     default:
         return false;

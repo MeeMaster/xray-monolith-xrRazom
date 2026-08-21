@@ -411,9 +411,10 @@ enum class XrrMsgType : u8
     // Payload: u16 count + count × (sz map1, sz map2).
     ROUTE_OPENED          = 0x76,
 
-    // Mines (planted explosives: mine_new / ied_new / ied_rpg_new).
+    // Mines (planted explosives: mine_new / ied_new / ied_rpg_new). Trigger and
+    // explosion are host-authoritative; peers replay via EXPLOSIVE_EXPLODE.
     PEER_MINE_PLANT       = 0x77,  // peer → host: forward txr_mines.plant_bomb action
-    MINE_SYNC             = 0x78,  // host → peer(s): register planted mine in _mines table
+    XRR_RETIRED_0x78      = 0x78,  // was MINE_SYNC (proto 81) — peers no longer run trigger loops
 
     // Sleep coordination (5m proximity gate + host-authoritative time skip).
     SLEEP_REQUEST         = 0x79,  // peer → host: request a sleep (u8 hours)

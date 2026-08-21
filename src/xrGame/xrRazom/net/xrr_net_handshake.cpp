@@ -13,10 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 80;   // 80: crc32 is table-based on every
-                                                 // CPU (SSE4.2 CRC-32C path removed);
-                                                 // a stale build's fingerprints would
-                                                 // misreport as a config mismatch
+static constexpr u8 XRR_PROTOCOL_VERSION = 81;   // 81: MINE_SYNC retired — mine
+                                                 // triggering is host-authoritative;
+                                                 // a stale peer would still explode
+                                                 // planted mines locally
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

@@ -999,17 +999,10 @@ static void lua_world_send_peer_stash_deploy(XrrWorldFacade*, pcstr section,
     float x, float y, float z, u32 lvid, u16 gvid, pcstr hint, pcstr spot_type, pcstr item_section)
 { XrrPdaSync::send_peer_stash_deploy(section, x, y, z, lvid, gvid, hint, spot_type, item_section); }
 
-// ── Mines sync (txr_mines.plant_bomb forwarding + per-mine metadata broadcast) ──
+// ── Mines sync (txr_mines.plant_bomb forwarding) ────────────────────────────
 static void lua_world_send_peer_mine_plant(XrrWorldFacade*, pcstr section, u8 mode, u8 delay,
                                            float x, float y, float z, u32 lvid, u16 gvid)
 { M()->rpc_peer_mine_plant(section, mode, delay, x, y, z, lvid, gvid); }
-
-static void lua_world_send_mine_sync(XrrWorldFacade*, u32 server_id, float exp_time, u8 mode)
-{ M()->rpc_mine_sync(server_id, exp_time, mode); }
-
-static void lua_world_send_mine_sync_to(XrrWorldFacade*, pcstr netid_str,
-                                        u32 server_id, float exp_time, u8 mode)
-{ M()->rpc_mine_sync_to(xrr_str_to_u64(netid_str), server_id, exp_time, mode); }
 
 // Host: tag a just-planted mine so its _blow entity syncs through the world-item
 // channel (level-static explosives stay excluded). Called before the mine onlines.
@@ -1316,8 +1309,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendContainerDisassemble", &lua_world_send_container_disassemble)
             .def("IsItemIntentPending",      &lua_world_item_intent_pending)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
-            .def("SendMineSync",             &lua_world_send_mine_sync)
-            .def("SendMineSyncTo",           &lua_world_send_mine_sync_to)
             .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
             .def("MarkSeObjectDirty",        &lua_world_mark_se_dirty)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)

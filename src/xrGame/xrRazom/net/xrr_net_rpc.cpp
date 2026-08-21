@@ -212,7 +212,6 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::DISGUISE_RESTORE:             return "DISG_RESTORE";
     case XrrMsgType::PEER_SCREEN_MSG:              return "SCREEN_MSG";
     case XrrMsgType::PEER_MINE_PLANT:              return "MINE_PLANT";
-    case XrrMsgType::MINE_SYNC:                    return "MINE_SYNC";
     case XrrMsgType::ITEM_INTENT:                  return "ITEM_INTENT";
     case XrrMsgType::JOIN_ACHIEVEMENTS:            return "JOIN_ACHV";
     case XrrMsgType::ACHIEVEMENT_EARNED:           return "ACHV_EARN";

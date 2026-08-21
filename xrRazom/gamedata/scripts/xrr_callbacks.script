@@ -250,7 +250,7 @@ function on_game_start()
     -- actually spawn on peer.
     xrr_patch_workshop.apply()
 
-    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding + MINE_SYNC broadcast.
+    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding, host-only triggers.
     xrr_patch_mines.apply()
 
     -- [HOOK 1b-hf] Hideout Furniture workbench — host-authoritative workshop
