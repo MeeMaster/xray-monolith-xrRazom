@@ -35,7 +35,13 @@ namespace
 
     static constexpr auto crc32_table = generate_crc32_lookup_table();
 
-    u32 crc32_sse42(const void* P, u32 len, u32 starting_crc = ~0u) noexcept
+    // Deliberately unreferenced: _mm_crc32 computes a different function than
+    // the table above (CRC-32C polynomial, no final inversion), so dispatching
+    // to it per-CPU made every cross-machine CRC compare fail between SSE4.2
+    // and pre-SSE4.2 machines — xrRazom's HELLO config fingerprint and
+    // zone-state section CRCs foremost. Kept only in case a strictly
+    // process-local caller ever wants to opt in.
+    [[maybe_unused]] u32 crc32_sse42(const void* P, u32 len, u32 starting_crc = ~0u) noexcept
     {
         const u8* buffer = static_cast<const u8*>(P);
         u32 crc = starting_crc;
@@ -72,11 +78,6 @@ namespace
 
 u32 crc32(const void* P, u32 len)
 {
-    if (CPU::ID.feature & _CPU_FEATURE_SSE4_2)
-    {
-        return crc32_sse42(P, len);
-    }
-
     u32 ulCRC = 0xffffffff;
     u8* buffer = (u8*)P;
 
@@ -90,11 +91,6 @@ u32 crc32(const void* P, u32 len)
 
 u32 crc32(const void* P, u32 len, u32 starting_crc)
 {
-    if (CPU::ID.feature & _CPU_FEATURE_SSE4_2)
-    {
-        return crc32_sse42(P, len, ~starting_crc);
-    }
-
     u32 ulCRC = 0xffffffff ^ starting_crc;
     u8* buffer = (u8*)P;
 
