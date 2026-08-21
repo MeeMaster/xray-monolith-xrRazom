@@ -216,11 +216,16 @@ end
 
 -- The capture stamp. Game time rather than wall time: it is what the reader
 -- can diff, and it flattens through the PSTOR codec as plain numbers.
+-- The session-end harvest can fire between worlds (end_session while a
+-- save-load rejoin is mid-load); game.get_game_time() dereferences the level
+-- there, so `at` is omitted — apply() already treats a missing stamp as
+-- "no age known".
 function xrr_peer_mdata_stamp(reason)
-	return {
-		at = utils_data.CTime_to_table(game.get_game_time()),
-		reason = reason or "?",
-	}
+	local stamp = { reason = reason or "?" }
+	if level.present() then
+		stamp.at = utils_data.CTime_to_table(game.get_game_time())
+	end
+	return stamp
 end
 
 -- Overlay the restored manifest keys onto the live m_data, then fire every
