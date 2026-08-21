@@ -359,7 +359,7 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
     {
         --m_holster_frames;
         CActor* actor = Actor();
-        if (actor && actor->g_Alive())
+        if (actor && actor->g_Alive() && !m_slot_assignments.empty())
         {
             CInventory& inv = actor->inventory();
             for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
@@ -403,6 +403,18 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
 
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
+
+    // An assignment-less bundle is a placement data gap (fresh-character
+    // template, PeerDb drift), not "everything belongs in the ruck" — leave
+    // the engine's auto-equip alone. The holster window still runs so the
+    // post-restore rekey snapshot fires; its weapon sweep is gated on
+    // assignments existing and stays inert.
+    if (m_slot_assignments.empty())
+    {
+        Msg("[xrRazom] Deferred equip: no slot/belt assignments — placement left as-is");
+        m_holster_frames = 15;
+        return;
+    }
 
     CInventory& inv = actor->inventory();
 

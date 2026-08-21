@@ -155,16 +155,14 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
         patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
         pd->helmet_section = helmet;
     }
-    if (detector && detector[0])
-    {
-        patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
-        pd->detector_section = detector;
-    }
-    if (torch && torch[0])
-    {
-        patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
-        pd->torch_section = torch;
-    }
+    // detector/torch carry POSE state, not placement: the detector field is
+    // whichever of detector/binoculars/PDA is in hand (empty when holstered),
+    // torch is a constant proxy section. Patching placement from them marked
+    // still-slotted items rucked (and PDAs/binocs as slot 9) in the sidecar,
+    // so a host save load returned them to the peer's ruck. Placement is owned
+    // solely by the ITEM_INTENT slot/place mutates.
+    if (detector && detector[0]) pd->detector_section = detector;
+    if (torch && torch[0])       pd->torch_section    = torch;
     if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
