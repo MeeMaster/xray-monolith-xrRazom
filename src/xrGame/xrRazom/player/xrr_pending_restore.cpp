@@ -20,14 +20,10 @@
 #include "actor_defs.h"
 
 void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                            pcstr armor, pcstr weapon, u8 slot, pcstr helmet,
-                            bool authoritative)
+                            u8 slot, bool authoritative)
 {
     m_inventory     = std::move(inv);
     m_money         = money;
-    m_equip_armor   = armor   ? armor   : "";
-    m_equip_weapon  = weapon  ? weapon  : "";
-    m_equip_helmet  = helmet  ? helmet  : "";
     m_equip_slot    = slot;
     m_authoritative = authoritative;
     m_injected      = 0;
@@ -44,9 +40,6 @@ void XrrPendingRestore::clear()
 {
     m_inventory.clear();
     m_money = 0;
-    m_equip_armor.clear();
-    m_equip_weapon.clear();
-    m_equip_helmet.clear();
     m_equip_slot       = 0;
     m_equip_frames     = 0;
     m_holster_frames   = 0;
@@ -480,8 +473,4 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
 
     Msg("[xrRazom] Deferred equip: cleared %u slots, slotted %u, belted %u (active_slot=%u, assignments=%u)",
         cleared, slotted, belted, m_equip_slot, (u32)m_slot_assignments.size());
-
-    m_equip_armor.clear();
-    m_equip_weapon.clear();
-    m_equip_helmet.clear();
 }

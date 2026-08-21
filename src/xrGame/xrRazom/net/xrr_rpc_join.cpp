@@ -339,9 +339,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
                 pending_qs[0].c_str(), pending_qs[1].c_str(),
                 pending_qs[2].c_str(), pending_qs[3].c_str());
-            mgr->set_pending_restore(std::move(inv), money,
-                                     armor_sec.c_str(), weapon_sec.c_str(), equip_slot,
-                                     helmet_sec.c_str(), auth_replace);
+            mgr->set_pending_restore(std::move(inv), money, equip_slot, auth_replace);
             // Only apply quickslots if the peer actually has saved bindings. A fresh
             // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
             // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/

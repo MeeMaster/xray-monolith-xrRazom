@@ -444,9 +444,8 @@ public:
     XrrPendingRestore&       pending_restore()       { return m_pending_restore; }
     const XrrPendingRestore& pending_restore() const { return m_pending_restore; }
     void set_pending_restore(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
-                             pcstr helmet = nullptr, bool authoritative = false)
-                             { m_pending_restore.set(std::move(inv), money, armor, weapon, slot, helmet, authoritative); }
+                             u8 slot = 0, bool authoritative = false)
+                             { m_pending_restore.set(std::move(inv), money, slot, authoritative); }
     void set_pending_quickslots(const xr_string slots[4])
                              { m_pending_restore.set_quickslots(slots); }
     void clear_pending_restore() { m_pending_restore.clear(); }

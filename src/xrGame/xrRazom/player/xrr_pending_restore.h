@@ -10,8 +10,7 @@ class XrrPendingRestore
 {
 public:
     void set(xr_vector<PeerInventoryItem>&& inv, u32 money,
-             pcstr armor = nullptr, pcstr weapon = nullptr, u8 slot = 0,
-             pcstr helmet = nullptr, bool authoritative = false);
+             u8 slot = 0, bool authoritative = false);
     void set_quickslots(const xr_string slots[4]);
     void clear();
 
@@ -40,9 +39,6 @@ private:
     xr_vector<PeerInventoryItem> m_inventory;
     u32       m_money{ 0 };
 
-    xr_string m_equip_armor;
-    xr_string m_equip_weapon;
-    xr_string m_equip_helmet;
     u8        m_equip_slot{ 0 };
     int       m_equip_frames{ 0 };
     int       m_holster_frames{ 0 };
