@@ -342,6 +342,13 @@ public:
 	// gates. Always false solo, so every branch on it is vanilla-inert.
 	bool m_xrr_wounded{ false };
 
+	// xrRazom: the model's own yaw, WITHOUT g_Orientate's r_model_yaw_delta
+	// strafe lean. The peer-state sender needs the un-offset value: the
+	// receiving avatar's own g_Orientate re-derives that lean from the synced
+	// mstate, so shipping the XFORM-derived yaw (which already carries it)
+	// applied it twice.
+	float xrr_model_yaw() const { return r_model_yaw; }
+
 	SActorMotions* m_anims;
 #ifdef ENABLE_CAR
 	SActorVehicleAnims* m_vehicle_anims;

@@ -126,15 +126,19 @@ static u8 derive_player_vtier_from_intent(CActor* actor)
     return move | (airborne << VTIER_AIRBORNE_SHIFT);
 }
 
-// ── Helper: derive body yaw from camera-facing direction ──────────────────────
-// Vanilla STALKER actors keep their body aligned with the camera — strafing is
-// a sideways step, not a body rotation. Using velocity direction would make
-// the proxy spin in a circle when the player taps W→D→S→A in sequence while
-// the camera stays put.
+// ── Helper: body yaw for the wire ─────────────────────────────────────────────
+// Wire convention is the NEGATION of the actor-native r_model_yaw (the XFORM is
+// built with rotateY(-r_model_yaw); the receiver flips it back).
+//
+// Deliberately NOT taken from Direction()/XFORM: that already carries
+// g_Orientate's r_model_yaw_delta strafe lean, and the receiving avatar's own
+// g_Orientate adds its own delta on top from the synced mstate — a strafing peer
+// came out rotated by twice the actor_animation strafe yaw. Normalized because
+// the vehicle-exit path seeds r_model_yaw from the holder camera's unbounded yaw
+// accumulator (Actor.cpp, use_HolderEx detach).
 static float derive_body_yaw(CActor* actor)
 {
-    const Fvector dir = actor->Direction();
-    return atan2f(dir.x, dir.z);
+    return -angle_normalize_signed(actor->xrr_model_yaw());
 }
 
 // ── Helper: resolve the weapon the avatar should show ─────────────────────────

@@ -83,8 +83,8 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     if (!NET.empty() && ts <= NET.back().dwTimeStamp)
         ts = NET.back().dwTimeStamp + 1;
 
-    // Wire yaw conventions (xrr_player_sync.cpp sender): body_yaw =
-    // atan2(Direction().x, .z) and torso_yaw = the camera's raw `yaw` member —
+    // Wire yaw conventions (xrr_player_sync.cpp sender): body_yaw = -r_model_yaw
+    // and torso_yaw = the camera's raw `yaw` member —
     // both are the NEGATION of the actor-native r_model_yaw / r_torso.yaw
     // (GetWorldYaw() returns -yaw; XFORM is built with rotateY(-r_model_yaw)).
     // The proxy consumed heading-convention angles directly; the native path
