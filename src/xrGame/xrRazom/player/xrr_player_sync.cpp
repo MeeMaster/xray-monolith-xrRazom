@@ -51,7 +51,6 @@ static const u32  HEARTBEAT_TICKS = 8;
 // or the heartbeat. The stop edge is the worst case (nothing follows it), so
 // the last delta is trailed by this many absolutes at tick cadence.
 static const u8   CHANGE_LINGER_TICKS = 3;
-static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 0.01f;  // normalized 0..1 health (1.0f made the delta unreachable)
 static const float RADIATION_THRESH = 0.05f;
@@ -332,8 +331,8 @@ static const u16 XRR_PLAYER_FULL_STATE_MASK =
     | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
-    const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
-    float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier, u32 mstate)
+    const Fvector& vel, float torso_roll, float health, float radiation,
+    u8 flags, u8 slot, u8 vtier, u32 mstate)
 {
     // AI_WEAPON_STATE retired from the steady-state stream (heartbeat included) —
     // live reload edges ride the reliable WPN_STATE_EDGE now; the current reload
@@ -343,24 +342,20 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
 
     u16 mask = 0;
 
-    // While the actor is in motion (vtier > 0), ship AI_POS every tick
-    // regardless of delta. The 5 cm POS_THRESH alone gates packets to
-    // ~20 Hz at walking speed (1 m/s × 20 ms = 20 mm < 50 mm), so the
-    // receiver's NET deque only refills every 2-3 ticks and the linear
-    // interpolation between widely-spaced samples shows as visible
-    // stutter. Idle still uses the threshold so a stationary actor
-    // doesn't burn bandwidth on micro-jitter.
-    if (vtier > 0 || pos.distance_to(st.pos) > POS_THRESH)
-        mask |= AI_POS;
-    // Pair AI_YAW/AI_AIM with AI_POS for interpolation
-    if (mask & AI_POS)
-        mask |= AI_YAW | AI_AIM;
+    // Pose ships every tick, moving or not. The receiver's interpolation
+    // pipeline (postprocess_packet → Objects4CrPr → PH_*_CrPr →
+    // make_Interpolation) arms off the PLAYER_PHYS slice, and PHYS is only
+    // coherent paired with AI_POS — so delta-gating position on a threshold
+    // left a STANDING avatar with no interpolation at all, its torso tracking
+    // the camera in raw 60 ms steps. Vanilla MP shipped position in every
+    // update for the same reason. An idle actor now streams the full ~82 B
+    // pose packet every tick (~1.4 KB/s) instead of falling silent.
+    //
+    // Known gap this does NOT close: make_Interpolation never lerps o_model
+    // (Actor_Network.cpp leaves that line commented out), so a standing turn's
+    // legs still step at send cadence.
+    mask |= AI_POS | AI_YAW | AI_AIM | PLAYER_PHYS;
 
-    if (std::fabsf(body_yaw - st.body_yaw) > YAW_THRESH)
-        mask |= AI_YAW;
-    if (std::fabsf(torso_yaw - st.torso_yaw) > YAW_THRESH
-        || std::fabsf(torso_pitch - st.torso_pitch) > YAW_THRESH)
-        mask |= AI_AIM;
     if (std::fabsf(health - st.health) > HEALTH_THRESH)
         mask |= AI_HEALTH;
     if (flags != st.flags || slot != st.slot || vtier != st.vtier || mstate != st.mstate)
@@ -380,12 +375,6 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     Fvector dv; dv.sub(vel, st.vel);
     if (cur_sq > VEL_THRESH_SQ || base_sq > VEL_THRESH_SQ || dv.square_magnitude() > VEL_DELTA_SQ)
         mask |= PLAYER_VEL;
-
-    // PLAYER_PHYS (SPHNetState slice for predicted-state pipeline) is paired
-    // with AI_POS — host needs prev_pos + linear_vel + quaternion to build
-    // a coherent SPHNetState every time the proxy's position advances.
-    if (mask & AI_POS)
-        mask |= PLAYER_PHYS;
 
     return mask;
 }
@@ -694,9 +683,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
-    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
-                                         torso_pitch, torso_roll, health, radiation,
-                                         flags, slot, vtier, mstate);
+    u16 mask = compute_player_delta_mask(st, is_heartbeat, vel, torso_roll, health,
+                                         radiation, flags, slot, vtier, mstate);
 
     // Loss armor for the unreliable delta stream: every data packet re-states
     // the animation word (AI_FLAGS: flags/slot/vtier/mstate, 7 bytes), so a
@@ -773,11 +761,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Update baseline
     st.prev_phys_pos = pos;
     st.phys_baseline_valid = true;
-    st.pos = pos;
     st.vel = vel;
-    st.body_yaw = body_yaw;
-    st.torso_yaw = torso_yaw;
-    st.torso_pitch = torso_pitch;
     st.torso_roll = torso_roll;
     st.health = health;
     st.radiation = radiation;

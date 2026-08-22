@@ -19,7 +19,10 @@ class XrrNetManager;
 // SpeedVector discontinuities; re-measure before changing.
 //
 // Trade-off: ~40 ms more input-to-visual latency on peers vs a 20 ms
-// regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
+// regime. NOT a match for vanilla MP, which ran 30 Hz in both directions
+// (psNET_ClientUpdate / psNET_ServerUpdate both default 30 — 33 ms; see
+// xrNetServer/NET_Client.cpp net_HasBandwidth and xrServer.cpp Update).
+// This is roughly half that cadence.
 static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
@@ -28,7 +31,6 @@ static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
 struct XrrPlayerSyncState
 {
     // Outbound delta-compression baseline (PLAYER_STATE)
-    Fvector pos {0, 0, 0};
     Fvector vel {0, 0, 0};  // CPHMovementControl::GetCharacterVelocity baseline
 
     // PLAYER_PHYS payload: previous position (for SPHNetState.previous_position),
@@ -39,9 +41,6 @@ struct XrrPlayerSyncState
     // net_update_A (CActorMP's native NET_A/CrPr pipeline).
     Fvector prev_phys_pos {0, 0, 0};
     bool    phys_baseline_valid { false };
-    float   body_yaw    { 0 };
-    float   torso_yaw   { 0 };
-    float   torso_pitch { 0 };
     float   torso_roll  { 0 };
     float   health      { 0 };
     float   radiation   { 0 };
@@ -117,10 +116,11 @@ struct XrrPlayerSyncState
     bool      quick_slots_baseline_valid { false };
 
     // ── AFK push state ───────────────────────────────────────────────────────
-    // Local actor's idle counter (PEER_PUSH receive-gate): incremented when
-    // both MovingState lacks mcAnyMove and position delta is below POS_THRESH.
-    // Cleared as soon as either condition fails.  Reaches XRR_PUSH_AFK_MS to
-    // arm acceptance.
+    // Local actor's idle counter (PEER_PUSH receive-gate): accumulates while
+    // MovingState lacks mcAnyMove, cleared the moment it doesn't.  Position
+    // drift is deliberately ignored (see update_afk_counter) — an inbound push
+    // displaces the actor a few cm and must not re-arm the window.  Reaches
+    // XRR_PUSH_AFK_MS to arm acceptance.
     u32 afk_ms { 0 };
 
     // Per-target push-detection state.  Keyed by target peer snetid (the
