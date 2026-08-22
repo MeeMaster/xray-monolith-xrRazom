@@ -1,5 +1,15 @@
 # GAMMA mods needing peer data persistence on the host
 
+> **STALE MECHANISM NOTE (2026-08-21).** This survey predates the actor-pstor
+> ownership work it motivated (`docs/plans/xrr_actor_pstor_ownership.md`,
+> commits d5665fec2…c73330653). Since then: host→peer pstor sync is
+> allowlist-only (ESSENTIALS), a peer's own pstor writes persist
+> automatically in PeerDb, and per-player `m_data` keys ride the
+> `xrr_peer_mdata` manifest. So "ground truth" #2 below no longer holds, and
+> most PER_PLAYER rows recommending a PeerVar bridge for pstor keys are
+> already covered with no per-mod work. The *classification* columns (which
+> keys are per-player vs world) remain valid and are what to read this doc for.
+
 Generated 2026-08-13. Targeted follow-up to `SUPPORT_STATUS.md`: every GAMMA mod that persists state through the
 save file (`save_state`/`load_state` -> `m_data`) or the actor pstor (`save_var(db.actor, ...)`), classified by
 whether that state is PER-PLAYER (needs a per-peer bridge) or WORLD (host-authoritative, peer losing it is correct).

@@ -566,10 +566,9 @@ local function patch_arena_gear_ownership()
             end)
             -- The module record dies with the Lua VM, and a save+load mid-match
             -- must still restore the right owner's gear. Host: actor pstor
-            -- under the xrr_local_ namespace (rides the savegame; the prefix is
-            -- STRIPPED from actor-pstor sync, or the host's record would shadow
-            -- a rejoined peer's own view of the same key). Peer: PEER_VAR only
-            -- — its actor pstor is a synced copy of the host's, never its own.
+            -- under the machine-local xrr_local_ namespace (rides the savegame,
+            -- never crosses the wire). Peer: PEER_VAR — its per-peer store on
+            -- the host, surviving rejoin and the host's save/load.
             local csv = #ids > 0 and table.concat(ids, ",") or nil
             if XrrIsConnected() then
                 XrrPlayers():SetPeerVar("arena_deposit", csv or "")
@@ -607,10 +606,9 @@ local function patch_arena_gear_ownership()
         local box = get_story_object("bar_arena_inventory_box")
         if box then
             if not next(_arena_deposit) then
-                -- Same role split as the write above: a peer must NEVER read
-                -- the pstor key — its actor pstor is a synced copy of the
-                -- HOST's, and the host's record in it once made a rejoined
-                -- peer walk off with the host's gear.
+                -- Same role split as the write above: the host's record is
+                -- machine-local (xrr_local_), the peer's lives in its PEER_VAR
+                -- store — each side reads back only the record it wrote.
                 local csv
                 if XrrIsConnected() then
                     csv = XrrPlayers():GetPeerVar("arena_deposit")

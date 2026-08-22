@@ -13,7 +13,7 @@ Five global accessor functions return five singleton objects:
 | `XrrAlife()` | `XrrAlifeType` | entity lifecycle, tasks, quests, stats, PDA |
 | `XrrWorld()` | `XrrWorldType` | world-state sync RPCs |
 
-Plus five free functions registered in the global namespace (bottom of this doc).
+Plus seven free functions registered in the global namespace (bottom of this doc).
 
 **The accessors never return nil**, even in single-player — they are registered
 at script-engine export time and the manager is lazily constructed on first
@@ -26,6 +26,52 @@ You will still see `if XrrNet and XrrNet() then` in xrRazom's own scripts.
 That guards the *global* being absent — i.e. the scripts running under a stock
 exe without xrRazom compiled in. Copy the idiom if your mod must also work
 without xrRazom; the inner `XrrNet()` check is belt-and-braces.
+
+## Contents
+
+- [Conventions used throughout](#conventions-used-throughout)
+- [`XrrNet()` — session / connection](#xrrnet--session--connection)
+  - [Session state](#session-state)
+  - [Starting / ending a session](#starting--ending-a-session)
+  - [Settings](#settings)
+  - [Host-authored MCM settings](#host-authored-mcm-settings)
+  - [Teleport](#teleport)
+  - [Cross-machine text (i18n)](#cross-machine-text-i18n)
+  - [Cross-machine event reporting](#cross-machine-event-reporting)
+  - [Extension hooks](#extension-hooks)
+- [`XrrPlayers()` — peer avatars & party](#xrrplayers--peer-avatars--party)
+  - [Identity / party list](#identity--party-list)
+  - [Peer vars — persistent per-peer key→value store](#peer-vars--persistent-per-peer-keyvalue-store)
+  - [Avatar lifecycle (internal)](#avatar-lifecycle-internal)
+  - [Peer → peer actions](#peer--peer-actions)
+  - [Save / transition coordination](#save--transition-coordination)
+  - [Peer posture queries (for NPC-reaction logic)](#peer-posture-queries-for-npc-reaction-logic)
+  - [Wounded / rescue](#wounded--rescue)
+  - [Disguise](#disguise)
+  - [Warfare & peer screen messages](#warfare--peer-screen-messages)
+  - [Animations](#animations)
+- [`XrrMirrors()` — mirror NPCs](#xrrmirrors--mirror-npcs)
+- [`XrrAlife()` — entities, tasks, quests, stats](#xrralife--entities-tasks-quests-stats)
+  - [Entity lifecycle & id resolution](#entity-lifecycle--id-resolution)
+  - [Tasks](#tasks)
+  - [Quest delegation (peer talks to an NPC that lives on the host)](#quest-delegation-peer-talks-to-an-npc-that-lives-on-the-host)
+  - [Party-wide fetch items](#party-wide-fetch-items)
+  - [Stats & ranking](#stats--ranking)
+  - [PDA](#pda)
+- [`XrrWorld()` — world state](#xrrworld--world-state)
+  - [Interactables & doors](#interactables--doors)
+  - [Weather, time, anomalies](#weather-time-anomalies)
+  - [HUD & effectors](#hud--effectors)
+  - [Containers (boxes / corpses)](#containers-boxes--corpses)
+  - [Per-object script store](#per-object-script-store)
+  - [Stashes](#stashes)
+  - [Mines](#mines)
+  - [Sleep](#sleep)
+  - [Mutant corpse loot](#mutant-corpse-loot)
+- [Global free functions](#global-free-functions)
+- [Writing a mod against this API](#writing-a-mod-against-this-api)
+
+---
 
 ## Conventions used throughout
 
@@ -70,6 +116,7 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsListening()` | — | `bool` | Host socket is open — i.e. a session is actually up. |
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
 | `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
+| `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the load-screen hold hasn't released, or the gear bundle is still materialising. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
 | `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. |
@@ -118,8 +165,7 @@ Third-party **MCM** settings are a separate story from the 16 above. While a
 session is live, a declared set of MCM keys reads back the *host's* values on
 every peer, the peer's own `axr_options.ltx` is never written, and the peer's MCM
 panels covering those keys render locked with a note. Everything undeclared stays
-fully peer-local. Nothing changes solo or on the host. Design:
-`docs/plans/xrr_mcm_host_authority.md`.
+fully peer-local. Nothing changes solo or on the host.
 
 The substitution happens at MCM's storage boundary — one instance-scoped wrap
 over `axr_main.config` — so it covers every consumer, `ui_mcm.get` and direct
@@ -185,7 +231,7 @@ write dropped.
 populates `_Track` but never `_Check`/`_List`/`_Input`/`_Radio`, so a checkbox on
 a locked panel stays clickable and its change silently reverts. Values are never
 wrong — the store gate, not the lock, is the correctness mechanism — but the
-affordance lies. Detail and the fix, if it is ever wanted, in the design doc §6.
+affordance lies.
 
 ### Teleport
 
@@ -283,12 +329,16 @@ state from the host. Limits: key ≤ 64 chars, value ≤ 4096, 32 vars per peer.
 | `SetPeerVarOf(nickname, key, value)` | `3×string` | `bool` | **Host-only** modder seam over ANY peer's stored vars, keyed by nickname like `GetPeerFaction`. Persists in the sidecar; a write to a *connected* peer is pushed to its mirror immediately, a disconnected one receives it at its next spawn. Last writer wins (the owning peer's own `SetPeerVar` and this seam share one store — pick distinct keys per consumer). `false` on bad args / unknown nickname / var cap. |
 | `GetPeerVarOf(nickname, key)` | `2×string` | `string` | **Host-only** read of any peer's stored var; `""` when unset, off-host, or unknown nickname. |
 
-Related: the **actor pstor is synced host→peer** (JOIN_ACTOR_PSTOR + live
-refresh), so a peer's `load_var(db.actor, …)` reads a copy of the HOST's
-value — never use it for per-machine state on a peer; that's what peer vars
-are for. Host-side per-machine pstor keys should use the **`xrr_local_`**
-prefix, which the pstor sync strips (machine-local namespace, e.g.
-`xrr_local_arena_deposit`).
+Related: the **actor pstor is split by ownership**. Host-owned quest/world
+keys (the ESSENTIALS allowlist, `sync/xrr_pstor_essentials.h`: task-id keys
+and their `_fetch`/`_fetch_count` derivatives, `*_target_id`, audited story
+literals, the DRX families) are delivered host→peer at join and on task
+refresh. **Every other key is per-player**: a peer's own
+`save_var(db.actor, …)` values stand, are captured on the reporter's ~5 s
+diff, persisted per player in the host's PeerDb, and restored at rejoin — so
+plain per-player pstor state needs no peer-var bridge. The **`xrr_local_`**
+prefix marks a key machine-local: it never crosses the wire, and on the host
+it rides the savegame (e.g. `xrr_local_arena_deposit`).
 
 ### Avatar lifecycle (internal)
 
@@ -306,6 +356,7 @@ prefix, which the pstor sync strips (machine-local namespace, e.g.
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
 | `SendGiveItem(target_netid, item_id)` | `string, number` | — | Hand one item to another player. |
+| `SendGiftSection(target_netid, section, condition)` | `string, string, float` | — | **Host → one peer:** spawn `section` at `condition` into that player's inventory — the "gift leg" use-intent handlers answer a peer's pickup with (see `host_pickup` in `xrr_patch_hideout_furniture.script`). |
 | `SendMoneyTransfer(target_netid, amount)` | `string, number` | `number` | Clamps to the local actor's balance, deducts and sends in one step. Returns the amount **actually** sent — `0` means refused (broke, bad target, no session). Pre-clamp to `db.actor:money()` in Lua so the value fits `u32`. |
 | `SendChat(text)` | `string` | — | Co-op text chat. C++ owns the echo, transmission and overlay — there is no inbound Lua callback to write. |
 | `SetChatInputOpen(open)` | `bool` | — | Tell C++ the chat input box is focused (suppresses game input binds). |
@@ -314,10 +365,13 @@ prefix, which the pstor sync strips (machine-local namespace, e.g.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendPeerQuicksaveRequest()` | — | Peer asks the host to quicksave (saves are host-authoritative). |
 | `SendPeerLoadLastSaveRequest()` | — | Peer asks the host to load its last save. |
 | `SendTransitionPending()` | — | Call at the moment a level change is *accepted* (the `_G.ChangeLevel` wrap). Host → all peers; peer → host, which relays to the others and fades itself. |
 | `ForceSendInventorySnapshot()` | — | Push a full inventory snapshot immediately instead of waiting for the next delta. |
+
+(A peer's quicksave *request* has no Lua binding — the save console command
+routes to the host from C++; the refusal, if any, comes back as a
+`SendPeerScreenMsg` kind `1`.)
 
 ### Peer posture queries (for NPC-reaction logic)
 
@@ -354,12 +408,12 @@ and read the resulting meter for the vanilla bar.
 | `SetDisguiseAwareness(a0, a1, a2, a3, a4, a5)` | 6×`float` | — | Awareness curve. |
 | `BroadcastMyDisguise(community)` | `string` | — | Host: publish its own disguise community so peers' local copy of the host shows the disguise faction. Cosmetic, multi-peer only. |
 
-### Warfare
+### Warfare & peer screen messages
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
 | `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest player within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
-| `SendWarfareTip(netid, smart_name)` | `string, string` | — | Host → one peer: capture-progress tip. |
+| `SendPeerScreenMsg(netid, kind, arg)` | `string, number(u8), string` | — | Host → one peer: show a screen message, composed peer-side so it renders in that player's locale. Kind meanings are owned by `OnPeerScreenMsg` in `xrr_net_client.script`: `0` = warfare auto-capture tip (`arg` = smart name), `1` = save refused by host, `2` = waiting-for-transition. Add a kind there for a new message instead of minting a wire slot. (Replaces the old `SendWarfareTip`.) |
 
 ### Animations
 
@@ -413,6 +467,7 @@ Mirrors have their AI severed in C++ (`xrr_is_mirror_npc` cuts `UpdateCL` and
 | `SendForcedTaskState(task_id, state)` | `string, number(u8)` | Force a task's state across the party. Observed values: `1` = failed, `2` = completed, `3` = cancelled by actor. |
 | `SendTaskEnemySpot(task_id, show, squad_srv_id)` | `string, bool, number` | Host: the assault-task "Unknown enemy" red spot. Send on the edge, then keep alive with a ~5 s repeat while shown. |
 | `SetPeerDialogActive(on)` | `bool` | Arm alongside a temporary NPC dialog entry so the vanilla task generators' `db.actor:is_talking()` guard agrees with the peer-dialog shim it guards. |
+| `SetNpcTalkable(npc_id, talkable)` | `number(u16), bool` | Host: feed the per-NPC "may peers talk to this NPC" verdict (`xrr_patch_meet` computes it from xr_meet's `use` condlist against the nearest peer avatar). C++ dedupes and broadcasts the flips. |
 
 ### Quest delegation (peer talks to an NPC that lives on the host)
 
@@ -464,6 +519,7 @@ reward.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `SendInteract(obj_id, type, state)` | `number(u16), number(u8), bool` | Toggle a shared interactable. `type`: `0` = campfire, `2` = button. |
+| `SendUseIntent(verb, obj_id, state, args)` | `string, number(u16), number(u8), string` | Peer → host: the use-intent envelope. Don't call it raw — go through `xrr_use_intent.request` / `.register`, which add resolve-or-request, in-flight dedup and timeouts on top. |
 | `SendDoorState(obj_id, section)` | `number(u16), string` | Door open/closed state. |
 
 ### Weather, time, anomalies
@@ -497,6 +553,12 @@ host's authoritative result states the outcome as fact.
 | `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
 | `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |
 | `IsItemIntentPending(local_id)` | `number` | Returns `bool`: `true` while an item action routed to the host has no answer yet. Veto the click on `true`; there is no container analogue of the ground-item feel-deny, so this is it. |
+
+### Per-object script store
+
+| Method | Args | Notes |
+| --- | --- | --- |
+| `MarkSeObjectDirty(id)` | `number` | A server object's Lua store (`se_save_var`) changed — queue it for sync. Self-gates off-session; C++ routes the write to the channel owning the entity's class and holds the coalescing/change gates. Normally never called by hand: the `_G.se_save_var` wrap in `xrr_patch_se_store.script` already marks every write. |
 
 ### Stashes
 
@@ -537,8 +599,10 @@ Registered in the Lua global namespace, not on an accessor object.
 
 | Function | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `xrr_release_entity(id)` | `number` (u16) | — | The correct way to remove an entity. Picks the safe teardown per case: server-side release when there is a CSE, `GE_DESTROY` when the object is online, orphan destroy when there is no CSE. **Never call `alife():release()` on an online object** — use this. |
-| `xrr_force_destroy_object(id)` | `number` (u16) | — | Low-level `GE_DESTROY` on a local object. Prefer `xrr_release_entity`; this is the orphan fallback it delegates to. |
+| `xrr_release_entity(id)` | `number` (u16) | — | The correct way to remove an entity. Picks the safe teardown per case: server-side release when there is a CSE, `GE_DESTROY` when the object is online, orphan destroy when there is no CSE. **Never call `alife():release()` on an online object** — use this. In a peer session the call is ownership-gated: releasing a host-owned id on a peer is refused with a log line. |
+| `xrr_force_destroy_object(id)` | `number` (u16) | — | Low-level `GE_DESTROY` on a local object. Prefer `xrr_release_entity`; this is the orphan fallback it delegates to. Ownership-gated like `xrr_release_entity`. |
+| `xrr_is_host_owned(id)` | `number` (u16) | `bool` | The gate's rule as a silent predicate: `true` when releasing this id on this machine would be refused. For code that must decide *before* touching its local bookkeeping. |
+| `xrr_release_direct(id)` | `number` (u16) | — | The ungated release — bypasses the ownership gate. Only for peer-local entities the gate cannot classify (shadow anchors); on a host-owned id it desyncs. |
 | `xrr_set_news_sound(sound)` | `string` | — | Override the sound played for the next news item. |
 | `xrr_pending_npc_lock_host_id()` | — | `number` | Host id of the NPC currently held by a pending interaction lock (`0` if none). Used to route a dialog/trade action to the right NPC when several peers reach for one at once. |
 | `xrr_spawn_actor_item(section)` | `string` | `bool` | Spawn a section directly into the local actor's inventory. Returns success. |
