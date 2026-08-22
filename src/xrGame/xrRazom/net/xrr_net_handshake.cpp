@@ -13,10 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 81;   // 81: MINE_SYNC retired — mine
-                                                 // triggering is host-authoritative;
-                                                 // a stale peer would still explode
-                                                 // planted mines locally
+static constexpr u8 XRR_PROTOCOL_VERSION = 82;   // 82: PLAYER_STATE's PLAYER_PHYS
+                                                 // slice dropped its leading
+                                                 // previous-position vector; a stale
+                                                 // peer misreads the whole slice
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

@@ -92,8 +92,9 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     // (GetWorldPitch() returns +pitch).
     //
     // torso_yaw is the sender's raw camera accumulator and, unlike body_yaw
-    // (already atan2-bounded), never wraps — a peer spinning the camera in
-    // one direction sends ever-growing values (e.g. -540deg after 1.5 turns).
+    // (angle_normalize_signed'd in derive_body_yaw), never wraps — a peer
+    // spinning the camera in one direction sends ever-growing values (e.g.
+    // -540deg after 1.5 turns).
     // angle_lerp() (xrCore/vector.h) only corrects a single +/-2*PI wrap, so
     // once this drifts 2+ full turns from IStart.o_torso.yaw (kept bounded by
     // PH_B_CrPr's angle_normalize) the interpolation's shortest-path picks up
@@ -129,13 +130,13 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 
     // Refresh NET_Last immediately. Vanilla only refreshes it inside the CrPr
     // pass (PH_B_CrPr: NET_Last = NET.back()), which arms exclusively off the
-    // PLAYER_PHYS slice — and the sender pairs PHYS with AI_POS, which a
-    // STATIONARY actor never ships. Without this, a standing turn streams
-    // fresh AI_YAW packets while g_sv_Orientate keeps reading a stale
-    // NET_Last.o_model: the torso tracks (written directly above), the LEGS
-    // freeze, and the next PHYS slice snaps them by the accumulated angle.
-    // N is built with current-value fallbacks for absent fields, so this is
-    // exactly what PH_B_CrPr would assign — just at delta cadence.
+    // PLAYER_PHYS slice. The steady-state stream carries PHYS on every packet,
+    // so that pass covers it — but xrr_player_sync_send_full's join-seed
+    // absolute deliberately omits PHYS, and without this the avatar would hold
+    // a stale NET_Last.o_model (torso tracking, legs frozen) until the first
+    // steady-state packet. N is built with current-value fallbacks for absent
+    // fields, so this is exactly what PH_B_CrPr would assign, up to one frame
+    // earlier.
     NET_Last = N;
 
     // Immediate mstate so shedule_Update's g_SetAnimation selects the right

@@ -2666,9 +2666,8 @@ void CCC_RegisterCommands()
 	// (0 = count only). See g_xrr_pstor_dump_dropped in xrr_join_sync.cpp.
 	CMD4(CCC_Integer, "xrr_pstor_dump_dropped", &g_xrr_pstor_dump_dropped, 0, 1);
 
-	// xrRazom: PLAYER_STATE send period in ms (default 60 ≈ 17 Hz; vanilla MP ran
-	// 33 ms). Sender-local and live — host and peer may differ. Not one of the
-	// player-facing options below; this is a netcode tuning lever.
+	// xrRazom: PLAYER_STATE send period in ms — a netcode tuning lever, not one
+	// of the player-facing options below. See xrRazom/player/xrr_player_sync.h.
 	CMD4(CCC_Integer, "xrr_player_sync_ms", &g_xrr_player_sync_ms, 20, 150);
 
 	// xrRazom: the 16 player-facing settings, edited through Options → xrRazom

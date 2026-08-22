@@ -289,9 +289,8 @@ void xrr_net_sim_cmd(const char* args);
 extern int g_xrr_perf_probe;
 extern int g_xrr_perf_stutter_ms;
 
-// Console cvar "xrr_player_sync_ms" (20..150, default 60): the local actor's
-// PLAYER_STATE send period. Applies on the next tick, no reconnect. Defined in
-// player/xrr_player_sync.cpp — that header carries the pairing rationale.
+// Console cvar "xrr_player_sync_ms" — the local actor's PLAYER_STATE send
+// period. See the cvar block at the top of player/xrr_player_sync.h.
 extern int g_xrr_player_sync_ms;
 
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /

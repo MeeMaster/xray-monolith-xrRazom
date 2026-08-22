@@ -1533,10 +1533,11 @@ enum AiStateMask : u16
                                // ACTOR_SHOTS / NPC_SHOTS commands. Neither stream sets this bit.
     PLAYER_VEL       = 0x2000, // player-specific: peer's commanded acceleration (NET_SavedAccel,
                                // Fvector f32×3 — wire field name kept for legacy; semantic is accel)
-    PLAYER_PHYS      = 0x4000, // player-specific: full SPHNetState slice for the predicted-state
-                               // pipeline — previous_position (f32×3) + linear_vel (f32×3) +
-                               // quaternion (f32×4).  Consumed by CXrrPeerAvatar::apply_player_state's
-                               // net_update_A (CActorMP's native NET_A/CrPr pipeline).
+    PLAYER_PHYS      = 0x4000, // player-specific: SPHNetState slice for the predicted-state
+                               // pipeline — linear_vel (f32×3) + quaternion (f32×4).  Consumed
+                               // by CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's
+                               // native NET_A/CrPr pipeline), which sources SPHNetState.position
+                               // from AI_POS and collapses previous_position onto it.
     AI_AIM_TARGET    = 0x8000, // stalker-only: u16 host_id of CSightAction target object
                                // (sentinel 0xFFFF = clear).  Sent on edge only (target
                                // changed or cleared).  Peer overrides head yaw/pitch
