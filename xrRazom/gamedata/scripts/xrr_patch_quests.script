@@ -15,20 +15,18 @@
     xrr_patch_quest_drx.script           — DRX Questlines (pstor, dialogs, side effects)
 ]]
 
-local _orig_give_task    = task_manager.CRandomTask.give_task
-local _orig_check_task   = task_objects.CGeneralTask.check_task
-local _orig_gen_tasks    = axr_task_manager.generate_available_tasks
-local _orig_npc_has_task = dialogs.text_npc_has_task
-local _orig_npc_skip     = dialogs.npc_skip_task
-local _orig_talking_npc  = mob_trade.GetTalkingNpc
-local _orig_actor_has_finished     = dialogs.actor_has_finished_ordered_task
-local _orig_actor_sim_has_finished = dialogs.actor_sim_has_finished_ordered_task
-local _orig_text_task_finish       = dialogs.text_task_finish
-local _orig_text_sim_task_finish   = dialogs.text_sim_task_finish
-local _orig_npc_set_finished       = dialogs.npc_set_finished_task_complete
-local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
-local _orig_task_callback          = task_manager.task_callback
-local _orig_give_reward            = task_objects.CGeneralTask.give_reward
+-- The originals the installs wrap are captured inside apply(), not here: apply()
+-- runs from on_game_start, which axr_main reaches only after force-loading every
+-- script, so it sees the last link of a mod's patch chain. A capture at
+-- file-scope load time binds whatever sorts ahead of `xrr_*` instead, and the
+-- patch convention installs from `z*` — task_manager.task_callback would drop
+-- the wrapper Fair Autocomplete Tasks Enhanced installs.
+--
+-- _installed is defensive only. Every game start re-executes the whole script
+-- set, so this local is nil again by the time apply() runs and on_game_start
+-- cannot re-enter a live VM; it costs two lines against the transitions that
+-- have not been measured (level change, peer same-level rejoin).
+local _installed
 
 -- ═══════════════════════════════════════════════════════════════
 -- SHARED STATE
@@ -53,9 +51,52 @@ local task_watch = {}
 
 local temp_npc_entry = nil
 
+-- HOST: the "I am servicing a peer's dialog" window. Drives BOTH the
+-- mob_trade.GetTalkingNpc shim below AND the engine-side db.actor:is_talking()
+-- override (xrr_set_peer_dialog_active). The vanilla task generators guard on
+-- is_talking() and only then call GetTalkingNpc() (tasks_fate.script:128,
+-- tasks_measure.script:186) — shimming just the latter left the guard failing,
+-- so the task's generated pstor var was never written and its title functor
+-- rendered an empty name on host AND peer. Always assign through this helper so
+-- the two can't drift apart again.
+local function set_peer_dialog_npc(entry)
+    temp_npc_entry = entry
+    XrrAlife():SetPeerDialogActive(entry ~= nil)
+end
+
+-- The same window makes db.actor:is_talking() report true, and the vanilla news
+-- helpers branch on it to post an iconed message into the talk menu instead of a
+-- PDA pop. The host has no talk menu open — the engine silently drops an iconed
+-- talk message when the menu isn't shown, so the notice is lost while the task is
+-- still given. Close the window for the duration of the call so those helpers take
+-- their give_game_news branch.
+local function without_dialog_sham(fn, ...)
+    if not temp_npc_entry then return fn(...) end
+    local saved = temp_npc_entry
+    set_peer_dialog_npc(nil)
+    local ok, r = pcall(fn, ...)
+    set_peer_dialog_npc(saved)
+    if not ok then
+        printf("![xrRazom][quest] news helper error: %s", tostring(r))
+        return nil
+    end
+    return r
+end
+
 -- Story-quest pseudo-id dispatch table: modules register peer→host delegation
 -- handlers (e.g. __drx_sl); consumed by OnQuestAccept. Lazy so apply order doesn't matter.
 _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+
+-- Personal tasks: [task_id] = true means the task never crosses the wire in either
+-- direction (a private map annotation that a mod implements as a real task). Read
+-- from C++ by XrrJoinSync::xrr_task_is_local at every task sender, so declaring one
+-- here suppresses every egress at once. Populated by per-mod xrr_patch_*.script.
+_G.xrr_local_tasks = _G.xrr_local_tasks or {}
+
+-- HOST-side is_sim corrections for OnQuestListRequest, keyed by NPC section:
+-- [section] = true forces sim task generation for an NPC whose section name does
+-- not follow the sim_ convention. Populated by per-mod xrr_patch_*.script.
+_G.xrr_task_sim_overrides = _G.xrr_task_sim_overrides or {}
 
 -- ═══════════════════════════════════════════════════════════════
 -- HELPERS
@@ -71,8 +112,11 @@ local function broadcast_task(task_id)
     printf("[xrRazom][quest] broadcast_task id=%s giver=%s stage=%s target=%s",
         task_id, tostring(tma.task_giver_id),
         tostring(tma.stage), tostring(tma.current_target))
+    -- current_title/current_descr ride along so the peer renders the host's text
+    -- instead of re-running the functors against state it doesn't have. Passed
+    -- raw: the nil → "" coalesce lives in rpc_get_task.
     XrrAlife():SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
-                          tma.current_target or 0)
+                          tma.current_target or 0, tma.current_title, tma.current_descr)
     local se = tma.current_target and alife_object(tma.current_target)
     if se then
         _target_pos_sent[task_id] = { pos = vector():set(se.position), t = time_global() }
@@ -107,21 +151,137 @@ local function peer_task_section_count(_task_id, sec) return party_item_count(se
 local function xrr_peer_item_count(sec)               return party_item_count(sec) end
 
 
-local function remove_peer_fetch_items(task_id)
-    local sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-    if not sec then return end
-    local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
-    local removed = 0
-    db.actor:iterate_inventory(function(owner, item)
-        if removed >= count then return end
-        if item:section() == sec then
-            alife_release_id(item:id())
-            removed = removed + 1
+-- ── fate_task ("Lost Signal") team helpers ──────────────────────
+-- search_dist in tasks_fate.script: both the corpse-discovery radius and the
+-- range written into the RF target.
+local FATE_SEARCH_DIST = 200
+
+local function fate_peer_near(pos)
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive()
+               and pos:distance_to(obj:position()) <= FATE_SEARCH_DIST then
+                return true
+            end
         end
-    end, db.actor)
-    printf("[xrRazom][quest] remove_peer_fetch_items task=%s sec=%s removed=%s/%s",
-        task_id, sec, tostring(removed), tostring(count))
+    end
+    return false
 end
+
+-- Vanilla arms the RF signal only once the HOST actor closes to search_dist of
+-- the corpse. With the host holding position and a peer doing the sweeping that
+-- gate never opens, so the quest has no signal for anyone. Same registration,
+-- measured from the peer avatars, and only while the host is out of range —
+-- in range, vanilla owns it. Still host-position-bound through stage 2 itself
+-- (the corpse spawns 300-600 m from the host and stage 2 requires the host on
+-- the target level), so this covers a shared level, not a split party.
+local function fate_register_for_peer(tsk, task_id, var)
+    if tsk.stage ~= 2 or not var.target_id then return end
+    if not has_alife_info(task_id .. "_dead_spawned") then return end
+    if has_alife_info(task_id .. "_item_spawned") then return end
+
+    local se_target = alife_object(var.target_id)
+    if not se_target then return end
+    if se_target.position:distance_to(db.actor:position()) <= FATE_SEARCH_DIST then return end
+    if not fate_peer_near(se_target.position) then return end
+
+    local obj_target = db.storage[var.target_id] and db.storage[var.target_id].object
+                       or level.object_by_id(var.target_id)
+    if not obj_target then return end
+    obj_target:iterate_inventory(function(_, item)
+        if item:section() == var.item_2_sec then var.item_2_id = item:id() end
+    end, obj_target)
+    if not var.item_2_id then return end
+
+    save_var(db.actor, task_id, var)
+    item_radio.add_target(var.item_2_id, var.freq, FATE_SEARCH_DIST)
+    db.actor:give_info_portion(task_id .. "_item_spawned")
+    printf("[xrRazom][quest] fate PEER-NEAR id=%s -> %s[%s] armed at %s MHz",
+        tostring(task_id), tostring(var.item_2_sec), tostring(var.item_2_id),
+        tostring(var.freq))
+end
+
+-- "A peer is carrying the quest pda" — by id, not by section: broken_pda is
+-- common junk loot, and a party_item_count match would complete the search off
+-- an unrelated pickup. The host owns the world, so a peer's pickup has already
+-- re-parented the CSE onto its avatar, readable here whether it is online or not.
+local function fate_peer_holds(var)
+    if not var.item_2_id then return false end
+    local se = alife_object(var.item_2_id)
+    if not se or se.parent_id == 65535 then return false end
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 and se.parent_id == cid then return true end
+    end
+    return false
+end
+
+-- Vanilla unpins the dead squad the moment the pda is recovered so the corpses
+-- can be released normally; mirrored for the peer-recovered path.
+local function fate_unpin_dead(var)
+    if not var.dead_npcs then return end
+    for i = 1, #var.dead_npcs do
+        if se_load_var(var.dead_npcs[i], "", "dont_release") then
+            se_save_var(var.dead_npcs[i], "", "dont_release", nil)
+        end
+    end
+end
+
+
+-- ── measure_task ("Anomalous Study") team helpers ───────────────
+-- anomaly_measure_dist in tasks_measure.script: the radius the measurement arms
+-- in. Shared by the host ambush arm below and the peer driver near on_game_start.
+local MEASURE_DIST = 10
+
+local function measure_peer_near(pos)
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        local cid = players:GetPeerLocalIdAt(i)
+        if cid and cid > 0 and cid ~= 65535 then
+            local obj = level.object_by_id(cid)
+            if obj and obj:alive()
+               and pos:distance_to(obj:position()) <= MEASURE_DIST then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Vanilla spawns the ambush from its own stage-2 block, which only opens once
+-- the HOST closes to MEASURE_DIST of the anomaly. A peer doing the measuring
+-- never opens it, so a peer-run task has no ambush at all. Arm it here off the
+-- peer's proximity instead, and only while the host is out of range — in range,
+-- vanilla owns it. The spawn stays vanilla and host-relative: spawn_squad_dynamic
+-- only accepts smarts that are already online, which in the host's world means
+-- near the host, so it places correctly when the players are together and
+-- quietly declines when they are not (that filter is also why relocating the
+-- spawn around the peer would buy nothing). Granting the flag is what stops
+-- vanilla dropping a second ambush later if the host wanders into range itself.
+local function measure_arm_peer_ambush(task_id, var)
+    if not (var.monster and var.target_id) then return end
+    if has_alife_info(task_id .. "_measurment_enemy") then return end
+
+    local se_target = alife_object(var.target_id)
+    if not se_target then return end
+    if se_target.position:distance_to(db.actor:position()) <= MEASURE_DIST then return end
+    if not measure_peer_near(se_target.position) then return end
+
+    local mutants = parse_list(task_manager.task_ini, task_id, "task_measure_mutants")
+    if #mutants > 0 then
+        tasks_measure.spawn_squad_dynamic(mutants[math.random(#mutants)], 50, 200)
+    end
+    db.actor:give_info_portion(task_id .. "_measurment_enemy")
+    printf("[xrRazom][quest] measure PEER-NEAR id=%s -> ambush armed", tostring(task_id))
+end
+
 
 -- DRX stash tasks declare their quest-item type via on_job_descr, e.g.
 --   on_job_descr = %=drx_sl_create_quest_stash(<task_id>:3)%
@@ -224,22 +384,59 @@ local function chimera_section_for(task_id)
     return "chimera_scan_device"
 end
 
--- Re-anchor a pstor-tracked quest item id onto the instance the host currently
--- holds. Every host→peer→host transfer respawns the item under a new id, so
--- the saved id goes stale and has_item_by_id checks silently stop matching.
--- Only fires when the recorded id no longer resolves at all.
-local function reanchor_task_item(task_id, var, id_key, sec_key)
-    local sec = var[sec_key]
-    if not sec then return end
-    local id = var[id_key]
-    if id and alife_object(id) then return end
-    local held = db.actor:object(sec)
-    if held then
-        var[id_key] = held:id()
-        save_var(db.actor, task_id, var)
-        printf("[xrRazom][quest] %s reanchor %s -> %s (%s)",
-            tostring(task_id), id_key, tostring(held:id()), sec)
+-- HOST: the quest-item sections of the families that remove BY ALIFE ID. Those
+-- removals reach an avatar-held entity by themselves — until the id goes
+-- stale. A peer rejoin re-mints its whole inventory, and recover_mutant_data /
+-- RIOC keep their `item_id` in a MODULE-LOCAL save table rather than
+-- db.actor's pstor, so nothing can re-anchor it (§5/C); the host then logs
+-- `item gone` and releases nothing. These sections join the party consume as
+-- an id-independent backstop: when the by-id removal did work, the entity is
+-- already gone and the consume simply finds nothing; when it did not, this is
+-- what removes the peer's copy.
+local function quest_schema_sections(task_id)
+    local out
+    local function add(sec)
+        if sec and ini_sys:section_exist(sec) then
+            out = out or {}
+            out[sec] = 1
+        end
     end
+    add(recover_section_for(task_id))
+    local rioc = rioc_sections_for(task_id)
+    if rioc then for i = 1, #rioc do add(rioc[i]) end end
+    add(measure_section_for(task_id))
+    local fate = fate_sections_for(task_id)
+    if fate then for i = 1, #fate do add(fate[i]) end end
+    add(chimera_section_for(task_id))
+    -- Delivery is deliberately absent: its own xr_effects.remove_delivery_item
+    -- wrap consumes the exact package, and its schema lists CANDIDATE sections
+    -- (only one is ever spawned), so adding them here would ask the party for
+    -- packages the task never used.
+    return out
+end
+
+-- HOST: the sections a task's on_complete removes with `remove_item(sec:amt)`.
+-- Returns { [sec] = amt } or nil. This is the one removal family the host
+-- genuinely cannot reach on its own: xr_effects.remove_item walks db.actor's
+-- inventory by section, so a copy parked in a peer's avatar is invisible to it
+-- (the by-id families — recover_mutant_data, RIOC, remove_quest_item,
+-- chimera-scan — resolve alife_object(id) with no parent scoping and already
+-- reach the avatar's entity). The host consumes the remainder from the party
+-- here instead of the peer stripping locally.
+local function on_complete_remove_sections(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id)) then return nil end
+    local oc = ini:r_string_ex(task_id, "on_complete")
+    if not oc then return nil end
+    local out
+    for args in oc:gmatch("remove_item%(([^%)]*)%)") do
+        local sec, amt = args:match("^([^:]+):?(%d*)")
+        if sec and ini_sys:section_exist(sec) then
+            out = out or {}
+            out[sec] = (out[sec] or 0) + (tonumber(amt) or 1)
+        end
+    end
+    return out
 end
 
 -- Presence status functors ("actor holds the watched item(s) -> stage 1") get a
@@ -316,61 +513,6 @@ local function rebuild_watch_sets()
         end
     end
 end
-
--- PEER: strip quest items the host's completion effects can't reach. The
--- recover_mutant_data / RIOC / delivery / measure / fate / chimera-scan
--- families and drx_sl_retrieve's on_complete remove_item all consume by alife
--- id or from the host's own inventory, so a peer-held copy survives. Hooked
--- from xrr_net_client.OnForcedTaskState; no-op when the host held the items.
-function xrr_strip_quest_items_on_complete(task_id)
-    if XrrIsHost() or not db.actor then return end
-    local strip = {}  -- [sec] = max items to remove
-    local rsec = recover_section_for(task_id)
-    if rsec then strip[rsec] = 1 end
-    local rioc_secs = rioc_sections_for(task_id)
-    if rioc_secs then
-        for i = 1, #rioc_secs do strip[rioc_secs[i]] = 1 end
-    end
-    local dsecs = delivery_sections_for(task_id)
-    if dsecs then
-        for i = 1, #dsecs do strip[dsecs[i]] = 1 end
-    end
-    local msec = measure_section_for(task_id)
-    if msec then strip[msec] = 1 end
-    local fsecs = fate_sections_for(task_id)
-    if fsecs then
-        for i = 1, #fsecs do strip[fsecs[i]] = 1 end
-    end
-    local csec = chimera_section_for(task_id)
-    if csec then strip[csec] = 1 end
-    local ini = task_manager.task_ini
-    if ini and ini:section_exist(task_id) then
-        local oc = ini:r_string_ex(task_id, "on_complete")
-        if oc then
-            for args in oc:gmatch("remove_item%(([^%)]*)%)") do
-                local sec, amt = args:match("^([^:]+):?(%d*)")
-                if sec and ini_sys:section_exist(sec) then
-                    strip[sec] = (strip[sec] or 0) + (tonumber(amt) or 1)
-                end
-            end
-        end
-    end
-    for sec, amt in pairs(strip) do
-        local ids = {}
-        db.actor:iterate_inventory(function(owner, item)
-            if item:section() == sec and #ids < amt then ids[#ids + 1] = item:id() end
-        end, db.actor)
-        for i = 1, #ids do  -- release after iteration (don't mutate mid-walk)
-            alife_release_id(ids[i])
-        end
-        if #ids > 0 then
-            printf("[xrRazom][quest] strip_quest_items task=%s sec=%s removed=%s",
-                task_id, sec, tostring(#ids))
-        end
-    end
-end
-_G.xrr_strip_quest_items_on_complete = xrr_strip_quest_items_on_complete
-
 
 -- HOST: render a task's iconed offer preview and capture its strings for
 -- shipping to the peer (bounty target name/icon, agent_rescue point descr,
@@ -451,15 +593,148 @@ local function capture_offer_message(task_id)
 end
 
 -- ═══════════════════════════════════════════════════════════════
+-- PEER-SIDE OFF-DIALOG HELPERS (exported)
+-- ═══════════════════════════════════════════════════════════════
+--
+-- Availability, the offer preview and the long job text are all host state that
+-- the peer only ever received as a by-product of opening a dialog. Anything that
+-- needs a task list without a dialog — the PDA taskboard, guide/task-spot mods —
+-- goes through these three.
+
+-- The host answers nothing when level.object_by_id fails on the requested id
+-- (OnQuestListRequest), so a batch that names a stale id would never complete.
+-- Generous on purpose: completion is driven by the answer count, so the deadline
+-- only bites when a reply is never coming — while a cold ~20-NPC scan costs the
+-- host over a second of task generation and must not be cut short into a board
+-- that silently lists fewer NPCs than it scanned.
+local AVAIL_REQ_TIMEOUT = 5  -- seconds
+
+-- { pending = {[npc_id] = true}, left = n, answered = n, on_complete = fn } or nil.
+-- Non-nil means a batch is in flight; a second request is dropped rather than stacked.
+local _avail_req = nil
+
+local function avail_req_finish(timed_out)
+    local req = _avail_req
+    if not req then return end
+    _avail_req = nil
+    printf("[xrRazom][quest] avail_req done answered=%s timeout=%s",
+        tostring(req.answered), timed_out and "1" or "0")
+    if req.on_complete then
+        local ok, err = pcall(req.on_complete)
+        if not ok then
+            printf("![xrRazom][quest] avail_req on_complete error: %s", tostring(err))
+        end
+    end
+end
+
+local function avail_req_note_answer(npc_id)
+    local req = _avail_req
+    if not (req and req.pending[npc_id]) then return end
+    req.pending[npc_id] = nil
+    req.answered = req.answered + 1
+    req.left     = req.left - 1
+    if req.left <= 0 then
+        RemoveTimeEvent("xrr_avail_req", "timeout")
+        avail_req_finish(false)
+    end
+end
+
+-- PEER: ask the host for the available-task list of every id in `ids`, then call
+-- on_complete() once every id has answered or the deadline passes. The answers
+-- land in xrr_quest_avail_full (OnQuestListResponse), which is what the peer's
+-- generate_available_tasks rebuilds from.
+function xrr_request_task_availability(ids, on_complete)
+    if XrrIsHost() then return false end
+    if _avail_req then
+        printf("[xrRazom][quest] avail_req SKIP — batch already in flight")
+        return false
+    end
+
+    local pending, n = {}, 0
+    for _, id in ipairs(ids or {}) do
+        if id and not pending[id] then
+            pending[id] = true
+            n = n + 1
+        end
+    end
+    printf("[xrRazom][quest] avail_req start n=%s", tostring(n))
+
+    if n == 0 then
+        _avail_req = { pending = pending, left = 0, answered = 0, on_complete = on_complete }
+        avail_req_finish(false)
+        return true
+    end
+
+    _avail_req = { pending = pending, left = n, answered = 0, on_complete = on_complete }
+    for id in pairs(pending) do
+        XrrAlife():SendQuestListRequest(id)
+    end
+    CreateTimeEvent("xrr_avail_req", "timeout", AVAIL_REQ_TIMEOUT, function()
+        avail_req_finish(true)
+        return true
+    end)
+    return true
+end
+
+-- PEER: the host-rendered iconed offer preview for a task, rebuilt in this
+-- machine's locale. Nil when the host captured none for it.
+function xrr_peer_task_offer_preview(task_id)
+    local m = task_id and _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
+    if not m then return nil end
+    -- Captured strings arrive as locale-portable blobs (PackI18nText).
+    local cap, txt = m.caption, m.text
+    local mgr = XrrNet and XrrNet()
+    if mgr and mgr.UnpackI18nText then
+        cap = mgr:UnpackI18nText(cap)
+        txt = mgr:UnpackI18nText(txt)
+    end
+    return { caption = cap, text = txt, icon = m.icon, templ = m.templ }
+end
+
+-- PEER: the long job description for a task the peer cannot generate locally.
+-- Fetch tasks name their item from the host-synced <tid>_fetch var; the rest fall
+-- back to job_descr.
+function xrr_peer_task_long_description(task_id)
+    if not task_id then return game.translate_string("st_no_available_task") end
+    local fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr")
+    if fetch then
+        local fetch_sec = db.actor and utils_data.load_var(db.actor, task_id .. "_fetch")
+        return strformat(game.translate_string(fetch),
+            fetch_sec and ui_item.get_sec_name(fetch_sec) or "")
+    end
+    local job_descr = task_manager.task_ini:r_string_ex(task_id, "job_descr")
+    return game.translate_string(job_descr or "st_no_available_task")
+end
+
+-- ═══════════════════════════════════════════════════════════════
 -- MAIN PATCH — apply()
 -- ═══════════════════════════════════════════════════════════════
 
 function apply()
     log("[xrRazom] Patching quest scripts and task sync (full quest patch)")
 
+    -- Peer rebuilds the task-ini cache on every load; the installs below do not.
     if not XrrIsHost() and axr_task_manager.generate_cache then
         axr_task_manager.generate_cache()
     end
+
+    if _installed then return end
+    _installed = true
+
+    local _orig_give_task    = task_manager.CRandomTask.give_task
+    local _orig_check_task   = task_objects.CGeneralTask.check_task
+    local _orig_gen_tasks    = axr_task_manager.generate_available_tasks
+    local _orig_npc_has_task = dialogs.text_npc_has_task
+    local _orig_npc_skip     = dialogs.npc_skip_task
+    local _orig_talking_npc  = mob_trade.GetTalkingNpc
+    local _orig_actor_has_finished     = dialogs.actor_has_finished_ordered_task
+    local _orig_actor_sim_has_finished = dialogs.actor_sim_has_finished_ordered_task
+    local _orig_text_task_finish       = dialogs.text_task_finish
+    local _orig_text_sim_task_finish   = dialogs.text_sim_task_finish
+    local _orig_npc_set_finished       = dialogs.npc_set_finished_task_complete
+    local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
+    local _orig_task_callback          = task_manager.task_callback
+    local _orig_give_reward            = task_objects.CGeneralTask.give_reward
 
     -- (1) generate_available_tasks — host runs vanilla; peer rebuilds the working
     --     list from the host-provided full snapshot (cached in OnQuestListResponse),
@@ -520,7 +795,20 @@ function apply()
                 printf("[xrRazom][quest] give_task PEER id=%s SKIP echo (applying remote broadcast)",
                     task_id)
             else
+                -- Giver: the dialog lock first. The dialog path's task_giver_id is
+                -- usually a squad group_id, not an object id (axr_task_manager
+                -- .npc_give_first_available_ordered_task, dialogs.script) — sending
+                -- that would put the host's peer-dialog window on an id
+                -- level.object_by_id can't resolve. Off-dialog callers (the PDA
+                -- taskboard) hold no lock and pass a real npc id, so fall back to
+                -- the argument only once it resolves to a live object.
                 local host_id = xrr_pending_npc_lock_host_id()
+                if not (host_id and host_id > 0) then
+                    host_id = (type(task_giver_id) == "number"
+                               and task_giver_id > 0 and task_giver_id < 65535
+                               and level.object_by_id(task_giver_id) ~= nil)
+                              and task_giver_id or nil
+                end
                 if host_id and host_id > 0 then
                     -- Carry the locally-picked fetch item so the host adopts it
                     -- instead of re-rolling its own (shared-journal agreement).
@@ -678,6 +966,12 @@ function apply()
 
     -- (4b) task_callback — broadcast rewards + forced state to peers when engine completes/fails a task.
     task_manager.task_callback = function(tsk, state)
+        -- Host: the rtask whose reward (completed) or penalty (fail) broadcasts
+        -- AFTER the replay below — the wrapped xr_effects
+        -- (xrr_patch_quest_story_effects) accumulate their contributions into
+        -- xrr_quest_reward while _orig_task_callback replays on_complete/on_fail,
+        -- so the QUEST_REWARD payload is only complete once the replay has run.
+        local reward_task, reward_fetch, penalty_task
         if XrrIsHosted() then
             local tm_ = task_manager.get_task_manager()
             local id  = tsk:get_id()
@@ -685,7 +979,10 @@ function apply()
                 local rtask = tm_ and tm_.task_info[id]
                 if rtask then
                     printf("[xrRazom][quest] task_callback COMPLETE id=%s -> broadcasting reward + state", id)
-                    xrr_quest_reward.broadcast(rtask)
+                    reward_task = rtask
+                    -- Peers' fetch share, rolled pre-replay (on_complete often
+                    -- pstor_resets the fetch var); independent of the host roll.
+                    reward_fetch = xrr_quest_reward.calc_fetch_money(id)
                     if not rtask.forced_status then
                         XrrAlife():SendForcedTaskState(id, 2)
                     end
@@ -697,9 +994,15 @@ function apply()
                 end
             elseif state == task.fail then
                 local rtask = tm_ and tm_.task_info[id]
-                if rtask and not rtask.forced_status then
-                    printf("[xrRazom][quest] task_callback FAIL id=%s -> broadcasting state", id)
-                    XrrAlife():SendForcedTaskState(id, 1)
+                if rtask then
+                    -- Penalties captured during the on_fail replay broadcast
+                    -- below (broadcast_fail no-ops when nothing accumulates).
+                    penalty_task = rtask
+                    if not rtask.forced_status then
+                        printf("[xrRazom][quest] task_callback FAIL id=%s cancelled=%s -> broadcasting state",
+                            id, tostring(rtask.cancelled_by_actor or false))
+                        XrrAlife():SendForcedTaskState(id, rtask.cancelled_by_actor and 3 or 1)
+                    end
                 end
             end
         end
@@ -710,6 +1013,10 @@ function apply()
         -- no-op while it's set (xrr_patch_quest_drx) — to avoid a duplicate meet
         -- task and double-decrement. pcall so the flag can't leak true on error.
         if XrrIsClient() then
+            local id_ = tsk:get_id()
+            printf("[xrRazom][quest] task_callback PEER id=%s state=%s known=%s",
+                tostring(id_), tostring(state),
+                tostring(task_manager.get_task_manager().task_info[id_] ~= nil))
             _G.xrr_host_driven_task_effect = true
             local ok, err = pcall(_orig_task_callback, tsk, state)
             _G.xrr_host_driven_task_effect = false
@@ -722,6 +1029,7 @@ function apply()
             -- on_complete belongs to a peer-delegated faction-change task.
             local id = tsk:get_id()
             _G.xrr_completing_task_id = id
+            if reward_task or penalty_task then xrr_quest_reward.accum_reset() end
 
             -- Party fetch consume: on_complete removal (fetch_reward_and_remove /
             -- remove_item / ...) strips only the HOST's share of each watched fetch
@@ -729,16 +1037,69 @@ function apply()
             -- Snapshot holdings BEFORE _orig_task_callback (host share = min(before,
             -- need)) rather than diffing after, since fetch_reward_and_remove defers
             -- its removal a frame; then consume the remainder from peers.
-            local watch = (state == task.completed) and XrrIsHosted() and task_watch[id]
-            local pass  = watch and watch.pass
-            local before
-            if pass then
-                before = {}
-                for sec in pairs(pass) do before[sec] = get_personal_item_count(sec) end
+            -- The same arithmetic now covers BOTH host-unreachable families.
+            -- `pass` is the fetch schema; the on_complete `remove_item(sec:amt)`
+            -- sections join it because xr_effects.remove_item is
+            -- section-scoped to db.actor and cannot see a peer's copy either.
+            local completing = (state == task.completed) and XrrIsHosted()
+            local watch = completing and task_watch[id]
+            local need_by_sec
+            if watch and watch.pass then
+                need_by_sec = {}
+                for sec, n in pairs(watch.pass) do need_by_sec[sec] = n end
             end
-            _orig_task_callback(tsk, state)
+            if completing then
+                local rm = on_complete_remove_sections(id)
+                local schema = quest_schema_sections(id)
+                if schema then
+                    rm = rm or {}
+                    for sec, n in pairs(schema) do
+                        if (rm[sec] or 0) < n then rm[sec] = n end
+                    end
+                end
+                if rm then
+                    need_by_sec = need_by_sec or {}
+                    for sec, n in pairs(rm) do
+                        -- MAX, not sum: the two sources describe the SAME
+                        -- removal from opposite ends, and for the DRX families
+                        -- they always both fire — `status_functor_params` names
+                        -- the item (so it is already in `pass`) and `on_complete`
+                        -- removes it with remove_item(). Adding them asked the
+                        -- party for twice the count, which would have eaten a
+                        -- peer's legitimately-owned second copy.
+                        local prev = need_by_sec[sec] or 0
+                        need_by_sec[sec] = (n > prev) and n or prev
+                    end
+                end
+            end
+            local before
+            if need_by_sec then
+                before = {}
+                for sec in pairs(need_by_sec) do before[sec] = get_personal_item_count(sec) end
+            end
+            -- The by-id removal families (recover_mutant_data, RIOC,
+            -- remove_quest_item, chimera-scan) reach an item parked in a peer's
+            -- avatar all by themselves — alife_object(id) has no parent scoping —
+            -- but the OWNER refuses a plain DESTROY for something in its own
+            -- hands. Open the consume window so those removals are stated as
+            -- ITEM_REMOVE(CONSUME) instead. Only avatar-held items are affected,
+            -- and the window self-closes, so a throw in the pcall below cannot
+            -- latch it open.
+            if completing then XrrAlife():ArmQuestConsume() end
+            if reward_task or penalty_task then
+                -- Hosted completion/fail: a throw inside an on_complete/on_fail
+                -- effect must not cost the peers their QUEST_REWARD (whatever
+                -- was captured before the throw still broadcasts below). Solo
+                -- keeps vanilla throw semantics via the raw call.
+                local ok, err = pcall(_orig_task_callback, tsk, state)
+                if not ok then
+                    printf("![xrRazom][quest] task_callback HOST _orig error: %s", tostring(err))
+                end
+            else
+                _orig_task_callback(tsk, state)
+            end
             if before then
-                for sec, need in pairs(pass) do
+                for sec, need in pairs(need_by_sec) do
                     local host_share = math.min(before[sec], need)
                     local remainder  = need - host_share
                     if remainder > 0 then
@@ -749,6 +1110,11 @@ function apply()
                 end
             end
             _G.xrr_completing_task_id = nil
+            if reward_task then
+                xrr_quest_reward.broadcast(reward_task, reward_fetch)
+            elseif penalty_task then
+                xrr_quest_reward.broadcast_fail(id)
+            end
         end
     end
 
@@ -767,8 +1133,13 @@ function apply()
         if XrrIsConnected() then
             XrrAlife():SendForcedTaskState(task_id, 2)
             if not XrrIsHost() then
+                -- Nothing is stripped locally: the HOST destroys the turn-in
+                -- items wherever they are — its own inventory, a container, or
+                -- this peer's — and states each removal as ITEM_REMOVE(CONSUME).
+                -- A local strip would race that, and because it removed by
+                -- SECTION it could eat a different (or an extra) copy than the
+                -- one the host picked.
                 self.task_info[task_id].on_complete = nil
-                remove_peer_fetch_items(task_id)
             end
         end
     end
@@ -783,7 +1154,25 @@ function apply()
         end
     end
 
-    -- (6) Helper: get task description text for peer using synced available_tasks.
+    -- (5b) set_task_cancelled — vanilla sets forced_status directly (bypasses
+    -- set_task_failed, so the wrap above never sees it). State 3 = cancelled:
+    -- carries the cancelled_by_actor semantics (on_cancel condlist instead of
+    -- on_fail, tasks_cancelled stat) to every node. Host-side cancels broadcast
+    -- from the task_callback fail branch, same as forced fail/complete.
+    function task_manager.CRandomTask:set_task_cancelled(task_id)
+        if not self.task_info[task_id] then return end
+        self.task_info[task_id].forced_status = "fail"
+        self.task_info[task_id].cancelled_by_actor = true
+        printf("[xrRazom][quest] set_task_cancelled id=%s connected=%s host=%s",
+            task_id, tostring(XrrIsConnected()), tostring(XrrIsHost()))
+        if XrrIsConnected() then
+            XrrAlife():SendForcedTaskState(task_id, 3)
+        end
+    end
+
+    -- (6) Helper: the dialog rendering of a peer's task offer. Both halves are the
+    --     exported off-dialog helpers, so the talk window and the PDA taskboard
+    --     cannot drift apart; only the talk-menu replay below is dialog-specific.
     local function peer_task_text(npc_id, task_id)
         if not task_id then return game.translate_string("st_no_available_task") end
 
@@ -791,34 +1180,17 @@ function apply()
         -- trader's job line — the peer can't re-derive it, so the host captured
         -- the strings in OnQuestListRequest and ships them per task_id. Deferred
         -- one frame so the TalkMenu is settled when _AddIconedTalkMessage runs.
-        local m = _G.xrr_task_offer_msgs and _G.xrr_task_offer_msgs[task_id]
+        local m = xrr_peer_task_offer_preview(task_id)
         if m then
             CreateTimeEvent(0, "xrr_task_offer_msg", 0, function()
                 if db.actor then
-                    -- Captured strings arrive as locale-portable blobs (PackI18nText);
-                    -- unpack rebuilds them in this machine's locale.
-                    local cap, txt = m.caption, m.text
-                    local mgr = XrrNet and XrrNet()
-                    if mgr and mgr.UnpackI18nText then
-                        cap = mgr:UnpackI18nText(cap)
-                        txt = mgr:UnpackI18nText(txt)
-                    end
-                    db.actor:give_talk_message2(cap, txt, m.icon, m.templ)
+                    db.actor:give_talk_message2(m.caption, m.text, m.icon, m.templ)
                 end
                 return true
             end)
         end
 
-        local fetch = task_manager.task_ini:r_string_ex(task_id, "fetch_descr")
-        if fetch then
-            local fetch_sec = utils_data.load_var(db.actor, task_id .. "_fetch")
-            if fetch_sec then
-                _G._FETCH_TEXT = ui_item.get_sec_name(fetch_sec)
-            end
-            return strformat(game.translate_string(fetch), _FETCH_TEXT or "")
-        end
-        local job_descr = task_manager.task_ini:r_string_ex(task_id, "job_descr")
-        return game.translate_string(job_descr or "st_no_available_task")
+        return xrr_peer_task_long_description(task_id)
     end
 
     -- Peer-side get_first_finished_task: checks task_info directly (no CFG_CACHE).
@@ -1119,6 +1491,36 @@ function apply()
         end
     end
 
+    -- (9c'') xr_effects.remove_delivery_item — vanilla removes the package BY
+    --      SECTION out of db.actor (tasks_delivery.script:314-332), so a package
+    --      a peer is carrying survives the turn-in untouched, and it fails
+    --      silently: the `printe` guard only covers a missing var, and the var
+    --      exists — only the item is elsewhere. Route the peer-carried case
+    --      through the party consume, which destroys the host's entity for that
+    --      peer and states the removal as ITEM_REMOVE(CONSUME). Deliberately not
+    --      done by preferring var.item_1_id here, even though the accept logic
+    --      records it and every check path uses it: that would need a second
+    --      place able to arm the authoritative consume, and the whole safety
+    --      argument for that arm is that exactly one function does it.
+    --      Section-keyed is harmless here — a delivery package is unique per task.
+    if xr_effects and xr_effects.remove_delivery_item then
+        local _orig_rdi = xr_effects.remove_delivery_item
+        xr_effects.remove_delivery_item = function(actor, npc, p)
+            if XrrIsClient() or not XrrIsHosted() then return _orig_rdi(actor, npc, p) end
+            local task_id = p and p[1]
+            local var = task_id and db.actor and load_var(db.actor, task_id)
+            local sec = var and var.item_1_sec
+            -- Host holds it: vanilla's own arm is correct, and it also does the
+            -- hand-to-NPC relocate when a trader is the one talking.
+            if not sec or (db.actor and db.actor:object(sec)) then
+                return _orig_rdi(actor, npc, p)
+            end
+            printf("[xrRazom][quest] remove_delivery_item task=%s sec=%s -> party consume",
+                tostring(task_id), sec)
+            XrrAlife():ConsumePartyItems(sec, 1)
+        end
+    end
+
     -- (9d) delivery_task ("Deliver the package") — the package is tracked by
     --      alife id; moving it to a peer destroys the host copy and id-gone
     --      "fails" it. Re-anchor the id when the host holds a fresh instance,
@@ -1133,7 +1535,19 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_delivery(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_delivery(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            -- No id repair here (and none in the measure / fate wraps below): a
+            -- host→peer→host transfer is a re-parent under shared ids, so the
+            -- id survives and while a peer carries it the host holds the same
+            -- entity at the same id inside the avatar — the lookup already
+            -- resolves. An id can still go stale in two ways beyond this
+            -- function's reach: a peer rejoin re-mints the peer's whole
+            -- inventory (gear ids are session-scoped by design), and a section
+            -- swap clones a weapon at a new id. In neither case can a
+            -- db.actor-scoped lookup see the item — it is in the avatar, not
+            -- the host's inventory — and if the host happened to hold a
+            -- DIFFERENT instance of the section, anchoring onto it would
+            -- target the wrong entity. The section-keyed team pass below is
+            -- the id-independent fallback for both.
             local prev_stage = tsk.stage
             local ret = _orig_delivery(tsk, task_id)
             if ret == "fail" then
@@ -1183,17 +1597,23 @@ function apply()
 
     -- (9e) measure_task ("Anomalous measurements") — same give-and-track-by-id
     --      scheme as delivery. Re-anchor heals a device round-trip, which matters
-    --      here because the measurement only starts when the host's active
-    --      detector matches the recorded id. While a peer carries the device the
-    --      task parks at stage 1 — the measurement minigame is host-only, so the
-    --      device must come back to the host's hands (known limitation).
+    --      here because the measurement only starts when the active detector
+    --      matches the recorded id. A peer can now run the measurement itself
+    --      (peer_measure_update below); what reaches the host is the
+    --      <tid>_measurment_finished info portion, which vanilla's own stage-1
+    --      branch turns into stage 3. This wrap keeps the device reachable while
+    --      the peer holds it and arms the ambush the host can no longer see.
     if task_status_functor and task_status_functor.measure_task then
         local _orig_measure = task_status_functor.measure_task
         task_status_functor.measure_task = function(tsk, task_id)
             if XrrIsClient() or not XrrIsHosted() then return _orig_measure(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_measure(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_1_id", "item_1_sec")
+            -- Before the original: vanilla's spawn block is not guarded by the
+            -- stage resets around it, so it fires on any tick that reaches
+            -- stage 2 — latching the flag first is what keeps the two arms from
+            -- both spawning.
+            measure_arm_peer_ambush(task_id, var)
             local prev_stage = tsk.stage
             local ret = _orig_measure(tsk, task_id)
             if ret == "fail" then
@@ -1212,11 +1632,16 @@ function apply()
         end
     end
 
-    -- (9f) fate_task ("Find the missing squad") — the found item (broken_pda)
-    --      sits in a dead-squad corpse; a peer looting it destroys the host copy
-    --      before vanilla's host-only pickup detection can grant
-    --      `<tid>_target_found`. Wrap: grant the flag when any player holds the
-    --      pda, re-anchor a peer->host handoff, hold the stage-3 id-gone fail,
+    -- (9f) fate_task ("Lost Signal") — the broken_pda sits in a dead-squad corpse
+    --      and every gate in the vanilla functor measures the HOST actor: the
+    --      proximity that arms the RF signal, "do I hold the pda"
+    --      (utils_item.has_item_by_id resolves against the actor alone), and the
+    --      stage-0 detector check. Team semantics go AROUND the original, never
+    --      in front of it — granting `<tid>_target_found` up front satisfies the
+    --      `not flag_2` guard on vanilla's own stage-2 → 4 branch, which strands
+    --      the task at stage 2 with the pda already in hand and no way to hand it
+    --      in. Wrap: arm the signal for a peer standing on the corpse, complete
+    --      the stage-2 recovery vanilla can't see, hold the stage-3 id-gone fail,
     --      treat a peer-held pda as stage 4 (return to giver), and count a
     --      peer-held detector_radio for the stage-0 advance.
     if task_status_functor and task_status_functor.fate_task then
@@ -1225,24 +1650,31 @@ function apply()
             if XrrIsClient() or not XrrIsHosted() then return _orig_fate(tsk, task_id) end
             local var = db.actor and load_var(db.actor, task_id)
             if not (var and tsk) then return _orig_fate(tsk, task_id) end
-            reanchor_task_item(task_id, var, "item_2_id", "item_2_sec")
-            local flag_1 = has_alife_info(task_id .. "_dead_spawned")
-            local flag_2 = has_alife_info(task_id .. "_target_found")
+            -- Detector is fungible — any peer's RF receiver counts; the pda is not.
             local peer1 = var.item_1_sec and party_item_count(var.item_1_sec) > 0
-            local peer2 = var.item_2_sec and party_item_count(var.item_2_sec) > 0
-            local host2 = var.item_2_id
-                and utils_item.has_item_by_id(nil, var.item_2_id, var.item_2_sec)
-            if flag_1 and (not flag_2) and (peer2 or host2) then
-                printf("[xrRazom][quest] fate TEAM id=%s -> %s recovered, target found",
-                    tostring(task_id), tostring(var.item_2_sec))
-                db.actor:give_info_portion(task_id .. "_target_found")
-                flag_2 = true
-            end
+
+            -- Before peer2: arming is what resolves var.item_2_id in the first place.
+            fate_register_for_peer(tsk, task_id, var)
+            local peer2 = fate_peer_holds(var)
+
             local ret = _orig_fate(tsk, task_id)
             if ret == "fail" then
                 printf("[xrRazom][quest] fate HOLD id=%s -> item gone, awaiting peer holdings",
                     tostring(task_id))
                 ret = nil
+            end
+            -- Re-read: the original grants it when the host is the one holding.
+            local flag_2 = has_alife_info(task_id .. "_target_found")
+
+            -- Peer looted the pda — same three effects as the vanilla branch.
+            if tsk.stage == 2 and peer2 and (not flag_2)
+               and has_alife_info(task_id .. "_dead_spawned") then
+                printf("[xrRazom][quest] fate TEAM id=%s -> %s recovered by peer, target found",
+                    tostring(task_id), tostring(var.item_2_sec))
+                db.actor:give_info_portion(task_id .. "_target_found")
+                fate_unpin_dead(var)
+                flag_2 = true
+                tsk.stage = 4
             end
             -- pda with a peer is not "lost": retrieve (3) → return to giver (4)
             if tsk.stage == 3 and peer2
@@ -1367,19 +1799,6 @@ function apply()
     -- ═══════════════════════════════════════════════════════════
     -- STORY QUEST DELEGATION (peer → host)
     -- ═══════════════════════════════════════════════════════════
-    XrrNet():BlockInfoPortion("barrier_defense_zombie_finished")
-    XrrNet():BlockInfoPortion("barrier_defense_zombie_first_spawn")
-    XrrNet():BlockInfoPortion("barrier_defense_zombie_announced")
-    XrrNet():BlockInfoPortion("barrier_defense_monolith_finished")
-    XrrNet():BlockInfoPortion("barrier_defense_monolith_first_spawn")
-    XrrNet():BlockInfoPortion("barrier_defense_monolith_announced")
-
-    -- (14) esc_skip_angry is a transient Cordon-intro scene flag that the trader
-    --      intro scheme gives and clears rapidly. Synced, it echoed host<->peer
-    --      ~10x/sec, and each toggle rebuilt the peer's open talk window
-    --      (dialog refresh ties to OnReceiveInfo/OnDisableInfo), breaking clicks
-    --      and scrolling mid-dialog. Purely local bookkeeping — block it.
-    XrrNet():BlockInfoPortion("esc_skip_angry")
 
     -- (15) Silent task restore: on join/transition the peer re-materialises the host's
     --      task bulk via give_task — a restore, not news, so two notices are muted on
@@ -1405,13 +1824,105 @@ function apply()
         -- that would double-notify the peer.
         local mgr = XrrNet()
         if mgr then mgr:SetNewsBroadcast(false) end
-        _orig_nm_send_task(actor, type, tsk)
+        without_dialog_sham(_orig_nm_send_task, actor, type, tsk)
         if mgr then mgr:SetNewsBroadcast(true) end
     end
+
+    -- The other three is_talking()-branching news helpers reachable from a task's
+    -- on_init / reward while the host services a peer's dialog (stash coords, fetch
+    -- item hand-over, on-accept payout).
+    for _, name in ipairs({ "send_treasure", "relocate_item", "relocate_money" }) do
+        local orig = news_manager[name]
+        if type(orig) == "function" then
+            news_manager[name] = function(...) return without_dialog_sham(orig, ...) end
+        else
+            log("[xrRazom][quest] INSTALL WARNING: news_manager." .. name .. " missing")
+        end
+    end
+
     local _orig_set_fade_msg = actor_menu.set_fade_msg
     actor_menu.set_fade_msg = function(...)
         if _G.xrr_restoring_tasks then return end
         return _orig_set_fade_msg(...)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- PEER — measure_task measurement driver
+-- ═══════════════════════════════════════════════════════════════
+-- The measurement minigame is already local on both machines: detector_anomaly
+-- carries `custom_ui_func = tasks_measure.get_UI`, and the engine ticks that
+-- window from CHudItem::UpdateCL for whoever has the device drawn. It grants
+-- <tid>_measurment_finished on its own actor, and that info portion replicates
+-- to the host, where vanilla's stage-1 branch turns it into stage 3.
+--
+-- The one input it lacks on a peer is the arming flag: only
+-- task_status_functor.measure_task calls start_measurement_hud, and check_task
+-- nulls the status functor on clients (completion is host-authoritative). This
+-- recomputes just that flag, with no host round-trip — the device section comes
+-- from the task's own ini schema and the anomaly from the synced task target.
+--
+-- Not covered: the PDA text tracks the HOST's stage, so it reads "head to the
+-- marked location" while a peer measures, until the finish flag lands.
+
+local _measure_armed = nil
+local _measure_tg    = 0
+
+-- The anomaly, as a server object this peer can measure a distance to. The
+-- synced target is the maintained path and handles id translation, but it is
+-- built for dynamic entities; the anomaly is a static all.spawn object, so the
+-- host's own pstor var — which reaches the peer with the task — is the direct
+-- fallback, valid because both worlds spawn statics from the same file at the
+-- same ids.
+local function measure_target_se(tid)
+    local id = xrr_net_client and xrr_net_client.xrr_resolve_synced_target
+               and xrr_net_client.xrr_resolve_synced_target(tid)
+    local se = id and id > 0 and alife_object(id)
+    if se then return se end
+    local var = load_var(db.actor, tid)
+    return var and var.target_id and alife_object(var.target_id) or nil
+end
+
+local function peer_measure_update()
+    if not (XrrIsClient() and db.actor) then return end
+    local tg = time_global()
+    if tg < _measure_tg then return end
+    _measure_tg = tg + 500
+
+    -- No anomaly detector drawn: nothing to arm, and the vanilla window isn't
+    -- ticking anyway. Keeps the task sweep off the common path.
+    local det = db.actor:active_detector()
+    local sec = det and det:section()
+    local armed = nil
+
+    if sec then
+        local tm = task_manager.get_task_manager()
+        for tid in pairs(tm and tm.task_info or {}) do
+            if measure_section_for(tid) == sec
+               and not has_alife_info(tid .. "_measurment_finished") then
+                local se = measure_target_se(tid)
+                -- The target is the anomaly only from stage 1 on; at stage 0 the
+                -- functor points at the device itself, which sits in this peer's
+                -- own pack at zero distance. Parentless = a world object.
+                if se and se.parent_id == 65535
+                   and se.position:distance_to(db.actor:position()) <= MEASURE_DIST then
+                    armed = tid
+                    break
+                end
+            end
+        end
+    end
+
+    if armed then
+        tasks_measure.start_measurement_hud(armed)
+    else
+        tasks_measure.close_measurement_hud()
+    end
+
+    if armed ~= _measure_armed then
+        printf("[xrRazom][quest] measure PEER %s id=%s",
+            armed and "ARM" or "DISARM", tostring(armed or _measure_armed))
+        _measure_armed = armed
     end
 end
 
@@ -1439,14 +1950,20 @@ function on_game_start()
         rebuild_watch_sets()
     end)
 
+    -- (B) PEER: drive the anomaly-measurement minigame locally.
+    RegisterScriptCallback("actor_on_update", peer_measure_update)
+
     -- (C) Cleanup on session end.
     xrr_register_cleanup(function()
         _G.xrr_task_offer_msgs = {}
         _G.xrr_quest_avail_full = {}
         _G.xrr_silent_restore_tasks = {}
         task_watch = {}
-        temp_npc_entry = nil
+        _avail_req = nil
+        set_peer_dialog_npc(nil)
         _target_pos_sent = {}
+        tasks_measure.close_measurement_hud()
+        _measure_armed = nil
     end)
 end
 
@@ -1469,42 +1986,55 @@ function OnQuestListRequest(sender_conn, npc_host_id)
         return
     end
 
-    temp_npc_entry = { id = npc_host_id, busy = true, netid = sender_conn }
+    set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
 
-    axr_task_manager.available_tasks[npc_host_id] = nil
-    axr_task_manager.clear_skipped_tasks()
-    local section = npc:section()
-    local is_sim  = string.find(section, "sim_") or string.find(section, "simulation_")
-    printf("[xrRazom][quest] OnQuestListRequest generating npc=%s sec=%s is_sim=%s",
-        npc:name(), section, tostring(is_sim))
-    axr_task_manager.generate_available_tasks(npc, is_sim)
-    if axr_task_manager.generate_ongoing_tasks then
-        axr_task_manager.generate_ongoing_tasks(npc, is_sim)
+    -- pcall-guarded: generation runs arbitrary vanilla condlists and on_init
+    -- effects, and a throw must not leak the dialog window — that would leave the
+    -- host's actor reporting is_talking() true indefinitely. Same guard as the
+    -- give path in OnQuestAccept.
+    local ok, err = pcall(function()
+        axr_task_manager.available_tasks[npc_host_id] = nil
+        axr_task_manager.clear_skipped_tasks()
+        local section = npc:section()
+        -- A mod patch can correct NPCs whose task pool doesn't follow the
+        -- section-name convention; empty unless one registered an override.
+        local is_sim  = (_G.xrr_task_sim_overrides and _G.xrr_task_sim_overrides[section])
+                        or string.find(section, "sim_") or string.find(section, "simulation_")
+        printf("[xrRazom][quest] OnQuestListRequest generating npc=%s sec=%s is_sim=%s",
+            npc:name(), section, tostring(is_sim))
+        axr_task_manager.generate_available_tasks(npc, is_sim)
+        if axr_task_manager.generate_ongoing_tasks then
+            axr_task_manager.generate_ongoing_tasks(npc, is_sim)
+        end
+
+        local avail = axr_task_manager.available_tasks[npc_host_id] or {}
+        local ong   = axr_task_manager.ongoing_tasks
+                      and axr_task_manager.ongoing_tasks[npc_host_id] or {}
+        printf("[xrRazom][quest] OnQuestListRequest result: available=%s ongoing=%s",
+            tostring(#avail), tostring(#ong))
+
+        local vars = {}
+        local msgs = {}
+        local msg_n = 0
+        for _, tid in ipairs(avail) do
+            -- Also drives the host-side fetch setup (owns trigger_fetch_func), so
+            -- it isn't called separately here.
+            local m = capture_offer_message(tid)
+            if m then msgs[tid] = m; msg_n = msg_n + 1 end
+            xrr_quest_serialize.collect_task_variables(tid, vars)
+        end
+
+        local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars, msgs)
+        printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s] msgs=%s",
+            tostring(#blob), table.concat(avail, ","), tostring(msg_n))
+
+        XrrAlife():SendQuestListResponse(sender_conn, npc_host_id, blob)
+    end)
+    set_peer_dialog_npc(nil)
+    if not ok then
+        printf("[xrRazom][quest] OnQuestListRequest ERROR npc=%s: %s",
+            tostring(npc_host_id), tostring(err))
     end
-
-    local avail = axr_task_manager.available_tasks[npc_host_id] or {}
-    local ong   = axr_task_manager.ongoing_tasks
-                  and axr_task_manager.ongoing_tasks[npc_host_id] or {}
-    printf("[xrRazom][quest] OnQuestListRequest result: available=%s ongoing=%s",
-        tostring(#avail), tostring(#ong))
-
-    local vars = {}
-    local msgs = {}
-    local msg_n = 0
-    for _, tid in ipairs(avail) do
-        -- Also drives the host-side fetch setup (owns trigger_fetch_func), so
-        -- it isn't called separately here.
-        local m = capture_offer_message(tid)
-        if m then msgs[tid] = m; msg_n = msg_n + 1 end
-        xrr_quest_serialize.collect_task_variables(tid, vars)
-    end
-
-    local blob = xrr_quest_serialize.serialize_quest_data(avail, ong, vars, msgs)
-    printf("[xrRazom][quest] OnQuestListRequest -> SendResponse blob=%s tasks=[%s] msgs=%s",
-        tostring(#blob), table.concat(avail, ","), tostring(msg_n))
-
-    XrrAlife():SendQuestListResponse(sender_conn, npc_host_id, blob)
-    temp_npc_entry = nil
 end
 
 -- PEER: host sends back the available + ongoing task list + pstor vars.
@@ -1513,10 +2043,8 @@ function OnQuestListResponse(npc_host_id, blob)
     printf("[xrRazom][quest] OnQuestListResponse npc_host=%s blob_len=%s",
         tostring(npc_host_id), tostring(blob and #blob or 0))
 
-    local local_npc_id = XrrMirrors():ClientId(npc_host_id)
-    if not local_npc_id or local_npc_id == 65535 then
-        local_npc_id = npc_host_id
-    end
+    -- The NPC's mirror wears the host's id, so no translation is left.
+    local local_npc_id = npc_host_id
 
     local available_tbl, ongoing_tbl, var_blob, msg_tbl = xrr_quest_serialize.deserialize_quest_data(blob)
     printf("[xrRazom][quest] OnQuestListResponse local_npc=%s avail=%s ong=%s vars=%s tasks=[%s]",
@@ -1550,6 +2078,20 @@ function OnQuestListResponse(npc_host_id, blob)
     rebuild_watch_sets()
 end
 
+-- Wait-clock start for a peer-accepted timed task (`check_if_enough_time_passed`,
+-- e.g. Sakharov's psi-helmet calibration). The dialog effect stamps it with
+-- save_ctime, which ran on the accepting peer only — the host has no stamp, and a
+-- nil stamp reads as "the wait is over" (stage 2) on the next check_task. Since the
+-- peer takes its stage from the host, it could collect immediately. Stamp on adopt.
+local function stamp_timed_task_start(task_id)
+    local ini = task_manager.task_ini
+    if not (ini and ini:section_exist(task_id) and db.actor) then return end
+    if ini:r_string_ex(task_id, "status_functor") ~= "check_if_enough_time_passed" then return end
+    if load_ctime(db.actor, task_id) then return end
+    save_ctime(db.actor, task_id, game.get_game_time())
+    printf("[xrRazom][quest] wait-clock stamped for peer-accepted task=%s", task_id)
+end
+
 -- HOST: peer accepts a task.
 -- fetch_sec/fetch_count: the peer's randomly-chosen fetch item (QUEST_ACCEPT wire
 -- field; "" / 0 for non-fetch tasks and pseudo-id story handlers).
@@ -1565,8 +2107,18 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
         -- Expose the acting peer's conn so a handler can attribute the task it
         -- generates to its owner (the DRX cf-task redirect keys faction change on this).
         _G.xrr_quest_accept_conn = sender_conn
-        handler(npc_host_id)
+        -- Same window the give path below needs: the DRX handlers run the vanilla
+        -- generator plus trigger_job_func / trigger_fetch_func, which bail when the
+        -- host's actor isn't talking — leaving the peer holding a task the host never
+        -- got, or one whose target var was never written so it auto-fails on the first
+        -- check_task. pcall-guarded so a throw can't leak the window or the conn.
+        set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
+        local ok, err = pcall(handler, npc_host_id)
+        set_peer_dialog_npc(nil)
         _G.xrr_quest_accept_conn = nil
+        if not ok then
+            printf("![xrRazom][quest] OnQuestAccept story handler %s: %s", task_id, tostring(err))
+        end
         return
     end
 
@@ -1591,11 +2143,12 @@ function OnQuestAccept(sender_conn, task_id, npc_host_id, fetch_sec, fetch_count
     -- the stale temp_npc_entry.
     printf("[xrRazom][quest] OnQuestAccept -> give_task(%s, %s)",
         task_id, tostring(npc_host_id < 65535 and npc_host_id or nil))
-    temp_npc_entry = { id = npc_host_id, busy = true, netid = sender_conn }
+    stamp_timed_task_start(task_id)
+    set_peer_dialog_npc({ id = npc_host_id, busy = true, netid = sender_conn })
     local ok, err = pcall(function()
         tm_:give_task(task_id, npc_host_id < 65535 and npc_host_id or nil)
     end)
-    temp_npc_entry = nil
+    set_peer_dialog_npc(nil)
     if not ok then
         printf("[xrRazom][quest] OnQuestAccept give_task ERROR task=%s: %s", task_id, tostring(err))
     end
@@ -1621,7 +2174,9 @@ function OnQuestSkip(sender_conn, npc_host_id)
 end
 
 -- PEER: host broadcasts reward on quest completion.
--- items_str: "section1,section2,..."
+-- items_str: "section1,section2,..." — an "@effect:arg1:arg2" entry is a relayed
+--            xr_effects call (pool re-roll / stat change; see relay_call in
+--            xrr_patch_quest_story_effects): run the vanilla effect locally.
 -- gw_str:    "community1:delta1,community2:delta2,..."
 function OnQuestReward(task_id, money, items_str, gw_str)
     if XrrIsHost() then return end
@@ -1633,7 +2188,18 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
     if items_str and items_str ~= "" then
         for section in items_str:gmatch("[^,]+") do
-            if section ~= "" then
+            local eff = section:match("^@([%w_]+)")
+            if eff then
+                local fn = xr_effects[eff]
+                if fn then
+                    local args = {}
+                    for a in section:gmatch(":([^:]+)") do args[#args + 1] = a end
+                    local ok, err = pcall(fn, db.actor, nil, args)
+                    if not ok then
+                        printf("![xrRazom][quest] OnQuestReward @%s error: %s", eff, tostring(err))
+                    end
+                end
+            elseif section ~= "" then
                 alife_create_item(section, db.actor)
                 news_manager.relocate_item(db.actor, "in", section)
             end
@@ -1649,21 +2215,6 @@ function OnQuestReward(task_id, money, items_str, gw_str)
     end
 end
 
--- PEER: host-authoritative fetch-item consume. The host computed this peer's
--- share of the remainder after removing its own; strip exactly that many.
-function OnPartyItemConsume(section, count)
-    if XrrIsHost() or not db.actor or not section or section == "" then return end
-    local n = tonumber(count) or 0
-    if n <= 0 then return end
-    local ids = {}
-    db.actor:iterate_inventory(function(_, item)
-        if item:section() == section and #ids < n then ids[#ids + 1] = item:id() end
-    end, db.actor)
-    for i = 1, #ids do alife_release_id(ids[i]) end
-    printf("[xrRazom][quest] OnPartyItemConsume sec=%s asked=%s removed=%s",
-        tostring(section), tostring(n), tostring(#ids))
-end
-
 -- ═══════════════════════════════════════════════════════════════
 -- EXPORTS
 -- ═══════════════════════════════════════════════════════════════
@@ -1673,4 +2224,16 @@ _G.OnQuestListResponse   = OnQuestListResponse
 _G.OnQuestAccept         = OnQuestAccept
 _G.OnQuestSkip           = OnQuestSkip
 _G.OnQuestReward         = OnQuestReward
-_G.OnPartyItemConsume    = OnPartyItemConsume
+
+_G.xrr_request_task_availability  = xrr_request_task_availability
+_G.xrr_peer_task_offer_preview    = xrr_peer_task_offer_preview
+_G.xrr_peer_task_long_description = xrr_peer_task_long_description
+
+-- Batch completion tracker for xrr_request_task_availability. The C++ dispatcher
+-- resolves the handler by name on every dispatch, so wrapping the _G binding sees
+-- every reply while leaving OnQuestListResponse itself untouched.
+local _dispatch_quest_list_response = _G.OnQuestListResponse
+_G.OnQuestListResponse = function(npc_host_id, blob)
+    _dispatch_quest_list_response(npc_host_id, blob)
+    avail_req_note_answer(npc_host_id)
+end

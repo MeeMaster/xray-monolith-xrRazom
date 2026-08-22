@@ -159,6 +159,12 @@ bool CScriptGameObject::IsTalking()
 {
 	CInventoryOwner* pInventoryOwner = smart_cast<CInventoryOwner*>(&object());
 	if (!pInventoryOwner) return false;
+	// xrRazom: while the host runs task generation / give on behalf of a peer's
+	// dialog, its own actor isn't talking — but the vanilla generators guard on
+	// this before calling mob_trade.GetTalkingNpc(), which is already shimmed to
+	// the peer's NPC. Report the actor as talking for that window so the guard
+	// agrees with the shim. Actor only, and only inside that window.
+	if (xrr_peer_dialog_active() && smart_cast<CActor*>(&object())) return true;
 	return pInventoryOwner->IsTalking();
 }
 
@@ -397,6 +403,7 @@ void CScriptGameObject::UnloadMagazine(bool bKeepAmmo)
 		return;
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
 }
 
 void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
@@ -418,6 +425,7 @@ void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
 	}
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
+	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
 }
 
 //
@@ -624,6 +632,13 @@ void CScriptGameObject::TransferItem(CScriptGameObject* pItem, CScriptGameObject
 	u16 to_id   = pForWho->object().ID();
 	u16 item_id = pIItem->object().ID();
 
+	// xrRazom (wave 6 §4): on a peer, taking a host-owned item (container /
+	// corpse / NPC stock → own actor) is an INTENT — no local events; the
+	// host's ITEM_MOVE dest-self echo performs the take. This one seam covers
+	// the Tronex On_Item_Exchange funnel and every base-script call site.
+	if (xrr_route_transfer_item(from_id, to_id, item_id))
+		return;
+
 	xrr_suppress_if_container(from_id, to_id, item_id);
 	xrr_notify_trade_transfer(from_id, to_id, item_id);
 
@@ -665,6 +680,11 @@ void CScriptGameObject::TakeItem(CScriptGameObject* pItem)
 		const CGameObject* parentGO = smart_cast<CGameObject*>(pIItem->object().H_Parent());
 		if ((inventory_owner || inventory_box) && parentGO)
 		{
+			// xrRazom (wave 6 §4): same reroute as TransferItem — this is the
+			// live FDDA pickup path (take_item_anim → actor:take_item).
+			if (xrr_route_transfer_item(parentGO->ID(), object().ID(), pIItem->object().ID()))
+				return;
+
 			NET_Packet P;
 			CGameObject::u_EventGen(P, GE_TRADE_SELL, parentGO->ID());
 			P.w_u16(pIItem->object().ID());
@@ -1085,6 +1105,10 @@ void CScriptGameObject::SetCharacterCommunity(LPCSTR comm, int squad, int group)
 	}
 	pInventoryOwner->SetCommunity(community.index());
 	entity->ChangeTeam(community.team(), squad, group);
+
+	// xrRazom: mirror a host-run stalker's mid-session faction swap on peers
+	// (no-op solo / on peers / for non-stalkers).
+	xrr_on_npc_community_change(object().ID(), comm);
 }
 
 LPCSTR CScriptGameObject::sound_voice_prefix() const

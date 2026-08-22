@@ -286,8 +286,13 @@
     <ClInclude Include="core\xrr_buf.h" />
     <ClInclude Include="core\xrr_engine_bridge.h" />
     <ClInclude Include="core\xrr_gns_version.h" />
+    <ClCompile Include="core\xrr_id_space.cpp" />
+    <ClInclude Include="core\xrr_id_space.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
+    <ClCompile Include="core\xrr_settings.cpp" />
+    <ClInclude Include="core\xrr_settings.h" />
     <!-- net/ -->
+    <ClCompile Include="net\xrr_info_filter.cpp" />
     <ClCompile Include="net\xrr_net_handshake.cpp" />
     <ClCompile Include="net\xrr_net_health.cpp" />
     <ClCompile Include="net\xrr_net_init.cpp" />
@@ -309,6 +314,7 @@
     <ClCompile Include="net\xrr_net_sockets.cpp" />
     <ClCompile Include="net\xrr_steam.cpp" />
     <ClCompile Include="net\xrr_transport.cpp" />
+    <ClInclude Include="net\xrr_info_filter.h" />
     <ClInclude Include="net\xrr_net_handshake.h" />
     <ClInclude Include="net\xrr_net_health.h" />
     <ClInclude Include="net\xrr_net_init.h" />
@@ -369,6 +375,9 @@
     <ClCompile Include="sync\xrr_mirror_map.cpp" />
     <ClCompile Include="sync\xrr_world_items.cpp" />
     <ClCompile Include="sync\xrr_world_objects.cpp" />
+    <ClCompile Include="sync\xrr_zone_state_sync.cpp" />
+    <ClCompile Include="sync\xrr_mcm_sync.cpp" />
+    <ClCompile Include="sync\xrr_world_seed.cpp" />
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_heli_sync.cpp" />
     <ClCompile Include="sync\xrr_physics_sync.cpp" />
@@ -382,6 +391,8 @@
     <ClCompile Include="sync\xrr_pda_role.cpp" />
     <ClCompile Include="sync\xrr_pda_stash.cpp" />
     <ClCompile Include="sync\xrr_squad_sync.cpp" />
+    <ClCompile Include="sync\xrr_peer_pstor.cpp" />
+    <ClCompile Include="sync\xrr_pstor_essentials.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
     <ClCompile Include="sync\xrr_sound_send.cpp" />
     <ClCompile Include="sync\xrr_npc_lock.cpp" />
@@ -392,8 +403,10 @@
     <ClCompile Include="sync\xrr_route_sync.cpp" />
     <ClCompile Include="sync\xrr_encyclopedia_sync.cpp" />
     <ClCompile Include="sync\xrr_tag_sync.cpp" />
+    <ClCompile Include="sync\xrr_wounded.cpp" />
     <ClCompile Include="sync\xrr_chat.cpp" />
     <ClCompile Include="sync\xrr_rename_sync.cpp" />
+    <ClCompile Include="sync\xrr_possession.cpp" />
     <ClInclude Include="sync\xrr_achievement_sync.h" />
     <ClInclude Include="sync\xrr_route_sync.h" />
     <ClInclude Include="sync\xrr_encyclopedia_sync.h" />
@@ -406,6 +419,9 @@
     <ClInclude Include="sync\xrr_mirror_map.h" />
     <ClInclude Include="sync\xrr_world_items.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
+    <ClInclude Include="sync\xrr_zone_state_sync.h" />
+    <ClInclude Include="sync\xrr_mcm_sync.h" />
+    <ClInclude Include="sync\xrr_world_seed.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />
     <ClInclude Include="sync\xrr_physics_sync.h" />
@@ -417,6 +433,8 @@
     <ClInclude Include="sync\xrr_pda_sync.h" />
     <ClInclude Include="sync\xrr_pda_detail.h" />
     <ClInclude Include="sync\xrr_squad_sync.h" />
+    <ClInclude Include="sync\xrr_peer_pstor.h" />
+    <ClInclude Include="sync\xrr_pstor_essentials.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />
     <ClInclude Include="sync\xrr_pstor_types.h" />
     <ClInclude Include="sync\xrr_npc_lock.h" />
@@ -424,12 +442,16 @@
     <ClInclude Include="sync\xrr_send_to_peer.h" />
     <ClInclude Include="sync\xrr_item_se_data.h" />
     <ClInclude Include="sync\xrr_tag_sync.h" />
+    <ClInclude Include="sync\xrr_wounded.h" />
     <ClInclude Include="sync\xrr_chat.h" />
     <ClInclude Include="sync\xrr_rename_sync.h" />
+    <ClInclude Include="sync\xrr_possession.h" />
     <!-- ui/ -->
     <ClCompile Include="ui\xrr_nameplates.cpp" />
     <ClCompile Include="ui\xrr_tag_render.cpp" />
+    <ClCompile Include="ui\xrr_wounded_render.cpp" />
     <ClCompile Include="ui\xrr_chat_render.cpp" />
+    <ClCompile Include="ui\xrr_message_box_bridge.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="$(SolutionDir)xrNetServer\xrNetServer.vcxproj">

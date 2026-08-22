@@ -1,0 +1,230 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Options → xrRazom. Appends one top-level page with three sub-pages
+  (Player / Hosting / Session rules) to the vanilla options tree, injects the
+  co-op keybind group, and carries the one-shot migration of the old MCM values.
+  Design: docs/plans/xrr_settings_migration_from_mcm.md.
+
+  The file name is load-bearing: dxml_core globs modxml_*.script at the
+  $game_scripts$ root and calls on_xml_read on each. A ui_options_* name would
+  only ever run if it were listed in dxml_core's hardcoded force_load table.
+
+  Every option binds to a console variable with cmd + curr and declares NO def:
+  On_Accept skips the axr_options.ltx write for any option carrying a curr
+  functor, and GetDefaultValue skips it when there is no def. user.ltx is
+  therefore the only store, and the variable's initialiser the only default —
+  which also makes the Default button a no-op here, re-reading the live value.
+]]
+
+-- ── Tree ─────────────────────────────────────────────────────────────────────
+
+-- options_builder.check cannot be used: it force-sets def = false, and a def
+-- lets the Default button mirror a second copy of the value into
+-- axr_options.ltx. The other two constructors are the builder's.
+local function chk(id, cmd)
+    return { id = id, type = "check", val = 1, cmd = cmd,
+             curr = { get_console_cmd, 1, cmd } }
+end
+
+-- val = 2 wants a number, and get_console_cmd(0, ...) hands back the console's
+-- string form — GetValue clamps and round_idp's it, then SetFValue takes it.
+local function curr_num(cmd)
+    return tonumber(get_console_cmd(0, cmd))
+end
+
+local function slide(page_id)
+    return { id = "slide_" .. page_id, type = "slide",
+             link = "ui_options_slider_other", text = "ui_mm_menu_" .. page_id,
+             size = { 512, 50 } }
+end
+
+local function build_page()
+    local ob = options_builder
+    return {
+        id = "xrrazom", gr = {
+            { id = "xrr_player", sh = true, gr = {
+                slide("xrr_player"),
+                ob.input { id = "player_name", cmd = "xrr_player_name",
+                           curr = { get_console_cmd, 0, "xrr_player_name" } },
+                chk("show_marks",      "xrr_show_marks"),
+                chk("show_names",      "xrr_show_names"),
+                chk("show_players_hp", "xrr_show_players_hp"),
+                chk("show_net_health", "xrr_show_net_health"),
+                -- Wire-carried like teleport_radius (the placer's number governs
+                -- every machine), but it reads as "how long MY ping lasts", so it
+                -- lives with the personal preferences rather than the session rules.
+                ob.track { id = "tag_duration", cmd = "xrr_tag_duration", step = 5,
+                           curr = { curr_num, "xrr_tag_duration" } },
+                chk("chat_enable",     "xrr_chat_enable"),
+                chk("chat_sound",      "xrr_chat_sound"),
+            }, },
+            { id = "xrr_hosting", sh = true, gr = {
+                slide("xrr_hosting"),
+                chk("host_session", "xrr_host_session"),
+                chk("host_steam",   "xrr_host_steam"),
+                -- Deliberately an input, not a track: GAMMA UI's Callback_Input
+                -- coerces on val == 1 where vanilla uses val == 2, so range
+                -- checking is left to CCC_Integer, identical on both files.
+                ob.input { id = "host_lan_port", cmd = "xrr_host_lan_port",
+                           curr = { get_console_cmd, 0, "xrr_host_lan_port" } },
+                -- track pulls min/max off the console variable, so the range is
+                -- declared once, in C++.
+                ob.track { id = "max_players", cmd = "xrr_max_players", step = 1,
+                           curr = { curr_num, "xrr_max_players" } },
+            }, },
+            { id = "xrr_session", sh = true, gr = {
+                slide("xrr_session"),
+                chk("friendly_fire",        "xrr_friendly_fire"),
+                chk("allow_peer_save_load", "xrr_allow_peer_save_load"),
+                chk("sync_teleport",        "xrr_sync_teleport"),
+                ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
+                           curr = { curr_num, "xrr_teleport_radius" } },
+            }, },
+        }
+    }
+end
+
+-- Session rules are the host's. Until the host→peer overlay exists this only
+-- reflects "a session is active"; the panel stays visible either way.
+local function lock_session_panel(_, path)
+    if path ~= "xrrazom/xrr_session" then return false end
+    local gm = XrrNet and XrrNet()
+    return (gm and gm:IsConnected()) and true or false
+end
+
+-- ── Keybinds ─────────────────────────────────────────────────────────────────
+-- Replaces a whole-file copy of ui_keybinding.xml whose only delta was this
+-- group. Carries no strings: the captions live in the additive ui_xrrazom.xml
+-- table in all three locales, so dxml_core's eng/rus-only filter never applies.
+local KB_GROUP = [[
+	<group name="kb_grp_xrrazom">
+		<command id="kb_xrr_tag"						exe="xrr_tag"/>
+		<command id="kb_xrr_chat"						exe="xrr_chat"/>
+	</group>
+]]
+
+local function inject_keybinds()
+    RegisterScriptCallback("on_xml_read", function(xml_file_name, xml_obj)
+        if xml_file_name == [[ui\ui_keybinding.xml]] then
+            xml_obj:insertFromXMLString(KB_GROUP)
+        end
+    end)
+end
+
+-- ── One-shot migration off the MCM store ─────────────────────────────────────
+-- The old [mcm] xrrazom/* keys are left in place: nothing reads or rewrites them
+-- once xrr_mcm.script is gone, and they are the rollback path for a player who
+-- reverts the build. Delete this block two releases after it ships.
+--
+-- Split across two moments, and the split is load-bearing. dxml_core's gather
+-- runs from script-engine init, which is BEFORE Startup() calls execUserScript()
+-- to load user.ltx. Setting the variables here is safe — user.ltx carries no
+-- xrr_* lines yet on the launch that migrates, so the later load cannot clobber
+-- them, and XrrNetManager's constructor sees the migrated nickname. But
+-- cfg_save here would write EVERY OTHER console variable at its compiled
+-- default, wiping the player's video/sound/control settings, and the engine
+-- would then load that flattened file. So the persist and the marker wait for
+-- the main menu, which is well past execUserScript.
+local MIGRATE = {
+    { "player_name",          "xrr_player_name",          "str"  },
+    { "host_session",         "xrr_host_session",         "bool" },
+    { "host_steam",           "xrr_host_steam",           "bool" },
+    { "host_lan_port",        "xrr_host_lan_port",        "num"  },
+    { "max_players",          "xrr_max_players",          "num"  },
+    { "friendly_fire",        "xrr_friendly_fire",        "bool" },
+    { "allow_peer_save_load", "xrr_allow_peer_save_load", "bool" },
+    { "sync_teleport",        "xrr_sync_teleport",        "bool" },
+    { "teleport_radius",      "xrr_teleport_radius",      "num"  },
+    { "tag_duration",         "xrr_tag_duration",         "num"  },
+    { "show_marks",           "xrr_show_marks",           "bool" },
+    { "show_name",            "xrr_show_names",           "bool" },
+    { "show_players_hp",      "xrr_show_players_hp",      "bool" },
+    { "show_net_health",      "xrr_show_net_health",      "bool" },
+    { "chat_enable",          "xrr_chat_enable",          "bool" },
+    { "chat_sound",           "xrr_chat_sound",           "bool" },
+}
+
+local function migrated_value(cfg, mcm_id, kind)
+    -- def = nil so a missing key reads as nil and the compiled default stands.
+    if kind == "bool" then
+        local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, 1, nil)
+        return v ~= nil and (v and "on" or "off") or nil
+    end
+    if kind == "num" then
+        local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, 2, nil)
+        return v and tostring(v) or nil
+    end
+    -- The name was stored quoted so CInifile's writer would keep its spaces;
+    -- user.ltx is read as raw console lines, so the quotes do not survive.
+    local v = cfg:r_value("mcm", "xrrazom/" .. mcm_id, nil, nil)
+    if not v then return nil end
+    v = (v:match('^"(.*)"$') or v):match("^%s*(.-)%s*$")
+    return v ~= "" and v or nil
+end
+
+-- Set at gather when a migration ran this launch; consumed at the main menu.
+local _migrated_count = nil
+
+-- Registered as a module function, not a closure: the callback registry keys on
+-- the function object, so a fresh closure per launch could not be matched again.
+function persist_migration()
+    if not _migrated_count then return end   -- already done, or nothing to do
+    local n = _migrated_count
+    _migrated_count = nil
+
+    local cfg = axr_main and axr_main.config
+    if not cfg then return end
+    -- Safe here: user.ltx has been loaded, so the console holds the player's real
+    -- settings plus the values just migrated.
+    if n > 0 then
+        exec_console_cmd("cfg_save")
+        log("[xrRazom] settings: migrated " .. n .. " values from MCM")
+    end
+    -- The marker goes down either way, or a fresh install re-scans every launch.
+    cfg:w_value("xrrazom", "settings_migrated", true)
+    cfg:save()
+end
+
+local function migrate_from_mcm()
+    local cfg = axr_main and axr_main.config
+    if not cfg then return end
+    if cfg:r_value("xrrazom", "settings_migrated", 1, false) then return end
+
+    local n = 0
+    for _, row in ipairs(MIGRATE) do
+        local value = migrated_value(cfg, row[1], row[3])
+        if value then
+            exec_console_cmd(row[2] .. " " .. value)
+            n = n + 1
+        end
+    end
+    _migrated_count = n
+    RegisterScriptCallback("main_menu_on_init", persist_migration)
+end
+
+-- ── Entry point ──────────────────────────────────────────────────────────────
+
+function on_xml_read()
+    -- Vanilla exe / xrRazom dll absent: no variables to bind, so ship no page.
+    if not get_console_cmd(0, "xrr_player_name") then return end
+
+    migrate_from_mcm()
+
+    -- Module-local, never a bare global: ui_options_modded_exes keeps its own
+    -- captured original under the name ui_options_base.
+    local base = ui_options.init_opt_base
+    ui_options.init_opt_base = function()
+        base()
+        -- Append, never insert: init_opt_coder addresses vanilla subtrees by
+        -- hardcoded index. init_opt_coder itself is deliberately NOT re-run —
+        -- nothing in the render path needs opt_index, and a second call
+        -- re-appends the whole radio playlist.
+        table.insert(ui_options.options, build_page())
+    end
+
+    xrr_ui_option_lock.install(ui_options, "UIOptions", lock_session_panel,
+                               "ui_xrr_session_host_owned")
+    inject_keybinds()
+end

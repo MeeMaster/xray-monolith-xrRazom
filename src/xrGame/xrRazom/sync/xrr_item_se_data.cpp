@@ -4,6 +4,9 @@
 #include "xrr_pstor_serialize.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../net/xrr_net_manager.h"      // session gate for the capture mint
+#include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy
+#include "inventory_item.h"              // the mint's class guard
 #include "ai_space.h"
 #include "script_engine.h"
 #include "Level.h"   // g_pGameLevel
@@ -57,7 +60,9 @@ static bool push_se_object_for_id(lua_State* L, u16 id)
     return true;
 }
 
-void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
+// File-static: xrr_capture_item_se_blob is the only caller now that no channel
+// writes a blob inline mid-stream.
+static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
 {
     const size_t count_off = w.buf.size();
     w.w_u16(0);
@@ -94,6 +99,26 @@ void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
     pstor_patch_u16(w.buf, count_off, count);
 }
 
+// Set while the loop below re-stores remote keys through se_save_var. The
+// se_save_var wrap marks every write dirty, and a mark on an apply would voice
+// the sender's own state back at it — one flag at the one apply site closes
+// every echo class (join restore, ITEM_STATE, MUTATE, snapshot blob, seed).
+static bool s_applying = false;
+
+bool xrr_se_apply_in_progress() { return s_applying; }
+
+namespace
+{
+    // Save/restore rather than a plain clear: cheap, and it cannot turn a
+    // nested apply into a hole the wrap would voice through.
+    struct ApplyingGuard
+    {
+        const bool prev;
+        ApplyingGuard() : prev(s_applying) { s_applying = true; }
+        ~ApplyingGuard() { s_applying = prev; }
+    };
+}
+
 void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
 {
     const u16 count = rd.r_u16();
@@ -108,12 +133,12 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
         return;
     }
 
-    // id == u16(-1) means "consume but don't apply" — the wire must still be
-    // drained so a bulk stream (JOIN_WORLD_ITEMS) stays aligned when an item is
-    // skipped/identity-linked and there's no fresh id to store under.
+    // id == u16(-1) means "consume but don't apply" — see the header: no caller
+    // uses it since the join bulk stopped carrying blobs inline, but a reader
+    // that cannot skip its own field is a trap, so the mode stays.
     const bool apply = (new_item_id != u16(-1));
+    ApplyingGuard applying;
 
-    u16 applied = 0;
     for (u16 i = 0; i < count; ++i)
     {
         XrrStrView key = rd.r_str();
@@ -128,8 +153,7 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
                 lua_pushnil(L);                          // name (se_save_var re-derives)
                 lua_pushlstring(L, key.ptr, key.len);
                 lua_pushvalue(L, -5);                    // the value (copy)
-                if (xrr_lua_pcall(L, 4, 0, "se_save_var apply"))
-                    ++applied;
+                xrr_lua_pcall(L, 4, 0, "se_save_var apply");
             }
             else
             {
@@ -138,9 +162,146 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
         }
         lua_pop(L, 1);                                   // value
     }
+}
 
-    if (applied)
-        Msg("[xrRazom][se-data] applied %u/%u keys to item id=%u", applied, count, new_item_id);
+// Clear the data keys of se_object[id] — the table itself and its "name" key
+// survive. Nil-ing the whole entry instead would manufacture a state the host
+// never has: vanilla's own delete (se_save_var(id,…,nil)) leaves the table
+// alive with its name and only drops the data key, and mod binders index
+// se_load_var's table with no nil guard (Hideout Furniture's
+// bind_light_furniture reads get_data(id).is_on every tick), so an absent table
+// on the peer is a crash the host never sees. "name" is exactly what the
+// capture strips, which makes this the writer's inverse.
+static void clear_se_object_for_id(lua_State* L, u16 id)
+{
+    const int base = lua_gettop(L);
+    if (!push_se_object_for_id(L, id)) return;   // no table — nothing to clear
+
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0)                 // [tbl, key, value]
+    {
+        lua_pop(L, 1);                           // [tbl, key] — key drives lua_next
+        // Type-check before converting: lua_tolstring on a number key would
+        // mutate it in place and corrupt the traversal (same rule as the writer).
+        if (lua_type(L, -1) != LUA_TSTRING) continue;
+
+        size_t klen = 0;
+        const char* key = lua_tolstring(L, -1, &klen);
+        if (item_se_strip_key(key, klen)) continue;
+
+        lua_pushvalue(L, -1);                    // [tbl, key, key]
+        lua_pushnil(L);                          // [tbl, key, key, nil]
+        lua_settable(L, -4);                     // tbl[key] = nil — clearing an
+                                                 // existing field mid-next is defined
+    }
+
+    lua_settop(L, base);
+}
+
+void xrr_apply_se_blob_replace(XrrReader& rd, u16 id)
+{
+    if (lua_State* L = xrr_game_lua())
+        clear_se_object_for_id(L, id);
+    xrr_read_item_se_data(rd, id);
+}
+
+bool xrr_se_data_ready()
+{
+    lua_State* L = xrr_game_lua();
+    if (!L) return false;
+    if (!Level().CurrentEntity()) return false;   // world built, save load done
+
+    const int base = lua_gettop(L);
+    bool ok = false;
+
+    lua_getglobal(L, "se_save_var");
+    const bool has_setter = lua_isfunction(L, -1);
+    lua_pop(L, 1);
+
+    if (has_setter)
+    {
+        lua_getglobal(L, "alife_storage_manager");
+        if (lua_istable(L, -1))
+        {
+            lua_getfield(L, -1, "get_state");
+            if (lua_isfunction(L, -1) && lua_pcall(L, 0, 1, 0) == 0 && lua_istable(L, -1))
+            {
+                lua_getfield(L, -1, "se_object");
+                ok = lua_istable(L, -1) != 0;
+            }
+        }
+    }
+
+    lua_settop(L, base);
+    return ok;
+}
+
+// True when se_object[id] already carries a per-part condition table. A missing
+// se_object entry counts as "no table" — the mint below is exactly what fills it.
+static bool se_object_has_parts(lua_State* L, u16 id)
+{
+    const int base = lua_gettop(L);
+    bool has = false;
+    if (push_se_object_for_id(L, id))
+    {
+        lua_getfield(L, -1, "parts");
+        has = !lua_isnil(L, -1);
+    }
+    lua_settop(L, base);
+    return has;
+}
+
+// Vanilla mints an item's parts table lazily — whoever LOOKS at it first rolls
+// the dice. Under co-op the look can happen on a machine that does not own the
+// item, so evaluation follows ownership: the owner mints, on the look, and
+// receivers take the table off the wire instead of improvising one (consumers
+// index get_parts_con unguarded). Only a MISSING table is minted — re-rolling
+// is the owner's own UI seam. Design: docs/plans/xrr_parts_ownership.md §3.
+void xrr_mint_parts_on_look(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    // Evaluation reads the live object's section and condition, so an offline
+    // entity has nothing to mint from.
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(item_id) : nullptr;
+    if (!obj) return;
+
+    // Parts are inventory state. evaluate_parts reads obj:condition() BEFORE it
+    // consults con_parts_list, so a non-item is not a quiet no-op there — it is
+    // a GetCondition engine error per call.
+    CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+    if (!itm) return;
+
+    // A peer avatar's inventory is that peer's to roll. The host re-reads those
+    // items on every mutate it applies (xrr_mutate_avatar_item captures the item
+    // before merging), and minting there would be exactly the second source of
+    // truth this design removes. The peer's mirror of the rule is the
+    // evaluate_parts ownership gate in xrr_patch_client.
+    CObject* parent = obj->H_Parent();
+    if (parent && xrr_is_player_dummy(parent->ID())) return;
+
+    if (!xrr_se_data_ready()) return;
+
+    lua_State* L = xrr_game_lua();
+    if (!L) return;
+    if (se_object_has_parts(L, item_id)) return;
+
+    const int base = lua_gettop(L);
+    lua_getglobal(L, "xrr_evaluate_parts_for_capture");
+    if (!lua_isfunction(L, -1)) { lua_settop(L, base); return; }
+    lua_pushnumber(L, static_cast<lua_Number>(item_id));
+    xrr_lua_pcall(L, 1, 0, "xrr_evaluate_parts_for_capture");
+    lua_settop(L, base);
+
+    // An item whose section has no con_parts_list passes through evaluate_parts
+    // untouched, so only a real mint says so — a rare, one-per-item event. The
+    // condition is named because the roll is derived from it: a value that reads
+    // full on loot that should be damaged means the roll was taken before the
+    // spawner finished writing it, which parts mods then freeze permanently.
+    if (se_object_has_parts(L, item_id))
+        Msg("[xrRazom][parts] minted on look id=%u sec=%s con=%.2f",
+            u32(item_id), obj->cNameSect().c_str(), itm->GetCondition());
 }
 
 xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)

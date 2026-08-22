@@ -4,6 +4,9 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
+#include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
+#include "../sync/xrr_possession.h"      // xrr_avatar_gear_pending
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -24,12 +27,15 @@
 
 // ── Mirror weapon spawn / activate / addon state (peer-side) ─────────────────
 
-// Pending-arm deadline. Each tick the drain re-tries reconcile_active_weapon, waiting for
-// the desired weapon to appear in the NPC's inventory — either from the ALIFE_NPC_INVENTORY
-// snapshot (join/corpse NPCs) or a fallback spawn (runtime NPCs). The wait covers the
-// snapshot landing + the weapon CObject coming online, which can span several ticks on a
-// dense join wave. Only past this deadline (with no snapshot coming) do we fallback-spawn.
+// Pending-arm deadline. The drain re-tries reconcile_active_weapon each tick while the
+// desired weapon appears in the NPC's inventory — snapshot landing plus the weapon CObject
+// coming online, several ticks on a dense join wave. Only past this deadline (with no
+// snapshot coming) do we fallback-spawn.
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
+// Covers the host's deferred snapshot broadcast (settle poll, ≤3 s) plus wire
+// latency, while staying under ACTIVATE_TIMEOUT_MS so the last resort still
+// fires for a snapshot that never lands.
+static constexpr u32 NPC_SNAPSHOT_EXPECT_MS = 5000u;
 
 // Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
 // level transition the peer is still loading when the host fires these, so the gap
@@ -69,13 +75,10 @@ void MirrorRegistry::release_weapon(u16 client_id)
 
     u16 item_id = it->second.item_id;
 
-    // Level().Server exists even in singleplayer (local server for A-Life)
-    // but we guard for safety during level transitions.
-    // Validate the alife object registry too: the mirror weapon may have been
-    // released elsewhere (e.g. NPC AI dropping a bolt). xrr_release_entity sends
-    // GE_DESTROY for the online weapon — the engine detaches + destroys its addon
-    // children first, then frees the CSE/id. A raw alife->release() here would
-    // orphan the live CObject and recycle its id under it.
+    // The registry check catches a weapon already released elsewhere (NPC AI
+    // dropping a bolt). Release through xrr_release_entity, not alife->release():
+    // GE_DESTROY detaches and destroys the addon children first, where a raw
+    // release orphans the live CObject and recycles its id under it.
     if (g_pGameLevel && Level().Server && ai().get_alife()
         && ai().get_alife()->objects().object(item_id, true))
     {
@@ -85,11 +88,52 @@ void MirrorRegistry::release_weapon(u16 client_id)
     m_weapons.erase(it);
 }
 
-// Make the desired weapon (m_weapons[client_id]) the active item, using an item ALREADY
-// in the NPC's inventory — placed there by the ALIFE_NPC_INVENTORY snapshot, or by a
-// fallback spawn. This is the vanilla model: weapons live in the inventory; "switching
-// weapons" is just Activate(slot) / strapped_mode, never create/destroy. Returns true once
-// our weapon is the active item (or holstered); false if it isn't in the inventory yet.
+// Duty 4 — see the header for why this is not release_weapon.
+u16 MirrorRegistry::forget_weapon_item(u16 item_id)
+{
+    for (auto it = m_weapons.begin(); it != m_weapons.end(); ++it)
+    {
+        // MirrorWeapon::item_id defaults to 0, not 0xffff — an entry still at 0
+        // has never been bound to an entity by reconcile_active_weapon, so it
+        // names nothing and must not be matched by a query for id 0.
+        if (it->second.item_id == 0 || it->second.item_id != item_id) continue;
+        const u16 cid = it->first;
+        Msg("[xrRazom][possess] forget_weapon_item: client_id=%u item_id=%u (%s) moved out by the "
+            "verb — tracking dropped, entity NOT destroyed",
+            cid, item_id, it->second.section.c_str());
+        m_weapons.erase(it);
+        return cid;
+    }
+    return u16(-1);
+}
+
+// Resolve a tracked entry against the owner's online items, id-keyed: once
+// reconcile has bound item_id only that exact object satisfies the entry, since
+// a bare section match could claim a DIFFERENT copy of the same section (an
+// avatar with a real inventory can hold two). The section search remains for
+// unbound entries (0 = never bound, u16(-1) = reset on a section change) and as
+// the re-bind when the bound entity left the inventory — a snapshot re-apply
+// releases old ids and spawns new ones, and a strict id match there would leave
+// the mirror unarmed until the next WEAPON_CHANGE.
+static CInventoryItem* find_desired_item(const MirrorWeapon& w, CInventoryOwner* io)
+{
+    const u16  bound      = w.item_id;
+    const bool have_bound = bound != 0 && bound != u16(-1);
+    CInventoryItem* by_section = nullptr;
+    for (CInventoryItem* item : io->inventory().m_all)
+    {
+        if (!item) continue;
+        if (have_bound && item->object().ID() == bound)
+            return item;
+        if (!by_section && w.section == item->object().cNameSect().c_str())
+            by_section = item;
+    }
+    return by_section;
+}
+
+// Make the desired weapon the active item, using an item ALREADY in the NPC's inventory —
+// the vanilla model: weapons live in the inventory, "switching weapons" is Activate(slot) /
+// strapped_mode, never create/destroy. False while it isn't in the inventory yet.
 bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 {
     auto wit = m_weapons.find(client_id);
@@ -111,17 +155,10 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     }
     if (wit->second.section.empty()) return true;
 
-    // Find the desired weapon already in the inventory, matched by section (the host's
-    // active weapon is unique by section). Snapshot- or fallback-spawned.
-    CInventoryItem* found = nullptr;
-    for (CInventoryItem* item : io->inventory().m_all)
-    {
-        if (item && wit->second.section == item->object().cNameSect().c_str())
-        {
-            found = item;
-            break;
-        }
-    }
+    // Find the desired weapon already in the inventory — id-keyed via
+    // find_desired_item, section only as the binding/re-bind step.
+    // Snapshot- or fallback-spawned.
+    CInventoryItem* found = find_desired_item(wit->second, io);
     if (!found) return false;                        // not in inventory yet
 
     // Force it into the active slot and activate. strict_placement writes m_slots[slot]
@@ -148,7 +185,7 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 }
 
 // Fallback only: spawn the desired weapon into the NPC's inventory. Used for runtime NPCs
-// that never receive an ALIFE_NPC_INVENTORY snapshot (join/corpse NPCs get the weapon from
+// that never receive an NPC-inventory snapshot (join/corpse NPCs get the weapon from
 // the snapshot instead). Spawns as a child of the NPC; it lands in m_all when it comes
 // online, and reconcile_active_weapon then activates it. Does NOT activate or track here.
 void MirrorRegistry::spawn_weapon_entity(u16 client_id)
@@ -157,50 +194,107 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     if (wit == m_weapons.end() || wit->second.section.empty()) return;
     if (!g_pGameLevel) return;
 
-    // CGameObject, not CCustomMonster: player avatars (CXrrPeerAvatar) are
-    // CActor-derived — a SIBLING of CCustomMonster — and get their weapon only
-    // through PLAYER_EQUIPPED → ensure_weapon → this fallback (no NPC-inventory
-    // snapshot). The old cast silently dropped them empty-handed. Everything
-    // used below (Position, ai_location, parenting by id) lives on CGameObject.
+    // CGameObject, not CCustomMonster: player avatars are CActor-derived — a
+    // SIBLING of CCustomMonster — and get their weapon only through
+    // PLAYER_EQUIPPED → ensure_weapon → this fallback. Everything used below
+    // lives on CGameObject anyway.
     CGameObject* owner = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id));
     if (!owner) return;
 
     CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!a) return;
 
-    const xr_string section = wit->second.section;   // copy: spawn may rehash m_weapons
-    const Fvector&  pos  = owner->Position();
-    u32             lvid = owner->ai_location().level_vertex_id();
-    u16             gvid = owner->ai_location().game_vertex_id();
+    // Desired weapon as a snapshot (copies section: spawn may rehash m_weapons).
+    // Baseline is all the equip channels carry — section + addon bitfield.
+    XrrItemSnapshot snap;
+    snap.section     = wit->second.section.c_str();
+    snap.addon_state = wit->second.addon_state;
 
-    NET_Packet packet;
-    packet.w_begin(M_SPAWN);
-    packet.w_stringZ(section.c_str());
+    // A peer avatar is NEVER fallback-spawned into, on either side: its weapon
+    // is a real entity in a replicated inventory, so minting here would be a
+    // second copy claiming an identity it does not have. If the materialise
+    // missed the weapon the avatar shows empty hands instead — cosmetic, and
+    // the arm-timeout diagnostic below still names it.
+    XrrNetManager* mgr = XrrNetManager::get();
+    const bool is_avatar = mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
+                                                  : mgr->is_player_dummy_local(client_id));
 
-    CSE_Abstract* item = a->spawn_item(section.c_str(), pos, lvid, gvid, client_id, false);
-    if (!item)
+    const Fvector& pos  = owner->Position();
+    u32            lvid = owner->ai_location().level_vertex_id();
+    u16            gvid = owner->ai_location().game_vertex_id();
+
+    if (is_avatar)
     {
-        Msg("![xrRazom][Client] mirror weapon fallback spawn_item(%s) failed for client=%u", section.c_str(), client_id);
+        // The bolt has no shared identity to claim: every stalker mints its own
+        // in CInventoryOwner::spawn_supplies, so it never rides the join facts
+        // and waiting for it waits forever. Mint it as the engine does — a
+        // non-alife child, cosmetic on this machine. Not free: spawn_item draws
+        // a host-leased id through PerformIDgen (xrServer.h:183), so it is
+        // minted once per avatar and tracked below like any other arm.
+        //
+        // PEER SIDE ONLY — on the host the avatar's inventory is the
+        // authoritative one xrr_materialize_avatar_inventory reconciles against
+        // and a corpse hands out when looted. A bolt-like section outside the
+        // two keeps the refusal below, which is today's behaviour.
+        const bool bolt = xrr_section_is_bolt(snap.section.c_str());
+        if (bolt && mgr && !mgr->is_host())
+        {
+            // queue_arm clears `spawned` on a re-arm, so a second PLAYER_EQUIPPED
+            // arriving before this mint lands would mint again and leave a
+            // permanent duplicate. The server entity's child list is the latch
+            // owner_already_holds_desired cannot be yet: spawn_item's packet is
+            // processed inline, so the child is parented before the CObject exists.
+            if (CSE_Abstract* ase = xrr_server_entity(client_id))
+                for (u16 child : ase->children)
+                    if (CSE_Abstract* c = xrr_server_entity(child))
+                        if (snap.section == c->s_name.c_str())
+                            return;
+
+            Level().spawn_item(snap.section.c_str(), pos, lvid, client_id);
+            Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
+                "the player's own bolt is never replicated)",
+                client_id, snap.section.c_str());
+            return;
+        }
+
+        Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
+            "NOT minting one; the avatar's real inventory is the only source",
+            client_id, snap.section.c_str());
         return;
     }
 
-    item->Spawn_Write(packet, FALSE);
-    a->server().FreeID(item->ID, 0);
-    F_entity_Destroy(item);
-
-    ClientID clientID;
-    clientID.set(0xffff);
-    u16 dummy;
-    packet.r_begin(dummy);
-    VERIFY(dummy == M_SPAWN);
-    CSE_Abstract* se = a->server().Process_spawn(packet, clientID);
+    // Baked spawn — same online-parent packet dance as before, plus the snapshot
+    // fields written to the CSE, so the weapon materialises AND persists
+    // fully-formed. The old naked spawn left the CSE at section defaults: a
+    // weapon looted off a dead avatar reverted to naked on the host's save-load.
+    CSE_Abstract* se = xrr_spawn_item_with_snapshot(a, snap, pos, lvid, gvid, client_id);
     if (!se)
     {
-        Msg("![xrRazom][Client] mirror weapon fallback Process_spawn failed for client=%u", client_id);
+        Msg("![xrRazom][Client] mirror weapon fallback spawn(%s) failed for client=%u",
+            snap.section.c_str(), client_id);
         return;
     }
+
+    // Post-online apply for the client-only fields (magazine fill, GL round,
+    // uses, upgrade install) + the se blob onto the CSE. Near-no-op for the
+    // minimal (non-host) snapshot.
+    xrr_defer_item_props(se->ID, snap);
+
     Msg("[xrRazom][Client] mirror weapon fallback spawned %s -> id=%u parent=%u",
-        section.c_str(), se->ID, client_id);
+        snap.section.c_str(), se->ID, client_id);
+}
+
+// True when the desired weapon is already in this owner's inventory — i.e. the
+// arm is an activation problem, never a materialisation one. Every mirror class,
+// id-keyed via find_desired_item.
+bool MirrorRegistry::owner_already_holds_desired(u16 client_id) const
+{
+    auto wit = m_weapons.find(client_id);
+    if (wit == m_weapons.end() || wit->second.section.empty()) return false;
+    if (!g_pGameLevel) return false;
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    if (!io) return false;
+    return find_desired_item(wit->second, io) != nullptr;
 }
 
 void MirrorRegistry::queue_arm(u16 client_id)
@@ -215,6 +309,23 @@ void MirrorRegistry::queue_arm(u16 client_id)
     m_pending_slot_activations.push_back({ client_id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
 }
 
+void MirrorRegistry::note_snapshot_expected(u16 client_id)
+{
+    m_snapshot_expected[client_id] = Device.dwTimeGlobal + NPC_SNAPSHOT_EXPECT_MS;
+}
+
+bool MirrorRegistry::snapshot_expected(u16 client_id)
+{
+    auto it = m_snapshot_expected.find(client_id);
+    if (it == m_snapshot_expected.end()) return false;
+    if (Device.dwTimeGlobal >= it->second)
+    {
+        m_snapshot_expected.erase(it);
+        return false;
+    }
+    return true;
+}
+
 void MirrorRegistry::rearm(u16 client_id)
 {
     if (m_weapons.find(client_id) == m_weapons.end()) return;   // nothing desired yet
@@ -222,9 +333,15 @@ void MirrorRegistry::rearm(u16 client_id)
     queue_arm(client_id);
 }
 
-void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state)
+void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state,
+                                   u16 item_id)
 {
     if (!g_pGameLevel) return;
+
+    // PLAYER_EQUIPPED names the instance. `bound` is the id we
+    // must activate; every no-op / addon-only shortcut below has to agree with
+    // it, or a swap between two same-section weapons is silently ignored.
+    const bool id_known = (item_id != 0 && item_id != u16(-1));
 
     CObject* obj = Level().Objects.net_Find(client_id);
     if (!obj) return;
@@ -250,7 +367,8 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         && it->second.slot == slot
         && it->second.section == section
         && it->second.addon_state == addon_state
-        && it->second.item_id != u16(-1))
+        && it->second.item_id != u16(-1)
+        && (!id_known || it->second.item_id == item_id))
         return;
 
     // Addon-only change on the same active weapon (e.g. scope attached): apply in place,
@@ -258,7 +376,8 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     if (it != m_weapons.end()
         && it->second.slot == slot
         && it->second.section == section
-        && it->second.item_id != u16(-1))
+        && it->second.item_id != u16(-1)
+        && (!id_known || it->second.item_id == item_id))
     {
         it->second.addon_state = addon_state;
         if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
@@ -279,7 +398,11 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     w.section     = section;
     w.slot        = slot;
     w.addon_state = addon_state;
-    if (section_changed) w.item_id = u16(-1);
+    // A named instance binds directly — find_desired_item then matches that
+    // exact object and only falls back to the section if it is not in the
+    // inventory (yet). An unnamed one keeps the old reset-on-section-change.
+    if (id_known)             w.item_id = item_id;
+    else if (section_changed) w.item_id = u16(-1);
 
     // Arm from an item already in inventory (the snapshot's weapon). No spawn, and the
     // previously-active weapon is LEFT in inventory (vanilla slot switch — never destroyed).
@@ -306,11 +429,20 @@ void MirrorRegistry::drain_pending_slot_activations()
             if (reconcile_active_weapon(e.client_id))
                 return true;
 
-            // Not armed yet — the desired weapon isn't in the inventory. Decide whether to
-            // keep waiting for the ALIFE_NPC_INVENTORY snapshot or fallback-spawn it.
-            // Key on the sync-uid (persists across death) — matches the inventory queue.
-            const u32  uid             = uid_of_client(e.client_id);
-            const bool snapshot_coming = mgr && mgr->npc_inventory_pending(uid);
+            // Not armed yet — keep waiting for the inventory snapshot, or
+            // fallback-spawn? The owner already holding the desired weapon defers
+            // the mint for EVERY mirror class: reconcile is then only waiting on
+            // activation (Activate() doesn't make GetActiveSlot() match within the
+            // calling frame), and minting would hand it a second copy.
+            const bool held = owner_already_holds_desired(e.client_id);
+
+            // A peer avatar's real inventory arrives the same
+            // way an NPC's snapshot does — asynchronously — so it gates the
+            // fallback for exactly the same reason.
+            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
+                                      || xrr_avatar_gear_pending(e.client_id)
+                                      || snapshot_expected(e.client_id)
+                                      || held;
 
             if (!e.spawned && !snapshot_coming)
             {
@@ -322,7 +454,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             }
             else if (Device.dwTimeGlobal > e.deadline_ms)
             {
-                if (!e.spawned)
+                if (!e.spawned && !held)
                 {
                     // Snapshot was expected but never delivered the weapon → last-resort spawn.
                     spawn_weapon_entity(e.client_id);
@@ -331,9 +463,12 @@ void MirrorRegistry::drain_pending_slot_activations()
                 }
                 else
                 {
-                    // Diagnose which leg of the arm chain failed: item never
-                    // reached m_all (spawn/ownership leg) vs present but never
-                    // became the active item (activation leg).
+                    // A HELD weapon that never activated falls through to the
+                    // diagnostic instead of the last-resort mint — a stuck
+                    // activation is an arm failure to report, not a reason to
+                    // duplicate the item. in_inv splits the two legs: never
+                    // reached m_all (spawn/ownership) vs present but never
+                    // activated.
                     pcstr want = "?";
                     if (auto wit = m_weapons.find(e.client_id); wit != m_weapons.end())
                         want = wit->second.section.c_str();
@@ -353,8 +488,8 @@ void MirrorRegistry::drain_pending_slot_activations()
                         if (CInventoryItem* act = io->inventory().ActiveItem())
                             act_sec = act->object().cNameSect().c_str();
                     }
-                    Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u uid=%u want=%s in_inv=%d act_slot=%u act=%s",
-                        e.client_id, uid, want, in_inv, act_slot, act_sec);
+                    Msg("![xrRazom][Client] mirror weapon arm timeout: client=%u want=%s in_inv=%d act_slot=%u act=%s",
+                        e.client_id, want, in_inv, act_slot, act_sec);
                     return true;
                 }
             }
@@ -365,31 +500,26 @@ void MirrorRegistry::drain_pending_slot_activations()
 }
 
 // ── WEAPON_CHANGE deferral (peer-side) ───────────────────────────────────────
-// ALIFE_NPC_WEAPON_CHANGE is dispatched the instant it arrives, but the mirror it
-// targets is only *queued* by ALIFE_ONLINE_BULK — the host↔client mapping isn't
-// registered until drain_pending_mirror_spawns, and the CObject isn't online until
-// the setup pass. On a level transition (peer mid-load) the change reliably beats
-// both, so it must be held on host_id and replayed once the mirror is ready.
+// The change is dispatched the instant it arrives, but the mirror it targets is
+// only *queued* by ALIFE_ONLINE_BULK — the mapping lands at
+// drain_pending_mirror_spawns, the CObject at the setup pass. Mid level-load the
+// change beats both, so it is held on host_id and replayed when the mirror is ready.
 
-void MirrorRegistry::apply_weapon_change(u32 sync_uid, u8 slot, pcstr section)
+void MirrorRegistry::apply_weapon_change(u16 id, u8 slot, pcstr section)
 {
-    const u16  cid   = client_id_by_uid(sync_uid);
-    const bool ready = (cid != u16(-1)) && g_pGameLevel
-                       && Level().Objects.net_Find(cid) != nullptr;
-
-    if (ready)
-        ensure_weapon(cid, slot, section);
+    if (resolve_obj(id))
+        ensure_weapon(id, slot, section);
     else
-        defer_weapon_change(sync_uid, slot, section);
+        defer_weapon_change(id, slot, section);
 }
 
-void MirrorRegistry::defer_weapon_change(u32 sync_uid, u8 slot, pcstr section)
+void MirrorRegistry::defer_weapon_change(u16 id, u8 slot, pcstr section)
 {
-    // Collapse to latest-per-uid: a burst of changes while the mirror isn't ready
-    // should converge on the host's final weapon, not replay churn.
+    // Collapse to latest-per-mirror: a burst of changes while the mirror isn't
+    // ready should converge on the host's final weapon, not replay churn.
     for (auto& e : m_pending_weapon_changes)
     {
-        if (e.sync_uid == sync_uid)
+        if (e.id == id)
         {
             e.slot        = slot;
             e.section     = section ? section : "";
@@ -397,7 +527,7 @@ void MirrorRegistry::defer_weapon_change(u32 sync_uid, u8 slot, pcstr section)
             return;
         }
     }
-    m_pending_weapon_changes.push_back({ sync_uid, slot, section ? section : "",
+    m_pending_weapon_changes.push_back({ id, slot, section ? section : "",
                                          Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS });
 }
 
@@ -408,19 +538,18 @@ void MirrorRegistry::drain_pending_weapon_changes()
     auto it = std::remove_if(m_pending_weapon_changes.begin(), m_pending_weapon_changes.end(),
         [this](PendingWeaponChange& e)
         {
-            // Replay only once the mirror is mapped AND online, so ensure_weapon's
+            // Replay only once the mirror is registered AND online, so ensure_weapon's
             // own net_Find succeeds (it can't re-enter this queue — apply paths only
             // defer, and ensure_weapon never touches m_pending_weapon_changes).
-            const u16 cid = client_id_by_uid(e.sync_uid);
-            if (cid != u16(-1) && Level().Objects.net_Find(cid))
+            if (resolve_obj(e.id))
             {
-                ensure_weapon(cid, e.slot, e.section.c_str());
+                ensure_weapon(e.id, e.slot, e.section.c_str());
                 return true;
             }
             if (Device.dwTimeGlobal > e.deadline_ms)
             {
-                Msg("![xrRazom][Client] weapon-change retry timeout: uid=%u section=%s slot=%u — mirror never came online",
-                    e.sync_uid, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
+                Msg("![xrRazom][Client] weapon-change retry timeout: id=%u section=%s slot=%u — mirror never came online",
+                    e.id, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
                 return true;
             }
             return false;

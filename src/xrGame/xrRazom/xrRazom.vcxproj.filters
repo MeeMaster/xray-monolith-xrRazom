@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <Filter Include="core">
@@ -34,11 +34,26 @@
     <ClInclude Include="core\xrr_gns_version.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClCompile Include="core\xrr_id_space.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClInclude Include="core\xrr_id_space.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="core\xrr_lua_call.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClCompile Include="core\xrr_settings.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClInclude Include="core\xrr_settings.h">
       <Filter>core</Filter>
     </ClInclude>
     <!-- net/ -->
     <ClCompile Include="net\xrr_net_handshake.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClCompile Include="net\xrr_info_filter.cpp">
       <Filter>net</Filter>
     </ClCompile>
     <ClCompile Include="net\xrr_net_health.cpp">
@@ -105,6 +120,9 @@
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_handshake.h">
+      <Filter>net</Filter>
+    </ClInclude>
+    <ClInclude Include="net\xrr_info_filter.h">
       <Filter>net</Filter>
     </ClInclude>
     <ClInclude Include="net\xrr_net_health.h">
@@ -250,6 +268,12 @@
     <ClCompile Include="sync\xrr_squad_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_peer_pstor.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_pstor_essentials.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_pstor_serialize.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -280,6 +304,15 @@
     <ClCompile Include="sync\xrr_world_objects.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_zone_state_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_mcm_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_world_seed.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_destroyable_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -293,6 +326,9 @@
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_tag_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_wounded.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_chat.cpp">
@@ -313,7 +349,13 @@
     <ClCompile Include="sync\xrr_rename_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_possession.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClInclude Include="sync\xrr_rename_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_possession.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_npc_lock.h">
@@ -340,6 +382,15 @@
     <ClInclude Include="sync\xrr_world_objects.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_zone_state_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_mcm_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_world_seed.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_destroyable_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -353,6 +404,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_tag_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_wounded.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_chat.h">
@@ -391,6 +445,12 @@
     <ClInclude Include="sync\xrr_pda_detail.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_peer_pstor.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_pstor_essentials.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_pstor_serialize.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -403,7 +463,13 @@
     <ClCompile Include="ui\xrr_tag_render.cpp">
       <Filter>ui</Filter>
     </ClCompile>
+    <ClCompile Include="ui\xrr_wounded_render.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
     <ClCompile Include="ui\xrr_chat_render.cpp">
+      <Filter>ui</Filter>
+    </ClCompile>
+    <ClCompile Include="ui\xrr_message_box_bridge.cpp">
       <Filter>ui</Filter>
     </ClCompile>
   </ItemGroup>

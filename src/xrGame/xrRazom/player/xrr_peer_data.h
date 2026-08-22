@@ -2,6 +2,7 @@
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
 #include <cstring>
+#include <map>
 #include <unordered_map>
 
 struct PeerInventoryItem
@@ -67,6 +68,17 @@ struct PeerPlayerData
     u8         disguise_spike{ 0 };
     bool       disguise_input_seen{ false };
 
+    // Runtime-only PEER_PROGRESS_DELTA baseline: the proxy's rank/rep at the
+    // last host→peer delta forward (or last PEER_PROGRESS write). The engine
+    // cascades land per-hit ATTACK rep and per-kill (deferred to the victim's
+    // next update tick) KILL rank/rep on the PROXY — the peer can't run any of
+    // it locally — so the host periodically forwards proxy_now − base.
+    // NOT serialized; invalid until re-seeded each proxy incarnation
+    // (spawn_peer_proxy) so a restored rank can't diff against a stale base.
+    s32        fwd_rank_base{ 0 };
+    s32        fwd_rep_base{ 0 };
+    bool       fwd_base_valid{ false };
+
     // Equipment (from PLAYER_EQUIPPED)
     xr_string  visual;
     xr_string  armor_section;
@@ -90,7 +102,7 @@ struct PeerPlayerData
     float      radiation{ 0.f };
 
     // Inventory (ID-keyed map; key is peer-side CGameObject::ID()).
-    // Maintained by delta RPCs (INV_ITEM_OP) and rebuilt from PLAYER_INVENTORY
+    // Maintained by delta RPCs (ITEM_INTENT) and rebuilt from PLAYER_INVENTORY
     // snapshot on first-join, recovery, and post-level-transition rekey.
     std::unordered_map<u32, PeerInventoryItem> inventory;
     u32        money{ 0 };
@@ -110,7 +122,10 @@ struct PeerPlayerData
 
     // Opaque peer-authored survival-condition blob: engine satiety (hunger) +
     // Lua last_drink (thirst) + last_sleep (sleepiness) + active consumable boosters
-    // (CActorCondition::m_booster_influences — the timed food/med/drug effects).
+    // (CActorCondition::m_booster_influences — the timed food/med/drug effects) +
+    // vitals (health/radiation) + open wounds (bleeding). The PLAYER_STATE-derived
+    // health/radiation fields above stay the live-HUD view; THIS blob is the
+    // restore-authoritative copy.
     // Faithful restore on rejoin/transition — the fresh new-game actor resets all of
     // these to defaults, so without this the peer returns hunger/thirst/sleep at zero
     // and loses any in-progress booster. Format is the Lua collector's private contract
@@ -121,6 +136,24 @@ struct PeerPlayerData
     // Relation snapshot (persists across reconnect / level transition)
     xr_vector<PeerRelationEntry>     relation_personal;   // NPCs' personal goodwill toward proxy
     xr_vector<PeerCommunityGoodwill> relation_community;  // community goodwill toward proxy
+
+    // Peer vars (PEER_VAR): small peer-authored key→value store for xrRazom Lua
+    // state that must survive rejoin and the host's save/load (sidecar v11).
+    // Opaque strings — each consumer owns its own key and payload format; the
+    // host stores and echoes, never interprets. First user: the arena gear
+    // deposit record ("arena_deposit"). Capped in the handler (key/value length,
+    // entry count) so a misbehaving peer can't bloat the sidecar.
+    std::map<xr_string, xr_string> vars;
+
+    // Peer-authored actor-pstor bucket (PEER_PSTOR, sidecar v12): every
+    // non-essential pstor key the peer's own scripts wrote, serialized per-key
+    // with the PSTOR codec (depth 3, same as the join path). Host stores bytes
+    // opaquely and echoes them back in Phase A at rejoin; the peer owns the
+    // content. Caps in xrr_peer_pstor.h.
+    std::map<xr_string, xr_vector<u8>> pstor;
+    // Stage 2 (§7): manifest-filtered m_data blob. Serialized in v12 (empty
+    // until stage 2 ships) so the layout never needs a v13.
+    xr_vector<u8> mdata_blob;
 
     // Lifecycle
     bool       connected{ false };

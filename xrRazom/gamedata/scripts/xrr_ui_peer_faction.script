@@ -12,33 +12,22 @@ local passwords = {
 }
 local char_cache = ""
 
--- Persisted MCM player name, read from the raw store (axr_options.ltx [mcm]);
--- ui_mcm.get is unreliable in some menu states. Deliberate duplicate of
--- _G.xrr_mcm_player_name: xrr_core is not guaranteed loaded when this dialog is
--- constructed at the main menu mid-join — do not dedupe to the global.
-local function xrr_mcm_player_name()
-    if axr_main and axr_main.config then
-        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return n:sub(1, _G.XRR_PLAYER_NAME_MAX or 24)
-    end
-    return ""
+-- Host's Progression-difficulty (economy) tier, delivered on the SHOW_START that
+-- opened this dialog (set in C++ before ShowFactionUI fires, so it's always
+-- current here). Drives the loadout point budget and item availability, same as
+-- eco_idxs in vanilla ui_mm_faction_select. Fallback 1 = easiest.
+local function host_eco_tier()
+    local gm = XrrNet and XrrNet()
+    local tier = gm and gm.HostEcoTier and gm:HostEcoTier() or 1
+    return tostring(math.floor(tier))
 end
 
--- Boolean MCM option from the raw store; ui_mcm.get is unreliable at the menu.
-local function xrr_mcm_bool(key, default)
-    if axr_main and axr_main.config then
-        return axr_main.config:r_value("mcm", "xrrazom/" .. key, 1, default)
-    end
-    return default
-end
-
--- Co-op option toggles (key → default), persisted back to the MCM store on Start.
-local COOP_OPTS = {
-    { key = "show_marks",      def = true  },
-    { key = "show_name",       def = true  },
-    { key = "show_players_hp", def = true  },
-    { key = "friendly_fire",   def = false },
-}
+-- The three local visibility preferences, offered here because a peer's join is
+-- a fresh new game and this is the last screen before the world loads. Console
+-- variables, so the key doubles as the command suffix and the caption id.
+-- friendly_fire deliberately is NOT here: it is a session rule, and it stays in
+-- Options → xrRazom → Session where the lock can speak for it.
+local COOP_OPTS = { "show_marks", "show_names", "show_players_hp" }
 
 class "UIPeerFaction" (CUIScriptWnd)
 
@@ -63,7 +52,7 @@ function UIPeerFaction:__init(owner) super()
 
     self.selected_faction = "stalker"
     self.selected_money   = nil
-    self.points_left      = ini_itm:r_float_ex("points", "total_points_eco_1") or 1000
+    self.points_left      = ini_itm:r_float_ex("points", "total_points_eco_" .. host_eco_tier()) or 1000
     self.points_used      = 0
     self.access           = true
 
@@ -114,8 +103,8 @@ function UIPeerFaction:InitUI()
     self.scroll_desc:AddWindow(self.text_descr, true)
     self.text_descr:SetAutoDelete(false)
 
-    -- Name is display-only: it is owned by MCM (xrrazom/player_name) and applied
-    -- at game start; cap_name_hint points the user to MCM to change it.
+    -- Name is display-only: it is owned by the xrr_player_name console variable
+    -- and validated by the host; cap_name_hint points at Options → xrRazom.
     self.character_name = xml:InitTextWnd("main_dialog:input_name", self.dialog)
     self:RefreshPlayerName()
     xml:InitStatic("main_dialog:cap_name_hint", self.dialog)
@@ -158,12 +147,12 @@ function UIPeerFaction:InitUI()
     -- callback is needed — GetCheck() is read at Start.
     xml:InitStatic("main_dialog:cap_coop_opts", self.dialog)
     self.opt_checks = {}
-    for _, o in ipairs(COOP_OPTS) do
-        xml:InitStatic("main_dialog:cap_" .. o.key, self.dialog)
-        local ck = xml:InitCheck("main_dialog:check_" .. o.key, self.dialog)
-        ck:SetCheck(xrr_mcm_bool(o.key, o.def) and true or false)
-        self:Register(ck, "check_" .. o.key)
-        self.opt_checks[o.key] = ck
+    for _, key in ipairs(COOP_OPTS) do
+        xml:InitStatic("main_dialog:cap_" .. key, self.dialog)
+        local ck = xml:InitCheck("main_dialog:check_" .. key, self.dialog)
+        ck:SetCheck(get_console_cmd(1, "xrr_" .. key) and true or false)
+        self:Register(ck, "check_" .. key)
+        self.opt_checks[key] = ck
     end
 
     self.item_info = utils_ui.UIInfoItem(self, 1000)
@@ -173,12 +162,13 @@ function UIPeerFaction:InitUI()
     self.hint_wnd = utils_ui.UIHint(self)
 end
 
--- Re-read the MCM nickname into the name label. Called on every show, not just at
--- construction: the dialog is cached/reused, so a name edited in MCM between
--- connects would otherwise go stale.
+-- Re-read the nickname into the name label. Called on every show, not just at
+-- construction: the dialog is cached/reused, so a name edited between connects
+-- would otherwise go stale.
 function UIPeerFaction:RefreshPlayerName()
     if not self.character_name then return end
-    local pname = xrr_mcm_player_name()
+    local gm = XrrNet and XrrNet()
+    local pname = gm and gm:GetNickName() or ""
     self.character_name:SetText(pname ~= "" and pname or "Player")
 end
 
@@ -191,12 +181,6 @@ end
 
 function UIPeerFaction:Update()
     CUIScriptWnd.Update(self)
-
-    -- Pump the network: while this dialog is shown, main_menu:Update (the only
-    -- pre-game message pump) does not run, so without this the host's LOAD_LEVEL
-    -- reply would sit undispatched and the peer would never boot.
-    local gm = XrrNet and XrrNet()
-    if gm then gm:Update() end
 
     if not self.access then
         self.hint_wnd:Update()
@@ -295,7 +279,7 @@ function UIPeerFaction:LoadFaction(faction)
 end
 
 function UIPeerFaction:LoadLoadout()
-    local eco_idxs = "1"
+    local eco_idxs = host_eco_tier()
     self.points_used = 0
     self.points_left = ini_itm:r_float_ex("points", "total_points_eco_" .. eco_idxs) or 1000
     self.text_points_used:SetText(tostring(self.points_used))
@@ -544,14 +528,13 @@ function UIPeerFaction:OnStartGame()
     XrrPlayers():SendCharacterSelect(faction, money, items_str)
 end
 
--- Persist the co-op option toggles to the MCM store so the fresh VM reads them
--- on boot.
+-- Apply the toggles to their console variables and persist user.ltx once.
 function UIPeerFaction:SaveCoopOptions()
-    if not (axr_main and axr_main.config and self.opt_checks) then return end
+    if not self.opt_checks then return end
     for key, ck in pairs(self.opt_checks) do
-        axr_main.config:w_value("mcm", "xrrazom/" .. key, ck:GetCheck() and true or false)
+        exec_console_cmd("xrr_" .. key .. (ck:GetCheck() and " on" or " off"))
     end
-    axr_main.config:save()
+    exec_console_cmd("cfg_save")
 end
 
 function UIPeerFaction:OnKeyboard(dik, keyboard_action)

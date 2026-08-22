@@ -1,0 +1,149 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: peer→host use-intent seam — Lua glue for the WORLD_USE_INTENT
+  envelope. Design: docs/plans/xrr_peer_use_intent_seam.md.
+
+  Host side: observer registry of namespaced string verbs ("hf:workshop_stash",
+  "modname:verb") → handler. No central verb table — a verb exists once a patch
+  registers it; an unknown verb (mod absent host-side) drops loudly.
+
+  Peer side: resolve-or-request. The host never answers on a dedicated
+  channel; consequences land in replicated state (se_object mutation voice,
+  online delta, ENTITY_RELEASED, container snapshot) and request() polls the
+  caller's own resolve() until it sees them.
+]]
+
+local registry = {}
+local inflight = {}
+
+-- handler(obj_id, state, args, sender_netid_str). state arrives as the raw
+-- wire u8 (0/1 for bools — compare `state ~= 0`, never truthiness: 0 is
+-- truthy in Lua). Last registration wins (loud), so a script hot-reload
+-- doesn't stack handlers.
+function register(verb, handler)
+    if registry[verb] then
+        printf("[xrRazom][use] verb '%s' re-registered (overwrite)", verb)
+    end
+    registry[verb] = handler
+end
+
+-- Envelope dispatch target (C++ handle_use_intent). Host-only by routing; the
+-- gate is defensive. Whether the fixture must be online is the handler's
+-- per-verb concern — nothing is checked here.
+function dispatch(verb, obj_id, state, args, sender_netid)
+    if not XrrIsHost() then return end
+    local handler = registry[verb]
+    if not handler then
+        printe("![xrRazom][use] unknown verb '%s' (obj=%s) — dropped",
+            tostring(verb), tostring(obj_id))
+        return
+    end
+    handler(obj_id, state, args, sender_netid)
+end
+
+-- Write half of a se_object bridge key: persist iff hosted and changed (the
+-- guard that keeps the mutation voice quiet on repeated reads).
+function host_bridge(owner_id, key, value)
+    if not XrrIsHosted() then return end
+    if value == se_load_var(owner_id, nil, key) then return end
+    se_save_var(owner_id, nil, key, value)
+end
+
+-- Resolve-or-request + poll. opts:
+--   verb, obj_id, state, args — the request (args optional)
+--   resolve(obj_id) -> v|nil  — PURE READ of replicated state; never creates.
+--                               nil resolve = fire-and-forget.
+--   on_ready(v)               — at most once; the requester's actor half
+--                               (open the box, release the source item, …).
+--   timeout_ms (12000), poll_s (0.5)
+-- When resolve() already succeeds the call completes synchronously with no
+-- send, so host/solo callers need no XrrIsClient fork. A polling request is
+-- keyed (verb, obj_id) and is a no-op — send included — while a poll for the
+-- same target is live, so a double-click cannot ask the host twice. (_g's
+-- CreateTimeEvent silently drops a same-key re-arm but the send would still
+-- go out, which for a deploy verb means two fixtures.) Fire-and-forget verbs
+-- carry no key and stay repeatable.
+function request(opts)
+    local resolve, on_ready = opts.resolve, opts.on_ready
+    local act_id = opts.verb .. ":" .. opts.obj_id
+    if resolve then
+        local v = resolve(opts.obj_id)
+        if v ~= nil then
+            if on_ready then on_ready(v) end
+            return
+        end
+        if inflight[act_id] then return end
+    end
+
+    local state = opts.state
+    if type(state) ~= "number" then state = state and 1 or 0 end
+    XrrWorld():SendUseIntent(opts.verb, opts.obj_id, state, opts.args or "")
+    if not resolve then return end
+
+    local timeout_ms = opts.timeout_ms or 12000
+    local poll_s     = opts.poll_s or 0.5
+    local t0         = time_global()
+    inflight[act_id] = true
+    CreateTimeEvent("xrr_use_intent", act_id, poll_s, function()
+        local v = resolve(opts.obj_id)
+        if v ~= nil then
+            inflight[act_id] = nil
+            if on_ready then on_ready(v) end
+            return true
+        end
+        if time_global() - t0 > timeout_ms then
+            inflight[act_id] = nil
+            printe("![xrRazom][use] '%s' on obj %s never resolved — giving up",
+                tostring(opts.verb), tostring(opts.obj_id))
+            return true
+        end
+        ResetTimeEvent("xrr_use_intent", act_id, poll_s)
+        return false
+    end)
+end
+
+-- Open a resolved linked box once this machine's own copy comes online. The
+-- host forces it online, but a peer's copy arrives on its own clock. Bounded:
+-- a box that never onlines (the player walked off before it did) would
+-- otherwise leave a time event retrying for the rest of the session.
+function open_box_when_online(stash_id, timeout_ms)
+    if not stash_id then return end
+    local t0       = time_global()
+    local deadline = timeout_ms or 10000
+    CreateTimeEvent("xrr_use_intent", "open_box_" .. stash_id, 0.1, function()
+        local box = level.object_by_id(stash_id)
+        if box then
+            hide_hud_inventory()
+            box:use(db.actor)
+            return true
+        end
+        if time_global() - t0 > deadline then
+            printe("![xrRazom][use] box %s never onlined — not opening",
+                tostring(stash_id))
+            return true
+        end
+        return false
+    end)
+end
+
+-- Shared resolver for the linked-stash class (workbench/stove/harvester):
+-- se_object bridge key → validated inventory_box id. Returns a resolve() for
+-- request().
+--
+-- mirror_fn(owner_id, stash_id) mirrors the hit into the mod's own table so
+-- vanilla read paths agree, and is OPTIONAL: where a mod's own read path is a
+-- teardown sweep rather than a lookup, mirroring would hand the peer state it
+-- must never act on. Omit it there and pass the id straight to the caller.
+function linked_box_resolver(key, mirror_fn)
+    return function(owner_id)
+        local stash_id = se_load_var(owner_id, nil, key)
+        local se = stash_id and alife_object(stash_id)
+        if not se then return nil end
+        if not IsInvbox(nil, se:clsid()) then return nil end
+        if mirror_fn then mirror_fn(owner_id, stash_id) end
+        return stash_id
+    end
+end
+
+_G.OnWorldUseIntent = dispatch

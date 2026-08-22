@@ -169,11 +169,21 @@ void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOw
 {
 	//.	if( MainInputReceiver() )	return;
 
-	// xrRazom: first trade with this NPC — request stock from host, open UI on
-	// response; subsequent opens skip (deltas keep inventory current).
+	// xrRazom: the single entry to trade — the talk window, and any mod that
+	// trades without one. Take the NPC interaction lock unless we hold it, then
+	// (first trade only) request stock and open the UI on the response.
+	//
+	// Above the mode functor by necessity: in Anomaly it always returns true
+	// (ui_inventory displaces the engine actor menu), so anything below is
+	// unreachable. A functor that vetoes WITHOUT opening a window therefore
+	// leaves this lock with no closer — xrr_trade_lock_tick reclaims those.
 	if (CGameObject* GO = smart_cast<CGameObject*>(pOtherOwner))
+	{
+		if (xrr_trade_acquire_lock(GO->ID()))
+			return;
 		if (xrr_trade_request_stock_if_needed(GO->ID()))
 			return;
+	}
 
 	//---- before trade mode ---------------------------
 	::luabind::functor<bool> funct1;

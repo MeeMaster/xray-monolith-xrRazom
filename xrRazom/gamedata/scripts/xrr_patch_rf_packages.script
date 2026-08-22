@@ -1,0 +1,243 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: RF Receiver Hidden Packages (Tweaki_Breeki, + Cookbook's QoL patch and
+  GAMMA's own edits — all three ship the same TB_RF_Receiver_Packages.script).
+
+  The mod watches faction goodwill and, on a +250 jump, alife_creates a package
+  somewhere in the world for the player to find by radio. Both halves of that
+  break on a peer:
+
+    * The producer half spawns world entities. alife_create is nil on a peer, and
+      tb_radio_thing dereferences the result OUTSIDE its own `if se_obj then`
+      guard (same bug again in failsafepackagespawn) — a hard CTD. It fires on
+      every join, not occasionally: join restores the peer's persisted community
+      goodwill onto the local actor (RELATION_SYNC), while the mod's baseline for
+      that number, tb_relations, lives in m_data and is not a peer-manifest key,
+      so it resets to all-zero each session. Full goodwill minus a zero baseline
+      reads as "just earned 250 reputation".
+
+    * The consumer half is fine on a peer and is the whole point of the feature.
+
+  So: one package, spawned by the host, hunted by everyone. The host runs the mod
+  untouched. The peer runs only the consumer half, and needs no new wire message
+  to do it — the host's item_radio.add_target already rides RF_BIND
+  (xrr_patch_radio) and its give_game_news announcement already rides GAME_NEWS,
+  so the peer is told the frequency, the id and the location by channels that
+  exist. The package's own tb_* state is re-derived locally from the bound RF
+  target rather than replicated.
+
+  Pickup works on the peer because the reward grant goes through the peer-side
+  alife_create_item shim (xrr_patch_client) and the picked-up package is parented
+  to the peer's own actor by then, so the mod's alife_release is not refused.
+
+  Called once from xrr_callbacks.on_game_start via apply(), after
+  xrr_patch_radio.apply().
+]]
+
+local PACKAGE_PREFIX = "quest_tb_package_"
+local NO_PARENT      = 65535
+local POLL_MS        = 2000
+
+local _poll_tg = 0
+
+-- LOWERCASE, and never the on-disk spelling. The file is
+-- TB_RF_Receiver_Packages.script, but axr_main enumerates namespaces through
+-- FS NameShort(), which lowercases — so `tb_rf_receiver_packages` is the copy
+-- whose on_game_start ran and whose callbacks are live. Referencing the
+-- mixed-case spelling does not find it: it lazily loads the file a SECOND time
+-- into a separate namespace, and patching that orphan changes nothing. The
+-- orphan is not even inert — its file scope re-wraps
+-- itms_manager.use_package_random, so merely naming it double-wraps the unpack.
+local function TB() return tb_rf_receiver_packages end
+
+local function is_package(se)
+    return se ~= nil
+       and string.find(se:section_name(), PACKAGE_PREFIX, 1, true) ~= nil
+end
+
+-- ============================================================
+-- PEER
+-- ============================================================
+-- The host's package as this machine sees it: an RF target whose entity is one
+-- of the mod's package sections. _examined caches the verdict per target id so
+-- the poll resolves each id once — a target the peer cannot resolve makes
+-- alife_object log "invalid id specified", and this runs every couple of seconds.
+local _tracked  = nil
+local _examined = {}
+
+local function clear_local_package()
+    local tb = TB()
+    _tracked = nil
+    tb.tb_package_active   = false
+    tb.tb_target_item      = 0
+    tb.tb_package_in_level = "empty"
+    tb.tb_reminder         = "empty"
+    tb.tb_scan_time        = 4000
+    item_radio.tb_in_range     = false
+    item_radio.tb_sound_object = false
+    item_radio.tb_flash_time   = 0
+end
+
+-- Mirror the host's package into the mod's own variables so its untouched
+-- consumer path (actor_on_update → boop_if_nearby) hunts it. tb_badguy_spawned
+-- starts true: the ambush is a host-side NPC spawn, and the flag is also what
+-- keeps actor_on_update off its unguarded alife():object(tb_target_item) deref.
+local function peer_sync_package()
+    local tb      = TB()
+    local targets = item_radio.RF_targets
+
+    if _tracked then
+        if targets[_tracked] then return end
+        clear_local_package()
+    end
+
+    for id in pairs(_examined) do
+        if not targets[id] then _examined[id] = nil end
+    end
+
+    for id, target in pairs(targets) do
+        if _examined[id] ~= false then
+            local se = alife_object(id)
+            _examined[id] = is_package(se)
+            -- No frequency means item_radio stored the target without one; the
+            -- mod's own ±1 MHz compare would do arithmetic on nil.
+            if _examined[id] and target.freq then
+                _tracked               = id
+                tb.tb_target_item      = id
+                tb.tb_freq             = target.freq
+                tb.tb_package_in_level = alife():level_name(
+                    game_graph():vertex(se.m_game_vertex_id):level_id())
+                tb.tb_package_active   = true
+                tb.tb_badguy_spawned   = true
+                tb.tb_scan_time        = 4000
+                printf("[xrRazom][rf-pkg] tracking host package id=%s freq=%s level=%s",
+                       tostring(id), tostring(target.freq), tb.tb_package_in_level)
+                return
+            end
+        end
+    end
+end
+
+-- The mod's own actor_on_item_take is registered by function value, so it has to
+-- be swapped at the registry rather than on the module table. Reimplemented
+-- rather than wrapped: its reward branch reads invobj.id straight off
+-- alife_create_item, and the shim can only hand back a server object — the game
+-- object the automatic unpack wants exists a few ticks later.
+local function peer_on_item_take(item)
+    local tb  = TB()
+    local sec = item:section()
+
+    if item:id() == tb.tb_target_item and tb.tb_package_active then
+        item_radio.clear_target(tb.tb_target_item)
+        clear_local_package()
+    end
+
+    local n = string.match(sec, "^" .. PACKAGE_PREFIX .. "(%d+)$")
+    if not n then return end
+
+    local reward = "quest_package_" .. n
+    if not alife_create_item(reward, db.actor) then return end
+    tb.tb_bonus_items = (tb.tb_bonus_items or 0) + 1
+
+    if ui_mcm and ui_mcm.get("RF_package_patch/unpacking") == "automatic" then
+        CreateTimeEvent(0, "xrr_rf_pkg_unpack", 0.5, function()
+            local spawned = db.actor:object(reward)
+            if spawned then itms_manager.use_package_random(spawned) end
+            return true
+        end)
+    end
+    alife_release(item)
+end
+
+local function apply_peer()
+    local tb  = TB()
+    local NOP = function() end
+
+    -- Producer half — world spawns and the goodwill watcher that drives them.
+    -- All four are called by name from inside the module, so replacing the field
+    -- is enough; actor_on_first_update stores the replacement in its time event.
+    tb.tb_radio_thing       = function() return false end
+    tb.failsafepackagespawn = function() return false end
+    tb.spawn_some_badguys   = NOP
+    tb.checkrelationchange  = function() return true end   -- true ends the time event
+
+    -- Reminders are the host's give_game_news, broadcast to us already.
+    tb.remindaboutpackage   = function() return true end
+
+    -- Cancelling is a world action; the host owns it. The peer loses the PDA
+    -- entry rather than getting one that cancels nothing.
+    if custom_functor_autoinject then
+        custom_functor_autoinject.remove_functor("pda_package_cancel")
+    end
+
+    UnregisterScriptCallback("actor_on_item_take", tb.actor_on_item_take)
+    RegisterScriptCallback("actor_on_item_take", peer_on_item_take)
+
+    RegisterScriptCallback("actor_on_update", function()
+        local tg = time_global()
+        if tg < _poll_tg then return end
+        _poll_tg = tg + POLL_MS
+        peer_sync_package()
+    end)
+end
+
+-- ============================================================
+-- HOST
+-- ============================================================
+-- A peer collecting the package never fires the host's actor_on_item_take, so
+-- the host would keep an active package pointing at an entity that is now in
+-- someone's backpack — reminders forever, and no new package ever granted.
+-- Close it on the same signal xrr_patch_radio's own sweep uses: the entity is
+-- gone, or it is parented to a player.
+local function package_taken(tb)
+    local se = alife_object(tb.tb_target_item)
+    if not se then return true end
+
+    local parent = se.parent_id
+    if parent == NO_PARENT then return false end        -- still lying in the world
+    if parent == db.actor:id() then return true end
+
+    local players = XrrPlayers()
+    if not players then return false end
+    for i = 1, players:GetPeerCount() do
+        if players:GetPeerLocalIdAt(i) == parent then return true end
+    end
+    return false
+end
+
+-- Registered unconditionally: a host can start solo and be joined later, so the
+-- has-peers test belongs in the tick, not around the registration.
+local function apply_host()
+    RegisterScriptCallback("actor_on_update", function()
+        local tg = time_global()
+        if tg < _poll_tg then return end
+        _poll_tg = tg + POLL_MS
+        if not XrrIsHosted() then return end
+
+        local tb = TB()
+        if not (tb.tb_package_active and tb.tb_target_item ~= 0) then return end
+        if not package_taken(tb) then return end
+
+        printf("[xrRazom][rf-pkg] host package id=%s collected by a player — closing",
+               tostring(tb.tb_target_item))
+        item_radio.clear_target(tb.tb_target_item)
+        RemoveTimeEvent(tb.tb_target_item, "remind_about_radio_package")
+        tb.tb_package_active   = false
+        tb.tb_badguy_spawned   = false
+        tb.tb_target_item      = 0
+        tb.tb_reminder         = "empty"
+        tb.tb_package_in_level = "empty"
+        tb.tb_scan_time        = 4000
+        item_radio.tb_in_range     = false
+        item_radio.tb_sound_object = false
+        item_radio.tb_flash_time   = 0
+    end)
+end
+
+function apply()
+    if not (tb_rf_receiver_packages and item_radio) then return end
+    printf("[xrRazom][rf-pkg] patch applied (%s)", XrrIsClient() and "peer" or "host")
+    if XrrIsClient() then apply_peer() else apply_host() end
+end

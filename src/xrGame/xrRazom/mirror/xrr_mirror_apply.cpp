@@ -86,8 +86,6 @@ void xrr_erase_monster_ability_state(u16 client_id)
 #include "ai/monsters/zombie/zombie.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "../Include/xrRender/animation_motion.h"
-#include "../sync/xrr_mirror_map.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id (monster control-edge send)
 #include "../core/xrr_buf.h"
 #include <cstring>
 #include <unordered_map>
@@ -693,18 +691,14 @@ static void apply_monster_flags(XrrNetManager* mgr, CBaseMonster* bm, u8 flags,
 }
 
 // -----------------------------------------------------------------------------
-// Helper: resolve a wire sync-uid to the mirror's live local CObject.
-// Shared scaffold of every reliable mirror-edge handler: uid → client_id via
-// the registry (never-recycled, survives host-id reuse) → net_Find. Returns
-// nullptr when the mirror isn't mapped or isn't online — callers drop the
+// Helper: resolve a wire entity id to the mirror's live local CObject.
+// Shared scaffold of every reliable mirror-edge handler. Returns nullptr when
+// the id names no mirror of ours or the mirror isn't online — callers drop the
 // message (host is authoritative; the mirror catches up once it exists).
 // -----------------------------------------------------------------------------
-static CObject* xrr_resolve_mirror_obj(XrrNetManager* mgr, u32 sync_uid)
+static CObject* xrr_resolve_mirror_obj(XrrNetManager* mgr, u16 id)
 {
-    if (!mgr || !g_pGameLevel) return nullptr;
-    const u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-    if (client_id == u16(-1)) return nullptr;
-    return Level().Objects.net_Find(client_id);
+    return mgr ? mgr->mirrors().resolve_obj(id) : nullptr;
 }
 
 // -----------------------------------------------------------------------------
@@ -713,15 +707,15 @@ static CObject* xrr_resolve_mirror_obj(XrrNetManager* mgr, u32 sync_uid)
 // set_mirror_planner_state) within one RTT of the host's planner transition
 // instead of one bulk-broadcast tick.  Replaces the polled AI_PLANNER_STATE
 // bit (now deprecated, kept reserved for mid-version peers).
-// Wire: u32 sync_uid, u8 planner_state.
+// Wire: u16 npc_id, u8 planner_state.
 // -----------------------------------------------------------------------------
 void xrr_handle_stalker_planner_edge(XrrReader& rd)
 {
-    u32 sync_uid      = rd.r_u32();   // was u16 host_id; now never-recycled uid
+    u16 npc_id        = rd.r_u16();
     u8  planner_state = rd.r_u8();
     if (!rd.good()) return;
 
-    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), sync_uid);
+    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), npc_id);
     if (!obj) return;
 
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -768,25 +762,25 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 
 // -----------------------------------------------------------------------------
 // Bridge: resolve a host_id to the local CObject* that represents it.
-// Tries NPC mirror registry first, player dummy registry second, then identity
-// fallback.  Returns nullptr if none resolves.
-//
 // Used by CAI_Stalker::UpdateCL's per-frame aim override to convert
 // AI_AIM_TARGET host ids into live local objects for SetPointLookAngles.
 // Does NOT log on failure (called per frame — spam-prone); a failed resolve
 // silently falls back to wire angles at the caller.
 //
-// The receiving peer's OWN proxy resolves through none of the registries (the
-// join bulk skips it — no mirror of self — and it is never registered locally),
-// so the host substitutes XRR_AIM_TARGET_SELF per receiver in the bulk writer
-// and step 0 below maps it to the local actor (doc-100 §9.3.1a).
+// Wave 5 collapsed this to a bare lookup: NPC mirrors and peer avatars both
+// wear the host's id now, so the two registry arms and the identity fallback
+// this function used to try in order all name the same object.
+//
+// The receiving peer's OWN proxy is the one target that has no local entity
+// (the join bulk skips it — no mirror of self), so the host substitutes
+// XRR_AIM_TARGET_SELF per receiver in the bulk writer and step 0 below maps it
+// to the local actor (doc-100 §9.3.1a).
 // -----------------------------------------------------------------------------
 CObject* xrr_resolve_aim_target(u16 host_id)
 {
     if (host_id == 0xFFFF) return nullptr;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !g_pGameLevel) return nullptr;
+    if (!g_pGameLevel) return nullptr;
 
     // 0) SELF sentinel — the host says this NPC is aiming at THIS peer's avatar
     //    (per-receiver substitution in the bulk writer, see XRR_AIM_TARGET_SELF
@@ -794,20 +788,6 @@ CObject* xrr_resolve_aim_target(u16 host_id)
     if (host_id == XRR_AIM_TARGET_SELF)
         return Actor();
 
-    // 1) NPC mirror registry — most aim targets are other NPCs the host is shooting.
-    u16 cid = mgr->mirrors().client_id(host_id);
-    if (cid != u16(-1))
-        if (CObject* obj = Level().Objects.net_Find(cid))
-            return obj;
-
-    // 2) Player dummy registry — remote peer's avatar in 3+-player sessions.
-    cid = mgr->player_dummy_client_id_from_host(host_id);
-    if (cid != u16(-1))
-        if (CObject* obj = Level().Objects.net_Find(cid))
-            return obj;
-
-    // 3) Identity fallback — covers all.spawn-resident squad NPCs the host
-    //    didn't runtime-spawn (host_id == client_id on peer).
     return Level().Objects.net_Find(host_id);
 }
 
@@ -868,8 +848,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 
     for (u16 i = 0; i < count; ++i)
     {
-        u32 sync_uid = rd.r_u32();
-        u16 mask     = rd.r_u16();
+        u16 npc_id = rd.r_u16();
+        u16 mask   = rd.r_u16();
 
         // Read all present fields (must happen even if we can't apply them,
         // so the reader position advances correctly).
@@ -899,9 +879,10 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         // reliable NPC_SHOTS channel (xrr_apply_npc_shots). The host never sets the
         // bit on ALIFE_NPC_STATE_BULK now, so there is nothing to read here.
 
-        // Resolve sync-uid → client_id (never-recycled; survives host-id reuse)
-        u16 client_id = mgr->mirrors().client_id_by_uid(sync_uid);
-        if (client_id == u16(-1)) continue;
+        // Membership first: an id this peer does not mirror must never reach a
+        // local object that happens to wear it.
+        const u16 client_id = npc_id;
+        if (!mgr->mirrors().is_mirror_or_corpse(client_id)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
         if (!obj)
@@ -1066,7 +1047,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 // Apply host-owned NPC weapon fire (NPC_SHOTS). Reliable, host→all, per-tick
 // coalesced. Sole driver of mirror bullet fire — replaces the lossy shot_delta
 // sampling that rode the unreliable, view-gated ALIFE_NPC_STATE_BULK.
-// Wire: u16 count, count × { u32 sync_uid, u8 shells }.
+// Wire: u16 count, count × { u16 npc_id, u8 shells }.
 // -----------------------------------------------------------------------------
 void xrr_apply_npc_shots(XrrReader& rd)
 {
@@ -1076,14 +1057,14 @@ void xrr_apply_npc_shots(XrrReader& rd)
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
-        u32 sync_uid = rd.r_u32();
-        u8  shells   = rd.r_u8();
+        u16 npc_id = rd.r_u16();
+        u8  shells = rd.r_u8();
         if (!rd.good()) return;
 
-        // Mirror not spawned yet (unmapped) → drop. Host is authoritative; a
-        // missed shell is purely cosmetic and the mirror catches up on the next
-        // burst once it exists.
-        CObject* obj = xrr_resolve_mirror_obj(mgr, sync_uid);
+        // Mirror not spawned yet → drop. Host is authoritative; a missed shell
+        // is purely cosmetic and the mirror catches up on the next burst once it
+        // exists.
+        CObject* obj = xrr_resolve_mirror_obj(mgr, npc_id);
         if (!obj) continue;
 
         CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -1101,14 +1082,14 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
-    u32 sync_uid = rd.r_u32();
+    u16 npc_id   = rd.r_u16();
     u8  flags    = rd.r_u8();
     u8  name_len = rd.r_u8();
 
     char anim_name[256] = {};
     if (name_len > 0) rd.r_raw(anim_name, name_len);
 
-    CObject* obj = xrr_resolve_mirror_obj(mgr, sync_uid);
+    CObject* obj = xrr_resolve_mirror_obj(mgr, npc_id);
     if (!obj) return;
     const u16 client_id = static_cast<u16>(obj->ID());
 
@@ -1137,9 +1118,8 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
         const bool attached = (flags == 0xFEu);
         extern bool g_xrr_trace_prop_sync;
         if (g_xrr_trace_prop_sync)
-            Msg("[xrRazom][prop] PEER recv uid=%u client=%u sec=%s %s",
-                sync_uid, (unsigned)client_id, anim_name,
-                attached ? "ATTACH" : "DETACH");
+            Msg("[xrRazom][prop] PEER recv id=%u sec=%s %s",
+                (unsigned)client_id, anim_name, attached ? "ATTACH" : "DETACH");
         mgr->mirrors().ensure_prop(client_id, anim_name, attached);
         return;
     }
@@ -1193,14 +1173,16 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
 void xrr_send_monster_control_edge(u16 host_id, u8 action, u8 arg)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    // Session gate (not just is_host): SOLO must not mint uid-map entries for
-    // every mutant jump/psy/threaten edge (is_host() is true in solo).
+    // Session gate (not just is_host): is_host() is true in solo.
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(host_id));   // was u16 host_id; uid is u32 (reader matches)
+    w.w_u16(host_id);
     w.w_u8(action);
     w.w_u8(arg);
-    mgr->send_rpc_all(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
+    // NPC_EDGE_BATCH (audit item 11): coalesced, not a direct send — fires from
+    // both the on_host_tick rising-edge pass and these engine-chokepoint falling
+    // edges, so the per-tick flush in XrrNetManager::update covers both.
+    mgr->ai_broadcast().queue_edge(XrrMsgType::MONSTER_CONTROL_EDGE, w.buf);
 }
 
 // Engine-bridge falling-edge senders — signatures unchanged so the vanilla
@@ -1215,20 +1197,20 @@ void xrr_send_monster_threaten_end     (u16 id) { xrr_send_monster_control_edge(
 void xrr_send_zombie_fake_death_begin  (u16 id, u8 triple_idx) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_BEGIN, triple_idx); }
 void xrr_send_zombie_fake_death_end    (u16 id) { xrr_send_monster_control_edge(id, MCE_FAKE_DEATH_END); }
 
-// Peer-side replay.  Resolve the mirror once (MirrorRegistry sync-uid → client_id,
-// same as ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
+// Peer-side replay.  Resolve the mirror once (same membership check as the
+// ALIFE_NPC_STATE_BULK apply), then per-action smart_cast + capturer
 // guard + the exact vanilla call the former nine xrr_handle_monster_* handlers
 // used.  The capturer guard (jc owns eControlAnimation) protects every falling
 // edge against double-fire and against arrival after a fresh BEGIN replaced
 // state — a single miss only briefly parks the mirror until the next activation.
 void xrr_handle_monster_control_edge(XrrReader& rd)
 {
-    const u32 sync_uid = rd.r_u32();   // was u16 host_id; now never-recycled uid
-    const u8  action   = rd.r_u8();
-    const u8  arg      = rd.r_u8();
+    const u16 npc_id = rd.r_u16();
+    const u8  action = rd.r_u8();
+    const u8  arg    = rd.r_u8();
     if (!rd.good()) return;
 
-    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), sync_uid);
+    CObject* obj = xrr_resolve_mirror_obj(XrrNetManager::get(), npc_id);
     if (!obj) return;
 
     switch (action)

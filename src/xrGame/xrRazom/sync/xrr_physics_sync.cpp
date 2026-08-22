@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_physics_sync.h"
+#include "xrr_mirror_map.h"       // xrr_resolve_host_id
 #include "xrr_telekinesis_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "xrr_world_items.h"
@@ -78,6 +79,13 @@ static constexpr u32   PHYS_SKIP_FAR        = 8;    // ~7.5 Hz
 static constexpr u32   PHYS_SKIP_VERY_FAR   = 20;   // ~3 Hz
 
 static constexpr u32   PHYS_AMORT_CAP       = 16;   // max entries written per host frame
+
+// Settled keep-alive cadence (consumed by the settled branch in on_host_tick
+// and by the dormant short-circuit ahead of it).
+static constexpr u8    SETTLED_ITEM_FINAL_EMITS    = 3;
+static constexpr u32   SETTLED_ITEM_REEMIT_MS      = 500;
+static constexpr u32   SETTLED_REBROADCAST_NEAR_MS = 500;
+static constexpr u32   SETTLED_REBROADCAST_FAR_MS  = 3000;
 
 static u32 phys_skip_for_dist_sq(float dist_sq)
 {
@@ -171,9 +179,19 @@ static bool get_player_positions(XrrNetManager* mgr, xr_vector<Fvector>& out)
     return true;
 }
 
-// Thin shim — the actual resolve lives in xrr_mirror_map so destroyable_sync,
-// telekinesis_sync, and physics_sync share one canonical implementation.
 static CObject* resolve_object(u16 id) { return xrr_resolve_host_id(id); }
+
+// Per-tick scaffolds for on_host_tick, file-scope so their capacity survives
+// across the 60 Hz ticks instead of reallocating each one. Rebuilt from scratch
+// every tick; reset() releases them.
+namespace
+{
+    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; bool settled; };
+}
+static xr_vector<Eligible> s_tick_eligible;
+static xr_vector<u16>      s_tick_to_erase;
+static xr_vector<Fvector>  s_tick_players;
+static XrrWriter           s_tick_writer;
 
 // ── Character-on-prop detection ──────────────────────────────────────────────
 //
@@ -437,6 +455,30 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         Fquaternion quat;
         quat.slerp(s.prev_quat, s.curr_quat, t);
 
+        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
+        // Drives Option C's no-op skip below.  Checked here, ahead of the
+        // smart_cast/cast_physics_shell_holder/PHGetSyncItem resolution chain,
+        // so a settled prop's per-frame cost is just the lerp + this compare.
+        float dpos_sq = 0.f;
+        float qdot    = 1.f;
+        if (s.has_applied)
+        {
+            dpos_sq = s.applied_pos.distance_to_sqr(pos);
+            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
+                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
+            if (qdot < 0.f) qdot = -qdot;
+        }
+        const bool within_eps =
+            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
+
+        // Option C (strict win): the interpolated transform hasn't meaningfully
+        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
+        // settled prop stops teleporting under a rider's feet every frame.  The
+        // body is disabled, so nothing else perturbs it between our writes; the
+        // last-written transform stays valid.
+        if (within_eps)
+            continue;
+
         // Resolve shell (obj already validated by the purge check above)
         CGameObject* go = smart_cast<CGameObject*>(obj);
         if (!go) continue;
@@ -473,28 +515,6 @@ void XrrPhysBroadcast::apply_kinematic_interp()
             lin_vel.div(dt_s);
         }
 
-        // ── Δ of this frame's interpolated transform vs the last we WROTE ──
-        // Drives Option C's no-op skip below.
-        float dpos_sq = 0.f;
-        float qdot    = 1.f;
-        if (s.has_applied)
-        {
-            dpos_sq = s.applied_pos.distance_to_sqr(pos);
-            qdot = s.applied_quat.x * quat.x + s.applied_quat.y * quat.y
-                 + s.applied_quat.z * quat.z + s.applied_quat.w * quat.w;
-            if (qdot < 0.f) qdot = -qdot;
-        }
-        const bool within_eps =
-            s.has_applied && dpos_sq < KIN_NOOP_POS_EPS_SQ && qdot > KIN_NOOP_QUAT_DOT;
-
-        // Option C (strict win): the interpolated transform hasn't meaningfully
-        // moved since we last wrote it — skip the set_State/XFORM re-apply so a
-        // settled prop stops teleporting under a rider's feet every frame.  The
-        // body is disabled, so nothing else perturbs it between our writes; the
-        // last-written transform stays valid.
-        if (within_eps)
-            continue;
-
         SPHNetState state;
         state.position           = pos;
         state.previous_position  = pos;
@@ -524,10 +544,25 @@ void XrrPhysBroadcast::apply_kinematic_interp()
     }
 }
 
+// Queues the area for drain_pending_explosions() instead of walking
+// Level().Objects here — a grenade volley calls this N times in one frame,
+// and a naive per-call walk stacks N full passes on top of each other.
 void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
 {
     if (!g_pGameLevel) return;
-    const float r_sq = radius * radius;
+    m_pending_explosions.push_back({ center, radius * radius });
+}
+
+// One Level().Objects walk per host emit tick, testing every object against
+// ALL centers queued since the last drain (instead of one walk per queued
+// call).  Runs before the eligible-list build in on_host_tick, so a mark
+// from this tick's mark_explosion_area() calls still makes this tick's
+// broadcast — same ≤1-tick latency as the old immediate walk.
+void XrrPhysBroadcast::drain_pending_explosions()
+{
+    if (m_pending_explosions.empty()) return;
+    if (!g_pGameLevel) { m_pending_explosions.clear(); return; }
+
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
 
@@ -535,11 +570,18 @@ void XrrPhysBroadcast::mark_explosion_area(const Fvector& center, float radius)
     {
         CObject* obj = list.o_get_by_iterator(i);
         if (!obj) continue;
-        if (center.distance_to_sqr(obj->Position()) > r_sq) continue;
 
-        if (is_physics_prop(obj))
-            mark_interesting(obj->ID());
+        for (const PendingExplosion& pe : m_pending_explosions)
+        {
+            if (pe.center.distance_to_sqr(obj->Position()) > pe.radius_sq) continue;
+
+            if (is_physics_prop(obj))
+                mark_interesting(obj->ID());
+            break;
+        }
     }
+
+    m_pending_explosions.clear();
 }
 
 void XrrPhysBroadcast::on_object_destroyed(u16 id)
@@ -563,7 +605,12 @@ void XrrPhysBroadcast::reset()
     m_settled.clear();
     m_kin_snapshots.clear();
     m_body_disabled.clear();
+    m_pending_explosions.clear();
     g_proxy_autodisable_off.clear();
+    s_tick_eligible.clear();
+    s_tick_to_erase.clear();
+    s_tick_players.clear();
+    s_tick_writer.buf.clear();
     m_tick = 0;
     m_emit_accum = 0;
     m_housekeep_accum = 0;
@@ -692,13 +739,17 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     ++m_tick;
 
+    // Drain queued mark_explosion_area() calls before the eligible-list build
+    // below, so props marked this tick still ship in this tick's broadcast.
+    drain_pending_explosions();
+
     // Host-authoritative kinematic model: host's actor and peer avatars push
     // host's props via natural ODE contact (filters disabled in Actor.cpp —
     // the peer avatar is a CActor-derived class so it inherits this natively,
     // no xrRazom-specific setup needed); the state reaches peers through
     // PHYS_STATE_BULK.
 
-    xr_vector<Fvector> players;
+    xr_vector<Fvector>& players = s_tick_players;   // cleared by get_player_positions
     if (!get_player_positions(mgr, players))
         return;
 
@@ -771,11 +822,12 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
     // ── Build eligible list: walk m_tracked, filter, settle, delta-check ──
 
-    struct Eligible { u16 id; PhysSyncEntry* entry; SPHNetState st; bool settled; };
-    xr_vector<Eligible> eligible;
+    xr_vector<Eligible>& eligible = s_tick_eligible;
+    eligible.clear();
     eligible.reserve(m_tracked.size());
 
-    xr_vector<u16> to_erase;
+    xr_vector<u16>& to_erase = s_tick_to_erase;
+    to_erase.clear();
 
     for (auto& kv : m_tracked)
     {
@@ -794,6 +846,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
             if (!is_physics_prop(obj)) { to_erase.push_back(id); continue; }
             entry.obj = obj;
             entry.psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
+            entry.generic = is_generic_world_item(obj);
         }
         CPhysicsShellHolder* psh = entry.psh;
         CPhysicsShell* shell_chk = psh ? psh->PPhysicsShell() : nullptr;
@@ -801,10 +854,30 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
         if (!sync) { to_erase.push_back(id); continue; }
 
+        const bool tele_grabbed = xrr_tele_is_grabbed(id);
+
+        // Dormant short-circuit (plan 81 W8): a sleeping shell cannot move, so
+        // the state read and every gate below could only re-confirm the resting
+        // pose. Skip until the settled keep-alive could actually be due — the
+        // bound mirrors the settled branch's own intervals. Housekeeping ticks
+        // still run the full pass, and a host push re-enables the shell,
+        // disarming this gate the same tick. Cull/grace consequently advance at
+        // the keep-alive cadence: a far dormant prop's skip bound equals GRACE_MS,
+        // so its erase can lag up to ~2x GRACE_MS — later cleanup of an entry that
+        // by definition cannot move, not a state divergence.
+        if (!tele_grabbed && !do_housekeep && !shell_chk->isEnabled()
+            && entry.last_settled_emit_ms != 0)
+        {
+            const u32 bound = entry.generic
+                ? SETTLED_ITEM_REEMIT_MS
+                : (is_character_near(obj, 3.f, players)
+                    ? SETTLED_REBROADCAST_NEAR_MS : SETTLED_REBROADCAST_FAR_MS);
+            if (now - entry.last_settled_emit_ms < bound)
+                continue;
+        }
+
         SPHNetState st;
         sync->get_State(st);
-
-        const bool tele_grabbed = xrr_tele_is_grabbed(id);
 
         // Distance cull (uses synced position, not XFORM, to match write path)
         float d_sq = dist_sq_to_nearest_player(st.position, players);
@@ -852,7 +925,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
         if (is_settled)
         {
-            if (is_generic_world_item(obj))
+            if (entry.generic)
             {
                 // Loose loot doesn't need the drift-correction keep-alive props
                 // get — nobody stands on a dropped can, and the world-item
@@ -867,8 +940,6 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 // SETTLED_DISPLACED_SQ again (kicked / caught in a blast).
                 // settled_emit_count is bumped in the emit loop below — only
                 // writes that actually shipped count toward retirement.
-                static constexpr u8  SETTLED_ITEM_FINAL_EMITS = 3;
-                static constexpr u32 SETTLED_ITEM_REEMIT_MS   = 500;
                 if (entry.settled_emit_count >= SETTLED_ITEM_FINAL_EMITS)
                 {
                     to_erase.push_back(id);
@@ -888,8 +959,6 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 // imminent push/jump, so we want it sub-cm aligned at the moment
                 // of interaction.  Far-away settled props tick at the cheap 3 s
                 // cadence.
-                static constexpr u32 SETTLED_REBROADCAST_FAR_MS  = 3000;
-                static constexpr u32 SETTLED_REBROADCAST_NEAR_MS = 500;
                 const u32 interval = is_character_near(obj, 3.f, players)
                     ? SETTLED_REBROADCAST_NEAR_MS
                     : SETTLED_REBROADCAST_FAR_MS;
@@ -940,7 +1009,8 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const u32 total = static_cast<u32>(eligible.size());
     if (m_cursor >= total) m_cursor = 0;
 
-    XrrWriter w;
+    XrrWriter& w = s_tick_writer;
+    w.buf.clear();
     w.w_u32(now);
     size_t count_offset = w.buf.size();
     w.w_u16(0);
@@ -1093,8 +1163,7 @@ void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
     mgr->phys_broadcast().mark_interesting(obj->ID());
 
     // Host relays peer kicks to all other peers — keeps the wire_target as-is
-    // (it's the host-canonical id, which peers resolve back to their local id
-    // via resolve_object → xrr_host_to_local_item_id).
+    // (it's the host-canonical id, which names the same entity on every peer).
     if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
     {
         XrrWriter w;
@@ -1118,13 +1187,8 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     mgr->phys_broadcast().mark_interesting(target_id);
 
-    // Peer must translate its local id into host's wire id space.
-    const u16 wire_id = mgr->is_host()
-        ? target_id
-        : xrr_wire_id_from_local(target_id);
-
     XrrWriter w;
-    w.w_u16(wire_id);
+    w.w_u16(target_id);   // host-canonical by adoption, both roles
     w.w_f32(hit_pos.x); w.w_f32(hit_pos.y); w.w_f32(hit_pos.z);
     w.w_f32(dir.x);     w.w_f32(dir.y);     w.w_f32(dir.z);
     w.w_f32(impulse);

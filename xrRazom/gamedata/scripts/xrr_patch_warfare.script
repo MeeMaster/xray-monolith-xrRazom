@@ -29,8 +29,8 @@ local function announce_capture(who, smart_obj)
         actor_menu.set_msg(1, msg, 3)
     else
         -- Raw smart name on the wire — the peer composes the message itself
-        -- (OnWarfareTip, xrr_net_client) so it resolves in the peer's locale.
-        XrrPlayers():SendWarfareTip(who, smart_obj:name())
+        -- (OnPeerScreenMsg, xrr_net_client) so it resolves in the peer's locale.
+        XrrPlayers():SendPeerScreenMsg(who, 0, smart_obj:name())
     end
 end
 

@@ -2,9 +2,13 @@
 #include "pch_script.h"
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_squad_sync.h"
+#include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "xrr_peer_data.h"
 #include <algorithm>
 
 // ── Peer registry ─────────────────────────────────────────────────────────────
@@ -54,35 +58,6 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
-// ── ID translation ─────────────────────────────────────────────────────────────
-
-void XrrPlayerManager::register_id(u16 server_id, u16 local_id)
-{
-    m_id_table.push_back({ server_id, local_id });
-}
-
-void XrrPlayerManager::unregister_server_id(u16 server_id)
-{
-    auto it = std::find_if(m_id_table.begin(), m_id_table.end(),
-                           [server_id](const IdPair& p) { return p.server_id == server_id; });
-    if (it != m_id_table.end())
-        m_id_table.erase(it);
-}
-
-u16 XrrPlayerManager::local_id(u16 server_id) const
-{
-    for (const auto& p : m_id_table)
-        if (p.server_id == server_id) return p.local_id;
-    return 0xFFFF;
-}
-
-u16 XrrPlayerManager::server_id(u16 local_id) const
-{
-    for (const auto& p : m_id_table)
-        if (p.local_id == local_id) return p.server_id;
-    return 0xFFFF;
-}
-
 // ── Targeted in-session sync ──────────────────────────────────────────────────
 
 static HSteamNetConnection find_conn(const xr_vector<XrrPlayerManager::PeerInfo>& peers, u64 netid)
@@ -123,6 +98,12 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::tasks        (conn, netid, L);
     XrrJoinSync::actor_pstor  (conn, netid, L);
+    // Right after the essentials, still before the gate opens: the peer's own
+    // bucket overlays a disjoint key set, so precedence is stream order (§5.5).
+    xrr_peer_pstor_send_restore(conn, netid);
+    // The stage-2 m_data blob rides Phase A too, but the peer only stashes it
+    // here — the load_state fire waits for the world-ready point (§7).
+    xrr_peer_mdata_send_restore(conn, netid);
     XrrJoinSync::role_markers (conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
@@ -132,6 +113,10 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // Phase B — streams into a running world after the peer's first-update
     // gate has opened. These touch global tables and alife objects but do not
     // feed first_update.
+    // Dead-statics reconcile first: frees the ghost-static ids before the
+    // sweeps below try to adopt into them (same reliable stream → processed
+    // in order; the handler releases synchronously).
+    XrrJoinSync::static_live_set(conn, netid);
     XrrJoinSync::difficulty    (conn, netid, L);
     XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
@@ -147,11 +132,11 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::torrid_zones   (conn, netid);
+    XrrJoinSync::zone_states    (conn, netid);
     XrrJoinSync::containers     (conn, netid);
     XrrJoinSync::traders        (conn, netid);
     XrrJoinSync::world_items       (conn, netid);
     XrrJoinSync::explosives_auth   (conn, netid);
-    XrrJoinSync::world_objects_auth(conn, netid);
     XrrJoinSync::helis             (conn, netid);
     XrrJoinSync::artifact_paths    (conn, netid, L);
     XrrJoinSync::destroyed_objects  (conn, netid);
@@ -160,6 +145,8 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::achievements       (conn, netid, L);
     XrrJoinSync::routes             (conn, netid, L);
     XrrJoinSync::encyclopedia       (conn, netid, L);
+    // No wounded seed: it rides every player's PLAYER_STATE as an absolute bit,
+    // so a joiner converges on the first delta without one.
     return true;
 }
 
@@ -181,5 +168,15 @@ void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
-    m_id_table.clear();
+}
+
+PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
+{
+    if (out_netid) *out_netid = 0;
+    if (!mgr) return nullptr;
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
+    if (netid == 0) return nullptr;
+    if (out_netid) *out_netid = netid;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
 }

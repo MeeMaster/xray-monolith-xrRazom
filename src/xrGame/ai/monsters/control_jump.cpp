@@ -110,8 +110,16 @@ void CControlJump::on_release()
 	m_man->unlock(this, ControlCom::eControlPath);
 
 	SControlDirectionData* ctrl_data_dir = (SControlDirectionData*)m_man->data(this, ControlCom::eControlDir);
-	VERIFY(ctrl_data_dir);
-	ctrl_data_dir->linear_dependency = true;
+	// xrRazom: on a mirror, a stale-active jump can reach on_release without
+	// owning eControlDir — another mirror control edge (rot-jump/psy-hit/threaten
+	// BEGIN) capture_pure'd the pure elems away while the jump was airborne, the
+	// capturer guard then dropped JUMP_END, and the next JUMP_BEGIN's capture()
+	// releases this parked com.  data() returns null for a non-capturer; vanilla
+	// can't get here non-captured (jump() gates on check_start_conditions), so
+	// skipping is behaviourally inert outside the mirror path.  Same guard as
+	// CControlRotationJump::on_release.
+	if (ctrl_data_dir)
+		ctrl_data_dir->linear_dependency = true;
 
 	m_man->release_pure(this);
 	m_man->unsubscribe(this, ControlCom::eventVelocityBounce);

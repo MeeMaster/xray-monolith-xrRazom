@@ -251,12 +251,6 @@ local function apply_anabiotic()
         return
     end
 
-    -- anabiotic_in_process is per-actor; unblocked it would replicate via the
-    -- info-portion sync and make the OTHER player immune too.
-    if XrrNet() and XrrNet().BlockInfoPortion then
-        XrrNet():BlockInfoPortion("anabiotic_in_process")
-    end
-
     -- Fires when the fade-in finishes. Co-op: drop the vanilla time skip /
     -- surge-end / weather change; just play the fade-out.
     bind_stalker_ext.anabiotic_callback = function()

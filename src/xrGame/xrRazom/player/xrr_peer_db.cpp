@@ -1,9 +1,14 @@
 #include "stdafx.h"
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
+#include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
+#include "../sync/xrr_possession.h"  // xrr_section_is_anim_prop
 #include <cctype>
 
-xr_string XrrPeerDb::to_lower(const xr_string& s)
+// The single case fold for m_db keys: every read and every write goes through
+// it, so a key can never be built by one rule and looked up by another. That
+// failure mode is silent — a lookup misses an entry ensure() then duplicates.
+xr_string XrrPeerDb::to_lower(pcstr s)
 {
     xr_string out(s);
     for (auto& c : out)
@@ -14,26 +19,26 @@ xr_string XrrPeerDb::to_lower(const xr_string& s)
 PeerPlayerData* XrrPeerDb::find(pcstr nickname)
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
+    auto it = m_db.find(to_lower(nickname));
     return it != m_db.end() ? &it->second : nullptr;
 }
 
 const PeerPlayerData* XrrPeerDb::find(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return nullptr;
-    auto it = m_db.find(to_lower(xr_string(nickname)));
+    auto it = m_db.find(to_lower(nickname));
     return it != m_db.end() ? &it->second : nullptr;
 }
 
 bool XrrPeerDb::has(pcstr nickname) const
 {
     if (!nickname || !nickname[0]) return false;
-    return m_db.count(to_lower(xr_string(nickname))) > 0;
+    return m_db.count(to_lower(nickname)) > 0;
 }
 
 PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
 {
-    xr_string key = to_lower(xr_string(nickname));
+    xr_string key = to_lower(nickname);
     auto it = m_db.find(key);
     if (it != m_db.end())
     {
@@ -62,8 +67,8 @@ bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
     if (!old_nickname || !old_nickname[0] || !new_nickname || !new_nickname[0])
         return false;
 
-    const xr_string old_key = to_lower(xr_string(old_nickname));
-    const xr_string new_key = to_lower(xr_string(new_nickname));
+    const xr_string old_key = to_lower(old_nickname);
+    const xr_string new_key = to_lower(new_nickname);
 
     auto it = m_db.find(old_key);
     if (it == m_db.end()) return false;
@@ -137,7 +142,7 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     // [0]-guards throughout: an empty string on the wire means "sender couldn't
     // resolve the field", never "unequipped" — applying it marked the worn item
     // rucked and blanked the section, corrupting the sidecar (the torch-toggle
-    // outfit-wipe bug). Unequips are tracked by INV_ITEM_OP slot/place mutates.
+    // outfit-wipe bug). Unequips are tracked by ITEM_INTENT slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
     if (armor && armor[0])
@@ -150,16 +155,14 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
         patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
         pd->helmet_section = helmet;
     }
-    if (detector && detector[0])
-    {
-        patch_inv_place(pd->inventory, detector, 9 /*DETECTOR_SLOT*/, pd->detector_section.c_str());
-        pd->detector_section = detector;
-    }
-    if (torch && torch[0])
-    {
-        patch_inv_place(pd->inventory, torch, 10 /*TORCH_SLOT*/, pd->torch_section.c_str());
-        pd->torch_section = torch;
-    }
+    // detector/torch carry POSE state, not placement: the detector field is
+    // whichever of detector/binoculars/PDA is in hand (empty when holstered),
+    // torch is a constant proxy section. Patching placement from them marked
+    // still-slotted items rucked (and PDAs/binocs as slot 9) in the sidecar,
+    // so a host save load returned them to the peer's ruck. Placement is owned
+    // solely by the ITEM_INTENT slot/place mutates.
+    if (detector && detector[0]) pd->detector_section = detector;
+    if (torch && torch[0])       pd->torch_section    = torch;
     if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
@@ -193,20 +196,24 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     for (const auto& it : items)
     {
         if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
+        // A use-animation prop is only real for the length of the animation that
+        // spawned it. Persisting one restores a phantom on every later join.
+        if (xrr_section_is_anim_prop(it.section.c_str())) continue;
         pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
-    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u money=%u",
-        nickname, (u32)items.size(), money);
+    Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u stored=%u money=%u",
+        nickname, (u32)items.size(), (u32)pd->inventory.size(), money);
 }
 
-// ── Delta API (used by INV_ITEM_OP handler from Commit 3 onward) ────────────
+// ── Delta API (used by the ITEM_INTENT handler) ─────────────────────────────
 
 void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd || peer_item_id == 0) return;
+    if (xrr_section_is_anim_prop(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
     pd->inventory[peer_item_id] = std::move(stored);
@@ -269,10 +276,27 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 //                  disguised as; empty = not disguised) appended as the LAST per-peer
 //                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
 //                  `faction` so a disguise can never bake in as the true faction.
-// load() accepts the current version and migrates v9 (per-peer layout is a strict
-// prefix — disguise_faction defaults to empty; the next save writes v10). Anything
-// older is refused (pre-publish, no legacy saves to preserve).
-static const u32 XRR_PEERS_VERSION        = 10;
+// Deliberately does NOT bump this version. Gear ids are session-scoped (§4.4)
+// — every join re-keys the whole inventory through xrr_mint_peer_gear_ids
+// before the bundle is written, so the per-item peer_item_id stored here is an
+// arbitrary index the next join overwrites unread. The live id↔item record
+// lives in memory (sync/xrr_possession.cpp), which is also where the peer's
+// reported frontier belongs: persisting either only lets a stale value
+// outlive the process that could still verify it.
+// v11 (2026-08-06): per-peer record gains the peer-var map (PEER_VAR — small
+//                  peer-authored key→value store, e.g. the arena gear deposit
+//                  record) appended as the LAST per-peer field; v9/v10 records
+//                  read as a strict prefix and load with an empty map.
+// v12 (2026-08-13): per-peer record gains the actor-pstor bucket (PEER_PSTOR —
+//                  peer-authored non-essential pstor keys as opaque PSTOR-codec
+//                  bytes) and the stage-2 mdata blob (empty until stage 2),
+//                  appended as the LAST per-peer fields; v9–v11 records read as
+//                  a strict prefix and load with empty buckets.
+// load() accepts the current version and migrates v9–v11 (per-peer layout is a
+// strict prefix — missing tail fields keep their defaults; the next save writes
+// the current version). Anything older is refused (pre-publish, no legacy saves
+// to preserve).
+static const u32 XRR_PEERS_VERSION        = 12;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -339,7 +363,13 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_fvector3(pd.last_pos);
         w->w_float(pd.last_yaw);
         w->w_float(pd.last_aim_yaw);
-        w->w_float(pd.health);
+        // Floored above zero HERE and nowhere else. The live value is 0 for a
+        // peer that died and stays 0 on purpose — that is what makes a rejoin
+        // come back dead instead of resurrecting. But a save must remain
+        // loadable: bake 0 into the sidecar and load_last_save restores a dead
+        // peer, who dies, who loads the same save. The escape from death cannot
+        // itself be the trap.
+        w->w_float(_max(pd.health, 0.01f));
         w->w_float(pd.radiation);
         w->w_u32(pd.money);
         for (int i = 0; i < 4; ++i)
@@ -410,6 +440,27 @@ void XrrPeerDb::save(pcstr save_name) const
         // v10: active disguise (bare community, empty = none). NEVER folded into
         // `faction` above — that stays the true one.
         w->w_stringZ(pd.disguise_faction.c_str());
+
+        // v11: peer vars (opaque key→value, PEER_VAR).
+        w->w_u16(static_cast<u16>(pd.vars.size()));
+        for (const auto& var : pd.vars)
+        {
+            w->w_stringZ(var.first.c_str());
+            w->w_stringZ(var.second.c_str());
+        }
+
+        // v12: actor-pstor bucket (opaque PSTOR bytes) + stage-2 mdata blob.
+        w->w_u16(static_cast<u16>(pd.pstor.size()));
+        for (const auto& kv : pd.pstor)
+        {
+            w->w_stringZ(kv.first.c_str());
+            w->w_u16(static_cast<u16>(kv.second.size()));
+            if (!kv.second.empty())
+                w->w(kv.second.data(), static_cast<u32>(kv.second.size()));
+        }
+        w->w_u32(static_cast<u32>(pd.mdata_blob.size()));
+        if (!pd.mdata_blob.empty())
+            w->w(pd.mdata_blob.data(), static_cast<u32>(pd.mdata_blob.size()));
     }
 
     FS.w_close(w);
@@ -466,6 +517,8 @@ void XrrPeerDb::load(pcstr save_name)
         FS.r_close(r);
         return;
     }
+
+    u32 dropped_anim_props = 0;
 
     for (u32 i = 0; i < count; ++i)
     {
@@ -534,6 +587,18 @@ void XrrPeerDb::load(pcstr save_name)
                     r->r(item.se_data_blob.data(), se_len);
             }
             item.gl_grenades = r->r_u8();
+            // Read in full, THEN decide: the stream has no per-item length, so a
+            // skipped record would desync every field after it.
+            //
+            // Sidecars written before the anim-prop rule carry one record per prop
+            // that was still in an avatar when the session ended mid-animation,
+            // and every later join re-materialised it into the new avatar. Drop
+            // them here; the next save writes the file without them.
+            if (xrr_section_is_anim_prop(item.section.c_str()))
+            {
+                ++dropped_anim_props;
+                continue;
+            }
             u32 key = item.peer_item_id;
             pd.inventory[key] = std::move(item);
         }
@@ -575,10 +640,77 @@ void XrrPeerDb::load(pcstr save_name)
         if (version >= 10)
             r->r_stringZ(pd.disguise_faction);
 
-        xr_string key = to_lower(pd.nickname);
+        // v11: peer vars. A v9/v10 record ends here — the map stays empty.
+        if (version >= 11)
+        {
+            u16 var_count = r->r_u16();
+            for (u16 vi = 0; vi < var_count; ++vi)
+            {
+                xr_string k, v;
+                r->r_stringZ(k);
+                r->r_stringZ(v);
+                pd.vars[k] = std::move(v);
+            }
+        }
+
+        // v12: actor-pstor bucket + mdata blob. Older records end here.
+        // save() only ever writes capped data, so an over-cap length here means
+        // the file is corrupt/hand-edited — same caps as the wire path (handle_delta
+        // / handle_mdata in xrr_peer_pstor.cpp), stop parsing rather than trust it.
+        if (version >= 12)
+        {
+            u16 pstor_count = r->r_u16();
+            if (pstor_count > XRR_PEER_PSTOR_COUNT_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' pstor_count=%u exceeds cap, skipping rest",
+                    full_path, pstor_count);
+                FS.r_close(r);
+                return;
+            }
+            for (u16 pi = 0; pi < pstor_count; ++pi)
+            {
+                xr_string k;
+                r->r_stringZ(k);
+                if (k.size() > XRR_PEER_PSTOR_KEY_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor key %u B exceeds cap, skipping rest",
+                        full_path, static_cast<u32>(k.size()));
+                    FS.r_close(r);
+                    return;
+                }
+                u16 len = r->r_u16();
+                if (len > XRR_PEER_PSTOR_VALUE_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' pstor value %u B exceeds cap, skipping rest",
+                        full_path, len);
+                    FS.r_close(r);
+                    return;
+                }
+                xr_vector<u8> bytes(len);
+                if (len)
+                    r->r(bytes.data(), len);
+                pd.pstor[std::move(k)] = std::move(bytes);
+            }
+            u32 mdata_len = r->r_u32();
+            if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+            {
+                Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
+                    full_path, mdata_len);
+                FS.r_close(r);
+                return;
+            }
+            pd.mdata_blob.resize(mdata_len);
+            if (mdata_len)
+                r->r(pd.mdata_blob.data(), mdata_len);
+        }
+
+        xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);
     }
 
     FS.r_close(r);
     Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
+    if (dropped_anim_props)
+        Msg("[xrRazom][PeerDb] dropped %u use-animation prop record(s) on load — "
+            "stale phantoms, gone from the next save", dropped_anim_props);
 }

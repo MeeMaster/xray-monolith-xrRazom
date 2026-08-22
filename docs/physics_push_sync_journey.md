@@ -382,8 +382,7 @@ Drift correction in `xrr_handle_phys_state_bulk`:
    `shell->applyImpulse` instead of `set_State` so velocity isn't stomped
    at all.
 
-7. **STogether and xrMPE don't tune prop mass in configs.** Audited by the
-   `stogether-diff` agent. The only mass-related override in either is
+7. **STogether and xrMPE don't tune prop mass in configs.** The only mass-related override in either is
    `ph_mass = 80` on the MP actor entity (= vanilla default). So config-side
    fixes are not on the table; everything has to be in the sync layer.
 

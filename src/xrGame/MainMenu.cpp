@@ -526,6 +526,12 @@ void CMainMenu::OnFrame()
 	}
 	CDialogHolder::OnFrame();
 
+	// xrRazom: menu-time network pump. IsActive() stays true behind Options / MCM /
+	// the faction screen, so a hidden sub-dialog no longer stalls a connect. Guarded
+	// on the level: mid-session it stays in seqFrame (see Activate) and drives
+	// XrrNetManager::update, a superset of tick() — without this we would tick twice.
+	if (IsActive() && (!g_pGameLevel || !g_pGameLevel->bReady))
+		xrr_menu_tick();
 
 	//screenshot stuff
 	if (m_Flags.test(flGameSaveScreenshot) && Device.dwFrame > m_screenshotFrame)

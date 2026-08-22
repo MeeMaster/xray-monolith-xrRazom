@@ -90,9 +90,24 @@ LPCSTR CUIMessageBoxEx::GetHost()
 	return m_pMessageBox->GetHost();
 }
 
+void CUIMessageBoxEx::SetHost(LPCSTR text)
+{
+	m_pMessageBox->SetHost(text);
+}
+
 LPCSTR CUIMessageBoxEx::GetPassword()
 {
 	return m_pMessageBox->GetPassword();
+}
+
+bool CUIMessageBoxEx::GetRemember()
+{
+	return m_pMessageBox->GetRemember();
+}
+
+void CUIMessageBoxEx::SetRemember(bool value)
+{
+	m_pMessageBox->SetRemember(value);
 }
 
 bool CUIMessageBoxEx::OnKeyboardAction(int dik, EUIMessages keyboard_action)

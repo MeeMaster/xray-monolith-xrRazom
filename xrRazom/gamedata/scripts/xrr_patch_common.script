@@ -126,6 +126,31 @@ local function patch_news_sound_broadcast()
     end
 end
 
+-- Money/item relocate popups are PERSONAL news ("Received 5000 UAH", "Item
+-- received"), not world news: every process already shows its own copy locally
+-- (host via the vanilla payout, peers via OnQuestReward). Without this wrap the
+-- host's copy also rides the give_game_news auto-broadcast (GAME_NEWS) whenever
+-- the host isn't in a dialog — quest auto-completes, deferred fetch payments —
+-- so peers saw the host's reward notification on top of their own.
+local function patch_relocate_news_local_only()
+    local function wrap(name)
+        local orig = news_manager[name]
+        if type(orig) ~= "function" then
+            log("[xrRazom][news] INSTALL WARNING: news_manager." .. name .. " missing")
+            return
+        end
+        news_manager[name] = function(...)
+            local mgr = XrrNet()
+            if mgr then mgr:SetNewsBroadcast(false) end
+            local r = orig(...)
+            if mgr then mgr:SetNewsBroadcast(true) end
+            return r
+        end
+    end
+    wrap("relocate_money")
+    wrap("relocate_item")
+end
+
 -- Extend the vanilla AI to treat the peer avatar like an Actor attacker. Four
 -- sites, all keyed off XrrPlayers():IsPlayerDummy(id) (false everywhere in solo,
 -- so all wrappers fall through to the originals):
@@ -138,6 +163,29 @@ end
 -- clsid.actor, so vanilla IsStalker's hardcoded clsid list never recognizes it
 -- — hence the swap.
 local AVATAR_CLSID = nil
+
+-- character_community(<peer avatar>) → the avatar's real (seeded) community.
+-- The vanilla helper answers "monster" for anything failing IsStalker, and the
+-- avatar's clsid isn't in that list — "monster" is -2000 to every faction, so
+-- vanilla/mod code reading a player's faction through the helper saw every
+-- avatar as a universal enemy (talkability, kill news, community condlists).
+-- Data-only fix: unlike a global IsStalker flip, it cannot re-route avatars
+-- into stalker-NPC code paths (corpse detection, death loot, …) — those keep
+-- their per-site judgment via the scoped swap below.
+local function patch_character_community_avatar()
+    if not AVATAR_CLSID then
+        log("[xrRazom][common] character_community avatar fix skipped: clsid.xrr_avatar not exposed")
+        return
+    end
+    local orig = character_community
+    _G.character_community = function(obj)
+        if obj and obj:clsid() == AVATAR_CLSID then
+            local c = obj:character_community()
+            if c and c ~= "" then return c end
+        end
+        return orig(obj)
+    end
+end
 
 -- Run `fn` with `_G.IsStalker` temporarily avatar-aware; pcall guarantees the
 -- global is restored even on error. Returns (ok, result_or_error).
@@ -152,6 +200,16 @@ local function call_with_proxy_isstalker(fn, ...)
     _G.IsStalker = vanilla_IsStalker
     return ok, result
 end
+
+-- The one target-identification mechanism for mod compat: per-site wrappers
+-- engage this scoped swap when their target/killer is an avatar, instead of a
+-- global IsStalker flip (75 audited sites need the avatar excluded — see
+-- docs/plans/xrr_isstalker_avatar_sweep.md). Used by the per-mod GAMMA patches
+-- (xrr_patch_kill_tracker / _faction_id / _stealth / _paw). Client objects
+-- only: the swap admits by clsid, but the avatar CSE does not serve the
+-- stalker luabind surface (no alive()) — CSE sweeps need explicit handling,
+-- see xrr_patch_pda.avatar_entry_obj.
+_G.XrrAvatarAwareCall = call_with_proxy_isstalker
 
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
@@ -176,6 +234,21 @@ local function patch_combat_ignore_proxy_bypass()
     local orig_is_enemy = xr_combat_ignore.is_enemy
     xr_combat_ignore.is_enemy = function(obj, enemy, no_memory)
         if obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+            -- This bypass short-circuits before the vanilla body, which is the
+            -- SOLE dispatch point of on_enemy_eval — every mod hooking it
+            -- (truce zones, faction alliances, companion protection) was inert
+            -- for avatars. Dispatch it here, avatar-aware, and honor overrides.
+            local flags = {override = false, result = false}
+            local ok, err = call_with_proxy_isstalker(SendScriptCallback, "on_enemy_eval", obj, enemy, flags)
+            if not ok then
+                log("[xrRazom][combat] on_enemy_eval hook crashed: " .. tostring(err))
+            elseif flags.override then
+                if flags.result then
+                    local st = db.storage[obj:id()]
+                    if st then st.enemy_id = enemy:id() end
+                end
+                return flags.result
+            end
             local result = obj:alive() and enemy:alive() and obj:relation(enemy) >= 2
             if result then
                 local st = db.storage[obj:id()]
@@ -306,6 +379,18 @@ local function patch_arena_reward_all()
         local fn = dialogs_bar[name]
         if type(fn) ~= "function" then return end
         dialogs_bar[name] = function(fs, ss)
+            -- A peer talking to Arnie delegates the whole payout to the host
+            -- (pseudo-id, same channel as the barrier/DRX delegations): the
+            -- host runs the vanilla fn through this same wrap's host branch,
+            -- pays itself and broadcasts — so every player, this one included,
+            -- is paid exactly once. Taking the money locally instead would
+            -- leave the host unpaid: SendQuestReward fans out over the host's
+            -- peer list, which is empty on a peer.
+            if XrrIsConnected() then
+                local npc = dialogs.who_is_npc(fs, ss)
+                XrrAlife():SendQuestAccept("__" .. name, npc and npc:id() or 0)
+                return
+            end
             _capture = 0
             fn(fs, ss)                       -- host gets money (captured via relocate)
             local m = _capture
@@ -314,6 +399,10 @@ local function patch_arena_reward_all()
                 XrrAlife():SendQuestReward("__arena_reward", m, "", "")
                 printf("[xrRazom] arena: broadcast reward %s money to peers", tostring(m))
             end
+        end
+        _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+        _G.xrr_story_quest_handlers["__" .. name] = function(npc_host_id)
+            dialogs_bar[name](nil, nil)   -- the wrap above: pay host + broadcast
         end
     end
     wrap_reward("arena_give_reward")
@@ -372,6 +461,208 @@ local function patch_actor_in_zone_team()
     end
     team_wrap("actor_in_zone")
     team_wrap("actor_inside_zone")
+end
+
+-- Bar walk-in arena: hold the door state machine for the whole team. The sr
+-- machine's stage gates fire on HOST presence alone — on_actor_in_zone reads
+-- db.actor_inside_zones (written by the restrictor binder for db.actor only),
+-- and the @outer exit gate calls xr_conditions.bar_arena_actor_inside — so the
+-- host walking ahead closes doors on peers still inside. While hosting, own
+-- the three arena zone entries and compute them as "host AND every present
+-- alive peer avatar inside"; hand them back to vanilla when the session ends.
+-- Solo is untouched, and the peer's sr machine is parked by xrr_patch_client,
+-- so only the host's machine ever reads these. docs/plans/xrr_arena_coop_v2.md §D.
+local ARENA_GATE_ZONES = {
+    bar_arena_waiter     = true,  -- @start: buffer entry closes door 1
+    bar_arena_sr         = true,  -- @wait_actor: pit entry closes door 3
+    bar_arena_waiter_out = true,  -- @outside: exit closes door 1 + pause
+}
+
+local function all_players_in_zone(zone)
+    if not (db.actor and zone:inside(db.actor:position())) then return false end
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        if not zone:inside(proxies[i]:position()) then return false end
+    end
+    return true
+end
+
+local function patch_arena_start_gate()
+    local cls = bind_restrictor and bind_restrictor.restrictor_binder
+    if not (cls and xr_conditions) then
+        log("[xrRazom][zone] INSTALL WARNING: arena start gate skipped (module missing)")
+        return
+    end
+
+    -- vanilla's enter edge must not pre-empt the team computation below
+    local orig_enter = cls.on_enter
+    cls.on_enter = function(self, zone, obj)
+        if XrrIsHosted() and zone and ARENA_GATE_ZONES[zone:name()] then return end
+        return orig_enter(self, zone, obj)
+    end
+
+    local orig_inside = xr_conditions.bar_arena_actor_inside
+    if type(orig_inside) == "function" then
+        xr_conditions.bar_arena_actor_inside = function(actor, npc)
+            if not orig_inside(actor, npc) then return false end
+            if XrrIsHosted() then
+                local zone = db.zone_by_name["bar_arena_waiter"]
+                if zone and not all_players_in_zone(zone) then return false end
+            end
+            return true
+        end
+    end
+
+    local owned = false
+    CreateTimeEvent("xrr_arena", "start_gate", 0.5, function()
+        if XrrIsHosted() then
+            owned = true
+            for name in pairs(ARENA_GATE_ZONES) do
+                local zone = db.zone_by_name[name]
+                if zone then
+                    db.actor_inside_zones[name] = all_players_in_zone(zone) and zone or nil
+                end
+            end
+        elseif owned then
+            -- session over: one vanilla-semantics write, then hands off
+            owned = false
+            for name in pairs(ARENA_GATE_ZONES) do
+                local zone = db.zone_by_name[name]
+                if zone then
+                    db.actor_inside_zones[name] =
+                        (db.actor and zone:inside(db.actor:position())) and zone or nil
+                end
+            end
+        end
+        ResetTimeEvent("xrr_arena", "start_gate", 0.5)
+        return false
+    end)
+end
+
+-- Gladiator gear ownership (docs/plans/xrr_arena_coop_v2.md §C, v3 model).
+-- The gear boxes are ordinary synced containers — identity flows through the
+-- standard PUT/TAKE container channel. The one thing vanilla cannot do
+-- multiplayer is bar_arena_teleport_2's restore scoop, which empties the WHOLE
+-- box onto whichever actor exits — including the other player's gear. Record
+-- the ids this machine deposits at entry and restore exactly that set. Solo
+-- (no session) falls through to vanilla untouched.
+local _arena_deposit = {}
+
+local function patch_arena_gear_ownership()
+    if not (xr_effects and type(xr_effects.bar_arena_teleport) == "function"
+            and type(xr_effects.bar_arena_teleport_2) == "function") then
+        log("[xrRazom] arena gear ownership: bar_arena_teleport effects missing — skipped")
+        return
+    end
+
+    local _orig_tp = xr_effects.bar_arena_teleport
+    xr_effects.bar_arena_teleport = function(actor, npc, p)
+        if db.actor and (XrrIsHosted() or XrrIsConnected()) then
+            _arena_deposit = {}
+            local ids = {}
+            db.actor:inventory_for_each(function(item)
+                _arena_deposit[item:id()] = true
+                ids[#ids + 1] = item:id()
+            end)
+            -- The module record dies with the Lua VM, and a save+load mid-match
+            -- must still restore the right owner's gear. Host: actor pstor
+            -- under the machine-local xrr_local_ namespace (rides the savegame,
+            -- never crosses the wire). Peer: PEER_VAR — its per-peer store on
+            -- the host, surviving rejoin and the host's save/load.
+            local csv = #ids > 0 and table.concat(ids, ",") or nil
+            if XrrIsConnected() then
+                XrrPlayers():SetPeerVar("arena_deposit", csv or "")
+            else
+                save_var(db.actor, "xrr_local_arena_deposit", csv)
+            end
+        end
+        return _orig_tp(actor, npc, p)
+    end
+
+    local _orig_tp2 = xr_effects.bar_arena_teleport_2
+    xr_effects.bar_arena_teleport_2 = function(actor, npc, p)
+        if not (XrrIsHosted() or XrrIsConnected()) then
+            return _orig_tp2(actor, npc, p)
+        end
+        -- vanilla bar_arena_teleport_2 body, with two multiplayer deviations:
+        -- the restore is ownership-filtered, and a peer never runs the purge
+        -- (it would release shared-id entities locally; the host's purge
+        -- reaches peers as ITEM_REMOVE facts).
+        actor_effects.disable_effects_timer(100)
+        hide_hud_all()
+        local box2 = get_story_object("bar_arena_inventory_box_2")
+        if box2 then
+            db.actor:inventory_for_each(function(item)
+                db.actor:transfer_item(item, box2)
+            end)
+        end
+        if not XrrIsConnected() then
+            xr_zones.purge_arena_items("bar_arena")
+        end
+        level.add_pp_effector("blink.ppe", 234, false)
+        db.actor:set_actor_position(patrol("t_walk_2"):point(0))
+        local dir = patrol("t_look_2"):point(0):sub(patrol("t_walk_2"):point(0))
+        db.actor:set_actor_direction(-dir:getH())
+        local box = get_story_object("bar_arena_inventory_box")
+        if box then
+            if not next(_arena_deposit) then
+                -- Same role split as the write above: the host's record is
+                -- machine-local (xrr_local_), the peer's lives in its PEER_VAR
+                -- store — each side reads back only the record it wrote.
+                local csv
+                if XrrIsConnected() then
+                    csv = XrrPlayers():GetPeerVar("arena_deposit")
+                else
+                    csv = load_var(db.actor, "xrr_local_arena_deposit", nil)
+                end
+                if type(csv) == "string" and csv ~= "" then
+                    for id in string.gmatch(csv, "%d+") do
+                        _arena_deposit[tonumber(id)] = true
+                    end
+                    printf("[xrRazom] arena: deposit record recovered (%s)", csv)
+                end
+            end
+            local mine, n = _arena_deposit, 0
+            box:iterate_inventory_box(function(b, item)
+                if mine[item:id()] then
+                    mine[item:id()] = nil
+                    b:transfer_item(item, db.actor)
+                    n = n + 1
+                end
+            end, box)
+            printf("[xrRazom] arena: restored %s own item(s) from the gear box",
+                   tostring(n))
+            -- Rejoined peer: its box MIRROR may not hold the copies yet (box
+            -- contents are pulled on demand, not at join). Request the
+            -- authoritative contents and sweep once more when they land.
+            if next(mine) and XrrIsConnected() then
+                XrrWorld():RequestContainerContents(box:id(), 0)
+                RemoveTimeEvent("xrr_arena", "restore_retry")
+                CreateTimeEvent("xrr_arena", "restore_retry", 3, function()
+                    local b = get_story_object("bar_arena_inventory_box")
+                    if b and db.actor then
+                        local m = 0
+                        b:iterate_inventory_box(function(bb, item)
+                            if mine[item:id()] then
+                                mine[item:id()] = nil
+                                bb:transfer_item(item, db.actor)
+                                m = m + 1
+                            end
+                        end, b)
+                        printf("[xrRazom] arena: late restore sweep recovered %s item(s)",
+                               tostring(m))
+                    end
+                    return true
+                end)
+            end
+        end
+        _arena_deposit = {}
+        if XrrIsConnected() then
+            XrrPlayers():SetPeerVar("arena_deposit", "")
+        else
+            save_var(db.actor, "xrr_local_arena_deposit", nil)
+        end
+    end
 end
 
 -- Mirror vanilla sr_timer on-screen countdowns onto peers (cosmetic). The HUD
@@ -508,17 +799,176 @@ local function patch_sleepbag_packup()
     end
 end
 
+-- ── Avatar-killer death dispatch ─────────────────────────────────────────────
+-- xr_motivator's death_callback gates npc_on_death_callback on IsStalker /
+-- IsMonster, so an avatar killer never dispatches it — faction relations,
+-- death news, kill trackers and the corpse's death_time were all dark for peer
+-- kills. Replicate the vanilla dispatch (xr_motivator.script:394-399) after the
+-- original runs; the rest of death_callback keeps its per-site avatar judgment.
+-- Exactly one dispatch per avatar kill — vanilla's own is gated out, so any
+-- listener that credits a peer here counts once. game_statistics' listener is
+-- wrapped below to forward that credit to the peer instead of applying it.
+local function patch_motivator_death_dispatch()
+    local binder = xr_motivator and xr_motivator.motivator_binder
+    if not binder or type(binder.death_callback) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: xr_motivator.motivator_binder.death_callback missing")
+        return
+    end
+    local orig = binder.death_callback
+    binder.death_callback = function(self, victim, who)
+        orig(self, victim, who)
+        if victim and who and XrrPlayers():IsPlayerDummy(who:id()) then
+            SendScriptCallback("npc_on_death_callback", victim, who)
+            local st = db.storage[victim:id()]
+            if st then
+                st.death_time = game.get_game_time()
+                st.death_by_id = who:id()
+            end
+        end
+    end
+end
+
+-- game_relations.online_npc_on_death refuses avatar killers at its own
+-- IsStalker gate — the second lock on the door the dispatch patch above opens.
+-- It is registered by function value in game_relations.on_game_start (which
+-- runs before ours), so patching the module table alone would not change the
+-- dispatched callback: re-register the wrapper in its place. The killer_db
+-- read inside resolves through the heli-poll db.storage stub (.object is
+-- refreshed for every avatar in xrr_callbacks.heli_sync_proxy_targets).
+local function patch_game_relations_avatar_killer()
+    local orig = game_relations and game_relations.online_npc_on_death
+    if type(orig) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: game_relations.online_npc_on_death missing")
+        return
+    end
+    local function wrapped(victim, killer)
+        if victim and killer and XrrPlayers():IsPlayerDummy(killer:id()) then
+            local ok, err = call_with_proxy_isstalker(orig, victim, killer)
+            if not ok then
+                log("[xrRazom][death] online_npc_on_death crashed for avatar killer: " .. tostring(err))
+            end
+            return
+        end
+        return orig(victim, killer)
+    end
+    game_relations.online_npc_on_death = wrapped
+    UnregisterScriptCallback("npc_on_death_callback", orig)
+    RegisterScriptCallback("npc_on_death_callback", wrapped)
+end
+
+-- Stalker kills by an avatar. Vanilla credits its killer in place and the
+-- killer here is an avatar, so the counters have to travel to the owning peer
+-- instead — but the CLASSIFICATION stays vanilla's: the same
+-- character_community inputs through the same xr_conditions predicates over the
+-- same game_relations thresholds, so a mod that moves any of them moves peer
+-- kills exactly as it moves the host's. Anything restating the thresholds is a
+-- second source that can disagree with the first.
+--
+-- character_community is safe on an avatar here: patch_character_community_avatar
+-- above makes it answer the avatar's own community, and apply() installs it first.
+--
+-- Running the original first is safe: its avatar branch is
+-- increment_npc_statistic, which gates on IsStalker and so already declines the
+-- CActor-derived avatar (XRRAVATR is not in that clsid list) — no npc-table
+-- rank/rep can reach the proxy and ride the PEER_PROGRESS_DELTA forward.
+--
+-- Monsters keep riding xrr_rpc_npc_hit.cpp: their vanilla counter lives in
+-- bind_monster's death_callback, not in this callback.
+-- Registered by function value like game_relations — re-register in its place.
+local function patch_game_statistics_avatar_killer()
+    local orig = game_statistics and game_statistics.npc_on_death_callback
+    if type(orig) ~= "function" then
+        log("[xrRazom][death] INSTALL FAILED: game_statistics.npc_on_death_callback missing")
+        return
+    end
+    local function wrapped(victim, killer)
+        orig(victim, killer)
+        if not (victim and killer) then return end
+        -- Host-only: the patch file is shared with the client, where a dummy
+        -- killer would reach send_rpc_to with no peers and log a drop per kill.
+        if not XrrIsHost() then return end
+        if not XrrPlayers():IsPlayerDummy(killer:id()) then return end
+
+        local netid = XrrPlayers():PlayerDummyPeerNetid(killer:id())
+        if not netid or netid == "0" then return end
+
+        local p = { character_community(killer), character_community(victim) }
+        local stat
+        if xr_conditions.is_factions_friends(nil, nil, p) then
+            stat = "killed_stalkers_f"
+        elseif xr_conditions.is_factions_enemies(nil, nil, p) then
+            stat = "killed_stalkers_e"
+        else
+            stat = "killed_stalkers_n"
+        end
+
+        -- 0/0: the peer's increment_statistic then applies each stat's own
+        -- actor-table rank/rept, exactly as its local kill would. Engine rank/rep
+        -- is a separate stream (the KILL cascade lands on the proxy and rides
+        -- PEER_PROGRESS_DELTA) — sending it here too would double-credit.
+        local a = XrrAlife()
+        if not a then return end
+        a:SendStatIncrement(netid, "killed_stalkers", 1, 0, 0)
+        a:SendStatIncrement(netid, stat, 1, 0, 0)
+    end
+    game_statistics.npc_on_death_callback = wrapped
+    UnregisterScriptCallback("npc_on_death_callback", orig)
+    RegisterScriptCallback("npc_on_death_callback", wrapped)
+end
+
+-- Dynamic news drops peer kills: monster_on_death_callback requires an
+-- IsStalker killer, and RadioInHeli describes a non-IsStalker attacker with
+-- GetMonsterDescription. Both take `who` as their second argument. The manager
+-- registers `self`, so methods resolve at dispatch time — a class patch
+-- suffices, and covers the GAMMA override too (same method names on the
+-- loaded module).
+local function patch_dynamic_news_avatar()
+    local cls = dynamic_news_manager and dynamic_news_manager.DynamicNewsManager
+    if not cls then
+        log("[xrRazom][news] INSTALL FAILED: DynamicNewsManager missing")
+        return
+    end
+    local function wrap(name)
+        local orig = cls[name]
+        if type(orig) ~= "function" then
+            log("[xrRazom][news] INSTALL WARNING: DynamicNewsManager:" .. name .. " missing")
+            return
+        end
+        cls[name] = function(self, first, who)
+            if who and XrrPlayers():IsPlayerDummy(who:id()) then
+                local ok, result = call_with_proxy_isstalker(orig, self, first, who)
+                if not ok then
+                    log("[xrRazom][news] " .. name .. " crashed for avatar: " .. tostring(result))
+                    return
+                end
+                return result
+            end
+            return orig(self, first, who)
+        end
+    end
+    wrap("monster_on_death_callback") -- (victim, who)
+    wrap("RadioInHeli")               -- (sender, who)
+end
+
 function apply()
     AVATAR_CLSID = clsid and clsid.xrr_avatar
+    patch_character_community_avatar()
     patch_death_manager_proxy_guard()
     patch_change_level_guard()
     patch_sr_teleport_transition_notice()
     patch_news_sound_broadcast()
+    patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
+    patch_motivator_death_dispatch()
+    patch_game_relations_avatar_killer()
+    patch_game_statistics_avatar_killer()
+    patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
     patch_arena_reward_all()
     patch_actor_in_zone_team()
+    patch_arena_start_gate()
+    patch_arena_gear_ownership()
     patch_sr_timer_broadcast()
     patch_sleepbag_packup()
 end

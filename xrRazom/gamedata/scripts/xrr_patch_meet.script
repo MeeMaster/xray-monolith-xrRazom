@@ -436,6 +436,69 @@ local function patched_actor_has_weapon(actor, npc)
     return _orig_actor_has_weapon(actor, npc)
 end
 
+-- ── Per-player meet profile (multifaction) ─────────────────────────────────
+-- init_meet bakes the enemy-vs-normal DEFAULT profile per NPC against
+-- db.actor at scheme init (enemy → use="false", snd_on_use="nil"). With host
+-- and peers in different factions that bake is wrong for peers: an NPC
+-- hostile to the host but friendly to a peer read not-talkable forever.
+-- These helpers re-derive the two talk-relevant fields per evaluated player,
+-- reusing vanilla's LTX-over-default merge — an explicit `use`/`snd_on_use`
+-- in the NPC's meet section still wins under BOTH profiles, exactly as in
+-- init_meet. Greeting/anim fields keep the host-baked profile (cosmetic).
+
+-- Non-enemy default strings, verbatim from xr_meet.init_meet.
+local DEF_USE        = "{=is_wounded} false, {!is_squad_commander} false, {=actor_enemy} false, {=has_enemy} false, {=dist_to_actor_le(3)} true, false"
+local DEF_SND_ON_USE = "{=is_wounded} nil, {!is_squad_commander} meet_use_no_talk_leader, {=actor_enemy} nil, {=has_enemy} meet_use_no_fight, {!dist_to_actor_le(3)} nil"
+
+-- Avatar faction for the profile choice. NEVER use the character_community()
+-- global on an avatar: it keys on IsStalker, whose clsid list does not include
+-- the CActor-derived avatar (XRRAVATR) — it answers "monster", which is enemy
+-- to every faction and read all peers as not-talkable. The avatar's own
+-- community is seeded at spawn with the peer's plain faction (disguise-aware,
+-- xrr_peer_proxy.cpp); the actor_ strip only covers an unseeded profile default.
+local function player_faction(who)
+    local c = who:character_community() or ""
+    if c:sub(1, 6) == "actor_" then c = c:sub(7) end
+    return c ~= "" and c or "stalker"
+end
+
+-- Would init_meet pick the enemy profile for THIS player? Same two inputs as
+-- vanilla (faction war OR personal relation), but against `who`.
+local function is_enemy_for(npc, who)
+    return game_relations.is_factions_enemies(player_faction(who), character_community(npc))
+        or game_relations.get_npcs_relation(npc, who) == game_object.enemy
+end
+
+-- use / snd_on_use condlists as init_meet would build them for a NON-enemy
+-- player, plus whether each is explicit in the NPC's meet LTX section.
+-- Cached per NPC, keyed on the ini object + section so id recycling and
+-- profile switches rebuild. no_meet / ini-less NPCs return nil (callers fall
+-- back to the baked condlists).
+local peer_meet_cache = {}
+
+local function peer_meet_condlists(npc, meet)
+    local ms = meet.meet_section or "nil"
+    if ms == "no_meet" then return nil end
+    local st = db.storage[npc:id()]
+    local ini = st and st.ini
+    if not ini then return nil end
+
+    local id = npc:id()
+    local c = peer_meet_cache[id]
+    if not (c and c.ms == ms and c.ini == ini) then
+        c = {
+            ms           = ms,
+            ini          = ini,
+            use          = ini:r_string_to_condlist(ms, "use", DEF_USE),
+            snd          = ini:r_string_to_condlist(ms, "snd_on_use", DEF_SND_ON_USE),
+            use_explicit = ini:r_string_ex(ms, "use") ~= nil,
+            snd_explicit = ini:r_string_ex(ms, "snd_on_use") ~= nil,
+        }
+        peer_meet_cache[id] = c
+    end
+    return c
+end
+
 -- ── C++ → Lua: peer dialog counts as first meet ────────────────────────────
 
 -- Called from handle_npc_lock (xrr_rpc_npc_trade.cpp) when a peer is granted the
@@ -447,6 +510,197 @@ function xrr_on_peer_npc_talk(npc_id)
     end
 end
 
+-- Called from handle_npc_lock when the host REFUSES a peer's talk request;
+-- mirrors xr_meet.notify_on_use with the peer's proxy as the actor, so a
+-- non-talkable NPC answers the peer's F-press with the vanilla voice line
+-- ("go talk to the leader" / "not now — fighting"; the snd_on_use condlist
+-- picks it). xr_sound replication carries it to everyone nearby. The abuse
+-- accounting from notify_on_use stays host-actor-only on purpose.
+function xrr_on_peer_npc_talk_refused(npc_id, who_id)
+    local npc = level.object_by_id(npc_id)
+    local who = level.object_by_id(who_id)
+    if not (npc and who and npc:alive()) then return end
+
+    local storage = db.storage[npc_id]
+    if not storage then return end
+    storage.after_first_meet = true
+
+    local meet = storage.meet
+    if not meet then return end
+
+    -- Same per-player profile choice as the talk verdict: explicit LTX
+    -- snd_on_use wins; enemy-for-who gets the enemy default (silence).
+    local cls = peer_meet_condlists(npc, meet)
+    local snd_cl
+    if cls and cls.snd_explicit then
+        snd_cl = cls.snd
+    elseif is_enemy_for(npc, who) then
+        snd_cl = nil
+    else
+        snd_cl = cls and cls.snd or meet.snd_on_use
+    end
+    if not snd_cl then return end
+
+    local snd = xr_logic.pick_section_from_condlist(who, npc, snd_cl)
+    if snd and snd ~= "" and snd ~= "nil" then
+        xr_sound.set_sound_play(npc_id, snd)
+    end
+end
+
+-- ── Peer NPC capability bits (NPC_FLAGS) ───────────────────────────────────
+-- Vanilla decides who talks in xr_meet.process_npc_usability: the meet `use`
+-- condlist (squad leader only, not wounded, no combat, within 3m of the actor)
+-- plus zombied / wounded / task-giver overrides. Those schemes never run on a
+-- peer's mirror, so peers saw every NPC as talkable. This is the same decision
+-- procedure with a PLAYER object substituted for db.actor — xr_conditions
+-- predicates take the actor as first argument, so dist_to_actor_le measures
+-- against the substitute (the peer proxy stands where the peer stands).
+-- Used twice: the host dialog gate (handle_npc_lock, requesting peer's proxy)
+-- and the broadcast hint bit (nearest proxy, pushed below).
+-- Known hole: re-evaluating `use` here would double-fire any %effect% a
+-- modded condlist carries (base game has none on `use`).
+
+-- Second return value: a refusal-reason string for the host-gate log.
+-- The detailed one is formatted only when want_reason is set — the broadcast
+-- cadence (push_peer_npc_flags) evaluates every NPC twice a second and must
+-- not churn strings.
+local function can_peer_talk_eval(npc, who, want_reason)
+    if character_community(npc) == "zombied" then return false, "zombied" end
+
+    local st = db.storage[npc:id()]
+
+    if IsWounded(npc) then
+        if npc:relation(who) >= game_object.enemy
+            and st and st.victim_surrender ~= who:id() then
+            return false, "wounded + enemy"
+        end
+        local wounded = st and st.wounded
+        if wounded and wounded.enable_talk then return true end
+        return false, "wounded, enable_talk unset"
+    end
+
+    if npc:section() == "mar_smart_terrain_doc_doctor" then return true end
+
+    local mm = st and st.meet and st.meet.meet_manager
+    if not (mm and mm.a and mm.a.use) then return true end
+
+    -- Profile re-derivation for `who` (see the multifaction block above):
+    -- explicit LTX `use` wins under both profiles; otherwise enemy-for-who
+    -- gets the enemy default ("false" const), non-enemy the normal condlist.
+    local cls = peer_meet_condlists(npc, mm.a)
+    local use, enemy_prof
+    if cls and cls.use_explicit then
+        use = xr_logic.pick_section_from_condlist(who, npc, cls.use)
+    elseif is_enemy_for(npc, who) then
+        use, enemy_prof = "false", true
+    else
+        use = xr_logic.pick_section_from_condlist(who, npc, cls and cls.use or mm.a.use)
+    end
+    if mm.npc_is_camp_director == true then use = "false" end
+    use = load_var(db.actor, "force_all_talk", false) and "true" or use
+
+    -- Vanilla applies the corpse/help-wounded suppression only to "true";
+    -- "self" (NPC-initiated dialog) stays talkable unconditionally.
+    if use == "true" then
+        if xr_corpse_detection.is_under_corpse_detection(npc)
+            or xr_help_wounded.is_under_help_wounded(npc) then
+            return false, "corpse/help-wounded suppression"
+        end
+        return true
+    end
+    if use == "self" then return true end
+
+    -- Task giver / delivery target force-enable (vanilla parity).
+    local id = npc:id()
+    local task_info = task_manager.get_task_manager().task_info
+    for k, v in pairs(task_info) do
+        if v.task_giver_id and v.task_giver_id == id then
+            return true
+        elseif tasks_delivery.is_delivery_task(k) then
+            local var = load_var(db.actor, k)
+            if var and var.target_id and var.target_id == id then
+                return true
+            end
+        end
+    end
+
+    if use ~= "false" then return true end
+
+    -- Gate-relaxing mod mirror (e.g. GAMMA Modular Tweaks, whose
+    -- process_npc_usability unconditionally enable_talk()s): vanilla always
+    -- answers a "false" verdict with disable_talk, so live talk-enabled state
+    -- under a cached-"false" host verdict means the installed gate is more
+    -- permissive than vanilla — defer to it for peers too. mm.use is nil
+    -- until the meet manager's first update, so a fresh NPC can't false-fire.
+    if mm.use == "false" and npc:is_talk_enabled() then return true end
+
+    if not want_reason then return false end
+    return false, string.format(
+        "use=false meet=%s explicit=%s enemy_prof=%s dist=%.1f has_enemy=%s camp_dir=%s host_use=%s talk_enabled=%s",
+        tostring(mm.a.meet_section), tostring(cls and cls.use_explicit or false),
+        tostring(enemy_prof or false), who:position():distance_to(npc:position()),
+        tostring(npc:best_enemy() ~= nil), tostring(mm.npc_is_camp_director == true),
+        tostring(mm.use), tostring(npc:is_talk_enabled()))
+end
+
+-- Host dialog gate, called from C++ (handle_npc_lock) with the requesting
+-- peer's proxy. Fail-open: the C++ side already checked alive + enemy.
+function xrr_can_peer_talk(npc_id, who_id)
+    local npc = level.object_by_id(npc_id)
+    local who = level.object_by_id(who_id)
+    if not (npc and who and npc:alive()) then return true end
+    local ok, reason = can_peer_talk_eval(npc, who, true)
+    if ok ~= true then
+        log(string.format("[xrRazom] peer talk refused: %s id=%d - %s",
+            npc:section(), npc_id, reason or "?"))
+    end
+    return ok == true
+end
+
+-- Vanilla's own trader test, path 4 of utils_obj.is_trader: an explicit `trade`
+-- line in the NPC's logic section. The other three paths (community, clsid,
+-- section name) survive on a peer — a mirror carries the host's real section and
+-- live community — so this is the only part that has to be replicated.
+local function declares_trade(npc)
+    local st = db.storage[npc:id()]
+    local ini, logic = st and st.ini, st and st.section_logic
+    return (ini and logic and ini:section_exist(logic)
+            and ini:line_exist(logic, "trade")) and true or false
+end
+
+-- Broadcast capability bits: evaluated on the vanilla usability cadence,
+-- throttled per NPC. C++ dedupes and broadcasts flips (NPC_FLAGS). Also what
+-- corrects a freshly-onlined trader, whose spawn entry is written a frame before
+-- its binder runs xr_logic.
+local flags_next = {}
+
+local function push_peer_npc_flags(npc)
+    local id = npc:id()
+    local tg = time_global()
+    if flags_next[id] and tg < flags_next[id] then return end
+    flags_next[id] = tg + 500
+
+    local proxies = alive_proxies()
+    if #proxies == 0 then return end
+    local npc_pos = npc:position()
+    local who, best = nil, math.huge
+    for i = 1, #proxies do
+        local d = proxies[i]:position():distance_to_sqr(npc_pos)
+        if d < best then who, best = proxies[i], d end
+    end
+    -- One pcall for both bits: this runs inside motivator_binder:update, so
+    -- neither a modded condlist choking on a proxy actor nor a stale logic ini
+    -- may abort the host's NPC binder tick. On error keep the last pushed byte —
+    -- a half-evaluated one would flip a real trader off.
+    local ok, talk, trader = pcall(function()
+        local t = can_peer_talk_eval(npc, who)   -- truncated to its first return
+        return t, declares_trade(npc)
+    end)
+    if ok then
+        XrrAlife():SetNpcFlags(id, talk == true, trader == true)
+    end
+end
+
 -- ── Defensive: NPC usability during a co-op level transition ───────────────
 -- A peer-requested M_CHANGE_LEVEL can land mid-dialog: the transition tears down
 -- db.storage[id] while the NPC binder gets one more update, and the vanilla
@@ -455,7 +709,12 @@ local function process_npc_usability(npc)
     if (XrrIsHosted() or XrrIsConnected()) and not db.storage[npc:id()] then
         return
     end
-    return _orig_process_npc_usability(npc)
+    -- Live gate first: the relaxed-gate mirror in can_peer_talk_eval reads
+    -- the NPC's talk-enabled state, which must be this tick's decision.
+    _orig_process_npc_usability(npc)
+    if meet_sync_active() and npc:alive() then
+        push_peer_npc_flags(npc)
+    end
 end
 
 -- ── Lifecycle ───────────────────────────────────────────────────────────────
@@ -495,5 +754,7 @@ function apply()
     log("[xrRazom] meet sync: NPC greet/threat reactions extended to peer proxies")
 end
 
--- Export the C++ callback to _G (xray scripts run in a module env, not _G).
-_G.xrr_on_peer_npc_talk = xrr_on_peer_npc_talk
+-- Export the C++ callbacks to _G (xray scripts run in a module env, not _G).
+_G.xrr_on_peer_npc_talk         = xrr_on_peer_npc_talk
+_G.xrr_on_peer_npc_talk_refused = xrr_on_peer_npc_talk_refused
+_G.xrr_can_peer_talk            = xrr_can_peer_talk

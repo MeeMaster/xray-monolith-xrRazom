@@ -25,6 +25,9 @@
 #include "PHMovementControl.h"
 #include "../../../xrEngine/CameraBase.h"
 #include "../../../xrPhysics/iPHWorld.h"   // physics_world(): CalcNumSteps / StepsNum
+#include "../../../xrPhysics/PhysicsCommon.h"  // fixed_step (interp-window diagnostic)
+
+extern float g_cl_lvInterp;  // net_cl_interpolation (Level.cpp) — adaptive-mode pin below
 
 BOOL CXrrPeerAvatar::net_Spawn(CSE_Abstract* DC)
 {
@@ -80,8 +83,8 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     if (!NET.empty() && ts <= NET.back().dwTimeStamp)
         ts = NET.back().dwTimeStamp + 1;
 
-    // Wire yaw conventions (xrr_player_sync.cpp sender): body_yaw =
-    // atan2(Direction().x, .z) and torso_yaw = the camera's raw `yaw` member —
+    // Wire yaw conventions (xrr_player_sync.cpp sender): body_yaw = -r_model_yaw
+    // and torso_yaw = the camera's raw `yaw` member —
     // both are the NEGATION of the actor-native r_model_yaw / r_torso.yaw
     // (GetWorldYaw() returns -yaw; XFORM is built with rotateY(-r_model_yaw)).
     // The proxy consumed heading-convention angles directly; the native path
@@ -89,8 +92,9 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     // (GetWorldPitch() returns +pitch).
     //
     // torso_yaw is the sender's raw camera accumulator and, unlike body_yaw
-    // (already atan2-bounded), never wraps — a peer spinning the camera in
-    // one direction sends ever-growing values (e.g. -540deg after 1.5 turns).
+    // (angle_normalize_signed'd in derive_body_yaw), never wraps — a peer
+    // spinning the camera in one direction sends ever-growing values (e.g.
+    // -540deg after 1.5 turns).
     // angle_lerp() (xrCore/vector.h) only corrects a single +/-2*PI wrap, so
     // once this drifts 2+ full turns from IStart.o_torso.yaw (kept bounded by
     // PH_B_CrPr's angle_normalize) the interpolation's shortest-path picks up
@@ -126,13 +130,13 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 
     // Refresh NET_Last immediately. Vanilla only refreshes it inside the CrPr
     // pass (PH_B_CrPr: NET_Last = NET.back()), which arms exclusively off the
-    // PLAYER_PHYS slice — and the sender pairs PHYS with AI_POS, which a
-    // STATIONARY actor never ships. Without this, a standing turn streams
-    // fresh AI_YAW packets while g_sv_Orientate keeps reading a stale
-    // NET_Last.o_model: the torso tracks (written directly above), the LEGS
-    // freeze, and the next PHYS slice snaps them by the accumulated angle.
-    // N is built with current-value fallbacks for absent fields, so this is
-    // exactly what PH_B_CrPr would assign — just at delta cadence.
+    // PLAYER_PHYS slice. The steady-state stream carries PHYS on every packet,
+    // so that pass covers it — but xrr_player_sync_send_full's join-seed
+    // absolute deliberately omits PHYS, and without this the avatar would hold
+    // a stale NET_Last.o_model (torso tracking, legs frozen) until the first
+    // steady-state packet. N is built with current-value fallbacks for absent
+    // fields, so this is exactly what PH_B_CrPr would assign, up to one frame
+    // earlier.
     NET_Last = N;
 
     // Immediate mstate so shedule_Update's g_SetAnimation selects the right
@@ -228,6 +232,35 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // PH_B/I/A_CrPr and make_Interpolation drive position natively.
         postprocess_packet(N_A);
 
+        // Second missing link from the same M_CL_UPDATE handler: UpdateDeltaUpd
+        // is the ONLY writer of lvInterpSteps. Without this feed co-op ran with
+        // lvInterpSteps == 0 — make_Interpolation's blend window (ConstTime)
+        // collapsed to under one physics step and make_NetCorrectionPrediction
+        // ran zero forward-lead steps, so every network correction was a
+        // near-snap: invisible on LAN, visible send-rate stutter at 100 ms
+        // ping. With g_cl_lvInterp at its 0.1 default the window is a fixed
+        // ~100 ms.
+        Level().UpdateDeltaUpd(Level().timeServer());
+        // Adaptive mode (net_cl_interpolation 0) derives ONE process-wide
+        // update spacing; with 2+ avatars streaming, interleaved arrivals
+        // halve the measured delta and floor lvInterpSteps at 3 — quietly
+        // reintroducing the near-snap this feed exists to fix. Co-op pins the
+        // default fixed window instead (also neutralizes UpdateDeltaUpd's
+        // huge first-call delta, which only the adaptive branch consumes);
+        // >0 (fixed window) and <0 (interpolation off) behave vanilla.
+        if (g_cl_lvInterp == 0.f)
+            Level().SetInterpolationSteps(u32(iCeil(0.1f / fixed_step)));
+        {
+            static u32 s_logged_steps = u32(-1);
+            const u32 steps = Level().GetInterpolationSteps();
+            if (steps != s_logged_steps)
+            {
+                s_logged_steps = steps;
+                Msg("[xrRazom][avatar-interp] lvInterpSteps=%u (fixed_step=%.0f ms, blend window ~%u ms)",
+                    steps, fixed_step * 1000.f, u32((steps + 1) * fixed_step * 1000.f));
+            }
+        }
+
         // The missing link postprocess_packet does NOT provide: in vanilla MP
         // the M_CL_UPDATE handler (Level_network_messages.cpp) calls
         // SetNumCrSteps — the ONLY setter of m_bNeed_CrPr. Without it,
@@ -293,13 +326,22 @@ void CXrrPeerAvatar::UpdateCL()
 
     // Use-anim release at the wire duration — the clips are looped/non-
     // stop-at-end, so the blend end callback never clears the one-shot hold
-    // (see m_xrr_use_end_ms in the header). Only release OUR motion: a drop
-    // anim may legitimately own m_bAnimTorsoPlayed by now.
+    // (see m_xrr_use_end_ms in the header).
+    //
+    // Released unconditionally: on an avatar this hold is the ONLY thing that
+    // can raise m_bAnimTorsoPlayed. The drop anim is the sole other writer and
+    // it is unreachable here — b_DropActivated is set from local keyboard input
+    // alone, and CActor::shedule_Update forces f_DropPower to zero whenever it
+    // is clear. Matching m_current_torso against our own motion first, as a
+    // "did someone take the torso over" test, instead strands the latch for the
+    // life of the avatar: anything that presets M_torso ahead of the latch-gated
+    // selection (the wounded/gesture full-body override, a ladder climb) writes
+    // m_current_torso, this test then fails, and every torso re-selection stays
+    // gated off with the torso pinned on whatever pose was current.
     if (m_xrr_use_end_ms && Device.dwTimeGlobal > m_xrr_use_end_ms)
     {
         m_xrr_use_end_ms = 0;
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;   // g_SetAnimation re-selects next pass
+        m_bAnimTorsoPlayed = FALSE;   // g_SetAnimation re-selects next pass
         m_xrr_use_motion = MotionID();
     }
 
@@ -543,7 +585,7 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 torch_on)
+                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id)
 {
     // Visual: full-body swap — the vanilla remote-player way (xrMPE's
     // ApplySkinModel is the same call; it re-kicks g_SetAnimation internally).
@@ -553,7 +595,8 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
     // Weapon: the class-agnostic mirror weapon channel spawns or re-activates
     // the item in this avatar's inventory and applies the addon state.
     if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state);
+        mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state,
+                                     weapon_item_id);
 
     // Detector / binoculars / PDA-in-hand section. ensure_detector's
     // mesh-attach half (script_attachment on bip01_l_hand, offsets from
@@ -936,8 +979,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         if (mgr && m_xrr_prop_end_ms)
             mgr->mirrors().ensure_prop(ID(), nullptr, false);
         m_xrr_prop_end_ms = 0;
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;
+        m_bAnimTorsoPlayed = FALSE;
         m_xrr_use_end_ms = 0;
         m_xrr_use_motion = MotionID();
         m_xrr_full_body_end_ms = 0;
@@ -975,12 +1017,10 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         // diff/callback bookkeeping (m_current_legs/torso/head) picks up the
         // change on its own next frame, same as xrr_device_torso_motion.
         // Clear a still-live torso overlay from a PRIOR call first — only one
-        // hold should ever be active (xrr_full_body_motion is consulted
-        // before the torso selection that m_bAnimTorsoPlayed gates, so a
-        // stale overlay would otherwise just sit there unused, harmless but
-        // pointless to leave armed).
-        if (m_bAnimTorsoPlayed && m_current_torso == m_xrr_use_motion)
-            m_bAnimTorsoPlayed = FALSE;
+        // hold should ever be active, and this override is about to write
+        // m_current_torso, which would leave the latch with no owner left to
+        // clear it (see the release in UpdateCL).
+        m_bAnimTorsoPlayed = FALSE;
         m_xrr_use_end_ms = 0;
         m_xrr_use_motion = MotionID();
 

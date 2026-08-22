@@ -9,14 +9,18 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_perf_stats.h"   // always-on workload counters (docs/plans/perf/10)
+#include "../core/xrr_id_space.h"     // shared-ID-space high-water telemetry
 #include "../player/xrr_player_sync.h"
 #include "../mirror/xrr_mirror_helpers.h"  // xrr_dummy_is_scoped — scope crow tier
+#include "../sync/xrr_mcm_sync.h"        // host-authored MCM overlay (session-scoped)
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_possession.h"   // gear reservations + death settlement
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
+#include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -27,11 +31,15 @@
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
+#include "../sync/xrr_wounded.h"
+#include "../sync/xrr_peer_pstor.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
+#include "../../xrSound/Sound.h"     // ::Sound->set_master_volume — hold-shroud mute
 #include "Level.h"
 #include "Actor.h"
+#include "Actor_Flags.h"             // psActorFlags / AF_GODMODE_RT — hold-shroud god flag
 #include "InventoryOwner.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
@@ -62,6 +70,14 @@ void xrr_tick_pending_news();
 // Defined in xrr_relation_sync.cpp — host disguise-v2 suspicion evaluator
 // (self-throttled ~4 Hz, no-op off host / without peers / before config push).
 void xrr_disguise_host_tick();
+
+// Defined in xrr_relation_sync.cpp — flushes the per-hit-coalesced
+// RELATION_SYNC windows (no-op while no window is pending).
+void xrr_relation_sync_flush_tick();
+
+// Defined in xrr_relation_sync.cpp — ~500 ms host tick forwarding each proxy's
+// cascade-earned rank/rep drift to its peer (PEER_PROGRESS_DELTA).
+void xrr_peer_progress_delta_tick();
 
 // Defined in xrr_alife_send.cpp. Runs Lua xrr_corpse_finalize (create_release_item
 // + actor_on_loot_money) then schedules the deferred corpse broadcast. Called by
@@ -152,13 +168,20 @@ XrrNetManager::XrrNetManager()
     // SteamID over it when Steam is up. We keep both — m_is_lan can force LAN
     // ID even when Steam is available (testing on the same machine).
     m_lan_id   = xrr::transport::lan_id();
-    // MCM "player_name" is the single source of truth (Lua calls SetNickName at
-    // module load). Seed "Player" — never the Steam persona — so a HELLO that
-    // races ahead of the Lua override still sends a deterministic name.
-    m_nickname = "Player";
+    // xrr_player_name is the single source of truth, and it is already restored
+    // from user.ltx by the time anything constructs us (execUserScript runs
+    // before the device, the menu and the Lua VM). Never the Steam persona.
+    m_nickname = g_xrr_player_name[0] ? g_xrr_player_name : "Player";
     xr_strcpy(m_nickname_hello, sizeof(m_nickname_hello), m_nickname.c_str());
     Msg("[xrRazom] self_id=%llu nickname=%s mode=%d",
         m_lan_id, m_nickname.c_str(), (int)xrr::transport::mode());
+
+    // Seed the caches that mirror a setting. A fresh install has no user.ltx line
+    // to replay, so this is the only thing that pushes the compiled defaults into
+    // them. m_show_marks is ours, so it is seeded here rather than through
+    // set_draw_player_marks — that one is edge-driven and compares against it.
+    m_show_marks = xrr_setting(XRR_SET_SHOW_MARKS);
+    xrr_settings_apply_all();
 
     // Steam overlay-join is meaningful only with the Steam Friends pipe up.
     if (xrr::transport::has_friends())
@@ -186,8 +209,8 @@ void XrrNetManager::poll_loop()
         u32 conn = m_pending_hello_conn.exchange(k_HSteamNetConnection_Invalid);
         if (conn != k_HSteamNetConnection_Invalid)
         {
-            // Never read the m_nickname xr_string here — SetNickName reassigns it
-            // on the main thread (MCM RestoreSettings). Use the fixed snapshot.
+            // Never read the m_nickname xr_string here — set_nickname reassigns it
+            // on the main thread. Use the fixed snapshot.
             char nick[64];
             {
                 std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
@@ -227,6 +250,10 @@ pcstr XrrNetManager::get_nickname() const
 void XrrNetManager::set_nickname(pcstr name)
 {
     m_nickname = (name && *name) ? name : "Player";
+    // Keep the authored value in step so Options → xrRazom always shows the name
+    // actually in use (a host-accepted rename sanitizes it). Persisting is the
+    // caller's business — see xrr_settings_persist_player_name.
+    xr_strcpy(g_xrr_player_name, sizeof(g_xrr_player_name), m_nickname.c_str());
     // Poll-thread HELLO snapshot — fixed buffer, mutex-guarded (see header).
     std::lock_guard<std::mutex> lk(m_pending_disc_mutex);
     xr_strcpy(m_nickname_hello, sizeof(m_nickname_hello), m_nickname.c_str());
@@ -256,6 +283,20 @@ void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
     m_game_loaded = loaded;
+    // Peer world unload: the generator dies with the world, so the lease
+    // pool's reservations are gone — drop the bookkeeping. A fresh lease
+    // arrives with the next world-entry's CLIENT_READY.
+    if (!loaded && was && !m_is_host)
+    {
+        // Close the mint segment HERE, not at the next game_loaded. The reset
+        // there dumps whatever ran since the last one under the "bootstrap
+        // segment" label, which from the second world entry onward is
+        // [previous entry's session + this entry's bootstrap] — one census
+        // covering two different things. That mislabel is what made this
+        // session's pre-grant mints read as bootstrap allocation.
+        xrr::idspace::reset_mint_stats("session segment");
+        xrr::idspace::peer_clear_lease_pool("world unload");
+    }
     Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
         loaded ? "true" : "false", was ? "true" : "false",
         (u32)m_rpc.queue_size(), (int)m_is_host);
@@ -265,6 +306,37 @@ void XrrNetManager::set_game_loaded(bool loaded)
         u32 money = actor ? actor->get_money() : 0;
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
             money, m_pending_restore.has_pending() ? "yes" : "no");
+
+        // Peer mint census: the local world just finished loading. Everything
+        // counted so far is bootstrap (statics load / autosave reload), not
+        // session minting — close it out and start the segment that actually
+        // sizes the lease pool. No-op on the host.
+        if (!m_is_host)
+        {
+            xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
+            xrr::idspace::peer_capture_frontier();   // original bootstrap frontier
+
+            // Second seam for the LOAD_LEVEL lease. net_start2 catches it only
+            // when the bundle beat the peer's world build — true on a fresh join,
+            // false on every save-load rejoin, where LOAD_LEVEL lands mid-load.
+            // Without this seam the stash would sit until the NEXT world-create
+            // and the whole entry would run pool-less. Idempotent: whichever seam
+            // runs first consumes it.
+            //
+            // AFTER peer_capture_frontier — the capture must not count the 2048
+            // reservations this is about to make as peer-local allocation.
+            xrr::idspace::peer_apply_stashed_lease();
+
+            // World seed AFTER the lease apply: seed ids sit below the host's
+            // frontier, the lease block above it — disjoint by construction,
+            // and the adopt probe inside the apply relies on that order.
+            xrr::worldseed::peer_apply_stashed_seed();
+        }
+
+        // The rebuilt world is live — a save load's second LOAD_LEVEL (the gear
+        // bundle) can no longer be mistaken for a fresh boot request.
+        m_fresh_rejoin_in_flight = false;
+        m_boot_in_flight         = false;
 
         // Host post-transition: the new level just went live. Arm the broadcast
         // settle so the AI/physics broadcast and deferred CLIENT_READY wait for
@@ -276,6 +348,15 @@ void XrrNetManager::set_game_loaded(bool loaded)
             m_host_post_transition = false;
             Msg("[xrRazom] HOST: post-transition broadcast settle armed (+%u ms)",
                 XRR_TRANSITION_SETTLE_MS);
+
+            // The inbound queue survives the transition load (dispatch is gated
+            // off while game_loaded is false) and drains now that the gate is
+            // reopening. Any PEER_LEVEL_REQUEST still queued references the level
+            // we just left — acting on it re-runs a transition the group already
+            // made (double load screen, 2026-07-22 incident). Drop them before
+            // the first post-transition dispatch, and reopen the in-flight gate.
+            m_rpc.purge_type(XrrMsgType::PEER_LEVEL_REQUEST);
+            m_level_change_in_flight = false;
         }
     }
     if (!loaded)
@@ -289,14 +370,12 @@ void XrrNetManager::set_game_loaded(bool loaded)
 }
 
 // ── Host delegated-load main-menu block ───────────────────────────────────────
-// See xrr_engine_bridge.h for the full rationale. A dead host can press Space
-// mid-load to open the main menu; the load's Lua-VM reset then frees the menu's
-// scripted page under a live input-stack pointer -> teardown crash. This flag
-// suppresses CMainMenu::Activate(true) on the host for the duration of a
-// peer-delegated load_last_save. Armed in the RPC handler, cleared in
-// CGamePersistent::game_loaded once the loaded game is up. The time deadline is
-// a stuck-flag safety net for the case a load never completes (e.g. no save on
-// disk), so the host can never end up permanently unable to open its menu.
+// Full rationale in xrr_engine_bridge.h. Suppresses CMainMenu::Activate(true) for
+// the duration of a peer-delegated load_last_save: a dead host pressing Space
+// mid-load opens the menu, and the load's Lua-VM reset then frees its scripted
+// page under a live input-stack pointer. The deadline is a stuck-flag safety net
+// for a load that never completes (no save on disk), so the host can never end up
+// permanently unable to open its menu.
 static bool s_host_menu_block       = false;
 static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms deadline
 
@@ -322,24 +401,15 @@ bool xrr_host_menu_blocked()
     return true;
 }
 
-void XrrNetManager::set_max_players(int n)            { m_max_players = n; }
-void XrrNetManager::set_host_auto_config(bool enabled, bool want_steam, u16 port)
-{
-    m_host_auto_enabled = enabled;
-    m_host_auto_steam   = want_steam;
-    m_host_auto_port    = port;
-}
-void XrrNetManager::set_friendly_fire(bool enabled)
-{
-    if (m_friendly_fire == enabled) return;
-    m_friendly_fire = enabled;
-    Msg("[xrRazom] friendly_fire = %s", enabled ? "on" : "off");
+// Host-services-peer-dialog window — see xrr_engine_bridge.h for the rationale.
+// Plain bool, no safety deadline: unlike the menu block this is armed and cleared
+// inside a single synchronous Lua callback (pcall-guarded on the give path), so it
+// cannot survive the frame it was set in.
+static bool s_peer_dialog_active = false;
 
-    // FF gates only whether player→player hits are relayed as authoritative damage
-    // to the target peer (see CXrrPeerAvatar::Hit / xrr_relay_npc_hit_to_peer).
-    // Avatars stay permanently invulnerable to local damage either way, so there
-    // is nothing to re-apply on the spawned avatars here.
-}
+void xrr_set_peer_dialog_active(bool on) { s_peer_dialog_active = on; }
+bool xrr_peer_dialog_active()            { return s_peer_dialog_active; }
+
 static pcstr xrr_lookup_dummy_name(u16 client_id)
 {
     if (const CALifeSimulator* ca = ai().get_alife())
@@ -422,18 +492,6 @@ void XrrNetManager::tick_pending_death_drops()
     }
 }
 
-// ── ID translation ────────────────────────────────────────────────────────────
-
-u16 XrrNetManager::get_local_id_by_server_id(u16 server_id) const
-{
-    return m_players.local_id(server_id);
-}
-
-u16 XrrNetManager::get_server_id_by_local_id(u16 local_id) const
-{
-    return m_players.server_id(local_id);
-}
-
 // ── Tick helpers ─────────────────────────────────────────────────────────────
 
 void XrrNetManager::drain_pending_disconnects(lua_State* L)
@@ -479,6 +537,10 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
         m_peer_db.mark_disconnected(nick.c_str());
+        clear_client_ready_redirects(netid);
+        xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease
+        xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed
+        xrr_trade_forget_peer(conn);            // trader-stock recipients (connection handles recycle)
         m_players.remove_peer(netid);
 
         // remove_peer above dropped the leaver from the registry, so this only
@@ -558,14 +620,62 @@ void XrrNetManager::pull_inbound_messages()
                 m_client.connection(), msgs, 64);
             for (int i = 0; i < n; ++i)
             {
-                m_rpc.enqueue(msgs[i]->m_conn,
-                              msgs[i]->m_pData,
-                              static_cast<u32>(msgs[i]->m_cbSize));
+                // HELLO_MODS_DIFF is handled inline like the host handles HELLO:
+                // it precedes a rejection close, so queueing it would leave it
+                // for the end_session flush instead of the log.
+                if (msgs[i]->m_cbSize > 0 &&
+                    static_cast<XrrMsgType>(*static_cast<const u8*>(msgs[i]->m_pData)) ==
+                        XrrMsgType::HELLO_MODS_DIFF)
+                {
+                    const auto* p = static_cast<const u8*>(msgs[i]->m_pData);
+                    xr_vector<u8> raw;
+                    raw.assign(p, p + msgs[i]->m_cbSize);
+                    xrr_on_mods_diff_received(raw);
+                }
+                else
+                    m_rpc.enqueue(msgs[i]->m_conn,
+                                  msgs[i]->m_pData,
+                                  static_cast<u32>(msgs[i]->m_cbSize));
                 msgs[i]->Release();
             }
             if (n < 64) break;
         }
     }
+}
+
+// The mods-diff report races the close event: the host flushes it (linger)
+// right before CloseConnection, so when the session-lost flag fires the
+// message usually sits undrained in the dead connection's receive queue —
+// where end_session's teardown would discard it. Pull the remnants, keep only
+// the handshake diagnostics, and free the half-closed connection GNS still
+// tracks.
+void XrrNetManager::drain_lost_connection()
+{
+    const HSteamNetConnection conn = static_cast<HSteamNetConnection>(
+        m_pending_lost_conn.exchange(k_HSteamNetConnection_Invalid));
+    if (conn == k_HSteamNetConnection_Invalid)
+        return;
+
+    for (;;)
+    {
+        SteamNetworkingMessage_t* msgs[16];
+        const int n = SteamNetworkingSockets()->ReceiveMessagesOnConnection(conn, msgs, 16);
+        if (n <= 0) break;
+        for (int i = 0; i < n; ++i)
+        {
+            if (msgs[i]->m_cbSize > 0 &&
+                static_cast<XrrMsgType>(*static_cast<const u8*>(msgs[i]->m_pData)) ==
+                    XrrMsgType::HELLO_MODS_DIFF)
+            {
+                const auto* p = static_cast<const u8*>(msgs[i]->m_pData);
+                xr_vector<u8> raw;
+                raw.assign(p, p + msgs[i]->m_cbSize);
+                xrr_on_mods_diff_received(raw);
+            }
+            msgs[i]->Release();
+        }
+    }
+    SteamNetworkingSockets()->CloseConnection(conn, 0, nullptr, false);
 }
 
 // ── Tick ──────────────────────────────────────────────────────────────────────
@@ -599,13 +709,100 @@ void XrrNetManager::refresh_sched_peer_views()
     }
 }
 
+void XrrNetManager::queue_join_notice(pcstr nick, pcstr stage, pcstr arg)
+{
+    PendingJoinNotice n;
+    n.nick  = nick  ? nick  : "";
+    n.stage = stage ? stage : "";
+    n.arg   = arg   ? arg   : "";
+    m_pending_join_notices.push_back(std::move(n));
+}
+
+bool XrrNetManager::any_peer_in_flight(xr_string& out_nick) const
+{
+    for (const XrrPlayerManager::PeerInfo& p : m_players.peers())
+    {
+        const PeerPlayerData* pd = m_peer_db.find(p.nickname.c_str());
+        if (!pd || !pd->has_character) continue;
+        if (m_players.is_ready(p.netid)) continue;
+        out_nick = p.nickname;
+        return true;
+    }
+    return false;
+}
+
+u8 XrrNetManager::client_ready_redirects(u64 netid) const
+{
+    auto it = m_client_ready_redirects.find(netid);
+    return it == m_client_ready_redirects.end() ? u8(0) : it->second;
+}
+
+void XrrNetManager::note_client_ready_redirect(u64 netid)
+{
+    u8& n = m_client_ready_redirects[netid];
+    if (n < 0xFF) ++n;
+}
+
+void XrrNetManager::clear_client_ready_redirects(u64 netid)
+{
+    m_client_ready_redirects.erase(netid);
+}
+
+// ── Hold shroud ──────────────────────────────────────────────────────────────
+// The peer's extended load-screen hold keeps the load image up while the world
+// behind it runs, so without this the player is a live agent in a world they
+// cannot see: input reaches the actor, hazards hurt it, the world is audible.
+// Vanilla never has that state — its prompt sequencer owns input via
+// IR_Capture. The shroud extends that property backward across the hold.
+
+extern bool g_bDisableAllInput;   // Level_input.cpp — the flag behind level.disable_input()
+
+void XrrNetManager::shroud_reconcile()
+{
+    if (!m_is_host && m_pending_world_sync)
+    {
+        // Re-asserted every tick rather than once: the engine restores master
+        // volume when precache ends (device.cpp) and a load-time script may call
+        // show_indicators(), both of them inside our window.
+        ::Sound->set_master_volume(0.f);
+        g_bDisableAllInput = true;
+        psActorFlags.set(AF_GODMODE_RT, TRUE);
+        if (!m_shroud_on)
+        {
+            m_shroud_on = true;
+            Msg("[xrRazom] hold shroud ON — input locked, god RT set, sound muted");
+        }
+        return;
+    }
+    if (m_shroud_on)
+        shroud_release("flag cleared");
+}
+
+void XrrNetManager::shroud_release(pcstr reason)
+{
+    if (!m_shroud_on) return;
+    m_shroud_on = false;
+    ::Sound->set_master_volume(1.f);
+    g_bDisableAllInput = false;
+    // Unconditional clear, exactly as show_indicators() does at the equivalent
+    // hand-over moment. Only AF_GODMODE_RT is ours — the user's g_god bit
+    // (AF_GODMODE) is never touched.
+    psActorFlags.set(AF_GODMODE_RT, FALSE);
+    Msg("[xrRazom] hold shroud OFF (%s)", reason);
+}
+
 void XrrNetManager::update(lua_State* L)
 {
-    // Perf probe (docs/plans/perf/70): first thing every tick. Off (default) it
-    // is a single cvar compare + return, so the SP path is byte-identical. This
-    // is update()'s single call site (CActor::UpdateCL -> xrr_tick -> update),
-    // and dwFrame keys the frame boundary — robust to update() being skipped on
-    // paused frames.
+    // Called from every CActor::UpdateCL (host actor and each peer avatar) via
+    // xrr_tick; the first call per frame wins and the guard makes the rest
+    // no-ops, so every cadence below runs at its designed per-frame rate.
+    if (m_last_update_frame == Device.dwFrame)
+        return;
+    m_last_update_frame = Device.dwFrame;
+
+    // Perf probe (docs/plans/perf/70): off (default) it is a single cvar
+    // compare + return, so the SP path is byte-identical. dwFrame keys the
+    // frame boundary — robust to update() being skipped on paused frames.
     xrr_probe_frame();
 
     if (!m_L && L) m_L = L;
@@ -660,7 +857,7 @@ void XrrNetManager::update(lua_State* L)
         // Surface the close reason at the main menu. While connecting, m_L is
         // still null (the menu drives us via tick(), not update(L)), so the
         // OnSessionLost Lua callback below never fires — the connect watchdog in
-        // ui_main_menu:Update reads m_pending_error instead. Mid-game loss keeps
+        // xrr_menu's Update reads m_pending_error instead. Mid-game loss keeps
         // the generic message; the host's debug string is for the connect case.
         if (was_connecting)
         {
@@ -683,6 +880,10 @@ void XrrNetManager::update(lua_State* L)
     m_rpc.dispatch_pending_join(L);
     xrr_probe_zone_end(XPZ_DISPATCH);
 
+    // Hold shroud. Deliberately ABOVE the game_live gate below: its whole window
+    // is the load screen, where m_game_loaded is still false.
+    shroud_reconcile();
+
     // Peer-side dispatch gate (m_game_loaded) is Lua-driven: flipped from
     // xrr_callbacks.actor_on_first_update once the actor binder's first update runs.
     // It deliberately follows the binder coming alive rather than racing ahead of it
@@ -691,34 +892,31 @@ void XrrNetManager::update(lua_State* L)
     // lock). See the [peer consume lock / binder stall] note.
 
     // Host auto-start: fire once the level is ready, off the engine tick rather
-    // than Lua's actor_on_first_update — that callback can be skipped by a load race,
-    // which would otherwise leave hosting silently off. m_host_auto_* config is
-    // mirrored from MCM unconditionally (see set_host_auto_config), so this gate
-    // depends only on engine state, not on any Lua callback firing. (Unlike the peer
-    // dispatch gate, host auto-start spawns nothing into the actor's load window, so
-    // it is safe to drive from the engine tick.)
+    // than Lua's actor_on_first_update — that callback can be skipped by a load
+    // race, leaving hosting silently off. The hosting settings are console
+    // variables restored before any Lua runs, so this gate depends only on engine
+    // state. Unlike the peer dispatch gate, it spawns nothing into the actor's
+    // load window.
     //
-    // The m_host_auto_attempted latch is a once-per-world-entry DECISION window, not
-    // a once-per-successful-host latch. It is consumed the first ready frame whether
-    // or not we host (e.g. a connected peer skips hosting but still consumes it), and
-    // re-armed only on a fresh local-actor net_Spawn (on_local_actor_net_spawned) —
-    // NOT in end_session. This mirrors the original Lua actor_on_first_update, which
-    // evaluated `not XrrIsHosted() and not XrrIsConnected()` exactly once and never
-    // again. Without this, a mid-game disconnect (end_session, same actor, no
-    // net_Spawn) re-armed the latch and a peer who had just left a session would
-    // auto-host on port 27015 — then its own reconnect timed out against that socket.
+    // m_host_auto_attempted is a once-per-world-entry DECISION window, not a
+    // once-per-successful-host latch: consumed the first ready frame whether or
+    // not we host, and re-armed only on a fresh local-actor net_Spawn — NOT in
+    // end_session. Otherwise a mid-game disconnect re-armed it and a peer that
+    // had just left a session would auto-host on port 27015, against which its
+    // own reconnect then timed out.
     if (!m_host_auto_attempted
         && g_pGameLevel && g_pGameLevel->bReady && Actor()
         && 0 != xr_strcmp("fake_start", Level().name().c_str()))
     {
         m_host_auto_attempted = true;   // decision window for this world-entry consumed
-        if (m_host_auto_enabled && !m_is_host && !m_client.is_connected())
+        if (xrr_setting(XRR_SET_HOST_SESSION) && !m_is_host && !m_client.is_connected())
         {
-            int mode = start_host_auto(m_host_auto_port, m_host_auto_steam);
+            int mode = start_host_auto(u16(g_xrr_host_lan_port),
+                                       xrr_setting(XRR_SET_HOST_STEAM));
             if (L)
             {
                 lua_pushinteger(L, mode);
-                lua_pushinteger(L, m_host_auto_port);
+                lua_pushinteger(L, g_xrr_host_lan_port);
                 xrr_lua_call_safe(L, "OnHostAutoStarted", 2);
             }
         }
@@ -735,6 +933,24 @@ void XrrNetManager::update(lua_State* L)
 
     if (game_live)
     {
+        // A co-op rejoin boot has completed. Landing in fake_start with no
+        // session means end_session ran mid-build and took pending_join with it,
+        // so the actor's level override never happened — the player is standing
+        // in the engine's placeholder level with nothing around them. fake_start
+        // is a normal transient on a vanilla new game, which is why this is
+        // gated on the latch and not on the level name.
+        if (!m_is_host && m_coop_boot_latch)
+        {
+            m_coop_boot_latch = false;
+            if (!m_client.is_connected()
+                && 0 == xr_strcmp("fake_start", Level().name().c_str()))
+            {
+                Msg("! [xrRazom] co-op rejoin boot finished in fake_start with no session — "
+                    "the session died mid-load; returning to the main menu");
+                if (L) xrr_lua_call_safe(L, "OnCoopBootLost", 0);
+            }
+        }
+
         // Host post-transition settle: replay CLIENT_READY packets that were held
         // while the freshly-loaded level placed its entities (see dispatch_typed).
         // dwTimeGlobal only advances per-frame, so this drains on a later frame
@@ -760,6 +976,48 @@ void XrrNetManager::update(lua_State* L)
             }
         }
 
+        // Peer: LOAD_LEVELs held across the world build (see dispatch_typed).
+        // Only the newest authoritative one is replayed — every earlier entry
+        // describes a world the host has already left, and replaying the chain
+        // would walk the peer through each of them. A SAVE_LOAD wins over a
+        // later transition because it is the only kind carrying the loaded
+        // save's complete inventory; if the host has since moved on, its
+        // CLIENT_READY level check redirects us.
+        if (L && !m_deferred_load_level.empty())
+        {
+            xr_vector<XrrRawMessage> pending;
+            pending.swap(m_deferred_load_level);
+
+            size_t pick = pending.size() - 1;
+            for (size_t i = pending.size(); i-- > 0; )
+            {
+                u8 kind = XRR_LOAD_TRANSITION;
+                if (xrr_peek_load_level_kind(pending[i].data, kind)
+                    && kind == XRR_LOAD_SAVE_LOAD)
+                {
+                    pick = i;
+                    break;
+                }
+            }
+            Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
+                "%u superseded entries dropped",
+                (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
+            m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data);
+        }
+
+        if (L && !m_pending_join_notices.empty())
+        {
+            xr_vector<PendingJoinNotice> notices;
+            notices.swap(m_pending_join_notices);
+            for (const PendingJoinNotice& n : notices)
+            {
+                lua_pushstring(L, n.nick.c_str());
+                lua_pushstring(L, n.stage.c_str());
+                lua_pushstring(L, n.arg.c_str());
+                xrr_lua_call_safe(L, "OnJoinNotice", 3);
+            }
+        }
+
         m_pending_restore.tick(m_player_sync);
         xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
@@ -778,7 +1036,7 @@ void XrrNetManager::update(lua_State* L)
         m_npc_inv_queue.drain(m_mirrors);
         xrr_probe_zone_end(XPZ_DRAINS);
         xrr_probe_zone_begin(XPZ_POLLS);
-        // Peerless-host gate (plan 5): a solo player with MCM auto-host on is
+        // Peerless-host gate: a solo player with MCM auto-host on is
         // "in session" from world entry — don't run the equipment poll for
         // receivers that don't exist. Join re-seeds via send_full/send_equipped.
         if (!m_is_host || !m_players.peers().empty())
@@ -787,30 +1045,36 @@ void XrrNetManager::update(lua_State* L)
         poll_peer_progress();
         xrr_tick_gravi_waves();
         xrr_tick_container_refresh();
+        xrr_tick_intent_takes();       // flush the frame-coalesced TAKE batches
         xrr_tick_deferred_box_send();
         xrr_tick_pending_box_loot();
-        xrr_tick_box_content_push();
         xrr_tick_deferred_corpse_broadcast();
+        xrr_tick_deferred_npc_snapshots();
         tick_pending_death_drops();
         xrr_tick_pending_news();
         xrr_disguise_host_tick();
+        xrr_relation_sync_flush_tick();
+        xrr_peer_progress_delta_tick();
         xrr_tick_pending_item_props();
+        xrr_tick_possession();      // death-settlement drain (one-frame deferred)
         xrr_world_items_update();
         xrr_npc_lock_tick();
+        xrr_trade_lock_tick();
         xrr_tick_trade_open();
-        xrr_tick_pending_trader_stock();
         xrr_tick_restock_diffs();
+        xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
+        xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
+        xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
-    // Refresh the per-frame peer-proxy view cache (position + facing) that feeds the
-    // scheduler's peer-aware hooks: the AI-think bubble (CCustomMonster::shedule_Scale
-    // via xrr_nearest_peer_dist_sq) and the per-frame UpdateCL crow wedge
-    // (AlwaysTheCrow via xrr_peer_wants_crow_id). Deliberately independent of the
-    // broadcast settle gate below — NPC scheduling must track peers even mid
-    // level-transition. The crow SET is derived from the views (plan 2 Stage A):
-    // one geometry pass per frame over the broadcast's NPC registry, instead of
-    // per-call wedge math in every AlwaysTheCrow.
+    // Refresh the per-frame peer-proxy view cache (position + facing) feeding the
+    // scheduler's peer-aware hooks: the AI-think bubble (shedule_Scale via
+    // xrr_nearest_peer_dist_sq) and the UpdateCL crow wedge. Deliberately
+    // independent of the broadcast settle gate below — NPC scheduling must track
+    // peers even mid level-transition. The crow SET is derived from the views:
+    // one geometry pass a frame over the NPC registry, instead of per-call wedge
+    // math in every AlwaysTheCrow.
     if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_CROW);
@@ -848,6 +1112,14 @@ void XrrNetManager::update(lua_State* L)
     if (m_is_host && game_live && !m_players.peers().empty())
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
+        // Flushed here so the batch picks up both this tick's on_host_tick rising
+        // edges and any engine-chokepoint falling edges queued earlier in the frame.
+        //
+        // BEFORE the shells, not after: both ride the same reliable stream, and a
+        // same-tick draw-and-fire has to arrive in that order — the peer replays
+        // shells through the mirror's live ActiveItem, so a weapon change trailing
+        // its own first shots fires them from the old weapon.
+        m_ai_broadcast.flush_edges(this);
         m_ai_broadcast.flush_npc_shots(this);
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
@@ -859,17 +1131,52 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
+    // m_data surrogate: fire the stashed load_state blob at the
+    // world-ready pair described for the kill seam below — the join bulk has
+    // landed and the actor's first update has run. Firing it back in Phase A
+    // would run every mod's load_state against a half-built world. One-shot:
+    // the pending flag is consumed inside.
+    if (!m_is_host && game_live && !m_pending_world_sync)
+        xrr_peer_mdata_fire_if_ready(this, L);
+
+    // Join-into-death kill seam. The peer rejoined after dying, so the host's
+    // stored health was 0; xrr_relocate_join_actor spawned the actor ALIVE at the
+    // floor anyway (a dead world-create hangs the load screen) and latched the
+    // intent here.
+    //
+    // Killing it now rather than at spawn is what makes the death real: the actor
+    // spawned alive, so AlreadyDie() is false and dropping health to 0 lets
+    // CEntityAlive::shedule_Update run its own KillEntity next tick — the ordinary
+    // death path, Die() through ragdoll, death screen and load_last_save. Seeding
+    // the CSE skipped all of it.
+    //
+    // All three conditions are load-bearing. game_live + !m_pending_world_sync is
+    // the "world is genuinely in the player's hands" pair the PLAYER_STATE gate
+    // below uses; killing earlier produced the hang. And last_alive is not
+    // optional: PLAYER_DIED is an EDGE the sync tick fires only from an alive
+    // state, and that tick runs AFTER this block — kill on the first qualifying
+    // tick and it never sees the actor alive, so no edge fires, the stream
+    // freezes, and the host is left with a standing avatar.
+    if (m_join_died && !m_is_host && game_live && !m_pending_world_sync
+        && m_player_sync.last_alive)
+    {
+        CActor* actor = Actor();
+        if (actor && actor->g_Alive())
+        {
+            m_join_died = false;
+            actor->SetfHealth(0.f);
+            Msg("[xrRazom] joined dead — actor killed at world-live; "
+                "engine death sequence takes over");
+        }
+    }
+
     // PLAYER_STATE: suppressed on the peer while the level-transition load-screen
-    // hold is armed. The sim runs behind the held load screen (so the bulk applies)
-    // but the actor isn't truly live yet — streaming its position would put the
-    // peer in the host's view before the host has finished placing the world.
-    // m_pending_world_sync is always false on host/solo, so this only affects a
-    // held peer.
-    // Peerless-host gate (plan 5): skip actor-state sampling/serialization when
-    // hosting with zero peers (send_rpc_all would be a no-op loop anyway). The
-    // alive→dead PLAYER_DIED edge is safe to skip too — no receiver existed to
-    // miss it; a later joiner learns alive/dead state from the join snapshot
-    // (xrr_player_sync_send_full + restore path).
+    // hold is armed. The sim runs behind the held screen (so the bulk applies) but
+    // the actor isn't truly live — streaming its position would put the peer in
+    // the host's view before the host has finished placing the world.
+    // Also skipped when hosting with zero peers: send_rpc_all would be a no-op
+    // loop, and the alive→dead PLAYER_DIED edge has no receiver to miss it (a
+    // later joiner learns alive/dead from the join snapshot).
     if (game_live && !m_pending_world_sync
         && (m_is_host ? !m_players.peers().empty() : m_client.is_connected()))
     {
@@ -893,16 +1200,26 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
-    if (game_live && !m_is_host && m_client.is_connected())
+    // The parts resync drains on BOTH sides — the host states its own repairs
+    // downward with ITEM_STATE, exactly as a peer reports its own upward, and its
+    // queue would otherwise fill with entries nothing ever consumed. Peerless is
+    // still drained (the fanout no-ops) so nothing banks up for the first join.
+    // The inventory tick stays peer-only.
+    if (game_live && (m_is_host || m_client.is_connected()))
     {
         xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
-        xrr_player_inventory_tick(this);
+        if (!m_is_host)
+            xrr_player_inventory_tick(this);
         xrr_tick_pending_parts_resync();
         xrr_probe_zone_end(XPZ_PLAYER_SYNC);
     }
 
     XrrPdaSync::update();
+    // W7 gate: the 2 s host_scan walks the whole a-life registry — bracketed so
+    // the next capture sizes it before any amortization work.
+    xrr_probe_zone_begin(XPZ_SQUAD);
     XrrSquadSync::update();
+    xrr_probe_zone_end(XPZ_SQUAD);
 
     update_connection_health();
 
@@ -1082,21 +1399,6 @@ void XrrNetManager::tick()
     if (L) update(L);
 }
 
-// ── block_info_portion (host-only guard, no wire message) ─────────────────────
-
-void XrrNetManager::block_info_portion(pcstr name)
-{
-    m_blocked_info_portions.emplace_back(name);
-}
-
-bool XrrNetManager::is_blocked_info_portion(pcstr name) const
-{
-    for (const auto& b : m_blocked_info_portions)
-        if (b == name) return true;
-    return false;
-}
-
-
 // ── Player dummy NPC management ───────────────────────────────────────────────
 
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
@@ -1104,10 +1406,9 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     m_dummies.add(peer_netid, host_id, client_id);
 
     // Player dummies are mirror-registry members for AI suppression / NET
-    // interp, but carry no sync-uid: their lifecycle is avatar spawn/teardown
-    // (release_player_dummy → remove by host id), never ENTITY_RELEASED. uid=0.
-    m_mirrors.add(0, host_id, client_id);
-    m_players.register_id(static_cast<u16>(host_id), client_id);
+    // interp; their lifecycle is avatar spawn/teardown (release_player_dummy →
+    // remove by id), never ENTITY_RELEASED.
+    m_mirrors.add(client_id);
 
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain
@@ -1128,17 +1429,16 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
 {
     RemovedDummy r = m_dummies.remove(peer_netid);
 
-    if (r.host_id != 0)
-    {
-        m_mirrors.remove(r.host_id);
-        m_players.unregister_server_id(static_cast<u16>(r.host_id));
-    }
     if (r.client_id != u16(-1))
     {
+        m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
             Level().MapManager().RemoveMapLocation("green_location", r.client_id);
         m_mirrors.release_detector(r.client_id);
     }
+
+    // A disconnected player can't stay marked "needs rescue".
+    xrr_wounded_on_peer_left(peer_netid);
 
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
 }
@@ -1187,11 +1487,15 @@ void XrrNetManager::send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& 
     pkt.push_back(static_cast<u8>(type));
     pkt.insert(pkt.end(), payload.begin(), payload.end());
 
-    SteamNetworkingSockets()->SendMessageToConnection(
+    // Loud on failure — same contract as XrrRpcDispatcher::send_reliable.
+    const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
         m_client.connection(),
         pkt.data(), pkt.size(),
         k_nSteamNetworkingSend_Reliable,
         nullptr);
+    if (res != k_EResultOK)
+        Msg("![xrRazom][RPC] RELIABLE SEND FAILED type=0x%02X (%u bytes) res=%d — host will desync",
+            (u32)static_cast<u8>(type), (u32)pkt.size(), (int)res);
 }
 
 void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
@@ -1212,21 +1516,25 @@ void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const
     for (const auto& peer : m_players.peers())
     {
         if (peer.conn == exclude) continue;
-        SteamNetworkingSockets()->SendMessageToConnection(
+        // Loud on failure — same contract as XrrRpcDispatcher::send_reliable.
+        const EResult res = SteamNetworkingSockets()->SendMessageToConnection(
             peer.conn,
             full_raw_packet.data(), full_raw_packet.size(),
             k_nSteamNetworkingSend_Reliable,
             nullptr);
+        if (res != k_EResultOK && !full_raw_packet.empty())
+            Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
+                (u32)full_raw_packet[0], (u32)full_raw_packet.size(), (int)res);
     }
 }
 
 void XrrNetManager::send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload)
 {
-    if (m_players.peers().empty()) return;
-    xr_vector<HSteamNetConnection> conns;
-    conns.reserve(m_players.peers().size());
-    for (const auto& p : m_players.peers())
-        if (p.conn != exclude) conns.push_back(p.conn);
+    // is_ready as well as the exclude: a peer still inside its join handshake
+    // must not receive deltas ahead of its own bulk snapshot (see the gate in
+    // xrr_broadcast_container_snapshot). It gets the authoritative state from
+    // sync_join_all instead. Matches send_rpc_all / send_rpc_all_unreliable.
+    const auto& conns = ready_conns(exclude);
     if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }
@@ -1282,6 +1590,7 @@ void XrrNetManager::start_host(u16 virtual_port)
         virtual_port, listen_ok ? "OK" : "FAILED", (u32)m_server.socket());
     XrrPdaSync::on_session_start(true);
     xrr_force_always_active();
+    xrr::idspace::log_high_water("host session start (steam)");
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1332,6 +1641,7 @@ void XrrNetManager::start_host_lan(u16 port)
         port, ok ? "OK" : "FAILED", m_server.socket());
     XrrPdaSync::on_session_start(true);
     xrr_force_always_active();
+    xrr::idspace::log_high_water("host session start (lan)");
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 
@@ -1395,33 +1705,32 @@ int XrrNetManager::start_host_auto(u16 port, bool want_steam)
     return steam_host ? 2 : 1;
 }
 
-void XrrNetManager::destroy_session_mirrors()
-{
-    if (!m_mirrors.client_ids().empty())
-    {
-        const CALifeSimulator* ca = ai().get_alife();
-        u32 destroyed = 0;
-        for (u16 cid : m_mirrors.client_ids())
-        {
-            if (!ca || !ca->objects().object(cid, true)) continue;
-            // online  → single GE_DESTROY: Process_event_destroy recursively
-            //           rejects (detaches) + destroys every inventory child
-            //           before the parent.
-            // offline → alife->release, which also recursively releases children.
-            // (Replaces the hand-rolled online/offline branch + per-child loop.)
-            xrr_release_entity(cid);
-            ++destroyed;
-        }
-        if (destroyed)
-            Msg("[xrRazom] end_session: destroyed %u mirror/proxy entities", destroyed);
-    }
-    m_mirrors.clear();
-}
-
 void XrrNetManager::end_session()
 {
     Msg("[xrRazom] end_session: is_host=%d is_lan=%d client_connected=%d",
         m_is_host, m_is_lan, m_client.is_connected());
+
+    // Salvage handshake diagnostics from a remote-closed connection before the
+    // teardown below discards the inbound queues. No-op on the host and on
+    // locally-initiated disconnects.
+    drain_lost_connection();
+
+    // Peer: final own-pstor delta while the link may still be up (clean leave).
+    // On a lost link the send is a harmless no-op; a crash loses ≤5 s.
+    xrr_peer_pstor_flush(this, m_L, "session end");
+    // The m_data surrogate's last full harvest: the registry fire runs at
+    // boundaries only — between them the fire-free rotation keeps the host's
+    // blob current. Last chance, so a skipped one is an error.
+    xrr_peer_mdata_send(this, m_L, "session end", true /* final boundary */);
+
+    // Peer mint census: flush the final segment while the session state is
+    // still readable. Dump before the is_session_active flags flip.
+    xrr::idspace::dump_mint_stats("session end");
+    // A later session in the same world mints its own stand-in.
+    drop_host_actor_wire_id("session end");
+    // How often did an id-addressed possession intent lose a race? Always
+    // logged, zero included.
+    xrr_dump_possession_telemetry("session end");
 
     // Drop the connection-health indicator so a stale warning never bleeds into
     // the main menu / next session.
@@ -1447,6 +1756,14 @@ void XrrNetManager::end_session()
     if (m_L)
         xrr_lua_call_safe(m_L, "OnSessionEnd", 0);
 
+    // Peer only, and while m_is_host is still readable: the received MCM
+    // overlay dies with the session, but a HOST's map is its own authored
+    // configuration — clearing it would leave a re-hosted session with nothing
+    // to snapshot. A peer that later hosts is covered by the map being empty;
+    // a host that later joins is covered by SNAPSHOT replacing it wholesale.
+    if (!m_is_host)
+        XrrMcmSync::reset();
+
     if (m_is_host)
     {
         for (const auto& p : m_players.peers())
@@ -1459,7 +1776,14 @@ void XrrNetManager::end_session()
     }
     else
     {
-        m_client.disconnect();
+        // Linger, for the same reason the host's close above does: the pstor
+        // flush and the m_data harvest were queued microseconds ago on this
+        // thread and the poll thread has not flushed them yet. Closing without
+        // it discards them, and whether the data survived came down to whether
+        // RunCallbacks happened to run in between. Nothing tears the client
+        // transport down here (the poll group is host-only), so the poll thread
+        // flushes the lingering connection during the level unload that follows.
+        m_client.disconnect(/*linger*/ true);
     }
 
     // Destroy poll group — created on start_host/start_host_lan, never torn down elsewhere.
@@ -1469,16 +1793,37 @@ void XrrNetManager::end_session()
         m_poll_group = k_HSteamNetPollGroup_Invalid;
     }
 
-    destroy_session_mirrors();
+    // Mirrors and avatar proxies are NOT torn down here, for two reasons.
+    //
+    // Redundant: every path reaching end_session with a live world kicks the peer
+    // to the main menu a frame or two later, so net_Stop/Unload destroys these
+    // entities and on_level_objects_removed drops both registries.
+    //
+    // And actively wrong: releasing via xrr_release_entity drains GE_DESTROY a
+    // frame later while clearing m_mirrors immediately — which un-gates
+    // xrr_is_mirror_npc()/xrr_is_player_dummy() while the CObjects are still
+    // alive, so every UpdateCL until destruction runs the full vanilla brain on an
+    // AI that was never driven (CTD in CControl_Manager::update_frame). The
+    // registries must outlive the objects.
     xrr_clear_monster_ability_state();
     xrr_restore_always_active();
     clear_pending_join();
     clear_pending_faction();   // else a later SOLO new game inherits the co-op faction
+    // An unconsumed join-into-death latch must not outlive the session: the peer
+    // can disconnect mid-load, before the kill seam ever sees a live world, and
+    // the next actor it owns may be a SOLO one.
+    m_join_died     = false;
     m_is_host       = false;
     m_is_lan        = false;
     m_game_loaded   = false;
     m_join_complete = false;
     m_had_peers     = false;
+    // A rejoin still QUEUED here never issued its boot, so there is no build for
+    // the fake_start latch to be reporting on — drop it, or the next solo new
+    // game (which legitimately passes through fake_start) reads as a lost
+    // session. A rejoin already consumed leaves the latch armed: that is the
+    // case it exists for.
+    if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
     m_pending_show_connecting = false;
     m_host_directed_level_change = false;  // host-directed transition can't outlive the session
@@ -1495,22 +1840,43 @@ void XrrNetManager::end_session()
     m_last_actor_ptr_condition = nullptr;
     m_local_condition_blob.clear();
     m_last_sent_condition_blob.clear();
+    m_local_peer_vars.clear();   // next session re-seeds from the host's restore push
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
-    m_pending_world_sync   = false;
-    m_join_bulk_received   = false;
-    m_host_post_transition = false;
-    m_broadcast_resume_at  = 0;
+    // Release the shroud BEFORE dropping the flag it derives from: update() may
+    // never run again for this session, so the per-tick reconcile cannot be the
+    // one to lift it here.
+    shroud_release("session teardown");
+    m_pending_world_sync    = false;
+    m_join_bulk_received    = false;
+    m_fresh_rejoin_in_flight = false;
+    m_boot_in_flight        = false;
+    m_host_post_transition  = false;
+    m_level_change_in_flight = false;
+    m_broadcast_resume_at   = 0;
     m_deferred_client_ready.clear();
+    // m_coop_boot_latch is deliberately NOT reset here — end_session landing
+    // mid-boot is exactly what it reports at the first live frame.
+    m_deferred_load_level.clear();
+    m_client_ready_redirects.clear();
+    m_pending_join_notices.clear();
     clear_pending_restore();
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();
-    xrr_world_items_clear();   // releases shared mirror map via xrr_mirror_map_release_all
+    xrr_world_items_clear();   // drops per-session state (engine destroys the entities)
     xrr_world_objects_clear(); // drops world-object accumulator + fixup queue
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
+    xrr_released_statics_clear();               // join-replay list
+    xrr::idspace::host_free_all_leases();       // host: return leased IDs
+    xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs
+    xrr_possession_clear_pending();             // host: drop deferred drops/materialises/settles
+    xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
+    xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease (proto 63)
+    xrr::worldseed::peer_drop_stashed_seed();   // peer: un-applied JOIN_WORLD_SEED chunks
+    xrr_world_seed_clear();                     // host: "peers already hold this id" set
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
@@ -1519,6 +1885,10 @@ void XrrNetManager::end_session()
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
+    xrr_peer_pstor_reset();        // disarm reporter + drop diff baseline
+    disarm_peerdb_keep_live_on_next_load();   // an aborted transition can't outlive the session
+    xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
+    xrr_wounded_render_destroy();
 
     // Player manager — clears peers, ready-peers, and ID translation table.
     m_players.reset();
@@ -1531,7 +1901,6 @@ void XrrNetManager::end_session()
     // Player dummy tracking — wipe host↔client ID maps.
     clear_player_dummy_maps();
     m_npc_inv_queue.clear();
-    m_blocked_info_portions.clear();
     m_item_condition_sent.clear();  // condition-mutate rate cap — item ids are session-scoped
 
     {
@@ -1680,6 +2049,10 @@ void XrrNetManager::on_connection_changed(SteamNetConnectionStatusChangedCallbac
             Msg("[xrRazom] Disconnected from host: %s", info->m_info.m_szEndDebug);
             xr_strcpy(m_pending_close_reason, sizeof(m_pending_close_reason),
                       info->m_info.m_szEndDebug);
+            // Keep the handle for the main-thread drain — messages the host
+            // flushed right before closing (HELLO_MODS_DIFF) are still in this
+            // connection's receive queue.
+            m_pending_lost_conn.store(static_cast<u32>(conn));
             m_client.assign_connection(k_HSteamNetConnection_Invalid);
             m_pending_session_lost.store(true);
         }

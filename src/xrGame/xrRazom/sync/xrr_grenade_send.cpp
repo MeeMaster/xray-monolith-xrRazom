@@ -2,8 +2,6 @@
 #include "pch_script.h"
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_physics_sync.h"
-#include "../sync/xrr_mirror_map.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled thrower identity
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
@@ -11,21 +9,21 @@
 
 // ── Grenade throw send ────────────────────────────────────────────────────────
 // NPC path: host → all peers (mirror grenade attached to mirror stalker).
-// Player path: peer → host → all peers; host fires immediately on its own
-// throw without a round-trip.
+// Player path: peer → host → all peers INCLUDING the thrower; the host fires
+// immediately on its own throw without a round-trip.
 //
-// Wire carries the local flying-CGrenade id so peers can register
-// host_id ↔ peer_local_id in xrr_mirror_map.  Once mapped, the grenade is
-// admitted to physics-sync (PHYS_STATE_BULK) and host-authoritative
-// trajectories — including telekinesis lift/release — replicate via the
-// standard kinematic-prop pipeline.
+// Wire carries the host's flying-missile id, which every receiver adopts at
+// mint, so the missile is the same number everywhere: physics-sync
+// (PHYS_STATE_BULK) and host-authoritative trajectories — telekinesis lift and
+// release included — replicate through the standard kinematic-prop pipeline
+// with no translation anywhere.
 
 void XrrNetManager::send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section,
                                        Fvector origin, Fvector vel)
 {
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(thrower_id));   // never-recycled thrower identity
-    w.w_u32(grenade_id);                          // grenade entity id (item-map, unchanged)
+    w.w_u16(static_cast<u16>(thrower_id));   // throwing mirror
+    w.w_u32(grenade_id);                     // grenade entity id (item-map, unchanged)
     w.w_str(section);
     w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
     w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);
@@ -48,21 +46,18 @@ void XrrNetManager::send_player_grenade_throw(pcstr section, u32 grenade_id,
     w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);
     if (is_host())
     {
-        // Host's own actor-throw: grenade_id is already host-canonical, no
-        // LINK echo or relay rewrite needed.  Peers register the mapping
-        // directly from this payload.
+        // Host's own actor-throw: grenade_id is already canonical and the
+        // missile is already flying locally.  Peers adopt it from this payload.
         send_rpc_all(XrrMsgType::PLAYER_GRENADE_THROW, w.buf);
         if (grenade_id != 0)
             phys_broadcast().mark_interesting(u16(grenade_id));
     }
     else
     {
-        // Peer's own throw: the grenade_id we ship is peer-local.  Host will
-        // spawn its own grenade, echo PLAYER_GRENADE_LINK back, and broadcast
-        // a re-stamped PLAYER_GRENADE_THROW to other peers.  Record our own
-        // local entry as an identity self-link so further wire references to
-        // (eventual) host_id resolve to our existing flying grenade after the
-        // LINK arrives — that record is written in the LINK handler.
+        // Peer's own throw: an announcement, not a fact.  The in-hand fake this
+        // grenade_id names is being destroyed rather than launched (see
+        // CMissile::Throw), so the field is vestigial — the host mints the one
+        // missile and relays its id back here like it does to everyone else.
         send_to_host_reliable(XrrMsgType::PLAYER_GRENADE_THROW, w.buf);
     }
 }
@@ -95,15 +90,12 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
                             st->computed_throw_position(), st->throw_velocity());
 }
 
-// Engine-bridge free function — called from CMissile::net_Destroy.  Erase the
-// xrr_mirror_map entry for this flying missile (if any) so a future grenade
-// inheriting the same local id can't be misrouted by a stale mapping.
-// Also drops phys_broadcast tracking entries so the broadcast loop stops
-// trying to read the now-destroyed object's SPHNetState.
+// Engine-bridge free function — called from CMissile::net_Destroy.  Drops
+// phys_broadcast tracking entries so the broadcast loop stops trying to read
+// the now-destroyed object's SPHNetState.
 void xrr_on_missile_destroy(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    xrr_mirror_map_erase_local(local_id);
     mgr->phys_broadcast().on_object_destroyed(local_id);
 }

@@ -15,7 +15,11 @@ public:
 	virtual void SendMessage(CUIWindow* pWnd, s16 msg, void* pData = NULL);
 
 	LPCSTR GetHost();
+	void SetHost(LPCSTR text);
 	LPCSTR GetPassword();
+
+	bool GetRemember();
+	void SetRemember(bool value);
 
 	void SetTextEditURL(LPCSTR text);
 	LPCSTR GetTextEditURL();

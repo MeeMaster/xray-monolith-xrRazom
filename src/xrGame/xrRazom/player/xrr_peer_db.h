@@ -45,7 +45,7 @@ public:
     void store_inventory(pcstr nickname, u32 money,
                          const xr_vector<PeerInventoryItem>& items);
 
-    // Delta API (INV_ITEM_OP 0x69).
+    // Delta API (ITEM_INTENT 0x69).
     void on_item_add   (pcstr nickname, u32 peer_item_id,
                         const PeerInventoryItem& item);
     void on_item_remove(pcstr nickname, u32 peer_item_id);
@@ -67,7 +67,7 @@ public:
     void save(pcstr save_name) const;
     void load(pcstr save_name);
 
-    static xr_string to_lower(const xr_string& s);
+    static xr_string to_lower(pcstr s);
 
 private:
     bool has_any_character() const;

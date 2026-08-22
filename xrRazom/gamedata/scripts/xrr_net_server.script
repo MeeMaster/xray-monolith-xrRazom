@@ -9,6 +9,21 @@ local player_nicknames = {}
 -- Tips and map ops are only safe after this point.
 local player_ready = {}
 
+-- Every join-phase tip goes through the time-event pump: give_game_news for a
+-- pre-game peer can run inside MapManager::Update iteration and crash if fired
+-- straight from RPC dispatch. The counter keeps keys unique so a second tip for
+-- the same peer is not swallowed by the still-pending first one.
+local tip_seq = 0
+local function deferred_tip(key_suffix, text, duration)
+    tip_seq = tip_seq + 1
+    CreateTimeEvent(0, "xrr_join_tip_" .. tostring(key_suffix) .. "_" .. tip_seq, 0, function()
+        if db.actor then
+            news_manager.send_tip(db.actor, text, nil, "nano", duration or 6000)
+        end
+        return true
+    end)
+end
+
 -- Returns true when the host has saved state for this peer (in-memory persistence).
 -- Returning peers skip faction select and go straight to LOAD_LEVEL.
 local function has_peer_file(peer_netid)
@@ -25,27 +40,31 @@ function OnPlayerConnected(player_netid, nickname)
 
     player_nicknames[player_netid] = nickname
 
-    -- No send_tip here: give_game_news for a pre-game peer can run inside
-    -- MapManager::Update iteration and crash. The "joined" tip fires in OnClientReady.
-
     if level.present() and level.name() ~= "fake_start" and db.actor then
         local pos = db.actor:position()
+        local nick = player_nicknames[player_netid] or ""
         if has_peer_file(player_netid) then
             -- Returning peer: has a character — skip faction UI, transition directly.
-            local nick = player_nicknames[player_netid] or ""
+            deferred_tip(tostring(player_netid) .. "_conn",
+                string.format(game.translate_string("ui_xrr_join_loading"), nick))
             local faction = XrrPlayers():GetPeerFaction(nick)
             XrrPlayers():SendLoadLevel(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
                 pos.x, pos.y, pos.z, faction)
         else
             -- New peer: no character — show faction/loadout selection screen.
+            deferred_tip(tostring(player_netid) .. "_conn",
+                string.format(game.translate_string("ui_xrr_join_creating"), nick))
             -- game_mode_flags: bit 0 = story_mode, bit 1 = warfare
             local flags = 0
             if not has_alife_info("story_mode_disabled") then flags = flags + 1 end
             if alife_storage_manager.get_state().enable_warfare_mode then flags = flags + 2 end
+            -- Progression-difficulty (economy) tier: drives the loadout point
+            -- budget and item availability in the peer's faction dialog.
+            local eco_tier = math.floor(tonumber(game_difficulties.get_eco_factor("type")) or 1)
             XrrPlayers():SendShowStart(player_netid, level.name(),
                 db.actor:level_vertex_id(), db.actor:game_vertex_id(),
-                pos.x, pos.y, pos.z, flags)
+                pos.x, pos.y, pos.z, flags, eco_tier)
         end
     end
 end
@@ -72,7 +91,8 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     local is_level_transition = player_ready[player_netid]
     player_ready[player_netid] = true
     if db.actor and not is_level_transition then
-        news_manager.send_tip(db.actor, nick .. " joined the session", nil, "nano", 6000)
+        deferred_tip(tostring(player_netid) .. "_joined",
+            string.format(game.translate_string("ui_xrr_join_joined"), nick))
     end
 
     XrrPlayers():EmitJoinSyncTo(player_netid)
@@ -105,12 +125,6 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         end
         return true
     end)
-
-    -- Replay currently tracked planted mines so peer's local _mines table mirrors
-    -- the host's (vanilla proximity/timer trigger logic then runs on peer too).
-    if xrr_patch_mines and xrr_patch_mines.replay_to_peer then
-        xrr_patch_mines.replay_to_peer(player_netid)
-    end
 end
 
 function OnPlayerDisconnected(player_netid, nickname)
@@ -118,17 +132,45 @@ function OnPlayerDisconnected(player_netid, nickname)
     local was_ready = player_ready[player_netid]
     player_nicknames[player_netid] = nil
     player_ready[player_netid] = nil
+    xrr_release_mutant_loot_locks(player_netid)
     -- Drop the released proxy from the heli-combat target set NOW — the
     -- throttled poll in xrr_callbacks races the next heli AI tick.
     if xrr_callbacks and xrr_callbacks.heli_purge_proxy_targets then
         xrr_callbacks.heli_purge_proxy_targets()
     end
     -- Proxy release is done in C++ before this callback fires (relation snapshot needs peer_nickname).
-    -- Only show tip if peer made it in-game; pre-game disconnects are silent.
-    if was_ready and db.actor then
+    if db.actor then
         local name = (nickname and nickname ~= "") and nickname or ("peer " .. tostring(player_netid))
-        news_manager.send_tip(db.actor, name .. " left the session", nil, "nano", 10000)
+        if was_ready then
+            deferred_tip(tostring(player_netid) .. "_left",
+                string.format(game.translate_string("ui_xrr_join_left"), name), 10000)
+        else
+            deferred_tip(tostring(player_netid) .. "_left_early",
+                string.format(game.translate_string("ui_xrr_join_left_early"), name))
+        end
     end
+end
+
+-- Join-phase notice raised from C++: faction picked (PEER_CHARACTER_SELECT),
+-- HELLO rejection (queued on the manager, drained once the level is live), and
+-- the host-side "still loading" refusal. Strings only — a netid must never
+-- cross luabind as a number.
+function OnJoinNotice(nick, stage, arg)
+    nick = tostring(nick or "")
+    local text
+    if stage == "char" then
+        text = string.format(game.translate_string("ui_xrr_join_char_picked"),
+            nick, game.translate_string(tostring(arg or "")))
+    elseif stage == "reject" then
+        -- arg is the close-reason token; free-text reasons pass through unchanged.
+        text = string.format(game.translate_string("ui_xrr_join_rejected"),
+            nick, game.translate_string(tostring(arg or "")))
+    elseif stage == "waiting" then
+        text = string.format(game.translate_string("ui_xrr_waiting_for_player"), nick)
+    else
+        return
+    end
+    deferred_tip(nick .. "_" .. tostring(stage), text)
 end
 
 -- Peer requests the host to release an alife entity it owns. Wired by
@@ -140,6 +182,20 @@ function OnEntityDespawnRequest(server_id)
     if not server_id or server_id == 0 or server_id == 65535 then return end
     local se = alife_object(server_id)
     if not se then return end
+    -- Class gate: the request names a bare id, and legit senders only ever name
+    -- items a peer holds/consumes or props it deployed (tent/sleepbag/workshop
+    -- ingredients). A creature or a player avatar arriving here is a bug or a
+    -- stale id — releasing it would kill an NPC or a player's representation,
+    -- so refuse loudly instead.
+    local cls = se:clsid()
+    if IsStalker(nil, cls) or IsMonster(nil, cls) then
+        printf("![xrRazom] despawn request refused: id=%s (%s) is a creature", server_id, se:section_name())
+        return
+    end
+    if XrrPlayers and XrrPlayers():IsPlayerDummy(server_id) then
+        printf("![xrRazom] despawn request refused: id=%s is a player avatar", server_id)
+        return
+    end
     -- Sleeping-bag / tent pack-up: the prop is stash-owned, so remove the map spot
     -- via the Lua binding BEFORE the release — that fires the stash-removal seam
     -- (STASH_REMOVE); engine auto-cleanup of a released prop's spot never does.
@@ -155,8 +211,19 @@ function OnEntityDespawnRequest(server_id)
     alife_release(se)
 end
 
-function OnPeerQuicksaveRequest()
+-- A peer's save reached here only because the peer's own on_before_save_input chain
+-- allowed it (delegated at the `save` console command). The host's chain is a second,
+-- independent gate: without it a host savescums by asking a peer to press F5.
+function OnPeerQuicksaveRequest(requester_netid)
     if not (db.actor and db.actor:alive()) then return end
+
+    local flags = { ret = false }
+    SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))
+    if flags.ret == true then
+        log("[xrRazom] PEER_QUICKSAVE_REQUEST refused by host save gate")
+        XrrPlayers():SendPeerScreenMsg(requester_netid, 1, "")
+        return
+    end
 
     local flist = getFS():file_list_open_ex("$game_saves$",
         bit_or(FS.FS_ListFiles, FS.FS_RootOnly),
@@ -252,8 +319,10 @@ function on_game_start()
     xrr_register_cleanup(function()
         player_nicknames = {}
         player_ready = {}
+        xrr_reset_mutant_loot_locks()
     end)
     xrr_wrap_set_random_stash()
+    xrr_wrap_mutant_loot_host()
 end
 
 function xrr_on_stash_cleaned(host_id)
@@ -347,6 +416,340 @@ function xrr_prepare_trader_stock(npc_id)
     end
 end
 
+-- Host: the trader's live trade cfg path (items\trade\*.ltx), sent to the peer
+-- inside TRADER_STOCK_RESP. Peer mirrors never run xr_logic, so without this
+-- they price/gate the trade off the trade_generic fallback (wrong buy
+-- categories + wrong prices). "" = no profile known (peer keeps its fallback).
+function xrr_get_trader_cfg(npc_id)
+    return trade_manager.get_trade_profile(npc_id, "cfg_ltx") or ""
+end
+
+-- Host: peer asked to detach an addon from a weapon inside a box/corpse
+-- (CONTAINER_DELTA action 2 — xrr_host_container_detach_addon resolved the
+-- weapon id). Run the untouched vanilla detach; the spawns land in the
+-- container and the content push carries the result back to every peer.
+function xrr_host_on_container_detach(item_id, typ)
+    local obj = level.object_by_id(item_id)
+    if obj then
+        utils_item.detach_addon(obj, nil, typ)
+    end
+end
+
+-- ============================================================
+-- CONTAINER-ITEM DISASSEMBLY (docs/plans/xrr_wave6_reparent_verb.md §5/B)
+-- ============================================================
+-- Host executor for a peer's forwarded disassembly. Bypasses
+-- item_parts.func_disassembly on purpose: its Alt-warning gate reads the
+-- HOST's own MCM + key state and would silently veto a remote request. The
+-- public per-class arms run vanilla logic against the host's entity; vanilla
+-- gives parts to the item's PARENT, so they land in the container and ride
+-- the creation facts, and the item's release rides the destroy hook's
+-- ITEM_REMOVE. The actor-facing side effects (news, item fx, the
+-- items_disassembled statistic) belong to the REQUESTER, which plays its own
+-- — here they are dropped for a window that covers vanilla's 0-3 s part-spawn
+-- timer. Collateral, accepted: the host player's OWN disassembly inside that
+-- window loses its news line; and the avatar's tool copy is degraded twice
+-- (here + the peer's wear report), converging to the peer's authoritative
+-- value on its next MUTATE.
+local dis_suppress_until = 0
+local dis_wraps_installed = false
+
+local function install_disassembly_suppression()
+    if dis_wraps_installed then return end
+    dis_wraps_installed = true
+    local orig_news = actor_menu.set_item_news
+    actor_menu.set_item_news = function(...)
+        if time_global() < dis_suppress_until then return end
+        return orig_news(...)
+    end
+    local orig_fx = actor_effects.play_item_fx
+    actor_effects.play_item_fx = function(...)
+        if time_global() < dis_suppress_until then return end
+        return orig_fx(...)
+    end
+    local orig_stat = game_statistics.increment_statistic
+    game_statistics.increment_statistic = function(key, ...)
+        if key == "items_disassembled" and time_global() < dis_suppress_until then return end
+        return orig_stat(key, ...)
+    end
+    -- Vanilla delays the part spawn by 3 s (is_animations_on) to sync with
+    -- the acting machine's animation — which plays on the PEER, so on the
+    -- host the delay is pure dead latency: the requester watched its
+    -- animation AND then waited for the round trip + timer. Forcing the read
+    -- to false inside the window makes the host disassemble with delay 0 —
+    -- the item's REMOVE and the parts' creation facts reach the peer within
+    -- ~RTT while its animation still plays as flavor. Collateral (same class
+    -- as the news suppression): the host's OWN disassembly inside the window
+    -- spawns its parts instantly.
+    local orig_anim = actor_effects.is_animations_on
+    actor_effects.is_animations_on = function(...)
+        if time_global() < dis_suppress_until then return false end
+        return orig_anim(...)
+    end
+end
+
+function xrr_host_on_container_disassemble(item_id, tool_section, avatar_id)
+    local obj = level.object_by_id(item_id)
+    if not obj then
+        printf("![xrRazom] host_disassemble: item %s not live", tostring(item_id))
+        return
+    end
+    local avatar = avatar_id and avatar_id ~= 65535 and level.object_by_id(avatar_id)
+    local tool = avatar and tool_section and tool_section ~= ""
+                 and avatar:object(tool_section) or nil
+    if not tool then
+        -- The peer validated its tool before sending, so this is the
+        -- divergence class (avatar out of step) — loud; the peer already wore
+        -- its tool for nothing.
+        printf("![xrRazom] host_disassemble: tool [%s] not in avatar %s — refused",
+            tostring(tool_section), tostring(avatar_id))
+        return
+    end
+
+    install_disassembly_suppression()
+    dis_suppress_until = time_global() + 5000
+
+    if IsWeapon(obj) then
+        item_parts.disassembly_weapon(obj, tool)
+    elseif IsOutfit(obj) or IsHeadgear(obj) then
+        item_parts.disassembly_outfit(obj, tool)
+    else
+        item_parts.disassembly_item(obj, tool)
+    end
+    log("[xrRazom] host_disassemble: [" .. obj:section() .. "](" .. tostring(item_id)
+        .. ") with [" .. tool_section .. "] for avatar " .. tostring(avatar_id))
+end
+
+-- ============================================================
+-- MUTANT LOOT (host-authoritative virtual loot)
+-- ============================================================
+-- Mutant-part loot never exists as items in the corpse: vanilla ui_mutant_loot
+-- rolls a per-client table lazily at UI open (cached in the object's pstor
+-- "loot") and gates re-looting on the per-object se_save_var "looted" flag —
+-- which vanilla also sets at UI OPEN as a lock against concurrent NPC looting.
+-- This block extends that open-lock over the wire: a peer's REQUEST takes it,
+-- the host rolls once (host RNG), CLOSE writes the remainder back. See
+-- docs/plans/xrr_mutant_loot_sync.md.
+
+-- host_id -> owner peer netid (string) while that peer has the loot UI open.
+local mutant_loot_locks = {}
+
+local ini_mutant_loot = ini_file("items\\settings\\mutant_loot.ltx")
+local MUTANT_LOOT_DECAY = ini_mutant_loot:r_float_ex("mutant_loot_mod", "decay_time") or 7200
+
+-- Peer wants to open a mutant corpse. Returns verdict (+ loot table when 0):
+--   0 = ok, table follows   1 = nothing to loot   2 = decayed   3 = in use
+function OnMutantLootRequest(host_id, peer_netid)
+    if not XrrIsHosted() then return 1 end
+    local obj = level.object_by_id(host_id)
+    if not obj then return 1 end
+    local name = obj:name()
+
+    local owner = mutant_loot_locks[host_id]
+    if owner == peer_netid then
+        -- Re-open by the lock owner (double press / lost STATE): idempotent.
+        return 0, load_var(obj, "loot", {})
+    end
+    if owner then return 3 end
+    -- Host player's loot UI is up for this corpse right now (open-edge
+    -- broadcast may still be in flight): "in use", not "nothing to loot".
+    local gui = ui_mutant_loot.GUI
+    if gui and gui:IsShown() and gui.id == host_id then return 3 end
+    -- Flag may be boolean true (player-UI path) or string "true" (NPC path).
+    if se_load_var(host_id, name, "looted") then return 1 end
+
+    local st = db.storage[host_id]
+    if st and st.death_time
+       and game.get_game_time():diffSec(st.death_time) > MUTANT_LOOT_DECAY then
+        se_save_var(host_id, name, "looted", true)
+        xr_corpse_detection.set_valuable_loot(host_id, false)
+        return 2
+    end
+
+    -- Vanilla open-lock (monster_on_actor_use_callback does the same locally).
+    -- Also mirror into the pstor "looted" var: FillList checks it, so the
+    -- host's own EA-anim direct start (which bypasses the use-callback's gate)
+    -- shows "useless" instead of opening the peer-held table.
+    se_save_var(host_id, name, "looted", true)
+    save_var(obj, "looted", true)
+    xr_corpse_detection.set_valuable_loot(host_id, false)
+
+    -- Roll once, exactly like UIMutantLoot:FillList — but pass the corpse as
+    -- npc so the host actor doesn't collect the peer's guide-article unlock.
+    local loot = load_var(obj, "loot", nil)
+    if not loot then
+        loot = {}
+        ui_mutant_loot.loot_mutant(obj:section(), obj:clsid(), loot, obj, true, obj)
+        save_var(obj, "loot", loot)
+    end
+    if is_empty(loot) then
+        -- Nothing rolled: terminal — flag stays set, no lock to hold.
+        XrrWorld():SendMutantLootedEdge(host_id, true)
+        return 1
+    end
+
+    mutant_loot_locks[host_id] = peer_netid
+    return 0, loot
+end
+
+-- Peer closed the loot UI: write the remaining table back, release the lock.
+function OnMutantLootClose(host_id, more_loot, tbl, peer_netid)
+    if not XrrIsHosted() then return end
+    if mutant_loot_locks[host_id] ~= peer_netid then
+        log("[xrRazom][Server] stale MUTANT_LOOT close id=" .. tostring(host_id))
+        return
+    end
+    mutant_loot_locks[host_id] = nil
+    local obj = level.object_by_id(host_id)
+    if not obj then return end
+    save_var(obj, "loot", tbl or {})
+    se_save_var(host_id, obj:name(), "looted", not more_loot)
+    if more_loot then
+        save_var(obj, "looted", nil)
+    else
+        save_var(obj, "looted", true)
+    end
+    xr_corpse_detection.set_valuable_loot(host_id, more_loot and true or false)
+    XrrWorld():SendMutantLootedEdge(host_id, not more_loot)
+end
+
+-- Disconnect while the loot UI was open: release the lock so the corpse isn't
+-- wedged. Whatever the peer already claimed is in its own (persisted) inventory.
+function xrr_release_mutant_loot_locks(peer_netid)
+    for corpse_id, owner in pairs(mutant_loot_locks) do
+        if owner == peer_netid then
+            mutant_loot_locks[corpse_id] = nil
+            local obj = level.object_by_id(corpse_id)
+            if obj then
+                se_save_var(corpse_id, obj:name(), "looted", false)
+                save_var(obj, "looted", nil)
+                xr_corpse_detection.set_valuable_loot(corpse_id, true)
+                XrrWorld():SendMutantLootedEdge(corpse_id, false)
+            end
+        end
+    end
+end
+
+-- Session cleanup: drop all open-locks. Module-scope (NOT local) — it is
+-- called from on_game_start's cleanup closure, which is defined ABOVE this
+-- section; a `local` here would not be in scope there and the name would
+-- resolve to a nil global at call time.
+function xrr_reset_mutant_loot_locks()
+    mutant_loot_locks = {}
+end
+
+-- Host-local looting must reach the peers' looted flags too. Installed once at
+-- game start; runtime-gated on XrrIsHosted, so solo/peer behaviour is untouched.
+-- Module-scope for the same call-site-above reason as the reset function.
+local _mutant_loot_wrapped = false
+function xrr_wrap_mutant_loot_host()
+    if _mutant_loot_wrapped then return end
+    if not (ui_mutant_loot and ui_mutant_loot.UIMutantLoot) then return end
+    _mutant_loot_wrapped = true
+
+    -- Host player OPENED the mutant-loot flow: the vanilla use-callback just
+    -- set the looted=true open-lock, but only locally — broadcast the edge so
+    -- peers are gated immediately (their use-callback goes silent), not only
+    -- lazily via a denied request. With EA animations this fires at the
+    -- F-press (EA swallows this call and re-enters later — a harmless
+    -- duplicate edge).
+    local _orig_start = ui_mutant_loot.start
+    ui_mutant_loot.start = function(obj, ...)
+        if XrrIsHosted() and obj
+           and se_load_var(obj:id(), obj:name(), "looted") then
+            XrrWorld():SendMutantLootedEdge(obj:id(), true)
+        end
+        return _orig_start(obj, ...)
+    end
+
+    -- Host player closed the mutant-loot UI: broadcast the flag edge (true =
+    -- fully looted; false = loot left, clears a transient deny on peers).
+    local _orig_set_state = ui_mutant_loot.UIMutantLoot.SetMutantState
+    ui_mutant_loot.UIMutantLoot.SetMutantState = function(self, is_more_loot, obj_mutant)
+        _orig_set_state(self, is_more_loot, obj_mutant)
+        if not XrrIsHosted() then return end
+        local obj = obj_mutant or level.object_by_id(self.id)
+        if obj then
+            local looted = se_load_var(obj:id(), obj:name(), "looted") and true or false
+            XrrWorld():SendMutantLootedEdge(obj:id(), looted)
+        end
+    end
+
+    -- Host NPC field-dressed a mutant (xr_corpse_detection.get_all_from_corpse:
+    -- real spawn call, npc ~= actor; the caller flips "looted" right after).
+    local _orig_loot_mutant = ui_mutant_loot.loot_mutant
+    ui_mutant_loot.loot_mutant = function(section, cls, loot_table, npc, dont_create, victim)
+        _orig_loot_mutant(section, cls, loot_table, npc, dont_create, victim)
+        if XrrIsHosted() and victim and npc and not dont_create and npc:id() ~= AC_ID then
+            XrrWorld():SendMutantLootedEdge(victim:id(), true)
+        end
+    end
+end
+
+-- ============================================================
+-- PLACED-STASH PACK-UP ("xrr:stash_pickup" use-intent verb)
+-- ============================================================
+-- General placed-stash class: vanilla backpacks, HF crates, trashcans — every
+-- flow that funnels through actor_on_stash_remove and mints its item back from
+-- the vanilla player_created_stashes table. Peer half (cancel + send) lives in
+-- xrr_patch_client. Contents are NOT handled here: the peer refuses a
+-- non-empty box before sending and this handler re-checks, so release can
+-- never race in-flight item transfers (never loss-favoring). The map-spot
+-- removal broadcasts to peers via the engine's stash_host_removed hook.
+
+local function host_stash_pickup(obj_id, state, args, sender_netid)
+    if not sender_netid or sender_netid == "0" then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: sender netid unresolved — refused",
+            tostring(obj_id))
+        return
+    end
+    local se = alife_object(obj_id)
+    if not se then
+        printf("[xrRazom][use] xrr:stash_pickup obj=%s already gone — no-op", tostring(obj_id))
+        return
+    end
+    local m_data = alife_storage_manager.get_state()
+    local item_section = m_data.player_created_stashes and m_data.player_created_stashes[obj_id]
+    if not item_section then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s (%s): not a player-created stash — refused",
+            tostring(obj_id), se:section_name())
+        return
+    end
+    -- Emptiness is a live-object read; an offline box can't be verified, so a
+    -- host on another level refuses (retryable) rather than risk contents.
+    local box = level.object_by_id(obj_id)
+    if not box then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: box offline host-side — refused",
+            tostring(obj_id))
+        return
+    end
+    if not box:is_inv_box_empty() then
+        printe("![xrRazom][use] xrr:stash_pickup obj=%s: box not empty host-side — refused",
+            tostring(obj_id))
+        return
+    end
+
+    level.map_remove_object_spot(obj_id, "treasure")
+    m_data.player_created_stashes[obj_id] = nil
+    alife_release(se)
+    XrrPlayers():SendGiftSection(sender_netid, item_section, 1)
+end
+xrr_use_intent.register("xrr:stash_pickup", host_stash_pickup)
+
+-- A peer's ground pickup is a C++ reparent, so no engine take callback fires
+-- and every id-tracker keeps counting the item as loose.
+--
+-- Neither vanilla contract fits: npc_on_item_take's handlers read the taker as
+-- a stalker (best_weapon, trade state, corpse jobs) and an avatar is
+-- CActor-derived, while actor_on_item_take means the LOCAL player and would
+-- credit the host. So we state it ourselves — and in ids, not objects, because
+-- the taker's class would lie to anyone who read it.
+AddScriptCallback("xrr_on_peer_item_take")
+
+function xrr_host_on_peer_item_take(avatar_id, item_id)
+    SendScriptCallback("xrr_on_peer_item_take", avatar_id, item_id)
+end
+
 -- ============================================================
 -- PDA RANKINGS / NPC MESSAGES (host handlers)
 -- ============================================================
@@ -357,9 +760,9 @@ function OnRankingRequest(conn, actor_rank)
     end
 end
 
-function OnPdaAction(conn, host_item_id, msg_index, action_type)
-    if xrr_patch_pda and xrr_patch_pda.on_pda_action then
-        xrr_patch_pda.on_pda_action(conn, host_item_id, msg_index, action_type)
+function OnPdaStashReveal(box_id, spot_type, hint)
+    if xrr_patch_pda and xrr_patch_pda.on_pda_stash_reveal then
+        xrr_patch_pda.on_pda_stash_reveal(box_id, spot_type, hint)
     end
 end
 
@@ -367,6 +770,7 @@ end
 _G.OnPlayerConnected        = OnPlayerConnected
 _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
+_G.OnJoinNotice             = OnJoinNotice
 _G.IsUsedStorage            = IsUsedStorage
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
@@ -375,5 +779,11 @@ _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
+_G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest
-_G.OnPdaAction               = OnPdaAction
+_G.OnPdaStashReveal          = OnPdaStashReveal
+_G.OnMutantLootRequest       = OnMutantLootRequest
+_G.OnMutantLootClose         = OnMutantLootClose
+_G.xrr_host_on_peer_item_take        = xrr_host_on_peer_item_take
+_G.xrr_host_on_container_detach      = xrr_host_on_container_detach
+_G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble

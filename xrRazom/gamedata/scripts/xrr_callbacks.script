@@ -44,8 +44,11 @@ local function actor_on_first_update()
     -- _G prefix required: a bare write lands in this module's env, not xrr_core's global.
     _G.GameLoaded = true
     XrrNet():SetGameLoaded(true)
-    RestoreSettings()
     xrr_peer_hud.activate_hud()   -- peer health HUD: slim list above the companion HUD
+
+    -- [HOOK 1b-currency-late] The currency sites that have to wrap outside every
+    -- on_game_start monkey-patch — see xrr_patch_currency.apply_late.
+    xrr_patch_currency.apply_late()
 
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
@@ -67,6 +70,47 @@ local function actor_on_interaction(temp, _, section)
     if not (XrrIsHosted() or XrrIsConnected()) then return end
     if temp == "mutants" then
         XrrPlayers():SendPeerAnim("dinamit_0", 2.0, "")
+    end
+end
+
+-- Peer box-open contents request. Anomaly's ui_inventory opens inventory boxes
+-- straight from this callback (start("loot", obj)) — the engine path through
+-- CUIGameSP::StartCarBody, which carries the C++ request hook, never runs for
+-- boxes. Without this the peer loots its local, possibly stale, copy. Same
+-- who-guard as ui_inventory ("sometimes who isn't passed" — no who, no UI, no
+-- request needed). C++ self-gates host/session and TTL-debounces reopens.
+local function physic_object_on_use(obj, who)
+    if not XrrIsConnected() then return end
+    if who and who:id() == AC_ID and IsInvbox(obj) then
+        XrrWorld():RequestContainerContents(obj:id(), 0)
+    end
+end
+
+-- Actor-menu mode edges (2 = trade, 0 = closed), forwarded so C++ can tell a
+-- trade window that actually opened from one that never did.
+--
+-- Close is keyed on the menu closing, not on leaving trade mode: a mechanic's
+-- window can go trade → repair without passing through 0. Reporting every close
+-- is safe because C++ acts only on a lock this machine took FOR a trade whose
+-- window was up.
+local function on_actor_menu_mode(mode)
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
+    if mode == 2 then
+        XrrAlife():OnTradeUiOpened()
+    elseif mode == 0 then
+        XrrAlife():OnTradeUiClosed()
+    end
+end
+
+-- Routing in-flight veto (docs/plans/xrr_wave6_reparent_verb.md §4.4): a routed
+-- take/buy has no answer yet, so the cell stays put until the host's ITEM_MOVE
+-- lands or the in-flight TTL expires on a refusal — container analogue of the
+-- ground pickup's feel_touch_deny. Peer-only: routed intents exist only there.
+local function on_item_before_move(flags, npc_id, obj, mode, bag_from)
+    if not obj then return end
+    if not XrrIsConnected() then return end
+    if XrrWorld():IsItemIntentPending(obj:id()) then
+        flags.ret_value = false
     end
 end
 
@@ -222,8 +266,25 @@ function on_game_start()
     -- actually spawn on peer.
     xrr_patch_workshop.apply()
 
-    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding + MINE_SYNC broadcast.
+    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding, host-only triggers.
     xrr_patch_mines.apply()
+
+    -- [HOOK 1b-hf] Hideout Furniture workbench — host-authoritative workshop
+    -- stash + link bridge into se_object (no-op unless the mod is installed).
+    xrr_patch_hideout_furniture.apply()
+
+    -- [HOOK 1b-hf-exp] Hideout Furniture Expansion — the stove's integrated
+    -- storage on the same link bridge (no-op unless the mod is installed).
+    xrr_patch_hf_expansion.apply()
+
+    -- [HOOK 1b-hf-gadgets] Gadgets for Hideout Furniture — the artifact
+    -- harvester's integrated storage (no-op unless the mod is installed).
+    xrr_patch_hf_gadgets.apply()
+
+    -- [HOOK 1b-drx-da] Dynamic Anomalies Overhaul — the flash mine's time travel
+    -- on the host's clock, and its anomaly/artefact lifecycle host-only (no-op
+    -- unless the mod is installed).
+    xrr_patch_drx_da.apply()
 
     -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
     xrr_patch_inventory.apply()
@@ -231,12 +292,18 @@ function on_game_start()
     -- [HOOK 1b-currency] Rebrand the money suffix
     xrr_patch_currency.apply()
 
+    -- [HOOK 1b-sestore] se_save_var wrap — both-role runtime voice for the Lua
+    -- per-object store the creation channels only carry once, at creation.
+    xrr_patch_se_store.apply()
+
+    -- [HOOK 1b-release] release_item_manager — a peer's ground pickup fires no
+    -- base-game take callback, so the id would stay marked as litter.
+    xrr_patch_release_item_manager.apply()
+
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then
         xrr_patch_client.apply()
-    else
-        RegisterScriptCallback("npc_on_death_callback", xrr_on_host_npc_death)
     end
 
     -- [HOOK 1b-anomaly] Anomaly zone layer + dynamic anomaly sync (host → peer).
@@ -256,6 +323,10 @@ function on_game_start()
     -- [HOOK 1c] Quest sync — give_task, check_task, available list, accept,
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()
+
+    -- [HOOK 1c-taskboard] iTheon's PDA Taskboard — peer rows come from the host's
+    -- task lists instead of local generation (no-op unless the mod is installed).
+    xrr_patch_pda_taskboard.apply()
 
     -- [HOOK 1c-spawns] Host-only guards on xr_effects.spawn_* + mlr_utils.spawn_item.
     xrr_patch_quest_spawns.apply()
@@ -286,6 +357,11 @@ function on_game_start()
     -- [HOOK 1d-radio] RF receiver (item_radio) host-authoritative frequency tables.
     xrr_patch_radio.apply()
 
+    -- [HOOK 1d-rfpkg] RF Receiver Hidden Packages — host spawns the package,
+    -- peers hunt it off the RF_BIND target (no-op unless the mod is installed).
+    -- Must run after xrr_patch_radio.apply().
+    xrr_patch_rf_packages.apply()
+
     -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()
@@ -299,6 +375,12 @@ function on_game_start()
     -- host re-pushes JOIN_DIFFICULTY on mid-session settings change; peer's
     -- vanilla difficulty options sections are hidden and setters gated.
     xrr_patch_difficulty.apply()
+
+    -- [HOOK 1e-mcm] Host-authored MCM configuration — host collects its declared
+    -- keys and pushes them; peer's MCM panels covering them render locked. The
+    -- peer-side value substitution is installed far earlier, at dxml gather
+    -- (modxml_xrr_mcm_authority), so mods reading at module load see host values.
+    xrr_mcm_authority.apply()
 
     -- [HOOK 1f-routes] Level-transition route accessibility — wrap
     -- txr_routes.open_route so route opens propagate, and sync the
@@ -322,6 +404,21 @@ function on_game_start()
     -- overlay on xr_meet; outputs ride existing sound/anim replication.
     xrr_patch_meet.apply()
 
+    -- [HOOK 1i-paw] Personal Adjustable Waypoint — its waypoint is a private map
+    -- annotation implemented as a task; declare it local so nothing about it
+    -- reaches a peer (temporary suppression). Also avatar-aware reticle /
+    -- waypoint target identification — see xrr_patch_paw.script.
+    xrr_patch_paw.apply()
+
+    -- [HOOK 1i-target-id] GAMMA target-identification class: mods that filter a
+    -- crosshair target or kill event on IsStalker drop remote players. One
+    -- mechanism (XrrAvatarAwareCall, xrr_patch_common), one patch file per mod;
+    -- each no-ops when its mod is absent. (Crook's faction-ID card support was
+    -- removed after render-level failure — postmortem in
+    -- docs/plans/xrr_isstalker_avatar_sweep.md; don't re-add without new evidence.)
+    xrr_patch_kill_tracker.apply()
+    xrr_patch_stealth.apply()
+
     -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
     -- _orig_first_update prevents a double-wrap on a repeated on_game_start; new_game
     -- restarts the Lua VM (resetting the local), so a fresh session re-installs.
@@ -338,6 +435,11 @@ function on_game_start()
     RegisterScriptCallback("on_game_load",          on_game_load)
     RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
+    -- Peer solicits authoritative box contents on open (ui_inventory bypasses
+    -- the engine StartCarBody hook for boxes — see physic_object_on_use).
+    RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
+    RegisterScriptCallback("ActorMenu_on_item_before_move", on_item_before_move)
+    RegisterScriptCallback("ActorMenu_on_mode_changed",     on_actor_menu_mode)
 
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
     -- them off the actor update tick (handler self-throttles).
@@ -357,19 +459,14 @@ function on_game_start()
     RegisterScriptCallback("actor_on_item_drop",     xrr_disguise_on_item_drop)
     RegisterScriptCallback("actor_on_weapon_zoom_in", xrr_disguise_on_weapon_zoom)
     RegisterScriptCallback("on_option_change",       xrr_disguise_on_option_change)
-    RegisterScriptCallback("on_option_change",      RestoreSettings)
 
-    -- [HOOK 5] Peer save/load delegation — F5/F6/menu-save delegated to host via
-    -- on_before_save_input, F9/quickload via on_before_load_input. Death screen
-    -- "load_last_save" delegated in C++ (console_commands.cpp).
-    RegisterScriptCallback("on_before_save_input", function(flags, save_type, save_name)
-        if XrrIsClient() then
-            flags.ret = true
-            if db.actor and XrrNet() then
-                XrrPlayers():SendPeerQuicksaveRequest()
-            end
-        end
-    end)
+    -- [HOOK 5] Peer load delegation — F9/quickload via on_before_load_input;
+    -- death screen "load_last_save" delegated in C++ (console_commands.cpp).
+    -- Saves are deliberately NOT delegated from a callback: a handler inside the
+    -- on_before_save_input chain cannot observe the chain's verdict (no early-out
+    -- on flags.ret), so it would overrule every save-gating mod. The peer's `save`
+    -- console command delegates instead (console_commands.cpp), which is where
+    -- every save path lands once the chain has allowed it.
     RegisterScriptCallback("on_before_load_input", function(dik, bind, flags)
         if XrrIsClient() then
             flags.ret = true

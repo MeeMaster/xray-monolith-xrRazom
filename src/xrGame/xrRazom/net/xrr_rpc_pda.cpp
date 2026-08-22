@@ -8,8 +8,23 @@
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../player/xrr_player_manager.h"
+#include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_peer_pstor.h"
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
+
+// Installs the host's actor-pstor entry for this task (see write_task_pstor_var in
+// xrr_net_manager_send.cpp). Must land before OnPlayerTask runs give_task, so the
+// task's name/description functors have their generated parameters on first render.
+static void apply_task_pstor_var(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
+{
+    // Merge-aware apply (§6): the rider re-sends on every stage update, and a
+    // whole-value replace was silently clobbering the peer's own mid-quest
+    // fields under pstor[task_id]. Host fields win, own fields survive.
+    if (xrr_pstor_apply_host_value(L, task_id.ptr, task_id.len, rd))
+        Msg("[xrRazom][quest] TaskUpdate: applied pstor var for %.*s",
+            int(task_id.len), task_id.ptr);
+}
 
 static void handle_task_update(lua_State* L, XrrReader& rd)
 {
@@ -25,11 +40,15 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     float      shadow_z    = rd.r_f32();
     u32        shadow_lvid = rd.r_u32();
     u16        shadow_gvid = rd.r_u16();
+    XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
+    XrrStrView descr       = rd.r_str();
+
+    apply_task_pstor_var(L, task_id, rd);
 
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, target_id);  // formerly task_mid (STogether artifact, hard-zeroed)
+    lua_pushnumber(L, target_id); 
     lua_pushnumber(L, state);
     lua_pushnumber(L, stage);
     lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
@@ -38,7 +57,46 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, shadow_z);
     lua_pushnumber(L, shadow_lvid);
     lua_pushnumber(L, shadow_gvid);
-    xrr_lua_call_safe(L, "OnPlayerTask", 12);
+    lua_pushlstring(L, title.ptr, title.len);
+    lua_pushlstring(L, descr.ptr, descr.len);
+    xrr_lua_call_safe(L, "OnPlayerTask", 14);
+}
+
+// Assault-task "Unknown enemy" red spot (TASK_ENEMY_SPOT). show==0 carries only
+// the task id; show==1 adds anchor + shadow meta (same shape as TASK_UPDATE's
+// target tail). Lua OnTaskEnemySpot stores the meta; a peer-side render loop
+// resolves the anchor and maintains the level map spot with a keepalive TTL.
+static void handle_task_enemy_spot(lua_State* L, XrrReader& rd)
+{
+    u8         show    = rd.r_u8();
+    XrrStrView task_id = rd.r_str();
+
+    if (!show)
+    {
+        lua_pushlstring(L, task_id.ptr, task_id.len);
+        lua_pushboolean(L, 0);
+        xrr_lua_call_safe(L, "OnTaskEnemySpot", 2);
+        return;
+    }
+
+    u32        anchor_id   = rd.r_u32();
+    XrrStrView shadow_sec  = rd.r_str();
+    float      shadow_x    = rd.r_f32();
+    float      shadow_y    = rd.r_f32();
+    float      shadow_z    = rd.r_f32();
+    u32        shadow_lvid = rd.r_u32();
+    u16        shadow_gvid = rd.r_u16();
+
+    lua_pushlstring(L, task_id.ptr, task_id.len);
+    lua_pushboolean(L, 1);
+    lua_pushnumber(L, anchor_id);
+    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
+    lua_pushnumber(L, shadow_x);
+    lua_pushnumber(L, shadow_y);
+    lua_pushnumber(L, shadow_z);
+    lua_pushnumber(L, shadow_lvid);
+    lua_pushnumber(L, shadow_gvid);
+    xrr_lua_call_safe(L, "OnTaskEnemySpot", 9);
 }
 
 static void handle_forced_task(lua_State* L, XrrReader& rd)
@@ -281,19 +339,6 @@ static void handle_quest_reward(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnQuestReward", 4);
 }
 
-// Host → peer: consume `count` items of `section` (host-authoritative fetch
-// turn-in remainder). The peer strips exactly `count` from its own inventory.
-static void handle_party_item_consume(lua_State* L, XrrReader& rd)
-{
-    XrrStrView section = rd.r_str();
-    u16        count   = rd.r_u16();
-    Msg("[xrRazom][Quest] PARTY_ITEM_CONSUME section=%.*s count=%u",
-        (int)section.len, section.ptr, count);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, count);
-    xrr_lua_call_safe(L, "OnPartyItemConsume", 2);
-}
-
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────
 
 static void handle_stat_increment(lua_State* L, XrrReader& rd)
@@ -336,17 +381,20 @@ static void handle_pda_info(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPdaInfo", 1);
 }
 
-static void handle_pda_action(lua_State* L, XrrReader& rd,
-                              HSteamNetConnection sender)
+// peer → host: stash reveal from a looted NPC PDA. box_id is a static
+// all.spawn invbox id (identity on both machines); the handler validates it
+// against treasure_manager.caches before assigning content.
+static void handle_pda_stash_reveal(lua_State* L, XrrReader& rd)
 {
-    u32 host_item_id = rd.r_u32();
-    u8  msg_index    = rd.r_u8();
-    u8  action_type  = rd.r_u8();
-    lua_pushnumber(L, static_cast<lua_Number>(sender));
-    lua_pushnumber(L, host_item_id);
-    lua_pushnumber(L, msg_index);
-    lua_pushnumber(L, action_type);
-    xrr_lua_call_safe(L, "OnPdaAction", 4);
+    u32        box_id    = rd.r_u32();
+    XrrStrView spot_type = rd.r_str();
+    XrrStrView hint      = rd.r_str();
+    lua_pushnumber(L, box_id);
+    lua_pushlstring(L, spot_type.ptr, spot_type.len);
+    lua_pushlstring(L, hint.ptr, hint.len);
+    Msg("[xrRazom][PDA] PDA_STASH_REVEAL box=%u spot=%.*s",
+        box_id, (int)spot_type.len, spot_type.ptr);
+    xrr_lua_call_safe(L, "OnPdaStashReveal", 3);
 }
 
 // host → peer: RF-receiver frequency table. Opaque blob — xrr_patch_radio unpacks
@@ -368,6 +416,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     switch (type)
     {
     case XrrMsgType::TASK_UPDATE:          handle_task_update(L, rd); return true;
+    case XrrMsgType::TASK_ENEMY_SPOT:      handle_task_enemy_spot(L, rd); return true;
     case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
     case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
     case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
@@ -378,12 +427,11 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::QUEST_ACCEPT:         handle_quest_accept(L, rd, sender); return true;
     case XrrMsgType::QUEST_SKIP:           handle_quest_skip(L, rd, sender); return true;
     case XrrMsgType::QUEST_REWARD:         handle_quest_reward(L, rd); return true;
-    case XrrMsgType::PARTY_ITEM_CONSUME:   handle_party_item_consume(L, rd); return true;
     case XrrMsgType::STAT_INCREMENT:       handle_stat_increment(L, rd); return true;
     case XrrMsgType::RANKING_REQUEST:      handle_ranking_request(L, rd, sender); return true;
     case XrrMsgType::RANKING_RESPONSE:     handle_ranking_response(L, rd); return true;
     case XrrMsgType::PDA_INFO:             handle_pda_info(L, rd); return true;
-    case XrrMsgType::PDA_ACTION:           handle_pda_action(L, rd, sender); return true;
+    case XrrMsgType::PDA_STASH_REVEAL:     handle_pda_stash_reveal(L, rd); return true;
     case XrrMsgType::RF_BIND:              handle_rf_bind(L, rd); return true;
     default: return false;
     }

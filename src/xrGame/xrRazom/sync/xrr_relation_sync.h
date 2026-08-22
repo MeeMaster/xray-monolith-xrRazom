@@ -5,13 +5,37 @@
 class XrrReader;
 struct lua_State;
 struct PeerPlayerData;
+class CSE_Abstract;
 
 // Host-side: send the proxy's community goodwill to the owning peer (goodwill is
 // host-authoritative — combat cascade + quest rewards land on the proxy).
 void xrr_send_relation_sync(u16 proxy_id);
 
+// Coalesced wrapper for the per-hit path (the send is an O(Level().Objects)
+// sweep — full-auto fire must not pay it per bullet). Leading edge sends
+// immediately; hits inside the 250 ms window collapse into one deferred send
+// flushed by xrr_relation_sync_flush_tick (XrrNetManager::update, host side).
+void xrr_request_relation_sync(u16 proxy_id);
+void xrr_relation_sync_flush_tick();
+
 // Peer-side: apply community goodwill to local actor. No longer carries rank/rep.
 void xrr_handle_relation_sync(XrrReader& rd);
+
+// Host-side: push one late-online stalker's effective personal goodwill toward
+// every connected peer's proxy (RELATION_SYNC wire, empty community section).
+// The proxy-spawn RELATION_SYNC covers only NPCs online at that moment; without
+// this edge an NPC coming online later never reaches the peer's crosshair.
+void xrr_send_npc_goodwill_on_online(u16 npc_id);
+
+// COMMUNITY_RELATIONS: host → peer c2c-matrix sync (see xrr_net_rpc.h).
+// Snapshot is sent per peer at proxy spawn; deltas ride the
+// xrr_on_community_relation_set bridge hook on every host-side change.
+void xrr_send_community_relations_snapshot(u64 peer_netid);
+void xrr_handle_community_relations(XrrReader& rd);
+
+// NPC_COMMUNITY_CHANGE (peer-side): apply a host NPC's mid-session community
+// swap onto the local mirror + its CSE (see xrr_net_rpc.h).
+void xrr_handle_npc_community_change(XrrReader& rd);
 
 // Host-side: capture a proxy's per-actor community-goodwill overlay + NPCs' personal
 // goodwill toward it into PeerPlayerData (on release / save), and re-apply it onto a
@@ -20,13 +44,39 @@ void xrr_handle_relation_sync(XrrReader& rd);
 void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
+// Host-side, on proxy release: fold the cascade credit the periodic
+// PEER_PROGRESS_DELTA tick has not forwarded yet into the persisted totals, so
+// the last window's worth of rank/rep survives to the peer's rejoin re-seed.
+void xrr_absorb_proxy_progress_drift(u16 proxy_id, PeerPlayerData& pd);
+
 // Apply a quest-reward community-goodwill blob ("comm:delta,comm:delta") onto
 // every connected peer's proxy (the canonical goodwill store) and push each down.
 void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
 
+// ── [rel-dbg] host-side relation diagnostics ─────────────────────────────────
+// The peer's crosshair colour is computed on the PEER from mirror→actor data,
+// while the attack decision is the HOST's npc→proxy attitude — when they
+// disagree, this log exposes the host half.
+
+// Log the npc→proxy attitude breakdown (personal / community-goodwill / c2c /
+// rank+rep residual) — the exact sum the engine's enemy evaluation uses.
+// Throttled per (npc, proxy) pair; called when an NPC hit lands on a proxy —
+// a permanent canary: NPCs shooting a proxy the sum says they shouldn't is
+// exactly the bug class this subsystem keeps growing.
+void xrr_debug_log_npc_attitude(u16 npc_id, u16 proxy_id);
+
 // PEER_PROGRESS: peer-authored rank/rep. peer→host report (persist into PeerDb +
 // mirror onto proxy) or host→peer restore (seed the recreated actor on spawn).
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
+
+// PEER_PROGRESS_DELTA (peer-side): apply host-forwarded cascade rank/rep earned
+// by this peer's proxy (kills, per-hit attack rep, fight help) via vanilla
+// game_statistics.increment_rank/reputation (Lua OnProgressDelta).
+void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L);
+
+// Host ~500 ms tick: forward each proxy's rank/rep drift since its baseline to
+// the owning peer (see PEER_PROGRESS_DELTA in xrr_net_rpc.h). No-op off host.
+void xrr_peer_progress_delta_tick();
 
 // PEER_STATS: peer-authored PDA game_statistics counts. peer→host report (persist the
 // opaque blob into PeerDb) or host→peer restore (apply onto game_statistics on spawn —
@@ -38,6 +88,15 @@ void xrr_handle_peer_stats(XrrReader& rd, HSteamNetConnection sender, lua_State*
 // recreated actor on spawn — faithful: SET the levels, checkpoints re-baseline).
 void xrr_handle_peer_condition(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
+// PEER_VAR: peer-authored key→value store. peer→host set (persist into PeerDb,
+// sidecar v11; empty value deletes) or host→peer restore push (local mirror,
+// polled from Lua via XrrPlayers():GetPeerVar). Caps shared with the Lua
+// bindings (own-var set + the host-side Of() seam).
+constexpr u32 XRR_PEER_VAR_KEY_MAX   = 64;
+constexpr u32 XRR_PEER_VAR_VALUE_MAX = 4096;
+constexpr u32 XRR_PEER_VAR_COUNT_MAX = 32;
+void xrr_handle_peer_var(XrrReader& rd, HSteamNetConnection sender);
+
 // Peer-side: mirror the local actor's rank/rep onto its alife server entity, which
 // the PDA ranking leaderboard reads (the peer never saves, so it'd stay stale).
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);
@@ -47,11 +106,17 @@ void xrr_sync_actor_se_progress(s32 rank, s32 rep);
 // and record it as a RUNTIME-ONLY PeerPlayerData::disguise_faction (never persisted).
 void xrr_handle_peer_disguise(XrrReader& rd, HSteamNetConnection sender);
 
-// Apply a bare disguise community (e.g. "dolg") onto an online proxy/dummy object,
+// Apply a bare disguise community (e.g. "dolg") onto an ONLINE proxy/dummy object,
 // the C++ equivalent of CScriptGameObject::SetCharacterCommunity("actor_<comm>").
-// Used on (re)spawn to re-assert a still-active disguise. No-op if the object isn't
-// online or isn't an inventory-owner entity.
+// Mid-session changes only (PEER_DISGUISE / faction change / expose) — no-op if the
+// object isn't online; for a freshly-spawned proxy use xrr_seed_cse_community below.
 void xrr_apply_disguise_community(u16 obj_id, pcstr bare_community);
+
+// Spawn-time counterpart for a proxy CSE that is NOT online yet: seed the community
+// (m_community_index + matching s_team) on the server entity before switch_online so
+// CharacterInfo().Init applies it natively during net_Spawn. A live-entity apply from
+// the spawn call stack always misses — the client CObject is created asynchronously.
+void xrr_seed_cse_community(CSE_Abstract* se, pcstr bare_community);
 
 // PEER_FACTION_CHANGE (host-side): a peer reported a permanent TRUE-faction change
 // (vanilla set_actor_true_community). Writes the PERSISTED PeerPlayerData::faction and,

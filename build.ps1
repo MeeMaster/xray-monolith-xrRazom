@@ -21,9 +21,21 @@
     Skip copying steam_api64.dll + steam_appid.txt to the install bins.
 
 .PARAMETER Zip
-    Also produce xrRazom-<Config>-<timestamp>.zip in the repo's parent folder,
+    Also produce xrRazom-<Config>-<commit>.zip in the repo's parent folder,
     containing the full deployable set (bin/ + gamedata/ + db/mods/). Runs
     alongside the regular deploy.
+
+.PARAMETER MCM
+    Also deploy the optional third-party "Mod Configuration Menu"
+    ("3rd party mods\MCM\gamedata") loose into each install. Off by default; when
+    omitted, MCM's scripts are pruned from the installs by the same keep-set rule
+    that prunes FDDA/UA leftovers, so the game comes up with no ui_mcm at all.
+    Requested but missing is a hard error, same as the other optional mods.
+    NOTE: MCM also ships ui_main_menu.script, and that is the copy xrRazom's
+    main-menu patch attaches to when MCM is present; without it the patch
+    attaches to the base game's copy instead. Both are supported — this switch is
+    how you choose which one a test run exercises. The -Zip artifact follows the
+    switch, except under -NoDeploy (release), where MCM is always staged.
 
 .PARAMETER FDDA
     Also pack the optional third-party "Food, Drug and Drinks Animations" cosmetic
@@ -41,8 +53,9 @@
 
 .PARAMETER ZipLabel
     Optional label for the -Zip artifact name: xrRazom-<Config>-<ZipLabel>.zip.
-    Defaults to a yyyyMMdd-HHmmss timestamp when omitted. CI passes the git tag
-    or the manually entered build name here.
+    Defaults to the short hash of the current HEAD commit when omitted (falling
+    back to a yyyyMMdd-HHmmss timestamp outside a git checkout). CI passes the
+    git tag or the manually entered build name here.
 
 .PARAMETER NoDeploy
     Release mode: skip every deploy to the local test installs (exes, Steam/GNS
@@ -67,6 +80,13 @@
     retunes movement/weapon-pos game-wide (changes the co-op config fingerprint, so
     deploy to both installs — which this does). Evaluation/cosmetic only.
 
+.PARAMETER Remote
+    Also deploy to the peer install on the second test machine over SMB
+    (\\192.168.88.210\d\Anomaly xrRazom Peer). It receives exactly what the local
+    peer receives: exes, Steam/GNS runtime, db/mods archives, loose gamedata +
+    scripts (with the same prune rule), OMF. An unreachable share is a hard error,
+    and the switch is rejected under -NoDeploy — there is nothing to deploy then.
+
 .EXAMPLE
     .\build.ps1
     .\build.ps1 -Config DX11
@@ -74,10 +94,18 @@
     .\build.ps1 -SkipBuild
     .\build.ps1 -SkipBuild -SkipGamedata -SkipSteamDeploy
     .\build.ps1 -Zip
+    .\build.ps1 -SkipBuild -MCM
     .\build.ps1 -FDDA
     .\build.ps1 -SkipBuild -FDDA -UA
     .\build.ps1 -SkipBuild -XrMPE
     .\build.ps1 -NoDeploy -Zip
+    .\build.ps1 -SkipBuild -Remote
+
+.NOTES
+    Machine-specific paths live in build.local.ps1 next to this script — see the
+    "Machine configuration" block below for the settable names. It is gitignored
+    and dot-sourced when present, so a checkout on a different box overrides only
+    the lines that differ instead of forking this script.
 #>
 param(
     [string] $Config          = "DX11-AVX",
@@ -87,24 +115,41 @@ param(
     [switch] $SkipSteamDeploy,
     [switch] $Force,
     [switch] $Zip,
+    [switch] $MCM,
     [switch] $FDDA,
     [switch] $UA,
     [switch] $XrMPE,
     [switch] $NoDeploy,
+    [switch] $Remote,
     [string] $ZipLabel = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
+# ── Machine configuration ────────────────────────────────────────────────────
+# Defaults describe the primary dev machine. build.local.ps1 (gitignored, next to
+# this script) is dot-sourced right after and overrides only what differs, so a
+# second machine costs one small file instead of a forked copy of this script.
+
+$HostRoot    = "D:\Games\Anomaly xrRazom"                # test install: host
+$PeerRoot    = "D:\Games\Anomaly xrRazom Peer"           # test install: peer 1
+$RemoteRoot  = "\\192.168.88.210\d\Anomaly xrRazom Peer" # -Remote: second machine, over SMB
+$MSBuildPath = ""                                        # pin an MSBuild.exe; empty = auto-discover
+
+$LocalConfig = Join-Path $PSScriptRoot "build.local.ps1"
+if (Test-Path -LiteralPath $LocalConfig) {
+    . $LocalConfig
+    Write-Host "Machine config: $LocalConfig" -ForegroundColor DarkGray
+}
+
 # ── Paths ────────────────────────────────────────────────────────────────────
 
 $Root      = $PSScriptRoot                             # xray-monolith-xrRazom/
 $Sln       = Join-Path $Root "src\engine.sln"
 $BuildOut  = Join-Path $Root "_build\_game\bin_dbg"
-$GameBin     = "D:\Games\Anomaly xrRazom\bin"
-$GameData    = "D:\Games\Anomaly xrRazom\gamedata"
-$GameScripts = Join-Path $GameData "scripts"
+$GameBin     = Join-Path $HostRoot "bin"
+$GameData    = Join-Path $HostRoot "gamedata"
 $SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
 $ThirdPartyMods = Join-Path $Root "3rd party mods"
@@ -114,33 +159,76 @@ $UaGamedata  = Join-Path $ThirdPartyMods "UA localization\gamedata"
 $XrmpeGamedata = Join-Path $ThirdPartyMods "xrMPE Animations (Anomaly-GAMMA VOL1.2)\gamedata"
 $XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
-$PeerBin     = "D:\Games\Anomaly xrRazom Peer\bin"
-$PeerData    = "D:\Games\Anomaly xrRazom Peer\gamedata"
-$PeerScripts = Join-Path $PeerData "scripts"
-$PeerDbOut   = "D:\Games\Anomaly xrRazom Peer\db\mods\00_modded_exes_gamedata.db0"
+$PeerBin     = Join-Path $PeerRoot "bin"
+$PeerData    = Join-Path $PeerRoot "gamedata"
 
 # db/mods folders (where packed mod archives land). Load order is alphabetical
 # and last-registered wins (LocatorAPI), so 10_/11_ sort after 00_modded_exes
 # and override base game data — same effect the loose deploy had.
-$GameMods    = "D:\Games\Anomaly xrRazom\db\mods"
-$PeerMods    = "D:\Games\Anomaly xrRazom Peer\db\mods"
+$GameMods    = Join-Path $HostRoot "db\mods"
+$PeerMods    = Join-Path $PeerRoot "db\mods"
+$EngineDbName = "00_modded_exes_gamedata.db0"
 $FddaDbName  = "10_fdda_gamedata.db0"
 $UaDbName    = "11_ua_localization_gamedata.db0"
 $XrmpeDbName = "12_xrmpe_anims_gamedata.db0"
 
-$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
-if (-not (Test-Path $MSBuild)) {
-    # VS full install path
-    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
-}
-if (-not (Test-Path $MSBuild)) {
-    # Any other VS edition (e.g. Enterprise on GitHub-hosted runners) via vswhere
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path $vswhere) {
-        $found = & $vswhere -latest -requires Microsoft.Component.MSBuild -find "MSBuild\**\Bin\MSBuild.exe" | Select-Object -First 1
-        if ($found) { $MSBuild = $found }
+$DeployBins  = @($GameBin,  $PeerBin)
+$DeployDatas = @($GameData, $PeerData)
+$DeployMods  = @($GameMods, $PeerMods)
+if (-not $NoDeploy) {
+    foreach ($p in @($HostRoot, $PeerRoot)) {
+        if (-not (Test-Path -LiteralPath $p)) {
+            throw "Test install not found: $p`nOverride HostRoot/PeerRoot in $LocalConfig if this machine differs."
+        }
     }
 }
+if ($Remote) {
+    if ($NoDeploy) { throw "-Remote is a deploy target; it cannot be combined with -NoDeploy." }
+    if (-not (Test-Path -LiteralPath $RemoteRoot)) { throw "-Remote requested but the share is unreachable: $RemoteRoot" }
+    $DeployBins  += (Join-Path $RemoteRoot "bin")
+    $DeployDatas += (Join-Path $RemoteRoot "gamedata")
+    $DeployMods  += (Join-Path $RemoteRoot "db\mods")
+}
+
+# Install name for progress lines. Remote targets are called out so a -Remote run
+# does not print two identically labelled peer deploys.
+function Get-InstallLabel([string]$path) {
+    $leaf = Split-Path $path -Parent | Split-Path -Leaf
+    if ($path.StartsWith("\\")) { return "remote $leaf" }
+    return $leaf
+}
+
+# vswhere is the only discovery that survives a non-default install path or a
+# different VS edition; it always sits under Program Files (x86) even when VS
+# itself does not. Fixed paths remain as a fallback for boxes without it.
+# amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
+# vcxproj evaluation on the primary dev machine (0xC0000005 at clr!+0x5b9f0,
+# survives reboot). Host bitness does not affect build output — the v143
+# toolchain is picked by the project, not the MSBuild process.
+function Resolve-MSBuild {
+    if ($MSBuildPath) {
+        if (-not (Test-Path -LiteralPath $MSBuildPath)) {
+            throw "MSBuildPath from $LocalConfig does not exist: $MSBuildPath"
+        }
+        return $MSBuildPath
+    }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($leaf in @("MSBuild\**\Bin\amd64\MSBuild.exe", "MSBuild\**\Bin\MSBuild.exe")) {
+            $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find $leaf)
+            if ($found.Count) { return $found[0] }
+        }
+    }
+    foreach ($p in @(
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe")) {
+        if (Test-Path $p) { return $p }
+    }
+    return ""
+}
+$MSBuild = Resolve-MSBuild
 
 # Config → exe name mapping
 $ExeMap = @{
@@ -180,7 +268,9 @@ function Build-Config([string]$cfg) {
 }
 
 if (-not $SkipBuild) {
-    if (-not (Test-Path $MSBuild)) { throw "MSBuild not found at: $MSBuild" }
+    if (-not $MSBuild) {
+        throw "MSBuild not found. Install VS 2022 Build Tools (workload VCTools + MSVC v143 + Windows11SDK.22621), or set MSBuildPath in $LocalConfig."
+    }
 
     if ($All) {
         foreach ($cfg in $AllConfigs) { Build-Config $cfg }
@@ -198,8 +288,7 @@ function Deploy-Exe([string]$cfg, [string]$binPath) {
     $exeName = $ExeMap[$cfg]
     $src  = Join-Path $BuildOut $exeName
     $dest = Join-Path $binPath  $exeName
-    $label = Split-Path $binPath -Parent | Split-Path -Leaf
-    Write-Host "  [$label] Deploying $exeName ..." -ForegroundColor Gray
+    Write-Host "  [$(Get-InstallLabel $binPath)] Deploying $exeName ..." -ForegroundColor Gray
     Copy-Item $src $dest -Force
 }
 
@@ -210,7 +299,7 @@ if ($NoDeploy) {
 Write-Host "`nDeploying to test environment ..." -ForegroundColor Cyan
 
 # Exes
-foreach ($binPath in @($GameBin, $PeerBin)) {
+foreach ($binPath in $DeployBins) {
     if ($All) {
         foreach ($cfg in $AllConfigs) { Deploy-Exe $cfg $binPath }
     } else {
@@ -231,7 +320,7 @@ if ($SkipSteamDeploy) {
     Write-Host "  Skipping Steamworks runtime deploy (-SkipSteamDeploy)" -ForegroundColor DarkYellow
 } else {
     Write-Host "  Deploying Steamworks + GNS runtime ..." -ForegroundColor Gray
-    foreach ($binPath in @($GameBin, $PeerBin)) {
+    foreach ($binPath in $DeployBins) {
         if (Test-Path $SteamApiSrc)   { Copy-Item $SteamApiSrc   $binPath -Force }
         if (Test-Path $SteamAppIdSrc) { Copy-Item $SteamAppIdSrc $binPath -Force }
         if (Test-Path $GnsDllSrc)     { Copy-Item $GnsDllSrc     $binPath -Force }
@@ -246,8 +335,8 @@ $Compressor   = Join-Path $Root "compressor"
 $CompStaging  = Join-Path $Compressor "gamedata"
 $CompressedDb = Join-Path $Compressor "gamedata.db0"
 $LocalDbDir   = Join-Path $Root "_build\_db"
-$DbOut        = if ($NoDeploy) { Join-Path $LocalDbDir "00_modded_exes_gamedata.db0" }
-                else           { "D:\Games\Anomaly xrRazom\db\mods\00_modded_exes_gamedata.db0" }
+$DbOut        = if ($NoDeploy) { Join-Path $LocalDbDir $EngineDbName }
+                else           { Join-Path $GameMods   $EngineDbName }
 
 if ($SkipGamedata) {
     Write-Host "  Skipping engine gamedata pack (-SkipGamedata)" -ForegroundColor DarkYellow
@@ -271,7 +360,14 @@ if ($SkipGamedata) {
     $dbOutDir = Split-Path $DbOut -Parent
     if (-not (Test-Path $dbOutDir)) { New-Item -Path $dbOutDir -ItemType Directory -Force | Out-Null }
     Move-Item $CompressedDb $DbOut -Force
-    if (-not $NoDeploy) { Copy-Item $DbOut $PeerDbOut -Force }
+    if (-not $NoDeploy) {
+        foreach ($mods in $DeployMods) {
+            $copy = Join-Path $mods $EngineDbName
+            if ($copy -eq $DbOut) { continue }            # host install: packed straight there
+            if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
+            Copy-Item $DbOut $copy -Force
+        }
+    }
     Remove-Item $CompStaging -Recurse -Force
 
     Write-Host "  -> $DbOut" -ForegroundColor Gray
@@ -279,13 +375,24 @@ if ($SkipGamedata) {
 
 # ── Deploy MCM + xrRazom scripts ─────────────────────────────────────────────
 
-function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
-    $label = Split-Path $gameData -Parent | Split-Path -Leaf
+function Deploy-Gamedata-To([string]$gameData) {
+    $label = Get-InstallLabel $gameData
+    $scriptsDir = Join-Path $gameData "scripts"
 
-    Write-Host "  [$label] Deploying MCM ..." -ForegroundColor Gray
-    Copy-Item (Join-Path $McmGamedata "*") $gameData -Recurse -Force
-    $mcmScripts = Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue
-    Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+    # Opt-in, like the other third-party mods. The empty script set keeps MCM out
+    # of the keep set below, so the prune loop removes what an earlier -MCM run
+    # deployed — including its ui_main_menu.script, which the main-menu patch
+    # attaches to when present.
+    $mcmScripts = @()
+    if ($MCM) {
+        if (-not (Test-Path $McmGamedata)) { throw "MCM requested but not found: $McmGamedata" }
+        Write-Host "  [$label] Deploying MCM ..." -ForegroundColor Gray
+        Copy-Item (Join-Path $McmGamedata "*") $gameData -Recurse -Force
+        $mcmScripts = @(Get-ChildItem (Join-Path $McmGamedata "scripts\*.script") -ErrorAction SilentlyContinue)
+        Write-Host "  [$label] MCM deployed ($($mcmScripts.Count) scripts + configs + textures)." -ForegroundColor Gray
+    } else {
+        Write-Host "  [$label] MCM not requested (-MCM); its scripts will be pruned." -ForegroundColor Gray
+    }
 
     $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"
     if (Test-Path $SrcConfigs) {
@@ -304,6 +411,7 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
     Write-Host "  [$label] Deploying xrRazom scripts ..." -ForegroundColor Gray
     $xrrScripts = Get-ChildItem (Join-Path $SrcScripts "*.script")
     if ($xrrScripts.Count -eq 0) { throw "No .script files found in $SrcScripts" }
+    if (-not (Test-Path $scriptsDir)) { New-Item -Path $scriptsDir -ItemType Directory -Force | Out-Null }
 
     $keep = @{}
     foreach ($f in $mcmScripts) { $keep[$f.Name] = $true }
@@ -328,8 +436,7 @@ function Deploy-Gamedata-To([string]$gameData, [string]$scriptsDir) {
 }
 
 if (-not $NoDeploy) {
-    Deploy-Gamedata-To $GameData $GameScripts
-    Deploy-Gamedata-To $PeerData $PeerScripts
+    foreach ($gd in $DeployDatas) { Deploy-Gamedata-To $gd }
 }
 
 # ── Pack optional third-party mods into db/mods ──────────────────────────────
@@ -358,7 +465,7 @@ function Pack-OptionalMod([string]$modName, [string]$modGamedata, [string]$dbFil
     $packed = Join-Path $Compressor "gamedata.db0"
     if (-not (Test-Path $packed)) { throw "xrCompress produced no .db0 for $modName" }
 
-    $dbTargets = if ($NoDeploy) { @($LocalDbDir) } else { @($GameMods, $PeerMods) }
+    $dbTargets = if ($NoDeploy) { @($LocalDbDir) } else { $DeployMods }
     foreach ($mods in $dbTargets) {
         if (-not (Test-Path $mods)) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
         Copy-Item $packed (Join-Path $mods $dbFileName) -Force
@@ -384,21 +491,27 @@ if ($SkipGamedata) {
 
 $OmfSrc = Join-Path $Root "xrRazom\gamedata\meshes\actors\modded_stalker_animations"
 if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
-    foreach ($gd in @($GameData, $PeerData)) {
+    foreach ($gd in $DeployDatas) {
         $OmfDst = Join-Path $gd "meshes\actors\modded_stalker_animations"
         if (-not (Test-Path $OmfDst)) {
             New-Item -Path $OmfDst -ItemType Directory -Force | Out-Null
         }
         Copy-Item (Join-Path $OmfSrc "*") $OmfDst -Force
-        $label = Split-Path $gd -Parent | Split-Path -Leaf
-        Write-Host "  [$label] OMF animations deployed." -ForegroundColor Gray
+        Write-Host "  [$(Get-InstallLabel $gd)] OMF animations deployed." -ForegroundColor Gray
     }
 }
 
 # ── Zip artifacts ────────────────────────────────────────────────────────────
 
 if ($Zip) {
-    $label    = if ($ZipLabel) { $ZipLabel } else { Get-Date -Format "yyyyMMdd-HHmmss" }
+    if ($ZipLabel) {
+        $label = $ZipLabel
+    } else {
+        $label = (& git -C $Root rev-parse --short HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or -not $label) {
+            $label = Get-Date -Format "yyyyMMdd-HHmmss"   # not a git checkout
+        }
+    }
     $cfgTag   = if ($All) { "all" } else { $Config }
     $zipName  = "xrRazom-$cfgTag-$label.zip"
     $zipDir   = if ($NoDeploy) { Join-Path $Root "_build" } else { Split-Path $Root -Parent }
@@ -442,8 +555,14 @@ if ($Zip) {
         }
     }
 
-    # MCM gamedata (scripts + configs + textures)
-    Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+    # MCM gamedata (scripts + configs + textures) — opt-in, but a release build
+    # always ships it, same rule as the third-party db0s above.
+    if ($MCM -or $NoDeploy) {
+        if (-not (Test-Path $McmGamedata)) { throw "MCM requested but not found: $McmGamedata" }
+        Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+    } else {
+        Write-Host "  MCM not requested (-MCM) - zip will ship without it." -ForegroundColor Yellow
+    }
 
     # xrRazom configs
     $SrcConfigs = Join-Path $Root "xrRazom\gamedata\configs"

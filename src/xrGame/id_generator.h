@@ -56,6 +56,15 @@ private:
 		return (l_tBlockID);
 	}
 
+	// xrRazom: IDs a block held at construction — tBlockSize everywhere except
+	// the tail block, which stops at tMaxValue. Used by the telemetry probes.
+	IC CHUNK_ID tfInitialCount(u32 tBlockID) const
+	{
+		const u32 l_tFirst = u32(tMinValue) + tBlockID * u32(tBlockSize);
+		const u32 l_tLast = l_tFirst + u32(tBlockSize) - 1;
+		return (CHUNK_ID(l_tLast <= u32(tMaxValue) ? u32(tBlockSize) : (u32(tMaxValue) - l_tFirst + 1)));
+	}
+
 	IC VALUE_ID tfGetFromBlock(SID_Block& l_tID_Block, VALUE_ID tValueID)
 	{
 		VERIFY(l_tID_Block.m_tCount);
@@ -102,6 +111,78 @@ public:
 		VERIFY(I != m_tppBlocks + m_tBlockCount);
 		return (tfGetFromBlock(*I, tValueID));
 	}
+
+	// ---- xrRazom (shared ID space) -------------------------------------------
+	// All additions below are const probes plus one extra tfGetID overload; the
+	// vanilla tfGetID above is untouched, so behaviour is unchanged unless a
+	// caller explicitly opts into the bounded overload.
+
+	// Non-destructive test: is tValueID still in its block's free-list?
+	// The generator otherwise offers no way to ask — a failed reservation is an
+	// R_ASSERT CTD inside tfGetFromBlock.
+	IC bool bIsFree(VALUE_ID tValueID) const
+	{
+		// Unsigned-wrap range test: covers tInvalidValueID and anything outside
+		// [tMinValue, tMaxValue] without an always-false signed comparison.
+		const u32 l_tRel = u32(tValueID) - u32(tMinValue);
+		if (l_tRel > (u32(tMaxValue) - u32(tMinValue)))
+			return (false);
+		const u32 l_tBlockID = l_tRel / u32(tBlockSize);
+		const SID_Block& l_tID_Block = m_tppBlocks[l_tBlockID];
+		const TYPE_ID l_tOffset = TYPE_ID(l_tRel % u32(tBlockSize));
+		const TYPE_ID* l_tpEnd = l_tID_Block.m_tpIDs + l_tID_Block.m_tCount;
+		return (std::find(l_tID_Block.m_tpIDs, l_tpEnd, l_tOffset) != l_tpEnd);
+	}
+
+	// Fresh allocation restricted to blocks [tBlockLo, tBlockHi). The
+	// requested-ID path stays unrestricted on purpose: reserving one concrete
+	// ID must keep working anywhere (save re-reserve, offline switch, and — the
+	// point of the exercise — a peer adopting a host ID from below the floor).
+	IC VALUE_ID tfGetID(VALUE_ID tValueID, u32 tBlockLo, u32 tBlockHi)
+	{
+		if (tInvalidValueID != tValueID)
+			return (tfGetFromBlock(m_tppBlocks[tfGetBlockByValue(tValueID)], tValueID));
+
+		R_ASSERT2((tBlockLo < tBlockHi) && (tBlockHi <= u32(m_tBlockCount)), "Invalid ID block window");
+		SID_Block* I = std::min_element(m_tppBlocks + tBlockLo, m_tppBlocks + tBlockHi);
+		R_ASSERT2(I->m_tCount, "Not enough IDs in the requested block window");
+		return (tfGetFromBlock(*I, tValueID));
+	}
+
+	IC u32 uBlockCount() const { return (u32(m_tBlockCount)); }
+	IC u32 uBlockSize() const { return (u32(tBlockSize)); }
+
+	// Telemetry: IDs currently taken in one block; 0 means entirely free.
+	// Free-block distribution analysis lives in xrRazom, not here — this is the
+	// only per-block primitive the engine header needs to expose.
+	IC u32 uBlockUsedCount(u32 tBlockID) const
+	{
+		VERIFY(tBlockID < m_tBlockCount);
+		return (u32(tfInitialCount(tBlockID)) - u32(m_tppBlocks[tBlockID].m_tCount));
+	}
+
+	// Telemetry: how many IDs are currently taken.
+	IC u32 uUsedCount() const
+	{
+		u32 l_tUsed = 0;
+		for (u32 j = 0; j < m_tBlockCount; ++j)
+			l_tUsed += uBlockUsedCount(j);
+		return (l_tUsed);
+	}
+
+	// Telemetry: 1 + index of the highest block holding at least one taken ID
+	// (0 when nothing is allocated). Fresh allocation walks low->high through
+	// untouched blocks, so this is the occupancy frontier the partition point
+	// has to clear. Saturates at m_tBlockCount once allocation has wrapped the
+	// range — past that point the free-block distribution is the useful metric.
+	IC u32 uUsedBlockTop() const
+	{
+		u32 j = m_tBlockCount;
+		while (j && !uBlockUsedCount(j - 1))
+			--j;
+		return (j);
+	}
+	// ---- end xrRazom ----------------------------------------------------------
 
 	IC void vfFreeID(VALUE_ID tValueID, TIME_ID tTimeID)
 	{

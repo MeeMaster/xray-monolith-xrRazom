@@ -1417,14 +1417,18 @@ void CScriptGameObject::buy_supplies(CScriptIniFile* ini_file, LPCSTR section)
 	if (xrr_is_mirror_npc(object().ID()))
 		return;
 
-	xrr_host_restock_snapshot(object().ID());
+	// xrRazom: scheduled BEFORE the call, not after. buy_supplies spawns the new
+	// stock synchronously, and those spawns hit the item-creation seam — which
+	// must see "a restock is in progress" to stay out of it (a fact stream over a
+	// wholesale replacement reopens ADOPT-OVER-RELEASED; TRADER_STOCK_RESP's set
+	// reconcile owns restocks). The deferred resync deadline is unaffected:
+	// Device.dwTimeGlobal does not advance inside the call.
+	xrr_host_restock_schedule(object().ID());
 
 	inventory_owner->buy_supplies(
 		*ini_file,
 		section
 	);
-
-	xrr_host_restock_schedule(object().ID());
 }
 
 void CScriptGameObject::buy_item_condition_factor(float factor)
@@ -2065,6 +2069,9 @@ u32 CScriptGameObject::GetSpatialType()
 
 void CScriptGameObject::DestroyObject()
 {
+	// xrRazom: peer-session ownership gate. Only this script binding is gated —
+	// CGameObject::DestroyObject keeps serving the engine's own auto-destroys.
+	if (xrr_peer_release_blocked(object().ID(), "destroy_object")) return;
 	object().DestroyObject();
 }
 

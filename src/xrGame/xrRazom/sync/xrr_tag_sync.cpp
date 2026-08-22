@@ -28,10 +28,6 @@ constexpr float MAX_TAG_RANGE = 400.0f;
 // Repeat-press debounce (reliable channel — don't let a key-bounce double-send).
 constexpr u32 PRESS_DEBOUNCE_MS = 300;
 
-// MCM: tag lifetime in seconds (0 = until replaced).  Written from Lua on the
-// main thread, read at place/apply time on the main thread — no atomics needed.
-int s_duration_sec = 60;
-
 xr_vector<XrrTag> s_tags;
 
 XrrTag* find_own(u64 owner)
@@ -137,23 +133,11 @@ void xrr_tag_keypress()
     CEntityAlive* alive = go ? smart_cast<CEntityAlive*>(go) : nullptr;
     if (alive && alive->g_Alive() && alive != actor && !xrr_is_player_dummy(alive->ID()))
     {
-        bool mapped = false;
-        if (mgr->is_host())
+        // On a peer only a live mirror is host-addressable; its id IS the host's
+        // (wave 5). A peer-local entity has no id the host would recognise.
+        if (mgr->is_host() || mgr->mirrors().is_mirror(alive->ID()))
         {
             host_id = alive->ID();
-            mapped  = true;
-        }
-        else
-        {
-            const u32 hid = mgr->mirrors().host_id(alive->ID());
-            if (hid != 0 && hid <= u32(u16(-1)))
-            {
-                host_id = u16(hid);
-                mapped  = true;
-            }
-        }
-        if (mapped)
-        {
             kind = 1;
             // Stalkers: red only when actually our enemy.  Everything that
             // isn't a stalker (mutants) is hostile by definition.
@@ -187,7 +171,8 @@ void xrr_tag_keypress()
     tag.hostile = hostile;
     tag.host_id = host_id;
     tag.pos     = pos;
-    const u16 duration = (s_duration_sec > 0) ? u16(s_duration_sec) : 0;
+    // The placer's lifetime governs every machine — it goes out on the wire.
+    const u16 duration = (g_xrr_tag_duration > 0) ? u16(g_xrr_tag_duration) : 0;
     tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
 
     apply_place(tag);
@@ -242,11 +227,6 @@ bool xrr_tag_apply_wire(XrrReader& rd)
         apply_place(tag);
     }
     return true;
-}
-
-void xrr_tags_set_duration(int sec)
-{
-    s_duration_sec = sec;
 }
 
 void xrr_tags_clear()

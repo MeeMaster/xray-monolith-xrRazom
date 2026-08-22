@@ -11,13 +11,18 @@
 #include "xrr_achievement_sync.h"
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
+#include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
+#include "xrr_pstor_essentials.h"
 #include "xrr_pda_sync.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "ai_space.h"
+#include "script_engine.h"    // xrr_task_is_local reads the Lua registry itself
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
 #include "alife_graph_registry.h"
@@ -34,9 +39,13 @@
 #include "ai/trader/ai_trader.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
+#include "../../CustomZone.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
 #include <cstring>
+
+// Registered in console_commands.cpp; see xrr_engine_bridge.h for what it does.
+int g_xrr_pstor_dump_dropped = 0;
 
 namespace XrrJoinSync
 {
@@ -55,19 +64,13 @@ void info_portions(HSteamNetConnection conn, u64 netid)
         alife->registry().get<CInfoPortionRegistry>().object(actor->ID);
     if (!portions || portions->empty()) return;
 
-    // Skip transient "ui_" UI-state portions (PDA/talk/inventory open flags) —
-    // never quest state, and carrying them to the joining peer would flip its
-    // fresh UI state. Same filter as the delta send paths (rpc_info_portion).
-    // Likewise honour the BlockInfoPortion list: host-local flags (e.g.
-    // barrier_defense_*) are coupled to host-only mdata state — leaking them
-    // through the join bulk steers vanilla scripts into nil-state derefs on
-    // the peer (tasks_defense MDATA fatal on join).
-    const XrrNetManager* mgr = XrrNetManager::get();
+    // Same filter as the delta send paths (rpc_info_portion): the join bulk is
+    // just a replay of every give the peer missed, so a name that must not
+    // cross the wire live must not cross it here either.
     xr_vector<const char*> names;
     names.reserve(portions->size());
     for (const auto& p : *portions)
-        if (!XrrNetManager::is_ui_state_info_portion(p.c_str()) &&
-            !(mgr && mgr->is_blocked_info_portion(p.c_str())))
+        if (!xrr::infofilter::is_local(p.c_str()))
             names.push_back(p.c_str());
     if (names.empty()) return;
 
@@ -90,6 +93,12 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
         return;
     // stack: pstor_table
 
+    // Ownership filter (§2/§4): only host-owned keys ship. The drop must stay
+    // diagnosable — count always, full key list under the cvar (§4.4).
+    const bool verbose = g_xrr_pstor_dump_dropped != 0;
+    u32 dropped = 0;
+    xr_string dropped_keys;
+
     JoinBulkChunker c(conn, XrrMsgType::JOIN_ACTOR_PSTOR);
     lua_pushnil(L);
     while (lua_next(L, -2) != 0)
@@ -100,12 +109,29 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
             const char* key = lua_tolstring(L, -2, &klen);
             int vt = lua_type(L, -1);
 
-            if (!pstor_strip_key(key, klen) &&
-                vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
+            if (vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
             {
-                c.next_entry();
-                pstor_write_lua_str(c.w, key, klen);
-                pstor_write_value(c.w, L, -1, 3);
+                if (XrrPstorEssentials::is_essential(key, klen) &&
+                    !XrrPstorEssentials::is_local_task_key(key, klen))
+                {
+                    c.next_entry();
+                    pstor_write_lua_str(c.w, key, klen);
+                    pstor_write_value(c.w, L, -1, 3);
+                }
+                else
+                {
+                    ++dropped;
+                    if (verbose)
+                    {
+                        if (dropped_keys.size() > 200)
+                        {
+                            Msg("[xrRazom] SyncJoinActorPstor dropped: %s", dropped_keys.c_str());
+                            dropped_keys.clear();
+                        }
+                        if (!dropped_keys.empty()) dropped_keys += ", ";
+                        dropped_keys += key;
+                    }
+                }
             }
         }
         lua_pop(L, 1);
@@ -114,12 +140,27 @@ void actor_pstor(HSteamNetConnection conn, u64 netid, lua_State* L)
     lua_pop(L, 1);  // pstor_table
 
     const u32 total = c.finish();
-    if (total == 0) return;
-    Msg("[xrRazom] SyncJoinActorPstor: %u entries (%u chunks) → peer %llu",
-        total, c.chunks(), netid);
+    Msg("[xrRazom] SyncJoinActorPstor: %u essentials (%u dropped by ownership filter) (%u chunks) → peer %llu",
+        total, dropped, c.chunks(), netid);
+    if (verbose && !dropped_keys.empty())
+        Msg("[xrRazom] SyncJoinActorPstor dropped: %s", dropped_keys.c_str());
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────────────────
+
+bool xrr_task_is_local(pcstr task_id)
+{
+    if (!task_id || !*task_id) return false;
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+
+    lua_getglobal(L, "xrr_local_tasks");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    lua_getfield(L, -1, task_id);
+    const bool is_local = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 2);
+    return is_local;
+}
 
 void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
@@ -175,7 +216,9 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
             // synchronously by the load itself, so it is correct from the first
             // frame. Repeat-timeout ghost entries (Lua record, no engine task)
             // are still skipped, matching the old .t semantics.
-            if (task_id && Level().GameTaskManager().HasGameTask(task_id, true))
+            // A task declared local never appears in a peer's journal at all.
+            if (task_id && !xrr_task_is_local(task_id)
+                && Level().GameTaskManager().HasGameTask(task_id, true))
             {
                 lua_getfield(L, -1, "task_giver_id");
                 u32 giver_id = lua_isnil(L, -1) ? 65535u
@@ -204,6 +247,23 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 c.w.w_u16(stage);
                 c.w.w_u32(anchor);
                 write_task_shadow_meta(c.w, anchor);
+
+                // Host-resolved task text — the peer's own title/descr functors
+                // read machine-local state and rebuild it wrong, or nil. Same
+                // field pair TASK_UPDATE carries (see rpc_get_task); a zero-
+                // length string means the host had none either.
+                lua_getfield(L, -1, "current_title");
+                size_t      t_len = 0;
+                const char* t_str = lua_tolstring(L, -1, &t_len);
+                pstor_write_lua_str(c.w, t_str ? t_str : "", t_str ? t_len : 0);
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "current_descr");
+                size_t      d_len = 0;
+                const char* d_str = lua_tolstring(L, -1, &d_len);
+                pstor_write_lua_str(c.w, d_str ? d_str : "", d_str ? d_len : 0);
+                lua_pop(L, 1);
+
                 Msg("[xrRazom] SyncJoinTasks: task=%.*s giver=%u stage=%u target=%u anchor=%u",
                     static_cast<int>(id_len), task_id, giver_id, stage, target_id, anchor);
             }
@@ -538,7 +598,7 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         total, c.chunks(), netid);
 }
 
-// ── Anomaly zones (zone layers + dynamic anomalies) ─────────────────────────
+// ── Anomaly zones (zone layers) ─────────────────────────────────────────────
 
 void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
@@ -549,27 +609,21 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     // Flat table layout:
     // [1]  = zone_layer_count
     // then per zone:  id (number), layer_num (number)
-    // then: dyn_count
-    // then per dyn:   name (string), section (string),
-    //                 x, y, z (number), lvid (number), gvid (number), enabled (number)
     int idx = 1;
 
     lua_rawgeti(L, -1, idx++);
     const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
     lua_pop(L, 1);
 
-    // Chunked emit. The message carries two sections — [zone_count][zones]
-    // [dyn_count][dyns] — and the receiver applies each entry independently,
-    // so we ship zone-only chunks ([n][zones][0]) followed by dyn-only chunks
-    // ([0][n][dyns]); every chunk is a complete, well-formed message.
+    // Chunked emit; the receiver applies each entry independently, so every
+    // chunk is a complete, well-formed message.
     XrrWriter w;
     u16 chunk_cnt = 0;
-    u32 zone_chunks = 0, dyn_chunks = 0;
+    u32 zone_chunks = 0;
 
     auto begin_zone_chunk = [&]() { w.buf.clear(); w.w_u16(0); chunk_cnt = 0; };
     auto flush_zone_chunk = [&]() {
         std::memcpy(w.buf.data(), &chunk_cnt, 2);
-        w.w_u16(0);   // dyn_count = 0 in zone-only chunks
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
         ++zone_chunks;
     };
@@ -597,51 +651,10 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
     if (chunk_cnt > 0)
         flush_zone_chunk();
 
-    lua_rawgeti(L, -1, idx++);
-    const u16 dyn_count = static_cast<u16>(lua_tointeger(L, -1));
-    lua_pop(L, 1);
-
-    auto begin_dyn_chunk = [&]() {
-        w.buf.clear();
-        w.w_u16(0);   // zone_count = 0 in dyn-only chunks
-        w.w_u16(0);   // dyn count placeholder
-        chunk_cnt = 0;
-    };
-    auto flush_dyn_chunk = [&]() {
-        std::memcpy(w.buf.data() + 2, &chunk_cnt, 2);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-        ++dyn_chunks;
-    };
-
-    begin_dyn_chunk();
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-        {
-            flush_dyn_chunk();
-            begin_dyn_chunk();
-        }
-
-        lua_rawgeti(L, -1, idx++);
-        const char* section = lua_tostring(L, -1);
-        w.w_str(section ? section : "");
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_f32(static_cast<float>(lua_tonumber(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u32(static_cast<u32>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u16(static_cast<u16>(lua_tointeger(L, -1))); lua_pop(L, 1);
-        lua_rawgeti(L, -1, idx++); w.w_u8(static_cast<u8>(lua_tointeger(L, -1)));   lua_pop(L, 1);
-        ++chunk_cnt;
-    }
-    if (chunk_cnt > 0)
-        flush_dyn_chunk();
-
     lua_pop(L, 1);  // result table
 
-    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks), %d dyn (%u chunks) -> peer %llu",
-        zone_count, zone_chunks, dyn_count, dyn_chunks, netid);
+    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks) -> peer %llu",
+        zone_count, zone_chunks, netid);
 }
 
 // ── Containers ───────────────────────────────────────────────────────────────
@@ -660,7 +673,7 @@ void containers(HSteamNetConnection conn, u64 netid)
         CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
         if (!box || box->m_items.empty()) continue;
 
-        xrr_send_container_contents(conn, box->ID());
+        xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
         ++count;
     }
     if (count > 0)
@@ -688,7 +701,9 @@ void traders(HSteamNetConnection conn, u64 netid)
             CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
             if (owner && !owner->inventory().m_all.empty())
             {
-                xrr_send_trader_stock(conn, trader->ID());
+                // Ruck scope: this is trader STOCK (registers the peer as a
+                // stock recipient for restock resyncs), not the join full-list.
+                xrr_send_container_snapshot(conn, XrrSnapKind::Npc, trader->ID());
                 ++count;
             }
         }
@@ -702,6 +717,10 @@ void traders(HSteamNetConnection conn, u64 netid)
 void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(static_cast<u32>(conn), netid);
+    // Player inventories ride the same channel — every held item of the host
+    // actor + the other avatars, as ITEM_SPAWN(parent) facts. The peer parks
+    // facts whose avatar mirror hasn't spawned yet and retries.
+    xrr_send_join_player_items(static_cast<u32>(conn), netid);
 }
 
 // ── Explosive props (barrel / fuelcan / gas balloon) ───────────────────────
@@ -709,13 +728,6 @@ void world_items(HSteamNetConnection conn, u64 netid)
 void explosives_auth(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_explosives_auth(conn, netid);
-}
-
-// ── World objects (non-item dynamic visuals) auth ──────────────────────────
-
-void world_objects_auth(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_objects_auth(conn, netid);
 }
 
 // ── Helicopters (host-only / warfare runtime spawns) ────────────────────────
@@ -730,6 +742,14 @@ void helis(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
+    xrr_send_join_released_statics(conn, netid);   // §3.3.5 (same phase slot)
+}
+
+// ── Dead-statics reconciliation ──────────────────────────────────────────────
+
+void static_live_set(HSteamNetConnection conn, u64 netid)
+{
+    xrr_send_static_live_set(conn, netid);
 }
 
 void physics_objects(HSteamNetConnection conn, u64 netid)
@@ -821,6 +841,40 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
     const u32 total = c.finish();
     if (total == 0) return;
     Msg("[xrRazom] SyncJoinTorridZones: %u zones (%u chunks) -> peer %llu",
+        total, c.chunks(), netid);
+}
+
+// ── Zone state (whole CCustomZone family, host-authoritative) ───────────────
+
+// Zones never switch offline (CSE_ALifeSpaceRestrictor::can_switch_offline is
+// false), so the level's online zone set is the whole set and this walk is a
+// complete snapshot. Deliberately wider than the anomaly family: a map-placed
+// static a mod has toggled arrives on the peer for free.
+void zone_states(HSteamNetConnection conn, u64 netid)
+{
+    if (!g_pGameLevel) return;
+
+    CObjectList& list = Level().Objects;
+    const u32 n = list.o_count();
+
+    JoinBulkChunker c(conn, XrrMsgType::ZONE_STATE);
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* obj = list.o_get_by_iterator(i);
+        if (!obj) continue;
+
+        CCustomZone* cz = smart_cast<CCustomZone*>(obj);
+        if (!cz) continue;
+
+        c.next_entry();
+        c.w.w_u16(static_cast<u16>(obj->ID()));
+        c.w.w_u8(static_cast<u8>(cz->ZoneState()));
+        c.w.w_u32(XrrZoneStateSync::section_crc(obj->cNameSect().c_str()));
+    }
+
+    const u32 total = c.finish();
+    if (total == 0) return;
+    Msg("[xrRazom][zonestate] join bulk: %u zones (%u chunks) -> peer %llu",
         total, c.chunks(), netid);
 }
 

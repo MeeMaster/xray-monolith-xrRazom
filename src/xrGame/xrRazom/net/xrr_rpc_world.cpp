@@ -12,6 +12,9 @@
 #include "game_news.h"
 #include "script_engine.h"
 #include "../sync/xrr_news_i18n.h"
+#include "../sync/xrr_zone_state_sync.h"
+#include "../sync/xrr_mcm_sync.h"
+#include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Deferred GAME_NEWS broadcast ─────────────────────────────────────────────
@@ -141,6 +144,37 @@ static void handle_interact(lua_State* L, XrrReader& rd)
         lua_pushboolean(L, state);
         xrr_lua_call_safe(L, "OnPlayerInteracted", 4);
     }
+}
+
+// WORLD_USE_INTENT — peer → host use-verb envelope, never relayed. The host
+// gate is defensive (routing is already peer→host only). Verb resolution — and
+// the fixture-online question — belongs to the Lua registry: see
+// xrr_use_intent.script and docs/plans/xrr_peer_use_intent_seam.md.
+static void handle_use_intent(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrStrView verb   = rd.r_str();
+    u32        obj_id = rd.r_u32();
+    u8         state  = rd.r_u8();
+    XrrStrView args   = rd.r_str();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom][use] intent reached a peer — dropped");
+        return;
+    }
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    Msg("[xrRazom][use] ← verb=%.*s obj=%u from=%llu",
+        (int)verb.len, verb.ptr, obj_id, netid);
+
+    lua_pushlstring(L, verb.ptr, verb.len);
+    lua_pushnumber(L, obj_id);
+    lua_pushnumber(L, state);
+    lua_pushlstring(L, args.ptr, args.len);
+    xrr_lua_push_u64_str(L, netid);
+    xrr_lua_call_safe(L, "OnWorldUseIntent", 5);
 }
 
 // Runtime door state — section-string apply, mirroring the join-time door path.
@@ -326,12 +360,14 @@ static void handle_world_effector(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnWorldEffector", 5);
 }
 
-static void handle_warfare_tip(lua_State* L, XrrReader& rd)
+static void handle_peer_screen_msg(lua_State* L, XrrReader& rd)
 {
-    XrrStrView text = rd.r_str();
+    const u8 kind = rd.r_u8();
+    XrrStrView arg = rd.r_str();
     if (!L) return;
-    lua_pushlstring(L, text.ptr, text.len);
-    xrr_lua_call_safe(L, "OnWarfareTip", 1);
+    lua_pushnumber(L, kind);
+    lua_pushlstring(L, arg.ptr, arg.len);
+    xrr_lua_call_safe(L, "OnPeerScreenMsg", 2);
 }
 
 static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
@@ -346,28 +382,6 @@ static void handle_anomaly_zones_sync(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, zone_id);
         lua_pushnumber(L, layer);
         xrr_lua_call_safe(L, "OnAnomalyZoneLayer", 2);
-    }
-
-    const u16 dyn_count = rd.r_u16();
-    for (u16 i = 0; i < dyn_count; ++i)
-    {
-        XrrStrView section = rd.r_str();
-        float x   = rd.r_f32();
-        float y   = rd.r_f32();
-        float z   = rd.r_f32();
-        u32   lvid = rd.r_u32();
-        u16   gvid = rd.r_u16();
-        u8    enabled = rd.r_u8();
-        if (!rd.good()) break;
-
-        lua_pushlstring(L, section.ptr, section.len);
-        lua_pushnumber(L, x);
-        lua_pushnumber(L, y);
-        lua_pushnumber(L, z);
-        lua_pushnumber(L, lvid);
-        lua_pushnumber(L, gvid);
-        lua_pushnumber(L, enabled);
-        xrr_lua_call_safe(L, "OnDynAnomaly", 7);
     }
 }
 
@@ -402,7 +416,7 @@ static void handle_pulse_anomaly(lua_State* L, XrrReader& rd, HSteamNetConnectio
 // ── Mines sync ───────────────────────────────────────────────────────────────
 
 // Peer → host: forward plant_bomb action. Host's Lua handler alife_creates the
-// _blow entity, registers it in txr_mines._mines, then broadcasts MINE_SYNC.
+// _blow entity and registers it in txr_mines._mines (trigger runs host-only).
 static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
 {
     XrrStrView section = rd.r_str();
@@ -422,19 +436,6 @@ static void handle_peer_mine_plant(lua_State* L, XrrReader& rd)
     lua_pushnumber(L, lvid);
     lua_pushnumber(L, gvid);
     xrr_lua_call_safe(L, "OnPeerMinePlant", 8);
-}
-
-// Host → peer: register a planted mine in peer's local txr_mines._mines table
-// so trigger logic (proximity/timer) runs locally on the peer side.
-static void handle_mine_sync(lua_State* L, XrrReader& rd)
-{
-    u32   server_id = rd.r_u32();
-    float exp_time  = rd.r_f32();
-    u8    mode      = rd.r_u8();
-    lua_pushnumber(L, server_id);
-    lua_pushnumber(L, exp_time);
-    lua_pushnumber(L, mode);
-    xrr_lua_call_safe(L, "OnMineSync", 3);
 }
 
 // Host → peer: end this peer's session. Reasons: 0 = host ended/quit,
@@ -487,6 +488,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
+    case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
@@ -496,11 +498,12 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
     case XrrMsgType::WORLD_HUD_TIMER:   handle_hud_timer(L, rd); return true;
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
-    case XrrMsgType::WARFARE_TIP:       handle_warfare_tip(L, rd); return true;
+    case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
+    case XrrMsgType::ZONE_STATE:         XrrZoneStateSync::handle(rd); return true;
+    case XrrMsgType::MCM_AUTHORITY:      XrrMcmSync::handle(L, rd); return true;
     case XrrMsgType::PULSE_ANOMALY:      handle_pulse_anomaly(L, rd, sender); return true;
     case XrrMsgType::PEER_MINE_PLANT:    handle_peer_mine_plant(L, rd); return true;
-    case XrrMsgType::MINE_SYNC:          handle_mine_sync(L, rd); return true;
     case XrrMsgType::SESSION_RESET:      handle_session_reset(L, rd); return true;
     default:
         return false;

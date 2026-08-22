@@ -28,6 +28,20 @@ enum AiFlagBit : u8
 static_assert(u8(FLAG_AIM) == u8(FLAG_RUN),     "FLAG_AIM and FLAG_RUN must share the same bit");
 static_assert(u8(FLAG_SAFE) == u8(FLAG_SPRINT),  "FLAG_SAFE and FLAG_SPRINT must share the same bit");
 
+// ── PLAYER_STATE mstate extension ────────────────────────────────────────────
+// The AI_FLAGS slice carries a trailing u32 for player proxies: the actor's
+// MovingState() bitfield. EMoveCommand only reaches 1<<14 (mcRLookout), so the
+// top half is ours. Wounded rides here rather than in the flags byte above
+// (whose 8 bits are all spoken for) — and it lands in exactly the word
+// g_SetAnimation already hands to xrr_wounded_full_body_clip.
+//
+// Wounded is STATE, not an event: as an absolute bit on the per-tick delta
+// stream it needs no join seed, no dedupe and no relay, and a receiver that
+// misses a tick is correct again on the next one. The WOUNDED_STATE edges are
+// cosmetic news only. Inert on the receiving actor: every engine consumer of
+// mstate tests a specific mcX bit.
+static const u32 XRR_MSTATE_WOUNDED = (1ul << 31);
+
 // Monster-only flags — set only by derive_flags_monster(),
 // read only in the !is_stalker branch of apply path.
 // Reuse stalker-only bits (safe: encode/decode paths are type-branched).

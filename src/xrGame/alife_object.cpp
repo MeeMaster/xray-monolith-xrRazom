@@ -11,6 +11,12 @@
 #include "alife_simulator.h"
 #include "xrServer_Objects_ALife_Items.h"
 
+// xrRazom: do NOT peer-guard this. Suppressing a level object's [spawn] content
+// removes children mid-allocation, shifting every later object's id relative to
+// the host and breaking id adoption (which assumes identical world-build
+// allocation on both machines). Contrast CSE_ALifeHumanAbstract::spawn_supplies,
+// which is safe to peer-guard because NPC loadouts are runtime mints, not part
+// of the world-build allocation sequence.
 void CSE_ALifeObject::spawn_supplies()
 {
 	spawn_supplies(*m_ini_string);

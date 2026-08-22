@@ -18,14 +18,54 @@
 
 // ── Container sync handlers ──────────────────────────────────────────────────
 
-static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+// CONTAINER_OPEN — "I am opening this container, send me its contents". One
+// message, three prep arms: box loot generation, corpse loot generation,
+// NPC_LOCK-gated trader stock. Every arm answers through the same emitter,
+// xrr_send_container_snapshot.
+static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u16 id   = rd.r_u16();
     const u8  kind = rd.r_u8();
+    const u32 id32 = rd.r_u32();
+    const u16 id   = static_cast<u16>(id32);
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    if (kind == 1)
+    if (kind == static_cast<u8>(XrrSnapKind::Npc))
+    {
+        // Former TRADER_STOCK arm. The interaction lock arbitrates access to
+        // this NPC — taken by the dialog, or by the trade open itself
+        // (xrr_trade_acquire_lock). Either way the peer holds it before asking
+        // for stock; a request without it is stale.
+        if (!xrr_npc_lock_is_held_by(id32, sender))
+        {
+            Msg("![xrRazom] container_open: peer does not hold lock for npc=%u", id32);
+            return;
+        }
+
+        // Refresh the trader's stock the way vanilla does for the host actor
+        // (trade_manager.update → buy_supplies, self-gated on resupply_time).
+        // Vanilla's only trigger is host-actor proximity / dialog, so a trader
+        // far from the host actor never restocked and its ruck held only the
+        // natural loadout ammo — the peer's trade window came up near-empty.
+        lua_pushnumber(L, id32);
+        xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
+
+        // If buy_supplies just spawned items they materialize in CInventory a
+        // few frames from now — park the response on the restock-diff tick so
+        // the peer's first stock is complete (the restock resync brings every
+        // other stock recipient up to date on its own tick).
+        if (xrr_host_restock_pending(id))
+        {
+            xrr_host_defer_stock_send(id, sender);
+            Msg("[xrRazom] container_open: npc=%u restocking, response deferred", id32);
+            return;
+        }
+
+        xrr_send_container_snapshot(sender, XrrSnapKind::Npc, id, XRR_SNAP_SOLICITED);
+        return;
+    }
+
+    if (kind == static_cast<u8>(XrrSnapKind::Corpse))
     {
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
@@ -38,7 +78,7 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
     // Box (kind==0): treasure is normally pre-generated when the box comes online
     // (eager box loot). Call xrr_ensure_box_loot anyway as an idempotent fallback
     // (no-op once generated). The treasure wire bit itself is derived inside
-    // xrr_send_container_contents; here caches-state only picks the send mode:
+    // xrr_send_container_snapshot; here caches-state only picks the send mode:
     // content treasures use a poll-send so a just-generated stash is never
     // serialized empty; empty boxes send immediately.
     auto call_box_predicate = [&](const char* fn_name) -> bool
@@ -70,89 +110,120 @@ static void handle_container_request(lua_State* L, XrrReader& rd, HSteamNetConne
                                    /*kind=*/0, /*poll=*/is_treasure);
 }
 
-// Peer receives container contents from host, in XRR_BULK_CHUNK_BYTES-bounded
-// chunks; wire_kind bit 0x08 marks the final chunk (see
-// xrr_send_container_contents). Both kind==0 (box) and kind==1 (corpse) are
-// handled entirely in C++.
-static void handle_container_contents(lua_State* L, XrrReader& rd)
+// Container intent ops (op consumed by the ITEM_INTENT dispatcher in
+// xrr_net_rpc.cpp): TAKE / PUT / DETACH_ADDON / UNLOAD — the former
+// CONTAINER_DELTA actions 0-3, payloads unchanged after the op byte.
+void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
-    if (!g_pGameLevel) return;
-
-    const u16 id         = rd.r_u16();
-    const u8  raw_kind   = rd.r_u8();
-    const u8  kind       = raw_kind & 0x01;
-    const bool is_treasure = (raw_kind & 0x02) != 0;
-    const bool solicited   = (raw_kind & 0x04) != 0;
-    const bool last_chunk  = (raw_kind & 0x08) != 0;
-    const u16 item_count = rd.r_u16();
-
-    Msg("[xrRazom] handle_container_contents: id=%u kind=%u items=%u solicited=%d last=%d",
-        id, kind, item_count, solicited ? 1 : 0, last_chunk ? 1 : 0);
-
-    const s32 total = xrr_container_contents_chunk(id, /*is_corpse=*/kind == 1,
-                                                   last_chunk, item_count, rd);
-    if (total < 0) return;   // more chunks pending — reconcile runs on the final one
-
-    // Don't latch an empty box as synced — a content treasure that arrived empty
-    // (lost a materialization race) must stay re-requestable on the next open.
-    // Corpses (kind==1) keep the original behavior.
-    if (solicited && (kind == 1 || total > 0))
-        xrr_mark_container_synced(id);
-
-    if (is_treasure && total > 0)
-    {
-        lua_pushnumber(L, id);
-        xrr_lua_call_safe(L, "xrr_on_treasure_box_received", 1);
-    }
-}
-
-static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
-{
-    const u8  action  = rd.r_u8();
     const u8  kind    = rd.r_u8();
     const u32 cont_id = rd.r_u32();
+
+    // DETACH_ADDON: peer → host request, never relayed. The host runs the
+    // vanilla detach; the result reaches every peer through the fact channel.
+    if (op == XRR_INTENT_DETACH_ADDON)
+    {
+        const u8 typ = rd.r_u8();
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) return;
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+            xrr_host_container_detach_addon(L, sender, kind, static_cast<u16>(cont_id), typ, snap);
+        return;
+    }
+
+    // UNLOAD: peer → host request, never relayed. The host runs the vanilla
+    // unload (ammo spawns into the container); the result reaches every peer
+    // through the fact channel.
+    if (op == XRR_INTENT_UNLOAD)
+    {
+        XrrItemSnapshot snap;
+        if (!snap.read(rd)) return;
+        auto* mgr = XrrNetManager::get();
+        if (mgr && mgr->is_host())
+            xrr_host_container_unload(sender, kind, static_cast<u16>(cont_id), snap);
+        return;
+    }
+
+    // DISASSEMBLE (4c): peer → host request, never relayed. The host runs the
+    // vanilla per-class disassembly; parts land in the container (vanilla
+    // gives them to the item's parent) and ride the creation facts.
+    if (op == XRR_INTENT_DISASSEMBLE)
+    {
+        const u16  item_id = rd.r_u16();
+        XrrStrView sec_sv  = rd.r_str();
+        XrrStrView tool_sv = rd.r_str();
+        if (!rd.good()) return;
+        char sec[128], tool[128];
+        xrr_copy_strview(sec, sec_sv);
+        xrr_copy_strview(tool, tool_sv);
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !mgr->is_host()) return;
+        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+        const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+        xrr_host_container_disassemble(L, sender, kind, static_cast<u16>(cont_id),
+                                       item_id, sec, tool,
+                                       hid ? static_cast<u16>(hid) : u16(-1));
+        return;
+    }
+
+    // TAKE/PUT are peer → host INTENTS only. The host answers with facts —
+    // for a routed TAKE (4b) that includes the SENDER, whose dest-self
+    // ITEM_MOVE is its only confirmation; a PUT stays report-style and its
+    // sender stays excluded.
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom] container intent op %u reached a peer — retired direction, dropped",
+            op);
+        return;
+    }
+
+    // A container move is a possession change, so it needs the avatar of the
+    // peer whose intent this is (u16(-1) = not materialised yet — a PUT still
+    // degrades inside the apply; a TAKE refuses).
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+    const u16 taker_avatar_id = hid ? static_cast<u16>(hid) : u16(-1);
+
+    if (op == XRR_INTENT_TAKE)
+    {
+        // 4b wire: frame-coalesced batch, id + section per item (§4.3) — the
+        // full snapshot is gone, the reader only ever used these two fields.
+        const u16 count = rd.r_u16();
+        xr_vector<std::pair<u16, xr_string>> items;
+        items.reserve(count);
+        for (u16 i = 0; i < count && rd.good(); ++i)
+        {
+            const u16   iid = rd.r_u16();
+            XrrStrView  sv  = rd.r_str();
+            char sec[128];
+            xrr_copy_strview(sec, sv);
+            items.emplace_back(iid, sec);
+        }
+        if (!rd.good() || items.empty()) return;
+        xrr_apply_container_take(kind, static_cast<u16>(cont_id), items,
+                                 taker_avatar_id, static_cast<u32>(sender));
+        return;   // refresh scheduled inside the apply
+    }
+
     XrrItemSnapshot snap;
     if (!snap.read(rd)) return;
 
-    // Host: re-broadcast to all other peers
-    auto* mgr = XrrNetManager::get();
-    if (mgr && mgr->is_host())
-    {
-        XrrWriter w;
-        w.w_u8(action);
-        w.w_u8(kind);
-        w.w_u32(cont_id);
-        snap.write(w);
-        mgr->send_rpc_all_except(sender, XrrMsgType::CONTAINER_DELTA, w.buf);
-    }
+    xrr_apply_container_put(kind, static_cast<u16>(cont_id), snap,
+                            taker_avatar_id, static_cast<u32>(sender));
 
-    // Translate host-side container ID to local ID on peer
-    u32 local_cont = cont_id;
-    if (mgr && !mgr->is_host())
-    {
-        if (kind == 1)
-        {
-            u16 cid = mgr->mirrors().client_id_including_dead(cont_id);
-            if (cid != u16(-1)) local_cont = cid;
-        }
-        else if (kind == 0)
-        {
-            u16 sid = XrrPdaSync::stash_local_id(cont_id);
-            if (sid != u16(-1)) local_cont = sid;
-        }
-    }
-
-    xrr_apply_container_delta(action, kind, static_cast<u16>(local_cont), snap);
-
-    xrr_schedule_container_refresh(static_cast<u16>(local_cont));
+    xrr_schedule_container_refresh(static_cast<u16>(cont_id));
 }
 
 // ── NPC lock handlers ────────────────────────────────────────────────────────
 
 // Host-authoritative test: may the peer behind `sender` open dialog with the
-// NPC identified by host id `npc_host_id`? The only genuine, host-position-
-// independent reason a peer cannot talk is that the NPC is dead or an enemy of
-// THAT peer (faction war or peer-attributed aggression).
+// NPC identified by host id `npc_host_id`? Alive + per-peer hostility are
+// checked in C++; the full vanilla usability rule (xr_meet `use` condlist:
+// squad leader only, wounded, combat, 3m range) is evaluated in Lua with the
+// peer's PROXY substituted for the actor, so actor-relative predicates like
+// dist_to_actor_le measure against where the peer actually stands.
 //
 // We deliberately do NOT consult CInventoryOwner::IsTalkEnabled(): xr_meet
 // drives that flag from the HOST actor's proximity (the default `use` condlist
@@ -160,14 +231,27 @@ static void handle_container_delta(lua_State* /*L*/, XrrReader& rd, HSteamNetCon
 // NPC reads talk-disabled whenever the host is more than a few metres away —
 // which is almost always the case when a *peer* is the one walking up. Using it
 // here wrongly refused nearly every peer-side conversation with idle friendlies.
-static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
+//
+// The usability half is a CONVERSATION rule, so it applies to XRR_LOCK_TALK
+// only: `use` is that same 3 m proximity condlist, and trading at range is the
+// point of the mods that open trade without a dialog. Alive and not-hostile
+// still gate both.
+static bool host_can_peer_interact(lua_State* L, u32 npc_host_id,
+                                   HSteamNetConnection sender, XrrLockPurpose purpose)
 {
     CObject* npc_obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
-    if (!npc_obj) return false;
+    if (!npc_obj)
+    {
+        Msg("[xrRazom] peer interact gate: npc %u not found", npc_host_id);
+        return false;
+    }
 
     CEntityAlive* npc_ea = smart_cast<CEntityAlive*>(npc_obj);
     if (!npc_ea || !npc_ea->g_Alive())
+    {
+        Msg("[xrRazom] peer interact gate: npc %u not alive", npc_host_id);
         return false;
+    }
 
     // Per-peer hostility: resolve the requesting peer's proxy stalker and test
     // the NPC's relation to it. CAI_Stalker::tfGetRelationType routes through
@@ -185,7 +269,30 @@ static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
             CObject*      proxy_obj = Level().Objects.net_Find(static_cast<u16>(proxy_hid));
             CEntityAlive* proxy_ea  = smart_cast<CEntityAlive*>(proxy_obj);
             if (proxy_ea && npc_ea->is_relation_enemy(proxy_ea))
+            {
+                Msg("[xrRazom] peer interact gate: npc %u enemy to proxy %u", npc_host_id, proxy_hid);
                 return false;
+            }
+
+            // Vanilla usability, proxy-as-actor (xrr_patch_meet.script).
+            // Missing function / eval error falls through to allow.
+            if (proxy_ea && L && purpose == XRR_LOCK_TALK)
+            {
+                lua_getglobal(L, "xrr_can_peer_talk");
+                if (lua_isfunction(L, -1))
+                {
+                    lua_pushnumber(L, npc_host_id);
+                    lua_pushnumber(L, proxy_hid);
+                    if (xrr_lua_pcall(L, 2, 1, "NpcLock: xrr_can_peer_talk()"))
+                    {
+                        const bool ok = lua_toboolean(L, -1) != 0;
+                        lua_pop(L, 1);
+                        if (!ok) return false;
+                    }
+                }
+                else
+                    lua_pop(L, 1);
+            }
         }
     }
 
@@ -197,8 +304,9 @@ static bool host_can_peer_talk(u32 npc_host_id, HSteamNetConnection sender)
 // pstor-based dialog preconditions — wounded_state (wound manager), victim_
 // surrender, arbitrary mod save_var flags — are blind there. Snapshotting the
 // host's pstor at grant time, before the peer builds its phrase list, covers
-// the whole class with one message and no per-tick traffic. Same serializer +
-// strip list as JOIN_ACTOR_PSTOR (xrr_join_sync.cpp::actor_pstor).
+// the whole class with one message and no per-tick traffic. Different owner
+// than JOIN_ACTOR_PSTOR (an NPC's pstor, not the actor's) — shares only the
+// serializer and pstor_strip_key, whose sole remaining caller this is.
 static void write_npc_pstor_blob(lua_State* L, u32 npc_host_id, XrrWriter& w)
 {
     const size_t count_off = w.buf.size();
@@ -245,17 +353,36 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
     // Host path: process the lock request.
     if (mgr->is_host())
     {
+        // What the peer wants the NPC for — the gate below differs. The
+        // host→peer broadcast at the tail carries no purpose byte, and never
+        // reaches this branch.
+        const auto purpose = static_cast<XrrLockPurpose>(rd.r_u8());
+
         // xrRazom: gate the grant on genuine talkability for THIS peer (see
-        // host_can_peer_talk). Without this gate the peer talk path is gateless:
-        // RunTalkDialog takes the request-sent branch before OfferTalk, and
-        // ResumeTalkDialog opens the window with no alive/relation check.
-        if (!host_can_peer_talk(npc_host_id, sender))
+        // host_can_peer_interact). Without this gate the peer talk path is
+        // gateless: RunTalkDialog takes the request-sent branch before OfferTalk,
+        // and ResumeTalkDialog opens the window with no alive/relation check.
+        if (!host_can_peer_interact(L, npc_host_id, sender, purpose))
         {
             XrrWriter wr;
             wr.w_u32(npc_host_id);
             wr.w_u8(2);  // 2 = refused: not talkable / hostile to this peer
             mgr->send_rpc_to_conn(sender, XrrMsgType::NPC_LOCK_RESULT, wr.buf);
             Msg("[xrRazom] handle_npc_lock HOST: talk REFUSED npc_host_id=%u (not talkable / hostile to peer)", npc_host_id);
+
+            // Vanilla answers a use-press on a non-talkable NPC with snd_on_use
+            // ("go talk to the leader"). A peer's press reaches the host only as
+            // this refused request, so fire the line here with the peer's proxy
+            // as the actor — sound replication carries it back. Nobody pressed
+            // use for a trade request, so it stays silent.
+            const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
+            const u32 proxy_hid = (netid != 0) ? mgr->player_dummy_host_id(netid) : 0;
+            if (proxy_hid != 0 && purpose == XRR_LOCK_TALK)
+            {
+                lua_pushnumber(L, npc_host_id);
+                lua_pushnumber(L, proxy_hid);
+                xrr_lua_call_safe(L, "xrr_on_peer_npc_talk_refused", 2);
+            }
             return;
         }
 
@@ -295,19 +422,20 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
             // A peer talking to this NPC counts as its "first meet" — vanilla
             // sets after_first_meet only via the host actor's own dialog use
             // (xr_meet.notify_on_use), so without this the xr_meet threat
-            // reaction ("lower your weapon") never clears for armed peers.
-            lua_pushnumber(L, npc_host_id);
-            xrr_lua_call_safe(L, "xrr_on_peer_npc_talk", 1);
+            // reaction ("lower your weapon") never clears for armed peers. A
+            // trade lock is not a meeting — the peer may be a level away.
+            if (purpose == XRR_LOCK_TALK)
+            {
+                lua_pushnumber(L, npc_host_id);
+                xrr_lua_call_safe(L, "xrr_on_peer_npc_talk", 1);
+            }
         }
         return;
     }
 
     // Peer path: received broadcast from host — another peer/host locked this NPC.
-    // Translate host_id to local_id and mark busy.
-    u16 local_id = static_cast<u16>(npc_host_id);
-    u16 cid = mgr->mirrors().client_id(npc_host_id);
-    if (cid != u16(-1))
-        local_id = cid;
+    // The mirror wears the host's id, so the id IS the local id.
+    const u16 local_id = static_cast<u16>(npc_host_id);
 
     xrr_npc_busy_add(local_id);
 
@@ -334,6 +462,18 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
     Msg("[xrRazom] handle_npc_lock_result PEER: npc_host_id=%u result=%s",
         npc_host_id, (result == 1) ? "GRANTED" : (result == 2) ? "REFUSED" : "BUSY");
 
+    // The pending entry can have moved on since the request. Acting on a stale
+    // grant would route by the CURRENT purpose — resuming a dialog the host has
+    // not granted, or soliciting the wrong trader stock. Hand it back instead.
+    if (npc_host_id != xrr_pending_npc_lock_host_id())
+    {
+        Msg("[xrRazom] handle_npc_lock_result: stale grant for npc=%u (we now want %u) — returning it",
+            npc_host_id, xrr_pending_npc_lock_host_id());
+        if (result == 1)
+            xrr_send_npc_unlock(npc_host_id);
+        return;
+    }
+
     if (result == 1)
     {
         // Install the NPC pstor snapshot appended to the grant (see
@@ -342,18 +482,14 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
         // (wounded_state, victim_surrender, mod save_var flags).
         if (rd.good())
         {
-            u16 lid = static_cast<u16>(npc_host_id);
-            u16 cid = mgr->mirrors().client_id(npc_host_id);
-            if (cid != u16(-1))
-                lid = cid;
+            const u16 lid = static_cast<u16>(npc_host_id);
 
-            const XrrPlayerManager* ids = mgr->get_player_manager();
             const u16 count = rd.r_u16();
             u16 applied = 0;
             for (u16 i = 0; rd.good() && i < count; ++i)
             {
                 XrrStrView key = rd.r_str();
-                pstor_read_value(rd, L, ids);              // pushes value
+                pstor_read_value(rd, L);                   // pushes value
                 lua_getglobal(L, "xrr_install_npc_pstor_var");
                 if (lua_isfunction(L, -1))
                 {
@@ -372,8 +508,14 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
                     applied, count, lid);
         }
 
-        // Lock granted — resume the pending dialog.
-        if (g_pGameLevel)
+        // Resume whatever asked for it: a dialog request reopens the talk
+        // window, a trade request has no dialog and picks the open back up.
+        if (xrr_pending_npc_lock_purpose() == XRR_LOCK_TRADE)
+        {
+            xrr_trade_lock_granted();
+            xrr_trade_open_after_lock(static_cast<u16>(npc_host_id));
+        }
+        else if (g_pGameLevel)
         {
             CActor* actor = smart_cast<CActor*>(Level().CurrentEntity());
             if (actor)
@@ -396,15 +538,9 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
     }
 }
 
-static void xrr_enable_npc_talk(u32 npc_host_id, XrrNetManager* mgr)
+static void xrr_enable_npc_talk(u32 npc_host_id)
 {
-    u16 local_id = static_cast<u16>(npc_host_id);
-    if (!mgr->is_host())
-    {
-        u16 cid = mgr->mirrors().client_id(npc_host_id);
-        if (cid != u16(-1))
-            local_id = cid;
-    }
+    const u16 local_id = static_cast<u16>(npc_host_id);
 
     xrr_npc_busy_remove(local_id);
 
@@ -430,7 +566,8 @@ void xrr_host_force_unlock_npc(u32 npc_host_id)
     if (!mgr || !mgr->is_host()) return;
 
     xrr_npc_lock_release(npc_host_id);
-    xrr_enable_npc_talk(npc_host_id, mgr);  // clears busy + EnableTalk/Trade on host copy
+    xrr_host_forget_trade_lock(static_cast<u16>(npc_host_id));
+    xrr_enable_npc_talk(npc_host_id);  // clears busy + EnableTalk/Trade on host copy
 
     // Tell every remaining peer to re-enable talk on its mirror of this NPC.
     xrr_send_npc_unlock(npc_host_id);  // host → send_rpc_all
@@ -446,7 +583,7 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     if (mgr->is_host())
     {
         xrr_npc_lock_release(npc_host_id);
-        xrr_enable_npc_talk(npc_host_id, mgr);
+        xrr_enable_npc_talk(npc_host_id);
 
         XrrWriter w;
         w.w_u32(npc_host_id);
@@ -454,89 +591,150 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     }
     else
     {
-        // Peer received broadcast — re-enable talk on local copy.
-        xrr_enable_npc_talk(npc_host_id, mgr);
+        // Peer received broadcast — re-enable talk locally, and let go of our
+        // own claim if this was it, or the NPC reads talkable while
+        // xrr_talk_peer_request still refuses every F-press on it.
+        xrr_enable_npc_talk(npc_host_id);
+        xrr_peer_forget_lock(npc_host_id);
     }
 }
 
 // ── Trader sync handlers ─────────────────────────────────────────────────────
 
-static void handle_trader_stock(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+// The avatar of the peer whose trade intent this is. A trade is a possession
+// change now, so the host needs somewhere to move its entity to — same resolve
+// xrr_handle_container_intent does for a container take. u16(-1) when the
+// peer's avatar has not materialised yet: the intent is still honoured, it
+// just degrades to destroy / spawn.
+static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
+{
+    if (!mgr || !mgr->is_host()) return u16(-1);
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+    return hid ? static_cast<u16>(hid) : u16(-1);
+}
+
+// Trader intent ops BUY / SELL (op consumed by the ITEM_INTENT dispatcher) —
+// the former TRADER_BUY / TRADER_SELL, payloads unchanged after the op byte.
+// PeerDb tracking: trader transactions fire CActor::OnItemTake on the peer, so
+// xrr_on_actor_item_take emits ITEM_INTENT ADD with full state. No direct
+// PeerDb call here — the section-keyed on_trader_buy/sell were retired with
+// the delta-arch rewire.
+void xrr_handle_trader_intent(u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
     u32 npc_host_id = rd.r_u32();
+    XrrItemSnapshot snap;
+    if (!snap.read(rd)) return;
+
+    const u16 avatar = sender_avatar_id(XrrNetManager::get(), sender);
+    if (op == XRR_INTENT_BUY)
+        xrr_host_process_buy(npc_host_id, snap, sender, avatar);
+    else
+        xrr_host_process_sell(npc_host_id, snap, sender, avatar);
+}
+
+// ── MUTANT_LOOT — host-authoritative mutant-corpse loot ──────────────────────
+// Wire spec in xrr_net_rpc.h. Host logic lives in Lua (xrr_net_server.script:
+// OnMutantLootRequest/OnMutantLootClose — it drives vanilla ui_mutant_loot
+// state); peer logic in xrr_net_client/xrr_patch_client. This handler only
+// marshals ids (host↔local mapping, same policy as container sync) and the
+// pstor loot-table blob.
+static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u8 sub = rd.r_u8();
     auto* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
+    if (!mgr) return;
 
-    if (!xrr_npc_lock_is_held_by(npc_host_id, sender))
+    switch (sub)
     {
-        Msg("![xrRazom] handle_trader_stock: peer does not hold lock for npc=%u", npc_host_id);
+    case XRR_MLOOT_REQUEST:   // host: take lock + roll, reply STATE to sender
+    {
+        if (!mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u64 netid   = mgr->get_player_manager()->netid_by_conn(sender);
+
+        lua_getglobal(L, "OnMutantLootRequest");
+        if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+        lua_pushnumber(L, host_id);
+        xrr_lua_push_u64_str(L, netid);
+        if (lua_pcall(L, 2, 2, 0) != 0)
+        {
+            Msg("[xrRazom] Lua error in OnMutantLootRequest: %s", lua_tostring(L, -1));
+            lua_pop(L, 1);
+            return;
+        }
+        // stack: verdict (number), loot table (or nil)
+        const u8 verdict = static_cast<u8>(lua_tonumber(L, -2));
+        XrrWriter w;
+        w.w_u8(XRR_MLOOT_STATE);
+        w.w_u16(host_id);
+        w.w_u8(verdict);
+        if (verdict == 0)
+            pstor_write_value(w, L, -1, 3);
+        lua_pop(L, 2);
+        mgr->send_rpc_to_conn(sender, XrrMsgType::MUTANT_LOOT, w.buf);
         return;
     }
-
-    // Refresh the trader's stock the way vanilla does for the host actor
-    // (trade_manager.update → buy_supplies, self-gated on resupply_time).
-    // Vanilla's only trigger is host-actor proximity / dialog, so a trader far
-    // from the host actor never restocked and its ruck held only the natural
-    // loadout ammo — the peer's trade window came up near-empty.
-    lua_pushnumber(L, npc_host_id);
-    xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
-
-    // If buy_supplies just spawned items they materialize in CInventory a few
-    // frames from now — park the response on the restock-diff tick so the
-    // peer's first stock is complete (the diff excludes this peer; everyone
-    // else still gets TRADER_DELTA).
-    if (xrr_host_restock_pending(static_cast<u16>(npc_host_id)))
+    case XRR_MLOOT_STATE:     // peer: verdict + table for our pending open
     {
-        xrr_host_defer_stock_send(static_cast<u16>(npc_host_id), sender);
-        Msg("[xrRazom] handle_trader_stock: npc=%u restocking, response deferred", npc_host_id);
+        if (mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  verdict = rd.r_u8();
+        if (!mgr->mirrors().is_mirror_or_corpse(host_id))
+        {
+            Msg("![xrRazom] MUTANT_LOOT state: no local mirror for host_id=%u", host_id);
+            return;
+        }
+        lua_pushnumber(L, host_id);
+        lua_pushnumber(L, verdict);
+        int nargs = 2;
+        if (verdict == 0)
+        {
+            pstor_read_value(rd, L);
+            ++nargs;
+        }
+        xrr_lua_call_safe(L, "OnMutantLootState", nargs);
         return;
     }
-
-    xrr_send_trader_stock(sender, npc_host_id);
+    case XRR_MLOOT_CLOSE:     // host: write remaining table back, release lock
+    {
+        if (!mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  more    = rd.r_u8();
+        const u64 netid   = mgr->get_player_manager()->netid_by_conn(sender);
+        lua_pushnumber(L, host_id);
+        lua_pushboolean(L, more != 0);
+        pstor_read_value(rd, L);   // remaining loot table (or nil)
+        xrr_lua_push_u64_str(L, netid);
+        xrr_lua_call_safe(L, "OnMutantLootClose", 4);
+        return;
+    }
+    case XRR_MLOOT_LOOTED:    // peer: mirror the host's looted-flag edge
+    {
+        if (mgr->is_host()) return;
+        const u16 host_id = rd.r_u16();
+        const u8  looted  = rd.r_u8();
+        if (!mgr->mirrors().is_mirror_or_corpse(host_id)) return;   // not mirrored here (e.g. released)
+        lua_pushnumber(L, host_id);
+        lua_pushboolean(L, looted != 0);
+        xrr_lua_call_safe(L, "OnMutantLootedEdge", 2);
+        return;
+    }
+    default:
+        Msg("![xrRazom] MUTANT_LOOT: unknown sub-action %u", sub);
+        return;
+    }
 }
 
-static void handle_trader_stock_resp(lua_State* /*L*/, XrrReader& rd)
+// NPC_FLAGS — host-computed per-NPC capability edge (talkable / trader).
+// Peer stores the byte; xrr_npc_talk_allowed and xrr_npc_is_trader read it.
+static void handle_npc_flags(XrrReader& rd)
 {
-    // Chunked: consume the pending-UI flag only once the FINAL chunk has been
-    // reconciled (xrr_receive_trader_stock returns true) — clearing it on the
-    // first chunk would lose the trade-window open.
-    if (xrr_receive_trader_stock(rd, xrr_trade_is_stock_pending()))
-        xrr_trade_set_stock_pending(false);
-}
-
-static void handle_trader_buy(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
-{
-    u32 npc_host_id = rd.r_u32();
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-
-    // PeerDb tracking: trader transactions fire CActor::OnItemTake on the peer,
-    // so xrr_on_actor_item_take emits INV_ITEM_OP ADD with full state.  No
-    // direct PeerDb call here — the section-keyed on_trader_buy/sell were
-    // retired with the delta-arch rewire.
-    xrr_host_process_buy(npc_host_id, snap, sender);
-}
-
-static void handle_trader_sell(lua_State* /*L*/, XrrReader& rd, HSteamNetConnection sender)
-{
-    u32 npc_host_id = rd.r_u32();
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-
-    // PeerDb tracking: see handle_trader_buy comment above.
-    xrr_host_process_sell(npc_host_id, snap, sender);
-}
-
-static void handle_trader_delta(lua_State* /*L*/, XrrReader& rd)
-{
-    u32 npc_host_id = rd.r_u32();
-    u8  action      = rd.r_u8();
-    XrrItemSnapshot snap;
-    if (!snap.read(rd)) return;
-    u32 new_money   = rd.r_u32();
-    if (!rd.good()) return;
-
-    xrr_apply_trader_delta(npc_host_id, action, snap, new_money);
+    const u32 npc_host_id = rd.r_u32();
+    const u8  flags       = rd.r_u8();
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+    xrr_npc_flags_apply(static_cast<u16>(npc_host_id), flags);
 }
 
 // ── Dispatcher ───────────────────────────────────────────────────────────────
@@ -546,17 +744,17 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
 {
     switch (type)
     {
-    case XrrMsgType::CONTAINER_REQUEST:  handle_container_request(L, rd, sender); return true;
-    case XrrMsgType::CONTAINER_CONTENTS: handle_container_contents(L, rd); return true;
-    case XrrMsgType::CONTAINER_DELTA:    handle_container_delta(L, rd, sender); return true;
-    case XrrMsgType::NPC_LOCK:           handle_npc_lock(L, rd, sender); return true;
-    case XrrMsgType::NPC_LOCK_RESULT:    handle_npc_lock_result(L, rd); return true;
-    case XrrMsgType::NPC_UNLOCK:         handle_npc_unlock(L, rd, sender); return true;
-    case XrrMsgType::TRADER_STOCK:       handle_trader_stock(L, rd, sender); return true;
-    case XrrMsgType::TRADER_STOCK_RESP:  handle_trader_stock_resp(L, rd); return true;
-    case XrrMsgType::TRADER_BUY:         handle_trader_buy(L, rd, sender); return true;
-    case XrrMsgType::TRADER_SELL:        handle_trader_sell(L, rd, sender); return true;
-    case XrrMsgType::TRADER_DELTA:       handle_trader_delta(L, rd); return true;
+    case XrrMsgType::MUTANT_LOOT:         handle_mutant_loot(L, rd, sender); return true;
+    case XrrMsgType::CONTAINER_OPEN:      handle_container_open(L, rd, sender); return true;
+    case XrrMsgType::CONTAINER_SNAPSHOT:  xrr_receive_container_snapshot(L, rd); return true;
+    case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
+    case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
+    case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
+    case XrrMsgType::NPC_FLAGS:           handle_npc_flags(rd); return true;
+    // TRADER_DELTA: unused — trade facts ride ITEM_MOVE + the stock bulk; a
+    // copy can only arrive from a pre-refactor host, and the handshake rejects
+    // those on protocol mismatch. TRADER_STOCK/_RESP + CONTAINER_REQUEST/
+    // _CONTENTS folded into CONTAINER_OPEN / CONTAINER_SNAPSHOT above.
     default: return false;
     }
 }

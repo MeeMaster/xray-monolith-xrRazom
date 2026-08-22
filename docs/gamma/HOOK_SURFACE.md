@@ -62,7 +62,16 @@ to hit target drift:
 
 - `xrr_patch_workshop.script` → `item_cooking.UICook.OnCook`, `item_repair.UIRepair.OnRepair`,
   `ui_workshop.UIWorkshopCraft.Craft`, `ui_workshop.UIWorkshopRepair.Repair`
-- `xrr_patch_client.script` → `item_parts.evaluate_parts`, `item_parts.func_disassembly`,
+  (it does **not** wrap `item_parts.set_parts_con`: that write is observed through the
+  `se_save_var` wrap below, which every `set_parts_con` call goes through)
+- `xrr_patch_se_store.script` → **`_G.se_save_var`** — both roles, the runtime voice for the
+  Lua per-object store; C++ classifies each write into the channel owning the entity class
+  (`docs/plans/xrr_parts_ownership.md`). Wraps the global, so a mod that *replaces*
+  `se_save_var` after us silently removes the voice.
+- `xrr_patch_client.script` → `item_parts.evaluate_parts` (peer-side ownership gate: evaluate only
+  actor-parented items; host-owned tables arrive over the wire — mods that *replace*
+  `evaluate_parts`, e.g. Anti Savecum / Loot Stabilizer, are why the original is captured in
+  `apply()` rather than at file scope), `item_parts.func_disassembly`,
   `trade_manager.update`, `itms_manager.new_game_equippment`
 - `xrr_patch_currency.script` → `inventory_upgrades.prereq_functor_a` / `question_repair_item`,
   `utils_ui.UICellItem.Check_TradeMode`, `ui_inventory.UIInventory`, `ui_companion_inv`,

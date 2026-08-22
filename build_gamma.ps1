@@ -24,14 +24,17 @@
       script self-heals it (it also restores original exes + loose companion files;
       re-running heals those too).
 
-    PEER = a flattened install at D:\Games\Anomaly GAMMA Peer, launched under
-    Sandboxie WITHOUT MO2 (usvfs crashes when hooked inside Sandboxie — MO2 #588).
-    The flatten materializes the USVFS merge once: for every gamedata relpath the
-    highest-priority enabled mod's copy wins (mods shadow the loose base gamedata,
-    MO2 overwrite\ shadows everything). Files are NTFS hardlinks (same volume), so
-    the ~130 GB mod set costs only filesystem metadata. A wrong/stale flatten cannot
-    silently desync a session: the HELLO config fingerprint (CRC32 over merged
-    pSettings) hard-rejects the peer at join.
+    PEER = a flattened install at D:\Games\Anomaly GAMMA Peer, launched directly
+    WITHOUT MO2 (a second full GAMMA does not fit on disk, and one MO2 instance
+    cannot drive two game processes). The flatten materializes the USVFS merge
+    once: for every gamedata relpath the highest-priority enabled mod's copy wins
+    (mods shadow the loose base gamedata, MO2 overwrite\ shadows everything).
+    Files are NTFS hardlinks (same volume), so the ~130 GB mod set costs only
+    filesystem metadata; appdata is a real copy because the peer writes there
+    (logs, saves, user.ltx) and a hardlink would write through into the host
+    install. A wrong/stale flatten cannot silently desync a session: the HELLO
+    config fingerprint (CRC32 over merged pSettings) hard-rejects the peer at
+    join.
 
     User always triggers the build manually — this script's build stage mirrors
     build.ps1 and is skipped with -SkipBuild for script-only changes.
@@ -84,12 +87,27 @@
 .PARAMETER ProfileName
     MO2 profile whose modlist drives registration + flatten. Default: G.A.M.M.A
 
+.PARAMETER Remote
+    Also run the host deploy against the GAMMA install on the second test machine
+    over SMB (MO2 \\192.168.88.210\d\GAMMA, gamePath \\192.168.88.210\d\Anomaly):
+    exes + runtime DLLs, loose companion gamedata, the co-op MO2 mod (+ UA/xrMPE
+    when switched), and the same idempotent modlist registration. Missing remote
+    paths are a hard error. The peer flatten stays local — the remote machine
+    launches its own GAMMA through its own MO2.
+
 .EXAMPLE
     .\build_gamma.ps1                       # full: build + host deploy + full peer flatten
     .\build_gamma.ps1 -SkipBuild            # deploy + full peer flatten
     .\build_gamma.ps1 -SkipBuild -SkipFlatten     # script-only iteration (fast)
     .\build_gamma.ps1 -SkipBuild -UA        # + Ukrainian localization mod
+    .\build_gamma.ps1 -SkipBuild -SkipFlatten -Remote   # + second machine
     .\build_gamma.ps1 -Zip -ZipLabel v0.9   # release artifact
+
+.NOTES
+    Machine-specific paths live in build.local.ps1 next to this script — the same
+    file build.ps1 reads, see the "Machine configuration" block below for the
+    settable names. It is gitignored and dot-sourced when present, so a checkout
+    on a different box overrides only the lines that differ.
 #>
 param(
     [string] $Config = "DX11-AVX",
@@ -101,12 +119,32 @@ param(
     [switch] $UA,
     [switch] $XrMPE,
     [switch] $Zip,
+    [switch] $Remote,
     [string] $ZipLabel = "",
     [string] $ProfileName = "G.A.M.M.A"
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# ── Machine configuration ────────────────────────────────────────────────────
+# Defaults describe the primary dev machine. build.local.ps1 (gitignored, next to
+# this script — shared with build.ps1) is dot-sourced right after and overrides
+# only what differs, so a second machine costs one small file instead of a forked
+# copy of this script.
+
+$GammaRoot       = "D:\GAMMA"                     # MO2 root
+$GameRoot        = "D:\Anomaly"                   # MO2 gamePath (matches ModOrganizer.ini)
+$GammaPeerRoot   = "D:\Games\Anomaly GAMMA Peer"  # peer launches from here, no MO2
+$RemoteGammaRoot = "\\192.168.88.210\d\GAMMA"     # -Remote: second machine, over SMB
+$RemoteGameRoot  = "\\192.168.88.210\d\Anomaly"
+$MSBuildPath     = ""                             # pin an MSBuild.exe; empty = auto-discover
+
+$LocalConfig = Join-Path $PSScriptRoot "build.local.ps1"
+if (Test-Path -LiteralPath $LocalConfig) {
+    . $LocalConfig
+    Write-Host "Machine config: $LocalConfig" -ForegroundColor DarkGray
+}
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 
@@ -120,8 +158,6 @@ $ThirdPartyMods = Join-Path $Root "3rd party mods"
 $UaGamedata     = Join-Path $ThirdPartyMods "UA localization\gamedata"
 $XrmpeGamedata  = Join-Path $ThirdPartyMods "xrMPE Animations (Anomaly-GAMMA VOL1.2)\gamedata"
 
-$GammaRoot  = "D:\GAMMA"                               # MO2 root
-$GameRoot   = "D:\Anomaly"                             # MO2 gamePath (checked against ModOrganizer.ini)
 $GameBin    = Join-Path $GameRoot "bin"
 $GameGd     = Join-Path $GameRoot "gamedata"
 $ModsDir    = Join-Path $GammaRoot "mods"
@@ -130,16 +166,40 @@ $Modlist    = Join-Path $GammaRoot "profiles\$ProfileName\modlist.txt"
 $CoopModName  = "xrRazom Co-op"
 $UaModName    = "xrRazom UA Localization"
 $XrmpeModName = "xrRazom xrMPE Animations"
-$CoopModGd    = Join-Path (Join-Path $ModsDir $CoopModName) "gamedata"
 # Pre-2026-07-19 layout shipped the companion as its own MO2 mod; now it goes loose.
 $ObsoleteExesModName = "xrRazom Modded Exes Gamedata"
 
-$PeerRoot   = "D:\Games\Anomaly GAMMA Peer"            # Sandboxie launches from here, no MO2
-
-$MSBuild = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
-if (-not (Test-Path $MSBuild)) {
-    $MSBuild = "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe"
+# vswhere is the only discovery that survives a non-default install path or a
+# different VS edition; it always sits under Program Files (x86) even when VS
+# itself does not. Fixed paths remain as a fallback for boxes without it.
+# amd64 MSBuild preferred: the 32-bit host's clr.dll (4.8.9337.0) AVs on any
+# vcxproj evaluation on the primary dev machine (0xC0000005 at clr!+0x5b9f0,
+# survives reboot). Host bitness does not affect build output — the v143
+# toolchain is picked by the project, not the MSBuild process.
+function Resolve-MSBuild {
+    if ($MSBuildPath) {
+        if (-not (Test-Path -LiteralPath $MSBuildPath)) {
+            throw "MSBuildPath from $LocalConfig does not exist: $MSBuildPath"
+        }
+        return $MSBuildPath
+    }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($leaf in @("MSBuild\**\Bin\amd64\MSBuild.exe", "MSBuild\**\Bin\MSBuild.exe")) {
+            $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find $leaf)
+            if ($found.Count) { return $found[0] }
+        }
+    }
+    foreach ($p in @(
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe",
+        "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe",
+        "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe")) {
+        if (Test-Path $p) { return $p }
+    }
+    return ""
 }
+$MSBuild = Resolve-MSBuild
 
 $ExeMap = @{
     "DX8"          = "AnomalyDX8.exe"
@@ -164,6 +224,32 @@ Add-Type -Namespace Win32 -Name Hardlink -MemberDefinition @'
 public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 '@
 
+# MCM's option cache, shipped by GAMMA as a mod but rewritten by the game at
+# runtime - the one gamedata file the peer must own outright.
+$McmStore = "configs\axr_options.ltx"
+
+# Point the peer's co-op nickname at $nick. Latin-1 round-trips every byte
+# unchanged, so the rest of the file survives whatever encoding it really is.
+# The store is appdata\user.ltx, written by cfg_save as bare "<cvar> <value>"
+# lines; a missing line just means the compiled default, which is the normal
+# state on a peer that has never opened Options.
+function Set-PeerNickname([string]$store, [string]$nick) {
+    if (-not (Test-Path -LiteralPath $store)) { return }
+    $enc = [Text.Encoding]::GetEncoding(28591)
+    $txt = [IO.File]::ReadAllText($store, $enc)
+    # [^\r\n] rather than .*$ - in multiline mode $ sits before the \n, so .*
+    # would swallow the \r and silently rewrite that one line's ending.
+    $rx = '(?m)^(xrr_player_name[ \t]+)[^\r\n]*'
+    if ([regex]::IsMatch($txt, $rx)) {
+        $new = [regex]::Replace($txt, $rx, ('${1}' + $nick))
+    } else {
+        if ($txt -and -not $txt.EndsWith("`n")) { $txt += "`r`n" }
+        $new = $txt + "xrr_player_name $nick`r`n"
+    }
+    if ($new -ne $txt) { [IO.File]::WriteAllText($store, $new, $enc) }
+    Write-Host "  peer nickname set to `"$nick`"" -ForegroundColor Gray
+}
+
 function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string]$what) {
     & robocopy $src $dst @extraArgs /NJH /NJS /NDL /NFL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($what): exit $LASTEXITCODE" }
@@ -174,8 +260,15 @@ function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string
 foreach ($p in @($GammaRoot, $GameRoot, $ModsDir, $Modlist)) {
     if (-not (Test-Path -LiteralPath $p)) { throw "GAMMA environment path missing: $p" }
 }
-if ((Split-Path $GammaRoot -Qualifier) -ne (Split-Path $PeerRoot -Qualifier)) {
+if ((Split-Path $GammaRoot -Qualifier) -ne (Split-Path $GammaPeerRoot -Qualifier)) {
     throw "Peer root must be on the same volume as $GammaRoot (hardlinks)."
+}
+if ($Remote) {
+    foreach ($p in @($RemoteGammaRoot, $RemoteGameRoot,
+                     (Join-Path $RemoteGammaRoot "mods"),
+                     (Join-Path $RemoteGammaRoot "profiles\$ProfileName\modlist.txt"))) {
+        if (-not (Test-Path -LiteralPath $p)) { throw "Remote GAMMA path missing: $p" }
+    }
 }
 
 # ── Build (mirrors build.ps1) ────────────────────────────────────────────────
@@ -195,7 +288,9 @@ function Build-Config([string]$cfg) {
 }
 
 if (-not $SkipBuild) {
-    if (-not (Test-Path $MSBuild)) { throw "MSBuild not found at: $MSBuild" }
+    if (-not $MSBuild) {
+        throw "MSBuild not found. Install VS 2022 Build Tools (workload VCTools + MSVC v143 + Windows11SDK.22621), or set MSBuildPath in $LocalConfig."
+    }
     if ($All) { foreach ($cfg in $AllConfigs) { Build-Config $cfg } }
     else {
         if (-not $ExeMap.ContainsKey($Config)) { throw "Unknown config '$Config'. Valid: $($ExeMap.Keys -join ', ')" }
@@ -205,70 +300,18 @@ if (-not $SkipBuild) {
 
 $cfgsToDeploy = if ($All) { $AllConfigs } else { @($Config) }
 
-# ── Host deploy: exes + networking runtime + loose companion gamedata ────────
+# ── Host deploy ──────────────────────────────────────────────────────────────
+# One GAMMA environment = MO2 root + gamePath. The local install is always
+# deployed; -Remote runs the identical sequence against the second machine.
 
-Write-Host "`nDeploying to GAMMA host ..." -ForegroundColor Cyan
-
-foreach ($cfg in $cfgsToDeploy) {
-    $exeName = $ExeMap[$cfg]
-    $src = Join-Path $BuildOut $exeName
-    if (Test-Path $src) {
-        Write-Host "  [host bin] $exeName" -ForegroundColor Gray
-        Copy-Item $src (Join-Path $GameBin $exeName) -Force
-    } else {
-        Write-Host "  WARNING: built exe not found for ${cfg}: $src" -ForegroundColor Yellow
-    }
-}
-foreach ($f in $RuntimeDlls) {
-    $s = Join-Path $XrrBinDir $f
-    if (Test-Path $s) { Copy-Item $s $GameBin -Force }
-    else { Write-Host "  WARNING: $f not found in $XrrBinDir" -ForegroundColor Yellow }
-}
-
-# Companion gamedata: loose merge over the copies GAMMA ships in the same place.
-# NOT /MIR - the loose gamedata also holds GAMMA's own base files (levels, shaders...).
-Write-Host "  [host loose] modded-exes companion gamedata" -ForegroundColor Gray
-Copy-Robocopy $EngineGamedata $GameGd @("/E") "companion gamedata"
-
-# ── Host deploy: MO2 mod folders ─────────────────────────────────────────────
-# /MIR keeps them exact mirrors of the repo (stale files pruned automatically).
-
-Write-Host "  [MO2 mod] $CoopModName" -ForegroundColor Gray
-Copy-Robocopy $XrrGamedata $CoopModGd @("/MIR") $CoopModName
-
-function Deploy-OptionalMod([string]$name, [string]$srcGd) {
-    if (-not (Test-Path -LiteralPath $srcGd)) { throw "$name requested but source missing: $srcGd" }
-    Write-Host "  [MO2 mod] $name" -ForegroundColor Gray
-    Copy-Robocopy $srcGd (Join-Path (Join-Path $ModsDir $name) "gamedata") @("/MIR") $name
-}
-if ($UA)    { Deploy-OptionalMod $UaModName    $UaGamedata }
-if ($XrMPE) { Deploy-OptionalMod $XrmpeModName $XrmpeGamedata }
-
-# One-time migration from the two-entry layout
-$obsoleteDir = Join-Path $ModsDir $ObsoleteExesModName
-if (Test-Path -LiteralPath $obsoleteDir) {
-    Remove-Item -LiteralPath $obsoleteDir -Recurse -Force
-    Write-Host "  removed obsolete MO2 mod '$ObsoleteExesModName' (companion is loose now)" -ForegroundColor DarkYellow
-}
-
-# ── Modlist registration (idempotent) ────────────────────────────────────────
 # modlist.txt: first mod line = HIGHEST priority (wins conflicts), '+' = enabled.
 # Co-op mod is always forced enabled at the top. Optional mods are forced enabled
 # when their switch is passed; otherwise whatever state the user set in MO2 is
 # left untouched (stale lines whose folder is gone get dropped).
-
-if ($SkipModlist) {
-    Write-Host "  Skipping modlist registration (-SkipModlist)" -ForegroundColor DarkYellow
-} else {
-    $mo2Running = $null
-    try { $mo2Running = Get-Process -Name "ModOrganizer" -ErrorAction Stop } catch {}
-    if ($mo2Running) {
-        throw "ModOrganizer is running - it would overwrite modlist.txt on exit. Close it and re-run (or use -SkipModlist)."
-    }
-
+function Set-Modlist([string]$modlist, [string]$modsDir, [string]$label) {
     $out = New-Object System.Collections.Generic.List[string]
     $inserted = $false
-    foreach ($l in [System.IO.File]::ReadAllLines($Modlist)) {
+    foreach ($l in [System.IO.File]::ReadAllLines($modlist)) {
         if ($l -in @("+$CoopModName", "-$CoopModName", "+$ObsoleteExesModName", "-$ObsoleteExesModName")) { continue }
         $out.Add($l)
         if (-not $inserted -and $l -match '^#') {       # right below MO2's header comment
@@ -286,14 +329,88 @@ if ($SkipModlist) {
         if ($opt.On) {
             if ($idx -ge 0) { $out[$idx] = "+$($opt.Name)" }
             else { $out.Insert($out.IndexOf("+$CoopModName") + 1, "+$($opt.Name)") }
-        } elseif ($idx -ge 0 -and -not (Test-Path -LiteralPath (Join-Path $ModsDir $opt.Name))) {
+        } elseif ($idx -ge 0 -and -not (Test-Path -LiteralPath (Join-Path $modsDir $opt.Name))) {
             $out.RemoveAt($idx)
         }
     }
 
-    if (-not (Test-Path "$Modlist.xrr-backup")) { Copy-Item $Modlist "$Modlist.xrr-backup" }
-    [System.IO.File]::WriteAllLines($Modlist, $out, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "  modlist: +$CoopModName (top)$(if ($UA) { ", +$UaModName" })$(if ($XrMPE) { ", +$XrmpeModName" })" -ForegroundColor Gray
+    if (-not (Test-Path "$modlist.xrr-backup")) { Copy-Item $modlist "$modlist.xrr-backup" }
+    [System.IO.File]::WriteAllLines($modlist, $out, (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host "  [$label] modlist: +$CoopModName (top)$(if ($UA) { ", +$UaModName" })$(if ($XrMPE) { ", +$XrmpeModName" })" -ForegroundColor Gray
+}
+
+function Deploy-GammaEnv([string]$gammaRoot, [string]$gameRoot, [string]$label) {
+    $binDir  = Join-Path $gameRoot "bin"
+    $looseGd = Join-Path $gameRoot "gamedata"
+    $modsDir = Join-Path $gammaRoot "mods"
+
+    foreach ($cfg in $cfgsToDeploy) {
+        $exeName = $ExeMap[$cfg]
+        $src = Join-Path $BuildOut $exeName
+        if (Test-Path $src) {
+            Write-Host "  [$label bin] $exeName" -ForegroundColor Gray
+            Copy-Item $src (Join-Path $binDir $exeName) -Force
+        } else {
+            Write-Host "  WARNING: built exe not found for ${cfg}: $src" -ForegroundColor Yellow
+        }
+    }
+    foreach ($f in $RuntimeDlls) {
+        $s = Join-Path $XrrBinDir $f
+        if (Test-Path $s) { Copy-Item $s $binDir -Force }
+        else { Write-Host "  WARNING: $f not found in $XrrBinDir" -ForegroundColor Yellow }
+    }
+
+    # Companion gamedata: loose merge over the copies GAMMA ships in the same place.
+    # NOT /MIR - the loose gamedata also holds GAMMA's own base files (levels, shaders...).
+    Write-Host "  [$label loose] modded-exes companion gamedata" -ForegroundColor Gray
+    Copy-Robocopy $EngineGamedata $looseGd @("/E") "companion gamedata"
+
+    # MO2 mod folders. /MIR keeps them exact mirrors of the repo (stale files pruned).
+    Write-Host "  [$label MO2 mod] $CoopModName" -ForegroundColor Gray
+    Copy-Robocopy $XrrGamedata (Join-Path (Join-Path $modsDir $CoopModName) "gamedata") @("/MIR") $CoopModName
+
+    foreach ($opt in @(
+            @{ On = [bool]$UA;    Name = $UaModName;    Src = $UaGamedata },
+            @{ On = [bool]$XrMPE; Name = $XrmpeModName; Src = $XrmpeGamedata })) {
+        if (-not $opt.On) { continue }
+        if (-not (Test-Path -LiteralPath $opt.Src)) { throw "$($opt.Name) requested but source missing: $($opt.Src)" }
+        Write-Host "  [$label MO2 mod] $($opt.Name)" -ForegroundColor Gray
+        Copy-Robocopy $opt.Src (Join-Path (Join-Path $modsDir $opt.Name) "gamedata") @("/MIR") $opt.Name
+    }
+
+    # One-time migration from the two-entry layout
+    $obsoleteDir = Join-Path $modsDir $ObsoleteExesModName
+    if (Test-Path -LiteralPath $obsoleteDir) {
+        Remove-Item -LiteralPath $obsoleteDir -Recurse -Force
+        Write-Host "  [$label] removed obsolete MO2 mod '$ObsoleteExesModName' (companion is loose now)" -ForegroundColor DarkYellow
+    }
+
+    if ($SkipModlist) {
+        Write-Host "  [$label] Skipping modlist registration (-SkipModlist)" -ForegroundColor DarkYellow
+    } else {
+        Set-Modlist (Join-Path $gammaRoot "profiles\$ProfileName\modlist.txt") $modsDir $label
+    }
+}
+
+# Only the local MO2 is detectable; a remote one open on the other machine would
+# rewrite its modlist.txt on exit just the same, hence the warning.
+if (-not $SkipModlist) {
+    $mo2Running = $null
+    try { $mo2Running = Get-Process -Name "ModOrganizer" -ErrorAction Stop } catch {}
+    if ($mo2Running) {
+        throw "ModOrganizer is running - it would overwrite modlist.txt on exit. Close it and re-run (or use -SkipModlist)."
+    }
+    if ($Remote) {
+        Write-Host "`nNOTE: close ModOrganizer on the remote machine too - it cannot be detected from here." -ForegroundColor Yellow
+    }
+}
+
+Write-Host "`nDeploying to GAMMA host ..." -ForegroundColor Cyan
+Deploy-GammaEnv $GammaRoot $GameRoot "host"
+
+if ($Remote) {
+    Write-Host "`nDeploying to remote GAMMA ($RemoteGameRoot) ..." -ForegroundColor Cyan
+    Deploy-GammaEnv $RemoteGammaRoot $RemoteGameRoot "remote"
 }
 
 # ── Peer flatten ─────────────────────────────────────────────────────────────
@@ -327,7 +444,7 @@ if ($SkipFlatten) {
     # Fast path: overlay only what this repo owns. Co-op mod is top priority, so a
     # direct overlay is always identical to a full re-flatten of those paths.
     Write-Host "`nPeer quick overlay (-SkipFlatten) ..." -ForegroundColor Cyan
-    $peerGd = Join-Path $PeerRoot "gamedata"
+    $peerGd = Join-Path $GammaPeerRoot "gamedata"
     if (-not (Test-Path $peerGd)) { throw "No peer flatten at $peerGd - run once without -SkipFlatten first." }
 
     Copy-Robocopy $XrrGamedata $peerGd @("/E") "peer overlay"
@@ -341,29 +458,41 @@ if ($SkipFlatten) {
             Write-Host "    - pruned $($f.Name)" -ForegroundColor DarkYellow
         }
     }
-    Copy-Robocopy $GameBin (Join-Path $PeerRoot "bin") @("/MIR") "peer bin"
+    Copy-Robocopy $GameBin (Join-Path $GammaPeerRoot "bin") @("/MIR") "peer bin"
     Write-Host "  peer overlay done." -ForegroundColor Gray
 } else {
-    Write-Host "`nFlattening peer install -> $PeerRoot ..." -ForegroundColor Cyan
+    Write-Host "`nFlattening peer install -> $GammaPeerRoot ..." -ForegroundColor Cyan
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
 
-    if (Test-Path $PeerRoot) { Remove-Item $PeerRoot -Recurse -Force }
-    New-Item -Path $PeerRoot -ItemType Directory -Force | Out-Null
+    if (Test-Path $GammaPeerRoot) { Remove-Item $GammaPeerRoot -Recurse -Force }
+    New-Item -Path $GammaPeerRoot -ItemType Directory -Force | Out-Null
 
     # Root files (fsgame.ltx etc.) - real copies, tiny
-    Get-ChildItem $GameRoot -File | Copy-Item -Destination $PeerRoot -Force
+    Get-ChildItem $GameRoot -File | Copy-Item -Destination $GammaPeerRoot -Force
 
     # bin: real copy (exes get replaced independently per install later on)
-    Copy-Robocopy $GameBin (Join-Path $PeerRoot "bin") @("/MIR") "peer bin"
+    Copy-Robocopy $GameBin (Join-Path $GammaPeerRoot "bin") @("/MIR") "peer bin"
 
-    # db / tools / appdata: hardlink clones (reads shared; Sandboxie redirects all writes)
-    foreach ($d in @("db", "tools", "appdata")) {
+    # db / tools: hardlink clones (read-only at runtime, reads shared)
+    foreach ($d in @("db", "tools")) {
         $src = Join-Path $GameRoot $d
         if (Test-Path $src) {
             Write-Host "  cloning $d\ ..." -ForegroundColor Gray
-            $r = New-HardLinkTree $src (Join-Path $PeerRoot $d)
+            $r = New-HardLinkTree $src (Join-Path $GammaPeerRoot $d)
             Write-Host "    $($r[0]) linked, $($r[1]) copied" -ForegroundColor DarkGray
         }
+    }
+
+    # appdata: real copy - the peer writes here (logs, saves, user.ltx), and a
+    # hardlink would write through into the host install.
+    # xrrazom_lan_id.bin is the install's network identity in GNS (no-Steam) mode;
+    # copying the host's makes the peer claim the host's id, and the host then
+    # drops its own join as a self-connection. Exclude it so the peer mints a
+    # fresh one on first launch.
+    $srcAppdata = Join-Path $GameRoot "appdata"
+    if (Test-Path $srcAppdata) {
+        Copy-Robocopy $srcAppdata (Join-Path $GammaPeerRoot "appdata") `
+            @("/E", "/XF", "xrrazom_lan_id.bin") "peer appdata"
     }
 
     # gamedata: materialize the USVFS merge.
@@ -390,15 +519,28 @@ if ($SkipFlatten) {
     }
 
     Write-Host "  materializing $($win.Count) files ..." -ForegroundColor Gray
-    $peerGd = Join-Path $PeerRoot "gamedata"
+    $peerGd = Join-Path $GammaPeerRoot "gamedata"
     $linked = 0; $copied = 0
     foreach ($e in $win.GetEnumerator()) {
         $dst = Join-Path $peerGd $e.Key
         $dir = [System.IO.Path]::GetDirectoryName($dst)
         [void][System.IO.Directory]::CreateDirectory($dir)
-        if ([Win32.Hardlink]::CreateHardLink($dst, $e.Value, [IntPtr]::Zero)) { $linked++ }
+        # Hardlinks are safe only because gamedata is read-only at runtime. The
+        # MCM store is the exception - the game rewrites it - and a shared inode
+        # would make every MCM change on either machine rewrite the other's
+        # settings, in both directions.
+        if ($e.Key -eq $McmStore) {
+            Copy-Item -LiteralPath $e.Value -Destination $dst -Force; $copied++
+        }
+        elseif ([Win32.Hardlink]::CreateHardLink($dst, $e.Value, [IntPtr]::Zero)) { $linked++ }
         else { Copy-Item -LiteralPath $e.Value -Destination $dst -Force; $copied++ }
     }
+
+    # The peer's appdata is a real copy of the host's, so it arrives carrying the
+    # host's co-op nickname - and the host rejects a peer whose nickname matches
+    # its own. Give the peer a distinct one here rather than leaving a manual
+    # rename that has to be redone after every flatten.
+    Set-PeerNickname (Join-Path $GammaPeerRoot "appdata\user.ltx") "Peer"
     $sw.Stop()
     Write-Host ("  flatten done: {0} linked, {1} copied, {2} layers, {3:N0}s" -f $linked, $copied, $layers.Count, $sw.Elapsed.TotalSeconds) -ForegroundColor Gray
 }
@@ -477,6 +619,9 @@ Notes:
 
 Write-Host "`nDone." -ForegroundColor Green
 Write-Host "Host:  launch GAMMA through MO2 (profile '$ProfileName'). Gate: Host/Join buttons in main menu." -ForegroundColor Green
-Write-Host "Peer:  launch $PeerRoot\bin\<exe> under Sandboxie (no MO2)." -ForegroundColor Green
+Write-Host "Peer:  launch $GammaPeerRoot\bin\<exe> directly (no MO2)." -ForegroundColor Green
+if ($Remote) {
+    Write-Host "Remote: launch GAMMA through its own MO2 on 192.168.88.210 (profile '$ProfileName')." -ForegroundColor Green
+}
 
 exit 0   # don't leak the last robocopy's exit code (1 = "files copied") as ours

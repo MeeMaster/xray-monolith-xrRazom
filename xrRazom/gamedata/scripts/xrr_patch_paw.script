@@ -1,0 +1,76 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Personal Adjustable Waypoint (Catspaw).
+
+  PAW's waypoint is a personal map annotation that the mod implements as a real
+  Anomaly task ("task_placeable_waypoint"), whose title / descr / target functors
+  all read PAW's module-local placed_waypoint. On a machine that did not place the
+  waypoint that state is nil, so the text functors return nothing — and the peer
+  also gets an objective it did not set, cannot dismiss (PAW's removal UI keys off
+  the same local state), and that never completes.
+
+  Declare the task local: the wire senders drop every egress for it, both
+  directions, so the peer never learns of it at all.
+
+  The task-local declaration is TEMPORARY. Shared waypoints are worth having, but
+  as a marker/ping sync rendered through each machine's own PAW instance, not as a
+  replicated task — see docs/plans/xrr_task_replication_guards.md §7. Remove that
+  part when it lands; the avatar target-identification patches below stay.
+]]
+
+local _applied = false
+
+-- PAW's target identification refuses avatars: the reticle never IDs a
+-- teammate (UIPAWReticle:IsValidTagTarget / GetTargetName fail IsStalker) and
+-- pinning one silently no-ops (valid_waypoint_target). Scoped IsStalker swap
+-- (XrrAvatarAwareCall), engaged only when the target is an avatar. All are
+-- resolved at call time (class metatable / module table), so table patches
+-- suffice — no callback re-registration needed.
+local function apply_avatar_targets()
+    local twp = tasks_placeable_waypoints
+    if twp and type(twp.valid_waypoint_target) == "function" then
+        local orig_valid = twp.valid_waypoint_target
+        twp.valid_waypoint_target = function(se_obj)
+            if se_obj and XrrPlayers():IsPlayerDummy(se_obj.id) then
+                local ok, result = XrrAvatarAwareCall(orig_valid, se_obj)
+                if ok then return result end
+                return nil
+            end
+            return orig_valid(se_obj)
+        end
+    end
+
+    local rcls = ui_paw_reticle and ui_paw_reticle.UIPAWReticle
+    if rcls then
+        local function wrap(name)
+            local orig = rcls[name]
+            if type(orig) ~= "function" then
+                log("[xrRazom] PAW: UIPAWReticle:" .. name .. " missing — avatar targets skipped")
+                return
+            end
+            rcls[name] = function(self, obj)
+                if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+                    local ok, result = XrrAvatarAwareCall(orig, self, obj)
+                    if ok then return result end
+                    return nil
+                end
+                return orig(self, obj)
+            end
+        end
+        wrap("IsValidTagTarget")
+        wrap("GetTargetName")
+    end
+end
+
+function apply()
+    if _applied then return end
+    if not (tasks_placeable_waypoints and task_functor.waypoint_task_target_functor) then return end
+    _applied = true
+
+    _G.xrr_local_tasks = _G.xrr_local_tasks or {}
+    _G.xrr_local_tasks["task_placeable_waypoint"] = true
+    log("[xrRazom] PAW: task_placeable_waypoint declared local (never replicated)")
+
+    apply_avatar_targets()
+end

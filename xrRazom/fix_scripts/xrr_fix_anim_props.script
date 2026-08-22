@@ -1,0 +1,47 @@
+-- One-shot save repair: release use-animation props left standing in the world.
+--
+-- NOT part of the deploy. `build.ps1` mirrors xrRazom\gamedata\scripts only, so
+-- this file never reaches an install on its own — copy it into
+-- <install>\gamedata\scripts\ by hand, load the save once, then delete it again
+-- (a `build.ps1 -SkipBuild` prunes it for you).
+--
+-- What it repairs: a section with anim_item (FDDA's items_anm_dummy and its kin)
+-- exists only for the length of the animation that spawned it. One that ends up
+-- world-parented is a leftover no script will ever consume, and those sections
+-- carry no cform — the first AI that sees one dereferences a null CFORM() inside
+-- Feel::Vision::o_new and the process dies. xrRazom no longer persists these
+-- props, but a save written before that fix can still hold one in the world.
+--
+-- Run it on the HOST (or in single-player). On a peer the world belongs to the
+-- host, so the sweep refuses.
+
+local function sweep()
+	if XrrIsConnected and XrrIsConnected() then
+		printf("[xrr_fix] peer session — the host owns the world, sweep skipped")
+		return
+	end
+
+	local sim = alife()
+	if not sim then return end
+
+	local released = 0
+	for id = 0, 65534 do
+		local se = sim:object(id)
+		if se and se.parent_id == 65535 then
+			local sec = se:section_name()
+			if ini_sys:r_bool_ex(sec, "anim_item") then
+				local p = se.position
+				printf("[xrr_fix] releasing world-parented anim prop %s [%s] at %s,%s,%s on %s",
+					sec, id, p.x, p.y, p.z, alife():level_name(game_graph():vertex(se.m_game_vertex_id):level_id()))
+				alife_release(se)
+				released = released + 1
+			end
+		end
+	end
+
+	printf("[xrr_fix] anim-prop sweep: %s released", released)
+end
+
+function on_game_start()
+	RegisterScriptCallback("actor_on_first_update", sweep)
+end

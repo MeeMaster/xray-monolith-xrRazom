@@ -5,6 +5,7 @@
 #include "xrr_news_i18n.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
+#include "xrr_mirror_map.h"   // xrr_adopt_host_id
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -154,9 +155,16 @@ namespace
         if (!section || !*section) return u16(-1);
 
         // Materialize a host-only deployable (player stash / tent / sleepbag).
+        // Adopt the host's box id when free locally — a replayed add for an
+        // inventory box then identity-links to the existing anchor (branch
+        // above) instead of double-spawning. On fallback (0xffff → fresh
+        // mint) the s_tracked entry carries the translation; this channel
+        // resolves through s_tracked, not xrr_mirror_map, so no map record is
+        // added here.
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
         Fvector pos; pos.set(x, y, z);
-        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1));
+        const u16 adopt = xrr_adopt_host_id(host_id, section);
+        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
         if (!se)
         {
             Msg("![xrRazom][PDA] stash box spawn failed host=%u sec=%s", host_id, section);
@@ -174,6 +182,24 @@ namespace
         return static_cast<u16>(se->ID);
     }
 
+    // Whether a remove tears the box down or only drops the marker is the peer's
+    // own bookkeeping, not a wire field: resolve_or_spawn_stash_anchor materializes
+    // host-only deployables with flCanSave=FALSE, while an identity-linked static
+    // world box keeps the engine default TRUE (CSE ctor does m_flags.one()). So the
+    // flag is a durable "I own this box" record that survives a replayed add
+    // identity-linking to the anchor it already spawned.
+    //
+    // A static world stash must never be destroyed: it is a permanent level object
+    // that may hold the players' shared loot, and force-destroying one cascades a
+    // GE_DESTROY over every child that overflows the M_EVENT_PACK buffer and crashes.
+    bool peer_owned_anchor(u16 id)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+        CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+        return ao && !ao->m_flags.test(CSE_ALifeObject::flCanSave);
+    }
+
     // ── Apply helpers ───────────────────────────────────────────────────────
 
     void apply_add(u32 host_id, pcstr spot, pcstr section,
@@ -181,12 +207,32 @@ namespace
     {
         if (!spot || !*spot) return;
 
+        const shared_str spot_ss(spot);
+
         auto& slots = s_tracked[host_id];
         auto existing = slots.find(spot);
         if (existing != slots.end())
         {
-            if (ai().get_alife() && ai().alife().objects().object(existing->second, true))
+            // Anchor existence alone can't validate the entry: a same-level
+            // fresh rejoin (host save/load) keeps the session — s_tracked is
+            // never cleared — and an identity-linked static box keeps its
+            // all.spawn id in the NEW world, so the stale entry resolves while
+            // the map location died with the old world. The spot itself must
+            // still be placed for the dedupe to hold; otherwise fall through
+            // and re-place it from this (join-bulk) add.
+            CSE_Abstract* anchor_se = ai().get_alife()
+                ? ai().alife().objects().object(existing->second, true)
+                : nullptr;
+            if (anchor_se && Level().MapManager().HasMapLocation(spot_ss, existing->second))
+            {
+                // Case-3 diagnostics: this early-return is the only branch that
+                // can swallow an add with a STALE anchor (tracked id recycled by
+                // an unrelated object after a world reload) — the logged section
+                // exposes that instantly (a recycled slot won't be a stash box).
+                Msg("[xrRazom][PDA] apply_stash_add: dedupe host=%u spot=%s anchor=%u sec=%s",
+                    host_id, spot, existing->second, anchor_se->s_name.c_str());
                 return;
+            }
         }
 
         bool spawned_fresh = false;
@@ -197,7 +243,6 @@ namespace
             return;
         }
 
-        const shared_str spot_ss(spot);
         if (!Level().MapManager().HasMapLocation(spot_ss, anchor_id))
         {
             pcstr label = (hint && *hint) ? hint : "";
@@ -222,6 +267,14 @@ namespace
             Msg("[xrRazom][PDA] apply_stash_add: placed host=%u anchor=%u spot=%s label=%s",
                 host_id, anchor_id, spot, label);
         }
+        else
+        {
+            // Anchor resolved and its spot already exists — benign idempotent
+            // re-add. Logged so a bulk entry with NO apply_stash_add line at all
+            // reads unambiguously as "never processed".
+            Msg("[xrRazom][PDA] apply_stash_add: refresh host=%u anchor=%u spot=%s fresh=%d",
+                host_id, anchor_id, spot, spawned_fresh ? 1 : 0);
+        }
         slots[spot] = anchor_id;
     }
 
@@ -242,23 +295,7 @@ namespace
                     RemoteApplyScope scope;
                     Level().MapManager().RemoveMapLocation(spot_ss, anchor_id);
                 }
-                // Only destroy player-deployed stash boxes (backpack/tent),
-                // signalled by a non-empty item_section. World treasure/stash
-                // boxes are permanent level objects that may hold the players'
-                // shared loot — mirror the host-side invariant (see the host
-                // branch of recv_delta_stash_remove) and never destroy them
-                // here. A world stash can also hold hundreds of items, and
-                // force-destroying it cascades a GE_DESTROY over every child
-                // that overflows the M_EVENT_PACK buffer and crashes.
-                //
-                // Deployed sleeping bags / tents are the exception that always
-                // destroys: they're physical props, not loot boxes, and the
-                // host-side pack-up removes ONLY the sleep-location map spot
-                // (engine auto-cleanup of the released bed never fires our seam),
-                // relying on this to drop the peer's bed anchor. The spot type is
-                // unambiguous, so no item_section is needed on the wire.
-                const bool is_sleep = spot && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location");
-                const bool is_deployed = is_sleep || (item_section && *item_section);
+                const bool is_deployed = peer_owned_anchor(anchor_id);
                 // xrr_release_entity, not xrr_force_destroy_object: deployed
                 // stash boxes spawn OFFLINE, and force_destroy no-ops without a
                 // live CObject — leaking the CSE, which onlines a ghost box later.
@@ -275,20 +312,24 @@ namespace
         // Initiating peer: stash_peer_removed already erased its s_tracked entry,
         // so the loop above couldn't destroy the box. Use the captured local id.
         // (Non-initiating peers have no pending entry — their box was destroyed
-        // above.) A non-empty item_section means the host tore down a player-
-        // deployed stash, so mirror the teardown and return the backpack.
+        // above.)
         auto pit = s_pending_removal.find(host_id);
         if (pit != s_pending_removal.end())
         {
             const u16 local_id = pit->second;
             s_pending_removal.erase(pit);
 
-            if (item_section && *item_section)
+            if (peer_owned_anchor(local_id))
             {
                 xrr_release_entity(local_id);   // offline-safe (see apply loop above)
                 Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed host=%u local=%u spot=%s",
                     host_id, local_id, spot);
+            }
 
+            // item_section is the backpack the host handed back for THIS peer's
+            // own teardown — only the initiator gets it.
+            if (item_section && *item_section)
+            {
                 luabind::functor<void> fn;
                 if (ai().script_engine().functor("xrr_give_actor_item", fn))
                 {
@@ -305,38 +346,50 @@ namespace
         s_host_scanned = true;
         if (!ai().get_alife()) return;
 
+        // The old shape probed every (registry object x 6 spot types), and
+        // each probe called HasMapLocation, itself a linear scan of every
+        // map location -- O(registry * 6 * locations) in one frame, which
+        // is a multi-second freeze on a mature save at first peer join.
+        // HasMapLocation(spot,id) is exactly "does Locations() contain an
+        // entry with this (spot_type,id)" -- membership only, order never
+        // mattered here -- so walking Locations() once and matching each
+        // entry's spot_type against the (hoisted, pointer-comparable)
+        // treasure-spot set yields the identical hit set in O(locations).
+        xr_vector<shared_str> spot_ss;
+        for (const char* spot : TREASURE_SPOTS)
+            spot_ss.emplace_back(spot);
+        const shared_str sleep_spot_ss("ui_pda2_actor_sleep_location");
+
         u32 found = 0;
-        const auto& objects = ai().alife().objects().objects();
-        for (const auto& kv : objects)
+        for (const SLocationKey& lk : Level().MapManager().Locations())
         {
-            CSE_ALifeDynamicObject* se = kv.second;
+            bool is_treasure = false;
+            for (const shared_str& ss : spot_ss)
+                if (ss == lk.spot_type) { is_treasure = true; break; }
+            if (!is_treasure) continue;
+
+            const u16 id = lk.object_id;
+            CSE_ALifeDynamicObject* se = ai().alife().objects().object(id, true);
             if (!se) continue;
-            const u16 id = se->ID;
-            for (const char* spot : TREASURE_SPOTS)
-            {
-                // Skip vanilla static sleep zones — only deployed beds sync.
-                if (!is_bed_section(se->s_name.c_str())
-                    && 0 == std::strcmp(spot, "ui_pda2_actor_sleep_location"))
-                    continue;
-                const shared_str spot_ss(spot);
-                if (Level().MapManager().HasMapLocation(spot_ss, id))
-                {
-                    auto& slots = s_host_known[static_cast<u32>(id)];
-                    if (!slots.count(spot))
-                    {
-                        StashMeta meta;
-                        meta.section = se->s_name.c_str();
-                        meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
-                        meta.lvid = se->m_tNodeID;
-                        meta.gvid = se->m_tGraphID;
-                        // Raw live hint: ID hints localize on the peer; text
-                        // composed before the journal existed stays literal.
-                        capture_hint_parts(id, spot, nullptr, meta.hint_parts);
-                        slots.emplace(spot, std::move(meta));
-                        ++found;
-                    }
-                }
-            }
+
+            // Skip vanilla static sleep zones — only deployed beds sync.
+            if (lk.spot_type == sleep_spot_ss && !is_bed_section(se->s_name.c_str()))
+                continue;
+
+            pcstr spot = lk.spot_type.c_str();
+            auto& slots = s_host_known[static_cast<u32>(id)];
+            if (slots.count(spot)) continue;
+
+            StashMeta meta;
+            meta.section = se->s_name.c_str();
+            meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+            meta.lvid = se->m_tNodeID;
+            meta.gvid = se->m_tGraphID;
+            // Raw live hint: ID hints localize on the peer; text
+            // composed before the journal existed stays literal.
+            capture_hint_parts(id, spot, nullptr, meta.hint_parts);
+            slots.emplace(spot, std::move(meta));
+            ++found;
         }
         if (found > 0)
             Msg("[xrRazom][PDA] stash discovery sweep: backfilled %u entries", found);
@@ -425,7 +478,13 @@ void invalidate_stale_stash_anchors()
         for (auto sit = it->second.begin(); sit != it->second.end(); )
         {
             if (!ai().get_alife() || !ai().alife().objects().object(sit->second, true))
+            {
+                // Case-3 diagnostics: pair with the later apply_stash_add line —
+                // a "pruned" with no matching re-add afterwards is the lost stash.
+                Msg("[xrRazom][PDA] stash anchor pruned: host=%u spot=%s anchor=%u",
+                    it->first, sit->first.c_str(), sit->second);
                 sit = it->second.erase(sit);
+            }
             else
                 ++sit;
         }

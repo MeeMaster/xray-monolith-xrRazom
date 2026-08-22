@@ -3,10 +3,12 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_id_space.h"      // host_mint_possession_id (W5 s3)
 #include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_container_sync.h"  // xrr_send_container_snapshot (join kind=Npc)
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -39,6 +41,48 @@
 // Both surfaces depend on proxy_section_for_faction (the per-faction xrr_proxy
 // LTX picker), so they live together to keep that helper a translation-unit
 // static.
+
+// Wave 5 stage 3 — the host actor's peer-facing id. Contract and rationale in
+// xrr_net_manager.h; this is the mint and the two drop seams.
+
+u16 XrrNetManager::host_actor_wire_id()
+{
+    if (m_host_actor_wire_id != 0)
+        return m_host_actor_wire_id;
+    if (!is_host() || !g_pGameLevel || !Level().Server)
+        return 0;   // caller falls back to the actor's real id (pre-stage-3)
+
+    // Frontier 0 = "resolve it yourself": host_mint_possession_id takes the max
+    // across outstanding leases, then the bootstrap watermark. By the time the
+    // join bulk is built the joining peer's LOAD_LEVEL lease exists, so the id
+    // lands above the peer's frontier and its adopt probe clears.
+    const u16 minted = xrr::idspace::host_mint_possession_id();
+    if (minted == 0)
+    {
+        // Documented as "always returns a live reservation", so this is a
+        // should-not-happen. Do NOT cache it: caching 0 would silently pin the
+        // avatar to the fallback for the whole world entry, and retrying next
+        // join is free.
+        Msg("![xrRazom][idspace][w5] host-actor wire id mint FAILED — avatar falls "
+            "back to the relative id 0 this join");
+        return 0;
+    }
+    m_host_actor_wire_id = minted;
+    Msg("[xrRazom][idspace][w5] host-actor wire id minted: %u (real actor id stays 0)",
+        u32(m_host_actor_wire_id));
+    return m_host_actor_wire_id;
+}
+
+void XrrNetManager::drop_host_actor_wire_id(const char* reason)
+{
+    if (!m_host_actor_wire_id)
+        return;
+    // Dropped, not freed — see the header. The reservation outlives the session
+    // on purpose, and freeing one into a rebuilt generator is heap corruption.
+    Msg("[xrRazom][idspace][w5] host-actor wire id dropped (%s): %u",
+        reason ? reason : "?", u32(m_host_actor_wire_id));
+    m_host_actor_wire_id = 0;
+}
 
 namespace {
 
@@ -93,29 +137,14 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-// Builds an ALIFE_NPC_INVENTORY payload: u16 count, then `count` XrrItemSnapshot
-// blobs. Returns true if any items were written.
-bool serialize_inventory_to_payload(CInventoryOwner* owner, xr_vector<u8>& out)
+// True when the owner holds at least one live item — the join inventory sweep
+// skips empty NPCs.
+bool has_any_inventory_item(CInventoryOwner* owner)
 {
-    out.clear();
     if (!owner) return false;
-
-    XrrWriter w;
-    u16 count = 0;
-    const size_t count_pos = w.buf.size();
-    w.w_u16(0); // placeholder
-
     for (PIItem item : owner->inventory().m_all)
-    {
-        if (!item) continue;
-        XrrItemSnapshot::from_item(item).write(w);
-        ++count;
-    }
-
-    if (count == 0) return false;
-    memcpy(&w.buf[count_pos], &count, sizeof(u16));
-    out = std::move(w.buf);
-    return true;
+        if (item) return true;
+    return false;
 }
 
 } // namespace
@@ -294,6 +323,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         u8    active_slot = 0;
         pcstr visual_name = "";
         pcstr char_name   = "";
+        pcstr community   = "";
         u8    body_state = 0, mental_state = 0, movement_type = 0, flags = 0;
         u8    planner_state  = PLANNER_NPC;
         u8    invulnerable   = mon->invulnerable() ? 1 : 0;
@@ -312,6 +342,9 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                 weapon_sec = item->object().cNameSect().c_str();
             active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
             visual_name = o->cNameVisual().c_str();
+            // LIVE community, not the section profile — a story faction swap
+            // (agent-rescue join) must survive into the joiner's mirror.
+            community   = *st->CharacterInfo().Community().id();
 
             if (const CALifeSimulator* alife = ai().get_alife())
             {
@@ -336,7 +369,7 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  body_state, mental_state, movement_type, flags, planner_state,
-                                 invulnerable);
+                                 invulnerable, /*owner_netid*/0, community);
         ++bulk_count;
     }
 
@@ -378,7 +411,13 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
 
             u8 host_flags = derive_player_flags(a);
 
-            m_online_bulk.add_entity(a->ID(), proxy_section_for_faction(host_faction),
+            // Wave 5 stage 3: the host's avatar goes out under its stand-in id,
+            // not a->ID() — that is 0, which every receiver reads as its OWN
+            // actor. Falls back to the real id if the mint could not run, which
+            // is exactly the pre-stage-3 behaviour.
+            const u16 minted  = host_actor_wire_id();
+            const u16 wire_id = minted ? minted : a->ID();
+            m_online_bulk.add_entity(wire_id, proxy_section_for_faction(host_faction),
                                      pos.x, pos.y, pos.z, xrr_spawn_body_yaw(a),
                                      gvid, lvid, /*alive=*/1,
                                      weapon_sec.c_str(), active_slot,
@@ -401,31 +440,38 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
     Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu", bulk_count, peer_netid);
 
     // ── Phase 2: per-stalker inventory ───────────────────────────────────────
-    // Sent immediately; the peer queues each packet until its mirror is online
-    // (drain_pending_inventories runs every tick).
+    // CONTAINER_SNAPSHOT kind=Npc, FULL list (m_all): the mirror spawns empty
+    // and must receive the equipped weapon + outfit too. Sent immediately; the
+    // peer queues each set until its mirror is online (the npc-inventory queue
+    // drains every tick).
+    HSteamNetConnection join_conn = k_HSteamNetConnection_Invalid;
+    for (const auto& p : m_players.peers())
+        if (p.netid == peer_netid) { join_conn = p.conn; break; }
+
+    if (join_conn == k_HSteamNetConnection_Invalid)
+        Msg("![xrRazom] EmitJoinSync: no connected peer %llu — inventory sweep dropped",
+            peer_netid);
+
     u32 inv_count = 0;
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* o = list.o_get_by_iterator(i);
-        if (!o) continue;
-        if (smart_cast<CActor*>(o)) continue;
+    if (join_conn != k_HSteamNetConnection_Invalid)
+        for (u32 i = 0; i < n; ++i)
+        {
+            CObject* o = list.o_get_by_iterator(i);
+            if (!o) continue;
+            if (smart_cast<CActor*>(o)) continue;
 
-        CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
-        if (!st) continue;
+            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
+            if (!st) continue;
 
-        const u16 host_id = o->ID();
-        if (is_player_dummy(host_id)) continue;
-        if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
+            const u16 host_id = o->ID();
+            if (is_player_dummy(host_id)) continue;
+            if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
+            if (!has_any_inventory_item(static_cast<CInventoryOwner*>(st))) continue;
 
-        xr_vector<u8> payload;
-        if (!serialize_inventory_to_payload(static_cast<CInventoryOwner*>(st), payload))
-            continue;
-
-        // client_id is unknown to the host (peer assigns it on receive); send 0
-        // and let the peer resolve via mirror_client_id(host_id).
-        send_npc_inventory(peer_netid, host_id, /*client_id*/0, payload);
-        ++inv_count;
-    }
+            xrr_send_container_snapshot(join_conn, XrrSnapKind::Npc, host_id,
+                                        /*flags=*/0, /*npc_full_list=*/true);
+            ++inv_count;
+        }
     Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
 }
 
@@ -449,7 +495,29 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     Fvector pos; pos.set(x, y, z);
     pos = find_free_spawn_pos(pos);
     lvid = ai().level_graph().vertex_id(pos);
-    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid, ALife::_OBJECT_ID(-1));
+
+    // Wave 5 stage 3 tail: bound the proxy's id so OTHER peers can adopt it. An
+    // unbounded fresh mint lands wherever the host's generator happens to be,
+    // which on a mature host includes another peer's bootstrap statics — peer B
+    // mirroring peer A's avatar would then fall back to an identity-less mint.
+    // Two machines never show it: a peer only mirrors the HOST's avatar.
+    // host_mint_possession_id bounds above the max frontier across ALL leases,
+    // which is the bound this needs — the id must clear every connected peer.
+    //
+    // It returns a RESERVATION, and PerformIDgen on a taken id is an R_ASSERT,
+    // so free it and re-take it through the requested path — the
+    // xrr_promote_leased_id dance, safe for the same reason: both statements run
+    // on the host main tick with nothing in between, and the free goes back into
+    // the generator that just minted it (freeing across a REBUILT one is what
+    // corrupts the block lists). Failure returns u16(-1), not 0 — the wrong
+    // sentinel test here would FreeID the invalid marker itself.
+    const u16  want    = xrr::idspace::host_mint_possession_id();
+    const bool bounded = (want != u16(-1));
+    if (bounded)
+        Level().Server->FreeID(want, 0);
+    CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
+                                         ALife::_OBJECT_ID(-1), true,
+                                         bounded ? want : u16(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] spawn_peer_proxy: alife create failed for peer %llu", peer_netid);
@@ -489,6 +557,28 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
         }
     }
 
+    // Seed the community on the CSE — MUST happen before switch_online, like rep/rank
+    // above, so CharacterInfo().Init picks it up during net_Spawn. The xrr_avatar
+    // section is faction-neutral (character_profile actor_stalker), so an un-seeded
+    // proxy reads as Loner to the host's target UI and relation checks. A live-entity
+    // apply from this call stack always misses: the client CObject spawns via the
+    // game-event queue, later this frame. Priority: still-active disguise (sidecar
+    // v10 — covers save/load, transition and an early PEER_DISGUISE alike), then the
+    // persisted true faction (PEER_FACTION_CHANGE keeps it current), then the
+    // CLIENT_READY-supplied one.
+    pcstr applied_comm = "";
+    if (pd && !pd->disguise_faction.empty())
+        applied_comm = pd->disguise_faction.c_str();
+    else
+    {
+        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
+        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
+            true_faction += 6;
+        if (true_faction) applied_comm = true_faction;
+    }
+    if (applied_comm[0])
+        xrr_seed_cse_community(se, applied_comm);
+
     register_player_dummy(peer_netid, proxy_id, proxy_id);
 
     if (weapon_section && weapon_section[0] && active_slot > 0)
@@ -527,36 +617,22 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
 
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
+    {
         xrr_restore_proxy_relations(proxy_id, *pd);
+        // Record the avatar's entity id on the PeerDb record. Consumers match
+        // on it (spawn_weapon_entity's PeerDb enrichment — the proto-53
+        // corpse-weapon bake). mark_disconnected zeroes it with the rest of
+        // the lifecycle fields.
+        pd->proxy_host_id = proxy_id;
+    }
 
-    // Re-assert a still-active disguise onto the freshly-spawned proxy. disguise_faction
-    // persists (sidecar v10), so this covers a host save/load, a mid-session proxy
-    // recreate (level transition) and a PEER_DISGUISE that arrived before the proxy
-    // existed alike.
-    pcstr applied_comm = "";
-    if (pd && !pd->disguise_faction.empty())
-        applied_comm = pd->disguise_faction.c_str();
-    else
-    {
-        // No disguise: assert the TRUE faction. The xrr_avatar section is faction-
-        // neutral (character_profile actor_stalker), so an un-communitied proxy reads
-        // as Loner to the host's target UI and relation checks. Prefer the persisted
-        // faction (PEER_FACTION_CHANGE keeps it current); fall back to the
-        // CLIENT_READY-supplied one.
-        pcstr true_faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : faction;
-        if (true_faction && std::strncmp(true_faction, "actor_", 6) == 0)
-            true_faction += 6;
-        if (true_faction) applied_comm = true_faction;
-    }
+    // Mirror the seeded community (disguise or true faction) to the OTHER peers'
+    // local copies of this player right away. Their avatar copy respawns from the
+    // neutral section, and the on-change rebroadcast the owner's first PEER_DISGUISE
+    // report used to provide is gone — the DISGUISE_RESTORE arming seeds the
+    // reporter so no echo report fires.
     if (applied_comm[0])
-    {
-        xrr_apply_disguise_community(proxy_id, applied_comm);
-        // Mirror it to the OTHER peers' local copies of this player right away. Their
-        // avatar copy respawns from the neutral section, and the on-change rebroadcast
-        // the owner's first PEER_DISGUISE report used to provide is gone — the
-        // DISGUISE_RESTORE arming seeds the reporter so no echo report fires.
         rpc_disguise_mirror(peer_netid, applied_comm);
-    }
 
     // Push the disguise back onto the peer's recreated actor: a peer rejoin is a
     // fresh new_game seeded with the TRUE faction, so without this the local half
@@ -573,6 +649,27 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // PEER_DISGUISE_INPUT report of this incarnation.
     if (pd)
         pd->disguise_input_seen = false;
+
+    // New proxy incarnation: the progress-delta baseline must re-seed against
+    // THIS object's rank/rep (lazily, first delta tick) — diffing against the
+    // previous incarnation's base would forward the restore as earned progress.
+    //
+    // Lazily, and NOT from the CSE values seeded above: those are only an input
+    // to CCharacterInfo::Init, which hands an unset rank (the m_rank == NO_RANK
+    // a fresh pd->rank == 0 leaves in place) to InitSpecificCharacter to fill
+    // from the profile's RankDef. Seeding the baseline off the CSE therefore
+    // anchors it to a large negative sentinel, and the first delta tick ships
+    // live_rank - NO_RANK to the peer as earned progress. The live value only
+    // exists after net_Spawn, so the first tick that can read it is the first
+    // place the baseline can be taken.
+    if (pd)
+        pd->fwd_base_valid = false;
+
+    // The c2c matrix feeds every relation the peer computes; ship the host's live
+    // state (ltx defaults + the playthrough's set_community_relation history)
+    // ahead of the goodwill sync on the same reliable stream, so the peer's
+    // crosshair math matches host behaviour from the first frame.
+    xrr_send_community_relations_snapshot(peer_netid);
 
     // Sync current community goodwill to the peer so its faction UI is correct.
     xrr_send_relation_sync(proxy_id);
@@ -597,6 +694,13 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     if (pd)
         rpc_peer_condition_restore(peer_netid, pd->condition_blob.c_str());
 
+    // Hand the peer its persisted vars back (PEER_VAR) — its local mirror died
+    // with the previous session's Lua VM. One message per var; nothing to arm,
+    // Lua polls the mirror on demand.
+    if (pd)
+        for (const auto& var : pd->vars)
+            rpc_peer_var_push(peer_netid, var.first.c_str(), var.second.c_str());
+
     // Seed the party-HUD portrait source from the persisted outfit — the live
     // PLAYER_EQUIPPED that would otherwise populate it only fires on change.
     if (pd)
@@ -606,8 +710,9 @@ void XrrNetManager::spawn_peer_proxy(u64 peer_netid, pcstr nickname, pcstr visua
     // at the correct pose without waiting for the ~2s heartbeat.
     xrr_player_sync_send_full(this, peer_netid);
 
-    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s for peer %llu",
-        proxy_id, nickname ? nickname : "?", proxy_section, peer_netid);
+    Msg("[xrRazom][Server] Spawned peer proxy id=%u nick=%s section=%s comm=%s for peer %llu",
+        proxy_id, nickname ? nickname : "?", proxy_section,
+        applied_comm[0] ? applied_comm : "(none)", peer_netid);
 }
 
 void XrrNetManager::release_peer_proxy(u64 peer_netid)
@@ -626,7 +731,10 @@ void XrrNetManager::release_peer_proxy(u64 peer_netid)
     xr_string nick = get_player_manager()->peer_nickname(peer_netid);
     PeerPlayerData* pd = m_peer_db.find(nick.c_str());
     if (pd && g_pGameLevel)
+    {
         xrr_snapshot_proxy_relations(static_cast<u16>(host_id), *pd);
+        xrr_absorb_proxy_progress_drift(static_cast<u16>(host_id), *pd);
+    }
     else
         Msg("![xrRazom] release_peer_proxy: cannot snapshot relations — nick='%s' pd=%p level=%p",
             nick.c_str(), pd, g_pGameLevel);

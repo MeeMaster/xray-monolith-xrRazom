@@ -112,7 +112,10 @@ void xrServer::Process_event_destroy(NET_Packet& P, ClientID sender, u32 time, u
 		SendBroadcast(BroadcastCID, *pEventPack, MODE);
 	}
 
-	xrr_on_world_item_destroy(id_dest);
+	// xrRazom: parent_id was captured before the reject above could clear the
+	// entity's ID_Parent — the hook keys off it, since post-reject state reads
+	// free-standing for every destroyed inventory item.
+	xrr_on_world_item_destroy(id_dest, parent_id);
 
 	// Everything OK, so perform entity-destroy
 	if (e_dest->m_bALifeControl && ai().get_alife())

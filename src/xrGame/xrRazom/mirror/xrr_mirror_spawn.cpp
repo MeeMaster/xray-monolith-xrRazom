@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_mirror_registry.h"
 #include "../sync/xrr_entity_release.h"
+#include "character_community.h"       // live-community seed on mirror CSE
 #include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_movement_manager_smart_cover.h"
@@ -26,7 +27,6 @@
 #include "entity_alive.h"
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
-#include "../sync/xrr_world_items.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
@@ -45,16 +45,34 @@
 // work (inventory cleanup, weapon attach, initial AI state) once
 // Level().Objects.net_Find resolves.
 
-void MirrorRegistry::note_pending_dead(u32 sync_uid)
+// A death/release that beat its mirror's queued spawn acts on the QUEUE, not on
+// a note the drain has to match later — see the header for why that is what
+// replaces the never-recycled key. Player dummies are skipped: their lifecycle
+// is PLAYER_DIED / proxy teardown, never NPC_DIED / a-life release.
+void MirrorRegistry::queued_spawn_died(u32 host_id)
 {
-    m_pending_dead.insert(sync_uid);
+    for (auto& e : m_pending_spawns)
+        if (e.host_id == host_id && e.planner_state != 254)
+        {
+            e.alive = 0;
+            Msg("[xrRazom][rel] queued mirror spawn host=%u sec=%s forced to corpse "
+                "(NPC_DIED beat the drain)", host_id, e.section.c_str());
+        }
 }
 
-void MirrorRegistry::note_pending_released(u32 sync_uid)
+void MirrorRegistry::queued_spawn_released(u32 host_id)
 {
-    // Release supersedes a death note for the same uid (drop, don't corpse).
-    m_pending_dead.erase(sync_uid);
-    m_pending_released.insert(sync_uid);
+    const auto doomed = [host_id](const PendingMirrorSpawn& e)
+    { return e.host_id == host_id && e.planner_state != 254; };
+
+    for (const auto& e : m_pending_spawns)
+        if (doomed(e))
+            Msg("[xrRazom][rel] DROP queued mirror spawn host=%u sec=%s "
+                "(release beat the drain)", host_id, e.section.c_str());
+
+    m_pending_spawns.erase(
+        std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(), doomed),
+        m_pending_spawns.end());
 }
 
 void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
@@ -75,10 +93,6 @@ void MirrorRegistry::drop_pending_setup(u16 client_id)
 void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                                                   const PlayerDummyCallback& on_player_dummy)
 {
-    // No TTL sweep: the pending notes are keyed by the never-recycled sync-uid, so
-    // a lingering note can't alias an unrelated future entity (the only reason the
-    // old 5 s expiry existed). Notes are consumed on spawn-drain below and cleared
-    // wholesale on level transition.
     if (!g_pGameLevel || m_pending_spawns.empty()) return;
 
     // Render-registration gate. A CObject brought online while the level is still
@@ -98,46 +112,29 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
         [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
-            // Already registered? Resolve via the never-recycled uid (the host id may
-            // have been recycled). A repeat online edge for an existing mirror is a
+            // Already registered? A repeat online edge for an existing mirror is a
             // no-op — the peer's own a-life cycles the mirror's CObject in/out by
             // distance while the CSE persists. The mirror is torn down by ENTITY_RELEASED
             // (true release) or ENTITY_OFFLINE (the host's a-life offlined it); the next
             // online edge then spawns it fresh rather than hitting this no-op.
-            const u16 existing = (entry.sync_uid != 0)
-                                 ? client_id_by_uid(entry.sync_uid)
-                                 : client_id(entry.host_id);
-            if (existing != u16(-1))
+            if (entry.host_id <= 0xFFFFu && is_mirror_or_corpse(u16(entry.host_id)))
                 return true;
 
-            // Ordering guard: a death/release for this host id beat its spawn.
-            // Release wins — drop the spawn entirely; otherwise a death note
-            // makes it come up as a corpse instead of a live NPC running in place.
-            // Player dummies (proxies) are exempt — their lifecycle is PLAYER_DIED
-            // / proxy teardown, never NPC_DIED / a-life-offline release.
-            if (entry.planner_state != 254)
-            {
-                if (m_pending_released.erase(entry.sync_uid))
-                {
-                    m_pending_dead.erase(entry.sync_uid);
-                    // A queued mirror spawn dropped because a release for its uid
-                    // arrived first — the host released the entity before its spawn
-                    // drained. (uid-keyed, so no recycled-id false positive.)
-                    Msg("[xrRazom][rel] DROP queued mirror spawn uid=%u sec=%s "
-                        "(pending_released hit)", entry.sync_uid, entry.section.c_str());
-                    return true;
-                }
-                if (m_pending_dead.erase(entry.sync_uid))
-                {
-                    // Queued spawn forced to corpse because NPC_DIED beat it.
-                    Msg("[xrRazom][rel] queued mirror spawn uid=%u sec=%s forced to "
-                        "corpse (pending_dead hit)", entry.sync_uid, entry.section.c_str());
-                    entry.alive = 0;
-                }
-            }
+            // Wave 5 stages 2 + 3: every mirror takes the host's id, so one
+            // creature reads as the same number on every machine. Avatars joined
+            // in stage 3, once the host's own actor stopped riding the wire as
+            // the relative id 0 (see XrrNetManager::host_actor_wire_id).
+            //
+            // Probing first is mandatory, not defensive: PerformIDgen on a taken
+            // id is an R_ASSERT CTD, not a failure code. xrr_adopt_host_id owns
+            // that probe (and the fallback tally and the divergence alarm), so
+            // creatures share one authority with items rather than growing a
+            // second. On refusal this is today's path exactly — a pool-drawn id —
+            // plus a loud line naming the occupant.
+            const u16 adopt = xrr_adopt_host_id(entry.host_id, entry.section.c_str());
 
             Fvector pos{ entry.x, entry.y, entry.z };
-            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true);
+            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
             if (!se)
             {
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
@@ -191,6 +188,27 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 }
             }
 
+            // Seed the host's LIVE community when provided (stalker NPC entries):
+            // the mirror otherwise gets the section-profile community, which goes
+            // stale the moment the host changes an NPC's faction (agent-rescue
+            // join — the spy stayed enemy-tinted on peers). Same pre-net_Spawn CSE
+            // seeding as xrr_seed_cse_community, with the NPC's bare community;
+            // CharacterInfo().Init only falls back to the profile when the index
+            // is unset. Player-dummy entries arrive with "" — DISGUISE_MIRROR
+            // owns their community.
+            if (!entry.community.empty())
+            {
+                CHARACTER_COMMUNITY community;
+                community.set(entry.community.c_str());
+                if (community.index() >= 0)
+                {
+                    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
+                        trader->m_community_index = community.index();
+                    if (auto* creature = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                        creature->s_team = community.team();
+                }
+            }
+
             u16 cid = static_cast<u16>(se->ID);
 
             // planner_state == 254 marks this as a player dummy (other peer's
@@ -207,7 +225,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             }
             else
             {
-                add(entry.sync_uid, entry.host_id, cid);
+                add(cid);
             }
 
             // Bring the mirror online now: spawn_item only *registers* the entity
@@ -300,11 +318,12 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     {
                         if (ent->g_Alive())
                         {
-                            const u32 hid = host_id(entry.client_id);
-                            if (hid != 0) move_to_dead(hid);
+                            // No-op if it is not a live mirror — the guard that
+                            // used to sit here is inside move_to_dead.
+                            move_to_dead(entry.client_id);
                             ent->Die(ent);
-                            Msg("[xrRazom][Client] MirrorSetup crow corpse: client=%u host=%u",
-                                entry.client_id, hid);
+                            Msg("[xrRazom][Client] MirrorSetup crow corpse: id=%u",
+                                entry.client_id);
                         }
                     }
                 }
@@ -315,7 +334,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Player dummies only: discard a weapon spawned by an early PLAYER_EQUIPPED so
             // the authoritative equip below re-applies cleanly (proxies get their weapon
             // from PLAYER_EQUIPPED, not from an inventory snapshot). NPC mirrors get their
-            // weapon from the ALIFE_NPC_INVENTORY snapshot and equip it via
+            // weapon from the NPC-inventory snapshot and equip it via
             // reconcile_active_weapon — never destroy it here. The old unconditional
             // release + "clear every non-outfit/helmet item" loop fought the snapshot and
             // left NPCs permanently weaponless when it ran after the inventory arrived.
@@ -341,6 +360,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
             // already in the inventory (the snapshot's), and only fallback-spawns for
             // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
+            // An armed NPC mirror always has a snapshot inbound (the host schedules it
+            // on the NPC's net_Spawn, deferred until its items materialize) — note the
+            // expectation so the arm waits for it instead of minting a duplicate.
+            if (entry.planner_state != 254 && !entry.weap_sec.empty() && entry.weap_slot > 0)
+                note_snapshot_expected(entry.client_id);
             if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
@@ -453,15 +477,14 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 {
                     if (ea->g_Alive())
                     {
-                        // Move to dead-mirror table BEFORE Die so the death
+                        // Move to the corpse set BEFORE Die so the death
                         // callback path (xrr_on_entity_die peer path →
-                        // rpc_peer_npc_killed) doesn't echo back. The dead table
-                        // preserves the ID mapping for corpse container sync.
-                        const u32 hid = host_id(entry.client_id);
-                        if (hid != 0) move_to_dead(hid);
+                        // rpc_peer_npc_killed) doesn't echo back. The id stays
+                        // registered for corpse container sync.
+                        move_to_dead(entry.client_id);
                         ea->Die(ea);
-                        Msg("[xrRazom][Client] MirrorSetup corpse: client=%u host=%u",
-                            entry.client_id, hid);
+                        Msg("[xrRazom][Client] MirrorSetup corpse: id=%u",
+                            entry.client_id);
                     }
                 }
             }
@@ -483,7 +506,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
                                        deferred->gl_mode,
                                        deferred->detector_sec.c_str(),
                                        deferred->torch_sec.c_str(),
-                                       deferred->torch_on);
+                                       deferred->torch_on,
+                                       deferred->weapon_item_id);
                 else
                     Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
                         entry.client_id);
@@ -512,7 +536,6 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // No-op for proxies/monsters (the host only caches stalker NPC goodwill).
             apply_actor_goodwill(entry.client_id);
 
-            Msg("[xrRazom][Client] MirrorSetup done: client=%u", entry.client_id);
             return true;
         });
 
@@ -525,7 +548,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
 
 void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                            u8 active_slot, pcstr torch_sec, u8 torch_on,
-                                           pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode)
+                                           pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
+                                           u16 weapon_item_id)
 {
     DeferredPlayerEquipped d;
     d.visual       = visual ? visual : "";
@@ -537,6 +561,7 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr
     d.addon_state  = addon_state;
     d.fire_mode    = fire_mode;
     d.gl_mode      = gl_mode;
+    d.weapon_item_id = weapon_item_id;
     m_deferred_equipped[sender_netid] = std::move(d);
     Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s(%u)",
         sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
@@ -551,8 +576,6 @@ const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)
 }
 
 // ── Peer grenade throw handling ───────────────────────────────────────────────
-// Host sends GRENADE_THROW with target position. Peer reconstructs trajectory
-// from mirror stalker's position, spawns grenade, activates physics shell.
 
 void MirrorRegistry::drain_pending_grenades()
 {
@@ -564,10 +587,37 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Phase 1: spawn the grenade entity
+            // Phase 1 (peers only — the host handler pre-fills entity_id):
+            // spawn at the host's id. Adoption is the whole identity here, since
+            // PHYS_STATE_BULK, TELE_GRAB and pickup all resolve by that number;
+            // a refusal means the id is taken locally, a lease divergence.
+            //
+            // What that costs depends on what was thrown. A bolt outlives its
+            // throw as a lootable world item, so an identity-less copy is a bolt
+            // nobody can name — skip it. A grenade detonates on its own fuse and
+            // its damage is host-authoritative either way, so skipping it only
+            // hides the render; fly that one at a fresh id.
             if (e.entity_id == 0)
             {
-                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true);
+                const u16 adopt = e.host_grenade_id != 0
+                    ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
+                    : u16(-1);
+                if (e.host_grenade_id != 0 && adopt == u16(-1))
+                {
+                    // The engine's own discriminator (Level.cpp:671). An
+                    // unreadable section reads as a bolt — the safe half.
+                    pcstr cls = pSettings->section_exist(e.section.c_str())
+                             && pSettings->line_exist(e.section.c_str(), "class")
+                              ? pSettings->r_string(e.section.c_str(), "class") : nullptr;
+                    const bool is_bolt = !cls || strstr(cls, "II_BOLT") != nullptr;
+                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — %s",
+                        e.host_grenade_id, e.section.c_str(),
+                        is_bolt ? "spawn skipped"
+                                : "flying it at a fresh local id (no host physics)");
+                    if (is_bolt)
+                        return true;
+                }
+                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
                 if (!se)
                 {
                     Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());
@@ -575,10 +625,10 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 e.entity_id = se->ID;
                 e.deadline_ms = Device.dwTimeGlobal + 500u;
-                // PLAYER_GRENADE_THROW relay handles peer sync — suppress
-                // the automatic WORLD_ITEM_SPAWN that fires when the
-                // grenade comes online, otherwise peers get a lootable duplicate.
-                xrr_suppress_world_item(se->ID);
+                // Same save exclusion every other mirror gets: one caught in an
+                // autosave would resurrect as a stale CSE burning its id.
+                if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
+                    ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
                 return false;  // keep waiting for CObject
             }
 
@@ -598,27 +648,23 @@ void MirrorRegistry::drain_pending_grenades()
             if (missile)
             {
                 missile->peer_activate_throw(e.pos, e.vel, e.initiator_id);
-                // Attribute the explosion to the mirror stalker so
-                // CExplosive::Explode's xrr_is_mirror_npc(Initiator()) gate
-                // suppresses frag bullets + blast-wave hits. Without an
-                // initiator, Initiator() falls back to the grenade's own ID
-                // and the gate misses.
+                // Without this, Initiator() falls back to the grenade's own id
+                // and CExplosive::Explode's xrr_is_mirror_npc gate misses —
+                // frag bullets and blast-wave hits stop being suppressed.
                 if (CExplosive* explosive = smart_cast<CExplosive*>(obj))
                     explosive->SetInitiator(e.initiator_id);
 
                 XrrNetManager* mgr = XrrNetManager::get();
 
-                if (e.host_grenade_id != 0 && mgr && !mgr->is_host())
+                if (e.host_grenade_id != 0 && e.entity_id == u16(e.host_grenade_id)
+                    && mgr && !mgr->is_host())
                 {
-                    // Peer path: register host_id ↔ peer_local_id so host-
-                    // authoritative messages (PHYS_STATE_BULK, TELE_GRAB)
-                    // resolve to this entity; then seed push_kinematic_snapshot
-                    // with the just-activated throw state so the body Disable()s
-                    // immediately and the first inbound PHYS_STATE_BULK becomes
-                    // the second snapshot — interpolation begins one host tick
-                    // later instead of letting local ODE drift independently.
-                    xrr_mirror_map_record(e.host_grenade_id, e.entity_id);
-
+                    // Seeding with the just-activated throw state Disable()s the
+                    // body now, so the first inbound PHYS_STATE_BULK is already
+                    // the second snapshot and interpolation starts one host tick
+                    // in rather than letting local ODE drift. The id test excludes
+                    // Phase 1's fresh-id fallback: no PHYS_STATE_BULK will ever
+                    // name that one, so seeding would freeze a body nothing drives.
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())
@@ -635,11 +681,8 @@ void MirrorRegistry::drain_pending_grenades()
                 }
                 else if (mgr && mgr->is_host())
                 {
-                    // Host path: this entry is the host's mirror of a peer-thrown
-                    // grenade.  CObject just came online; mark it interesting now
-                    // so PHYS_STATE_BULK starts the next tick.  Doing it in the
-                    // handler (before drain Phase 2) would mark before CObject
-                    // exists and on_host_tick would immediately erase the entry.
+                    // Deferred to here, not the handler: marking before CObject
+                    // exists has on_host_tick erase the entry immediately.
                     mgr->phys_broadcast().mark_interesting(e.entity_id);
                 }
             }

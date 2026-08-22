@@ -29,6 +29,7 @@ static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
 
 void XrrItemSnapshot::write(XrrWriter& w) const
 {
+    w.w_u16(item_id);
     w.w_str(section.c_str());
     w.w_f32(condition);
     w.w_u16(ammo_count);
@@ -50,6 +51,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
 
 bool XrrItemSnapshot::read(XrrReader& r)
 {
+    item_id = r.r_u16();
     XrrStrView sec = r.r_str();
     if (!r.good()) return false;
     section.assign(sec.ptr, sec.len);
@@ -85,6 +87,10 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm)
     CGameObject& go = itm->object();
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
+
+    // Shared id (§2): our own object id IS the shared id, on host and peer
+    // alike (peer mirrors/host-minted items adopt the host's id at spawn).
+    s.item_id = static_cast<u16>(go.ID());
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
         s.ammo_count = ammo->m_boxCurr;
@@ -246,4 +252,25 @@ void XrrItemSnapshot::apply_se_data_to_cse(u16 item_id) const
     if (se_data_blob.empty()) return;
     XrrReader rd(se_data_blob.data(), se_data_blob.size());
     xrr_read_item_se_data(rd, item_id);
+}
+
+PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
+                                             const XrrItemSnapshot& snap,
+                                             u8 slot, u8 place)
+{
+    PeerInventoryItem it;
+    it.peer_item_id   = peer_item_id;
+    it.section        = snap.section;
+    it.condition      = snap.condition;
+    it.count          = snap.ammo_count;       // CWeaponAmmo box stack
+    it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
+    it.ammo_type      = snap.ammo_type;        // loaded ammo index
+    it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
+    it.addon_state    = snap.addon_state;
+    it.remaining_uses = snap.remaining_uses;
+    it.upgrades       = snap.upgrades;
+    it.se_data_blob   = snap.se_data_blob;     // per-item Lua se_object data
+    it.slot           = slot;
+    it.place          = place;
+    return it;
 }

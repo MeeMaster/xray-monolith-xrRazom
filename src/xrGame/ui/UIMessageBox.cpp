@@ -3,7 +3,9 @@
 #include "UIXmlInit.h"
 #include "UI3tButton.h"
 #include "UIEditBox.h"
+#include "UICheckButton.h"
 #include "../string_table.h"
+#include "../xrRazom/core/xrr_engine_bridge.h"
 
 CUIMessageBox::CUIMessageBox()
 {
@@ -21,6 +23,8 @@ CUIMessageBox::CUIMessageBox()
 	m_UIStaticPass = NULL;
 	m_UIStaticUserPass = NULL;
 	m_UIStaticHost = NULL;
+	m_UIStaticRemember = NULL;
+	m_UICheckRemember = NULL;
 }
 
 CUIMessageBox::~CUIMessageBox()
@@ -46,6 +50,8 @@ void CUIMessageBox::Clear()
 	xr_delete(m_UIStaticPass);
 	xr_delete(m_UIStaticUserPass);
 	xr_delete(m_UIStaticHost);
+	xr_delete(m_UIStaticRemember);
+	xr_delete(m_UICheckRemember);
 }
 
 bool CUIMessageBox::OnMouseAction(float x, float y, EUIMessages mouse_action)
@@ -57,7 +63,7 @@ void CUIMessageBox::InitMessageBox(LPCSTR box_template)
 {
 	Clear();
 	CUIXml uiXml;
-	uiXml.Load(CONFIG_PATH, UI_PATH, "message_box.xml");
+	uiXml.Load(CONFIG_PATH, UI_PATH, xrr_message_box_xml_file(box_template));
 	CUIXmlInit xml_init;
 
 	string512 str;
@@ -162,6 +168,24 @@ void CUIMessageBox::InitMessageBox(LPCSTR box_template)
 		m_UIEditPass = xr_new<CUIEditBox>();
 		AttachChild(m_UIEditPass);
 		xml_init.InitEditBox(uiXml, str, 0, m_UIEditPass);
+
+		// xrRazom: optional "remember address" row — absent from the vanilla
+		// direct_ip templates, so both nodes are node-gated.
+		strconcat(sizeof(str), str, box_template, ":check_remember");
+		if (uiXml.NavigateToNode(str, 0))
+		{
+			m_UICheckRemember = xr_new<CUICheckButton>();
+			AttachChild(m_UICheckRemember);
+			xml_init.InitCheck(uiXml, str, 0, m_UICheckRemember);
+		}
+
+		strconcat(sizeof(str), str, box_template, ":cap_remember");
+		if (uiXml.NavigateToNode(str, 0))
+		{
+			m_UIStaticRemember = xr_new<CUITextWnd>();
+			AttachChild(m_UIStaticRemember);
+			xml_init.InitTextWnd(uiXml, str, 0, m_UIStaticRemember);
+		}
 
 		strconcat(sizeof(str), str, box_template, ":button_yes");
 		m_UIButtonYesOk = xr_new<CUI3tButton>();
@@ -424,6 +448,23 @@ LPCSTR CUIMessageBox::GetHost()
 	}
 	else
 		return NULL;
+}
+
+void CUIMessageBox::SetHost(LPCSTR text)
+{
+	if (m_UIEditHost)
+		m_UIEditHost->SetText(text);
+}
+
+bool CUIMessageBox::GetRemember()
+{
+	return m_UICheckRemember && m_UICheckRemember->GetCheck();
+}
+
+void CUIMessageBox::SetRemember(bool value)
+{
+	if (m_UICheckRemember)
+		m_UICheckRemember->SetCheck(value);
 }
 
 LPCSTR CUIMessageBox::GetPassword()

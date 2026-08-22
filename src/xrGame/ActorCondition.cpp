@@ -21,6 +21,7 @@
 #include "UIGameCustom.h"
 #include "ui/UIMainIngameWnd.h"
 #include "ui/UIStatic.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded co-op seams
 
 #define MAX_SATIETY					1.0f
 #define START_SATIETY				0.5f
@@ -300,7 +301,12 @@ void CActorCondition::UpdateCondition()
 	UpdateSatiety();
 	UpdateBoosters();
 
+	// xrRazom: wounded co-op — inherited::UpdateCondition() is the one tick that
+	// applies staged health (incl. the last-chance clamp), so the before/after
+	// pair here is where the wounded state machine sees falling edges.
+	const float xrr_health_before = GetHealth();
 	inherited::UpdateCondition();
+	xrr_wounded_on_condition_update(&object(), xrr_health_before, GetHealth());
 
 	if (IsGameTypeSingle())
 		UpdateTutorialThresholds();
@@ -511,7 +517,13 @@ void CActorCondition::UpdateSatiety()
 CWound* CActorCondition::ConditionHit(SHit* pHDS)
 {
 	if (GodMode()) return NULL;
-	return inherited::ConditionHit(pHDS);
+	// xrRazom: wounded co-op — scale the staged health-delta increment of this
+	// hit while the local player is wounded (no-op otherwise; the config-shared
+	// m_fHealthHitPart is untouched).
+	const float xrr_delta_before = m_fDeltaHealth;
+	CWound* wound = inherited::ConditionHit(pHDS);
+	xrr_wounded_scale_staged_hit(&object(), xrr_delta_before, m_fDeltaHealth);
+	return wound;
 }
 
 void CActorCondition::PowerHit(float power, bool apply_outfit)

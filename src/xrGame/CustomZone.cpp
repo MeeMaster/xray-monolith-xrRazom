@@ -17,6 +17,7 @@
 #include "breakableobject.h"
 #include "GamePersistent.h"
 #include "../../script_game_object.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom
 
 #define WIND_RADIUS (4*Radius())	//расстояние до актера, когда появляется ветер 
 #define FASTMODE_DISTANCE (100.f)	//distance to camera from sphere, when zone switches to fast update sequence
@@ -418,7 +419,14 @@ BOOL CCustomZone::net_Spawn(CSE_Abstract* DC)
 
 	setEnabled(TRUE);
 
-	if (IsEnabled())
+	// xrRazom: a peer's zone can arrive already disabled — the world seed
+	// carries the host's save-time client data, and load() above restored
+	// eZoneStateDisabled. Starting idle particles here would leak them forever:
+	// shedule_Update skips disabled zones entirely, and the replicated
+	// disabled->disabled apply early-outs in Disable() without stopping them.
+	// A later host-side enable still shows visuals — Enable() plays idle
+	// particles itself.
+	if (IsEnabled() || !xrr_zone_state_is_remote())
 		PlayIdleParticles();
 
 	m_iPreviousStateTime = m_iStateTime = 0;
@@ -1287,6 +1295,8 @@ void CCustomZone::OnEvent(NET_Packet& P, u16 type)
 
 void CCustomZone::OnStateSwitch(EZoneState new_state)
 {
+	const EZoneState old_state = m_eZoneState;	// xrRazom
+
 	if (new_state == eZoneStateDisabled)
 		Disable();
 	else
@@ -1300,10 +1310,24 @@ void CCustomZone::OnStateSwitch(EZoneState new_state)
 
 	m_eZoneState = new_state;
 	m_iPreviousStateTime = m_iStateTime = 0;
+
+	xrr_on_zone_state_switch(this, u8(old_state), u8(new_state));	// xrRazom
 };
 
 void CCustomZone::SwitchZoneState(EZoneState new_state)
 {
+	// xrRazom: on a peer the host owns zone state, so this machine generates
+	// nothing and follows the replicated stream instead — the vanilla MP client
+	// condition, which OnServer() alone no longer expresses (both machines run
+	// their own local server). The whole call must no-op, timer reset included:
+	// the local state machine keeps calling this after blowout_time while the
+	// state is still the replicated blowout, and zeroing m_iStateTime here makes
+	// UpdateBlowout's one-shot thresholds fire again — a full phantom replay
+	// (particles, sound, hit) every blowout_time until the host's next delta
+	// lands. OnStateSwitch resets the timers when a real transition applies.
+	if (xrr_zone_state_is_remote())
+		return;
+
 	if (OnServer())
 	{
 		// !!! Just single entry for given state !!!
@@ -1512,6 +1536,13 @@ void CCustomZone::PlayAwakingParticles()
 
 void CCustomZone::UpdateOnOffState()
 {
+	// xrRazom: unlike every other transition source this one bypasses
+	// SwitchZoneState — GoEnabledState/GoDisabledState generate the event
+	// unconditionally — and its phase comes from this machine's own m_StartTime,
+	// so a peer would fight the host from a different phase. The host's timer
+	// drives both through ZONE_STATE.
+	if (xrr_zone_state_is_remote()) return;
+
 	if (!m_zone_flags.test(eUseOnOffTime)) return;
 
 	bool dest_state;

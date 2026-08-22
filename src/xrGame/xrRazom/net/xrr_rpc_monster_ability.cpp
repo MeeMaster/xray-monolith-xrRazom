@@ -27,7 +27,6 @@
 #include "ParticlesPlayer.h"
 #include "ParticlesObject.h"
 #include "../mirror/xrr_mirror_registry.h"
-#include "../sync/xrr_sync_uid.h"   // xrr_uid_for_host_id — never-recycled monster identity
 #include "xr_level_controller.h"
 
 // ── Host-side: send ability effect to a specific peer ───────────────────────
@@ -46,7 +45,7 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(source_host_id));   // never-recycled monster identity
+    w.w_u16(static_cast<u16>(source_host_id));
     w.w_u8(effect_type);
     w.w_u8(intensity);
     w.w_f32(param1);
@@ -64,12 +63,11 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           float dir_x, float dir_y, float dir_z)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    // Session gate: SOLO must not mint uid-map entries for every poltergeist
-    // flame/death (same class as the script-anim / control-edge senders).
+    // Session gate: is_host() is true in solo, and solo must not broadcast.
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
     XrrWriter w;
-    w.w_u32(xrr_uid_for_host_id(source_host_id));   // never-recycled monster identity
+    w.w_u16(static_cast<u16>(source_host_id));
     w.w_u8(effect_type);
     w.w_u8(intensity);
     w.w_f32(param1);
@@ -190,7 +188,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 {
     if (!Actor() || !Actor()->g_Alive()) return;
 
-    u32 source_uid   = rd.r_u32();   // never-recycled monster identity (was source_host_id)
+    u16 source_id    = rd.r_u16();   // host id of the effect source (mirror on this peer)
     u8  effect_type  = rd.r_u8();
     u8  intensity    = rd.r_u8();
     f32 param1       = rd.r_f32();
@@ -208,8 +206,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_wave)
             {
@@ -322,8 +319,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             CAI_Bloodsucker* bs = src ? smart_cast<CAI_Bloodsucker*>(src) : nullptr;
             if (bs)
             {
@@ -347,8 +343,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -366,8 +361,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -386,8 +380,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) break;
 
-        u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-        CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+        CObject* src = mgr->mirrors().resolve_obj(source_id);
         CController* ctrl = src ? smart_cast<CController*>(src) : nullptr;
         if (!ctrl) break;
 
@@ -457,8 +450,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             XrrNetManager* mgr = XrrNetManager::get();
             if (mgr)
             {
-                u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-                CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+                CObject* src = mgr->mirrors().resolve_obj(source_id);
                 if (src)
                 {
                     LPCSTR sect = src->cNameSect().c_str();
@@ -491,8 +483,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -545,8 +536,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -580,8 +570,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            u16 mirror_id = mgr->mirrors().client_id_by_uid(source_uid);
-            CObject* src = (mirror_id != u16(-1)) ? Level().Objects.net_Find(mirror_id) : nullptr;
+            CObject* src = mgr->mirrors().resolve_obj(source_id);
             if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
                 polter->xrr_set_detection_factor(param1);
         }
@@ -648,8 +637,10 @@ void xrr_cleanup_monster_ability_effects()
     cleanup_psy_hit();
     cleanup_vampire();
     s_active_waves.clear();
-    for (auto& tp : s_timed_particles)
-        Particles::Details::Destroy(tp.ps);
+    // Drop, never Destroy: this runs at level teardown, where remove_objects()
+    // has already run destroy_particles() over every CPS_Instance we created
+    // (Create's remove_on_game_load defaults to true). The pointers here are
+    // dead by now — freeing them again is the bug this cleanup exists to fix.
     s_timed_particles.clear();
     xrr_tele_cleanup_peer_effects();
 }

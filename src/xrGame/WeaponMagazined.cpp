@@ -362,7 +362,9 @@ bool CWeaponMagazined::IsAmmoAvailable()
 void CWeaponMagazined::OnMagazineEmpty()
 {
 #ifdef	EXTENDED_WEAPON_CALLBACKS
-	if (IsGameTypeSingle() && ParentIsActor())
+	// xrRazom: ParentIsLocalActor — Actor() is the LOCAL player, so a peer avatar's
+	// weapon running dry must not fire the observer's own magazine-empty callback.
+	if (IsGameTypeSingle() && ParentIsLocalActor())
 	{
 		int AC = GetSuitableAmmoTotal();
 		Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
@@ -448,7 +450,9 @@ void CWeaponMagazined::UnloadMagazine(bool spawn_ammo)
 	VERIFY((u32) iAmmoElapsed == m_magazine.size());
 
 #ifdef	EXTENDED_WEAPON_CALLBACKS
-	if (IsGameTypeSingle() && ParentIsActor())
+	// xrRazom: ParentIsLocalActor — Actor() is the LOCAL player, so unloading a peer
+	// avatar's magazine must not fire the observer's own magazine-empty callback.
+	if (IsGameTypeSingle() && ParentIsLocalActor())
 	{
 		int AC = GetSuitableAmmoTotal();
 		Actor()->callback(GameObject::eOnWeaponMagazineEmpty)(lua_game_object(), AC);
@@ -485,7 +489,7 @@ void CWeaponMagazined::RefillMagazineForMirror()
 	iAmmoElapsed = iMagazineSize;
 
 	// Create a valid cartridge from the weapon's loaded ammo type. m_ammoType is
-	// synced from the host (XrrItemSnapshot / INV_ITEM_OP), so mirror tracers match
+	// synced from the host (XrrItemSnapshot / ITEM_INTENT), so mirror tracers match
 	// the round the owner actually has chambered, not always the first ammo class.
 	CCartridge default_cart;
 	if (m_ammoTypes.size() > 0)
@@ -887,7 +891,10 @@ void CWeaponMagazined::SetDefaults()
 
 void CWeaponMagazined::PlaySoundShot()
 {
-	if (ParentIsActor())
+	// xrRazom: ParentIsLocalActor — the "…Actor" aliases are the first-person mix,
+	// which sound packs ship in stereo, and the renderer forces any stereo source
+	// to 2D (no position, no falloff). A remote body must take the world sound.
+	if (ParentIsLocalActor())
 	{
 		if (bMisfire)
 		{
@@ -976,7 +983,7 @@ void CWeaponMagazined::OnShot()
 
 void CWeaponMagazined::OnEmptyClick()
 {
-	if (ParentIsActor())
+	if (ParentIsLocalActor())  // xrRazom: first-person aliases; a peer avatar takes the world sound
 	{
 		if (bMisfire)
 		{
@@ -1109,7 +1116,7 @@ void CWeaponMagazined::PlayReloadSound()
 	{
 		if (bMisfire && iAmmoElapsed)
 		{
-			if (ParentIsActor())
+			if (ParentIsLocalActor())  // xrRazom: first-person aliases; a peer avatar takes the world sound
 			{
 				if (m_sounds.FindSoundItem("sndReloadMisfireActor", false))
 				{
@@ -1133,7 +1140,7 @@ void CWeaponMagazined::PlayReloadSound()
 		{
 			if (iAmmoElapsed == 0)
 			{
-				if (ParentIsActor())
+				if (ParentIsLocalActor())  // xrRazom: first-person aliases; a peer avatar takes the world sound
 				{
 					if (m_sounds.FindSoundItem("sndReloadEmptyActor", false))
 					{
@@ -1154,7 +1161,7 @@ void CWeaponMagazined::PlayReloadSound()
 			}
 			else
 			{
-				if (ParentIsActor())
+				if (ParentIsLocalActor())  // xrRazom: first-person aliases; a peer avatar takes the world sound
 				{
 					if (m_sounds.FindSoundItem("sndReloadActor", false))
 					{
@@ -1186,7 +1193,8 @@ void CWeaponMagazined::switch2_Hiding()
 
 	if (m_sounds_enabled)
 	{
-		if (ParentIsActor() && m_sounds.FindSoundItem("sndHideActor", false))
+		// xrRazom: first-person alias; a peer avatar takes the world sound
+		if (ParentIsLocalActor() && m_sounds.FindSoundItem("sndHideActor", false))
 			m_sounds.PlaySound("sndHideActor", get_LastFP(), H_Root(), !!GetHUDmode(), false, (u8)-1);
 		else
 			PlaySound("sndHide", get_LastFP());
@@ -1212,7 +1220,8 @@ void CWeaponMagazined::switch2_Showing()
 
 	if (m_sounds_enabled)
 	{
-		if (ParentIsActor() && m_sounds.FindSoundItem("sndShowActor", false))
+		// xrRazom: first-person alias; a peer avatar takes the world sound
+		if (ParentIsLocalActor() && m_sounds.FindSoundItem("sndShowActor", false))
 			PlaySound("sndShowActor", get_LastFP());
 		else
 			PlaySound("sndShow", get_LastFP());
@@ -1235,7 +1244,9 @@ bool CWeaponMagazined::Action(u16 cmd, u32 flags)
 		{
 		if (flags & CMD_START)
 			{
-				if (ParentIsActor() && Actor()->is_safemode())
+				// xrRazom: ParentIsLocalActor — Actor() is the LOCAL player; a peer
+				// avatar's reload must not clear the observer's safemode.
+				if (ParentIsLocalActor() && Actor()->is_safemode())
 					Actor()->set_safemode(false);
 
 				if (iAmmoElapsed < iMagazineSize || IsMisfire())
@@ -1529,6 +1540,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 			SetZoomTypeAndParams(0);
 		}
 
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else if (m_eSilencerStatus == ALife::eAddonAttachable &&
@@ -1543,6 +1555,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 
 		UpdateAddonsVisibility();
 		InitAddons();
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else if (m_eGrenadeLauncherStatus == ALife::eAddonAttachable &&
@@ -1557,6 +1570,7 @@ bool CWeaponMagazined::Detach(const char* item_section_name, bool b_spawn_item)
 
 		UpdateAddonsVisibility();
 		InitAddons();
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else

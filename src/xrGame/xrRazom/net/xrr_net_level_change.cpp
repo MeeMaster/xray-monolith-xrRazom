@@ -1,8 +1,10 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_rpc_monster_ability.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_id_space.h"   // peer_capture_frontier (pre-gear capture)
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_npc_lock.h"
@@ -11,20 +13,40 @@
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
+#include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
-#include "../sync/xrr_sync_uid.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_zone_state_sync.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "Level.h"
+#include "UIGameCustom.h"
+#include "ui/UIDialogWnd.h"
 #include "saved_game_wrapper.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeCreatureActor
 #include <cmath>
+
+// One-shot, armed only by a host level transition that has peers, consumed by
+// the next on_alife_load. A transition is not a save load: the world is
+// continuous and the sidecar about to be re-read was written from THIS PeerDb
+// moments earlier, so re-reading it is a no-op by intent. In practice it is
+// lossy — a peer only begins its leave-flush and m_data harvest when LOAD_LEVEL
+// reaches it, so those reports land in the window between the autosave's
+// sidecar write and this reload, and the reload drops them. Disarmed at the
+// top of on_host_save_load (a deliberate save load always replaces PeerDb
+// wholesale) and in end_session (an aborted transition must not latch into
+// the next session's first load).
+static bool s_peerdb_keep_live_on_next_load = false;
+
+void XrrNetManager::disarm_peerdb_keep_live_on_next_load()
+{
+    s_peerdb_keep_live_on_next_load = false;
+}
 
 // ── Per-level sync cache clear ───────────────────────────────────────────────
 // Reusable between on_host_level_change (host) and handle_load_level (peer).
@@ -41,12 +63,11 @@ void XrrNetManager::clear_level_sync_state()
     xrr_npc_lock_clear();
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
-    xrr_world_items_reset_maps();   // clears shared mirror map (no entity release)
+    xrr_world_items_reset_maps();   // per-entry state + diag census (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition
     xrr_heli_sync_reset();          // drops heli registry + snapshots + pending events
-    xrr_sync_uid_reset();           // host-side NPC sync-uid pairs (no-op on peer)
     xrr_tags_clear();               // co-op ping tags (host ids + spot coords are per-level)
 }
 
@@ -67,10 +88,53 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
     if (!mgr->is_host() && mgr->is_session_active()
         && !mgr->host_directed_level_change())
     {
+        // Mid-join, behind the load screen, the player has no agency and so no
+        // transition intent — a changer contact here is the blind actor standing
+        // in one. Dropped, not deferred: a queued request would fire a stale
+        // group transition the moment the hold lifts. Stepping out and back in
+        // after release re-triggers it normally.
+        if (mgr->pending_world_sync())
+        {
+            Msg("! [xrRazom] PEER_LEVEL_REQUEST suppressed — load-screen hold active");
+            return true;
+        }
         mgr->send_peer_level_request(gvid, lvid, pos, angles);
         return true;
     }
     mgr->set_host_directed_level_change(false);
+
+    // Readiness barrier: never pull the world out from under a peer that is
+    // still loading into the current one. Refused, not queued — the host walks
+    // into the changer again once the peer reports in. A scripted change_level_now
+    // refused here is dropped, hence the loud line.
+    xr_string waiting_nick;
+    if (mgr->is_host() && mgr->is_session_active() && mgr->any_peer_in_flight(waiting_nick))
+    {
+        Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
+            waiting_nick.c_str());
+        mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+        return true;
+    }
+
+    // Co-op suppresses pause (CGamePersistent::CanBePaused), so a REMOTE-
+    // initiated transition can land while a dialog is still shown here — the
+    // level-changer confirm, inventory, etc. Vanilla never unloads with a live
+    // dialog: teardown skips StopMenu, leaking the global UI cursor 'shown'
+    // state into the next level (pointer stays visible until an inventory
+    // open/close rebalances it). Restore the invariant: close shown dialogs
+    // before the reload starts.
+    if (mgr->is_session_active() && CurrentGameUI())
+    {
+        for (int i = 0; i < 8; ++i)
+        {
+            CUIDialogWnd* top = CurrentGameUI()->TopInputReceiver();
+            if (!top) break;
+            top->HideDialog();
+            if (CurrentGameUI()->TopInputReceiver() == top)
+                break;  // dialog refused to hide — don't spin
+        }
+    }
+
     // Host: broadcast LOAD_LEVEL to all peers. target_angles drives the
     // heading-aware forward fan that places peers clear of the reciprocal
     // changer (away from a mid-load bounce).
@@ -107,9 +171,28 @@ bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor)
     actor->m_tNodeID  = mgr->pending_join_lvid();
     actor->o_Position.set(mgr->pending_join_x(), mgr->pending_join_y(), mgr->pending_join_z());
 
-    Msg("[xrRazom] Actor start level seeded to join target: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
+    // Host-authoritative health, delivered on LOAD_LEVEL. Seeding the CSE is the
+    // engine's own mechanism and it wins the reinit race by construction:
+    // CEntityAlive::net_Spawn calls conditions().reinit() FIRST, then
+    // CEntity::net_Spawn does SetfHealth(E->get_health()). The peer therefore
+    // comes online already at the right health, the same way an NPC comes online
+    // with its configured loadout — no post-spawn write, no deferred re-apply.
+    //
+    // FLOORED ALIVE, always. A dead actor must never be handed to world-create:
+    // it hangs the peer on the load screen, and CEntity::net_Spawn stamps
+    // m_level_death_time on a <=0 spawn, which makes AlreadyDie() true so
+    // shedule_Update's KillEntity never fires and the death sequence never runs
+    // at all. A join-into-death is latched instead and executed by the kill seam
+    // in update(), once the world is genuinely live.
+    const float join_hp = mgr->pending_join_health();
+    mgr->set_join_died(join_hp <= 0.f);
+    actor->set_health(_max(join_hp, 0.01f));
+
+    Msg("[xrRazom] Actor start level seeded to join target: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f) hp=%.3f%s",
         mgr->pending_join_gvid(), mgr->pending_join_lvid(),
-        mgr->pending_join_x(), mgr->pending_join_y(), mgr->pending_join_z());
+        mgr->pending_join_x(), mgr->pending_join_y(), mgr->pending_join_z(),
+        actor->get_health(),
+        mgr->join_died() ? " (joined dead — kill deferred to world-live)" : "");
 
     mgr->clear_pending_join();
 
@@ -123,6 +206,48 @@ bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor)
     return true;
 }
 
+// ── Engine bridge: join-flow peer gear injection ───────────────────────────
+// Runs inside CLevel::net_start2, between the actor start-level override and
+// SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
+// the only window (the actor's children list is consumed when it goes online).
+
+void xrr_inject_peer_gear()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    // New world, new generator. Must precede the stash apply below so a lease
+    // reserved into THIS generator is stamped with THIS generation — the stamp
+    // is what stops peer_clear_lease_pool freeing a stale pool into a world
+    // that was swapped underneath it (vfFreeID heap corruption).
+    xrr::idspace::peer_note_world_built();
+
+    // Capture the virgin frontier HERE — unconditionally, bundle or not. This
+    // is the one instant the peer's generator holds exactly its bootstrap
+    // allocation: Connect has loaded all.spawn, SLS_Default hasn't run, and the
+    // gear injection below hasn't reserved a single host-band id yet. The
+    // original capture site (world-ready) counted those adopted ids as the
+    // peer's own allocation, so every session reported a frontier above the
+    // last session's gear and the host's lease window shrank until the pool
+    // starved.
+    xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
+
+    // Reserve the LOAD_LEVEL-carried lease into THIS generator, before the gear
+    // injection and before the first update. From here on every fresh mint
+    // draws the pool, so nothing can land in the host's window — which is
+    // exactly what the pool-less mints did while the lease still rode
+    // CLIENT_READY. Unconditional, like the capture above: a transition with no
+    // bundle still needs its pool.
+    xrr::idspace::peer_apply_stashed_lease();
+
+    // World seed AFTER the lease apply — see the twin seam in set_game_loaded
+    // for the ordering rationale. Both seams idempotent, first one wins.
+    xrr::worldseed::peer_apply_stashed_seed();
+
+    if (!mgr->has_pending_restore()) return;
+    mgr->pending_restore().inject_at_world_create();
+}
+
 void XrrNetManager::reset_level_state()
 {
     // Mirror NPCs are not collected for deferred release: they spawn
@@ -130,9 +255,11 @@ void XrrNetManager::reset_level_state()
     // resurrects none) and the engine's net_Stop/Unload destroys the live
     // CObjects for free.
     //
-    // Two-phase mirror teardown: release tracked weapons/torches/props NOW
-    // (needs the live level), but keep the mirror + player-dummy id maps until
-    // the objects are actually destroyed. Emptying them here un-gates
+    // Two-phase mirror teardown: drop weapon/torch/prop tracking NOW — torch
+    // detach + prop remove_child need the live level; the entities themselves
+    // are the engine teardown's to destroy — but keep the
+    // mirror + player-dummy id maps until the objects are actually destroyed.
+    // Emptying them here un-gates
     // xrr_is_mirror_npc()/xrr_is_player_dummy() while the mirror CObjects are
     // still alive — every UpdateCL until destruction (frames during the
     // transition autosave + the Objects.Update pump inside net_Stop's
@@ -172,9 +299,10 @@ void XrrNetManager::reset_level_state()
 // xrr_is_mirror_npc()/xrr_is_player_dummy() (see reset_level_state). Runs on
 // EVERY net_Stop (transition, save load, quit to menu): with no objects left
 // the registries must be empty regardless of which path tore the level down.
-// clear() is idempotent, and its weapon/torch/prop release loops no-op here —
-// begin_level_teardown already drained them, or the entities are gone and
-// release_weapon's alife guards skip them.
+// clear() is idempotent, and its torch-detach/prop loops no-op here —
+// begin_level_teardown already dropped the tracking, or the entities are gone
+// and net_Find returns null. (Weapons are no longer released at teardown —
+// the engine's own unload destroys them.)
 
 void XrrNetManager::on_level_objects_removed()
 {
@@ -182,6 +310,19 @@ void XrrNetManager::on_level_objects_removed()
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     clear_player_dummy_maps();
+    // Phase-2 purge of the peer-destroy queue: the bulk destroy that just ran
+    // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
+    // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
+    xrr_world_items_drop_stale_peer_destroys();
+    // Zone states cached against ids of the world that just died — cleared here
+    // rather than in clear_level_sync_state so quit-to-menu and save-load are
+    // covered too.
+    XrrZoneStateSync::reset();
+    // Peer monster-ability FX: raw CParticlesObject* and in-flight gravi waves
+    // keyed to the world that just died. Cleared here rather than in
+    // end_session so a level transition — which keeps the session alive — is
+    // covered too; a surviving timed particle is a dangling free next tick.
+    xrr_cleanup_monster_ability_effects();
     if (mirrors || dummies)
         Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
             (u32)mirrors, (u32)dummies);
@@ -287,9 +428,25 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
         // Same-level -> actor respawns empty, send the bundle for refill.
         // Cross-level -> engine restores inventory; skip to avoid duplication.
+        //
+        // Unlike the save-load path this one needs no deferral: the world it
+        // reloads is the autosave written by change_level() a moment from now,
+        // i.e. AFTER these ids are reserved — and a bare reservation holds the id
+        // against every other minter while being flCanSave=FALSE, so that
+        // autosave cannot contain it. (Only same_level passes `pd` at all, so a
+        // cross-level transition mints nothing here.)
+        // health rides even on the cross-level arm, which passes no bundle: the
+        // peer's world-create seed would otherwise fall back to full HP and heal
+        // it on every transition.
+        // with_seed follows the same autosave-persistence split as the bundle:
+        // cross-level, the peer's ChangeLevel autosave carries every seed entry
+        // (all flCanSave by construction), so re-sending applies nothing;
+        // same-level is a disconnect + fresh rebuild and needs the full set.
         send_load_level(peer.netid, level_name, target_lvid, target_gvid,
                         peer_pos.x, peer_pos.y, peer_pos.z,
-                        faction, same_level ? pd : nullptr);
+                        faction, /*with_seed=*/same_level,
+                        same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
+                        pd ? pd->health : 1.f);
         ++peer_idx;
     }
 
@@ -318,13 +475,39 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     // Mark a transition in progress so set_game_loaded(true) arms the broadcast
     // settle when the host's new level goes live (distinguishes transition from
     // initial join). Close the gate now; set_game_loaded re-arms the deadline.
-    m_host_post_transition = true;
-    m_broadcast_resume_at  = 0;
+    m_host_post_transition  = true;
+    m_level_change_in_flight = true;   // drop further changer requests until live
+    m_broadcast_resume_at   = 0;
+    // The peers we just told to transition are about to report their final
+    // state; keep the live PeerDb across the world reload so it survives.
+    s_peerdb_keep_live_on_next_load = true;
 
     Msg("[xrRazom] Host level change: broadcast done, state reset for %s.", level_name);
 }
 
 // ── Host in-game save load ──────────────────────────────────────────────────
+// Engine bridge: readiness barrier in front of the save-load seam below
+// (M_LOAD_GAME / M_RELOAD_GAME — menu dialog, quickload, death-screen load, and
+// a peer's delegated death-screen load, which funnels through the same seam).
+// Returns false with no side effect outside a live host session, so the
+// baseline single-player path is unchanged.
+
+bool xrr_block_host_save_load()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active())
+        return false;
+
+    xr_string waiting_nick;
+    if (!mgr->any_peer_in_flight(waiting_nick))
+        return false;
+
+    Msg("! [xrRazom] save load blocked — waiting for '%s' to finish loading",
+        waiting_nick.c_str());
+    mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+    return true;
+}
+
 // Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
 // processing. Loads the target save's .xrr_peers sidecar, sends LOAD_LEVEL
 // (with inventory) to peers that exist in the sidecar, sends SESSION_RESET
@@ -341,6 +524,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     if (!save_name || !save_name[0])
         return;
 
+    // A deliberate save load always replaces PeerDb wholesale — a flag left
+    // armed by an in-flight level transition must not skip this load's reread.
+    disarm_peerdb_keep_live_on_next_load();
+
+    // Before any early return below: a previous save-load that never reached the
+    // alife-load seam must not replay its placement into this world.
+    m_pending_save_load_notify.clear();
+
     if (m_players.peers().empty())
     {
         // Hosting with nobody connected, but the world is switching saves —
@@ -352,6 +543,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         // likewise leak into the next joiner's join bulk.
         reset_level_state();
         XrrPdaSync::on_world_reload();   // spot ids die with the world (join-bulk leak otherwise)
+        xrr_released_statics_clear();    // tombstones die with it too (stale join replay otherwise)
         on_alife_load(save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, m_peer_db.empty() ? "no sidecar/empty" : "entries loaded");
@@ -411,7 +603,7 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
         save_name, level_name, (u32)best_gvid, best_lvid,
         (u32)m_players.peers().size(), save_db.empty() ? "empty" : "present");
 
-    // ── 3. Notify each peer ──────────────────────────────────────────────────
+    // ── 3. Notify each peer (deferred to the alife-load seam, see below) ─────
 
     int peer_idx = 0;
 
@@ -446,17 +638,39 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
             spawn_pos.x += std::cos(angle) * 0.5f;
             spawn_pos.z += std::sin(angle) * 0.5f;
 
-            // authoritative_replace=true: this is the loaded save's COMPLETE
-            // inventory. The peer arrives still carrying the loadout from the
-            // session we loaded out of (engine ChangeLevel preserves it), so it
-            // must drop anything the bundle doesn't contain — otherwise the two
-            // loadouts union into duplicate gear (see XrrPendingRestore::try_restore).
+            // Two LOAD_LEVELs. This one carries NO bundle — its job is only to
+            // fire handle_load_level's fresh_rejoin (DETACH kind) so the peer
+            // disconnects and rebuilds immediately instead of continuing to
+            // play in a world we've already discarded while our load runs.
+            //
+            // The bundle is deferred to the alife-load seam: send_load_level
+            // mints gear ids from the generator of the world we're leaving,
+            // but the target save re-claims some of those same ids on load,
+            // so XrrPendingRestore applies the bundle once the target world is
+            // current (the peer sits behind its load screen the whole time —
+            // xrr_should_hold_load — so no window exists to miss it).
+            //
+            // Health still travels on this bundle-less send: the DETACH is
+            // what seeds the peer's world, so this is what net_start2 reads.
             send_load_level(peer.netid, level_name, best_lvid, best_gvid,
                             spawn_pos.x, spawn_pos.y, spawn_pos.z,
-                            faction, pd, /*authoritative_replace=*/true);
+                            faction, /*with_seed=*/false,
+                            /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
+                            pd->health);
+
+            PendingSaveLoadNotify n;
+            n.netid      = peer.netid;
+            n.nick       = nick;
+            n.level_name = level_name;
+            n.faction    = faction;
+            n.lvid       = best_lvid;
+            n.gvid       = best_gvid;
+            n.pos        = spawn_pos;
+            m_pending_save_load_notify.push_back(std::move(n));
             ++peer_idx;
 
-            Msg("[xrRazom] on_host_save_load: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items",
+            Msg("[xrRazom] on_host_save_load: detach LOAD_LEVEL sent to '%s' (netid=%llu) — "
+                "%u-item bundle deferred to the alife-load seam",
                 nick.c_str(), peer.netid, (u32)pd->inventory.size());
         }
         else
@@ -503,6 +717,14 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
     // The loaded world's own spots repopulate through the Lua add seam.
     XrrPdaSync::on_world_reload();
 
+    // Same reasoning for the released-statics tombstones: a release recorded in
+    // the discarded timeline is not a fact in the loaded world — a save taken
+    // before the release still HAS the object, and the join replay would kill
+    // the peer's correctly-seeded copy (the section fingerprint matches: it is
+    // the same object). Transitions keep the list — their timeline is
+    // continuous, so tombstones stay valid.
+    xrr_released_statics_clear();
+
     // ── 5. Allow sync_join_all to re-run on CLIENT_READY after reload ────────
 
     for (const auto& peer : m_players.peers())
@@ -541,9 +763,24 @@ void XrrNetManager::on_host_save_load(pcstr save_name)
 
 void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
 {
-    m_peer_db.clear();
-    if (loaded_from_save && game_name && game_name[0])
-        m_peer_db.load(game_name);
+    const bool keep_live = s_peerdb_keep_live_on_next_load;
+    s_peerdb_keep_live_on_next_load = false;
+
+    if (keep_live)
+    {
+        // Host level transition: the live PeerDb is the sidecar plus whatever
+        // the departing peers reported in the gap, so it is a superset. Falling
+        // through to the reload here is what silently threw away every m_data
+        // harvest and every pstor leave-flush across a transition.
+        Msg("[xrRazom][PeerDb] level transition — keeping live entries "
+            "(sidecar reload skipped)");
+    }
+    else
+    {
+        m_peer_db.clear();
+        if (loaded_from_save && game_name && game_name[0])
+            m_peer_db.load(game_name);
+    }
 
     // Re-bind live connections to their sidecar entries. Peers without an
     // entry (pending joiners, SESSION_RESET targets) simply don't match —
@@ -556,6 +793,55 @@ void XrrNetManager::on_alife_load(pcstr game_name, bool loaded_from_save)
             pd->netid     = peer.netid;
             pd->connected = true;
         }
+    }
+}
+
+// ── Deferred save-load notify (the second half of on_host_save_load) ─────────
+// Runs from the xrr_on_alife_load seam, AFTER on_alife_load() has re-read the
+// target save's sidecar into m_peer_db — so the PeerPlayerData found here is the
+// same entry on_host_save_load looked at, and the ids minted for its bundle come
+// from the generator of the world that is now actually loaded.
+
+bool XrrNetManager::save_load_notify_pending(u64 netid) const
+{
+    for (const PendingSaveLoadNotify& n : m_pending_save_load_notify)
+        if (n.netid == netid) return true;
+    return false;
+}
+
+void XrrNetManager::flush_pending_save_load_notify()
+{
+    if (m_pending_save_load_notify.empty()) return;
+
+    // Take the list first: a failure part-way must not leave a half-drained
+    // queue behind for the next world to replay.
+    xr_vector<PendingSaveLoadNotify> pending;
+    pending.swap(m_pending_save_load_notify);
+
+    for (const PendingSaveLoadNotify& n : pending)
+    {
+        PeerPlayerData* pd = m_peer_db.find(n.nick.c_str());
+        if (!pd)
+        {
+            // The sidecar re-read disagrees with the pre-load probe. Leave the
+            // peer waiting rather than send a bundle we cannot key — its
+            // connection is live and its next CLIENT_READY re-enters the join flow.
+            Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
+                "LOAD_LEVEL skipped", n.nick.c_str());
+            continue;
+        }
+
+        // authoritative_replace=true: this is the loaded save's COMPLETE
+        // inventory, and it is also what routes the peer to its fresh-rejoin
+        // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
+        send_load_level(n.netid, n.level_name.c_str(), n.lvid, n.gvid,
+                        n.pos.x, n.pos.y, n.pos.z,
+                        n.faction.c_str(), /*with_seed=*/true, pd,
+                        XRR_LOAD_SAVE_LOAD, pd->health);
+
+        Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
+            "— minted against the LOADED world", n.nick.c_str(), n.netid,
+            (u32)pd->inventory.size());
     }
 }
 
@@ -587,9 +873,36 @@ void XrrNetManager::send_peer_level_request(u16 gvid, u32 lvid,
 // existing on_host_level_change hook fires naturally.
 
 bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
-                                               const Fvector& pos, const Fvector& angles)
+                                               const Fvector& pos, const Fvector& angles,
+                                               HSteamNetConnection requester)
 {
     if (!m_is_host) return false;
+
+    // A change is already injected and not yet live — drop extra changer
+    // requests until it completes. Catches a second peer hitting the same
+    // changer in the same dispatch batch (before on_host_level_change flips
+    // the gate). A request that instead sat in the queue THROUGH the load is
+    // dropped earlier by the queue purge in set_game_loaded. One transition
+    // per changer contact.
+    if (m_level_change_in_flight)
+    {
+        Msg("[xrRazom] PEER_LEVEL_REQUEST: level change already in flight — dropped");
+        return false;
+    }
+
+    // Same readiness barrier the host's own changer contact hits in
+    // xrr_intercept_level_change; the requester is the only one who needs to
+    // hear about it, so the refusal goes to its screen alone.
+    xr_string waiting_nick;
+    if (any_peer_in_flight(waiting_nick))
+    {
+        Msg("! [xrRazom] PEER_LEVEL_REQUEST: transition blocked — waiting for '%s' to finish loading",
+            waiting_nick.c_str());
+        const u64 requester_netid = m_players.netid_by_conn(requester);
+        if (requester_netid)
+            rpc_peer_screen_msg(requester_netid, 2, waiting_nick.c_str());
+        return false;
+    }
 
     // Wire-controlled gvid — bounds-check before vertex() (same guard as
     // apply_teleport_filtered) or a malformed packet OOB-reads the graph.
@@ -602,6 +915,7 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);
     if (!gv) return false;
     LPCSTR level_name = *ai().game_graph().header().level(gv->level_id()).name();
+
     Msg("[xrRazom] Received PEER_LEVEL_REQUEST: level=%s gvid=%u lvid=%u — injecting M_CHANGE_LEVEL.",
         level_name, (u32)gvid, lvid);
 
@@ -613,5 +927,10 @@ bool XrrNetManager::handle_peer_level_request(u16 gvid, u32 lvid,
     p.w_vec3(pos);
     p.w_vec3(angles);
     Level().Send(p, net_flags(TRUE));
+
+    // Close the in-flight gate now — on_host_level_change won't run until the
+    // engine processes this M_CHANGE_LEVEL next frame, so a second request in
+    // this same dispatch batch would otherwise inject a duplicate transition.
+    m_level_change_in_flight = true;
     return true;
 }

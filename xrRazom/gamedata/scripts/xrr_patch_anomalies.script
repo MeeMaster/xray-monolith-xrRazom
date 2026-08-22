@@ -1,14 +1,9 @@
 -- xrr_patch_anomalies.script
--- Anomaly sync between host and peer: zone layers, dynamic anomalies, artifact
--- patrol paths, pulse strikes. Host-authoritative: state is sent at join time
--- and after each emission. Dynamic anomalies key on position (deterministic).
-
-local dyn_pos_to_id = {}   -- "x,y,z" -> local alife id (peer-side)
-local dyn_ano_pending = {} -- deferred enable/disable: {id=, enabled=}
-
-local function pos_key(x, y, z)
-    return string.format("%.1f,%.1f,%.1f", x, y, z)
-end
+-- Anomaly sync between host and peer: zone layers, artifact patrol paths,
+-- pulse strikes. Host-authoritative: state is sent at join time and after each
+-- emission. The dynamic-anomaly zones themselves are world-seed cargo at shared
+-- ids, and their engine state — on/off included — belongs to ZONE_STATE
+-- (sync/xrr_zone_state_sync.cpp); nothing dyn-related lives here.
 
 -- ============================================================
 -- HOST: collector — builds flat table for C++ writer
@@ -17,9 +12,7 @@ local function collect_anomaly_zone_states()
     local result = {}
     local n = 0
 
-    -- Section 1: zone layers
     local zone_count = 0
-    local zone_start = 1
     n = n + 1; result[n] = 0  -- placeholder for zone_count
 
     local anomalies = db.anomaly_by_name
@@ -36,36 +29,10 @@ local function collect_anomaly_zone_states()
             end
         end
     end
-    result[zone_start] = zone_count
+    result[1] = zone_count
 
-    -- Section 2: dynamic anomalies (iterate host's live table)
-    local dyn_count = 0
-    local dyn_start = n + 1
-    n = n + 1; result[n] = 0  -- placeholder for dyn_count
-
-    local current_level = level.name()
-    local dyn_table = bind_anomaly_field.dyn_anomalies
-
-    if dyn_table and dyn_table[current_level] then
-        for id, state in pairs(dyn_table[current_level]) do
-            local se = id and alife_object(id)
-            if se then
-                local p = se.position
-                dyn_count = dyn_count + 1
-                n = n + 1; result[n] = se:section_name()
-                n = n + 1; result[n] = p.x
-                n = n + 1; result[n] = p.y
-                n = n + 1; result[n] = p.z
-                n = n + 1; result[n] = se.m_level_vertex_id
-                n = n + 1; result[n] = se.m_game_vertex_id
-                n = n + 1; result[n] = (state == true) and 1 or 0
-            end
-        end
-    end
-    result[dyn_start] = dyn_count
-
-    printf("[xrRazom][AnomalySync] collect: %s zone layers, %s dyn anomalies (level: %s)",
-        zone_count, dyn_count, current_level)
+    printf("[xrRazom][AnomalySync] collect: %s zone layers (level: %s)",
+        zone_count, level.name())
 
     return result
 end
@@ -152,170 +119,6 @@ local function on_anomaly_zone_layer(zone_id, layer_num)
     -- Binder not spawned yet — queue and retry.
     zl_pending[#zl_pending + 1] = { zone_id = zone_id, layer = layer_num, tg = time_global() }
     arm_retry("xrr_zone_layer_apply", apply_zl_pending)
-end
-
-local DYN_CHUNK_SIZE = 20
-
-local function apply_dyn_pending()
-    local remaining = {}
-    local count = 0
-    local applied = 0
-    for _, entry in ipairs(dyn_ano_pending) do
-        if applied < DYN_CHUNK_SIZE then
-            local obj = level.object_by_id(entry.id)
-            if obj then
-                obj:enable_anomaly()
-                if entry.enabled == 0 then
-                    obj:disable_anomaly()
-                end
-                applied = applied + 1
-            elseif not pending_expired(entry, "dyn-anomaly") then
-                count = count + 1
-                remaining[count] = entry
-            end
-        else
-            count = count + 1
-            remaining[count] = entry
-        end
-    end
-    dyn_ano_pending = remaining
-    if count > 0 then
-        return false  -- retry next tick
-    end
-    return true  -- done
-end
-
--- dyn_pos_to_id dies with every level-change script reload but the spawned
--- zones persist in alife — rebuild the pos→id map from alife once per level
--- load so incoming batches reuse existing zones instead of stacking duplicates.
--- dyn_scan[pos_key] = { {id=, sec=}, ... } — candidates, possibly stacked dups.
-local dyn_scan = nil
-
-local function rescan_existing_dyn()
-    dyn_scan = {}
-    local sim = alife()
-    if not sim then return end
-    local gg = game_graph()
-    local actor_se = sim:actor()
-    if not actor_se then return end
-    local cur_lid = gg:vertex(actor_se.m_game_vertex_id):level_id()
-    local found = 0
-    for id = 1, 65534 do
-        local se = sim:object(id)
-        if se and string.find(se:section_name(), "zone_", 1, true) == 1
-            and gg:vertex(se.m_game_vertex_id):level_id() == cur_lid
-        then
-            local p = se.position
-            local pk = pos_key(p.x, p.y, p.z)
-            if not dyn_scan[pk] then dyn_scan[pk] = {} end
-            table.insert(dyn_scan[pk], { id = se.id, sec = se:section_name() })
-            found = found + 1
-        end
-    end
-    printf("[xrRazom][AnomalySync] PEER dyn rescan: %s zone objects on level", found)
-end
-
--- Reuse a zone already in our alife for this pos+section if one exists; release
--- surplus stacked duplicates from earlier visits. Returns the reused id or nil.
-local function claim_existing_dyn(pk, section)
-    if not dyn_scan then rescan_existing_dyn() end
-    local candidates = dyn_scan[pk]
-    if not candidates then return nil end
-
-    local keep = nil
-    for _, c in ipairs(candidates) do
-        if c.sec == section then
-            if not keep then
-                keep = c.id
-            else
-                xrr_release_entity(c.id)
-                printf("[xrRazom][AnomalySync] PEER dyn DEDUP released stale duplicate id=%s pos=%s",
-                    c.id, pk)
-            end
-        end
-    end
-    dyn_scan[pk] = nil  -- claimed (or no match) — don't re-release on a later batch
-    return keep
-end
-
-local function queue_dyn_state(id, enabled)
-    dyn_ano_pending[#dyn_ano_pending + 1] = { id = id, enabled = enabled, tg = time_global() }
-    arm_retry("xrr_dyn_ano_apply", apply_dyn_pending)
-end
-
-local function on_dyn_anomaly(section, x, y, z, lvid, gvid, enabled)
-    if XrrIsHost() then return end
-
-    local pk = pos_key(x, y, z)
-    local existing_id = dyn_pos_to_id[pk]
-
-    if existing_id then
-        local obj = level.object_by_id(existing_id)
-        if obj then
-            obj:enable_anomaly()
-            if enabled == 0 then
-                obj:disable_anomaly()
-            end
-            printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s (id=%s)",
-                pk, enabled, existing_id)
-        else
-            -- Not online right now — apply when it is.
-            queue_dyn_state(existing_id, enabled)
-            printf("[xrRazom][AnomalySync] PEER dyn UPDATE pos=%s enabled=%s — queued (not online yet)",
-                pk, enabled)
-        end
-        return
-    end
-
-    -- A zone for this spot may already exist from a previous visit — reuse it
-    -- instead of stacking a duplicate.
-    local reused_id = claim_existing_dyn(pk, section)
-    if reused_id then
-        dyn_pos_to_id[pk] = reused_id
-
-        local current_level = level.name()
-        if not bind_anomaly_field.dyn_anomalies[current_level] then
-            bind_anomaly_field.dyn_anomalies[current_level] = {}
-        end
-        bind_anomaly_field.dyn_anomalies[current_level][reused_id] = (enabled == 1)
-
-        queue_dyn_state(reused_id, enabled)
-        printf("[xrRazom][AnomalySync] PEER dyn REUSE section=%s pos=%s id=%s enabled=%s",
-            section, pk, reused_id, enabled)
-        return
-    end
-
-    if not alife() then return end
-    local pos = vector():set(x, y, z)
-    local se_obj = alife():xrr_create_direct(section, pos, lvid, gvid)
-    if not se_obj then
-        printf("[xrRazom][AnomalySync] PEER dyn SPAWN FAILED section=%s pos=%s", section, pk)
-        return
-    end
-    alife_record(se_obj, true)
-
-    local data = utils_stpk.get_anom_zone_data(se_obj)
-    if data then
-        data.shapes[1] = {}
-        data.shapes[1].shtype = 0
-        data.shapes[1].offset = vector():set(0, 0, 0)
-        data.shapes[1].center = vector():set(0, 0, 0)
-        data.shapes[1].radius = 3
-        utils_stpk.set_anom_zone_data(data, se_obj)
-    end
-
-    dyn_pos_to_id[pk] = se_obj.id
-
-    local current_level = level.name()
-    if not bind_anomaly_field.dyn_anomalies[current_level] then
-        bind_anomaly_field.dyn_anomalies[current_level] = {}
-    end
-    bind_anomaly_field.dyn_anomalies[current_level][se_obj.id] = (enabled == 1)
-
-    printf("[xrRazom][AnomalySync] PEER dyn SPAWN section=%s pos=%s id=%s enabled=%s",
-        section, pk, se_obj.id, enabled)
-
-    queue_dyn_state(se_obj.id, enabled)
 end
 
 -- ============================================================
@@ -424,67 +227,49 @@ local function on_artifact_path(local_id, path_name, waypoint_idx, force_xz, for
 end
 
 -- ============================================================
--- HOST: dyn_anomalies_update retry wrapper
+-- HOST: dyn_anomalies_update — peer-aware safety distance
 -- ============================================================
--- Vanilla dyn_anomalies_update runs once per refresh and silently skips zones
--- within 15m of the actor or not yet online — in co-op each skip is a lasting
--- host-vs-peer divergence, so during a session re-run every 2s until all zones
--- received their table state. Outside a session vanilla runs unchanged.
+-- Vanilla measures its "don't switch a zone on top of the player" window from
+-- db.actor alone (bind_anomaly_field:227-231). Since ZONE_STATE carries the
+-- host's flip to every machine, a zone far from the host but next to a peer
+-- would activate under that peer with no protection at all. Only the distance
+-- test changes: vanilla's one-shot semantics are kept deliberately, so a
+-- skipped zone waits for the next emission — on every machine alike, since the
+-- peer follows the host's engine state rather than this table.
 local _orig_dyn_update = nil
-local _orig_dyn_refresh = nil
-local host_dyn_applied = {}      -- [id] = true once table state reached the engine
-local host_dyn_last_skipped = -1 -- log throttle
-local DYN_SAFE_DIST = 15         -- dyn_ano_safe_dist (file-local in bind_anomaly_field)
+local DYN_SAFE_DIST_SQR = 15 * 15   -- dyn_ano_safe_dist (file-local in bind_anomaly_field)
 
-local function host_dyn_update_wrapper()
+local function dyn_update_peer_aware()
     if not (XrrNet() and XrrIsHosted()) then
         if _orig_dyn_update then return _orig_dyn_update() end
         return true
     end
-    if not db.actor then return false end  -- too early, retry next tick
 
     local lvl = level.name()
     local t = bind_anomaly_field.dyn_anomalies[lvl]
     if not t then return true end
 
-    -- Nearest PLAYER (host actor or any peer avatar), not just db.actor —
-    -- the 15m safety window must protect peers too (returns squared distance).
-    local safe_dist_sqr = DYN_SAFE_DIST * DYN_SAFE_DIST
     local skipped = 0
     for id, state in pairs(t) do
-        if not host_dyn_applied[id] then
-            local obj = level.object_by_id(id)
-            if obj and xrr_patch_meet.nearest_player_dist_sqr(obj:position()) > safe_dist_sqr then
-                obj:enable_anomaly()
-                if state == false then
-                    obj:disable_anomaly()
-                end
-                bind_anomaly_field.add_marker(lvl, obj:section(), id, state)
-                host_dyn_applied[id] = true
-            else
-                skipped = skipped + 1
+        local obj = level.object_by_id(id)
+        if obj and xrr_patch_meet.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
+            obj:enable_anomaly()
+            if state == false then
+                obj:disable_anomaly()
             end
+            bind_anomaly_field.add_marker(lvl, obj:section(), id, state)
+        else
+            skipped = skipped + 1
         end
     end
 
+    -- At most one line per emission, and the only explanation for a zone whose
+    -- state disagrees with the table until the next one.
     if skipped > 0 then
-        if skipped ~= host_dyn_last_skipped then
-            printf("[xrRazom][AnomalySync] HOST dyn update: %s zone(s) skipped (near a player / not online), retrying",
-                skipped)
-        end
-        host_dyn_last_skipped = skipped
-        arm_retry("xrr_host_dyn_retry", host_dyn_update_wrapper)  -- no TTL: near-actor skip is indefinite by design
-    else
-        host_dyn_last_skipped = -1
+        printf("[xrRazom][AnomalySync] HOST dyn update: %s zone(s) near a player / offline, left for the next emission",
+            skipped)
     end
     return true
-end
-
--- Shuffle rewrites table states, so previously-applied flags are stale.
-local function dyn_refresh_wrapper(force)
-    host_dyn_applied = {}
-    host_dyn_last_skipped = -1
-    return _orig_dyn_refresh(force)
 end
 
 -- ============================================================
@@ -775,7 +560,6 @@ end
 function apply()
     _G.xrr_collect_anomaly_zone_states = collect_anomaly_zone_states
     _G.OnAnomalyZoneLayer = on_anomaly_zone_layer
-    _G.OnDynAnomaly       = on_dyn_anomaly
 
     _G.xrr_collect_artifact_paths = collect_artifact_paths
     _G.OnArtifactPath             = on_artifact_path
@@ -793,26 +577,18 @@ function apply()
         printf("[xrRazom][AnomalySync] pulse: bind_anomaly_field.pulse_anomaly_update missing — pulse sync skipped")
     end
 
-    -- Session-gated inside the wrapper; xrr_patch_client NOPs these on the peer.
+    -- Host-gated inside the wrapper; xrr_patch_client NOPs this on the peer
+    -- (either install order is fine — the gate falls through to _orig there).
     if bind_anomaly_field and type(bind_anomaly_field.dyn_anomalies_update) == "function" then
         _orig_dyn_update = bind_anomaly_field.dyn_anomalies_update
-        bind_anomaly_field.dyn_anomalies_update = host_dyn_update_wrapper
-    end
-    if bind_anomaly_field and type(bind_anomaly_field.dyn_anomalies_refresh) == "function" then
-        _orig_dyn_refresh = bind_anomaly_field.dyn_anomalies_refresh
-        bind_anomaly_field.dyn_anomalies_refresh = dyn_refresh_wrapper
+        bind_anomaly_field.dyn_anomalies_update = dyn_update_peer_aware
     end
 
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
 
     xrr_register_cleanup(function()
-        dyn_pos_to_id = {}
-        dyn_ano_pending = {}
         af_path_pending = {}
         zl_pending = {}
-        dyn_scan = nil
-        host_dyn_applied = {}
-        host_dyn_last_skipped = -1
         -- Re-arm the pulse throttle so the next session waits a fresh interval.
         pa_first = true
         pa_tg    = 0

@@ -9,6 +9,11 @@ class  XrrWriter;
 // Each function reads current host game state and sends one packet to conn.
 namespace XrrJoinSync
 {
+    // Dead-statics reconciliation — MUST run before every sweep whose adopts
+    // need the freed ids (entities, containers, stash, world items/objects):
+    // first Phase B emit.
+    void static_live_set(HSteamNetConnection conn, u64 netid);
+
     void info_portions(HSteamNetConnection conn, u64 netid);
     void actor_pstor  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void tasks        (HSteamNetConnection conn, u64 netid, lua_State* L);
@@ -25,13 +30,13 @@ namespace XrrJoinSync
     void traders            (HSteamNetConnection conn, u64 netid);
     void world_items        (HSteamNetConnection conn, u64 netid);
     void explosives_auth    (HSteamNetConnection conn, u64 netid);
-    void world_objects_auth (HSteamNetConnection conn, u64 netid);
     void helis              (HSteamNetConnection conn, u64 netid);
     void artifact_paths     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void destroyed_objects  (HSteamNetConnection conn, u64 netid);
     void physics_objects    (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
     void torrid_zones       (HSteamNetConnection conn, u64 netid);
+    void zone_states        (HSteamNetConnection conn, u64 netid);
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
     void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);
     void encyclopedia       (HSteamNetConnection conn, u64 netid, lua_State* L);
@@ -55,4 +60,11 @@ namespace XrrJoinSync
     // squad is online, or shadow-spawns a single creature when offline. Non-
     // squad targets (NPCs, items) pass through unchanged. Host-side only.
     u32 resolve_task_marker_anchor(u32 target_id);
+
+    // True when the task id is listed in the Lua _G.xrr_local_tasks registry — a
+    // personal task that must never leave the machine that gave it (a map
+    // annotation implemented as a task; see xrr_patch_paw.script). Consulted by
+    // the wire senders themselves rather than by their callers, so no current or
+    // future egress can forget it. Safe before the registry exists.
+    bool xrr_task_is_local(pcstr task_id);
 }

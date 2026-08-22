@@ -50,6 +50,15 @@ constexpr size_t MIN_NAME_LEN      = 4;    // min translated length for matching
 std::unordered_map<std::string, std::string> s_name_map;
 xrCriticalSection                            s_name_lock;
 
+// decompile()'s sorted-by-length view of s_name_map, rebuilt only when
+// s_name_gen (bumped under s_name_lock at the s_name_map insert site) moves
+// past s_name_gen_cached. decompile() itself runs main-thread only, so once
+// the lock releases below the cache is read without one — the insert path
+// never touches it, only s_name_map and the generation counter do.
+xr_vector<std::pair<xr_string, xr_string>>   s_name_cache;
+size_t                                       s_name_gen        = 0;
+size_t                                       s_name_gen_cached = 0;
+
 // ── Reverse string-table index ───────────────────────────────────────────────
 // translated text → id over the ENTIRE string table, for the exact-segment
 // pass: hints composed before the journal existed (pre-session stashes from a
@@ -367,7 +376,10 @@ void xrr_note_name_translation(const char* raw_key, const char* translated)
 
     s_name_lock.Enter();
     if (s_name_map.size() < NAME_MAP_MAX || s_name_map.count(translated))
+    {
         s_name_map[translated] = raw_key;
+        ++s_name_gen;
+    }
     s_name_lock.Leave();
 }
 
@@ -440,16 +452,23 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
     // Name pass: split NPC display names (persistent journal) out of literal
     // parts as kind-2 refs. Runs after the template passes so string-table
     // refs win overlapping spans.
-    xr_vector<std::pair<xr_string, xr_string>> names;  // translated → raw key
+    // Cache hit is the common case (s_name_map mutates only at NPC load);
+    // rebuild+resort just replays what a fresh copy+sort would have produced
+    // for this generation, so the scan order stays identical to before.
     s_name_lock.Enter();
-    names.reserve(s_name_map.size());
-    for (const auto& kv : s_name_map)
-        names.push_back({xr_string(kv.first.c_str()), xr_string(kv.second.c_str())});
+    if (s_name_gen_cached != s_name_gen)
+    {
+        s_name_cache.clear();
+        s_name_cache.reserve(s_name_map.size());
+        for (const auto& kv : s_name_map)
+            s_name_cache.push_back({xr_string(kv.first.c_str()), xr_string(kv.second.c_str())});
+        std::sort(s_name_cache.begin(), s_name_cache.end(),
+                  [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
+        s_name_gen_cached = s_name_gen;
+    }
     s_name_lock.Leave();
-    std::sort(names.begin(), names.end(),
-              [](const auto& a, const auto& b) { return a.first.size() > b.first.size(); });
 
-    for (const auto& nm : names)
+    for (const auto& nm : s_name_cache)
     {
         if (out.size() >= MAX_PARTS) break;
         for (size_t pi = 0; pi < out.size() && out.size() < MAX_PARTS; /*in body*/)
@@ -557,7 +576,7 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
                 }
             }
             if (a.kind != 0) continue;
-            for (const auto& nm : names)
+            for (const auto& nm : s_name_cache)
             {
                 if (a.text == nm.first)
                 {

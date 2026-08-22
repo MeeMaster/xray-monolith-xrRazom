@@ -6,11 +6,67 @@
   No monkeypatching, no apply() — pure helpers consumed by
   xrr_patch_quests.script (task_callback complete branch).
 
-  Parses task INI into wire-friendly money / items / goodwill triples
-  for QUEST_REWARD, from reward_money/reward_item/reward_goodwill condlists
-  and on_complete effects (reward_random_money, reward_random_money_by_dist,
-  complete_task_inc_goodwill, fetch_reward_and_remove).
+  Four reward sources feed one QUEST_REWARD per completed task:
+  1. extract() — reward_money/reward_item/reward_goodwill FIELDS (paid by
+     give_reward, invisible to xr_effects wraps).
+  2. calc_fetch_money() — fetch_reward_and_remove pays via a 1s-deferred
+     CreateTimeEvent, outside the capture window; the caller rolls the peers'
+     share pre-replay and passes it into broadcast(). The HOST's payment is a
+     separate calc_fetch_money roll granted in task_callback; the vanilla
+     timer's own pay is muted there (fetch-pay mute in
+     xrr_patch_quest_story_effects) so the host isn't paid twice.
+  3. The accumulator below — every other on_complete reward effect
+     (reward_money/reward_item/reward_random_*, goodwill, nested =script(...)
+     wrappers). The xr_effects wraps in xrr_patch_quest_story_effects call
+     accum_add() while the host replays on_complete; xrr_patch_quests
+     broadcasts the combined payload right after the replay.
+  4. add_pending() — rewards a DIALOG action pays inline, before task_callback
+     (and therefore before the accumulator is armed). barrier_defense_*_complete
+     is the only current user; see xrr_patch_task_guards.
 ]]
+
+-- ═══════════════════════════════════════════════════════════════
+-- CAPTURE ACCUMULATOR (armed during the host's on_complete replay)
+-- ═══════════════════════════════════════════════════════════════
+
+local accum = { money = 0, items = {}, gw = {} }
+
+function accum_reset()
+    accum = { money = 0, items = {}, gw = {} }
+end
+
+-- items_blob / gw_blob are wire fragments ("sec1,sec2" / "comm:delta,...").
+function accum_add(money, items_blob, gw_blob)
+    if money and money > 0 then accum.money = accum.money + money end
+    if items_blob and items_blob ~= "" then accum.items[#accum.items + 1] = items_blob end
+    if gw_blob and gw_blob ~= "" then accum.gw[#accum.gw + 1] = gw_blob end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- PENDING (rewards paid from a dialog action, not an on_complete effect)
+-- ═══════════════════════════════════════════════════════════════
+-- tasks_defense barrier_defense_*_complete hands the money and items out inline
+-- and only THEN calls set_task_completed, which merely sets forced_status — the
+-- engine fires task_callback a tick or more later. Its accum_reset() would wipe
+-- anything such a dialog had pushed into the accumulator above, so park those
+-- rewards here keyed by task id instead; broadcast() drains them alongside the
+-- fields and the accumulator. Registered by xrr_patch_task_guards.
+
+local pending = {}
+
+function add_pending(task_id, money, items)
+    if not task_id then return end
+    local p = pending[task_id] or { money = 0, items = {} }
+    p.money = p.money + (tonumber(money) or 0)
+    for _, sec in ipairs(items or {}) do p.items[#p.items + 1] = sec end
+    pending[task_id] = p
+end
+
+function take_pending(task_id)
+    local p = pending[task_id]
+    pending[task_id] = nil
+    return p
+end
 
 -- ═══════════════════════════════════════════════════════════════
 -- FETCH REWARD MATH
@@ -21,14 +77,19 @@
 function calc_fetch_money(task_id)
     local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
     if not raw_oc then return 0 end
-    local fetch_var = raw_oc:match("fetch_reward_and_remove%(([^:%)]+)")
+    -- Optional 2nd arg = cost multiplier, e.g. fetch_reward_and_remove(var:1.25)
+    local fetch_var, fetch_mult = raw_oc:match("fetch_reward_and_remove%(([^:%)]+):?([%d%.]*)")
     if not fetch_var then return 0 end
     local sec = utils_data.load_var(db.actor, fetch_var)
     local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
     if not (sec and ini_sys:section_exist(sec)) then return 0 end
     local multi = game_difficulties.get_eco_factor("rewards") or 1
     local cost = ini_sys:r_float_ex(sec, "cost") or 500
-    local total = cost * count * multi
+    -- Mirrors the vanilla timer's cost * count * mult (±10%), with the eco
+    -- factor vanilla applies later inside reward_random_money. Condition² and
+    -- the artefact progression factor are deliberately not modeled (fetch
+    -- sections are patches/parts; condition ≈ 1).
+    local total = cost * count * multi * (tonumber(fetch_mult) or 1)
     local delta_r = math.floor(total * 0.1)
     return math.random(math.floor(total - delta_r), math.floor(total + delta_r))
 end
@@ -83,32 +144,6 @@ function extract(tsk)
         end
     end
 
-    -- Source 2: on_complete effects from task INI
-    local raw_oc = task_manager.task_ini:r_string_ex(tsk.id, "on_complete")
-    if raw_oc then
-        local multi = game_difficulties.get_eco_factor("rewards") or 1
-        local mn, mx = raw_oc:match("reward_random_money%((%d+):(%d+)%)")
-        if mn and mx then
-            local min_val = math.ceil((tonumber(mn) * multi) / 50)
-            local max_val = math.ceil((tonumber(mx) * multi) / 50)
-            money = money + math.random(min_val, max_val) * 50
-        end
-        local mn2, mx2 = raw_oc:match("reward_random_money_by_dist%((%d+):(%d+)%)")
-        if mn2 and mx2 then
-            local min_val = math.ceil((tonumber(mn2) * multi) / 50)
-            local max_val = math.ceil((tonumber(mx2) * multi) / 50)
-            money = money + math.random(min_val, max_val) * 50
-        end
-        local gw_delta, gw_comm = raw_oc:match("complete_task_inc_goodwill%((%d+):(%w+)%)")
-        if gw_delta and gw_comm then
-            local gw_multi = game_difficulties.get_eco_factor("goodwill") or 1
-            goodwill[#goodwill + 1] = { community = gw_comm, delta = math.floor(tonumber(gw_delta) * gw_multi) }
-        end
-        if raw_oc:find("fetch_reward_and_remove") then
-            money = money + calc_fetch_money(tsk.id)
-        end
-    end
-
     return money, items, goodwill
 end
 
@@ -116,16 +151,58 @@ end
 -- BROADCAST
 -- ═══════════════════════════════════════════════════════════════
 
-function broadcast(tsk)
-    if not XrrIsHosted() then return end
+-- Fields (extract) merged with the effect captures accumulated during the
+-- on_complete replay. Call AFTER _orig_task_callback; drains the accumulator.
+-- fetch_money: the peers' fetch share, rolled by the caller BEFORE the replay —
+-- fetch_reward_and_remove pays through a 1s-deferred CreateTimeEvent (outside
+-- the capture window), and ~half the fetch tasks pstor_reset the fetch var in
+-- the same on_complete, so a post-replay roll would read nil.
+function broadcast(tsk, fetch_money)
+    -- Taken (and cleared) before the solo early-out so a solo completion can't
+    -- leave a stale entry to be paid out on some later hosted run.
+    local pend = take_pending(tsk.id)
+    if not XrrIsHosted() then
+        accum_reset()
+        return
+    end
     local money, items, goodwill = extract(tsk)
-    local items_blob = table.concat(items, ",")
+    money = money + (fetch_money or 0)
+    local item_parts = {}
+    for _, sec in ipairs(items) do item_parts[#item_parts + 1] = sec end
     local gw_parts = {}
     for _, entry in ipairs(goodwill) do
         gw_parts[#gw_parts + 1] = tostring(entry.community) .. ":" .. tostring(entry.delta)
     end
+
+    money = money + accum.money
+    for _, blob in ipairs(accum.items) do item_parts[#item_parts + 1] = blob end
+    for _, blob in ipairs(accum.gw) do gw_parts[#gw_parts + 1] = blob end
+    accum_reset()
+
+    if pend then
+        money = money + pend.money
+        for _, sec in ipairs(pend.items) do item_parts[#item_parts + 1] = sec end
+    end
+
+    local items_blob = table.concat(item_parts, ",")
     local gw_blob = table.concat(gw_parts, ",")
     printf("[xrRazom][quest] broadcast_quest_reward id=%s money=%s items=[%s] gw=[%s]",
         tsk.id, tostring(money), items_blob, gw_blob)
     XrrAlife():SendQuestReward(tsk.id, money, items_blob, gw_blob)
+end
+
+-- On-fail penalties: the effect captures accumulated during the host's on_fail
+-- replay (fail_task_dec_goodwill / dec_goodwill_by_tasker_id / relayed
+-- decrease_rep) — no fields, no fetch. Skips the send when nothing accumulated,
+-- which is most fails. Same QUEST_REWARD wire; the payload is self-describing.
+function broadcast_fail(task_id)
+    local money, item_parts, gw_parts = accum.money, accum.items, accum.gw
+    accum_reset()
+    if not XrrIsHosted() then return end
+    if money == 0 and #item_parts == 0 and #gw_parts == 0 then return end
+    local items_blob = table.concat(item_parts, ",")
+    local gw_blob = table.concat(gw_parts, ",")
+    printf("[xrRazom][quest] broadcast_quest_fail_penalty id=%s money=%s items=[%s] gw=[%s]",
+        tostring(task_id), tostring(money), items_blob, gw_blob)
+    XrrAlife():SendQuestReward(task_id, money, items_blob, gw_blob)
 end

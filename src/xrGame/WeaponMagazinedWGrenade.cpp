@@ -738,6 +738,7 @@ bool CWeaponMagazinedWGrenade::Detach(LPCSTR item_section_name, bool b_spawn_ite
 
 		InitAddons();
 
+		xrr_on_weapon_addon_detached(ID(), m_flagsAddOnState);	// xrRazom
 		return CInventoryItemObject::Detach(item_section_name, b_spawn_item);
 	}
 	else

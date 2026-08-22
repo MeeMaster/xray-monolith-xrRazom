@@ -41,6 +41,9 @@ local SUPPRESS_ON_PEER = {
     "reward_item", "reward_random_item", "reward_stash", "give_item", "give_items",
     "give_letter", "give_actor", "relocate_item", "give_treasure",
     "drx_sl_reward_random_rifle", "drx_sl_reward_random_artefact",
+
+    -- relayed-call rewards (peer re-runs the vanilla effect; see relay_call) --
+    "increase_rank", "decrease_rep", "devushka_quest_one_reward",
 }
 
 -- Quest-MECHANIC item give/take (delivery cases, key items, pendrives). Unlike shared
@@ -69,6 +72,33 @@ local function gw_from(delta, communities)
     return table.concat(parts, ",")
 end
 
+-- Shared body for the inc/dec_goodwill_by_tasker_id captures: resolve the task
+-- giver's community from task_info, mirror the vanilla eco scaling.
+local function gw_by_tasker_id(p, sign)
+    if not (p[1] and p[2]) then return 0, "", "" end
+    local tm = task_manager.get_task_manager()
+    local tinfo = tm and tm.task_info[p[1]]
+    local giver_id = tinfo and tinfo.task_giver_id
+    local npc = giver_id and db.storage[giver_id] and db.storage[giver_id].object
+    if not npc then return 0, "", "" end
+    local comm = character_community(npc)
+    if comm == "trader" then comm = "stalker" end
+    local amt = math.floor((tonumber(p[2]) or 50) * eco_goodwill() + 0.5)
+    return 0, "", tostring(comm) .. ":" .. tostring(sign * amt)
+end
+
+-- Effects whose outcome can't be serialized (internal reward pools, actor-stat
+-- mutation): relay the CALL instead — the items blob carries "@<effect>:<args>"
+-- and OnQuestReward (xrr_patch_quests) re-runs the vanilla xr_effects entry on
+-- the peer with the original params. Pool rolls stay per-player, like money.
+local function relay_call(name)
+    return function(p)
+        local parts = { "@" .. name }
+        for i = 1, #p do parts[#parts + 1] = tostring(p[i]) end
+        return 0, table.concat(parts, ":"), ""
+    end
+end
+
 -- Per-effect host→peer reward capture → (money, items_blob, gw_blob) for SendQuestReward.
 -- RANDOM money/item re-roll independently per player (intentional).
 local REWARD_CAPTURE = {
@@ -81,6 +111,21 @@ local REWARD_CAPTURE = {
         local mx = math.floor(((tonumber(p[2]) or (tonumber(p[1]) or 500) + 1000) * m) / 50)
         if mx < mn then mx = mn end
         return math.random(mn, mx) * 50, "", ""
+    end,
+    reward_random_money_by_dist = function(p)
+        -- Mirrors xr_effects: base roll + route-distance "sweets" bonus.
+        local var = utils_data.load_var(db.actor, p[1])
+        local lvl_task = var and var.lvl_task or level.name()
+        local lvl_target = var and var.lvl_target
+        local n = lvl_task and lvl_target
+            and txr_routes.get_shortest_path_num(lvl_task, lvl_target) or 1
+        local m = eco_rewards()
+        local mn = math.ceil(((tonumber(p[2]) or 500) * m) / 50)
+        local mx = math.ceil(((tonumber(p[3]) or ((tonumber(p[2]) or 500) + 1000)) * m) / 50)
+        if mx < mn then mx = mn end
+        local money = math.random(mn, mx) * 50
+        local sweets = math.ceil(n * money * (tonumber(p[4]) or 0.2))
+        return money + sweets, "", ""
     end,
     reward_item        = function(p) return 0, tostring(p[1] or ""), "" end,
     reward_random_item = function(p)
@@ -103,14 +148,46 @@ local REWARD_CAPTURE = {
         for i = 2, #p do comms[#comms + 1] = p[i] end
         return 0, "", gw_from(delta, comms)
     end,
+    -- Deltas can arrive eco-scaled and fractional (e.g. 25 * 1.5 = 37.5 from the
+    -- by_tasker callers); the peer-side gw parse is integer-only, so round here.
     inc_faction_goodwill_to_actor = function(p)
         if not (p[1] and p[2]) then return 0, "", "" end
-        return 0, "", tostring(p[1]) .. ":" .. tostring(tonumber(p[2]) or 0)
+        local amt = math.floor((tonumber(p[2]) or 0) + 0.5)
+        return 0, "", tostring(p[1]) .. ":" .. tostring(amt)
     end,
     dec_faction_goodwill_to_actor = function(p)
         if not (p[1] and p[2]) then return 0, "", "" end
-        return 0, "", tostring(p[1]) .. ":" .. tostring(-(tonumber(p[2]) or 0))
+        local amt = math.floor((tonumber(p[2]) or 0) + 0.5)
+        return 0, "", tostring(p[1]) .. ":" .. tostring(-amt)
     end,
+    -- The by_tasker pair resolve the giver's community themselves and then call
+    -- inc_faction_goodwill_to_actor internally — that nested wrapped call is
+    -- capture-suppressed (xrr_in_reward_effect), so the outer capture must
+    -- mirror the whole resolution.
+    inc_goodwill_by_tasker_comm = function(p)
+        if not (p[1] and p[2]) then return 0, "", "" end
+        local var = utils_data.load_var(db.actor, p[1])
+        local comm = var and var.task_giver_comm
+        if not comm and db.actor:is_talking() then
+            local speaker = mob_trade.GetTalkingNpc()
+            comm = speaker and character_community(speaker)
+        end
+        if not comm then return 0, "", "" end
+        if comm == "trader" then comm = "stalker" end
+        local amt = math.floor((tonumber(p[2]) or 50) * eco_goodwill() + 0.5)
+        return 0, "", tostring(comm) .. ":" .. tostring(amt)
+    end,
+    inc_goodwill_by_tasker_id = function(p)
+        return gw_by_tasker_id(p, 1)
+    end,
+    dec_goodwill_by_tasker_id = function(p)
+        return gw_by_tasker_id(p, -1)
+    end,
+    drx_sl_reward_random_rifle    = relay_call("drx_sl_reward_random_rifle"),
+    drx_sl_reward_random_artefact = relay_call("drx_sl_reward_random_artefact"),
+    increase_rank                 = relay_call("increase_rank"),
+    decrease_rep                  = relay_call("decrease_rep"),
+    devushka_quest_one_reward     = relay_call("devushka_quest_one_reward"),
 }
 
 -- Per-info origin, set by on_actor_info:
@@ -155,6 +232,31 @@ local function crate_should_fire()
     end
     if any_local then return true end
     if XrrIsHosted() and not any_remote then return true end
+    return false
+end
+
+-- Host fetch-pay mute. On a hosted task completion the explicit full-value
+-- grant in xrr_patch_quests.task_callback is the host's single payment, but
+-- vanilla fetch_reward_and_remove must still run for its deferred item removal
+-- + hand-over news — and that same 1s timer pays the host AGAIN for its local
+-- items via xr_effects.reward_random_money (outside condlist context). Armed
+-- by the fetch_reward_and_remove wrap during the completion replay, consumed
+-- by the reward_random_money wrap. Expiring: the timer's early "no fetch item
+-- found" return (host holds none of the items) would otherwise leak the arm.
+local _fetch_mute = { count = 0, expires = 0 }
+local _frar_wrapped = false
+local function arm_fetch_pay_mute()
+    local now = time_global()
+    if now > _fetch_mute.expires then _fetch_mute.count = 0 end
+    _fetch_mute.count = _fetch_mute.count + 1
+    _fetch_mute.expires = now + 3000
+end
+local function consume_fetch_pay_mute()
+    if _fetch_mute.count > 0 and time_global() <= _fetch_mute.expires then
+        _fetch_mute.count = _fetch_mute.count - 1
+        return true
+    end
+    _fetch_mute.count = 0
     return false
 end
 
@@ -282,15 +384,38 @@ function apply()
                     end
                     return
                 end
+                -- Fetch-pay mute: the vanilla fetch_reward_and_remove deferred
+                -- timer pays the host through this effect outside condlist
+                -- context; task_callback's grant already paid the full value.
+                -- Condlist-fired reward_random_money (a real on_complete /
+                -- restrictor reward) never consumes the arm.
+                if name == "reward_random_money" and not _G.xrr_in_condlist_effects
+                   and consume_fetch_pay_mute() then
+                    printf("[xrRazom][quest] fetch vanilla pay muted (task_callback grant is the payment)")
+                    return
+                end
+                -- Nested-wrap guard: several reward effects call other wrapped
+                -- effects internally (complete_task_inc_goodwill →
+                -- inc_faction_goodwill_to_actor, =script(...) → reward_random_money).
+                -- Only the OUTERMOST wrapped effect may capture, or the reward
+                -- counts twice. Save/restore for re-entrancy; pcall'd, can't leak.
+                local nested = _G.xrr_in_reward_effect
+                _G.xrr_in_reward_effect = true
                 local ok, err = pcall(orig, actor, npc, p)
+                _G.xrr_in_reward_effect = nested
                 if not ok then
                     log_effect_err(name, err)
                     return  -- effect didn't run on host: don't broadcast a reward
                 end
-                if capture and XrrIsHosted() and _G.xrr_in_condlist_effects
-                   and not _G.xrr_completing_task_id then
-                    local money, items, gw = capture(p or {})
-                    if (money and money > 0) or (items and items ~= "")
+                if capture and not nested and XrrIsHosted() and _G.xrr_in_condlist_effects then
+                    local cok, money, items, gw = pcall(capture, p or {})
+                    if not cok then
+                        log_effect_err(name .. ":capture", money)
+                    elseif _G.xrr_completing_task_id then
+                        -- Task on_complete replay: accumulate; xrr_patch_quests
+                        -- sends ONE combined QUEST_REWARD after the replay.
+                        xrr_quest_reward.accum_add(money, items, gw)
+                    elseif (money and money > 0) or (items and items ~= "")
                        or (gw and gw ~= "") then
                         XrrAlife():SendQuestReward("restrictor", money or 0,
                             items or "", gw or "")
@@ -299,6 +424,24 @@ function apply()
             end
             wrapped = wrapped + 1
             if capture then with_broadcast = with_broadcast + 1 end
+        end
+    end
+
+    -- (2b) fetch_reward_and_remove (vanilla tasks_fetch): arm the fetch-pay
+    -- mute when it runs inside a hosted completion replay — exactly the case
+    -- where task_callback pays the explicit full-value grant. Its deferred
+    -- item removal + news still run untouched; solo/peer are passthrough.
+    -- Once-guarded: a re-apply() double-wrap would double-arm the mute count.
+    if not _frar_wrapped then
+        local _orig_frar = xr_effects.fetch_reward_and_remove
+        if _orig_frar then
+            _frar_wrapped = true
+            xr_effects.fetch_reward_and_remove = function(actor, npc, p)
+                if XrrIsHosted() and _G.xrr_completing_task_id then
+                    arm_fetch_pay_mute()
+                end
+                return _orig_frar(actor, npc, p)
+            end
         end
     end
 

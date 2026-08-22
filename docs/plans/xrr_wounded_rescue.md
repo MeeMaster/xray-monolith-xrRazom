@@ -1,9 +1,18 @@
 # Wounded / Rescue Teammate — design & implementation plan
 
-Status: **APPROVED 2026-07-11 — all §7 questions answered (decisions inlined
-below), ready for Stage 0.**
-Branch: TBD (off `develop`; at approval time proto 40, next free XrrMsgType
-slot 0x9B now TAKEN by TRANSITION_PENDING — use the next free slot and re-verify both at the source before starting).
+Status: **APPROVED 2026-07-11. Stages 1–3 IMPLEMENTED 2026-08-01
+(`WOUNDED_STATE = 0xAA`, proto 68, core in `sync/xrr_wounded.{h,cpp}` +
+`ui/xrr_wounded_render.cpp` + `xrr_wounded.script`). First host+peer run
+2026-08-01 PASSED: wounded enter/exit both sides, healing, 3rd-person +
+input blocks, medkit consumption, PDA news, damage reduction + slow,
+one-shot protection. FAILED: crawl animations (both machines kept standing)
+→ fixed by shipping the curated `xrr_wounded.omf` (see §2/Stage 0);
+animation re-test + the remaining §8 details (late-join marker, two-rescuer
+race, hold-break resets) still pending.**
+Branch: `feature/wounded-rescue` (off `develop`). Slot/proto are canonical only
+at the source (`xrr_net_rpc.h` / `xrr_net_handshake.cpp`) — re-verify when
+Stage 2 starts. Line anchors in §9 predate the shared-id-space refactor; the
+2026-08-01 drift check (all mechanisms intact) is recorded at the end of §9.
 
 ## 1. Feature summary (requirements)
 
@@ -66,11 +75,20 @@ both the local player's 3rd-person body and every avatar. The
 `ActorAnimation.cpp:447-449`) already presets legs+torso+head to one clip —
 exactly what a full-body crawl needs.
 
-**Anim delivery is a drop-in OMF.** The engine globs
-`actors\modded_stalker_animations\*.omf` into every visual referencing
-`stalker_animation.omf` (`SkeletonAnimated.cpp:838-851`) — actor hero body and
-all stalkers included. A new curated OMF beside `xrr_proxy_player.omf` reaches
-the local actor body **and** all avatars with zero code.
+**Anim delivery = curated `xrr_wounded.omf` (settled by testing 2026-08-01).**
+The bundle-only plan (use the xrMPE clips in place, unprefixed) FAILED its
+first in-game run: actor and avatar kept standing on both machines. The
+bundle's copies live only in `soldier_animation.omf` (military visuals) and
+`stalker_animation_new.omf` (referenced by nothing), so `ID_Cycle_Safe`
+never resolves them on the actor/avatar visuals. Delivery is therefore the
+plan's original drop-in OMF: `build_xrr_wounded_omf.py` (xRazom-anims
+tooling) extracts the five crawl clips from the bundled
+`stalker_animation_new.omf` into
+`xrRazom\gamedata\meshes\actors\modded_stalker_animations\xrr_wounded.omf`,
+renamed `xrr_wounded_*` (no vanilla-name collisions). The engine globs that
+folder into every `stalker_animation`-referencing visual — actor hero body
+and all avatars — with zero code. Bonus: no runtime dependency on the xrMPE
+bundle.
 
 **Replication template = `WPN_STATE_EDGE`.** Reliable, any-originator,
 host-relays-to-others (`xrr_net_manager_send.cpp:57-71,124-130`;
@@ -101,13 +119,22 @@ no upside; revisit if/when respawns are added (user decision 2026-07-11).
 Failure clock = the wounded-scaled bleeding only.
 
 Tunables (single constants block first, MCM sliders later):
-- `ENTER_T = 0.20` — wounded entry threshold.
-- `FLOOR = 0.10` — HP set by the lethal-hit clamp (`last_chance_health`).
-- `EXIT_T = 0.30` — self-recovery threshold (hysteresis vs. ENTER_T so regen
-  ticking at 0.201 doesn't flap).
-- `REVIVE_HP = 0.35` — HP after being rescued (plus the consumed medkit's
-  booster profile applied to the woundee).
+- `ENTER_T = 0.10` — wounded entry threshold.
+- `FLOOR = 0.10` — HP set by the lethal-hit clamp (`last_chance_health`), i.e.
+  the clamp lands exactly on the entry threshold.
+- `EXIT_T = 0.20` — self-recovery threshold (hysteresis vs. ENTER_T so regen
+  ticking at 0.101 doesn't flap).
+- `REVIVE_HP = 0.30` — HP after being rescued, wounds cleared (plus the consumed
+  medkit's booster profile applied to the woundee).
 - `DMG_SCALE = 0.12` — wounded incoming health-damage multiplier (≈ 88% reduction).
+- `INVUL_S = 2.0` — invulnerability window armed on every wounded entry, not only
+  the clamp path (`CEntityCondition::xrr_arm_invulnerable`). The engine skips the
+  whole health application inside it, so it absorbs bleeding too.
+- `BLEED_OUT_S = 60` — floor on the real seconds a full downed budget survives
+  bleeding. `DMG_SCALE` alone is proportional, so a maxed bleed still burned
+  `FLOOR` in ~9 s; the drain is now additionally capped at
+  `FLOOR / BLEED_OUT_S` per real second. Real, not game, seconds — the window is
+  a teammate's run across the map, so it must not shrink with `time_factor`.
 - `HOLD_MS = 3000`, `RESCUE_DIST = 2.5 m`.
 
 Entry detection details:
@@ -118,9 +145,9 @@ Entry detection details:
   must not strand the player in a loop).
 - **Lethal clamp** — while session-active and NOT wounded, set
   `m_fKillHitTreshold = ENTER_T`, `m_fLastChanceHealth = FLOOR`,
-  `invulnerable_time` small (~1 s, absorbs the same volley). While wounded (or
-  session inactive) all three revert to 0 ⇒ real death possible. Rule 2 falls
-  out of the vanilla branch with zero new logic in the hot path.
+  `invulnerable_time = INVUL_S`. While wounded (or session inactive) all three
+  revert to 0 ⇒ real death possible. Rule 2 falls out of the vanilla branch with
+  zero new logic in the hot path.
 - Direct `SetHealth(0)` / scripted kills bypass the hit pipeline entirely and
   still kill — intentional (emissions, scripted deaths).
 
@@ -128,9 +155,10 @@ Damage reduction: scale the per-hit health-delta increment by `DMG_SCALE` in
 the owner's `CActorCondition::ConditionHit` path (staging sites
 `EntityCondition.cpp:444+`; measure delta before/after and scale the
 increment, NOT `m_fHealthHitPart`, which is config-shared). Bleeding
-(`EntityCondition.cpp:639-641`) is scaled by the same factor while wounded —
-it becomes the natural soft bleed-out clock instead of an artificial timer
-(see Q1).
+(`CEntityCondition::UpdateHealth`) is scaled by the same factor while wounded
+and then rate-capped to `BLEED_OUT_S` — it becomes the natural soft bleed-out
+clock instead of an artificial timer (see Q1). `m_bIsBleeding` is computed
+before the seam, so the indicator still reads true.
 
 ## 4. Presentation (wounded player, local)
 
@@ -228,23 +256,25 @@ exception (recommend: yes, arena stays vanilla — it's a scripted minigame).
 
 ## 8. Stages
 
-### Stage 0 — Animation assets
-- Source confirmed on disk (2026-07-11): `3rd party mods\xrMPE Animations
-  (Anomaly-GAMMA VOL1.2)\gamedata\meshes\actors\stalker_animation_new.omf`
-  holds all five crawl clips — `wounded_idle`, `wounded_walk_fwd/back/l/r`
-  (plus `@`-prefixed variants; identical set also in `soldier_animation.omf`).
-  `stalker_animation_new.omf` is referenced by NOTHING in-game, so these clips
-  are inert until grafted.
+### Stage 0 — Animation assets: curated OMF (DONE 2026-08-01)
+- First attempted as NO WORK (use the bundled xrMPE clips in place,
+  unprefixed) — **failed the first host+peer run**: both machines kept the
+  standing pose, because the clips only exist in OMFs no actor/avatar visual
+  references (`soldier_animation.omf` = military visuals only;
+  `stalker_animation_new.omf` = referenced by nothing).
+- Shipped fix: `D:\Playground\prison\xRazom-anims\build_xrr_wounded_omf.py`
+  extracts the five crawl clips from the bundled `stalker_animation_new.omf`
+  into `xrRazom\gamedata\meshes\actors\modded_stalker_animations\xrr_wounded.omf`
+  (5 motions, ~129 KB), renamed `xrr_wounded_*` in both the chunk-15 param
+  blob and the chunk-14 keyframe header. `xrr_wounded_crawl_clip` returns the
+  prefixed names.
 - Note: `idle_to_wounded_*` / `wounded_to_idle_0` transitions live in
   `stalker_scripts_animation.omf` — that is the **vanilla scripted-NPC wounded
   set** (lying pose), likely NOT pose-compatible with the xrMPE crawl; verify
   visually before using them as Stage-4 enter/exit transitions.
-- Graft into a new curated `xrRazom\gamedata\meshes\actors\modded_stalker_animations\xrr_wounded.omf`
-  using the `D:\Playground\prison\xRazom-anims\` tooling, **renamed with an
-  `xrr_` prefix** (`xrr_wounded_idle`, …) so nothing collides with vanilla
-  motion names (collision silently re-animates NPCs + player).
-- ✅ Checkpoint: clips play on a stalker/avatar and on the actor body via a
-  debug Lua one-shot; no NPC animation regressions.
+- ✅ Checkpoint: crawl clips resolve + play on the actor body and avatars
+  (re-verify in the next run; everything else in Stage 1–3 already passed the
+  2026-08-01 host+peer session — see Status).
 
 ### Stage 1 — Local wounded state (single-machine, debug-gated)
 New `src/xrGame/xrRazom/sync/xrr_wounded.{h,cpp}` (state owner, tick, config
@@ -256,10 +286,11 @@ constants) + minimal guarded engine seams:
 - Lua side (`xrr_wounded.script`): input swallow list, hide/restore weapon,
   close open UIs, own-screen hint; debug enter/exit command for solo testing.
 - Self-recovery exit at `EXIT_T`.
-- ✅ Checkpoint (solo, debug gate): enter at 20%, crawl anims in 3rd person for
-  all 4 directions + idle, inputs blocked, damage visibly reduced, pre-applied
-  booster self-revives, debug exit restores everything cleanly, vanilla
-  behaviour untouched with the gate off.
+- ✅ Checkpoint (solo, debug gate): `wounded_*` clips resolve on the actor body
+  (`ID_Cycle_Safe` non-null — confirms the xrMPE-bundle delivery, see Stage 0);
+  enter at 20%, crawl anims in 3rd person for all 4 directions + idle, inputs
+  blocked, damage visibly reduced, pre-applied booster self-revives, debug exit
+  restores everything cleanly, vanilla behaviour untouched with the gate off.
 
 ### Stage 2 — Replication
 - `WOUNDED_STATE` (next-free slot) ENTER/EXIT (writer/reader/Lua handler), proto bump.
@@ -294,6 +325,9 @@ constants) + minimal guarded engine seams:
   heartbeat/vignette on the wounded screen; PLAYER_TAG world marker over
   downed players; MCM sliders (threshold, hold time, damage scale, revive HP);
   NPC target-deprioritization (optional per §7.4).
+- ~~Decouple from the xrMPE bundle~~ — DONE early: the curated
+  `xrr_wounded.omf` became the primary delivery when the bundle-only approach
+  failed in-game (see Stage 0). No bundle dependency remains.
 
 ## 9. Key anchors (for implementation)
 
@@ -314,3 +348,29 @@ constants) + minimal guarded engine seams:
 | Ring-draw precedent | `src/xrGame/xrRazom/ui/xrr_tag_render.cpp` (`CUIStaticItem::SetTextureRect` + project + draw), hook `HUDManager.cpp:285` |
 | Medkit consume | `xrr_patch_wounded.script:27,93-100`; `db.actor:eat` `script_game_object_script2.cpp:328` |
 | News broadcast | `rpc_game_news` `xrr_net_manager_send.cpp:1420-1433` |
+
+### Anchor drift check (2026-08-01, post shared-id-space refactor)
+
+Every mechanism above still exists; drifted line numbers re-verified at:
+
+- Lethal clamp: `EntityCondition.cpp:317-319` (fields zeroed at `:92-93`, read
+  at `:131-132`/`:139-140`)
+- `xrr_full_body_motion`: declared `Actor.h:316`, consulted
+  `ActorAnimation.cpp:454`
+- `WPN_STATE_EDGE` template: writer `xrr_net_manager_send.cpp:79`
+  (`send_up_or_fanout`), reader `xrr_rpc_player_sync.cpp:1194-1280`
+- Avatar hit swallow+relay: `CXrrPeerAvatar::Hit` `xrr_peer_avatar.cpp:1036-1039`
+- `release_player_dummy`: `xrr_net_manager.cpp:1225`
+- Movement crawl-factor block: `Actor_Movement.cpp:298` (`m_fCrouchFactor`)
+- HUD hook: `xrr_render_tags()` at `HUDManager.cpp:285`; ring precedent
+  `src/xrGame/xrRazom/ui/xrr_tag_render.cpp` present
+- OMF glob: `SkeletonAnimated.cpp:842,884`
+- Clip delivery verified by chunk-15 scan: `soldier_animation.omf` (466
+  motions) and `stalker_animation_new.omf` (1278 motions) both hold the five
+  crawl clips; the xrMPE `stalker_animation.omf` replacement does not. The
+  `12_xrmpe_anims_gamedata.db0` bundle is present in both test installs.
+  Delivery = bundled mod, no extraction (user decision 2026-08-01).
+- No `xrr_wounded.{h,cpp}` exists yet; `xrr_patch_wounded.script` (medkit
+  consume precedent) exists.
+- At check time: next free `XrrMsgType` slot `0xAA` (tail = `CONTAINER_OPEN`
+  `0xA9`), proto 67 — re-verify at the source when Stage 2 mints the slot.

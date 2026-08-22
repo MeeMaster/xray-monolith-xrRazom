@@ -3,15 +3,11 @@
 #include "xrr_net_manager.h"
 #include "xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
-#include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — PvP gate on PEER_ACTOR_HIT receive
+#include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — the host-side PvP gate
 #include "../sync/xrr_relation_sync.h"
-#include "../sync/xrr_sync_uid.h"          // xrr_host_id_for_uid (NPC-hit resolution)
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
-#include "relation_registry.h"
-#include "InventoryOwner.h"
-#include "character_community.h"
 #include "Actor.h"
 #include "ActorEffector.h"
 #include "CameraEffector.h"
@@ -30,7 +26,7 @@
 //
 // Wire layout (peer → host, reliable):
 //   u64  sender_netid   — peer's own Steam netid (resolves to proxy host_id)
-//   u32  target_uid     — never-recycled NPC identity; host resolves to its current id
+//   u16  target_id      — the NPC's id (shared id space: same on both machines)
 //   f32  power          — hit damage (post eHitTypeWound_2 fix, pre bone-scale)
 //   f32  dir.x/y/z      — world-space hit direction
 //   u16  bone_id        — hit bone (BI_NONE = 0xFFFF if unknown)
@@ -42,7 +38,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     if (!g_pGameLevel) return;
 
     const u64 sender_netid   = rd.r_u64();
-    const u32 target_uid     = rd.r_u32();   // was u16 host_id; never-recycled uid
+    const u16 target_id      = rd.r_u16();   // host id of the NPC the peer shot
     const float power        = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -61,10 +57,10 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
         return;
     }
 
-    // Resolve target NPC via the host's current id for this uid.
-    const u32 target_host_id = xrr_host_id_for_uid(target_uid);
-    if (target_host_id == 0) return;
-    CObject* target_raw = Level().Objects.net_Find(static_cast<u16>(target_host_id));
+    // id 0 is the HOST's own actor — never a peer-hittable NPC (see the
+    // matching refusal in PEER_NPC_KILLED).
+    if (target_id == 0) return;
+    CObject* target_raw = Level().Objects.net_Find(target_id);
     CEntityAlive* target = smart_cast<CEntityAlive*>(target_raw);
     if (!target) return;
 
@@ -131,17 +127,19 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 
     // Goodwill cascade fires inside CEntityAlive::Hit → RELATION_REGISTRY::Action(proxy, target, ATTACK).
     // The cascade guard in relation_registry_actions.cpp now recognises proxy players.
-    // If the hit killed the target, Die() fires the KILL cascade synchronously inside
-    // Hit(), so by this point rep/rank are already updated.
     //
-    // The cascade's rank/rep changes land on the proxy here, but we do NOT forward
-    // them to the peer: the peer's own actor independently runs the same vanilla
-    // cascade on its local mirror of this NPC, so it self-credits rank/rep. Forwarding
-    // would double-count. The peer's resulting total is persisted via PEER_PROGRESS.
+    // Rank/rep credit does NOT ride this handler. The ATTACK cascade grants rep
+    // per hit, and a lethal hit only flips g_Alive() here — KillEntity → Die →
+    // the KILL cascade (rank_kill_points) runs on the victim's NEXT update tick,
+    // outside any window this handler could measure. All of it lands on the
+    // PROXY over time, and the peer cannot self-credit any of it (its mirror hit
+    // path relays-and-returns; mirror deaths are self-Die) — so the periodic
+    // PEER_PROGRESS_DELTA tick forwards the proxy's rank/rep drift instead
+    // (forward_progress_delta, xrr_relation_sync.cpp).
 
-    // On kill the KILL cascade above already ran on the proxy exactly as it does for the
-    // host actor: personal goodwill toward the victim's squad + a rank bump, and — like
-    // vanilla — NO community-goodwill change (every faction's sympathy is 0.0 in
+    // The KILL cascade (when it runs on the victim's update tick) treats the proxy
+    // exactly like the host actor: personal goodwill toward the victim's squad + a
+    // rank bump, and — like vanilla — NO community-goodwill change (every faction's sympathy is 0.0 in
     // game_relations.ltx, so the sympathy-gated ChangeCommunityGoodwill in
     // RELATION_REGISTRY::Action never fires). We deliberately do NOT add a synthetic
     // community-goodwill penalty here: an earlier build did (-2000 per kill "so the UI
@@ -151,26 +149,27 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // proxy behave identically to the host actor and to single-player.
     if (!target->g_Alive())
     {
-        // Credit the peer's KILL counter (PDA Statistics "Stalkers/Mutants killed").
-        // The peer can't self-credit: on its machine the mirror dies via a self-Die
-        // (NPC_DIED → ea->Die(ea)), so game_statistics attributes the kill to the dead
-        // NPC, not the peer's actor; and the host's death callback can't dispatch for a
-        // proxy killer (clsid.proxy_stalker fails IsStalker at xr_motivator:394). We just
-        // applied the lethal hit here with the proxy as attacker, so this is the
-        // authoritative kill point. Count-only (rank_delta=rep_delta=0 → the peer's
-        // increment_statistic uses the stat's own defaults): stalker rank/rep already
-        // self-credit through the relation cascade the peer ran on its local mirror, so
-        // forwarding a delta would double them. The faction sub-keys (killed_stalkers_e/
-        // f/n) are deliberately not sent — they're rep drivers, not visible counters,
-        // and rep is owned by PEER_PROGRESS. Persisted via PEER_STATS.
-        const bool victim_is_stalker = smart_cast<CAI_Stalker*>(target) != nullptr;
-        mgr->rpc_stat_increment(sender_netid,
-                                victim_is_stalker ? "killed_stalkers" : "killed_monsters",
-                                1, /*rank_delta=*/0, /*rep_delta=*/0);
+        // Credit the peer's monster-kill COUNTER (PDA Statistics). Count-only:
+        // engine rank/rep ride PEER_PROGRESS_DELTA (see above — the KILL cascade
+        // hasn't even run yet at this point); the peer's increment_statistic
+        // applies the stat's own default (killed_monsters rank=5).
+        //
+        // Stalker victims are NOT credited here. Their vanilla counter +
+        // faction classification (killed_stalkers, killed_stalkers_e/f/n) come
+        // from the host's own npc_on_death_callback, which xrr_patch_common
+        // wraps to forward the result to the peer — one classifier, vanilla's,
+        // so a mod moving game_relations' thresholds moves peer kills too.
+        // Monsters have no counterpart there — bind_monster's death_callback
+        // owns their counter, and its avatar branch declines the CActor-derived
+        // avatar on the same IsStalker gate — so they stay here.
+        if (!smart_cast<CAI_Stalker*>(target))
+            mgr->rpc_stat_increment(sender_netid, "killed_monsters",
+                                    1, /*rank_delta=*/0, /*rep_delta=*/0);
     }
 
-    // Sync resulting relation state to the owning peer.
-    xrr_send_relation_sync(static_cast<u16>(attacker_host_id));
+    // Sync resulting relation state to the owning peer (coalesced — this
+    // handler runs once per bullet under sustained fire).
+    xrr_request_relation_sync(static_cast<u16>(attacker_host_id));
 }
 
 // ── NPC_HIT_PEER peer-side handler ───────────────────────────────────────────
@@ -178,20 +177,25 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
 // Applies the hit to the local actor so the peer takes actual damage from NPCs.
 //
 // Wire layout (host → peer, reliable):
-//   u32  attacker_uid       — never-recycled NPC identity (peer resolves to mirror via uid)
+//   u16  attacker_id        — host id of the attacking NPC (0 = none / non-NPC)
 //   f32  power              — raw hit power (from original SHit, before invulnerability zeroing)
 //   f32  dir.x/y/z          — world-space hit direction
 //   u16  bone_id            — hit bone (BI_NONE = 0xFFFF if unknown)
 //   u8   hit_type           — ALife::EHitType ordinal
 //   f32  impulse            — physics impulse
 
-// ── PEER_ACTOR_HIT host-side handler (PvP) ────────────────────────────────────
-// Receives the peer's actor → host's player_dummy hit (relayed from the peer's
-// machine). Applies authoritative damage to the host's local actor. No goodwill
-// cascade between players (per design — PvP is intentional friendly fire).
+// ── PEER_ACTOR_HIT handler (PvP) ──────────────────────────────────────────────
+// The shooter is always a peer, so the message always arrives at the host first.
+// The VICTIM, however, is whichever player's avatar the peer shot — the host in a
+// 2-player session, but possibly another peer once there are 3+. The host applies
+// the hit to its own actor only when target_netid is its own; otherwise it forwards
+// the message verbatim to the owning peer, which applies it locally through this
+// same handler. No goodwill cascade between players (per design — PvP is
+// intentional friendly fire).
 //
-// Wire layout (peer → host, reliable):
-//   u64  sender_netid   — peer's Steam netid (informational; host already trusts the relay)
+// Wire layout (peer → host, then optionally host → victim peer, reliable):
+//   u64  sender_netid   — shooter's Steam netid (informational; the relay is trusted)
+//   u64  target_netid   — victim player's Steam netid (host snetid when the host is hit)
 //   f32  power
 //   f32  dir.x/y/z
 //   u16  bone_id
@@ -202,7 +206,8 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
-    /* sender_netid */ (void)rd.r_u64();
+    const u64 sender_netid = rd.r_u64();
+    const u64 target_netid = rd.r_u64();
     const float power      = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -210,9 +215,31 @@ void xrr_handle_peer_actor_hit(XrrReader& rd)
     const u8  hit_type_raw = rd.r_u8();
     const float impulse    = rd.r_f32();
 
-    // FF gate also on the receive side: paranoid double-check in case the
-    // toggle flipped between send and arrival.
-    if (!xrr_friendly_fire()) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    // The whole friendly-fire rule, in one place. The host sits on every PvP
+    // path — peer→host, peer→host→peer, and its own shots through
+    // xrr_relay_npc_hit_to_peer — so gating here is complete. A client's own
+    // cvar is inert in session (vanilla-MP shape: server rules, client cvars);
+    // it only governs the sessions that machine hosts.
+    if (mgr->is_host() && !xrr_friendly_fire()) return;
+
+    // Not aimed at us — forward to the victim peer. Without this the host's own
+    // actor ate every peer-on-peer bullet in a 3+-player session.
+    if (mgr->is_host() && target_netid != mgr->get_my_snetid())
+    {
+        XrrWriter w;
+        w.w_u64(sender_netid);
+        w.w_u64(target_netid);
+        w.w_f32(power);
+        w.w_f32(dir.x); w.w_f32(dir.y); w.w_f32(dir.z);
+        w.w_u16(bone_id);
+        w.w_u8(hit_type_raw);
+        w.w_f32(impulse);
+        mgr->send_rpc_to(target_netid, XrrMsgType::PEER_ACTOR_HIT, w.buf);
+        return;
+    }
 
     CObject* actor = Level().CurrentEntity();
     CEntityAlive* ea = smart_cast<CEntityAlive*>(actor);
@@ -291,7 +318,7 @@ static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& 
 
 void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 {
-    const u32   attacker_uid     = rd.r_u32();   // was host id; never-recycled uid
+    const u16   attacker_id      = rd.r_u16();   // 0 = no / non-NPC attacker
     const float power            = rd.r_f32();
     Fvector dir;
     dir.x = rd.r_f32(); dir.y = rd.r_f32(); dir.z = rd.r_f32();
@@ -308,12 +335,8 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     // Resolve mirror NPC as attacker so RELATION_REGISTRY cascade fires correctly.
     CObject* attacker = nullptr;
     XrrNetManager* mgr = XrrNetManager::get();
-    if (mgr && attacker_uid != 0)
-    {
-        u16 mirror_id = mgr->mirrors().client_id_by_uid(attacker_uid);
-        if (mirror_id != u16(-1))
-            attacker = Level().Objects.net_Find(mirror_id);
-    }
+    if (mgr && attacker_id != 0)
+        attacker = mgr->mirrors().resolve_obj(attacker_id);
     if (!attacker) attacker = ea;  // self fallback: damage applies, no cascade
 
     Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
@@ -340,14 +363,11 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    // Must be a mirror NPC or a mirror corpse (dead-table) — not a player dummy
-    // (those are peer avatars, not NPCs). A corpse is no longer in is_mirror() after
-    // move_to_dead, but its uid mapping persists — so a shot on a dead body still
-    // relays to the host, which shoves the authoritative ragdoll (CORPSE_POSE echoes
-    // the reaction back). uid_of_client is non-zero for both live and dead mirrors.
-    const bool live_mirror = mgr->mirrors().is_mirror(target_client_id);
-    const bool dead_corpse = !live_mirror && mgr->mirrors().uid_of_client(target_client_id) != 0;
-    if (!live_mirror && !dead_corpse) return;
+    // Must be a mirror NPC or a mirror corpse — not a player dummy (those are
+    // peer avatars, not NPCs). A corpse is no longer in is_mirror() after
+    // move_to_dead, but a shot on a dead body still relays to the host, which
+    // shoves the authoritative ragdoll (CORPSE_POSE echoes the reaction back).
+    if (!mgr->mirrors().is_mirror_or_corpse(target_client_id)) return;
     if (mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC or an explosion).
@@ -355,13 +375,9 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
-    // Send the NPC's never-recycled uid; the host resolves it to its current id.
-    const u32 target_uid = mgr->mirrors().uid_of_client(target_client_id);
-    if (target_uid == 0) return;
-
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy
-    w.w_u32(target_uid);
+    w.w_u16(target_client_id);              // shared id space: the host's id for this NPC
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);
@@ -372,20 +388,19 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
 }
 
 // ── PEER_ACTOR_HIT send (peer side, PvP) ──────────────────────────────────────
-// Called from CEntityAlive::Hit alongside xrr_send_peer_npc_hit. Mirror function
-// for player-dummy targets: when the peer's local actor lands a hit on the host's
-// player-dummy on the peer's machine AND FF is on, relays the hit to the host so
-// the host applies authoritative damage to its own actor.
+// Called from CXrrPeerAvatar::Hit alongside xrr_send_peer_npc_hit. Mirror function
+// for player-dummy targets: when the peer's local actor lands a hit on another
+// player's avatar on the peer's machine, relays the hit up to the host, which
+// gates it on the session FF rule and then applies it to its own actor or
+// forwards it to the victim peer. Reported unconditionally — the host decides.
 
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
 
-    // FF/PvP gate — when off, peer projectiles never propagate to host actor.
-    if (!xrr_friendly_fire()) return;
-
-    // Target must be a player dummy on this peer (host's avatar, in our case).
+    // Target must be a player dummy on this peer — the host's avatar, or (3+
+    // players) another peer's.
     if (!mgr->is_player_dummy_local(target_client_id)) return;
 
     // Attacker must be the local actor (not another NPC, not a hit relay).
@@ -393,8 +408,18 @@ void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
+    // Which player owns this avatar. The host routes on this: without it every
+    // peer-on-peer hit landed on the host's actor. netid_to_client is the only
+    // peer-side owner map (XrrPlayerManager::peers() is host-only) and holds at
+    // most MaxPlayers entries, so the scan is trivial.
+    u64 target_netid = 0;
+    for (const auto& kv : mgr->player_dummy_netid_to_client())
+        if (kv.second == target_client_id) { target_netid = kv.first; break; }
+    if (target_netid == 0) return;          // unowned avatar — nowhere to route
+
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host identifies which peer hit it
+    w.w_u64(target_netid);                  // victim netid → host routes to the right actor
     w.w_f32(hit.power);
     w.w_f32(hit.dir.x); w.w_f32(hit.dir.y); w.w_f32(hit.dir.z);
     w.w_u16(hit.boneID);
@@ -434,6 +459,11 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit)
     // On the host, local_id == host_id for spawned objects.
     const u32 proxy_host_id    = static_cast<u32>(target_local_id);
     const u32 attacker_host_id = hit.who ? static_cast<u32>(hit.who->ID()) : 0u;
+
+    // [rel-dbg] an NPC shooting a proxy is the symptom under investigation — log
+    // the attitude the attacker holds toward it (throttled per pair inside).
+    if (attacker_host_id != 0)
+        xrr_debug_log_npc_attitude(static_cast<u16>(attacker_host_id), target_local_id);
 
     mgr->relay_npc_hit_to_peer(attacker_host_id, proxy_host_id,
                                 hit.power, hit.dir,

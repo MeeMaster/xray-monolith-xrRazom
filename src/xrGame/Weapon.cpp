@@ -3033,7 +3033,10 @@ void CWeapon::UpdateHudAdditional(Fmatrix& trans)
 // Добавить эффект сдвига оружия от выстрела
 void CWeapon::AddHUDShootingEffect()
 {
-	if (IsHidden() || ParentIsActor() == false)
+	// xrRazom: ParentIsLocalActor, not ParentIsActor — this is the local first-person
+	// recoil shift. A peer avatar has no HUD item, so it would fall past the null check
+	// below and burn two ::Random draws per replayed shell; an NPC returns here.
+	if (IsHidden() || ParentIsLocalActor() == false)
 		return;
 
 	// Отдача назад

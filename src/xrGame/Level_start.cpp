@@ -168,6 +168,7 @@ bool CLevel::net_start2()
 		// xrRazom: the peer's join-target level seed now happens earlier, in
 		// CALifeGraphRegistry::update() (before the level geometry load), via
 		// xrr_relocate_join_actor — no net_start2 override needed here.
+		xrr_inject_peer_gear();      // xrRazom: peer gear as offline actor children (must precede SLS_Default)
 		Server->SLS_Default();
 		map_data.m_name = Server->level_name(m_caServerOptions);
 		if (!g_dedicated_server)

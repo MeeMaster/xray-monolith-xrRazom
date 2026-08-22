@@ -1104,7 +1104,7 @@ public:
 		}
 		if (xrr_is_peer_session())
 		{
-			Msg("[xrRazom] Save blocked: peer cannot save during co-op session");
+			xrr_send_peer_quicksave_request();
 			return;
 		}
 
@@ -2610,6 +2610,72 @@ public:
     }
 };
 
+// xrRazom (Wave 6 stage 0): thin registration only — the body lives in
+// xrRazom/sync/xrr_possession.cpp behind the xrr_spike_move bridge declaration,
+// so this engine file sees no xrRazom internals. bEmptyArgsHandled because the
+// argument-less form is the useful one (item ids are unreadable in-game).
+class CCC_XrrSpikeMove : public IConsole_Command
+{
+public:
+	CCC_XrrSpikeMove(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_spike_move(args); }
+};
+
+// xrRazom: wounded/rescue solo test gate + forced enter/exit — body in
+// xrRazom/sync/xrr_wounded.cpp behind the bridge declaration.
+class CCC_XrrWoundedDebug : public IConsole_Command
+{
+public:
+	CCC_XrrWoundedDebug(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_wounded_debug_cmd(args); }
+};
+
+// xrRazom: GNS network-condition simulator (fake lag/loss/reorder) — body in
+// xrRazom/net/xrr_transport.cpp behind the bridge declaration. bEmptyArgsHandled
+// because the argument-less form prints the current values.
+class CCC_XrrNetSim : public IConsole_Command
+{
+public:
+	CCC_XrrNetSim(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_net_sim_cmd(args); }
+	virtual void Info(TInfo& I) { xr_strcpy(I, "<lag_ms> [loss_pct] [reorder_pct] [reorder_ms] | off — fake network conditions, this process only"); }
+};
+
+// xrRazom settings: the two variable classes whose value is cached elsewhere and
+// so needs pushing on change. Thin registration only — every applier body lives
+// in xrRazom/core/xrr_settings.cpp behind the bridge declarations. The
+// before/after compare is what gives the appliers "on change" semantics, so an
+// options Apply that re-sends an unchanged value stays silent.
+class CCC_XrrMask : public CCC_Mask
+{
+public:
+	CCC_XrrMask(LPCSTR N, Flags32* V, u32 M) : CCC_Mask(N, V, M), m_mask(M) {};
+
+	virtual void Execute(LPCSTR args)
+	{
+		const BOOL was = GetValue();
+		CCC_Mask::Execute(args);
+		if (was != GetValue()) xrr_settings_on_flag_changed(m_mask);
+	}
+
+private:
+	u32 m_mask;
+};
+
+class CCC_XrrPlayerName : public CCC_String
+{
+public:
+	CCC_XrrPlayerName(LPCSTR N, LPSTR V, int size) : CCC_String(N, V, size) {};
+
+	virtual void Execute(LPCSTR args)
+	{
+		string64 was;
+		xr_strcpy(was, sizeof(was), g_xrr_player_name);
+		CCC_String::Execute(args);
+		if (0 != xr_strcmp(was, g_xrr_player_name)) xrr_settings_on_player_name_changed();
+	}
+};
+
 void CCC_RegisterCommands()
 {
 	//Not needed for a singleplayer-only mod
@@ -2727,6 +2793,47 @@ void CCC_RegisterCommands()
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
 	CMD4(CCC_Integer, "xrr_perf_stutter_ms", &g_xrr_perf_stutter_ms, 0, 1000);
+
+	// xrRazom: name the keys the actor-pstor ownership filter drops at join
+	// (0 = count only). See g_xrr_pstor_dump_dropped in xrr_join_sync.cpp.
+	CMD4(CCC_Integer, "xrr_pstor_dump_dropped", &g_xrr_pstor_dump_dropped, 0, 1);
+
+	// xrRazom: PLAYER_STATE send period in ms — a netcode tuning lever, not one
+	// of the player-facing options below. See xrRazom/player/xrr_player_sync.h.
+	CMD4(CCC_Integer, "xrr_player_sync_ms", &g_xrr_player_sync_ms, 20, 150);
+
+	// xrRazom: the 16 player-facing settings, edited through Options → xrRazom
+	// (modxml_xrr_options.script) and persisted in user.ltx. Defaults live in the
+	// variable initialisers — see xrRazom/core/xrr_settings.h. Bools are masks,
+	// not integers: the options page sends "on"/"off".
+	CMD3(CCC_XrrPlayerName, "xrr_player_name", g_xrr_player_name, (int)sizeof(g_xrr_player_name));
+	CMD3(CCC_XrrMask, "xrr_host_session", &g_xrr_flags, XRR_SET_HOST_SESSION);
+	CMD3(CCC_XrrMask, "xrr_host_steam", &g_xrr_flags, XRR_SET_HOST_STEAM);
+	CMD4(CCC_Integer, "xrr_host_lan_port", &g_xrr_host_lan_port, 1024, 65535);
+	CMD4(CCC_Integer, "xrr_max_players", &g_xrr_max_players, 1, 4);
+	CMD3(CCC_XrrMask, "xrr_friendly_fire", &g_xrr_flags, XRR_SET_FRIENDLY_FIRE);
+	CMD3(CCC_XrrMask, "xrr_allow_peer_save_load", &g_xrr_flags, XRR_SET_ALLOW_PEER_SAVE_LOAD);
+	CMD3(CCC_XrrMask, "xrr_sync_teleport", &g_xrr_flags, XRR_SET_SYNC_TELEPORT);
+	CMD4(CCC_Integer, "xrr_teleport_radius", &g_xrr_teleport_radius, 0, 200);
+	CMD4(CCC_Integer, "xrr_tag_duration", &g_xrr_tag_duration, 5, 300);
+	CMD3(CCC_XrrMask, "xrr_show_marks", &g_xrr_flags, XRR_SET_SHOW_MARKS);
+	CMD3(CCC_XrrMask, "xrr_show_names", &g_xrr_flags, XRR_SET_SHOW_NAMES);
+	CMD3(CCC_XrrMask, "xrr_show_players_hp", &g_xrr_flags, XRR_SET_SHOW_PLAYERS_HP);
+	CMD3(CCC_XrrMask, "xrr_show_net_health", &g_xrr_flags, XRR_SET_SHOW_NET_HEALTH);
+	CMD3(CCC_XrrMask, "xrr_chat_enable", &g_xrr_flags, XRR_SET_CHAT_ENABLE);
+	CMD3(CCC_XrrMask, "xrr_chat_sound", &g_xrr_flags, XRR_SET_CHAT_SOUND);
+
+	// xrRazom: GNS fake-network simulator for local latency testing (lag is
+	// per direction: "xrr_net_sim 50 2" ≈ a 100 ms-ping peer with 2% loss).
+	CMD1(CCC_XrrNetSim, "xrr_net_sim");
+
+	// xrRazom: Wave 6 stage 0 spike — peer-side re-parent verb, to the ground.
+	// See xrr_spike_move in xrRazom/core/xrr_engine_bridge.h. Self-gating (one
+	// log line and no work outside a peer session), so this is inert in vanilla.
+	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");
+
+	// xrRazom: wounded/rescue solo debug (docs/plans/xrr_wounded_rescue.md).
+	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);

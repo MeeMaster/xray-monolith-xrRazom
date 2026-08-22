@@ -1004,6 +1004,15 @@ BOOL CGameObject::TestServerFlag(u32 Flag) const
 	return (m_server_flags.test(Flag));
 }
 
+// xrRazom: m_server_flags is a copy of the SE's flags captured in net_Spawn.
+// World-item mirrors clear flCanSave on their SE (save-path exclusion), which
+// this capture would leak into live consumers (CGrenade::Useful) —
+// xrr_on_object_net_spawn repairs the cached bit through this setter.
+void CGameObject::SetServerFlag(u32 Flag, BOOL value)
+{
+	m_server_flags.set(Flag, value);
+}
+
 void CGameObject::add_visual_callback(visual_callback* callback)
 {
 	if (!smart_cast<IKinematics*>(Visual())) return;
@@ -1105,7 +1114,17 @@ void CGameObject::shedule_Update(u32 dt)
 	// flicker between hand and back). This is the C++-authoritative equivalent of
 	// the old per-evaluator Lua gating in xrr_patch_client. Predicates are false
 	// outside a session, so vanilla/SP behaviour is unchanged.
-	if (!g_dedicated_server && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID()))
+	//
+	// xrr_release_in_flight covers a second case: this entity is mid-teardown.
+	// GE_DESTROY has already unregistered the server entity — and vanilla's
+	// alife_storage_manager.server_entity_on_unregister nilled se_object[id]
+	// along with it — while the CObject survives one more frame. A binder that
+	// reads its own id-keyed mdata (hideout furniture's hf_data is one of many)
+	// indexes nil there and takes the process down. Peer-side releases arrive
+	// from the RPC dispatch, ahead of this tick, so the window is hit reliably
+	// rather than by luck. The object is being destroyed; net_destroy still runs.
+	if (!g_dedicated_server && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID())
+	    && !xrr_release_in_flight(ID()))
 		CScriptBinder::shedule_Update(dt);
 }
 

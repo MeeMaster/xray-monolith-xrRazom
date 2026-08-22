@@ -16,6 +16,7 @@
 #include "actoreffector.h"
 #include "static_cast_checked.hpp"
 #include "player_hud.h"
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl clamp
 
 #ifdef DEBUG
 #include "phdebug.h"
@@ -86,8 +87,12 @@ void CActor::g_cl_ValidateMState(float dt, u32 mstate_wf)
 				}
 			}
 
+			// xrRazom: peer avatars are CActor-derived, and shedule_Update's remote
+			// branch runs this validation for them too. The callback is global — it
+			// reaches every actor_on_land listener — so an avatar firing it makes the
+			// observer's own camera/sound/HUD mods react to a remote player's landing.
 			::luabind::functor<bool> on_land;
-			if (ai().script_engine().functor("_G.CActor_on_land", on_land))
+			if (!xrr_is_player_dummy(ID()) && ai().script_engine().functor("_G.CActor_on_land", on_land))
 				on_land(character_physics_support()->movement()->GetContactSpeed());
 		}
 		m_bJumpKeyPressed = TRUE;
@@ -298,6 +303,7 @@ void CActor::g_cl_CheckControls(u32 mstate_wf, Fvector& vControlAccel, float& Ju
 				if (mstate_real & mcCrouch) scale *= m_fCrouchFactor;
 				if (mstate_real & mcClimb) scale *= m_fClimbFactor;
 				if (mstate_real & mcSprint) scale *= m_fSprintFactor;
+				if (m_xrr_wounded) scale *= xrr_wounded_move_scale();	// xrRazom: wounded crawl
 
 				if (mstate_real & (mcLStrafe | mcRStrafe) && !(mstate_real & mcCrouch))
 				{
@@ -605,6 +611,8 @@ bool isActorAccelerated(u32 mstate, bool ZoomMode)
 
 bool CActor::CanAccelerate()
 {
+	if (m_xrr_wounded) return false;	// xrRazom: wounded crawl — no run/sprint
+
 	bool can_accel = !conditions().IsLimping() &&
 		!character_physics_support()->movement()->PHCapture() &&
 		(m_time_lock_accel < Device.dwTimeGlobal);
@@ -634,6 +642,8 @@ bool CActor::CanSprint()
 
 bool CActor::CanJump()
 {
+	if (m_xrr_wounded) return false;	// xrRazom: wounded crawl — no jumping
+
 	bool can_Jump =
 		!conditions().IsCantSprint() && !character_physics_support()->movement()->PHCapture() && ((mstate_real & mcJump)
 			== 0) && (m_fJumpTime <= 0.f)
@@ -644,6 +654,13 @@ bool CActor::CanJump()
 
 bool CActor::CanMove()
 {
+	// xrRazom: a rescue hold pins the rescuer for its duration, the same way
+	// IsTalking() below pins a conversation. The gesture is a full-body pose,
+	// so a rescuer free to walk would slide through it. Mouse-look stays live —
+	// looking off the downed teammate is how you cancel.
+	if (xrr_wounded_rescue_locks_move(this))
+		return false;
+
 	if (conditions().IsCantWalk())
 	{
 		if (mstate_wishful & mcAnyMove)

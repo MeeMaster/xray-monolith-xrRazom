@@ -5,6 +5,7 @@
 #include "../sync/xrr_container_sync.h"   // xrr_defer_item_props
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"   // xrr_release_entity (online-safe GE_DESTROY)
+#include "../sync/xrr_mirror_map.h"       // xrr_adopt_host_id (shared ID space)
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"
@@ -15,19 +16,17 @@
 #include "xrServer.h"
 #include "xrMessages.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"   // CSE_ALifeCreatureActor (world-create injection)
 #include "actor_defs.h"
 
 void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
-                            pcstr armor, pcstr weapon, u8 slot, pcstr helmet,
-                            bool authoritative)
+                            u8 slot, bool authoritative)
 {
     m_inventory     = std::move(inv);
     m_money         = money;
-    m_equip_armor   = armor   ? armor   : "";
-    m_equip_weapon  = weapon  ? weapon  : "";
-    m_equip_helmet  = helmet  ? helmet  : "";
     m_equip_slot    = slot;
     m_authoritative = authoritative;
+    m_injected      = 0;
 }
 
 void XrrPendingRestore::set_quickslots(const xr_string slots[4])
@@ -41,13 +40,11 @@ void XrrPendingRestore::clear()
 {
     m_inventory.clear();
     m_money = 0;
-    m_equip_armor.clear();
-    m_equip_weapon.clear();
-    m_equip_helmet.clear();
     m_equip_slot       = 0;
     m_equip_frames     = 0;
     m_holster_frames   = 0;
     m_authoritative    = false;
+    m_injected         = 0;
     m_slot_assignments.clear();
     for (int i = 0; i < 4; ++i)
         m_quickslots[i].clear();
@@ -81,6 +78,101 @@ void XrrPendingRestore::apply_quickslots()
     Msg("[xrRazom] Quickslots restored: [%s] [%s] [%s] [%s]",
         ACTOR_DEFS::g_quick_use_slots[0], ACTOR_DEFS::g_quick_use_slots[1],
         ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
+}
+
+// Shared by both spawn paths: bundle entry → CSE fields the engine reads in
+// net_Spawn. Mirrors the bake in xrr_spawn_item_with_snapshot.
+static void bake_bundle_entry(CSE_Abstract* se, const PeerInventoryItem& item)
+{
+    if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+    {
+        ii->m_fCondition = item.condition;
+        for (const auto& upg : item.upgrades)
+            ii->add_upgrade(upg.c_str());
+    }
+
+    if (CSE_ALifeItemAmmo* ammo_se = se->cast_item_ammo())
+        ammo_se->a_elapsed = item.count;
+    else if (CSE_ALifeItemWeapon* wpn_se = se->cast_item_weapon())
+    {
+        wpn_se->a_elapsed = item.ammo_elapsed;
+        wpn_se->ammo_type = item.ammo_type;   // loaded ammo index — engine reads E->ammo_type in net_Spawn
+        wpn_se->m_addon_flags.assign(item.addon_state);
+        // Underbarrel GL grenade — net_Spawn reads a_elapsed_grenades into
+        // iAmmoElapsed2/m_ammoType2 (WeaponMagazinedWGrenade.cpp). Packed byte
+        // is type<<6 | count, matching grenade_count_t::pack_to_byte.
+        wpn_se->a_elapsed_grenades.unpack_from_byte(item.gl_grenades);
+    }
+}
+
+// Post-online reconcile payload for the client-only fields the spawn packet
+// can't carry (CEatableItem uses, the live GL round) + the se_object blob.
+// deadline_ms: the world-create injection queues before the level exists and
+// the drain only runs once the game is live, so its entries must outlive the
+// whole load; runtime restores keep the 2 s default.
+static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item,
+                               u32 deadline_ms = 2000)
+{
+    XrrItemSnapshot snap;
+    snap.section        = item.section;
+    snap.condition      = item.condition;
+    snap.ammo_count     = item.count;
+    snap.ammo_elapsed   = item.ammo_elapsed;
+    snap.ammo_type      = item.ammo_type;
+    snap.remaining_uses = item.remaining_uses;
+    snap.addon_state    = item.addon_state;
+    snap.gl_grenades    = item.gl_grenades;
+    snap.upgrades.reserve(item.upgrades.size());
+    for (const auto& upg : item.upgrades)
+        snap.upgrades.emplace_back(upg);
+    snap.se_data_blob = item.se_data_blob;   // per-item Lua se_object data
+    xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
+}
+
+void XrrPendingRestore::inject_at_world_create()
+{
+    if (m_inventory.empty()) return;
+    if (!ai().get_alife()) return;
+
+    CALifeSimulatorBase* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+
+    // Actor id is 0 by construction (the graph actor). It must still be OFFLINE:
+    // add_online_impl walks `children` when the actor goes online, so a child
+    // added after that would never reach the client inventory.
+    // (objects() is protected on the base — go through the const simulator.)
+    CSE_Abstract* se_actor = ai().get_alife()->objects().object(0, true);
+    CSE_ALifeCreatureActor* actor_se = se_actor ? smart_cast<CSE_ALifeCreatureActor*>(se_actor) : nullptr;
+    if (!actor_se || actor_se->m_bOnline) return;
+
+    const Fvector& pos  = actor_se->o_Position;
+    const u32      lvid = actor_se->m_tNodeID;
+    const auto     gvid = actor_se->m_tGraphID;
+
+    u32 adopted = 0, fallback = 0;
+    for (const auto& item : m_inventory)
+    {
+        // Shared ID space: the bundle key is the host's id for this item. Probe
+        // it; a failure is telemetry, not breakage — the item still restores,
+        // its id just isn't shared (§Stage 1).
+        const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
+        if (want == u16(-1)) ++fallback;
+
+        CSE_Abstract* se = alife->spawn_item(item.section.c_str(), pos, lvid, gvid,
+                                             actor_se->ID, true, want);
+        if (!se) continue;
+
+        bake_bundle_entry(se, item);
+        // 120 s: the drain is gated on game_live, which is a whole level load
+        // and precache away. Entries are removed as soon as they apply, so the
+        // long window costs nothing.
+        defer_bundle_props(se->ID, item, 120000);
+        ++adopted;
+    }
+
+    m_injected = adopted;
+    Msg("[xrRazom] Gear injected at world-create: %u of %u bundle entries as actor children "
+        "(%u id fallback(s)) — actor comes online carrying them",
+        adopted, (u32)m_inventory.size(), fallback);
 }
 
 void XrrPendingRestore::try_restore()
@@ -137,32 +229,23 @@ void XrrPendingRestore::try_restore()
         // Spawn_Write below w_begin()s the packet itself — no manual header.
         NET_Packet packet;
 
+        // Shared ID space (§3.1 online-parent path): the bundle key is the
+        // host's id for this item — probe it FIRST and build the temp at that
+        // id, so both machines name the same entity and no id is drawn to be
+        // thrown away. A failed probe returns 0xffff, which is spawn_item's own
+        // "vanilla fresh" value, so the fallback needs no branch: the item still
+        // restores, at a fresh id, logged by xrr_adopt_host_id.
+        const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
+
         CSE_Abstract* tmp = alife->spawn_item(
-            item.section.c_str(), pos, lvid, gvid, parent_id, false);
+            item.section.c_str(), pos, lvid, gvid, parent_id, false, want);
         if (!tmp) continue;
 
-        if (CSE_ALifeInventoryItem* ii = tmp->cast_inventory_item())
-        {
-            ii->m_fCondition = item.condition;
-            for (const auto& upg : item.upgrades)
-                ii->add_upgrade(upg.c_str());
-        }
+        bake_bundle_entry(tmp, item);
 
-        if (CSE_ALifeItemAmmo* ammo_se = tmp->cast_item_ammo())
-            ammo_se->a_elapsed = item.count;
-        else if (CSE_ALifeItemWeapon* wpn_se = tmp->cast_item_weapon())
-        {
-            wpn_se->a_elapsed = item.ammo_elapsed;
-            wpn_se->ammo_type = item.ammo_type;   // loaded ammo index — engine reads E->ammo_type in net_Spawn
-            wpn_se->m_addon_flags.assign(item.addon_state);
-            // Underbarrel GL grenade — net_Spawn reads a_elapsed_grenades into
-            // iAmmoElapsed2/m_ammoType2 (WeaponMagazinedWGrenade.cpp). Packed byte
-            // is type<<6 | count, matching grenade_count_t::pack_to_byte.
-            wpn_se->a_elapsed_grenades.unpack_from_byte(item.gl_grenades);
-        }
-
+        const u16 tmp_id = tmp->ID;
         tmp->Spawn_Write(packet, FALSE);
-        alife->server().FreeID(tmp->ID, 0);
+        alife->server().FreeID(tmp_id, 0);
         F_entity_Destroy(tmp);
 
         ClientID clientID;
@@ -177,24 +260,11 @@ void XrrPendingRestore::try_restore()
         ++spawned;
 
         // CEatableItem::m_iRemainingUses lives on the client-side CGameObject,
-        // not the server entity — so it can't ride the spawn packet.  Build a
-        // snapshot and queue a deferred apply that fires after the item comes
-        // online (same pattern container/trader/NPC-join sync uses).  Without
-        // this a partially-drunk purified water restores with full charges.
-        XrrItemSnapshot snap;
-        snap.section        = item.section;
-        snap.condition      = item.condition;
-        snap.ammo_count     = item.count;
-        snap.ammo_elapsed   = item.ammo_elapsed;
-        snap.ammo_type      = item.ammo_type;
-        snap.remaining_uses = item.remaining_uses;
-        snap.addon_state    = item.addon_state;
-        snap.gl_grenades    = item.gl_grenades;   // underbarrel GL — reconciled post-online
-        snap.upgrades.reserve(item.upgrades.size());
-        for (const auto& upg : item.upgrades)
-            snap.upgrades.emplace_back(upg);
-        snap.se_data_blob = item.se_data_blob;   // per-item Lua se_object data
-        xrr_defer_item_props(se->ID, std::move(snap));
+        // not the server entity — so it can't ride the spawn packet.  Queue a
+        // deferred apply that fires after the item comes online (same pattern
+        // container/trader/NPC-join sync uses).  Without this a partially-drunk
+        // purified water restores with full charges.
+        defer_bundle_props(se->ID, item);
     }
 
     // ── Authoritative replace (in-game save-load only) ───────────────────────
@@ -231,7 +301,10 @@ void XrrPendingRestore::try_restore()
     // Leave money, slot layout and quickslots exactly as the live actor has
     // them: the bundle's money may lag the peer's earnings, and re-running the
     // equip pass would needlessly un-slot/re-slot an already-correct loadout.
-    if (spawned == 0 && !m_inventory.empty())
+    // NOT the same as an injected restore: there the bundle items are live
+    // because THIS restore put them there at world-create, so money, quickslots
+    // and the equip pass still have to run.
+    if (spawned == 0 && m_injected == 0 && !m_inventory.empty())
     {
         Msg("[xrRazom] Inventory reconcile: all %u bundle entries already present — no-op",
             (u32)m_inventory.size());
@@ -249,8 +322,8 @@ void XrrPendingRestore::try_restore()
         Msg("[xrRazom] Inventory reconcile: set money to %u", m_money);
     }
 
-    Msg("[xrRazom] Inventory reconcile: spawned %u of %u bundle entries",
-        spawned, (u32)m_inventory.size());
+    Msg("[xrRazom] Inventory reconcile: spawned %u of %u bundle entries (%u already injected at world-create)",
+        spawned, (u32)m_inventory.size(), m_injected);
 
     m_slot_assignments.clear();
     for (const auto& item : m_inventory)
@@ -264,6 +337,7 @@ void XrrPendingRestore::try_restore()
 
     m_inventory.clear();
     m_money = 0;
+    m_injected = 0;
 
     if (m_has_quickslots)
         apply_quickslots();
@@ -278,7 +352,7 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
     {
         --m_holster_frames;
         CActor* actor = Actor();
-        if (actor && actor->g_Alive())
+        if (actor && actor->g_Alive() && !m_slot_assignments.empty())
         {
             CInventory& inv = actor->inventory();
             for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
@@ -322,6 +396,18 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
 
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
+
+    // An assignment-less bundle is a placement data gap (fresh-character
+    // template, PeerDb drift), not "everything belongs in the ruck" — leave
+    // the engine's auto-equip alone. The holster window still runs so the
+    // post-restore rekey snapshot fires; its weapon sweep is gated on
+    // assignments existing and stays inert.
+    if (m_slot_assignments.empty())
+    {
+        Msg("[xrRazom] Deferred equip: no slot/belt assignments — placement left as-is");
+        m_holster_frames = 15;
+        return;
+    }
 
     CInventory& inv = actor->inventory();
 
@@ -387,8 +473,4 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
 
     Msg("[xrRazom] Deferred equip: cleared %u slots, slotted %u, belted %u (active_slot=%u, assignments=%u)",
         cleared, slotted, belted, m_equip_slot, (u32)m_slot_assignments.size());
-
-    m_equip_armor.clear();
-    m_equip_weapon.clear();
-    m_equip_helmet.clear();
 }

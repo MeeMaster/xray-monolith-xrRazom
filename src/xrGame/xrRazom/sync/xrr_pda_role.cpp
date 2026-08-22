@@ -41,6 +41,13 @@ namespace
     u32 s_last_retry_tick_ms = 0;
     bool s_host_scanned = false;
 
+    // Role spots carry a host server id as u32; the peer-side answer is now
+    // "do we hold a mirror at that id" rather than a translation (wave 5).
+    bool mirror_here(const XrrNetManager* mgr, u32 srv_id)
+    {
+        return srv_id <= 0xFFFFu && mgr->mirrors().is_mirror(static_cast<u16>(srv_id));
+    }
+
     bool host_remember(u16 id, pcstr spot)
     {
         return s_host_known[id].insert(spot).second;
@@ -78,13 +85,19 @@ namespace
         if (tracked != s_tracked.end() && tracked->second.count(spot_type))
             return;
 
-        const u16 loc_id = mgr->mirrors().client_id(srv_id);
-        if (loc_id == u16(-1))
+        // The mirror wears the host's id (wave 5), so srv_id IS the local id.
+        // Still gated on the mirror existing, which is exactly the old
+        // behaviour: a role spot for an NPC the host has not put online waits
+        // rather than anchoring on this peer's own dormant copy of it.
+        // Whether it SHOULD anchor there is a separate question from this
+        // stage's deletion — see the wave doc, §5.5.
+        if (!mirror_here(mgr, srv_id))
         {
             if (!from_drain)
                 s_pending.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
             return;
         }
+        const u16 loc_id = static_cast<u16>(srv_id);
 
         if (!Level().Objects.net_Find(loc_id))
         {
@@ -114,9 +127,9 @@ namespace
         auto tracked = s_tracked.find(srv_id);
         if (tracked == s_tracked.end() || !tracked->second.count(spot_type)) return;
 
-        const u16 loc_id = mgr->mirrors().client_id(srv_id);
-        if (loc_id != u16(-1))
+        if (mirror_here(mgr, srv_id))
         {
+            const u16        loc_id = static_cast<u16>(srv_id);
             const shared_str spot_ss(spot_type);
             if (Level().MapManager().HasMapLocation(spot_ss, loc_id))
             {
@@ -145,8 +158,8 @@ namespace
                 continue;
             }
 
-            const u16 loc_id = mgr->mirrors().client_id(it->srv_id);
-            if (loc_id == u16(-1) || !Level().Objects.net_Find(loc_id))
+            if (!mirror_here(mgr, it->srv_id) ||
+                !Level().Objects.net_Find(static_cast<u16>(it->srv_id)))
             {
                 ++it;
                 continue;
@@ -281,12 +294,9 @@ namespace detail
 
     void role_peer_entity_died(u16 local_id)
     {
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) return;
-        const u32 host_srv = mgr->mirrors().host_id(local_id);
-        if (host_srv == 0) return;
-
-        auto rt = s_tracked.find(host_srv);
+        // s_tracked is keyed by the host server id, which IS this id since
+        // wave 5 — a miss means the dead entity carried no role marker.
+        auto rt = s_tracked.find(local_id);
         if (rt == s_tracked.end()) return;
 
         RemoteApplyScope scope;

@@ -1298,6 +1298,13 @@ void CActor::UpdateCL()
 	if (psActorFlags.test(AF_MULTI_ITEM_PICKUP))
 		m_bPickupMode = false;
 
+	// xrRazom: everything below writes PLAYER-GLOBAL presentation state — Discord
+	// Rich Presence, the LV shader actor_data block, the HUD zone readout. Peer
+	// avatars are CActor-derived and run UpdateCL too; without this they overwrite
+	// the local player's values every frame with a remote player's condition.
+	if (xrr_is_player_dummy(ID()))
+		return;
+
 	//Discord
 	if (psDeviceFlags2.test(rsDiscord))
 	{
@@ -2041,7 +2048,10 @@ void CActor::shedule_Update(u32 DT)
 				if (m_pPersonWeLookingAt && pEntityAlive && pEntityAlive->g_Alive() && m_pPersonWeLookingAt->IsTalkEnabled()
 					// xrRazom: a peer avatar (player-dummy proxy) is not a talkable NPC —
 					// suppress the "speak" interaction hint. Vanilla-inert outside a session.
-					&& !xrr_is_player_dummy(game_object->ID()))
+					&& !xrr_is_player_dummy(game_object->ID())
+					// xrRazom: peer-side — mirrors never run xr_meet, so IsTalkEnabled stays
+					// at its default; gate on the host-synced talkable verdict instead.
+					&& xrr_npc_talk_allowed(game_object->ID()))
 				{
 					m_sDefaultObjAction = m_sCharacterUseAction;
 				}

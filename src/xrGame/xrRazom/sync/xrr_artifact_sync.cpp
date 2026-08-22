@@ -12,6 +12,7 @@
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrSound/Sound.h"
 #include <unordered_set>
+#include <unordered_map>
 
 // ── Position correction constants ────────────────────────────────────────────
 
@@ -28,6 +29,12 @@ static u32 s_pos_accum = 0;
 // transient ineligibility, and stale IDs are lazy-GC'd when net_Find is null.
 static std::unordered_set<u16> s_known_artifacts;
 
+// Per-artifact last-sent state for the position delta gate (plan 81 W8).
+static constexpr float ART_SENT_DELTA_SQ = 0.05f * 0.05f;  // 5 cm — below the peer's CORRECT_THRESHOLD
+static constexpr u32   ART_KEEPALIVE_MS  = 2000;           // refresh vs lost unreliable packets + late arrivals
+struct ArtSentState { Fvector pos; u16 vertex; u32 last_ms; };
+static std::unordered_map<u16, ArtSentState> s_art_sent;
+
 void xrr_artifact_register(u16 local_id)
 {
     s_known_artifacts.insert(local_id);
@@ -36,6 +43,7 @@ void xrr_artifact_register(u16 local_id)
 void xrr_artifact_unregister(u16 local_id)
 {
     s_known_artifacts.erase(local_id);
+    s_art_sent.erase(local_id);
 }
 
 // ── Reveal echo suppression ─────────────────────────────────────────────────
@@ -99,9 +107,11 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
     if (s_known_artifacts.empty()) return;
 
+    const u32 now = Device.dwTimeGlobal;
+
     XrrWriter w;
+    w.w_u8(0);          // count — patched below (single writer, plan 81 W8)
     u8 count = 0;
-    XrrWriter body;
 
     // Walk the registry instead of Level().Objects.  Stale IDs (artifact
     // destroyed mid-tick, or registered but never spawned a CObject) are
@@ -120,39 +130,56 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!af->CanBeInvisible()) continue;
 
         const Fvector& p = af->Position();
-        body.w_u16(id);
-        body.w_f32(p.x);
-        body.w_f32(p.y);
-        body.w_f32(p.z);
-        body.w_u16(af->GetPatrolVertexId());
+        const u16 vertex = af->GetPatrolVertexId();
+
+        // Delta gate (plan 81 W8): anomaly-idle artifacts sit still — re-send
+        // only on real motion, plus a keepalive so a lost unreliable packet
+        // (or a peer that joined between moves) can't strand a stale position.
+        // The vertex is compared as well as the position: the peer runs its own
+        // FollowByPath, so a re-bind is a course change it must hear about even
+        // when the artefact has barely moved yet.
+        ArtSentState& sent = s_art_sent[id];
+        if (sent.last_ms != 0
+            && sent.pos.distance_to_sqr(p) < ART_SENT_DELTA_SQ
+            && sent.vertex == vertex
+            && now - sent.last_ms < ART_KEEPALIVE_MS)
+            continue;
+        sent.pos     = p;
+        sent.vertex  = vertex;
+        sent.last_ms = now;
+
+        w.w_u16(id);
+        w.w_f32(p.x);
+        w.w_f32(p.y);
+        w.w_f32(p.z);
+        w.w_u16(vertex);
 
         ++count;
         if (count == 255) break;
     }
 
     for (u16 id : to_erase)
+    {
         s_known_artifacts.erase(id);
+        s_art_sent.erase(id);
+    }
 
     if (count == 0) return;
 
-    w.w_u8(count);
-    w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+    w.buf[0] = count;
     mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_POS, w.buf);
 }
 
-// ── ID resolution: world-items map, then static-level fallback ───────────────
+// ── ID resolution: identity, class-checked ──────────────────────────────────
+// Wave 4: the wire id names the same artefact here. The class check is what
+// keeps a stray id from moving something that is not an artefact.
 
 static u16 resolve_artifact_id(u32 host_id)
 {
-    u16 local_id = xrr_host_to_local_item_id(host_id);
-    if (local_id != u16(-1)) return local_id;
-
-    if (host_id <= 0xFFFF)
-    {
-        CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
-        if (obj && smart_cast<CArtefact*>(obj))
-            return static_cast<u16>(host_id);
-    }
+    if (host_id > 0xFFFF) return u16(-1);
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(host_id));
+    if (obj && smart_cast<CArtefact*>(obj))
+        return static_cast<u16>(host_id);
     return u16(-1);
 }
 
@@ -182,6 +209,14 @@ void xrr_handle_artifact_pos(XrrReader& rd)
         if (!af) continue;
         if (af->H_Parent()) continue;
 
+        // A parentless artefact can still be shell-less while a container move
+        // or release is in flight (the arena gear swap mass-produces these) —
+        // and ForceTransform derefs the shell with only a debug VERIFY. Skip
+        // the whole correction until the shell exists; the next tick catches up.
+        CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
+        CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
+        if (!shell || !shell->isActive()) continue;
+
         // ── Waypoint sync: redirect to the same patrol vertex as host ─────────
         const bool vertex_changed =
             host_vertex != u16(-1) && af->GetPatrolVertexId() != host_vertex;
@@ -207,11 +242,6 @@ void xrr_handle_artifact_pos(XrrReader& rd)
             continue;
         }
 
-        CPhysicsShellHolder* psh = af->cast_physics_shell_holder();
-        if (!psh) continue;
-        CPhysicsShell* shell = psh->PPhysicsShell();
-        if (!shell || !shell->isActive()) continue;
-
         const float inv_dist = 1.f / _sqrt(dist_sq);
         Fvector dir;
         dir.set(dx * inv_dist, dy * inv_dist, dz * inv_dist);
@@ -231,17 +261,12 @@ void xrr_on_artifact_revealed(u16 local_id)
 
     if (xrr_is_remote_reveal(local_id)) return;
 
-    u32 host_id;
-    if (mgr->is_host())
-        host_id = local_id;
-    else
-    {
-        host_id = xrr_local_to_host_item_id(local_id);
-        if (host_id == 0) return;
-    }
-
+    // Wave 4: identity on both sides. This widens the peer's reveal slightly —
+    // it used to bail on any artefact with no map row, which was every
+    // identity-linked all.spawn one, so a peer's reveal of those never left the
+    // machine. The host resolves the id or drops it; there is nothing to guess.
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(local_id);
 
     mgr->send_up_or_fanout(XrrMsgType::ARTIFACT_REVEAL, w.buf);
 }
@@ -289,17 +314,8 @@ void xrr_reveal_keepalive(u16 local_id)
     if (now - s_last_reveal_ping < REVEAL_PING_MS) return;
     s_last_reveal_ping = now;
 
-    u32 host_id;
-    if (mgr->is_host())
-        host_id = local_id;
-    else
-    {
-        host_id = xrr_local_to_host_item_id(local_id);
-        if (host_id == 0) return;
-    }
-
     XrrWriter w;
-    w.w_u32(host_id);
+    w.w_u32(local_id);   // Wave 4: identity on both sides
 
     if (mgr->is_host())
         mgr->send_rpc_all_unreliable(XrrMsgType::ARTIFACT_REVEAL, w.buf);
@@ -392,6 +408,7 @@ void xrr_artifact_sync_clear()
     s_pos_accum = 0;
     s_remote_reveals.clear();
     s_known_artifacts.clear();
+    s_art_sent.clear();
     s_last_beep_send = 0;
     s_last_reveal_ping = 0;
 

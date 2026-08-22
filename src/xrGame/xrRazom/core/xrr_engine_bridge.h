@@ -23,6 +23,14 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// True while an xrRazom-driven release of this id is still tearing down (this
+// frame or the last). An online release goes out as GE_DESTROY, which frees the
+// server entity immediately but destroys the CObject a frame later; vanilla's
+// alife_storage_manager.server_entity_on_unregister nils se_object[id] with the
+// SE, so any binder that reads id-keyed mdata in that window indexes nil.
+// Only ever true for ids xrRazom itself released, so solo is untouched.
+bool xrr_release_in_flight(u16 id);
+
 // Called from CLevel::net_Stop right after remove_objects() has destroyed every
 // live CObject. Drops the mirror + player-dummy id registrations — deferred to
 // this point because the two predicates above must keep gating UpdateCL/
@@ -37,13 +45,38 @@ void xrr_on_level_objects_removed();
 // bakes in a community-cancelling offset — e.g. +2000 makes ISG neutral to the
 // actor in Operation Afterglow); without this fallback those NPCs stay
 // community-hostile to peer proxies. Returns true and fills `goodwill` with the
-// NPC's stored goodwill toward the actor when `to` is a player dummy that has no
-// entry of its own (an explicit npc→proxy entry always wins — per-peer combat
-// aggro is untouched). False outside a session, so vanilla is byte-identical.
+// NPC's stored goodwill toward the actor — REBASED for the proxy (the actor's
+// community-goodwill/c2c terms swapped for the proxy's, so the proxy's attitude
+// total equals the actor's; see the impl for why raw inheritance turned friendly
+// bases hostile) — when `to` is a player dummy that has no entry of its own (an
+// explicit npc→proxy entry always wins — per-peer combat aggro is untouched).
+// False outside a session, so vanilla is byte-identical.
 bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill);
 
+// Log-only tracers called from the RELATION_REGISTRY setters with the value about
+// to be stored. No-op (and vanilla-silent) unless hosting an active session and
+// `to` is a player-dummy proxy — they exist to attribute every host-side goodwill
+// write that can turn NPCs hostile to a peer. Implemented in xrr_relation_sync.cpp.
+void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src);
+void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill, const char* src);
+
+// Called from RELATION_REGISTRY::SetCommunityRelation with the value about to be
+// stored. On the host with peers, broadcasts a COMMUNITY_RELATIONS delta so every
+// peer's c2c matrix tracks the host's (quests / goodwill thresholds mutate it, and
+// a peer that misses a change computes wrong crosshairs). Skips no-op rewrites;
+// no-op on peers (which reach here applying the sync — no echo) and solo.
+void xrr_on_community_relation_set(int from, int to, int goodwill);
+
+// Called from CScriptGameObject::SetCharacterCommunity after the swap is applied.
+// On the host with peers, broadcasts NPC_COMMUNITY_CHANGE for stalker NPCs — an
+// already-spawned mirror keeps its spawn-time community otherwise (the rescued
+// agent-quest spy stayed enemy-tinted on every peer) — and re-pushes the NPC's
+// personal goodwill. No-op solo / on peers / for player dummies (disguise channel
+// owns those) / non-stalkers (the actor's own swaps flow through disguise sync).
+void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community);
+
 // Returns true when the given local entity id is a peer-side mirror CORPSE (a
-// mirror NPC that has died — no longer xrr_is_mirror_npc, but still uid-mapped).
+// mirror NPC that has died — no longer xrr_is_mirror_npc, but still in the corpse set).
 // Used in CAI_Stalker::Hit / CBaseMonster::Hit to relay a peer's shot on a dead
 // body to the host (which shoves the authoritative ragdoll; the reaction streams
 // back via CORPSE_POSE). False outside an active session, so vanilla is untouched.
@@ -75,10 +108,10 @@ bool xrr_corpse_drag_release();
 // actor info-portion lookups, only ever reached for a player-dummy target).
 bool xrr_arena_walkin_active();
 
-// Returns true when the friendly-fire / PvP MCM toggle is on. When true, player
-// dummies are NOT marked invulnerable to peer-local damage — peer's bullets and
-// other local hit sources land on the proxy normally. Real damage propagation
-// to the remote actor is TBD.
+// The friendly-fire / PvP session rule (xrr_friendly_fire console variable).
+// Read on the HOST only: it sits on every player→player damage path, so its
+// value alone decides whether PvP damage lands. A client's own variable governs
+// the sessions it hosts and is inert while it is connected to someone else's.
 bool xrr_friendly_fire();
 
 // Returns true when the given entity id is a CTorch we spawned on a player
@@ -90,9 +123,9 @@ bool xrr_is_mirror_torch_item(u16 id);
 
 // Called from CMissile::Throw when an NPC's stalker throws a grenade.
 // thrower_id is the host stalker's id; grenade_id is the host's m_fake_missile
-// id (i.e. the actual flying CGrenade entity). Peers record host_grenade_id ↔
-// peer_local_grenade_id in xrr_mirror_map so host-authoritative messages about
-// the grenade (PHYS_STATE_BULK, TELE_GRAB) resolve correctly on peer.
+// id (i.e. the actual flying CGrenade entity), which peers adopt for their own
+// mirror so host-authoritative messages about the grenade (PHYS_STATE_BULK,
+// TELE_GRAB) resolve by identity.
 // No-op when there are no peers or when the thrower is a mirror NPC.
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
@@ -110,11 +143,13 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 
 // PvP companion to xrr_send_peer_npc_hit: when the local (peer-side) actor lands a
-// hit on a player-dummy (host as seen from peer), relays PEER_ACTOR_HIT to the host
-// so it applies authoritative damage to its own actor. No-op on host, outside an
-// active session, when target is not a player dummy, when attacker is not the local
-// actor, or when xrr_friendly_fire() is off. No goodwill cascade — PvP doesn't
-// touch faction relations.
+// hit on a player-dummy (the host's avatar, or another peer's in a 3+-player
+// session), relays PEER_ACTOR_HIT to the host, tagged with the victim's netid. The
+// host gates it on the session FF rule, then applies the damage to its own actor
+// when the victim is the host, otherwise forwards the message to the victim peer.
+// No-op on host, outside an active session, when target is not a player dummy, or
+// when attacker is not the local actor. No goodwill cascade — PvP doesn't touch
+// faction relations.
 void xrr_send_peer_actor_hit(u16 target_client_id, const SHit& hit);
 
 // Called from CMissile::Throw when the local actor (player) throws a grenade.
@@ -219,10 +254,32 @@ void xrr_crow_set_clear();
 // only this free function, not the stats header.
 void xrr_stat_sched_bubble_hit();
 
+// xrRazom's 16 player-facing configuration values, as console variables. The
+// enum, the externs and the appliers console_commands.cpp registers them with
+// all live in this one header, which declares no types of its own.
+#include "xrr_settings.h"
+
 // Console cvar "xrr_rpc_stats" (0 = off): when on, inbound + outbound RPC volume
 // is accumulated per XrrMsgType and dumped to the log every 5 s. Defined in
 // xrr_net_rpc.cpp; off = a per-message branch check only.
 extern int g_xrr_rpc_stats;
+
+// Console cvar "xrr_pstor_dump_dropped" (0 = off): the actor-pstor ownership
+// filter's safety valve (docs/plans/xrr_actor_pstor_ownership.md §4.4). The
+// join emission always logs how many keys the filter dropped; with this on it
+// also names them, so a quest broken by a too-tight allowlist reads as
+// "key X was dropped" instead of a silent empty functor on the peer. Defined
+// in xrr_join_sync.cpp.
+extern int g_xrr_pstor_dump_dropped;
+
+// Console command "xrr_spike_move" (Wave 6 stage 0): dev-only spike that
+// exercises xrr_move_item, which otherwise has no call sites yet.
+void xrr_spike_move(const char* args);
+
+// Console command "xrr_net_sim <lag_ms> [loss_pct] [reorder_pct] [reorder_ms]"
+// — GNS built-in network-condition simulator, per-process, applies live. Empty
+// args print the current values; "off" clears. Body in net/xrr_transport.cpp.
+void xrr_net_sim_cmd(const char* args);
 
 // Console cvars for the perf probe (docs/plans/perf/70). Defined in
 // xrr_perf_probe.cpp, registered in console_commands.cpp.
@@ -231,6 +288,10 @@ extern int g_xrr_rpc_stats;
 // Off = a single cvar compare in xrr_probe_frame() (called from XrrNetManager::update).
 extern int g_xrr_perf_probe;
 extern int g_xrr_perf_stutter_ms;
+
+// Console cvar "xrr_player_sync_ms" — the local actor's PLAYER_STATE send
+// period. See the cvar block at the top of player/xrr_player_sync.h.
+extern int g_xrr_player_sync_ms;
 
 // One active peer's view anchor: proxy position, body-yaw forward (unit-length
 // in XZ; zero when facing is unknown) and whether the peer is currently aiming
@@ -352,7 +413,7 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 // Called from CWeaponMagazined::Attach (and CWeaponMagazinedWGrenade::Attach)
 // after a successful addon installation. The engine bitfield (scope/silencer/
 // GL) has been set and the consumed addon item has been DestroyObject'd
-// from the actor's inventory. Emits two INV_ITEM_OP deltas in one call:
+// from the actor's inventory. Emits two ITEM_INTENT deltas in one call:
 //   - MUTATE(ADDON_STATE) on the weapon → host knows the bit flipped
 //   - REMOVE on the consumed item → host drops the now-absorbed addon
 // Without this, host's PeerDb keeps the addon as a separate item AND
@@ -362,18 +423,30 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state);
 void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
                                    u16 consumed_item_id);
 
+// Called from CWeaponMagazined::Detach / CWeaponMagazinedWGrenade::Detach after
+// the scope/silencer/GL bit has been cleared and before the base class spawns
+// the detached addon back into the owner. Mirror of xrr_on_weapon_addon_attached:
+// without it a peer's own in-place detach never tells the host the bit dropped,
+// so the host's ENTITY keeps a stale addon_state (what a host save serializes
+// and what a corpse search shows) — invisible on the held weapon itself because
+// PLAYER_EQUIPPED carries addon_state directly.
+// Only the bitfield: the addon that reappears in the owner's inventory is a
+// CREATION, and it rides its own channel (peer → ITEM_INTENT ADD, host → the
+// stage 5c creation seam). No-op outside an active session / for non-actor items.
+void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state);
+
 // Called from inventory::upgrade::Manager::upgrade_install after a
 // successful add_upgrade — but only for fresh installs (loading == false).
 // Save loads + XrrItemSnapshot::apply_to call upgrade_install with
 // loading == true and must not echo back to host.
-// Bridge reads the item's current upgrade list and sends INV_ITEM_OP MUTATE
+// Bridge reads the item's current upgrade list and sends ITEM_INTENT MUTATE
 // with the full vector (idempotent diff applied host-side).
 void xrr_on_item_upgrade_installed(u16 item_id);
 
 // Called after CEatableItem::m_iRemainingUses changes — both the engine
 // path (CEatableItem::UseBy: player ate / drank / used a medkit) and the
 // Lua path (CScriptGameObject::SetRemainingUses: toolkit discharge,
-// workshop ingredient consumption). Sends INV_ITEM_OP MUTATE(REMAINING_USES)
+// workshop ingredient consumption). Sends ITEM_INTENT MUTATE(REMAINING_USES)
 // so host's PeerDb tracks consumption immediately instead of waiting on
 // the snapshot heartbeat (which masked workshop ghost-toolkit bugs).
 // No-op on host or outside an active session.
@@ -383,17 +456,15 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 //   • CScriptGameObject::SetCondition (Lua) — workshop / field repair jumps,
 //     utils_item.degrade, any obj:set_condition(v): discrete = true.
 //   • CInventoryItem::ChangeCondition — per-shot / per-hit wear: discrete = false.
-// Both feed the same per-item 1%-rate-capped condition MUTATE. Only discrete
-// writes additionally schedule a deferred se_object (parts) resync to PeerDb —
-// item_parts.set_parts_con runs on the same frame as repair's set_condition, so
-// the resync is captured one tick later, after the parts table settles. Bridge
-// filters to actor-owned items.
+// Both feed the same per-item 1%-rate-capped condition MUTATE, and nothing else:
+// the item's se_object (parts) table moves on its own seam, the se_save_var wrap
+// → xrr_mark_se_object_dirty. Bridge filters to actor-owned items.
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 
 // Called from CALifeSimulatorBase::release for every alife object about
 // to be destroyed. Filters to items in the actor's inventory (walking
 // the alife parent chain so attached scopes etc. still resolve to the
-// actor through their weapon). Sends INV_ITEM_OP REMOVE so host's
+// actor through their weapon). Sends ITEM_INTENT REMOVE so host's
 // PeerDb drops the item immediately — alife_release bypasses
 // CActor::OnItemDrop, so without this workshop ingredient consumption,
 // depleted toolkits, degrade-to-zero, and attached scopes leave ghost
@@ -407,15 +478,15 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 // a-life OFFLINE switch (xrr_on_alife_npc_offline), which keeps the entity. On the
 // host this broadcasts ENTITY_RELEASED for CREATURES (stalkers / monsters / crows
 // — filtered via se->cast_creature_abstract(), so items / physics / world objects
-// are untouched) so each peer GE_DESTROYs the mirror and drops its record, then
-// releases the host_id↔uid pair. Takes the CSE_Abstract (not just the id) so the
+// are untouched) so each peer GE_DESTROYs the mirror and drops its record.
+// Takes the CSE_Abstract (not just the id) so the
 // creature test works even when the entity is offline (no live CObject to find).
 // No-op on peer / outside an active session / for player dummies.
 class CSE_Abstract;
 void xrr_on_alife_entity_release(CSE_Abstract* se);
 
 // Called from CWeaponMagazined::ReloadMagazine after the magazine fill
-// loop + empty-husk check. Emits two INV_ITEM_OP deltas:
+// loop + empty-husk check. Emits two ITEM_INTENT deltas:
 //   - MUTATE(AMMO_ELAPSED|AMMO_TYPE) on the weapon — magazine count + loaded
 //     ammo type after reload (a reload can switch the type)
 //   - MUTATE(COUNT)        on the ammo box — surviving count, if any
@@ -428,12 +499,12 @@ void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
 // is consumed (m_magazine.pop_back + --iAmmoElapsed). The GL fire path bypasses
 // CWeaponMagazined::ReloadMagazine, so without this the host's PeerDb keeps the
 // stale loaded count and a spent GL "reloads" itself on rejoin. Peer→host only;
-// reads the live weapon's canonical GL and emits INV_ITEM_OP MUTATE(GL_GRENADES).
+// reads the live weapon's canonical GL and emits ITEM_INTENT MUTATE(GL_GRENADES).
 void xrr_on_gl_grenade_change(u16 weapon_id);
 
 // Called from the bottom of CInventory::Slot, CInventory::Belt, and
 // CInventory::Ruck after pIItem->m_ItemCurrPlace has been updated.
-// Sends INV_ITEM_OP MUTATE(SLOT | PLACE) so host's PeerDb tracks
+// Sends ITEM_INTENT MUTATE(SLOT | PLACE) so host's PeerDb tracks
 // equipment moves immediately — PDA into PDA slot, weapon swap between
 // slots 1 and 2, artifact onto belt, etc. Without this the post-restore
 // equipment layout falls back to wherever items happened to be at the
@@ -503,21 +574,35 @@ constexpr u8 XRR_WSE_SUB_MISSILE = 0xFF;
 void xrr_on_object_net_spawn(CGameObject* obj);
 
 // Called from CInventoryBox::OnEvent when an item is added to a box
-// (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, marks the box for a debounced
-// broadcast of its full contents to peers, so runtime item-into-box spawns
-// (quest stashes, scripted drops, baked children attaching on box online) reach
-// peers without the peer having to open the box and win a materialization race.
-// No-op off-host / outside a session / for items already covered by a tracked
-// container move (CONTAINER_DELTA).
+// (GE_OWNERSHIP_TAKE / GE_TRADE_BUY). On the host, states the ARRIVAL of that
+// exact item to the peers (ITEM_MOVE).
+// No-op off-host / outside a session / for arena gear boxes / for items already
+// covered by a tracked container move (CONTAINER_DELTA — one engine event, two
+// code paths on this machine).
 void xrr_on_box_item_added(u16 box_id, u16 item_id);
 
-// Called from CInventoryBox::OnEvent when an item leaves a box
-// (GE_OWNERSHIP_REJECT / GE_TRADE_SELL). On the host, timestamps the box as
-// "recently looted" so a pending content-push (xrr_on_box_item_added) defers
-// until the box is quiescent — a full-contents broadcast taken mid-take could
-// re-spawn an item a peer is in the middle of pulling (CONTAINER_DELTA owns
-// takes). No-op off-host / outside a session.
-void xrr_on_box_item_removed(u16 box_id);
+// Called from CAI_Stalker::OnEvent (GE_OWNERSHIP_TAKE / GE_TRADE_BUY) after a
+// successful take — the add hook corpses never had (plan §3.3), and the twin of
+// the box hook above. Host-side, CORPSES only: a live stalker's inventory is
+// the NPC-inventory channel's business. No-op off-host / outside a session.
+void xrr_on_npc_item_added(u16 npc_id, u16 item_id);
+
+// Called from the two engine item-mint seams (plan §3.2) —
+// xrServer::Process_spawn for an online parent, CALifeSimulatorBase::spawn_item
+// for an offline one — with the parent the entity was created INTO. On the host
+// this states the creation to the peers as ITEM_SPAWN(parent); a free-standing
+// creation (parent 0xFFFF) is ignored here and rides the online hook instead.
+// No-op off-host / outside a session.
+void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
+
+// Called from CScriptGameObject::UnloadMagazine / ForceUnloadMagazine after the
+// host unloads a weapon through the UI. When the weapon sits in a box/corpse,
+// schedules a content broadcast so peers see the emptied weapon + the ammo.
+// Boxes are also covered by the ammo-spawn add hook above, but corpses have no
+// add hook at all (the rounds can even merge into an existing part-filled ammo
+// box, firing no event) — this seam covers both. No-op off-host / outside a
+// session / for actor- or NPC-carried weapons.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 
 // Called from CEntityAlive::Die for any dying entity.
 // On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
@@ -543,12 +628,37 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
 // No-op on peer, outside an active session, or when there are no peers.
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 
+// True on a connected peer inside an active session: zone state is
+// host-authoritative there, so the local CCustomZone machine must not GENERATE
+// GE_ZONE_STATE_CHANGE — the vanilla-MP-client condition, which Anomaly loses
+// because both machines run a local server (OnServer() is true on each). The
+// machine itself keeps running: its timers, feel_touch tracking and the
+// subclass side effects hung on its suppressed attempts are what make the
+// replicated state land complete. False on host / solo.
+bool xrr_zone_state_is_remote();
+
+// Called from CCustomZone::OnStateSwitch after m_eZoneState is assigned — the
+// single point where zone state actually lands, whichever source produced it
+// (the zone's own machine, a script's enable_anomaly, the on/off timer), and
+// after the event queue drain, so the broadcast order is the applied order.
+// On a host with peers, broadcasts ZONE_STATE {id, state, section crc} when the
+// state really changed; identical re-applies (mods re-assert aggressively) cost
+// no wire. No-op on peer / solo / peerless host.
+void xrr_on_zone_state_switch(CGameObject* zone, u8 old_state, u8 new_state);
+
 // World item sync hooks — called from server event processing to detect ground
 // item state changes. Each hook is a no-op on peer or outside an active session.
+// taken: fired by Process_event_ownership BEFORE it writes the new parent, so
+// the destination rides as an argument (a pickup broadcasts ITEM_MOVE(new_parent),
+// not a removal).
+// destroy: parent_at_destroy is the PRE-destroy parent — Process_event_destroy
+// rejects an inventory item from its holder before the hook runs, so the
+// entity's own ID_Parent always reads 0xffff here; a disconnect cascade would
+// otherwise broadcast one REMOVE per held item through the free-standing arm.
 void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
-void xrr_on_world_item_taken  (u16 item_id);
+void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
-void xrr_on_world_item_destroy(u16 item_id);
+void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 
 // Symmetric counterpart to xrr_on_object_net_spawn's online broadcast: the host's
 // a-life just switched an NPC / monster / crow OFFLINE (it left every player's
@@ -631,6 +741,12 @@ struct lua_State;
 // Lua state. No-op when no net manager exists.
 void xrr_tick(lua_State* L);
 
+// Menu-time dispatch pump: same drain as xrr_tick, driven from CMainMenu::OnFrame
+// while the menu is up and no level is ready. Connecting must not depend on a Lua
+// patch installing, and a hidden sub-dialog must not stall it. No-op when no net
+// manager exists.
+void xrr_menu_tick();
+
 // Called from CActor::net_Spawn when the LOCAL player actor spawns
 // (M_SPAWN_OBJECT_LOCAL + ASPLAYER). Lets the session re-bind actor-dependent
 // state after load / level transition. No-op when no net manager exists.
@@ -659,6 +775,14 @@ class CSE_ALifeCreatureActor;
 // relocated the actor (pending join consumed). No-op / false without a pending
 // join, so solo and host-local boots stay byte-identical to vanilla.
 bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor);
+
+// Join-flow gear injection (Wave 2 Stage 1): spawn a peer's pending gear bundle
+// as OFFLINE server children of its actor, immediately after the override above
+// and BEFORE SLS_Default brings the world online — so the actor materialises
+// already carrying its inventory through the engine's own add_online path
+// (add_online_impl walks `children`), the same way an NPC gets its loadout.
+// No-op without a pending restore, and on host / solo.
+void xrr_inject_peer_gear();
 
 // Monster ability enum — occupies the `slot` byte for monsters in the AI_FLAGS
 // wire field (monsters don't use inventory slots, so that byte is repurposed).
@@ -809,12 +933,30 @@ bool xrr_is_peer_kinematic_prop(u16 id);
 // (another player is talking/trading with it).
 bool xrr_npc_is_busy(u16 local_id);
 
+// Peer-side talk gate for the interaction HINT only (CActor::shedule_Update).
+// On a peer, mirrors never run xr_meet, so the vanilla m_bAllowTalk flag stays
+// at its default "talkable" — this consults the host-synced NPC_FLAGS
+// verdict plus the local enemy-relation check instead. The F-press itself is
+// deliberately not gated: the host's NPC_LOCK gate decides per requesting
+// peer. True on host / solo / non-mirrors.
+bool xrr_npc_talk_allowed(u16 local_id);
+
 // Peer-side first-trade stock request (CUIGameSP::StartTrade). Returns true
-// when a TRADER_STOCK request was just sent — the caller must defer opening
+// when a stock request (CONTAINER_OPEN kind=Npc) was just sent — the caller
+// must defer opening
 // the trade UI (the stock response reopens it). False on host / solo /
 // already-synced NPC / a deferred open already in flight (deltas keep the
 // inventory current after the first sync).
 bool xrr_trade_request_stock_if_needed(u16 npc_local_id);
+
+// Companion to the above, called FIRST from the same chokepoint: take the NPC
+// interaction lock for a trade that has no dialog behind it (the hideout
+// trading computer and every other mod that trades without a conversation —
+// the host refuses a stock request from a peer that holds no lock). Returns
+// true when the caller must NOT open the trade window: a lock request is in
+// flight (its grant re-enters the open) or another player holds the NPC.
+// False = go ahead, we already held the lock or just took it. No-op on solo.
+bool xrr_trade_acquire_lock(u16 npc_local_id);
 
 // Peer-side container-open hook (CUIGameSP::StartCarBody): request the host's
 // authoritative contents of a dead body (is_corpse) or inventory box before
@@ -826,24 +968,33 @@ void xrr_request_container_open(u16 container_local_id, bool is_corpse);
 // unlock for its pending lock (if any). No-op outside an active session.
 void xrr_on_talk_dialog_closed(u16 npc_local_id);
 
-// CUIActorMenu trade commit (UIActorMenuTrade.cpp). Gate the capture loop on
-// xrr_trade_sync_active(); snapshot each traded item with
-// xrr_trade_capture_item BEFORE TransferItems mutates it; after the transfer,
-// xrr_trade_commit routes the captured set — host broadcasts TRADE_DELTA to
-// peers, peer sends TRADER_BUY/SELL to the host. All no-ops outside a session.
-bool xrr_trade_sync_active();
-void xrr_trade_capture_item(CInventoryItem* item);
-void xrr_trade_commit(bool buying, u16 partner_npc_local_id);
-
 // Called from move_item_from_to (UIActorMenuDeadBodySearch.cpp, Lua-exported
 // container transfers) BEFORE the engine trade events are sent: if either
 // side is a container, marks item_id so the OnItemDrop / OnItemTake bridge
 // callbacks suppress PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP broadcasts.
 void xrr_suppress_if_container(u16 from_id, u16 to_id, u16 item_id);
 
-// Companion, called AFTER the engine events: sends CONTAINER_DELTA to peers
-// when either side is a container. No-op outside an active session.
+// Companion, called AFTER the engine events: sends the container PUT intent
+// when the destination is a container. No-op outside an active session.
 void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id);
+
+// ── Routing (Wave 6 stage 6 commit 4b, §4) ──────────────────────────────────
+// Peer-side: an action targeting a host-owned item is an INTENT — nothing
+// happens locally, the host performs the vanilla op, and the answer arrives on
+// the fact channel (ITEM_MOVE with the dest-self rewrite for the originator).
+//
+// Called from CScriptGameObject::TransferItem / TakeItem BEFORE the engine
+// trade events. True = consumed (intent sent, or deliberately swallowed:
+// duplicate click on an in-flight id, dying object) — the caller must return
+// without running its local events. False = act locally (host machine, no
+// session, a verb-applied fact, PUT/SELL directions, NPC↔NPC transfers,
+// peer-local containers).
+bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
+
+// The ground twin, called from game_cl_GameState::SendPickUpEvent after the
+// vanilla feel_touch_deny (which is the RTT cover, exactly vanilla MP's
+// model). Same contract as above.
+bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 
 // Called from CScriptGameObject::TransferItem before the engine trade events:
 // marks item_id as in-trade (~2 s window) so pickup/drop broadcasts are
@@ -901,6 +1052,19 @@ void xrr_talk_release_pending();
 // Returns true when this machine is a connected peer (not host, not solo).
 bool xrr_is_peer_session();
 
+// Shared-ID-space Wave 0.5 telemetry (core/xrr_id_space.cpp): called from the
+// engine's fresh-mint sites (spawn_item / spawn-registry create / Process_spawn)
+// right after PerformIDgen(0xffff) hands out a new ID. Counts + attributes
+// peer-session mints to size the host-leased ID pool; immediate no-op outside
+// a peer session, so solo/host behaviour is unchanged.
+void xrr_note_fresh_id_mint(u16 id, const char* section);
+
+// Shared-ID-space Wave 1 (core/xrr_id_space.cpp): pop one host-leased ID on a
+// connected peer during a live session. 0xffff = inactive/dry, caller falls
+// through to the vanilla fresh mint. Called from xrServer::PerformIDgen (bare
+// declaration there — this header is too heavy for xrServer.h).
+u16 xrr_lease_draw();
+
 // Client-side alife-spawn gate (alife_simulator_script.cpp). While armed and a
 // peer session is active, Lua-facing alife():create / alife():register is
 // blocked — the host owns world spawning. Actor-parented spawns (id_parent ==
@@ -915,6 +1079,36 @@ bool xrr_is_peer_session();
 bool xrr_client_alife_create_blocked(const char* what);
 void xrr_set_client_alife_create_gate(bool armed);
 void xrr_set_client_alife_create_bypass(bool allow);
+
+// Peer-side release/destroy gate (sync/xrr_entity_release.cpp) — the create
+// gate's ownership rule on the teardown side. During a peer session a
+// Lua-facing release/destroy of a host-owned entity is a logged no-op; the
+// host's own teardown comes back as ENTITY_RELEASED / STATIC_RELEASED.
+//
+// Owned by the host when:
+//   ID_Parent == 0        no  — the peer's own inventory, exactly as on create
+//   ID_Parent != 0xFFFF   yes — inside something that is not the peer's actor
+//   ID_Parent == 0xFFFF   only if the host voiced this entity here: seed cargo,
+//                         a mirror creature, or a peer avatar
+// Parentage alone cannot answer the third case. A parentless entity is just as
+// often this machine's own — a leftover in the peer's save that the host
+// cleaned up in an earlier session — and the one-shot scripts that clean those
+// up mark themselves done whether or not the release took, so blocking one
+// strands the entity permanently.
+//
+// Gate the luabind THUNKS, never the C++ symbols: xrr_release_entity's engine
+// callers are host-directed applies (mirror teardown, ENTITY_RELEASED,
+// STATIC_RELEASED) that must always run. Ungated Lua alias for peer-local
+// entities the host never knew about: xrr_release_direct(id).
+// No arming flag — unlike create there is no Lua load-order to wait for.
+bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what);
+bool xrr_peer_release_blocked(u16 id, const char* what);
+
+// The same rule, silent, by id. For the two Lua sites that must decide BEFORE
+// they touch local bookkeeping (_G.alife_release's alife_record, the
+// safe_release_manager queue, whose offline-switch arm destroys a mirror before
+// any release verb runs). Lua name: xrr_is_host_owned(id).
+bool xrr_is_host_owned_entity(u16 id);
 
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device
@@ -954,6 +1148,13 @@ bool xrr_should_hold_load();
 // them via SESSION_RESET if the target save has no data for that peer.
 void xrr_on_host_save_load(const char* save_name);
 
+// Readiness barrier in front of the same seam: returns true when the host must
+// refuse this save load because a peer is still loading into the current world
+// (it would strand that peer on the world the host just discarded). The host is
+// told to retry via a screen tip; nothing is queued. Always false — with no side
+// effect — outside a live host session, so the baseline path is unchanged.
+bool xrr_block_host_save_load();
+
 // Broadcast HOST_GAME_SAVED to all peers (called from CCC_ALifeSave after save).
 void xrr_broadcast_game_saved(const char* save_name);
 
@@ -975,6 +1176,11 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
 // Peer-side: send PEER_LOAD_LAST_SAVE_REQUEST to host (called from CCC_LoadLastSave).
 void xrr_send_peer_load_last_save_request();
 
+// Peer-side: send PEER_QUICKSAVE_REQUEST to host (called from CCC_ALifeSave). The
+// `save` command is the single point every save path reaches after the whole
+// on_before_save_input chain ran and allowed it, so the peer's own mod gates hold.
+void xrr_send_peer_quicksave_request();
+
 // Host delegated-load main-menu suppression. A peer-delegated load_last_save
 // resets the host Lua VM over ~seconds; if the (dead) host opens its main menu
 // mid-load (Space -> CMainMenu::Activate), the scripted page is created against
@@ -986,6 +1192,20 @@ void xrr_send_peer_load_last_save_request();
 void xrr_arm_host_menu_block();
 void xrr_clear_host_menu_block();
 bool xrr_host_menu_blocked();
+
+// Host-services-peer-dialog window. When a peer talks to an NPC, the host runs the
+// vanilla task generation / give on its behalf while its OWN actor is not in a
+// dialog. xrr_patch_quests.script already shims mob_trade.GetTalkingNpc() to the
+// peer's NPC (temp_npc_entry), but the vanilla generators guard on
+// db.actor:is_talking() BEFORE calling it (tasks_fate.script:128,
+// tasks_measure.script:186) and abort — leaving the task's generated pstor var
+// unwritten, so its title functor renders an empty name on both sides. While this
+// is armed, CScriptGameObject::IsTalking() reports true for the actor so the guard
+// agrees with the shim it guards. Set/cleared from Lua alongside temp_npc_entry
+// (XrrAlife():SetPeerDialogActive) — the window is one synchronous RPC handler,
+// never spanning a frame. See xrr_net_manager.cpp.
+void xrr_set_peer_dialog_active(bool on);
+bool xrr_peer_dialog_active();
 
 // Telekinesis sync hooks — called from burer/poltergeist telekinesis code.
 // No-op when not hosting or no peers connected.
@@ -1016,26 +1236,27 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
 // play_cycle (script_game_object2.cpp), CStalkerAnimationManager::add_script_
 // animation ×2 (stalker_animation_script.cpp) and clear_animations
 // (script_game_object3.cpp). Self-gating: host-only, active session only
-// (SOLO must not mint uid-map entries), mirrors/dummies filtered inside.
+// (SOLO must not broadcast), mirrors/dummies filtered inside.
 // flags: 0x01 = add-to-queue (vs play_cycle), 0x02 = hand_usage/mix_in,
 // 0x04 = use_movement_controller; sentinels 0xFF/0xFE/0xFD are internal.
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);
 void xrr_send_npc_script_anim_clear(u16 npc_id);
 
-// Host-side trader restock capture around CInventoryOwner::buy_supplies
-// (CScriptGameObject::buy_supplies): snapshot the trader's pre-restock
-// inventory, then schedule the post-restock diff broadcast shortly after.
-// Both no-op off-host / outside a session.
-void xrr_host_restock_snapshot(u16 npc_id);
+// Host-side trader restock hook, after CInventoryOwner::buy_supplies
+// (CScriptGameObject::buy_supplies). A restock REPLACES the stock — the
+// purchase list destroys the old ruck before spawning the new one — so peers are
+// resynced with a full corrective stock send a moment later, once the spawns
+// have materialized and the destroys have drained. No-ops off-host / outside a
+// session.
 void xrr_host_restock_schedule(u16 npc_id);
 
 // Resolve a host_id (peer's authoritative entity id) to the local CObject
-// that mirrors / represents it on this machine.  Tries (in order):
-//   1. NPC mirror registry (CAI_Stalker / CBaseMonster mirrors)
-//   2. Player dummy registry (the remote peer's avatar)
-//   3. Identity fallback (Level().Objects.net_Find(host_id))
-// Returns nullptr if none resolves.  Used by the mirror-side per-frame aim
-// override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
+// that mirrors / represents it on this machine.  A plain net_Find since wave 5:
+// NPC mirrors and peer avatars both wear the host's id.  The one exception is
+// XRR_AIM_TARGET_SELF, which the host substitutes per receiver for that peer's
+// own avatar (it has no local mirror) and which maps to Actor().
+// Returns nullptr if nothing wears the id.  Used by the mirror-side per-frame
+// aim override (CAI_Stalker::UpdateCL) to convert AI_AIM_TARGET host ids into
 // live local objects for SetPointLookAngles tracking.
 class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);
@@ -1048,7 +1269,7 @@ CObject* xrr_resolve_aim_target(u16 host_id);
 // matches the same Device.mFullTransform the world was drawn with. Moving
 // the call site earlier (before inherited::OnRender) would desync the
 // projection from the rendered mesh. No-op when no proxies are live or
-// the MCM toggle _G.ShowNames is off.
+// xrr_show_names is off.
 void xrr_render_nameplates();
 
 // Clear the head-bone-id cache. Called from XrrNetManager::end_session so
@@ -1061,11 +1282,10 @@ void xrr_nameplates_reset();
 // xrr::nethealth::evaluate (main tick) and read here through atomics.
 void xrr_render_net_health();
 
-// Push the MCM toggle into the render-side atomic. Called from Lua (MCM
-// script) on module load and on each settings change. NEVER read Lua from
+// Push xrr_show_names into the render-side atomic (xrr_settings.cpp, on the
+// change edge and once at manager construction). NEVER read the setting from
 // inside xrr_render_nameplates — OnRender runs concurrently with the alife
-// secondary thread, so direct lua_getglobal from the render path is a race
-// on the global lua_State that corrupts unrelated Lua callbacks.
+// secondary thread, so the render path gets an atomic snapshot, not a live read.
 void xrr_nameplates_set_show(bool on);
 
 // ── Co-op ping/tag (PLAYER_TAG; xrr_tag_sync.cpp / xrr_tag_render.cpp) ───────
@@ -1093,4 +1313,76 @@ void xrr_render_chat();
 // chat input box (the box itself owns Enter/Esc once shown).  No-op outside an
 // active session, so the vanilla key path is unchanged (unbound by default).
 void xrr_chat_toggle_input();
+
+// ── Wounded / rescue-teammate (sync/xrr_wounded.cpp; docs/plans/xrr_wounded_rescue.md)
+//
+// Owner-authoritative wounded state for the LOCAL player. Every seam below is
+// inert (early-out / 1.0 scale / nullptr) unless the feature is armed — a
+// co-op session with ≥ 2 connected players, or the xrr_wounded_debug solo
+// gate — so vanilla behaviour is byte-for-byte unchanged.
+
+class CActor;
+
+// Seam wrapped around inherited::UpdateCondition() in
+// CActorCondition::UpdateCondition — the one tick that sees applied health.
+// Runs the whole owner state machine: idempotently (dis)arms the engine's
+// dormant last-chance clamp (killing_hit_treshold / last_chance_health /
+// invulnerable_time, all 0.0 in Anomaly's ltx), detects the falling-edge
+// wounded entry, and the self-recovery / session-gate exits.
+void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new_health);
+
+// Seam wrapped around inherited::ConditionHit in CActorCondition::ConditionHit:
+// scales the staged m_fDeltaHealth increment (NOT the config-shared
+// m_fHealthHitPart) while the local player is wounded. No-op otherwise.
+void xrr_wounded_scale_staged_hit(CActor* actor, float delta_before, float& delta_staged);
+
+// Bleeding rate for CEntityCondition::UpdateHealth — the wounded player's bleed
+// ticks at the same reduced scale as hits AND is capped so the downed HP budget
+// always covers the rescue window. `bleeding_speed` is this tick's health cost,
+// `dt` its game-second span. No-op for everyone else / inactive.
+void xrr_wounded_clamp_bleed(CObject* obj, float dt, float& bleeding_speed);
+
+// The full-body clip xrRazom wants on this actor for g_SetAnimation's M_full
+// override — the wounded crawl (local player's third-person body and peer
+// avatars alike) or, for the local player only, the rescuer gesture while a
+// rescue hold is running. The two are mutually exclusive: a wounded player
+// cannot rescue. Resolved per call from xrRazom's own state rather than a flag
+// cached on the actor, so avatar spawn order cannot race it.
+// nullptr → vanilla per-part selection runs untouched.
+pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate);
+
+// Crawl accel factor for Actor_Movement's scale block (applied only when
+// m_xrr_wounded is set, so the call itself is gated at the site).
+float xrr_wounded_move_scale();
+
+// True while THIS actor is the local player running a rescue hold — pins them
+// in place for its duration through CActor::CanMove, the same seam IsTalking()
+// uses. False for everyone else, always false outside a hold.
+bool xrr_wounded_rescue_locks_move(CActor* actor);
+
+// Console command "xrr_wounded_debug <on|off|enter|exit>" — solo test gate +
+// forced enter/exit (registered in console_commands.cpp).
+void xrr_wounded_debug_cmd(const char* args);
+
+// Draw the wounded own-screen hint + the rescuer's hold-to-rescue prompt and
+// progress ring. Called from CHUDManager::RenderUI next to xrr_render_tags.
+// No-op when neither applies.
+void xrr_render_wounded();
+
+// Release the ring quads (session teardown, beside xrr_tag_render_destroy).
+void xrr_wounded_render_destroy();
+
+// Called from CUIMessageBox::InitMessageBox before it loads the box-template
+// XML. Vanilla always loads "message_box.xml" (which the engine's own
+// resolution-aware lookup — ui_core::get_xml_name — silently redirects to
+// message_box_16.xml/_21.xml for widescreen). That single vanilla filename is
+// also the conventional place many UI mods add their own dialogs; a loose
+// gamedata install has no per-file layering, so whichever mod's copy lands on
+// disk last wins the WHOLE file and the other mod's boxes silently vanish.
+// For xrRazom's own box_template names (prefix "msg_box_xrr_") this returns a
+// uniquely-named xrRazom-only file instead, so xrRazom never needs to
+// vendor/replace vanilla's message_box(.xml|_16.xml) and can't collide with
+// another mod's copy of it. Returns "message_box.xml" unchanged for every
+// other template, so vanilla behavior is byte-for-byte identical.
+LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
 

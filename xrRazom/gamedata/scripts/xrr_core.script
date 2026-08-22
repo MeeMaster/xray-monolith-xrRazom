@@ -2,14 +2,15 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: Core — globals, DLL handles, alife wrappers, type helpers, settings.
+  Module: Core — globals, DLL handles, alife wrappers, type helpers.
+  Configuration lives in engine console variables (xrRazom/core/xrr_settings.h),
+  edited through Options → xrRazom; nothing is mirrored into Lua.
 ]]
 
 -- ============================================================
 -- CONSTANTS
 -- ============================================================
 local INVALID_ID = 65535
-local MCM_PATH   = "xrrazom"
 
 -- ============================================================
 -- DLL HANDLE
@@ -20,23 +21,6 @@ local MCM_PATH   = "xrrazom"
 -- XrrWorld()   — world state sync (weather, anomalies, interactables)
 -- ============================================================
 printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
-
--- MCM string inputs have no length limit, so cap on read (C++ hard-caps at 63).
--- Keep in sync with the duplicate readers in ui_main_menu.script and xrr_ui_peer_faction.script.
-_G.XRR_PLAYER_NAME_MAX = 24
-
--- Persisted MCM player name, read from the raw backing store: ui_mcm.get can
--- assert this early (option base not gathered yet). Empty/missing → "" (C++ coerces to "Player").
-_G.xrr_mcm_player_name = function()
-    if axr_main and axr_main.config then
-        local n = axr_main.config:r_value("mcm", "xrrazom/player_name", "") or ""
-        return n:sub(1, XRR_PLAYER_NAME_MAX)
-    end
-    return ""
-end
-
--- Apply immediately so HELLO carries the right name even before any game loads.
-XrrNet():SetNickName(xrr_mcm_player_name())
 
 -- ============================================================
 -- STATE
@@ -66,6 +50,7 @@ _G.xrr_session_cleanup = function()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
     _G.xrr_synced_task_targets = nil
+    _G.xrr_synced_task_text = nil
     _G.xrr_shadow_dedup = nil
     _G.xrr_weather_forced = nil
     _G.JoinTargetLevel = nil
@@ -81,100 +66,6 @@ _G.xrr_session_cleanup = function()
             printe("![xrRazom] cleanup hook error: %s", tostring(err))
         end
     end
-end
-
--- ============================================================
--- SETTINGS (read from MCM, defaults used when MCM absent)
--- ============================================================
-local function _mcm(key, default)
-    if not ui_mcm then return default end
-    local v = ui_mcm.get(MCM_PATH .. "/" .. key)
-    if v == nil then return default end
-    return v
-end
-
--- Read at module load time (forces MCM init_opt_base early, safe to call here).
--- Never trigger init_opt_base inside a game callback.
-_G.ShowMarks        = _mcm("show_marks",        false)
-_G.ShowNames        = _mcm("show_name",         false)
-_G.ShowNetHealth    = _mcm("show_net_health",   true)
-_G.TagDuration      = _mcm("tag_duration",      60)
-_G.ChatEnabled      = _mcm("chat_enable",       true)
-_G.ChatSound        = _mcm("chat_sound",        true)
-_G.MaxPlayers       = _mcm("max_players",       3)
-_G.FriendlyFire     = _mcm("friendly_fire",     false)
-_G.AllowPeerSaveLoad = _mcm("allow_peer_save_load", true)
-_G.SyncTeleport     = _mcm("sync_teleport",     true)
-_G.TeleportRadius   = _mcm("teleport_radius",   30)
-_G.HostEnabled      = _mcm("host_session",      false)
-_G.HostSteam        = _mcm("host_steam",        true)
-_G.HostPort         = _mcm("host_lan_port",     27015)
-
--- Push immediately, not gated on GameLoaded: C++ XrrNetManager::update reads this
--- and fires StartHostAuto off the engine tick once the level is ready.
-XrrNet():SetHostAutoConfig(HostEnabled, HostSteam, HostPort)
-
--- ============================================================
--- MID-SESSION RENAME WATCHER (PLAYER_NAME_CHANGE)
--- ============================================================
--- In-session the nickname is the host's peer_db identity key — a raw SetNickName
--- would silently diverge from it. Route MCM edits through the host-validated
--- rename; C++ (xrr_net_client) calls xrr_name_change_done on accept/reject.
-local name_change_pending = false
-
-_G.xrr_name_change_done = function()
-    name_change_pending = false
-end
-
-local function xrr_request_rename_if_changed()
-    local net  = XrrNet()
-    local want = xrr_mcm_player_name()
-    if want == "" then want = "Player" end  -- C++ SetNickName coerces "" the same way
-    if want == net:GetNickName() then
-        name_change_pending = false
-        return
-    end
-    if name_change_pending then return end       -- one request in flight at a time
-    if not net:IsJoinComplete() then return end   -- mid-join (Phase A): host would drop it
-    name_change_pending = true
-    net:RequestNameChange(want)
-end
-
-xrr_register_cleanup(function() name_change_pending = false end)
-
--- Re-reads MCM globals only. DLL setters are called separately by actor_on_first_update
--- so they only run after the game is fully loaded. Registered as on_option_change handler.
-function _G.RestoreSettings()
-    ShowMarks        = _mcm("show_marks",        false)
-    ShowNames        = _mcm("show_name",         false)
-    ShowNetHealth    = _mcm("show_net_health",   true)
-    TagDuration      = _mcm("tag_duration",      60)
-    ChatEnabled      = _mcm("chat_enable",       true)
-    ChatSound        = _mcm("chat_sound",        true)
-    MaxPlayers       = _mcm("max_players",       3)
-    FriendlyFire     = _mcm("friendly_fire",     false)
-    AllowPeerSaveLoad = _mcm("allow_peer_save_load", true)
-    SyncTeleport     = _mcm("sync_teleport",     true)
-    TeleportRadius   = _mcm("teleport_radius",   30)
-    HostEnabled      = _mcm("host_session",      false)
-    HostSteam        = _mcm("host_steam",        true)
-    HostPort         = _mcm("host_lan_port",     27015)
-    if XrrIsHosted() or XrrIsConnected() then
-        -- In-session: never SetNickName raw — see the rename watcher above.
-        xrr_request_rename_if_changed()
-    else
-        XrrNet():SetNickName(xrr_mcm_player_name())  -- empty coerces to "Player" in C++
-    end
-    XrrNet():SetHostAutoConfig(HostEnabled, HostSteam, HostPort)  -- see module-load call above
-    if not GameLoaded then return end
-    XrrNet():SetMaxPlayers(MaxPlayers)
-    XrrNet():SetFriendFire(FriendlyFire)
-    XrrNet():SetDrawPlayerMarks(ShowMarks, ShowNames)
-    XrrNet():SetShowNames(ShowNames)
-    XrrNet():SetShowNetHealth(ShowNetHealth)
-    XrrNet():SetTagDuration(TagDuration)
-    XrrNet():SetChatSound(ChatSound)
-    XrrNet():SetTeleportRadius(TeleportRadius)
 end
 
 -- ============================================================
@@ -262,6 +153,14 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
+-- Scoped by xrr_patch_workshop around the craft / cook / repair chain, where the
+-- ingredients a mod consumes may sit in a trader's or a container's inventory.
+-- Inside that window a host-owned release forwards to the host instead of being
+-- refused, so the chain's own alife_release means the same thing on both
+-- machines. Refusal stays the default: corpse loot and mod sweeps depend on it.
+local _release_forwarding = false
+_G.xrr_set_release_forwarding = function(on) _release_forwarding = on and true or false end
+
 -- Standard release that handles squads and non-squad objects.
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
@@ -286,8 +185,35 @@ _G.alife_release = function(se_obj, msg)
         se_obj:remove_squad()
         return true
     else
+        -- Peer: a release the ownership gate will refuse must not first
+        -- unregister a live entity from the script-side registry.
+        if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+            if _release_forwarding then
+                XrrAlife():RequestEntityDespawn(se_obj.id)
+                return true
+            end
+            printf("[xrRazom] alife_release refused: host-owned id=%s sec=%s parent=%s",
+                   tostring(se_obj.id), tostring(se_obj:section_name()),
+                   tostring(se_obj.parent_id))
+            return false
+        end
         alife_record(se_obj, false)
-        alife():release(se_obj, true)
+        -- Items / props: raw alife():release() frees the CSE and its id synchronously while the
+        -- client CObject is still only *queued* for async destroy. The orphan's later net_Destroy
+        -- walks a model-pool entry whose name shared_str is already gone → hard CTD in
+        -- CModelPool::DeleteInternal. Vanilla tolerates this because it only reaches here when
+        -- someone actually loots a corpse; xrr_corpse_finalize releases at every death with the
+        -- player standing right there (27a1d6a6a — peers must see final loot the instant they
+        -- open it), so the window gets hit constantly. xrr_release_entity sends GE_DESTROY: the
+        -- engine detaches from the parent (GE_OWNERSHIP_REJECT) and destroys CSE + CObject
+        -- together, falling back to release() when the entity is already offline.
+        -- Session-gated so solo keeps vanilla's synchronous timing byte-for-byte — and eager
+        -- corpse-loot generation never runs outside a session anyway.
+        if XrrIsHosted() or XrrIsConnected() then
+            xrr_release_entity(se_obj.id)
+        else
+            alife():release(se_obj, true)
+        end
         return true
     end
     return false

@@ -190,9 +190,8 @@ function UIPeerList:Update(force)
     if self._tmr >= tg then return end
     self._tmr = tg + REFRESH_MS
 
-    local mcm_on = (ui_mcm == nil) or (ui_mcm.get("xrrazom/show_players_hp") ~= false)
     local in_session = XrrIsHosted() or XrrIsConnected()
-    local show = main_hud_shown() and mcm_on and in_session
+    local show = main_hud_shown() and get_console_cmd(1, "xrr_show_players_hp") and in_session
 
     self:PlaceCompanionList(in_session)
 
@@ -217,10 +216,18 @@ function UIPeerList:Update(force)
                 s.icon:InitTexture(icon)
                 s._icon = icon
             end
-            -- hp == 0 means dead (or no avatar resolved yet): grey out
-            local dead = hp <= 0
-            s.icon:SetTextureColor(dead and GetARGB(255, 110, 110, 110) or GetARGB(255, 255, 255, 255))
-            s.name:SetTextColor(dead and GetARGB(255, 130, 130, 130) or GetARGB(255, 230, 230, 230))
+            -- hp == 0 means dead (or no avatar resolved yet): grey out.
+            -- Wounded (needs rescue): red tint on portrait + name.
+            local dead    = hp <= 0
+            local wounded = (not dead) and XrrPlayers():IsPeerWoundedAt(i)
+            local icon_clr = dead    and GetARGB(255, 110, 110, 110)
+                          or wounded and GetARGB(255, 255,  80,  80)
+                          or             GetARGB(255, 255, 255, 255)
+            local name_clr = dead    and GetARGB(255, 130, 130, 130)
+                          or wounded and GetARGB(255, 255,  90,  90)
+                          or             GetARGB(255, 230, 230, 230)
+            s.icon:SetTextureColor(icon_clr)
+            s.name:SetTextColor(name_clr)
 
             s.name:SetText(nick)
             s.hp:SetProgressPos(hp)

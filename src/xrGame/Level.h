@@ -108,6 +108,10 @@ public:
 	void SetInterpolationSteps(u32 InterpSteps);
 	bool InterpolationDisabled();
 	void ReculcInterpolationSteps();
+	// xrRazom: public — the co-op avatar state receive is this mode's only
+	// update stream, so it must feed the interp-window adaptation the vanilla
+	// MP message handlers feed (the sole lvInterpSteps writer).
+	void UpdateDeltaUpd(u32 LastTime);
 	u32 GetNumCrSteps() const { return m_dwNumSteps; }
 	void SetNumCrSteps(u32 NumSteps);
 
@@ -142,7 +146,6 @@ private:
 	void make_NetCorrectionPrediction();
 	u32 m_dwDeltaUpdate = 0;
 	u32 m_dwLastNetUpdateTime = 0;
-	void UpdateDeltaUpd(u32 LastTime);
 	void BlockCheatLoad();
 	bool Connect2Server(const char* options);
 	void SendClientDigestToServer();

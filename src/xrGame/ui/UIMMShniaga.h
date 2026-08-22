@@ -38,7 +38,7 @@ public:
 	void SetPage(enum_page_id page_id, LPCSTR xml_file, LPCSTR xml_path);
 	void ShowPage(enum_page_id page_id);
 	// xrRazom: grey out + deactivate a menu button by window name (searched on
-	// every page list). Used by ui_main_menu.script to disable Save/Load on a
+	// every page list). Used by xrr_menu.script to disable Save/Load on a
 	// connected peer — saves live host-side and the console commands are
 	// intentionally blocked; this makes the block visible instead of silent.
 	// Inert unless called, so vanilla behaviour is unchanged.
