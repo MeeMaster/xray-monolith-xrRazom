@@ -36,8 +36,10 @@
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
+#include "../../xrSound/Sound.h"     // ::Sound->set_master_volume — hold-shroud mute
 #include "Level.h"
 #include "Actor.h"
+#include "Actor_Flags.h"             // psActorFlags / AF_GODMODE_RT — hold-shroud god flag
 #include "InventoryOwner.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
@@ -746,6 +748,49 @@ void XrrNetManager::clear_client_ready_redirects(u64 netid)
     m_client_ready_redirects.erase(netid);
 }
 
+// ── Hold shroud ──────────────────────────────────────────────────────────────
+// The peer's extended load-screen hold keeps the load image up while the world
+// behind it runs, so without this the player is a live agent in a world they
+// cannot see: input reaches the actor, hazards hurt it, the world is audible.
+// Vanilla never has that state — its prompt sequencer owns input via
+// IR_Capture. The shroud extends that property backward across the hold.
+
+extern bool g_bDisableAllInput;   // Level_input.cpp — the flag behind level.disable_input()
+
+void XrrNetManager::shroud_reconcile()
+{
+    if (!m_is_host && m_pending_world_sync)
+    {
+        // Re-asserted every tick rather than once: the engine restores master
+        // volume when precache ends (device.cpp) and a load-time script may call
+        // show_indicators(), both of them inside our window.
+        ::Sound->set_master_volume(0.f);
+        g_bDisableAllInput = true;
+        psActorFlags.set(AF_GODMODE_RT, TRUE);
+        if (!m_shroud_on)
+        {
+            m_shroud_on = true;
+            Msg("[xrRazom] hold shroud ON — input locked, god RT set, sound muted");
+        }
+        return;
+    }
+    if (m_shroud_on)
+        shroud_release("flag cleared");
+}
+
+void XrrNetManager::shroud_release(pcstr reason)
+{
+    if (!m_shroud_on) return;
+    m_shroud_on = false;
+    ::Sound->set_master_volume(1.f);
+    g_bDisableAllInput = false;
+    // Unconditional clear, exactly as show_indicators() does at the equivalent
+    // hand-over moment. Only AF_GODMODE_RT is ours — the user's g_god bit
+    // (AF_GODMODE) is never touched.
+    psActorFlags.set(AF_GODMODE_RT, FALSE);
+    Msg("[xrRazom] hold shroud OFF (%s)", reason);
+}
+
 void XrrNetManager::update(lua_State* L)
 {
     // Called from every CActor::UpdateCL (host actor and each peer avatar) via
@@ -834,6 +879,10 @@ void XrrNetManager::update(lua_State* L)
     pull_inbound_messages();
     m_rpc.dispatch_pending_join(L);
     xrr_probe_zone_end(XPZ_DISPATCH);
+
+    // Hold shroud. Deliberately ABOVE the game_live gate below: its whole window
+    // is the load screen, where m_game_loaded is still false.
+    shroud_reconcile();
 
     // Peer-side dispatch gate (m_game_loaded) is Lua-driven: flipped from
     // xrr_callbacks.actor_on_first_update once the actor binder's first update runs.
@@ -1793,6 +1842,10 @@ void XrrNetManager::end_session()
     m_local_peer_vars.clear();   // next session re-seeds from the host's restore push
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // Level-transition load-screen hold + host broadcast-settle state.
+    // Release the shroud BEFORE dropping the flag it derives from: update() may
+    // never run again for this session, so the per-tick reconcile cannot be the
+    // one to lift it here.
+    shroud_release("session teardown");
     m_pending_world_sync    = false;
     m_join_bulk_received    = false;
     m_fresh_rejoin_in_flight = false;

@@ -703,6 +703,15 @@ public:
     bool    world_sync_ready() const noexcept
             { return m_join_bulk_received && !m_mirrors.has_pending_spawns(); }
 
+    // Hold shroud: while the load screen is held the world behind it is live,
+    // so the peer's player is sealed off from it — input locked, actor
+    // invulnerable, sound muted. Derived state of m_pending_world_sync,
+    // asserted every tick by shroud_reconcile. shroud_release is idempotent and
+    // is also called from the hold's own release branch (so the effects lift in
+    // the same frame that hands the player the prompt) and from end_session
+    // (where update() may never run again).
+    void    shroud_release(pcstr reason);
+
     // Host-side: true while inside the post-transition settle window (the host's
     // new level just went live and entities are still being placed). Defined in
     // the .cpp where Device.dwTimeGlobal is visible. Used to defer CLIENT_READY
@@ -934,6 +943,9 @@ private:
         HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
         bool include_joining = false);
 
+    // Per-tick assert/release of the hold shroud. See shroud_release.
+    void    shroud_reconcile();
+
     lua_State*          m_L{ nullptr };      // cached from first update() call — used by tick()
     bool                m_is_host{ false };
 
@@ -984,6 +996,8 @@ private:
 
     // Peer-side level-transition load-screen hold. See set_pending_world_sync.
     bool                m_pending_world_sync{ false };
+    // Hold shroud latch — the effects are applied. See shroud_release.
+    bool                m_shroud_on{ false };
     // See set_fresh_rejoin_in_flight.
     bool                m_fresh_rejoin_in_flight{ false };
     // See arm_boot_in_flight.

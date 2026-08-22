@@ -479,6 +479,10 @@ bool xrr_should_hold_load()
         // Full join bulk landed and mirror NPCs have spawned — release the hold
         // and disarm so subsequent frames (and a same-frame re-poll) don't re-hold.
         mgr->set_pending_world_sync(false);
+        // Lift the shroud here, not a tick later in shroud_reconcile: this runs
+        // inside the game_loaded() call that goes on to create the prompt, so the
+        // player is handed input, damage and sound back in the very same frame.
+        mgr->shroud_release("world ready");
         return false;
     }
     return true;

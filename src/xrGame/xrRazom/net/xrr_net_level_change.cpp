@@ -88,6 +88,16 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
     if (!mgr->is_host() && mgr->is_session_active()
         && !mgr->host_directed_level_change())
     {
+        // Mid-join, behind the load screen, the player has no agency and so no
+        // transition intent — a changer contact here is the blind actor standing
+        // in one. Dropped, not deferred: a queued request would fire a stale
+        // group transition the moment the hold lifts. Stepping out and back in
+        // after release re-triggers it normally.
+        if (mgr->pending_world_sync())
+        {
+            Msg("! [xrRazom] PEER_LEVEL_REQUEST suppressed — load-screen hold active");
+            return true;
+        }
         mgr->send_peer_level_request(gvid, lvid, pos, angles);
         return true;
     }
