@@ -23,7 +23,15 @@ class XrrNetManager;
 // (psNET_ClientUpdate / psNET_ServerUpdate both default 30 — 33 ms; see
 // xrNetServer/NET_Client.cpp net_HasBandwidth and xrServer.cpp Update).
 // This is roughly half that cadence.
-static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
+//
+// Tunable live as the console cvar "xrr_player_sync_ms" (20..150, default 60)
+// so a rate can be A/B'd in-game without a rebuild. Defined in
+// xrr_player_sync.cpp, declared in xrr_engine_bridge.h, registered in
+// console_commands.cpp — the extern lives in the bridge alone, so this header
+// keeps only the rationale. Purely local: each sender picks its own cadence
+// and receivers are cadence-agnostic (the blend window follows g_cl_lvInterp,
+// not arrival spacing), so host and peer may run different values and nothing
+// on the wire changes.
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
 // reset cleanly on end_session and persists for the session's lifetime; mutated only
@@ -54,7 +62,7 @@ struct XrrPlayerSyncState
                                    // no switch/draw) — see resolve_avatar_weapon.
     u32     tick_count  { 0 };
     u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
-                                      // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
+                                      // gated at g_xrr_player_sync_ms ≈ 17 Hz)
     bool    baseline_valid{ false };  // first send forces full snapshot
     u8      change_linger { 0 };      // full-snapshot resends left after the delta
                                       // stream goes quiet (stop-edge loss armor)

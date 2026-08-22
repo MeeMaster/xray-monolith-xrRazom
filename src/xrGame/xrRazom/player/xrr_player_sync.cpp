@@ -36,10 +36,10 @@
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// Send-rate cap: see XRR_PLAYER_SYNC_PERIOD_MS (currently 60 ms = ~17 Hz)
-// matched to the receiver's predicted-state curve duration so each curve
-// completes between samples.
-static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
+// Send-rate cap, ms. Default matched to the receiver's predicted-state curve
+// duration so each curve completes between samples — see the cvar block in
+// xrr_player_sync.h before changing it.
+int g_xrr_player_sync_ms = 60;   // ~17 Hz
 // Heartbeat interval: every 8 ticks (~480 ms at 17 Hz). Bandwidth is trivial
 // (full state ≈ 60 B × 2 Hz ≈ 120 B/s) and bounds host's worst-case stale view
 // of an idle peer to ~500 ms — when peer first moves, host has had a recent
@@ -572,15 +572,18 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     auto& st = mgr->m_player_sync;
 
-    // Send-rate cap (SEND_PERIOD_MS, ~17 Hz). First send bypasses the cap so a
+    // Send-rate cap (g_xrr_player_sync_ms). First send bypasses the cap so a
     // fresh-spawned actor pushes its initial snapshot immediately.
+    // Sampled once so a mid-tick console edit can't gate and decrement by
+    // different values. CCC_Integer clamps the low end, so the cast is safe.
+    const u32 send_period_ms = u32(g_xrr_player_sync_ms);
     st.send_accum_ms += Device.dwTimeDelta;
-    if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
+    if (st.baseline_valid && st.send_accum_ms < send_period_ms) return;
     // Elapsed since the previous body invocation — used by AFK + push-detection
     // timers so they advance in real time rather than ticks-since-last.
     const u32 tick_dt_ms = st.send_accum_ms;
-    if (st.send_accum_ms >= SEND_PERIOD_MS)
-        st.send_accum_ms -= SEND_PERIOD_MS;
+    if (st.send_accum_ms >= send_period_ms)
+        st.send_accum_ms -= send_period_ms;
 
     // Get local actor. Actor(), NOT CurrentViewEntity(): a script SetViewEntity
     // (cutscene camera) nulls the cast and used to fire a spurious reliable

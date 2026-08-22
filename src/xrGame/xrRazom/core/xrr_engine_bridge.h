@@ -289,6 +289,11 @@ void xrr_net_sim_cmd(const char* args);
 extern int g_xrr_perf_probe;
 extern int g_xrr_perf_stutter_ms;
 
+// Console cvar "xrr_player_sync_ms" (20..150, default 60): the local actor's
+// PLAYER_STATE send period. Applies on the next tick, no reconnect. Defined in
+// player/xrr_player_sync.cpp — that header carries the pairing rationale.
+extern int g_xrr_player_sync_ms;
+
 // Called from CDestroyablePhysicsObject::Hit / CExplosiveItem::Hit /
 // CBreakableObject::Hit / CHangingLamp::Hit when a destroyable world object is
 // damaged. Self-gating: returns true ("handled") on a connected peer with an
