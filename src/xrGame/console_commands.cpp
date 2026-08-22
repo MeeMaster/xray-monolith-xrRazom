@@ -2666,6 +2666,10 @@ void CCC_RegisterCommands()
 	// (0 = count only). See g_xrr_pstor_dump_dropped in xrr_join_sync.cpp.
 	CMD4(CCC_Integer, "xrr_pstor_dump_dropped", &g_xrr_pstor_dump_dropped, 0, 1);
 
+	// xrRazom: PLAYER_STATE send period in ms — a netcode tuning lever, not one
+	// of the player-facing options below. See xrRazom/player/xrr_player_sync.h.
+	CMD4(CCC_Integer, "xrr_player_sync_ms", &g_xrr_player_sync_ms, 20, 150);
+
 	// xrRazom: the 16 player-facing settings, edited through Options → xrRazom
 	// (modxml_xrr_options.script) and persisted in user.ltx. Defaults live in the
 	// variable initialisers — see xrRazom/core/xrr_settings.h. Bools are masks,

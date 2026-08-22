@@ -36,22 +36,16 @@
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// Send-rate cap: see XRR_PLAYER_SYNC_PERIOD_MS (currently 60 ms = ~17 Hz)
-// matched to the receiver's predicted-state curve duration so each curve
-// completes between samples.
-static const u32  SEND_PERIOD_MS  = XRR_PLAYER_SYNC_PERIOD_MS;
-// Heartbeat interval: every 8 ticks (~480 ms at 17 Hz). Bandwidth is trivial
-// (full state ≈ 60 B × 2 Hz ≈ 120 B/s) and bounds host's worst-case stale view
-// of an idle peer to ~500 ms — when peer first moves, host has had a recent
-// position to lerp from instead of one up to 2 s old.
+// Send-rate cap, ms — console cvar "xrr_player_sync_ms". Rationale for the
+// default lives in the cvar block at the top of xrr_player_sync.h; read it
+// before changing this.
+int g_xrr_player_sync_ms = 60;
+// Heartbeat interval: every 8th tick ships the full absolute instead of the
+// delta. Pose ships every tick regardless, so what the heartbeat still buys is
+// a periodic re-statement of the threshold-gated scalars — health, radiation,
+// lean, velocity — which a dropped packet otherwise leaves wrong on the
+// receiver until they next change. Costs ~24 B over a pose packet.
 static const u32  HEARTBEAT_TICKS = 8;
-// Loss armor: full-snapshot resends after the delta stream goes quiet. The
-// stream is unreliable and deltas baseline on "last SENT", not "last ACKed" —
-// a dropped packet's fields stay wrong on the receiver until they change again
-// or the heartbeat. The stop edge is the worst case (nothing follows it), so
-// the last delta is trailed by this many absolutes at tick cadence.
-static const u8   CHANGE_LINGER_TICKS = 3;
-static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
 static const float HEALTH_THRESH  = 0.01f;  // normalized 0..1 health (1.0f made the delta unreachable)
 static const float RADIATION_THRESH = 0.05f;
@@ -126,15 +120,19 @@ static u8 derive_player_vtier_from_intent(CActor* actor)
     return move | (airborne << VTIER_AIRBORNE_SHIFT);
 }
 
-// ── Helper: derive body yaw from camera-facing direction ──────────────────────
-// Vanilla STALKER actors keep their body aligned with the camera — strafing is
-// a sideways step, not a body rotation. Using velocity direction would make
-// the proxy spin in a circle when the player taps W→D→S→A in sequence while
-// the camera stays put.
+// ── Helper: body yaw for the wire ─────────────────────────────────────────────
+// Wire convention is the NEGATION of the actor-native r_model_yaw (the XFORM is
+// built with rotateY(-r_model_yaw); the receiver flips it back).
+//
+// Deliberately NOT taken from Direction()/XFORM: that already carries
+// g_Orientate's r_model_yaw_delta strafe lean, and the receiving avatar's own
+// g_Orientate adds its own delta on top from the synced mstate — a strafing peer
+// came out rotated by twice the actor_animation strafe yaw. Normalized because
+// the vehicle-exit path seeds r_model_yaw from the holder camera's unbounded yaw
+// accumulator (Actor.cpp, use_HolderEx detach).
 static float derive_body_yaw(CActor* actor)
 {
-    const Fvector dir = actor->Direction();
-    return atan2f(dir.x, dir.z);
+    return -angle_normalize_signed(actor->xrr_model_yaw());
 }
 
 // ── Helper: resolve the weapon the avatar should show ─────────────────────────
@@ -328,8 +326,8 @@ static const u16 XRR_PLAYER_FULL_STATE_MASK =
     | PLAYER_RADIATION | PLAYER_LEAN | PLAYER_VEL | PLAYER_PHYS;
 
 static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heartbeat,
-    const Fvector& pos, const Fvector& vel, float body_yaw, float torso_yaw, float torso_pitch,
-    float torso_roll, float health, float radiation, u8 flags, u8 slot, u8 vtier, u32 mstate)
+    const Fvector& vel, float torso_roll, float health, float radiation,
+    u8 flags, u8 slot, u8 vtier, u32 mstate)
 {
     // AI_WEAPON_STATE retired from the steady-state stream (heartbeat included) —
     // live reload edges ride the reliable WPN_STATE_EDGE now; the current reload
@@ -339,24 +337,21 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
 
     u16 mask = 0;
 
-    // While the actor is in motion (vtier > 0), ship AI_POS every tick
-    // regardless of delta. The 5 cm POS_THRESH alone gates packets to
-    // ~20 Hz at walking speed (1 m/s × 20 ms = 20 mm < 50 mm), so the
-    // receiver's NET deque only refills every 2-3 ticks and the linear
-    // interpolation between widely-spaced samples shows as visible
-    // stutter. Idle still uses the threshold so a stationary actor
-    // doesn't burn bandwidth on micro-jitter.
-    if (vtier > 0 || pos.distance_to(st.pos) > POS_THRESH)
-        mask |= AI_POS;
-    // Pair AI_YAW/AI_AIM with AI_POS for interpolation
-    if (mask & AI_POS)
-        mask |= AI_YAW | AI_AIM;
+    // Pose ships every tick, moving or not. The receiver's interpolation
+    // pipeline (postprocess_packet → Objects4CrPr → PH_*_CrPr →
+    // make_Interpolation) arms off the PLAYER_PHYS slice, and PHYS is only
+    // coherent paired with AI_POS — so delta-gating position on a threshold
+    // left a STANDING avatar with no interpolation at all, its torso tracking
+    // the camera in raw 60 ms steps. Vanilla MP shipped position in every
+    // update for the same reason. An idle actor now streams the full 70 B pose
+    // packet every tick (~1.2 KB/s at the default period) instead of falling
+    // silent.
+    //
+    // Known gap this does NOT close: make_Interpolation never lerps o_model
+    // (Actor_Network.cpp leaves that line commented out), so a standing turn's
+    // legs still step at send cadence.
+    mask |= AI_POS | AI_YAW | AI_AIM | PLAYER_PHYS;
 
-    if (std::fabsf(body_yaw - st.body_yaw) > YAW_THRESH)
-        mask |= AI_YAW;
-    if (std::fabsf(torso_yaw - st.torso_yaw) > YAW_THRESH
-        || std::fabsf(torso_pitch - st.torso_pitch) > YAW_THRESH)
-        mask |= AI_AIM;
     if (std::fabsf(health - st.health) > HEALTH_THRESH)
         mask |= AI_HEALTH;
     if (flags != st.flags || slot != st.slot || vtier != st.vtier || mstate != st.mstate)
@@ -376,12 +371,6 @@ static u16 compute_player_delta_mask(const XrrPlayerSyncState& st, bool is_heart
     Fvector dv; dv.sub(vel, st.vel);
     if (cur_sq > VEL_THRESH_SQ || base_sq > VEL_THRESH_SQ || dv.square_magnitude() > VEL_DELTA_SQ)
         mask |= PLAYER_VEL;
-
-    // PLAYER_PHYS (SPHNetState slice for predicted-state pipeline) is paired
-    // with AI_POS — host needs prev_pos + linear_vel + quaternion to build
-    // a coherent SPHNetState every time the proxy's position advances.
-    if (mask & AI_POS)
-        mask |= PLAYER_PHYS;
 
     return mask;
 }
@@ -506,7 +495,6 @@ struct XrrPlayerStateWire
     u8      flags{ 0 }, slot{ 0 }, vtier{ 0 };
     u32     mstate{ 0 };
     u8      weapon_state{ 0 }, weapon_substate{ 0 };
-    Fvector     phys_prev_pos{ 0, 0, 0 };
     Fvector     phys_lin_vel{ 0, 0, 0 };
     Fquaternion phys_quat{};
 };
@@ -553,13 +541,12 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
         w.w_f32(s.vel.y);
         w.w_f32(s.vel.z);
     }
-    // PLAYER_PHYS slice: previous position + body linear velocity + quaternion.
-    // Consumed by CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's
-    // native NET_A/CrPr pipeline). Position field reuses AI_POS (only prev_pos +
-    // lin_vel + quat ship here).
+    // PLAYER_PHYS slice: body linear velocity + quaternion. Consumed by
+    // CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's native
+    // NET_A/CrPr pipeline), which takes SPHNetState.position from AI_POS and
+    // collapses previous_position onto it — so no previous position ships.
     if (mask & PLAYER_PHYS)
     {
-        w.w_f32(s.phys_prev_pos.x); w.w_f32(s.phys_prev_pos.y); w.w_f32(s.phys_prev_pos.z);
         w.w_f32(s.phys_lin_vel.x);  w.w_f32(s.phys_lin_vel.y);  w.w_f32(s.phys_lin_vel.z);
         w.w_f32(s.phys_quat.x);     w.w_f32(s.phys_quat.y);     w.w_f32(s.phys_quat.z);     w.w_f32(s.phys_quat.w);
     }
@@ -579,15 +566,24 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
 
     auto& st = mgr->m_player_sync;
 
-    // Send-rate cap (SEND_PERIOD_MS, ~17 Hz). First send bypasses the cap so a
-    // fresh-spawned actor pushes its initial snapshot immediately.
-    st.send_accum_ms += Device.dwTimeDelta;
-    if (st.baseline_valid && st.send_accum_ms < SEND_PERIOD_MS) return;
+    // Send-rate cap (g_xrr_player_sync_ms). First send bypasses the cap so a
+    // fresh-spawned actor pushes its initial snapshot immediately. The cvar's
+    // registered range floor is what keeps the modulo below well-defined.
+    const u32 send_period_ms = u32(g_xrr_player_sync_ms);
+    st.send_accum_ms   += Device.dwTimeDelta;
+    st.tick_elapsed_ms += Device.dwTimeDelta;
+    if (st.baseline_valid && st.send_accum_ms < send_period_ms) return;
     // Elapsed since the previous body invocation — used by AFK + push-detection
-    // timers so they advance in real time rather than ticks-since-last.
-    const u32 tick_dt_ms = st.send_accum_ms;
-    if (st.send_accum_ms >= SEND_PERIOD_MS)
-        st.send_accum_ms -= SEND_PERIOD_MS;
+    // timers so they advance in real time rather than ticks-since-last. Read off
+    // its own accumulator, NOT send_accum_ms: that one carries a sub-period
+    // remainder forward, which would be double-counted here.
+    const u32 tick_dt_ms = st.tick_elapsed_ms;
+    st.tick_elapsed_ms = 0;
+    // Modulo, not one subtraction: whenever a frame is longer than the period a
+    // single subtraction leaves a whole period behind every frame, so the
+    // accumulator grows without bound and holds the gate open for good once the
+    // framerate recovers.
+    st.send_accum_ms %= send_period_ms;
 
     // Get local actor. Actor(), NOT CurrentViewEntity(): a script SetViewEntity
     // (cutscene camera) nulls the cast and used to fire a spurious reliable
@@ -690,39 +686,18 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Compute delta mask
     st.tick_count++;
     bool is_heartbeat = (st.tick_count % HEARTBEAT_TICKS == 0);
-    u16 mask = compute_player_delta_mask(st, is_heartbeat, pos, vel, body_yaw, torso_yaw,
-                                         torso_pitch, torso_roll, health, radiation,
-                                         flags, slot, vtier, mstate);
+    u16 mask = compute_player_delta_mask(st, is_heartbeat, vel, torso_roll, health,
+                                         radiation, flags, slot, vtier, mstate);
 
-    // Loss armor for the unreliable delta stream: every data packet re-states
-    // the animation word (AI_FLAGS: flags/slot/vtier/mstate, 7 bytes), so a
-    // dropped movement edge heals on the NEXT packet instead of waiting out
-    // the heartbeat with the avatar sliding or running in place. The receive
-    // side is edge-guarded throughout (apply_strap_transition state checks,
-    // slot-compare before Activate), so re-stating is idempotent.
-    if (mask != 0)
-    {
-        mask |= AI_FLAGS;
-        // Heartbeats don't arm the linger — an idle actor would otherwise trail
-        // every heartbeat with 3 echoes, quadrupling its resting send rate. A
-        // change landing exactly on a heartbeat tick (1-in-8) rides that full
-        // snapshot and, if lost, falls back to the next heartbeat — same as
-        // before this armor existed.
-        if (!is_heartbeat)
-            st.change_linger = CHANGE_LINGER_TICKS;
-        else if (st.change_linger > 0)
-            --st.change_linger;  // a heartbeat IS a full absolute — it counts
-                                 // toward the tail rather than pausing the drain
-    }
-    else if (st.change_linger > 0)
-    {
-        // Deltas just went quiet — trail the stream with full absolutes so the
-        // final pose survives losing any single packet (see CHANGE_LINGER_TICKS).
-        --st.change_linger;
-        mask = XRR_PLAYER_FULL_STATE_MASK;
-    }
-
-    if (mask == 0) return; // Nothing changed
+    // Loss armor for the unreliable delta stream: every packet re-states the
+    // animation word (AI_FLAGS: flags/slot/vtier/mstate, 7 bytes), so a dropped
+    // movement edge heals on the NEXT packet instead of waiting out the
+    // heartbeat with the avatar sliding or running in place. The receive side is
+    // edge-guarded throughout (apply_strap_transition state checks, slot-compare
+    // before Activate), so re-stating is idempotent. Unconditional now:
+    // compute_player_delta_mask ships pose every tick, so the mask is never
+    // empty and there is no quiet stream left to arm against.
+    mask |= AI_FLAGS;
 
     // Serialize via the shared writer (see write_player_state above).
     XrrPlayerStateWire ws;
@@ -741,7 +716,6 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // ws.weapon_state / weapon_substate stay 0 here (steady-state never sets
     // AI_WEAPON_STATE now, so write_player_state skips them) — only send_full's
     // join-seed absolute populates them.
-    ws.phys_prev_pos   = st.phys_baseline_valid ? st.prev_phys_pos : pos;
     ws.phys_quat.x = ws.phys_quat.y = ws.phys_quat.z = 0.f; ws.phys_quat.w = 1.f;
     if (mask & PLAYER_PHYS)
     {
@@ -767,13 +741,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     }
 
     // Update baseline
-    st.prev_phys_pos = pos;
-    st.phys_baseline_valid = true;
-    st.pos = pos;
     st.vel = vel;
-    st.body_yaw = body_yaw;
-    st.torso_yaw = torso_yaw;
-    st.torso_pitch = torso_pitch;
     st.torso_roll = torso_roll;
     st.health = health;
     st.radiation = radiation;

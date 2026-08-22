@@ -123,7 +123,6 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     bool have_vel = false;
 
     // PLAYER_PHYS slice.
-    Fvector     phys_prev_pos{ 0, 0, 0 };
     Fvector     phys_lin_vel { 0, 0, 0 };
     Fquaternion phys_quat;   phys_quat.x = phys_quat.y = phys_quat.z = 0.f; phys_quat.w = 1.f;
     bool        have_phys = false;
@@ -170,13 +169,11 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     }
     if (mask & PLAYER_PHYS)
     {
-        phys_prev_pos.x = rd.r_f32(); phys_prev_pos.y = rd.r_f32(); phys_prev_pos.z = rd.r_f32();
         phys_lin_vel.x  = rd.r_f32(); phys_lin_vel.y  = rd.r_f32(); phys_lin_vel.z  = rd.r_f32();
         phys_quat.x     = rd.r_f32(); phys_quat.y     = rd.r_f32();
         phys_quat.z     = rd.r_f32(); phys_quat.w     = rd.r_f32();
         have_phys = true;
     }
-    (void)phys_prev_pos;  // parsed for wire-format symmetry only — never applied
     (void)vtier;          // parsed for wire-format symmetry only — not read by the avatar
     (void)radiation;      // not yet applied to the avatar — sync wire-format only
 

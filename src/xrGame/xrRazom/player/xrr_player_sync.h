@@ -6,7 +6,12 @@
 
 class XrrNetManager;
 
-// Sender's PLAYER_STATE send-rate cap.
+// ── PLAYER_STATE send rate: g_xrr_player_sync_ms ─────────────────────────────
+// The sender's send-rate cap, live as console cvar "xrr_player_sync_ms" so a
+// rate can be A/B'd in-game without a rebuild. Declared in xrr_engine_bridge.h,
+// defined in xrr_player_sync.cpp, registered in console_commands.cpp — the
+// default is the variable's initialiser and the range is the CMD4 registration,
+// so neither is restated anywhere. This block is the sole home of the why.
 //
 // Receiver pairing: the avatar's make_Interpolation blend window is
 // ConstTime = (fixed_step - FrameTime)*1000 + GetInterpolationSteps() *
@@ -14,13 +19,19 @@ class XrrNetManager;
 // lvInterpSteps tracks g_cl_lvInterp (net_cl_interpolation, default 0.1 s ->
 // window ~100 ms, i.e. each correction blends across one-to-two send
 // periods). Before that feed lvInterpSteps was 0 and every correction was a
-// near-snap. This 60 ms cadence has NOT been re-derived against the restored
+// near-snap. The default cadence has NOT been re-derived against the restored
 // window — shorter periods historically produced locomotion-clip flicker via
-// SpeedVector discontinuities; re-measure before changing.
+// SpeedVector discontinuities; re-measure before changing the default.
 //
-// Trade-off: ~40 ms more input-to-visual latency on peers vs a 20 ms
-// regime. Matches vanilla MP's 10-15 Hz cadence in spirit.
-static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
+// Trade-off at the default: ~40 ms more input-to-visual latency on peers vs a
+// 20 ms regime. NOT a match for vanilla MP, which ran 30 Hz in both directions
+// (psNET_ClientUpdate / psNET_ServerUpdate both default 30 — 33 ms; see
+// xrNetServer/NET_Client.cpp net_HasBandwidth and xrServer.cpp Update) —
+// roughly half that cadence.
+//
+// Purely sender-local: receivers are cadence-agnostic (the blend window follows
+// g_cl_lvInterp, not arrival spacing), so host and peer may run different values
+// and nothing on the wire changes.
 
 // Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
 // reset cleanly on end_session and persists for the session's lifetime; mutated only
@@ -28,20 +39,10 @@ static const u32 XRR_PLAYER_SYNC_PERIOD_MS = 60;  // ~17 Hz
 struct XrrPlayerSyncState
 {
     // Outbound delta-compression baseline (PLAYER_STATE)
-    Fvector pos {0, 0, 0};
-    Fvector vel {0, 0, 0};  // CPHMovementControl::GetCharacterVelocity baseline
-
-    // PLAYER_PHYS payload: previous position (for SPHNetState.previous_position),
-    // full 3D linear velocity (SPHNetState.linear_vel), quaternion (body rotation).
-    // Cached one tick back so the receiver's predicted-state pipeline gets a
-    // (position, previous_position) pair to derive instantaneous velocity from
-    // when linear_vel is zero. Consumed by CXrrPeerAvatar::apply_player_state's
-    // net_update_A (CActorMP's native NET_A/CrPr pipeline).
-    Fvector prev_phys_pos {0, 0, 0};
-    bool    phys_baseline_valid { false };
-    float   body_yaw    { 0 };
-    float   torso_yaw   { 0 };
-    float   torso_pitch { 0 };
+    Fvector vel {0, 0, 0};  // CActor::GetMovementSpeed() baseline — commanded
+                            // ACCELERATION (NET_SavedAccel), not velocity; the
+                            // wire field keeps the legacy name. See the Path C
+                            // note at the sampler in xrr_player_sync.cpp.
     float   torso_roll  { 0 };
     float   health      { 0 };
     float   radiation   { 0 };
@@ -54,11 +55,13 @@ struct XrrPlayerSyncState
                                    // On holster the avatar slings THIS weapon (strap in place,
                                    // no switch/draw) — see resolve_avatar_weapon.
     u32     tick_count  { 0 };
-    u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta sum,
-                                      // gated at XRR_PLAYER_SYNC_PERIOD_MS ≈ 17 Hz)
+    u32     send_accum_ms { 0 };      // send-rate accumulator (Device.dwTimeDelta
+                                      // sum, gated at g_xrr_player_sync_ms)
+    u32     tick_elapsed_ms { 0 };    // real ms since the previous tick BODY ran.
+                                      // Separate from send_accum_ms because that
+                                      // one keeps a sub-period remainder across
+                                      // invocations — see xrr_player_sync_tick.
     bool    baseline_valid{ false };  // first send forces full snapshot
-    u8      change_linger { 0 };      // full-snapshot resends left after the delta
-                                      // stream goes quiet (stop-edge loss armor)
 
     // Equipment-poll baseline (PLAYER_EQUIPPED). Single C++ poller covers all
     // transitions — outfit swap, weapon section/slot change, and same-weapon addon
@@ -117,10 +120,11 @@ struct XrrPlayerSyncState
     bool      quick_slots_baseline_valid { false };
 
     // ── AFK push state ───────────────────────────────────────────────────────
-    // Local actor's idle counter (PEER_PUSH receive-gate): incremented when
-    // both MovingState lacks mcAnyMove and position delta is below POS_THRESH.
-    // Cleared as soon as either condition fails.  Reaches XRR_PUSH_AFK_MS to
-    // arm acceptance.
+    // Local actor's idle counter (PEER_PUSH receive-gate): accumulates while
+    // MovingState lacks mcAnyMove, cleared the moment it doesn't.  Position
+    // drift is deliberately ignored (see update_afk_counter) — an inbound push
+    // displaces the actor a few cm and must not re-arm the window.  Reaches
+    // XRR_PUSH_AFK_MS to arm acceptance.
     u32 afk_ms { 0 };
 
     // Per-target push-detection state.  Keyed by target peer snetid (the
