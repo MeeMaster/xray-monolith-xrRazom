@@ -24,7 +24,7 @@ constexpr size_t MIN_PLAIN_LEN     = 3;    // min length, placeholder-FREE templ
                                            // exact + word-boundary matches are safe
                                            // short ("Duty", "Loner" faction suffixes)
 constexpr size_t MIN_ARG_REF_LEN   = 3;    // min length for arg → ref promotion
-constexpr size_t MAX_PARTS         = 24;
+constexpr size_t MAX_NEWS_PARTS    = 24;
 constexpr size_t MAX_ARGS          = 12;
 constexpr size_t MAX_ARG_SPAN      = 512;  // sanity cap on an extracted arg
 constexpr size_t MAX_CANDIDATES    = 160;
@@ -128,7 +128,7 @@ void tokenize_template(pcstr t, TplTokens& out)
             const char* q = p + 1;
             while (is_key_char(static_cast<unsigned char>(*q))) ++q;
             out.chunks.push_back(fixed);
-            out.names.push_back(xr_string(p + 1, q));
+            out.names.push_back(xr_string(p + 1, static_cast<u32>(q - p - 1)));
             fixed.clear();
             p = q;
         }
@@ -404,8 +404,8 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
 
     for (const auto& c : cands)
     {
-        if (out.size() >= MAX_PARTS) break;
-        for (size_t pi = 0; pi < out.size() && out.size() < MAX_PARTS; /*in body*/)
+        if (out.size() >= MAX_NEWS_PARTS) break;
+        for (size_t pi = 0; pi < out.size() && out.size() < MAX_NEWS_PARTS; /*in body*/)
         {
             XrrNewsPart& p = out[pi];
             if (p.kind != 0 || p.text.empty()) { ++pi; continue; }
@@ -470,8 +470,8 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
 
     for (const auto& nm : s_name_cache)
     {
-        if (out.size() >= MAX_PARTS) break;
-        for (size_t pi = 0; pi < out.size() && out.size() < MAX_PARTS; /*in body*/)
+        if (out.size() >= MAX_NEWS_PARTS) break;
+        for (size_t pi = 0; pi < out.size() && out.size() < MAX_NEWS_PARTS; /*in body*/)
         {
             XrrNewsPart& p = out[pi];
             if (p.kind != 0 || p.text.size() < nm.first.size()) { ++pi; continue; }
@@ -551,7 +551,7 @@ void decompile(pcstr s, xr_vector<XrrNewsPart>& out)
                 }
             }
             if (hits == 0) continue;
-            if (out.size() - 1 + repl.size() > MAX_PARTS + 8) continue;  // wire cap
+            if (out.size() - 1 + repl.size() > MAX_NEWS_PARTS + 8) continue;  // wire cap
             out.erase(out.begin() + pi);
             out.insert(out.begin() + pi, repl.begin(), repl.end());
             pi += repl.size() - 1;
@@ -686,7 +686,7 @@ void write_parts(XrrWriter& w, const xr_vector<XrrNewsPart>& parts)
 {
     // decompile() bounds its output well below these caps; the clamps guard
     // the u8 wire fields against any future caller that doesn't.
-    const size_t n_parts = parts.size() < MAX_PARTS + 8 ? parts.size() : MAX_PARTS + 8;
+    const size_t n_parts = parts.size() < MAX_NEWS_PARTS + 8 ? parts.size() : MAX_NEWS_PARTS + 8;
     w.w_u8(static_cast<u8>(n_parts));
     for (size_t i = 0; i < n_parts; ++i)
     {
@@ -716,7 +716,7 @@ bool read_parts(XrrReader& rd, xr_vector<XrrNewsPart>& out)
 {
     out.clear();
     const u8 count = rd.r_u8();
-    if (!rd.good() || count > MAX_PARTS + 8) return false;
+    if (!rd.good() || count > MAX_NEWS_PARTS + 8) return false;
     out.reserve(count);
     for (u8 i = 0; i < count; ++i)
     {
