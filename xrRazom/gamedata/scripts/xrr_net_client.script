@@ -1706,11 +1706,18 @@ function OnRfBind(blob)
     end
 end
 
-_G.OnStatIncrement   = OnStatIncrement
-_G.OnProgressDelta   = OnProgressDelta
-_G.OnRankingResponse = OnRankingResponse
-_G.OnPdaInfo         = OnPdaInfo
-_G.OnRfBind          = OnRfBind
+function OnRadioChannelState(channel, kind, name)
+    if xrr_patch_radio_fm and xrr_patch_radio_fm.on_channel_state then
+        xrr_patch_radio_fm.on_channel_state(channel, kind, name)
+    end
+end
+
+_G.OnStatIncrement      = OnStatIncrement
+_G.OnProgressDelta      = OnProgressDelta
+_G.OnRankingResponse    = OnRankingResponse
+_G.OnPdaInfo            = OnPdaInfo
+_G.OnRfBind             = OnRfBind
+_G.OnRadioChannelState  = OnRadioChannelState
 
 -- Stats persistence: publish to _G so C++ lua_getglobal finds OnPeerStatsRestore and
 -- so xrr_callbacks can register the reporter via a bare cross-file ref. (Functions

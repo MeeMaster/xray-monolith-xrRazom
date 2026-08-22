@@ -362,6 +362,10 @@ function on_game_start()
     -- Must run after xrr_patch_radio.apply().
     xrr_patch_rf_packages.apply()
 
+    -- [HOOK 1d-radiofm] Zone FM channel clock — host drives which track each
+    -- radio channel airs, on the PDA tab and the world speakers alike.
+    xrr_patch_radio_fm.apply()
+
     -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()

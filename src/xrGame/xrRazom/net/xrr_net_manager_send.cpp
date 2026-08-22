@@ -284,6 +284,17 @@ void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
     send_up_or_fanout(XrrMsgType::DOOR_STATE, w.buf);
 }
 
+// Zone FM channel clock — one transition (see RADIO_CHANNEL_STATE).
+void XrrNetManager::rpc_radio_channel_state(u8 channel, u8 kind, pcstr name)
+{
+    if (!name || !*name) return;
+    XrrWriter w;
+    w.w_u8(channel);
+    w.w_u8(kind);
+    w.w_str(name);
+    send_rpc_all(XrrMsgType::RADIO_CHANNEL_STATE, w.buf);
+}
+
 // Dynamic tasks keep their generated parameters (radio frequency, target map, item
 // sections) in the actor pstor under the task_id key — written host-side by the
 // task's on_init effect while the offer is built. The peer's give_task replays the

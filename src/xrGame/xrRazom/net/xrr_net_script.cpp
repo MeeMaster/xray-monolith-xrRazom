@@ -979,6 +979,9 @@ static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u
 static void lua_world_send_door_state(XrrWorldFacade*, u16 obj_id, pcstr section)
 { M()->rpc_door_state(obj_id, section ? section : ""); }
 
+static void lua_world_send_radio_channel_state(XrrWorldFacade*, u32 channel, u32 kind, pcstr name)
+{ M()->rpc_radio_channel_state(static_cast<u8>(channel), static_cast<u8>(kind), name ? name : ""); }
+
 static void lua_world_send_emission_psy(XrrWorldFacade*, bool is_psy, bool active,
                                         u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
 { M()->rpc_emission_psy(is_psy, active, y, mo, d, h, mi, s); }
@@ -1313,6 +1316,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendInteract",             &lua_world_send_interact)
             .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendDoorState",            &lua_world_send_door_state)
+            .def("SendRadioChannelState",    &lua_world_send_radio_channel_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)

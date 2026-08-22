@@ -189,6 +189,19 @@ static void handle_door_state(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPlayerOpenDoorSection", 2);
 }
 
+static void handle_radio_channel_state(lua_State* L, XrrReader& rd)
+{
+    u8         channel = rd.r_u8();
+    u8         kind    = rd.r_u8();
+    XrrStrView name    = rd.r_str();
+    if (!rd.good()) return;
+
+    lua_pushnumber(L, channel);
+    lua_pushnumber(L, kind);
+    lua_pushlstring(L, name.ptr, name.len);
+    xrr_lua_call_safe(L, "OnRadioChannelState", 3);
+}
+
 static void handle_sound(lua_State* L, XrrReader& rd)
 {
     XrrStrView name  = rd.r_str();
@@ -490,6 +503,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         return true;
     case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
+    case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
     case XrrMsgType::TIME_SYNC:         handle_time_sync(L, rd); return true;

@@ -1297,6 +1297,16 @@ enum class XrrMsgType : u8
     //   values above forbid mid-enum insertion (see NPC_EDGE_BATCH).
     //   Payload: s32 rank_delta, s32 rep_delta.
     PEER_PROGRESS_DELTA   = 0xB7,
+
+    // --- Radio (Zone FM channel clock) ---
+    // RADIO_CHANNEL_STATE — host → all peers, reliable. One transition of a
+    //   ui_pda_radio_tab channel clock. The PDA tab and the world speakers read
+    //   the same index, so steering it syncs both without decoupling them.
+    //   Keyed by FILENAME: the HELLO fingerprint covers pSettings, not sound
+    //   files, so a peer's listing may differ — an unknown name is ignored.
+    //   Payload: u8 channel (1-based), u8 kind (0 = track, 1 = ident/session),
+    //            str name (file stem, no extension).
+    RADIO_CHANNEL_STATE   = 0xB8,
 };
 
 // Sub-action byte for PEER_PSTOR.

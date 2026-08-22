@@ -125,6 +125,16 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
         end
         return true
     end)
+
+    -- Zone FM: re-announce each channel. The live stream skips peers that were
+    -- not ready yet, so a joiner would run its own station until the next track.
+    local fm_key = "Sync_RadioFM_" .. tostring(player_netid)
+    CreateTimeEvent(0, fm_key, 3, function()
+        if xrr_patch_radio_fm and xrr_patch_radio_fm.broadcast_all then
+            xrr_patch_radio_fm.broadcast_all()
+        end
+        return true
+    end)
 end
 
 function OnPlayerDisconnected(player_netid, nickname)
