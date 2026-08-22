@@ -32,8 +32,10 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
 
     if (kind == static_cast<u8>(XrrSnapKind::Npc))
     {
-        // Former TRADER_STOCK arm. NPC_LOCK already arbitrates dialog access;
-        // a stock request without the lock is a stale/forged message.
+        // Former TRADER_STOCK arm. The interaction lock arbitrates access to
+        // this NPC — taken by the dialog, or by the trade open itself
+        // (xrr_trade_acquire_lock). Either way the peer holds it before asking
+        // for stock; a request without it is stale.
         if (!xrr_npc_lock_is_held_by(id32, sender))
         {
             Msg("![xrRazom] container_open: peer does not hold lock for npc=%u", id32);
@@ -229,19 +231,25 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
 // NPC reads talk-disabled whenever the host is more than a few metres away —
 // which is almost always the case when a *peer* is the one walking up. Using it
 // here wrongly refused nearly every peer-side conversation with idle friendlies.
-static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnection sender)
+//
+// The usability half is a CONVERSATION rule, so it applies to XRR_LOCK_TALK
+// only: `use` is that same 3 m proximity condlist, and trading at range is the
+// point of the mods that open trade without a dialog. Alive and not-hostile
+// still gate both.
+static bool host_can_peer_interact(lua_State* L, u32 npc_host_id,
+                                   HSteamNetConnection sender, XrrLockPurpose purpose)
 {
     CObject* npc_obj = Level().Objects.net_Find(static_cast<u16>(npc_host_id));
     if (!npc_obj)
     {
-        Msg("[xrRazom] peer talk gate: npc %u not found", npc_host_id);
+        Msg("[xrRazom] peer interact gate: npc %u not found", npc_host_id);
         return false;
     }
 
     CEntityAlive* npc_ea = smart_cast<CEntityAlive*>(npc_obj);
     if (!npc_ea || !npc_ea->g_Alive())
     {
-        Msg("[xrRazom] peer talk gate: npc %u not alive", npc_host_id);
+        Msg("[xrRazom] peer interact gate: npc %u not alive", npc_host_id);
         return false;
     }
 
@@ -262,13 +270,13 @@ static bool host_can_peer_talk(lua_State* L, u32 npc_host_id, HSteamNetConnectio
             CEntityAlive* proxy_ea  = smart_cast<CEntityAlive*>(proxy_obj);
             if (proxy_ea && npc_ea->is_relation_enemy(proxy_ea))
             {
-                Msg("[xrRazom] peer talk gate: npc %u enemy to proxy %u", npc_host_id, proxy_hid);
+                Msg("[xrRazom] peer interact gate: npc %u enemy to proxy %u", npc_host_id, proxy_hid);
                 return false;
             }
 
             // Vanilla usability, proxy-as-actor (xrr_patch_meet.script).
             // Missing function / eval error falls through to allow.
-            if (proxy_ea && L)
+            if (proxy_ea && L && purpose == XRR_LOCK_TALK)
             {
                 lua_getglobal(L, "xrr_can_peer_talk");
                 if (lua_isfunction(L, -1))
@@ -345,11 +353,16 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
     // Host path: process the lock request.
     if (mgr->is_host())
     {
+        // What the peer wants the NPC for — the gate below differs. The
+        // host→peer broadcast at the tail carries no purpose byte, and never
+        // reaches this branch.
+        const auto purpose = static_cast<XrrLockPurpose>(rd.r_u8());
+
         // xrRazom: gate the grant on genuine talkability for THIS peer (see
-        // host_can_peer_talk). Without this gate the peer talk path is gateless:
-        // RunTalkDialog takes the request-sent branch before OfferTalk, and
-        // ResumeTalkDialog opens the window with no alive/relation check.
-        if (!host_can_peer_talk(L, npc_host_id, sender))
+        // host_can_peer_interact). Without this gate the peer talk path is
+        // gateless: RunTalkDialog takes the request-sent branch before OfferTalk,
+        // and ResumeTalkDialog opens the window with no alive/relation check.
+        if (!host_can_peer_interact(L, npc_host_id, sender, purpose))
         {
             XrrWriter wr;
             wr.w_u32(npc_host_id);
@@ -360,10 +373,11 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
             // Vanilla answers a use-press on a non-talkable NPC with snd_on_use
             // ("go talk to the leader"). A peer's press reaches the host only as
             // this refused request, so fire the line here with the peer's proxy
-            // as the actor — sound replication carries it back.
+            // as the actor — sound replication carries it back. Nobody pressed
+            // use for a trade request, so it stays silent.
             const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
             const u32 proxy_hid = (netid != 0) ? mgr->player_dummy_host_id(netid) : 0;
-            if (proxy_hid != 0)
+            if (proxy_hid != 0 && purpose == XRR_LOCK_TALK)
             {
                 lua_pushnumber(L, npc_host_id);
                 lua_pushnumber(L, proxy_hid);
@@ -408,9 +422,13 @@ static void handle_npc_lock(lua_State* L, XrrReader& rd, HSteamNetConnection sen
             // A peer talking to this NPC counts as its "first meet" — vanilla
             // sets after_first_meet only via the host actor's own dialog use
             // (xr_meet.notify_on_use), so without this the xr_meet threat
-            // reaction ("lower your weapon") never clears for armed peers.
-            lua_pushnumber(L, npc_host_id);
-            xrr_lua_call_safe(L, "xrr_on_peer_npc_talk", 1);
+            // reaction ("lower your weapon") never clears for armed peers. A
+            // trade lock is not a meeting — the peer may be a level away.
+            if (purpose == XRR_LOCK_TALK)
+            {
+                lua_pushnumber(L, npc_host_id);
+                xrr_lua_call_safe(L, "xrr_on_peer_npc_talk", 1);
+            }
         }
         return;
     }
@@ -443,6 +461,18 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
 
     Msg("[xrRazom] handle_npc_lock_result PEER: npc_host_id=%u result=%s",
         npc_host_id, (result == 1) ? "GRANTED" : (result == 2) ? "REFUSED" : "BUSY");
+
+    // The pending entry can have moved on since the request. Acting on a stale
+    // grant would route by the CURRENT purpose — resuming a dialog the host has
+    // not granted, or soliciting the wrong trader stock. Hand it back instead.
+    if (npc_host_id != xrr_pending_npc_lock_host_id())
+    {
+        Msg("[xrRazom] handle_npc_lock_result: stale grant for npc=%u (we now want %u) — returning it",
+            npc_host_id, xrr_pending_npc_lock_host_id());
+        if (result == 1)
+            xrr_send_npc_unlock(npc_host_id);
+        return;
+    }
 
     if (result == 1)
     {
@@ -478,8 +508,14 @@ static void handle_npc_lock_result(lua_State* L, XrrReader& rd)
                     applied, count, lid);
         }
 
-        // Lock granted — resume the pending dialog.
-        if (g_pGameLevel)
+        // Resume whatever asked for it: a dialog request reopens the talk
+        // window, a trade request has no dialog and picks the open back up.
+        if (xrr_pending_npc_lock_purpose() == XRR_LOCK_TRADE)
+        {
+            xrr_trade_lock_granted();
+            xrr_trade_open_after_lock(static_cast<u16>(npc_host_id));
+        }
+        else if (g_pGameLevel)
         {
             CActor* actor = smart_cast<CActor*>(Level().CurrentEntity());
             if (actor)
@@ -530,6 +566,7 @@ void xrr_host_force_unlock_npc(u32 npc_host_id)
     if (!mgr || !mgr->is_host()) return;
 
     xrr_npc_lock_release(npc_host_id);
+    xrr_host_forget_trade_lock(static_cast<u16>(npc_host_id));
     xrr_enable_npc_talk(npc_host_id);  // clears busy + EnableTalk/Trade on host copy
 
     // Tell every remaining peer to re-enable talk on its mirror of this NPC.
@@ -554,8 +591,11 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
     }
     else
     {
-        // Peer received broadcast — re-enable talk on local copy.
+        // Peer received broadcast — re-enable talk locally, and let go of our
+        // own claim if this was it, or the NPC reads talkable while
+        // xrr_talk_peer_request still refuses every F-press on it.
         xrr_enable_npc_talk(npc_host_id);
+        xrr_peer_forget_lock(npc_host_id);
     }
 }
 
@@ -686,15 +726,15 @@ static void handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection 
     }
 }
 
-// NPC_TALKABLE — host-computed "would vanilla let a peer talk to this NPC"
-// edge. Peer stores it; xrr_npc_talk_allowed gates the talk hint with it.
-static void handle_npc_talkable(XrrReader& rd)
+// NPC_FLAGS — host-computed per-NPC capability edge (talkable / trader).
+// Peer stores the byte; xrr_npc_talk_allowed and xrr_npc_is_trader read it.
+static void handle_npc_flags(XrrReader& rd)
 {
     const u32 npc_host_id = rd.r_u32();
-    const u8  talkable    = rd.r_u8();
+    const u8  flags       = rd.r_u8();
     auto* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
-    xrr_npc_talkable_apply(static_cast<u16>(npc_host_id), talkable);
+    xrr_npc_flags_apply(static_cast<u16>(npc_host_id), flags);
 }
 
 // ── Dispatcher ───────────────────────────────────────────────────────────────
@@ -710,7 +750,7 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
-    case XrrMsgType::NPC_TALKABLE:        handle_npc_talkable(rd); return true;
+    case XrrMsgType::NPC_FLAGS:           handle_npc_flags(rd); return true;
     // TRADER_DELTA: unused — trade facts ride ITEM_MOVE + the stock bulk; a
     // copy can only arrive from a pre-refactor host, and the handshake rejects
     // those on protocol mismatch. TRADER_STOCK/_RESP + CONTAINER_REQUEST/

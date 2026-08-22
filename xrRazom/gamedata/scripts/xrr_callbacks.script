@@ -86,6 +86,22 @@ local function physic_object_on_use(obj, who)
     end
 end
 
+-- Actor-menu mode edges (2 = trade, 0 = closed), forwarded so C++ can tell a
+-- trade window that actually opened from one that never did.
+--
+-- Close is keyed on the menu closing, not on leaving trade mode: a mechanic's
+-- window can go trade → repair without passing through 0. Reporting every close
+-- is safe because C++ acts only on a lock this machine took FOR a trade whose
+-- window was up.
+local function on_actor_menu_mode(mode)
+    if not (XrrIsHosted() or XrrIsConnected()) then return end
+    if mode == 2 then
+        XrrAlife():OnTradeUiOpened()
+    elseif mode == 0 then
+        XrrAlife():OnTradeUiClosed()
+    end
+end
+
 -- Routing in-flight veto (docs/plans/xrr_wave6_reparent_verb.md §4.4): a routed
 -- take/buy has no answer yet, so the cell stays put until the host's ITEM_MOVE
 -- lands or the in-flight TTL expires on a refusal — container analogue of the
@@ -423,6 +439,7 @@ function on_game_start()
     -- the engine StartCarBody hook for boxes — see physic_object_on_use).
     RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
     RegisterScriptCallback("ActorMenu_on_item_before_move", on_item_before_move)
+    RegisterScriptCallback("ActorMenu_on_mode_changed",     on_actor_menu_mode)
 
     -- Heli combat needs peer proxies in db.storage + db.heli_enemies; refresh
     -- them off the actor update tick (handler self-throttles).

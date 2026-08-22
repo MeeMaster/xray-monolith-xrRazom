@@ -1059,6 +1059,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_tick_possession();      // death-settlement drain (one-frame deferred)
         xrr_world_items_update();
         xrr_npc_lock_tick();
+        xrr_trade_lock_tick();
         xrr_tick_trade_open();
         xrr_tick_restock_diffs();
         xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress

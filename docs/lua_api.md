@@ -116,7 +116,7 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsListening()` | — | `bool` | Host socket is open — i.e. a session is actually up. |
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
 | `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
-| `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the load-screen hold hasn't released, or the gear bundle is still materialising. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
+| `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the world sync or the inventory restore hasn't finished. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
 | `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. |
@@ -274,8 +274,8 @@ vanilla original, never the wrapper that calls these.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
-| `SetClientCreateGate(armed)` | `bool` | Peer-side alife-spawn gate. While armed, `alife():create(...)` from Lua is blocked on peers (peer-minted ids collide with the host's id space). Arm it around code you know must not spawn locally. |
-| `SetClientCreateBypass(allow)` | `bool` | Temporarily permits creation while the gate is armed. Pair the two; leaving bypass on defeats the gate. |
+| `SetClientCreateGate(armed)` | `bool` | The peer-side alife-spawn gate. While armed, Lua-facing `alife():create` / `alife():register` on a peer return `nil` — the host owns world spawning, and a peer-minted id can collide with the host's id space. Actor-parented spawns and `create_ammo` are exempt (the peer owns its own inventory; delta-inventory syncs them like pickups). **xrRazom arms this itself on every connected peer** (`xrr_patch_client.apply`) — mods should not touch it. |
+| `SetClientCreateBypass(allow)` | `bool` | Scoped allow-window while the gate is armed, for the few legitimate non-actor peer-side spawns whose results sync anyway. Open, `pcall` the spawning code, close — an error with the window open defeats the gate for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [Host-authored MCM settings](#host-authored-mcm-settings). |
 
 ---
@@ -334,8 +334,8 @@ keys (the ESSENTIALS allowlist, `sync/xrr_pstor_essentials.h`: task-id keys
 and their `_fetch`/`_fetch_count` derivatives, `*_target_id`, audited story
 literals, the DRX families) are delivered host→peer at join and on task
 refresh. **Every other key is per-player**: a peer's own
-`save_var(db.actor, …)` values stand, are captured on the reporter's ~5 s
-diff, persisted per player in the host's PeerDb, and restored at rejoin — so
+`save_var(db.actor, …)` values stand, are captured every few seconds,
+persisted per player in the host's save sidecar, and restored at rejoin — so
 plain per-player pstor state needs no peer-var bridge. The **`xrr_local_`**
 prefix marks a key machine-local: it never crosses the wire, and on the host
 it rides the savegame (e.g. `xrr_local_arena_deposit`).
@@ -467,7 +467,10 @@ Mirrors have their AI severed in C++ (`xrr_is_mirror_npc` cuts `UpdateCL` and
 | `SendForcedTaskState(task_id, state)` | `string, number(u8)` | Force a task's state across the party. Observed values: `1` = failed, `2` = completed, `3` = cancelled by actor. |
 | `SendTaskEnemySpot(task_id, show, squad_srv_id)` | `string, bool, number` | Host: the assault-task "Unknown enemy" red spot. Send on the edge, then keep alive with a ~5 s repeat while shown. |
 | `SetPeerDialogActive(on)` | `bool` | Arm alongside a temporary NPC dialog entry so the vanilla task generators' `db.actor:is_talking()` guard agrees with the peer-dialog shim it guards. |
-| `SetNpcTalkable(npc_id, talkable)` | `number(u16), bool` | Host: feed the per-NPC "may peers talk to this NPC" verdict (`xrr_patch_meet` computes it from xr_meet's `use` condlist against the nearest peer avatar). C++ dedupes and broadcasts the flips. |
+| `SetNpcFlags(npc_id, talkable, trader)` | `number(u16), bool, bool` | Host: feed the per-NPC capability bits `xrr_patch_meet` re-evaluates on the vanilla usability cadence — "may peers talk to this NPC" (xr_meet's `use` condlist against the nearest peer avatar) and "the NPC's logic declares a `trade` line". C++ dedupes and broadcasts the flips (`NPC_FLAGS`). |
+| `IsNpcTrader(npc_id)` | `number(u16)` → `bool` | Peer: the replicated trader bit. A mirror runs no xr_logic, so vanilla's `utils_obj.is_trader` cannot see the trade line itself — the patch in `xrr_patch_client` consults this first. |
+| `OnTradeUiOpened()` | — | The trade window appeared (`ActorMenu_on_mode_changed`, mode 2). Tells C++ a trade lock now has a window behind it, so the watchdog stops counting. |
+| `OnTradeUiClosed()` | — | The actor menu closed (mode 0). Releases the NPC interaction lock only if this machine took it to open trade with no dialog behind it **and** a window had actually opened; a dialog's lock is left alone, and so is one whose window is still in flight. |
 
 ### Quest delegation (peer talks to an NPC that lives on the host)
 

@@ -13,10 +13,12 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 82;   // 82: PLAYER_STATE's PLAYER_PHYS
-                                                 // slice dropped its leading
-                                                 // previous-position vector; a stale
-                                                 // peer misreads the whole slice
+static constexpr u8 XRR_PROTOCOL_VERSION = 83;   // 83: NPC_TALKABLE generalised to
+                                                 // NPC_FLAGS — the mirror spawn-entry
+                                                 // tail byte now carries talkable +
+                                                 // trader bits, not a bare bool; and
+                                                 // NPC_LOCK peer → host gained a
+                                                 // trailing purpose byte
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

@@ -836,10 +836,28 @@ static void lua_alife_send_forced_task_state(XrrAlifeFacade*, pcstr task_id, u8 
 static void lua_alife_set_peer_dialog_active(XrrAlifeFacade*, bool on)
 { xrr_set_peer_dialog_active(on); }
 
-// Host-side: xrr_patch_meet feeds the per-NPC peer-talkable verdict (xr_meet
-// use condlist vs the nearest peer proxy); C++ dedupes and broadcasts flips.
-static void lua_alife_set_npc_talkable(XrrAlifeFacade*, u16 npc_id, bool talkable)
-{ xrr_npc_talkable_set(npc_id, talkable); }
+// Host-side: xrr_patch_meet feeds both per-NPC capability bits on the vanilla
+// usability cadence — the peer-talkable verdict (xr_meet use condlist vs the
+// nearest peer proxy) and whether the NPC's logic declares a trade profile.
+// C++ dedupes and broadcasts flips (NPC_FLAGS).
+static void lua_alife_set_npc_flags(XrrAlifeFacade*, u16 npc_id, bool talkable, bool trader)
+{ xrr_npc_flags_set(npc_id, talkable, trader); }
+
+// Peer-side: the replicated trader bit, read by the utils_obj.is_trader patch —
+// a mirror runs no xr_logic, so vanilla's own test cannot see the trade line.
+static bool lua_alife_is_npc_trader(XrrAlifeFacade*, u16 npc_id)
+{ return xrr_npc_is_trader(npc_id); }
+
+// Lua bridge (ActorMenu_on_mode_changed): the trade window opened / closed.
+// Close releases the interaction lock only when THIS machine took it to open
+// trade AND a window actually appeared — a lock held by a dialog outlives the
+// trade window nested in it, and one whose window is still in flight outlives
+// the player closing some other menu.
+static void lua_alife_on_trade_ui_opened(XrrAlifeFacade*)
+{ xrr_trade_ui_opened(); }
+
+static void lua_alife_on_trade_ui_closed(XrrAlifeFacade*)
+{ xrr_on_trade_ui_closed(); }
 
 static void lua_alife_send_quest_list_request(XrrAlifeFacade*, u32 npc_host_id)
 { M()->rpc_quest_list_request(npc_host_id); }
@@ -1268,7 +1286,10 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendTaskEnemySpot",        &lua_alife_send_task_enemy_spot)
             .def("SendForcedTaskState",      &lua_alife_send_forced_task_state)
             .def("SetPeerDialogActive",      &lua_alife_set_peer_dialog_active)
-            .def("SetNpcTalkable",           &lua_alife_set_npc_talkable)
+            .def("SetNpcFlags",              &lua_alife_set_npc_flags)
+            .def("IsNpcTrader",              &lua_alife_is_npc_trader)
+            .def("OnTradeUiOpened",          &lua_alife_on_trade_ui_opened)
+            .def("OnTradeUiClosed",          &lua_alife_on_trade_ui_closed)
             .def("SendQuestListRequest",     &lua_alife_send_quest_list_request)
             .def("SendQuestListResponse",    &lua_alife_send_quest_list_response)
             .def("SendQuestAccept",          &lua_alife_send_quest_accept)

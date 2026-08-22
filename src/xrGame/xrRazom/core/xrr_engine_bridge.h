@@ -911,7 +911,7 @@ bool xrr_npc_is_busy(u16 local_id);
 
 // Peer-side talk gate for the interaction HINT only (CActor::shedule_Update).
 // On a peer, mirrors never run xr_meet, so the vanilla m_bAllowTalk flag stays
-// at its default "talkable" — this consults the host-synced NPC_TALKABLE
+// at its default "talkable" — this consults the host-synced NPC_FLAGS
 // verdict plus the local enemy-relation check instead. The F-press itself is
 // deliberately not gated: the host's NPC_LOCK gate decides per requesting
 // peer. True on host / solo / non-mirrors.
@@ -924,6 +924,15 @@ bool xrr_npc_talk_allowed(u16 local_id);
 // already-synced NPC / a deferred open already in flight (deltas keep the
 // inventory current after the first sync).
 bool xrr_trade_request_stock_if_needed(u16 npc_local_id);
+
+// Companion to the above, called FIRST from the same chokepoint: take the NPC
+// interaction lock for a trade that has no dialog behind it (the hideout
+// trading computer and every other mod that trades without a conversation —
+// the host refuses a stock request from a peer that holds no lock). Returns
+// true when the caller must NOT open the trade window: a lock request is in
+// flight (its grant re-enters the open) or another player holds the NPC.
+// False = go ahead, we already held the lock or just took it. No-op on solo.
+bool xrr_trade_acquire_lock(u16 npc_local_id);
 
 // Peer-side container-open hook (CUIGameSP::StartCarBody): request the host's
 // authoritative contents of a dead body (is_corpse) or inventory box before

@@ -547,7 +547,7 @@ function xrr_on_peer_npc_talk_refused(npc_id, who_id)
     end
 end
 
--- ── Peer talkability (NPC_TALKABLE) ────────────────────────────────────────
+-- ── Peer NPC capability bits (NPC_FLAGS) ───────────────────────────────────
 -- Vanilla decides who talks in xr_meet.process_npc_usability: the meet `use`
 -- condlist (squad leader only, not wounded, no combat, within 3m of the actor)
 -- plus zombied / wounded / task-giver overrides. Those schemes never run on a
@@ -562,7 +562,7 @@ end
 
 -- Second return value: a refusal-reason string for the host-gate log.
 -- The detailed one is formatted only when want_reason is set — the broadcast
--- cadence (push_peer_talkable) evaluates every NPC twice a second and must
+-- cadence (push_peer_npc_flags) evaluates every NPC twice a second and must
 -- not churn strings.
 local function can_peer_talk_eval(npc, who, want_reason)
     if character_community(npc) == "zombied" then return false, "zombied" end
@@ -657,16 +657,28 @@ function xrr_can_peer_talk(npc_id, who_id)
     return ok == true
 end
 
--- Broadcast hint bit: evaluated against the NEAREST peer proxy on the vanilla
--- usability cadence, throttled per NPC. C++ dedupes and broadcasts flips
--- (NPC_TALKABLE); peers gate the talk hint + F-use with it.
-local talkable_next = {}
+-- Vanilla's own trader test, path 4 of utils_obj.is_trader: an explicit `trade`
+-- line in the NPC's logic section. The other three paths (community, clsid,
+-- section name) survive on a peer — a mirror carries the host's real section and
+-- live community — so this is the only part that has to be replicated.
+local function declares_trade(npc)
+    local st = db.storage[npc:id()]
+    local ini, logic = st and st.ini, st and st.section_logic
+    return (ini and logic and ini:section_exist(logic)
+            and ini:line_exist(logic, "trade")) and true or false
+end
 
-local function push_peer_talkable(npc)
+-- Broadcast capability bits: evaluated on the vanilla usability cadence,
+-- throttled per NPC. C++ dedupes and broadcasts flips (NPC_FLAGS). Also what
+-- corrects a freshly-onlined trader, whose spawn entry is written a frame before
+-- its binder runs xr_logic.
+local flags_next = {}
+
+local function push_peer_npc_flags(npc)
     local id = npc:id()
     local tg = time_global()
-    if talkable_next[id] and tg < talkable_next[id] then return end
-    talkable_next[id] = tg + 500
+    if flags_next[id] and tg < flags_next[id] then return end
+    flags_next[id] = tg + 500
 
     local proxies = alive_proxies()
     if #proxies == 0 then return end
@@ -676,12 +688,16 @@ local function push_peer_talkable(npc)
         local d = proxies[i]:position():distance_to_sqr(npc_pos)
         if d < best then who, best = proxies[i], d end
     end
-    -- pcall: this runs inside motivator_binder:update — a modded condlist that
-    -- chokes on a proxy actor must not abort the host's NPC binder tick. On
-    -- error keep the last pushed verdict.
-    local ok, talk = pcall(can_peer_talk_eval, npc, who)
+    -- One pcall for both bits: this runs inside motivator_binder:update, so
+    -- neither a modded condlist choking on a proxy actor nor a stale logic ini
+    -- may abort the host's NPC binder tick. On error keep the last pushed byte —
+    -- a half-evaluated one would flip a real trader off.
+    local ok, talk, trader = pcall(function()
+        local t = can_peer_talk_eval(npc, who)   -- truncated to its first return
+        return t, declares_trade(npc)
+    end)
     if ok then
-        XrrAlife():SetNpcTalkable(id, talk == true)
+        XrrAlife():SetNpcFlags(id, talk == true, trader == true)
     end
 end
 
@@ -697,7 +713,7 @@ local function process_npc_usability(npc)
     -- the NPC's talk-enabled state, which must be this tick's decision.
     _orig_process_npc_usability(npc)
     if meet_sync_active() and npc:alive() then
-        push_peer_talkable(npc)
+        push_peer_npc_flags(npc)
     end
 end
 

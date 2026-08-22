@@ -3,7 +3,7 @@
 #include "xrr_online_bulk.h"
 #include "../net/xrr_send_channel.h"
 #include "xrr_pstor_serialize.h"  // pstor_patch_u16
-#include "xrr_npc_lock.h"         // xrr_npc_talkable_get (NPC_TALKABLE initial value)
+#include "xrr_npc_lock.h"         // xrr_npc_flags_get (NPC_FLAGS initial value)
 #include "../../xrEngine/xr_object.h"
 #include "CustomMonster.h"
 #include "movement_manager.h"
@@ -75,8 +75,9 @@ void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
     // Live community for stalker NPCs ("" elsewhere): the section profile goes
     // stale the moment the host changes an NPC's faction (agent-rescue join).
     m_writer.w_str(community);
-    // Initial peer-talkable verdict; flips after this ride NPC_TALKABLE edges.
-    m_writer.w_u8(xrr_npc_talkable_get(static_cast<u16>(host_id)));
+    // Current capability flags (talkable / trader); flips after this ride
+    // NPC_FLAGS edges.
+    m_writer.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
     ++m_count;
 
     // Mid-accumulation flush when chunk threshold reached

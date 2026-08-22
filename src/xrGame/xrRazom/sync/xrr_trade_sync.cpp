@@ -32,7 +32,9 @@
 
 // ── Open-pending flag ───────────────────────────────────────────────────────
 static bool s_trade_open_pending = false;
-static bool s_stock_pending      = false;
+// The NPC a stock request is in flight for — see the header for why this is an
+// id and not a bool.
+static u16  s_stock_pending_npc  = u16(-1);
 
 // TTL debounce, not a permanent latch (same lesson as s_synced_containers):
 // "synced" only suppresses re-solicits briefly after a stock apply. The peer's
@@ -59,8 +61,8 @@ static constexpr u32 STOCK_RECONCILE_COOLDOWN_MS = 3000;
 
 void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
 bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
-void xrr_trade_set_stock_pending(bool v) { s_stock_pending = v; }
-bool xrr_trade_is_stock_pending()        { return s_stock_pending; }
+u16  xrr_trade_stock_pending_npc()       { return s_stock_pending_npc; }
+void xrr_trade_clear_stock_pending()     { s_stock_pending_npc = u16(-1); }
 bool xrr_trade_is_synced(u32 host_id)
 {
     auto it = s_synced_traders.find(host_id);
@@ -86,6 +88,8 @@ static xr_vector<u16> s_pending_trade_spawns;
 // after the apply in xrr_npc_snapshot_arrived).
 static u16            s_last_reconcile_npc = u16(-1);
 static xr_vector<u16> s_last_reconcile_spawns;
+
+u16 xrr_trade_deferred_open_npc() { return s_pending_trade_npc; }
 
 void xrr_schedule_trade_open(u16 local_npc_id)
 {
@@ -389,11 +393,10 @@ void xrr_npc_snapshot_arrived(u32 host_id,
         return;
     }
 
-    // Consume the trade-UI pending flag on the final chunk — including the
-    // queued case, where the open is deliberately lost (the user re-clicks;
-    // a pre-existing limitation).
-    const bool open_ui = xrr_trade_is_stock_pending();
-    if (open_ui) xrr_trade_set_stock_pending(false);
+    // Consume the trade-UI open on the final chunk, but only for the NPC it was
+    // asked for — a restock resync or another trader join sweep must not spend it.
+    const bool open_ui = (s_stock_pending_npc == static_cast<u16>(host_id));
+    if (open_ui) xrr_trade_clear_stock_pending();
 
     // A mirror wears the host's id, and static CAI_Trader traders (never
     // mirror-registered) share it too — one number resolves both. The membership
@@ -770,14 +773,21 @@ bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
     // double-spawn the entire stock (see the reconcile cooldown in
     // xrr_npc_snapshot_arrived). Keep the UI deferred; re-request only if the
     // response looks lost.
-    if (xrr_trade_is_stock_pending() &&
+    if (s_stock_pending_npc == npc_local_id &&
         Device.dwTimeGlobal - s_stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
         return true;
 
-    xrr_trade_set_stock_pending(true);
+    s_stock_pending_npc     = npc_local_id;
     s_stock_request_sent_ms = Device.dwTimeGlobal;
     xrr_request_trader_stock(npc_local_id);
     return true;
+}
+
+void xrr_trade_open_after_lock(u16 npc_local_id)
+{
+    if (xrr_trade_request_stock_if_needed(npc_local_id))
+        return;                              // the stock response opens the window
+    xrr_schedule_trade_open(npc_local_id);   // stock still fresh — open straight away
 }
 
 void xrr_host_restock_schedule(u16 npc_id)
@@ -867,12 +877,13 @@ void xrr_request_trader_stock(u16 local_npc_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
 
-    u32 host_id = xrr_pending_npc_lock_host_id();
-    if (host_id == 0)
-        host_id = static_cast<u32>(local_npc_id);   // shared id space (wave 5)
+    // Shared id space (wave 5): a mirror wears the host id, so the local id IS
+    // the host id. This used to prefer the pending lock id — the same number in
+    // every case it was written for, and the wrong one once a lock can be
+    // re-pointed mid-request.
+    const u32 host_id = static_cast<u32>(local_npc_id);
 
-    Msg("[xrRazom] request_trader_stock: local_id=%u host_id=%u pending_lock_host_id=%u",
-        local_npc_id, host_id, xrr_pending_npc_lock_host_id());
+    Msg("[xrRazom] request_trader_stock: id=%u", host_id);
 
     XrrWriter w;
     w.w_u8(static_cast<u8>(XrrSnapKind::Npc));
@@ -911,7 +922,7 @@ void xrr_trade_sync_clear()
     s_pending_trade_npc  = u16(-1);
     s_pending_trade_time = 0;
     s_trade_open_pending       = false;
-    s_stock_pending      = false;
+    s_stock_pending_npc  = u16(-1);
     s_stock_request_sent_ms = 0;
     s_synced_traders.clear();
     s_last_stock_reconcile.clear();

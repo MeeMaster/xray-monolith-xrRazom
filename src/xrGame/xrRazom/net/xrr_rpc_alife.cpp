@@ -10,7 +10,7 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_npc_lock.h"     // xrr_npc_talkable_apply (spawn-entry initial value)
+#include "../sync/xrr_npc_lock.h"     // xrr_npc_flags_apply (spawn-entry initial value)
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -47,7 +47,7 @@ static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
     e.invulnerable  = rd.r_u8();
     e.owner_netid   = rd.r_u64();
     XrrStrView comm = rd.r_str();  e.community.assign(comm.ptr, comm.len);
-    e.talkable      = rd.r_u8();
+    e.npc_flags     = rd.r_u8();
 }
 
 static void skip_mirror_spawn_entry(XrrReader& rd)
@@ -60,7 +60,7 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
     rd.r_u64();
     rd.r_str();   // community
-    rd.r_u8();    // talkable
+    rd.r_u8();    // npc flags
 }
 
 // Shared mirror teardown for the two host-authoritative despawn edges:
@@ -110,7 +110,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             {
                 PendingMirrorSpawn entry;
                 read_mirror_spawn_entry(rd, entry);
-                xrr_npc_talkable_apply(static_cast<u16>(entry.host_id), entry.talkable);
+                xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
                 // Self-mirror guard: a player-dummy entry owned by this peer is
                 // its own actor — never spawn a mirror of ourselves.
                 if (entry.planner_state == 254 && entry.owner_netid == my_netid)
@@ -131,7 +131,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         {
             PendingMirrorSpawn entry;
             read_mirror_spawn_entry(rd, entry);
-            xrr_npc_talkable_apply(static_cast<u16>(entry.host_id), entry.talkable);
+            xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
             // Self-mirror guard — see ALIFE_ONLINE_BULK above.
             if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
                 return true;

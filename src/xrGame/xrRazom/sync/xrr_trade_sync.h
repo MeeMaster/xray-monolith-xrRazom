@@ -58,6 +58,12 @@ void xrr_trade_note_stock_recipient(u16 npc_id, HSteamNetConnection peer);
 // Schedule trade UI opening after items spawn into the NPC mirror.
 void xrr_schedule_trade_open(u16 local_npc_id);
 
+// Peer: the interaction lock we asked for to open trade (no dialog behind it)
+// was granted — resume where CUIGameSP::StartTrade left off. Either the stock
+// request goes out now and its response opens the window, or the trader is
+// still inside its sync TTL and the open is scheduled directly.
+void xrr_trade_open_after_lock(u16 local_npc_id);
+
 // Called every frame from XrrNetManager::update.
 void xrr_tick_trade_open();
 
@@ -97,9 +103,20 @@ bool xrr_is_trade_transfer(u16 item_id);
 
 void xrr_trade_set_open_pending(bool v);
 bool xrr_trade_is_open_pending();
-void xrr_trade_set_stock_pending(bool v);
-bool xrr_trade_is_stock_pending();
 bool xrr_trade_is_synced(u32 host_id);
+
+// ── Peer: which NPC a trade open is in flight for (u16(-1) = none) ──────────
+// Keyed on the id, not a bool. A bool was safe only while a dialog was the only
+// way into trade, since the pending lock was then necessarily the same NPC; once
+// the lock can be re-pointed mid-request, an unkeyed flag lets a snapshot for
+// NPC B consume the open asked for NPC A.
+u16  xrr_trade_stock_pending_npc();
+void xrr_trade_clear_stock_pending();
+
+// The NPC whose readiness-gated open is queued. With the above this is "an open
+// is still coming" — the interaction-lock watchdog needs it so a lock is never
+// reclaimed mid-handshake.
+u16  xrr_trade_deferred_open_npc();
 
 // ── Host: restock resync (buy_supplies hook) ───────────────────────────────
 //

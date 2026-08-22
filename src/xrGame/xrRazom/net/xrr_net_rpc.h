@@ -247,7 +247,13 @@ enum class XrrMsgType : u8
     SOUND                   = 0x49,  // NPC sound replication
 
     // --- NPC interaction (lock / trade / relations) ---
-    NPC_LOCK              = 0x4A,  // peer → host: request exclusive dialog with NPC
+    // NPC_LOCK — exclusive claim on one NPC, both directions.
+    //   peer → host: u32 npc_host_id, u8 purpose (XrrLockPurpose). The purpose
+    //     splits the grant gate — TALK applies the xr_meet `use` condlist, which
+    //     is a 3 m proximity test; TRADE only alive + not-hostile, since trading
+    //     at range is the point of the mods that open trade without a dialog.
+    //   host → peers: u32 npc_host_id only ("someone took this NPC").
+    NPC_LOCK              = 0x4A,
     NPC_LOCK_RESULT       = 0x4B,  // host → peer: grant/deny (+ NPC pstor snapshot on grant, proto 36)
     NPC_UNLOCK            = 0x4C,  // peer → host → all: release NPC dialog lock
     // Retired Wave 6 stage 6 (were TRADER_STOCK / TRADER_STOCK_RESP): the
@@ -1128,20 +1134,20 @@ enum class XrrMsgType : u8
     //   Payload: str key, str value.
     PEER_VAR              = 0xAF,
 
-    // NPC_TALKABLE — host → peers, reliable edge. Vanilla gates who will talk
-    //   (xr_meet `use` condlist: squad leader only, not wounded, no combat,
-    //   within 3m) via CInventoryOwner::m_bAllowTalk, driven by schemes that
-    //   never run on a peer's mirror — so every mirror defaulted to talkable.
-    //   The host re-evaluates the same rule against the nearest peer proxy
-    //   (_G.xrr_can_peer_talk, xrr_patch_meet.script) and broadcasts flips;
-    //   the initial value rides the ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK
-    //   entry tail. Peers store it and gate the talk HINT through
-    //   xrr_npc_talk_allowed (plus a local enemy-relation check). The F-press
-    //   is not gated — the host's NPC_LOCK gate decides per requesting peer,
-    //   so a nearest-proxy verdict that is wrong for a second peer can only
-    //   cost a hint, never block a talk.
-    //   Payload: u32 npc_host_id, u8 talkable.
-    NPC_TALKABLE          = 0xB0,
+    // NPC_FLAGS — host → peers, reliable edge. Facts about one NPC that a mirror
+    //   cannot derive, because the schemes producing them never run on it. Both
+    //   bits are re-evaluated on the vanilla usability cadence
+    //   (xrr_patch_meet.script); the current byte also rides the mirror
+    //   spawn-entry tail, so this message only carries the flips.
+    //     bit 0 XRR_NPC_TALKABLE — the xr_meet `use` condlist, re-evaluated
+    //       against the nearest peer proxy. Peers gate the talk HINT with it;
+    //       the F-press is not gated (the NPC_LOCK gate decides per peer, so a
+    //       nearest-proxy verdict wrong for a second peer costs only a hint).
+    //     bit 1 XRR_NPC_TRADER — the NPC's logic section has a `trade` line.
+    //       Vanilla's own trader test reads db.storage[id].section_logic, nil on
+    //       a mirror — which left peers seeing faction traders as stalkers.
+    //   Payload: u32 npc_host_id, u8 flags.
+    NPC_FLAGS             = 0xB0,
 
     // JOIN_WORLD_SEED — host → joining peer, chunked, reliable, sent
     //   immediately BEFORE LOAD_LEVEL on the same stream: every parentless

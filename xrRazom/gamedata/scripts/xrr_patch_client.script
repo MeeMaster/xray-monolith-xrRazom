@@ -655,6 +655,18 @@ function apply()
         return _orig_trade_init(npc, forced or cfg)
     end
 
+    -- Vanilla's trader test looks for a `trade` line in db.storage[id].section_logic,
+    -- and a mirror runs no xr_logic — so on a peer every faction mechanic, medic
+    -- and quartermaster read as an ordinary stalker (only community "trader" or a
+    -- section named "trader" survived). The host ships the same verdict as the
+    -- NPC_FLAGS trader bit; patch the utility itself so every consumer sees it.
+    local _orig_is_trader = utils_obj.is_trader
+    utils_obj.is_trader = function(...)
+        local npc = ...
+        if npc and XrrAlife():IsNpcTrader(npc:id()) then return true end
+        return _orig_is_trader(...)
+    end
+
     -- Debug launcher: use client-aware despawn.
     ui_debug_launcher.release_obj = function()
         local obj = level.get_target_obj()

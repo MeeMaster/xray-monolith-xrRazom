@@ -80,7 +80,7 @@ struct PendingMirrorSpawn {
     u8        invulnerable{ 0 };
     u64       owner_netid{ 0 };     // player dummy netid (planner_state 254 only; 0 for NPCs/monsters)
     xr_string community;            // live community for stalker NPCs ("" elsewhere)
-    u8        talkable{ 1 };        // initial NPC_TALKABLE verdict (see xrr_npc_lock.h)
+    u8        npc_flags{ 1 };       // initial XrrNpcFlag byte (see xrr_npc_lock.h)
 };
 
 struct PendingMirrorSetup {

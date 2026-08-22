@@ -139,7 +139,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::COMMUNITY_RELATIONS:   return "COMM_RELS";
     case XrrMsgType::NPC_COMMUNITY_CHANGE:  return "NPC_COMM";
     case XrrMsgType::PEER_VAR:              return "PEER_VAR";
-    case XrrMsgType::NPC_TALKABLE:          return "NPC_TALK";
+    case XrrMsgType::NPC_FLAGS:             return "NPC_FLAGS";
     case XrrMsgType::JOIN_WORLD_SEED:       return "JOIN_WSEED";
     case XrrMsgType::WORLD_USE_INTENT:      return "WORLD_USE";
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
