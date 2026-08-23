@@ -283,7 +283,8 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
 }
 
 // Apply + debounce + broadcast live in xrr_time_authority.cpp; the Lua call
-// only sets the time_forwarded latches the requesting mod set peer-side.
+// sets the time_forwarded latches and lets per-reason patches react
+// (e.g. xrr_patch_wait's party-wide fade).
 static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     const u8 hours  = rd.r_u8();
@@ -302,7 +303,8 @@ static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetCo
 
     lua_pushinteger(L, hours);
     lua_pushinteger(L, mins);
-    xrr_lua_call_safe(L, "OnTimeAdvanced", 2);
+    lua_pushinteger(L, reason);
+    xrr_lua_call_safe(L, "OnTimeAdvanced", 3);
 }
 
 static void handle_weather_sync(lua_State* L, XrrReader& rd)

@@ -562,10 +562,14 @@ end
 
 -- Host-side, after a peer's TIME_ADVANCE_REQUEST applied in C++: without
 -- time_forwarded an overdue emission fires the moment the clock jumps.
-function OnTimeAdvanced(hours, mins)
+-- Per-reason patches react here (wait books fade the party).
+function OnTimeAdvanced(hours, mins, reason)
     surge_manager.get_surge_manager().time_forwarded = true
     if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
         psi_storm_manager.get_psi_storm_manager().time_forwarded = true
+    end
+    if xrr_patch_wait and xrr_patch_wait.on_forwarded_advance then
+        xrr_patch_wait.on_forwarded_advance(reason)
     end
 end
 
