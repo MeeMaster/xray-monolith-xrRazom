@@ -308,6 +308,7 @@
     <ClCompile Include="net\xrr_rpc_monster_ability.cpp" />
     <ClCompile Include="net\xrr_rpc_player_sync.cpp" />
     <ClCompile Include="net\xrr_rpc_world.cpp" />
+    <ClCompile Include="net\xrr_time_authority.cpp" />
     <ClCompile Include="net\xrr_rpc_pda.cpp" />
     <ClCompile Include="net\xrr_rpc_npc_trade.cpp" />
     <ClCompile Include="net\xrr_net_script.cpp" />

@@ -984,20 +984,36 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         m_xrr_use_motion = MotionID();
         m_xrr_full_body_end_ms = 0;
         m_xrr_full_body_motion = MotionID();
+        Msg("[xrRazom][peer-anim] apply cancel on avatar %u", ID());
         return;
     }
 
-    if (!motion || !motion[0] || !g_Alive()) return;
+    if (!motion || !motion[0] || !g_Alive())
+    {
+        Msg("![xrRazom][peer-anim] apply skipped on avatar %u - %s", ID(),
+            (motion && motion[0]) ? "dead" : "empty motion");
+        return;
+    }
 
     IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(Visual());
-    if (!ka) return;
+    if (!ka)
+    {
+        Msg("![xrRazom][peer-anim] apply '%s' skipped on avatar %u - no animated visual",
+            motion, ID());
+        return;
+    }
 
     // The avatar's OMF set doesn't carry every clip the stalker rig has (the
     // PEER_ANIM channel also ships stalker-only sleep/instrument motions) —
     // missing clips are skipped, the body just keeps its current pose. The
     // use-item sound still plays from the handler.
     MotionID m = ka->ID_Cycle_Safe(motion);
-    if (!m.valid()) return;
+    if (!m.valid())
+    {
+        Msg("![xrRazom][peer-anim] apply '%s' skipped on avatar %u - clip not in its OMF set",
+            motion, ID());
+        return;
+    }
 
     // Route by the motion's authored bone_or_part, exactly like
     // CProxyStalker::play_peer_anim did. Wire flag 0x10 overrides: the sender
@@ -1065,6 +1081,10 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         mgr->mirrors().ensure_prop(ID(), item_section, true);
         m_xrr_prop_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 250u;
     }
+
+    Msg("[xrRazom][peer-anim] apply '%s' on avatar %u -> %s dur=%.2f item='%s'",
+        motion, ID(), full_body ? "full-body" : "torso", duration_sec,
+        item_section ? item_section : "");
 }
 
 MotionID CXrrPeerAvatar::xrr_full_body_motion()

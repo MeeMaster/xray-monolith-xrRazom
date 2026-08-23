@@ -19,6 +19,7 @@ Flags32  g_xrr_flags = { XRR_SET_HOST_STEAM | XRR_SET_ALLOW_PEER_SAVE_LOAD
 int      g_xrr_host_lan_port  = 27015;
 int      g_xrr_max_players    = 3;
 int      g_xrr_teleport_radius = 30;
+int      g_xrr_gather_radius  = 10;
 int      g_xrr_tag_duration   = 60;
 string64 g_xrr_player_name    = "Player";
 

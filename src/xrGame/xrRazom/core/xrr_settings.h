@@ -1,6 +1,6 @@
 #pragma once
 
-// xrRazom configuration — the engine-owned store for the 16 player-facing
+// xrRazom configuration — the engine-owned store for the 17 player-facing
 // options (docs/plans/xrr_settings_migration_from_mcm.md).
 //
 // Every value is a console variable registered in console_commands.cpp. The
@@ -36,6 +36,7 @@ extern Flags32  g_xrr_flags;
 extern int      g_xrr_host_lan_port;
 extern int      g_xrr_max_players;
 extern int      g_xrr_teleport_radius;   // metres; 0 = whole level
+extern int      g_xrr_gather_radius;     // metres; group actions need the party this close
 extern int      g_xrr_tag_duration;      // seconds
 // CCC_String buffer. 64 keeps the truncation point (63 chars) identical to the
 // rename sanitizer's cap and to m_nickname_hello[64].

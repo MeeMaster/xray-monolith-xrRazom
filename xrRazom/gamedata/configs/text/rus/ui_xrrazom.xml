@@ -48,6 +48,12 @@
 	<string id="st_xrr_sleep_peers_far">
 		<text>Все игроки должны быть в пределах 4 метров, чтобы лечь спать.</text>
 	</string>
+	<string id="st_xrr_travel_peers_far">
+		<text>Все игроки должны быть в пределах %s метров, чтобы отправиться в путь.</text>
+	</string>
+	<string id="ui_xrr_travel_host_owned">
+		<text>Настройки быстрого перемещения — правила сессии, их задает хост.</text>
+	</string>
 	<string id="st_send_to">
 		<text>Передать</text>
 	</string>
@@ -220,6 +226,12 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Напарники в пределах этого расстояния от вас (когда вы запускаете телепорт) телепортируются вместе с вами. 0 = все на вашей локации. Учитывается настройка инициатора.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
+		<text>Радиус сбора отряда (м)</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius_desc">
+		<text>Быстрое перемещение и книги, ускоряющие время, требуют, чтобы все игроки были в пределах этого расстояния от того, кто их запускает. Значение хоста действует на всю сессию.</text>
 	</string>
 
 	<string id="ui_mm_xrrazom_xrr_hosting_host_session">

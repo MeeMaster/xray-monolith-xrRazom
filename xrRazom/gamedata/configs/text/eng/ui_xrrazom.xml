@@ -48,6 +48,12 @@
 	<string id="st_xrr_sleep_peers_far">
 		<text>All players must be within 4 meters to sleep.</text>
 	</string>
+	<string id="st_xrr_travel_peers_far">
+		<text>All players must be within %s meters to travel.</text>
+	</string>
+	<string id="ui_xrr_travel_host_owned">
+		<text>Fast travel settings are session rules set by the host.</text>
+	</string>
 	<string id="st_send_to">
 		<text>Send to</text>
 	</string>
@@ -221,6 +227,12 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Teammates within this distance of you (when you trigger a teleport) are teleported too. 0 = everyone on your level. Uses your setting as the initiator.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
+		<text>Party gather radius (m)</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius_desc">
+		<text>Fast travel and time-skip books require every player within this distance of the one starting them. The host's value applies to the whole session.</text>
 	</string>
 
 	<string id="ui_mm_xrrazom_xrr_hosting_host_session">

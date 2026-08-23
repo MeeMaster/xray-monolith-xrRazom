@@ -48,13 +48,12 @@ function host_apply_flash_time(zone_id, hours, minutes)
     printf("[xrRazom][drx_da] flash_time zone=%s applying +%s:%s",
            tostring(zone_id), tostring(hours), tostring(minutes))
 
+    -- change_game_time broadcasts TIME_SYNC on its own (engine chokepoint).
     level.change_game_time(0, hours, minutes)
     level_weathers.get_weather_manager():select_weather(true)
     surge_manager.get_surge_manager().time_forwarded = true
     psi_storm_manager.get_psi_storm_manager().time_forwarded = true
 
-    -- Nothing broadcasts a host-side clock change on its own.
-    XrrWorld():SendTimeChanged()
     XrrWorld():SendWeatherChanged(true)
 end
 

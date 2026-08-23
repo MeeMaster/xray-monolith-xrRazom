@@ -370,10 +370,18 @@ function on_game_start()
     -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
     xrr_patch_teleport.apply()
 
-    -- [HOOK 1e-fasttravel] PDA fast travel / Quick Release backpack travel —
-    -- suppress the vanilla change_game_time on solo travel in a co-op session
-    -- (world clock is host-owned; only coordinated sleep advances it).
+    -- [HOOK 1e-fasttravel] Fast travel as a group action — gathered-party
+    -- veto, TELEPORT_ALL follow, peer forwards the time cost to the host.
     xrr_patch_fasttravel.apply()
+
+    -- [HOOK 1e-wait] Wait.script (GAMMA) book time-skip — gathered-party
+    -- veto + peer time-forward; no-op unless the mod is installed.
+    xrr_patch_wait.apply()
+
+    -- [HOOK 1e-imsleep] Immersive Sleep (GAMMA) — its tiredness veto judges
+    -- the party's most tired member instead of each machine alone; must run
+    -- after xrr_patch_weather. No-op unless the mod is installed.
+    xrr_patch_immersive_sleep.apply()
 
     -- [HOOK 1e-difficulty] Gameplay/economy difficulty = session rules —
     -- host re-pushes JOIN_DIFFICULTY on mid-session settings change; peer's
@@ -385,6 +393,10 @@ function on_game_start()
     -- peer-side value substitution is installed far earlier, at dxml gather
     -- (modxml_xrr_mcm_authority), so mods reading at module load see host values.
     xrr_mcm_authority.apply()
+
+    -- [HOOK 1e-travelsettings] Host-authoritative fast-travel/backpack
+    -- options — same overlay as MCM, keyed under "options/".
+    xrr_travel_settings_authority.apply()
 
     -- [HOOK 1f-routes] Level-transition route accessibility — wrap
     -- txr_routes.open_route so route opens propagate, and sync the

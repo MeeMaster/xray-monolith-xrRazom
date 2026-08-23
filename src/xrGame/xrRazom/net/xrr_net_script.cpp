@@ -1001,9 +1001,6 @@ static void lua_world_send_pulse_anomaly(XrrWorldFacade*, pcstr level, float x, 
 static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
 { return xrr_intent_inflight(static_cast<u16>(local_id)); }
 
-static void lua_world_send_time_changed(XrrWorldFacade*)
-{ M()->rpc_time_changed(); }
-
 static void lua_world_send_weather_changed(XrrWorldFacade*, bool changed)
 { M()->rpc_weather_changed(changed); }
 
@@ -1075,6 +1072,13 @@ static void lua_world_send_sleep_request(XrrWorldFacade*, u8 hours)
 
 static void lua_world_broadcast_sleep_begin(XrrWorldFacade*, u8 hours)
 { M()->rpc_sleep_begin(hours); }
+
+// ── Time authority (peer action's time cost → shared clock) ──
+static void lua_world_arm_time_forward(XrrWorldFacade*, u8 reason)
+{ xrr_time_advance_arm(reason); }
+
+static void lua_world_disarm_time_forward(XrrWorldFacade*)
+{ xrr_time_advance_disarm(); }
 
 // ── Mutant-corpse loot (host-authoritative virtual loot; MUTANT_LOOT) ──
 static bool lua_world_send_mutant_loot_request(XrrWorldFacade*, u32 local_corpse_id)
@@ -1321,7 +1325,6 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
-            .def("SendTimeChanged",          &lua_world_send_time_changed)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
             .def("SendHudTimer",             &lua_world_send_hud_timer)
             .def("SendWorldEffector",        &lua_world_send_world_effector)
@@ -1338,6 +1341,8 @@ void XrrNetManager::script_register(lua_State* L)
             .def("MarkSeObjectDirty",        &lua_world_mark_se_dirty)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
             .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin)
+            .def("ArmTimeForward",           &lua_world_arm_time_forward)
+            .def("DisarmTimeForward",        &lua_world_disarm_time_forward)
             .def("SendMutantLootRequest",    &lua_world_send_mutant_loot_request)
             .def("SendMutantLootClose",      &lua_world_send_mutant_loot_close)
             .def("SendMutantLootedEdge",     &lua_world_send_mutant_looted_edge),
