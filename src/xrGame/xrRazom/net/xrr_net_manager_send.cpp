@@ -216,6 +216,16 @@ void XrrNetManager::send_peer_anim(pcstr motion, u8 flags, float duration, pcstr
     w.w_f32(duration);
     w.w_str(sound ? sound : "");
     w.w_str(item_section ? item_section : "");
+
+    // One-way channel with no ack: without this line a gesture that never shows
+    // up on the other machine cannot be told from one that was never sent.
+    const char* drop = m_is_host
+        ? (ready_conns().empty()   ? " [DROPPED: no ready peer]" : "")
+        : (m_client.is_connected() ? "" : " [DROPPED: not connected]");
+    Msg("%s[xrRazom][peer-anim] send '%s' flags=0x%02X dur=%.2f item='%s' snd='%s'%s",
+        drop[0] ? "!" : "", motion ? motion : "", (u32)flags, duration,
+        item_section ? item_section : "", sound ? sound : "", drop);
+
     send_up_or_fanout(XrrMsgType::PEER_ANIM, w.buf);
 }
 
