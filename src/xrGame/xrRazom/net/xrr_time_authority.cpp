@@ -21,6 +21,7 @@ namespace
     u8   s_armed_reason    = 0;       // 0 = disarmed; else forward the next blocked jump
 
     u32 s_next_block_log_ms = 0;
+    u32 s_next_tf_block_log_ms = 0;   // separate: jump + tf blocks overlap during a surge
     constexpr u32 BLOCK_LOG_THROTTLE_MS = 5000;
 
     // Last accepted (conn, reason) — a double-fired mod hook can't stack jumps.
@@ -91,6 +92,45 @@ void xrr_on_engine_time_advanced()
         return;
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->rpc_time_changed();
+}
+
+bool xrr_time_factor_blocked(float tf)
+{
+    if (s_time_sync_apply)
+        return false;
+    if (!xrr_is_peer_session())
+        return false;
+
+    if (Device.dwTimeGlobal >= s_next_tf_block_log_ms)
+    {
+        Msg("[xrRazom][time] blocked peer-local set_time_factor(%.2f) — "
+            "clock rate is host-owned", tf);
+        s_next_tf_block_log_ms = Device.dwTimeGlobal + BLOCK_LOG_THROTTLE_MS;
+    }
+    return true;
+}
+
+void xrr_on_engine_time_factor_changed(float prev)
+{
+    if (!xrr_is_host() || !xrr_has_active_peers())
+        return;
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife)
+        return;
+    if (fsimilar(prev, alife->time_manager().time_factor()))
+        return;  // watchdog & restores re-set the same value constantly
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->rpc_time_changed();
+}
+
+bool xrr_device_time_factor_blocked(float requested)
+{
+    if (!xrr_session_active())
+        return false;
+    if (fsimilar(requested, 1.f))
+        return false;  // restore-to-normal always allowed
+    Msg("[xrRazom][time] engine slow-mo (time_factor %.3f) disabled in co-op", requested);
+    return true;
 }
 
 bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason)

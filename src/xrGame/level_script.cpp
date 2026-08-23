@@ -269,7 +269,11 @@ void set_time_factor(float time_factor)
 		return;
 #endif // #ifdef INGAME_EDITOR
 
+	if (xrr_time_factor_blocked(time_factor))  // xrRazom: clock rate is host-owned
+		return;
+	const float prev = Level().GetGameTimeFactor();
 	Level().Server->game->SetGameTimeFactor(time_factor);
+	xrr_on_engine_time_factor_changed(prev);  // xrRazom: host broadcasts on change
 }
 
 float get_time_factor()

@@ -1401,3 +1401,19 @@ void xrr_on_engine_time_advanced();
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).
 bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason);
 
+// The clock's rate is host-owned like the clock itself: set_time_factor is
+// chokepointed the same way as change_game_time (surge/psi tf swings replicate
+// via TIME_SYNC's tf field instead of running locally on the peer).
+
+// Before the vanilla apply: true (block) on a connected peer, except the
+// guarded TIME_SYNC apply. Never blocks solo or host.
+bool xrr_time_factor_blocked(float tf);
+
+// After the vanilla apply: host with peers broadcasts TIME_SYNC when the
+// factor actually changed (prev = value before the apply).
+void xrr_on_engine_time_factor_changed(float prev);
+
+// Engine slow-mo (console time_factor / freeze_time → Device.time_factor) is
+// disabled while a session is active; restoring to 1.0 always passes.
+bool xrr_device_time_factor_blocked(float requested);
+

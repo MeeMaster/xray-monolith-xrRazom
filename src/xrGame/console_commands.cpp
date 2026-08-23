@@ -1913,6 +1913,8 @@ public:
 			return;
 		}
 
+		if (xrr_device_time_factor_blocked(time_factor))  // xrRazom: no slow-mo in co-op
+			return;
 		Device.time_factor(time_factor);
 	}
 
@@ -1932,6 +1934,8 @@ public:
 	{
 		float time_factor = (float)atof(args);
 		clamp(time_factor, EPS, 1000.f);
+		if (xrr_device_time_factor_blocked(time_factor))  // xrRazom: no slow-mo in co-op
+			return;
 		Device.time_factor(time_factor);
 		if (!strstr(Core.Params, "-sound_constant_speed"))
 			psSpeedOfSound = time_factor;
