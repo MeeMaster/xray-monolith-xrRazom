@@ -378,6 +378,11 @@ function on_game_start()
     -- veto + peer time-forward; no-op unless the mod is installed.
     xrr_patch_wait.apply()
 
+    -- [HOOK 1e-imsleep] Immersive Sleep (GAMMA) — its tiredness veto judges
+    -- the party's most tired member instead of each machine alone; must run
+    -- after xrr_patch_weather. No-op unless the mod is installed.
+    xrr_patch_immersive_sleep.apply()
+
     -- [HOOK 1e-difficulty] Gameplay/economy difficulty = session rules —
     -- host re-pushes JOIN_DIFFICULTY on mid-session settings change; peer's
     -- vanilla difficulty options sections are hidden and setters gated.
