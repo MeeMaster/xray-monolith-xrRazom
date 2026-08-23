@@ -1,0 +1,41 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Wait.script (GAMMA "Books Pass Time") as a group action: gathered-party
+  veto, then the host's advance broadcasts itself and a peer forwards its
+  cost (ArmTimeForward reason 2); only the reader's own book is consumed
+  (vanilla behavior — a peer's own item passes the release gates).
+  GAMMA-only: no-op when the mod is absent. Module global is lowercase
+  `wait` (the FS lowercases script stems).
+]]
+
+local _orig_wait = nil
+
+local REASON_WAIT_ITEM = 2  -- XrrTimeAdvanceReason::XRR_TIME_ADV_WAIT_ITEM
+
+local function wrapped_wait(obj)
+    if XrrIsHosted() or XrrIsConnected() then
+        if xrr_group_action.veto_if_ungathered() then return end
+        if XrrIsClient() then
+            XrrWorld():ArmTimeForward(REASON_WAIT_ITEM)
+            local r = _orig_wait(obj)
+            XrrWorld():DisarmTimeForward()
+            return r
+        end
+    end
+    return _orig_wait(obj)
+end
+
+-- Installed from xrr_callbacks.on_game_start.
+function apply()
+    local w = _G["wait"]
+    if not (w and type(w.wait) == "function") then
+        log("[xrRazom] wait: Wait.script absent — skipped")
+        return
+    end
+    if _orig_wait then return end
+    _orig_wait = w.wait
+    w.wait = wrapped_wait
+    log("[xrRazom] wait: wrapped wait.wait (gather veto + peer time-forward)")
+end

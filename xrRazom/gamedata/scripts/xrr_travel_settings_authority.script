@@ -1,0 +1,76 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Host-authoritative fast-travel / backpack-travel options: rides the MCM
+  authority overlay (same C++ map, keys under "options/" so the domains
+  can't collide — modxml_xrr_mcm_authority serves the peer reads). Static
+  path list; travel modules re-read on the on_option_change the delta
+  handler already fires.
+]]
+
+local PREFIX = "options/"
+
+local DECLARED = {
+    "gameplay/fast_travel/state",
+    "gameplay/fast_travel/on_combat",
+    "gameplay/fast_travel/on_overweight",
+    "gameplay/fast_travel/on_damage",
+    "gameplay/fast_travel/on_emission",
+    "gameplay/fast_travel/long_names",
+    "gameplay/fast_travel/visit_message",
+    "gameplay/fast_travel/time",
+    "gameplay/backpack_travel/state",
+    "gameplay/backpack_travel/on_combat",
+    "gameplay/backpack_travel/on_overweight",
+    "gameplay/backpack_travel/on_damage",
+    "gameplay/backpack_travel/on_emission",
+    "gameplay/backpack_travel/time",
+}
+
+local _installed = false
+
+local function may_push()
+    return not (XrrIsConnected and XrrIsConnected())
+end
+
+local function push(path)
+    local ok, v = pcall(ui_options.get, path)
+    if not ok then return end
+    local net = XrrNet()
+    local t = type(v)
+    if t == "boolean" then
+        net:McmAuthoritySetBool(PREFIX .. path, v)
+    elseif t == "number" then
+        net:McmAuthoritySetNumber(PREFIX .. path, v)
+    elseif t == "string" then
+        net:McmAuthoritySetString(PREFIX .. path, v)
+    end
+end
+
+-- Cheap: 14 pushes, C++ no-ops unchanged values before flushing a delta.
+local function collect()
+    for _, path in ipairs(DECLARED) do push(path) end
+    XrrNet():McmAuthorityFlush()
+end
+
+local function on_option_change()
+    if may_push() then collect() end
+end
+
+local function should_lock(curr_tree)
+    if not (XrrIsConnected and XrrIsConnected()) then return false end
+    return curr_tree.id == "fast_travel" or curr_tree.id == "backpack_travel"
+end
+
+-- Entry point (xrr_callbacks.on_game_start), after xrr_mcm_authority.
+function apply()
+    if _installed then return end
+    if not XrrNet then return end
+    _installed = true
+
+    if may_push() then collect() end
+    RegisterScriptCallback("on_option_change", on_option_change)
+    xrr_ui_option_lock.install(ui_options, "UIOptions", should_lock, "ui_xrr_travel_host_owned")
+    log("[xrRazom] travel settings authority: installed")
+end

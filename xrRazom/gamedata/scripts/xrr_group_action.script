@@ -1,0 +1,21 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Group-action gate: actions that move the party or the shared clock (fast
+  travel, book time-skips) require everyone gathered first.
+]]
+
+GATHER_RADIUS = 10.0
+
+-- True = blocked (tip shown). Works on both roles: each machine measures its
+-- own actor against every avatar proxy it can see.
+function veto_if_ungathered(radius)
+    if not (XrrIsHosted() or XrrIsConnected()) then return false end
+    if not XrrPlayers():AnyPeerBeyond(radius or GATHER_RADIUS) then return false end
+    if db.actor then
+        news_manager.send_tip(db.actor,
+            game.translate_string("st_xrr_travel_peers_far"), nil, nil, 4000)
+    end
+    return true
+end

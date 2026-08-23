@@ -51,27 +51,37 @@ local function install()
     local orig_r = cfg.r_value
     local orig_w = cfg.w_value
 
+    -- MCM keys sit in the map bare; ui_options keys under an "options/"
+    -- prefix (no MCM addon claims that literal prefix, so no collision).
+    local function overlay_key(s, k)
+        if s == "mcm" then return k end
+        if s == "options" then return "options/" .. k end
+        return nil
+    end
+
     cfg.r_value = function(self, s, k, typ, def)
-        if s == "mcm" then
-            local net = authored(k)
+        local ok = overlay_key(s, k)
+        if ok then
+            local net = authored(ok)
             if net then
-                if not announced[k] then
-                    announced[k] = true
-                    log("[xrRazom] mcm overlay: " .. k .. " → host")
+                if not announced[ok] then
+                    announced[ok] = true
+                    log("[xrRazom] mcm overlay: " .. ok .. " → host")
                 end
                 -- typ codes are ini_file_ex's own (_g.script): 1 boolean,
                 -- 2 number, anything else the raw string.
-                if typ == 1 then return net:McmOverlayBool(k) end
-                if typ == 2 then return net:McmOverlayNumber(k) end
-                return net:McmOverlayString(k)
+                if typ == 1 then return net:McmOverlayBool(ok) end
+                if typ == 2 then return net:McmOverlayNumber(ok) end
+                return net:McmOverlayString(ok)
             end
         end
         return orig_r(self, s, k, typ, def)
     end
 
     cfg.w_value = function(self, s, k, val, comment)
-        if s == "mcm" and authored(k) then
-            log("[xrRazom] mcm overlay: write to host-owned " .. k .. " dropped")
+        local ok = overlay_key(s, k)
+        if ok and authored(ok) then
+            log("[xrRazom] mcm overlay: write to host-owned " .. ok .. " dropped")
             return
         end
         return orig_w(self, s, k, val, comment)

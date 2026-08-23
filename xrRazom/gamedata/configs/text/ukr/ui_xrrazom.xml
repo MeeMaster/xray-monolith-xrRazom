@@ -48,6 +48,12 @@
 	<string id="st_xrr_sleep_peers_far">
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>
+	<string id="st_xrr_travel_peers_far">
+		<text>Усі гравці мають бути в межах 10 метрів, щоб вирушити в дорогу.</text>
+	</string>
+	<string id="ui_xrr_travel_host_owned">
+		<text>Налаштування швидкого переміщення — правила сесії, їх задає хост.</text>
+	</string>
 	<string id="st_send_to">
 		<text>Передати</text>
 	</string>
