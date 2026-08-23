@@ -216,6 +216,16 @@ void XrrNetManager::send_peer_anim(pcstr motion, u8 flags, float duration, pcstr
     w.w_f32(duration);
     w.w_str(sound ? sound : "");
     w.w_str(item_section ? item_section : "");
+
+    // One-way channel with no ack: without this line a gesture that never shows
+    // up on the other machine cannot be told from one that was never sent.
+    const char* drop = m_is_host
+        ? (ready_conns().empty()   ? " [DROPPED: no ready peer]" : "")
+        : (m_client.is_connected() ? "" : " [DROPPED: not connected]");
+    Msg("%s[xrRazom][peer-anim] send '%s' flags=0x%02X dur=%.2f item='%s' snd='%s'%s",
+        drop[0] ? "!" : "", motion ? motion : "", (u32)flags, duration,
+        item_section ? item_section : "", sound ? sound : "", drop);
+
     send_up_or_fanout(XrrMsgType::PEER_ANIM, w.buf);
 }
 
@@ -282,6 +292,17 @@ void XrrNetManager::rpc_door_state(u16 obj_id, pcstr section)
     w.w_u32(obj_id);
     w.w_str(section ? section : "");
     send_up_or_fanout(XrrMsgType::DOOR_STATE, w.buf);
+}
+
+// Zone FM channel clock — one transition (see RADIO_CHANNEL_STATE).
+void XrrNetManager::rpc_radio_channel_state(u8 channel, u8 kind, pcstr name)
+{
+    if (!name || !*name) return;
+    XrrWriter w;
+    w.w_u8(channel);
+    w.w_u8(kind);
+    w.w_str(name);
+    send_rpc_all(XrrMsgType::RADIO_CHANNEL_STATE, w.buf);
 }
 
 // Dynamic tasks keep their generated parameters (radio frequency, target map, item
@@ -2063,6 +2084,15 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     XrrWriter w;
     w.w_u8(hours);
     send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
+}
+
+void XrrNetManager::rpc_time_advance_request(u16 minutes, u8 reason)
+{
+    if (is_host()) return;   // peer-only request to the host authority
+    XrrWriter w;
+    w.w_u16(minutes);
+    w.w_u8(reason);
+    send_to_host_reliable(XrrMsgType::TIME_ADVANCE_REQUEST, w.buf);
 }
 
 void XrrNetManager::rpc_peer_screen_msg(u64 target_netid, u8 kind, pcstr arg)

@@ -269,7 +269,11 @@ void set_time_factor(float time_factor)
 		return;
 #endif // #ifdef INGAME_EDITOR
 
+	if (xrr_time_factor_blocked(time_factor))  // xrRazom: clock rate is host-owned
+		return;
+	const float prev = Level().GetGameTimeFactor();
 	Level().Server->game->SetGameTimeFactor(time_factor);
+	xrr_on_engine_time_factor_changed(prev);  // xrRazom: host broadcasts on change
 }
 
 float get_time_factor()
@@ -316,6 +320,8 @@ u32 get_time_minutes()
 
 void change_game_time(u32 days, u32 hours, u32 mins)
 {
+	if (xrr_time_advance_blocked(days, hours, mins))  // xrRazom: host owns the clock
+		return;
 	game_sv_Single* tpGame = smart_cast<game_sv_Single *>(Level().Server->game);
 	if (tpGame && ai().get_alife())
 	{
@@ -325,6 +331,7 @@ void change_game_time(u32 days, u32 hours, u32 mins)
 		g_pGamePersistent->Environment().ChangeGameTime(fValue);
 		tpGame->alife().time_manager().change_game_time(value);
 	}
+	xrr_on_engine_time_advanced();  // xrRazom: host broadcasts TIME_SYNC
 }
 
 ::luabind::object get_nearby_covers(const Fvector &pos, float radius)

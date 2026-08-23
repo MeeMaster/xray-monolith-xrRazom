@@ -239,6 +239,8 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::PLAYER_NAME_CHANGE:           return "NAME_CHG";
     case XrrMsgType::NPC_EDGE_BATCH:               return "NPC_EDGE_B";
     case XrrMsgType::PEER_PROGRESS_DELTA:          return "PROG_DELTA";
+    case XrrMsgType::RADIO_CHANNEL_STATE:          return "RADIO_CH";
+    case XrrMsgType::TIME_ADVANCE_REQUEST:         return "TIME_ADV_REQ";
     default:                                       return "UNKNOWN";
     }
 }

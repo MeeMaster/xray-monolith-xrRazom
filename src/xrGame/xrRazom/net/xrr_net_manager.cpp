@@ -1764,6 +1764,10 @@ void XrrNetManager::end_session()
     if (!m_is_host)
         XrrMcmSync::reset();
 
+    // Arm latch + debounce ledger: DLL statics outlive the script VM, so a
+    // disconnect mid-travel would otherwise re-arm in the next session.
+    xrr_time_authority_reset();
+
     if (m_is_host)
     {
         for (const auto& p : m_players.peers())

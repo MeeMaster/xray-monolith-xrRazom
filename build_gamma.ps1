@@ -218,11 +218,14 @@ $ExeMap = @{
 $AllConfigs = @("DX8","DX8-AVX","DX9","DX9-AVX","DX10","DX10-AVX","DX11","DX11-AVX")
 $RuntimeDlls = @("steam_api64.dll", "steam_appid.txt", "GameNetworkingSockets.dll")
 
-# Fast hardlink creation (New-Item -ItemType HardLink is ~10x slower over 75k files)
+# Fast hardlink creation (New-Item -ItemType HardLink is ~10x slower over 75k files).
+# A type can never be unloaded, so a re-run in the same session must skip it.
+if (-not ('Win32.Hardlink' -as [type])) {
 Add-Type -Namespace Win32 -Name Hardlink -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
 public static extern bool CreateHardLink(string lpFileName, string lpExistingFileName, IntPtr lpSecurityAttributes);
 '@
+}
 
 # MCM's option cache, shipped by GAMMA as a mod but rewritten by the game at
 # runtime - the one gamedata file the peer must own outright.
@@ -253,6 +256,26 @@ function Set-PeerNickname([string]$store, [string]$nick) {
 function Copy-Robocopy([string]$src, [string]$dst, [string[]]$extraArgs, [string]$what) {
     & robocopy $src $dst @extraArgs /NJH /NJS /NDL /NFL /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($what): exit $LASTEXITCODE" }
+}
+
+# ── Zip writer ───────────────────────────────────────────────────────────────
+# Compress-Archive (PS 5.1) and .NET Framework's CreateFromDirectory both write
+# entry names with '\', which the zip spec forbids (APPNOTE 4.4.17.1) — Linux
+# extractors then produce one flat file literally named "dir\file". Write the
+# entries ourselves so the separator is '/'.
+function New-ZipFromDirectory([string]$sourceDir, [string]$zipPath) {
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    $root = (Resolve-Path $sourceDir).Path.TrimEnd('\') + '\'
+    $zip  = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in Get-ChildItem -LiteralPath $sourceDir -Recurse -File -Force) {
+            $rel = $f.FullName.Substring($root.Length).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $zip.Dispose() }
 }
 
 # ── Sanity checks ────────────────────────────────────────────────────────────
@@ -611,8 +634,7 @@ Notes:
 "@)
 
     Write-Host "  Compressing -> $zipOut" -ForegroundColor Gray
-    if (Test-Path $zipOut) { Remove-Item $zipOut -Force }
-    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zipOut -CompressionLevel Optimal
+    New-ZipFromDirectory $stage $zipOut
     Remove-Item $stage -Recurse -Force
     Write-Host "  -> $zipOut" -ForegroundColor Green
 }

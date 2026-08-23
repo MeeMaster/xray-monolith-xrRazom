@@ -56,6 +56,19 @@ function on_console_execute(name)
     end
 end
 
+-- Column width: the widest right edge among the cloned slot pieces. Vanilla's
+-- `background` spans the whole slot, but a HUD restyle is free to shrink it and
+-- push the visible pieces past the slot bounds (GAMMA's Minimalist companion
+-- UI does), so no single piece can stand in for the column.
+local function slot_width(s)
+    local w = 0
+    for _, ele in pairs(s) do
+        local r = ele:GetWndPos().x + ele:GetWidth()
+        if r > w then w = r end
+    end
+    return w
+end
+
 ---------------------------------------
 class "UIPeerList" (CUIScriptWnd)
 
@@ -138,8 +151,8 @@ function UIPeerList:InitControls()
     -- in stretched 1024-space; re-anchor off the right edge in pixels.
     local ratio_w = 1024 / device().width
     local pos = self.dialog:GetWndPos()
-    local w = self.slots[1].background:GetWidth()
-    self.dialog:SetWndPos(vector2():set(1024 - w - EDGE_GAP_PX * ratio_w, pos.y))
+    self.col_w = slot_width(self.slots[1])
+    self.dialog:SetWndPos(vector2():set(1024 - self.col_w - EDGE_GAP_PX * ratio_w, pos.y))
 end
 
 -- Peer faction as a bare community key (strips the actor_ profile prefix).
@@ -171,9 +184,8 @@ function UIPeerList:PlaceCompanionList(in_session)
         local cpos = chud.dialog:GetWndPos()
         self._comp_orig_x = cpos.x
         local my  = self.dialog:GetWndPos()
-        local w   = self.slots[1].background:GetWidth()
         local gap = COMP_GAP_PX * (1024 / device().width)
-        chud.dialog:SetWndPos(vector2():set(my.x - w - gap, cpos.y))
+        chud.dialog:SetWndPos(vector2():set(my.x - self.col_w - gap, cpos.y))
         self._comp_shifted = true
     elseif not in_session and self._comp_shifted then
         local cpos = chud.dialog:GetWndPos()

@@ -2,90 +2,134 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Fast-travel / backpack-travel time-advance suppression (co-op).
+  Fast travel as a group action: the party must be gathered (veto tip
+  otherwise), the initiator's move drags everyone via TELEPORT_ALL, and the
+  time cost lands once on the host (peer forwards via ArmTimeForward;
+  cross-level rides the level-change interceptor untouched).
 
-  The world clock is host-owned and only advances via coordinated actions
-  (see xrr_patch_weather). PDA fast travel and Quick Release backpack travel
-  are solo actions that in vanilla advance the shared clock directly and
-  uncoordinated, so the traveller's clock silently diverges from the host's.
-
-  Fix: force the vanilla `notime` / `bp_notime` flags true whenever a co-op
-  relationship exists, so fast travel costs no time — a vanilla-supported
-  configuration (gameplay/fast_travel/time), applied uniformly host/peer and
-  mid-/cross-level.
-
-  pda.property_box_clicked is resolved by name per click by the engine
-  (UIMapWnd.cpp), so replacing the module field is picked up on the next
-  click; we wrap it and force the flags right before the vanilla handler
-  reads them.
-
-  `notime` / `bp_notime` are file-local upvalues shared between each script's
-  update_settings() and its click handler, patched via debug.setupvalue
-  matched by name — survives local reordering; a renamed/removed local logs
-  once and no-ops (fast travel would advance time again, no crash).
-
-  Edge: if a host stops hosting and keeps playing solo without a reload, the
-  flags stay forced until the next update_settings call (benign, self-heals).
+  Wrap point is pda.property_box_clicked — the engine resolves it by name per
+  click, and it covers vanilla AND FFT (vanilla's own click handlers are
+  file-locals, unreachable directly). FFT's veto uses its on_try_fast_travel
+  seam and its arm wraps advance_trip_time (covers guide travel too); vanilla
+  needs a prop match here — prefix-based, so the longnames option and
+  unrelated PDA properties (treasure, warfare) can't misfire.
 ]]
 
 local _installed = false
 local _orig_property_box_clicked = nil
-local _warned = {}
+local _orig_advance = nil
+local _fft = false
 
--- Sets a file-local upvalue (matched by name) to true. Returns false if the
--- debug lib is unavailable or fn has no such upvalue.
-local function force_flag_true(fn, name)
-    if not (debug and debug.getupvalue and debug.setupvalue) then return false end
-    if type(fn) ~= "function" then return false end
-    local i = 1
-    while true do
-        local uv = debug.getupvalue(fn, i)
-        if uv == nil then break end
-        if uv == name then
-            debug.setupvalue(fn, i, true)
-            return true
-        end
-        i = i + 1
-    end
-    return false
+local TP_NO_DIR = 1.0e10  -- heading sentinel, mirrors xrr_patch_teleport
+local MOVE_EPS  = 0.5
+
+local REASON_FAST_TRAVEL = 1  -- XrrTimeAdvanceReason::XRR_TIME_ADV_FAST_TRAVEL
+
+local function in_session()
+    return XrrIsHosted() or XrrIsConnected()
 end
 
--- game_backpack_travel is the Quick Release System addon and may be absent.
-local FLAG_TARGETS = {
-    { mod = "game_fast_travel",     flag = "notime"    },
-    { mod = "game_backpack_travel", flag = "bp_notime" },
-}
-
-local function suppress_travel_time()
-    for _, t in ipairs(FLAG_TARGETS) do
-        local m = _G[t.mod]
-        if m and type(m.update_settings) == "function" then
-            if not force_flag_true(m.update_settings, t.flag) and not _warned[t.mod] then
-                _warned[t.mod] = true
-                log(string.format("[xrRazom] fast-travel: '%s' upvalue not found in %s.update_settings"
-                    .. " — time-advance not suppressed", t.flag, t.mod))
-            end
-        end
-    end
+-- Vanilla click match: ft props start with the fast-travel prefix under both
+-- longnames settings; bp is a fixed string.
+local function vanilla_travel_prop(prop)
+    if not prop or prop == "" then return false end
+    if prop == game.translate_string("bp_to") then return true end
+    local prefix = game.translate_string("st_pda_fast_travel_to") .. " "
+    return string.find(prop, prefix, 1, true) == 1
 end
 
+local function selected_prop(property_ui)
+    local ok, prop = pcall(function()
+        local item = property_ui:GetSelectedItem()
+        return item and item:GetTextItem():GetText()
+    end)
+    return ok and prop or nil
+end
+
+-- The arm is a C++ latch that only self-clears when the jump it is waiting for
+-- actually arrives, and SendScriptCallback runs its listeners unprotected — so
+-- an error raised by any of them would strand the latch and hijack this peer's
+-- next unrelated clock jump. Disarm has to survive the throw.
+local function call_armed(arm, fn, ...)
+    if not arm then return fn(...) end
+    XrrWorld():ArmTimeForward(REASON_FAST_TRAVEL)
+    local ok, r = pcall(fn, ...)
+    XrrWorld():DisarmTimeForward()
+    if not ok then
+        printf("[xrRazom] fast-travel: wrapped call raised: %s", tostring(r))
+        return
+    end
+    return r
+end
+
+-- Group-follow: if the click actually moved us within the level, broadcast so
+-- gathered teammates self-gate in via the wire origin. Recipients dedup, so
+-- the initiator's own echo is at worst a small jitter.
 local function property_box_clicked_wrapper(property_ui)
-    -- Only suppress when a real co-op relationship exists; solo keeps vanilla behaviour.
-    if XrrIsHosted and (XrrIsHosted() or (XrrIsConnected and XrrIsConnected())) then
-        suppress_travel_time()
+    if not (in_session() and db.actor) then
+        return _orig_property_box_clicked(property_ui)
     end
-    return _orig_property_box_clicked(property_ui)
+
+    local prop    = selected_prop(property_ui)
+    local vanilla = not _fft and vanilla_travel_prop(prop)
+
+    if vanilla and xrr_group_action.veto_if_ungathered() then return end
+
+    local pos0  = vector():set(db.actor:position())
+    local gvid0 = db.actor:game_vertex_id()
+    local lvl0  = level.name()
+
+    local r = call_armed(vanilla and XrrIsClient(),
+                         _orig_property_box_clicked, property_ui)
+
+    if db.actor and level.name() == lvl0
+        and db.actor:position():distance_to(pos0) > MOVE_EPS
+        and get_console_cmd(1, "xrr_sync_teleport") then
+        local d = db.actor:position()
+        if XrrIsHost() then
+            XrrNet():SendTeleportAll(d.x, d.y, d.z, TP_NO_DIR,
+                                     pos0.x, pos0.y, pos0.z, gvid0)
+        else
+            XrrNet():SendTeleportRequest(d.x, d.y, d.z, TP_NO_DIR,
+                                         pos0.x, pos0.y, pos0.z, gvid0)
+        end
+    end
+    return r
 end
 
--- Installed from xrr_callbacks.on_game_start; pda loads before us.
+-- FFT: abort pre-charge/pre-move via its own seam when ungathered.
+local function on_try_fast_travel(trip)
+    if not in_session() then return end
+    if xrr_group_action.veto_if_ungathered() then
+        trip.ret_value = false
+    end
+end
+
+-- FFT: single time chokepoint for ft/bp/guide travel.
+local function advance_trip_time_wrapper(tt, dist, mapchange, pause_survival)
+    return call_armed(in_session() and XrrIsClient(),
+                      _orig_advance, tt, dist, mapchange, pause_survival)
+end
+
+-- Installed from xrr_callbacks.on_game_start; pda + travel modules load first.
 function apply()
     if _installed then return end
     if not (pda and type(pda.property_box_clicked) == "function") then
         log("[xrRazom] fast-travel: pda.property_box_clicked missing — skipped")
         return
     end
+    _installed = true
+
+    local ft = game_fast_travel
+    _fft = ft and type(ft.advance_trip_time) == "function" or false
+    if _fft then
+        _orig_advance = ft.advance_trip_time
+        ft.advance_trip_time = advance_trip_time_wrapper
+        RegisterScriptCallback("on_try_fast_travel", on_try_fast_travel)
+    end
+
     _orig_property_box_clicked = pda.property_box_clicked
     pda.property_box_clicked = property_box_clicked_wrapper
-    _installed = true
-    log("[xrRazom] fast-travel: wrapped pda.property_box_clicked (co-op time-advance suppressed)")
+    log(string.format("[xrRazom] fast-travel: group travel armed (%s)",
+        _fft and "FFT" or "vanilla"))
 end

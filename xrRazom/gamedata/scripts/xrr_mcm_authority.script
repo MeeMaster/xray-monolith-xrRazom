@@ -110,21 +110,27 @@ local function walk(gr, prefix, out)
     end
 end
 
-local function push(path)
-    local ok, v = pcall(ui_mcm.get, path)
+-- Shared with xrr_travel_settings_authority: same three-way dispatch over the
+-- same C++ map, different getter and key space.
+function push_authored(getter, path, key)
+    local ok, v = pcall(getter, path)
     if not ok then return false end
     local net = XrrNet()
     local t = type(v)
     if t == "boolean" then
-        net:McmAuthoritySetBool(path, v)
+        net:McmAuthoritySetBool(key, v)
     elseif t == "number" then
-        net:McmAuthoritySetNumber(path, v)
+        net:McmAuthoritySetNumber(key, v)
     elseif t == "string" then
-        net:McmAuthoritySetString(path, v)
+        net:McmAuthoritySetString(key, v)
     else
         return false
     end
     return true
+end
+
+local function push(path)
+    return push_authored(ui_mcm.get, path, path)
 end
 
 -- Walk the TREE, not the stored section: a declared key the host has never

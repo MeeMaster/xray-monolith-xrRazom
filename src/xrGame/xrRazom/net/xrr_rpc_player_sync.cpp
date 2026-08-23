@@ -1067,11 +1067,16 @@ static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection se
     if (!mgr || !g_pGameLevel) return;
 
     // The avatar plays the motion as its native one-shot torso/full-body
-    // overlay — clips the actor OMF set lacks are silently skipped (sound
+    // overlay — clips the actor OMF set lacks are skipped with a log line (sound
     // still plays below).
     CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(
         resolve_dummy_object(mgr, sender_netid, "PEER_ANIM"));
-    if (!avatar || !avatar->g_Alive()) return;
+    if (!avatar || !avatar->g_Alive())
+    {
+        Msg("![xrRazom][peer-anim] recv '%.*s' from %llu dropped - avatar %s",
+            (int)motion.len, motion.ptr, sender_netid, avatar ? "dead" : "missing");
+        return;
+    }
 
     char motion_buf[128];
     xrr_copy_strview(motion_buf, motion);

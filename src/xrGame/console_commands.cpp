@@ -1995,6 +1995,8 @@ public:
 			return;
 		}
 
+		if (xrr_device_time_factor_blocked(time_factor))  // xrRazom: no slow-mo in co-op
+			return;
 		Device.time_factor(time_factor);
 	}
 
@@ -2014,6 +2016,8 @@ public:
 	{
 		float time_factor = (float)atof(args);
 		clamp(time_factor, EPS, 1000.f);
+		if (xrr_device_time_factor_blocked(time_factor))  // xrRazom: no slow-mo in co-op
+			return;
 		Device.time_factor(time_factor);
 		if (!Core.ParamsData.test(ECoreParams::sound_constant_speed))
 			psSpeedOfSound = time_factor;
@@ -2802,7 +2806,7 @@ void CCC_RegisterCommands()
 	// of the player-facing options below. See xrRazom/player/xrr_player_sync.h.
 	CMD4(CCC_Integer, "xrr_player_sync_ms", &g_xrr_player_sync_ms, 20, 150);
 
-	// xrRazom: the 16 player-facing settings, edited through Options → xrRazom
+	// xrRazom: the 17 player-facing settings, edited through Options → xrRazom
 	// (modxml_xrr_options.script) and persisted in user.ltx. Defaults live in the
 	// variable initialisers — see xrRazom/core/xrr_settings.h. Bools are masks,
 	// not integers: the options page sends "on"/"off".
@@ -2815,6 +2819,7 @@ void CCC_RegisterCommands()
 	CMD3(CCC_XrrMask, "xrr_allow_peer_save_load", &g_xrr_flags, XRR_SET_ALLOW_PEER_SAVE_LOAD);
 	CMD3(CCC_XrrMask, "xrr_sync_teleport", &g_xrr_flags, XRR_SET_SYNC_TELEPORT);
 	CMD4(CCC_Integer, "xrr_teleport_radius", &g_xrr_teleport_radius, 0, 200);
+	CMD4(CCC_Integer, "xrr_gather_radius", &g_xrr_gather_radius, 5, 250);
 	CMD4(CCC_Integer, "xrr_tag_duration", &g_xrr_tag_duration, 5, 300);
 	CMD3(CCC_XrrMask, "xrr_show_marks", &g_xrr_flags, XRR_SET_SHOW_MARKS);
 	CMD3(CCC_XrrMask, "xrr_show_names", &g_xrr_flags, XRR_SET_SHOW_NAMES);

@@ -124,6 +124,7 @@ public:
     void rpc_interact(u16 obj_id, u8 type, bool state);
     void rpc_use_intent(pcstr verb, u16 obj_id, u8 state, pcstr args);
     void rpc_door_state(u16 obj_id, pcstr section);
+    void rpc_radio_channel_state(u8 channel, u8 kind, pcstr name);
     void rpc_get_task(pcstr task, u32 giver_id, u16 stage, u32 target_id,
                       pcstr title, pcstr descr);
     void rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id);
@@ -903,6 +904,10 @@ public:
     // (SLEEP_BEGIN). Self-gating.
     void    rpc_sleep_request(u8 hours);
     void    rpc_sleep_begin(u8 hours);
+
+    // Peer → host: forward a peer action's time cost to the shared clock
+    // (TIME_ADVANCE_REQUEST, reason = XrrTimeAdvanceReason). Self-gating.
+    void    rpc_time_advance_request(u16 minutes, u8 reason);
 
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.

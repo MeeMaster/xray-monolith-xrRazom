@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -189,6 +190,19 @@ static void handle_door_state(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPlayerOpenDoorSection", 2);
 }
 
+static void handle_radio_channel_state(lua_State* L, XrrReader& rd)
+{
+    u8         channel = rd.r_u8();
+    u8         kind    = rd.r_u8();
+    XrrStrView name    = rd.r_str();
+    if (!rd.good()) return;
+
+    lua_pushnumber(L, channel);
+    lua_pushnumber(L, kind);
+    lua_pushlstring(L, name.ptr, name.len);
+    xrr_lua_call_safe(L, "OnRadioChannelState", 3);
+}
+
 static void handle_sound(lua_State* L, XrrReader& rd)
 {
     XrrStrView name  = rd.r_str();
@@ -246,7 +260,10 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
         s64 delta_sec = static_cast<s64>(host_time_ms - local_time_ms) / 1000;
         lua_pushnumber(L, static_cast<lua_Number>(delta_sec));
         lua_pushnumber(L, host_tf);
-        xrr_lua_call_safe(L, "OnTimeChanged", 2);
+        {
+            XrrTimeSyncApplyGuard guard;  // lets OnTimeChanged's jump pass the chokepoint
+            xrr_lua_call_safe(L, "OnTimeChanged", 2);
+        }
 
         // On join the clock just fast-forwarded by the host's elapsed playtime.
         // Rebaseline the local actor's condition clock so the next condition tick
@@ -263,6 +280,29 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
     {
         xrr_lua_call_safe(L, "OnTimeChanged", 0);
     }
+}
+
+// Apply + debounce + broadcast live in xrr_time_authority.cpp; the Lua call
+// sets the time_forwarded latches and lets per-reason patches react
+// (e.g. xrr_patch_wait's party-wide fade).
+static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
+{
+    const u16 minutes = rd.r_u16();
+    const u8  reason  = rd.r_u8();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host())
+    {
+        Msg("![xrRazom][time] TIME_ADVANCE_REQUEST reached a peer — dropped");
+        return;
+    }
+    if (!xrr_time_advance_host_apply(u32(sender), minutes, reason))
+        return;
+
+    lua_pushinteger(L, minutes);
+    lua_pushinteger(L, reason);
+    xrr_lua_call_safe(L, "OnTimeAdvanced", 2);
 }
 
 static void handle_weather_sync(lua_State* L, XrrReader& rd)
@@ -490,9 +530,11 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         return true;
     case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
+    case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
     case XrrMsgType::EMISSION:          handle_emission(L, rd); return true;
     case XrrMsgType::DESPAWN_REQUEST:   handle_despawn_request(L, rd); return true;
     case XrrMsgType::TIME_SYNC:         handle_time_sync(L, rd); return true;
+    case XrrMsgType::TIME_ADVANCE_REQUEST: handle_time_advance_request(L, rd, sender); return true;
     case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
