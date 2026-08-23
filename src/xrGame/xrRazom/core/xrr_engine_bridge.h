@@ -1362,3 +1362,42 @@ void xrr_wounded_render_destroy();
 // other template, so vanilla behavior is byte-for-byte identical.
 LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
 
+// ── Time authority (net/xrr_time_authority.cpp) ─────────────────────────────
+// change_game_time is the one funnel every Lua clock jump goes through; the
+// hooks below make it the chokepoint: host owns the clock, peer jumps no-op.
+
+// RAII: lets the peer's one authorized apply (handle_time_sync → Lua
+// OnTimeChanged) through the chokepoint. Save/restore, nesting-safe.
+class XrrTimeSyncApplyGuard
+{
+public:
+    XrrTimeSyncApplyGuard();
+    ~XrrTimeSyncApplyGuard();
+private:
+    bool m_prev;
+};
+
+// Before the vanilla apply: true (block) on a connected peer (a peer ahead
+// of the host can never be pulled back) and, while suppress is armed, on the
+// host too. Never blocks solo or the peer's guarded apply.
+bool xrr_time_advance_blocked(u32 days, u32 hours, u32 mins);
+
+// Scoped suppress: Lua arms around a travel call — fast travel is time-free
+// in co-op, both roles. Solo unaffected (session-gated). Disarm after the
+// call so a vetoed travel leaves nothing armed. Wins over forward below.
+void xrr_time_suppress_arm();
+void xrr_time_suppress_disarm();
+
+// Scoped forwarding (extension seam, no current consumer): while armed, a
+// peer's next blocked jump is sent to the host as TIME_ADVANCE_REQUEST with
+// this reason instead of dropped. Disarm after the call.
+void xrr_time_advance_arm(u8 reason);
+void xrr_time_advance_disarm();
+
+// After the vanilla apply: host with peers broadcasts TIME_SYNC.
+void xrr_on_engine_time_advanced();
+
+// Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
+// True when applied (caller then fires the Lua OnTimeAdvanced latches).
+bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason);
+

@@ -2076,6 +2076,16 @@ void XrrNetManager::rpc_sleep_begin(u8 hours)
     send_rpc_all(XrrMsgType::SLEEP_BEGIN, w.buf);
 }
 
+void XrrNetManager::rpc_time_advance_request(u8 hours, u8 mins, u8 reason)
+{
+    if (is_host()) return;   // peer-only request to the host authority
+    XrrWriter w;
+    w.w_u8(hours);
+    w.w_u8(mins);
+    w.w_u8(reason);
+    send_to_host_reliable(XrrMsgType::TIME_ADVANCE_REQUEST, w.buf);
+}
+
 void XrrNetManager::rpc_peer_screen_msg(u64 target_netid, u8 kind, pcstr arg)
 {
     if (!is_host()) return;

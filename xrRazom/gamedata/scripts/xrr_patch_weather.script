@@ -314,9 +314,10 @@ local function apply_host()
         end
     end
 
+    -- TIME_SYNC broadcasts from the engine chokepoint at the clock jump
+    -- (fade start); only the forced weather reselect remains ours.
     ui_sleep_dialog.dream_callback2 = function()
         _orig_dream2()
-        XrrWorld():SendTimeChanged()
         XrrWorld():SendWeatherChanged(true)
         return true
     end
@@ -559,6 +560,15 @@ function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s)
     OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
 end
 
+-- Host-side, after a peer's TIME_ADVANCE_REQUEST applied in C++: without
+-- time_forwarded an overdue emission fires the moment the clock jumps.
+function OnTimeAdvanced(hours, mins)
+    surge_manager.get_surge_manager().time_forwarded = true
+    if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
+        psi_storm_manager.get_psi_storm_manager().time_forwarded = true
+    end
+end
+
 -- Host-side handler: a peer asked to sleep. Proximity was already validated by
 -- the requester, so broadcast SLEEP_BEGIN so all peers fade, then run the
 -- host's local sleep chain.
@@ -613,6 +623,7 @@ _G.OnTimeChanged        = OnTimeChanged
 _G.OnWeatherChanged     = OnWeatherChanged
 _G.OnEmissionPsy        = OnEmissionPsy
 _G.OnEmissionPsyTarget  = OnEmissionPsyTarget
+_G.OnTimeAdvanced       = OnTimeAdvanced
 _G.OnPeerSleepRequest   = OnPeerSleepRequest
 _G.OnSleepBegin         = OnSleepBegin
 _G.xrr_collect_emission_state = xrr_collect_emission_state  -- read by C++ XrrJoinSync::emission

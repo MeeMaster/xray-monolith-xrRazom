@@ -13,10 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 84;   // 84: RADIO_CHANNEL_STATE — host
-                                                 // broadcasts the Zone FM channel
-                                                 // clock so peers hear the same
-                                                 // station
+static constexpr u8 XRR_PROTOCOL_VERSION = 85;   // 85: time authority — peer-local
+                                                 // clock jumps no-op'd at the engine
+                                                 // chokepoint, TIME_ADVANCE_REQUEST
+                                                 // forwards opted-in costs to the host
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

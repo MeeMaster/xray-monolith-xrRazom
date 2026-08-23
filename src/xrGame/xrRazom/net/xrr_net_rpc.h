@@ -1307,6 +1307,21 @@ enum class XrrMsgType : u8
     //   Payload: u8 channel (1-based), u8 kind (0 = track, 1 = ident/session),
     //            str name (file stem, no extension).
     RADIO_CHANNEL_STATE   = 0xB8,
+
+    // --- Time authority ---
+    // TIME_ADVANCE_REQUEST — peer → host, reliable. Forward a peer action's
+    //   time cost to the shared clock (the change_game_time chokepoint no-ops
+    //   peer-local jumps); host validates + debounces, TIME_SYNC carries the
+    //   result back. Belongs with SLEEP_REQUEST (0x79) but lives at the tail.
+    //   Payload: u8 hours, u8 mins, u8 reason (XrrTimeAdvanceReason).
+    TIME_ADVANCE_REQUEST  = 0xB9,
+};
+
+// Reason byte for TIME_ADVANCE_REQUEST — debounce key + log tag.
+enum XrrTimeAdvanceReason : u8
+{
+    XRR_TIME_ADV_FAST_TRAVEL = 0x01,
+    XRR_TIME_ADV_WAIT_ITEM   = 0x02,  // Wait.script books (GAMMA) — xrr_patch_wait
 };
 
 // Sub-action byte for PEER_PSTOR.
