@@ -1313,7 +1313,7 @@ enum class XrrMsgType : u8
     //   time cost to the shared clock (the change_game_time chokepoint no-ops
     //   peer-local jumps); host validates + debounces, TIME_SYNC carries the
     //   result back. Belongs with SLEEP_REQUEST (0x79) but lives at the tail.
-    //   Payload: u8 hours, u8 mins, u8 reason (XrrTimeAdvanceReason).
+    //   Payload: u16 minutes, u8 reason (XrrTimeAdvanceReason).
     TIME_ADVANCE_REQUEST  = 0xB9,
 };
 
@@ -1323,6 +1323,11 @@ enum XrrTimeAdvanceReason : u8
     XRR_TIME_ADV_FAST_TRAVEL = 0x01,
     XRR_TIME_ADV_WAIT_ITEM   = 0x02,  // Wait.script books (GAMMA) — xrr_patch_wait
 };
+
+// Sanity bound on a forwarded advance, checked on both ends. Generous on
+// purpose: a travel mod's own coefficients decide the real cost, so this only
+// has to catch a garbage caller, never a legitimately long trip.
+constexpr u16 XRR_TIME_ADV_MAX_MIN = 43200;   // 30 days
 
 // Sub-action byte for PEER_PSTOR.
 enum XrrPeerPstorSub : u8

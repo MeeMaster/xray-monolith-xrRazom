@@ -1377,20 +1377,15 @@ private:
     bool m_prev;
 };
 
-// Before the vanilla apply: true (block) on a connected peer (a peer ahead
-// of the host can never be pulled back) and, while suppress is armed, on the
-// host too. Never blocks solo or the peer's guarded apply.
+// Before the vanilla apply: true (block) on a connected peer — a peer ahead
+// of the host can never be pulled back. Never blocks solo, the host, or the
+// peer's guarded apply.
 bool xrr_time_advance_blocked(u32 days, u32 hours, u32 mins);
 
-// Scoped suppress: Lua arms around a travel call — fast travel is time-free
-// in co-op, both roles. Solo unaffected (session-gated). Disarm after the
-// call so a vetoed travel leaves nothing armed. Wins over forward below.
-void xrr_time_suppress_arm();
-void xrr_time_suppress_disarm();
-
-// Scoped forwarding (extension seam, no current consumer): while armed, a
-// peer's next blocked jump is sent to the host as TIME_ADVANCE_REQUEST with
-// this reason instead of dropped. Disarm after the call.
+// Scoped forwarding: while armed, a peer's next blocked jump is sent to the
+// host as TIME_ADVANCE_REQUEST with this reason instead of dropped. Armed by
+// xrr_patch_fasttravel and xrr_patch_wait around the call that costs time.
+// Inert on host/solo. Always disarm after the call.
 void xrr_time_advance_arm(u8 reason);
 void xrr_time_advance_disarm();
 
@@ -1399,7 +1394,11 @@ void xrr_on_engine_time_advanced();
 
 // Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).
-bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason);
+bool xrr_time_advance_host_apply(u32 sender_conn, u16 minutes, u8 reason);
+
+// Session teardown: the arm latch and the debounce ledger must not survive
+// into the next session (DLL statics outlive the script VM).
+void xrr_time_authority_reset();
 
 // The clock's rate is host-owned like the clock itself: set_time_factor is
 // chokepointed the same way as change_game_time (surge/psi tf swings replicate

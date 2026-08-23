@@ -287,9 +287,8 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
 // (e.g. xrr_patch_wait's party-wide fade).
 static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8 hours  = rd.r_u8();
-    const u8 mins   = rd.r_u8();
-    const u8 reason = rd.r_u8();
+    const u16 minutes = rd.r_u16();
+    const u8  reason  = rd.r_u8();
     if (!rd.good()) return;
 
     auto* mgr = XrrNetManager::get();
@@ -298,13 +297,12 @@ static void handle_time_advance_request(lua_State* L, XrrReader& rd, HSteamNetCo
         Msg("![xrRazom][time] TIME_ADVANCE_REQUEST reached a peer — dropped");
         return;
     }
-    if (!xrr_time_advance_host_apply(u32(sender), hours, mins, reason))
+    if (!xrr_time_advance_host_apply(u32(sender), minutes, reason))
         return;
 
-    lua_pushinteger(L, hours);
-    lua_pushinteger(L, mins);
+    lua_pushinteger(L, minutes);
     lua_pushinteger(L, reason);
-    xrr_lua_call_safe(L, "OnTimeAdvanced", 3);
+    xrr_lua_call_safe(L, "OnTimeAdvanced", 2);
 }
 
 static void handle_weather_sync(lua_State* L, XrrReader& rd)

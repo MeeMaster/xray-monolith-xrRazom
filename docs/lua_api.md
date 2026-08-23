@@ -529,7 +529,6 @@ reward.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendTimeChanged()` | — | Re-push game time. |
 | `SendWeatherChanged(changed)` | `bool` | Re-push weather state. |
 | `SendEmissionPsy(is_psy, active, y, mo, d, h, mi, s)` | `bool, bool, 6×number` | Emission / psi-storm state plus the timestamp it started. |
 | `SendAnomalyZonesSync()` | — | Broadcast the full anomaly-zone set. |
@@ -583,9 +582,9 @@ host's authoritative result states the outcome as fact.
 | --- | --- | --- |
 | `SendSleepRequest(hours)` | `number(u8)` | Peer → host. Gated on the party being within ~5 m. |
 | `BroadcastSleepBegin(hours)` | `number(u8)` | Host → party: the time skip is happening now. |
-| `SendTimeAdvanceRequest(hours, mins, reason)` | `number(u8) ×3` | Peer → host: forward a peer action's time cost to the shared clock (the engine chokepoint no-ops peer-local jumps). `reason` = `XrrTimeAdvanceReason`; host validates, debounces, applies, broadcasts. |
-| `ArmTimeSuppress()` / `DisarmTimeSuppress()` | — | Wrap a travel call: the chokepoint drops the clock jump on both roles while armed (travel is time-free in co-op). Session-gated — inert solo. Always disarm after the call. Wins over ArmTimeForward. |
-| `ArmTimeForward(reason)` / `DisarmTimeForward()` | `number(u8)` / — | Wrap a call whose time cost should advance the shared clock: a peer's blocked jump is forwarded as TIME_ADVANCE_REQUEST with `reason` instead of dropped. Inert on host/solo. Always disarm after the call. |
+| `ArmTimeForward(reason)` / `DisarmTimeForward()` | `number(u8)` / — | Wrap a call whose time cost should advance the shared clock: a peer's blocked jump is forwarded as TIME_ADVANCE_REQUEST with `reason` instead of dropped. Inert on host/solo. Disarm from a path the wrapped call cannot skip — the latch survives a throw. |
+
+The host fires the `xrr_on_time_advanced` script callback — args `(minutes, reason)` — once per applied TIME_ADVANCE_REQUEST, after its own emission latches. A patch that owes the party something for its reason registers there rather than being called by name.
 
 ### Mutant corpse loot
 

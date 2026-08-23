@@ -3,7 +3,8 @@
   Разом нас багато. (Together we are many.)
 
   Group-action gate: actions that move the party or the shared clock (fast
-  travel, book time-skips) require everyone gathered first.
+  travel, book time-skips, sleep) require everyone gathered first. Sleep keeps
+  its own tighter radius and tip; everything else takes the session setting.
 ]]
 
 -- Session-consistent radius: a connected peer reads the value the host pushed
@@ -11,8 +12,10 @@
 -- host and solo read the local console variable.
 local OVERLAY_KEY = "options/xrrazom/xrr_session/gather_radius"
 
+-- Also the options page's curr functor, which renders from the main menu —
+-- where xrr_core may not have loaded its predicates yet.
 function gather_radius()
-    if XrrIsConnected() then
+    if XrrIsConnected and XrrIsConnected() then
         local net = XrrNet()
         if net and net:McmOverlayTag(OVERLAY_KEY) >= 0 then
             return net:McmOverlayNumber(OVERLAY_KEY)
@@ -22,14 +25,16 @@ function gather_radius()
 end
 
 -- True = blocked (tip shown). Works on both roles: each machine measures its
--- own actor against every avatar proxy it can see.
-function veto_if_ungathered(radius)
+-- own actor against every avatar proxy it can see. Travel and book skips take
+-- the session radius and tip; sleep passes its own tighter pair, so every
+-- group action gates through this one check.
+function veto_if_ungathered(radius, msg_key)
     if not (XrrIsHosted() or XrrIsConnected()) then return false end
     local r = radius or gather_radius()
     if not XrrPlayers():AnyPeerBeyond(r) then return false end
     if db.actor then
         news_manager.send_tip(db.actor,
-            string.format(game.translate_string("st_xrr_travel_peers_far"),
+            string.format(game.translate_string(msg_key or "st_xrr_travel_peers_far"),
                           math.floor(r + 0.5)), nil, nil, 4000)
     end
     return true

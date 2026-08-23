@@ -9,8 +9,8 @@
   The reader's fade (Wait's fade_nine_sec.ppe) is mirrored party-wide over
   WORLD_EFFECTOR so nobody experiences a raw clock jump: a host reader
   broadcasts it directly, a peer reader's fade rides the host's
-  OnTimeAdvanced reaction (on_forwarded_advance) — one fade per player,
-  all from the same broadcast.
+  xrr_on_time_advanced callback — one fade per player, all from the same
+  broadcast.
   GAMMA-only: no-op when the mod is absent. Module global is lowercase
   `wait` (the FS lowercases script stems).
 ]]
@@ -70,9 +70,9 @@ local function wrapped_wait(obj)
     return _orig_wait(obj)
 end
 
--- Host, called from OnTimeAdvanced (xrr_patch_weather): a peer's forwarded
--- wait skip just applied — fade the host and broadcast to every peer.
-function on_forwarded_advance(reason)
+-- Host: a peer's forwarded wait skip just applied — fade the host and
+-- broadcast to every peer.
+local function on_time_advanced(minutes, reason)
     if reason ~= REASON_WAIT_ITEM then return end
     if db.actor then
         level.add_pp_effector(FADE_PPE, FADE_ID, false)
@@ -90,5 +90,6 @@ function apply()
     if _orig_wait then return end
     _orig_wait = w.wait
     w.wait = wrapped_wait
+    RegisterScriptCallback("xrr_on_time_advanced", on_time_advanced)
     log("[xrRazom] wait: wrapped wait.wait (gather veto + peer time-forward + party fade)")
 end

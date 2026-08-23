@@ -345,10 +345,8 @@ local function apply_host()
             _orig_sleep_btn(self)
             return
         end
-        if XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+        if xrr_group_action.veto_if_ungathered(SLEEP_RADIUS, "st_xrr_sleep_peers_far") then
             printf("[xrRazom][Sleep] HOST blocked: peer beyond %sm", SLEEP_RADIUS)
-            news_manager.send_tip(db.actor,
-                game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
             return
         end
         local hours = self.time_track:GetIValue()
@@ -463,10 +461,8 @@ local function apply_peer()
             _orig_sleep_btn(self)
             return
         end
-        if XrrPlayers():AnyPeerBeyond(SLEEP_RADIUS) then
+        if xrr_group_action.veto_if_ungathered(SLEEP_RADIUS, "st_xrr_sleep_peers_far") then
             printf("[xrRazom][Sleep] PEER blocked: peer beyond %sm", SLEEP_RADIUS)
-            news_manager.send_tip(db.actor,
-                game.translate_string("st_xrr_sleep_peers_far"), nil, nil, 4000)
             return
         end
         local hours = self.time_track:GetIValue()
@@ -560,17 +556,19 @@ function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s)
     OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
 end
 
+-- Host-only: fires once per applied TIME_ADVANCE_REQUEST, args (minutes, reason).
+AddScriptCallback("xrr_on_time_advanced")
+
 -- Host-side, after a peer's TIME_ADVANCE_REQUEST applied in C++: without
--- time_forwarded an overdue emission fires the moment the clock jumps.
--- Per-reason patches react here (wait books fade the party).
-function OnTimeAdvanced(hours, mins, reason)
+-- time_forwarded an overdue emission fires the moment the clock jumps. The
+-- emission latches are this file's business; whatever else a given reason owes
+-- the party is its own patch's, so it self-registers rather than being named here.
+function OnTimeAdvanced(minutes, reason)
     surge_manager.get_surge_manager().time_forwarded = true
     if psi_storm_manager and psi_storm_manager.get_psi_storm_manager then
         psi_storm_manager.get_psi_storm_manager().time_forwarded = true
     end
-    if xrr_patch_wait and xrr_patch_wait.on_forwarded_advance then
-        xrr_patch_wait.on_forwarded_advance(reason)
-    end
+    SendScriptCallback("xrr_on_time_advanced", minutes, reason)
 end
 
 -- Host-side handler: a peer asked to sleep. Proximity was already validated by

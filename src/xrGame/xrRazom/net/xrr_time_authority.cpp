@@ -14,21 +14,31 @@
 #include "../../xrEngine/IGame_Persistent.h"
 #include "../../xrEngine/Environment.h"
 
+#include <unordered_map>
+
 namespace
 {
     bool s_time_sync_apply = false;   // peer's authorized apply in progress
-    bool s_suppress        = false;   // travel wrap armed: drop the jump, both roles
     u8   s_armed_reason    = 0;       // 0 = disarmed; else forward the next blocked jump
 
     u32 s_next_block_log_ms = 0;
     u32 s_next_tf_block_log_ms = 0;   // separate: jump + tf blocks overlap during a surge
     constexpr u32 BLOCK_LOG_THROTTLE_MS = 5000;
 
-    // Last accepted (conn, reason) — a double-fired mod hook can't stack jumps.
+    // A double-fired mod hook repeats a request verbatim; two real actions
+    // differ (travel mods randomise the minutes). Per connection, so one peer's
+    // advance can never swallow another's.
     constexpr u32 ADVANCE_DEBOUNCE_MS = 4000;
-    u32 s_last_adv_conn   = 0;
-    u8  s_last_adv_reason = 0;
-    u32 s_last_adv_ms     = 0;
+    struct LastAdvance { u8 reason; u16 minutes; u32 at_ms; };
+    std::unordered_map<u32, LastAdvance> s_last_advance;
+}
+
+void xrr_time_authority_reset()
+{
+    s_armed_reason = 0;
+    s_last_advance.clear();
+    s_next_block_log_ms = 0;
+    s_next_tf_block_log_ms = 0;
 }
 
 XrrTimeSyncApplyGuard::XrrTimeSyncApplyGuard() : m_prev(s_time_sync_apply)
@@ -41,9 +51,6 @@ XrrTimeSyncApplyGuard::~XrrTimeSyncApplyGuard()
     s_time_sync_apply = m_prev;
 }
 
-void xrr_time_suppress_arm()    { s_suppress = true; }
-void xrr_time_suppress_disarm() { s_suppress = false; }
-
 void xrr_time_advance_arm(u8 reason)  { s_armed_reason = reason; }
 void xrr_time_advance_disarm()        { s_armed_reason = 0; }
 
@@ -52,28 +59,28 @@ bool xrr_time_advance_blocked(u32 days, u32 hours, u32 mins)
     if (s_time_sync_apply)
         return false;
 
-    if (s_suppress && xrr_session_active())
-    {
-        Msg("[xrRazom][time] suppressed travel jump (d=%u h=%u m=%u) — travel is time-free in co-op",
-            days, hours, mins);
-        return true;
-    }
-
     if (!xrr_is_peer_session())
         return false;
 
     if (s_armed_reason)
     {
-        // Forward exactly what the caller computed (post-validation,
-        // post-random), clamped to the host's h<=24 cap.
-        u32 total_min = days * 1440 + hours * 60 + mins;
-        u8  h = (total_min >= 24 * 60) ? 24 : u8(total_min / 60);
-        u8  m = (h == 24) ? 0 : u8(total_min % 60);
-        Msg("[xrRazom][time] forwarding blocked jump +%u:%02u to host (reason=%u)",
-            h, m, s_armed_reason);
-        if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->rpc_time_advance_request(h, m, s_armed_reason);
+        // Forward the caller's total verbatim (post-validation, post-random):
+        // the host applies the same number, so an action costs the party the
+        // same whoever starts it. Out-of-range means a garbage caller, not a
+        // long trip — drop it loudly rather than credit a wrong number.
+        const u32 total_min = days * 1440 + hours * 60 + mins;
+        const u8  reason    = s_armed_reason;
         s_armed_reason = 0;
+        if (!total_min || total_min > XRR_TIME_ADV_MAX_MIN)
+        {
+            Msg("![xrRazom][time] blocked jump +%u min out of range — not forwarded (reason=%u)",
+                total_min, reason);
+            return true;
+        }
+        Msg("[xrRazom][time] forwarding blocked jump +%u min to host (reason=%u)",
+            total_min, reason);
+        if (XrrNetManager* mgr = XrrNetManager::get())
+            mgr->rpc_time_advance_request(u16(total_min), reason);
         return true;
     }
 
@@ -133,21 +140,17 @@ bool xrr_device_time_factor_blocked(float requested)
     return true;
 }
 
-bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason)
+bool xrr_time_advance_host_apply(u32 sender_conn, u16 minutes, u8 reason)
 {
     if (!xrr_is_host())
         return false;
     const bool known_reason =
         reason == XRR_TIME_ADV_FAST_TRAVEL || reason == XRR_TIME_ADV_WAIT_ITEM;
-    if (hours > 24 || mins > 59 || !known_reason)
+    if (!minutes || minutes > XRR_TIME_ADV_MAX_MIN || !known_reason)
     {
-        Msg("![xrRazom][time] TIME_ADVANCE_REQUEST rejected: h=%u m=%u reason=%u",
-            hours, mins, reason);
+        Msg("![xrRazom][time] TIME_ADVANCE_REQUEST rejected: min=%u reason=%u", minutes, reason);
         return false;
     }
-    const u32 seconds = u32(hours) * 3600 + u32(mins) * 60;
-    if (!seconds)
-        return false;
     if (!g_pGameLevel || !ai().get_alife())
         return false;
     game_sv_Single* sv = smart_cast<game_sv_Single*>(Level().Server->game);
@@ -155,21 +158,21 @@ bool xrr_time_advance_host_apply(u32 sender_conn, u8 hours, u8 mins, u8 reason)
         return false;
 
     const u32 now = Device.dwTimeGlobal;
-    if (s_last_adv_conn == sender_conn && s_last_adv_reason == reason &&
-        now - s_last_adv_ms < ADVANCE_DEBOUNCE_MS)
+    LastAdvance& last = s_last_advance[sender_conn];
+    if (last.at_ms && last.reason == reason && last.minutes == minutes &&
+        now - last.at_ms < ADVANCE_DEBOUNCE_MS)
     {
-        Msg("[xrRazom][time] TIME_ADVANCE_REQUEST debounced (conn=%u reason=%u)",
-            sender_conn, reason);
+        Msg("[xrRazom][time] TIME_ADVANCE_REQUEST debounced (conn=%u reason=%u min=%u)",
+            sender_conn, reason, minutes);
         return false;
     }
-    s_last_adv_conn   = sender_conn;
-    s_last_adv_reason = reason;
-    s_last_adv_ms     = now;
+    last = { reason, minutes, now };
 
     // Same jump vanilla change_game_time performs (level_script.cpp).
+    const u32 seconds = u32(minutes) * 60;
     g_pGamePersistent->Environment().ChangeGameTime(float(seconds));
-    sv->alife().time_manager().change_game_time(seconds * 1000);
-    Msg("[xrRazom][time] peer time advance applied +%u:%02u (reason=%u)", hours, mins, reason);
+    sv->alife().time_manager().change_game_time(u64(seconds) * 1000);
+    Msg("[xrRazom][time] peer time advance applied +%u min (reason=%u)", minutes, reason);
 
     xrr_on_engine_time_advanced();
     return true;

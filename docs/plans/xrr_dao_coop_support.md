@@ -475,8 +475,7 @@ In-game, GAMMA host + peer. Static first: `luajit -e "assert(loadfile(...))"` pe
    `queued (offline)` storm).
 
 Impl-time verifications (cheap reads, before coding the dependent piece): peer-side firing of
-`actor_on_interaction("anomalies", …)`; whether a host-side `change_game_time` auto-broadcasts
-or the verb handler must call `XrrWorld():SendTimeChanged()`; the exact host-side pickup
+`actor_on_interaction("anomalies", …)`; the exact host-side pickup
 completion site for §5b; the use-intent sender API on the peer.
 
 **Turn on `settings.debug_mode` in DAO's MCM for any of these runs** — its `printf` is gated on

@@ -34,6 +34,13 @@ local function curr_num(cmd)
     return tonumber(get_console_cmd(0, cmd))
 end
 
+-- The panel is locked on a peer because the host owns the value — so it has to
+-- show the host's, not the local console's leftover from solo play. Same source
+-- the veto reads (xrr_group_action.gather_radius).
+local function curr_gather_radius()
+    return xrr_group_action.gather_radius()
+end
+
 local function slide(page_id)
     return { id = "slide_" .. page_id, type = "slide",
              link = "ui_options_slider_other", text = "ui_mm_menu_" .. page_id,
@@ -82,7 +89,7 @@ local function build_page()
                 ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
                            curr = { curr_num, "xrr_teleport_radius" } },
                 ob.track { id = "gather_radius", cmd = "xrr_gather_radius", step = 5,
-                           curr = { curr_num, "xrr_gather_radius" } },
+                           curr = { curr_gather_radius } },
             }, },
         }
     }

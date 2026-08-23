@@ -906,7 +906,7 @@ public:
 
     // Peer → host: forward a peer action's time cost to the shared clock
     // (TIME_ADVANCE_REQUEST, reason = XrrTimeAdvanceReason). Self-gating.
-    void    rpc_time_advance_request(u8 hours, u8 mins, u8 reason);
+    void    rpc_time_advance_request(u16 minutes, u8 reason);
 
     // Peer → host: faction/loadout selection from the new-game menu (PEER_CHARACTER_SELECT).
     // items carry only section + count; the host builds the authoritative PeerPlayerData.

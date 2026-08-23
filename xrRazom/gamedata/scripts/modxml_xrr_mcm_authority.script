@@ -53,9 +53,14 @@ local function install()
 
     -- MCM keys sit in the map bare; ui_options keys under an "options/"
     -- prefix (no MCM addon claims that literal prefix, so no collision).
+    -- The options branch tests the session before building its key: unlike the
+    -- mcm section, it is on the path of every axr_option read in the game, and
+    -- host/solo would allocate that string only to throw it away.
     local function overlay_key(s, k)
         if s == "mcm" then return k end
-        if s == "options" then return "options/" .. k end
+        if s == "options" and XrrNet and XrrNet():IsConnected() then
+            return "options/" .. k
+        end
         return nil
     end
 
