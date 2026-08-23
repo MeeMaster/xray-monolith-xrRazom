@@ -81,6 +81,8 @@ local function build_page()
                 chk("sync_teleport",        "xrr_sync_teleport"),
                 ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
                            curr = { curr_num, "xrr_teleport_radius" } },
+                ob.track { id = "gather_radius", cmd = "xrr_gather_radius", step = 5,
+                           curr = { curr_num, "xrr_gather_radius" } },
             }, },
         }
     }

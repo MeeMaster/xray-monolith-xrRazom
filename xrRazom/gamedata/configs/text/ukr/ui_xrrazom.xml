@@ -49,7 +49,7 @@
 		<text>Усі гравці мають бути в межах 4 метрів, щоб лягти спати.</text>
 	</string>
 	<string id="st_xrr_travel_peers_far">
-		<text>Усі гравці мають бути в межах 10 метрів, щоб вирушити в дорогу.</text>
+		<text>Усі гравці мають бути в межах %s метрів, щоб вирушити в дорогу.</text>
 	</string>
 	<string id="ui_xrr_travel_host_owned">
 		<text>Налаштування швидкого переміщення — правила сесії, їх задає хост.</text>
@@ -226,6 +226,12 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Напарники в межах цієї відстані від вас (коли ви запускаєте телепорт) телепортуються разом із вами. 0 = усі на вашій локації. Враховується налаштування ініціатора.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
+		<text>Радіус збору загону (м)</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius_desc">
+		<text>Швидке переміщення та книги, що прискорюють час, вимагають, щоб усі гравці були в межах цієї відстані від того, хто їх запускає. Значення хоста діє на всю сесію.</text>
 	</string>
 
 	<string id="ui_mm_xrrazom_xrr_hosting_host_session">

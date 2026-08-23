@@ -49,7 +49,7 @@
 		<text>¬се игроки должны быть в пределах 4 метров, чтобы лечь спать.</text>
 	</string>
 	<string id="st_xrr_travel_peers_far">
-		<text>¬се игроки должны быть в пределах 10 метров, чтобы отправитьс€ в путь.</text>
+		<text>¬се игроки должны быть в пределах %s метров, чтобы отправитьс€ в путь.</text>
 	</string>
 	<string id="ui_xrr_travel_host_owned">
 		<text>Ќастройки быстрого перемещени€ Ч правила сессии, их задает хост.</text>
@@ -226,6 +226,12 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Ќапарники в пределах этого рассто€ни€ от вас (когда вы запускаете телепорт) телепортируютс€ вместе с вами. 0 = все на вашей локации. ”читываетс€ настройка инициатора.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
+		<text>–адиус сбора отр€да (м)</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_gather_radius_desc">
+		<text>Ѕыстрое перемещение и книги, ускор€ющие врем€, требуют, чтобы все игроки были в пределах этого рассто€ни€ от того, кто их запускает. «начение хоста действует на всю сессию.</text>
 	</string>
 
 	<string id="ui_mm_xrrazom_xrr_hosting_host_session">

@@ -2,7 +2,8 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Host-authoritative fast-travel / backpack-travel options: rides the MCM
+  Host-authoritative fast-travel / backpack-travel options and the
+  group-action gather radius: rides the MCM
   authority overlay (same C++ map, keys under "options/" so the domains
   can't collide — modxml_xrr_mcm_authority serves the peer reads). Static
   path list; travel modules re-read on the on_option_change the delta
@@ -48,9 +49,18 @@ local function push(path)
     end
 end
 
--- Cheap: 14 pushes, C++ no-ops unchanged values before flushing a delta.
+-- xrr_gather_radius is console-backed and the xrRazom options page is appended
+-- without re-running init_opt_coder, so ui_options.get can't reach it — push it
+-- by cvar name. Read back by xrr_group_action.gather_radius().
+local function push_gather_radius()
+    local v = tonumber(get_console_cmd(0, "xrr_gather_radius"))
+    if v then XrrNet():McmAuthoritySetNumber(PREFIX .. "xrrazom/xrr_session/gather_radius", v) end
+end
+
+-- Cheap: 15 pushes, C++ no-ops unchanged values before flushing a delta.
 local function collect()
     for _, path in ipairs(DECLARED) do push(path) end
+    push_gather_radius()
     XrrNet():McmAuthorityFlush()
 end
 

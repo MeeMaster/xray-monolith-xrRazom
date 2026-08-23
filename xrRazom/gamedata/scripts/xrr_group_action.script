@@ -6,16 +6,31 @@
   travel, book time-skips) require everyone gathered first.
 ]]
 
-GATHER_RADIUS = 10.0
+-- Session-consistent radius: a connected peer reads the value the host pushed
+-- through the options/ authority overlay (xrr_travel_settings_authority);
+-- host and solo read the local console variable.
+local OVERLAY_KEY = "options/xrrazom/xrr_session/gather_radius"
+
+function gather_radius()
+    if XrrIsConnected() then
+        local net = XrrNet()
+        if net and net:McmOverlayTag(OVERLAY_KEY) >= 0 then
+            return net:McmOverlayNumber(OVERLAY_KEY)
+        end
+    end
+    return tonumber(get_console_cmd(0, "xrr_gather_radius")) or 10
+end
 
 -- True = blocked (tip shown). Works on both roles: each machine measures its
 -- own actor against every avatar proxy it can see.
 function veto_if_ungathered(radius)
     if not (XrrIsHosted() or XrrIsConnected()) then return false end
-    if not XrrPlayers():AnyPeerBeyond(radius or GATHER_RADIUS) then return false end
+    local r = radius or gather_radius()
+    if not XrrPlayers():AnyPeerBeyond(r) then return false end
     if db.actor then
         news_manager.send_tip(db.actor,
-            game.translate_string("st_xrr_travel_peers_far"), nil, nil, 4000)
+            string.format(game.translate_string("st_xrr_travel_peers_far"),
+                          math.floor(r + 0.5)), nil, nil, 4000)
     end
     return true
 end
