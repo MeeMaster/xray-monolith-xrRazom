@@ -330,7 +330,24 @@ void MirrorRegistry::rearm(u16 client_id)
 {
     if (m_weapons.find(client_id) == m_weapons.end()) return;   // nothing desired yet
     if (reconcile_active_weapon(client_id)) return;
+    // queue_arm clears `spawned` and pushes the deadline, so a repeating caller
+    // (the AI_FLAGS heartbeat, up to ~60 Hz) would re-mint the fallback and mute
+    // the arm-timeout diagnostic. Let the in-flight entry finish.
+    for (const auto& e : m_pending_slot_activations)
+        if (e.client_id == client_id) return;
     queue_arm(client_id);
+}
+
+void MirrorRegistry::cancel_pending_arm(u16 client_id)
+{
+    m_pending_slot_activations.erase(
+        std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
+            [client_id](const PendingSlotActivate& e) { return e.client_id == client_id; }),
+        m_pending_slot_activations.end());
+    m_pending_weapon_changes.erase(
+        std::remove_if(m_pending_weapon_changes.begin(), m_pending_weapon_changes.end(),
+            [client_id](const PendingWeaponChange& e) { return e.id == client_id; }),
+        m_pending_weapon_changes.end());
 }
 
 void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state,

@@ -1224,7 +1224,13 @@ void XrrNetManager::update(lua_State* L)
     update_connection_health();
 
     if (is_session_active())
+    {
+        // Sampled only on the tick the line is about to be emitted: the walk is
+        // O(mirrors) with a net_Find each, not something to run every frame.
+        if (Device.dwTimeGlobal >= xrr_stats().next_log_ms)
+            m_mirrors.sample_stats();
         xrr_stats_maybe_log(Device.dwTimeGlobal);
+    }
 
     bool has_peers = !m_players.peers().empty();
     if (m_is_host && !m_had_peers && has_peers)

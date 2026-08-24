@@ -466,6 +466,12 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 
     // Apply knife / reload edge state (bullet fire is NPC_SHOTS, not here)
     apply_firing_state(mgr, st, flags, client_id);
+
+    // Converge the drawn weapon: the host's slot rides AI_FLAGS, which the per-peer
+    // heartbeat re-sends unchanged, so a lost draw self-heals within one beat.
+    // GetActiveSlot lags Activate by the hide/draw animation, hence the next check.
+    if (slot != st->inventory().GetActiveSlot() && slot != st->inventory().GetNextActiveSlot())
+        mgr->mirrors().rearm(client_id);
 }
 
 // -----------------------------------------------------------------------------
