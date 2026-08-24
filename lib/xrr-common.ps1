@@ -1,0 +1,198 @@
+<#
+    Shared foundation for the build and release orchestrators.
+
+    Dot-source it, then call Initialize-XrrBuild with the repo root:
+
+        . "$PSScriptRoot\lib\xrr-common.ps1"
+        $xrr = Initialize-XrrBuild -Root $PSScriptRoot
+
+    Everything downstream reads $xrr rather than re-deriving paths, so a rename
+    lands in one place instead of failing later inside a second script.
+
+    Scope: this file knows about the REPO and the TOOLCHAIN only. It has no
+    knowledge of anyone's game installs - deploying to those is an optional layer
+    (lib\xrr-deploy.ps1) driven entirely by build.local.ps1. A fresh clone can
+    compile, pack and cut a release without configuring anything.
+#>
+
+# ── Third-party mods ─────────────────────────────────────────────────────────
+# One row per mod, and the only place a mod is described. Adding one is a row,
+# not edits scattered across two scripts.
+#
+#   Key     -Mod <key> on the command line, and the switch name in orchestrators
+#   Dir     folder under "3rd party mods\"
+#   Db      db/mods archive name; the NN_ prefix is load order (LocatorAPI sorts
+#           alphabetically and last-registered wins)
+#   Bundle  Slim = in every release bundle, Full = only in Full-Bundle
+#   Fingerprint  $true when the mod ships mod_system_*.ltx, which reaches the
+#           merged pSettings the co-op config fingerprint hashes. Two bundles
+#           that disagree on such a mod cannot connect - that is why xrMPE is
+#           Slim rather than Full.
+$XrrMods = @(
+    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false }
+    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false }
+    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true  }
+)
+
+# MCM is not in the table: it deploys loose into gamedata\ rather than as a db0,
+# and it decides which ui_main_menu.script the xrRazom menu patch attaches to.
+$XrrMcmDir       = 'MCM'
+$XrrEngineDbName = '00_modded_exes_gamedata.db0'
+
+# ── Build configurations ─────────────────────────────────────────────────────
+# DX8/DX9/DX10/DX11 all map to the same project configuration (Release|x64) and
+# differ only in which renderer project the solution builds, so the eight configs
+# cost two real compiles - Release and Release-AVX - plus renderer deltas.
+$XrrExeMap = [ordered]@{
+    'DX8'          = 'AnomalyDX8.exe'
+    'DX8-AVX'      = 'AnomalyDX8AVX.exe'
+    'DX9'          = 'AnomalyDX9.exe'
+    'DX9-AVX'      = 'AnomalyDX9AVX.exe'
+    'DX10'         = 'AnomalyDX10.exe'
+    'DX10-AVX'     = 'AnomalyDX10AVX.exe'
+    'DX11'         = 'AnomalyDX11.exe'
+    'DX11-AVX'     = 'AnomalyDX11AVX.exe'
+    'Release'      = 'AnomalyDX11.exe'
+    'Release-AVX'  = 'AnomalyDX11AVX.exe'
+    'VerifiedDX11' = 'VerifiedDX11.exe'
+    'ProfiledDX11' = 'AnomalyDX11.exe'
+}
+$XrrAllConfigs = @('DX8', 'DX8-AVX', 'DX9', 'DX9-AVX', 'DX10', 'DX10-AVX', 'DX11', 'DX11-AVX')
+
+# The networking runtime every deployable needs beside the exes.
+$XrrRuntimeFiles = @('steam_api64.dll', 'steam_appid.txt', 'GameNetworkingSockets.dll')
+
+# ── Configuration ────────────────────────────────────────────────────────────
+
+function Initialize-XrrBuild {
+    <#
+        Resolve the repo and toolchain paths once and return them as one object.
+
+        Every default here is either derived from $Root or discovered on the
+        machine, so this works on a fresh clone with no configuration. Anything
+        machine-specific - other checkouts, relocated bulk inputs, and the deploy
+        targets consumed by lib\xrr-deploy.ps1 - comes from build.local.ps1
+        (gitignored; see build.local.example.ps1 for the shape).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string] $Root,
+        [switch] $Quiet
+    )
+
+    $MSBuildPath = ''            # pin an MSBuild.exe; empty = auto-discover
+
+    # The MT worktree, for release.ps1.
+    $MtRoot   = Join-Path (Split-Path $Root -Parent) 'xray-monolith-xrRazom-mt'
+    $MtBranch = 'develop-mt'
+
+    # Bulk gitignored build inputs. A second worktree points these back at the
+    # main checkout instead of duplicating ~1 GB, so they must stay overridable.
+    $ThirdPartyMods = Join-Path $Root '3rd party mods'
+    $XrrBinDir      = Join-Path $Root 'xrRazom\bin'
+
+    # Packed db0s are content-cached and shared by every worktree, so the cache
+    # belongs to the main checkout, not to whoever happens to be building.
+    $Db0Cache = Join-Path $Root '_build\_db'
+
+    # Deploy targets are opt-in and empty unless build.local.ps1 declares them.
+    # No install path is guessed: the base has no business knowing where anyone
+    # keeps their game.
+    $XrrDeployTargets = @()
+
+    $LocalConfig = Join-Path $Root 'build.local.ps1'
+    if (Test-Path -LiteralPath $LocalConfig) {
+        . $LocalConfig
+        if (-not $Quiet) { Write-Host "Machine config: $LocalConfig" -ForegroundColor DarkGray }
+    }
+
+    return [pscustomobject]@{
+        Root           = $Root
+        LocalConfig    = $LocalConfig
+        Sln            = Join-Path $Root 'src\engine.sln'
+        BuildOut       = Join-Path $Root '_build\_game\bin_dbg'
+        Compressor     = Join-Path $Root 'compressor'
+        EngineGamedata = Join-Path $Root 'gamedata'
+        XrrGamedata    = Join-Path $Root 'xrRazom\gamedata'
+        ThirdPartyMods = $ThirdPartyMods
+        XrrBinDir      = $XrrBinDir
+        Db0Cache       = $Db0Cache
+        MtRoot         = $MtRoot
+        MtBranch       = $MtBranch
+        DeployTargets  = @($XrrDeployTargets)
+        MSBuild        = (Resolve-XrrMSBuild -Pinned $MSBuildPath -LocalConfig $LocalConfig)
+    }
+}
+
+function Get-XrrMod {
+    <# Look a mod row up by Key, with the source gamedata path resolved. #>
+    param(
+        [Parameter(Mandatory = $true)][string] $Key,
+        [Parameter(Mandatory = $true)][object] $Xrr
+    )
+    $mod = $XrrMods | Where-Object { $_.Key -eq $Key }
+    if (-not $mod) { throw "Unknown mod '$Key'. Known: $(($XrrMods.Key) -join ', ')" }
+    return [pscustomobject]@{
+        Key         = $mod.Key
+        Db          = $mod.Db
+        Bundle      = $mod.Bundle
+        Fingerprint = $mod.Fingerprint
+        Gamedata    = (Join-Path $Xrr.ThirdPartyMods "$($mod.Dir)\gamedata")
+    }
+}
+
+# ── Toolchain ────────────────────────────────────────────────────────────────
+
+function Resolve-XrrMSBuild {
+    <#
+        amd64 MSBuild preferred: the 32-bit host's clr.dll AVs on vcxproj
+        evaluation on the primary dev machine. The compiler toolchain itself is
+        picked by the project, not by the MSBuild process.
+    #>
+    param([string] $Pinned, [string] $LocalConfig)
+
+    if ($Pinned) {
+        if (-not (Test-Path -LiteralPath $Pinned)) {
+            throw "MSBuildPath from $LocalConfig does not exist: $Pinned"
+        }
+        return $Pinned
+    }
+    # vswhere is the only discovery that survives a non-default install path or a
+    # different VS edition; it always sits under Program Files (x86).
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($leaf in @('MSBuild\**\Bin\amd64\MSBuild.exe', 'MSBuild\**\Bin\MSBuild.exe')) {
+            $found = @(& $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -find $leaf)
+            if ($found.Count) { return $found[0] }
+        }
+    }
+    foreach ($p in @(
+        'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe',
+        'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe',
+        'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe',
+        'C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe')) {
+        if (Test-Path $p) { return $p }
+    }
+    return ''
+}
+
+# ── Utilities ────────────────────────────────────────────────────────────────
+
+function New-XrrZip {
+    <# Forward-slash entry names: some extractors mangle backslash separators. #>
+    param(
+        [Parameter(Mandatory = $true)][string] $SourceDir,
+        [Parameter(Mandatory = $true)][string] $ZipPath
+    )
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    if (Test-Path $ZipPath) { Remove-Item $ZipPath -Force }
+    $root = (Resolve-Path $SourceDir).Path.TrimEnd('\') + '\'
+    $zip  = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in Get-ChildItem -LiteralPath $SourceDir -Recurse -File -Force) {
+            $rel = $f.FullName.Substring($root.Length).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $zip.Dispose() }
+}
