@@ -8,6 +8,7 @@
 class CAI_Stalker;
 class CInventoryOwner;
 class CObject;
+class CALifeSimulator;
 
 // ── Pending-action queue entries ─────────────────────────────────────────────
 // All previously private nested types of XrrNetManager. Lifted to namespace
@@ -217,10 +218,32 @@ public:
     // eventually pick is invisible here (stage 1 owns that window).
     u16 forget_weapon_item(u16 item_id);
 
+    // Same "drop the tracking, destroy nothing" idea, for the a-life OFFLINE edge.
+    // Prop/detector are pure script_attachments that die with the CObject; the
+    // torch is a real a-life child that survives the offline, so it is detached
+    // but kept. The next AI_TORCH heartbeat re-attaches it.
+    void forget_attachments(u16 client_id);
+
+    // Refresh the mirrors=live/tracked snapshot. Walks every registered mirror —
+    // call only on a tick that will log.
+    void sample_stats() const;
+
     // Re-assert the desired active weapon from items already in the NPC's inventory.
     // Called after an inventory snapshot repopulates the mirror (clear+respawn) so the
     // active weapon survives. No-op if no weapon is desired yet for this client.
     void rearm(u16 client_id);
+
+    // Heartbeat half of rearm: re-draw from what is ALREADY in the inventory,
+    // never queue. AI_FLAGS arrives up to ~60 Hz, and the arm drain drops its
+    // entry at the timeout — queueing from here would re-arm, and re-mint the
+    // fallback weapon, every timeout for as long as the mirror lives.
+    void reconcile_drawn_weapon(u16 client_id) { reconcile_active_weapon(client_id); }
+
+    // Cancel weapon work queued against a CObject that is going away: GE_DESTROY
+    // is async, so the arm drain would read the emptied inventory as "weapon
+    // missing" and mint a fallback into a dying mirror. m_weapons stays — it is
+    // the desire, and the AI_FLAGS heartbeat re-arms from it.
+    void cancel_pending_arm(u16 client_id);
 
     // Entry point for ALIFE_NPC_WEAPON_CHANGE. Applies immediately when the
     // mirror is registered + online, otherwise defers (see PendingWeaponChange).
@@ -324,6 +347,15 @@ private:
     // Teardown body for remove() — destroys mirror children, releases
     // weapon/torch/prop, and drops every per-mirror entry for this client.
     void remove_client(u16 client_id);
+
+    // Deferred CObject work for a mirror just onlined, fresh or re-onlined. Also
+    // what keeps has_pending_spawns() true, so the load shroud waits for it.
+    void push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid);
+
+    // Online edge for a mirror whose CSE we still hold. Spawning fresh is not an
+    // option: the kept CSE owns this id, so the adopt probe would refuse it and
+    // mint an identity-less mirror the host can never name again.
+    void reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a, u64 inbound_netid);
 
     // Enqueue a WEAPON_CHANGE whose mirror isn't ready (unregistered or offline);
     // replayed by drain_pending_weapon_changes. Collapses to latest-per-mirror.

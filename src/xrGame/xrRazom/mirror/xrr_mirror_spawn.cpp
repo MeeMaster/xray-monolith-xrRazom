@@ -12,6 +12,8 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "game_graph.h"                // re-online gvid level check
+#include "level_graph.h"               // ... against the level actually loaded
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
 #include "ai_object_location.h"
@@ -28,6 +30,7 @@
 #include "xrServer_Objects_Abstract.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../sync/xrr_mirror_map.h"
+#include "../core/xrr_perf_stats.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_apply_disguise_community
 #include "../net/xrr_net_manager.h"
@@ -112,13 +115,18 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
         [this, a, inbound_source_netid, &on_player_dummy](PendingMirrorSpawn& entry)
         {
-            // Already registered? A repeat online edge for an existing mirror is a
-            // no-op — the peer's own a-life cycles the mirror's CObject in/out by
-            // distance while the CSE persists. The mirror is torn down by ENTITY_RELEASED
-            // (true release) or ENTITY_OFFLINE (the host's a-life offlined it); the next
-            // online edge then spawns it fresh rather than hitting this no-op.
+            // Already registered: the CSE outlives both the peer's own distance
+            // cycling and the host's ENTITY_OFFLINE, so re-online in place — only
+            // ENTITY_RELEASED tears a mirror down. Dummies stay a no-op: they are
+            // pinned at spawn, and re-onlining would clear a pin they own. Corpses
+            // too, symmetrically with the offline edge: a body's loadout belongs to
+            // the kind=Corpse reconcile, and a setup push would re-mint into it.
             if (entry.host_id <= 0xFFFFu && is_mirror_or_corpse(u16(entry.host_id)))
+            {
+                if (entry.planner_state != 254 && is_mirror(u16(entry.host_id)))
+                    reonline_mirror(entry, a, inbound_source_netid);
                 return true;
+            }
 
             // Wave 5 stages 2 + 3: every mirror takes the host's id, so one
             // creature reads as the same number on every machine. Avatars joined
@@ -256,23 +264,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 }
             }
 
-            // Push setup entry for deferred CObject work
-            PendingMirrorSetup setup;
-            setup.client_id     = cid;
-            setup.weap_slot     = entry.weap_slot;
-            setup.weap_sec      = entry.weap_sec;
-            setup.visual        = entry.visual;
-            setup.body_state    = entry.body_state;
-            setup.mental_state  = entry.mental_state;
-            setup.movement_type = entry.movement_type;
-            setup.flags         = entry.flags;
-            setup.planner_state = entry.planner_state;
-            setup.invulnerable  = entry.invulnerable;
-            setup.alive         = entry.alive;
-            setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
-            if (entry.planner_state == 254)
-                setup.netid = entry.owner_netid != 0 ? entry.owner_netid : inbound_source_netid;
-            m_pending_setups.push_back(std::move(setup));
+            push_mirror_setup(entry, cid, inbound_source_netid);
 
             Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
                 entry.host_id, cid, entry.section.c_str());
@@ -280,6 +272,73 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
         });
 
     m_pending_spawns.erase(it, m_pending_spawns.end());
+}
+
+void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid)
+{
+    PendingMirrorSetup setup;
+    setup.client_id     = cid;
+    setup.weap_slot     = entry.weap_slot;
+    setup.weap_sec      = entry.weap_sec;
+    setup.visual        = entry.visual;
+    setup.body_state    = entry.body_state;
+    setup.mental_state  = entry.mental_state;
+    setup.movement_type = entry.movement_type;
+    setup.flags         = entry.flags;
+    setup.planner_state = entry.planner_state;
+    setup.invulnerable  = entry.invulnerable;
+    setup.alive         = entry.alive;
+    setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
+    if (entry.planner_state == 254)
+        setup.netid = entry.owner_netid != 0 ? entry.owner_netid : inbound_netid;
+    m_pending_setups.push_back(std::move(setup));
+}
+
+void MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a,
+                                     u64 inbound_netid)
+{
+    const u16 cid = u16(entry.host_id);
+    auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(
+        static_cast<const CALifeSimulator*>(a)->objects().object(cid, true));
+    if (!dyn) return;
+
+    dyn->can_switch_online(true);   // cleared on the host's offline edge
+
+    if (dyn->m_bOnline)
+        return;   // already live — the host merely re-announced it
+
+    // The switch manager's own precondition (synchronize_location, add_online) is
+    // that the entity sits on the level being played, so the wire location is
+    // measured against THIS level, not against the stale vertex we still hold.
+    const CGameGraph& gg = ai().game_graph();
+    if (!gg.valid_vertex_id(entry.gvid)
+        || gg.vertex(entry.gvid)->level_id() != ai().level_graph().level_id())
+    {
+        // Onlining it anyway would file a foreign level's graph/level vertex into
+        // this level's registries — stay offline and wait for a usable online edge.
+        dyn->can_switch_online(false);
+        Msg("![xrRazom][Client] MirrorReOnline: host=%u gvid=%u not on this level — left offline",
+            entry.host_id, entry.gvid);
+        return;
+    }
+
+    // teleport_object owns the move: add_offline files the object into the graph
+    // registry under m_tGraphID, so a bare field write leaves it in the old bucket.
+    // It overwrites o_Position/m_tNodeID, hence the wire values go through it.
+    Fvector pos{ entry.x, entry.y, entry.z };
+    a->teleport_object(cid, entry.gvid, entry.lvid, pos);
+
+    a->switch_online(dyn);
+    ++xrr_stats().mir_reon;
+
+    // The loadout snapshot rides the host's net_Spawn and is still in flight; note
+    // the expectation so the arm waits for it instead of minting.
+    if (!entry.weap_sec.empty() && entry.weap_slot > 0)
+        note_snapshot_expected(cid);
+
+    push_mirror_setup(entry, cid, inbound_netid);
+
+    Msg("[xrRazom][Client] MirrorReOnline: host=%u sec=%s", entry.host_id, entry.section.c_str());
 }
 
 void MirrorRegistry::drain_pending_mirror_setups()

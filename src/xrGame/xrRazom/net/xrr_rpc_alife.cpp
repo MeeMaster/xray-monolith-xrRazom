@@ -11,6 +11,7 @@
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_npc_lock.h"     // xrr_npc_flags_apply (spawn-entry initial value)
+#include "../core/xrr_perf_stats.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai_object_location.h"
@@ -63,15 +64,13 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
     rd.r_u8();    // npc flags
 }
 
-// Shared mirror teardown for the two host-authoritative despawn edges:
-// ENTITY_RELEASED (true release) and ENTITY_OFFLINE (a-life offline, so the host
-// keeps the entity for a later re-online). The peer-side action is identical, so
-// both route here.
+// Mirror teardown for the host-authoritative TRUE release (ENTITY_RELEASED).
+// The a-life offline edge does NOT come here — see xrr_offline_mirror below.
 //
 // This is also the invalidation edge for every deferred structure still keyed on
 // this id: it rides the ordered reliable stream ahead of any re-mint, so after it
 // runs nothing addressed to the old entity survives to meet a new one.
-static void xrr_teardown_mirror(u32 host_id, const char* tag)
+static void xrr_teardown_mirror(u32 host_id)
 {
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
@@ -84,7 +83,7 @@ static void xrr_teardown_mirror(u32 host_id, const char* tag)
         mgr->mirrors().remove(id);           // GE_DESTROYs children + drops sub-state
         mgr->mirrors().drop_pending_setup(id);  // cancel setup if still pending
         xrr_release_entity(id);              // online → GE_DESTROY, offline → release
-        Msg("[xrRazom] %s: host=%u", tag, host_id);
+        Msg("[xrRazom] EntityReleased: host=%u", host_id);
     }
     else
     {
@@ -92,6 +91,58 @@ static void xrr_teardown_mirror(u32 host_id, const char* tag)
         // than letting an already-despawned NPC mirror appear.
         mgr->mirrors().queued_spawn_released(host_id);
     }
+}
+
+// Peer side of the host's ordinary a-life OFFLINE edge. Not a teardown: the host
+// keeps the entity, so only the CObject goes — which is all the frozen-orphan bug
+// this message was added for ever needed. Releasing here destroyed the loadout.
+static void xrr_offline_mirror(u32 host_id)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
+
+    const u16 id = u16(host_id);
+
+    // A dead creature never offlines by distance (can_switch_offline is health-
+    // gated); forcing one offline makes try_switch_online bounce it back and lets
+    // redundant() release a body the host still holds.
+    if (mgr->mirrors().is_corpse(id)) return;
+
+    // Above the branch, not inside it: either way nothing queued against this id
+    // can land — the mirror is losing its CObject, or below never gets one. The
+    // setup goes too: it polls net_Find for 3 s, and push_mirror_setup does not
+    // dedupe, so a re-online inside that window would replay pre-offline state.
+    mgr->drop_npc_inventory(id);
+    mgr->mirrors().cancel_pending_arm(id);
+    mgr->mirrors().drop_pending_setup(id);
+
+    if (!mgr->mirrors().is_mirror(id))
+    {
+        mgr->mirrors().queued_spawn_released(host_id);   // offline beat the spawn
+        return;
+    }
+
+    mgr->mirrors().forget_attachments(id);
+
+    // objects() is only reachable via the const overload (the non-const path is
+    // protected through the virtual base); the returned CSE is still mutable.
+    const CALifeSimulator* ca = ai().get_alife();
+    if (!ca) return;
+    auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(id, true));
+    if (!dyn) return;
+
+    if (dyn->m_bOnline)
+    {
+        const_cast<CALifeSimulator*>(ca)->switch_offline(dyn);
+        ++xrr_stats().mir_off;
+    }
+
+    // Mirrors are exempt from the peer's native-creature online block, so without
+    // this the peer's a-life re-onlines an entity the host stopped broadcasting —
+    // a frozen orphan. drain_pending_mirror_spawns clears it on re-online.
+    dyn->can_switch_online(false);
+
+    Msg("[xrRazom] EntityOffline: host=%u (mirror kept)", host_id);
 }
 
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
@@ -145,16 +196,16 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::ENTITY_RELEASED:
     {
-        xrr_teardown_mirror(rd.r_u32(), "EntityReleased");
+        xrr_teardown_mirror(rd.r_u32());
         return true;
     }
     case XrrMsgType::ENTITY_OFFLINE:
     {
         // Host a-life offlined an entity a peer may mirror (incl. the save-load /
-        // transition "offline inside the bubble" case). Same teardown as
-        // ENTITY_RELEASED; the host keeps the entity, so a re-online re-mirrors via
-        // ALIFE_ENTITY_ONLINE — which spawns fresh, the mirror having been removed.
-        xrr_teardown_mirror(rd.r_u32(), "EntityOffline");
+        // transition "offline inside the bubble" case). The entity still exists on
+        // the host, so the mirror is switched offline, not destroyed, and
+        // ALIFE_ENTITY_ONLINE re-onlines it in place at the same id.
+        xrr_offline_mirror(rd.r_u32());
         return true;
     }
     case XrrMsgType::NPC_DIED:
@@ -180,6 +231,15 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         mgr->mirrors().move_to_dead(client_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
+        // m_bOnline discriminates, not net_Find: a CObject switched offline this
+        // frame still resolves until its GE_DESTROY drains, and Die() on that one
+        // skips the health-zero branch below — the mirror re-onlines ALIVE.
+        if (obj)
+            if (const CALifeSimulator* ca = ai().get_alife())
+                if (auto* ao = smart_cast<CSE_ALifeObject*>(ca->objects().object(client_id, true)))
+                    if (!ao->m_bOnline)
+                        obj = nullptr;
+
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
         if (ea && ea->g_Alive())
         {

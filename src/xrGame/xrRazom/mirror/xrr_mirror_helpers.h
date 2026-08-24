@@ -23,7 +23,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
     u32 timestamp_ms);
 
 // Apply strapped mode to weapon.
-void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 slot, u16 client_id);
+void apply_strapped_mode(CAI_Stalker* st, u8 flags);
 
 // Apply firing-edge state for NPC mirrors: knife stabs (FLAG_FIRING edge) and
 // reload puppeting (FLAG_RELOAD edge). Bullet fire is driven separately by the

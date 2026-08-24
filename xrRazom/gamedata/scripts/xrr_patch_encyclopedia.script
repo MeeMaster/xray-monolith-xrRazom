@@ -15,6 +15,15 @@ local function is_note(section)
     return string.find(section, "encyclopedia__notes", 1, true) ~= nil
 end
 
+-- The unlocked tables are the only authority. A mod may wrap the unlock fns and
+-- throw after the vanilla call already landed (Voiced Actor Refined reads upvalues
+-- only its create_interaction sets), so its return value proves nothing.
+local function is_unlocked(section)
+    local enc = ui_pda_encyclopedia_tab
+    if is_note(section) then return enc.is_unlocked_note(section) == true end
+    return enc.is_unlocked_article(section) == true
+end
+
 -- Run fn with unlock side effects muted. The vanilla unlock fns have no
 -- silent flag; unstubbed, set_article would re-init the PDA UI per entry.
 local function silently(fn)
@@ -26,28 +35,37 @@ local function silently(fn)
     local ok, err = pcall(fn)
     actor_menu.set_notification = saved_notify
     enc.set_article             = saved_set_article
-    if not ok then
-        log("![xrRazom][ency] silent apply error: " .. tostring(err))
+    return ok, err
+end
+
+-- Did THIS call unlock `section`? Answered from the tables, never from `orig`'s
+-- return. A wrapper that throws after the unlock landed is not a failure and must
+-- not abort our caller, so the error surfaces only if nothing got unlocked.
+local function unlock_and_verify(section, orig, mute)
+    if not orig then return false end
+    if is_unlocked(section) then return false end
+
+    local ok, err
+    if mute then
+        ok, err = silently(function() orig(section) end)
+    else
+        ok, err = pcall(orig, section)
     end
+
+    if is_unlocked(section) then return true end
+    if not ok then
+        log("![xrRazom][ency] unlock failed: " .. tostring(section) .. ": " .. tostring(err))
+    end
+    return false
 end
 
 -- Apply one inbound section via the saved originals — never the wrappers —
 -- so inbound applies never re-announce (loop-free without a guard flag).
--- Returns the original's result (true = newly unlocked).
 local function apply_section(section, silent)
     if is_note(section) then
-        if not _orig_unlock_note then return false end
-        if silent then
-            local res
-            silently(function() res = _orig_unlock_note(section) end)
-            return res
-        end
-        return _orig_unlock_note(section)
+        return unlock_and_verify(section, _orig_unlock_note, silent)
     end
-    if not _orig_unlock_article then return false end
-    local res
-    silently(function() res = _orig_unlock_article(section) end)
-    return res
+    return unlock_and_verify(section, _orig_unlock_article, true)
 end
 
 -- Wrapped unlock fns: apply via vanilla first, announce only a NEW unlock.
@@ -60,14 +78,14 @@ local function announce(section)
 end
 
 local function unlock_note_wrapper(section)
-    local res = _orig_unlock_note(section)
-    if res == true then announce(section) end
+    local res = unlock_and_verify(section, _orig_unlock_note, false)
+    if res then announce(section) end
     return res
 end
 
 local function unlock_article_wrapper(section)
-    local res = _orig_unlock_article(section)
-    if res == true then announce(section) end
+    local res = unlock_and_verify(section, _orig_unlock_article, false)
+    if res then announce(section) end
     return res
 end
 
@@ -143,8 +161,10 @@ end
 function apply()
     local enc = ui_pda_encyclopedia_tab
     if not (enc and type(enc.unlock_note) == "function"
-                and type(enc.unlock_article) == "function") then
-        log("[xrRazom] encyclopedia sync: unlock fns missing — skipped")
+                and type(enc.unlock_article) == "function"
+                and type(enc.is_unlocked_note) == "function"
+                and type(enc.is_unlocked_article) == "function") then
+        log("[xrRazom] encyclopedia sync: unlock/predicate fns missing — skipped")
         return
     end
     _orig_unlock_note    = enc.unlock_note

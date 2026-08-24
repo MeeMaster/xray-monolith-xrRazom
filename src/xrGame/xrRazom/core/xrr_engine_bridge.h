@@ -23,6 +23,10 @@ bool xrr_is_mirror_npc(u16 id);
 // must apply only to remote-player avatars, not generic NPC mirrors.
 bool xrr_is_player_dummy(u16 id);
 
+// As xrr_is_mirror_npc, but stays true after the mirror dies — ask this when the
+// question is "does xrRazom own this entity's contents", not "is it alive".
+bool xrr_is_mirror_or_corpse(u16 id);
+
 // True while an xrRazom-driven release of this id is still tearing down (this
 // frame or the last). An online release goes out as GE_DESTROY, which frees the
 // server entity immediately but destroys the CObject a frame later; vanilla's
