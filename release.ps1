@@ -10,6 +10,11 @@
     lives in build.ps1's staging block; this script only decides what goes into
     which bundle.
 
+    Under -Variant All the two worktree builds run in parallel, each logging to
+    <tree>\_build\_release_build.log (follow one with Get-Content -Wait); a
+    failure prints that tail. A single-worktree build runs inline instead, so it
+    streams to the console.
+
     Bundle composition - the base is identical, so a Full player and a Slim
     player produce the same co-op config fingerprint and can play together:
 
@@ -258,22 +263,79 @@ $buildTrees = @()
 if ($UseSt) { $buildTrees += $st }
 if ($UseMt) { $buildTrees += $mt }
 
-foreach ($t in $buildTrees) {
-    $stage = Join-Path $t.Tree "_build\_release"
-    if ($SkipBuild) {
-        if (-not (Test-Path -LiteralPath $stage)) { throw "-SkipBuild, but $($t.Label) has nothing staged: $stage" }
-        Write-Host "`n$($t.Label): reusing staged tree (-SkipBuild)" -ForegroundColor DarkYellow
-        continue
-    }
+function Get-BuildArgs([object]$t) {
     $buildScript = Join-Path $t.Tree "build.ps1"
     if (-not (Test-Path -LiteralPath $buildScript)) { throw "$($t.Label) worktree has no build.ps1: $buildScript" }
     if (-not (Test-Path -LiteralPath (Join-Path $t.Tree "build.local.ps1"))) {
         Write-Host "  NOTE: $($t.Label) has no build.local.ps1 - inheriting build.ps1 defaults." -ForegroundColor DarkYellow
     }
+    $a = @($buildScript, "-Release")
+    if ($Config) { $a += @("-Config", $Config) }
+    return $a
+}
+
+$toBuild = @()
+foreach ($t in $buildTrees) {
+    if ($SkipBuild) {
+        $stage = Join-Path $t.Tree "_build\_release"
+        if (-not (Test-Path -LiteralPath $stage)) { throw "-SkipBuild, but $($t.Label) has nothing staged: $stage" }
+        Write-Host "`n$($t.Label): reusing staged tree (-SkipBuild)" -ForegroundColor DarkYellow
+        continue
+    }
+    $toBuild += $t
+}
+
+if ($toBuild.Count -eq 1) {
+    # One tree: run inline so the build streams to the console as it goes.
+    $t = $toBuild[0]
     Write-Host "`n=== Building $($t.Label) ($($t.Branch)) ===" -ForegroundColor Cyan
-    # build.ps1 throws on failure; ErrorActionPreference carries it up
-    if ($Config) { & $buildScript -Release -Config $Config }
-    else         { & $buildScript -Release }
+    $a = Get-BuildArgs $t
+    & $a[0] @($a[1..($a.Count - 1)])   # build.ps1 throws on failure; ErrorActionPreference carries it up
+}
+elseif ($toBuild.Count -gt 1) {
+    # Two trees, and they cannot collide: each has its own _build\, and the shared
+    # "3rd party mods"\ + xrRazom\bin\ are read-only inputs. Overlapping them is
+    # worth it because /m leaves cores idle whenever the project graph serialises
+    # - the other tree fills those stretches. Output goes to per-tree logs, since
+    # two live streams interleaved are unreadable.
+    $running = @()
+    foreach ($t in $toBuild) {
+        $a   = Get-BuildArgs $t
+        $log = Join-Path $t.Tree "_build\_release_build.log"
+        $dir = Split-Path $log -Parent
+        if (-not (Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
+        $psArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File") + $a
+        $proc = Start-Process powershell.exe -ArgumentList $psArgs -PassThru -NoNewWindow `
+                    -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+        # Touching .Handle caches it; without that ExitCode reads back empty once
+        # the process is gone and every build looks like a failure.
+        $null = $proc.Handle
+        $running += [pscustomobject]@{ Label = $t.Label; Log = $log; Proc = $proc }
+        Write-Host "`n=== Building $($t.Label) ($($t.Branch)) -> $log" -ForegroundColor Cyan
+    }
+    Write-Host "  running in parallel; follow one with: Get-Content -Wait <log>" -ForegroundColor DarkGray
+
+    while ($running | Where-Object { -not $_.Proc.HasExited }) {
+        Start-Sleep -Seconds 15
+        $line = ($running | ForEach-Object {
+            $tail = if ($_.Proc.HasExited) { "done ($($_.Proc.ExitCode))" }
+                    else { (Get-Content -LiteralPath $_.Log -Tail 1 -ErrorAction SilentlyContinue) }
+            if ($tail -and $tail.Length -gt 48) { $tail = $tail.Substring(0, 48) + "..." }
+            "$($_.Label): $tail"
+        }) -join "   |   "
+        Write-Host "  $line" -ForegroundColor DarkGray
+    }
+
+    foreach ($r in $running) {
+        $r.Proc.WaitForExit()
+        if ($r.Proc.ExitCode -ne 0) {
+            Write-Host "`n--- tail of $($r.Log) ---" -ForegroundColor Yellow
+            Get-Content -LiteralPath $r.Log -Tail 40 -ErrorAction SilentlyContinue
+            Get-Content -LiteralPath "$($r.Log).err" -Tail 20 -ErrorAction SilentlyContinue
+            throw "$($r.Label) build failed (exit $($r.Proc.ExitCode)). Full log: $($r.Log)"
+        }
+        Write-Host "  $($r.Label) build OK" -ForegroundColor Green
+    }
 }
 
 # Shared half of every bundle - gamedata, db0s, and (unless the MT exes ship
