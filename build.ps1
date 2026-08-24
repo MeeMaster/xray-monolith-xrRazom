@@ -69,6 +69,15 @@
     folder) and missing networking DLLs are a hard error instead of a
     silent skip.
 
+.PARAMETER Release
+    Release mode driven by release.ps1: implies -NoDeploy and stages the complete
+    deployable at _build\_release\ instead of zipping it. Builds every config
+    unless -Config names one - "-Release -Config DX11-AVX" is the fast test
+    build, and stages just that exe. Every third-party db0 is packed (same rule
+    as -NoDeploy) and MCM lands in _optional\mcm\ rather than gamedata\, so
+    release.ps1 decides per bundle what goes in. Rejects -Zip and -Remote. The
+    staged tree is left on disk.
+
 .PARAMETER XrMPE
     Also pack the optional third-party "xrMPE Animations (Anomaly-GAMMA VOL1.2)"
     third-person actor/NPC animation overhaul ("3rd party mods\xrMPE Animations
@@ -99,6 +108,8 @@
     .\build.ps1 -SkipBuild -FDDA -UA
     .\build.ps1 -SkipBuild -XrMPE
     .\build.ps1 -NoDeploy -Zip
+    .\build.ps1 -Release
+    .\build.ps1 -Release -Config DX11-AVX
     .\build.ps1 -SkipBuild -Remote
 
 .NOTES
@@ -120,12 +131,25 @@ param(
     [switch] $UA,
     [switch] $XrMPE,
     [switch] $NoDeploy,
+    [switch] $Release,
     [switch] $Remote,
     [string] $ZipLabel = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+
+# -Release is the composite release.ps1 drives: no deploy, and the full
+# deployable staged (not zipped) at _build\_release, for release.ps1 to combine
+# with the other worktree's. Compression stays -Zip's job.
+if ($Release) {
+    if ($Zip)    { throw "-Release stages _build\_release for release.ps1; use -Zip for a standalone dev zip." }
+    if ($Remote) { throw "-Release is not a deploy; -Remote cannot be combined with it." }
+    # Every config, unless one was named: "-Release -Config DX11-AVX" is the fast
+    # test build. -Config's own default must not read as a choice.
+    if (-not $PSBoundParameters.ContainsKey('Config')) { $All = $true }
+    $NoDeploy = $true
+}
 
 # ── Machine configuration ────────────────────────────────────────────────────
 # Defaults describe the primary dev machine. build.local.ps1 (gitignored, next to
@@ -521,9 +545,9 @@ if ((Test-Path $OmfSrc) -and (-not $NoDeploy)) {
     }
 }
 
-# ── Zip artifacts ────────────────────────────────────────────────────────────
+# ── Stage the deployable (-Zip zips it, -Release leaves it on disk) ──────────
 
-if ($Zip) {
+if ($Zip -or $Release) {
     if ($ZipLabel) {
         $label = $ZipLabel
     } else {
@@ -536,7 +560,7 @@ if ($Zip) {
     $zipName  = "xrRazom-$cfgTag-$label.zip"
     $zipDir   = if ($NoDeploy) { Join-Path $Root "_build" } else { Split-Path $Root -Parent }
     $zipOut   = Join-Path $zipDir $zipName
-    $stage    = Join-Path $Root "_build\_zip"
+    $stage    = if ($Release) { Join-Path $Root "_build\_release" } else { Join-Path $Root "_build\_zip" }
     $stageBin = Join-Path $stage "bin"
     $stageGd  = Join-Path $stage "gamedata"
     $stageDb  = Join-Path $stage "db\mods"
@@ -579,7 +603,11 @@ if ($Zip) {
     # always ships it, same rule as the third-party db0s above.
     if ($MCM -or $NoDeploy) {
         if (-not (Test-Path $McmGamedata)) { throw "MCM requested but not found: $McmGamedata" }
-        Copy-Item (Join-Path $McmGamedata "*") $stageGd -Recurse -Force
+        # -Release keeps MCM out of gamedata\ so release.ps1 can put it in the Full
+        # bundle only; -Zip merges it in place, as before.
+        $mcmDest = if ($Release) { Join-Path $stage "_optional\mcm" } else { $stageGd }
+        if (-not (Test-Path $mcmDest)) { New-Item -Path $mcmDest -ItemType Directory -Force | Out-Null }
+        Copy-Item (Join-Path $McmGamedata "*") $mcmDest -Recurse -Force
     } else {
         Write-Host "  MCM not requested (-MCM) - zip will ship without it." -ForegroundColor Yellow
     }
@@ -646,12 +674,17 @@ if ($Zip) {
         }
     }
 
-    Write-Host "  Compressing -> $zipOut" -ForegroundColor Gray
-    New-ZipFromDirectory $stage $zipOut
+    if ($Release) {
+        # Left on disk: release.ps1 reads this tree.
+        Write-Host "  -> $stage" -ForegroundColor Green
+    } else {
+        Write-Host "  Compressing -> $zipOut" -ForegroundColor Gray
+        New-ZipFromDirectory $stage $zipOut
 
-    Remove-Item $stage -Recurse -Force
+        Remove-Item $stage -Recurse -Force
 
-    Write-Host "  -> $zipOut" -ForegroundColor Green
+        Write-Host "  -> $zipOut" -ForegroundColor Green
+    }
 }
 
 Write-Host "`nDone." -ForegroundColor Green
