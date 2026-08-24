@@ -205,10 +205,12 @@ end
 -- engage this scoped swap when their target/killer is an avatar, instead of a
 -- global IsStalker flip (75 audited sites need the avatar excluded — see
 -- docs/plans/xrr_isstalker_avatar_sweep.md). Used by the per-mod GAMMA patches
--- (xrr_patch_kill_tracker / _faction_id / _stealth / _paw). Client objects
--- only: the swap admits by clsid, but the avatar CSE does not serve the
--- stalker luabind surface (no alive()) — CSE sweeps need explicit handling,
--- see xrr_patch_pda.avatar_entry_obj.
+-- (xrr_patch_kill_tracker / _stealth / _paw). Client objects only: the swap
+-- admits by clsid, but the avatar CSE does not serve the stalker luabind
+-- surface (no alive()) — CSE sweeps need explicit handling, see
+-- xrr_patch_pda.avatar_entry_obj.
+-- ⚠ Crook's faction-ID card was dropped from this class after render-level
+-- failure (same postmortem); don't re-add it without new evidence.
 _G.XrrAvatarAwareCall = call_with_proxy_isstalker
 
 local function patch_combat_ignore_proxy_bypass()
@@ -856,24 +858,16 @@ local function patch_game_relations_avatar_killer()
     RegisterScriptCallback("npc_on_death_callback", wrapped)
 end
 
--- Stalker kills by an avatar. Vanilla credits its killer in place and the
--- killer here is an avatar, so the counters have to travel to the owning peer
--- instead — but the CLASSIFICATION stays vanilla's: the same
--- character_community inputs through the same xr_conditions predicates over the
--- same game_relations thresholds, so a mod that moves any of them moves peer
--- kills exactly as it moves the host's. Anything restating the thresholds is a
--- second source that can disagree with the first.
+-- Stalker kills by an avatar: the counters travel to the owning peer, but the
+-- CLASSIFICATION stays vanilla's — same character_community inputs, same
+-- xr_conditions predicates, same game_relations thresholds. ⚠ Anything
+-- restating those thresholds is a second source that can disagree.
 --
--- character_community is safe on an avatar here: patch_character_community_avatar
--- above makes it answer the avatar's own community, and apply() installs it first.
---
--- Running the original first is safe: its avatar branch is
--- increment_npc_statistic, which gates on IsStalker and so already declines the
--- CActor-derived avatar (XRRAVATR is not in that clsid list) — no npc-table
--- rank/rep can reach the proxy and ride the PEER_PROGRESS_DELTA forward.
---
--- Monsters keep riding xrr_rpc_npc_hit.cpp: their vanilla counter lives in
--- bind_monster's death_callback, not in this callback.
+-- Safe to run the original first: its avatar branch (increment_npc_statistic)
+-- gates on IsStalker and already declines the CActor-derived avatar.
+-- character_community is safe here too — patch_character_community_avatar above
+-- installs first. Monsters ride xrr_rpc_npc_hit.cpp instead (their counter is in
+-- bind_monster's death_callback).
 -- Registered by function value like game_relations — re-register in its place.
 local function patch_game_statistics_avatar_killer()
     local orig = game_statistics and game_statistics.npc_on_death_callback

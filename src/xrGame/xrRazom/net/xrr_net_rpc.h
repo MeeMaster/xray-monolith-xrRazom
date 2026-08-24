@@ -616,12 +616,13 @@ enum class XrrMsgType : u8
     // Host → all peers, UNGATED (reaches a peer still mid-rejoin): an a-life
     // creature/crow that a peer may hold a mirror of went OFFLINE on the host —
     // it left every player's bubble OR a save-load / level-transition a-life
-    // reconciliation offlined it INSIDE the shared bubble. The peer tears its
-    // mirror down (an AI-gated host-driven visual it can't self-simulate would
-    // otherwise strand as a frozen, unkillable orphan), or cancels its still-queued
-    // join-snapshot spawn via queued_spawn_released. Offline counterpart to
-    // ENTITY_RELEASED (0x3C); unlike release, the host KEEPS the entity so a
-    // re-online re-mirrors cleanly. Payload: u32 host_id. Sent from
+    // reconciliation offlined it INSIDE the shared bubble. The peer switches its
+    // mirror OFFLINE and pins it there (an AI-gated host-driven visual it can't
+    // self-simulate would otherwise strand as a frozen, unkillable orphan) — the
+    // CSE, id and loadout are kept, and ALIFE_ENTITY_ONLINE re-onlines it in place.
+    // If the mirror's join-snapshot spawn is still queued it is cancelled instead,
+    // via queued_spawn_released. Offline counterpart to ENTITY_RELEASED (0x3C),
+    // which is the only true teardown. Payload: u32 host_id. Sent from
     // xrr_on_alife_npc_offline → rpc_entity_offline.
     ENTITY_OFFLINE        = 0x8A,
 

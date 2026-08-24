@@ -4,16 +4,12 @@
   Module: Custom iTheon's PDA Taskboard (lizzardman) — co-op patch. GAMMA-only,
   inert when the mod is absent.
 
-  The board is a headless dialog: it fakes a conversation with every nearby NPC
-  so it can run the talk-window code and capture what the offer would have said.
-  On a peer none of that is local — availability is host state, and the task-init
-  effects the capture rides on are peer NOPs (xrr_patch_task_guards). So the peer
-  asks the host for availability up front, one QUEST_LIST_REQUEST per scanned NPC,
-  and renders each row from what the host already ships per task: the captured
-  offer preview and the synced fetch vars.
-
-  Accept needs no glue — accept_task passes the row's real npc id, which the
-  give_task peer branch takes as the giver when no dialog lock is held.
+  The board is a headless dialog: it fakes a conversation with each nearby NPC to
+  capture what the offer would have said. None of that is local on a peer —
+  availability is host state and the task-init effects the capture rides on are
+  peer NOPs (xrr_patch_task_guards). So the peer asks up front, one
+  QUEST_LIST_REQUEST per scanned NPC, and renders rows from what the host already
+  ships. Accept needs no glue: accept_task passes the row's real npc id.
 
   Wrapped mod functions (pinned; re-check on a taskboard update):
     ui_pda_taskboard_tab.pda_taskboard_tab.OnBtnRefreshClicked
@@ -23,7 +19,7 @@
 
   Patched by table entry, not by callback: the refresh button's callback captures
   the class method, and the board's window is built lazily on first open — after
-  apply().
+  on_game_start().
 ]]
 
 local _applied = false
@@ -94,7 +90,7 @@ end
 
 -- ── Wiring ───────────────────────────────────────────────────────────────────
 
-function apply()
+function on_game_start()
     if _applied then return end
     if not (pda_taskboard and ui_pda_taskboard_tab and ui_pda_taskboard_tab.pda_taskboard_tab) then
         return

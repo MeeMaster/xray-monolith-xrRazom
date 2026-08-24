@@ -11,7 +11,7 @@
   ownership gate. Design: docs/plans/xrr_peer_workshop_release_forwarding.md.
 ]]
 
--- Bound in apply(), never at file scope. apply() runs from on_game_start, which
+-- Bound in on_game_start(), never at file scope. on_game_start() runs from on_game_start, which
 -- axr_main reaches only after force-loading every script, so these hold the last
 -- link of a mod's monkey-patch chain. Binding at load time would instead capture
 -- whatever sorts ahead of `xrr_*` — and the monkey-patch convention installs from
@@ -45,7 +45,7 @@ function xrr_evaluate_parts_for_capture(id)
 end
 _G.xrr_evaluate_parts_for_capture = xrr_evaluate_parts_for_capture
 
-function apply()
+function on_game_start()
     -- Re-entry would rebind the originals to our own overrides from the previous
     -- game start, chaining a fresh link onto every load.
     if _applied then return end

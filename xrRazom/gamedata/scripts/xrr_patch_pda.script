@@ -3,7 +3,7 @@
   Разом нас багато. (Together we are many.)
 
   Module: PDA Patches — PDA rankings sync + NPC PDA messages sync.
-  Called once from xrr_callbacks.on_game_start via apply().
+  Self-applied: axr_main sweeps every script and calls on_game_start().
 ]]
 
 -- ============================================================
@@ -274,7 +274,7 @@ end
 -- ============================================================
 -- MAIN PATCH
 -- ============================================================
-function apply()
+function on_game_start()
     -- ---- PDA RANKINGS ----
     -- Teammates on the ranking board: vanilla calculate_rankings sweeps CSEs
     -- and filters on IsStalker, which excludes avatars — and avatars cannot be

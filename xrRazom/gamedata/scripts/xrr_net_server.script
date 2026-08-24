@@ -105,17 +105,6 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     end
 
 
-    -- Stash/backpack sync: sync_all_stashes is injected by xrr_patch_items.script;
-    -- the guard below no-ops when it is absent.
-    local stash_key = "Sync_Stashes_" .. tostring(player_netid)
-    CreateTimeEvent(0, stash_key, 1, function()
-        if treasure_manager and treasure_manager.sync_all_stashes then
-            log("[xrRazom][Server] Syncing stashes to " .. tostring(player_netid))
-            treasure_manager.sync_all_stashes(player_netid)
-        end
-        return true
-    end)
-
     -- RF receiver: push the host's authoritative RF frequency tables. REPLACE bulk,
     -- so it overwrites whatever the peer's own item_radio rolled at first-update.
     local rf_key = "Sync_RF_" .. tostring(player_netid)

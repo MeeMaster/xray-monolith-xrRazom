@@ -80,8 +80,9 @@ local function on_time_advanced(minutes, reason)
     broadcast_party_fade()
 end
 
--- Installed from xrr_callbacks.on_game_start.
-function apply()
+-- Self-applied via on_game_start. The add_pp_effector swap below is a scoped
+-- runtime save/restore, not an apply-time wrap, so it cannot race xrr_patch_effects.
+function on_game_start()
     local w = _G["wait"]
     if not (w and type(w.wait) == "function") then
         log("[xrRazom] wait: Wait.script absent — skipped")

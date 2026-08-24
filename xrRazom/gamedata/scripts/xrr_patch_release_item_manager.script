@@ -21,7 +21,7 @@ local function on_peer_item_take(avatar_id, item_id)
     end
 end
 
-function apply()
+function on_game_start()
     RegisterScriptCallback("xrr_on_peer_item_take", on_peer_item_take)
     log("[xrRazom][release] peer pickups now un-mark the aged-item tracker")
 end

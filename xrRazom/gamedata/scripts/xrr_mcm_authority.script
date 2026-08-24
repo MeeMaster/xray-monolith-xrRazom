@@ -86,6 +86,58 @@ declare("drx_da/save_after_cleanup", "local")  -- fires a local `save` console c
 -- must never run its own.
 declare("drx_da/delete_dynamic_anomalies", "local")
 
+-- Limb-injury thresholds and penalty strength: a difficulty rule.
+declare("body_health_system", "host")
+declare("body_health_system/TEXT_BASED_PATCH", "local")  -- text HUD vs texture HUD
+declare("body_health_system/new_voice_sounds", "local")  -- pain voice lines
+
+declare("craft_from_stashes", "host")   -- what counts as "in reach" when crafting
+declare("customsquadsize",    "host")   -- companion cap; squads are host-owned
+declare("dit",                "host")   -- tool wear per disassembly, knife requirement
+declare("dit/consume_warning", "local") -- confirmation prompt
+
+declare("dph_loot_cond",      "host")   -- corpse loot condition + ammo multiplier
+declare("outfitdrop",         "host")   -- corpse outfit/helmet drop chances
+declare("outfitdrop/debug",   "local")
+
+declare("fftd", "host")                 -- fast-travel cost, gating, gear damage, clock cost
+declare("fftd/gen/squad_tp_mod",          "local")  -- radio_h, NOT auto-skipped: keybind modifier
+declare("fftd/gen/show_zone_status_icon", "local")
+declare("fftd/gen/nice_round_numbers",    "local")
+declare("fftd/gen/show_distdur",          "local")
+declare("fftd/gen/debuglogs_enabled",     "local")
+declare("fftd/gen/verbose_enabled",       "local")
+
+declare("extra_level_transitions", "host")
+-- Same shape as drx_da/delete_dynamic_anomalies: a COMMAND wearing a checkbox.
+-- lc_extra_transitions.script:106 sweeps alife():release over ids 1..65534 and writes
+-- the flag back to false — the reset write is exactly what the store gate drops, so an
+-- authored `true` never clears on a peer and re-fires the sweep on every option change.
+-- Peer-side release of host-owned entities is the B4 class.
+declare("extra_level_transitions/delete_level_transitions", "local")
+
+declare("milpda/progressive", "host")   -- PDA-access progression rules
+declare("new_tasks_addon",    "host")   -- task replayability + auto-assignment
+declare("pda_taskboard",      "host")   -- scan radius, companions-give-tasks
+
+declare("perk_based_artefacts",            "host")
+declare("perk_based_artefacts/debug_mode", "local")
+declare("item_artefact",                     "host")  -- second page from the same mod
+declare("item_artefact/enable_condition_bar","local") -- UI only
+
+declare("exo",       "host")            -- exo drain rates, battery drop chance
+declare("exo/debug", "local")
+
+declare("meat_spoiling", "host")        -- raw/cooked expiry hours
+declare("smooth_prog",   "host")        -- upgrade + repair pricing
+
+declare("skill_system", "host")         -- skill XP multipliers
+declare("skill_system/modifier", "local")  -- radio_h keybind modifier
+declare("skill_system/debug",    "local")
+
+declare("yasc", "host")                 -- where saving is allowed (mod's own id typo)
+declare("yasc/enableNotifications", "local")
+
 -- ── Collection (host side) ───────────────────────────────────────────────────
 
 -- A peer must never push: its own MCM values are not authority, and its map is

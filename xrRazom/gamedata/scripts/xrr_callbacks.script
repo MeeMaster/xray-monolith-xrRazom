@@ -2,8 +2,14 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  This is the single entry point. on_game_start() applies all patches once and
-  registers all Anomaly callbacks. Nothing is patched at module load time.
+  on_game_start() applies the patches whose ORDER matters and registers all
+  Anomaly callbacks. Nothing is patched at module load time.
+
+  The list below is the ONLY statement of that order — axr_main sweeps scripts
+  in FS-registry order and never sorts. A patch belongs in it when it wraps a
+  symbol another patch also wraps, or reads state another patch's apply() set.
+  Everything else defines its own on_game_start(), which axr_main calls for
+  every script it loads; add those nowhere.
 ]]
 
 local function on_game_load()
@@ -49,7 +55,6 @@ local function actor_on_first_update()
     -- [HOOK 1b-currency-late] The currency sites that have to wrap outside every
     -- on_game_start monkey-patch — see xrr_patch_currency.apply_late.
     xrr_patch_currency.apply_late()
-
 
     -- Deferred: set_character_name triggers ALife serialization which re-enters Lua.
     CreateTimeEvent(0, "xrr_set_charname", 0, function()
@@ -261,45 +266,6 @@ function on_game_start()
     -- [HOOK 1b-world] Activatable objects — campfire, door, button, instruments sync.
     xrr_patch_activatables.apply()
 
-    -- [HOOK 1b-workshop] Workshop / field cooking / field repair — peer-side
-    -- overrides so consumed ingredients reach the host and crafted results
-    -- actually spawn on peer.
-    xrr_patch_workshop.apply()
-
-    -- [HOOK 1b-mines] Mines sync — peer→host plant forwarding, host-only triggers.
-    xrr_patch_mines.apply()
-
-    -- [HOOK 1b-hf] Hideout Furniture workbench — host-authoritative workshop
-    -- stash + link bridge into se_object (no-op unless the mod is installed).
-    xrr_patch_hideout_furniture.apply()
-
-    -- [HOOK 1b-hf-exp] Hideout Furniture Expansion — the stove's integrated
-    -- storage on the same link bridge (no-op unless the mod is installed).
-    xrr_patch_hf_expansion.apply()
-
-    -- [HOOK 1b-hf-gadgets] Gadgets for Hideout Furniture — the artifact
-    -- harvester's integrated storage (no-op unless the mod is installed).
-    xrr_patch_hf_gadgets.apply()
-
-    -- [HOOK 1b-drx-da] Dynamic Anomalies Overhaul — the flash mine's time travel
-    -- on the host's clock, and its anomaly/artefact lifecycle host-only (no-op
-    -- unless the mod is installed).
-    xrr_patch_drx_da.apply()
-
-    -- [HOOK 1b-inventory] "Send to <peer>" RMB entries in the Tronex UIInventory.
-    xrr_patch_inventory.apply()
-
-    -- [HOOK 1b-currency] Rebrand the money suffix
-    xrr_patch_currency.apply()
-
-    -- [HOOK 1b-sestore] se_save_var wrap — both-role runtime voice for the Lua
-    -- per-object store the creation channels only carry once, at creation.
-    xrr_patch_se_store.apply()
-
-    -- [HOOK 1b-release] release_item_manager — a peer's ground pickup fires no
-    -- base-game take callback, so the id would stay marked as litter.
-    xrr_patch_release_item_manager.apply()
-
     -- [HOOK 1a] Client simulation patches. Runs after the world patches so its
     -- NOPs (door/campfire AI) take precedence on peer.
     if XrrIsClient() then
@@ -312,10 +278,6 @@ function on_game_start()
     -- [HOOK 1b-weather] Weather / time / emission sync (host broadcasts, peer suppresses autonomous).
     xrr_patch_weather.apply()
 
-    -- [HOOK 1b-effects] Cosmetic effector mirror — host broadcasts scripted cam/pp/
-    -- complex effectors, 2D actor sounds, particle stops (WORLD_EFFECTOR); peer replays.
-    xrr_patch_effects.apply()
-
     -- [HOOK 1c-guards] Peer-side host-guards for vanilla task functor tables.
     -- Must run before xrr_patch_quests.apply().
     xrr_patch_task_guards.apply()
@@ -324,19 +286,12 @@ function on_game_start()
     -- skip, reward, fetch tracking, story quest delegation.
     xrr_patch_quests.apply()
 
-    -- [HOOK 1c-taskboard] iTheon's PDA Taskboard — peer rows come from the host's
-    -- task lists instead of local generation (no-op unless the mod is installed).
-    xrr_patch_pda_taskboard.apply()
-
     -- [HOOK 1c-spawns] Host-only guards on xr_effects.spawn_* + mlr_utils.spawn_item.
     xrr_patch_quest_spawns.apply()
 
     -- [HOOK 1c-story-fx] Peer guard: suppress condlist-fired actor rewards / task
     -- state / relations (story restrictors fast-forwarding host info on join).
     xrr_patch_quest_story_effects.apply()
-
-    -- [HOOK 1c-story] Yantar/MLR story-quest dialogs + target functor.
-    xrr_patch_quest_story_dialogs.apply()
 
     -- [HOOK 1c-drx] DRX Questlines (pstor, dialogs, side effects).
     xrr_patch_quest_drx.apply()
@@ -345,48 +300,10 @@ function on_game_start()
     -- dialog actions to host via the SendQuestAccept pseudo-id channel).
     xrr_patch_companions.apply()
 
-    -- [HOOK 1c-wounded] Help-wounded dialog actions (medkit/bandage) — peer
-    -- forwards to host via the same pseudo-id channel; relation lands on the
-    -- acting peer's proxy. Dialog VISIBILITY rides the NPC-pstor snapshot on
-    -- the dialog-lock grant + the is_wounded pstor fallback (xrr_patch_client).
-    xrr_patch_wounded.apply()
-
-    -- [HOOK 1d] PDA rankings + NPC PDA messages sync.
-    xrr_patch_pda.apply()
-
-    -- [HOOK 1d-radio] RF receiver (item_radio) host-authoritative frequency tables.
-    xrr_patch_radio.apply()
-
-    -- [HOOK 1d-rfpkg] RF Receiver Hidden Packages — host spawns the package,
-    -- peers hunt it off the RF_BIND target (no-op unless the mod is installed).
-    -- Must run after xrr_patch_radio.apply().
-    xrr_patch_rf_packages.apply()
-
-    -- [HOOK 1d-radiofm] Zone FM channel clock — host drives which track each
-    -- radio channel airs, on the PDA tab and the world speakers alike.
-    xrr_patch_radio_fm.apply()
-
-    -- [HOOK 1e-teleport] Intra-level quest/dialog actor teleport — wrap
-    -- xr_effects.teleport_actor so a triggered teleport drags nearby teammates.
-    xrr_patch_teleport.apply()
-
-    -- [HOOK 1e-fasttravel] Fast travel as a group action — gathered-party
-    -- veto, TELEPORT_ALL follow, peer forwards the time cost to the host.
-    xrr_patch_fasttravel.apply()
-
-    -- [HOOK 1e-wait] Wait.script (GAMMA) book time-skip — gathered-party
-    -- veto + peer time-forward; no-op unless the mod is installed.
-    xrr_patch_wait.apply()
-
     -- [HOOK 1e-imsleep] Immersive Sleep (GAMMA) — its tiredness veto judges
     -- the party's most tired member instead of each machine alone; must run
     -- after xrr_patch_weather. No-op unless the mod is installed.
     xrr_patch_immersive_sleep.apply()
-
-    -- [HOOK 1e-difficulty] Gameplay/economy difficulty = session rules —
-    -- host re-pushes JOIN_DIFFICULTY on mid-session settings change; peer's
-    -- vanilla difficulty options sections are hidden and setters gated.
-    xrr_patch_difficulty.apply()
 
     -- [HOOK 1e-mcm] Host-authored MCM configuration — host collects its declared
     -- keys and pushes them; peer's MCM panels covering them render locked. The
@@ -397,43 +314,6 @@ function on_game_start()
     -- [HOOK 1e-travelsettings] Host-authoritative fast-travel/backpack
     -- options — same overlay as MCM, keyed under "options/".
     xrr_travel_settings_authority.apply()
-
-    -- [HOOK 1f-routes] Level-transition route accessibility — wrap
-    -- txr_routes.open_route so route opens propagate, and sync the
-    -- "Accessible zone" (opened_routes) flag at join. Closes "Unknown path".
-    xrr_patch_routes.apply()
-
-    -- [HOOK 1f-encyclopedia] Shared PDA encyclopedia — wrap
-    -- ui_pda_encyclopedia_tab.unlock_note/unlock_article so a craft manual
-    -- read by any player (and every article discovery) propagates to the
-    -- whole session, persists in the host save, and bulk-restores at join.
-    xrr_patch_encyclopedia.apply()
-
-    -- [HOOK 1g-warfare] Multi-actor warfare auto-capture — host-side override of
-    -- smart_terrain_warfare.process_manual_capture so peers (not just the host
-    -- actor) can trigger / sustain base captures and get the "Autocapturing"
-    -- message. Self-gates to host-with-peers; vanilla fallback otherwise.
-    xrr_patch_warfare.apply()
-
-    -- [HOOK 1h-meet] NPC meet reactions (greet/bye, "lower your weapon",
-    -- step-aside, commander threat) extended to peer proxies — host-side
-    -- overlay on xr_meet; outputs ride existing sound/anim replication.
-    xrr_patch_meet.apply()
-
-    -- [HOOK 1i-paw] Personal Adjustable Waypoint — its waypoint is a private map
-    -- annotation implemented as a task; declare it local so nothing about it
-    -- reaches a peer (temporary suppression). Also avatar-aware reticle /
-    -- waypoint target identification — see xrr_patch_paw.script.
-    xrr_patch_paw.apply()
-
-    -- [HOOK 1i-target-id] GAMMA target-identification class: mods that filter a
-    -- crosshair target or kill event on IsStalker drop remote players. One
-    -- mechanism (XrrAvatarAwareCall, xrr_patch_common), one patch file per mod;
-    -- each no-ops when its mod is absent. (Crook's faction-ID card support was
-    -- removed after render-level failure — postmortem in
-    -- docs/plans/xrr_isstalker_avatar_sweep.md; don't re-add without new evidence.)
-    xrr_patch_kill_tracker.apply()
-    xrr_patch_stealth.apply()
 
     -- [HOOK 3a] Install the first-update chain guard (see xrr_first_update_guard).
     -- _orig_first_update prevents a double-wrap on a repeated on_game_start; new_game

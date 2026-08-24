@@ -111,8 +111,8 @@ local function advance_trip_time_wrapper(tt, dist, mapchange, pause_survival)
                       _orig_advance, tt, dist, mapchange, pause_survival)
 end
 
--- Installed from xrr_callbacks.on_game_start; pda + travel modules load first.
-function apply()
+-- Self-applied via on_game_start; pda + travel modules load first.
+function on_game_start()
     if _installed then return end
     if not (pda and type(pda.property_box_clicked) == "function") then
         log("[xrRazom] fast-travel: pda.property_box_clicked missing — skipped")

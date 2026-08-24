@@ -16,6 +16,7 @@
 #include "alife_graph_registry.h"
 #include "xrServer.h"
 #include "alife_schedule_registry.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 	extern Flags32 psAI_Flags;
@@ -262,7 +263,10 @@ void add_offline_impl(CSE_ALifeDynamicObject* object, const xr_vector<ALife::_OB
 		ALife::_OBJECT_ID item_id = inventory_item->base()->ID;
 		inventory_item->base()->ID = object->alife().server().PerformIDgen(item_id);
 
-		if (!child->can_save())
+		// xrRazom: a mirror's loadout is flCanSave=FALSE only to stay out of the
+		// peer's save. Reading that as a lifetime verdict stripped the mirror on
+		// every a-life offline. False outside a peer session.
+		if (!child->can_save() && !xrr_is_mirror_or_corpse(object->ID))
 		{
 			object->alife().release(child);
 			continue;

@@ -140,7 +140,7 @@ end
 _G.xrr_collect_warfare_squads   = xrr_collect_warfare_squads
 _G.xrr_get_warfare_display_opts = xrr_get_warfare_display_opts
 
-function apply()
+function on_game_start()
     if not (smart_terrain_warfare and smart_terrain_warfare.process_manual_capture) then
         log("[xrRazom] xrr_patch_warfare: smart_terrain_warfare missing — skipped")
         return

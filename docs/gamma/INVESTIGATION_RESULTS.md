@@ -301,7 +301,7 @@ Authoritative cut: `CGameObject::shedule_Update` (`GameObject.cpp:1101`) skips `
 | 406- Random RPK Reanimation | Item + scripts | VERIFY | `loadouts_injector.script` | Confirm config-parse-time loadout injection (fingerprint-covered), not runtime spawning |
 | 404- DesertTech MDR Pack | Item + anim scripts | VERIFY | uni_anim framework | Actor-first-person only |
 | 394- Return Menu Music - Mirrowel | UI (menu) | VERIFY | `main_menu_on_init/on_quit` callbacks | Our Tier 1 ui_main_menu override still fires them (:43/:319 confirmed); one in-game check |
-| 396- Glowsticks Reanimated | Item | VERIFY | MCM-only script | Confirm thrown glowstick is a normal engine item covered by world-object sync |
+| 396- Glowsticks Reanimated | Item + world spawn | PATCHED | `zz_glowstick_mcm.script` (winning copy ships with G.A.M.M.A. Starting Loadouts) | Not a normal item: throw/drop releases it and `alife_create`s a `lights_glowstick` lamp. Host-authoritative via `xrr_patch_glowstick.script` |
 | 392- NPCs Don't Attack Boxes - OnTuMuCT | AI | VERIFY | `axr_npc_vs_box.script` (planner scheme; `alife_release_id` boxes) | Planner scheme — inert on mirrors; box release host-side and synced |
 | 384/366/363/361/354/353/351/348/347- weapon reanimations (Armsel Protecta, AS VAL, Winchester 1892, BAS SR-2M, AK12, RPD, M249, FN F2000, MP7 — various authors) | Animations | VERIFY | FDDA-family anim scripts (`ads_reloads`, `uni_anim_*`, `aol_*`) | Actor-local HUD anim framework; standard anims-tier in-game check (9 rows) |
 | 382- Guitar Animation - Daiviey | Animations | VERIFY | `guitar_anim.script`/`harmonica_anim.script` (CreateTimeEvent draw/holster) | Item show/hide overlaps our guitar-play replication — confirm no active-slot confusion on proxy |

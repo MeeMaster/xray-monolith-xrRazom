@@ -123,6 +123,31 @@ void MirrorRegistry::remove(u16 id)
         remove_client(id);
 }
 
+void MirrorRegistry::forget_attachments(u16 client_id)
+{
+    // The torch is a real a-life child and flCanSave=TRUE, so add_offline_impl keeps
+    // it and add_online_impl brings it back at the same id. Forgetting it would let
+    // the next AI_TORCH beat mint a second, untracked one. Only the attachment link
+    // goes, or CAttachmentOwner::net_Destroy R_ASSERTs on the way out.
+    detach_torch_attachment(client_id);
+    m_props.erase(client_id);
+    m_detector_sections.erase(client_id);
+}
+
+void MirrorRegistry::sample_stats() const
+{
+    XrrPerfStats& s = xrr_stats();
+    s.mirrors_tracked = static_cast<u32>(m_client_ids.size() + m_corpse_ids.size());
+    s.mirrors_live    = 0;
+    if (!g_pGameLevel) return;
+    for (u16 id : m_client_ids)
+        if (Level().Objects.net_Find(id))
+            ++s.mirrors_live;
+    for (u16 id : m_corpse_ids)
+        if (Level().Objects.net_Find(id))
+            ++s.mirrors_live;
+}
+
 void MirrorRegistry::move_to_dead(u16 client_id)
 {
     if (!is_mirror(client_id))
@@ -272,6 +297,12 @@ bool xrr_is_player_dummy(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->is_player_dummy_local(id);
+}
+
+bool xrr_is_mirror_or_corpse(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->mirrors().is_mirror_or_corpse(id);
 }
 
 void xrr_on_level_objects_removed()

@@ -239,7 +239,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
 // -----------------------------------------------------------------------------
 // Helper: Apply strapped mode to weapon
 // -----------------------------------------------------------------------------
-void apply_strapped_mode(CAI_Stalker* st, u8 flags, u8 /*slot*/, u16 /*client_id*/)
+void apply_strapped_mode(CAI_Stalker* st, u8 flags)
 {
     CWeapon* w = smart_cast<CWeapon*>(st->inventory().ActiveItem());
     if (!w) return;
@@ -462,10 +462,18 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
     }
 
     // Apply strapped mode
-    apply_strapped_mode(st, flags, slot, client_id);
+    apply_strapped_mode(st, flags);
 
     // Apply knife / reload edge state (bullet fire is NPC_SHOTS, not here)
     apply_firing_state(mgr, st, flags, client_id);
+
+    // Converge the drawn weapon: the host's slot rides AI_FLAGS, which the per-peer
+    // heartbeat re-sends unchanged, so a lost draw self-heals within one beat.
+    // GetActiveSlot lags Activate by the hide/draw animation, hence the next check.
+    // Re-draw only — a weapon that is not in the inventory belongs to the snapshot
+    // / spawn path, and an arm queued at this cadence never stops retrying.
+    if (slot != st->inventory().GetActiveSlot() && slot != st->inventory().GetNextActiveSlot())
+        mgr->mirrors().reconcile_drawn_weapon(client_id);
 }
 
 // -----------------------------------------------------------------------------

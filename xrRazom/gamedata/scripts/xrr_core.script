@@ -265,5 +265,3 @@ end
 -- BOOT
 -- ============================================================
 db.actors = {}
-
--- xrr_patch_game, xrr_patch_client/server are applied by xrr_callbacks.on_game_start.

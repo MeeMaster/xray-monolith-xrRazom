@@ -64,7 +64,7 @@ enum XrrNpcFlag : u8
 
 void xrr_npc_flags_set(u16 npc_id, bool talkable, bool trader);  // host: Lua-fed, sends on change
 u8   xrr_npc_flags_get(u16 npc_id);                 // host: snapshot writers (default: talkable)
-void xrr_npc_flags_forget(u16 npc_id);              // host: entity released/offlined
+void xrr_npc_flags_forget(u16 npc_id);              // host: entity released (NOT offlined — flags outlive that)
 void xrr_npc_flags_apply(u16 npc_id, u8 flags);     // peer: inbound edge / spawn entry
 bool xrr_npc_is_trader(u16 local_id);               // peer: replicated XRR_NPC_TRADER bit
 

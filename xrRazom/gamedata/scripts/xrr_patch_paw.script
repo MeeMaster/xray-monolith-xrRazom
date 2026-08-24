@@ -3,15 +3,11 @@
 
   Module: Personal Adjustable Waypoint (Catspaw).
 
-  PAW's waypoint is a personal map annotation that the mod implements as a real
-  Anomaly task ("task_placeable_waypoint"), whose title / descr / target functors
-  all read PAW's module-local placed_waypoint. On a machine that did not place the
-  waypoint that state is nil, so the text functors return nothing — and the peer
-  also gets an objective it did not set, cannot dismiss (PAW's removal UI keys off
-  the same local state), and that never completes.
-
-  Declare the task local: the wire senders drop every egress for it, both
-  directions, so the peer never learns of it at all.
+  PAW implements a personal map annotation as a real Anomaly task, whose functors
+  all read the module-local placed_waypoint. On a machine that did not place it
+  that state is nil: empty text, plus an objective the peer never set, cannot
+  dismiss (the removal UI keys off the same local state), and that never
+  completes. So the task is declared local and every egress for it is dropped.
 
   The task-local declaration is TEMPORARY. Shared waypoints are worth having, but
   as a marker/ping sync rendered through each machine's own PAW instance, not as a
@@ -63,7 +59,7 @@ local function apply_avatar_targets()
     end
 end
 
-function apply()
+function on_game_start()
     if _applied then return end
     if not (tasks_placeable_waypoints and task_functor.waypoint_task_target_functor) then return end
     _applied = true

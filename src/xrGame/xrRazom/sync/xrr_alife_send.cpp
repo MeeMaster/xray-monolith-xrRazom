@@ -98,10 +98,13 @@ void XrrNetManager::rpc_entity_offline(u32 host_id)
     // save-load / transition offlines an entity that already rode the join snapshot
     // (ALIFE_ONLINE_BULK, itself sent ungated) onto a not-yet-ready peer. Routing it
     // the same ungated, reliable, in-order path as the snapshot lets the peer either
-    // tear the live mirror down or — if its snapshot spawn hasn't drained yet —
+    // switch the live mirror offline or — if its snapshot spawn hasn't drained yet —
     // cancel it via queued_spawn_released. The entity still exists offline, so a
-    // re-online re-mirrors through ALIFE_ENTITY_ONLINE.
-    xrr_npc_flags_forget(static_cast<u16>(host_id));
+    // re-online brings the same mirror back through ALIFE_ENTITY_ONLINE.
+    //
+    // Flags are NOT forgotten here (rpc_entity_released still does): the host keeps
+    // the entity, so a re-online carrying the default would overwrite the peer's
+    // still-correct copy — a trader mirror lost its XRR_NPC_TRADER bit that way.
     if (m_players.peers().empty()) return;
     XrrWriter w;
     w.w_u32(host_id);
@@ -342,19 +345,17 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     if (smart_cast<CActor*>(obj)) return;
 
     // Crows: CEntity, not CCustomMonster — broadcast as entity, not world item.
-    if (smart_cast<CAI_Crow*>(obj))
+    if (CAI_Crow* crow = smart_cast<CAI_Crow*>(obj))
     {
+        // The crow's own location, like every other entity here — the host actor's
+        // used to stand in, which filed the mirror under a vertex that has nothing
+        // to do with where the bird is.
         const Fvector& pos = obj->Position();
-        u32 lvid = 0;
-        u16 gvid = 0;
-        if (CActor* a = smart_cast<CActor*>(Level().CurrentEntity()))
-        {
-            lvid = a->ai_location().level_vertex_id();
-            gvid = a->ai_location().game_vertex_id();
-        }
+        const u32 lvid = crow->ai_location().level_vertex_id();
+        const u16 gvid = crow->ai_location().game_vertex_id();
         mgr->rpc_alife_entity_online(obj->ID(), obj->cNameSect().c_str(),
                                      pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
-                                     gvid, lvid, /*alive=*/1,
+                                     gvid, lvid, u8(crow->g_Alive() ? 1 : 0),
                                      "", 0, "", "", 0, 0, 0, 0, 0);
         return;
     }
@@ -437,7 +438,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     mgr->rpc_alife_entity_online(host_id, section_name,
                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
-                                 gvid, lvid, /*alive=*/1,
+                                 gvid, lvid, u8(mon->g_Alive() ? 1 : 0),
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
@@ -465,7 +466,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 // it has left EVERY player's online radius.
 //
 // Host-authoritative offline edge: stops the per-tick broadcast AND sends
-// ENTITY_OFFLINE so each peer drops its mirror. The old peer-autonomous model sent
+// ENTITY_OFFLINE so each peer offlines its mirror. The old peer-autonomous model sent
 // NOTHING here, betting that the host offlines an NPC only once it has left EVERY
 // player's bubble — so each peer's actor would be far from its own mirror and the
 // peer engine would offline it by distance too. That bet loses on save-load /
@@ -493,7 +494,7 @@ void xrr_on_alife_npc_offline(u16 id)
     // CObject (paired with the add_alive_npc on the online edge).
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
 
-    // Drop the mirror on every peer (host-authoritative offline — see header note).
+    // Offline the mirror on every peer (host-authoritative offline — see header note).
     mgr->rpc_entity_offline(static_cast<u32>(id));
 }
 
