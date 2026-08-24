@@ -13,6 +13,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "game_graph.h"                // re-online gvid level check
+#include "level_graph.h"               // ... against the level actually loaded
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
 #include "ai_object_location.h"
@@ -117,10 +118,12 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // Already registered: the CSE outlives both the peer's own distance
             // cycling and the host's ENTITY_OFFLINE, so re-online in place — only
             // ENTITY_RELEASED tears a mirror down. Dummies stay a no-op: they are
-            // pinned at spawn, and re-onlining would clear a pin they own.
+            // pinned at spawn, and re-onlining would clear a pin they own. Corpses
+            // too, symmetrically with the offline edge: a body's loadout belongs to
+            // the kind=Corpse reconcile, and a setup push would re-mint into it.
             if (entry.host_id <= 0xFFFFu && is_mirror_or_corpse(u16(entry.host_id)))
             {
-                if (entry.planner_state != 254)
+                if (entry.planner_state != 254 && is_mirror(u16(entry.host_id)))
                     reonline_mirror(entry, a, inbound_source_netid);
                 return true;
             }
@@ -304,23 +307,26 @@ void MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     if (dyn->m_bOnline)
         return;   // already live — the host merely re-announced it
 
+    // The switch manager's own precondition (synchronize_location, add_online) is
+    // that the entity sits on the level being played, so the wire location is
+    // measured against THIS level, not against the stale vertex we still hold.
+    const CGameGraph& gg = ai().game_graph();
+    if (!gg.valid_vertex_id(entry.gvid)
+        || gg.vertex(entry.gvid)->level_id() != ai().level_graph().level_id())
+    {
+        // Onlining it anyway would file a foreign level's graph/level vertex into
+        // this level's registries — stay offline and wait for a usable online edge.
+        dyn->can_switch_online(false);
+        Msg("![xrRazom][Client] MirrorReOnline: host=%u gvid=%u not on this level — left offline",
+            entry.host_id, entry.gvid);
+        return;
+    }
+
     // teleport_object owns the move: add_offline files the object into the graph
     // registry under m_tGraphID, so a bare field write leaves it in the old bucket.
     // It overwrites o_Position/m_tNodeID, hence the wire values go through it.
-    const CGameGraph& gg = ai().game_graph();
-    const bool gvid_ok = gg.valid_vertex_id(entry.gvid)
-                      && gg.valid_vertex_id(dyn->m_tGraphID)
-                      && gg.vertex(entry.gvid)->level_id() == gg.vertex(dyn->m_tGraphID)->level_id();
-    if (gvid_ok)
-    {
-        Fvector pos{ entry.x, entry.y, entry.z };
-        a->teleport_object(cid, entry.gvid, entry.lvid, pos);
-    }
-    else
-    {
-        Msg("![xrRazom][Client] MirrorReOnline: host=%u gvid=%u not on this level — kept stale location",
-            entry.host_id, entry.gvid);
-    }
+    Fvector pos{ entry.x, entry.y, entry.z };
+    a->teleport_object(cid, entry.gvid, entry.lvid, pos);
 
     a->switch_online(dyn);
     ++xrr_stats().mir_reon;

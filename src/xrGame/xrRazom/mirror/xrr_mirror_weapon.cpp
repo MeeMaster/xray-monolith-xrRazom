@@ -330,9 +330,9 @@ void MirrorRegistry::rearm(u16 client_id)
 {
     if (m_weapons.find(client_id) == m_weapons.end()) return;   // nothing desired yet
     if (reconcile_active_weapon(client_id)) return;
-    // queue_arm clears `spawned` and pushes the deadline, so a repeating caller
-    // (the AI_FLAGS heartbeat, up to ~60 Hz) would re-mint the fallback and mute
-    // the arm-timeout diagnostic. Let the in-flight entry finish.
+    // queue_arm clears `spawned` and pushes the deadline, so a second snapshot edge
+    // arriving mid-arm would re-mint the fallback and mute the arm-timeout
+    // diagnostic. Let the in-flight entry finish.
     for (const auto& e : m_pending_slot_activations)
         if (e.client_id == client_id) return;
     queue_arm(client_id);

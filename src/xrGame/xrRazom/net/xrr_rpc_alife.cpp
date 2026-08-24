@@ -70,7 +70,7 @@ static void skip_mirror_spawn_entry(XrrReader& rd)
 // This is also the invalidation edge for every deferred structure still keyed on
 // this id: it rides the ordered reliable stream ahead of any re-mint, so after it
 // runs nothing addressed to the old entity survives to meet a new one.
-static void xrr_teardown_mirror(u32 host_id, const char* tag)
+static void xrr_teardown_mirror(u32 host_id)
 {
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
@@ -83,7 +83,7 @@ static void xrr_teardown_mirror(u32 host_id, const char* tag)
         mgr->mirrors().remove(id);           // GE_DESTROYs children + drops sub-state
         mgr->mirrors().drop_pending_setup(id);  // cancel setup if still pending
         xrr_release_entity(id);              // online → GE_DESTROY, offline → release
-        Msg("[xrRazom] %s: host=%u", tag, host_id);
+        Msg("[xrRazom] EntityReleased: host=%u", host_id);
     }
     else
     {
@@ -109,9 +109,12 @@ static void xrr_offline_mirror(u32 host_id)
     if (mgr->mirrors().is_corpse(id)) return;
 
     // Above the branch, not inside it: either way nothing queued against this id
-    // can land — the mirror is losing its CObject, or below never gets one.
+    // can land — the mirror is losing its CObject, or below never gets one. The
+    // setup goes too: it polls net_Find for 3 s, and push_mirror_setup does not
+    // dedupe, so a re-online inside that window would replay pre-offline state.
     mgr->drop_npc_inventory(id);
     mgr->mirrors().cancel_pending_arm(id);
+    mgr->mirrors().drop_pending_setup(id);
 
     if (!mgr->mirrors().is_mirror(id))
     {
@@ -193,7 +196,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     }
     case XrrMsgType::ENTITY_RELEASED:
     {
-        xrr_teardown_mirror(rd.r_u32(), "EntityReleased");
+        xrr_teardown_mirror(rd.r_u32());
         return true;
     }
     case XrrMsgType::ENTITY_OFFLINE:

@@ -219,9 +219,9 @@ public:
     u16 forget_weapon_item(u16 item_id);
 
     // Same "drop the tracking, destroy nothing" idea, for the a-life OFFLINE edge.
-    // Torch/prop/detector are visual children that die with the CObject, and
-    // release_* would GE_DESTROY a possibly-recycled id. The next AI_TORCH
-    // heartbeat rebuilds what is still wanted.
+    // Prop/detector are pure script_attachments that die with the CObject; the
+    // torch is a real a-life child that survives the offline, so it is detached
+    // but kept. The next AI_TORCH heartbeat re-attaches it.
     void forget_attachments(u16 client_id);
 
     // Refresh the mirrors=live/tracked snapshot. Walks every registered mirror —
@@ -232,6 +232,12 @@ public:
     // Called after an inventory snapshot repopulates the mirror (clear+respawn) so the
     // active weapon survives. No-op if no weapon is desired yet for this client.
     void rearm(u16 client_id);
+
+    // Heartbeat half of rearm: re-draw from what is ALREADY in the inventory,
+    // never queue. AI_FLAGS arrives up to ~60 Hz, and the arm drain drops its
+    // entry at the timeout — queueing from here would re-arm, and re-mint the
+    // fallback weapon, every timeout for as long as the mirror lives.
+    void reconcile_drawn_weapon(u16 client_id) { reconcile_active_weapon(client_id); }
 
     // Cancel weapon work queued against a CObject that is going away: GE_DESTROY
     // is async, so the arm drain would read the emptied inventory as "weapon

@@ -125,7 +125,11 @@ void MirrorRegistry::remove(u16 id)
 
 void MirrorRegistry::forget_attachments(u16 client_id)
 {
-    m_torches.erase(client_id);
+    // The torch is a real a-life child and flCanSave=TRUE, so add_offline_impl keeps
+    // it and add_online_impl brings it back at the same id. Forgetting it would let
+    // the next AI_TORCH beat mint a second, untracked one. Only the attachment link
+    // goes, or CAttachmentOwner::net_Destroy R_ASSERTs on the way out.
+    detach_torch_attachment(client_id);
     m_props.erase(client_id);
     m_detector_sections.erase(client_id);
 }
