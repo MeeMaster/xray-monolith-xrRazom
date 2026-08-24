@@ -498,7 +498,7 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh
     if level.present() then
         if fresh_rejoin then
             -- Disconnect + fresh start (no autosave). Don't call
-            -- SetGameLoaded(false) here — C++ does it after return, then re-sets pending_join for xrr_override_actor_level.
+            -- SetGameLoaded(false) here — C++ does it after return, then re-sets pending_join for the join relocation.
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
             log("[xrRazom] OnLoadLevel | fresh rejoin (same-level reload or save load) — disconnect")
