@@ -274,6 +274,12 @@ bool xrr_is_player_dummy(u16 id)
     return mgr && mgr->is_player_dummy_local(id);
 }
 
+bool xrr_is_mirror_or_corpse(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->mirrors().is_mirror_or_corpse(id);
+}
+
 void xrr_on_level_objects_removed()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())
