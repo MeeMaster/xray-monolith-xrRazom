@@ -101,7 +101,10 @@ void XrrNetManager::rpc_entity_offline(u32 host_id)
     // tear the live mirror down or — if its snapshot spawn hasn't drained yet —
     // cancel it via queued_spawn_released. The entity still exists offline, so a
     // re-online re-mirrors through ALIFE_ENTITY_ONLINE.
-    xrr_npc_flags_forget(static_cast<u16>(host_id));
+    //
+    // Flags are NOT forgotten here (rpc_entity_released still does): the host keeps
+    // the entity, so a re-online carrying the default would overwrite the peer's
+    // still-correct copy — a trader mirror lost its XRR_NPC_TRADER bit that way.
     if (m_players.peers().empty()) return;
     XrrWriter w;
     w.w_u32(host_id);
@@ -342,7 +345,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     if (smart_cast<CActor*>(obj)) return;
 
     // Crows: CEntity, not CCustomMonster — broadcast as entity, not world item.
-    if (smart_cast<CAI_Crow*>(obj))
+    if (CAI_Crow* crow = smart_cast<CAI_Crow*>(obj))
     {
         const Fvector& pos = obj->Position();
         u32 lvid = 0;
@@ -354,7 +357,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         }
         mgr->rpc_alife_entity_online(obj->ID(), obj->cNameSect().c_str(),
                                      pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
-                                     gvid, lvid, /*alive=*/1,
+                                     gvid, lvid, u8(crow->g_Alive() ? 1 : 0),
                                      "", 0, "", "", 0, 0, 0, 0, 0);
         return;
     }
@@ -437,7 +440,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     mgr->rpc_alife_entity_online(host_id, section_name,
                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
-                                 gvid, lvid, /*alive=*/1,
+                                 gvid, lvid, u8(mon->g_Alive() ? 1 : 0),
                                  weapon_sec, active_slot,
                                  visual_name, char_name,
                                  /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
