@@ -32,7 +32,7 @@ end
 ----------------------------------------------------------------------------
 local _applied = false
 
-function apply()
+function on_game_start()
 	if _applied then return end
 	_applied = true
 

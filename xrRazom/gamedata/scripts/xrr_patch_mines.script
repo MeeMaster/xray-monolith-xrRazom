@@ -12,7 +12,7 @@
   peer avatar (CActor-derived, own binder), so the host additionally feeds each
   connected peer's avatar through the vanilla check.
 
-  Called once from xrr_callbacks.on_game_start via apply().
+  Self-applied: axr_main sweeps every script and calls on_game_start().
 ]]
 
 local FUSE_TIME       = 5
@@ -75,7 +75,7 @@ local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     }
 end
 
-function apply()
+function on_game_start()
     if not txr_mines then
         printe("![xrRazom][mines] txr_mines module not loaded — skipping patch")
         return

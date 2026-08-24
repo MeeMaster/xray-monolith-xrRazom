@@ -9,7 +9,7 @@
   plus mid-game deltas, resolving host-canonical wire ids to local ids via
   XrrAlife():GetLocalItemIDByHostID.
 
-  Wired from xrr_callbacks.on_game_start via apply(); the peer entry point
+  Self-applied via on_game_start(); the peer entry point
   on_rf_bind is bridged from C++ through xrr_net_client.OnRfBind.
 ]]
 
@@ -259,7 +259,7 @@ end
 -- ============================================================
 -- APPLY (host-side delta hooks + peer reconcile poll)
 -- ============================================================
-function apply()
+function on_game_start()
     if not item_radio then return end
 
     -- HOST: a quest registered an RF target → push the delta. Read back from the

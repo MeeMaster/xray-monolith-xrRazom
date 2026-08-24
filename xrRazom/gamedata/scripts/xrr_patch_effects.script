@@ -296,7 +296,7 @@ local function apply_level_hooks()
     end
 end
 
-function apply()
+function on_game_start()
     apply_xr_effects_wraps()
     apply_level_hooks()
 end

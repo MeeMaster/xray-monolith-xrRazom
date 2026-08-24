@@ -59,7 +59,7 @@ local function host_help_bandage(npc_host_id)
     end
 end
 
-function apply()
+function on_game_start()
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
     -- HOST: delegation handlers (consumed by OnQuestAccept — host-only; on a

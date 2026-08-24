@@ -7,7 +7,7 @@
   host-authoritative fan-out (same pattern as xrr_patch_routes).
 ]]
 
--- Saved vanilla unlock fns, captured in apply().
+-- Saved vanilla unlock fns, captured in on_game_start().
 local _orig_unlock_note    = nil
 local _orig_unlock_article = nil
 
@@ -156,9 +156,9 @@ end
 
 -- ── Lifecycle ─────────────────────────────────────────────────────────────
 
--- Installed from xrr_callbacks.on_game_start; ui_pda_encyclopedia_tab is
+-- Self-applied via on_game_start; ui_pda_encyclopedia_tab is
 -- already loaded by then.
-function apply()
+function on_game_start()
     local enc = ui_pda_encyclopedia_tab
     if not (enc and type(enc.unlock_note) == "function"
                 and type(enc.unlock_article) == "function"

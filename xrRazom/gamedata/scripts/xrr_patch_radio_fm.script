@@ -10,7 +10,7 @@
   nothing here touches get_playing_object or ph_sound. The index lives in
   file-locals, exposed by configs/unlocalizers/unlocalizer_xrr_radio.ltx.
 
-  Entry points: apply() from xrr_callbacks.on_game_start; broadcast_all() from
+  Entry points: on_game_start() (self-applied); broadcast_all() from
   xrr_net_server.OnClientReady; on_channel_state from xrr_net_client.
 ]]
 
@@ -22,7 +22,7 @@ local KIND_SESSION = 1
 -- delayed sound already reports playing()) and never rolls into the gap.
 local PEER_START_DELAY_S = 0.5
 
-local R      = nil  -- ui_pda_radio_tab, resolved in apply()
+local R      = nil  -- ui_pda_radio_tab, resolved in on_game_start()
 local _ready = false
 local _names = {}   -- [ch][kind] = { filename, ... }   index → name
 local _slots = {}   -- [ch][kind] = { [name] = index }
@@ -157,7 +157,7 @@ local function on_update()
     if _ready and XrrIsHosted() then host_tick() end
 end
 
-function apply()
+function on_game_start()
     R = ui_pda_radio_tab
     if not (R and R.radio_ch and R.radio_ch_out and R.radio_now
             and R.radio_session and R.radio_session_out and R.radio_session_now) then

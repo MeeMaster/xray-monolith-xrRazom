@@ -75,8 +75,8 @@ local function lock_difficulty_panel(curr_tree)
            and is_session_peer()
 end
 
--- Installed from xrr_callbacks.on_game_start.
-function apply()
+-- Self-applied via on_game_start.
+function on_game_start()
     if _installed then return end
     if not (orig_set_game and orig_set_eco) then
         log("[xrRazom] difficulty: game_difficulties setters missing — patch skipped")

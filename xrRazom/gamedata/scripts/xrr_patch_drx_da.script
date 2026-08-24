@@ -4,16 +4,11 @@
   Module: Dynamic Anomalies Overhaul (Demonized) — co-op patch. GAMMA-only,
   inert when the mod is absent.
 
-  Two halves:
-
-  The flash mine's time travel — DAO advances the game clock on whichever
-  machine the actor was standing on. The host owns the clock, so the peer sends
-  the jump it rolled as a use-intent verb and the host applies it once for
-  everyone.
-
-  The world-mutating lifecycle — spawn/clean/sweep run off each machine's own
-  tables and clock, which on a peer deletes the host's world locally. Gated to
-  the host.
+  Two halves. The flash mine's time travel: DAO advances the clock on whichever
+  machine took the hit, so the peer sends its rolled jump as a use-intent verb
+  and the host applies it once for everyone. The world-mutating lifecycle:
+  spawn/clean/sweep run off each machine's own tables and clock, which on a peer
+  deletes the host's world locally — gated to the host.
 
   Wrapped mod functions (pinned; re-check on a DAO update):
     anomalies_hit_functions.zone_mine_flash   (the clock jump leaves the machine
@@ -153,7 +148,7 @@ end
 
 -- ── Wiring ───────────────────────────────────────────────────────────────────
 
-function apply()
+function on_game_start()
     if _applied then return end
     if not (drx_da_main and drx_da_main.anomalies_hit_functions) then return end
     _applied = true

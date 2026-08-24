@@ -7,7 +7,7 @@
   "Unknown path".  Synced via a JOIN_ROUTES bulk at join + any↔any deltas.
 ]]
 
--- Saved vanilla txr_routes.open_route, captured in apply().
+-- Saved vanilla txr_routes.open_route, captured in on_game_start().
 local _orig_open_route = nil
 
 -- Wrapped txr_routes.open_route: apply via the original, then announce.
@@ -97,8 +97,8 @@ end
 
 -- ── Lifecycle ─────────────────────────────────────────────────────────────
 
--- Installed from xrr_callbacks.on_game_start.
-function apply()
+-- Self-applied via on_game_start.
+function on_game_start()
     if not (txr_routes and type(txr_routes.open_route) == "function") then
         log("[xrRazom] route sync: txr_routes.open_route missing — skipped")
         return

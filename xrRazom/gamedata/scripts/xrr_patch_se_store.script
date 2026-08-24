@@ -4,25 +4,19 @@
   Module: se_object store patch — the runtime voice for
   alife_storage_manager.get_state().se_object[id].
 
-  That store is a plain Lua table written by the global se_save_var; the engine
-  only touches it at save/load, so there is no C++ seam to observe. Without a
-  trigger the seed's blob rider states an entity's mod state exactly once, at
-  creation, and every later change (a placed lamp toggled, a weapon's per-part
-  condition re-rolled) is invisible to the other machine forever.
+  A plain Lua table the engine only touches at save/load, so there is no C++
+  seam. Without a trigger the seed's blob rider states an entity's mod state
+  once, at creation, and every later change is invisible forever.
 
-  A _G wrap is the whole hook: no mod localizes se_save_var at load time, so
-  every caller goes through this no matter which _g.script override defined it.
-  Both roles voice, because both own something: the host owns world / container
-  / NPC items and fixtures, each machine owns its own actor's inventory. Which
-  channel a write belongs to is the C++ side's call — it classifies by entity
-  class (items to the per-item channels, fixtures to the seed channel), gates on
-  change and coalesces. This only says "id touched".
-  Design: docs/plans/xrr_parts_ownership.md.
+  A _G wrap is the whole hook — no mod localizes se_save_var at load time. Both
+  roles voice: the host owns world / container / NPC state, each machine owns
+  its own actor's inventory. This only says "id touched"; C++ classifies,
+  gates on change and coalesces. Design: docs/plans/xrr_parts_ownership.md.
 ]]
 
 local _applied = false
 
-function apply()
+function on_game_start()
 	if _applied then return end
 	_applied = true
 

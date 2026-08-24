@@ -4,13 +4,11 @@
   Module: Hideout Furniture Expansion (Maid & HarukaSai) — the stove's
   integrated storage on the use-intent seam.
 
-  Same model as the workbench (xrr_patch_hideout_furniture, D5): the stove and
-  its hidden inventory_box parked 50 m below are two entities that replicate on
-  their own, but the link between them lives in the mod-private
-  m_data.stove_stashes, which no channel carries — and the peer's own
-  access_inventory would have to alife_create the box, which the client-create
-  gate blocks. The host bridges the link into se_object[stove_id]; the peer
-  resolves from that carrier only and asks via "hf:stove_stash" when it can't.
+  Same model as the workbench (xrr_patch_hideout_furniture): stove + hidden box
+  are two entities that replicate on their own, but their link lives in the
+  mod-private m_data.stove_stashes, which no channel carries. The host bridges
+  it into se_object[stove_id]; the peer resolves from there or asks via
+  "hf:stove_stash".
 
   Wrapped mod functions (pinned; re-check on an Expansion update):
     ui_stove_furniture.access_inventory        (host: world half + cancel of
@@ -32,7 +30,7 @@ local OPEN_KEY = "container"
 
 local _applied = false
 
--- The mod functions we wrap, assigned in apply(). Declared up here because a
+-- The mod functions we wrap, assigned in on_game_start(). Declared up here because a
 -- Lua closure captures the local itself: every half below that delegates to a
 -- mod function has to be defined after the declaration.
 local _orig_access_inventory, _orig_start_dialog, _orig_use_cook
@@ -107,7 +105,7 @@ end
 
 -- ══ WIRING ═══════════════════════════════════════════════════════════════════
 
-function apply()
+function on_game_start()
     if _applied then return end
     if not (ui_stove_furniture and ui_stove_furniture.access_inventory) then return end
     _applied = true

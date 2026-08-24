@@ -16,7 +16,7 @@
   table at call time, so its wrap needs no re-registration.
 ]]
 
-function apply()
+function on_game_start()
     local ikt = ish_kill_tracker
     if not ikt then return end -- mod absent (plain Anomaly / different loadout)
 

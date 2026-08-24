@@ -5,12 +5,12 @@
   Yantar + MLR story-quest dialog and target-functor patches. Each entry
   overrides a vanilla story-quest callback; the peer side delegates to the
   host via __yan_* / __mlr_* pseudo quest IDs in _G.xrr_story_quest_handlers
-  (consumed by OnQuestAccept in xrr_patch_quests.script). Runs from
-  xrr_callbacks on_game_start; load order vs. xrr_patch_quests.apply() is
-  not load-bearing since the handler table lazy-inits in both modules.
+  (consumed by OnQuestAccept in xrr_patch_quests.script). Self-applied: order
+  vs. xrr_patch_quests is not load-bearing, since the handler table lazy-inits
+  in both modules.
 ]]
 
-function apply()
+function on_game_start()
     log("[xrRazom] Patching Yantar/MLR story-quest dialogs")
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}

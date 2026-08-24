@@ -6,20 +6,15 @@
   both on the use-intent seam.
 
   Same link problem as the workbench and stove: the harvester's hidden box is a
-  second entity, and the link lives in the mod's private harvester_stashes,
-  which no channel carries. The host bridges it into se_object[harvester_id]
-  and the peer resolves from there.
+  second entity whose link no channel carries, so the host bridges it into
+  se_object[harvester_id] and the peer resolves from there.
 
-  ⚠ Unlike those two, the peer must NOT learn the link into the mod's table.
-  artifact_harvester_wrapper:net_destroy calls cleanup_harvester_stash, which
-  evacuates the box into db.actor and releases it — and net_destroy fires on
-  every offline switch, not just on release. That sweep is inert today only
-  because a peer can never populate harvester_stashes (the sole write follows a
-  successful alife_create, which the gate nils). Mirroring the link would arm
-  it: both machines would run the return, duping the artifacts, and the peer's
-  release would race the host's transfers. The artifact return is host-only, so
-  the resolver here takes no mirror_fn and the box id goes straight to the open
-  path. Do not "fix" that by adding one.
+  ⚠ Unlike those two, the peer must NOT learn the link into the mod's table, so
+  the resolver here takes no mirror_fn. artifact_harvester_wrapper:net_destroy
+  evacuates the box into db.actor and releases it, and fires on every offline
+  switch — inert today only because a peer can never populate
+  harvester_stashes. Mirroring the link arms it: duped artifacts, and the peer's
+  release racing the host's transfers. Do not "fix" that by adding one.
 
   Wrapped mod functions (pinned; re-check on a Gadgets update):
     bind_artifact_harvester.open_harvester_stash   (host: world half + cancel of
@@ -46,28 +41,20 @@ local OPEN_NS = "hf_artifact_harvester_stash"
 
 -- se_object[case_id] key carrying one showcase's display map.
 --
--- Mounting a weapon has two halves. The item half — the weapon moving into the
--- case's container — is already the container rails' job and works. The world
--- half is a display entity: a world-parented alife_create_item, posed and
--- pinned against the case. A peer running that half locally hit the nil'd
--- create and CTD'd on the unguarded result (weapon_showcase:213).
+-- A mount's item half is the container rails' job; the world half is a display
+-- entity a peer cannot create (nil'd alife_create_item, CTD on the unguarded
+-- result at weapon_showcase:213). Pinning is not this file's job either — the
+-- host declares it in the spawn payload.
 --
--- Holding the display in place is NOT this file's job: the host declares the
--- item pinned in the spawn payload and the peer applies that inside net_Spawn,
--- so the body never simulates. Doing it from here instead meant re-deriving a
--- host fact on the peer and racing gravity to apply it, which is not authority.
---
--- What the peer genuinely cannot know is the mod's private weapon_displays /
--- _slots / _sections map, and two consequences key off it: is_world_item
--- classification, and actor_on_item_before_pickup — a display is a second, real
--- weapon standing in the world, so a peer without the map can take a free copy
--- off the rack. So the map rides se_object[case_id], the same bridge shape as
--- the stash links.
+-- What the peer cannot otherwise know is the mod's private weapon_displays /
+-- _slots / _sections map, and a display is a second real weapon in the world:
+-- without the map, actor_on_item_before_pickup lets a peer take a free copy off
+-- the rack. So the map rides se_object[case_id], same shape as the stash links.
 local DKEY = "xrr_ws_display"
 
 local _applied = false
 
--- The mod functions we wrap, assigned in apply(). Declared up here because a
+-- The mod functions we wrap, assigned in on_game_start(). Declared up here because a
 -- Lua closure captures the local itself: every half below that delegates to a
 -- mod function has to be defined after the declaration.
 local _orig_open_stash
@@ -258,7 +245,7 @@ end
 
 -- ══ WIRING ═══════════════════════════════════════════════════════════════════
 
-function apply()
+function on_game_start()
     if _applied then return end
     -- Each mod surface gates only its own block: the harvester and the showcase
     -- are separate features of one mod and either can be absent alone.
@@ -342,7 +329,7 @@ function apply()
         -- The peer's map is a mirror of the host's, so re-minting from it would
         -- release host-owned display entities and ask for them back for no reason.
         -- ⚠ load_state captures this by value into a time event, so a peer that
-        -- reloads before apply() runs still gets one vanilla pass; the two wraps
+        -- reloads before on_game_start() runs still gets one vanilla pass; the two wraps
         -- above are what keep that pass from creating or releasing anything.
         if weapon_showcase.respawn_weapon_displays then
             _orig_respawn = weapon_showcase.respawn_weapon_displays
