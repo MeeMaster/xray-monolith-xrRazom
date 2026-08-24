@@ -277,8 +277,7 @@ function New-Bundle([string]$name, [string]$tier) {
             'To use it:  copy MT\bin\*.exe over bin\, replacing the single-threaded exes.',
             'To go back: restore bin\ from this archive.',
             '',
-            'gamedata\ and db\mods\ are shared by both engines - leave them as they are.',
-            'MT and ST players can join the same session.')
+            'gamedata\ and db\mods\ are shared by both engines - leave them as they are.')
         Write-Host "  + MT\bin ($($configs.Count) exes)" -ForegroundColor Gray
     }
 
