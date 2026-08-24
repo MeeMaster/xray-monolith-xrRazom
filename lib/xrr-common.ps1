@@ -28,11 +28,18 @@
 #           merged pSettings the co-op config fingerprint hashes. Two bundles
 #           that disagree on such a mod cannot connect - that is why xrMPE is
 #           Slim rather than Full.
+#   Mo2Name MO2 mod folder for the GAMMA environment; empty means the mod is not
+#           offered there, because GAMMA already ships its own equivalent.
 $XrrMods = @(
-    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false }
-    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false }
-    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true  }
+    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '' }
+    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization' }
+    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations' }
 )
+
+# The one MO2 entry an end user has to manage, and the pre-2026-07-19 entry that
+# shipped the companion gamedata separately - removed on sight.
+$XrrCoopModName     = 'xrRazom Co-op'
+$XrrObsoleteModName = 'xrRazom Modded Exes Gamedata'
 
 # MCM is not in the table: it deploys loose into gamedata\ rather than as a db0,
 # and it decides which ui_main_menu.script the xrRazom menu patch attaches to.
@@ -96,8 +103,12 @@ function Initialize-XrrBuild {
 
     # Deploy targets are opt-in and empty unless build.local.ps1 declares them.
     # No install path is guessed: the base has no business knowing where anyone
-    # keeps their game.
+    # keeps their game. GAMMA environments follow the same rule and the same
+    # shape - a list, so a second machine is a row rather than its own switch.
     $XrrDeployTargets = @()
+    $XrrGammaEnvs     = @()
+    $XrrGammaPeerRoot = ''
+    $XrrGammaProfile  = 'G.A.M.M.A'
 
     $LocalConfig = Join-Path $Root 'build.local.ps1'
     if (Test-Path -LiteralPath $LocalConfig) {
@@ -119,6 +130,9 @@ function Initialize-XrrBuild {
         MtRoot         = $MtRoot
         MtBranch       = $MtBranch
         DeployTargets  = @($XrrDeployTargets)
+        GammaEnvs      = @($XrrGammaEnvs)
+        GammaPeerRoot  = $XrrGammaPeerRoot
+        GammaProfile   = $XrrGammaProfile
         MSBuild        = (Resolve-XrrMSBuild -Pinned $MSBuildPath -LocalConfig $LocalConfig)
     }
 }
@@ -136,6 +150,7 @@ function Get-XrrMod {
         Db          = $mod.Db
         Bundle      = $mod.Bundle
         Fingerprint = $mod.Fingerprint
+        Mo2Name     = $mod.Mo2Name
         Gamedata    = (Join-Path $Xrr.ThirdPartyMods "$($mod.Dir)\gamedata")
     }
 }
@@ -195,4 +210,24 @@ function New-XrrZip {
                 $zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
         }
     } finally { $zip.Dispose() }
+}
+
+function Copy-XrrRobocopy {
+    <#
+        robocopy for bulk tree copies - orders of magnitude faster than Copy-Item
+        over thousands of files, and the only thing that mirrors cheaply.
+
+        Exit codes below 8 are success (1 = files copied, 2 = extra files present,
+        3 = both); 8 and up are real failures. The caller must not let robocopy's
+        code leak out as the script's own.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][string]   $Source,
+        [Parameter(Mandatory = $true)][string]   $Dest,
+        [Parameter(Mandatory = $true)][string]   $What,
+        [string[]] $ExtraArgs = @('/E')
+    )
+    & robocopy $Source $Dest @ExtraArgs /NJH /NJS /NDL /NFL /NP | Out-Null
+    if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($What): exit $LASTEXITCODE" }
+    $global:LASTEXITCODE = 0
 }
