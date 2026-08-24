@@ -161,6 +161,12 @@ $PeerRoot    = "D:\Games\Anomaly xrRazom Peer"           # test install: peer 1
 $RemoteRoot  = "\\192.168.88.210\d\Anomaly xrRazom Peer" # -Remote: second machine, over SMB
 $MSBuildPath = ""                                        # pin an MSBuild.exe; empty = auto-discover
 
+# Bulk gitignored build inputs (~1 GB), so a second worktree points these back at
+# the main checkout instead of duplicating them - see Initialize-MtWorktree in
+# release.ps1. Defaults must sit above the dot-source to stay overridable.
+$ThirdPartyMods = Join-Path $PSScriptRoot "3rd party mods"
+$XrrBinDir      = Join-Path $PSScriptRoot "xrRazom\bin"
+
 $LocalConfig = Join-Path $PSScriptRoot "build.local.ps1"
 if (Test-Path -LiteralPath $LocalConfig) {
     . $LocalConfig
@@ -176,12 +182,10 @@ $GameBin     = Join-Path $HostRoot "bin"
 $GameData    = Join-Path $HostRoot "gamedata"
 $SrcScripts  = Join-Path $Root "xrRazom\gamedata\scripts"
 $EngineGamedata = Join-Path $Root "gamedata"
-$ThirdPartyMods = Join-Path $Root "3rd party mods"
 $McmGamedata = Join-Path $ThirdPartyMods "MCM\gamedata"
 $FddaGamedata = Join-Path $ThirdPartyMods "FDDA\gamedata"
 $UaGamedata  = Join-Path $ThirdPartyMods "UA localization\gamedata"
 $XrmpeGamedata = Join-Path $ThirdPartyMods "xrMPE Animations (Anomaly-GAMMA VOL1.2)\gamedata"
-$XrrBinDir   = Join-Path $Root "xrRazom\bin"
 
 $PeerBin     = Join-Path $PeerRoot "bin"
 $PeerData    = Join-Path $PeerRoot "gamedata"
