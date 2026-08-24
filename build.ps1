@@ -106,7 +106,9 @@ $ErrorActionPreference = 'Stop'
 
 $xrr = Initialize-XrrBuild -Root $PSScriptRoot
 
-$configs = if ($All) { $XrrAllConfigs } else { @($Config) }
+# @() around the whole if: its output goes through the pipeline, which unrolls a
+# single-element array back to a scalar.
+$configs = @(if ($All) { $XrrAllConfigs } else { @($Config) })
 
 # Everything that can be wrong about the request is checked here, before any
 # compiling or packing: a typo should not cost a build first.

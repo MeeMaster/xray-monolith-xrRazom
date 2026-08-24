@@ -89,7 +89,9 @@ if (-not $OutDir) { $OutDir = Join-Path $xrr.Root '_build\_release_out' }
 $HandshakeCpp = 'src\xrGame\xrRazom\net\xrr_net_handshake.cpp'
 $UseSt = $Variant -ne 'MT'
 $UseMt = $Variant -ne 'ST'
-$configs = if ($Config) { @($Config) } else { $XrrAllConfigs }
+# @() around the whole if: its output goes through the pipeline, which unrolls a
+# single-element array back to a scalar - and a scalar has no .Count.
+$configs = @(if ($Config) { @($Config) } else { $XrrAllConfigs })
 
 # ── Worktree + identity ──────────────────────────────────────────────────────
 
@@ -216,7 +218,7 @@ if (-not $SkipBuild) {
 # instant; on a cold cache it overlaps the compiles instead of following them.
 Write-Host "`nArchives ..." -ForegroundColor Cyan
 try {
-    $archives = Get-XrrReleaseDb0 -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force
+    $archives = @(Get-XrrReleaseDb0 -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force)
 } catch {
     foreach ($r in $running) { if (-not $r.Proc.HasExited) { $r.Proc.Kill() } }
     throw
