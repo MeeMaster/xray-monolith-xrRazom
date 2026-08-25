@@ -33,6 +33,8 @@
 #include "GametaskManager.h"
 #include "Level.h"
 #include "InventoryBox.h"
+#include "game_graph.h"       // containers(): offline-box level filter
+#include "level_graph.h"      // ... against the level actually loaded
 #include "../../xrEngine/xr_object_list.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_trade_sync.h"
@@ -665,7 +667,7 @@ void containers(HSteamNetConnection conn, u64 netid)
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    u16 count = 0;
+    u32 count = 0;
     for (u32 i = 0; i < Level().Objects.o_count(); ++i)
     {
         CObject* obj = Level().Objects.o_get_by_iterator(i);
@@ -676,8 +678,33 @@ void containers(HSteamNetConnection conn, u64 netid)
         xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
         ++count;
     }
-    if (count > 0)
-        Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
+
+    // Boxes the a-life sweep has already offlined are absent from
+    // Level().Objects, and re-onlining announces nothing — add_online re-spawns
+    // the children as EXISTING entities, so no creation seam fires. Without this
+    // pass a late join into a settled world never learns their contents at all.
+    // xrr_send_container_snapshot serves them off the box CSE.
+    u32 offline = 0;
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        const CGameGraph& gg = ai().game_graph();
+        const GameGraph::_LEVEL_ID here = ai().level_graph().level_id();
+        for (const auto& kv : alife->objects().objects())
+        {
+            CSE_ALifeInventoryBox* se = smart_cast<CSE_ALifeInventoryBox*>(kv.second);
+            if (!se || se->children.empty()) continue;
+            if (Level().Objects.net_Find(se->ID)) continue;   // the live walk owns it
+            if (!gg.valid_vertex_id(se->m_tGraphID)
+                || gg.vertex(se->m_tGraphID)->level_id() != here) continue;
+
+            xrr_send_container_snapshot(conn, XrrSnapKind::Box, static_cast<u16>(se->ID));
+            ++offline;
+        }
+    }
+
+    if (count + offline > 0)
+        Msg("[xrRazom] SyncJoinContainers: %u boxes (%u offline) -> peer %llu",
+            count + offline, offline, netid);
 }
 
 // ── Traders ─────────────────────────────────────────────────────────────────

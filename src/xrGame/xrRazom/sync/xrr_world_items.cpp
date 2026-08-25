@@ -712,13 +712,24 @@ static bool parent_is_player(u16 parent_id)
 // as real entities and which the creation seam already announces into. A LIVE
 // NPC is deliberately not one of them (stage 6 owns NPC inventories), so the
 // destroy channel and the creation channel cover exactly the same set.
+//
+// Falls back to the CSE when nothing is online at that id: an offline box still
+// holds its children on both machines, so its mutations must ride the same fact
+// channel. The CSE-level corpse test is the one
+// CSE_ALifeCreatureAbstract::can_switch_offline uses.
 static bool parent_is_container(u16 parent_id)
 {
     if (!g_pGameLevel) return false;
-    CObject* o = Level().Objects.net_Find(parent_id);
-    if (!o) return false;
-    CEntityAlive* ea = smart_cast<CEntityAlive*>(o);
-    return smart_cast<CInventoryBox*>(o) != nullptr || (ea && !ea->g_Alive());
+    if (CObject* o = Level().Objects.net_Find(parent_id))
+    {
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(o);
+        return smart_cast<CInventoryBox*>(o) != nullptr || (ea && !ea->g_Alive());
+    }
+    CSE_Abstract* se = xrr_server_entity(parent_id);
+    if (!se) return false;
+    if (smart_cast<CSE_ALifeInventoryBox*>(se)) return true;
+    CSE_ALifeCreatureAbstract* ca = smart_cast<CSE_ALifeCreatureAbstract*>(se);
+    return ca && ca->get_health() <= 0.f;
 }
 
 // Payload capture for ITEM_SPAWN and (since stage 6 commit 3) the join bulk.
@@ -1202,22 +1213,16 @@ static void drain_pending_creations()
             continue;
         }
 
-        // An offline parent is offline on every peer too — see the census note.
-        // But "not online YET" is not "offline": a holder's own spawn_supplies
+        // "Not online YET" is not "offline": a holder's own spawn_supplies
         // creates its gear from inside the holder's spawn, one or more frames
         // before the holder's CObject exists. Give the parent a bounded window
-        // to materialise before writing the fact off.
+        // to materialise before consulting the CSE, which exists from frame one
+        // and would call that holder offline.
         CObject* pobj = Level().Objects.net_Find(r->parent_id);
-        if (!pobj)
+        if (!pobj && now - r->frame <= XRR_CREATION_PARENT_WAIT_FRAMES)
         {
-            if (now - r->frame <= XRR_CREATION_PARENT_WAIT_FRAMES)
-            {
-                if (w != r) *w = std::move(*r);
-                ++w;
-                continue;
-            }
-            ++s_create_offline_parent;
-            log_creation_drop(*r, se, "parent never came online");
+            if (w != r) *w = std::move(*r);
+            ++w;
             continue;
         }
 
@@ -1229,14 +1234,23 @@ static void drain_pending_creations()
         // does not mirror can only park in the retry queue until it expires.
         // Live-NPC inventories travel as whole CONTAINER_SNAPSHOT kind=Npc sets
         // instead (join sweep, runtime-mirror broadcast, trade stock, corpse).
-        CEntityAlive* pea = smart_cast<CEntityAlive*>(pobj);
-        const bool deliverable = parent_is_player(r->parent_id)
-                              || smart_cast<CInventoryBox*>(pobj) != nullptr
-                              || (pea && !pea->g_Alive());
-        if (!deliverable)
+        //
+        // Past the wait, parent_is_container answers off the CSE, so a fill of a
+        // box that is offline right now travels too — the peer applies it to its
+        // own box CSE. Its live branch is the same box/corpse test this arm used
+        // to spell out inline.
+        if (!parent_is_player(r->parent_id) && !parent_is_container(r->parent_id))
         {
-            ++s_create_npc_parent;
-            log_creation_drop(*r, se, "parent is a live NPC (snapshot channel owns it)");
+            if (pobj)
+            {
+                ++s_create_npc_parent;
+                log_creation_drop(*r, se, "parent is a live NPC (snapshot channel owns it)");
+            }
+            else
+            {
+                ++s_create_offline_parent;
+                log_creation_drop(*r, se, "parent never came online");
+            }
             continue;
         }
 
@@ -1933,11 +1947,24 @@ static void refresh_if_container(u16 local_id)
 // a terminal reason); false = parent not ready, caller should park/keep it.
 static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_host)
 {
-    const u16 parent_local = resolve_fact_parent(parent_host);
-    if (parent_local == u16(-1)) return false;
-
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return false;
+
+    const u16 parent_local = resolve_fact_parent(parent_host);
+
+    // resolve_fact_parent requires a LIVE parent — that guard is the identity
+    // arm's correctness condition, so an offline box lands here with no local
+    // id. Parking would leave the peer reading that box empty until someone
+    // walks up to it; its CSE is right here instead. The host-actor sentinel is
+    // excluded: it resolves to an avatar mirror, which is never offline, so a
+    // miss there really is "not ready yet" and belongs to the retry queue.
+    CSE_ALifeInventoryBox* offline_box = nullptr;
+    if (parent_local == u16(-1) && parent_host != XRR_PARENT_HOST_ACTOR)
+    {
+        CSE_ALifeInventoryBox* box = smart_cast<CSE_ALifeInventoryBox*>(xrr_server_entity(parent_host));
+        if (box && !box->m_bOnline) offline_box = box;
+    }
+    if (parent_local == u16(-1) && !offline_box) return false;
 
     // Duplicate guard: the entity may already exist — a MOVE beat the dump, or
     // this is a resend. Same identity → refresh only; a section mismatch is an
@@ -1952,6 +1979,29 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
         }
         Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, dropped",
             item_id, snap.section.c_str(), held->s_name.c_str());
+        return true;
+    }
+
+    if (offline_box)
+    {
+        const u16 adopt = xrr_adopt_host_id(item_id, snap.section.c_str());
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, offline_box->o_Position,
+                                                        offline_box->m_tNodeID, offline_box->m_tGraphID,
+                                                        parent_host, adopt);
+        if (!se)
+        {
+            Msg("![xrRazom] ItemSpawn(parent): OFFLINE box %u spawn FAILED sec=%s",
+                parent_host, snap.section.c_str());
+            return true;
+        }
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        // No xrr_defer_item_props: an offline child has no client object coming,
+        // so the entry could only sit until its deadline. The se blob is the half
+        // that has a CSE home and goes straight on.
+        snap.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE box %u (CSE apply)",
+            item_id, snap.section.c_str(), parent_host);
         return true;
     }
 

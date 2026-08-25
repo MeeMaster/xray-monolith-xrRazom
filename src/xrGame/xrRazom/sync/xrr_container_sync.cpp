@@ -926,6 +926,67 @@ pcstr section_of(u16 id)
 
 } // namespace
 
+// A snapshot for a box that is offline on THIS machine. The CSE owns an offline
+// box's contents, so apply there instead of parking the set: a parked seed races
+// the fact channel (a later fact would be reverted when the stale set finally
+// applies) and leaves the box reading empty until someone walks up to it.
+static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items)
+{
+    // Const pointer for the registry: the non-const objects() overload is
+    // protected. The spawn below is the only thing that needs it mutable.
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_ALifeInventoryBox* box = alife
+        ? smart_cast<CSE_ALifeInventoryBox*>(alife->objects().object(local_id, true))
+        : nullptr;
+    if (!box)
+    {
+        Msg("![xrRazom] reconcile_set: not found id=%u kind=%u",
+            local_id, static_cast<u8>(XrrSnapKind::Box));
+        return;
+    }
+    if (box->m_bOnline)
+    {
+        // Online but not yet in Level().Objects: add_online is mid-flight and its
+        // children are already spawning. Releasing one here would GE_DESTROY an
+        // id whose CObject does not exist yet. Drop as before — the open backstop
+        // and the next join re-seed.
+        Msg("![xrRazom] reconcile_set: id=%u box materialising — set dropped", local_id);
+        return;
+    }
+
+    // Releasing a child detaches it from this very vector — iterate a copy.
+    const xr_vector<ALife::_OBJECT_ID> existing = box->children;
+    for (u16 child_id : existing)
+        xrr_release_entity(child_id);
+
+    u32 spawned = 0;
+    for (const XrrItemSnapshot& s : host_items)
+    {
+        if (s.section.empty()) continue;
+        const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(const_cast<CALifeSimulator*>(alife), s,
+                                                        box->o_Position, box->m_tNodeID,
+                                                        box->m_tGraphID, local_id, adopt);
+        if (!se)
+        {
+            Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
+            continue;
+        }
+        // Host-authoritative content — never into the peer's save, same as the
+        // live pass 3.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        // No xrr_defer_item_props: no client object is coming for an offline
+        // child, so the entry could only sit until its deadline. The se blob is
+        // the half with a CSE home.
+        s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        ++spawned;
+    }
+
+    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u released=%u spawned=%u",
+        local_id, static_cast<u32>(existing.size()), spawned);
+}
+
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                        xr_vector<XrrItemSnapshot>& host_items, u32 money,
                        xr_vector<u16>* out_spawned)
@@ -935,8 +996,11 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     CObject* cont_obj = Level().Objects.net_Find(local_id);
     if (!cont_obj)
     {
-        Msg("![xrRazom] reconcile_set: not found id=%u kind=%u",
-            local_id, static_cast<u8>(kind));
+        if (kind == XrrSnapKind::Box)
+            reconcile_box_cse(local_id, host_items);
+        else
+            Msg("![xrRazom] reconcile_set: not found id=%u kind=%u",
+                local_id, static_cast<u8>(kind));
         return;
     }
 
@@ -1983,7 +2047,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     if (!mgr || !mgr->is_host()) return;
 
     CObject* obj = Level().Objects.net_Find(id);
-    if (!obj)
+    if (!obj && kind != XrrSnapKind::Box)
     {
         Msg("![xrRazom] send_container_snapshot: object not found id=%u kind=%u",
             id, static_cast<u8>(kind));
@@ -1991,12 +2055,21 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     }
 
     // Per-kind cast + header extras, resolved before any chunk is written.
-    CInventoryBox*   box   = nullptr;
-    CInventoryOwner* owner = nullptr;
+    CInventoryBox*   box    = nullptr;
+    CSE_ALifeInventoryBox* box_se = nullptr;   // set instead of `box` when offline here
+    CInventoryOwner* owner  = nullptr;
     if (kind == XrrSnapKind::Box)
     {
-        box = smart_cast<CInventoryBox*>(obj);
-        if (!box)
+        box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr;
+        // A box the a-life sweep has offlined on THIS machine still holds its
+        // contents on the CSE, and every caller wants them — the join seed, a
+        // solicited open, the treasure push. The two machines sweep
+        // independently, so "the peer opens a box the host has offline" is
+        // routine; this used to die at the net_Find bail.
+        if (!box && !obj)
+            if (const CALifeSimulator* alife = ai().get_alife())
+                box_se = smart_cast<CSE_ALifeInventoryBox*>(alife->objects().object(id, true));
+        if (!box && !box_se)
         {
             Msg("![xrRazom] send_container_snapshot: not a box id=%u", id);
             return;
@@ -2096,7 +2169,18 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     // Design: docs/plans/xrr_parts_ownership.md §3.
     const bool serving_a_look = (flags & XRR_SNAP_SOLICITED) != 0;
 
-    if (kind == XrrSnapKind::Box)
+    if (kind == XrrSnapKind::Box && box_se)
+    {
+        // No xrr_mint_parts_on_look: it operates on live items, and an offline
+        // box has none — the parts blob already on the CSE is what ships.
+        for (u16 child_id : box_se->children)
+        {
+            if (CSE_Abstract* child = xrr_server_entity(child_id))
+                emit_snapshot(xrr_item_snapshot_of_se(child));
+        }
+        flush_chunk(true);
+    }
+    else if (kind == XrrSnapKind::Box)
     {
         for (u16 item_id : box->m_items)
         {
