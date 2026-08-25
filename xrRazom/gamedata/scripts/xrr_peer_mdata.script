@@ -272,3 +272,8 @@ _G.xrr_peer_mdata_manifest = xrr_peer_mdata_manifest
 _G.xrr_peer_mdata_live_key = xrr_peer_mdata_live_key
 _G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
 _G.xrr_peer_mdata_stamp    = xrr_peer_mdata_stamp
+
+-- The CTime-aware codec is channel-agnostic: xrr_world_mdata mirrors world keys
+-- the other way and must encode identically. Exported rather than copied.
+_G.xrr_mdata_encode = encode_value
+_G.xrr_mdata_decode = decode_value
