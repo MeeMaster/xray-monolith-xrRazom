@@ -8,7 +8,7 @@
 #include "xrr_join_chunk.h"     // JoinBulkChunker (JOIN_WORLD_ITEMS chunking)
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"     // xrr_note_avatar_item_reject (§4.1 death settlement)
-#include "xrr_pda_sync.h"       // resolve_fact_parent: runtime stash anchors
+#include "xrr_pda_sync.h"       // resolve_fact_parent: stash-anchor membership
 #include "xrr_trade_sync.h"     // creation seam: xrr_host_restock_pending (§2.4)
 #include "xrr_world_objects.h"  // chained dispatch for non-item dynamic visuals
 #include "xrr_world_seed.h"     // deferred se_object blob flush
@@ -1878,16 +1878,10 @@ static u16 host_actor_parent_id()
     return mgr ? static_cast<u16>(mgr->host_avatar_host_id()) : 0;
 }
 
-// Registry hit first, identity LAST — the same order xrr_move_item's destination
-// resolve uses. Stage 5c widened this from avatars-only to every parent class
-// the creation seams can name (box, corpse, NPC mirror, runtime stash anchor).
-// The identity arm is guarded by "a live local object actually wears that id",
-// which is what a level-static box legitimately satisfies on both machines.
-//
-// Wave 5 turned the avatar and mirror arms into presence questions — they wear
-// the host's id now, so they no longer change the VALUE. What survives is the
-// from_registry flag, which gates the class check below. Only the runtime stash
-// anchor is still a real local mint.
+// Every parent class wears the host's id, so this resolves presence, not a
+// value. The registry questions survive only to set from_registry, which
+// exempts a parent from the class filter below — a tent or sleepbag anchor is
+// neither a box nor a creature and would fail it.
 static u16 resolve_fact_parent(u16 parent_host)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -1904,18 +1898,10 @@ static u16 resolve_fact_parent(u16 parent_host)
         if (!parent_host) return u16(-1);
     }
 
-    u16  local         = parent_host;
-    bool from_registry = mgr->is_player_dummy(parent_host)              // peer avatar
-                      || mgr->mirrors().is_mirror_or_corpse(parent_host); // NPC mirror / corpse
-    if (!from_registry)
-    {
-        const u16 stash = XrrPdaSync::stash_local_id(parent_host);      // runtime stash anchor
-        if (stash != u16(-1))
-        {
-            local         = stash;
-            from_registry = true;
-        }
-    }
+    const u16  local         = parent_host;
+    const bool from_registry = mgr->is_player_dummy(parent_host)               // peer avatar
+                            || mgr->mirrors().is_mirror_or_corpse(parent_host) // NPC mirror / corpse
+                            || XrrPdaSync::is_stash_anchor(parent_host);       // deployed anchor
 
     CObject* o = Level().Objects.net_Find(local);
     if (!o || o->getDestroy()) return u16(-1);
@@ -2160,15 +2146,10 @@ void xrr_handle_item_move(XrrReader& rd)
     if (!cur)
         return;
 
-    // NO "already true" shortcut here. `new_parent` is a HOST id and
-    // `cur->ID_Parent` a LOCAL one — comparing them raw is identity-first
-    // resolution, which the verb refuses on purpose. The two coincide for most
-    // classes since wave 5, but NOT for the runtime stash anchor, which is still
-    // a peer-local mint that only the verb's destination resolve translates.
-    //
-    // The verb's own post-resolution test (`cur_parent == want_parent`) is the
-    // authoritative one; this shortcut only ever existed to spare a log line on
-    // the NPC-death burst, which is capped there instead.
+    // NO "already true" shortcut here: the verb's own post-resolution test
+    // (`cur_parent == want_parent`) is the authoritative one. This shortcut only
+    // ever existed to spare a log line on the NPC-death burst, capped there
+    // instead.
 
     // The container the item is LEAVING: if a peer has that panel open, the item
     // has to disappear from it now, not on reopen.

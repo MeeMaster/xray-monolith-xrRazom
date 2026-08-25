@@ -629,7 +629,7 @@ fallback = fresh mint + the channel's existing translation record):
 | `xrr_world_objects.cpp` `spawn_world_object` | world-object mirrors | mirror_map / net_Find |
 | `xrr_heli_sync.cpp` heli mint | heli mirror | mirror_map |
 | `xrr_mirror_spawn.cpp` grenade drain Phase 1 | peer mirrors of host-canonical grenades (NPC throws + relayed player throws) | mirror_map — Phase 2 records, `xrr_on_missile_destroy` erases |
-| `xrr_pda_stash.cpp` `resolve_or_spawn_stash_anchor` | deployed stash box / tent / sleepbag anchor | `s_tracked` (channel-local map; identity makes it a pass-through, and a replayed inventory-box add now identity-links instead of double-spawning) |
+| `xrr_pda_stash.cpp` `resolve_or_spawn_stash_anchor` | deployed stash box / tent / sleepbag anchor | identity — the anchor adopts the host's id or is refused; `s_tracked` keeps membership (dedupe, removal, stale pruning), not a translation |
 
 Audited, NOT routable before Wave 2 (**no host item id on the wire** — adoption
 would require the wire change that is Wave 2's snapshot-id work):

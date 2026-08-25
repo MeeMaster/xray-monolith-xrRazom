@@ -6,7 +6,6 @@
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../core/xrr_buf.h"             // InvFieldMask codec: XrrReader / XrrWriter
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
-#include "xrr_pda_sync.h"                // verb: XrrPdaSync::stash_local_id (destination resolve)
 #include "xrr_world_items.h"             // xrr_suppress_world_item, verb exemption + fixup hooks
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
@@ -453,14 +452,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
                 host_item_id, dest_host_id);
             return false;
         }
-        // The runtime stash anchor is the last destination class with a
-        // peer-local id — mirrors, corpses and peer avatars all wear the host's
-        // id since wave 5, so their arms collapsed into the identity one. The
-        // stash arm mirrors xrr_reconcile_set's own resolve (:747-750).
-        const u16 dest_host = static_cast<u16>(dest_host_id);
-        dest_local = XrrPdaSync::stash_local_id(dest_host_id);
-        if (dest_local == u16(-1))
-            dest_local = dest_host;
+        dest_local = static_cast<u16>(dest_host_id);
 
         if (dest_local == my_id)
         {

@@ -118,10 +118,10 @@ namespace XrrPdaSync
     // level transition). Next join bulk re-resolves to a fresh anchor.
     void invalidate_stale_stash_anchors();
 
-    // Stash ID translation for container sync — maps between host entity ID
-    // and peer-local shadow anchor ID. Returns 0 / u16(-1) if not found.
-    u32  stash_host_id (u16 local_id);
-    u16  stash_local_id(u32 host_id);
+    // Is this id a stash anchor this channel materialized? An anchor wears the
+    // host's id (resolve_or_spawn_stash_anchor refuses to mint any other way),
+    // so callers need membership, never a translation.
+    bool is_stash_anchor(u16 id);
 
     // ── Outbound sends (host → peers, peer → host) ────────────────────────────
     // Moved from XrrNetManager — the PDA domain owns the wire format.

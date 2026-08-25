@@ -6,7 +6,6 @@
 #include "xrr_item_se_data.h"   // xrr_mint_parts_on_look (the served look)
 #include "xrr_mirror_map.h"     // adopt-by-id + fallback record (Wave 2 Stage 3)
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
-#include "xrr_pda_sync.h"
 #include "xrr_trade_sync.h"     // Npc-kind snapshot hand-off + stock-recipient registry
 #include "xrr_world_items.h"    // ITEM_STATE emit + container-arrival fact (stage 5c)
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
@@ -123,16 +122,7 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (kind == 0xFF)
         return;
 
-    // Resolve the host-side ID for the container. A corpse already wears the
-    // host's id (wave 5); only a runtime stash anchor is peer-locally minted.
-    u32 host_id = container_id;
-
-    if (kind == 0)
-    {
-        const u32 hid = XrrPdaSync::stash_host_id(static_cast<u16>(container_id));
-        if (hid != 0)
-            host_id = hid;
-    }
+    const u32 host_id = container_id;   // every container class wears the host's id
 
     CObject* item_obj = Level().Objects.net_Find(item_id);
     if (!item_obj) return;
@@ -162,16 +152,6 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 // On_Item_Exchange funnel and every base-script call site (§4.1); TakeItem's
 // parented arm re-enters through the same predicate, and the ground-pickup
 // twin lives below.
-
-// The same local→host container-id mapping xrr_notify_container_move and the
-// detach/unload senders derive inline.
-static u32 container_host_id(u8 kind, u16 cont_local_id)
-{
-    if (kind == 1)
-        return cont_local_id;   // corpse mirror — wears the host's id (wave 5)
-    const u32 hid = XrrPdaSync::stash_host_id(cont_local_id);
-    return (hid != 0) ? hid : cont_local_id;
-}
 
 // Frame-coalesced TAKE intents, one batch per container (§4.3): a Tronex
 // Take-All loops Action_Move over every item in one frame, and a large-stash
@@ -280,7 +260,7 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
     }
     else
     {
-        queue_container_take(kind, container_host_id(kind, from_id), item_id,
+        queue_container_take(kind, from_id, item_id,
                              itm->object().cNameSect().c_str());
     }
     xrr_intent_mark_inflight(item_id);
@@ -799,18 +779,11 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
     Msg("[xrRazom] recv_container_snapshot: kind=%u id=%u items=%d flags=0x%02X",
         kind_b, cont_id, total, flags);
 
-    XrrNetManager* mgr = XrrNetManager::get();
-
     switch (static_cast<XrrSnapKind>(kind_b))
     {
     case XrrSnapKind::Box:
     {
-        u16 local_id = static_cast<u16>(cont_id);
-        if (mgr && !mgr->is_host())
-        {
-            const u16 cid = XrrPdaSync::stash_local_id(static_cast<u16>(cont_id));
-            if (cid != u16(-1)) local_id = cid;
-        }
+        const u16 local_id = static_cast<u16>(cont_id);
         xrr_reconcile_set(XrrSnapKind::Box, local_id, items, 0);
 
         // Don't latch an empty box as synced — a content treasure that arrived
@@ -1575,12 +1548,10 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     if (wpn_obj->getDestroy())
         return;
 
-    const u32 host_id = container_host_id(kind, cont_local_id);
-
     XrrWriter w;
     w.w_u8(XRR_INTENT_DETACH_ADDON);
     w.w_u8(kind);
-    w.w_u32(host_id);
+    w.w_u32(cont_local_id);
     w.w_u8(typ);
     XrrItemSnapshot::from_item(itm).write(w);
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
@@ -1702,12 +1673,10 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     if (wm->GetAmmoElapsed() <= 0)
         return;   // already empty — nothing to forward
 
-    const u32 host_id = container_host_id(kind, cont_local_id);
-
     XrrWriter w;
     w.w_u8(XRR_INTENT_UNLOAD);
     w.w_u8(kind);
-    w.w_u32(host_id);
+    w.w_u32(cont_local_id);
     XrrItemSnapshot::from_item(itm).write(w);   // pre-unload snapshot for matching
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
@@ -1796,7 +1765,7 @@ void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
     XrrWriter w;
     w.w_u8(XRR_INTENT_DISASSEMBLE);
     w.w_u8(kind);
-    w.w_u32(container_host_id(kind, cont_local_id));
+    w.w_u32(cont_local_id);
     w.w_u16(item_local_id);
     w.w_str(itm->object().cNameSect().c_str());
     w.w_str(tool_section ? tool_section : "");
@@ -2008,35 +1977,24 @@ void xrr_request_container_contents(u16 id, u8 kind)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    // kind 1 (corpse) needs no mapping — the mirror wears the host's id.
-    u16 wire_id = id;
-
-    if (kind == 0 && !mgr->is_host())
+    if (xrr_is_container_synced(id))
     {
-        const u32 hid = XrrPdaSync::stash_host_id(id);
-        if (hid != 0)
-            wire_id = static_cast<u16>(hid);
-    }
-
-    if (xrr_is_container_synced(wire_id))
-    {
-        Msg("[xrRazom] request_container_contents: BLOCKED by synced flag id=%u wire_id=%u kind=%u",
-            id, wire_id, kind);
+        Msg("[xrRazom] request_container_contents: BLOCKED by synced flag id=%u kind=%u",
+            id, kind);
         return;
     }
 
-    Msg("[xrRazom] request_container_contents: sending id=%u wire_id=%u kind=%u",
-        id, wire_id, kind);
+    Msg("[xrRazom] request_container_contents: sending id=%u kind=%u", id, kind);
     XrrWriter w;
     w.w_u8(kind);
-    w.w_u32(wire_id);
+    w.w_u32(id);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
 
     // Start the TTL at request time, not only on the reply: a single open can
     // reach this through both the engine StartCarBody hook and the Lua
     // physic_object_on_use seam (narrow ui_inventory no-op window) — the second
     // call must not send a duplicate request. The solicited reply refreshes it.
-    xrr_mark_container_synced(wire_id);
+    xrr_mark_container_synced(id);
 }
 
 void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind,

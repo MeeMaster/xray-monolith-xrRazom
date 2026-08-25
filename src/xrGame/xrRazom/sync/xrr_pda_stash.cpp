@@ -22,6 +22,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 
 namespace XrrPdaSync
@@ -83,11 +84,10 @@ namespace
     bool s_host_scanned = false;
 
     std::unordered_map<u32, std::unordered_map<std::string, u16>> s_tracked;
-    // host_id -> local box id, captured when THIS peer initiated the removal.
-    // stash_peer_removed erases the s_tracked entry, so apply_remove can no
-    // longer resolve the anchor on the initiating peer — the captured id lets
-    // it still destroy the box (and return the backpack) when the host echoes.
-    std::unordered_map<u32, u16> s_pending_removal;
+    // Anchors THIS peer initiated the removal of. stash_peer_removed erases the
+    // s_tracked entry, so apply_remove can no longer see the anchor — this marks
+    // it as still owed a teardown (and a backpack) when the host echoes.
+    std::unordered_set<u32> s_pending_removal;
 
     // The stash's display name ("Cracked tree log") lives on the host's
     // CMapLocation hint. The Lua call that set it varies: create_random_stash
@@ -130,11 +130,11 @@ namespace
     //     lookup anchor stashes to the wrong object → no usable marker/box).
     //   • Player-deployed stash (inv_backpack) / tent / sleepbag — lives ONLY in
     //     the host's alife, with no peer-side counterpart.  Materialize a real
-    //     local box of the same section here; the existing container-sync path
-    //     (keyed by s_tracked via stash_local_id) then fills its contents and the
-    //     peer can open it.  Spawned OFFLINE → the peer's own a-life onlines it by
-    //     proximity exactly like a static box (no load-time add_online, which
-    //     would leave a static box invisible — see engine_load_time_spawn_render).
+    //     local box of the same section here, at the host's id; the container
+    //     channel then fills it.  Spawned OFFLINE → the peer's own a-life onlines
+    //     it by proximity exactly like a static box (no load-time add_online,
+    //     which would leave a static box invisible — see
+    //     engine_load_time_spawn_render).
     u16 resolve_or_spawn_stash_anchor(u32 host_id, pcstr section,
                                       float x, float y, float z,
                                       u32 lvid, u16 gvid, bool& spawned_fresh)
@@ -154,16 +154,20 @@ namespace
 
         if (!section || !*section) return u16(-1);
 
-        // Materialize a host-only deployable (player stash / tent / sleepbag).
-        // Adopt the host's box id when free locally — a replayed add for an
-        // inventory box then identity-links to the existing anchor (branch
-        // above) instead of double-spawning. On fallback (0xffff → fresh
-        // mint) the s_tracked entry carries the translation; this channel
-        // resolves through s_tracked, not xrr_mirror_map, so no map record is
-        // added here.
+        // Materialize a host-only deployable (player stash / tent / sleepbag) at
+        // the host's own id. Never identity-less: an anchor at a divergent id
+        // poisons every id-keyed sync that names it and squats a number the host
+        // will hand out. Same refusal as xrr_world_seed.cpp's fixture mint — the
+        // next join bulk re-resolves.
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
         Fvector pos; pos.set(x, y, z);
         const u16 adopt = xrr_adopt_host_id(host_id, section);
+        if (adopt == u16(-1))
+        {
+            Msg("![xrRazom][PDA] stash box host=%u sec=%s — id taken locally, anchor refused",
+                host_id, section);
+            return u16(-1);
+        }
         CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
         if (!se)
         {
@@ -177,8 +181,7 @@ namespace
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
         spawned_fresh = true;
-        Msg("[xrRazom][PDA] stash box materialized host=%u -> local=%u sec=%s",
-            host_id, static_cast<u32>(se->ID), section);
+        Msg("[xrRazom][PDA] stash box materialized id=%u sec=%s", host_id, section);
         return static_cast<u16>(se->ID);
     }
 
@@ -316,14 +319,14 @@ namespace
         auto pit = s_pending_removal.find(host_id);
         if (pit != s_pending_removal.end())
         {
-            const u16 local_id = pit->second;
+            const u16 anchor = static_cast<u16>(host_id);
             s_pending_removal.erase(pit);
 
-            if (peer_owned_anchor(local_id))
+            if (peer_owned_anchor(anchor))
             {
-                xrr_release_entity(local_id);   // offline-safe (see apply loop above)
-                Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed host=%u local=%u spot=%s",
-                    host_id, local_id, spot);
+                xrr_release_entity(anchor);   // offline-safe (see apply loop above)
+                Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed id=%u spot=%s",
+                    host_id, spot);
             }
 
             // item_section is the backpack the host handed back for THIS peer's
@@ -495,19 +498,10 @@ void invalidate_stale_stash_anchors()
     }
 }
 
-u32 stash_host_id(u16 local_id)
+bool is_stash_anchor(u16 id)
 {
-    for (const auto& kv : s_tracked)
-        for (const auto& sv : kv.second)
-            if (sv.second == local_id) return kv.first;
-    return 0;
-}
-
-u16 stash_local_id(u32 host_id)
-{
-    auto it = s_tracked.find(host_id);
-    if (it == s_tracked.end() || it->second.empty()) return u16(-1);
-    return it->second.begin()->second;
+    auto it = s_tracked.find(id);
+    return it != s_tracked.end() && !it->second.empty();
 }
 
 void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
@@ -598,20 +592,15 @@ namespace detail
 
     void stash_peer_removed(u16 id, pcstr spot_type)
     {
-        if (s_tracked.empty()) return;
-        const u32 host_id = stash_host_id(id);
-        if (host_id == 0) return;
+        if (!is_stash_anchor(id)) return;   // untracked prop — not ours to forward
 
-        s_pending_removal[host_id] = id;   // capture local box id before erase below
-        send_peer_stash_remove(host_id, spot_type);
+        s_pending_removal.insert(id);
+        send_peer_stash_remove(id, spot_type);
 
-        auto it = s_tracked.find(host_id);
-        if (it != s_tracked.end())
-        {
-            it->second.erase(spot_type);
-            if (it->second.empty()) s_tracked.erase(it);
-        }
-        Msg("[xrRazom][PDA] peer: stash removed local=%u host=%u spot=%s", id, host_id, spot_type);
+        auto it = s_tracked.find(id);
+        it->second.erase(spot_type);
+        if (it->second.empty()) s_tracked.erase(it);
+        Msg("[xrRazom][PDA] peer: stash removed id=%u spot=%s", id, spot_type);
     }
 }
 

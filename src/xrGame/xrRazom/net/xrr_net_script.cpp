@@ -776,14 +776,11 @@ static u16 lua_alife_local_item_by_host(XrrAlifeFacade*, u32 host_id)
     return u16(-1);
 }
 
-// Peer-side: translate a local stash-anchor id (a deployed sleeping-bag / tent
-// bed the stash channel materialized) back to its host server id, so the peer
-// can forward a pack-up despawn to the host. Stash anchors live in the stash
-// channel's own s_tracked map, so identity misses them — they are the last
-// creature-or-anchor class the peer still mints locally.
-// Returns 0 when the id isn't a tracked stash anchor.
+// Peer-side: is this id a deployed stash / tent / sleepbag anchor, i.e. may the
+// peer forward a pack-up despawn for it? Echoes the id back so the Lua contract
+// (0 == not ours) is unchanged; anchors wear the host's id.
 static u32 lua_alife_stash_host_id(XrrAlifeFacade*, u32 local_id)
-{ return XrrPdaSync::stash_host_id(static_cast<u16>(local_id)); }
+{ return XrrPdaSync::is_stash_anchor(static_cast<u16>(local_id)) ? local_id : 0; }
 
 // Peer-side: squad-registry task anchor (Phase 2). host_id = squad srv id or
 // its commander's srv id → local anchor (commander mirror or on-demand
