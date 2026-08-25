@@ -1,6 +1,7 @@
 # Peer container contents — completing the seeding model
 
-Status: **design settled 2026-08-25, ready to implement (§7).** Seed every box
+Status: **Stage 1 implemented and verified 2026-08-26 — G1/G3/G8 pass, G2
+unexercised (§10). Stage 2 (§9 retirements) not started.** Seed every box
 at join from the CSE, keep the contents alive across the a-life offline cycle,
 and let the existing fact channel maintain them. No new edge, one seeding
 location.
@@ -124,6 +125,15 @@ construction (§3), so the predicate is effectively "peer, session active".
 `flCanSave` itself is **not** touched — it keeps meaning save policy, the
 peer's save stays clean, and the `[spawn]`-children sweep keeps working.
 
+The blanket form is deliberate (vs the trader guard's per-object
+`xrr_is_mirror_or_corpse`): it also parks the rare vanilla
+`can_save()==false` child that is *not* host-mirrored (the anim-item class —
+bolts, glowsticks), which is harmless — box contents are owned by the
+destructive reconcile, and those items were being deleted outright before.
+One trap for the writer: the release branch does `--i; --n` (`:299`) because
+the release mutates the aliased children vector — guarded children must take
+the keep-branch untouched and leave that indexing alone.
+
 ### 4.2 Let facts reach offline boxes
 
 Both maintenance seams drop their fact when the parent box is offline, and for
@@ -140,6 +150,14 @@ an offline-parent branch that bakes fields onto the CSE
 (`xrr_container_sync.cpp:697-705`), and releasing an offline child is what the
 static sweep does routinely.
 
+Two constraints on the fallback. The drain's live-NPC exclusion is currently a
+`smart_cast` on the `CObject` (`:1232-1235`); the CSE arm needs the same test
+at CSE level — box, or dead `CSE_ALifeCreatureAbstract` — so live-NPC parents
+stay excluded (their inventories belong to the snapshot channel). And the
+bounded wait (`:1205-1209`) stays in front of it: "CSE exists" is true from
+the first frame, so consulting the CSE immediately would misread a
+materialising `spawn_supplies` holder as offline — wait first, then fall back.
+
 This is the clause of §3's model that was actually broken. It is needed under
 any seeding shape, so it is not a design variable.
 
@@ -150,22 +168,26 @@ which is what makes the single-location shape right: widen
 `SyncJoinContainers` from "every online non-empty box" to **every non-empty box
 on the level**, serving offline boxes from `CSE_Abstract::children`.
 
-The send path needs a CSE-sourced serializer arm (~40 lines) because
-`xrr_send_container_snapshot` bails at `net_Find` (`:1985`) and captures via
-`XrrItemSnapshot::from_item`, which wants a live `CInventoryItem`. Everything
-it needs is on the CSE — `m_fCondition`, `m_upgrades`, `CSE_ALifeItemAmmo::a_elapsed`,
-`CSE_ALifeItemWeapon::a_elapsed`/`ammo_type`/`m_addon_flags`, and
-`xrr_capture_item_se_blob` (already CSE-independent). Two fields have no CSE
-home — `remaining_uses` and `gl_grenades` — and lag until the box onlines;
-`gl_grenades` is *already* deliberately not round-tripped through the CSE
-(`xrr_spawn_item_with_snapshot`'s `bake`, `:684-689`).
+The per-item capture already exists: `xrr_item_snapshot_of_se`
+(`xrr_world_items.cpp:729`) falls back to the CSE when no live object exists
+and carries condition, upgrades, ammo, weapon state — including `gl_grenades`,
+read off `CSE_ALifeItemWeapon::a_elapsed_grenades` (`:751`) — and the se blob.
+The new work is only the box level: when `xrr_send_container_snapshot` fails
+`net_Find` (`:1985`), walk `CSE_Abstract::children` instead of live `m_items`
+and feed each child's CSE through that function. The arm lives there, in the
+shared send path, not in the join walk: the open backstop and the treasure
+carrier then serve a box the *host* has offline too (the sweeps run per
+machine, so "peer opens a box the host offlined" is real; today that solicit
+dies at the bail). Only `remaining_uses` has no CSE home and lags until the
+box onlines; `gl_grenades` lags for a different reason — the receive-side
+`bake` deliberately skips it (`:684-689`) — the capture side is complete.
 
 **The receive side most likely needs nothing.** A join push always follows a
 peer level load, and that load runs the all-online window (§5), so the peer's
 boxes are online when the push lands and `xrr_reconcile_set` works unmodified.
 Not guaranteed — a slow GAMMA load can push the container phase past the 10 s
 window — but after it closes the peer's sweep only offlines ~6-18 objects/s, so
-in practice nearly everything is still online. §4.4 is the fallback for the
+in practice nearly everything is still online. §4.4's CSE apply covers the
 rare miss.
 
 Why this rather than announcing on the box's online edge: an online-edge
@@ -178,14 +200,25 @@ Payload is the one number never measured (§6 explains why the census missed
 it). Accepted as a known unknown: a late join into a settled world is the only
 case that pays it, and it is rare.
 
-### 4.4 Park a snapshot whose local box is not online yet
+### 4.4 Apply a snapshot whose local box is not online — on the CSE
 
 The Box receive arm hands straight to `xrr_reconcile_set`, which needs a live
-local box and otherwise drops the snapshot with `reconcile_set: not found` —
-the Npc arm parks for an unspawned mirror, Box has no such queue. Add one,
-modelled on `xrr_npc_snapshot_arrived` rather than inventing a second
-mechanism. A parked entry costs nothing while it waits, since an offline box is
-unreachable by definition.
+local box and otherwise drops the snapshot with `reconcile_set: not found`
+(`:938`). Give that branch a CSE-side apply: release the box CSE's existing
+children, then spawn each snapshot entry through the offline branch
+(`spawn_item` + `bake`, `xrr_container_sync.cpp:697-705`). This is the same
+machinery §4.2's peer side needs, not a second mechanism, and it means no part
+of the design ever *waits* for an online edge when the CSE is right there.
+Multi-chunk snapshots accumulate before the apply exactly as the live path
+does.
+
+A parking queue (the Npc-arm model) was considered and rejected in review: a
+parked seed races the §4.2 fact channel — a fact CSE-applied after parking is
+destructively reverted when the stale parked set finally applies — and until
+the box onlines the peer's CSE has no children at all, so a workbench read of
+that box stays empty indefinitely: the exact symptom this doc exists to fix,
+surviving in the miss case. The CSE apply has neither problem; facts landing
+after it mutate the same CSE state in order.
 
 ### 4.5 Considered and dropped
 
@@ -289,7 +322,8 @@ total box population held at 1207 across all three censuses.
 
 - **Stage 0 — measure and decide.** ✅ done 2026-08-25. Numbers in §6, switch
   mechanics in §5, design in §4. Instrumentation removed.
-- **Stage 1 — the four changes of §4, in this order.**
+- **Stage 1 — the four changes of §4, in this order.** ✅ done 2026-08-26;
+  results and the two implementation notes in §10.
   1. **§4.1 engine seam** — peer mirror children park instead of being
      destroyed. Smallest change, removes the empty-box symptom on its own, and
      makes everything after it cheap.
@@ -299,7 +333,8 @@ total box population held at 1207 across all three censuses.
      insurance rather than the main event.
   3. **§4.3 widened join seed** — every non-empty box, CSE-sourced serializer
      arm for the offline ones.
-  4. **§4.4 parking** — Box-kind pending queue for the rare late-online case.
+  4. **§4.4 CSE apply** — the reconcile's not-found branch applies to the CSE;
+     shares §4.2's offline spawn/bake machinery, so it lands naturally after it.
 - **Stage 2 — the §9 retirements**, separate commit, once gates pass.
 
 ## 8. Corrections ledger
@@ -327,6 +362,14 @@ What this cycle got wrong, so none of it is re-derived:
 - *"The `[spawn]`-children sweep blocks lifting `flCanSave`"* — true but not
   the reason to reject it; the sweep's `can_save()` test is a provenance proxy
   that deserves its own fix (§4.6).
+- *"The CSE-sourced serializer needs writing (~40 lines)"* — it exists:
+  `xrr_item_snapshot_of_se` has been the SE fallback since stage 6, and it
+  reads `gl_grenades` off `a_elapsed_grenades` — the "no CSE home" claim was
+  half wrong (only `remaining_uses` qualifies; the gl lag is receive-side).
+- *"Park the seed until the box onlines"* — rejected in review: a parked seed
+  races the fact channel (a later fact is destructively reverted when the
+  stale set applies) and leaves the peer blind until approach. §4.4's CSE
+  apply replaced it.
 - §3b's violation ("pre-session container children reach only the peer whose
   snapshot solicited them") over-stated: they reach every ready peer at every
   join/transition. §4.3 closes the remainder — every peer holds every box
@@ -357,22 +400,72 @@ when a push just landed, and the natural home for §4.6's hash.
 - **G0b (the late-join case)** — host stays on a level for several minutes so
   distant boxes drain offline, *then* the peer joins and travels to one alone.
   Expect empty today.
-- **G1 (§4.1)** — repeat G0 on the new build: the peer's box comes back with
+- **G1 (§4.1)** ✅ — repeat G0 on the new build: the peer's box comes back with
   its contents intact and no re-mint. Log observable: no `reconcile_set …
   spawned=N` burst on the return.
-- **G2 (§4.2)** — mutate an offline box host-side (a scripted/quest spawn) and
-  confirm the fact lands on the peer instead of being counted in
-  `s_create_offline_parent`.
-- **G3 (§4.3)** — repeat G0b: the peer reads correct contents at a workbench
+- **G2 (§4.2)** ⚠ not exercised — mutate an offline box host-side (a
+  scripted/quest spawn) and confirm the fact lands on the peer instead of
+  being counted in `s_create_offline_parent`.
+- **G3 (§4.3)** ✅ — repeat G0b: the peer reads correct contents at a workbench
   without opening. The box appears in the widened `SyncJoinContainers` count.
 - **G4 / G5 (carried)** — first-paint component counts match at a workbench
   beside a never-opened stash; crafting consumes out of it on both machines
   and survives save/load.
 - **G6 / G7** — HF workshop first-use and arena restore work with the timer
   guesses deleted.
-- **G8 (cost)** — a big box on a reach boundary: expect no bulk traffic on
+- **G8 (cost)** ✅ — a big box on a reach boundary: expect no bulk traffic on
   flips at all now that the seed is join-only, and no entity churn on the peer.
   Also watch the join payload on a settled level (§4.3's accepted unknown).
+
+### Stage 1 results — GAMMA host + peer, 2026-08-26 00:06-00:16
+
+Both logs flushed and cwd-attributed. **G1, G3, G8 pass; G2 was never
+exercised.** No xrRazom `!` line on either machine, no `spawn_fail` /
+`adopt_fail` anywhere, no crash.
+
+- **G3.** Host `SyncJoinContainers: 10 boxes (7 offline)` — the widened walk
+  found 7 boxes the sweep had drained and served every one off its CSE. All 7
+  applied on the peer with `spawn_fail=0 adopt_fail=0 released=0 fuzzy=0`; item
+  counts match the send exactly. The treasure bit survives the CSE arm
+  (`esc_treasure_16` id=15689, `flags=0x08` out, `0x09` in, 10 items). §6's
+  census had read 0 offline on all three of its joins — that zero really was
+  the sampling artifact §8 says it was.
+- **G1.** Box 15664 completed the whole cycle on the peer: join set applies
+  (`spawned=4`) → box offlines 00:15:37, all four children logged
+  `peer-destroy DRAIN … now_parent=15664 -> kept (re-parented)` → a teleport
+  re-onlines it 00:15:54 → the player opens it 00:16:01 and the solicited set
+  reads `kept=4 spawned=0 released=0`. Session-wide: 38 `kept (re-parented)`,
+  4 `kept (entity gone)`, **0 destroyed**. Before §4.1 that box came back empty
+  and the re-open read `spawned=4`.
+- **G8.** No snapshot at all on the flip; the only one after the join was the
+  solicited open. The CObject teardown/rebuild still happens — vanilla, and
+  unchanged — what the guard removes is the CSE release plus the re-mint and
+  adopt storm. The widened walk added 7 boxes / 23 items to the join payload,
+  nowhere near §11's feared settled-world burst.
+- **G2 unexercised.** Nothing scripted-spawned into or released out of an
+  offline box, so §4.2's two arms have still never run. The 17 host
+  `parent never came online` drops are all `device_pda` + primary + sidearm +
+  bolt quads into offline **live NPCs** — the deliberate exclusion, unchanged.
+- **§4.4 never ran.** No `reconcile_set: OFFLINE CSE apply` line: the peer's
+  boxes were online when the push landed, exactly as §4.3 predicted. The CSE
+  apply stays an untested rare-miss backstop, not the load-bearing path.
+
+Two implementation notes not in §4, both found while writing it:
+
+- `reconcile_box_cse` needs an `m_bOnline` guard. A CSE that is online but not
+  yet in `Level().Objects` is mid-`add_online`, and releasing a child there
+  sends `GE_DESTROY` at an id whose CObject does not exist yet. That window
+  keeps the old drop.
+- The widened `parent_is_container` does **not** make the host's own box
+  offline switch emit a remove per child: `Perform_destroy` rejects every child
+  first (`xrServer_sls_clear.cpp:29-40`), so `add_offline`'s release reaches
+  `xrr_on_host_alife_item_release` with `parent_id == 0xffff` and returns there.
+
+Log noise ruled out, so it is not re-investigated: the host's eight Lua
+`STACK TRACEBACK`s are `liz_fdda_redone_consumables_ssfx_dof.script`
+registering nonexistent FDDA callbacks (GAMMA mod, pre-existing); the peer's
+`ADOPT-OVER-RELEASED` census is the Wave 6 stage-0 tap over the ghost-static
+drain, present in a pre-change peer log too and naming only statics.
 
 ## 11. Risks
 
@@ -382,8 +475,8 @@ when a push just landed, and the natural home for §4.6's hash.
 - **`remaining_uses` / `gl_grenades` lag** on CSE-sourced offline boxes until
   the box onlines. Both are client-only fields; `gl_grenades` is already not
   round-tripped through the CSE anywhere.
-- **Peer box offline when the seed lands** — mitigated by §4.4's parking, which
-  is part of Stage 1 rather than a fallback.
+- **Peer box offline when the seed lands** — handled by §4.4's CSE apply,
+  which is part of Stage 1 rather than a fallback.
 - **`xrr_defer_item_props` across a park/unpark** (§4.1) — verify entries do
   not expire while their box is offline.
 - **Stale comment flagged in passing**: `xrr_container_sync.cpp:1594-1598`
