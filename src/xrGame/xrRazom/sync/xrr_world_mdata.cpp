@@ -2,8 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_mdata.h"
 #include "xrr_pstor_serialize.h"
-#include "xrr_peer_pstor.h"           // XRR_PEER_PSTOR_KEY_MAX / _TOTAL_MAX — the
-                                      // same sanity bounds, one definition
+#include "xrr_peer_pstor.h"           // XRR_PEER_PSTOR_KEY_MAX / _TOTAL_MAX
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
@@ -14,14 +13,11 @@ namespace
 
 constexpr u32 REPORT_PERIOD_MS = 5000;
 
-// Must match MAX_DEPTH in xrr_world_mdata.script: the Lua walk and this one
-// have to bottom out together or the peer decodes a table the host truncated.
+// Must match MAX_DEPTH in xrr_world_mdata.script, or the peer decodes a table
+// the host truncated.
 constexpr int VALUE_DEPTH = 8;
 
-// Session state (file-static, reset by xrr_world_mdata_reset). The cache maps
-// key → the bytes peers were last SENT, which is what the rotation diffs
-// against; s_arm_failed is sticky so a missing manifest logs once rather than
-// every tick.
+// s_cache holds the bytes peers were last sent — what the rotation diffs against.
 bool   s_armed = false;
 bool   s_arm_failed = false;
 u32    s_next_ms = 0;
@@ -29,12 +25,10 @@ size_t s_rot = 0;
 xr_vector<xr_string> s_keys;
 std::map<xr_string, xr_vector<u8>> s_cache;
 
-// Absent and Failed must stay distinct: the caller ships Absent as a delete, so
-// folding a Lua error into it would let one throw nil the key on every peer.
+// Absent ships as a delete, so a Lua error must not fold into it.
 enum class KeyRead { Value, Absent, Failed };
 
-// One manifest key's live value, straight out of the host's m_data. The Lua
-// side reads the table directly, so nothing here fires the save_state registry.
+// One manifest key's live value. Reads m_data directly — no save_state fire.
 KeyRead encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
 {
     lua_getglobal(L, "xrr_world_mdata_live_key");
@@ -53,8 +47,7 @@ KeyRead encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
     return live ? KeyRead::Value : KeyRead::Absent;
 }
 
-// str key | u32 len | len bytes. A null `bytes` writes len == 0, which the
-// peer applies as m_data[key] = nil.
+// str key | u32 len | len bytes. Null `bytes` writes len == 0, which the peer nils.
 void frame_key(XrrWriter& w, const xr_string& key, const xr_vector<u8>* bytes)
 {
     w.w_str(key.c_str());
@@ -63,9 +56,8 @@ void frame_key(XrrWriter& w, const xr_string& key, const xr_vector<u8>* bytes)
     if (len) w.buf.insert(w.buf.end(), bytes->begin(), bytes->end());
 }
 
-// Read the manifest once, then cache every key's current bytes WITHOUT
-// sending. Seeding against present reality is what stops the first rotation
-// from emitting one broadcast per manifest key.
+// Read the manifest, then seed the cache from live values WITHOUT sending —
+// otherwise the first rotation broadcasts every key.
 void arm(lua_State* L)
 {
     s_keys.clear();
@@ -125,8 +117,7 @@ bool over_cap(const xr_string& key, size_t len, pcstr context)
 
 void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
 {
-    // No peers means nothing to mirror: the join push re-reads every key live,
-    // so a cache that goes stale while the host is alone costs nothing.
+    // Host alone: nothing to mirror, and the join push re-reads live anyway.
     if (!mgr || !mgr->is_host() || !L || !mgr->has_active_peers()) return;
     if (!ensure_armed(L) || s_keys.empty()) return;
 
@@ -149,12 +140,10 @@ void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
 
     XrrWriter w;
     frame_key(w, key, live ? &bytes : nullptr);
-    // ...incl_joining: a peer is in peers() from HELLO but not ready until its
-    // CLIENT_READY 15-60 s later, and send_rpc_all drops it for exactly that
-    // window. The receiver defers us to its first-update gate either way
-    // (is_join_flow_candidate), so arriving mid-build is safe.
+    // incl_joining: send_rpc_all drops a peer between HELLO and its CLIENT_READY.
+    // The receiver defers us to its first-update gate either way.
     if (!mgr->send_rpc_all_incl_joining(XrrMsgType::WORLD_MDATA, w.buf))
-        return;   // cache only what actually went out, so a failure retries
+        return;   // cache only what went out, so a failure retries
 
     const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
     if (live) s_cache[key] = std::move(bytes);
@@ -177,16 +166,14 @@ void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)
         const bool live = read == KeyRead::Value;
         if (live && over_cap(key, bytes.size(), "join")) continue;
 
-        // Sent even when the key is absent host-side — that len == 0 is what
-        // clears a rejoining peer's stale entry.
+        // Absent still goes: len == 0 clears a rejoining peer's stale entry.
         XrrWriter w;
         frame_key(w, key, live ? &bytes : nullptr);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_MDATA, w.buf);
         ++sent;
     }
-    // The cache deliberately keeps the broadcast baseline: it records what
-    // ALREADY-connected peers hold, and refreshing it from a single-peer push
-    // would make the next rotation diff clean and strand them on stale bytes.
+    // s_cache is left alone: it tracks what already-connected peers hold, and a
+    // single-peer push would make the next rotation diff clean.
     Msg("[xrRazom][WorldMData] join push -> peer: %u keys", sent);
 }
 
