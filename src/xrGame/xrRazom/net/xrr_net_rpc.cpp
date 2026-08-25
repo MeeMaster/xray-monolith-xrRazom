@@ -14,6 +14,7 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_possession.h"   // gift = avatar → avatar transfer
 #include "../sync/xrr_item_snapshot.h"
@@ -145,6 +146,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
     case XrrMsgType::MCM_AUTHORITY:         return "MCM_AUTH";
     case XrrMsgType::PEER_PSTOR:            return "PEER_PSTOR";
+    case XrrMsgType::WORLD_MDATA:           return "WORLD_MDATA";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -951,6 +953,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
     case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;
+    case XrrMsgType::WORLD_MDATA:                 xrr_world_mdata_handle(rd, L); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;
@@ -998,6 +1001,12 @@ static bool is_join_flow_candidate(u8 type_byte)
     case XrrMsgType::STATIC_LIVE_SET:
         return true;
 
+    // WORLD_MDATA rides Phase A too but is deliberately absent from this list:
+    // falling through to the default is what makes it wait for the first-update
+    // gate, so the apply lands on the FINAL m_data — one the level load has
+    // already rebuilt. Per-key idempotent applies plus the 5 s rotation cover
+    // the rest, so it needs none of the stash + world-ready machinery
+    // PEER_PSTOR's MDATA_RESTORE carries.
     default:
         return false;
     }
