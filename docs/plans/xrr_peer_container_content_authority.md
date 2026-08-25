@@ -1,7 +1,8 @@
 # Peer container contents — completing the seeding model
 
 Status: **Stage 1 implemented and verified 2026-08-26 — G1/G3/G8 pass, G2
-unexercised (§10). Stage 2 done, all its gates pass.** Seed every box
+unexercised (§10). Stage 2 done, all its gates pass. Stage 3 (the §4.6 hash)
+parked as a sized, unscheduled bandwidth option.** Seed every box
 at join from the CSE, keep the contents alive across the a-life offline cycle,
 and let the existing fact channel maintain them. No new edge, one seeding
 location.
@@ -238,10 +239,46 @@ after it mutate the same CSE state in order.
 
 ### 4.6 Follow-up, not part of this work
 
-- **Hash the open request.** Send a content fingerprint with `CONTAINER_OPEN`;
-  the host compares and replies "unchanged" instead of a full set. For a
-  385-item box that turns every repeat open into a couple of bytes. Orthogonal
-  to the seeding shape and a clean win on the existing backstop.
+**Hash the open request — open option, measured 2026-08-26, not scheduled.**
+Send a content fingerprint with `CONTAINER_OPEN`; the host compares and replies
+"unchanged" instead of a full set. Kept open deliberately as the next
+optimisation to reach for if container bandwidth ever matters. Do not re-measure
+it — the numbers below are exact, off the peer's own RPC accounting.
+
+- **What one open costs.** Peer opened `workshop_stash47117` (1212 items) 41 s
+  after the join had already pushed it: `CONT_SNAP:48(41891B)` on the wire, and
+  the apply was `kept=1212 spawned=0 released=0` — **41 891 bytes to say nothing
+  changed**. That is 34.6 B/item, cross-checking §6's independent census
+  (214 897 B / 6156 items = 34.9).
+- **What it would scale to** at that rate: ~81 KB for the 2352-item box, ~61 KB
+  for the 1750-item one, ~208 KB to open all 16 boxes of a hoarder base once.
+  The hash replaces each with a fingerprint plus a few dozen bytes. Expect a
+  high hit rate now that Stage 1 seeds and maintains contents — both solicited
+  opens on record were pure no-ops — but that is n=2, directional only.
+- **What it is NOT.** It buys no frame time and no perceived latency. The 362 ms
+  stall next to that open is GAMMA's loot UI building a 1212-item list: the long
+  frame begins after the UI opens and ends *before* the chunks land. The
+  snapshot itself parses and reconciles 1212 entries in **2 ms**, and the peer
+  never waits on the reply — the UI opens off local contents immediately. For
+  scale, `AI_STATE_B` runs 36-62 KB per 5 s window, so 42 KB is a few seconds
+  of ambient traffic. On a LAN this is minor; over the SMB/remote peer or a real
+  link it is the difference between a stash open being free and costing a 40-80
+  KB reliable burst.
+- **The design catch — decide before building.** What the fingerprint covers is
+  the whole question. `remaining_uses` and `gl_grenades` already lag on
+  CSE-sourced boxes (§11) and condition drifts, so a full-fidelity hash would
+  miss most often on exactly the boxes it most wants to help. The fingerprint
+  that works is the multiset of item ids, because under shared ids that is what
+  the set-reconcile keys on and field maintenance belongs to the `ITEM_STATE`
+  fact channel. But that is a real semantic change: today an open repairs
+  *everything*, and an id-only hash would repair membership only.
+- **The bigger target is the join push**, not the open: ~208 KB per join and per
+  transition, versus 42 KB per open. §11 already names extending the hash there
+  as a fallback; it needs a per-box manifest from the peer, which is a larger
+  design than the open-request hash.
+
+Also open:
+
 - **The sweep's `can_save()` provenance proxy.** One flag carrying
   save-exclusion, offline-survival and provenance at once. §4.1 removes the
   offline-survival meaning; the provenance one is tracked separately and must
@@ -337,6 +374,13 @@ total box population held at 1207 across all three censuses.
      shares §4.2's offline spawn/bake machinery, so it lands naturally after it.
 - **Stage 2 — the §9 retirements.** ✅ done 2026-08-26. Both solicits gone;
   the HF 0.1 s timer turned out to be the mod's own and stays (§9).
+- **Stage 3 — the §4.6 open-request hash. OPEN, unscheduled, deliberately
+  parked.** Sized 2026-08-26 against a real session: 41 891 B to re-send a
+  1212-item box that had not changed, ~208 KB to open a 16-box base once. It is
+  a bandwidth win only — 2 ms of frame time, no perceived latency — so it is
+  worth reaching for when a link, not a frame, is the constraint. Read §4.6
+  before starting: the fingerprint's granularity is the whole design question,
+  and the numbers there are exact so nothing needs re-measuring.
 
 ## 8. Corrections ledger
 
