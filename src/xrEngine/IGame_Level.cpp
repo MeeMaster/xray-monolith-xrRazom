@@ -84,6 +84,8 @@ static void __stdcall build_callback(Fvector* V, int Vcnt, CDB::TRI* T, int Tcnt
 
 bool IGame_Level::Load(u32 dwNum)
 {
+	// Repeated Load double-IR_Capture()s the level; net_Stop releases once, stranding a dead cbStack entry.
+	if (bReady) return TRUE;
 	//SECUROM_MARKER_PERFORMANCE_ON(10)
 
 	// Initialize level data
