@@ -72,8 +72,6 @@
 #endif
 extern ENGINE_API bool g_dedicated_server;
 extern ENGINE_API BOOL	g_bootComplete;
-extern CUISequencer* g_tutorial;
-extern CUISequencer* g_tutorial2;
 
 float g_cl_lvInterp = 0.1;
 u32 lvInterpSteps = 0;
@@ -363,10 +361,6 @@ CLevel::~CLevel()
     // and I didn't find better place to put this code in
     // XXX nitrocaster: find better place for this clean()
     CTradeParameters::clean();
-    if (g_tutorial && g_tutorial->m_pStoredInputReceiver == this)
-        g_tutorial->m_pStoredInputReceiver = nullptr;
-    if (g_tutorial2 && g_tutorial2->m_pStoredInputReceiver == this)
-        g_tutorial2->m_pStoredInputReceiver = nullptr;
     if (IsDemoPlay())
     {
         StopPlayDemo();

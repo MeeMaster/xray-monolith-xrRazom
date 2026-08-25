@@ -736,6 +736,15 @@ IInputReceiver* CInput::CurrentIR()
 		return NULL;
 }
 
+// Topmost occurrence: dispatch always targets cbStack.back(), so that is the caller.
+IInputReceiver* CInput::ReceiverBelow(IInputReceiver* p)
+{
+	for (u32 i = cbStack.size(); i > 1; --i)
+		if (cbStack[i - 1] == p)
+			return cbStack[i - 2];
+	return NULL;
+}
+
 void CInput::unacquire()
 {
 	pKeyboard->Unacquire();
