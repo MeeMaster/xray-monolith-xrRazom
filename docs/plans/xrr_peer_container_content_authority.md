@@ -1,223 +1,391 @@
-# Peer container contents — from pull-on-open to a seeded content model
+# Peer container contents — completing the seeding model
 
-Status: **investigation seed, no design yet.** Split out of
-[xrr_peer_nearby_stash_reads](xrr_peer_nearby_stash_reads.md) (whose root cause B
-§3 is the diagnosis of the triggering symptom): the verdict there was that
-another prefetch layer on top of pull-on-open would be the fourth hand-rolled
-instance of the same workaround, and the contents question deserves an
-architecture re-imagining instead. Everything below marked *verified* is
-code-read against the tree on 2026-08-25; nothing has runtime evidence.
+Status: **design settled 2026-08-25, ready to implement (§7).** Seed every box
+at join from the CSE, keep the contents alive across the a-life offline cycle,
+and let the existing fact channel maintain them. No new edge, one seeding
+location.
 
-## 1. The problem
+This doc has been through several reversals; §8 is the ledger of what each one
+got wrong, deliberately kept so none of it is re-derived. Everything marked
+*verified* is code-read against the tree on 2026-08-25; §2 and §6 are runtime
+evidence.
 
-A peer's copy of a container holds children only as of its last
-`CONTAINER_OPEN` → `CONTAINER_SNAPSHOT` round trip
-(`xrr_container_sync.cpp:1940`). A box the peer never opened reads empty; one it
-has opened reads as of the last solicit. Vanilla has no such state — an online
-box's children are simply online objects. Every consumer that reads a box
-*without* opening it has needed a hand-rolled solicit + delay:
+## 1. The corrected problem
 
-- `xrr_patch_hideout_furniture.script` — solicit + 0.1 s `CreateTimeEvent`
-  before `OpenWorkshop`;
-- `xrr_patch_common.script` — arena gear-box solicit + 3 s retry;
-- Craft From Stashes (471) and the other nearby-stash readers — the third
-  instance, unhandled.
+The premise the investigation started from — *"a box the peer never opened
+reads empty"* — is **false**. The join flow has shipped container contents
+since May (`27a1d6a6a`): `XrrJoinSync::containers` walks every **online**
+`CInventoryBox` with non-empty `m_items` and pushes a full
+`CONTAINER_SNAPSHOT` to the joining peer (`xrr_join_sync.cpp:662-681`), and the
+same flow re-runs on a level-transition re-join. Two review passes inherited
+the claim without grepping the join flow for snapshot sends.
 
-## 2. Directions to evaluate
+The real stale class is narrower: **a box that is offline on the host at the
+peer's join edge.** Such a box is skipped by the push (it walks
+`Level().Objects`, which offline boxes are absent from), and re-onlining
+announces nothing — `add_online` re-spawns children as *existing* entities
+(`alife_dynamic_object.cpp:251`), so the creation seam never fires. §5 locates
+the boundary exactly: a box goes offline once it is more than **495 m** from
+every player and the throttled a-life sweep reaches it.
 
-Replace open-triggered pull with a **seeded** content model — seed a box's
-children, let the existing fact stream keep them current — and **retire
-pull-on-open for `kind=box`** — two mechanisms doing the same job is
-the smell the repo keeps unwinding. Corpse and NPC kinds stay open-driven:
-their open genuinely differs (deferred corpse loot generation, `NPC_LOCK`-gated
-trader stock prep — see the `CONTAINER_OPEN` enum comment).
+Two further defects compound it, both found while designing the fix:
 
-The reason seeding may be *sufficient*, not just fresher (all
-verified):
+- **The peer's copies are destroyed, not parked, when the box offlines** (§4.1)
+  — so the symptom is an *empty* box, not a stale one, and the peer pays a
+  full teardown-and-re-mint on every cycle that the host never pays.
+- **Offline-window mutations are dropped** (§4.2): create-into and
+  release-out-of an offline box both fail a `net_Find`-based parent gate
+  (`xrr_world_items.cpp:1210-1222`, `parent_is_container` behind `:1267`), so
+  even a correctly-seeded box drifts while offline.
 
-- **The fact channel already broadcasts every ownership-seam mutation to every
-  peer.** `ITEM_MOVE` goes host → all, sender-excluded
-  (`xrr_world_items.cpp:918`); `ITEM_SPAWN` / `ITEM_REMOVE` likewise. When
-  another player takes from a box, everyone is told.
-- **Facts about unheld children drop safely.** A peer that never seeded the box
-  has no local entity at that id; `xrr_move_item` logs "no server entity" and
-  returns false (`xrr_possession.cpp:358`) — no mint (`ITEM_MOVE` carries no
-  snapshot to mint from, by design), no crash, fact discarded.
-- **`CONTAINER_SNAPSHOT` is a destructive set reconcile** — spawn-before-destroy,
-  surplus-release on the FINAL chunk — so one snapshot repairs any accumulated
+## 2. The runtime falsification (host + peer logs, 18:40 run, 2026-08-25)
+
+Host created a backpack stash (`inv_backpack` id 61359, 18:42:16) and stocked
+it with 3 toolkits *before hosting*; peer joined 18:43:25 and read the tools
+at a workbench without ever opening the stash. The logs show why:
+
+- host `18:43:25.812  send_container_snapshot: id=61359 kind=0 items=3` —
+  16 ms after `SyncJoinStashSpots`, i.e. the Phase-B `SyncJoinContainers`
+  push, unsolicited;
+- peer `18:43:32.403  recv_container_snapshot ... items=3 flags=0x01` +
+  `reconcile_set ... spawned=3`;
+- the second session (18:46 reload) repeats both lines — the transition
+  re-join re-seeds;
+- host later takes two kits; the peer applies clean `[possess] move` lines
+  (`itm_expertkit ... parent 61359 -> 43199`) — no "no server entity" drops,
+  because the join push had materialized the children.
+
+## 3. The seeding model as it exists (verified 2026-08-25)
+
+- **Join / transition edge**: `SyncJoinContainers` — every **online** non-empty
+  box, full snapshot, per join and per re-join (§2).
+- **Maintenance**: the online mutation surface is fully seamed at three engine
+  chokepoints — creation (`xrServer_process_spawn.cpp:152`,
+  `alife_simulator_base.cpp:145`), arrival (`xrServer_process_event_ownership.cpp:87`,
+  `InventoryBox.cpp:45`), removal (destroy/reject/release,
+  `alife_simulator_base.cpp:298`) — every **online** box mutation emits a fact
+  to all peers regardless of who drove it. Peers cannot spawn into boxes
+  (client-create gate), and NPCs never loot them, so the only writers to an
+  *offline* box are scripted spawns and quest rewards.
+- **Open backstop**: `CONTAINER_OPEN` → solicited snapshot, peer-side
+  TTL-debounced (5 s, session-local), destructive set-reconcile
+  (spawn-before-destroy, FINAL-chunk surplus release) that repairs any
   divergence wholesale.
+- **Eager loot**: every `CInventoryBox` onlining on the host queues
+  `xrr_ensure_box_loot` (`xrr_alife_send.cpp:368-372`, drained 6/tick at
+  `xrr_container_sync.cpp:435-457`) — treasure content exists before anyone
+  asks, and those spawns cross the creation seam.
+- **Peer copies never reach the peer's save**: reconcile-spawned children are
+  `flCanSave=FALSE` (`xrr_container_sync.cpp:1163-1172`). That exclusion is
+  correct and stays. What is *not* correct is the offline path reading the same
+  flag as a lifetime verdict — see §4.1.
 
-Put together: **seed a box and the existing fact stream keeps it current** —
-effective push-on-change for seeded containers, with no new per-mutation wire.
-Today the seeding event is the open; what the investigation must pick is the
-replacement seeding event. Three candidates:
+So the model reads **join seeds, transitions re-seed, facts maintain, open
+repairs**, and every clause holds *for online boxes only*. The design below
+extends each clause to offline boxes rather than adding a fifth.
 
-- **A — peer-evaluated proximity solicit.** The peer solicits when a candidate
-  box enters range: the existing `CONTAINER_OPEN` → `CONTAINER_SNAPSHOT` wire
-  with only the *trigger* moved — no new message, host serve path unchanged.
-  The spatial scan, budget and anchor questions (§4.2, §4.5) are peer-side.
-- **B — host-evaluated proximity push.** The host ranges each avatar (whose
-  positions it already holds) against the candidate set and pushes
-  `CONTAINER_SNAPSHOT` unsolicited. One provider: no solicit overlap or TTL
-  races, one loot roll serves every player identically, and the peer needs no
-  new logic — the snapshot receive path already set-reconciles. `CONTAINER_OPEN`
-  becomes corpse/NPC-only.
-- **C — join-time bulk seed.** Phase A ships box contents wholesale;
-  session-created boxes are already announced to everyone by the creation seams
-  (`xrr_world_items.cpp:711`). No spatial machinery at all — §4.2 and §4.5
-  vanish — at the price of join payload on a mature save and an all-at-join
-  treasure roll (strictly worse than §4.3's per-approach version). A hybrid is
-  worth weighing: join-seed registry-known non-treasure boxes, proximity for
-  the rest.
+## 4. The design
 
-## 3. Established facts (verified 2026-08-25)
+Three changes make the existing model cover offline boxes, plus one fallback.
+Nothing new is added to the wire, no proto bump, and the open trigger,
+corpse/NPC arms, eager loot and TTL are untouched.
 
-- **There is no join-time container content sync.** `JOIN_ENTITIES_BULK` ships
-  only `(id, kind, looted-flag)` harvested from `se_save_var`
-  `*_loot_dropped` / `*_death_dropped` keys (`xrr_join_sync.cpp:340`) — loot-roll
-  suppression markers, zero contents. `JOIN_WORLD_ITEMS` is free-standing ground
-  items only. Contents cross the wire exclusively as `CONTAINER_SNAPSHOT`.
-- **Desync from missed facts is bounded and self-healing**: invisible until the
-  peer reads the box, repaired by the next snapshot. That invariant ("nothing
-  reads unopened boxes") is exactly what the nearby-stash mods broke.
-- **The solicit path TTL-debounces**: requests inside `CONTAINER_SYNC_TTL_MS`
-  (5 s) are dropped silently (`xrr_container_sync.cpp:1957`); `xrr_is_container_synced`
-  is the queryable side of it. Any awaiting caller must treat a debounced box as
-  satisfied.
-- **Host serve has a side effect**: the box-open handler runs
-  `xrr_ensure_box_loot` (`xrr_rpc_npc_trade.cpp:107`), rolling pending treasure
-  content. Proximity-soliciting world treasures would pre-roll loot for boxes
-  players merely walk past.
+### 4.1 Keep peer container children alive across the offline cycle
 
-## 3b. The snapshot rule and the player-inventory mirror (verified 2026-08-25)
+`CSE_ALifeInventoryBox::add_offline` (`alife_dynamic_object.cpp:296`) does not
+merely park children: it tests `can_save()` per child and calls
+`alife().release(child)` on every failure. Peer container children are
+`flCanSave=FALSE` by policy, so **a box going offline on a peer destroys its
+entire mirrored content**, and it comes back with an empty `children` list. The
+host is unaffected — its children are saveable and take the
+`clear_client_data()` + re-register branch.
 
-Follow-up sweep on the "avatar receives ownership of an item the observing peer
-never held" scenario (host or peer 2 takes from a box peer 1 never opened).
+The cost asymmetry per offline→online cycle:
 
-**The stated invariant and its one known violation.** The model is vanilla-MP's:
-every peer holds real entities for every other player's inventory — declared at
-`xrr_world_items.cpp:1541`, established by the join dump
-(`xrr_send_join_player_items`, `:1591`) and maintained by the creation seams,
-which announce every session-created item into boxes, corpses, and players to
-all peers (`:711` names boxes/corpses as "the two container classes whose
-contents every peer mirrors as real entities"). The violation: **pre-session
-container children** (host-save contents) reach only the peer whose
-`CONTAINER_SNAPSHOT` solicited them. A routed take of such an item is confirmed
-to everyone by snapshot-less `ITEM_MOVE`
-(`xrr_apply_container_take` → `xrr_transfer_item`,
-`xrr_container_sync.cpp:1353`), which a non-holding peer drops — from then on
-its mirror of that avatar's inventory is missing the entity.
+| | host | peer (today) |
+| --- | --- | --- |
+| offline | N × park, CSE survives | N × `release`, full teardown |
+| online | N × re-spawn from the existing CSE | box onlines empty |
+| then | — | N × adopt probe + `spawn_item` + `Process_spawn` + deferred-props entry, synchronously in one reconcile, plus a full snapshot on the wire |
 
-**Why it never surfaces — the snapshot rule.** Snapshot-less facts (`ITEM_MOVE`,
-`ITEM_STATE`) are only ever exchanged between machines assumed to hold the
-entity; every edge that can *first-expose* an item to a machine carries a full
-snapshot, deliberately:
+At the measured ~385 items/box (§6) a box on the edge of the players' reach
+makes the peer re-mint hundreds of entities every time it flips.
 
-- drop to ground → `ITEM_SPAWN` with `XrrItemSnapshot` (link-or-spawn fork on
-  receivers); `broadcast_item_move` has only container and avatar arms
-  (`xrr_world_items.cpp:1310`, `:1349`) — no snapshot-less world drop exists;
-- gift → belt-and-braces: `ITEM_MOVE(DEST_SELF)` re-parents the copy if held,
-  and a snapshot-carrying message behind it spawns fully-formed when it wasn't
-  (`xrr_spawn_gift_into_actor`, `xrr_send_to_peer.cpp:42-77` — the missing-copy
-  case is explicit in its comment);
-- death / trade → corpse and trader `CONTAINER_SNAPSHOT` set-reconciles;
-- visible gear → `PLAYER_EQUIPPED` is section-driven
-  (`xrr_rpc_player_sync.cpp:214`), needs no entity.
+**This is a known bug with the fix already in the tree.**
+`alife_trader_abstract.cpp:269` — the NPC-inventory twin of the same loop —
+guards its `release(child)` with `&& !xrr_is_mirror_or_corpse(...)`, under a
+comment naming the principle: *"a mirror's loadout is flCanSave=FALSE only to
+stay out of the peer's save. Reading that as a lifetime verdict stripped the
+mirror on every a-life offline."* The box path never got the same treatment.
 
-**The peer→host inventory channels never relay to other peers.**
-`PLAYER_INVENTORY` is PeerDb bookkeeping only (`xrr_rpc_player_sync.cpp:745` —
-parse, store, nothing spawned). `ITEM_INTENT ADD` carries a full snapshot but
-has two dispositions (`:883-886`): entity exists → record-only (the post-take
-confirmation; `xrr_promote_peer_item_into_avatar` refuses a taken id,
-`xrr_possession.cpp:1489`); entity absent (peer-crafted) → promote spawns it
-host-side and the creation seam announces to all other peers (`:1464-1467`).
+Fix: guard that release the same way, via a bridge predicate that is inert
+outside a peer session. On a peer every box child is host-mirrored by
+construction (§3), so the predicate is effectively "peer, session active".
+`flCanSave` itself is **not** touched — it keeps meaning save policy, the
+peer's save stays clean, and the `[spawn]`-children sweep keeps working.
 
-**Avatar inventory on a client is seed-once-per-build, facts thereafter.** The
-seeding events are the join dump and every host-side avatar materialization
-(level transition, respawn, rejoin — `xrr_materialize_avatar_inventory` at
-CLIENT_READY, announced through the creation seam, owner excluded). There is
-**no continuous reconcile channel**: no heartbeat, no re-broadcast (rejected by
-design — `xrr_world_items.cpp:1621-1625`), and no pull path for live avatars
-(`CONTAINER_SNAPSHOT` kinds are box/corpse/npc only). A dropped fact therefore
-persists until the next avatar rebuild or a snapshot-carrying surfacing edge —
-bounded in practice by how often transitions/respawns re-seed.
+### 4.2 Let facts reach offline boxes
 
-Runtime signature of the benign window, if evidence is ever wanted:
-`![xrRazom][possess] move: host N -> local N has no server entity` on a peer
-right after another player loots a container that peer never opened.
+Both maintenance seams drop their fact when the parent box is offline, and for
+the same reason — they resolve the parent with `net_Find`:
 
-**Implications for the seeded model — the second decider.** The fact channel is
-structurally incapable of seeding (`ITEM_MOVE` carries no snapshot, by design) —
-seeding is always a separate mechanism: `CONTAINER_SNAPSHOT` for box children,
-the join dump + materialization re-seed for avatars. And the violation above
-**propagates into seeded boxes**: a pre-session child taken by one player (fact
-dropped by every non-holding peer) and later deposited into a box another peer
-*has* seeded leaves that seeded copy permanently wrong. §4.1's host-side
-inventory cannot find this hole — the fact was emitted correctly and dropped
-receiver-side. Resolution couples to the §2 candidate choice: a cadence that
-re-seeds on proximity re-entry (A/B) retains today's "next snapshot repairs"
-self-heal and bounds the damage as before; a seed-once path (C, or A/B with
-once-per-session semantics) makes the **snapshot-carrying take-confirm** the
-direction — extend the gift's belt-and-braces shape
-(`xrr_send_to_peer.cpp:42-77`) to routed container takes, which also closes the
-avatar-mirror hole above at its root. Retiring pull-on-open must leave every
-snapshot-carrying edge above untouched, and avatars stay outside the seeded
-model entirely (seed-plus-facts, no pull), which raises the stakes on fact
-completeness (§4.1) for anything that can end up player-held.
+- the pending-creation drain (`xrr_world_items.cpp:1210-1222`) writes the fact
+  off as *"parent never came online"*, counted in `s_create_offline_parent`;
+- the release hook's gate (`:1267`) goes through `parent_is_container`, which
+  is `net_Find`-based and returns false for an offline box.
 
-## 4. Open questions the investigation must answer
+Give both a CSE fallback and the facts flow while the box is offline. The peer
+can apply them once §4.1 keeps its children alive: the spawn side already has
+an offline-parent branch that bakes fields onto the CSE
+(`xrr_container_sync.cpp:697-705`), and releasing an offline child is what the
+static sweep does routinely.
 
-1. **Fact-channel completeness — the decider.** Does *every* box-content
-   mutation on the host cross the ownership seam and emit a fact? Script-driven
-   transfers, quest machinery filling a box, offline-box changes, the treasure
-   roll itself, NPC AI stashing — any mutation that bypasses the seam is a
-   permanent hole once the open-time re-pull (today's safety net) is retired.
-   Inventory the host-side mutation surface before anything else.
-2. **Seeding cadence — correctness before cost.** The cadence doubles as the
-   repair mechanism (§3b): seed-once loses today's "next snapshot repairs"
-   invariant, re-seed on proximity re-entry keeps it. Pin the semantics first —
-   once per session per box, or every entry edge — then cost the choice:
-   radius, hysteresis, per-tick solicit budget; N nearby boxes × snapshot size
-   at a HF-heavy base walk-through. Note a peer's save persists its spawned
-   children, so a formerly-seeded box reads *stale*, not empty, next session —
-   seeding state must stay session-local (as the synced-flag is today) so every
-   session re-seeds.
-3. **World treasures.** Seeding them needs a serve-without-loot-generation flag
-   on `CONTAINER_OPEN` (one flag byte — anticipated in the stash doc's risk
-   list; a payload change, so a proto bump read from `xrr_net_handshake.cpp` at
-   implementation time) or an explicit exclusion, which re-creates the
-   host/peer availability divergence for the nearby-stash mods. Candidate B
-   sidesteps the flag entirely — the host decides serve-without-roll itself.
-4. **Offline boxes.** Proximity implies online, but the host's box can mutate
-   while the peer's copy is offline; facts for offline-held children — does
-   `xrr_move_item`'s both-ends-online gate drop them, and does re-onlining
-   re-seed?
-5. **What "nearby" anchors to.** HF workbench boxes sit 50 m below the fixture —
-   range from the actor to the *box* excludes them; the registry (stash doc
-   Design A) plus linked-box records must feed the candidate set, not raw
-   spatial queries alone. Applies peer-side under candidate A, host-side under
-   B; the registry feed is needed either way.
-6. **UI paint timing.** The stash doc's barrier existed because the workshop UI
-   paints enabled/disabled on first `UpdateItem`. With seeding decoupled from
-   the open, the data is normally resident before the UI opens, which may
-   dissolve the barrier need entirely — verify, don't assume.
+This is the clause of §3's model that was actually broken. It is needed under
+any seeding shape, so it is not a design variable.
 
-## 5. What retires if this lands
+### 4.3 Widen the join seed to every box, sourced from the CSE
 
-- Pull-on-open for `kind=box` (`xrr_request_container_open`'s box arm, the
-  `xrr_callbacks.script` `physic_object_on_use` solicit).
-- `xrr_patch_hideout_furniture.script` pre-open solicit + 0.1 s defer.
-- `xrr_patch_common.script` arena gear-box solicit + 3 s retry.
-- The would-have-been `PrefetchStashReads` seam from the stash doc — never
-  built.
+With §4.1 in place the join seed is paid **once** and then maintained forever,
+which is what makes the single-location shape right: widen
+`SyncJoinContainers` from "every online non-empty box" to **every non-empty box
+on the level**, serving offline boxes from `CSE_Abstract::children`.
 
-## 6. Verification gates (carried over from the stash doc)
+The send path needs a CSE-sourced serializer arm (~40 lines) because
+`xrr_send_container_snapshot` bails at `net_Find` (`:1985`) and captures via
+`XrrItemSnapshot::from_item`, which wants a live `CInventoryItem`. Everything
+it needs is on the CSE — `m_fCondition`, `m_upgrades`, `CSE_ALifeItemAmmo::a_elapsed`,
+`CSE_ALifeItemWeapon::a_elapsed`/`ammo_type`/`m_addon_flags`, and
+`xrr_capture_item_se_blob` (already CSE-independent). Two fields have no CSE
+home — `remaining_uses` and `gl_grenades` — and lag until the box onlines;
+`gl_grenades` is *already* deliberately not round-tripped through the CSE
+(`xrr_spawn_item_with_snapshot`'s `bake`, `:684-689`).
 
-- **G4** — peer opens a workbench beside a never-opened nearby stash; component
-  counts on the first paint match the host's for registry-known stashes (test
-  clear of unfound world treasures, or expect the §4.3 divergence), and the
-  craft button is enabled on both.
-- **G5 (regression, no code)** — peer crafts consuming an ingredient from a
-  nearby stash: it disappears from the peer's copy **and** the host's box, and
-  does not return after a save/load — the release-forwarding path re-checked
-  through a new caller.
+**The receive side most likely needs nothing.** A join push always follows a
+peer level load, and that load runs the all-online window (§5), so the peer's
+boxes are online when the push lands and `xrr_reconcile_set` works unmodified.
+Not guaranteed — a slow GAMMA load can push the container phase past the 10 s
+window — but after it closes the peer's sweep only offlines ~6-18 objects/s, so
+in practice nearly everything is still online. §4.4 is the fallback for the
+rare miss.
+
+Why this rather than announcing on the box's online edge: an online-edge
+broadcast would re-send the whole set every time a boundary box flips — at
+~385 items/box, hundreds of KB to say "unchanged" — and it needs a new edge,
+per-box deferred/poll integration, and (to avoid the churn) per-peer seeded-box
+bookkeeping. Seeding once at join and maintaining by facts has none of that.
+
+Payload is the one number never measured (§6 explains why the census missed
+it). Accepted as a known unknown: a late join into a settled world is the only
+case that pays it, and it is rare.
+
+### 4.4 Park a snapshot whose local box is not online yet
+
+The Box receive arm hands straight to `xrr_reconcile_set`, which needs a live
+local box and otherwise drops the snapshot with `reconcile_set: not found` —
+the Npc arm parks for an unspawned mirror, Box has no such queue. Add one,
+modelled on `xrr_npc_snapshot_arrived` rather than inventing a second
+mechanism. A parked entry costs nothing while it waits, since an offline box is
+unreachable by definition.
+
+### 4.5 Considered and dropped
+
+- **Lifting `flCanSave` on peer container children.** Would stop the
+  destruction, and is *not* blocked by id reuse — `add_offline` re-reserves the
+  same id via `PerformIDgen(item_id)`, so the offline/online cycle is
+  id-stable. Dropped because §4.1 fixes the fault at its actual site: the lift
+  would instead make container content the one mirrored class that persists
+  into the peer's save, handing a *previous session's* unvalidatable contents
+  to exactly the boxes the peer has no authority over. It would also need the
+  `[spawn]`-children sweep changed, which uses `can_save()` as its provenance
+  test.
+- **Announcing on the box's online edge** (the former "Path 1"). See §4.3.
+- **Peer-side proximity scanners, host range loops, radii, anchors** — the
+  candidates A–D of the superseded design, all obsoleted by the a-life switch
+  already being the range gate.
+
+### 4.6 Follow-up, not part of this work
+
+- **Hash the open request.** Send a content fingerprint with `CONTAINER_OPEN`;
+  the host compares and replies "unchanged" instead of a full set. For a
+  385-item box that turns every repeat open into a couple of bytes. Orthogonal
+  to the seeding shape and a clean win on the existing backstop.
+- **The sweep's `can_save()` provenance proxy.** One flag carrying
+  save-exclusion, offline-survival and provenance at once. §4.1 removes the
+  offline-survival meaning; the provenance one is tracked separately and must
+  not ride on this work.
+
+## 5. What the a-life switch actually does to boxes
+
+Reference for anyone testing this — every number here is engine + active GAMMA
+config, not inference.
+
+1. **Boxes are not pinned online.** For `CSE_ALifeInventoryBox`,
+   `can_switch_offline()` = `!match_configuration() || flSwitchOffline`, and
+   `CSE_Abstract::match_configuration()` returns **true**
+   (`xrServer_Object_Base.h:155`) — the `return false` override belongs to
+   `CSE_ALifeGraphPoint`, a different class. So the distance branch of
+   `try_switch_offline` (`alife_dynamic_object.cpp:188`) is live for boxes.
+2. **The offline radius is smaller than a level.** The active MO2 profile
+   (`G.A.M.M.A`, `ModOrganizer.ini`) enables *G.A.M.M.A. Alife optimization*,
+   whose `alife.ltx` sets `switch_distance = 450`, `switch_factor = 0.1` →
+   `offline_distance = 450 × 1.1 = ` **495 m**
+   (`alife_switch_manager_inline.h:39`). Anomaly levels are ~1 km across, so a
+   distant on-level box **is** eligible to go offline.
+3. **Level load deliberately onlines everything.** The same config sets
+   `auto_switch = true`, `auto_switch_distance_start = 1250`,
+   `auto_switch_timer = 10000`, implemented by vanilla `xr_patch.script`, whose
+   own header states the intent: *"setting alife to a max value then restore it
+   … this will force all objects inside the level to go online"*. For the first
+   10 s after every load — **and after sleeping** — the radius covers the whole
+   level.
+4. **The drain back to offline is very slow.** After the radius drops, a box
+   only goes offline once the switch loop *visits* it — `CALifeLevelRegistry`
+   holds every on-level object with no distance filter
+   (`alife_level_registry_inline.h`), and GAMMA throttles the sweep to
+   `objects_per_update = 3` per `schedule_min/max = 170/470 ms` tick, i.e.
+   roughly 6-18 objects/second across the level's entire alife registry.
+
+Consequence for testing: **a box is only offline after minutes of continuous
+time on the level, at >495 m from every player, with no sleeping in between.**
+
+## 6. Measurements — GAMMA host, mature save, 2026-08-25 20:25-20:28
+
+One host+peer session: join at a base, then two level transitions (each a
+re-join, so three censuses), via temporary instrumentation since removed.
+
+| | boxes | items | bytes |
+| --- | --- | --- | --- |
+| join 1 (base) — push | 16 | 6156 | 214 897 |
+| join 1 — on-level offline | 0 | 0 | 0 |
+| join 1 — other levels, offline | 101 | 262 | 26 150 |
+| join 2 (after transition) — push | 9 | 35 | 2 144 |
+| join 3 (after transition) — push | 8 | 15 | 2 344 |
+
+Two things this **does** establish:
+
+- **Transitions are already fully covered.** Every non-empty box on the new
+  level was online and pushed (9 of 9, then 8 of 8), because the level load
+  onlines everything (§5.3). Only a *late join into a settled world* has an
+  offline population to miss — which is why §4.3's payload is a rare cost.
+- **Today's join push is already the heavy item**: 215 KB across 6156 items in
+  16 boxes at a hoarder's base, ~385 items/box. If join payload ever becomes a
+  concern, that is where it lives.
+
+What it does **not** establish is the all-boxes payload. Every census ran
+26-51 s after a level load (join 1 at 20:25:02 vs `LOAD_LEVEL … l05_bar`
+20:24:24, log line 8147; join 2 at 20:26:58 vs the jupiter change at 20:26:07,
+line 8904; join 3 at 20:27:56 vs `-> l01_escape` at 20:27:29, line 23836), so
+the world was still in its load-time all-online state and the offline column
+read zero for that reason alone. Accepted as unknown per §4.3.
+
+Method note, in case it is ever worth rebuilding: the census measured the
+all-boxes arm by building an `XrrItemSnapshot` from CSE data and calling the
+real `write()` — exact, not an estimate, because only `section`, `upgrades` and
+`se_data_blob` are variable-length and all three read off the CSE. It validated
+against the live send exactly on two joins and 0.03 % low on the third, and the
+total box population held at 1207 across all three censuses.
+
+## 7. Plan
+
+- **Stage 0 — measure and decide.** ✅ done 2026-08-25. Numbers in §6, switch
+  mechanics in §5, design in §4. Instrumentation removed.
+- **Stage 1 — the four changes of §4, in this order.**
+  1. **§4.1 engine seam** — peer mirror children park instead of being
+     destroyed. Smallest change, removes the empty-box symptom on its own, and
+     makes everything after it cheap.
+  2. **§4.2 fact channel** — CSE fallback on the two `net_Find` parent gates;
+     per-item CSE-side apply on the peer. Read `s_create_offline_parent` off a
+     build first to size it — the writer set is small (§3), so it may be cheap
+     insurance rather than the main event.
+  3. **§4.3 widened join seed** — every non-empty box, CSE-sourced serializer
+     arm for the offline ones.
+  4. **§4.4 parking** — Box-kind pending queue for the rare late-online case.
+- **Stage 2 — the §9 retirements**, separate commit, once gates pass.
+
+## 8. Corrections ledger
+
+What this cycle got wrong, so none of it is re-derived:
+
+- *"No join-time container content sync"* — **false**, `SyncJoinContainers`
+  since 2026-05-06. Inherited across two review passes; nobody grepped the join
+  flow.
+- *"Proximity-soliciting world treasures would pre-roll loot"* — stale; eager
+  online-edge generation already rolls, deliberately.
+- *"A peer's save persists spawned children"* — false, `flCanSave=FALSE`.
+- *"Unsolicited box snapshots are a receive class nothing exercises"* — false,
+  the join push is exactly that.
+- *"Zero offline on-level boxes, therefore widening the join push adds
+  nothing"* — **false, and it briefly killed the right design.** The zero was a
+  sampling artifact of measuring 26-51 s after a level load (§5, §6).
+- *"An offline box's contents go stale on the peer"* — understated; they are
+  **destroyed** (§4.1).
+- *"Path 1 needs zero peer-side code"* — false; the two machines online the
+  same box on independent sweeps, so the snapshot routinely lands before the
+  peer has a box to apply it to (§4.4).
+- *"Persisted peer contents would collide on recycled ids"* — wrong for the
+  offline/online cycle, which re-reserves the same id (§4.5).
+- *"The `[spawn]`-children sweep blocks lifting `flCanSave`"* — true but not
+  the reason to reject it; the sweep's `can_save()` test is a provenance proxy
+  that deserves its own fix (§4.6).
+- §3b's violation ("pre-session container children reach only the peer whose
+  snapshot solicited them") over-stated: they reach every ready peer at every
+  join/transition. §4.3 closes the remainder — every peer holds every box
+  child from Phase B on. The snapshot-carrying take-confirm extension stays a
+  deferred follow-up.
+
+## 9. What retires
+
+After G4–G7 pass:
+
+- `xrr_patch_hideout_furniture.script` pre-open solicit + 0.1 s
+  `CreateTimeEvent` guess (`:318-331`);
+- `xrr_patch_common.script` arena gear-box solicit + 3 s retry (`:641-658`).
+
+Stays: the box-arm open trigger (`xrr_callbacks.script` solicit + engine hook)
+as the freshness backstop and treasure poll-send carrier — free under the TTL
+when a push just landed, and the natural home for §4.6's hash.
+
+## 10. Verification gates
+
+- **G0 (repro first, current build)** — both players stand at a stocked box,
+  walk >495 m away, stay on the level long enough for the sweep to offline it
+  (§5), then return. Expect the peer to read **empty** and the host correct.
+  ⚠ Run it too soon after a level load, or sleep in between, and everything is
+  still online and the bug will not appear — which reads exactly like "no bug".
+  `Level().Objects.net_Find` returning null for the box id is the ground truth;
+  its absence from the host's `SyncJoinContainers` count is the cheap proxy.
+- **G0b (the late-join case)** — host stays on a level for several minutes so
+  distant boxes drain offline, *then* the peer joins and travels to one alone.
+  Expect empty today.
+- **G1 (§4.1)** — repeat G0 on the new build: the peer's box comes back with
+  its contents intact and no re-mint. Log observable: no `reconcile_set …
+  spawned=N` burst on the return.
+- **G2 (§4.2)** — mutate an offline box host-side (a scripted/quest spawn) and
+  confirm the fact lands on the peer instead of being counted in
+  `s_create_offline_parent`.
+- **G3 (§4.3)** — repeat G0b: the peer reads correct contents at a workbench
+  without opening. The box appears in the widened `SyncJoinContainers` count.
+- **G4 / G5 (carried)** — first-paint component counts match at a workbench
+  beside a never-opened stash; crafting consumes out of it on both machines
+  and survives save/load.
+- **G6 / G7** — HF workshop first-use and arena restore work with the timer
+  guesses deleted.
+- **G8 (cost)** — a big box on a reach boundary: expect no bulk traffic on
+  flips at all now that the seed is join-only, and no entity churn on the peer.
+  Also watch the join payload on a settled level (§4.3's accepted unknown).
+
+## 11. Risks
+
+- **Join payload on a settled level** (§4.3) — unmeasured by choice. Watch it
+  at G8; if it bites, the fallbacks are a per-box size cap with the remainder
+  left to the open backstop, or §4.6's hash extended to the join seed.
+- **`remaining_uses` / `gl_grenades` lag** on CSE-sourced offline boxes until
+  the box onlines. Both are client-only fields; `gl_grenades` is already not
+  round-tripped through the CSE anywhere.
+- **Peer box offline when the seed lands** — mitigated by §4.4's parking, which
+  is part of Stage 1 rather than a fallback.
+- **`xrr_defer_item_props` across a park/unpark** (§4.1) — verify entries do
+  not expire while their box is offline.
+- **Stale comment flagged in passing**: `xrr_container_sync.cpp:1594-1598`
+  still calls the section-swap destroy a "KNOWN RESIDUAL";
+  `xrr_world_items.cpp:1431-1459` covers it. Separate cleanup chip.

@@ -85,6 +85,14 @@ reads `nil`.
 
 ## 3. Root cause B — box contents are pulled on open only
 
+> **Correction 2026-08-25 (runtime-falsified):** as stated this section is too
+> broad — `XrrJoinSync::containers` has pushed every *online* non-empty box's
+> snapshot at join and at every level-transition re-join since `27a1d6a6a`
+> (`xrr_join_sync.cpp:662`). The true stale class is boxes **offline at the
+> join edge** that online later (re-onlining never re-announces). Corrected
+> diagnosis and the design that closes it:
+> [xrr_peer_container_content_authority](xrr_peer_container_content_authority.md).
+
 Even with the ids, `iterate_inventory_box` walks locally-spawned children, and a
 peer only receives them after a `CONTAINER_OPEN` → `CONTAINER_SNAPSHOT` round trip
 ([xrr_container_sync.cpp:1940](../../src/xrGame/xrRazom/sync/xrr_container_sync.cpp:1940)).
@@ -175,12 +183,12 @@ box-emptied cleanup) re-converges on the next rotation, within 5 s.
 
 ## 7. Contents — moved to its own investigation
 
-The prefetch-seam design that lived here is withdrawn: root cause B is an
-architecture question (pull-on-open vs a proximity-seeded content model riding
-the existing `ITEM_MOVE`/`ITEM_SPAWN`/`ITEM_REMOVE` fact channel), and a
-prefetch barrier layered on the open-pull would have been a fourth hand-rolled
-instance of the same workaround. Investigation seed, established facts and open
-questions: [xrr_peer_container_content_authority](xrr_peer_container_content_authority.md).
+The prefetch-seam design that lived here is withdrawn, and the framing it
+argued against has since been runtime-falsified (§3 correction): the join push
+already seeds online boxes, so the question reduced to how the one missing
+surfacing edge (boxes offline at the join edge) gets covered. Corrected
+diagnosis, candidates and plan:
+[xrr_peer_container_content_authority](xrr_peer_container_content_authority.md).
 
 ## 8. Staging
 
