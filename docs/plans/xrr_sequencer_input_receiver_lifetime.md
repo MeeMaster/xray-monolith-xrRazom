@@ -1,6 +1,6 @@
 # CUISequencer: cached input receiver dangles across a level change
 
-Status: implemented; ST run clean in-game, MT unverified. Root-cause fix for
+Status: implemented; ST and MT both run clean in-game. Root-cause fix for
 the host crash of 2026-08-25; supersedes the "add one more scrub" approach the
 engine has already taken twice.
 
@@ -235,8 +235,8 @@ with line offsets only; item 4 is already present there.
 
 ## Verification
 
-The design was static analysis plus one stacks-only dump. The ST build has since
-run clean in-game; the MT pass (step 4) is still owed.
+The design was static analysis plus one stacks-only dump. Both builds have since
+run clean in-game.
 
 1. Build both configs.
 2. Repro: co-op host, `keypress_on_start on`, debug fast travel -> level load ->
@@ -244,9 +244,10 @@ run clean in-game; the MT pass (step 4) is still owed.
 3. Sanity: intro logo -> main menu -> new game; the load prompt on a plain save
    load; and a tutorial started *while* the prompt is up (scheme or
    `level.start_tutorial` from console) to exercise the overlap chain directly.
-4. **Still owed:** the same on MT, including an alt-tab while the prompt is up
-   (the pump-thread deactivate path). One clean MT run is **not** proof — the
-   exposure is timing-dependent.
+4. Same on MT, including an alt-tab while the prompt is up (the pump-thread
+   deactivate path): several level transitions plus alt-tabs, no crash. Clean MT
+   runs are evidence, not proof — the exposure is timing-dependent. What actually
+   carries the fix is structural: no pointer is stored, so none can dangle.
 
 Tooling: enable `MiniDumpWithFullMemory` in `src/xrCore/xrDebugNew.cpp` before the
 repro runs, so a recurrence names the dead object instead of leaving another
