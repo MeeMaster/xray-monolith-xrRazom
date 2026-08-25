@@ -634,30 +634,6 @@ local function patch_arena_gear_ownership()
             end, box)
             printf("[xrRazom] arena: restored %s own item(s) from the gear box",
                    tostring(n))
-            -- Rejoined peer: its box MIRROR may not hold the copies yet (the
-            -- join push covers online boxes only; this one can lag it or have
-            -- been offline at the edge). Request the authoritative contents
-            -- and sweep once more when they land.
-            if next(mine) and XrrIsConnected() then
-                XrrWorld():RequestContainerContents(box:id(), 0)
-                RemoveTimeEvent("xrr_arena", "restore_retry")
-                CreateTimeEvent("xrr_arena", "restore_retry", 3, function()
-                    local b = get_story_object("bar_arena_inventory_box")
-                    if b and db.actor then
-                        local m = 0
-                        b:iterate_inventory_box(function(bb, item)
-                            if mine[item:id()] then
-                                mine[item:id()] = nil
-                                bb:transfer_item(item, db.actor)
-                                m = m + 1
-                            end
-                        end, b)
-                        printf("[xrRazom] arena: late restore sweep recovered %s item(s)",
-                               tostring(m))
-                    end
-                    return true
-                end)
-            end
         end
         _arena_deposit = {}
         if XrrIsConnected() then
