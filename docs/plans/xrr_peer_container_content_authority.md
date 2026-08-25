@@ -1,7 +1,7 @@
 # Peer container contents — completing the seeding model
 
 Status: **Stage 1 implemented and verified 2026-08-26 — G1/G3/G8 pass, G2
-unexercised (§10). Stage 2 (§9 retirements) not started.** Seed every box
+unexercised (§10). Stage 2 done, all its gates pass.** Seed every box
 at join from the CSE, keep the contents alive across the a-life offline cycle,
 and let the existing fact channel maintain them. No new edge, one seeding
 location.
@@ -335,7 +335,8 @@ total box population held at 1207 across all three censuses.
      arm for the offline ones.
   4. **§4.4 CSE apply** — the reconcile's not-found branch applies to the CSE;
      shares §4.2's offline spawn/bake machinery, so it lands naturally after it.
-- **Stage 2 — the §9 retirements**, separate commit, once gates pass.
+- **Stage 2 — the §9 retirements.** ✅ done 2026-08-26. Both solicits gone;
+  the HF 0.1 s timer turned out to be the mod's own and stays (§9).
 
 ## 8. Corrections ledger
 
@@ -378,15 +379,27 @@ What this cycle got wrong, so none of it is re-derived:
 
 ## 9. What retires
 
-After G4–G7 pass:
+Done 2026-08-26, ahead of G6/G7 — those are gates *on* the retirement, so the
+timers have to be gone before there is anything to test.
 
-- `xrr_patch_hideout_furniture.script` pre-open solicit + 0.1 s
-  `CreateTimeEvent` guess (`:318-331`);
-- `xrr_patch_common.script` arena gear-box solicit + 3 s retry (`:641-658`).
+- `xrr_patch_hideout_furniture.script` — **the pre-open solicit only**. The
+  0.1 s `CreateTimeEvent` is not ours and stays: the active mod's own
+  `UseWorkshop` is `GetStash(id)` followed by
+  `CreateTimeEvent("hf_workshop","open_workshop_"..id,0.1,OpenWorkshop,stash_id)`
+  (`Serious Workshop optimization/…/ui_furniture_workshop.script:2-5`, which
+  outranks `245- Hideout Furniture - Aoldri` in the profile). It waits for a
+  stash `GetStash` may have just minted with `alife_create`, not for a
+  snapshot — deleting it would make the peer diverge from the host. This
+  section previously called it a guess of ours; that was wrong.
+- `xrr_patch_common.script` — the arena gear-box solicit + 3 s retry sweep,
+  whole block. Its own comment named exactly the cause this work removed:
+  *"the join push covers online boxes only; this one can lag it or have been
+  offline at the edge."*
 
-Stays: the box-arm open trigger (`xrr_callbacks.script` solicit + engine hook)
-as the freshness backstop and treasure poll-send carrier — free under the TTL
-when a push just landed, and the natural home for §4.6's hash.
+Stays: the box-arm open trigger (`xrr_callbacks.script:90` solicit + engine
+hook) as the freshness backstop and treasure poll-send carrier — free under the
+TTL when a push just landed, and the natural home for §4.6's hash. It is now
+the only `RequestContainerContents` call site left in Lua.
 
 ## 10. Verification gates
 
@@ -411,8 +424,8 @@ when a push just landed, and the natural home for §4.6's hash.
 - **G4 / G5 (carried)** — first-paint component counts match at a workbench
   beside a never-opened stash; crafting consumes out of it on both machines
   and survives save/load.
-- **G6 / G7** — HF workshop first-use and arena restore work with the timer
-  guesses deleted.
+- **G6 / G7** ✅ — HF workshop first-use (GAMMA) and arena deposit restore
+  (base Anomaly) both work with the solicits deleted, 2026-08-26.
 - **G8 (cost)** ✅ — a big box on a reach boundary: expect no bulk traffic on
   flips at all now that the seed is join-only, and no entity churn on the peer.
   Also watch the join payload on a settled level (§4.3's accepted unknown).
@@ -466,6 +479,11 @@ Log noise ruled out, so it is not re-investigated: the host's eight Lua
 registering nonexistent FDDA callbacks (GAMMA mod, pre-existing); the peer's
 `ADOPT-OVER-RELEASED` census is the Wave 6 stage-0 tap over the ghost-static
 drain, present in a pre-change peer log too and naming only statics.
+
+**Stage 2 result.** G6 (HF workshop first-use, GAMMA) and G7 (arena deposit →
+fight → restore, base Anomaly) both pass with the solicits gone. G4/G5 stay
+carried: component first-paint counts and craft-consume across save/load were
+never measured separately.
 
 ## 11. Risks
 
