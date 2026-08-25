@@ -29,15 +29,18 @@ size_t s_rot = 0;
 xr_vector<xr_string> s_keys;
 std::map<xr_string, xr_vector<u8>> s_cache;
 
+// Absent and Failed must stay distinct: the caller ships Absent as a delete, so
+// folding a Lua error into it would let one throw nil the key on every peer.
+enum class KeyRead { Value, Absent, Failed };
+
 // One manifest key's live value, straight out of the host's m_data. The Lua
 // side reads the table directly, so nothing here fires the save_state registry.
-// False = the key is absent, which the caller ships as a delete.
-bool encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
+KeyRead encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
 {
     lua_getglobal(L, "xrr_world_mdata_live_key");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return KeyRead::Failed; }
     lua_pushlstring(L, key.c_str(), key.size());
-    if (!xrr_lua_pcall(L, 1, 1, "WorldMData: live key")) return false;
+    if (!xrr_lua_pcall(L, 1, 1, "WorldMData: live key")) return KeyRead::Failed;
 
     const bool live = !lua_isnil(L, -1);
     if (live)
@@ -47,7 +50,7 @@ bool encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
         out = std::move(w.buf);
     }
     lua_pop(L, 1);
-    return live;
+    return live ? KeyRead::Value : KeyRead::Absent;
 }
 
 // str key | u32 len | len bytes. A null `bytes` writes len == 0, which the
@@ -94,7 +97,7 @@ void arm(lua_State* L)
     for (const xr_string& key : s_keys)
     {
         xr_vector<u8> bytes;
-        if (encode_live_key(L, key, bytes))
+        if (encode_live_key(L, key, bytes) == KeyRead::Value)
             s_cache[key] = std::move(bytes);
     }
     s_armed = true;
@@ -135,7 +138,9 @@ void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
     if (++s_rot >= s_keys.size()) s_rot = 0;
 
     xr_vector<u8> bytes;
-    const bool live = encode_live_key(L, key, bytes);
+    const KeyRead read = encode_live_key(L, key, bytes);
+    if (read == KeyRead::Failed) return;   // xrr_lua_pcall already named the error
+    const bool live = read == KeyRead::Value;
     if (live && over_cap(key, bytes.size(), "tick")) return;
 
     auto it = s_cache.find(key);
@@ -144,7 +149,12 @@ void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
 
     XrrWriter w;
     frame_key(w, key, live ? &bytes : nullptr);
-    mgr->send_rpc_all(XrrMsgType::WORLD_MDATA, w.buf);
+    // ...incl_joining: a peer is in peers() from HELLO but not ready until its
+    // CLIENT_READY 15-60 s later, and send_rpc_all drops it for exactly that
+    // window. The receiver defers us to its first-update gate either way
+    // (is_join_flow_candidate), so arriving mid-build is safe.
+    if (!mgr->send_rpc_all_incl_joining(XrrMsgType::WORLD_MDATA, w.buf))
+        return;   // cache only what actually went out, so a failure retries
 
     const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
     if (live) s_cache[key] = std::move(bytes);
@@ -162,7 +172,9 @@ void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)
     for (const xr_string& key : s_keys)
     {
         xr_vector<u8> bytes;
-        const bool live = encode_live_key(L, key, bytes);
+        const KeyRead read = encode_live_key(L, key, bytes);
+        if (read == KeyRead::Failed) continue;
+        const bool live = read == KeyRead::Value;
         if (live && over_cap(key, bytes.size(), "join")) continue;
 
         // Sent even when the key is absent host-side — that len == 0 is what

@@ -732,6 +732,18 @@ static bool parent_is_container(u16 parent_id)
     return ca && ca->get_health() <= 0.f;
 }
 
+// The one parent class the peer can apply a CREATION fact to when the HOST has
+// nothing online at that id: a box, which the peer resolves either live or on
+// its own CSE, whichever side of the sweep it happens to be on. Deliberately
+// narrower than parent_is_container, which also answers for an offline corpse —
+// the removal channel handles those (xrr_release_entity works offline), the
+// creation one has no arm for them.
+static bool parent_is_box_cse(u16 parent_id)
+{
+    if (!g_pGameLevel) return false;
+    return smart_cast<CSE_ALifeInventoryBox*>(xrr_server_entity(parent_id)) != nullptr;
+}
+
 // Payload capture for ITEM_SPAWN and (since stage 6 commit 3) the join bulk.
 // Prefer the live object (richer — remaining_uses, canonical GL magazines); fall
 // back to the SE when the CObject doesn't exist yet: the online hook fires from
@@ -1110,11 +1122,10 @@ static u32 avatar_owner_conn(u16 parent_id)
     return 0;
 }
 
-// Creation census, per world entry. `offline_parent` is the honest count of the
-// facts stage 5c does NOT emit: an item created into a container that is
-// offline on the host is equally offline on every peer, so the fact could only
-// park in the retry queue and expire. Stage 6/7 (CONTAINER_SNAPSHOT + routing)
-// owns that class; until then this number says how big it is.
+// Creation census, per world entry. `offline_parent` counts the facts with no
+// live parent that still do NOT emit — everything but an offline box, whose
+// contents the peer owns on its own CSE. The rest (offline corpse, an avatar id
+// with no CObject) would only park in the retry queue and expire.
 static u32 s_create_emitted       = 0;
 static u32 s_create_restock       = 0;
 static u32 s_create_offline_parent= 0;
@@ -1235,11 +1246,16 @@ static void drain_pending_creations()
         // Live-NPC inventories travel as whole CONTAINER_SNAPSHOT kind=Npc sets
         // instead (join sweep, runtime-mirror broadcast, trade stock, corpse).
         //
-        // Past the wait, parent_is_container answers off the CSE, so a fill of a
-        // box that is offline right now travels too — the peer applies it to its
-        // own box CSE. Its live branch is the same box/corpse test this arm used
-        // to spell out inline.
-        if (!parent_is_player(r->parent_id) && !parent_is_container(r->parent_id))
+        // Past the wait, a fill of a box that is offline right now travels too —
+        // the peer applies it to its own box CSE. Only a box: parent_is_player
+        // answers off the dummy registry alone and parent_is_container also
+        // answers for an offline corpse, and the peer's spawn arm resolves
+        // neither without a live CObject, so emitting either parks a fact
+        // nothing can satisfy until its TTL.
+        const bool deliverable = pobj
+            ? (parent_is_player(r->parent_id) || parent_is_container(r->parent_id))
+            : parent_is_box_cse(r->parent_id);
+        if (!deliverable)
         {
             if (pobj)
             {
