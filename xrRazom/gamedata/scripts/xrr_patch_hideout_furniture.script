@@ -319,11 +319,11 @@ local function peer_use_workshop(workbench_id)
     xrr_use_intent.request{
         verb = "hf:workshop_stash", obj_id = workbench_id, state = true,
         resolve = peer_resolve,
+        -- The 0.1 s wait is the mod's own UseWorkshop timing — GetStash may
+        -- have just created the stash, which onlines a tick later — not a
+        -- guess at snapshot arrival: contents are seeded at join and kept by
+        -- the fact channel.
         on_ready = function(stash_id)
-            -- The craft UI reads the box's contents directly, without the
-            -- container-open seam — solicit a snapshot (best-effort;
-            -- self-gated).
-            XrrWorld():RequestContainerContents(stash_id, 0)
             CreateTimeEvent("hf_workshop", "open_workshop_" .. workbench_id, 0.1,
                 ui_furniture_workshop.OpenWorkshop, stash_id)
         end,

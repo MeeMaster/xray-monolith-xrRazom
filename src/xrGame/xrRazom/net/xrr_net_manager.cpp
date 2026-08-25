@@ -33,6 +33,7 @@
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_world_mdata.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
 #include "../../xrEngine/defines.h"  // psDeviceFlags2 / rsAlwaysActive — co-op alt-tab guard
@@ -1065,6 +1066,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
         xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
         xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
+        xrr_world_mdata_tick(this, L);  // host: 5 s world m_data key-rotation
         xrr_probe_zone_end(XPZ_POLLS);
     }
 
@@ -1896,6 +1898,7 @@ void XrrNetManager::end_session()
     xrr_tags_clear();
     xrr_chat_clear();          // global chat history — only end_session clears it
     xrr_peer_pstor_reset();        // disarm reporter + drop diff baseline
+    xrr_world_mdata_reset();       // host: disarm rotation + drop broadcast baseline
     disarm_peerdb_keep_live_on_next_load();   // an aborted transition can't outlive the session
     xrr_wounded_session_reset();   // exit a local wounded state at current HP + drop peer flags
     xrr_wounded_render_destroy();

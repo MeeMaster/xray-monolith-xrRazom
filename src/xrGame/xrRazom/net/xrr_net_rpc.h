@@ -1316,6 +1316,21 @@ enum class XrrMsgType : u8
     //   result back. Belongs with SLEEP_REQUEST (0x79) but lives at the tail.
     //   Payload: u16 minutes, u8 reason (XrrTimeAdvanceReason).
     TIME_ADVANCE_REQUEST  = 0xB9,
+
+    // --- World m_data mirror ---
+    // WORLD_MDATA — host → peer(s), reliable. One manifest key of the host's
+    //   world m_data (docs/plans/xrr_peer_nearby_stash_reads.md §6). A peer never
+    //   saves, so vanilla's load_state never populates its m_data and every
+    //   world-registry mod reads an empty table. The host re-encodes one manifest
+    //   key per 5 s and ships it only when the bytes changed; a joining peer gets
+    //   every key in Phase A. Not a PEER_PSTOR sub-action — that channel is
+    //   peer-authored, per-peer and host-persisted, this one is host-authored
+    //   world state broadcast to everyone.
+    //   Belongs with the World / environment section but lives at the tail:
+    //   explicit hex values forbid mid-enum insertion (see NPC_EDGE_BATCH).
+    //   Payload: str key, u32 len, len bytes of PSTOR-encoded value.
+    //   len == 0 = key absent host-side → the peer nils it.
+    WORLD_MDATA           = 0xBA,
 };
 
 // Reason byte for TIME_ADVANCE_REQUEST — debounce key + log tag.
