@@ -1,4 +1,4 @@
-# Peer container contents — from pull-on-open to a proximity-seeded model
+# Peer container contents — from pull-on-open to a seeded content model
 
 Status: **investigation seed, no design yet.** Split out of
 [xrr_peer_nearby_stash_reads](xrr_peer_nearby_stash_reads.md) (whose root cause B
@@ -23,15 +23,16 @@ box's children are simply online objects. Every consumer that reads a box
 - Craft From Stashes (471) and the other nearby-stash readers — the third
   instance, unhandled.
 
-## 2. Direction to evaluate
+## 2. Directions to evaluate
 
-Replace open-triggered pull with a **proximity-seeded** content model, and
-**retire pull-on-open for `kind=box`** — two mechanisms doing the same job is
+Replace open-triggered pull with a **seeded** content model — seed a box's
+children, let the existing fact stream keep them current — and **retire
+pull-on-open for `kind=box`** — two mechanisms doing the same job is
 the smell the repo keeps unwinding. Corpse and NPC kinds stay open-driven:
 their open genuinely differs (deferred corpse loot generation, `NPC_LOCK`-gated
 trader stock prep — see the `CONTAINER_OPEN` enum comment).
 
-The reason proximity seeding may be *sufficient*, not just fresher (all
+The reason seeding may be *sufficient*, not just fresher (all
 verified):
 
 - **The fact channel already broadcasts every ownership-seam mutation to every
@@ -46,10 +47,28 @@ verified):
   surplus-release on the FINAL chunk — so one snapshot repairs any accumulated
   divergence wholesale.
 
-Put together: **seed a box once (by proximity) and the existing fact stream
-keeps it current** — effective push-on-change for nearby containers, with no new
-per-mutation wire. Today the seeding event is the open; the proposal moves it to
-proximity and deletes the open trigger.
+Put together: **seed a box and the existing fact stream keeps it current** —
+effective push-on-change for seeded containers, with no new per-mutation wire.
+Today the seeding event is the open; what the investigation must pick is the
+replacement seeding event. Three candidates:
+
+- **A — peer-evaluated proximity solicit.** The peer solicits when a candidate
+  box enters range: the existing `CONTAINER_OPEN` → `CONTAINER_SNAPSHOT` wire
+  with only the *trigger* moved — no new message, host serve path unchanged.
+  The spatial scan, budget and anchor questions (§4.2, §4.5) are peer-side.
+- **B — host-evaluated proximity push.** The host ranges each avatar (whose
+  positions it already holds) against the candidate set and pushes
+  `CONTAINER_SNAPSHOT` unsolicited. One provider: no solicit overlap or TTL
+  races, one loot roll serves every player identically, and the peer needs no
+  new logic — the snapshot receive path already set-reconciles. `CONTAINER_OPEN`
+  becomes corpse/NPC-only.
+- **C — join-time bulk seed.** Phase A ships box contents wholesale;
+  session-created boxes are already announced to everyone by the creation seams
+  (`xrr_world_items.cpp:711`). No spatial machinery at all — §4.2 and §4.5
+  vanish — at the price of join payload on a mature save and an all-at-join
+  treasure roll (strictly worse than §4.3's per-approach version). A hybrid is
+  worth weighing: join-seed registry-known non-treasure boxes, proximity for
+  the rest.
 
 ## 3. Established facts (verified 2026-08-25)
 
@@ -70,6 +89,82 @@ proximity and deletes the open trigger.
   content. Proximity-soliciting world treasures would pre-roll loot for boxes
   players merely walk past.
 
+## 3b. The snapshot rule and the player-inventory mirror (verified 2026-08-25)
+
+Follow-up sweep on the "avatar receives ownership of an item the observing peer
+never held" scenario (host or peer 2 takes from a box peer 1 never opened).
+
+**The stated invariant and its one known violation.** The model is vanilla-MP's:
+every peer holds real entities for every other player's inventory — declared at
+`xrr_world_items.cpp:1541`, established by the join dump
+(`xrr_send_join_player_items`, `:1591`) and maintained by the creation seams,
+which announce every session-created item into boxes, corpses, and players to
+all peers (`:711` names boxes/corpses as "the two container classes whose
+contents every peer mirrors as real entities"). The violation: **pre-session
+container children** (host-save contents) reach only the peer whose
+`CONTAINER_SNAPSHOT` solicited them. A routed take of such an item is confirmed
+to everyone by snapshot-less `ITEM_MOVE`
+(`xrr_apply_container_take` → `xrr_transfer_item`,
+`xrr_container_sync.cpp:1353`), which a non-holding peer drops — from then on
+its mirror of that avatar's inventory is missing the entity.
+
+**Why it never surfaces — the snapshot rule.** Snapshot-less facts (`ITEM_MOVE`,
+`ITEM_STATE`) are only ever exchanged between machines assumed to hold the
+entity; every edge that can *first-expose* an item to a machine carries a full
+snapshot, deliberately:
+
+- drop to ground → `ITEM_SPAWN` with `XrrItemSnapshot` (link-or-spawn fork on
+  receivers); `broadcast_item_move` has only container and avatar arms
+  (`xrr_world_items.cpp:1310`, `:1349`) — no snapshot-less world drop exists;
+- gift → belt-and-braces: `ITEM_MOVE(DEST_SELF)` re-parents the copy if held,
+  and a snapshot-carrying message behind it spawns fully-formed when it wasn't
+  (`xrr_spawn_gift_into_actor`, `xrr_send_to_peer.cpp:42-77` — the missing-copy
+  case is explicit in its comment);
+- death / trade → corpse and trader `CONTAINER_SNAPSHOT` set-reconciles;
+- visible gear → `PLAYER_EQUIPPED` is section-driven
+  (`xrr_rpc_player_sync.cpp:214`), needs no entity.
+
+**The peer→host inventory channels never relay to other peers.**
+`PLAYER_INVENTORY` is PeerDb bookkeeping only (`xrr_rpc_player_sync.cpp:745` —
+parse, store, nothing spawned). `ITEM_INTENT ADD` carries a full snapshot but
+has two dispositions (`:883-886`): entity exists → record-only (the post-take
+confirmation; `xrr_promote_peer_item_into_avatar` refuses a taken id,
+`xrr_possession.cpp:1489`); entity absent (peer-crafted) → promote spawns it
+host-side and the creation seam announces to all other peers (`:1464-1467`).
+
+**Avatar inventory on a client is seed-once-per-build, facts thereafter.** The
+seeding events are the join dump and every host-side avatar materialization
+(level transition, respawn, rejoin — `xrr_materialize_avatar_inventory` at
+CLIENT_READY, announced through the creation seam, owner excluded). There is
+**no continuous reconcile channel**: no heartbeat, no re-broadcast (rejected by
+design — `xrr_world_items.cpp:1621-1625`), and no pull path for live avatars
+(`CONTAINER_SNAPSHOT` kinds are box/corpse/npc only). A dropped fact therefore
+persists until the next avatar rebuild or a snapshot-carrying surfacing edge —
+bounded in practice by how often transitions/respawns re-seed.
+
+Runtime signature of the benign window, if evidence is ever wanted:
+`![xrRazom][possess] move: host N -> local N has no server entity` on a peer
+right after another player loots a container that peer never opened.
+
+**Implications for the seeded model — the second decider.** The fact channel is
+structurally incapable of seeding (`ITEM_MOVE` carries no snapshot, by design) —
+seeding is always a separate mechanism: `CONTAINER_SNAPSHOT` for box children,
+the join dump + materialization re-seed for avatars. And the violation above
+**propagates into seeded boxes**: a pre-session child taken by one player (fact
+dropped by every non-holding peer) and later deposited into a box another peer
+*has* seeded leaves that seeded copy permanently wrong. §4.1's host-side
+inventory cannot find this hole — the fact was emitted correctly and dropped
+receiver-side. Resolution couples to the §2 candidate choice: a cadence that
+re-seeds on proximity re-entry (A/B) retains today's "next snapshot repairs"
+self-heal and bounds the damage as before; a seed-once path (C, or A/B with
+once-per-session semantics) makes the **snapshot-carrying take-confirm** the
+direction — extend the gift's belt-and-braces shape
+(`xrr_send_to_peer.cpp:42-77`) to routed container takes, which also closes the
+avatar-mirror hole above at its root. Retiring pull-on-open must leave every
+snapshot-carrying edge above untouched, and avatars stay outside the seeded
+model entirely (seed-plus-facts, no pull), which raises the stakes on fact
+completeness (§4.1) for anything that can end up player-held.
+
 ## 4. Open questions the investigation must answer
 
 1. **Fact-channel completeness — the decider.** Does *every* box-content
@@ -78,13 +173,21 @@ proximity and deletes the open trigger.
    roll itself, NPC AI stashing — any mutation that bypasses the seam is a
    permanent hole once the open-time re-pull (today's safety net) is retired.
    Inventory the host-side mutation surface before anything else.
-2. **Seeding policy and cost.** Radius, hysteresis, per-tick solicit budget; N
-   nearby boxes × snapshot size on every approach to a base. What does a
-   HF-heavy base with dozens of boxes cost at walk-through?
+2. **Seeding cadence — correctness before cost.** The cadence doubles as the
+   repair mechanism (§3b): seed-once loses today's "next snapshot repairs"
+   invariant, re-seed on proximity re-entry keeps it. Pin the semantics first —
+   once per session per box, or every entry edge — then cost the choice:
+   radius, hysteresis, per-tick solicit budget; N nearby boxes × snapshot size
+   at a HF-heavy base walk-through. Note a peer's save persists its spawned
+   children, so a formerly-seeded box reads *stale*, not empty, next session —
+   seeding state must stay session-local (as the synced-flag is today) so every
+   session re-seeds.
 3. **World treasures.** Seeding them needs a serve-without-loot-generation flag
    on `CONTAINER_OPEN` (one flag byte — anticipated in the stash doc's risk
-   list) or an explicit exclusion, which re-creates the host/peer availability
-   divergence for the nearby-stash mods.
+   list; a payload change, so a proto bump read from `xrr_net_handshake.cpp` at
+   implementation time) or an explicit exclusion, which re-creates the
+   host/peer availability divergence for the nearby-stash mods. Candidate B
+   sidesteps the flag entirely — the host decides serve-without-roll itself.
 4. **Offline boxes.** Proximity implies online, but the host's box can mutate
    while the peer's copy is offline; facts for offline-held children — does
    `xrr_move_item`'s both-ends-online gate drop them, and does re-onlining
@@ -92,11 +195,12 @@ proximity and deletes the open trigger.
 5. **What "nearby" anchors to.** HF workbench boxes sit 50 m below the fixture —
    range from the actor to the *box* excludes them; the registry (stash doc
    Design A) plus linked-box records must feed the candidate set, not raw
-   spatial queries alone.
+   spatial queries alone. Applies peer-side under candidate A, host-side under
+   B; the registry feed is needed either way.
 6. **UI paint timing.** The stash doc's barrier existed because the workshop UI
-   paints enabled/disabled on first `UpdateItem`. With proximity seeding the
-   data is normally resident before the UI opens, which may dissolve the barrier
-   need entirely — verify, don't assume.
+   paints enabled/disabled on first `UpdateItem`. With seeding decoupled from
+   the open, the data is normally resident before the UI opens, which may
+   dissolve the barrier need entirely — verify, don't assume.
 
 ## 5. What retires if this lands
 
