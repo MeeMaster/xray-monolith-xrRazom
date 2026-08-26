@@ -800,21 +800,6 @@ static void handle_join_difficulty(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnJoinDifficulty", 3);
 }
 
-static void handle_join_entities_bulk(lua_State* L, XrrReader& rd)
-{
-    u16 count = rd.r_u16();
-    for (u16 i = 0; i < count; ++i)
-    {
-        u32 server_id = rd.r_u32();
-        u8  kind      = rd.r_u8();
-        u8  flags     = rd.r_u8();
-        lua_pushnumber(L, server_id);
-        lua_pushnumber(L, kind);
-        lua_pushnumber(L, flags);
-        xrr_lua_call_safe(L, "OnJoinEntity", 3);
-    }
-}
-
 static void handle_join_interactables(lua_State* L, XrrReader& rd)
 {
     u16 count = rd.r_u16();
@@ -1149,10 +1134,6 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_DIFFICULTY:
         handle_join_difficulty(L, rd);
-        return true;
-
-    case XrrMsgType::JOIN_ENTITIES_BULK:
-        handle_join_entities_bulk(L, rd);
         return true;
 
     case XrrMsgType::JOIN_INTERACTABLES:

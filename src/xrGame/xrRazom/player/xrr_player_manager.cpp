@@ -123,7 +123,6 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // in order; the handler releases synchronously).
     XrrJoinSync::static_live_set(conn, netid);
     XrrJoinSync::difficulty    (conn, netid, L);
-    XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
     XrrJoinSync::weather_sync (conn, netid);
     // After time_sync: the peer's clock is fast-forwarded, so emission() can

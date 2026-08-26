@@ -357,29 +357,6 @@ function xrr_on_stash_cleaned(host_id)
     return section
 end
 
--- Called by the DLL when a client tries to loot a corpse or box.
--- Returns true if there is something to loot (triggers loot generation if needed).
-function IsUsedStorage(npc)
-    if not npc then return false end
-    if IsStalker(npc) then
-        if npc:alive() then
-            trade_manager.update(npc, false)
-            return false
-        end
-        log("[xrRazom][Server] Processing corpse inventory for " .. tostring(npc:name()))
-        death_manager.create_release_item(npc)
-        return not se_load_var(npc:id(), npc:name(), "death_dropped")
-    elseif IsInvbox(npc) then
-        if not se_load_var(npc:id(), npc:name(), "loot_dropped") then
-            log("[xrRazom][Server] Processing box inventory for " .. tostring(npc:name()))
-            treasure_manager.try_spawn_treasure(npc)
-            se_save_var(npc:id(), npc:name(), "loot_dropped", true)
-            return treasure_manager.caches[npc:id()]
-        end
-    end
-    return false
-end
-
 -- Returns true if items were freshly spawned (caller must defer the send).
 -- Gate on treasure_manager.caches[id], NOT the loot_dropped se_save_var:
 --   * "<sections>" -> content planned, not yet spawned (spawn now)
@@ -770,7 +747,6 @@ _G.OnPlayerConnected        = OnPlayerConnected
 _G.OnPlayerDisconnected     = OnPlayerDisconnected
 _G.OnClientReady            = OnClientReady
 _G.OnJoinNotice             = OnJoinNotice
-_G.IsUsedStorage            = IsUsedStorage
 _G.OnPeerStashDeploy        = OnPeerStashDeploy
 _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest

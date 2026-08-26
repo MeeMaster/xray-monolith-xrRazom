@@ -32,7 +32,7 @@ enum class XrrMsgType : u8
     // Numeric order here is cosmetic; wire/dispatch order is set by the join-sync
     // send sequence, not by these values.
     ALIFE_ONLINE_BULK      = 0x09,  // snapshot of online stalkers/monsters on host level
-    JOIN_ENTITIES_BULK     = 0x0A,  // inv boxes / corpses the host already looted
+    XRR_RETIRED_0x0A       = 0x0A,  // was JOIN_ENTITIES_BULK — loot-flag census, never read by the peer
     JOIN_ACTOR_PSTOR       = 0x0B,  // actor pstor sync (host-owned essentials allowlist, xrr_pstor_essentials.h)
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,

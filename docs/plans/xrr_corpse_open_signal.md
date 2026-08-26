@@ -1,6 +1,6 @@
 # Corpse loot goes lazy — restoring the corpse-open event
 
-Status: **design, rev 2**, nothing implemented. 2026-08-26.
+Status: **design, rev 2, reviewed — R1/R2 folded in (§9)**, nothing implemented. 2026-08-26.
 Rev 1 proposed two options (eager + explicit signal / lazy trigger restore); the
 review (§9) killed both as written and this rev replaces them with one design:
 **retire the death-time corpse path entirely**. Origin unchanged: GAMMA triage of
@@ -130,8 +130,9 @@ fires. `npc_on_use` survives via the fall-through tail.
 ## 4. Design principle
 
 The event is **local** — vanilla fires it on the machine whose actor opened the
-body, and so do we. **No wire message, no protocol bump** (the message set is
-unchanged; `CONTAINER_OPEN`/`CONTAINER_CONTENTS` already exist).
+body, and so do we. **No new wire message, no protocol bump**
+(`CONTAINER_OPEN`/`CONTAINER_CONTENTS` already exist; the one message this design
+deletes, §7's `JOIN_ENTITIES_BULK`, retires its slot in place — R2).
 
 The riders split the way [`xrr_peer_use_intent_seam.md`](xrr_peer_use_intent_seam.md)
 §3 splits use verbs — **per-player** (XP, stats, encyclopedia: every player, own
@@ -206,8 +207,11 @@ lazy generation these same seams fire at
 first open instead of at death — corpse contents converge by facts on **all**
 peers, opener or not, with no corpse-specific push channel at all. What the
 snapshot uniquely carried — money, the `death_dropped` set, full-set
-reconciliation — reduces to: money (stays on the solicited open snapshot's tail),
-the opener's flag (the vanilla body sets it locally at
+reconciliation — reduces to: money (the lootable money **item** is minted by
+`actor_on_loot_money` on the generating trigger — host `use_callback`, or the
+extended `xrr_ensure_corpse_loot` for peer-first opens (R1) — and then rides the
+creation seam like any spawned item; the snapshot's raw money tail is only the
+mirror-field corrective), the opener's flag (the vanilla body sets it locally at
 [`death_manager.script:191`](../../xrRazom/deps/death_manager.script:191), making
 the reconcile tail belt-and-suspenders, kept because it is also the re-open
 guard), and self-heal (the solicited snapshot's actual job — the same
@@ -219,19 +223,36 @@ request/echo corrective role boxes already have).
 → `CONTAINER_OPEN` → host [`handle_container_open`](../../src/xrGame/xrRazom/net/xrr_rpc_npc_trade.cpp:68)
 → `xrr_ensure_corpse_loot` → deferred solicited snapshot. Today a "fallback for
 stale save corpses"; under this design it is **the** generation path for
-peer-first opens — same shape as vanilla MP's request/echo item model.
+peer-first opens — same shape as vanilla MP's request/echo item model. One
+change (R1): `xrr_ensure_corpse_loot` grows the money half — `create_release_item`
+**plus** `item_money.actor_on_loot_money` — becoming the full world half of
+vanilla's corpse branch. Without it corpse money is never converted for a
+peer-first open (the host's own later open falls through the closed gate), a
+regression against today's `xrr_corpse_finalize`, which runs both. The addition
+is idempotent — the conversion zeroes `corpse:money()` — and also closes the
+same gap on today's stale-save fallback path.
 
 **Peer local riders:** the blanket `create_release_item = NOP` becomes leaf NOPs,
 so at the peer's first open the vanilla branch runs, wrappers fire over an inert
 body, and the body's own `se_save_var` closes the local gate exactly as in
-vanilla. The peer NOP set:
+vanilla.
+
+Inertness does **not** rest on this list being complete — it cannot be. A mod is
+free to add a spawn leaf the list has never heard of, and GAMMA Economy's
+`death_manager` adds four (`try_spawn_powders` / `_bullets` / `_casings` /
+`_sin_artefacts`). What holds is the client alife-spawn gate in
+[`alife_simulator_script.cpp`](../../src/xrGame/alife_simulator_script.cpp:612),
+which refuses every non-actor-parented spawn on a peer — `create_ammo` included,
+since the three ammo-class leaves above reach it and nothing else would have
+stopped them. The leaf NOPs suppress RNG churn and keep the log quiet. The peer
+NOP set:
 
 | Function | Disposition | Why |
 | --- | --- | --- |
 | `create_item`, `try_spawn_ammo`, `spawn_cosmetics` | NOP (as today) | world spawns |
-| `keep_item` | RETURN_FALSE (as today) | holds **every** `alife_release` in the chain — verified; `decide_items_to_keep` and `create_item_list` touch world state only through these leaves |
+| `keep_item` | RETURN_FALSE (as today) | holds every `alife_release` reachable from `decide_items_to_keep`. It is **not** what makes this path inert: `create_release_item` sets `death_dropped` before calling `decide_items_to_keep`, which re-reads that var and returns, so `keep_item` never runs from here. The NOP earns its place at the other two `decide_items_to_keep` callers ([`xr_motivator.script:362`](../../xrRazom/extracted/vanilla_scripts/xr_motivator.script:362), `:456`), where the flag is not yet set |
 | `set_weapon_drop_condition` | NOP (as today) | unreachable while `keep_item` is NOPed, but it spawns ammo and writes item condition, which no gate catches — cheap insurance |
-| `item_money.actor_on_loot_money` | **NOP (new)** | now-live branch would generate divergent local money; money arrives via the snapshot reconcile. Also closes a live today-bug: a late joiner's un-gated lazy branch already runs this locally (§3 matrix row 3) |
+| `item_money.actor_on_loot_money` | **NOP (new)** | now-live branch would generate divergent local money; the money item is minted host-side (R1: `use_callback` or the extended `xrr_ensure_corpse_loot`) and arrives like any spawned item. Also closes a live today-bug: a late joiner's un-gated lazy branch already runs this locally (§3 matrix row 3) |
 | `death_manager.item_by_story_id` | **wrap `init_drop_settings` to empty it (new)** | the body's story-id branch evaluates a condlist via `xr_logic.pick_section_from_condlist` ([`death_manager.script:201`](../../xrRazom/deps/death_manager.script:201)) — condlist side effects (`%+info%`) execute on the peer and info portions replicate. A one-shot `= {}` at patch time is NOT enough: `init_drop_settings` repopulates the table at actor spawn (`bind_stalker.script:53`), after `on_game_start` — so wrap it to empty the table after it runs |
 | `create_release_item` | **un-NOP** | wrappers must fire |
 
@@ -276,7 +297,12 @@ Both rev 1 finds are confirmed dead and, under this design, stay dead — delete
 
 - the join-census loot-flag leg: [`xrr_join_sync.cpp:340`](../../src/xrGame/xrRazom/sync/xrr_join_sync.cpp:340)
   → [`OnJoinEntity`](../../xrRazom/gamedata/scripts/xrr_net_client.script:1018)
-  writes `xrr_sync_state.looted`, which nothing reads (Lua or C++);
+  writes `xrr_sync_state.looted`, which nothing reads (Lua or C++). This kills
+  `JOIN_ENTITIES_BULK`'s only sender and only consumer (both kinds — box and
+  corpse — feed the same dead table), so the message itself is retired: its
+  `0x0A` slot stays in the enum as a `// retired` marker — no renumbering, no
+  `XRR_PROTOCOL_VERSION` bump, a deliberate documented gap in the no-gaps
+  convention (R2);
 - [`xrr_net_server.IsUsedStorage`](../../xrRazom/gamedata/scripts/xrr_net_server.script:362)
   and its `_G` export (`:773`) — no C++ caller, no Lua caller.
 
@@ -297,9 +323,9 @@ Pre-build, one host+peer session, confirms §3's corrected matrix:
 Post-build gates (host + 1 peer per the default scale):
 
 1. Host first-open: XP on the opened corpse, faction unlock fires, loot appears.
-2. Peer first-open: XP on the peer, loot appears after the solicited snapshot;
-   host gets no XP for that corpse (accepted cost §6.1) and generation ran
-   host-side exactly once.
+2. Peer first-open: XP on the peer, loot **and the money item** appear after the
+   solicited snapshot (R1); host gets no XP for that corpse (accepted cost §6.1)
+   and generation ran host-side exactly once.
 3. Both open the same corpse (host first, peer second and vice versa): loot
    generated once, each opener's per-player riders fire at most once per machine,
    money correct on both.
@@ -353,3 +379,12 @@ death-time path retired ("B-extended"). Dispositions:
   known "fddar scav bug" — so §3's host row spans zero-to-erratic and §6.2 pins
   the goal to SP parity; late-joiner local money generation identified as a live
   today-bug the money NOP also closes (§5 table); NPC-looter gate added (§8.8).
+
+**Rev 2 review, 2026-08-26** — design-review pass; §2/§3/§5/§7 anchors
+re-verified in-tree, including the live GAMMA copies of `haru_skills` and
+`liz_fdda_redone_body_search`. Two findings, both accepted:
+
+| # | Sev | Finding (compressed) | Disposition |
+| --- | --- | --- | --- |
+| R1 | MAJOR | Peer-first open never converts corpse money: `xrr_ensure_corpse_loot` ran `create_release_item` only, the host's later open falls through the closed gate, and the snapshot money tail is a raw mirror field the loot UI cannot loot (vanilla mints a money item for exactly that reason) — a regression vs today's `xrr_corpse_finalize`, which runs both | `xrr_ensure_corpse_loot` extended with `actor_on_loot_money` (§5); money wording corrected in the transport paragraph, the peer NOP table, and §8 gate 2 |
+| R2 | MINOR | §7's census deletion kills `JOIN_ENTITIES_BULK`'s only sender+consumer while §4 claimed the message set unchanged; slot disposition unstated | Slot retired in place — no renumber, no proto bump (§4, §7) |
