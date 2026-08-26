@@ -857,8 +857,9 @@ static void lua_world_send_radio_channel_state(XrrWorldFacade*, u32 channel, u32
 { M()->rpc_radio_channel_state(static_cast<u8>(channel), static_cast<u8>(kind), name ? name : ""); }
 
 static void lua_world_send_emission_psy(XrrWorldFacade*, bool is_psy, bool active,
-                                        u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
-{ M()->rpc_emission_psy(is_psy, active, y, mo, d, h, mi, s); }
+                                        u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s,
+                                        u32 delta, u32 ay, u32 amo, u32 ad, u32 ah, u32 ami, u32 as)
+{ M()->rpc_emission_psy(is_psy, active, y, mo, d, h, mi, s, delta, ay, amo, ad, ah, ami, as); }
 
 static void lua_world_send_anomaly_zones(XrrWorldFacade*)
 { M()->rpc_anomaly_zones_sync(); }

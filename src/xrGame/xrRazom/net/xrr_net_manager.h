@@ -129,7 +129,8 @@ public:
                       pcstr title, pcstr descr);
     void rpc_task_enemy_spot(pcstr task_id, bool show, u32 squad_srv_id);
     void rpc_forced_task_state(pcstr task_id, u8 state);
-    void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s);
+    void rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s,
+                          u32 delta, u32 ay, u32 amo, u32 ad, u32 ah, u32 ami, u32 as);
     void rpc_anomaly_zones_sync();
     void rpc_artifact_paths_sync();
     void rpc_custom_sound(pcstr name, const Fvector& pos, u16 se_id);

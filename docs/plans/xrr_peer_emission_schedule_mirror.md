@@ -1,10 +1,9 @@
 # Peers have no emission schedule — the pre-blowout countdown is never replicated
 
-Status: **investigated, design proposed, not implemented**. Diagnosis is
-code-read only; §9 G0 is the cheap runtime confirmation. No log evidence exists
-— every archived GAMMA log on this machine (host `D:\Anomaly\…`, peer
-`D:\Games\Anomaly GAMMA Peer\…`) has zero `crows` / `played sound at` lines, so
-no captured session ever crossed a pre-blowout window.
+Status: **implemented and verified in-game 2026-08-26** (GAMMA host + peer,
+protocol 88). The diagnosis in §2 was code-read only when written; a pre-fix
+run then reproduced it exactly — host played all five crow stages, peer played
+none. Post-fix, gates G1, G2 and G4 pass (§9); G3, G5 and G6 remain unrun.
 
 Trigger: `11- Preblowout Murder - Ethylia` warns of an incoming emission with
 crow calls. It works on the host and not on peers. Context:
@@ -102,7 +101,7 @@ peer today:
 | consumer | line | effect on peer |
 | --- | --- | --- |
 | `dynamic_news_manager:ReportNextEmission` | vanilla `:1792`; the **live** copy is `116- Dialogues Expanded`'s at `:1795` | PDA/radio "emission expected in N hours" reports a fabricated N |
-| `psi_storm_manager:new_psi_storm_time` | vanilla `:136-137`; live copy `19- Horror Overhaul` `:132-133` | psi-storm scheduling deconflicts against a phantom surge window |
+| `psi_storm_manager:new_psi_storm_time` | vanilla `:136-137`; two overrides ship it — `19- Horror Overhaul` and `G.A.M.M.A. Short Psi Storms`, both `:132-135`, identical schedule structure (modlist order decides which is live) | psi-storm scheduling deconflicts against a phantom surge window |
 | `WeatherManager:change_period` | `level_weathers.script:247` | `pre_blowout_period` set on bogus input (visible effect masked by host-driven weather, since only `select_weather` is suppressed on the peer) |
 | Preblowout Murder crows | `:621` | this ticket |
 
@@ -155,11 +154,15 @@ The countdown is only interesting precisely when nothing is running. Both must
 be restructured so the `inited_time` half stays gated on `active` and the
 schedule half is always emitted and always applied.
 
-This is the load-bearing fix, not a detail: it *is* the join seed. Phase A
-already orders `emission()` after `time_sync()` on the same reliable stream, so
-the schedule arrives after the peer has adopted the host's clock — the anchor is
-never briefly measured against the wrong one. Everything else in §5 is plumbing
-around this one gate.
+This is the load-bearing fix, not a detail: it *is* the join seed. The join
+`emission()` is **Phase B** — sent after `JOIN_PRE_COMPLETE`, dispatched only
+once the peer's first-update gate has opened
+([xrr_player_manager.cpp:114-131](../../src/xrGame/xrRazom/player/xrr_player_manager.cpp:114))
+— and it follows `time_sync()` on the same ordered reliable stream, so the
+anchor is never measured against the wrong clock. Being post-gate, though, means
+the peer's surge loop is already ticking on its private save-loaded schedule
+when the seed lands — see §10, the schedule-received gate. Everything else in §5
+is plumbing around this one gate.
 
 The join collector's flat array therefore grows from 7 to 14 numbers per
 manager — surge `[1..14]`, psi `[15..28]` — and the layout comment at
@@ -177,7 +180,7 @@ Instead the host compares the two fields against what it last sent, once per
 second, in a host `update()` override on each manager (mirroring the peer
 override that already exists at
 [xrr_patch_weather.script:408](../../xrRazom/gamedata/scripts/xrr_patch_weather.script:408)),
-and sends on change. Six integer compares per manager per second — cheaper than
+and sends on change. Seven integer compares per manager per second — cheaper than
 the `WORLD_MDATA` rotation already shipping. The existing edge sends from the
 host `start` / `end_surge` overrides (`:290`, `:297`) stay as they are; the
 dirty check simply also covers them.
@@ -196,23 +199,42 @@ edge-based carrier misses it.
 from components, for both managers (field name differs: `last_surge_time` vs
 `last_psi_storm_time`).
 
-The peer additionally stops writing the schedule at all — without this, the
-peer's own `end_surge` redraws `_delta` *after* the host's send has landed, and
-the host's dirty check will not fire again because the host's value did not
-change:
+The peer additionally stops writing the schedule at all — without this, a
+peer-side write lands *after* the host's send, and the host's dirty check will
+not fire again because the host's value did not change. The writer set is wider
+than `new_surge_time`: `end_surge` writes `last_surge_time = now` directly
+(`surge_manager.script:337`; psi `finish` at `:202`) before its
+`new_surge_time(false)` call, `skip_surge` writes it from `inited_time`
+components, and the `time_forwarded` correction in `update()`
+(`self._delta = 3*3600 + diffSec(...)`, surge `:611-616`, psi `:301-306`) runs
+on the peer too — the mod's `actor_on_sleep` latches both managers (`:85-86`)
+and the peer's own sleep fires that callback via `local_nap_dream`
+([xrr_patch_weather.script:101](../../xrRazom/gamedata/scripts/xrr_patch_weather.script:101)).
+Patching writers one by one is the same enumeration fragility §5.3 rejects on
+the host side, so the peer doesn't:
 
-- `new_surge_time` → no-op on the peer (both managers).
-- `skip_surge` writes `last_surge_time` directly before calling
-  `new_surge_time`; the peer override restores both fields afterwards. Its
-  `started`/`finished` reset is kept — that half is still the peer's job.
+- The peer's existing `update()` override
+  ([xrr_patch_weather.script:408](../../xrRazom/gamedata/scripts/xrr_patch_weather.script:408))
+  snapshots `_delta` + the anchor before `_orig_surge_update` and restores them
+  after — every in-tick writer (`end_surge`, `skip_surge`, the `time_forwarded`
+  correction, any future mod poke) covered in one place. The vanilla
+  `started`/`finished` lifecycle inside the tick is untouched — that half is
+  still the peer's job.
+- `new_surge_time` → no-op on the peer (both managers), for the out-of-tick
+  calls the snapshot can't see.
+- Residual: an out-of-tick `end_surge` (e.g. `stop_surge` on level change)
+  still writes the anchor directly. A transition re-runs the join stream, so
+  the §5.2 seed re-applies it — accepted.
+
+No dedicated `skip_surge` wrap is needed; it only runs inside `update()`.
 
 `presurge_played` is the mod's own upvalue and is not touched — the peer's
 `end_surge` resets it on the normal path, exactly as on the host.
 
 ## 6. Staging
 
-1. **Stage 1 — wire + apply.** §5.1–5.4 for the surge manager and the psi
-   manager together. They are the same code path twice; splitting them would
+1. **Stage 1 — wire + apply.** §5.1–5.4 plus the §10 schedule-received gate,
+   for the surge manager and the psi manager together. They are the same code path twice; splitting them would
    leave `psi_storm_manager:new_psi_storm_time` deconflicting against a synced
    surge with an unsynced psi schedule, which is worse than either end state.
 2. **Stage 2 — none.** There is no follow-on; the mod needs no patch file once
@@ -224,13 +246,14 @@ change:
   cue). Fixes one symptom of four, mints a per-mod wire case, and leaves the PDA
   forecast lying to the peer. Exactly the per-mod drowning the triage rules warn
   against.
-- **Ride the `WORLD_MDATA` channel.** Tempting because Horror Overhaul's psi
-  manager does persist to `m_data.PsiStormManager`, including `_delta` and
-  `last_psi_storm_time`. But that write happens only inside `save_state`
-  (`psi_storm_manager.script:600`), so the live `m_data` key is stale between
-  saves — the mirror would ship stale numbers. And the surge manager does not
-  use `m_data` at all; it serializes through `actor_on_save`'s packet
-  (`surge_manager.script:1537-1566`). Asymmetric and wrong for both.
+- **Ride the `WORLD_MDATA` channel.** Tempting because both managers do
+  persist the schedule to `m_data` — `m_data.PsiStormManager`
+  (`psi_storm_manager.script:600`) and `m_data.SurgeManager`
+  (`surge_manager.script:1607-1666`), each carrying `_delta` and the anchor.
+  But the key is written only inside `save_state`, and `load_state` consumes it
+  and then **nils it** — so at runtime the key is absent between a load and the
+  next save, or stale after one. The mirror would ship nothing or stale
+  numbers. Wrong for both.
 - **Seed the schedule on `TIME_SYNC` at join, update on change afterwards.** The
   instinct is right about *where* the risk is: the join is the seed moment that
   matters, and the schedule is then static until the host rewrites it. But
@@ -301,8 +324,10 @@ change:
 - **G3.** Peer's PDA/radio emission forecast ("expected in N hours") reports the
   same N as the host's, within the mod's own accuracy-tier fuzz.
 - **G4.** A peer joining mid-session with no emission running receives the
-  schedule in Phase A (the §5.2 trap) — check `_delta` on the peer immediately
-  after `JOIN_PRE_COMPLETE`.
+  schedule in the join stream (Phase B, shortly after `JOIN_PRE_COMPLETE` — the
+  §5.2 trap) — check `_delta` on the peer once the join stream drains, and log
+  how many peer `update()` ticks ran before the seed landed (bounds the §10
+  gap).
 - **G5.** A peer joining *during* an emission still resumes at the host's phase
   (no regression on the existing `inited_time` path).
 - **G6.** A stale peer is rejected by the bumped handshake rather than
@@ -310,14 +335,18 @@ change:
 
 ## 10. Risks and open questions
 
-- **Pre-sync tick on the peer.** `main_loop` gates on
-  `db.actor.afterFirstUpdate`, and Phase A ordering puts `emission()` after
-  `time_sync` — but whether the peer's surge loop can tick before the join
-  snapshot lands is not established. If it can, a phantom schedule could latch
-  `presurge_played` stages before the real one arrives, costing the first
-  emission's crows. G4 exercises the ordering; if it turns out to be racy,
-  clearing the mod's latch is *not* the answer (it is the mod's upvalue) — gate
-  the peer's `update()` on having received a schedule instead.
+- **Pre-seed ticks on the peer.** These are the expected order, not a maybe:
+  the join seed is Phase B — dispatched only after the first-update gate opens,
+  behind the large `entities` bulk on the same stream — while `main_loop`
+  starts ticking at `afterFirstUpdate`. So the peer's surge loop runs on its
+  private save-loaded schedule for the gap between gate-open and seed arrival.
+  A phantom schedule inside the crow window could latch `presurge_played`
+  stages before the real one arrives, costing the first emission's crows.
+  Clearing the mod's latch is *not* the answer (it is the mod's upvalue) —
+  **gate the peer's `update()` on having received a schedule**, as part of the
+  design rather than a contingency. It composes naturally with §5.4: the same
+  override becomes `if not seeded then return end; snapshot; _orig; restore`.
+  G4 confirms the gap is bounded; it does not decide whether the gate exists.
 - **Send cadence vs. crow window.** The crow window is 360 game-seconds ≈ 60
   real seconds at 6×. A 1 Hz dirty check is two orders of magnitude inside that;
   no concern, but note it if the host loop is ever throttled.

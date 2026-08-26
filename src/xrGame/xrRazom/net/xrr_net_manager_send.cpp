@@ -846,11 +846,14 @@ void XrrNetManager::rpc_rf_bind(const char* blob, size_t blob_len)
     send_rpc_all(XrrMsgType::RF_BIND, w.buf);
 }
 
-void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s)
+void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s,
+                                     u32 delta, u32 ay, u32 amo, u32 ad, u32 ah, u32 ami, u32 as)
 {
-    // Trailing inited_time anchor: the peer set()s it verbatim and lets its own
-    // update loop resume the surge at the host's phase. Components only (no clock
-    // arithmetic) — generate_time() can't take a negative second offset.
+    // Two independent halves. The inited_time anchor (y..s) resumes a running
+    // emission at the host's phase; the schedule (delta + the last_*_time anchor
+    // ay..as) is the countdown to the next one and ships even at rest — ay == 0
+    // means "no schedule". Components only (no clock arithmetic) — generate_time()
+    // can't take a negative second offset.
     XrrWriter w;
     w.w_bool(is_psy);
     w.w_bool(active);
@@ -860,6 +863,13 @@ void XrrNetManager::rpc_emission_psy(bool is_psy, bool active, u32 y, u32 mo, u3
     w.w_u8(static_cast<u8>(h));
     w.w_u8(static_cast<u8>(mi));
     w.w_u8(static_cast<u8>(s));
+    w.w_u32(delta);
+    w.w_u16(static_cast<u16>(ay));
+    w.w_u8(static_cast<u8>(amo));
+    w.w_u8(static_cast<u8>(ad));
+    w.w_u8(static_cast<u8>(ah));
+    w.w_u8(static_cast<u8>(ami));
+    w.w_u8(static_cast<u8>(as));
     send_rpc_all(XrrMsgType::EMISSION, w.buf);
 }
 

@@ -231,12 +231,24 @@ static void handle_emission(lua_State* L, XrrReader& rd)
         y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
         h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
     }
+    // Schedule tail (protocol >= 88): countdown to the *next* emission, sent
+    // even at rest. ay == 0 = the host has no schedule; the peer skips the apply.
+    u32 delta = 0, ay = 0, amo = 0, ad = 0, ah = 0, ami = 0, as = 0;
+    if (rd.end - rd.p >= 11)
+    {
+        delta = rd.r_u32();
+        ay = rd.r_u16(); amo = rd.r_u8(); ad = rd.r_u8();
+        ah = rd.r_u8();  ami = rd.r_u8(); as = rd.r_u8();
+    }
 
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
     lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
     lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
-    xrr_lua_call_safe(L, "OnEmissionPsy", 8);
+    lua_pushnumber(L, delta);
+    lua_pushnumber(L, ay); lua_pushnumber(L, amo); lua_pushnumber(L, ad);
+    lua_pushnumber(L, ah); lua_pushnumber(L, ami); lua_pushnumber(L, as);
+    xrr_lua_call_safe(L, "OnEmissionPsy", 15);
 }
 
 static void handle_despawn_request(lua_State* L, XrrReader& rd)
@@ -333,13 +345,25 @@ static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
         y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
         h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
     }
+    // Schedule tail (protocol >= 88) — the join seed for the next emission's
+    // countdown. ay == 0 = the host has no schedule; the peer skips the apply.
+    u32 delta = 0, ay = 0, amo = 0, ad = 0, ah = 0, ami = 0, as = 0;
+    if (rd.end - rd.p >= 11)
+    {
+        delta = rd.r_u32();
+        ay = rd.r_u16(); amo = rd.r_u8(); ad = rd.r_u8();
+        ah = rd.r_u8();  ami = rd.r_u8(); as = rd.r_u8();
+    }
 
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushboolean(L, is_psy);
     lua_pushboolean(L, active);
     lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
     lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
-    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 9);
+    lua_pushnumber(L, delta);
+    lua_pushnumber(L, ay); lua_pushnumber(L, amo); lua_pushnumber(L, ad);
+    lua_pushnumber(L, ah); lua_pushnumber(L, ami); lua_pushnumber(L, as);
+    xrr_lua_call_safe(L, "OnEmissionPsyTarget", 16);
 }
 
 static void handle_game_news(XrrReader& rd)

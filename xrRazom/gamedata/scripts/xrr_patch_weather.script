@@ -64,11 +64,12 @@ end
 local _orig_surge_start  = surge_manager.CSurgeManager.start
 local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
 local _orig_surge_update = surge_manager.CSurgeManager.update
+local _orig_surge_newt   = surge_manager.CSurgeManager.new_surge_time
 local _orig_dream2      = ui_sleep_dialog.dream_callback2
 local _orig_dream_cb    = ui_sleep_dialog.dream_callback
 local _orig_sleep_btn   = ui_sleep_dialog.UISleep.OnButtonSleep
 
-local _orig_psi_start, _orig_psi_stop, _orig_psi_update
+local _orig_psi_start, _orig_psi_stop, _orig_psi_update, _orig_psi_newt
 local PSI_CLASS
 if psi_storm_manager then
     PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
@@ -76,6 +77,7 @@ if psi_storm_manager then
         _orig_psi_start  = PSI_CLASS.start
         _orig_psi_stop   = PSI_CLASS.finish
         _orig_psi_update = PSI_CLASS.update
+        _orig_psi_newt   = PSI_CLASS.new_psi_storm_time
     end
 end
 
@@ -105,24 +107,91 @@ end
 -- apply time (its clock may already run at surge rate during join).
 local NORMAL_TF = ini_file("alife.ltx"):r_float_ex("alife", "time_factor") or 6
 
+-- The schedule — _delta plus the last_*_time anchor — is the countdown to the
+-- NEXT emission, which the PDA forecast, surge/psi deconfliction and
+-- pre-blowout warnings all read. Each machine draws it at random, so on a peer
+-- both fields are host-owned read-only mirrors, carried on the same EMISSION
+-- message as the running-emission anchor.
+local SURGE_ANCHOR = "last_surge_time"
+local PSI_ANCHOR   = "last_psi_storm_time"
+
+local _sched_seeded  = {}                                        -- peer: host numbers arrived
+local _sched_sent    = {}                                        -- host: what peers were last sent
+local _sched_skipped = { [SURGE_ANCHOR] = 0, [PSI_ANCHOR] = 0 }  -- peer: ticks dropped pre-seed
+
+local function sched_anchor(is_psy)
+    return is_psy and PSI_ANCHOR or SURGE_ANCHOR
+end
+
+-- Anchor components; all-zero when the manager has none, which is the wire's
+-- no-schedule sentinel (year 0).
+local function anchor_components(mgr, anchor)
+    local t = mgr and mgr[anchor]
+    if not t then return 0, 0, 0, 0, 0, 0 end
+    local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
+    Y, M, D, h, mi, s, ms = t:get(Y, M, D, h, mi, s, ms)
+    return Y, M, D, h, mi, s
+end
+
 -- Host send: start()/end_surge self-skip on invalid levels, so trust
--- mgr.started for `active`.
+-- mgr.started for `active`. The schedule half goes out regardless — it is only
+-- interesting while nothing is running.
 local function send_emission_state(is_psy, mgr)
-    if mgr and mgr.started and mgr.inited_time then
-        local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
+    local active = (mgr and mgr.started and mgr.inited_time) and true or false
+    local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
+    if active then
         Y, M, D, h, mi, s, ms = mgr.inited_time:get(Y, M, D, h, mi, s, ms)
-        XrrWorld():SendEmissionPsy(is_psy, true, Y, M, D, h, mi, s)
-    else
-        XrrWorld():SendEmissionPsy(is_psy, false, 0, 0, 0, 0, 0, 0)
     end
+    local aY, aM, aD, ah, ami, as = anchor_components(mgr, sched_anchor(is_psy))
+    XrrWorld():SendEmissionPsy(is_psy, active, Y, M, D, h, mi, s,
+                               (mgr and mgr._delta) or 0, aY, aM, aD, ah, ami, as)
+end
+
+-- Host: the schedule is rewritten from several places — new_surge_time (reached
+-- from end_surge and from skip_surge) and the time_forwarded correction written
+-- straight into update(). Diffing the value against what peers were last sent
+-- covers all of them, and whatever pokes _delta next. Called from the managers'
+-- update(), which their own main_loop already gates to 1 Hz.
+local function sched_host_push(mgr, is_psy)
+    if not (mgr and XrrIsHosted()) then return end
+    local anchor = sched_anchor(is_psy)
+    local aY, aM, aD, ah, ami, as = anchor_components(mgr, anchor)
+    local now = table.concat({ mgr._delta or 0, aY, aM, aD, ah, ami, as }, ":")
+    if _sched_sent[anchor] == now then return end
+    _sched_sent[anchor] = now
+    printf("[xrRazom][Emission] schedule sent is_psy=%s delta=%s",
+        tostring(is_psy), tostring(mgr._delta))
+    send_emission_state(is_psy, mgr)
+end
+
+-- Peer: don't tick a private schedule before the host's has landed, and hand the
+-- host's numbers back after the tick — end_surge, skip_surge and the
+-- time_forwarded correction all rewrite them from inside this one call. Copying
+-- the anchor by components is what makes that work: skip_surge mutates the CTime
+-- in place. The started/finished lifecycle inside the tick stays the peer's own.
+local function sched_peer_tick(mgr, is_psy, orig)
+    if not XrrIsConnected() then return orig(mgr) end
+    local anchor = sched_anchor(is_psy)
+    if not _sched_seeded[anchor] then
+        _sched_skipped[anchor] = _sched_skipped[anchor] + 1
+        return
+    end
+    local delta = mgr._delta
+    local aY, aM, aD, ah, ami, as = anchor_components(mgr, anchor)
+    orig(mgr)
+    local t = game.get_game_time()
+    t:set(aY, aM, aD, ah, ami, as, 0)
+    mgr._delta  = delta
+    mgr[anchor] = t
 end
 
 -- Host join-bulk collector (read by C++ XrrJoinSync::emission). Flat array:
---   [1..7]  surge: active(1/0), Y, M, D, h, mi, s
---   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
+--   [1..14]  surge: active(1/0), inited Y, M, D, h, mi, s,
+--                   delta, anchor Y, M, D, h, mi, s
+--   [15..28] psi  : same layout
 function xrr_collect_emission_state()
     local out = {}
-    local function pack(mgr, base)
+    local function pack(mgr, base, is_psy)
         if mgr and mgr.started and mgr.inited_time then
             local Y, M, D, h, mi, s, ms = 0, 0, 0, 0, 0, 0, 0
             Y, M, D, h, mi, s, ms = mgr.inited_time:get(Y, M, D, h, mi, s, ms)
@@ -132,24 +201,44 @@ function xrr_collect_emission_state()
         else
             for i = 0, 6 do out[base + i] = 0 end
         end
+        -- Unconditional: a joiner at rest still needs the countdown seeded.
+        local aY, aM, aD, ah, ami, as = anchor_components(mgr, sched_anchor(is_psy))
+        out[base + 7]  = (mgr and mgr._delta) or 0
+        out[base + 8]  = aY; out[base + 9]  = aM;  out[base + 10] = aD
+        out[base + 11] = ah; out[base + 12] = ami; out[base + 13] = as
     end
-    pack(surge_manager.get_surge_manager(), 1)
+    pack(surge_manager.get_surge_manager(), 1, false)
     -- Gate on PSI_CLASS: the module can exist without a recognized manager class.
-    pack(PSI_CLASS and psi_storm_manager.get_psi_storm_manager(), 8)
+    pack(PSI_CLASS and psi_storm_manager.get_psi_storm_manager(), 15, true)
     return out
 end
 
--- Peer-side: vanilla start(), then overwrite inited_time with the host's anchor.
--- active=false is a no-op (the peer's timer owns the end); a duplicate on a
--- running surge just re-anchors.
-local function xrr_apply_emission(mgr, active, Y, M, D, h, mi, s)
-    if not mgr or not active then return end
-    -- Force _state_loaded so the peer's update() override (re-initialize()
-    -- while it's false) can't wipe the surge on its next tick.
+-- Peer-side, two independently gated halves: the schedule mirror, applied
+-- whether or not an emission is running, then vanilla start() with the host's
+-- inited_time anchor. active=false is a no-op for the second half — the peer's
+-- own timer drives finish() naturally, preserving the afterglow weather_fx —
+-- and a duplicate on a running surge just re-anchors.
+local function xrr_apply_emission(mgr, is_psy, active, Y, M, D, h, mi, s,
+                                  delta, aY, aM, aD, ah, ami, as)
+    if not mgr then return end
+    -- Must come first: while _state_loaded is false the manager's own update()
+    -- re-runs initialize(), which rewrites the anchor and clears started — so a
+    -- schedule (or a surge) applied before this is wiped on the next tick.
     if not mgr._state_loaded then
         mgr:initialize()
         mgr._state_loaded = true
     end
+    if aY and aY > 0 then
+        local anchor = sched_anchor(is_psy)
+        local t = game.get_game_time()
+        t:set(aY, aM, aD, ah, ami, as, 0)
+        mgr._delta  = delta
+        mgr[anchor] = t
+        printf("[xrRazom][Emission] schedule seeded is_psy=%s delta=%s pre-seed ticks skipped=%s",
+            tostring(is_psy), tostring(delta), tostring(_sched_skipped[anchor]))
+        _sched_seeded[anchor] = true
+    end
+    if not active then return end
     if not mgr.started then
         mgr:start(true, true)
         if not mgr.started then return end  -- start() self-skipped (invalid level / option off)
@@ -300,6 +389,13 @@ local function apply_host()
         return true
     end
 
+    -- Exists only to diff the schedule once per tick. The start/end_surge sends
+    -- above stay; this covers every other writer of it.
+    function surge_manager.CSurgeManager:update()
+        _orig_surge_update(self)
+        sched_host_push(self, false)
+    end
+
     if PSI_CLASS and _orig_psi_start then
         function PSI_CLASS:start(manual, force)
             _orig_psi_start(self, manual, force)
@@ -311,6 +407,13 @@ local function apply_host()
             _orig_psi_stop(self, manual, force)
             send_emission_state(true, self)
             return true
+        end
+
+        if _orig_psi_update then
+            function PSI_CLASS:update()
+                _orig_psi_update(self)
+                sched_host_push(self, true)
+            end
         end
     end
 
@@ -410,7 +513,15 @@ local function apply_peer()
             self:initialize()
             self._state_loaded = true
         end
-        _orig_surge_update(self)
+        sched_peer_tick(self, false, _orig_surge_update)
+    end
+
+    -- A local redraw of the schedule would diverge silently: the host's dirty
+    -- check can't correct it, since the host's own value didn't change. Catches
+    -- the calls from outside the tick, which sched_peer_tick can't see.
+    function surge_manager.CSurgeManager:new_surge_time(reset)
+        if XrrIsConnected() then return end
+        _orig_surge_newt(self, reset)
     end
 
     if PSI_CLASS and _orig_psi_start then
@@ -426,7 +537,14 @@ local function apply_peer()
                     self:initialize()
                     self._state_loaded = true
                 end
-                _orig_psi_update(self)
+                sched_peer_tick(self, true, _orig_psi_update)
+            end
+        end
+
+        if _orig_psi_newt then
+            function PSI_CLASS:new_psi_storm_time()
+                if XrrIsConnected() then return end
+                _orig_psi_newt(self)
             end
         end
     end
@@ -537,23 +655,24 @@ function OnWeatherChanged(forced, weather_name)
     end
 end
 
-function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
+function OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as)
     if XrrIsHost() then return end
+    local mgr
     if is_psy then
-        local ps = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
-        xrr_apply_emission(ps, active, Y, M, D, h, mi, s)
-        -- active=false is a no-op: the peer's own timer drives finish() naturally,
-        -- preserving the afterglow weather_fx.
+        mgr = psi_storm_manager and psi_storm_manager.get_psi_storm_manager()
     else
-        local sm = surge_manager.get_surge_manager()
-        xrr_apply_emission(sm, active, Y, M, D, h, mi, s)
+        mgr = surge_manager.get_surge_manager()
     end
+    xrr_apply_emission(mgr, is_psy, active, Y, M, D, h, mi, s,
+                       delta, aY, aM, aD, ah, ami, as)
 end
 
 -- Join-time variant: carries the host's surge anchor so a mid-surge joiner
--- resumes at the host's phase. netid is unused ("for us" by definition).
-function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s)
-    OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s)
+-- resumes at the host's phase, and the schedule so a joiner at rest counts down
+-- to the host's next emission. netid is unused ("for us" by definition).
+function OnEmissionPsyTarget(netid, is_psy, active, Y, M, D, h, mi, s,
+                             delta, aY, aM, aD, ah, ami, as)
+    OnEmissionPsy(is_psy, active, Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as)
 end
 
 -- Host-only: fires once per applied TIME_ADVANCE_REQUEST, args (minutes, reason).
@@ -611,6 +730,13 @@ end
 -- ENTRY POINT
 -- ============================================================
 function apply()
+    if xrr_register_cleanup then
+        xrr_register_cleanup(function()
+            _sched_seeded  = {}
+            _sched_sent    = {}
+            _sched_skipped = { [SURGE_ANCHOR] = 0, [PSI_ANCHOR] = 0 }
+        end)
+    end
     if XrrIsHost() then
         apply_host()
     elseif XrrIsClient() then

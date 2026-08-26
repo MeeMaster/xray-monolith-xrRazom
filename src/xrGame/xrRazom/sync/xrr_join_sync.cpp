@@ -390,13 +390,14 @@ void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
 
 // ── Emission ──────────────────────────────────────────────────────────────────
 
-// Sends the host's live surge + psi-storm state to a joining peer, carrying the
-// inited_time anchor (Y/M/D/h/mi/s) so a mid-surge joiner resumes at the host's
-// exact phase instead of a fresh full-length surge. Must run AFTER time_sync so
-// the peer's clock is already fast-forwarded (diffSec(inited_time) then matches
-// the host). The flat collector returns seven numbers per manager:
-//   [1..7]  surge: active(1/0), Y, M, D, h, mi, s
-//   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
+// Sends the host's live surge + psi-storm state to a joining peer: the
+// inited_time anchor so a mid-surge joiner resumes at the host's exact phase,
+// and the schedule (delta + the last_*_time anchor) so the peer's countdown to
+// the *next* emission is the host's — this is the seed for a joiner at rest.
+// Must run AFTER time_sync so the peer's clock is already fast-forwarded (both
+// diffSec() bases then match the host). Fourteen numbers per manager:
+//   [1..14]  surge: active(1/0), Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as
+//   [15..28] psi  : same layout
 void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     if (!xrr_lua_collect_table(L, "xrr_collect_emission_state",
@@ -421,10 +422,17 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
         w.w_u8 (static_cast<u8> (num(base + 4)));    // h
         w.w_u8 (static_cast<u8> (num(base + 5)));    // mi
         w.w_u8 (static_cast<u8> (num(base + 6)));    // s
+        w.w_u32(                 num(base + 7));     // schedule: delta (game sec)
+        w.w_u16(static_cast<u16>(num(base + 8)));    // last_*_time anchor: Y
+        w.w_u8 (static_cast<u8> (num(base + 9)));    // M
+        w.w_u8 (static_cast<u8> (num(base + 10)));   // D
+        w.w_u8 (static_cast<u8> (num(base + 11)));   // h
+        w.w_u8 (static_cast<u8> (num(base + 12)));   // mi
+        w.w_u8 (static_cast<u8> (num(base + 13)));   // s
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
     };
-    send(false, 1);   // surge
-    send(true,  8);   // psi
+    send(false, 1);    // surge
+    send(true,  15);   // psi
 
     lua_pop(L, 1);  // result table
 }
