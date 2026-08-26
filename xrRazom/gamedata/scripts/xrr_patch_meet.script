@@ -44,19 +44,6 @@ local function alive_proxies()
     return out
 end
 
--- Squared distance from pos to the nearest player (host actor or proxy).
--- Module-level (not local): reused cross-script by xrr_patch_anomalies.
-function nearest_player_dist_sqr(pos)
-    local best = db.actor and db.actor:alive()
-        and db.actor:position():distance_to_sqr(pos) or math.huge
-    local proxies = alive_proxies()
-    for i = 1, #proxies do
-        local d = proxies[i]:position():distance_to_sqr(pos)
-        if d < best then best = d end
-    end
-    return best
-end
-
 -- Nearest player object to pos (falls back to db.actor).
 local function nearest_player(pos)
     local best, best_d = db.actor, db.actor and db.actor:alive()
@@ -303,7 +290,7 @@ local function eva_evaluate(self)
             return true
         end
         -- xrRazom: any player (host actor OR peer proxy) bumping into the NPC.
-        if nearest_player_dist_sqr(self.object:position()) < 1.5
+        if xrr_patch_common.nearest_player_dist_sqr(self.object:position()) < 1.5
             and not good_acts[utils_obj.get_current_action_id(self.object)] then
             self.a.dtimer = not self.a.dtimer and time_global() + 4000 or self.a.dtimer
             if time_global() > self.a.dtimer then
@@ -343,7 +330,7 @@ local function act_execute(self)
 
     if self.a.gtfo and self.a.can_gtfo == 'true' then
         -- xrRazom: release when the NEAREST player backed off (vanilla: db.actor).
-        if npc:is_talking() or nearest_player_dist_sqr(npc:position()) > 4 then
+        if npc:is_talking() or xrr_patch_common.nearest_player_dist_sqr(npc:position()) > 4 then
             utils_obj.send_to_nearest_accessible_vertex(npc, npc:level_vertex_id())
             self.a.gtfo = nil
             self.a.vertex_id = nil

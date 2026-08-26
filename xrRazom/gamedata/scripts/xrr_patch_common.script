@@ -430,6 +430,21 @@ local function alive_proxies()
     return out
 end
 
+-- Canonical party proximity: squared distance from pos to the nearest alive
+-- player (host actor or peer avatar); math.huge when nobody qualifies.
+-- Module-level — the cross-script helper for "any player reached X" checks
+-- (meet, anomalies, quests, per-mod patches).
+function nearest_player_dist_sqr(pos)
+    local best = db.actor and db.actor:alive()
+        and db.actor:position():distance_to_sqr(pos) or math.huge
+    local proxies = alive_proxies()
+    for i = 1, #proxies do
+        local d = proxies[i]:position():distance_to_sqr(pos)
+        if d < best then best = d end
+    end
+    return best
+end
+
 local function any_proxy_in_named_zone(name)
     local zone = name and db.zone_by_name[name]
     if not zone then return false end
