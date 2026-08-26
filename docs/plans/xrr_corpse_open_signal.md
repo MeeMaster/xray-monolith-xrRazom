@@ -235,12 +235,22 @@ same gap on today's stale-save fallback path.
 **Peer local riders:** the blanket `create_release_item = NOP` becomes leaf NOPs,
 so at the peer's first open the vanilla branch runs, wrappers fire over an inert
 body, and the body's own `se_save_var` closes the local gate exactly as in
-vanilla. The peer NOP set:
+vanilla.
+
+Inertness does **not** rest on this list being complete — it cannot be. A mod is
+free to add a spawn leaf the list has never heard of, and GAMMA Economy's
+`death_manager` adds four (`try_spawn_powders` / `_bullets` / `_casings` /
+`_sin_artefacts`). What holds is the client alife-spawn gate in
+[`alife_simulator_script.cpp`](../../src/xrGame/alife_simulator_script.cpp:612),
+which refuses every non-actor-parented spawn on a peer — `create_ammo` included,
+since the three ammo-class leaves above reach it and nothing else would have
+stopped them. The leaf NOPs suppress RNG churn and keep the log quiet. The peer
+NOP set:
 
 | Function | Disposition | Why |
 | --- | --- | --- |
 | `create_item`, `try_spawn_ammo`, `spawn_cosmetics` | NOP (as today) | world spawns |
-| `keep_item` | RETURN_FALSE (as today) | holds **every** `alife_release` in the chain — verified; `decide_items_to_keep` and `create_item_list` touch world state only through these leaves |
+| `keep_item` | RETURN_FALSE (as today) | holds every `alife_release` reachable from `decide_items_to_keep`. It is **not** what makes this path inert: `create_release_item` sets `death_dropped` before calling `decide_items_to_keep`, which re-reads that var and returns, so `keep_item` never runs from here. The NOP earns its place at the other two `decide_items_to_keep` callers ([`xr_motivator.script:362`](../../xrRazom/extracted/vanilla_scripts/xr_motivator.script:362), `:456`), where the flag is not yet set |
 | `set_weapon_drop_condition` | NOP (as today) | unreachable while `keep_item` is NOPed, but it spawns ammo and writes item condition, which no gate catches — cheap insurance |
 | `item_money.actor_on_loot_money` | **NOP (new)** | now-live branch would generate divergent local money; the money item is minted host-side (R1: `use_callback` or the extended `xrr_ensure_corpse_loot`) and arrives like any spawned item. Also closes a live today-bug: a late joiner's un-gated lazy branch already runs this locally (§3 matrix row 3) |
 | `death_manager.item_by_story_id` | **wrap `init_drop_settings` to empty it (new)** | the body's story-id branch evaluates a condlist via `xr_logic.pick_section_from_condlist` ([`death_manager.script:201`](../../xrRazom/deps/death_manager.script:201)) — condlist side effects (`%+info%`) execute on the peer and info portions replicate. A one-shot `= {}` at patch time is NOT enough: `init_drop_settings` repopulates the table at actor spawn (`bind_stalker.script:53`), after `on_game_start` — so wrap it to empty the table after it runs |

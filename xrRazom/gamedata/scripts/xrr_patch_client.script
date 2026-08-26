@@ -631,7 +631,7 @@ function apply()
         return true
     end
     -- Host-side eDeath spawns box loot; the peer's own DESTROYABLE_DESTROY handler
-    -- also fires eDeath and would duplicate ammo (create_ammo isn't gated above).
+    -- fires eDeath too, so drop the peer's roll rather than spawn against it.
     function xr_box.ph_item_box:spawn_items() end
     -- Vanilla bug: reset_all_relations uses factions_table_all whose column order
     -- mismatches game_relations.ltx. The C++ table is already correct; don't overwrite it.

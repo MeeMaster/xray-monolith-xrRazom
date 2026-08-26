@@ -610,22 +610,12 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 }
 
 // xrRazom: client-side alife-spawn gate. On a connected peer every Lua-facing
-// alife():create / alife():register is blocked — the host owns world spawning.
-// Replaces the old Lua monkey-patch on alife().create (load-order-racy, and
-// bypassed via a fragile save/swap/restore of the bound method). The gate is
-// armed from xrr_patch_client.apply and is inert otherwise, so solo and host
-// behaviour is byte-identical. Legitimate peer-side spawns use the ungated
-// xrr_create_direct alias below, or the workshop's scoped bypass window
-// (xrr_set_client_alife_create_bypass). create_ammo is deliberately NOT gated
-// — the old Lua patch never covered it (peer ammo spawns ride the delta-
-// inventory take hook).
-//
-// Actor-parented spawns (id_parent == 0, the local actor) are EXEMPT: the peer
-// owns its own inventory — delta-inventory reporting syncs an item created
-// inside the actor to the host exactly like a pickup — and blocking them broke
-// battle-tested itms_manager paths that spawn straight into the actor (bolt
-// replenish on load, debug spawn-to-inventory, sleepbag pack-up return). The
-// gate blocks only what the host owns: world spawns and other-parented spawns.
+// alife():create / create_ammo / register is refused — the host owns spawning.
+// Armed from xrr_patch_client.apply, inert otherwise, so solo and host stay
+// byte-identical. Escapes: the ungated xrr_create_direct alias, and the
+// workshop's scoped xrr_set_client_alife_create_bypass window.
+// id_parent == 0 (the local actor) is exempt — the peer owns its own inventory,
+// and delta-inventory reporting syncs an item created there like a pickup.
 static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)
 {
 	if (xrr_client_alife_create_blocked("create")) return nullptr;
@@ -648,6 +638,12 @@ static CSE_Abstract* xrr_gated_spawn_item3(CALifeSimulator* self, LPCSTR section
 {
 	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
 	return CALifeSimulator__spawn_item3(self, section, position, level_vertex_id, game_vertex_id, id_parent, reg);
+}
+
+static CSE_Abstract* xrr_gated_spawn_ammo(CALifeSimulator* self, LPCSTR section, const Fvector& position, u32 level_vertex_id, GameGraph::_GRAPH_ID game_vertex_id, ALife::_OBJECT_ID id_parent, int ammo_to_spawn)
+{
+	if (id_parent != 0 && xrr_client_alife_create_blocked(section)) return nullptr;
+	return CALifeSimulator__spawn_ammo(self, section, position, level_vertex_id, game_vertex_id, id_parent, ammo_to_spawn);
 }
 
 static CSE_Abstract* xrr_gated_register(CALifeSimulator* self, CSE_Abstract* object)
@@ -707,7 +703,7 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("xrr_create_direct", &CALifeSimulator__spawn_item2)
 		.def("xrr_create_direct", &CALifeSimulator__spawn_item)
 		.def("xrr_create_direct", &CALifeSimulator__spawn_item3)
-		.def("create_ammo", &CALifeSimulator__spawn_ammo)
+		.def("create_ammo", &xrr_gated_spawn_ammo) // xrRazom: peer-session spawn gate
 		.def("release", &xrr_gated_release) // xrRazom: peer-session ownership gate
 		.def("spawn_id", &CALifeSimulator__spawn_id)
 		.def("actor", &get_actor)
