@@ -33,6 +33,8 @@
 #include "GametaskManager.h"
 #include "Level.h"
 #include "InventoryBox.h"
+#include "game_graph.h"       // containers(): offline-box level filter
+#include "level_graph.h"      // ... against the level actually loaded
 #include "../../xrEngine/xr_object_list.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_trade_sync.h"
@@ -318,83 +320,16 @@ void difficulty(HSteamNetConnection conn, u64 netid, lua_State* L)
     Msg("[xrRazom] SyncJoinDifficulty → peer %llu", netid);
 }
 
-// ── Entities ──────────────────────────────────────────────────────────────────
-
-void entities(HSteamNetConnection conn, u64 netid, lua_State* L)
-{
-    lua_getglobal(L, "alife_storage_manager");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
-
-    lua_getfield(L, -1, "get_state");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 2); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "SyncJoinEntities: get_state()"))
-    {
-        lua_pop(L, 1); return;  // module
-    }
-    if (lua_isnil(L, -1)) { lua_pop(L, 2); return; }
-
-    lua_getfield(L, -1, "se_save_var");
-    if (!lua_istable(L, -1)) { lua_pop(L, 3); return; }
-    // stack: module, state, se_save_var
-
-    JoinBulkChunker c(conn, XrrMsgType::JOIN_ENTITIES_BULK);
-    lua_pushnil(L);
-    while (lua_next(L, -2) != 0)
-    {
-        if (lua_isstring(L, -2) && lua_toboolean(L, -1))
-        {
-            size_t key_len = 0;
-            const char* key = lua_tolstring(L, -2, &key_len);
-
-            u8 kind = 0xFF;
-            static const char LOOT[]  = "_loot_dropped";
-            static const char DEATH[] = "_death_dropped";
-            constexpr size_t LOOT_N  = sizeof(LOOT)  - 1;
-            constexpr size_t DEATH_N = sizeof(DEATH) - 1;
-
-            if (key_len >= LOOT_N && std::memcmp(key + key_len - LOOT_N, LOOT, LOOT_N) == 0)
-                kind = 0;
-            else if (key_len >= DEATH_N && std::memcmp(key + key_len - DEATH_N, DEATH, DEATH_N) == 0)
-                kind = 1;
-
-            if (kind != 0xFF)
-            {
-                u32 id = 0;
-                size_t i = 0;
-                while (i < key_len && key[i] >= '0' && key[i] <= '9')
-                {
-                    id = id * 10 + u32(key[i] - '0');
-                    ++i;
-                }
-                if (i > 0)
-                {
-                    c.next_entry();
-                    c.w.w_u32(id);
-                    c.w.w_u8(kind);
-                    c.w.w_u8(1);  // flags bit 0 = looted
-                }
-            }
-        }
-        lua_pop(L, 1);
-    }
-
-    lua_pop(L, 3);  // se_save_var, state, module
-
-    const u32 total = c.finish();
-    if (total == 0) return;
-    Msg("[xrRazom] SyncJoinEntities: %u entities (%u chunks) → peer %llu",
-        total, c.chunks(), netid);
-}
-
 // ── Emission ──────────────────────────────────────────────────────────────────
 
-// Sends the host's live surge + psi-storm state to a joining peer, carrying the
-// inited_time anchor (Y/M/D/h/mi/s) so a mid-surge joiner resumes at the host's
-// exact phase instead of a fresh full-length surge. Must run AFTER time_sync so
-// the peer's clock is already fast-forwarded (diffSec(inited_time) then matches
-// the host). The flat collector returns seven numbers per manager:
-//   [1..7]  surge: active(1/0), Y, M, D, h, mi, s
-//   [8..14] psi  : active(1/0), Y, M, D, h, mi, s
+// Sends the host's live surge + psi-storm state to a joining peer: the
+// inited_time anchor so a mid-surge joiner resumes at the host's exact phase,
+// and the schedule (delta + the last_*_time anchor) so the peer's countdown to
+// the *next* emission is the host's — this is the seed for a joiner at rest.
+// Must run AFTER time_sync so the peer's clock is already fast-forwarded (both
+// diffSec() bases then match the host). Fourteen numbers per manager:
+//   [1..14]  surge: active(1/0), Y, M, D, h, mi, s, delta, aY, aM, aD, ah, ami, as
+//   [15..28] psi  : same layout
 void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     if (!xrr_lua_collect_table(L, "xrr_collect_emission_state",
@@ -419,10 +354,17 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
         w.w_u8 (static_cast<u8> (num(base + 4)));    // h
         w.w_u8 (static_cast<u8> (num(base + 5)));    // mi
         w.w_u8 (static_cast<u8> (num(base + 6)));    // s
+        w.w_u32(                 num(base + 7));     // schedule: delta (game sec)
+        w.w_u16(static_cast<u16>(num(base + 8)));    // last_*_time anchor: Y
+        w.w_u8 (static_cast<u8> (num(base + 9)));    // M
+        w.w_u8 (static_cast<u8> (num(base + 10)));   // D
+        w.w_u8 (static_cast<u8> (num(base + 11)));   // h
+        w.w_u8 (static_cast<u8> (num(base + 12)));   // mi
+        w.w_u8 (static_cast<u8> (num(base + 13)));   // s
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
     };
-    send(false, 1);   // surge
-    send(true,  8);   // psi
+    send(false, 1);    // surge
+    send(true,  15);   // psi
 
     lua_pop(L, 1);  // result table
 }
@@ -665,7 +607,7 @@ void containers(HSteamNetConnection conn, u64 netid)
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    u16 count = 0;
+    u32 count = 0;
     for (u32 i = 0; i < Level().Objects.o_count(); ++i)
     {
         CObject* obj = Level().Objects.o_get_by_iterator(i);
@@ -676,8 +618,33 @@ void containers(HSteamNetConnection conn, u64 netid)
         xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
         ++count;
     }
-    if (count > 0)
-        Msg("[xrRazom] SyncJoinContainers: %u boxes -> peer %llu", count, netid);
+
+    // Boxes the a-life sweep has already offlined are absent from
+    // Level().Objects, and re-onlining announces nothing — add_online re-spawns
+    // the children as EXISTING entities, so no creation seam fires. Without this
+    // pass a late join into a settled world never learns their contents at all.
+    // xrr_send_container_snapshot serves them off the box CSE.
+    u32 offline = 0;
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        const CGameGraph& gg = ai().game_graph();
+        const GameGraph::_LEVEL_ID here = ai().level_graph().level_id();
+        for (const auto& kv : alife->objects().objects())
+        {
+            CSE_ALifeInventoryBox* se = smart_cast<CSE_ALifeInventoryBox*>(kv.second);
+            if (!se || se->children.empty()) continue;
+            if (Level().Objects.net_Find(se->ID)) continue;   // the live walk owns it
+            if (!gg.valid_vertex_id(se->m_tGraphID)
+                || gg.vertex(se->m_tGraphID)->level_id() != here) continue;
+
+            xrr_send_container_snapshot(conn, XrrSnapKind::Box, static_cast<u16>(se->ID));
+            ++offline;
+        }
+    }
+
+    if (count + offline > 0)
+        Msg("[xrRazom] SyncJoinContainers: %u boxes (%u offline) -> peer %llu",
+            count + offline, offline, netid);
 }
 
 // ── Traders ─────────────────────────────────────────────────────────────────

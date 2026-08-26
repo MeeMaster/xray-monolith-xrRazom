@@ -510,11 +510,6 @@ void CInventoryOwner::ChangeReputation(CHARACTER_REPUTATION_VALUE delta)
 
 void CInventoryOwner::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
 {
-	// xrRazom: post-death-drop signal — fires create_release_item + corpse
-	// broadcast at the exact moment the active-slot weapon physically leaves a
-	// dead NPC's inventory.  No-op when the bridge's filters don't apply.
-	xrr_on_inventory_owner_item_drop(this, inventory_item, just_before_destroy);
-
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
 

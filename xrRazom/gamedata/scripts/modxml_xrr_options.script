@@ -23,9 +23,9 @@
 -- options_builder.check cannot be used: it force-sets def = false, and a def
 -- lets the Default button mirror a second copy of the value into
 -- axr_options.ltx. The other two constructors are the builder's.
-local function chk(id, cmd)
+local function chk(id, cmd, curr)
     return { id = id, type = "check", val = 1, cmd = cmd,
-             curr = { get_console_cmd, 1, cmd } }
+             curr = curr or { get_console_cmd, 1, cmd } }
 end
 
 -- val = 2 wants a number, and get_console_cmd(0, ...) hands back the console's
@@ -34,9 +34,13 @@ local function curr_num(cmd)
     return tonumber(get_console_cmd(0, cmd))
 end
 
--- The panel is locked on a peer because the host owns the value — so it has to
--- show the host's, not the local console's leftover from solo play. Same source
--- the veto reads (xrr_group_action.gather_radius).
+-- The panel is locked on a peer because the host owns these values — so they
+-- have to show the host's, not the local console's leftover from solo play.
+-- Same source the veto reads (xrr_group_action).
+local function curr_party_fast_travel()
+    return xrr_group_action.party_fast_travel()
+end
+
 local function curr_gather_radius()
     return xrr_group_action.gather_radius()
 end
@@ -88,6 +92,8 @@ local function build_page()
                 chk("sync_teleport",        "xrr_sync_teleport"),
                 ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
                            curr = { curr_num, "xrr_teleport_radius" } },
+                chk("party_fast_travel",    "xrr_party_fast_travel",
+                    { curr_party_fast_travel }),
                 ob.track { id = "gather_radius", cmd = "xrr_gather_radius", step = 5,
                            curr = { curr_gather_radius } },
             }, },

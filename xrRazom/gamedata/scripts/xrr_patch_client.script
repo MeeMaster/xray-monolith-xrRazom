@@ -594,13 +594,24 @@ function apply()
         if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = false end
     end)
 
-    -- Death / loot: host spawns corpse contents.
-    death_manager.create_release_item    = NOP
+    -- Death / loot: host spawns corpse contents. create_release_item stays live
+    -- for the mod wrapper chain; the leaves below make the vanilla body inert.
     death_manager.create_item            = NOP
     death_manager.try_spawn_ammo         = NOP
     death_manager.spawn_cosmetics        = NOP
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
+    -- The money item is minted host-side and arrives like any spawned item;
+    -- converting here would mint divergent money and zero the peer's copy.
+    item_money.actor_on_loot_money       = NOP
+    -- The story-id branch evaluates a condlist, and %+info% side effects
+    -- replicate. init_drop_settings refills the table at every actor spawn.
+    death_manager.item_by_story_id       = {}
+    local _xrr_orig_init_drop_settings   = death_manager.init_drop_settings
+    death_manager.init_drop_settings = function(...)
+        _xrr_orig_init_drop_settings(...)
+        death_manager.item_by_story_id = {}
+    end
     treasure_manager.try_spawn_treasure  = NOP
     -- Stash loot rolls with an independent math.random per machine; it's
     -- host-authoritative, so the peer's roll is pure divergence.
@@ -620,7 +631,7 @@ function apply()
         return true
     end
     -- Host-side eDeath spawns box loot; the peer's own DESTROYABLE_DESTROY handler
-    -- also fires eDeath and would duplicate ammo (create_ammo isn't gated above).
+    -- fires eDeath too, so drop the peer's roll rather than spawn against it.
     function xr_box.ph_item_box:spawn_items() end
     -- Vanilla bug: reset_all_relations uses factions_table_all whose column order
     -- mismatches game_relations.ltx. The C++ table is already correct; don't overwrite it.

@@ -63,10 +63,12 @@ void MirrorRegistry::queued_spawn_died(u32 host_id)
         }
 }
 
-void MirrorRegistry::queued_spawn_released(u32 host_id)
+// drop_avatars: a true release takes a still-queued avatar with it; the offline
+// edge must not, because the host keeps the entity.
+void MirrorRegistry::queued_spawn_released(u32 host_id, bool drop_avatars)
 {
-    const auto doomed = [host_id](const PendingMirrorSpawn& e)
-    { return e.host_id == host_id && e.planner_state != 254; };
+    const auto doomed = [host_id, drop_avatars](const PendingMirrorSpawn& e)
+    { return e.host_id == host_id && (drop_avatars || e.planner_state != 254); };
 
     for (const auto& e : m_pending_spawns)
         if (doomed(e))
@@ -331,11 +333,6 @@ void MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     a->switch_online(dyn);
     ++xrr_stats().mir_reon;
 
-    // The loadout snapshot rides the host's net_Spawn and is still in flight; note
-    // the expectation so the arm waits for it instead of minting.
-    if (!entry.weap_sec.empty() && entry.weap_slot > 0)
-        note_snapshot_expected(cid);
-
     push_mirror_setup(entry, cid, inbound_netid);
 
     Msg("[xrRazom][Client] MirrorReOnline: host=%u sec=%s", entry.host_id, entry.section.c_str());
@@ -416,14 +413,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // supplies + the random loadout), so the only items present are the snapshot's.
             // Stripping them here is exactly what produced the weaponless-mirror bug.
 
-            // Equip the host's drawn weapon. ensure_weapon now ACTIVATES the matching item
-            // already in the inventory (the snapshot's), and only fallback-spawns for
-            // runtime NPCs that get no snapshot — it no longer re-spawns/destroys per setup.
-            // An armed NPC mirror always has a snapshot inbound (the host schedules it
-            // on the NPC's net_Spawn, deferred until its items materialize) — note the
-            // expectation so the arm waits for it instead of minting a duplicate.
-            if (entry.planner_state != 254 && !entry.weap_sec.empty() && entry.weap_slot > 0)
-                note_snapshot_expected(entry.client_id);
+            // Equip the host's drawn weapon: ensure_weapon ACTIVATES the matching
+            // item already in the inventory, and never spawns one for an NPC mirror.
             if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 

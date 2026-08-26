@@ -13,10 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 86;   // 86: TIME_ADVANCE_REQUEST carries
-                                                 // u16 minutes instead of u8 h + u8 m,
-                                                 // so a peer forwards the cost its
-                                                 // travel mod computed, uncapped
+static constexpr u8 XRR_PROTOCOL_VERSION = 88;   // 88: EMISSION carries the schedule
+                                                 // (delta + the last_*_time anchor)
+                                                 // so a peer counts down to the next
+                                                 // emission on the host's numbers
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.2" tag

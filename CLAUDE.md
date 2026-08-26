@@ -20,6 +20,8 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 **Simplicity first.** Minimum code that solves the problem, nothing speculative — no unrequested features, no abstractions for single-use code, no "flexibility" nobody asked for, no error handling for impossible cases. If 200 lines could be 50, rewrite it. This is *align with vanilla*, turned on your own code.
 
+**Subagents:** allowed — review is an especially good use. Always pass an explicit `model:`: sonnet for bulk, search, and mechanical work; opus for tasks that require real thinking — never Fable. If a fan-out is going to need a big number of agents, warn the user before starting.
+
 ---
 
 ## Build & deploy
@@ -27,73 +29,63 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 **Never run `build.ps1` or MSBuild unprompted — the user triggers builds. Run one only when the user explicitly asks for a build.**
 
 ```powershell
-# Default: build DX11-AVX + deploy scripts, exe, GNS dlls to both test installs
+# Default: build DX11-AVX, stage, deploy to every target marked Default
 .\build.ps1
 
 # Script-only change (no C++ touched):
 .\build.ps1 -SkipBuild
 
-# Other configs:
+# Other configs / named targets / third-party mods:
 .\build.ps1 -Config DX11
-.\build.ps1 -All          # all DX8..DX11-AVX
+.\build.ps1 -All                # all DX8..DX11-AVX
+.\build.ps1 -To peer2,remote    # named targets, Default or not
+.\build.ps1 -Mod fdda,ua,xrmpe -MCM
 ```
 
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
-Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.
+Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.  
+The steps live in `lib/` (`xrr-common`, `-compile`, `-pack`, `-stage`, `-deploy`, `-gamma`); `build.ps1` / `build_gamma.ps1` / `release.ps1` are sequence and switches only.
 
-Deploy targets — **two, not three**: the host and peer 1 install roots. Both are
-`$HostRoot` / `$PeerRoot`, defaulting to `D:\Games\Anomaly xrRazom\` and
-`D:\Games\Anomaly xrRazom Peer\`.
+⚠ **Install roots are per-machine and the repo guesses none.** They exist solely
+in **`build.local.ps1`** (repo root, gitignored, dot-sourced by
+`Initialize-XrrBuild`): `$XrrDeployTargets` — one `@{ Name; Root; Default }` row
+per install — plus `$XrrGammaEnvs` (`@{ Name; Mo2; Game; Default }`) and
+`$XrrGammaPeerRoot`. `build.local.example.ps1` documents every setting. **Read
+`build.local.ps1` before trusting any concrete path below**, on this or any other
+checkout — a fresh clone compiles and packs with no local config, and simply
+never deploys.
 
-⚠ **Install roots are per-machine.** The defaults live at the top of `build.ps1`
-/ `build_gamma.ps1`; a machine that differs overrides only the changed lines in
-**`build.local.ps1`** (repo root, gitignored, dot-sourced by both scripts —
-`$HostRoot`, `$PeerRoot`, `$RemoteRoot`, `$GammaRoot`, `$GameRoot`,
-`$GammaPeerRoot`, `$RemoteGammaRoot`, `$RemoteGameRoot`, `$MSBuildPath`). Every
-concrete path below is therefore the *default*, not a guarantee — **read
-`build.local.ps1` before trusting one**, on this or any other checkout.
+**`-To <names>`** picks targets by name, Default or not; omit it and every
+`Default` row is deployed to. This checkout declares `host` + `peer` as Default,
+`peer2` and `remote` (an SMB share on the second machine) as opt-in — so an extra
+install is a row rather than something hand-managed. A missing target root is a
+hard error, so a deploy never silently writes nowhere; but **peer2/remote only
+receive what a run names them in**, so before trusting a multi-peer log compare
+`bin\AnomalyDX11AVX.exe` timestamps across the installs involved.
 
-⚠ **A peer-2 install (e.g. `D:\Games\Anomaly xrRazom Peer - Copy\`) is NOT a
-deploy target** — `build.ps1` has no knowledge of it and must be updated by hand
-for a three-machine run. It drifts silently and routinely. **Before trusting any
-multi-peer log, compare `bin\AnomalyDX11AVX.exe` timestamps across all installs**
-— a peer on a stale build produces a log that looks valid and answers a
-different question.
+**GAMMA test environment:** `.\build_gamma.ps1` — same philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-Mod ua,xrmpe` optional MO2 add-ons; `-Zip` release artifact) and the same `-To <names>`, over `$XrrGammaEnvs` (here `host` Default, `remote` opt-in — close Mod Organizer **on that machine too**, it can't be detected from here). Host = the real GAMMA install (MO2 at the row's `Mo2`, gamePath `Game`): exes + loose companion gamedata go into `Game`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `$XrrGammaPeerRoot`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2 and always driven from the first `-To` environment. Full model in the script header. The manual-build rule applies to this script too.
 
-**`-Remote`** adds the second physical machine (192.168.88.210) over SMB, in
-both scripts: `build.ps1 -Remote` → `\\192.168.88.210\d\Anomaly xrRazom Peer`
-(gets exactly what the local peer gets), `build_gamma.ps1 -Remote` →
-`\\192.168.88.210\d\Anomaly` + MO2 at `\\192.168.88.210\d\GAMMA` (the host
-deploy, incl. modlist registration; its peer flatten, if any, is its own).
-Close Mod Organizer **on that machine too** — it can't be detected from here.
-
-**GAMMA test environment:** `.\build_gamma.ps1` — same switch philosophy (`-SkipBuild` for script-only; `-SkipFlatten` for fast iteration; `-UA`/`-XrMPE` optional MO2 mods; `-Zip` release artifact). Host = the real GAMMA install (MO2 `D:\GAMMA`, gamePath `D:\Anomaly`): exes + loose companion gamedata go into `D:\Anomaly`, xrRazom's gamedata becomes the single top-priority MO2 mod "xrRazom Co-op". Peer = `D:\Games\Anomaly GAMMA Peer`, a hardlink-flattened materialization of the MO2 VFS merge, launched directly without MO2. Full model in the script header. The manual-build rule applies to this script too.
-
-**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch `D:/Games/.../gamedata` directly — `build.ps1 -SkipBuild` mirrors the folder (adds, updates, **prunes**; any scratch file in the source dir WILL deploy).
+**Script edits:** always edit `xrRazom/gamedata/scripts/` in the repo. Never touch an install's `gamedata` directly — deploy overlays the staged tree and **prunes** every `*.script` the stage doesn't carry (configs/textures are overlaid, not pruned); any scratch file in the source dir WILL deploy.
 
 ## Logs
 
 **Sandboxie was removed 2026-07-21.** There is no `C:\Sandbox\...` path any more;
-every install writes its log in place, at `<install root>\appdata\logs\xray_riabk.log`.
-The roots below are the **defaults** — a machine with a `build.local.ps1` override
-puts the same log under its configured root instead, so resolve the root first:
+every install writes its log in place, at `<install root>\appdata\logs\xray_<windows user>.log`.
+Resolve the roots from `build.local.ps1` — never from memory: vanilla installs =
+the `Root` of the matching `$XrrDeployTargets` row; GAMMA host = the
+environment's `Game` in `$XrrGammaEnvs`; GAMMA peer = `$XrrGammaPeerRoot`. A log
+directory may also hold stale files from an old username — trust the freshest
+mtime, not the first name match.
 
-- **Host:**   `$HostRoot` → `D:\Games\Anomaly xrRazom\appdata\logs\xray_riabk.log`
-- **Peer 1:** `$PeerRoot` → `D:\Games\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
-- **Peer 2:** (hand-managed, may not exist) `D:\Games\Anomaly xrRazom Peer - Copy\appdata\logs\xray_riabk.log`
-- **GAMMA host:** `$GameRoot` → `D:\Anomaly\appdata\logs\xray_riabk.log`
-- **GAMMA peer:** `$GammaPeerRoot` → `D:\Games\Anomaly GAMMA Peer\appdata\logs\xray_riabk.log`
-- **Remote peer** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly xrRazom Peer\appdata\logs\xray_riabk.log`
-- **Remote GAMMA** (192.168.88.210, `-Remote`): `\\192.168.88.210\d\Anomaly\appdata\logs\xray_riabk.log`
-
-The remote pair carries the **same filename** as the local installs and arrives
-over SMB, so the `cwd="…\bin"` attribution rule below is not optional there — an
-`\\192.168.88.210\…` log is trivially mistaken for a local one once it has been
-copied anywhere.
+The remote installs carry the **same filename** as the local ones and arrive over
+SMB, so the `cwd="…\bin"` attribution rule below is not optional there — a remote
+log is trivially mistaken for a local one once it has been copied anywhere.
 
 ⚠ **The engine TRUNCATES the log on every launch** — one `Detected CPU` header
 per file, never appended. The next session destroys the previous one's evidence,
-so **archive all logs before relaunching** when a run is worth keeping.
+so **archive all logs before relaunching** when a run is worth keeping. The
+`.bkp` beside the `.log` is the *previous* session — the only way to check
+whether a warning pre-dates a change.
 
 The on-disk log fully flushes only on clean exit (main menu → Quit, never
 Alt-F4); while the game is running the most recent lines stay buffered.
@@ -119,7 +111,7 @@ GAMMA co-op work happens here on `develop`, on the single-threaded engine — de
 
 GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **The end goal of GAMMA support is not support for individual mods — that is the inevitable by-product — but a flexible, robust mod-support architecture: adding support for the next mod should reuse what already exists, not add to it.** Every mod-related problem goes through explicit triage — never jump straight to a fix:
 
-1. **Investigate the issue.** Find the actual root cause first: host + peer logs, the offending mod's source under `D:\GAMMA\mods\<name>\`, our hook surface (`docs/gamma/HOOK_SURFACE.md`). Prior inventory and verdicts: `docs/gamma/INVESTIGATION_RESULTS.md`, `docs/gamma/BLOCKER_PLAN.md`. Name the mod and the mechanism before classifying anything.
+1. **Investigate the issue.** Find the actual root cause first: host + peer logs, the offending mod's source under the GAMMA MO2 root's `mods\<name>\` (`Mo2` in `build.local.ps1`), our hook surface (`docs/gamma/HOOK_SURFACE.md`). Prior inventory and verdicts: `docs/gamma/INVESTIGATION_RESULTS.md`, `docs/gamma/BLOCKER_PLAN.md`. Name the mod and the mechanism before classifying anything.
 
 2. **Classify it** — dedicated mod patch, or a general xrRazom gap in mod support?
    - **Mod-specific:** the mod does something only it does; patching it locally is the whole fix.
@@ -172,7 +164,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 
 **`XrrMsgType`** (enum class, u8) is defined in `src/xrGame/xrRazom/net/xrr_net_rpc.h`. The enum is grouped into logical sections and numbered contiguously (no gaps) — append a new type at the **end of its matching section**.
 
-> **Don't cache slot numbers or the protocol version.** The next-free `XrrMsgType` slot is canonical **only** in `xrr_net_rpc.h`; `XRR_PROTOCOL_VERSION` only in `xrr_net_handshake.cpp`. They move nearly every feature — read them at the source. (A deliberately-stale convenience copy lives in the `reference-wire-slots-and-proto` memory; it is not authoritative.)
+> **Don't cache slot numbers or the protocol version.** The next-free `XrrMsgType` slot is canonical **only** in `xrr_net_rpc.h`; `XRR_PROTOCOL_VERSION` only in `xrr_net_handshake.cpp`. They move nearly every feature — read them at the source.
 
 **Reuse before minting a slot:**
 
@@ -255,16 +247,16 @@ xrRazom/gamedata/
   meshes/actors/modded_stalker_animations/ ← OMF animation assets for peer proxy
 ```
 
-Unpacked vanilla configs for reference: `D:\Playground\anomaly_unpacked\configs\` (+ `scripts\` — **base game only**, none of the overlays below).
+An unpacked copy of the vanilla configs + scripts exists locally for reference — the path is in the `unpacked-anomaly-configs` memory (**base game only**, none of the overlays below).
 
 **Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). `build.ps1` packs it into `db/mods/00_modded_exes_gamedata.db0` in the installs. Don't forget it exists: it overrides base scripts at runtime.
 
 Runtime script override chain (highest wins):
-1. base `db/configs/*.db0` (≈ the `D:\Playground\anomaly_unpacked` reference)
+1. base `db/configs/*.db0` (≈ the unpacked reference above)
 2. `db/mods/*.db0` — `00_modded_exes` = **repo-root `gamedata/`**, `10_fdda` / `11_ua` / `12_xrmpe` = `3rd party mods\*\gamedata`
 3. loose install `gamedata\` = deployed `xrRazom/gamedata/` + MCM
 
-When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything. To unpack a `.db0`: `"D:\Games\Anomaly xrRazom\tools\converter.exe" -unpack -xdb -dir <out> <file.db0>`.
+When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything. To unpack a `.db0`: `<install root>\tools\converter.exe -unpack -xdb -dir <out> <file.db0>` (any deploy target's root).
 
 ---
 

@@ -1007,19 +1007,6 @@ function OnJoinInteractable(obj_id, typea, state)
     end
 end
 
--- Loot-state table populated by OnJoinEntity at join time. Consulted when the
--- peer opens a container or corpse, to avoid re-spawning loot the host already
--- generated. Key: server_id → "loot_dropped" | "death_dropped".
-xrr_sync_state = xrr_sync_state or {}
-xrr_sync_state.looted = xrr_sync_state.looted or {}
-
--- kind:  0 = inv_box         1 = stalker corpse
--- flags: bit 0 = looted      (remaining bits reserved)
-function OnJoinEntity(server_id, kind, flags)
-    if flags == 0 then return end
-    xrr_sync_state.looted[server_id] = (kind == 1) and "death_dropped" or "loot_dropped"
-end
-
 -- ── A-Life entity mirroring ───────────────────────────────────────────────────
 -- Mirror spawn, setup, release, and peer-side death notification are all
 -- handled in C++:
@@ -1082,10 +1069,11 @@ function on_container_ui_refresh(partner_id)
     end
 end
 
--- Called from C++ xrr_finalize_corpse after the active-slot weapon has physically left the
--- corpse (OnItemDrop hook), the 1.5s deadline elapsed, or immediately if empty-handed.
--- Generates loot via vanilla create_release_item and applies money loot; C++ then schedules the corpse broadcast.
-function xrr_corpse_finalize(npc_id)
+-- Runs the world half of vanilla's use_callback corpse branch on the host: the
+-- generation trigger for a peer's first open, and for stale save-game corpses.
+-- Both halves are idempotent, and go through the module field so mod wrappers
+-- on create_release_item still fire.
+function xrr_ensure_corpse_loot(npc_id)
     local npc = level.object_by_id(npc_id)
     if not npc then return end
     if death_manager and death_manager.create_release_item then
@@ -1093,16 +1081,6 @@ function xrr_corpse_finalize(npc_id)
     end
     if item_money and item_money.actor_on_loot_money then
         item_money.actor_on_loot_money(npc)
-    end
-end
-
--- Fallback for pre-existing corpses from save loads where the death callback
--- didn't fire. Called from C++ handle_container_request when kind==1.
-function xrr_ensure_corpse_loot(npc_id)
-    local npc = level.object_by_id(npc_id)
-    if not npc then return end
-    if death_manager and death_manager.create_release_item then
-        death_manager.create_release_item(npc)
     end
 end
 
@@ -1287,7 +1265,6 @@ _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
 _G.OnJoinInteractable       = OnJoinInteractable
-_G.OnJoinEntity             = OnJoinEntity
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost
@@ -1295,7 +1272,6 @@ _G.OnCoopBootLost            = OnCoopBootLost
 _G.on_container_ui_refresh   = on_container_ui_refresh
 _G.xrr_ensure_corpse_loot    = xrr_ensure_corpse_loot
 _G.xrr_apply_trader_profile  = xrr_apply_trader_profile
-_G.xrr_corpse_finalize       = xrr_corpse_finalize
 _G.xrr_give_actor_item       = function(section)
     if db.actor and section and section ~= "" then
         alife_create_item(section, db.actor)

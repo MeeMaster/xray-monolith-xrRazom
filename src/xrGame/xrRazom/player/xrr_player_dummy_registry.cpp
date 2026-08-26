@@ -4,6 +4,15 @@
 
 void XrrPlayerDummyRegistry::add(u64 peer_netid, u32 host_id, u16 client_id)
 {
+    // Re-registering a netid onto a new id must not orphan the previous one in the
+    // sets — is_dummy/is_dummy_local and GetPeerCount answer from those.
+    auto it_h = m_netid_to_host.find(peer_netid);
+    if (it_h != m_netid_to_host.end() && it_h->second != host_id)
+        m_host_ids.erase(it_h->second);
+    auto it_c = m_netid_to_client.find(peer_netid);
+    if (it_c != m_netid_to_client.end() && it_c->second != client_id)
+        m_client_ids.erase(it_c->second);
+
     m_host_ids.insert(host_id);
     m_client_ids.insert(client_id);
     m_netid_to_host[peer_netid]   = host_id;

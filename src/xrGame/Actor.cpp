@@ -1302,7 +1302,9 @@ void CActor::UpdateCL()
 	// Rich Presence, the LV shader actor_data block, the HUD zone readout. Peer
 	// avatars are CActor-derived and run UpdateCL too; without this they overwrite
 	// the local player's values every frame with a remote player's condition.
-	if (xrr_is_player_dummy(ID()))
+	// release_in_flight: a departing avatar still ticks between deregistration and
+	// its async GE_DESTROY — same pairing as CGameObject::shedule_Update.
+	if (xrr_is_player_dummy(ID()) || xrr_release_in_flight(ID()))
 		return;
 
 	//Discord

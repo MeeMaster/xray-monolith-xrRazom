@@ -18,7 +18,6 @@ namespace XrrJoinSync
     void actor_pstor  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void tasks        (HSteamNetConnection conn, u64 netid, lua_State* L);
     void difficulty    (HSteamNetConnection conn, u64 netid, lua_State* L);
-    void entities     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void emission     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void time_sync    (HSteamNetConnection conn, u64 netid);
     void weather_sync (HSteamNetConnection conn, u64 netid);

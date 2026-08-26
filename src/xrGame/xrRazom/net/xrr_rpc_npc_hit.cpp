@@ -5,10 +5,12 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"   // xrr_friendly_fire — the host-side PvP gate
 #include "../sync/xrr_relation_sync.h"
+#include "../player/xrr_peer_avatar.h"   // CXrrPeerAvatar — relayed-hit weapon id
 #include "Level.h"
 #include "entity_alive.h"
 #include "Hit.h"
 #include "Actor.h"
+#include "Inventory.h"                      // avatar ActiveItem() — relayed-hit weapon id
 #include "ActorEffector.h"
 #include "CameraEffector.h"
 #include "UIGameCustom.h"
@@ -90,6 +92,16 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     SHit hit(power, dir, attacker, bone_id, bone_pos,
              impulse, static_cast<ALife::EHitType>(hit_type_raw),
              /*armor_piercing=*/0.f, /*aim_bullet=*/false);
+
+    // The ctor zeroes weaponID, and id 0 is the HOST's actor, not nil — a script
+    // reading shit.weapon_id would take it for a weapon. 0xFFFF reads as nil.
+    // Strapped keeps the slung weapon as ActiveItem, so it must not count here:
+    // a bare-handed melee hit would otherwise carry the rifle's id.
+    hit.weaponID = 0xFFFF;
+    if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(attacker))
+        if (!avatar->xrr_weapon_strapped())
+            if (PIItem active = avatar->inventory().ActiveItem())
+                hit.weaponID = active->object_id();
 
     // ── Per-attacker invulnerability ─────────────────────────────────────────────
     // Vanilla invulnerability (`[logic] invulnerable = {!actor_true_enemy} true, false`)

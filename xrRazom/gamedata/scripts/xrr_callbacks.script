@@ -91,6 +91,16 @@ local function physic_object_on_use(obj, who)
     end
 end
 
+-- Peer corpse-open contents request — the corpse half of the box arm above.
+-- ui_inventory opens a corpse from npc_on_use, so the loot UI is already up by
+-- the time StartCarBody runs and its engine-side hook returns at the top.
+local function npc_on_use(obj, who)
+    if not XrrIsConnected() then return end
+    if who and who:id() == AC_ID and IsStalker(obj) and not obj:alive() then
+        XrrWorld():RequestContainerContents(obj:id(), 1)
+    end
+end
+
 -- Actor-menu mode edges (2 = trade, 0 = closed), forwarded so C++ can tell a
 -- trade window that actually opened from one that never did.
 --
@@ -334,6 +344,7 @@ function on_game_start()
     -- Peer solicits authoritative box contents on open (ui_inventory bypasses
     -- the engine StartCarBody hook for boxes — see physic_object_on_use).
     RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
+    RegisterScriptCallback("npc_on_use",                    npc_on_use)
     RegisterScriptCallback("ActorMenu_on_item_before_move", on_item_before_move)
     RegisterScriptCallback("ActorMenu_on_mode_changed",     on_actor_menu_mode)
 

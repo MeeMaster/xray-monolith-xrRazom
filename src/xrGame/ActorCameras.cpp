@@ -681,7 +681,9 @@ void CActor::cam_Update(float dt, float fFOV)
 	// sway magnitudes spiked and the first-person hands twitched on turns.
 	// Dummies skip the block entirely (their fFPCam* members are never read —
 	// HudItem/Weapon/PDA inertia reads the local Actor()'s).
-	if (!xrr_is_player_dummy(ID()))
+	// release_in_flight: a departing avatar still ticks between deregistration and
+	// its async GE_DESTROY.
+	if (!xrr_is_player_dummy(ID()) && !xrr_release_in_flight(ID()))
 	{
 	float& cam_yaw_cur = cameras[eacFirstEye]->yaw;
 	float& cam_pitch_cur = cameras[eacFirstEye]->pitch;

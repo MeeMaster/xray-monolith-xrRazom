@@ -14,6 +14,7 @@
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_possession.h"   // gift = avatar → avatar transfer
 #include "../sync/xrr_item_snapshot.h"
@@ -91,7 +92,6 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_TASK_BULK:        return "JOIN_TASK_B";
     case XrrMsgType::JOIN_MAP_SPOTS:        return "JOIN_MAP_SP";
     case XrrMsgType::JOIN_DIFFICULTY:       return "JOIN_DIFF";
-    case XrrMsgType::JOIN_ENTITIES_BULK:    return "JOIN_ENT_B";
     case XrrMsgType::JOIN_ACTOR_PSTOR:      return "JOIN_PSTOR";
     case XrrMsgType::JOIN_INFO_PORTIONS:    return "JOIN_INFOP";
     case XrrMsgType::INFO_PORTION_DISABLE:  return "INFOP_DIS";
@@ -145,6 +145,7 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::ZONE_STATE:            return "ZONE_STATE";
     case XrrMsgType::MCM_AUTHORITY:         return "MCM_AUTH";
     case XrrMsgType::PEER_PSTOR:            return "PEER_PSTOR";
+    case XrrMsgType::WORLD_MDATA:           return "WORLD_MDATA";
     case XrrMsgType::XRR_RETIRED_0x5D:      return "RETIRED_5D";
     case XrrMsgType::XRR_RETIRED_0x5E:      return "RETIRED_5E";
     case XrrMsgType::XRR_RETIRED_0x5F:      return "RETIRED_5F";
@@ -361,10 +362,21 @@ static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
 // GNS poll thread may call it from enqueue().
 static bool is_join_flow_candidate(u8 type_byte);
 
+// Arrival stamp of the message dispatch_one is currently running. Set once per
+// dispatch on the main thread; read by handlers through xrr_msg_queue_wait_ms().
+static u32 s_cur_recv_ms = 0;
+
+u32 xrr_msg_queue_wait_ms()
+{
+    if (!s_cur_recv_ms) return 0;
+    return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
+}
+
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size)
 {
     XrrRawMessage msg;
     msg.sender = sender;
+    msg.recv_ms = GetTickCount();
     msg.data.assign(static_cast<const u8*>(data),
                     static_cast<const u8*>(data) + size);
     std::lock_guard<std::mutex> lk(m_mutex);
@@ -951,6 +963,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
     case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;
+    case XrrMsgType::WORLD_MDATA:                 xrr_world_mdata_handle(rd, L); break;
     default:
         Msg("[xrRazom][RPC] Unhandled message type 0x%02X", static_cast<u8>(type));
         break;
@@ -998,6 +1011,12 @@ static bool is_join_flow_candidate(u8 type_byte)
     case XrrMsgType::STATIC_LIVE_SET:
         return true;
 
+    // WORLD_MDATA rides Phase A too but is deliberately absent from this list:
+    // falling through to the default is what makes it wait for the first-update
+    // gate, so the apply lands on the FINAL m_data — one the level load has
+    // already rebuilt. Per-key idempotent applies plus the 5 s rotation cover
+    // the rest, so it needs none of the stash + world-ready machinery
+    // PEER_PSTOR's MDATA_RESTORE carries.
     default:
         return false;
     }
@@ -1045,7 +1064,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     {
         auto& msg = local.front();
         if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
-            dispatch_one(L, msg.sender, msg.data);
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         else
         {
             if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
@@ -1229,7 +1248,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (msg.data[0] != PS_TYPE) continue;
         auto it = last_ps.find(msg.sender);
         if (it != last_ps.end() && it->second != i) continue;
-        dispatch_one(L, msg.sender, msg.data);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         msg.data.clear();
     }
 
@@ -1245,7 +1264,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         auto& msg = msgs[i];
         if (msg.data.empty()) continue;
         if (msg.data[0] != JPC_TYPE) continue;
-        dispatch_one(L, msg.sender, msg.data);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         msg.data.clear();
     }
 
@@ -1266,9 +1285,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         // Taken out of the container before dispatching, and size() re-read every
         // iteration: a handler may reach flush() or purge_type().
         const HSteamNetConnection sender = m_deferred[def_done].sender;
+        const u32 recv_ms = m_deferred[def_done].recv_ms;
         payload.clear();
         payload.swap(m_deferred[def_done].data);
-        dispatch_one(L, sender, payload);
+        dispatch_one(L, sender, payload, recv_ms);
     }
 
     if (!did_defer)
@@ -1294,7 +1314,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 break;
             }
 
-            dispatch_one(L, msg.sender, msg.data);
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         }
     }
     else
@@ -1341,9 +1361,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
-                                    const xr_vector<u8>& raw)
+                                    const xr_vector<u8>& raw, u32 recv_ms)
 {
     if (raw.empty()) return;
+    s_cur_recv_ms = recv_ms;
     const u8 type_byte = raw[0];
     XrrReader rd(raw.data() + 1, raw.size() - 1);
     dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);

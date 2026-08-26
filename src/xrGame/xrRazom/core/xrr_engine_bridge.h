@@ -517,21 +517,6 @@ void xrr_on_gl_grenade_change(u16 weapon_id);
 // Bridge filters to actor-owned items via xrr_actor_owned_item.
 void xrr_on_actor_item_place_changed(CInventoryItem* item);
 
-class CInventoryOwner;
-
-// Called from CInventoryOwner::OnItemDrop on every inventory detach. On host,
-// when a dead stalker's pending-death-drop entry matches the owner, fires the
-// corpse-finalize pipeline (create_release_item + actor_on_loot_money +
-// xrr_schedule_corpse_broadcast). This replaces the eager-on-eDeath loot
-// generation that previously broadcast the corpse snapshot before the active
-// weapon had physically left the NPC — the snapshot mismatch was driving the
-// peer-side reconcile race that crashed in physics_game.cpp:192.
-// Filters: host-only, !just_before_destroy, owner is a non-mirror dead NPC
-// already marked pending. No-op otherwise.
-void xrr_on_inventory_owner_item_drop(CInventoryOwner* owner,
-                                      CInventoryItem* item,
-                                      bool just_before_destroy);
-
 class CGameObject;
 
 // Called from CWeaponMagazined::OnShot for every shell a magazined weapon emits
@@ -1327,6 +1312,15 @@ void xrr_chat_toggle_input();
 
 class CActor;
 
+// Health written straight into the condition (a script's set_health_ex /
+// obj.health) stages no m_fDeltaHealth, so the last-chance clamp and the
+// falling edge below both miss it; this catches the drop against the value the
+// pipeline itself last left. Sits at the TOP of CActorCondition::UpdateCondition
+// ahead of its godmode / g_Alive early-outs, because a lethal write leaves
+// g_Alive() false and both callers (CEntityAlive::shedule_Update, CEntity::Hit)
+// run their death check the moment UpdateCondition returns.
+void xrr_wounded_on_external_health(CActor* actor);
+
 // Seam wrapped around inherited::UpdateCondition() in
 // CActorCondition::UpdateCondition — the one tick that sees applied health.
 // Runs the whole owner state machine: idempotently (dis)arms the engine's
@@ -1395,7 +1389,9 @@ LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
 // hooks below make it the chokepoint: host owns the clock, peer jumps no-op.
 
 // RAII: lets the peer's one authorized apply (handle_time_sync → Lua
-// OnTimeChanged) through the chokepoint. Save/restore, nesting-safe.
+// OnTimeChanged, which still sets the time factor) through the chokepoint. The
+// clock jump itself no longer passes here — it goes straight to
+// xrr_apply_clock_delta_ms. Save/restore, nesting-safe.
 class XrrTimeSyncApplyGuard
 {
 public:
@@ -1419,6 +1415,14 @@ void xrr_time_advance_disarm();
 
 // After the vanilla apply: host with peers broadcasts TIME_SYNC.
 void xrr_on_engine_time_advanced();
+
+// The clock jump itself, millisecond-precise: the two calls vanilla
+// change_game_time makes, without its floor to whole minutes. That floor is why
+// the peer's TIME_SYNC correction could never close a sub-minute gap — the Lua
+// binding takes days/hours/mins and has no seconds parameter at all, so every
+// residual under 60 game-seconds became change_game_time(0,0,0). Both the peer's
+// authorized apply and the host's TIME_ADVANCE_REQUEST apply go through here.
+void xrr_apply_clock_delta_ms(u64 delta_ms);
 
 // Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).

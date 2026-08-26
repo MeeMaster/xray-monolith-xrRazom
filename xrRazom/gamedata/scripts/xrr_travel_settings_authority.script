@@ -2,12 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Host-authoritative fast-travel / backpack-travel options and the
-  group-action gather radius: rides the MCM
-  authority overlay (same C++ map, keys under "options/" so the domains
-  can't collide — modxml_xrr_mcm_authority serves the peer reads). Static
-  path list; travel modules re-read on the on_option_change the delta
-  handler already fires.
+  Host-authoritative fast-travel / backpack-travel options and the group-action
+  session rules: rides the MCM authority overlay (same C++ map, keys under
+  "options/" so the domains can't collide — modxml_xrr_mcm_authority serves the
+  peer reads). Static path list; travel modules re-read on the on_option_change
+  the delta handler already fires.
 ]]
 
 local PREFIX = "options/"
@@ -41,24 +40,27 @@ local function push(path)
     return xrr_mcm_authority.push_authored(ui_options.get, path, PREFIX .. path)
 end
 
--- xrr_gather_radius is console-backed and the xrRazom options page is appended
--- without re-running init_opt_coder, so ui_options.get can't reach it — push it
--- by cvar name. Read back by xrr_group_action.gather_radius().
-local function push_gather_radius()
-    local v = tonumber(get_console_cmd(0, "xrr_gather_radius"))
-    if v then XrrNet():McmAuthoritySetNumber(PREFIX .. "xrrazom/xrr_session/gather_radius", v) end
+-- The xrRazom session rules are console-backed and their options page is
+-- appended without re-running init_opt_coder, so ui_options.get cannot reach
+-- them — push them by cvar name. Read back by xrr_group_action.
+local function push_session_rules()
+    local net = XrrNet()
+    local r = tonumber(get_console_cmd(0, "xrr_gather_radius"))
+    if r then net:McmAuthoritySetNumber(PREFIX .. "xrrazom/xrr_session/gather_radius", r) end
+    net:McmAuthoritySetBool(PREFIX .. "xrrazom/xrr_session/party_fast_travel",
+                            get_console_cmd(1, "xrr_party_fast_travel") and true or false)
 end
 
--- Cheap: 15 pushes, C++ no-ops unchanged values before flushing a delta.
+-- Cheap: 16 pushes, C++ no-ops unchanged values before flushing a delta.
 local function collect()
     for _, path in ipairs(DECLARED) do push(path) end
-    push_gather_radius()
+    push_session_rules()
     XrrNet():McmAuthorityFlush()
 end
 
 -- on_option_change carries no argument, so an unrelated Apply (video, sound,
 -- keybinds) fires it just as often as a travel one. Defer like the sibling
--- authorities instead of sweeping all 15 keys inline every time.
+-- authorities instead of sweeping all 16 keys inline every time.
 local function on_option_change()
     _dirty_at = time_global()
 end

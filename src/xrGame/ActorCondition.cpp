@@ -196,6 +196,11 @@ float CActorCondition::GetZoneMaxPower(ALife::EHitType hit_type) const
 
 void CActorCondition::UpdateCondition()
 {
+	// xrRazom: wounded co-op — catch health a script wrote past the staged-delta
+	// pipeline below. Ahead of the early-outs: a lethal write leaves g_Alive()
+	// false and the caller kills the actor as soon as this returns.
+	xrr_wounded_on_external_health(&object());
+
 	float v_alcohol = IsSleeping() ? m_fV_AlcoholSleep : m_fV_Alcohol;
 	
 	if (psActorFlags.test(AF_GODMODE_RT))

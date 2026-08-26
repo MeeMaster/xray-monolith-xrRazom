@@ -2,10 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Fast travel as a group action: the party must be gathered (veto tip
-  otherwise), the initiator's move drags everyone via TELEPORT_ALL, and the
-  time cost lands once on the host (peer forwards via ArmTimeForward;
-  cross-level rides the level-change interceptor untouched).
+  Fast travel as a group action: while the "require whole party" session rule
+  is on, the party must be gathered (veto tip otherwise); the initiator's move
+  drags everyone via TELEPORT_ALL, and the time cost lands once on the host
+  (peer forwards via ArmTimeForward; cross-level rides the level-change
+  interceptor untouched).
 
   Wrap point is pda.property_box_clicked — the engine resolves it by name per
   click, and it covers vanilla AND FFT (vanilla's own click handlers are
@@ -24,6 +25,11 @@ local TP_NO_DIR = 1.0e10  -- heading sentinel, mirrors xrr_patch_teleport
 local MOVE_EPS  = 0.5
 
 local REASON_FAST_TRAVEL = 1  -- XrrTimeAdvanceReason::XRR_TIME_ADV_FAST_TRAVEL
+
+local function veto_travel()
+    return xrr_group_action.party_fast_travel()
+       and xrr_group_action.veto_if_ungathered()
+end
 
 local function in_session()
     return XrrIsHosted() or XrrIsConnected()
@@ -73,7 +79,7 @@ local function property_box_clicked_wrapper(property_ui)
     local prop    = selected_prop(property_ui)
     local vanilla = not _fft and vanilla_travel_prop(prop)
 
-    if vanilla and xrr_group_action.veto_if_ungathered() then return end
+    if vanilla and veto_travel() then return end
 
     local pos0  = vector():set(db.actor:position())
     local gvid0 = db.actor:game_vertex_id()
@@ -100,7 +106,7 @@ end
 -- FFT: abort pre-charge/pre-move via its own seam when ungathered.
 local function on_try_fast_travel(trip)
     if not in_session() then return end
-    if xrr_group_action.veto_if_ungathered() then
+    if veto_travel() then
         trip.ret_value = false
     end
 end

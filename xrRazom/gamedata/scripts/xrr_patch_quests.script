@@ -1724,7 +1724,7 @@ function apply()
             end
             local pos = _scan_anom_pos[task_id]
             local near_any = pos
-                and xrr_patch_meet.nearest_player_dist_sqr(pos) <= 25 or false
+                and xrr_patch_common.nearest_player_dist_sqr(pos) <= 25 or false
             if tsk.stage == 0 and peer_holds then
                 printf("[xrRazom][quest] scanner TEAM id=%s -> peer holds scanner, stage=1",
                     tostring(task_id))
@@ -1762,7 +1762,7 @@ function apply()
             if _orig_chim_inrange(chid) then return true end
             if XrrIsClient() or not XrrIsHosted() then return false end
             local o = chid and level.object_by_id(chid)
-            return (o and xrr_patch_meet.nearest_player_dist_sqr(o:position()) < 400)
+            return (o and xrr_patch_common.nearest_player_dist_sqr(o:position()) < 400)
                 and true or false
         end
     end

@@ -32,6 +32,26 @@
 #     @{ Name = 'remote'; Root = '\\192.168.88.210\d\Anomaly xrRazom Peer'; Default = $false }
 # )
 
+# ── GAMMA environments (build_gamma.ps1 -To) ─────────────────────────────────
+# Only needed if you run the GAMMA test environment. Same shape and same Default
+# rule as the deploy targets above, so a second machine is a row rather than its
+# own switch.
+#
+#   Mo2   Mod Organizer root (contains mods\ and profiles\)
+#   Game  MO2's gamePath, i.e. what ModOrganizer.ini points at
+
+# $XrrGammaEnvs = @(
+#     @{ Name = 'host';   Mo2 = 'D:\GAMMA';                 Game = 'D:\Anomaly';                 Default = $true  }
+#     @{ Name = 'remote'; Mo2 = '\192.168.88.210\d\GAMMA'; Game = '\192.168.88.210\d\Anomaly'; Default = $false }
+# )
+
+# Where the flattened, MO2-less peer install is materialised. Must be on the same
+# volume as the MO2 root — the flatten is hardlinks, which cannot cross volumes.
+# $XrrGammaPeerRoot = 'D:\Games\Anomaly GAMMA Peer'
+
+# MO2 profile whose modlist drives registration and the flatten.
+# $XrrGammaProfile = 'G.A.M.M.A'
+
 # ── Bulk build inputs ────────────────────────────────────────────────────────
 # Default to the checkout. Both are gitignored and large (~1 GB together), so a
 # second worktree points them back at the main checkout rather than duplicating

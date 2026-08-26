@@ -3,6 +3,7 @@
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
 #include "../net/xrr_net_rpc.h"
@@ -104,6 +105,10 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // The stage-2 m_data blob rides Phase A too, but the peer only stashes it
     // here — the load_state fire waits for the world-ready point (§7).
     xrr_peer_mdata_send_restore(conn, netid);
+    // The host's own world m_data goes the other way — on the wire in Phase A,
+    // but dispatched only after the peer's first update, so it lands on the
+    // m_data the level load leaves behind (see is_join_flow_candidate).
+    xrr_world_mdata_send_join(conn, L);
     XrrJoinSync::role_markers (conn, netid, L);
 
     // Gate-open sentinel: empty payload, marks end of Phase A.
@@ -118,7 +123,6 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     // in order; the handler releases synchronously).
     XrrJoinSync::static_live_set(conn, netid);
     XrrJoinSync::difficulty    (conn, netid, L);
-    XrrJoinSync::entities     (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
     XrrJoinSync::weather_sync (conn, netid);
     // After time_sync: the peer's clock is fast-forwarded, so emission() can

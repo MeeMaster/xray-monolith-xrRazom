@@ -252,7 +252,7 @@ local function dyn_update_peer_aware()
     local skipped = 0
     for id, state in pairs(t) do
         local obj = level.object_by_id(id)
-        if obj and xrr_patch_meet.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
+        if obj and xrr_patch_common.nearest_player_dist_sqr(obj:position()) > DYN_SAFE_DIST_SQR then
             obj:enable_anomaly()
             if state == false then
                 obj:disable_anomaly()

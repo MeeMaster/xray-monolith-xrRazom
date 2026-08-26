@@ -39,7 +39,7 @@ struct MirrorProp {
 
 struct PendingSlotActivate {
     u16  client_id{ 0 };
-    bool spawned{ false };     // a fallback weapon entity has been spawned for this arm
+    bool spawned{ false };     // the avatar bolt mint has already run for this arm
     u32  deadline_ms{ 0 };
 };
 
@@ -181,27 +181,17 @@ public:
     // the host's reload edge so the mirror enters each burst as full as the host.
     // CInventoryOwner: shared by stalker mirrors/proxies AND actor-class avatars.
     void refill_weapon(CInventoryOwner* st, bool force = false);
-    // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
-    // item ALREADY in the NPC's inventory (placed by the NPC-inventory snapshot, or
-    // a fallback spawn for runtime NPCs that get no snapshot). Never destroys the previous
-    // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
-    // item_id (stage 5c): the OWNER's id for the item to activate, 0xFFFF/0 =
-    // unknown → section binding as before. PLAYER_EQUIPPED carries it now; the
-    // NPC channels (WEAPON_CHANGE, the join drain) do not and keep the old
-    // behaviour. It matters because a 5b avatar mirror holds a real inventory,
-    // where two items of one section is ordinary.
+    // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot`
+    // using an item ALREADY in the NPC's inventory, placed there by the
+    // NPC-inventory snapshot. Never destroys the previous weapon — switching is a
+    // slot change, like a real NPC. slot 0 = holster.
+    // item_id: the OWNER's id for the item to activate, 0xFFFF/0 = unknown →
+    // bind by section instead. Only PLAYER_EQUIPPED carries it, and it matters
+    // there because an avatar mirror holds a real inventory, where two items of
+    // one section is ordinary.
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0,
                        u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
-
-    // A runtime mirror's inventory snapshot is broadcast by the host only once
-    // the NPC's items materialize (xrr_schedule_npc_snapshot) — it is still in
-    // flight when the mirror spawns here, and npc_inventory_pending goes true
-    // only on ARRIVAL. Noting the expectation keeps the fallback mint in
-    // drain_pending_slot_activations from firing inside that window.
-    // Self-expiring; the arm's ACTIVATE_TIMEOUT_MS last resort still covers a
-    // snapshot that never lands.
-    void note_snapshot_expected(u16 client_id);
 
     // Wave 6 §1 duty 4. The verb has moved `item_id` out of a mirror's
     // inventory; if it was that mirror's TRACKED weapon, drop the tracking
@@ -235,13 +225,13 @@ public:
 
     // Heartbeat half of rearm: re-draw from what is ALREADY in the inventory,
     // never queue. AI_FLAGS arrives up to ~60 Hz, and the arm drain drops its
-    // entry at the timeout — queueing from here would re-arm, and re-mint the
-    // fallback weapon, every timeout for as long as the mirror lives.
+    // entry at the timeout — queueing from here would re-arm, and re-run the
+    // avatar bolt mint, every timeout for as long as the mirror lives.
     void reconcile_drawn_weapon(u16 client_id) { reconcile_active_weapon(client_id); }
 
     // Cancel weapon work queued against a CObject that is going away: GE_DESTROY
     // is async, so the arm drain would read the emptied inventory as "weapon
-    // missing" and mint a fallback into a dying mirror. m_weapons stays — it is
+    // missing" and mint a bolt into a dying avatar. m_weapons stays — it is
     // the desire, and the AI_FLAGS heartbeat re-arms from it.
     void cancel_pending_arm(u16 client_id);
 
@@ -321,7 +311,7 @@ public:
     // their lifecycle is PLAYER_DIED / proxy teardown, never NPC_DIED / a-life
     // release.
     void queued_spawn_died    (u32 host_id);
-    void queued_spawn_released(u32 host_id);
+    void queued_spawn_released(u32 host_id, bool drop_avatars);
 
     // Death / release that landed while the mirror's spawn was registered but its
     // CObject hadn't come online yet (PendingMirrorSetup still waiting on
@@ -363,18 +353,13 @@ private:
 
     // Find the desired weapon (m_weapons[client_id]) already in the NPC's inventory and
     // make it the active item in its slot. Returns false if it isn't present yet (caller
-    // waits for the snapshot, or fallback-spawns). No spawning, no destroying.
+    // waits for the host's inventory snapshot). No spawning, no destroying.
     bool reconcile_active_weapon(u16 client_id);
-    // Fallback only: spawn the desired weapon into the NPC's inventory (runtime NPCs that
-    // receive no NPC-inventory snapshot). reconcile_active_weapon activates it once
-    // it comes online.
     void spawn_weapon_entity(u16 client_id);
     // True when the desired weapon is ALREADY in this owner's inventory, i.e. the
-    // arm is waiting on activation (several ticks) rather than on the item. Gates
-    // the fallback mint for EVERY mirror class (Wave 6 stage 3 — renamed from
-    // avatar_already_holds_desired): a mint while the item is held is a literal
-    // duplicate. Id-keyed via find_desired_item (bound item_id first, section
-    // only to bind/re-bind).
+    // arm is waiting on activation (several ticks) rather than on the item — a
+    // mint while the item is held is a literal duplicate. Id-keyed via
+    // find_desired_item (bound item_id first, section only to bind/re-bind).
     bool owner_already_holds_desired(u16 client_id) const;
     // Queue/refresh a pending arm for this client (collapses duplicates).
     void queue_arm(u16 client_id);
@@ -398,10 +383,6 @@ private:
     // mirror → its goodwill toward the local actor (host-authoritative, from
     // RELATION_SYNC). Held even before the mirror is online; replayed on setup.
     std::unordered_map<u16, s32>          m_actor_goodwill;
-
-    // client_id → expiry tick; see note_snapshot_expected
-    std::unordered_map<u16, u32>    m_snapshot_expected;
-    bool snapshot_expected(u16 client_id);
 
     // Deferred-action queues
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;

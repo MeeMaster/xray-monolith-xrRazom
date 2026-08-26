@@ -2820,6 +2820,7 @@ void CCC_RegisterCommands()
 	CMD3(CCC_XrrMask, "xrr_sync_teleport", &g_xrr_flags, XRR_SET_SYNC_TELEPORT);
 	CMD4(CCC_Integer, "xrr_teleport_radius", &g_xrr_teleport_radius, 0, 200);
 	CMD4(CCC_Integer, "xrr_gather_radius", &g_xrr_gather_radius, 5, 250);
+	CMD3(CCC_XrrMask, "xrr_party_fast_travel", &g_xrr_flags, XRR_SET_PARTY_FAST_TRAVEL);
 	CMD4(CCC_Integer, "xrr_tag_duration", &g_xrr_tag_duration, 5, 300);
 	CMD3(CCC_XrrMask, "xrr_show_marks", &g_xrr_flags, XRR_SET_SHOW_MARKS);
 	CMD3(CCC_XrrMask, "xrr_show_names", &g_xrr_flags, XRR_SET_SHOW_NAMES);

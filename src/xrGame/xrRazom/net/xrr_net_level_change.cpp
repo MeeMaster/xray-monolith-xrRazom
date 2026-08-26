@@ -282,8 +282,6 @@ void XrrNetManager::reset_level_state()
     // Deferred CLIENT_READYs reference the OLD level's world — replaying them
     // after a transition/save-load would sync a peer against stale state.
     m_deferred_client_ready.clear();
-    // Pending death-drops key on local ids that the transition recycles.
-    m_pending_death_drop.clear();
 
     // Clear the TRANSITION_PENDING dedup latch. A peer sets it in
     // notify_transition_pending() but never consumes it (seam C is host-only);

@@ -32,7 +32,7 @@ enum class XrrMsgType : u8
     // Numeric order here is cosmetic; wire/dispatch order is set by the join-sync
     // send sequence, not by these values.
     ALIFE_ONLINE_BULK      = 0x09,  // snapshot of online stalkers/monsters on host level
-    JOIN_ENTITIES_BULK     = 0x0A,  // inv boxes / corpses the host already looted
+    XRR_RETIRED_0x0A       = 0x0A,  // was JOIN_ENTITIES_BULK — loot-flag census, never read by the peer
     JOIN_ACTOR_PSTOR       = 0x0B,  // actor pstor sync (host-owned essentials allowlist, xrr_pstor_essentials.h)
     JOIN_TASK_BULK         = 0x0C,
     JOIN_MAP_SPOTS         = 0x0D,
@@ -1316,6 +1316,21 @@ enum class XrrMsgType : u8
     //   result back. Belongs with SLEEP_REQUEST (0x79) but lives at the tail.
     //   Payload: u16 minutes, u8 reason (XrrTimeAdvanceReason).
     TIME_ADVANCE_REQUEST  = 0xB9,
+
+    // --- World m_data mirror ---
+    // WORLD_MDATA — host → peer(s), reliable. One manifest key of the host's
+    //   world m_data (docs/plans/xrr_peer_nearby_stash_reads.md §6). A peer never
+    //   saves, so vanilla's load_state never populates its m_data and every
+    //   world-registry mod reads an empty table. The host re-encodes one manifest
+    //   key per 5 s and ships it only when the bytes changed; a joining peer gets
+    //   every key in Phase A. Not a PEER_PSTOR sub-action — that channel is
+    //   peer-authored, per-peer and host-persisted, this one is host-authored
+    //   world state broadcast to everyone.
+    //   Belongs with the World / environment section but lives at the tail:
+    //   explicit hex values forbid mid-enum insertion (see NPC_EDGE_BATCH).
+    //   Payload: str key, u32 len, len bytes of PSTOR-encoded value.
+    //   len == 0 = key absent host-side → the peer nils it.
+    WORLD_MDATA           = 0xBA,
 };
 
 // Reason byte for TIME_ADVANCE_REQUEST — debounce key + log tag.
@@ -1598,7 +1613,15 @@ struct XrrRawMessage
 {
     HSteamNetConnection     sender;
     xr_vector<u8>           data;
+    u32                     recv_ms = 0;    // GetTickCount() at enqueue (poll thread)
 };
+
+// Real milliseconds the message currently being dispatched spent waiting in the
+// inbound queue. Main-thread only, meaningful inside a handler; 0 for a
+// synthesised dispatch that never sat in the queue (HELLO). Lets a handler
+// carrying an absolute host-side timestamp credit the sender's clock for the
+// wait instead of applying a value that went stale in the backlog.
+u32 xrr_msg_queue_wait_ms();
 
 // Thread-safe inbound message queue.
 // enqueue() is called from the GNS poll thread.
@@ -1620,7 +1643,8 @@ public:
     u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
-    void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
+    void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
+                      u32 recv_ms = 0);
 
     // Outbound helpers — called from XrrNetManager RPC methods.
     // The reliable pair returns whether GNS accepted the message. A failed
