@@ -1303,6 +1303,15 @@ void xrr_chat_toggle_input();
 
 class CActor;
 
+// Health written straight into the condition (a script's set_health_ex /
+// obj.health) stages no m_fDeltaHealth, so the last-chance clamp and the
+// falling edge below both miss it; this catches the drop against the value the
+// pipeline itself last left. Sits at the TOP of CActorCondition::UpdateCondition
+// ahead of its godmode / g_Alive early-outs, because a lethal write leaves
+// g_Alive() false and both callers (CEntityAlive::shedule_Update, CEntity::Hit)
+// run their death check the moment UpdateCondition returns.
+void xrr_wounded_on_external_health(CActor* actor);
+
 // Seam wrapped around inherited::UpdateCondition() in
 // CActorCondition::UpdateCondition — the one tick that sees applied health.
 // Runs the whole owner state machine: idempotently (dis)arms the engine's

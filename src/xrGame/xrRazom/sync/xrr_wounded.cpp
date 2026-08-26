@@ -48,6 +48,11 @@ bool s_debug   = false;   // console-armed solo gate (xrr_wounded_debug)
 // enter_wounded's slot block actually issued — see the comment there.
 bool s_weapons_blocked = false;
 
+// The health the condition pipeline last left on the local player; anything
+// lower on the next tick came from outside it. Negative = no baseline worth
+// defending — nothing recorded yet, or already past dead.
+float s_pipeline_hp = -1.f;
+
 // Every currently wounded player by session netid. Self is owned by
 // enter/exit_wounded; everyone else by xrr_wounded_observe off the PLAYER_STATE
 // stream. Drives the party-HUD marker and rescue targeting — NOT the crawl,
@@ -397,6 +402,7 @@ void xrr_wounded_on_local_actor_spawn()
     s_pick_target = 0;
     s_hud = {};
     s_weapons_blocked = false;   // fresh inventory, nothing of ours blocked in it
+    s_pipeline_hp = -1.f;        // the loaded HP is nobody's drop
     // Remote flags describe avatars of the world being replaced. No re-seed
     // needed: every other player's PLAYER_STATE refills this within a tick or
     // two of the stream resuming.
@@ -591,9 +597,42 @@ void xrr_wounded_rescue_key_up()
 
 // ── Engine-bridge seams (declared in xrr_engine_bridge.h) ────────────────────
 
+void xrr_wounded_on_external_health(CActor* actor)
+{
+    if (!actor || actor != g_actor) return;   // the LOCAL player only, never avatars
+
+    CActorCondition& cond = actor->conditions();
+    const float hp         = cond.GetHealth();
+    const float sanctioned = s_pipeline_hp;
+    s_pipeline_hp = hp;
+
+    if (sanctioned < 0.f || hp >= sanctioned || !armed()) return;
+    if (actor->AlreadyDie()) return;   // CEntity::Die writes -1 itself
+
+    if (s_wounded)
+    {
+        // The downed HP budget IS the rescue window — the reason the bleed is
+        // rate-capped and not merely scaled. An external write carries no dt to
+        // cap it against and would spend the whole budget in one tick, so the
+        // bleed clock keeps sole ownership of it.
+        cond.SetHealth(sanctioned);
+        s_pipeline_hp = sanctioned;
+        return;
+    }
+
+    if (hp > XRR_WND_ENTER_T) return;   // scripted damage, still on our feet
+
+    // Same landing the last-chance clamp gives an equivalent staged hit.
+    cond.SetHealth(XRR_WND_FLOOR_HP);
+    s_pipeline_hp = XRR_WND_FLOOR_HP;
+    enter_wounded(actor, hp > 0.f ? XRR_WCAUSE_THRESHOLD : XRR_WCAUSE_LETHAL_CLAMP);
+}
+
 void xrr_wounded_on_condition_update(CActor* actor, float prev_health, float new_health)
 {
     if (!actor || actor != g_actor) return;   // the LOCAL player only, never avatars
+
+    s_pipeline_hp = new_health;
 
     const bool arm        = armed();
     const bool clamp_live = arm && !s_wounded;
