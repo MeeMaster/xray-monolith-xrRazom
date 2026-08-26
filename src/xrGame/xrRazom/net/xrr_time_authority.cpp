@@ -93,6 +93,25 @@ bool xrr_time_advance_blocked(u32 days, u32 hours, u32 mins)
     return true;
 }
 
+void xrr_apply_clock_delta_ms(u64 delta_ms)
+{
+    if (!delta_ms || !g_pGameLevel || !ai().get_alife())
+        return;
+    game_sv_Single* sv = smart_cast<game_sv_Single*>(Level().Server->game);
+    if (!sv)
+        return;
+
+    // Same pair vanilla change_game_time performs (level_script.cpp), minus its
+    // floor to whole minutes.
+    g_pGamePersistent->Environment().ChangeGameTime(float(double(delta_ms) / 1000.0));
+    while (delta_ms)   // the alife setter takes u32 milliseconds
+    {
+        const u32 chunk = delta_ms > 0xFFFFFFFFull ? 0xFFFFFFFFu : u32(delta_ms);
+        sv->alife().time_manager().change_game_time(chunk);
+        delta_ms -= chunk;
+    }
+}
+
 void xrr_on_engine_time_advanced()
 {
     if (!xrr_is_host() || !xrr_has_active_peers())
@@ -168,10 +187,7 @@ bool xrr_time_advance_host_apply(u32 sender_conn, u16 minutes, u8 reason)
     }
     last = { reason, minutes, now };
 
-    // Same jump vanilla change_game_time performs (level_script.cpp).
-    const u32 seconds = u32(minutes) * 60;
-    g_pGamePersistent->Environment().ChangeGameTime(float(seconds));
-    sv->alife().time_manager().change_game_time(u64(seconds) * 1000);
+    xrr_apply_clock_delta_ms(u64(minutes) * 60000ull);
     Msg("[xrRazom][time] peer time advance applied +%u min (reason=%u)", minutes, reason);
 
     xrr_on_engine_time_advanced();

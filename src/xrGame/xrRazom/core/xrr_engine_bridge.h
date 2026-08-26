@@ -1371,7 +1371,9 @@ LPCSTR xrr_message_box_xml_file(LPCSTR box_template);
 // hooks below make it the chokepoint: host owns the clock, peer jumps no-op.
 
 // RAII: lets the peer's one authorized apply (handle_time_sync → Lua
-// OnTimeChanged) through the chokepoint. Save/restore, nesting-safe.
+// OnTimeChanged, which still sets the time factor) through the chokepoint. The
+// clock jump itself no longer passes here — it goes straight to
+// xrr_apply_clock_delta_ms. Save/restore, nesting-safe.
 class XrrTimeSyncApplyGuard
 {
 public:
@@ -1395,6 +1397,14 @@ void xrr_time_advance_disarm();
 
 // After the vanilla apply: host with peers broadcasts TIME_SYNC.
 void xrr_on_engine_time_advanced();
+
+// The clock jump itself, millisecond-precise: the two calls vanilla
+// change_game_time makes, without its floor to whole minutes. That floor is why
+// the peer's TIME_SYNC correction could never close a sub-minute gap — the Lua
+// binding takes days/hours/mins and has no seconds parameter at all, so every
+// residual under 60 game-seconds became change_game_time(0,0,0). Both the peer's
+// authorized apply and the host's TIME_ADVANCE_REQUEST apply go through here.
+void xrr_apply_clock_delta_ms(u64 delta_ms);
 
 // Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).

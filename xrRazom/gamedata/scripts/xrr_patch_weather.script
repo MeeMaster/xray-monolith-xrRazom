@@ -610,24 +610,17 @@ end
 -- RECEIVE HANDLERS (peer-side, called by C++ dispatch)
 -- ============================================================
 
+-- The clock jump itself is already applied when this runs: C++ (handle_time_sync)
+-- does it in milliseconds, because level.change_game_time takes only
+-- days/hours/mins and silently drops every correction under a game-minute.
 function OnTimeChanged(delta_sec, host_tf)
     if not level.present() then return end
-    if delta_sec and delta_sec > 0 then
-        local days  = math.floor(delta_sec / 86400)
-        local rem   = delta_sec - days * 86400
-        local hours = math.floor(rem / 3600)
-        local mins  = math.floor((rem - hours * 3600) / 60)
-        -- Flag the peer as sleeping across the clock jump so the condition tick
-        -- that consumes it drains at the SLEEP rate (drain-rate fix above).
-        -- No-op for non-sleep syncs (hold false).
-        if _xrr_psleep_hold and db.actor then
-            db.actor:give_info_portion("actor_is_sleeping")
-        end
-        level.change_game_time(days, hours, mins)
-        if _xrr_psleep_hold then
-            _xrr_psleep_jump_done = true
-            _xrr_psleep_release_check()
-        end
+    -- The jump is what the sleep-drain hold waits for: release_check re-asserts
+    -- actor_is_sleeping so the condition tick that consumes it drains at the
+    -- SLEEP rate (drain-rate fix above). No-op for non-sleep syncs (hold false).
+    if delta_sec and delta_sec > 0 and _xrr_psleep_hold then
+        _xrr_psleep_jump_done = true
+        _xrr_psleep_release_check()
     end
     if host_tf then
         level.set_time_factor(host_tf)

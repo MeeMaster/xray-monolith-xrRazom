@@ -363,10 +363,21 @@ static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
 // GNS poll thread may call it from enqueue().
 static bool is_join_flow_candidate(u8 type_byte);
 
+// Arrival stamp of the message dispatch_one is currently running. Set once per
+// dispatch on the main thread; read by handlers through xrr_msg_queue_wait_ms().
+static u32 s_cur_recv_ms = 0;
+
+u32 xrr_msg_queue_wait_ms()
+{
+    if (!s_cur_recv_ms) return 0;
+    return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
+}
+
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size)
 {
     XrrRawMessage msg;
     msg.sender = sender;
+    msg.recv_ms = GetTickCount();
     msg.data.assign(static_cast<const u8*>(data),
                     static_cast<const u8*>(data) + size);
     std::lock_guard<std::mutex> lk(m_mutex);
@@ -1054,7 +1065,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     {
         auto& msg = local.front();
         if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
-            dispatch_one(L, msg.sender, msg.data);
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         else
         {
             if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
@@ -1238,7 +1249,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (msg.data[0] != PS_TYPE) continue;
         auto it = last_ps.find(msg.sender);
         if (it != last_ps.end() && it->second != i) continue;
-        dispatch_one(L, msg.sender, msg.data);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         msg.data.clear();
     }
 
@@ -1254,7 +1265,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         auto& msg = msgs[i];
         if (msg.data.empty()) continue;
         if (msg.data[0] != JPC_TYPE) continue;
-        dispatch_one(L, msg.sender, msg.data);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         msg.data.clear();
     }
 
@@ -1275,9 +1286,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         // Taken out of the container before dispatching, and size() re-read every
         // iteration: a handler may reach flush() or purge_type().
         const HSteamNetConnection sender = m_deferred[def_done].sender;
+        const u32 recv_ms = m_deferred[def_done].recv_ms;
         payload.clear();
         payload.swap(m_deferred[def_done].data);
-        dispatch_one(L, sender, payload);
+        dispatch_one(L, sender, payload, recv_ms);
     }
 
     if (!did_defer)
@@ -1303,7 +1315,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 break;
             }
 
-            dispatch_one(L, msg.sender, msg.data);
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
         }
     }
     else
@@ -1350,9 +1362,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
-                                    const xr_vector<u8>& raw)
+                                    const xr_vector<u8>& raw, u32 recv_ms)
 {
     if (raw.empty()) return;
+    s_cur_recv_ms = recv_ms;
     const u8 type_byte = raw[0];
     XrrReader rd(raw.data() + 1, raw.size() - 1);
     dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);

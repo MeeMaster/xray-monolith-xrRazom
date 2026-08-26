@@ -269,11 +269,30 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
         bool  is_join       = (rd.end - rd.p >= 1) ? (rd.r_u8() != 0) : false;
         u64   local_time_ms = ai().get_alife()
             ? ai().alife().time_manager().game_time() : 0;
-        s64 delta_sec = static_cast<s64>(host_time_ms - local_time_ms) / 1000;
-        lua_pushnumber(L, static_cast<lua_Number>(delta_sec));
+
+        // host_time_ms was stamped when the host wrote the message, but both
+        // clocks kept running while it sat in the inbound queue — seconds of it
+        // during a join bulk. Comparing a stale host stamp against a live local
+        // clock under-reads the gap by exactly the host's advance over that
+        // wait, and the peer settles that far behind for good. Transit is not
+        // measured, so the estimate errs low: the peer can end up slightly
+        // behind, never ahead of, the host.
+        const u32 queue_wait_ms = xrr_msg_queue_wait_ms();
+        const u64 host_now_ms   = host_time_ms +
+            static_cast<u64>(double(host_tf) * double(queue_wait_ms));
+
+        const s64 delta_ms = static_cast<s64>(host_now_ms) - static_cast<s64>(local_time_ms);
+        if (delta_ms > 0)
+            xrr_apply_clock_delta_ms(static_cast<u64>(delta_ms));
+        Msg("[xrRazom][time] TIME_SYNC %+.3f game-sec (queue wait %u ms, tf=%.1f, join=%d)",
+            double(delta_ms) / 1000.0, queue_wait_ms, host_tf, int(is_join));
+
+        // Lua no longer performs the jump — level.change_game_time cannot carry
+        // seconds. It still owns the sleep-drain latches and the time factor.
+        lua_pushnumber(L, static_cast<lua_Number>(delta_ms) / 1000.0);
         lua_pushnumber(L, host_tf);
         {
-            XrrTimeSyncApplyGuard guard;  // lets OnTimeChanged's jump pass the chokepoint
+            XrrTimeSyncApplyGuard guard;  // lets OnTimeChanged's set_time_factor pass the chokepoint
             xrr_lua_call_safe(L, "OnTimeChanged", 2);
         }
 

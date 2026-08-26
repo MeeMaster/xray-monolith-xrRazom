@@ -1613,7 +1613,15 @@ struct XrrRawMessage
 {
     HSteamNetConnection     sender;
     xr_vector<u8>           data;
+    u32                     recv_ms = 0;    // GetTickCount() at enqueue (poll thread)
 };
+
+// Real milliseconds the message currently being dispatched spent waiting in the
+// inbound queue. Main-thread only, meaningful inside a handler; 0 for a
+// synthesised dispatch that never sat in the queue (HELLO). Lets a handler
+// carrying an absolute host-side timestamp credit the sender's clock for the
+// wait instead of applying a value that went stale in the backlog.
+u32 xrr_msg_queue_wait_ms();
 
 // Thread-safe inbound message queue.
 // enqueue() is called from the GNS poll thread.
@@ -1635,7 +1643,8 @@ public:
     u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
     // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
-    void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw);
+    void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
+                      u32 recv_ms = 0);
 
     // Outbound helpers — called from XrrNetManager RPC methods.
     // The reliable pair returns whether GNS accepted the message. A failed
