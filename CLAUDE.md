@@ -20,7 +20,7 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 **Simplicity first.** Minimum code that solves the problem, nothing speculative — no unrequested features, no abstractions for single-use code, no "flexibility" nobody asked for, no error handling for impossible cases. If 200 lines could be 50, rewrite it. This is *align with vanilla*, turned on your own code.
 
-**Subagents:** review inline by default; spawn only when the user asks. When spawning, always pass an explicit cheaper `model:` (sonnet for fan-out) — never Fable.
+**Subagents:** allowed — review is an especially good use. Always pass an explicit `model:`: sonnet for bulk, search, and mechanical work; opus for tasks that require real thinking — never Fable. If a fan-out is going to need a big number of agents, warn the user before starting.
 
 ---
 
