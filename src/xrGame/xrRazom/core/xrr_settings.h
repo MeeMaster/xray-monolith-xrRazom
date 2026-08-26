@@ -1,6 +1,6 @@
 #pragma once
 
-// xrRazom configuration — the engine-owned store for the 17 player-facing
+// xrRazom configuration — the engine-owned store for the 18 player-facing
 // options (docs/plans/xrr_settings_migration_from_mcm.md).
 //
 // Every value is a console variable registered in console_commands.cpp. The
@@ -30,6 +30,7 @@ enum XrrSettingsFlag : u32
     XRR_SET_SHOW_NET_HEALTH      = 1u << 8,   // xrr_show_net_health
     XRR_SET_CHAT_ENABLE          = 1u << 9,   // xrr_chat_enable
     XRR_SET_CHAT_SOUND           = 1u << 10,  // xrr_chat_sound
+    XRR_SET_PARTY_FAST_TRAVEL    = 1u << 11,  // xrr_party_fast_travel
 };
 
 extern Flags32  g_xrr_flags;

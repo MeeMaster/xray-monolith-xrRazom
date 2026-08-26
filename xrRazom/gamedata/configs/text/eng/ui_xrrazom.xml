@@ -228,6 +228,12 @@
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Teammates within this distance of you (when you trigger a teleport) are teleported too. 0 = everyone on your level. Uses your setting as the initiator.</text>
 	</string>
+	<string id="ui_mm_xrrazom_xrr_session_party_fast_travel">
+		<text>Require whole party for fast travel</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_party_fast_travel_desc">
+		<text>Fast travel requires every player within the gather radius below. The host's value applies to the whole session.</text>
+	</string>
 	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
 		<text>Party gather radius (m)</text>
 	</string>

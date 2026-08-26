@@ -7,21 +7,35 @@
   its own tighter radius and tip; everything else takes the session setting.
 ]]
 
--- Session-consistent radius: a connected peer reads the value the host pushed
+-- Session-consistent rules: a connected peer reads the values the host pushed
 -- through the options/ authority overlay (xrr_travel_settings_authority);
 -- host and solo read the local console variable.
-local OVERLAY_KEY = "options/xrrazom/xrr_session/gather_radius"
+local OVERLAY_PREFIX = "options/xrrazom/xrr_session/"
 
--- Also the options page's curr functor, which renders from the main menu —
+-- The manager when the host has pushed `key`, else nil — solo play and an older
+-- host both fall back to the local console variable.
+local function overlay(key)
+    if not (XrrIsConnected and XrrIsConnected()) then return nil end
+    local net = XrrNet()
+    return (net and net:McmOverlayTag(key) >= 0) and net or nil
+end
+
+-- Also the options page's curr functors, which render from the main menu —
 -- where xrr_core may not have loaded its predicates yet.
 function gather_radius()
-    if XrrIsConnected and XrrIsConnected() then
-        local net = XrrNet()
-        if net and net:McmOverlayTag(OVERLAY_KEY) >= 0 then
-            return net:McmOverlayNumber(OVERLAY_KEY)
-        end
-    end
+    local key = OVERLAY_PREFIX .. "gather_radius"
+    local net = overlay(key)
+    if net then return net:McmOverlayNumber(key) end
     return tonumber(get_console_cmd(0, "xrr_gather_radius")) or 10
+end
+
+-- Governs the fast-travel / backpack-travel gate only; book time-skips and
+-- sleep keep theirs unconditionally.
+function party_fast_travel()
+    local key = OVERLAY_PREFIX .. "party_fast_travel"
+    local net = overlay(key)
+    if net then return net:McmOverlayBool(key) end
+    return get_console_cmd(1, "xrr_party_fast_travel") and true or false
 end
 
 -- True = blocked (tip shown). Works on both roles: each machine measures its

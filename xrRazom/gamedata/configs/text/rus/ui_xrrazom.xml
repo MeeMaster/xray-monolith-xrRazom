@@ -227,6 +227,12 @@
 	<string id="ui_mm_xrrazom_xrr_session_teleport_radius_desc">
 		<text>Напарники в пределах этого расстояния от вас (когда вы запускаете телепорт) телепортируются вместе с вами. 0 = все на вашей локации. Учитывается настройка инициатора.</text>
 	</string>
+	<string id="ui_mm_xrrazom_xrr_session_party_fast_travel">
+		<text>Требовать весь отряд для быстрого перемещения</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_party_fast_travel_desc">
+		<text>Быстрое перемещение требует, чтобы все игроки были в пределах радиуса сбора (ниже). Значение хоста действует на всю сессию.</text>
+	</string>
 	<string id="ui_mm_xrrazom_xrr_session_gather_radius">
 		<text>Радиус сбора отряда (м)</text>
 	</string>
