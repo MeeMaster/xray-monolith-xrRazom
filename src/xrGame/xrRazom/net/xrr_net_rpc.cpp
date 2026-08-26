@@ -92,7 +92,6 @@ static const char* xrr_msg_type_name(u8 t)
     case XrrMsgType::JOIN_TASK_BULK:        return "JOIN_TASK_B";
     case XrrMsgType::JOIN_MAP_SPOTS:        return "JOIN_MAP_SP";
     case XrrMsgType::JOIN_DIFFICULTY:       return "JOIN_DIFF";
-    case XrrMsgType::JOIN_ENTITIES_BULK:    return "JOIN_ENT_B";
     case XrrMsgType::JOIN_ACTOR_PSTOR:      return "JOIN_PSTOR";
     case XrrMsgType::JOIN_INFO_PORTIONS:    return "JOIN_INFOP";
     case XrrMsgType::INFO_PORTION_DISABLE:  return "INFOP_DIS";

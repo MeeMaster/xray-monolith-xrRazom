@@ -99,21 +99,6 @@ public:
     // Defer end_session() to the next update() tick. See m_pending_session_reset.
     void request_session_reset() { m_pending_session_reset.store(true); }
 
-    // ── Pending death-drop tracking (host-side) ──────────────────────────────
-    // When an NPC dies on host with an item in the active slot, CStalkerActionDead
-    // takes up to ~500 ms (death-grip burst) to actually drop the weapon via
-    // SetDropManual → DropItem → CInventoryOwner::OnItemDrop. We mark the NPC
-    // pending at eDeath and drain on:
-    //   1. OnItemDrop hook firing for a pending dead NPC (canonical signal), or
-    //   2. 1.5 s deadline fallback (covers instant-kills / planner-stuck NPCs).
-    // On drain, fires xrr_finalize_corpse (Lua create_release_item +
-    // actor_on_loot_money + C++ xrr_schedule_corpse_broadcast). Empty-handed
-    // NPCs are never marked pending — caller takes the immediate-finalize path.
-    void mark_pending_death_drop(u16 npc_id);
-    bool is_pending_death_drop(u16 npc_id) const;
-    void clear_pending_death_drop(u16 npc_id);
-    void tick_pending_death_drops();
-
     // Lua API — RPC outbound
     void send_peer_anim(pcstr motion, u8 flags, float duration, pcstr sound, pcstr item_section);
     void rpc_peer_anim(pcstr motion, float duration, pcstr sound);
@@ -1193,11 +1178,6 @@ private:
     // Tearing down inline would leave the rest of the current dispatch batch
     // running against half-torn state.
     std::atomic<bool>  m_pending_session_reset{ false };
-
-    // Host: NPCs marked pending death-drop, keyed by local id with absolute
-    // deadline_ms (Device.dwTimeGlobal + 1500 ms). See mark_pending_death_drop.
-    // Drained from update() via xrr_tick_pending_death_drops.
-    std::unordered_map<u16, u32> m_pending_death_drop;
 
     // Steam-overlay-triggered join (cold-start +connect or in-game "Join Game"
     // click). Set from cold-start parse OR from on_join_requested (Steam callback
