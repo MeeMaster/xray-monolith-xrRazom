@@ -213,6 +213,51 @@ end
 -- failure (same postmortem); don't re-add it without new evidence.
 _G.XrrAvatarAwareCall = call_with_proxy_isstalker
 
+-- Run `fn` with player identity pointed at `avatar`: db.actor and _G.AC_ID
+-- answer as the avatar, and the composed class swap makes IsStalker admit it as
+-- it admits the real actor. Saving the CURRENT values is what makes nesting safe.
+-- No pcall here: call_with_proxy_isstalker already pcalls and hands back
+-- (ok, result); a second layer would bind that `ok` as the result, turning a
+-- handler error into a deliberate-looking return.
+local function call_with_player_identity(avatar, fn, ...)
+    local saved_actor, saved_ac_id = db.actor, _G.AC_ID
+    db.actor, _G.AC_ID = avatar, avatar:id()
+    local ok, result = call_with_proxy_isstalker(fn, ...)
+    db.actor, _G.AC_ID = saved_actor, saved_ac_id
+    if not ok then error(result) end
+    return result
+end
+_G.XrrPlayerIdentityCall = call_with_player_identity
+
+-- Mod code in npc_/monster_on_before_hit identifies "the player" as
+-- shit.draftsman:id() == AC_ID (or db.actor:id()). A peer's hit reaches the host
+-- dispatch with draftsman = that peer's avatar, so every such gate misjudges it —
+-- most mods skip their player logic, two zero the damage. Run the dispatch under
+-- the acting peer's identity instead. The engine re-resolves these functors per
+-- hit, so replacing the global intercepts completely; the return must pass
+-- through verbatim, since luabind reads it as a bool and DISCARDS the hit on
+-- false. draftsman stays the avatar, so a handler applying player-personal
+-- effects can still opt out on its own.
+local function patch_before_hit_identity_swap()
+    local function wrap(name)
+        local orig = _G[name]
+        if type(orig) ~= "function" then
+            log("[xrRazom][common] INSTALL FAILED: _G." .. name .. " missing")
+            return
+        end
+        _G[name] = function(victim, shit, bone_id)
+            local drafts = shit and shit.draftsman
+            if drafts and XrrPlayers():IsPlayerDummy(drafts:id()) then
+                return call_with_player_identity(drafts, orig, victim, shit, bone_id)
+            end
+            return orig(victim, shit, bone_id)
+        end
+    end
+    wrap("CAI_Stalker__BeforeHitCallback")
+    wrap("CBaseMonster__BeforeHitCallback")
+    log("[xrRazom][common] before-hit dispatch: peer hits judged as player hits")
+end
+
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
         log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
@@ -965,6 +1010,7 @@ function apply()
     patch_news_sound_broadcast()
     patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
+    patch_before_hit_identity_swap()
     patch_motivator_death_dispatch()
     patch_game_relations_avatar_killer()
     patch_game_statistics_avatar_killer()
