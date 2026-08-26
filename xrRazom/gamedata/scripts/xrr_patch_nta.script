@@ -1,0 +1,112 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: New Tasks - iTheon (GAMMA quest mod) — party-aware task triggers.
+
+  The mod's task stage machines run inside task_status_functor, which is
+  host-authoritative in co-op, and gate every "player reached X" transition
+  on db.actor — the HOST's actor — so a peer standing at the trigger point
+  advances nothing. Substitute nearest-of-{host actor, alive peer avatars}:
+  the mod's shared range helpers cover most tasks wholesale; House of Horrors
+  inlines its checks and gets its own functor overlay.
+
+  No-ops when the mod is absent (this file deploys to vanilla installs too).
+]]
+
+local _applied = false
+
+-- Live handle to tasks_house_of_horrors' file-local state (the three spawned
+-- ids). save_state stores the table itself into its mdata slot, so calling it
+-- with a scratch table hands back the reference — writes through it are the
+-- module's own state. Fetched per use: load_state swaps the table on save load.
+local function hoh_state()
+    local t = {}
+    tasks_house_of_horrors.save_state(t)
+    return t.house_of_horrors_task_data
+end
+
+-- nta_utils.actor_in_range / entity_in_range back most of the mod's task
+-- triggers (living fire, mystery of the swamps, dead night, skyfall, urgent
+-- orders). Party-aware while hosting; solo and peer fall through to vanilla.
+local function install_party_range_helpers()
+    local orig_air = nta_utils.actor_in_range
+    if type(orig_air) == "function" then
+        nta_utils.actor_in_range = function(vec, dist)
+            if not XrrIsHosted() then return orig_air(vec, dist) end
+            return xrr_patch_common.nearest_player_dist_sqr(vec) < dist * dist
+        end
+    else
+        log("[xrRazom] NTA: nta_utils.actor_in_range missing — wrap skipped")
+    end
+
+    local orig_eir = nta_utils.entity_in_range
+    if type(orig_eir) == "function" then
+        nta_utils.entity_in_range = function(id, dist, vec)
+            -- An explicit vec is not an actor check — original semantics.
+            if vec or not XrrIsHosted() then return orig_eir(id, dist, vec) end
+            local se_obj = alife_object(id)
+            if not se_obj then return false end
+            local npc = se_obj.commander_id and alife_object(se_obj:commander_id()) or se_obj
+            return xrr_patch_common.nearest_player_dist_sqr(npc.position) < dist * dist
+        end
+    else
+        log("[xrRazom] NTA: nta_utils.entity_in_range missing — wrap skipped")
+    end
+end
+
+-- House of Horrors: both proximity transitions (house approach at night,
+-- hanged-man poof) are inlined over db.actor, so the helper override can't
+-- reach them. Overlay after the original: if vanilla advanced or reverted the
+-- stage this tick nothing more is needed; otherwise re-run the transitions
+-- with party proximity. Reaching stage 1 unchanged means the night/level
+-- revert just passed, so only distance is re-checked there.
+local function install_house_of_horrors()
+    local hoh = tasks_house_of_horrors
+    local configs = house_of_horrors_configs
+    local fname = "house_of_horrors_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (hoh and configs and type(orig) == "function") then
+        log("[xrRazom] NTA: house_of_horrors functor missing — overlay skipped")
+        return
+    end
+
+    task_status_functor[fname] = function(tsk, task_id)
+        local pre = tsk and tsk.stage
+        orig(tsk, task_id)
+        if not (XrrIsHosted() and tsk and db.actor) then return end
+        if tsk.stage ~= pre then return end
+
+        local near_sqr = xrr_patch_common.nearest_player_dist_sqr
+        if tsk.stage == 0 then
+            if nta_utils.actor_on_level(nta_utils.levels.swamp)
+                and nta_utils.is_dark_night()
+                and near_sqr(configs.house_location.vector) < 25 * 25 then
+                printf("[xrRazom][nta] house_of_horrors: party trigger, stage 0 -> 1")
+                hoh.play_whispers()
+                hoh_state().hanged_man_id = nta_utils.spawn_helper(configs.hanged_man_location)
+                tsk.stage = 1
+            end
+        elseif tsk.stage == 1 then
+            if near_sqr(configs.hanged_man_location.vector) < 3 * 3 then
+                printf("[xrRazom][nta] house_of_horrors: party trigger, stage 1 -> 2")
+                local st = hoh_state()
+                hoh.explode_hanged_man()
+                hoh.play_screams()
+                st.board_id = nta_utils.spawn_helper(configs.board_location)
+                st.zombie_id = nta_utils.spawn_helper(configs.zombie_location)
+                nta_utils.spawn_helper(configs.dog_location)
+                tsk.stage = 2
+            end
+        end
+    end
+end
+
+function on_game_start()
+    if _applied then return end
+    if not nta_utils then return end   -- mod not installed
+    _applied = true
+    install_party_range_helpers()
+    install_house_of_horrors()
+    log("[xrRazom] NTA (New Tasks - iTheon): party-aware range helpers + House of Horrors overlay installed")
+end
