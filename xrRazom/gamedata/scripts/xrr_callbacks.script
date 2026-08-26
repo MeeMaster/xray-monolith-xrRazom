@@ -92,11 +92,8 @@ local function physic_object_on_use(obj, who)
 end
 
 -- Peer corpse-open contents request — the corpse half of the box arm above.
--- ui_inventory opens a corpse from npc_on_use (start("loot", obj)), so by the
--- time ActorUse reaches CUIGameSP::StartCarBody that UI is the top input
--- receiver and the engine hook returns at its TopInputReceiver guard. Both
--- use_callback branches end in npc_on_use, so re-opens of an already-generated
--- corpse solicit too. Mutant corpses have their own channel (MUTANT_LOOT).
+-- ui_inventory opens a corpse from npc_on_use, so the loot UI is already up by
+-- the time StartCarBody runs and its engine-side hook returns at the top.
 local function npc_on_use(obj, who)
     if not XrrIsConnected() then return end
     if who and who:id() == AC_ID and IsStalker(obj) and not obj:alive() then

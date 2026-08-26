@@ -413,9 +413,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
             // supplies + the random loadout), so the only items present are the snapshot's.
             // Stripping them here is exactly what produced the weaponless-mirror bug.
 
-            // Equip the host's drawn weapon: ensure_weapon ACTIVATES the matching item
-            // already in the inventory (the snapshot's) and never spawns one for an NPC
-            // mirror — it waits for the host's inventory snapshot instead.
+            // Equip the host's drawn weapon: ensure_weapon ACTIVATES the matching
+            // item already in the inventory, and never spawns one for an NPC mirror.
             if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 

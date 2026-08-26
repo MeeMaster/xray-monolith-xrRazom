@@ -181,15 +181,14 @@ public:
     // the host's reload edge so the mirror enters each burst as full as the host.
     // CInventoryOwner: shared by stalker mirrors/proxies AND actor-class avatars.
     void refill_weapon(CInventoryOwner* st, bool force = false);
-    // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot` using an
-    // item ALREADY in the NPC's inventory, placed there by the NPC-inventory
-    // snapshot. Never destroys the previous
-    // weapon — switching is a slot change, like a real NPC. slot 0 = holster.
-    // item_id (stage 5c): the OWNER's id for the item to activate, 0xFFFF/0 =
-    // unknown → section binding as before. PLAYER_EQUIPPED carries it now; the
-    // NPC channels (WEAPON_CHANGE, the join drain) do not and keep the old
-    // behaviour. It matters because a 5b avatar mirror holds a real inventory,
-    // where two items of one section is ordinary.
+    // Vanilla-aligned weapon equip: makes `section` the active weapon in `slot`
+    // using an item ALREADY in the NPC's inventory, placed there by the
+    // NPC-inventory snapshot. Never destroys the previous weapon — switching is a
+    // slot change, like a real NPC. slot 0 = holster.
+    // item_id: the OWNER's id for the item to activate, 0xFFFF/0 = unknown →
+    // bind by section instead. Only PLAYER_EQUIPPED carries it, and it matters
+    // there because an avatar mirror holds a real inventory, where two items of
+    // one section is ordinary.
     void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0,
                        u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
@@ -356,16 +355,11 @@ private:
     // make it the active item in its slot. Returns false if it isn't present yet (caller
     // waits for the host's inventory snapshot). No spawning, no destroying.
     bool reconcile_active_weapon(u16 client_id);
-    // Avatar-only mint of the peer's own bolt, a machine-local prop that rides no
-    // channel. Refuses for an NPC mirror — the host names every weapon it holds —
-    // and says so in the log.
     void spawn_weapon_entity(u16 client_id);
     // True when the desired weapon is ALREADY in this owner's inventory, i.e. the
-    // arm is waiting on activation (several ticks) rather than on the item. Gates
-    // the mint for EVERY mirror class (Wave 6 stage 3 — renamed from
-    // avatar_already_holds_desired): a mint while the item is held is a literal
-    // duplicate. Id-keyed via find_desired_item (bound item_id first, section
-    // only to bind/re-bind).
+    // arm is waiting on activation (several ticks) rather than on the item — a
+    // mint while the item is held is a literal duplicate. Id-keyed via
+    // find_desired_item (bound item_id first, section only to bind/re-bind).
     bool owner_already_holds_desired(u16 client_id) const;
     // Queue/refresh a pending arm for this client (collapses duplicates).
     void queue_arm(u16 client_id);

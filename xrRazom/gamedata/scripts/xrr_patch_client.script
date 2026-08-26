@@ -594,22 +594,18 @@ function apply()
         if key == DIK_keys["DIK_LMENU"] then xrr_dis_key_flag = false end
     end)
 
-    -- Death / loot: host spawns corpse contents. create_release_item itself stays
-    -- live so the mod wrapper chain fires at the peer's first open (and the body
-    -- closes the local death_dropped gate at vanilla timing); the leaves below
-    -- are what make the vanilla body inert.
+    -- Death / loot: host spawns corpse contents. create_release_item stays live
+    -- for the mod wrapper chain; the leaves below make the vanilla body inert.
     death_manager.create_item            = NOP
     death_manager.try_spawn_ammo         = NOP
     death_manager.spawn_cosmetics        = NOP
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
-    -- The lootable money item is minted host-side and arrives like any spawned
-    -- item; converting locally would mint divergent money and zero the peer's
-    -- copy of corpse:money().
+    -- The money item is minted host-side and arrives like any spawned item;
+    -- converting here would mint divergent money and zero the peer's copy.
     item_money.actor_on_loot_money       = NOP
-    -- The story-id spawn branch evaluates a condlist, and condlist side effects
-    -- (%+info%) replicate — so keep the table empty and the branch never runs.
-    -- init_drop_settings refills it at every actor spawn, after this patch.
+    -- The story-id branch evaluates a condlist, and %+info% side effects
+    -- replicate. init_drop_settings refills the table at every actor spawn.
     death_manager.item_by_story_id       = {}
     local _xrr_orig_init_drop_settings   = death_manager.init_drop_settings
     death_manager.init_drop_settings = function(...)

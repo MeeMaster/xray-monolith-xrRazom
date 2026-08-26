@@ -201,12 +201,8 @@ _G.alife_release = function(se_obj, msg)
         -- Items / props: raw alife():release() frees the CSE and its id synchronously while the
         -- client CObject is still only *queued* for async destroy. The orphan's later net_Destroy
         -- walks a model-pool entry whose name shared_str is already gone → hard CTD in
-        -- CModelPool::DeleteInternal. Loot generation releases with a player standing right at
-        -- the corpse, and the peer's snapshot reconcile can be destroying the same items, so the
-        -- window gets hit. xrr_release_entity sends GE_DESTROY: the engine detaches from the
-        -- parent (GE_OWNERSHIP_REJECT) and destroys CSE + CObject together, falling back to
-        -- release() when the entity is already offline.
-        -- Session-gated so solo keeps vanilla's synchronous timing byte-for-byte.
+        -- CModelPool::DeleteInternal. xrr_release_entity sends GE_DESTROY instead, destroying
+        -- CSE + CObject together. Session-gated so solo keeps vanilla's timing byte-for-byte.
         if XrrIsHosted() or XrrIsConnected() then
             xrr_release_entity(se_obj.id)
         else

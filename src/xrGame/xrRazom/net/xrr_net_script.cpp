@@ -909,11 +909,9 @@ static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
 
 // Peer → host: solicit authoritative container contents on open. Anomaly's
-// ui_inventory opens both kinds from a script callback — boxes from
-// physic_object_on_use_callback, corpses from npc_on_use — and the resulting UI
-// trips the TopInputReceiver guard at the top of CUIGameSP::StartCarBody, where
-// the engine-side hook lives. So the Lua open seams call in here. The engine
-// hook still fires when no loot UI opens; the request TTL absorbs the overlap.
+// ui_inventory opens boxes and corpses from script callbacks, and that UI trips
+// the TopInputReceiver guard in CUIGameSP::StartCarBody where the engine-side
+// hook lives — so the Lua open seams call in here instead.
 static void lua_world_request_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_request_container_open(id, kind == 1); }
 

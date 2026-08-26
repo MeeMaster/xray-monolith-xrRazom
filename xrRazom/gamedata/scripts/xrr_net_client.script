@@ -1069,13 +1069,10 @@ function on_container_ui_refresh(partner_id)
     end
 end
 
--- The generation trigger for a peer's first open of a corpse (and for stale
--- save-game corpses): runs the world half of vanilla's use_callback corpse
--- branch on the host — loot generation plus the money conversion, which is what
--- mints the lootable money item. Called from C++ handle_container_open when
--- kind==1. Idempotent: create_release_item early-returns on death_dropped and
--- actor_on_loot_money zeroes corpse money. The call goes through the module
--- field so mod wrappers on create_release_item still fire.
+-- Runs the world half of vanilla's use_callback corpse branch on the host: the
+-- generation trigger for a peer's first open, and for stale save-game corpses.
+-- Both halves are idempotent, and go through the module field so mod wrappers
+-- on create_release_item still fire.
 function xrr_ensure_corpse_loot(npc_id)
     local npc = level.object_by_id(npc_id)
     if not npc then return end

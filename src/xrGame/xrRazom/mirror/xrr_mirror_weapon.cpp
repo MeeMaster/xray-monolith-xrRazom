@@ -185,10 +185,9 @@ static bool mirror_is_avatar(u16 client_id)
                                   : mgr->is_player_dummy_local(client_id));
 }
 
-// Avatar-only mint of a machine-local prop (the bolt — see below). NPC mirrors
-// are never minted into: every weapon they hold is a host entity that arrives on
-// a host channel, so inventing one here would put a second, id-divergent copy in
-// an inventory the host reconciles against. Refusal is logged, not silent.
+// Mints the peer's own bolt for an avatar — a machine-local prop that rides no
+// channel and claims no host identity. Refuses for an NPC mirror, which always
+// has a host correction inbound.
 void MirrorRegistry::spawn_weapon_entity(u16 client_id)
 {
     auto wit = m_weapons.find(client_id);
@@ -247,15 +246,8 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
         return;
     }
 
-    // NPC mirror: refuse. The host names every weapon an NPC holds — a full-list
-    // inventory snapshot scheduled for each CAI_Stalker at net_Spawn, the drawn
-    // section via WEAPON_CHANGE, and any runtime-minted item via the creation
-    // seam — so a correction is always inbound and there is nothing here to
-    // invent. A mint would claim an identity the host never issued: it lands in
-    // the mirror's active slot, where the Npc reconcile may not release it (ruck
-    // ids only, to keep a live NPC's item cache intact), so it outlives every
-    // correction and only a Corpse-kind sweep can remove it. Empty hands until
-    // the snapshot lands are cosmetic and self-correcting; a duplicate is not.
+    // A mint would land in the mirror's active slot, which the Npc reconcile may
+    // not release (ruck ids only), so it would outlive every host correction.
     Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — waiting for "
         "the host's inventory snapshot; empty-handed until it lands",
         client_id, section.c_str());
@@ -409,11 +401,8 @@ void MirrorRegistry::drain_pending_slot_activations()
             // frame) — minting then would hand the owner a second copy.
             const bool held = owner_already_holds_desired(e.client_id);
 
-            // Only an avatar mints eagerly, and only its bolt: its gear and its
-            // inventory snapshot both arrive asynchronously, so wait for those
-            // first. An NPC mirror never mints, so entering here early would only
-            // log a refusal while the host's snapshot is still legitimately in
-            // flight — it waits instead, and reports at the deadline below.
+            // Only avatars mint, and only once their gear is known to be absent.
+            // An NPC mirror waits here and reports at the deadline instead.
             XrrNetManager* mgr = XrrNetManager::get();
             const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
                                       || xrr_avatar_gear_pending(e.client_id)
@@ -429,8 +418,7 @@ void MirrorRegistry::drain_pending_slot_activations()
             {
                 if (!e.spawned && !held)
                 {
-                    // Expected to arrive by now and did not: mint the avatar bolt,
-                    // or — for an NPC — log the refusal and let the arm time out.
+                    // Nothing arrived by the deadline — mint, or log the refusal.
                     spawn_weapon_entity(e.client_id);
                     e.spawned     = true;
                     e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
