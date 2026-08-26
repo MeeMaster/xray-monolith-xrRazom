@@ -3,12 +3,13 @@ description: Extract every error/warning block from the Anomaly log with line nu
 ---
 
 Run the following in one Bash call against the **host** install's
-`appdata/logs/xray_riabk.log` (use the `.bkp` sibling when the user mentions
-"previous run"). The host root is `$HostRoot` — check `build.local.ps1` in the
-repo root for a per-machine override before using the default below:
+`appdata/logs/xray_<windows user>.log` (use the `.bkp` sibling when the user
+mentions "previous run"). The host root is the `Root` of the `host` row in
+`$XrrDeployTargets` — check `build.local.ps1` in the repo root before trusting
+the default below:
 
 ```bash
-LOG="D:/Games/Anomaly xrRazom/appdata/logs/xray_riabk.log"
+LOG="D:/Games/Anomaly xrRazom Host/appdata/logs/xray_riabkov.log"
 grep -nE '^\! \[LUA\]|^\! \[SCRIPT ERROR\]|^\! \[ERROR\]|^!FATAL|^FATAL ERROR|BusyHandsDebug|SCRIPT RUNTIME ERROR|^!WARNING|^!ERROR|Failed to load script|attempt to (call|index|concatenate|perform)' "$LOG"
 ```
 

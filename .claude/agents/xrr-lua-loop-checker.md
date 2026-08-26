@@ -25,7 +25,7 @@ Engine-side entries also count as C++→Lua surfaces:
 
 - `RegisterScriptCallback(...)` registrations (see `xrr_callbacks.script`) — called by the Anomaly engine, not the RPC layer.
 - Closures registered via `CreateTimeEvent` / time-event helpers from within a C++-triggered handler — indirectly C++-reachable; check their bodies too, especially per-tick ones.
-- `_G.Name = fn` exports anywhere in `xrr_*.script` (project convention: `lua_g_reexport_convention`).
+- `_G.Name = fn` exports anywhere in `xrr_*.script` (project convention — CLAUDE.md "Cross-script globals").
 
 ## Loop classification
 

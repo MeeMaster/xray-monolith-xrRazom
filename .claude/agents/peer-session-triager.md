@@ -51,7 +51,7 @@ Lua error in `on_task_update` (xray_12-34-58.log:510). Peer handler crashed; hos
 is unaware and kept broadcasting.
 
 ### Root cause candidate
-<your best guess, tied to a known weak point from weak_points.md if applicable>
+<your best guess at the mechanism>
 
 ### Suggested next steps
 - Inspect `xrr_net_client.script:on_task_update` (xrRazom/gamedata/scripts/...)
