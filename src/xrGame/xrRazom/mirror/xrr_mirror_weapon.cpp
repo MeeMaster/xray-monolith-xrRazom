@@ -4,8 +4,6 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_item_snapshot.h"   // XrrItemSnapshot (baked fallback spawn)
-#include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_possession.h"      // xrr_avatar_gear_pending
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
@@ -29,13 +27,9 @@
 
 // Pending-arm deadline. The drain re-tries reconcile_active_weapon each tick while the
 // desired weapon appears in the NPC's inventory — snapshot landing plus the weapon CObject
-// coming online, several ticks on a dense join wave. Only past this deadline (with no
-// snapshot coming) do we fallback-spawn.
+// coming online, several ticks on a dense join wave. Past this deadline the arm gives up
+// and reports; it comfortably clears the host's deferred snapshot broadcast (≤3 s).
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
-// Covers the host's deferred snapshot broadcast (settle poll, ≤3 s) plus wire
-// latency, while staying under ACTIVATE_TIMEOUT_MS so the last resort still
-// fires for a snapshot that never lands.
-static constexpr u32 NPC_SNAPSHOT_EXPECT_MS = 5000u;
 
 // Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
 // level transition the peer is still loading when the host fires these, so the gap
@@ -157,7 +151,6 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 
     // Find the desired weapon already in the inventory — id-keyed via
     // find_desired_item, section only as the binding/re-bind step.
-    // Snapshot- or fallback-spawned.
     CInventoryItem* found = find_desired_item(wit->second, io);
     if (!found) return false;                        // not in inventory yet
 
@@ -184,10 +177,18 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     return false;
 }
 
-// Fallback only: spawn the desired weapon into the NPC's inventory. Used for runtime NPCs
-// that never receive an NPC-inventory snapshot (join/corpse NPCs get the weapon from
-// the snapshot instead). Spawns as a child of the NPC; it lands in m_all when it comes
-// online, and reconcile_active_weapon then activates it. Does NOT activate or track here.
+// A peer avatar is a player dummy on either side of the wire.
+static bool mirror_is_avatar(u16 client_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
+                                  : mgr->is_player_dummy_local(client_id));
+}
+
+// Avatar-only mint of a machine-local prop (the bolt — see below). NPC mirrors
+// are never minted into: every weapon they hold is a host entity that arrives on
+// a host channel, so inventing one here would put a second, id-divergent copy in
+// an inventory the host reconciles against. Refusal is logged, not silent.
 void MirrorRegistry::spawn_weapon_entity(u16 client_id)
 {
     auto wit = m_weapons.find(client_id);
@@ -196,34 +197,17 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
 
     // CGameObject, not CCustomMonster: player avatars are CActor-derived — a
     // SIBLING of CCustomMonster — and get their weapon only through
-    // PLAYER_EQUIPPED → ensure_weapon → this fallback. Everything used below
-    // lives on CGameObject anyway.
+    // PLAYER_EQUIPPED → ensure_weapon → here. Everything used below lives on
+    // CGameObject anyway.
     CGameObject* owner = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id));
     if (!owner) return;
 
-    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!a) return;
+    // By value: spawn_item below can rehash m_weapons out from under `wit`.
+    const xr_string section = wit->second.section;
 
-    // Desired weapon as a snapshot (copies section: spawn may rehash m_weapons).
-    // Baseline is all the equip channels carry — section + addon bitfield.
-    XrrItemSnapshot snap;
-    snap.section     = wit->second.section.c_str();
-    snap.addon_state = wit->second.addon_state;
-
-    // A peer avatar is NEVER fallback-spawned into, on either side: its weapon
-    // is a real entity in a replicated inventory, so minting here would be a
-    // second copy claiming an identity it does not have. If the materialise
-    // missed the weapon the avatar shows empty hands instead — cosmetic, and
-    // the arm-timeout diagnostic below still names it.
     XrrNetManager* mgr = XrrNetManager::get();
-    const bool is_avatar = mgr && (mgr->is_host() ? mgr->is_player_dummy(client_id)
-                                                  : mgr->is_player_dummy_local(client_id));
 
-    const Fvector& pos  = owner->Position();
-    u32            lvid = owner->ai_location().level_vertex_id();
-    u16            gvid = owner->ai_location().game_vertex_id();
-
-    if (is_avatar)
+    if (mirror_is_avatar(client_id))
     {
         // The bolt has no shared identity to claim: every stalker mints its own
         // in CInventoryOwner::spawn_supplies, so it never rides the join facts
@@ -236,8 +220,7 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
         // authoritative one xrr_materialize_avatar_inventory reconciles against
         // and a corpse hands out when looted. A bolt-like section outside the
         // two keeps the refusal below, which is today's behaviour.
-        const bool bolt = xrr_section_is_bolt(snap.section.c_str());
-        if (bolt && mgr && !mgr->is_host())
+        if (xrr_section_is_bolt(section.c_str()) && mgr && !mgr->is_host())
         {
             // queue_arm clears `spawned` on a re-arm, so a second PLAYER_EQUIPPED
             // arriving before this mint lands would mint again and leave a
@@ -247,41 +230,35 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
             if (CSE_Abstract* ase = xrr_server_entity(client_id))
                 for (u16 child : ase->children)
                     if (CSE_Abstract* c = xrr_server_entity(child))
-                        if (snap.section == c->s_name.c_str())
+                        if (section == c->s_name.c_str())
                             return;
 
-            Level().spawn_item(snap.section.c_str(), pos, lvid, client_id);
+            Level().spawn_item(section.c_str(), owner->Position(),
+                               owner->ai_location().level_vertex_id(), client_id);
             Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
                 "the player's own bolt is never replicated)",
-                client_id, snap.section.c_str());
+                client_id, section.c_str());
             return;
         }
 
         Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
             "NOT minting one; the avatar's real inventory is the only source",
-            client_id, snap.section.c_str());
+            client_id, section.c_str());
         return;
     }
 
-    // Baked spawn — same online-parent packet dance as before, plus the snapshot
-    // fields written to the CSE, so the weapon materialises AND persists
-    // fully-formed. The old naked spawn left the CSE at section defaults: a
-    // weapon looted off a dead avatar reverted to naked on the host's save-load.
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(a, snap, pos, lvid, gvid, client_id);
-    if (!se)
-    {
-        Msg("![xrRazom][Client] mirror weapon fallback spawn(%s) failed for client=%u",
-            snap.section.c_str(), client_id);
-        return;
-    }
-
-    // Post-online apply for the client-only fields (magazine fill, GL round,
-    // uses, upgrade install) + the se blob onto the CSE. Near-no-op for the
-    // minimal (non-host) snapshot.
-    xrr_defer_item_props(se->ID, snap);
-
-    Msg("[xrRazom][Client] mirror weapon fallback spawned %s -> id=%u parent=%u",
-        snap.section.c_str(), se->ID, client_id);
+    // NPC mirror: refuse. The host names every weapon an NPC holds — a full-list
+    // inventory snapshot scheduled for each CAI_Stalker at net_Spawn, the drawn
+    // section via WEAPON_CHANGE, and any runtime-minted item via the creation
+    // seam — so a correction is always inbound and there is nothing here to
+    // invent. A mint would claim an identity the host never issued: it lands in
+    // the mirror's active slot, where the Npc reconcile may not release it (ruck
+    // ids only, to keep a live NPC's item cache intact), so it outlives every
+    // correction and only a Corpse-kind sweep can remove it. Empty hands until
+    // the snapshot lands are cosmetic and self-correcting; a duplicate is not.
+    Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — waiting for "
+        "the host's inventory snapshot; empty-handed until it lands",
+        client_id, section.c_str());
 }
 
 // True when the desired weapon is already in this owner's inventory — i.e. the
@@ -307,23 +284,6 @@ void MirrorRegistry::queue_arm(u16 client_id)
             return;
         }
     m_pending_slot_activations.push_back({ client_id, false, Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS });
-}
-
-void MirrorRegistry::note_snapshot_expected(u16 client_id)
-{
-    m_snapshot_expected[client_id] = Device.dwTimeGlobal + NPC_SNAPSHOT_EXPECT_MS;
-}
-
-bool MirrorRegistry::snapshot_expected(u16 client_id)
-{
-    auto it = m_snapshot_expected.find(client_id);
-    if (it == m_snapshot_expected.end()) return false;
-    if (Device.dwTimeGlobal >= it->second)
-    {
-        m_snapshot_expected.erase(it);
-        return false;
-    }
-    return true;
 }
 
 void MirrorRegistry::rearm(u16 client_id)
@@ -423,8 +383,8 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
 
     // Arm from an item already in inventory (the snapshot's weapon). No spawn, and the
     // previously-active weapon is LEFT in inventory (vanilla slot switch — never destroyed).
-    // If the weapon isn't present yet, queue a pending arm: the drain waits for the
-    // snapshot and only fallback-spawns for runtime NPCs that get no snapshot.
+    // If the weapon isn't present yet, queue a pending arm and let the drain wait
+    // for the host's inventory snapshot to deliver it.
     if (!reconcile_active_weapon(client_id))
         queue_arm(client_id);
 }
@@ -433,38 +393,34 @@ void MirrorRegistry::drain_pending_slot_activations()
 {
     if (!g_pGameLevel || m_pending_slot_activations.empty()) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-
     auto it = std::remove_if(m_pending_slot_activations.begin(), m_pending_slot_activations.end(),
-        [this, mgr](PendingSlotActivate& e)
+        [this](PendingSlotActivate& e)
         {
             if (!Level().Objects.net_Find(e.client_id))
                 return true;                       // mirror gone
 
-            // Arm from an item already in the NPC's inventory (snapshot- or fallback-
-            // spawned). Succeeds once our weapon is the active item (or holstered).
+            // Arm from an item already in the NPC's inventory. Succeeds once our
+            // weapon is the active item (or holstered).
             if (reconcile_active_weapon(e.client_id))
                 return true;
 
-            // Not armed yet — keep waiting for the inventory snapshot, or
-            // fallback-spawn? The owner already holding the desired weapon defers
-            // the mint for EVERY mirror class: reconcile is then only waiting on
-            // activation (Activate() doesn't make GetActiveSlot() match within the
-            // calling frame), and minting would hand it a second copy.
+            // Already holding it means reconcile is only waiting on activation
+            // (Activate() doesn't make GetActiveSlot() match within the calling
+            // frame) — minting then would hand the owner a second copy.
             const bool held = owner_already_holds_desired(e.client_id);
 
-            // A peer avatar's real inventory arrives the same
-            // way an NPC's snapshot does — asynchronously — so it gates the
-            // fallback for exactly the same reason.
+            // Only an avatar mints eagerly, and only its bolt: its gear and its
+            // inventory snapshot both arrive asynchronously, so wait for those
+            // first. An NPC mirror never mints, so entering here early would only
+            // log a refusal while the host's snapshot is still legitimately in
+            // flight — it waits instead, and reports at the deadline below.
+            XrrNetManager* mgr = XrrNetManager::get();
             const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
                                       || xrr_avatar_gear_pending(e.client_id)
-                                      || snapshot_expected(e.client_id)
                                       || held;
 
-            if (!e.spawned && !snapshot_coming)
+            if (!e.spawned && mirror_is_avatar(e.client_id) && !snapshot_coming)
             {
-                // No snapshot will populate this weapon (runtime NPC) → spawn it now.
-                // reconcile activates it on a later tick once it comes online.
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;
                 e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;
@@ -473,7 +429,8 @@ void MirrorRegistry::drain_pending_slot_activations()
             {
                 if (!e.spawned && !held)
                 {
-                    // Snapshot was expected but never delivered the weapon → last-resort spawn.
+                    // Expected to arrive by now and did not: mint the avatar bolt,
+                    // or — for an NPC — log the refusal and let the arm time out.
                     spawn_weapon_entity(e.client_id);
                     e.spawned     = true;
                     e.deadline_ms = Device.dwTimeGlobal + ACTIVATE_TIMEOUT_MS;

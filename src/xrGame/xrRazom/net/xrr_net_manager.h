@@ -1155,9 +1155,8 @@ public:
     {
         m_npc_inv_queue.queue(host_id, std::move(items), money, std::move(cfg), stock);
     }
-    // True while an inventory snapshot for this NPC is still queued. The mirror
-    // weapon arm waits on this so a join NPC equips the snapshot's weapon instead
-    // of fallback-spawning a duplicate.
+    // True while an inventory snapshot for this owner is still queued — the mirror
+    // weapon arm waits on it before minting an avatar's bolt.
     bool npc_inventory_pending(u16 id) const { return m_npc_inv_queue.has_pending(id); }
     // The host-authoritative despawn edge invalidates anything still addressed to
     // this id — the ordering that makes the queue safe without a separate key.
