@@ -445,6 +445,26 @@ function nearest_player_dist_sqr(pos)
     return best
 end
 
+-- Alive player game objects: host actor first, then peer avatars.
+function alive_players()
+    local out = {}
+    if db.actor and db.actor:alive() then out[#out + 1] = db.actor end
+    local proxies = alive_proxies()
+    for i = 1, #proxies do out[#out + 1] = proxies[i] end
+    return out
+end
+
+-- The alive player object nearest to pos, or nil when nobody qualifies.
+function nearest_player_obj(pos)
+    local best, best_d
+    local players = alive_players()
+    for i = 1, #players do
+        local d = players[i]:position():distance_to_sqr(pos)
+        if not best_d or d < best_d then best, best_d = players[i], d end
+    end
+    return best
+end
+
 local function any_proxy_in_named_zone(name)
     local zone = name and db.zone_by_name[name]
     if not zone then return false end
