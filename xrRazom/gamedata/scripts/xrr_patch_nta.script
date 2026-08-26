@@ -8,24 +8,110 @@
   host-authoritative in co-op, and gate every "player reached X" transition
   on db.actor — the HOST's actor — so a peer standing at the trigger point
   advances nothing. Substitute nearest-of-{host actor, alive peer avatars}:
-  the mod's shared range helpers cover most tasks wholesale; House of Horrors
-  inlines its checks and gets its own functor overlay.
+  the mod's shared range helpers cover most tasks wholesale; tasks with
+  inlined checks get their own overlay or (when the vanilla body would
+  misfire on the host, e.g. teleport the host because a peer tripped a
+  trigger) a hosted reimplementation that falls back to the original when
+  not hosting.
+
+  Actor teleports (Baba Yaga kidnap, Mirage arena anchor) route through
+  TELEPORT_ALL with the tripping player as origin — the C++ radius gate then
+  moves the players at the scene and leaves a far-away teammate alone.
+
+  Known gaps, deliberate: positional particles/sounds the mod plays directly
+  (poofs, whispers, explosion warnings) stay host-side — there is no sync
+  channel for positional one-shot effects yet.
 
   No-ops when the mod is absent (this file deploys to vanilla installs too).
 ]]
 
 local _applied = false
 
--- Live handle to tasks_house_of_horrors' file-local state (the three spawned
--- ids). save_state stores the table itself into its mdata slot, so calling it
--- with a scratch table hands back the reference — writes through it are the
--- module's own state. Fetched per use: load_state swaps the table on save load.
-local function hoh_state()
+-- Live handle to a task module's file-local state table (spawned ids, kill
+-- counters). save_state stores the table itself into its mdata slot, so
+-- calling it with a scratch table hands back the reference — writes through
+-- it are the module's own state. Fetched per use: load_state swaps the table
+-- on save load.
+local function live_state(mod, key)
     local t = {}
-    tasks_house_of_horrors.save_state(t)
-    return t.house_of_horrors_task_data
+    mod.save_state(t)
+    return t[key]
 end
 
+-- File-local mod constants (spawn points, area centres, smart names) are
+-- upvalues of the functions that read them — extract by name instead of
+-- copying coordinates that rot when the mod updates.
+local function upvalue(fn, name)
+    local i = 1
+    while true do
+        local n, v = debug.getupvalue(fn, i)
+        if not n then return nil end
+        if n == name then return v end
+        i = i + 1
+    end
+end
+
+-- Must stay >= XRR_TP_NO_DIR in xrr_net_script.cpp (sentinel for "no look
+-- direction"), same as xrr_patch_teleport.
+local TP_NO_DIR = 1.0e10
+
+-- Move the players at the scene to dest: TELEPORT_ALL's C++ gate picks
+-- recipients within xrr_teleport_radius of origin_obj (0 = whole level), so
+-- a far-away teammate is not dragged along. With teleport sync disabled,
+-- vanilla scope: move only the host, and only when it is the origin.
+local function party_teleport(dest, origin_obj)
+    if not origin_obj then return end
+    if XrrIsHosted() and XrrNet() and get_console_cmd(1, "xrr_sync_teleport") then
+        local o = origin_obj:position()
+        XrrNet():SendTeleportAll(dest.x, dest.y, dest.z, TP_NO_DIR,
+                                 o.x, o.y, o.z, origin_obj:game_vertex_id())
+    elseif db.actor and origin_obj:id() == db.actor:id() then
+        nta_utils.teleport_visual()
+        db.actor:set_actor_position(dest)
+    end
+end
+
+-- Game object of the player (host or peer avatar) holding item `id`, or nil.
+local function player_holding(id)
+    local se = id and alife_object(id)
+    if not se then return nil end
+    local p = se.parent_id
+    if not p or p == 65535 then return nil end
+    if db.actor and p == db.actor:id() then return db.actor end
+    local players = XrrPlayers()
+    if players then
+        for i = 1, players:GetPeerCount() do
+            if players:GetPeerLocalIdAt(i) == p then return level.object_by_id(p) end
+        end
+    end
+    return nil
+end
+
+-- Area anchor: players who enter the radius become participants and are
+-- pulled back to dest whenever they leave; a player who never entered (the
+-- host far away while a peer runs the quest) is never dragged in.
+local function make_area_anchor()
+    local inside = {}
+    return {
+        tick = function(center, dest, radius)
+            local r2 = radius * radius
+            local players = xrr_patch_common.alive_players()
+            for i = 1, #players do
+                local obj = players[i]
+                if obj:position():distance_to_sqr(center) <= r2 then
+                    inside[obj:id()] = true
+                elseif inside[obj:id()] then
+                    party_teleport(dest, obj)
+                end
+            end
+        end,
+        reset = function() inside = {} end,
+    }
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- SHARED RANGE HELPERS
+-- ═══════════════════════════════════════════════════════════════
 -- nta_utils.actor_in_range / entity_in_range back most of the mod's task
 -- triggers (living fire, mystery of the swamps, dead night, skyfall, urgent
 -- orders). Party-aware while hosting; solo and peer fall through to vanilla.
@@ -55,12 +141,15 @@ local function install_party_range_helpers()
     end
 end
 
--- House of Horrors: both proximity transitions (house approach at night,
--- hanged-man poof) are inlined over db.actor, so the helper override can't
--- reach them. Overlay after the original: if vanilla advanced or reverted the
--- stage this tick nothing more is needed; otherwise re-run the transitions
--- with party proximity. Reaching stage 1 unchanged means the night/level
--- revert just passed, so only distance is re-checked there.
+-- ═══════════════════════════════════════════════════════════════
+-- HOUSE OF HORRORS
+-- ═══════════════════════════════════════════════════════════════
+-- Both proximity transitions (house approach at night, hanged-man poof) are
+-- inlined over db.actor, so the helper override can't reach them. Overlay
+-- after the original: when vanilla advanced or reverted the stage this tick
+-- nothing more is needed; otherwise re-run the transitions with party
+-- proximity. Reaching stage 1 unchanged means the night/level revert just
+-- passed, so only distance is re-checked there.
 local function install_house_of_horrors()
     local hoh = tasks_house_of_horrors
     local configs = house_of_horrors_configs
@@ -77,6 +166,7 @@ local function install_house_of_horrors()
         if not (XrrIsHosted() and tsk and db.actor) then return end
         if tsk.stage ~= pre then return end
 
+        local st = live_state(hoh, "house_of_horrors_task_data")
         local near_sqr = xrr_patch_common.nearest_player_dist_sqr
         if tsk.stage == 0 then
             if nta_utils.actor_on_level(nta_utils.levels.swamp)
@@ -84,13 +174,12 @@ local function install_house_of_horrors()
                 and near_sqr(configs.house_location.vector) < 25 * 25 then
                 printf("[xrRazom][nta] house_of_horrors: party trigger, stage 0 -> 1")
                 hoh.play_whispers()
-                hoh_state().hanged_man_id = nta_utils.spawn_helper(configs.hanged_man_location)
+                st.hanged_man_id = nta_utils.spawn_helper(configs.hanged_man_location)
                 tsk.stage = 1
             end
         elseif tsk.stage == 1 then
             if near_sqr(configs.hanged_man_location.vector) < 3 * 3 then
                 printf("[xrRazom][nta] house_of_horrors: party trigger, stage 1 -> 2")
-                local st = hoh_state()
                 hoh.explode_hanged_man()
                 hoh.play_screams()
                 st.board_id = nta_utils.spawn_helper(configs.board_location)
@@ -102,11 +191,348 @@ local function install_house_of_horrors()
     end
 end
 
+-- ═══════════════════════════════════════════════════════════════
+-- NO STEP BACK / HOLD THE GROUND (defense twins)
+-- ═══════════════════════════════════════════════════════════════
+-- Same shape: proximity trigger spawns the attack waves, then the task fails
+-- the moment the actor leaves the battleground. Hosted reimplementation:
+-- any player arms the trigger, and the task holds while ANY player is still
+-- inside (fails only when everyone left). Kill-count completion unchanged.
+local function install_defense(s)
+    local mod = s.mod
+    local orig = task_status_functor and task_status_functor[s.fname]
+    if not (mod and type(orig) == "function") then
+        log("[xrRazom] NTA: " .. s.fname .. " missing — skipped")
+        return
+    end
+    local spawn_points = upvalue(orig, "spawn_points")
+    local middle       = upvalue(orig, "middle_of_battleground")
+    local zone_name    = s.zone_upv and upvalue(orig, s.zone_upv)
+    local smart_name   = s.smart_upv and upvalue(orig, s.smart_upv)
+    if not (spawn_points and middle and (zone_name or smart_name)) then
+        log("[xrRazom] NTA: " .. s.fname .. " upvalues not found — skipped")
+        return
+    end
+
+    local function trigger_pos()
+        if zone_name then
+            local z = db.zone_by_name[zone_name]
+            return z and z:position()
+        end
+        local se = SIMBOARD and SIMBOARD:get_smart_by_name(smart_name)
+        local o = se and level.object_by_id(se.id)
+        return o and o:position()
+    end
+
+    task_status_functor[s.fname] = function(tsk, task_id)
+        if not XrrIsHosted() then return orig(tsk, task_id) end
+        if not (db.actor and tsk) then return end
+        local stage = tsk.stage
+        local near = xrr_patch_common.nearest_player_dist_sqr
+        local st = live_state(mod, s.mdata)
+
+        if stage == 0 then
+            local pos = trigger_pos()
+            if nta_utils.actor_on_level(s.level) and pos
+                and near(pos) < s.trig_r * s.trig_r then
+                printf("[xrRazom][nta] %s: party trigger, stage 0 -> 1", s.fname)
+                mod.spawn(s.spawn_idx[1], spawn_points[s.spawn_idx[1]])
+                mod.spawn(s.spawn_idx[2], spawn_points[s.spawn_idx[2]])
+                dynamic_news_helper.send_tip(game.translate_string(s.tip_start),
+                    game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
+                tsk.stage = 1
+            end
+        end
+
+        if stage == 1 then
+            if not nta_utils.actor_on_level(s.level)
+                or near(middle) > s.hold_r * s.hold_r then return 'fail' end
+            if st and st.killed_squads == 10 then
+                CreateTimeEvent(0, s.tip_done, 2, function()
+                    dynamic_news_helper.send_tip(game.translate_string(s.tip_done),
+                        game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
+                    return true
+                end)
+                tsk.stage = 2
+            end
+        end
+    end
+end
+
+local function install_defense_twins()
+    install_defense({
+        mod = tasks_no_step_back, fname = "no_step_back_task_status_functor",
+        mdata = "no_step_back_task_data", level = nta_utils.levels.limansk,
+        trig_r = 5, hold_r = 91, spawn_idx = { 1, 2 },
+        zone_upv  = "limansk_house_before_bridge",
+        tip_start = 'no_step_back_on_position_message',
+        tip_done  = 'no_step_back_defended_position_message',
+        tip_name  = "cit_killers_merc_trader_stalker_name",
+        tip_icon  = 'ui_inGame2_merc_trade',
+    })
+    install_defense({
+        mod = tasks_hold_the_ground, fname = "hold_the_ground_task_status_functor",
+        mdata = "hold_the_ground_task_data", level = nta_utils.levels.garbage,
+        trig_r = 15, hold_r = 200, spawn_idx = { 1, 3 },
+        smart_upv = "flea_market",
+        tip_start = 'hold_the_ground_on_position_message',
+        tip_done  = 'hold_the_ground_defended_position_message',
+        tip_name  = "bar_petrenko_name",
+        tip_icon  = 'ui_inGame2_petrenko',
+    })
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- BIG GAME
+-- ═══════════════════════════════════════════════════════════════
+-- Single inlined trigger (tunnel smart on Jupiter spawns the small giants);
+-- the rest is kill tracking, already host-correct. Post-correct overlay.
+local function install_big_game()
+    local mod = tasks_big_game
+    local fname = "big_game_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (mod and big_game_configs and type(orig) == "function") then
+        log("[xrRazom] NTA: big_game functor missing — skipped")
+        return
+    end
+    local smart_name = upvalue(orig, "tunnel_smart_terrain")
+    if not smart_name then
+        log("[xrRazom] NTA: big_game upvalues not found — skipped")
+        return
+    end
+
+    task_status_functor[fname] = function(tsk, task_id)
+        local pre = tsk and tsk.stage
+        local ret = orig(tsk, task_id)
+        if not (XrrIsHosted() and tsk and db.actor) then return ret end
+        if pre == 0 and tsk.stage == 0 then
+            local smart = SIMBOARD and SIMBOARD.smarts_by_names[smart_name]
+            if smart and nta_utils.actor_on_level(nta_utils.levels.jupiter)
+                and xrr_patch_common.nearest_player_dist_sqr(smart.position) < 35 * 35 then
+                printf("[xrRazom][nta] big_game: party trigger, stage 0 -> 1")
+                local st = live_state(mod, "big_game_task_data")
+                nta_utils.mass_spawn_helper(big_game_configs.small_giants_spots, st.small_giants_ids)
+                tsk.stage = 1
+            end
+        end
+        return ret
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- BABA YAGA
+-- ═══════════════════════════════════════════════════════════════
+-- Night artifact lure on Garbage; taking it (or walking off) kidnaps the
+-- player to the hag's hut, which then anchors them until the hag dies.
+-- Vanilla's teleports act on db.actor, so with the original body running
+-- hosted, a peer tripping a trigger would yank the HOST across the map.
+-- Hosted reimplementation: party trigger; kidnap fires for the player
+-- actually holding/nearest the artifact (peer pickup is detected by parent —
+-- the mod's own actor_on_item_take only sees the local actor); the hut
+-- anchor pulls back only players who arrived at the hut.
+local function install_baba_yaga()
+    local mod = tasks_baba_yaga
+    local cfg = baba_yaga_configs
+    local fname = "baba_yaga_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (mod and cfg and type(orig) == "function"
+            and type(mod.teleport) == "function") then
+        log("[xrRazom] NTA: baba_yaga functor missing — skipped")
+        return
+    end
+
+    -- The registered actor_on_item_take (host pickup) can't be swapped, but
+    -- its inner `teleport` resolves through the module table at call time —
+    -- redirect it so the host pickup kidnaps nearby teammates too.
+    local orig_teleport = mod.teleport
+    mod.teleport = function()
+        if XrrIsHosted() and db.actor then
+            party_teleport(cfg.teleport_to_location.vector, db.actor)
+        else
+            orig_teleport()
+        end
+    end
+
+    local anchor = make_area_anchor()
+    local HUT_R = 35
+
+    task_status_functor[fname] = function(tsk, task_id)
+        if not XrrIsHosted() then return orig(tsk, task_id) end
+        if not (db.actor and tsk) then return end
+        local stage = tsk.stage
+        local near = xrr_patch_common.nearest_player_dist_sqr
+        local st = live_state(mod, "baba_yaga_task_data")
+        if not st then return end
+
+        if stage == 0 then
+            anchor.reset()
+            if nta_utils.actor_on_level(nta_utils.levels.garbage)
+                and near(cfg.art_location.vector) < 25 * 25
+                and nta_utils.is_dark_night() then
+                printf("[xrRazom][nta] baba_yaga: party trigger, stage 0 -> 1")
+                cfg.art_location.section = cfg.art_sections[math.random(#cfg.art_sections)]
+                st.art_id = nta_utils.spawn_helper(cfg.art_location)
+                tsk.stage = 1
+            end
+        end
+
+        if stage == 1 then
+            if not st.was_teleported then
+                local origin = player_holding(st.art_id)
+                if not origin and near(cfg.art_location.vector) > 50 * 50 then
+                    origin = xrr_patch_common.nearest_player_obj(cfg.art_location.vector)
+                end
+                if origin then
+                    printf("[xrRazom][nta] baba_yaga: kidnap, origin id=%s", tostring(origin:id()))
+                    st.was_teleported = true
+                    party_teleport(cfg.teleport_to_location.vector, origin)
+                    mod.spawn()
+                    tsk.stage = 2
+                end
+            end
+            if st.hag_id then tsk.stage = 2 end
+        end
+
+        if stage == 2 then
+            anchor.tick(cfg.teleport_to_location.vector, cfg.teleport_to_location.vector, HUT_R)
+            if not st.hag_id then tsk.stage = 3 end
+        end
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════════
+-- MIRAGE
+-- ═══════════════════════════════════════════════════════════════
+-- Zaton Iron Forest gauntlet: proximity-staged mirage waves, an arena anchor
+-- that teleports leavers back, and a stage-6 explosion loop chasing the
+-- actor. Hosted reimplementation for the same reason as Baba Yaga (vanilla
+-- teleports/targets db.actor). The explosion loop is re-targeted at the
+-- player nearest the arena; the mod's own loop and its registered
+-- actor_on_update upkeep stay inert because their file-local
+-- explosion_planned is never set.
+local function install_mirage()
+    local mod = tasks_mirage
+    local cfg = mirage_configs
+    local fname = "mirage_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (mod and cfg and type(orig) == "function"
+            and type(mod.teleport) == "function") then
+        log("[xrRazom] NTA: mirage functor missing — skipped")
+        return
+    end
+    local iron_forest = upvalue(mod.teleport, "iron_forest_smart")
+    if not iron_forest then
+        log("[xrRazom] NTA: mirage upvalues not found — skipped")
+        return
+    end
+
+    local function arena_dest()
+        local se = SIMBOARD and SIMBOARD:get_smart_by_name(iron_forest)
+        return se and se.position
+    end
+
+    local anchor = make_area_anchor()
+    -- Not persisted, so the loop can restart after a save reload — mirrors
+    -- the mod's own explosion_loop_started local.
+    local expl_started = false
+    local expl_particles, expl_sound
+    local expl_i = 0
+
+    local function start_explosions()
+        local target = xrr_patch_common.nearest_player_obj(cfg.teleport_activator_center_point)
+            or db.actor
+        if not target then return end
+        local pos  = vector():set(target:position())
+        local lvid = target:level_vertex_id()
+        local gvid = target:game_vertex_id()
+        expl_particles = expl_particles or particles_object("anomaly2\\bold_idle")
+        expl_sound = expl_sound or xr_sound.get_safe_sound_object("anomaly\\gravi_rumble1")
+        expl_particles:play_at_pos(pos)
+        expl_sound:play_at_pos(db.actor, pos)
+        expl_i = expl_i + 1
+        CreateTimeEvent(0, "xrr_mirage_explosion_" .. expl_i, 6, function()
+            expl_particles:stop()
+            expl_sound:stop()
+            nta_utils.spawn_at_position("immediate_anomaly_explosion", pos, lvid, gvid, false)
+            local s = live_state(mod, "mirage_task_data")
+            if s and #s.enemy_ids ~= 0 then start_explosions() end
+            return true
+        end)
+    end
+
+    task_status_functor[fname] = function(tsk, task_id)
+        if not XrrIsHosted() then return orig(tsk, task_id) end
+        if not (db.actor and tsk) then return end
+        local stage = tsk.stage
+        local near = xrr_patch_common.nearest_player_dist_sqr
+        local st = live_state(mod, "mirage_task_data")
+        if not st then return end
+
+        if stage == 0 then
+            anchor.reset()
+            if nta_utils.actor_on_level(nta_utils.levels.zaton)
+                and near(cfg.first_spawn_activator) < cfg.first_spawn_activation_distance ^ 2 then
+                printf("[xrRazom][nta] mirage: party trigger, stage 0 -> 1")
+                mod.spawn_mirages(cfg.first_spawn_spots)
+                tsk.stage = 1
+            end
+            -- Anti-skip: whoever reaches the second activator early is sent off.
+            if nta_utils.actor_on_level(nta_utils.levels.zaton) then
+                local dest = arena_dest()
+                local early = dest and xrr_patch_common.nearest_player_obj(cfg.second_spawn_activator)
+                if early and early:position():distance_to_sqr(cfg.second_spawn_activator)
+                        < cfg.second_spawn_activation_distance ^ 2 then
+                    party_teleport(dest, early)
+                end
+            end
+        end
+
+        if stage == 1 and near(cfg.second_spawn_activator) < cfg.second_spawn_activation_distance ^ 2 then
+            mod.spawn_mirages(cfg.second_spawn_spots)
+            tsk.stage = 2
+        end
+        if stage == 2 and near(cfg.third_spawn_activator) < cfg.third_spawn_activation_distance ^ 2 then
+            mod.spawn_mirages(cfg.third_spawn_spots)
+            tsk.stage = 3
+        end
+        if stage == 3 and near(cfg.sidor_spawn_activator) < cfg.sidor_spawn_activation_distance ^ 2 then
+            mod.spawn_sidor(tsk)
+            tsk.stage = 4
+        end
+        if stage == 5 and #st.enemy_ids == 0 then
+            mod.spawn_burer()
+            tsk.stage = 6
+        end
+        if stage == 6 then
+            if not expl_started then
+                expl_started = true
+                start_explosions()
+            end
+            if #st.enemy_ids == 0 then tsk.stage = 7 end
+        end
+
+        if stage > 0 and stage < 4 then
+            mod.update_mirages_visual()
+            mod.give_mirages_weapon()
+        end
+        if stage > 0 and stage < 7 then
+            local dest = arena_dest()
+            if dest then
+                anchor.tick(cfg.teleport_activator_center_point, dest, cfg.teleport_activation_distance)
+            end
+        end
+    end
+end
+
 function on_game_start()
     if _applied then return end
     if not nta_utils then return end   -- mod not installed
     _applied = true
     install_party_range_helpers()
     install_house_of_horrors()
-    log("[xrRazom] NTA (New Tasks - iTheon): party-aware range helpers + House of Horrors overlay installed")
+    install_defense_twins()
+    install_big_game()
+    install_baba_yaga()
+    install_mirage()
+    log("[xrRazom] NTA (New Tasks - iTheon): party-aware task patches installed")
 end
