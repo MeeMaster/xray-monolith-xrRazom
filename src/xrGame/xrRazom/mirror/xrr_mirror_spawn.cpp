@@ -63,10 +63,12 @@ void MirrorRegistry::queued_spawn_died(u32 host_id)
         }
 }
 
-void MirrorRegistry::queued_spawn_released(u32 host_id)
+// drop_avatars: a true release takes a still-queued avatar with it; the offline
+// edge must not, because the host keeps the entity.
+void MirrorRegistry::queued_spawn_released(u32 host_id, bool drop_avatars)
 {
-    const auto doomed = [host_id](const PendingMirrorSpawn& e)
-    { return e.host_id == host_id && e.planner_state != 254; };
+    const auto doomed = [host_id, drop_avatars](const PendingMirrorSpawn& e)
+    { return e.host_id == host_id && (drop_avatars || e.planner_state != 254); };
 
     for (const auto& e : m_pending_spawns)
         if (doomed(e))

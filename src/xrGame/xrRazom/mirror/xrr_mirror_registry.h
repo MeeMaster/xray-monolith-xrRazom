@@ -321,7 +321,7 @@ public:
     // their lifecycle is PLAYER_DIED / proxy teardown, never NPC_DIED / a-life
     // release.
     void queued_spawn_died    (u32 host_id);
-    void queued_spawn_released(u32 host_id);
+    void queued_spawn_released(u32 host_id, bool drop_avatars);
 
     // Death / release that landed while the mirror's spawn was registered but its
     // CObject hadn't come online yet (PendingMirrorSetup still waiting on

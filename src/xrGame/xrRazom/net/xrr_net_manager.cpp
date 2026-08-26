@@ -1413,9 +1413,9 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 {
     m_dummies.add(peer_netid, host_id, client_id);
 
-    // Player dummies are mirror-registry members for AI suppression / NET
-    // interp; their lifecycle is avatar spawn/teardown (release_player_dummy →
-    // remove by id), never ENTITY_RELEASED.
+    // Player dummies are mirror-registry members for AI suppression / NET interp.
+    // release_player_dummy is the teardown on both sides: host from the disconnect,
+    // peer from the ENTITY_RELEASED it broadcasts.
     m_mirrors.add(client_id);
 
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy

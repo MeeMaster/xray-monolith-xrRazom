@@ -88,8 +88,20 @@ static void xrr_teardown_mirror(u32 host_id)
     else
     {
         // Despawn beat the mirror's queued spawn — drop the queued entry rather
-        // than letting an already-despawned NPC mirror appear.
-        mgr->mirrors().queued_spawn_released(host_id);
+        // than letting an already-despawned NPC mirror appear. Avatars too: one
+        // draining after this comes up pinned, with nothing left to release it.
+        mgr->mirrors().queued_spawn_released(host_id, true);
+    }
+
+    // The only edge that tells a remaining peer a player left. Must run after the
+    // branch above: release_player_dummy drops the mirror entry, so going first
+    // would leave the object alive. Host-id keyed — under an xrr_adopt_host_id
+    // fallback the local id differs.
+    if (const u64 netid = mgr->player_dummy_peer_netid(host_id))
+    {
+        Msg("[xrRazom] EntityReleased: avatar host=%u peer=%llu — dropping registration",
+            host_id, netid);
+        mgr->release_player_dummy(netid);
     }
 }
 
@@ -118,7 +130,8 @@ static void xrr_offline_mirror(u32 host_id)
 
     if (!mgr->mirrors().is_mirror(id))
     {
-        mgr->mirrors().queued_spawn_released(host_id);   // offline beat the spawn
+        // offline beat the spawn; avatars stay queued — the host keeps the entity
+        mgr->mirrors().queued_spawn_released(host_id, false);
         return;
     }
 
