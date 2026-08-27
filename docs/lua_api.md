@@ -117,7 +117,6 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
 | `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
 | `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the world sync or the inventory restore hasn't finished. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
-| `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. |
 | `RequestNameChange(name)` | `string` | — | Mid-session rename. Host validates + applies locally; peer sends a request. Result arrives as the `OnNameChanged` / `OnNameRejected` Lua callbacks. The `xrr_player_name` applier routes through this while a session is live — an unvalidated assignment orphans the host-side `peer_db` entry, which is keyed on the nickname. |
@@ -126,11 +125,12 @@ XrrIsClient()     -- not XrrIsHost()
 
 ### Starting / ending a session
 
+Hosting has no Lua entry point at all: the engine tick picks Steam vs LAN and opens
+the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam` /
+`xrr_host_lan_port` console variables. Joining is the only side Lua starts.
+
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `StartHost(virtual_port)` | `number` (u16, default 0) | — | Direct Steam-P2P host start. Rarely what you want — hosting is normally automatic. |
-| `StartHostLAN(port)` | `number` (u16, default 27015) | — | Direct LAN host start. Same. |
-| `StartHostAuto(port, want_steam)` | `number, bool` | `number` (mode) | Picks Steam vs LAN and starts hosting. `want_steam` is intent — falls back to LAN when Steam isn't running. The engine tick calls this itself once the level is ready, off the `xrr_host_session` / `xrr_host_steam` / `xrr_host_lan_port` variables; no Lua push is involved. |
 | `Connect(input)` | `string` | — | Join. `input` is either a Steam64 id or `"IP:PORT"` / `"IP/port=PORT"`. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
@@ -143,7 +143,7 @@ XrrIsClient()     -- not XrrIsHost()
 
 ### Settings
 
-xrRazom's 16 player-facing options are **engine console variables**, not Lua
+xrRazom's 18 player-facing options are **engine console variables**, not Lua
 values: `xrRazom/core/xrr_settings.h` owns the storage and the defaults,
 `console_commands.cpp` registers them, Options → xrRazom edits them, and
 `user.ltx` persists them. There is nothing to push from Lua, and no `Set*`
@@ -161,7 +161,7 @@ from a UI surface, with `exec_console_cmd("<cmd> on")` followed by
 
 ### Host-authored MCM settings
 
-Third-party **MCM** settings are a separate story from the 16 above. While a
+Third-party **MCM** settings are a separate story from the 18 above. While a
 session is live, a declared set of MCM keys reads back the *host's* values on
 every peer, the peer's own `axr_options.ltx` is never written, and the peer's MCM
 panels covering those keys render locked with a note. Everything undeclared stays
@@ -463,7 +463,7 @@ Mirrors have their AI severed in C++ (`xrr_is_mirror_npc` cuts `UpdateCL` and
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendGetTask(task, giver_id, stage, target_id)` | `string, number, number(u16), number` | Announce a task pickup to the party. |
+| `SendGetTask(task, giver_id, stage, target_id, title, descr)` | `string, number, number(u16), number, 2×string` | Announce a task pickup to the party. `title`/`descr` are the host's rendered task text — peers display them instead of re-running the title/description functors against state they don't have. |
 | `SendForcedTaskState(task_id, state)` | `string, number(u8)` | Force a task's state across the party. Observed values: `1` = failed, `2` = completed, `3` = cancelled by actor. |
 | `SendTaskEnemySpot(task_id, show, squad_srv_id)` | `string, bool, number` | Host: the assault-task "Unknown enemy" red spot. Send on the edge, then keep alive with a ~5 s repeat while shown. |
 | `SetPeerDialogActive(on)` | `bool` | Arm alongside a temporary NPC dialog entry so the vanilla task generators' `db.actor:is_talking()` guard agrees with the peer-dialog shim it guards. |
@@ -524,13 +524,14 @@ reward.
 | `SendInteract(obj_id, type, state)` | `number(u16), number(u8), bool` | Toggle a shared interactable. `type`: `0` = campfire, `2` = button. |
 | `SendUseIntent(verb, obj_id, state, args)` | `string, number(u16), number(u8), string` | Peer → host: the use-intent envelope. Don't call it raw — go through `xrr_use_intent.request` / `.register`, which add resolve-or-request, in-flight dedup and timeouts on top. |
 | `SendDoorState(obj_id, section)` | `number(u16), string` | Door open/closed state. |
+| `SendRadioChannelState(channel, kind, name)` | `2×number(u8), string` | Host → party: what a radio channel is playing. `xrr_patch_radio_fm.script` owns the channel/kind vocabulary. |
 
 ### Weather, time, anomalies
 
 | Method | Args | Notes |
 | --- | --- | --- |
 | `SendWeatherChanged(changed)` | `bool` | Re-push weather state. |
-| `SendEmissionPsy(is_psy, active, y, mo, d, h, mi, s)` | `bool, bool, 6×number` | Emission / psi-storm state plus the timestamp it started. |
+| `SendEmissionPsy(is_psy, active, y, mo, d, h, mi, s, delta, ay, amo, ad, ah, ami, as)` | `2×bool, 6×number, number, 6×number` | Emission / psi-storm state: the running event's start timestamp, then the schedule for the *next* one — `delta` (the countdown drawn by the manager) plus the `last_surge_time` / `last_psi_storm_time` anchor it counts from. Anchor year `0` = no schedule. |
 | `SendAnomalyZonesSync()` | — | Broadcast the full anomaly-zone set. |
 | `SendArtifactPathsSync()` | — | Broadcast artifact spawn paths. |
 | `SendPulseAnomaly(level, x, y, z)` | `string, 3×float` | One-shot anomaly pulse. |
@@ -616,10 +617,5 @@ Registered in the Lua global namespace, not on an accessor object.
 
 ## Writing a mod against this API
 
-- **Never** pass a netid through `tonumber`. Keep it a string end to end.
-- Gate every call: `if XrrIsHosted() then …` for host-authoritative sends,
-  `if XrrIsConnected() then …` for peer requests. Solo play must be
-  byte-identical to vanilla.
-- Any player-facing string that crosses the wire should be wrapped in
-  `PackI18nText` / `UnpackI18nText`, or peers on another locale read the
-  sender's language.
+The rules — guards, netid-as-string, i18n packing, and the rest — live in
+[`modding_guide.md`](modding_guide.md); start there.

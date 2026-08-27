@@ -1,16 +1,10 @@
-; ── Actor-avatar pivot (docs/plans/xrr_actor_avatar_pivot.md) ────────────────
-; Stage 4 unhook: CProxyStalker (the former player-proxy creature — this file
-; used to hold its per-faction stalker_xrr_proxy_* sections) has been retired.
-; The CActor-derived peer avatar below is now the only spawn path
-; (proxy_section_for_faction in xrr_peer_proxy.cpp returns it unconditionally).
-
 ; CActor-derived peer avatar (class CXrrPeerAvatar). Inherits the full [actor]
 ; parameter set (camera, conditions, immunities, damage) — the class reads them
 ; exactly like the real player. script_binding = deliberate no-op:
 ; bind_stalker.actor_init on a second actor would clobber db.actor, and an
 ; empty value feeds "" to CScriptBinder's functor lookup (error per spawn).
-; character_profile matches the proxy fallback family (community actor_stalker);
-; per-faction variants are a Stage 2 (relations) concern.
+; character_profile actor_stalker puts every avatar in one community;
+; per-faction variants are a relations concern, still open.
 [xrr_avatar]:actor
 class             = XRRAVATR
 script_binding    = xrr_core.bind_avatar

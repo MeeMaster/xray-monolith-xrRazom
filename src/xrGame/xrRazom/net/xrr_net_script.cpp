@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_net_manager.h"
 #include "xrr_info_filter.h"        // BlockInfoPortion (mod extension hook)
-#include "xrr_steam.h"              // xrr_steam_ready (transport==Steam predicate)
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"   // xrr_str_to_u64
 #include "../core/xrr_engine_bridge.h"  // xrr_set_peer_dialog_active
@@ -47,8 +46,6 @@ static XrrNetManager* lua_XrrNet() { return M(); }
 
 static bool   lua_IsListening(XrrNetManager* m)  { return m->get_server()->is_socket_open(); }
 static bool   lua_IsConnected(XrrNetManager* m)   { return m->get_client()->is_connected(); }
-// True only when the Steam SDK transport came up (overlay/friends P2P available).
-static bool   lua_IsSteamMode(XrrNetManager*)     { return xrr_steam_ready(); }
 
 // Locale-portable text blobs for Lua-owned channels: host packs a composed
 // string into hex, marker-prefixed xrr_news_i18n parts while the translation
@@ -1029,15 +1026,11 @@ void XrrNetManager::script_register(lua_State* L)
             .def("IsHost",                   &XrrNetManager::is_host)
             .def("IsListening",              &lua_IsListening)
             .def("IsConnected",              &lua_IsConnected)
-            .def("IsSteamMode",              &lua_IsSteamMode)
             .def("GetNickName",              &XrrNetManager::get_nickname)
             .def("RequestNameChange",        &lua_net_request_name_change)
             .def("IsJoinComplete",           &lua_net_is_join_complete)
             .def("JoinSettling",             &lua_net_join_settling)
             .def("GetMySNETID",              &lua_GetMySNETID)
-            .def("StartHost",                &XrrNetManager::start_host)
-            .def("StartHostLAN",             &XrrNetManager::start_host_lan)
-            .def("StartHostAuto",            &XrrNetManager::start_host_auto)
             .def("Connect",                  &XrrNetManager::connect)
             .def("SetGameLoaded",            &XrrNetManager::set_game_loaded)
             .def("SetNewsBroadcast",         &XrrNetManager::set_news_broadcast)

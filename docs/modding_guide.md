@@ -21,12 +21,13 @@ do everything described here.
    - 4.2 [When vanilla asks "is this a stalker?"](#42-when-vanilla-asks-is-this-a-stalker)
    - 4.3 [Player state you can query](#43-player-state-you-can-query)
    - 4.4 [Peer side: keep your hands off the world](#44-peer-side-keep-your-hands-off-the-world)
-5. [Saving per-player data](#5-saving-per-player-data)
+5. [Saving mod data](#5-saving-mod-data)
    - 5.1 [Why peers lose your mod's data](#51-why-peers-lose-your-mods-data)
    - 5.2 [Mod data in `m_data`: add it to the manifest](#52-mod-data-in-m_data-add-it-to-the-manifest)
    - 5.3 [Peer Vars: the explicit per-player store](#53-peer-vars-the-explicit-per-player-store)
    - 5.4 [Machine-local pstor keys](#54-machine-local-pstor-keys)
    - 5.5 [Choosing, at a glance](#55-choosing-at-a-glance)
+   - 5.6 [World registries in `m_data`: the world manifest](#56-world-registries-in-m_data-the-world-manifest)
 6. [Changing the world from a peer: `xrr_use_intent`](#6-changing-the-world-from-a-peer-xrr_use_intent)
    - 6.1 [The core idea: actor half vs. world half](#61-the-core-idea-actor-half-vs-world-half)
    - 6.2 [Registering a verb (host side)](#62-registering-a-verb-host-side)
@@ -296,7 +297,7 @@ safe removal path for online objects.
 
 ---
 
-## 5. Saving per-player data
+## 5. Saving mod data
 
 ### 5.1 Why peers lose your mod's data
 
@@ -316,8 +317,8 @@ Two facts about co-op decide where per-player data can live:
    already works for peers, with no changes to your mod.**
 
 So the gap you may need to close is `m_data` (fact 1), plus any state the
-mod keeps only in module-local variables. xrRazom gives you two tools;
-which one you need depends on where the mod keeps its data.
+mod keeps only in module-local variables. xrRazom gives you two per-player
+tools; which one you need depends on where the mod keeps its data.
 
 ### 5.2 Mod data in `m_data`: add it to the manifest
 
@@ -361,7 +362,8 @@ Rules for a manifest key, whichever route you take:
 - **It must be genuinely per-player.** World state (spawned entities, squad
   bookkeeping, treasure caches) must NOT go in — the host already owns the
   world, and restoring a stale copy onto a peer corrupts things. When a key
-  mixes both, split it first.
+  mixes both, split it first. A world *registry* peers need to read goes in
+  the world manifest instead (section 5.6).
 - **Plain data only**: tables, numbers, strings, booleans, up to 8 levels of
   nesting. `CTime` values are handled for you. Function references and other
   userdata will silently not survive.
@@ -447,17 +449,56 @@ save_var(db.actor, "xrr_local_arena_deposit", csv)  -- stays on this machine
 
 ### 5.5 Choosing, at a glance
 
-| Your mod's data lives in… | Per-player fix |
+| Your mod's data lives in… | Fix |
 | --- | --- |
 | `m_data` top-level key, plain data | add the key to `xrr_peer_mdata.manifest` |
 | actor pstor (`save_var(db.actor, …)`) | **nothing** — a peer's own values persist automatically |
 | module-local variables only | Peer Var bridge (`Set/GetPeerVar`) |
 | big / unbounded tables (>4 KB serialized) | the manifest, if it fits the shape; Peer Vars need splitting across keys |
-| world state of any kind | **nothing** — the host owns it already |
+| world state of any kind | **nothing** to save — the host owns it. If peer-side code *reads* a world registry, mirror it (5.6) |
 
 Not sure which bucket your mod's data falls into? Ask me — I keep an
 internal survey of mods and their persistence needs, and yours may already
 be analyzed.
+
+### 5.6 World registries in `m_data`: the world manifest
+
+The per-player manifest (5.2) deliberately refuses world state. But some mods
+keep a **world registry** in `m_data` — a table describing shared objects,
+like the player-stash registry `player_created_stashes` that Craft From
+Stashes (and a dozen other GAMMA readers) consults. On a peer that registry is
+empty — no save, no `load_state` — so peer-side code reading it silently sees
+nothing.
+
+The fix is the **world manifest** in `xrr_world_mdata.script`: the mirror
+image of the per-player one, sharing its codec. For each declared key the
+host periodically re-encodes the live `m_data` value and broadcasts it when
+the bytes change; the peer assigns it in wholesale.
+
+Two things follow from the host being the only writer that counts:
+
+- **On a peer the key is read-only.** A peer-local write isn't an error — it
+  is simply overwritten by the next broadcast. If a peer needs to *change*
+  the registry, that is a use-intent verb (section 6), not a write.
+- **Nothing fires on apply.** The peer's copy is replaced without callbacks
+  or per-entry merging — read the table at the point of use, don't cache it.
+
+Adding your mod's key is one manifest line, by the same three routes as 5.2.
+From your own script:
+
+```lua
+if xrr_world_mdata then
+    table.insert(xrr_world_mdata.manifest, "my_world_registry")
+end
+```
+
+Do this at file scope or in `on_game_start` — the mirror reads the manifest
+once, when a hosted session first ticks, so a load-time insert is always
+early enough. Data rules are the same as 5.2: plain data up to 8 levels of
+nesting, `CTime` handled; an oversized value is dropped with a log line.
+
+Choose by reader, not by writer: a registry only host-side code ever reads
+needs no mirroring at all.
 
 ---
 

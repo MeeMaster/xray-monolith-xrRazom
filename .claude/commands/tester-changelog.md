@@ -33,8 +33,9 @@ git diff --name-status <range> -- xrRazom/gamedata/scripts/ | grep -i patch
 Each added `xrr_patch_<mod>.script` names its mod in the file header. Then sweep the commit bodies for mods named in prose (an engine-side fix often lists the mods it unblocks), and for fixture/entity classes a mod creates. Resolve every name to its **GAMMA modlist folder** so the changelog uses the name and author a tester sees in MO2:
 
 ```bash
-ls "D:/GAMMA/mods" | grep -i <keyword>
-ls -d "D:/GAMMA/mods"/*/gamedata/scripts/<script_name>.script | sed 's|/gamedata/.*||'
+# <mo2> = the Mo2 of the default $XrrGammaEnvs row in build.local.ps1 — per-machine, never hardcode
+ls "<mo2>/mods" | grep -i <keyword>
+ls -d "<mo2>/mods"/*/gamedata/scripts/<script_name>.script | sed 's|/gamedata/.*||'
 ```
 
 Plan docs under `docs/plans/` and `docs/gamma/` often already carry a mod ↔ section-family table — check there before grepping. If a mod is inferred rather than stated in a commit, say so in one line above the changelog so the user can correct it.

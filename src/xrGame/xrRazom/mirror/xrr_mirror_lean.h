@@ -1,8 +1,7 @@
 #pragma once
 
-// NPC-mirror spine-bone lean callbacks (Stage 4: the player-proxy's aim-pitch
-// bend retired with CProxyStalker — the avatar gets spine-bend natively via
-// r_torso, so this file is mirror-only now).
+// NPC-mirror spine-bone lean callbacks. Mirror-only: peer avatars get their
+// spine-bend natively from CActor's r_torso bone chain.
 //
 // xrr_install_mirror_lean  — upper-body roll driven from NET torso data.
 //   Applied to bip01_spine / spine1 / spine2. Retried on every

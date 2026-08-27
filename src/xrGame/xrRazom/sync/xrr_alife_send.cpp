@@ -285,8 +285,8 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     if (!mgr->is_host()) return;
 
     // Player-dummy proxy came online on host — handled BEFORE the CActor bail
-    // and the CCustomMonster routing below: under avatar_use_actor_class the
-    // dummy is CActor-derived (CXrrPeerAvatar), which the actor check would
+    // and the CCustomMonster routing below: the dummy is CActor-derived
+    // (CXrrPeerAvatar), which the actor check would
     // silently drop (peers would never spawn the avatar's mirror) and the
     // non-monster branch would misroute into the world-item channels.
     // Broadcast ALIFE_ENTITY_ONLINE with PLANNER_PLAYER_DUMMY + owner_netid so
