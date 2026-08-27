@@ -129,9 +129,9 @@ local function on_item_before_move(flags, npc_id, obj, mode, bag_from)
     end
 end
 
--- Host-side: make peer proxies targetable by the helicopter combat AI. CProxyStalker
--- has no Lua binder, so it never enters db.storage / db.heli_enemies — the only places
--- heli combat resolves targets from. Mimic db.add_obj/db.add_enemy for each proxy;
+-- Host-side: make peer proxies targetable by the helicopter combat AI. The avatar's
+-- script_binding is a deliberate no-op, so it never enters db.storage / db.heli_enemies
+-- — the only places heli combat resolves targets from. Mimic db.add_obj/db.add_enemy;
 -- is_enemy (patched in xrr_patch_common) still gates actual hostility.
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0

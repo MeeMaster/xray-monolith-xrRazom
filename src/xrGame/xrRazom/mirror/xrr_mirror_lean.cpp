@@ -19,16 +19,7 @@ static const float r_spin0_factor    = 0.3f;
 static const float r_spin1_factor    = 0.3f;
 static const float r_shoulder_factor = 0.2f;
 
-// NPC-mirror spine lean (roll, Q/E lean data from NET_Last.o_torso.roll).
-// The retired player-proxy also bent PITCH here to aim with the weapon
-// (CProxyStalker::body_should_aim(), gated on a smart_cast that could only
-// ever succeed for the proxy) — the avatar gets that spine-bend natively via
-// the real r_torso bone chain (wire torso_pitch), so the pitch branch was
-// pure dead weight for it and was dropped at the Stage-4 unhook (along with
-// this file's move from player/ to mirror/ — it's NPC-mirror-only now). The
-// CProxyStalker cast could never succeed for a real NPC mirror either
-// (CAI_Stalker-derived, not CProxyStalker), so pitch was already always 0
-// here — removing it was a no-op for mirrors.
+// NPC-mirror spine lean: roll only (Q/E lean, from NET_Last.o_torso.roll).
 static void _BCL XrrMirrorLeanBoneCallback(CBoneInstance* B, float r_factor)
 {
     CCustomMonster* M = static_cast<CCustomMonster*>(B->callback_param());

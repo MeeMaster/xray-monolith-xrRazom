@@ -89,17 +89,11 @@ namespace {
 constexpr u8    PLANNER_PLAYER_DUMMY  = 254;  // marker so peer treats this as player avatar
 constexpr u8    PLANNER_NPC           = 255;  // generic NPC (real planner state filled by AI broadcast)
 
-// Actor-avatar pivot (docs/plans/xrr_actor_avatar_pivot.md): CActor-derived
-// avatar section — the only spawn path since the Stage-4 unhook (per-faction
-// avatar community is a separate, still-open Stage 2 concern).
+// CActor-derived avatar section — the only peer-avatar spawn path.
 constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 
-// Stage 4 unhook: this used to branch on the [xrrazom] avatar_use_actor_class
-// coexistence switch, falling back to a per-faction stalker_xrr_proxy_*
-// whitelist when it was off. CProxyStalker is being retired in this same
-// series of commits, so there is no fallback left to pick — the parameter
-// stays for call-site compatibility (a real per-faction avatar community is
-// still a Stage-2 TODO, at which point this stops being a constant).
+// Faction is ignored: every peer avatar spawns from the one section. The
+// parameter stays for the day per-faction avatar communities land.
 pcstr proxy_section_for_faction(pcstr /*faction*/)
 {
     return AVATAR_SECTION;
@@ -227,10 +221,9 @@ void XrrNetManager::emit_join_sync_to(u64 peer_netid)
         pcstr     section = o->cNameSect().c_str();
 
         // Player-dummy proxy entries (other peers' avatars) — handled BEFORE the
-        // class gates below: under avatar_use_actor_class the dummy is
-        // CActor-derived (CXrrPeerAvatar), which the CActor skip / CCustomMonster
-        // gate would silently drop from the bulk. is_player_dummy is ID-based so
-        // it identifies both avatar classes; the section checks catch a dummy
+        // class gates below: the dummy is CActor-derived (CXrrPeerAvatar), which
+        // the CActor skip / CCustomMonster gate would silently drop from the
+        // bulk. is_player_dummy is ID-based; the section check catches a dummy
         // whose registration hasn't landed yet. Emit with PLANNER_PLAYER_DUMMY +
         // owner_netid so the joining peer registers each dummy under the correct
         // peer netid.

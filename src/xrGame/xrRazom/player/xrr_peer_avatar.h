@@ -4,22 +4,20 @@
 
 struct SHit;
 
-// CXrrPeerAvatar — CActor-derived client entity for peer player avatars
-// (actor-avatar pivot, docs/plans/xrr_actor_avatar_pivot.md).
+// CXrrPeerAvatar — CActor-derived client entity for peer player avatars.
 //
-// Replaces CProxyStalker's hand-rolled replication of player-ness with the
-// engine's own remote-player machinery: for a non-CurrentControlEntity actor,
-// shedule_Update's remote branch (Actor.cpp) runs make_Interpolation →
-// g_sv_Orientate → g_SetAnimation once NET/NET_A are fed (Stage 1). Stage 0
-// only makes the class spawnable behind the [xrrazom] avatar_use_actor_class
-// switch; CProxyStalker remains the default path.
+// Rides the engine's own remote-player machinery rather than replicating
+// player-ness by hand: for a non-CurrentControlEntity actor, shedule_Update's
+// remote branch (Actor.cpp) runs make_Interpolation → g_sv_Orientate →
+// g_SetAnimation once NET/NET_A are fed.
 //
 // Invariants:
 //  - The spawn NEVER carries M_SPAWN_OBJECT_ASPLAYER (force-stripped in
 //    net_Spawn): g_actor, Level().SetEntity and the alife graph actor all key
 //    on that flag — without it this is an actor-shaped entity, never THE player.
-//  - Section [xrr_avatar] (mod_system_xrr_proxy.ltx) blanks script_binding —
-//    bind_stalker.actor_init on a second actor would clobber db.actor.
+//  - Section [xrr_avatar] (mod_system_xrr_proxy.ltx) points script_binding at
+//    xrr_core.bind_avatar, never vanilla's — bind_stalker.actor_init on a
+//    second actor would clobber db.actor.
 //  - flCanSave = FALSE, online-pinned, registered as a player dummy — all done
 //    by the class-agnostic spawn sites (spawn_peer_proxy / mirror spawn drain).
 class CXrrPeerAvatar : public CActorMP
@@ -47,8 +45,7 @@ public:
 
     // Per-frame interpolation sampling. CActor only calls make_Interpolation
     // from shedule_Update (scheduler cadence) — vanilla MP smoothness relied on
-    // frequent net updates; we sample the spline every render frame instead,
-    // same as CProxyStalker::UpdateCL does for its adapted pipeline.
+    // frequent net updates; we sample the spline every render frame instead.
     void UpdateCL() override;
 
     // PLAYER_EQUIPPED: full-body visual swap + active weapon via the
@@ -97,10 +94,9 @@ public:
     // repurposed per-state (currently only eSwitch reads it).
     void apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux);
 
-    // PLAYER_GRENADE_THROW: the spawn half of CProxyStalker::apply_grenade_throw
-    // (PendingPeerGrenade enqueue — the grenade flies + explodes here, initiator
-    // set so Explode's mirror gates suppress local damage) + the native throw
-    // pose via drive_throw_pose.
+    // PLAYER_GRENADE_THROW: the spawn half (PendingPeerGrenade enqueue — the
+    // grenade flies + explodes here, initiator set so Explode's mirror gates
+    // suppress local damage) + the native throw pose via drive_throw_pose.
     void apply_grenade_throw(pcstr section, u32 host_grenade_id,
                              const Fvector& origin, const Fvector& velocity);
 
@@ -137,7 +133,7 @@ public:
     // True when the peer's weapon is visually slung on its back (synced
     // FLAG_STRAPPED). Read by the xr_meet patch via XrrPlayers() so host NPCs
     // evaluate the PEER's posture (active_item() alone misreports "weapon in
-    // hand" while strapped) — proxy parity (CProxyStalker::xrr_weapon_strapped).
+    // hand" while strapped).
     bool xrr_weapon_strapped() const { return m_xrr_strapped; }
 
     // Relay to the owning peer, then SWALLOW local application: avatar health
@@ -223,8 +219,7 @@ protected:
     void g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D) override;
 
 private:
-    // Animated holster/draw gesture for the strapped weapon (proxy parity —
-    // CProxyStalker::apply_strap_transition/update_strap_transition). On the
+    // Animated holster/draw gesture for the strapped weapon. On the
     // FLAG_STRAPPED edge, plays TW->holster (raw SetState(eHiding), weapon still
     // in hand) then slings via strapped_mode when the window elapses; mirror for
     // draw (strapped_mode off + TW->draw). Deferred/released on a real slot switch

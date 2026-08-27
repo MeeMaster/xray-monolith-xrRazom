@@ -99,9 +99,8 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     // once this drifts 2+ full turns from IStart.o_torso.yaw (kept bounded by
     // PH_B_CrPr's angle_normalize) the interpolation's shortest-path picks up
     // a large near-multiple-of-2*PI residual and snaps the torso through it
-    // every frame (confirmed via DIAG-torso logging, docs/plans/
-    // xrr_actor_avatar_pivot.md torso aim-snap note). Normalize here so
-    // o_torso.yaw always stays in the same bounded domain IStart uses.
+    // every frame. Normalize here so o_torso.yaw always stays in the same
+    // bounded domain IStart uses.
     net_update N;
     N.dwTimeStamp   = ts;
     N.p_pos         = (mask & AI_POS)      ? pos          : Position();
@@ -179,9 +178,8 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // xrr_weapon_strapped(). Visual half: the ANIMATED holster/draw gesture
         // (apply_strap_transition) — plays TW->holster, THEN slings via
         // strapped_mode; the g_WeaponBones override re-parents the slung weapon to
-        // the LTX strap bones (bip01_spine1/2). Ported verbatim from the retired
-        // CProxyStalker (which mirrored vanilla CObjectActionStrapping's
-        // animate-first-then-sling order) — a bare strapped_mode(true) teleports
+        // the LTX strap bones (bip01_spine1/2). Animate-first-then-sling matches
+        // vanilla CObjectActionStrapping — a bare strapped_mode(true) teleports
         // the weapon to the back with no holster gesture.
         m_xrr_strapped = want_strap;
         apply_strap_transition(want_strap);
@@ -784,13 +782,13 @@ void CXrrPeerAvatar::g_fireParams(const CHudItem* /*pHudItem*/, Fvector& P, Fvec
     D = Direction();
 }
 
-// ── Strapped-weapon holster/draw gesture (proxy parity) ──────────────────────
+// ── Strapped-weapon holster/draw gesture ─────────────────────────────────────
 // Vanilla CObjectActionStrapping animates first, then slings (sets strapped at
 // the torso anim's end). Mirror that: on the FLAG_STRAPPED edge drive the
 // weapon's GetState (raw SetState — keeps the weapon in hand/visible, only
 // signals g_SetAnimation's torso selector to play TW->holster / TW->draw), then
 // flip strapped_mode once the gesture window elapses. Window length is a fixed
-// approximation of the clip; the retired CProxyStalker used the same constants.
+// approximation of the clip.
 static const u32 XRR_STRAP_HOLSTER_MS = 700;  // hand → (holster gesture) → back
 static const u32 XRR_STRAP_DRAW_MS    = 600;  // back → (draw gesture) → hand
 
@@ -957,13 +955,13 @@ void CXrrPeerAvatar::drive_throw_pose(pcstr section)
 }
 
 // Torso bone-part index on the humanoid skeleton (partitions: 0=legs,
-// 1=torso, 2=head — stable across stalker/actor visuals; same convention
-// CProxyStalker::play_peer_anim used). A motion authored for this part (the
-// xrr_use_* consumables, norm_torso_*) drives only the upper body, so it can
-// overlay the torso while legs/head keep locomoting. Full-skeleton motions
-// (bone_or_part == BI_NONE: guitar/harmonica/eat/sleep/dinamit) need the
-// full-body override instead — playing them as a torso overlay would leave
-// the legs/head independently locomoting through what should be a frozen pose.
+// 1=torso, 2=head — stable across stalker/actor visuals). A motion authored
+// for this part (the xrr_use_* consumables, norm_torso_*) drives only the upper
+// body, so it can overlay the torso while legs/head keep locomoting.
+// Full-skeleton motions (bone_or_part == BI_NONE: guitar/harmonica/eat/sleep/
+// dinamit) need the full-body override instead — playing them as a torso
+// overlay would leave the legs/head independently locomoting through what
+// should be a frozen pose.
 static const u16 XRR_TORSO_PART = 1;
 
 void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
@@ -1015,9 +1013,8 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         return;
     }
 
-    // Route by the motion's authored bone_or_part, exactly like
-    // CProxyStalker::play_peer_anim did. Wire flag 0x10 overrides: the sender
-    // picked a full-body-authored stock clip (e.g. stoya_kurit_in2 smoking)
+    // Route by the motion's authored bone_or_part. Wire flag 0x10 overrides:
+    // the sender picked a full-body-authored stock clip (e.g. stoya_kurit_in2)
     // that must still play as a torso overlay so the legs keep locomoting.
     const bool force_torso = (flags & 0x10) != 0;
     bool full_body = true;
@@ -1073,8 +1070,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
     }
 
     // Consumable/instrument prop in the hand for the anim's duration — the
-    // shared pure-visual bone-attachment channel mirror NPCs use (proxy
-    // parity: CProxyStalker attaches "xrr_item_prop" the same way). Removed
+    // shared pure-visual bone-attachment channel mirror NPCs use. Removed
     // in UpdateCL at the deadline; a follow-up use-anim just re-arms it.
     if (mgr && item_section && item_section[0])
     {
@@ -1094,7 +1090,7 @@ MotionID CXrrPeerAvatar::xrr_full_body_motion()
 
 void CXrrPeerAvatar::Hit(SHit* pHDS)
 {
-    // Same relay pair as CProxyStalker::Hit, then swallow — no inherited call.
+    // Relay to the owning peer, then swallow — no inherited call.
     xrr_relay_npc_hit_to_peer(ID(), *pHDS);
     xrr_send_peer_actor_hit(ID(), *pHDS);
 }

@@ -1022,12 +1022,10 @@ void CAI_Stalker::UpdateCL()
 		START_PROFILE("stalker/client_update")
 			VERIFY2(PPhysicsShell()||getEnabled(), *cName());
 
-			// xrr_is_player_dummy(ID()) dropped from this gate: CAI_Stalker::UpdateCL
-			// can never execute on a player dummy — the only remaining dummy class
-			// (CXrrPeerAvatar) is CActorMP-derived, a disjoint hierarchy with its
-			// own UpdateCL override, and no CAI_Stalker instance's own ID is ever
-			// registered as a player-dummy ID. (CProxyStalker, the CAI_Stalker
-			// subclass this guard used to matter for, retired at Stage 4.)
+			// Player dummies never reach here, so this gate needs no dummy check:
+			// the dummy class (CXrrPeerAvatar) is CActorMP-derived with its own
+			// UpdateCL override, and no CAI_Stalker's own ID is ever registered
+			// as a player-dummy ID.
 			if (g_Alive() && !xrr_is_mirror_npc(ID()))
 			{
 				if (g_mt_config.test(mtObjectHandler) && CObjectHandler::planner().initialized())
@@ -1083,17 +1081,6 @@ void CAI_Stalker::UpdateCL()
 			// path: Stand is set immediately when the NPC's position is static.
 			// It never upgrades to Walk/Run (that's apply_stalker_flags's job),
 			// so it cannot introduce the turn-stumble the old 5-sample window had.
-			//
-			// xrr_is_player_dummy(ID()) dropped from this gate (and from
-			// speed_stopped below) — dead since Stage 4 unhook, same reasoning
-			// as UpdateCL's entry gate above: no CAI_Stalker instance's ID is
-			// ever a registered player-dummy ID anymore. The historical reason
-			// this gate needed the OR at all: the speed check used to be
-			// skipped for player proxies, whose vtier was sent on every tick
-			// at 50 Hz and was authoritative, so the first moving packet after
-			// an idle heartbeat (up to 500 ms old) would give near-zero
-			// computed speed and falsely downgrade to Stand for one frame,
-			// causing visible leg-drag at the start of locomotion.
 			if (xrr_is_mirror_npc(ID()) && g_Alive())
 			{
 				m_update_rotation_on_frame = true;
@@ -1154,8 +1141,6 @@ void CAI_Stalker::UpdateCL()
 			// (line ~558: "if (!animation_movement_controlled())"). Without the
 			// snap here, mirror XFORM drifts on root-bone motion and the danger-walk
 			// animation loops endlessly while the NPC visually walks off-position.
-			// xrr_is_player_dummy(ID()) dropped — same dead-since-Stage-4 reasoning
-			// as the two gates above.
 			if (xrr_is_mirror_npc(ID()) && g_Alive())
 			{
 				movement().m_body.current.yaw   = NET_Last.o_model;
@@ -1221,9 +1206,7 @@ void CAI_Stalker::UpdateCL()
 					// horizontal velocity.  Preserve Y from the body itself; gravity
 					// + ground contact keep settling naturally.
 					//
-					// NET-sample delta: the only XZ source now that the
-					// player-proxy's remote-velocity override (PLAYER_STATE's
-					// instantaneous actor velocity) retired with CProxyStalker.
+					// NET-sample delta is the only XZ source.
 					auto* mc = character_physics_support()->movement();
 					Fvector v;
 					bool have_xz = false;
