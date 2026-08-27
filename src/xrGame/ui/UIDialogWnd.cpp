@@ -17,6 +17,9 @@ CUIDialogWnd::~CUIDialogWnd()
     if (m_pParentHolder)
     {
         m_pParentHolder->SetMainInputReceiver(this, true);
+        // The render lists outlive us otherwise: ~CUIWindow unregisters only
+        // from CurrentGameUI(), never from the main menu's holder.
+        m_pParentHolder->RemoveDialogToRender(this);
     }
 }
 

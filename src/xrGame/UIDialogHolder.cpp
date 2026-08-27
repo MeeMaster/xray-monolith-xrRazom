@@ -302,6 +302,9 @@ void CDialogHolder::CleanInternals()
 		m_input_receivers.pop_back();
 
 	m_dialogsToRender.clear();
+	// _new too: a pending entry is merged into m_dialogsToRender on the next
+	// OnFrame, outliving the teardown that was meant to drop it.
+	m_dialogsToRender_new.clear();
 	GetUICursor().Hide();
 }
 
