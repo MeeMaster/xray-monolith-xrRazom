@@ -23,6 +23,7 @@
 #include "../sync/xrr_relation_sync.h"    // disguise v2: host-side proxy accessors / expose
 #include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
 #include "../sync/xrr_world_seed.h"       // xrr_mark_se_object_dirty (se_save_var wrap)
+#include "../sync/xrr_world_mdata.h"      // xrr_world_mdata_touch (host m_data mirror)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor
 #include "../sync/xrr_news_i18n.h"        // Pack/UnpackI18nText (locale-portable text blobs)
 #include "../sync/xrr_wounded.h"          // wounded flags + rescue kUSE intercept
@@ -902,6 +903,10 @@ static void lua_world_mark_planted_explosive(XrrWorldFacade*, u32 id)
 static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
 { xrr_mark_se_object_dirty(static_cast<u16>(id)); }
 
+// C++ self-gates off-session and off-manifest, so callers need no role fork.
+static void lua_world_touch_world_mdata(XrrWorldFacade*, pcstr key)
+{ xrr_world_mdata_touch(key); }
+
 static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
 { xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
 
@@ -1190,6 +1195,7 @@ void XrrNetManager::script_register(lua_State* L)
             .def("SendPeerMinePlant",        &lua_world_send_peer_mine_plant)
             .def("MarkPlantedExplosive",     &lua_world_mark_planted_explosive)
             .def("MarkSeObjectDirty",        &lua_world_mark_se_dirty)
+            .def("TouchWorldMData",          &lua_world_touch_world_mdata)
             .def("SendSleepRequest",         &lua_world_send_sleep_request)
             .def("BroadcastSleepBegin",      &lua_world_broadcast_sleep_begin)
             .def("ArmTimeForward",           &lua_world_arm_time_forward)

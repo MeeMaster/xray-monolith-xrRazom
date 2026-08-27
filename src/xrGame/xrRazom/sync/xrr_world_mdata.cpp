@@ -6,7 +6,10 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
+#include "ai_space.h"                 // ai().script_engine().lua() for the touch entry
+#include "script_engine.h"
 #include <map>
+#include <algorithm>
 
 namespace
 {
@@ -113,26 +116,14 @@ bool over_cap(const xr_string& key, size_t len, pcstr context)
     return true;
 }
 
-}  // namespace
-
-void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
+// Encode one key and broadcast it if it differs from what peers already hold.
+void push_if_changed(XrrNetManager* mgr, lua_State* L, const xr_string& key, pcstr context)
 {
-    // Host alone: nothing to mirror, and the join push re-reads live anyway.
-    if (!mgr || !mgr->is_host() || !L || !mgr->has_active_peers()) return;
-    if (!ensure_armed(L) || s_keys.empty()) return;
-
-    const u32 now = Device.dwTimeGlobal;
-    if (now < s_next_ms) return;
-    s_next_ms = now + REPORT_PERIOD_MS;
-
-    const xr_string& key = s_keys[s_rot];
-    if (++s_rot >= s_keys.size()) s_rot = 0;
-
     xr_vector<u8> bytes;
     const KeyRead read = encode_live_key(L, key, bytes);
     if (read == KeyRead::Failed) return;   // xrr_lua_pcall already named the error
     const bool live = read == KeyRead::Value;
-    if (live && over_cap(key, bytes.size(), "tick")) return;
+    if (live && over_cap(key, bytes.size(), context)) return;
 
     auto it = s_cache.find(key);
     const bool had_prev = it != s_cache.end();
@@ -148,7 +139,45 @@ void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
     const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
     if (live) s_cache[key] = std::move(bytes);
     else      s_cache.erase(key);
-    Msg("[xrRazom][WorldMData] '%s' -> all (%u B)", key.c_str(), len);
+    Msg("[xrRazom][WorldMData] '%s' -> all (%u B, %s)", key.c_str(), len, context);
+}
+
+}  // namespace
+
+void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
+{
+    // Host alone: nothing to mirror, and the join push re-reads live anyway.
+    if (!mgr || !mgr->is_host() || !L || !mgr->has_active_peers()) return;
+    if (!ensure_armed(L) || s_keys.empty()) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    if (now < s_next_ms) return;
+    s_next_ms = now + REPORT_PERIOD_MS;
+
+    const xr_string& key = s_keys[s_rot];
+    if (++s_rot >= s_keys.size()) s_rot = 0;
+
+    push_if_changed(mgr, L, key, "rotation");
+}
+
+void xrr_world_mdata_touch(pcstr key)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!key || !key[0]) return;   // luabind hands a Lua nil through as NULL
+
+    lua_State* L = ai().script_engine().lua();
+    if (!L || !ensure_armed(L)) return;
+
+    // The manifest bounds the channel: an unlisted key is a caller typo, not a
+    // key to start mirroring.
+    const xr_string k(key);
+    if (std::find(s_keys.begin(), s_keys.end(), k) == s_keys.end())
+    {
+        Msg("![xrRazom][WorldMData] touch '%s': not on the manifest — ignored", key);
+        return;
+    }
+    push_if_changed(mgr, L, k, "touch");
 }
 
 void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)

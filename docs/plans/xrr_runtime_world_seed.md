@@ -368,7 +368,10 @@ a mod keeping such state in its own private mdata table gets a thin per-mod brid
 channel.
 
 **Fix** — `xrr_patch_hideout_furniture.script` (+ typea=3 routing in `OnPlayerInteracted`,
-registration in `xrr_callbacks`):
+registration in `xrr_callbacks`). *Superseded:* the `xrr_ws_stash_id` bridge below is gone —
+`workshop_stashes` is a `WORLD_MDATA` manifest key now, pushed by `xrr_world_mdata_touch`
+(`docs/plans/xrr_peer_nearby_stash_reads.md` §8). The classification it argues for still holds
+for links no manifest key carries; the stove and harvester still ride it.
 
 - **Host:** `GetStash` wrap bridges the resolved stash id into
   `se_save_var(workbench_id, nil, "xrr_ws_stash_id", …)` when hosted — the se_store wrap then

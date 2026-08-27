@@ -146,4 +146,19 @@ function linked_box_resolver(key, mirror_fn)
     end
 end
 
+-- Same class, other carrier: the owner→box map is a WORLD_MDATA manifest key,
+-- so the mirror is its only writer on a peer and resolving is a plain read.
+-- The se_object sibling above stays for maps no manifest key carries, and for
+-- maps a peer must never hold in full.
+function mdata_box_resolver(table_key)
+    return function(owner_id)
+        local map = alife_storage_manager.get_state()[table_key]
+        local stash_id = map and map[owner_id]
+        local se = stash_id and alife_object(stash_id)
+        if not se then return nil end
+        if not IsInvbox(nil, se:clsid()) then return nil end
+        return stash_id
+    end
+end
+
 _G.OnWorldUseIntent = dispatch
