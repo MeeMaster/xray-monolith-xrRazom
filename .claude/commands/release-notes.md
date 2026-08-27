@@ -25,6 +25,8 @@ git log --format='=== %h %s%n%b' <range> | cat
 
 Commit bodies explain the symptom and the fix — that's your source. Never open diffs to add detail; if a message is too terse to state a player-visible effect, that change probably has none — drop it (see Step 3).
 
+**Name the mods.** Newly-supported mods are often the most player-visible part of a release. Detect them the same way as `/tester-changelog` Step 2: `git diff --name-status <range> -- xrRazom/gamedata/scripts/ | grep -i patch` (each added `xrr_patch_<mod>.script` names its mod in the file header), plus mods named in commit bodies. Use the display name (and author) a player sees in MO2 — resolve against the modlist folder under the `Mo2` root from `build.local.ps1` when unsure.
+
 Detect a **compatibility bump** the same way as the tester changelog: grep subjects/bodies for `proto NN` (take the highest) and cross-check `git diff <range> -- src/xrGame/xrRazom/net/xrr_net_handshake.cpp` for `XRR_PROTOCOL_VERSION`; likewise the peer sidecar version if `.xrr_peers` / `xrr_peer_db` was touched. This only decides whether the "everyone updates together" line appears — it is not itself a bullet.
 
 ## Step 3 — Write for players, not testers
@@ -38,6 +40,7 @@ Hard rules:
 - **Mark brand-new features with a `**New:**` prefix** on the bullet, so a whole new capability still stands out inside its area. Everything else (fixes, improvements) is a plain bullet — do not label it.
 - **Keep concrete, human specifics** (a task name, a weapon, a place) when they make a bullet vivid — but keep it short.
 - **Plain, warm, honest tone.** No hype, no "epic". Don't claim a fix you can't see in the messages.
+- **A screenful, total.** No intro paragraph beyond the optional theme line, no closing commentary or sign-off — end at the last bullet. If the notes run long, cut the weakest bullets; completeness is `/tester-changelog`'s job, not this one's.
 - English by default; translate only if $ARGUMENTS asks.
 
 ## Step 4 — Output structure
@@ -51,6 +54,9 @@ Group by **area** (the same kind of area headings as `/tester-changelog`), not b
 
 **Everyone in a co-op session must update to this version.**   ← ONLY if proto/sidecar bumped
 
+## Mods now working              ← first area, ONLY when the release adds mod support
+- Mod Name (Author), Mod Name (Author) — now work in co-op.
+
 ## <Area>
 - Plain one-line outcome bullet.
 - **New:** brand-new feature bullet (only when it's genuinely new).
@@ -62,6 +68,7 @@ Group by **area** (the same kind of area headings as `/tester-changelog`), not b
 Grouping rules:
 
 - **2–6 area headings**, ordered by how much a player would care (biggest gameplay area first). Order bullets within an area the same way.
+- **Mods lead.** When the release makes new mods work, "Mods now working" is the first area: mod names with authors as MO2 shows them, comma-separated, one line per natural group, no breakage story — players need the names, not the mechanism. A fix to a mod that already worked is an ordinary bullet in its area instead.
 - A dedicated **Crashes fixed** area at the end is fine and reassuring when there are several stability fixes — one short line each.
 - **Omit an area** that has nothing in it; don't invent filler.
 - If the whole release is tiny (1–3 items), drop the area headings and give a single short bullet list.
