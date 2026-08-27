@@ -26,7 +26,7 @@
   A workbench is TWO entities: the fixture plus a hidden inventory_box 50 m
   below. Both replicate on their own; the link lives in the mod's private
   m_data.workshop_stashes, carried as a WORLD_MDATA manifest key and touched on
-  create so the requester's poll does not wait out the rotation.
+  both edges so neither the requester's poll nor a pack-up waits out the rotation.
 ]]
 
 -- The fixture lands at the position the requester asked for; the search window
@@ -404,6 +404,9 @@ local function host_pickup(obj_id, state, args, sender_netid)
         end
         stashes[obj_id] = nil
         alife_release_id(stash_id)
+        -- Pack-up is as interactive as the open, and both ids are now free to be
+        -- recycled: a peer left holding this link would validate a stranger's box.
+        XrrWorld():TouchWorldMData("workshop_stashes")
     end
 
     alife_release_id(obj_id)
@@ -439,11 +442,16 @@ local function host_place(item_id, state, args, sender_netid)
 end
 
 -- World half of GetStash: run the mod's own resolver (which may create the box)
--- and push the registry the requester's poll is watching. Unconditional — the
--- mirror self-gates.
+-- and push the registry the requester's poll is watching. The mod both adds the
+-- link and drops it (its own corrupt-box branch), so the push is keyed on the
+-- entry changing rather than on a returned id — an already-linked workbench is
+-- the common case and would otherwise re-encode the whole registry per open.
 local function host_get_stash(workbench_id)
+    local stashes = alife_storage_manager.get_state().workshop_stashes
+    local before = stashes and stashes[workbench_id]
     local stash_id = _orig_get_stash(workbench_id)
-    if stash_id then
+    stashes = alife_storage_manager.get_state().workshop_stashes
+    if before ~= (stashes and stashes[workbench_id]) then
         XrrWorld():TouchWorldMData("workshop_stashes")
     end
     return stash_id

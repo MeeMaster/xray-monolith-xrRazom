@@ -117,7 +117,10 @@ bool over_cap(const xr_string& key, size_t len, pcstr context)
 }
 
 // Encode one key and broadcast it if it differs from what peers already hold.
-void push_if_changed(XrrNetManager* mgr, lua_State* L, const xr_string& key, pcstr context)
+// force skips that diff: arm() seeds the cache from live values, so a caller that
+// armed on this very call would otherwise announce a change into its own baseline.
+void push_if_changed(XrrNetManager* mgr, lua_State* L, const xr_string& key, pcstr context,
+                     bool force = false)
 {
     xr_vector<u8> bytes;
     const KeyRead read = encode_live_key(L, key, bytes);
@@ -127,7 +130,8 @@ void push_if_changed(XrrNetManager* mgr, lua_State* L, const xr_string& key, pcs
 
     auto it = s_cache.find(key);
     const bool had_prev = it != s_cache.end();
-    if (live ? (had_prev && it->second == bytes) : !had_prev) return;
+    // An absent key with no cache entry stays nothing to say, forced or not.
+    if (live ? (!force && had_prev && it->second == bytes) : !had_prev) return;
 
     XrrWriter w;
     frame_key(w, key, live ? &bytes : nullptr);
@@ -167,6 +171,7 @@ void xrr_world_mdata_touch(pcstr key)
     if (!key || !key[0]) return;   // luabind hands a Lua nil through as NULL
 
     lua_State* L = ai().script_engine().lua();
+    const bool was_armed = s_armed;
     if (!L || !ensure_armed(L)) return;
 
     // The manifest bounds the channel: an unlisted key is a caller typo, not a
@@ -177,7 +182,9 @@ void xrr_world_mdata_touch(pcstr key)
         Msg("![xrRazom][WorldMData] touch '%s': not on the manifest — ignored", key);
         return;
     }
-    push_if_changed(mgr, L, k, "touch");
+    // Arming here seeded the cache with the very value being announced, so the
+    // diff would come up clean and the rotation would inherit that silence.
+    push_if_changed(mgr, L, k, "touch", !was_armed);
 }
 
 void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)
