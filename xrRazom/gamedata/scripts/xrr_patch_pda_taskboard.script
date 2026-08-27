@@ -9,7 +9,8 @@
   availability is host state and the task-init effects the capture rides on are
   peer NOPs (xrr_patch_task_guards). So the peer asks up front, one
   QUEST_LIST_REQUEST per scanned NPC, and renders rows from what the host already
-  ships. Accept needs no glue: accept_task passes the row's real npc id.
+  ships — except fetch offers, which it renders itself so the item counts are its
+  own. Accept needs no glue: accept_task passes the row's real npc id.
 
   Wrapped mod functions (pinned; re-check on a taskboard update):
     ui_pda_taskboard_tab.pda_taskboard_tab.OnBtnRefreshClicked
@@ -65,15 +66,17 @@ end
 
 local function prepare_task(task_data)
     if not XrrIsClient() then return _orig_prepare_task(task_data) end
-    -- on_job_descr / trigger_fetch_func are the guarded ones on a peer, and the
-    -- unguarded ones would fire real world side effects for every task of every
-    -- scanned NPC. Neither runs here; details_id stays nil, which is the shape
-    -- get_details already handles.
+    -- on_job_descr would fire real world side effects for every task of every
+    -- scanned NPC, so it never runs here. The fetch render does: it is pure once
+    -- the host's item choice is in, and it is what mints this row's details_id.
+    xrr_peer_render_fetch_preview(task_data.task_id)
     task_data.task_description = xrr_peer_task_long_description(task_data.task_id)
 end
 
 local function get_details(task_info)
-    if XrrIsClient() then
+    -- details_id set means the fetch render above captured this row locally,
+    -- against this actor's own inventory and stashes.
+    if XrrIsClient() and not task_info.details_id then
         local m = xrr_peer_task_offer_preview(task_info.task_id)
         if m then
             return {
