@@ -117,7 +117,6 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
 | `IsJoinComplete()` | — | `bool` | Peer join finished. Short-circuits to `true` on host / solo. |
 | `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the world sync or the inventory restore hasn't finished. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
-| `IsSteamMode()` | — | `bool` | Steam SDK transport came up (overlay/friends P2P available), as opposed to standalone GNS/LAN. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. |
 | `RequestNameChange(name)` | `string` | — | Mid-session rename. Host validates + applies locally; peer sends a request. Result arrives as the `OnNameChanged` / `OnNameRejected` Lua callbacks. The `xrr_player_name` applier routes through this while a session is live — an unvalidated assignment orphans the host-side `peer_db` entry, which is keyed on the nickname. |
@@ -126,11 +125,12 @@ XrrIsClient()     -- not XrrIsHost()
 
 ### Starting / ending a session
 
+Hosting has no Lua entry point at all: the engine tick picks Steam vs LAN and opens
+the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam` /
+`xrr_host_lan_port` console variables. Joining is the only side Lua starts.
+
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `StartHost(virtual_port)` | `number` (u16, default 0) | — | Direct Steam-P2P host start. Rarely what you want — hosting is normally automatic. |
-| `StartHostLAN(port)` | `number` (u16, default 27015) | — | Direct LAN host start. Same. |
-| `StartHostAuto(port, want_steam)` | `number, bool` | `number` (mode) | Picks Steam vs LAN and starts hosting. `want_steam` is intent — falls back to LAN when Steam isn't running. The engine tick calls this itself once the level is ready, off the `xrr_host_session` / `xrr_host_steam` / `xrr_host_lan_port` variables; no Lua push is involved. |
 | `Connect(input)` | `string` | — | Join. `input` is either a Steam64 id or `"IP:PORT"` / `"IP/port=PORT"`. May throw — the menu wraps it in `pcall`. Check `IsConnected()` afterwards; a connect in flight raises the `ConsumeShowConnecting` edge. |
 | `EndSession()` | — | — | Tear the session down. |
 | `Update()` | — | — | Drives one manager tick. **Only for menu contexts** where the normal in-game update loop isn't running (`ui_main_menu`, the peer-faction dialog). Do not call from gameplay code. |
