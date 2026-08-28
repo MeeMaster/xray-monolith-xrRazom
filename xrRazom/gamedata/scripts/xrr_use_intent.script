@@ -127,23 +127,40 @@ function open_box_when_online(stash_id, timeout_ms)
     end)
 end
 
--- Shared resolver for the linked-stash class (workbench/stove/harvester):
--- se_object bridge key → validated inventory_box id. Returns a resolve() for
--- request().
+-- Resolvers for the linked-stash class (workbench/stove/harvester): a carrier's
+-- candidate id → validated inventory_box id. Returns a resolve() for request().
+-- The two carriers below differ only in lookup(), so validation lives here once.
 --
 -- mirror_fn(owner_id, stash_id) mirrors the hit into the mod's own table so
 -- vanilla read paths agree, and is OPTIONAL: where a mod's own read path is a
 -- teardown sweep rather than a lookup, mirroring would hand the peer state it
 -- must never act on. Omit it there and pass the id straight to the caller.
-function linked_box_resolver(key, mirror_fn)
+local function box_resolver(lookup, mirror_fn)
     return function(owner_id)
-        local stash_id = se_load_var(owner_id, nil, key)
+        local stash_id = lookup(owner_id)
         local se = stash_id and alife_object(stash_id)
         if not se then return nil end
         if not IsInvbox(nil, se:clsid()) then return nil end
         if mirror_fn then mirror_fn(owner_id, stash_id) end
         return stash_id
     end
+end
+
+-- Carrier: an se_object bridge key the host writes through host_bridge.
+function linked_box_resolver(key, mirror_fn)
+    return box_resolver(function(owner_id)
+        return se_load_var(owner_id, nil, key)
+    end, mirror_fn)
+end
+
+-- Carrier: a WORLD_MDATA manifest key, so the mirror is its only writer on a
+-- peer and resolving is a plain read. The se_object sibling above stays for maps
+-- no manifest key carries, and for maps a peer must never hold in full.
+function mdata_box_resolver(table_key)
+    return box_resolver(function(owner_id)
+        local map = alife_storage_manager.get_state()[table_key]
+        return map and map[owner_id]
+    end)
 end
 
 _G.OnWorldUseIntent = dispatch

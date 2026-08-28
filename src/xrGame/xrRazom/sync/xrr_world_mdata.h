@@ -12,6 +12,11 @@ class  XrrReader;
 // Host: one-key-per-5 s rotation (no-op on a peer / with no peers connected).
 void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L);
 
+// Host: broadcast one manifest key now, for a consumer that cannot wait out the
+// rotation's (key count × 5 s) per-key period. Diffs against the same cache; an
+// unlisted key is refused.
+void xrr_world_mdata_touch(pcstr key);
+
 // Host: push every manifest key to a joining peer (sync_join_all).
 void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L);
 

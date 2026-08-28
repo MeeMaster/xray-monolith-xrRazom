@@ -6,7 +6,10 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
+#include "ai_space.h"                 // ai().script_engine().lua() for the touch entry
+#include "script_engine.h"
 #include <map>
+#include <algorithm>
 
 namespace
 {
@@ -113,6 +116,36 @@ bool over_cap(const xr_string& key, size_t len, pcstr context)
     return true;
 }
 
+// Encode one key and broadcast it if it differs from what peers already hold.
+// force skips that diff: arm() seeds the cache from live values, so a caller that
+// armed on this very call would otherwise announce a change into its own baseline.
+void push_if_changed(XrrNetManager* mgr, lua_State* L, const xr_string& key, pcstr context,
+                     bool force = false)
+{
+    xr_vector<u8> bytes;
+    const KeyRead read = encode_live_key(L, key, bytes);
+    if (read == KeyRead::Failed) return;   // xrr_lua_pcall already named the error
+    const bool live = read == KeyRead::Value;
+    if (live && over_cap(key, bytes.size(), context)) return;
+
+    auto it = s_cache.find(key);
+    const bool had_prev = it != s_cache.end();
+    // An absent key with no cache entry stays nothing to say, forced or not.
+    if (live ? (!force && had_prev && it->second == bytes) : !had_prev) return;
+
+    XrrWriter w;
+    frame_key(w, key, live ? &bytes : nullptr);
+    // incl_joining: send_rpc_all drops a peer between HELLO and its CLIENT_READY.
+    // The receiver defers us to its first-update gate either way.
+    if (!mgr->send_rpc_all_incl_joining(XrrMsgType::WORLD_MDATA, w.buf))
+        return;   // cache only what went out, so a failure retries
+
+    const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
+    if (live) s_cache[key] = std::move(bytes);
+    else      s_cache.erase(key);
+    Msg("[xrRazom][WorldMData] '%s' -> all (%u B, %s)", key.c_str(), len, context);
+}
+
 }  // namespace
 
 void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
@@ -128,27 +161,30 @@ void xrr_world_mdata_tick(XrrNetManager* mgr, lua_State* L)
     const xr_string& key = s_keys[s_rot];
     if (++s_rot >= s_keys.size()) s_rot = 0;
 
-    xr_vector<u8> bytes;
-    const KeyRead read = encode_live_key(L, key, bytes);
-    if (read == KeyRead::Failed) return;   // xrr_lua_pcall already named the error
-    const bool live = read == KeyRead::Value;
-    if (live && over_cap(key, bytes.size(), "tick")) return;
+    push_if_changed(mgr, L, key, "rotation");
+}
 
-    auto it = s_cache.find(key);
-    const bool had_prev = it != s_cache.end();
-    if (live ? (had_prev && it->second == bytes) : !had_prev) return;
+void xrr_world_mdata_touch(pcstr key)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!key || !key[0]) return;   // luabind hands a Lua nil through as NULL
 
-    XrrWriter w;
-    frame_key(w, key, live ? &bytes : nullptr);
-    // incl_joining: send_rpc_all drops a peer between HELLO and its CLIENT_READY.
-    // The receiver defers us to its first-update gate either way.
-    if (!mgr->send_rpc_all_incl_joining(XrrMsgType::WORLD_MDATA, w.buf))
-        return;   // cache only what went out, so a failure retries
+    lua_State* L = ai().script_engine().lua();
+    const bool was_armed = s_armed;
+    if (!L || !ensure_armed(L)) return;
 
-    const u32 len = static_cast<u32>(bytes.size());   // 0 B == the key went absent
-    if (live) s_cache[key] = std::move(bytes);
-    else      s_cache.erase(key);
-    Msg("[xrRazom][WorldMData] '%s' -> all (%u B)", key.c_str(), len);
+    // The manifest bounds the channel: an unlisted key is a caller typo, not a
+    // key to start mirroring.
+    const xr_string k(key);
+    if (std::find(s_keys.begin(), s_keys.end(), k) == s_keys.end())
+    {
+        Msg("![xrRazom][WorldMData] touch '%s': not on the manifest — ignored", key);
+        return;
+    }
+    // Arming here seeded the cache with the very value being announced, so the
+    // diff would come up clean and the rotation would inherit that silence.
+    push_if_changed(mgr, L, k, "touch", !was_armed);
 }
 
 void xrr_world_mdata_send_join(HSteamNetConnection conn, lua_State* L)

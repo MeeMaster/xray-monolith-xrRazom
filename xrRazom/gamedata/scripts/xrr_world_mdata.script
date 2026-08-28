@@ -21,8 +21,10 @@ manifest = {
 	-- (Craft From Stashes) and ~13 other GAMMA registry readers.
 	"player_created_stashes",
 
-	-- "workshop_stashes" joins here at stage 3, retiring the per-workbench
-	-- se_object bridge in the Hidden Furniture patch.
+	-- Hideout Furniture workbench → its hidden box. Four GAMMA mods walk the
+	-- whole table, so a peer filling it one resolved workbench at a time read
+	-- short. The HF patch touches this key on create — an open waits on it.
+	"workshop_stashes",
 }
 
 -- Matches VALUE_DEPTH in sync/xrr_world_mdata.cpp — both walks must bottom out

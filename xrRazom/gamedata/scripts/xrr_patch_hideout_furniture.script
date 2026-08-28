@@ -24,13 +24,10 @@
                                              here instead of handed to the mod)
 
   A workbench is TWO entities: the fixture plus a hidden inventory_box 50 m
-  below. Both replicate on their own, but the link lives in the mod's private
-  m_data.workshop_stashes, which no channel carries — so the host bridges it
-  into se_object[workbench_id] and the peer resolves from there only.
+  below. Both replicate on their own; the link lives in the mod's private
+  m_data.workshop_stashes, carried as a WORLD_MDATA manifest key and touched on
+  both edges so neither the requester's poll nor a pack-up waits out the rotation.
 ]]
-
--- se_object[workbench_id] key carrying the stash's shared id.
-local KEY = "xrr_ws_stash_id"
 
 -- The fixture lands at the position the requester asked for; the search window
 -- only has to survive a prop settling onto the floor.
@@ -49,14 +46,9 @@ local _orig_get_stash, _orig_use_workshop, _orig_access_stash, _orig_ws_pickup
 
 -- ══ PEER ═════════════════════════════════════════════════════════════════════
 
--- Read-only resolve from the replicated carrier. Mirrors the hit into the
--- mod's own table so every vanilla read path (fetch counters, pickup) agrees.
-local peer_resolve = xrr_use_intent.linked_box_resolver(KEY,
-    function(workbench_id, stash_id)
-        local m_data = alife_storage_manager.get_state()
-        if not m_data.workshop_stashes then m_data.workshop_stashes = {} end
-        m_data.workshop_stashes[workbench_id] = stash_id
-    end)
+-- Read-only resolve straight out of the mirrored table every vanilla read path
+-- already uses, so there is nothing left to mirror by hand.
+local peer_resolve = xrr_use_intent.mdata_box_resolver("workshop_stashes")
 
 -- ── Lamp ─────────────────────────────────────────────────────────────────────
 
@@ -412,6 +404,9 @@ local function host_pickup(obj_id, state, args, sender_netid)
         end
         stashes[obj_id] = nil
         alife_release_id(stash_id)
+        -- Pack-up is as interactive as the open, and both ids are now free to be
+        -- recycled: a peer left holding this link would validate a stranger's box.
+        XrrWorld():TouchWorldMData("workshop_stashes")
     end
 
     alife_release_id(obj_id)
@@ -447,17 +442,23 @@ local function host_place(item_id, state, args, sender_netid)
 end
 
 -- World half of GetStash: run the mod's own resolver (which may create the box)
--- and publish the link on the bridge key the peer resolves from.
+-- and push the registry the requester's poll is watching. The mod both adds the
+-- link and drops it (its own corrupt-box branch), so the push is keyed on the
+-- entry changing rather than on a returned id — an already-linked workbench is
+-- the common case and would otherwise re-encode the whole registry per open.
 local function host_get_stash(workbench_id)
+    local stashes = alife_storage_manager.get_state().workshop_stashes
+    local before = stashes and stashes[workbench_id]
     local stash_id = _orig_get_stash(workbench_id)
-    if stash_id then
-        xrr_use_intent.host_bridge(workbench_id, KEY, stash_id)
+    stashes = alife_storage_manager.get_state().workshop_stashes
+    if before ~= (stashes and stashes[workbench_id]) then
+        XrrWorld():TouchWorldMData("workshop_stashes")
     end
     return stash_id
 end
 
 -- The verb's world half is the GetStash WRAP, not _orig_get_stash: it is the
--- wrap that writes the bridge key.
+-- wrap that pushes the registry.
 local function host_workshop_stash(workbench_id)
     ui_furniture_workshop.GetStash(workbench_id)
 end
