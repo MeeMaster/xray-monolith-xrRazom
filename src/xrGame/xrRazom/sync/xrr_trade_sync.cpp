@@ -415,7 +415,7 @@ void xrr_npc_snapshot_arrived(u32 host_id,
     if (!obj)
     {
         // Trader mirror not online yet — queue it; the drain resolves it once
-        // the mirror materialises, or times out.
+        // the mirror materialises.
         mgr->queue_npc_inventory(host_id, std::move(items), money,
                                  cfg ? xr_string(cfg, cfg_len) : xr_string(),
                                  /*stock=*/true);
