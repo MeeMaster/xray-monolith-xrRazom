@@ -2,33 +2,20 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: main-menu behaviour. Everything xrRazom adds to the main menu that is
-  not the button row itself — the connect flow, the peer guards, the faction
+  Module: main-menu behaviour — the connect flow, the peer guards, the faction
   screen branch, the session teardown. Installed by modxml_xrr_main_menu.
-  Design: docs/plans/xrr_main_menu_patch_not_replace.md.
 
-  Two buckets, and mixing them breaks the menu:
-    - the method block is install-once (the class outlives every instance);
-    - everything else is per-instance, because the menu object is destroyed and
-      rebuilt on every construction.
-
-  Class assignment alone only reaches methods resolved by NAME at call time —
-  engine virtuals through call_member, self:Foo() from Lua, lua_getfield from
-  C++. A method the base copy's InitCallBacks handed to the window callback
-  registry is dispatched from a captured function value instead, so it needs the
-  per-instance re-registration below as well. Six of the twelve are in that
-  bucket, and skipping it leaves them silently running the unpatched body.
-
-  The class is captured at main_menu_on_init time, never at dxml gather: that is
-  what makes the patch load-order independent — by then exactly one
-  ui_main_menu.script has won the layer chain, and we arrive after it.
+  Methods go on the class once; everything else is per-instance, because the menu
+  object is rebuilt on every construction. The class is captured at
+  main_menu_on_init, never at dxml gather, which is what makes the patch
+  load-order independent.
 ]]
 
--- The C++ join handlers reach the live menu through this (xrr_rpc_join.cpp).
+-- The engine's join handlers reach the live menu through this global.
 INSTANCE = nil
 
--- Last host address, persisted in axr_options.ltx — the store MCM uses, and one
--- of the few readable at the cold-start menu. Empty = "remember" was unchecked.
+-- Last host address, in axr_options.ltx — one of the few stores readable at the
+-- cold-start menu. Empty = "remember" was unchecked.
 local XRR_IP_SECTION, XRR_IP_KEY = "xrrazom", "last_ip"
 
 local function xrr_saved_ip()
@@ -42,8 +29,7 @@ local function xrr_store_ip(ip)
     axr_main.config:save()
 end
 
--- Graceful net teardown before engine disconnect/quit; idempotent. Peer: GNS
--- close so the host cleans up immediately. Host: closes the listen socket.
+-- Graceful net teardown before engine disconnect/quit; idempotent.
 local function xrr_end_session_safe()
     local gm = XrrNet and XrrNet()
     if gm and gm.EndSession then
@@ -51,8 +37,7 @@ local function xrr_end_session_safe()
     end
 end
 
--- Both exits from the "Connecting..." dialog — the connect succeeded and the
--- faction screen or the engine boot is taking over.
+-- Both exits from the "Connecting..." dialog, i.e. the connect succeeded.
 local function clear_connecting(menu)
     if not menu.xrr_connecting then return end
     menu.xrr_connecting = false
@@ -63,7 +48,6 @@ end
 -- ── Methods ──────────────────────────────────────────────────────────────────
 -- luabind resolves method names through the class rep on every call, so
 -- assigning after the class is defined reaches existing and future instances.
--- Precedent: xrr_ui_option_lock.
 
 local mm_class = nil
 
@@ -81,24 +65,20 @@ local function install_methods()
     local orig_quit_game        = cls.OnMessageQuitGame
     local orig_quit_win         = cls.OnMessageQuitWin
 
-    -- The four edge-flag polls. The network pump itself is NOT here: it lives in
-    -- CMainMenu::OnFrame, so connecting cannot depend on this patch installing.
     cls.Update = function(self, ...)
         orig_update(self, ...)
 
         local gm = XrrNet and XrrNet()
         if not gm then return end
 
-        -- Auto-rejoin after same-level reload disconnect: C++ sets the flag
-        -- before the deferred disconnect; the GNS connection is still alive.
+        -- Auto-rejoin after a same-level reload disconnect: the GNS connection
+        -- is still alive.
         if not level.present() and gm:ConsumePendingAutoRejoin() then
             self:StartGame()
         end
 
-        -- Raise the "Connecting..." dialog for any connect in flight (manual IP
-        -- or Steam overlay) — C++ connect() edge-sets this. No ClearPendingError()
-        -- here: a fast reject can land in the pump this same tick, and the
-        -- loss-fallback below must still read the reason.
+        -- Raise the "Connecting..." dialog for any connect in flight. No
+        -- ClearPendingError() here: the loss-fallback below still needs the reason.
         if gm:ConsumeShowConnecting() and not self.xrr_connecting then
             self.xrr_connecting = true
             self.xrr_msg_box:InitMessageBox("msg_box_xrr_connecting")
@@ -107,8 +87,8 @@ local function install_methods()
             self.mbox_mode = 5
         end
 
-        -- Fallback: session lost while "Connecting..." is up and the Lua
-        -- OnSessionLost callback didn't fire — poll and dismiss.
+        -- Fallback for a session lost while "Connecting..." is up and the Lua
+        -- OnSessionLost callback didn't fire.
         if self.xrr_connecting and not gm:IsConnected() then
             local reason = gm:PendingError()
             gm:ClearPendingError()
@@ -128,8 +108,7 @@ local function install_methods()
         end
     end
 
-    -- Mode 4 is the direct-IP box. The base copy owns 0/1/2, so the modes cannot
-    -- collide and everything else delegates.
+    -- Mode 4 is the direct-IP box; the base copy owns 0/1/2.
     cls.OnMsgYes = function(self, ...)
         if self.mbox_mode ~= 4 then return orig_msg_yes(self, ...) end
 
@@ -144,8 +123,7 @@ local function install_methods()
         self.message_box:Show(false)
         self.mbox_mode = 0
         if not ok then
-            -- Surface the throw via the PendingError watchdog in Update; an
-            -- unhandled throw leaves the menu with a half-armed connect.
+            -- Surface the throw via the PendingError watchdog in Update.
             printf("![xrRazom] Connect threw: %s", tostring(err))
             gm:SetPendingError(tostring(err))
             return
@@ -156,8 +134,7 @@ local function install_methods()
             self.xrr_msg_box:SetText(game.translate_string("ui_xrr_invalid_address"))
             self.xrr_msg_box:ShowDialog(true)
         end
-        -- Connect in flight; Update raises the "Connecting..." dialog from the
-        -- ConsumeShowConnecting edge signal.
+        -- Connect in flight; Update raises the dialog on the ConsumeShowConnecting edge.
     end
 
     cls.OnButton_multiplayer_clicked = function(self)
@@ -184,8 +161,7 @@ local function install_methods()
         self.xrr_connecting = false
         self.mbox_mode = 0
         self.xrr_msg_box:HideDialog()
-        -- Reason may be a string-table token (host reject: ui_xrr_mods_mismatch /
-        -- ui_xrr_version_mismatch) — translate; free text passes through unchanged.
+        -- Reason may be a string-table token; free text passes through unchanged.
         local text = reason and reason ~= ""
             and game.translate_string(reason) or game.translate_string("ui_xrr_connection_failed")
         self.xrr_msg_box:InitMessageBox("message_box_ok")
@@ -229,7 +205,7 @@ local function install_methods()
         -- Re-read the nickname: it may have changed since the dialog was cached.
         self.peer_faction_dlg:RefreshPlayerName()
         -- Rebuild the loadout view: the cached dialog may hold a previous host's
-        -- Progression-difficulty tier (point budget / item availability).
+        -- difficulty tier.
         self.peer_faction_dlg:UpdateAll()
         self.peer_faction_dlg:ShowDialog(true)
         self:HideDialog()
@@ -247,8 +223,7 @@ local function install_methods()
     end
 
     -- A replacement, not a wrap: "main_menu off" is dropped from the middle of
-    -- the base body (unified session cleanup, 31e595f61), which no pre/post hook
-    -- can express.
+    -- the base body.
     cls.StartGame = function(self)
         clear_connecting(self)
         if alife() ~= nil then
@@ -271,13 +246,10 @@ function on_main_menu_init(menu)
     menu.xrr_msg_box = CUIMessageBoxEx()
     menu:Register(menu.xrr_msg_box, "xrr_msg_box")
 
-    -- The callback registry stores the function VALUE, and the base copy's
-    -- InitCallBacks already captured its own methods before this fires — so
-    -- assigning on the class does NOT reach anything dispatched through here.
-    -- Every patched method with a registry entry has to be re-registered per
-    -- instance; AddCallback replaces a (control, event) pair, never appends.
-    -- btn_multiplayer is new rather than a replacement, and registering a
-    -- control absent from the layout is inert (the name is recorded, no lookup).
+    -- The registry stores the function VALUE and InitCallBacks already captured
+    -- the base copy's methods, so a class assignment never reaches these — every
+    -- patched method with a registry entry is re-registered per instance.
+    -- AddCallback replaces a (control, event) pair, never appends.
     for _, cb in ipairs({
         { "btn_multiplayer", ui_events.BUTTON_CLICKED,                "OnButton_multiplayer_clicked" },
         { "btn_load",        ui_events.BUTTON_CLICKED,                "OnButton_load_clicked"        },
@@ -291,15 +263,12 @@ function on_main_menu_init(menu)
         menu:AddCallback(cb[1], cb[2], mm_class[cb[3]], menu)
     end
 
-    -- Peer saves live host-side and the console commands are blocked — grey the
-    -- entries. "Last save" stays active: it delegates load_last_save to the host.
     if XrrIsClient and XrrIsClient() and level.present() then
         menu.shniaga:SetButtonDisabled("btn_save", true)
         menu.shniaga:SetButtonDisabled("btn_load", true)
     end
 
-    -- Rebrand the " RU" money suffix on the new-game faction screen (pre-game,
-    -- so on_game_start is too late). Idempotent.
+    -- The faction screen is pre-game, so on_game_start is too late. Idempotent.
     xrr_patch_currency.apply_menu()
 
     INSTANCE = menu

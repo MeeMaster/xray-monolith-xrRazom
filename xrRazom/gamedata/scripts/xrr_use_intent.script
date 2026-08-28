@@ -2,25 +2,21 @@
   xrRazom — STALKER Anomaly Co-op
 
   Module: peer→host use-intent seam — Lua glue for the WORLD_USE_INTENT
-  envelope. Design: docs/plans/xrr_peer_use_intent_seam.md.
+  envelope.
 
-  Host side: observer registry of namespaced string verbs ("hf:workshop_stash",
-  "modname:verb") → handler. No central verb table — a verb exists once a patch
-  registers it; an unknown verb (mod absent host-side) drops loudly.
+  Host side: a registry of namespaced string verbs ("hf:workshop_stash") →
+  handler, each registered by its own patch; an unknown verb drops loudly.
 
-  Peer side: resolve-or-request. The host never answers on a dedicated
-  channel; consequences land in replicated state (se_object mutation voice,
-  online delta, ENTITY_RELEASED, container snapshot) and request() polls the
-  caller's own resolve() until it sees them.
+  Peer side: resolve-or-request. The host never answers on a dedicated channel —
+  consequences land in replicated state, and request() polls the caller's own
+  resolve() until it sees them.
 ]]
 
 local registry = {}
 local inflight = {}
 
--- handler(obj_id, state, args, sender_netid_str). state arrives as the raw
--- wire u8 (0/1 for bools — compare `state ~= 0`, never truthiness: 0 is
--- truthy in Lua). Last registration wins (loud), so a script hot-reload
--- doesn't stack handlers.
+-- handler(obj_id, state, args, sender_netid_str). state arrives as the raw wire
+-- u8 — compare `state ~= 0`, never truthiness: 0 is truthy in Lua.
 function register(verb, handler)
     if registry[verb] then
         printf("[xrRazom][use] verb '%s' re-registered (overwrite)", verb)
@@ -28,9 +24,8 @@ function register(verb, handler)
     registry[verb] = handler
 end
 
--- Envelope dispatch target (C++ handle_use_intent). Host-only by routing; the
--- gate is defensive. Whether the fixture must be online is the handler's
--- per-verb concern — nothing is checked here.
+-- No Lua caller: the engine calls this on an inbound intent. Whether the fixture
+-- must be online is the handler's per-verb concern.
 function dispatch(verb, obj_id, state, args, sender_netid)
     if not XrrIsHost() then return end
     local handler = registry[verb]
@@ -42,28 +37,17 @@ function dispatch(verb, obj_id, state, args, sender_netid)
     handler(obj_id, state, args, sender_netid)
 end
 
--- Write half of a se_object bridge key: persist iff hosted and changed (the
--- guard that keeps the mutation voice quiet on repeated reads).
+-- Write half of a se_object bridge key; the change guard keeps the se_object
+-- mutation voice quiet on repeated reads.
 function host_bridge(owner_id, key, value)
     if not XrrIsHosted() then return end
     if value == se_load_var(owner_id, nil, key) then return end
     se_save_var(owner_id, nil, key, value)
 end
 
--- Resolve-or-request + poll. opts:
---   verb, obj_id, state, args — the request (args optional)
---   resolve(obj_id) -> v|nil  — PURE READ of replicated state; never creates.
---                               nil resolve = fire-and-forget.
---   on_ready(v)               — at most once; the requester's actor half
---                               (open the box, release the source item, …).
---   timeout_ms (12000), poll_s (0.5)
--- When resolve() already succeeds the call completes synchronously with no
--- send, so host/solo callers need no XrrIsClient fork. A polling request is
--- keyed (verb, obj_id) and is a no-op — send included — while a poll for the
--- same target is live, so a double-click cannot ask the host twice. (_g's
--- CreateTimeEvent silently drops a same-key re-arm but the send would still
--- go out, which for a deploy verb means two fixtures.) Fire-and-forget verbs
--- carry no key and stay repeatable.
+-- Resolve-or-request + poll. opts.resolve(obj_id) must be a PURE READ of
+-- replicated state; nil resolve = fire-and-forget. Keyed (verb, obj_id) and
+-- no-op while a poll is live — a duplicate send would deploy a second fixture.
 function request(opts)
     local resolve, on_ready = opts.resolve, opts.on_ready
     local act_id = opts.verb .. ":" .. opts.obj_id
@@ -103,10 +87,8 @@ function request(opts)
     end)
 end
 
--- Open a resolved linked box once this machine's own copy comes online. The
--- host forces it online, but a peer's copy arrives on its own clock. Bounded:
--- a box that never onlines (the player walked off before it did) would
--- otherwise leave a time event retrying for the rest of the session.
+-- Open a resolved linked box once this machine's own copy onlines — a peer's
+-- copy arrives on its own clock.
 function open_box_when_online(stash_id, timeout_ms)
     if not stash_id then return end
     local t0       = time_global()
@@ -127,14 +109,9 @@ function open_box_when_online(stash_id, timeout_ms)
     end)
 end
 
--- Resolvers for the linked-stash class (workbench/stove/harvester): a carrier's
--- candidate id → validated inventory_box id. Returns a resolve() for request().
--- The two carriers below differ only in lookup(), so validation lives here once.
---
--- mirror_fn(owner_id, stash_id) mirrors the hit into the mod's own table so
--- vanilla read paths agree, and is OPTIONAL: where a mod's own read path is a
--- teardown sweep rather than a lookup, mirroring would hand the peer state it
--- must never act on. Omit it there and pass the id straight to the caller.
+-- Carrier's candidate id → validated inventory_box id, as a resolve() for
+-- request(). Optional mirror_fn(owner_id, stash_id) mirrors the hit into the
+-- mod's own table — omit it where that table feeds a teardown sweep.
 local function box_resolver(lookup, mirror_fn)
     return function(owner_id)
         local stash_id = lookup(owner_id)
@@ -153,9 +130,7 @@ function linked_box_resolver(key, mirror_fn)
     end, mirror_fn)
 end
 
--- Carrier: a WORLD_MDATA manifest key, so the mirror is its only writer on a
--- peer and resolving is a plain read. The se_object sibling above stays for maps
--- no manifest key carries, and for maps a peer must never hold in full.
+-- Carrier: a WORLD_MDATA manifest key — the mirror is its only writer on a peer.
 function mdata_box_resolver(table_key)
     return box_resolver(function(owner_id)
         local map = alife_storage_manager.get_state()[table_key]

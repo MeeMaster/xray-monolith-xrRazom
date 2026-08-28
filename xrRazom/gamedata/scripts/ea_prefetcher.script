@@ -1,13 +1,7 @@
--- ───────────────────────────────────────────────────────────────────────────
--- xrRazom override of FDDA's ea_prefetcher.script. Deploys loose to
--- gamedata/scripts/ and shadows FDDA's packed copy (loose files win over db/
--- archives in LocatorAPI).
---
--- The HUD sound/anim warm-up is disabled entirely: per FDDA's author
--- (Feel_Fried), modern systems don't need the prefetch, and the stock warm-up
--- could hard-crash the actor_on_first_update chain (game.play_hud_motion
--- failures escape pcall). Inert when FDDA is absent.
--- ───────────────────────────────────────────────────────────────────────────
+-- xrRazom override of FDDA's ea_prefetcher.script: deploys loose and shadows
+-- FDDA's packed copy (loose wins over db/ archives in LocatorAPI), inert when
+-- FDDA is absent. The HUD warm-up is disabled entirely — its play_hud_motion
+-- failures escape pcall and hard-crash the actor_on_first_update chain.
 
 function on_game_start()
 end

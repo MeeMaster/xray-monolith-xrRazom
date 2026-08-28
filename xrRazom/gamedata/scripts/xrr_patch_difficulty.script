@@ -68,8 +68,8 @@ local function actor_on_update()
     end
 end
 
--- Peer UI lock: the two difficulty panels stay visible but read-only. Mechanism
--- in xrr_ui_option_lock; ui_options only, because ui_mcm has no such groups.
+-- Peer UI lock: the two difficulty panels stay visible but read-only.
+-- ui_options only, because ui_mcm has no such groups.
 local function lock_difficulty_panel(curr_tree)
     return (curr_tree.id == "gameplay_diff" or curr_tree.id == "economy_diff")
            and is_session_peer()

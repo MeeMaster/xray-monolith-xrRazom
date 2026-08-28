@@ -3,14 +3,9 @@
   Разом нас багато. (Together we are many.)
 
   Module: Mines sync — host-authoritative planted explosives (mine_new_blow /
-  rpg_new_blow / ied_new_blow). txr_mines.plant_bomb is forwarded peer→host so
-  the explosive is alife_create'd on the host, and ONLY the host runs the
-  vanilla proximity/timer triggers — peers see the blast through the regular
-  EXPLOSIVE_EXPLODE replay (MarkPlantedExplosive routes the _blow through the
-  world-item channel, so it exists on peers at the host id). Vanilla proximity
-  detection rides actor/npc/monster update callbacks, none of which fire for a
-  peer avatar (CActor-derived, own binder), so the host additionally feeds each
-  connected peer's avatar through the vanilla check.
+  rpg_new_blow / ied_new_blow). plant_bomb is forwarded peer→host, only the host
+  runs the vanilla proximity/timer triggers, and peers replay the blast through
+  the world-item channel (MarkPlantedExplosive), which gives them the host id.
 
   Self-applied: axr_main sweeps every script and calls on_game_start().
 ]]
@@ -35,9 +30,7 @@ local function tss()
     return game.get_game_time():diffSec(level.get_start_time())
 end
 
--- Host-side: alife_create the planted explosive and register it in _mines.
--- Shared by the host's local plant_bomb path and the peer-forwarded
--- OnPeerMinePlant callback.
+-- Shared by the host's own plant_bomb path and the peer-forwarded OnPeerMinePlant.
 local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     local planted_section = EXPLOSIVE_SECTION_LOOKUP[section]
     if not planted_section then
@@ -48,16 +41,15 @@ local function host_create_planted_mine(section, mode, delay, pos, lvid, gvid)
     local se = alife_create(planted_section, pos, lvid, gvid)
     if not se then return end
 
-    -- Tag as a planted explosive so it syncs via the world-item channel (dynamic
-    -- explosives are excluded there by default). Must run before the mine onlines.
+    -- Tag for the world-item channel (dynamic explosives are excluded there by
+    -- default). Must run before the mine onlines.
     XrrWorld():MarkPlantedExplosive(se.id)
 
     local time_factor = level.get_time_factor()
     local now         = tss()
     local exp_time    = now + (delay or FUSE_TIME) * time_factor
 
-    -- Witnesses: NPCs that saw the plant, gating faction-relation attribution in
-    -- vanilla's npc_on_before_hit. Host-only — peer doesn't track.
+    -- Witnesses gate faction-relation attribution in vanilla's npc_on_before_hit.
     local witnesses = {}
     for i in pairs(db.OnlineStalkers) do
         local id  = db.OnlineStalkers[i]
@@ -81,7 +73,6 @@ function on_game_start()
         return
     end
 
-    -- Override plant_bomb so peer forwards to host; host plants locally.
     function txr_mines.plant_bomb(obj, mode, delay)
         local section = obj:section()
         local sfx     = FX_BY_SECTION[section]
@@ -91,7 +82,7 @@ function on_game_start()
         local lvid = db.actor:level_vertex_id()
         local gvid = db.actor:game_vertex_id()
 
-        -- Vanilla releases the source item before planting; peer mirrors that here too.
+        -- Vanilla releases the source item before planting.
         alife_release(obj)
 
         if XrrIsHost() then
@@ -102,19 +93,15 @@ function on_game_start()
         end
     end
 
-    -- Trigger authority is the host. A peer must never explode a host-owned
-    -- mine locally (the blast replays via EXPLOSIVE_EXPLODE); its _mines table
-    -- stays empty, but a stale entry can survive in an old save's load_state.
-    -- The vanilla loops resolve trigger_mine by module-global name at call
-    -- time, so this override takes effect despite their earlier registration.
+    -- Host-only trigger authority; peers replay the blast via EXPLOSIVE_EXPLODE.
+    -- The vanilla loops resolve trigger_mine by name at call time, so this lands.
     local vanilla_trigger_mine = txr_mines.trigger_mine
     txr_mines.trigger_mine = function(mine_id)
         if not XrrIsHost() then return end
         return vanilla_trigger_mine(mine_id)
     end
 
-    -- Vanilla mine_killer releases every world mine/ied/ied_rpg on the first
-    -- actor_on_update tick after load. Host-only — peer must not race alife sync.
+    -- Vanilla mine_killer releases every world mine on the first tick after load.
     local vanilla_mine_killer = txr_mines.mine_killer
     if vanilla_mine_killer then
         txr_mines.mine_killer = function()
@@ -123,9 +110,7 @@ function on_game_start()
         end
     end
 
-    -- Host: vanilla proximity detection rides actor/npc/monster update
-    -- callbacks, none of which fire for a peer avatar — run each connected
-    -- peer's avatar through the vanilla check so peers can trip mines too.
+    -- No update callback fires for a peer avatar; feed each one through by hand.
     RegisterScriptCallback("actor_on_update", function()
         if not XrrIsHost() then return end
         if next(txr_mines._mines) == nil then return end
@@ -140,7 +125,7 @@ function on_game_start()
     end)
 end
 
--- Host callback (fired by C++ handle_peer_mine_plant).
+-- No Lua caller: the engine calls this on the host when a peer's plant arrives.
 function _G.OnPeerMinePlant(section, mode, delay, x, y, z, lvid, gvid)
     if not XrrIsHost() then return end
     if not txr_mines then return end

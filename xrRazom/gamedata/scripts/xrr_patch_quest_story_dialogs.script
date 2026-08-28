@@ -2,12 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Yantar + MLR story-quest dialog and target-functor patches. Each entry
-  overrides a vanilla story-quest callback; the peer side delegates to the
-  host via __yan_* / __mlr_* pseudo quest IDs in _G.xrr_story_quest_handlers
-  (consumed by OnQuestAccept in xrr_patch_quests.script). Self-applied: order
-  vs. xrr_patch_quests is not load-bearing, since the handler table lazy-inits
-  in both modules.
+  Yantar + MLR story-quest dialog and target-functor patches. The peer side
+  delegates to the host via __yan_* / __mlr_* pseudo quest IDs in
+  _G.xrr_story_quest_handlers (consumed by OnQuestAccept in xrr_patch_quests).
+  Self-applied; the handler table lazy-inits in both modules, so load order
+  against xrr_patch_quests does not matter.
 ]]
 
 function on_game_start()
@@ -15,20 +14,13 @@ function on_game_start()
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
-    -- One-shot per kind: the buyer skips the fan-out copy of its own purchase.
-    -- Its alife_create_item isn't visible to db.actor:object() until the CSE goes
-    -- online, which can land after the round trip, so the section guard below
-    -- alone would hand the buyer a second helmet.
+    -- One-shot per kind: the buyer skips the fan-out copy of its own purchase —
+    -- its alife_create_item is invisible to db.actor:object() until the CSE onlines.
     local self_bought = {}
 
-    -- Every player needs a helmet of their own — the psi restrictors read the local
-    -- actor's inventory, and X16's kill zone wants good_psy_helmet specifically. A
-    -- dialog only equips its own speaker, and for the calibrated one the other player
-    -- is then locked out for good: the upgrade task's on_complete strips
-    -- yan_stalker_sakharov_psi_helmet_upgrade, which the collect dialog requires. So
-    -- the buyer pays and everyone else gets a free copy, relayed through the
-    -- QUEST_REWARD items blob whose "@effect" entry form re-runs a named xr_effects
-    -- call on every peer.
+    -- Every player needs a helmet of their own: the psi restrictors read the
+    -- local actor's inventory. Fanned out through the QUEST_REWARD items blob,
+    -- whose "@effect" entry re-runs a named xr_effects call on every peer.
     xr_effects.xrr_give_psi_helmet = function(actor, npc, p)
         local kind = (p and p[1] == "good") and "good" or "bad"
         if self_bought[kind] then
@@ -47,7 +39,7 @@ function on_game_start()
                                    "@xrr_give_psi_helmet:" .. kind, "")
     end
 
-    -- Yantar — psi helmet quests. Only give if actor doesn't already have one.
+    -- Yantar — psi helmet quests.
     dialogs_yantar.give_player_bad_psi_helmet = function(a, b)
         if db.actor:object("bad_psy_helmet") then return end
         if a then dialogs.relocate_money_from_actor(a, b, 10000) end
@@ -104,9 +96,8 @@ function on_game_start()
         end
     end
 
-    -- Yantar ecolog target functor — host-authoritative; replaces (not wraps) the
-    -- xrr_patch_task_guards.wrap_task_functors() override, so the peer branch here
-    -- skips the xrr_synced_task_targets check that wrap normally applies.
+    -- Host-authoritative; replaces (not wraps) the xrr_patch_task_guards functor
+    -- override, so no xrr_synced_task_targets check applies here.
     task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
         if not (db.actor and tsk) then return end
         if not XrrIsHost() then return tsk.current_target end
@@ -116,9 +107,8 @@ function on_game_start()
         end
     end
 
-    -- Register story handlers for peer → host delegation (consumed by OnQuestAccept).
-    -- The peer bought it; the host's copy is free (nil speaker = no money taken),
-    -- and share_psi_helmet inside fans the same copy out to any other peer.
+    -- Peer → host delegation, consumed by OnQuestAccept. A nil speaker means the
+    -- host's copy is free; the peer already paid.
     _G.xrr_story_quest_handlers["__yan_bad_helmet"] = function(npc_host_id)
         dialogs_yantar.give_player_bad_psi_helmet(nil, nil)
     end

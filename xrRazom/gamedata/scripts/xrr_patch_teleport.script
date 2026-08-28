@@ -21,7 +21,7 @@
 local _orig_teleport_actor = nil
 
 -- Sentinel heading for "no look path" (avoids a separate bool arg on the
--- SendTeleport* luabind call). Must match XRR_TP_NO_DIR in xrr_net_script.cpp.
+-- SendTeleport* luabind call); must match XRR_TP_NO_DIR engine-side.
 local TP_NO_DIR = 1.0e10
 
 -- pcall-guarded: a bad path name falls back to the original effect instead of
@@ -67,8 +67,8 @@ local function teleport_actor_wrapper(actor, npc, p)
     -- (and nearby teammates) through OnTeleportApply.
 end
 
--- C++ → Lua apply callback (fired by apply_teleport_filtered on host self-apply
--- and on every in-range peer). The gate already ran in C++; just move the actor.
+-- No Lua caller: the engine fires this on the host and on every in-range peer.
+-- The level / radius / dedup gate already ran there; just move the actor.
 function OnTeleportApply(x, y, z, heading, has_dir)
     if not db.actor then return end
     local pos = vector():set(x, y, z)
@@ -84,8 +84,8 @@ function OnTeleportApply(x, y, z, heading, has_dir)
 end
 _G.OnTeleportApply = OnTeleportApply
 
--- Self-applied via on_game_start. xr_effects loads before us, so the
--- module-load capture in on_game_start() is safe (same pattern as xrr_patch_quest_drx).
+-- Self-applied via on_game_start: xr_effects loads before us, so capturing the
+-- original here is safe.
 function on_game_start()
     if not (xr_effects and type(xr_effects.teleport_actor) == "function") then
         log("[xrRazom] teleport sync: xr_effects.teleport_actor missing — skipped")

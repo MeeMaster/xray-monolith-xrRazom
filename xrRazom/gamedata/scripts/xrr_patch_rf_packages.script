@@ -2,24 +2,12 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: RF Receiver Hidden Packages (Tweaki_Breeki, + Cookbook's QoL patch and
-  GAMMA's own edits — all three ship the same TB_RF_Receiver_Packages.script).
-
-  On a +250 goodwill jump the mod alife_creates a package to find by radio. One
-  package, spawned by the host, hunted by everyone: the host runs the mod
-  untouched, the peer runs only the consumer half.
-
-  ⚠ The producer half CTDs a peer, on every join rather than occasionally.
-  tb_radio_thing dereferences alife_create's result outside its own `if se_obj`
-  guard (failsafepackagespawn repeats the bug), and join makes it fire: the peer
-  restores persisted goodwill while the mod's baseline (tb_relations, m_data,
-  not a peer-manifest key) resets to zero, which reads as +250 earned.
-
-  No new wire: the host's add_target rides RF_BIND and give_game_news rides
-  GAME_NEWS, so the peer re-derives tb_* state from the bound RF target.
-
-  Self-applied. Order vs. xrr_patch_radio does not matter — item_radio.RF_targets
-  is only read from the actor_on_update poll, long after both have run.
+  Module: RF Receiver Hidden Packages (Tweaki_Breeki + Cookbook/GAMMA edits, all
+  shipping the same TB_RF_Receiver_Packages.script). One package, spawned by the
+  host, hunted by everyone: the host runs the mod untouched, the peer runs only
+  the consumer half — the producer half CTDs a peer on an alife_create result
+  dereferenced outside its own guard. No wire of its own: the peer re-derives
+  tb_* state from the RF_BIND target and GAME_NEWS.
 ]]
 
 local PACKAGE_PREFIX = "quest_tb_package_"
@@ -28,14 +16,9 @@ local POLL_MS        = 2000
 
 local _poll_tg = 0
 
--- LOWERCASE, and never the on-disk spelling. The file is
--- TB_RF_Receiver_Packages.script, but axr_main enumerates namespaces through
--- FS NameShort(), which lowercases — so `tb_rf_receiver_packages` is the copy
--- whose on_game_start ran and whose callbacks are live. Referencing the
--- mixed-case spelling does not find it: it lazily loads the file a SECOND time
--- into a separate namespace, and patching that orphan changes nothing. The
--- orphan is not even inert — its file scope re-wraps
--- itms_manager.use_package_random, so merely naming it double-wraps the unpack.
+-- Lowercase, never the on-disk TB_RF_Receiver_Packages spelling: axr_main
+-- lowercases namespaces, so this is the live copy — naming the mixed-case one
+-- loads a second copy that re-wraps itms_manager.use_package_random.
 local function TB() return tb_rf_receiver_packages end
 
 local function is_package(se)
@@ -46,10 +29,8 @@ end
 -- ============================================================
 -- PEER
 -- ============================================================
--- The host's package as this machine sees it: an RF target whose entity is one
--- of the mod's package sections. _examined caches the verdict per target id so
--- the poll resolves each id once — a target the peer cannot resolve makes
--- alife_object log "invalid id specified", and this runs every couple of seconds.
+-- _examined caches the verdict per target id: an id the peer cannot resolve
+-- makes alife_object log, and this polls every couple of seconds.
 local _tracked  = nil
 local _examined = {}
 
@@ -67,9 +48,8 @@ local function clear_local_package()
 end
 
 -- Mirror the host's package into the mod's own variables so its untouched
--- consumer path (actor_on_update → boop_if_nearby) hunts it. tb_badguy_spawned
--- starts true: the ambush is a host-side NPC spawn, and the flag is also what
--- keeps actor_on_update off its unguarded alife():object(tb_target_item) deref.
+-- consumer path hunts it. tb_badguy_spawned starts true: the ambush is a
+-- host-side spawn, and the flag also keeps actor_on_update off an unguarded deref.
 local function peer_sync_package()
     local tb      = TB()
     local targets = item_radio.RF_targets
@@ -87,8 +67,7 @@ local function peer_sync_package()
         if _examined[id] ~= false then
             local se = alife_object(id)
             _examined[id] = is_package(se)
-            -- No frequency means item_radio stored the target without one; the
-            -- mod's own ±1 MHz compare would do arithmetic on nil.
+            -- No freq: the mod's own ±1 MHz compare would do arithmetic on nil.
             if _examined[id] and target.freq then
                 _tracked               = id
                 tb.tb_target_item      = id
@@ -106,11 +85,9 @@ local function peer_sync_package()
     end
 end
 
--- The mod's own actor_on_item_take is registered by function value, so it has to
--- be swapped at the registry rather than on the module table. Reimplemented
--- rather than wrapped: its reward branch reads invobj.id straight off
--- alife_create_item, and the shim can only hand back a server object — the game
--- object the automatic unpack wants exists a few ticks later.
+-- Reimplemented rather than wrapped: the mod's reward branch reads invobj.id
+-- straight off alife_create_item, which only yields a server object here. It is
+-- registered by function value, so the swap happens at the callback registry.
 local function peer_on_item_take(item)
     local tb  = TB()
     local sec = item:section()
@@ -141,9 +118,9 @@ local function apply_peer()
     local tb  = TB()
     local NOP = function() end
 
-    -- Producer half — world spawns and the goodwill watcher that drives them.
-    -- All four are called by name from inside the module, so replacing the field
-    -- is enough; actor_on_first_update stores the replacement in its time event.
+    -- Producer half — world spawns and the goodwill watcher driving them. All
+    -- four are called by name from inside the module, so replacing the field
+    -- suffices.
     tb.tb_radio_thing       = function() return false end
     tb.failsafepackagespawn = function() return false end
     tb.spawn_some_badguys   = NOP
@@ -152,8 +129,7 @@ local function apply_peer()
     -- Reminders are the host's give_game_news, broadcast to us already.
     tb.remindaboutpackage   = function() return true end
 
-    -- Cancelling is a world action; the host owns it. The peer loses the PDA
-    -- entry rather than getting one that cancels nothing.
+    -- Cancelling is a world action the host owns; the peer loses the PDA entry.
     if custom_functor_autoinject then
         custom_functor_autoinject.remove_functor("pda_package_cancel")
     end
@@ -172,11 +148,8 @@ end
 -- ============================================================
 -- HOST
 -- ============================================================
--- A peer collecting the package never fires the host's actor_on_item_take, so
--- the host would keep an active package pointing at an entity that is now in
--- someone's backpack — reminders forever, and no new package ever granted.
--- Close it on the same signal xrr_patch_radio's own sweep uses: the entity is
--- gone, or it is parented to a player.
+-- A peer's pickup never fires the host's actor_on_item_take, so the host closes
+-- its package on the entity being gone or parented to a player instead.
 local function package_taken(tb)
     local se = alife_object(tb.tb_target_item)
     if not se then return true end
@@ -193,8 +166,8 @@ local function package_taken(tb)
     return false
 end
 
--- Registered unconditionally: a host can start solo and be joined later, so the
--- has-peers test belongs in the tick, not around the registration.
+-- Registered unconditionally: a solo host can be joined later, so the has-peers
+-- test belongs in the tick.
 local function apply_host()
     RegisterScriptCallback("actor_on_update", function()
         local tg = time_global()

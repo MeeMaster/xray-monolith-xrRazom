@@ -4,42 +4,28 @@
   Module: Hideout Furniture Expansion (Maid & HarukaSai) — the stove's
   integrated storage on the use-intent seam.
 
-  Same model as the workbench (xrr_patch_hideout_furniture): stove + hidden box
-  are two entities that replicate on their own, but their link lives in the
-  mod-private m_data.stove_stashes, which no channel carries. The host bridges
-  it into se_object[stove_id]; the peer resolves from there or asks via
+  Stove and hidden box replicate on their own, but their link lives in the
+  mod-private m_data.stove_stashes, which no channel carries: the host bridges it
+  into se_object[stove_id]; the peer resolves from there or asks via
   "hf:stove_stash".
-
-  Wrapped mod functions (pinned; re-check on an Expansion update):
-    ui_stove_furniture.access_inventory        (host: world half + cancel of
-                                                the box-open it queues;
-                                                peer: resolve-or-request)
-    ui_stove_furniture.start_dialog            (peer: warm the link on open)
-    ui_stove_furniture.UICookStove:UseCook     (peer: resolved-or-refuse)
-
-  Cooking itself needs no work: it moves the box's contents to the actor and
-  the leftovers back with transfer_item, which is routed on a peer.
 ]]
 
 -- se_object[stove_id] key carrying the box's shared id.
 local KEY = "xrr_stove_stash_id"
 
--- The deferred box-open access_inventory queues (ui_stove_furniture:54) — its
--- event ns is the stove's own id.
+-- The deferred box-open access_inventory queues; its event ns is the stove id.
 local OPEN_KEY = "container"
 
 local _applied = false
 
--- The mod functions we wrap, assigned in on_game_start(). Declared up here because a
--- Lua closure captures the local itself: every half below that delegates to a
--- mod function has to be defined after the declaration.
+-- Assigned in on_game_start; declared up here so the wraps below capture the
+-- locals themselves.
 local _orig_access_inventory, _orig_start_dialog, _orig_use_cook
 
 -- ══ PEER ═════════════════════════════════════════════════════════════════════
 
--- Read-only resolve from the replicated carrier. Mirroring is right here: the
--- mod's own read paths (GetStashObj, the cook flow) look the link up in
--- m_data.stove_stashes, and the stove has no teardown sweep keyed off it.
+-- Resolve from the replicated carrier into the mod's own m_data: its read paths
+-- (GetStashObj, the cook flow) look the link up there.
 local peer_resolve = xrr_use_intent.linked_box_resolver(KEY,
     function(stove_id, stash_id)
         local m_data = alife_storage_manager.get_state()
@@ -55,10 +41,8 @@ local function peer_access_inventory(stove_id)
     }
 end
 
--- Warm the link when the dialog opens, so the buttons find it resolved.
--- Nothing is deferred onto the dialog: request() may take up to its timeout,
--- and UICookStove is SetAutoDelete(true), so a callback holding self would fire
--- on a dead object if the player closed it.
+-- Warm the link when the dialog opens, so the buttons find it resolved. Never
+-- defer onto the dialog: UICookStove is SetAutoDelete(true).
 local function peer_warm_stash(stove_id)
     xrr_use_intent.request{
         verb = "hf:stove_stash", obj_id = stove_id, state = true,
@@ -66,10 +50,8 @@ local function peer_warm_stash(stove_id)
     }
 end
 
--- UseCook reads the link straight out of m_data and never creates, so on a peer
--- that has not resolved yet it would open the cooking UI on an empty stove. The
--- prefetch above normally has it by now; if not, say so rather than cook with
--- nothing — the request is already in flight, so reopening works.
+-- UseCook reads the link straight out of m_data and never creates, so an
+-- unresolved peer would cook on an empty stove.
 local function peer_use_cook(dlg)
     if peer_resolve(dlg.obj_id) then return _orig_use_cook(dlg) end
     actor_menu.set_msg(1, "The stove's storage is still syncing — try again.", 4)
@@ -77,12 +59,9 @@ end
 
 -- ══ HOST ═════════════════════════════════════════════════════════════════════
 
--- World half: access_inventory creates-or-gets the box, forces it online and
--- writes the link, then defers opening it as a named time event. The two halves
--- have no seam to split, but the actor half is precisely cancellable — so run
--- the mod's own code and drop the open it queued, rather than copying creation
--- logic that would drift on an update. The box opens for the requester, whose
--- poll is waiting on the bridge key.
+-- access_inventory both creates-or-gets the box and queues its open: run the
+-- mod's own code and drop the queued open, rather than copying creation logic
+-- that would drift on a mod update.
 local function host_stove_stash(stove_id)
     local obj = level.object_by_id(stove_id)
     if not obj then

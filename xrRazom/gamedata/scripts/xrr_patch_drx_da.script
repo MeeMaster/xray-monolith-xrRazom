@@ -4,17 +4,9 @@
   Module: Dynamic Anomalies Overhaul (Demonized) — co-op patch. GAMMA-only,
   inert when the mod is absent.
 
-  Two halves. The flash mine's time travel: DAO advances the clock on whichever
-  machine took the hit, so the peer sends its rolled jump as a use-intent verb
-  and the host applies it once for everyone. The world-mutating lifecycle:
-  spawn/clean/sweep run off each machine's own tables and clock, which on a peer
-  deletes the host's world locally — gated to the host.
-
-  Wrapped mod functions (pinned; re-check on a DAO update):
-    anomalies_hit_functions.zone_mine_flash   (the clock jump leaves the machine
-                                               that took the hit; local actor
-                                               effects still run per machine)
-    the nine in PEER_NOP below                (host-only)
+  Two halves. The flash mine's clock jump: the peer sends its rolled jump as a
+  use-intent verb and the host applies it once for everyone. The world-mutating
+  lifecycle (PEER_NOP below): host-only.
 
   Patched by table entry, not by callback: DAO's registered callbacks are
   captured at on_game_start, but their bodies reach these by name at call time.
@@ -25,9 +17,8 @@ local _orig_flash = nil
 
 -- ── Flash mine — time travel ─────────────────────────────────────────────────
 
--- One blast hits every actor in it, each on its own machine, so the same mine
--- can report twice. A second jump inside the window is that double count, not a
--- second mine; losing a genuine re-trigger this soon is not worth preserving.
+-- One blast hits every actor on its own machine, so the same mine reports twice;
+-- a second jump inside the window is that double count, not a second mine.
 local FLASH_DEDUPE_MS = 10000
 local _last_flash     = {}
 
@@ -63,9 +54,8 @@ local function on_flash_time_intent(obj_id, state, args, sender_netid)
     host_apply_flash_time(obj_id, h, m)
 end
 
--- DAO's zone_mine_flash with the clock block lifted out. The local actor
--- effects stay per-machine and read the same roll that was applied, so thirst
--- and sleep match the jump the player actually got.
+-- DAO's zone_mine_flash with the clock block lifted out; the local actor effects
+-- stay per-machine and read the same roll that was applied.
 local function flash_time_travel(s_hit, bone_id, flags, actor)
     local health         = actor.health
     local change_hours   = math.random(3, 8)
@@ -111,14 +101,8 @@ end
 
 -- ── Peer half — the world-mutating lifecycle ─────────────────────────────────
 
--- Existence is the host's: DAO's zones are world-seed cargo and release through
--- STATIC_RELEASED, its artefacts ride the world-item channels. Each function
--- below spawns or deletes entities off this machine's own tables and clock, so
--- on a peer it deletes the host's world locally. ZONE_STATE owns none of this —
--- state and existence are different concepts.
---
--- Silent by design: the update entry is driven from actor_on_update, and a
--- per-call line would flood the log.
+-- Each of these spawns or deletes entities off this machine's own tables and
+-- clock, so on a peer it would delete the host's world locally.
 local PEER_NOP = {
     "drx_da_update_dynamic_anomalies",
     "clean_dynamic_anomalies_on_level",

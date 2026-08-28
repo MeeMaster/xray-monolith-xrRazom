@@ -1,4 +1,3 @@
--- xrr_ui_peer_faction.script
 -- Simplified faction select for peers joining a co-op session: faction, name,
 -- and inventory/loadout only. Layout: ui_mm_xrr_peer_faction.xml (our own
 -- trimmed copy of vanilla ui_mm_faction_select.xml).
@@ -12,21 +11,14 @@ local passwords = {
 }
 local char_cache = ""
 
--- Host's Progression-difficulty (economy) tier, delivered on the SHOW_START that
--- opened this dialog (set in C++ before ShowFactionUI fires, so it's always
--- current here). Drives the loadout point budget and item availability, same as
--- eco_idxs in vanilla ui_mm_faction_select. Fallback 1 = easiest.
+-- Host's Progression-difficulty (economy) tier — vanilla's eco_idxs.
 local function host_eco_tier()
     local gm = XrrNet and XrrNet()
     local tier = gm and gm.HostEcoTier and gm:HostEcoTier() or 1
     return tostring(math.floor(tier))
 end
 
--- The three local visibility preferences, offered here because a peer's join is
--- a fresh new game and this is the last screen before the world loads. Console
--- variables, so the key doubles as the command suffix and the caption id.
--- friendly_fire deliberately is NOT here: it is a session rule, and it stays in
--- Options → xrRazom → Session where the lock can speak for it.
+-- friendly_fire is deliberately absent: it is a session rule, not a local preference.
 local COOP_OPTS = { "show_marks", "show_names", "show_players_hp" }
 
 class "UIPeerFaction" (CUIScriptWnd)
@@ -86,7 +78,6 @@ end
 function UIPeerFaction:InitUI()
     local xml = CScriptXmlInit()
     self.xml = xml
-    -- Own trimmed copy; vanilla ui_mm_faction_select.xml is left untouched.
     xml:ParseFile("ui_mm_xrr_peer_faction.xml")
 
     xml:InitStatic("background", self)
@@ -103,8 +94,7 @@ function UIPeerFaction:InitUI()
     self.scroll_desc:AddWindow(self.text_descr, true)
     self.text_descr:SetAutoDelete(false)
 
-    -- Name is display-only: it is owned by the xrr_player_name console variable
-    -- and validated by the host; cap_name_hint points at Options → xrRazom.
+    -- Display-only: the nickname is owned by the xrr_player_name console variable.
     self.character_name = xml:InitTextWnd("main_dialog:input_name", self.dialog)
     self:RefreshPlayerName()
     xml:InitStatic("main_dialog:cap_name_hint", self.dialog)
@@ -143,8 +133,7 @@ function UIPeerFaction:InitUI()
     self.ck_reset = xml:Init3tButton("main_dialog:check_reset", self.dialog)
     self:Register(self.ck_reset, "check_reset")
 
-    -- Co-op option toggles. CUICheckButton auto-toggles on click, so no per-box
-    -- callback is needed — GetCheck() is read at Start.
+    -- CUICheckButton auto-toggles on click; GetCheck() is read at Start.
     xml:InitStatic("main_dialog:cap_coop_opts", self.dialog)
     self.opt_checks = {}
     for _, key in ipairs(COOP_OPTS) do
@@ -162,9 +151,7 @@ function UIPeerFaction:InitUI()
     self.hint_wnd = utils_ui.UIHint(self)
 end
 
--- Re-read the nickname into the name label. Called on every show, not just at
--- construction: the dialog is cached/reused, so a name edited between connects
--- would otherwise go stale.
+-- Called on every show; the cached dialog can hold a stale name across connects.
 function UIPeerFaction:RefreshPlayerName()
     if not self.character_name then return end
     local gm = XrrNet and XrrNet()
@@ -444,9 +431,7 @@ function UIPeerFaction:OnQuit()
     self:CloseToMenu()
 end
 
--- Close back to the owning main menu without touching the session (also used by
--- the session-reset/lost path in xrr_net_client). Clears `submitted` so the
--- cached dialog can submit again on a later reconnect.
+-- Also called by the session-reset/lost path in xrr_net_client.
 function UIPeerFaction:CloseToMenu()
     self.submitted = nil
     self.owner:ShowDialog(true)
@@ -455,9 +440,8 @@ function UIPeerFaction:CloseToMenu()
     self:Show(false)
 end
 
--- Expand the chosen inventory cells into a flat "section:count,..." list for
--- PEER_CHARACTER_SELECT. Mirrors ui_mm_faction_select.on_game_load: stacks are
--- expanded and each weapon gets its starting ammo from new_game_loadouts.ltx.
+-- Flat "section:count,..." list for PEER_CHARACTER_SELECT; stacks expanded and
+-- weapon ammo picked as vanilla ui_mm_faction_select.on_game_load does.
 function UIPeerFaction:BuildLoadoutItems()
     local entries = {}          -- ordered list of "section:count" strings
     local ammo_to_spawn = {}    -- ammo_section -> total rounds
@@ -466,16 +450,14 @@ function UIPeerFaction:BuildLoadoutItems()
         if ci:IsShown() and ci.section then
             local sec    = ci.section
             local copies = ci:CountChilds() + 1
-            -- count only matters for ammo boxes (host maps it to a_elapsed); ship a
-            -- full box per copy. Non-ammo items ignore count (one item each).
+            -- count only matters for ammo boxes, which the host maps to a_elapsed.
             local box_size = ini_sys:section_exist(sec) and ini_sys:r_float_ex(sec, "box_size")
             local each_cnt = (box_size and box_size > 0) and math.floor(box_size) or 1
             for i = 1, copies do
                 entries[#entries + 1] = sec .. ":" .. tostring(each_cnt)
             end
 
-            -- Weapon? Add its starting ammo (slot 1/2, or slot 0 + anim slot 1 = knife-
-            -- style primary). Same heuristic vanilla on_game_load uses.
+            -- Starting ammo for weapons; slot 0 + anim slot 1 = knife-style primary.
             if ini_sys:section_exist(sec) and ini_sys:r_string_ex(sec, "ammo_class") then
                 local slot     = ini_sys:r_float_ex(sec, "slot")
                 local ani_slot = ini_sys:r_float_ex(sec, "animation_slot")
@@ -504,16 +486,14 @@ function UIPeerFaction:BuildLoadoutItems()
     return table.concat(entries, ",")
 end
 
--- Hand the selection to the host instead of starting a local single-player game.
--- The host builds our authoritative character and replies with LOAD_LEVEL; no
--- vanilla on_game_load character setup runs on the peer.
+-- Hands the selection to the host: it builds the authoritative character and
+-- replies with LOAD_LEVEL; no vanilla on_game_load setup runs on the peer.
 function UIPeerFaction:OnStartGame()
     if not self.access then return end
     if self.submitted then return end   -- already handed off; waiting for LOAD_LEVEL
 
     local gm = XrrNet and XrrNet()
     if not (gm and gm:IsConnected() and not gm:IsHost()) then
-        -- Not a connected peer (shouldn't reach here for this dialog) — never a dead end.
         self.owner:StartGame()
         return
     end
@@ -528,7 +508,6 @@ function UIPeerFaction:OnStartGame()
     XrrPlayers():SendCharacterSelect(faction, money, items_str)
 end
 
--- Apply the toggles to their console variables and persist user.ltx once.
 function UIPeerFaction:SaveCoopOptions()
     if not self.opt_checks then return end
     for key, ck in pairs(self.opt_checks) do

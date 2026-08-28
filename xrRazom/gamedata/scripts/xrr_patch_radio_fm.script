@@ -4,11 +4,9 @@
 
   Module: Zone FM channel clock (ui_pda_radio_tab) — host-authoritative.
 
-  The PDA tab and the world speakers are one system: ph_sound plays the _out
-  twin of the very index the PDA tab's update loop advances. Steering that index
-  is the only way to sync the station without splitting the two, which is why
-  nothing here touches get_playing_object or ph_sound. The index lives in
-  file-locals, exposed by configs/unlocalizers/unlocalizer_xrr_radio.ltx.
+  The PDA tab's channel index also picks the _out twin ph_sound plays on the
+  world speakers, so steering that index syncs both. It lives in file-locals,
+  exposed by configs/unlocalizers/unlocalizer_xrr_radio.ltx.
 
   Entry points: on_game_start() (self-applied); broadcast_all() from
   xrr_net_server.OnClientReady; on_channel_state from xrr_net_client.
@@ -17,9 +15,8 @@
 local KIND_TRACK   = 0
 local KIND_SESSION = 1
 
--- Keeps the peer far enough behind that the host's next transition always lands
--- while its track is still playing. Vanilla's picker sees a busy channel (a
--- delayed sound already reports playing()) and never rolls into the gap.
+-- Holds the peer behind the host so vanilla's picker still sees a busy channel at
+-- the next transition (a delayed sound already reports playing()).
 local PEER_START_DELAY_S = 0.5
 
 local R      = nil  -- ui_pda_radio_tab, resolved in on_game_start()
@@ -42,9 +39,8 @@ local function list_dir(path)
     return out
 end
 
--- Repeat vanilla's own listing so an index can be turned back into a filename —
--- sound_object exposes no name. A count mismatch means the listing is not the
--- table vanilla built (empty folder → its radio\no_sound fallback), so skip.
+-- Repeat vanilla's own listing to turn an index back into a filename — sound_object
+-- exposes no name. A count mismatch means the listing is not the table vanilla built.
 local function build_names()
     for ch = 1, #R.radio_ch do
         local tracks   = list_dir("radio\\_channel_" .. ch .. "\\")
@@ -68,13 +64,8 @@ local function current(ch)
     if t and t:playing() then return KIND_TRACK, R.radio_now[ch] end
 end
 
--- snd_source keeps whichever _out twin it last queried until that twin ends, so
--- a speaker free-runs behind its own clock by however long ago it came online —
--- synced clocks alone would still leave two machines on different tracks in one
--- room. Stopping the twins forces a re-query, locking speakers to the clock.
--- Audible only on the first transition after a speaker onlines; after that its
--- track has just ended by itself. This is the one thing a session changes for
--- the HOST, and it has to be: a per-speaker announce would be the split above.
+-- snd_source keeps its last-queried _out twin until that twin ends, so stopping
+-- the twins is what forces a re-query and locks the speakers to the clock.
 local function cut_speakers(ch)
     for i = 1, #R.radio_ch_out[ch]      do R.radio_ch_out[ch][i]:stop()      end
     for i = 1, #R.radio_session_out[ch] do R.radio_session_out[ch][i]:stop() end
@@ -104,8 +95,7 @@ local function host_tick()
     end
 end
 
--- The live stream skips peers that are not ready yet; without this a joiner runs
--- its own station until the next track change. Idempotent on peers that have it.
+-- Join catch-up: the live stream skips peers that are not ready yet.
 function broadcast_all()
     if not (_ready and XrrIsHosted()) then return end
     for ch in pairs(_names) do send_state(ch) end
@@ -115,8 +105,7 @@ end
 -- PEER: apply
 -- ============================================================
 local function force(ch, kind, idx)
-    -- Vanilla starts a track the same tick it picks it, so the current track and
-    -- ident are the only PDA-side objects that can be live.
+    -- Vanilla starts a track the tick it picks it: only these two can be live.
     R.radio_ch[ch][R.radio_now[ch]]:stop()
     R.radio_session[ch][R.radio_session_now[ch]]:stop()
     cut_speakers(ch)
@@ -131,8 +120,7 @@ local function force(ch, kind, idx)
     end
 
     obj:play(db.actor, PEER_START_DELAY_S, sound_object.s2d)
-    -- A volume set before play() does not stick; vanilla's next tick writes the
-    -- real one. Start silent rather than blip at full volume for a frame.
+    -- Volume set before play() does not stick; vanilla's next tick writes the real one.
     obj.volume = 0
 end
 

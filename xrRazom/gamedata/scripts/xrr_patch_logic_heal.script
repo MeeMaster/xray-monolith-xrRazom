@@ -1,57 +1,19 @@
 -- ═══════════════════════════════════════════════════════════════
--- xrr_patch_logic_heal.script — heal xr_logic state poisoned by the
--- post-load save window.
+-- xrr_patch_logic_heal.script — heal xr_logic state poisoned by a save taken
+-- before a binder's lazy first-update init, where active_section reads back as
+-- the truthy STRING "nil" and activates verbatim, leaving the object logic-less.
 --
--- Vanilla latent bug: binders (bind_restrictor, bind_physic_object,
--- bind_heli, bind_car, smart jobs) initialize xr_logic lazily on their
--- first update — up to several seconds after a load. A save written in
--- that window stores active_section="" AND section_logic="" for every
--- not-yet-initialized object (GEN-1 poison). On the next load,
--- xr_logic.load_obj turns "" into the truthy STRING "nil" and
--- initialize_obj activates it verbatim → object permanently logic-less
--- (Sid's door limp, sleep zones dead). Worse, that load falls back to
--- section_logic="logic", so the NEXT save stores section_logic="logic"
--- + active_section="" (GEN-2 poison) — which is byte-identical in the
--- save to a LEGITIMATELY deactivated object (e.g. a one-shot cutscene
--- restrictor that switched itself to "nil").
---
--- Co-op amplifies the window: hosts reload often, and any peer's F5
--- triggers an immediate host quicksave (OnPeerQuicksaveRequest).
---
--- Three-part fix:
---
--- (1) LOAD heal, GEN-1: loaded_active_section=="nil" AND
---     loaded_section_logic==nil can only be the never-initialized-at-
---     save state (configure_schemes always sets section_logic when init
---     ran). Re-derive from custom_data (= exact fresh-spawn path).
---
--- (2) LOAD heal, GEN-2: loaded_active_section=="nil" with section_logic
---     saved. Discriminator: legit deactivation always originates from a
---     condlist outcome, and the "nil" outcome then appears literally in
---     the object's logic ini (the `| nil` / `{+info} nil` idiom). If the
---     resolved logic ini (custom_data, following a [logic] cfg link) has
---     an active line but NEVER mentions token "nil" in any value, a
---     saved "nil" is unreachable by design → bug state → re-derive.
---     Objects whose ini can express nil are left untouched (conservative:
---     a missed heal beats replaying a one-shot cutscene on load).
---
--- (3) SAVE carry-forward: if a save fires before an object's binder
---     initialized (st.section_logic==nil) but load data is still parked
---     in st.loaded_*, write THOSE values instead of blanks. Stops new
---     GEN-1 poison at the source and, crucially, preserves legitimately-
---     deactivated state through the window (which heal (1) would
---     otherwise wrongly reactivate on the next load).
---
--- Unconditional (solo included): poisoned saves must heal wherever they
--- are loaded; every condition is provably unreachable in healthy state.
+-- Gen1 (no saved section_logic) is that never-initialized state, so re-derive
+-- from custom_data. Gen2 is byte-identical to a legitimate deactivation, so it
+-- re-derives only when the ini never mentions token "nil". Unconditional: every
+-- condition here is unreachable in healthy state.
 -- ═══════════════════════════════════════════════════════════════
 
 local orig_initialize_obj = nil
 local orig_save_obj = nil
 
--- custom_data ini, following the [logic] cfg link (custom_data is capped
--- at 4096 bytes, so real logic often lives in a linked ltx — the probe
--- showed exactly that for the door and sleep zones).
+-- custom_data ini, following the [logic] cfg link: custom_data is capped
+-- at 4096 bytes, so real logic often lives in a linked ltx.
 local function resolve_logic_ini(obj)
     local ini = obj:spawn_ini()
     if not ini or not ini:section_exist("logic") then return ini end
@@ -63,9 +25,8 @@ local function resolve_logic_ini(obj)
     return ini
 end
 
--- True if any value in the ini contains the whole-word token "nil" —
--- i.e. some condlist outcome can legitimately deactivate the scheme.
--- Unreadable ini → true (conservative: don't heal what we can't prove).
+-- True if any value in the ini contains the whole-word token "nil" — some
+-- condlist outcome can legitimately deactivate the scheme. Unreadable ini → true.
 local function logic_can_reach_nil(ini)
     if not ini or not ini.section_for_each then return true end
     local reachable = false
@@ -108,10 +69,9 @@ end
 
 local function carried_save_obj(obj, packet)
     local st = obj and db.storage[obj:id()]
-    -- Save fired inside the pre-init window: load data still parked in
-    -- loaded_* (initialize_obj clears them). Surface it into the fields
-    -- save_obj writes, so the previous save's logic state carries forward
-    -- instead of being blanked.
+    -- Save fired inside the pre-init window: load data still parked in loaded_*
+    -- (initialize_obj clears them). Surface it into the fields save_obj writes
+    -- so the previous save's logic state carries forward instead of blanking.
     if st and st.section_logic == nil and st.loaded_active_section ~= nil then
         st.ini_filename   = st.loaded_ini_filename
         st.section_logic  = st.loaded_section_logic

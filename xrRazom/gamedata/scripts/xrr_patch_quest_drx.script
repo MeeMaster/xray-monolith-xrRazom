@@ -22,13 +22,9 @@ local _orig_decrease_sl_count    = xr_effects and xr_effects.drx_sl_decrease_sl_
 -- ═══════════════════════════════════════════════════════════════
 -- DRX GAME-START GATE HYGIENE
 -- ═══════════════════════════════════════════════════════════════
--- The one-time game-start dialog's <disable_info> runs on whoever is TALKING,
--- so a peer-triggered questline start leaves the host's drx_sl_start_game_<honcho>
--- gate set (and the join bulk hands it to every joiner, re-opening the dialog).
--- Fix: clear the gate on the host whenever the host's questline advances,
--- regardless of who triggered it. Do NOT strip pre-emptively at join/load —
--- the host legitimately holds the gate before the first meet, and bidirectional
--- info sync would propagate the strip and kill the initial meet for everyone.
+-- <disable_info> runs on whoever is TALKING, so a peer-started questline leaves
+-- the host's drx_sl_start_game_<honcho> gate set. Never strip it pre-emptively
+-- at join/load: bidirectional info sync echoes that onto every save.
 local function disable_all_start_game_gates()
     local main = axr_task_manager and axr_task_manager.drx_sl_main_honcho_table
     if not main then return end
@@ -58,7 +54,6 @@ function xrr_drx_task_received(task_id)
 
     utils_data.save_var(db.actor, "drx_sl_current_task", task_id)
 
-    -- Meet tasks: extract honcho from task_id and update pstor.
     local honcho = task_id:match("^drx_sl_(.+)_meet_task_%d+$")
     if honcho then
         utils_data.save_var(db.actor, "drx_sl_current_honcho", honcho)
@@ -66,7 +61,6 @@ function xrr_drx_task_received(task_id)
         return
     end
 
-    -- Start-game tasks: extract honcho from pattern drx_sl_<honcho>_start_game_<N>
     local sg_honcho = task_id:match("^drx_sl_(.+)_start_game_%d+$")
     if sg_honcho then
         utils_data.save_var(db.actor, "drx_sl_current_honcho", sg_honcho)
@@ -77,8 +71,8 @@ function xrr_drx_task_received(task_id)
     -- find_wish_granter: no additional pstor needed (info portion is the gate)
 end
 
--- Called on peer when a DRX task completes (via OnForcedTaskState).
--- Disables blocking info portions so dialog options disappear.
+-- Peer side of a DRX task completing: disabling the gate info portions is what
+-- makes the now-stale dialog options disappear.
 function xrr_drx_on_task_complete(task_id)
     if XrrIsHost() then return end
     if not task_id or string.sub(task_id, 1, 7) ~= "drx_sl_" then return end
@@ -111,10 +105,6 @@ function xrr_drx_on_task_complete(task_id)
     end
 end
 
--- Do not add a pre-emptive join-time info-portion strip here: bidirectional
--- info sync echoes the disables back onto the HOST's save (loses
--- story_mode_disabled and the psi-off gates).
-
 -- ═══════════════════════════════════════════════════════════════
 -- MAIN PATCH — apply()
 -- ═══════════════════════════════════════════════════════════════
@@ -129,12 +119,9 @@ function apply()
     _G.xrr_cf_task_owner = {}
     xrr_register_cleanup(function() _G.xrr_cf_task_owner = {} end)
 
-    -- (0) Peer-route DRX xr_effects to host via pseudo-ids: they read actor
-    --     pstor / A-Life honcho state that is broken on peer. Task on_complete/
-    --     on_fail condlists replay in task_callback on BOTH sides; the host
-    --     already ran the effect, so skip the route while the peer task_callback
-    --     wrap (xrr_patch_quests) has _G.xrr_host_driven_task_effect set —
-    --     otherwise a duplicate meet task / counter decrement is generated.
+    -- (0) Peer-routes DRX xr_effects to the host: they read actor pstor / A-Life
+    --     honcho state that is broken on a peer. Skipped while the peer's
+    --     task_callback wrap flags a host-driven effect — the host already ran it.
     if xr_effects and type(xr_effects.drx_sl_meet_random_honcho) == "function" then
         xr_effects.drx_sl_meet_random_honcho = function(actor, npc, p)
             if XrrIsHost() then return run_host_meet_gen() end
@@ -150,10 +137,8 @@ function apply()
         end
     end
 
-    -- (0b) cf-task on_complete runs drx_sl_change_factions on the HOST's actor
-    --      (the task is host-delegated). For a peer-owned task (recorded in
-    --      _G.xrr_cf_task_owner) redirect the faction change to the owning peer
-    --      via HOST_FACTION_SET; host-owned and solo fall through to vanilla.
+    -- (0b) The cf task is host-delegated, so its faction change would land on the
+    --      host's actor; redirect it to the peer recorded in _G.xrr_cf_task_owner.
     if xr_effects and type(xr_effects.drx_sl_change_factions) == "function" then
         local _orig_change_factions = xr_effects.drx_sl_change_factions
         xr_effects.drx_sl_change_factions = function(actor, npc, p)
@@ -197,9 +182,8 @@ function apply()
         return _orig_drx_sl_text(a, b)
     end
 
-    -- (2) Give-task pseudo-id pivot: peer sends the pseudo-id; host's
-    --     OnQuestAccept runs vanilla give locally and give_task → broadcast_task
-    --     delivers the chosen task back to the peer.
+    -- (2) Give-task pivot: the peer sends a pseudo-id; the host's OnQuestAccept
+    --     runs vanilla give and broadcast_task delivers the chosen task back.
     local function send_drx_pseudo(pseudo_id)
         local host_id = xrr_pending_npc_lock_host_id()
         if not (host_id and host_id > 0) then
@@ -225,12 +209,9 @@ function apply()
         send_drx_pseudo("__drx_mc")
     end
 
-    -- (3) Peer→host delegation handlers (consumed by OnQuestAccept). Vanilla
-    --     give relies on dialogs.last_task_id set by the drx_sl_text_*
-    --     precondition, which ran on the PEER — regenerate it on host.
-    --     trigger_job_func / trigger_fetch_func must also run: they save the
-    --     actor-pstor target var the target functor reads; skipping them
-    --     auto-fails assault / smart_control tasks on the first check_task.
+    -- (3) Vanilla give relies on dialogs.last_task_id, set by the drx_sl_text_*
+    --     precondition that ran on the PEER — regenerate it here, then run the
+    --     trigger_*_func pair that saves the pstor var the target functor reads.
     local function run_drx_give_on_host(generator, orig_give, npc, kind)
         if axr_task_manager and generator then
             dialogs.last_task_id = generator(npc)
@@ -263,8 +244,7 @@ function apply()
         local cf_task_id = run_drx_give_on_host(
                              axr_task_manager and axr_task_manager.drx_sl_generate_change_factions_task,
                              _orig_drx_cf_give, npc, "__drx_cf")
-        -- Attribute the cf task to the requesting peer so the
-        -- drx_sl_change_factions wrap can redirect the change on completion.
+        -- Attribute the task to the requester so change_factions can redirect it.
         if cf_task_id and _G.xrr_quest_accept_conn then
             _G.xrr_cf_task_owner = _G.xrr_cf_task_owner or {}
             _G.xrr_cf_task_owner[cf_task_id] = _G.xrr_quest_accept_conn
@@ -279,9 +259,8 @@ function apply()
                              _orig_drx_mc_give, npc, "__drx_mc")
     end
 
-    -- (4) xr_effects pseudo-id handlers. Vanilla effects use db.actor
-    -- (npc_host_id unused); side effects reach the peer via the existing
-    -- broadcast_task + info-portion sync paths.
+    -- (4) xr_effects pseudo-id handlers: the vanilla effects use db.actor, so
+    --     npc_host_id is unused.
     _G.xrr_story_quest_handlers["__drx_meet_random"] = function(npc_host_id)
         if _orig_meet_random_honcho then
             printf("[xrRazom][quest] __drx_meet_random HOST -> running vanilla")

@@ -4,38 +4,30 @@
 
   Host half of host-authored MCM configuration: which third-party MCM keys the
   host owns, and pushing their values to peers. The peer half is the store wrap
-  in modxml_xrr_mcm_authority.script plus the C++ map in XrrMcmSync — a peer
-  needs no list of its own, because the keys the host sends ARE its authored set.
+  in modxml_xrr_mcm_authority.script plus the C++ map in XrrMcmSync.
 
   The set is DECLARED, never inferred: whether a mod's setting is world-affecting
-  is invisible from outside the mod. Undeclared keys stay peer-local, which is
-  today's behaviour — locking a peer's HUD scale to the host's taste would be an
-  active wrong, while an unknown divergent key is the status quo and costs one
-  data line to fix. Two rules override any declaration: key_bind options are
-  per-machine by nature, and cmd-backed options live in the console/user.ltx,
-  which this overlay must never touch.
-
-  Design: docs/plans/xrr_mcm_host_authority.md.
+  is invisible from outside the mod, and undeclared keys stay peer-local. Two
+  rules override any declaration: key_bind options are per-machine by nature, and
+  cmd-backed options live in the console/user.ltx, which this must never touch.
 ]]
 
 -- prefix → "host" | "local"; longest matching prefix wins, so
 -- declare("drx_da","host") + declare("drx_da/debug_mode","local") compose.
 local AUTHORITY = {}
 
--- The keys currently pushed into the C++ map. Also the diff base for a
--- re-collect after a late declaration.
+-- The keys currently pushed; also the diff base for a re-collect.
 local _authored = {}
 local _collected = false
 local _installed = false
 
--- A late declare re-collects on a debounce, the same shape the difficulty
--- re-push uses: one settings change can fire several declarations.
+-- A late declare re-collects on a debounce: one settings change can fire several
+-- declarations.
 local _dirty_at = nil
 local FLUSH_DELAY_MS = 250
 
--- MCM option types that carry a stored value (ui_mcm's allowed_type, minus
--- "preset" — a preset control applies other options rather than being one).
--- key_bind is listed so the walk can COUNT it as skipped; it is never authored.
+-- MCM option types carrying a stored value (ui_mcm's allowed_type minus
+-- "preset"). key_bind is listed only so the walk can count it as skipped.
 local SETTING_TYPES = {
     check = true, list = true, input = true,
     radio_h = true, radio_v = true, track = true, key_bind = true,
@@ -69,21 +61,14 @@ local function resolve(path)
 end
 
 -- ── Seed list ────────────────────────────────────────────────────────────────
--- Dynamic Anomalies Overhaul: the recorded divergence case. Its density,
--- cleanup and spawn-chance tracks decide what world each machine simulates.
+-- Dynamic Anomalies Overhaul: density, cleanup and spawn-chance decide what
+-- world each machine simulates.
 declare("drx_da", "host")
 -- ... but three of its keys are per-machine, not world state:
 declare("drx_da/debug_mode",         "local")  -- log verbosity only
 declare("drx_da/save_after_cleanup", "local")  -- fires a local `save` console command
--- delete_dynamic_anomalies reads world-affecting and is the opposite: it is a COMMAND
--- wearing a checkbox, not state. DAO fires the sweep and immediately writes the flag back
--- to false (drx_da_main.script on_option_change). This overlay replicates values, and a
--- value has no "already consumed" edge — so an authored `true` never clears on a peer: its
--- reset write is exactly what the store gate drops, and the sweep re-fires on every
--- subsequent option change. Worse, that sweep is force_clean_dynamic_anomalies_global,
--- an alife():release walk across levels — peer-side release of host-owned entities, the
--- B4 class. The host's own deletion already reaches the peer as entity releases; the peer
--- must never run its own.
+-- A COMMAND wearing a checkbox: DAO writes the flag back to false, and that
+-- reset write is exactly what the peer's store gate drops.
 declare("drx_da/delete_dynamic_anomalies", "local")
 
 -- Limb-injury thresholds and penalty strength: a difficulty rule.
@@ -109,11 +94,7 @@ declare("fftd/gen/debuglogs_enabled",     "local")
 declare("fftd/gen/verbose_enabled",       "local")
 
 declare("extra_level_transitions", "host")
--- Same shape as drx_da/delete_dynamic_anomalies: a COMMAND wearing a checkbox.
--- lc_extra_transitions.script:106 sweeps alife():release over ids 1..65534 and writes
--- the flag back to false — the reset write is exactly what the store gate drops, so an
--- authored `true` never clears on a peer and re-fires the sweep on every option change.
--- Peer-side release of host-owned entities is the B4 class.
+-- Same command-wearing-a-checkbox shape as drx_da/delete_dynamic_anomalies.
 declare("extra_level_transitions/delete_level_transitions", "local")
 
 declare("milpda/progressive", "host")   -- PDA-access progression rules
@@ -140,10 +121,8 @@ declare("yasc/enableNotifications", "local")
 
 -- ── Collection (host side) ───────────────────────────────────────────────────
 
--- A peer must never push: its own MCM values are not authority, and its map is
--- whatever the host sent. Everything else (solo included) may fill the map —
--- nothing is sent without a session, and the map has to be ready before a peer
--- joins, which happens after on_game_start.
+-- A peer must never push: its map is whatever the host sent. Solo fills the map
+-- anyway — it has to be ready before a peer joins.
 local function may_push()
     return not (XrrIsConnected and XrrIsConnected())
 end
@@ -162,8 +141,7 @@ local function walk(gr, prefix, out)
     end
 end
 
--- Shared with xrr_travel_settings_authority: same three-way dispatch over the
--- same C++ map, different getter and key space.
+-- Also called by xrr_travel_settings_authority, with its own getter and key space.
 function push_authored(getter, path, key)
     local ok, v = pcall(getter, path)
     if not ok then return false end
@@ -185,9 +163,8 @@ local function push(path)
     return push_authored(ui_mcm.get, path, path)
 end
 
--- Walk the TREE, not the stored section: a declared key the host has never
--- looked at has no store line yet, and ui_mcm.get returns (and persists) the
--- host's default — which is exactly the value the peer must see.
+-- Walk the TREE, not the stored section: a key the host has never opened has no
+-- store line yet, and ui_mcm.get returns (and persists) its default.
 local function collect()
     if not (ui_mcm and XrrNet) then return end
     if #ui_mcm.options == 0 then
@@ -237,8 +214,7 @@ local function on_mcm_option_change(changed)
     for id in pairs(changed) do
         if _authored[id] and push(id) then n = n + 1 end
     end
-    -- The send (and its log line) happens in XrrMcmSync::flush, which knows
-    -- whether there is a session to send to.
+    -- No session check: the flush knows whether there is one to send to.
     if n > 0 then XrrNet():McmAuthorityFlush() end
 end
 
@@ -251,9 +227,8 @@ end
 
 -- ── Peer UI lock ─────────────────────────────────────────────────────────────
 
--- Panel granularity — the render unit. A mixed panel over-locks the controls of
--- its excluded keys; their VALUES stay the peer's own, because the store
--- overlay, not the lock, is the correctness mechanism.
+-- Panel granularity: a mixed panel over-locks its excluded keys' controls, but
+-- their values stay the peer's own — the store overlay is the correctness mechanism.
 local function should_lock(curr_tree, path)
     if not (XrrIsConnected and XrrIsConnected()) then return false end
     if not (path and curr_tree and curr_tree.gr) then return false end
@@ -275,10 +250,8 @@ function apply()
 
     if ui_mcm then
         RegisterScriptCallback("mcm_option_change", on_mcm_option_change)
-        -- No `if ui_mcm.UI_MCM` guard: install() makes the same check and SAYS SO
-        -- when it fails. Pre-checking here turned the one diagnostic on this path
-        -- into silence, which is why the first GAMMA run could not tell a missing
-        -- binding from a lock that ran and declined.
+        -- No `if ui_mcm.UI_MCM` guard: install() makes the same check and logs
+        -- when it fails.
         xrr_ui_option_lock.install(ui_mcm, "UI_MCM", should_lock, "ui_xrr_mcm_host_owned")
     end
     RegisterScriptCallback("actor_on_update", actor_on_update)
@@ -287,7 +260,6 @@ function apply()
     log("[xrRazom] mcm authority: installed (mcm=" .. tostring(ui_mcm ~= nil) .. ")")
 end
 
--- Third-party patches declare through the global, not the module name. A caller
--- that runs before this module is first referenced (i.e. before the on_game_start
--- hook) must use xrr_mcm_authority.declare, which loads it.
+-- Third-party patches declare through this global; a caller running before this
+-- module is first referenced must use xrr_mcm_authority.declare, which loads it.
 _G.XrrMcmDeclare = declare

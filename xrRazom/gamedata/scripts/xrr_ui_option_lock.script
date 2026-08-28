@@ -3,13 +3,9 @@
   Разом нас багато. (Together we are many.)
 
   Read-only lock for an options panel whose values this machine does not own.
-  The panel stays visible and gets a note above it: a hidden control cannot show
-  the player what the host chose. Disabled controls never populate opt_temp, so
-  Apply and Default become no-ops for free.
-
-  install() takes the UI module instead of assuming ui_options: ui_mcm.UI_MCM
-  carries the same _Cap/_Check/_List/_Input/_Track/_Radio registries, emptied at
-  the top of its own Reset_opt, so one wrap serves both trees.
+  The panel stays visible; disabled controls never populate opt_temp, so Apply
+  and Default no-op. install() takes the UI module, so one wrap serves both
+  ui_options and ui_mcm.UI_MCM.
 ]]
 
 -- The control registries are emptied at the top of every Reset_opt, so once it
@@ -35,11 +31,7 @@ local function lock_panel_controls(dlg)
     end
 end
 
--- ui_module/class_name name the dialog class to wrap ("ui_options", "UIOptions").
--- should_lock(curr_tree, path) returns true when that render must be read-only.
--- note_key is a string-table id, shown as a desc row above the controls.
--- Several installs chain safely: each wrapper delegates the renders it does not
--- claim, and the panels claimed are disjoint.
+-- Chaining several installs is safe only while the panels they claim are disjoint.
 function install(ui_module, class_name, should_lock, note_key)
     local cls = ui_module and ui_module[class_name]
     if not (cls and cls.Reset_opt) then
@@ -55,9 +47,8 @@ function install(ui_module, class_name, should_lock, note_key)
         if not (curr_tree and should_lock(curr_tree, path)) then
             return orig_reset(self, curr_tree, path, flags)
         end
-        -- Inject the notice and strip presets for this render only (a preset
-        -- click fills opt_temp for the whole panel). The tree is shared with
-        -- solo play, so always restore it afterwards.
+        -- Strip presets for this render only: a preset click fills opt_temp for
+        -- the whole panel. The tree is shared with solo play — restore it after.
         local saved_presets = curr_tree.presets
         curr_tree.presets = nil
         table.insert(curr_tree.gr, 1, note)

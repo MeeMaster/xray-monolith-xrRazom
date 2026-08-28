@@ -3,26 +3,15 @@
 
   Module: Personal Adjustable Waypoint (Catspaw).
 
-  PAW implements a personal map annotation as a real Anomaly task, whose functors
-  all read the module-local placed_waypoint. On a machine that did not place it
-  that state is nil: empty text, plus an objective the peer never set, cannot
-  dismiss (the removal UI keys off the same local state), and that never
-  completes. So the task is declared local and every egress for it is dropped.
-
-  The task-local declaration is TEMPORARY. Shared waypoints are worth having, but
-  as a marker/ping sync rendered through each machine's own PAW instance, not as a
-  replicated task — see docs/plans/xrr_task_replication_guards.md §7. Remove that
-  part when it lands; the avatar target-identification patches below stay.
+  PAW's task functors read a module-local placed_waypoint, nil on any machine
+  that did not place the waypoint — so its task is declared local, never replicated.
 ]]
 
 local _applied = false
 
--- PAW's target identification refuses avatars: the reticle never IDs a
--- teammate (UIPAWReticle:IsValidTagTarget / GetTargetName fail IsStalker) and
--- pinning one silently no-ops (valid_waypoint_target). Scoped IsStalker swap
--- (XrrAvatarAwareCall), engaged only when the target is an avatar. All are
--- resolved at call time (class metatable / module table), so table patches
--- suffice — no callback re-registration needed.
+-- Peer avatars fail PAW's IsStalker target checks (reticle ID and pin validation),
+-- so XrrAvatarAwareCall scopes an IsStalker swap to that case. Both sites resolve
+-- at call time, so table patches suffice.
 local function apply_avatar_targets()
     local twp = tasks_placeable_waypoints
     if twp and type(twp.valid_waypoint_target) == "function" then

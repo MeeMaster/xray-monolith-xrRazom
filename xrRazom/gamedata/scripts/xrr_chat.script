@@ -2,10 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  In-game co-op chat INPUT box. History/overlay are owned by C++
-  (xrr_render_chat); this script is only the text-entry line, submitted via
-  XrrPlayers():SendChat. Opened/closed by the kXRR_CHAT bind through the C++
-  bridge xrr_chat_toggle_input -> _G.xrr_open_chat.
+  In-game co-op chat INPUT box. History and overlay are owned engine-side;
+  this script is only the text-entry line, submitted via XrrPlayers():SendChat
+  and opened/closed by the kXRR_CHAT bind.
 ]]
 
 local _box = nil
@@ -19,8 +18,6 @@ function get_box()
     return _box
 end
 
--- Toggle the input line. Entry point for the kXRR_CHAT bind (via C++ ->
--- _G.xrr_open_chat) and any direct caller.
 function open_close()
     if not get_console_cmd(1, "xrr_chat_enable") then return end
     if not in_session() then return end
@@ -28,7 +25,7 @@ function open_close()
     if box:IsShown() then box:Close() else box:Open() end
 end
 
--- Global the C++ kXRR_CHAT handler (xrr_chat_toggle_input) calls by name.
+-- No Lua caller: the engine's kXRR_CHAT bind handler calls this global by name.
 _G.xrr_open_chat = function() open_close() end
 
 class "ChatBox" (CUIScriptWnd)

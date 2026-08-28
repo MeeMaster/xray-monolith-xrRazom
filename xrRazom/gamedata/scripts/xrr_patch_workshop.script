@@ -5,23 +5,18 @@
   Module: Workshop / Cooking / Repair — peer-side gate lifting for
   UIWorkshopCraft:Craft, UIWorkshopRepair:Repair and UICook:OnCook.
 
-  Both machines run the same chain. The peer only needs its two gates opened
-  around it: alife_create_item is blocked by the client-create gate, and a
-  release of a trader- or container-owned ingredient is refused by the
-  ownership gate. Design: docs/plans/xrr_peer_workshop_release_forwarding.md.
+  Both machines run the same chain; the peer only needs the client-create and
+  release-ownership gates opened around it.
 ]]
 
--- Bound in on_game_start(), never at file scope. on_game_start() runs from on_game_start, which
--- axr_main reaches only after force-loading every script, so these hold the last
--- link of a mod's monkey-patch chain. Binding at load time would instead capture
--- whatever sorts ahead of `xrr_*` — and the monkey-patch convention installs from
--- `zz*`, leaving Craft/Repair as the empty stubs their base script ships.
+-- Bound in on_game_start(), never at file scope: only by then has axr_main loaded
+-- every script, so these capture the last link of a mod's monkey-patch chain (the
+-- convention installs from `zz*`, after `xrr_*`).
 local _orig_workshop_craft, _orig_workshop_repair, _orig_cook
 local _applied
 
--- Run the chain on the peer with both gates open, so its own alife_create_item
--- and alife_release mean on the peer what they mean on the host. pcall
--- guarantees both gates close again even if the chain raises.
+-- Run the chain on the peer with both gates open, so its alife_create_item and
+-- alife_release mean there what they mean on the host.
 local function run_peer_chain(fn, self)
     XrrNet():SetClientCreateBypass(true)
     xrr_set_release_forwarding(true)
@@ -31,14 +26,9 @@ local function run_peer_chain(fn, self)
     if not ok then printe("[xrr_patch_workshop] peer chain failed: %s", tostring(err)) end
 end
 
--- Called from C++ (xrr_mint_parts_on_look) when the host serves a peer's LOOK
--- into a container or trader: evaluation follows ownership, so the owner rolls
--- the dice rather than whichever machine opened the panel. The look is also the
--- only moment the item's condition is settled — rolling earlier (on fresh corpse
--- loot) produces a pristine weapon that parts mods then freeze forever.
--- C++ calls this only for a live inventory item; evaluate_parts reads
--- obj:condition() before it checks con_parts_list, so a non-item would raise.
--- Design: docs/plans/xrr_parts_ownership.md.
+-- No Lua caller: the engine calls this when the host serves a peer's LOOK into a
+-- container or trader. The id must be a live inventory item — evaluate_parts
+-- reads obj:condition() unguarded.
 function xrr_evaluate_parts_for_capture(id)
     local obj = level.object_by_id(id)
     if obj then item_parts.evaluate_parts(obj) end
@@ -46,8 +36,7 @@ end
 _G.xrr_evaluate_parts_for_capture = xrr_evaluate_parts_for_capture
 
 function on_game_start()
-    -- Re-entry would rebind the originals to our own overrides from the previous
-    -- game start, chaining a fresh link onto every load.
+    -- Re-entry would rebind the originals to our own overrides, a link per load.
     if _applied then return end
     _applied = true
 
