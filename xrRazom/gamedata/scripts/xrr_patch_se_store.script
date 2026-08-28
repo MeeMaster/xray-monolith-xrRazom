@@ -11,7 +11,7 @@
   A _G wrap is the whole hook — no mod localizes se_save_var at load time. Both
   roles voice: the host owns world / container / NPC state, each machine owns
   its own actor's inventory. This only says "id touched"; C++ classifies,
-  gates on change and coalesces. Design: docs/plans/xrr_parts_ownership.md.
+  gates on change and coalesces.
 ]]
 
 local _applied = false

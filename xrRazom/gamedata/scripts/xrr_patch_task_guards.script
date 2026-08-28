@@ -2,15 +2,11 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Peer-side host-guards for vanilla task functor tables:
-    (1) Allowlist wrap for xr_conditions / xr_effects / task_status_functor
-    (2) Universal task_functor wrap: target-field fallback, plus a title/descr
-        floor over the host's replicated text
-    (3) Host-side after-hook for setup_bounty_task
-    (4) Party-aware barrier_defense proximity (host actor + peer avatars)
+  Peer-side host-guards over the vanilla task functor tables (xr_conditions,
+  xr_effects, task_status_functor, task_functor), plus the barrier_defense
+  party fixes.
 
-  Apply order: xrr_patch_task_guards.apply() runs from xrr_callbacks
-  on_game_start BEFORE xrr_patch_quests.apply().
+  apply() runs from xrr_callbacks on_game_start BEFORE xrr_patch_quests.apply().
 ]]
 
 -- ═══════════════════════════════════════════════════════════════
@@ -19,27 +15,17 @@
 -- Sentinel for "return nil" — distinguishes from "no entry in table".
 local NIL = {}
 
--- For each table, map functor name -> peer return value.
--- Values: a literal (false/true/string), or NIL sentinel for nil return.
+-- Per table: functor name -> peer return value (a literal, or the NIL sentinel).
 local HOST_ONLY = {
     xr_conditions = {
         validate_anomaly_scanner_field   = false,
         validate_smart_control_task      = false,
         mutants_in_map_ge                = false,
         recover_mutant_data_precondition = false,
-        -- barrier_defense (tasks_defense.script) condlists are host-owned. The
-        -- barrier_defense_*_first_spawn / _announced info portions are in the
-        -- info-portion send filter (net/xrr_info_filter.cpp), so the host's
-        -- +*_first_spawn latch never reaches the peer — the peer's
-        -- -*_first_spawn gate stays open and it runs the whole chain itself.
-        -- all_attackers_dead reads MDATA[tid].attackers, which only the *_start dialog
-        -- populates (host-side). On the peer MDATA is the stub seeded by
-        -- xrr_patch_client, so .attackers is nil → `pairs(nil)` is fatal. Note false,
-        -- not true: an empty attacker set reads as "all dead", which would latch
-        -- +*_finished and end the quest on the peer while the host fights on.
-        -- Used by no other task, so this is scoped to barrier_defense.
-        -- `distance_to_barrier` is the other half of this pair, but a flat peer return
-        -- is not enough for it — see install_barrier_party_distance() below.
+        -- Reads MDATA[tid].attackers, which only the host-side *_start dialog
+        -- populates; on the peer that is a stub, so `pairs(nil)` is fatal. false,
+        -- not true: an empty attacker set reads as "all dead" and would latch
+        -- +*_finished while the host is still fighting.
         all_attackers_dead               = false,
     },
     xr_effects = {
@@ -53,14 +39,8 @@ local HOST_ONLY = {
         multifetch_remove             = NIL,
         recover_mutant_data_location  = NIL,
         recover_mutant_data_unset     = NIL,
-        -- The observed CTD: peer reached the barrier, its own check_task tick fired
-        -- condlist_2 and ran this effect. SIMBOARD:create_squad_at_named_location is
-        -- NOP'd to nil on the peer (xrr_patch_client), so `sq.id` is a fatal index at
-        -- tasks_defense.script:500. Spawning attacker squads is host work regardless.
-        -- Defence in depth: install_barrier_party_distance() returns false on the peer,
-        -- so condlist_2 should never resolve there — but with the party-aware distance
-        -- the section now DOES resolve on the host whenever either player approaches,
-        -- so this guard is what keeps that asymmetry safe if the peer ever evaluates it.
+        -- Peer CTD: SIMBOARD:create_squad_at_named_location is nil on the peer,
+        -- so tasks_defense faults indexing `sq.id`.
         barrier_defense_first_spawn      = NIL,
         -- setup_bounty_task handled by install_host_after_hooks() below.
     },
@@ -97,8 +77,7 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- UNIVERSAL TARGET FUNCTOR WRAP
 -- ═══════════════════════════════════════════════════════════════
--- Peer fallback: vanilla target functors read host-side caches that are
--- empty on the peer; return tsk.current_target / task_giver_id instead.
+-- Vanilla target functors read host-side caches that are empty on the peer.
 
 local _functors_wrapped = false
 
@@ -110,34 +89,31 @@ local function wrap_task_functors()
         if type(v) == "function" then originals[k] = v end
     end
     for k, orig in pairs(originals) do
-        -- Forward the full vararg tail: some functors take extra positional
-        -- params beyond (task_id, field, p, tsk).
+        -- Some functors take extra positional params beyond (task_id, field, p, tsk).
         task_functor[k] = function(task_id, field, p, tsk, ...)
             if not XrrIsHost() then
                 if field == "target" then
-                    -- Re-resolved on every call (mirror > direct host_id > shadow),
-                    -- so a level transition switches shadow id to mirror id automatically.
+                    -- Re-resolved every call, so a level transition swaps the
+                    -- shadow id for the mirror id on its own.
                     local resolved = xrr_net_client and
                                      xrr_net_client.xrr_resolve_synced_target and
                                      xrr_net_client.xrr_resolve_synced_target(task_id)
                     if resolved and resolved > 0 then
                         return resolved
                     end
-                    -- Keep the last known target during a transient resolution gap
-                    -- so the map spot doesn't flicker off.
+                    -- Last known target, so the map spot doesn't flicker off
+                    -- during a transient resolution gap.
                     if tsk then return tsk.current_target or tsk.task_giver_id end
                     return nil
                 elseif field == "title" or field == "descr" then
-                    -- The host's own resolved text wins: the local functor reads
-                    -- machine-local state the giving machine has and this one
-                    -- doesn't. Both handlers stash it before give_task runs.
+                    -- The giving machine's resolved text wins: the local functor
+                    -- reads state only that machine has. Stashed before give_task.
                     local synced = xrr_net_client and
                                    xrr_net_client.xrr_get_synced_task_text and
                                    xrr_net_client.xrr_get_synced_task_text(task_id, field)
                     if synced ~= nil then return synced end
 
-                    -- A throwing text functor is a real signal — log it, but it
-                    -- must not abort the give.
+                    -- A throwing text functor must not abort the give.
                     local ok, v = pcall(orig, task_id, field, p, tsk, ...)
                     if not ok then
                         printf("![xrRazom][quest] %s functor threw for %s: %s",
@@ -146,19 +122,16 @@ local function wrap_task_functors()
                         return v
                     end
 
-                    -- Last known good, so a transient gap doesn't blank the entry.
-                    -- Explicit per field: `field == "title" and tsk.current_title
-                    -- or tsk.current_descr` returns the description as the title
-                    -- in exactly the case this branch exists for.
+                    -- Explicit per field: the `and`/`or` one-liner would return
+                    -- the descr as the title in exactly the case this exists for.
                     if tsk then
                         if field == "title" and tsk.current_title then return tsk.current_title end
                         if field == "descr" and tsk.current_descr then return tsk.current_descr end
                     end
 
-                    -- Never nil (or false — vanilla's `db.actor and functor(...)`
-                    -- yields that): a single-overload luabind LPCSTR parameter
-                    -- takes either as a NULL pcstr, and set_title(NULL) leaves a
-                    -- null shared_str the Discord task-name path dereferences.
+                    -- Never nil or false: luabind hands either to an LPCSTR as a
+                    -- NULL pcstr, and set_title(NULL) leaves a null shared_str
+                    -- that later dereferences.
                     if field == "title" then return "st_xrr_task_untitled" end
                     return "st_xrr_task_no_descr"
                 end
@@ -171,12 +144,11 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- HOST-SIDE AFTER-HOOKS
 -- ═══════════════════════════════════════════════════════════════
--- Runs AFTER apply_host_only_guards — resulting onion is
--- peer-guard(host-after-hook(orig)); on peer the outer guard short-circuits.
+-- Runs AFTER apply_host_only_guards: the onion is peer-guard(host-hook(orig)).
 
 local function install_host_after_hooks()
-    -- setup_bounty_task: also copy target_id onto task_info[task_id].current_target
-    -- so the peer fallback in wrap_task_functors can return the host-selected target.
+    -- Copy target_id onto current_target so the peer fallback above can return
+    -- the host-selected target.
     local _orig_bounty = xr_effects.setup_bounty_task
     if type(_orig_bounty) == "function" then
         xr_effects.setup_bounty_task = function(actor, npc, p)
@@ -195,19 +167,10 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- ASSAULT "UNKNOWN ENEMY" RED SPOT → PEERS
 -- ═══════════════════════════════════════════════════════════════
--- Vanilla assault_task_target_functor pins a red_location "Unknown enemy"
--- spot on the enemy squad while it is >50 m from the target smart
--- (tasks_assault.script) — host-only code, since the universal wrap above
--- short-circuits the functor body on peers. Observe the spot state after the
--- functor runs and relay it (TASK_ENEMY_SPOT): edge sends + 5 s keepalive
--- while shown. Peers expire entries 15 s after the last keepalive, so task
--- end / squad death / host quit need no explicit cleanup message (squad death
--- also hides via the edge below: alife_object(squad_id) goes nil → hide).
---
--- smart_control_task_target_functor has the same spot code but its
--- cache_info.smart_id read is broken in vanilla (entries are keyed by
--- task_id, the plain fields are never set), so that path never executes —
--- not hooked.
+-- Relays the vanilla red_location "Unknown enemy" spot to peers: edge sends plus
+-- a 5 s keepalive while shown, peers expiring 15 s after the last.
+-- smart_control_task_target_functor has the same body, but its cache_info.smart_id
+-- read is broken in vanilla — not hooked.
 
 local _enemy_spot_sent = {}   -- task_id -> { squad_id, t } (last show sent)
 
@@ -215,10 +178,9 @@ local function enemy_spot_tick(task_id)
     local actor = db.actor
     local var = actor and load_var(actor, task_id)
     local sent = _enemy_spot_sent[task_id]
-    -- The assault status functor clears var.squad_id at the top of every ~3 s
-    -- re-scan and re-sets it later, while the host's map spot persists through
-    -- the window — fall back to the last-sent squad so the peer doesn't
-    -- hide/show flicker. The spot itself is the visibility source of truth.
+    -- The assault status functor blanks var.squad_id during its ~3 s re-scan
+    -- while the spot persists — fall back to the last sent squad or the peer
+    -- flickers. The spot is the visibility source of truth.
     local squad_id = (var and var.squad_id) or (sent and sent.squad_id)
     local shown = squad_id and alife_object(squad_id) ~= nil
         and level.map_has_object_spot(squad_id, "red_location") == 1
@@ -262,30 +224,14 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- BARRIER DEFENSE — PARTY-AWARE PROXIMITY
 -- ═══════════════════════════════════════════════════════════════
--- Vanilla distance_to_barrier measures alife object id 0 — "the actor", meaning
--- whichever machine evaluates it. All three barrier_defense condlists hang off it:
---   condlist_2 {le:80/40}  arms the assault AND latches +*_first_spawn
---   condlist_1 {ge:90}     fails the task
---   condlist_0             gated on that same +*_first_spawn latch
--- In co-op with the host back at Lukash's base and the peer fighting at the barrier,
--- the latch is never set, so the task can neither complete NOR fail — it sits at
--- stage 0 forever and MDATA.allow_surge stays false for the rest of the save (only
--- barrier_defense_news end/escape re-enables it). The same actor-only assumption is
--- what made the peer run barrier_defense_first_spawn and CTD before the HOST_ONLY
--- guards above: one task, one assumed actor, two players in different places.
---
--- Fix: measure the nearest of {host actor, every alive peer avatar}. One minimum
--- serves both comparisons — "someone is within r" is min <= r, "everyone is beyond r"
--- is min >= r. Peer still returns false (host-authoritative, same reason as
--- all_attackers_dead); solo has no proxies, so the minimum is just the actor and
--- behaviour is vanilla. Dead avatars are skipped, matching alive_proxies() in
--- xrr_patch_common — a downed peer neither arms the assault nor holds off the fail.
+-- Vanilla distance_to_barrier measures alife object id 0 — the evaluating
+-- machine's own actor. Measure the nearest of {host actor, alive peer avatars}
+-- instead; one minimum serves all three barrier_defense condlists.
 
 local BARRIER_SMART = "mil_smart_terrain_3_8"
 
--- Squared XZ distance, ignoring Y exactly as vanilla's dist2d_sqr does (the 80/90 m
--- thresholds were tuned flat). Client positions, not CSE — for online objects the
--- server entity position goes stale, and this is the pattern the rest of xrRazom uses.
+-- XZ only, matching vanilla dist2d_sqr — the 80/90 m thresholds were tuned flat.
+-- Client positions: the server entity position goes stale for online objects.
 local function min_party_dist2d_sqr(pos)
     local best
     if db.actor and db.actor:alive() then
@@ -321,8 +267,7 @@ local function install_barrier_party_distance()
         local sm = SIMBOARD and SIMBOARD.smarts_by_names[BARRIER_SMART]
         if not sm then return false end
         local dist = min_party_dist2d_sqr(sm.position)
-        if not dist then return false end   -- nobody alive to measure; vanilla would
-                                            -- have errored on `nil <= number` here
+        if not dist then return false end   -- nobody alive to measure
         local d = tonumber(p[2]) ^ 2
         if p[1] == "le" then return dist <= d end
         if p[1] == "ge" then return dist >= d end
@@ -334,26 +279,10 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- BARRIER DEFENSE — PEER HAND-IN + PARTY REWARD
 -- ═══════════════════════════════════════════════════════════════
--- barrier_defense_*_complete is a Lukash dialog action that pays db.actor directly
--- and is invisible to the normal reward pipeline: the task INI declares no
--- reward_money/reward_item, so extract() finds nothing and peers got neither money
--- nor items even after doing all the fighting.
---
--- Peer side delegates instead of running the body — MDATA, the squad bookkeeping and
--- the task state are all host-owned, and running it locally would both diverge and
--- double-pay once the QUEST_REWARD broadcast arrives. Uses the established pseudo-id
--- route (xrr_story_quest_handlers + SendQuestAccept) from xrr_patch_quest_story_dialogs.
--- Requires barrier_defense_*_finished to reach the peer at all, so those two are kept
--- out of the info-portion send filter (net/xrr_info_filter.cpp) — _announced and
--- _first_spawn are in it, being genuinely per-machine.
---
--- Host side registers the fixed half of the payout as a pending reward, which
--- xrr_quest_reward.broadcast drains into the QUEST_REWARD every peer already handles.
--- Everyone gets a full copy, matching every other quest — not a split.
---
--- The weapon-matched ammo is deliberately NOT shared: vanilla derives it from the
--- RECEIVING player's own slot 2/3 weapons, and the wire payload is a single shared
--- section list. Peers get the money and the fixed items; the ammo stays host-only.
+-- Hand-copied from the barrier_defense_*_complete dialog, which pays db.actor
+-- directly and declares no reward_money/reward_item for the reward pipeline to
+-- find. Its weapon-matched ammo is deliberately not shared: vanilla derives
+-- that from the receiving player's own slot 2/3 weapons.
 
 local BARRIER_REWARD = {
     zombie   = { money = 25000, items = { "vodka", "drug_psy_blockade", "drug_psy_blockade" } },
@@ -367,14 +296,16 @@ local function install_barrier_completion_share()
     for variant, reward in pairs(BARRIER_REWARD) do
         local fname     = "barrier_defense_" .. variant .. "_complete"
         local task_id   = "barrier_defense_" .. variant
+        -- This route needs barrier_defense_*_finished to reach the peer, so
+        -- those portions must stay out of the info-portion send filter.
         local pseudo_id = "__barrier_" .. variant .. "_done"
         local orig      = tasks_defense[fname]
 
         if type(orig) == "function" then
             tasks_defense[fname] = function(a, b)
                 if XrrIsClient() then
-                    -- Hand the completion to the host and take nothing locally; the
-                    -- reward comes back through OnQuestReward like any other quest.
+                    -- Take nothing locally; the reward comes back through
+                    -- OnQuestReward like any other quest.
                     local host_id = xrr_pending_npc_lock_host_id()
                     if host_id and host_id > 0 then
                         XrrAlife():SendQuestAccept(pseudo_id, host_id)
@@ -384,14 +315,12 @@ local function install_barrier_completion_share()
                     return
                 end
                 orig(a, b)
-                -- Solo has no peers; add_pending would just be drained and discarded.
                 if XrrIsHosted() then
                     xrr_quest_reward.add_pending(task_id, reward.money, reward.items)
                 end
             end
 
-            -- Host end of the peer delegation. Calls back through the wrapper above,
-            -- which on the host runs the real body and registers the party reward.
+            -- Host end of the peer delegation; re-enters the wrapper above.
             _G.xrr_story_quest_handlers[pseudo_id] = function(npc_host_id)
                 printf("[xrRazom][quest] peer completed %s -> running host completion", task_id)
                 tasks_defense[fname](nil, nil)
@@ -410,8 +339,7 @@ function apply()
     apply_host_only_guards()
     wrap_task_functors()
     install_host_after_hooks()
-    -- After apply_host_only_guards: replaces distance_to_barrier outright (it is
-    -- deliberately NOT in HOST_ONLY, so nothing above has wrapped it).
+    -- Replaces distance_to_barrier outright — deliberately not in HOST_ONLY.
     install_barrier_party_distance()
     install_barrier_completion_share()
     install_enemy_spot_relay()

@@ -17,7 +17,7 @@
 
 local _orig_wait = nil
 
-local REASON_WAIT_ITEM = 2  -- XrrTimeAdvanceReason::XRR_TIME_ADV_WAIT_ITEM
+local REASON_WAIT_ITEM = 2  -- must match XRR_TIME_ADV_WAIT_ITEM engine-side
 
 local FADE_PPE     = "fade_nine_sec.ppe"
 local FADE_ID      = 8551213  -- Wait.script's own local effector id

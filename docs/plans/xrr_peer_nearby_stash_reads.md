@@ -196,16 +196,44 @@ diagnosis, candidates and plan:
 | --- | --- | --- |
 | 1 | Design A: `WORLD_MDATA` + `xrr_world_mdata.script`, manifest = `player_created_stashes` | membership — player-stash ids appear in `GetStashesInRange`; the 13 other registry readers |
 | 2 | *moved* — contents freshness, own doc (§7) | contents — the craft/repair/cook UIs read fresh boxes |
-| 3 | *deferred* — fold `workshop_stashes` into the manifest | retires the per-workbench `se_object` `xrr_ws_stash_id` bridge in the HF patch |
+| 3 | `workshop_stashes` on the manifest + `xrr_world_mdata_touch()` | retires the per-workbench `se_object` `xrr_ws_stash_id` bridge in the HF patch |
 
 Stage 1 stands alone and is the larger half of the fix: without it the ids do not
 exist, and any stash the peer has opened once already has contents.
 
+Stage 3 needed one thing this doc did not anticipate. The rotation reaches a key
+every *(key count × 5 s)*, so on a two-key manifest a link the host has just
+minted is up to 10 s from the peer — against `request()`'s 12 s deadline, and
+worse with every key added later. The `se_object` bridge it replaces rode the
+500 ms mutation flush. So the retirement is only safe alongside
+`xrr_world_mdata_touch(key)`: a host-side immediate broadcast of one manifest
+key, diffed against the same cache (an unchanged key costs no wire) and refused
+for a key the manifest does not list. The rotation stays as the safety net for
+changes nobody announces. No wire change, so no proto bump.
+
+`workshop_stashes` earns the manifest on the same grounds `player_created_stashes`
+did — four enabled GAMMA mods walk the whole table, and the peer's hand-mirror
+only ever held workbenches it had personally resolved:
+
+| mod | site | read |
+| --- | --- | --- |
+| 471 Craft From Stashes | `zzzzzz_ui_workshop_nearby_stashes.script:80` | nearby-stash craft pool |
+| 52 Perk-Based Artefacts | `zz_treasure_manager_pba_less_artys.script:80` | `is_workshop_stash` → artifact spawns |
+| 463 Tasks QoL Pack | `z_fetch_shows_count.script:63` | fetch-task counter |
+| 337 QoL Bundle | `z_fetch_shows_count.script:63` | same reader, lower priority |
+
+The sibling links stay off the manifest, for opposite reasons: `stove_stashes`
+(349) has no whole-table reader, so the mirror would buy nothing; and
+`harvester_stashes` (470) has one at `bind_artifact_harvester.script:196` that a
+peer must never run — which is why that patch passes no `mirror_fn` either.
+
 ## 9. What this deletes
 
-- Stage 3 only: the `KEY = "xrr_ws_stash_id"` `se_object` bridge and
-  `peer_resolve` in the HF patch. (The HF pre-open solicit and the arena
-  gear-box retry retire with the contents work — see the content-authority doc.)
+- The `KEY = "xrr_ws_stash_id"` `se_object` bridge and its `mirror_fn` in the HF
+  patch; `peer_resolve` becomes `xrr_use_intent.mdata_box_resolver`, the sibling
+  of `linked_box_resolver` for links a manifest key already carries. (The HF
+  pre-open solicit and the arena gear-box retry retire with the contents work —
+  see the content-authority doc.)
 
 ## 10. Non-goals
 
@@ -234,11 +262,20 @@ exist, and any stash the peer has opened once already has contents.
   gate on a peer reading fresh box contents, which stage 1 does not provide).
 - **G6** — host and peer both on the new build; a stale peer is rejected by the
   proto-87 handshake rather than mis-parsing.
+- **G7 (stage 3)** — peer opens a workbench neither player has used. It opens at
+  roughly the host's own speed, not after a visible wait, and the host log shows
+  `'workshop_stashes' -> all (N B, touch)` in the same breath as the verb rather
+  than a later `rotation` line. Then a **second** workbench: the touch must not
+  re-send an unchanged registry.
+- **G8 (stage 3)** — on the peer, a workbench box neither player opened this
+  session counts toward `GetStashesInRange` and the fetch counter.
 
 ## 12. Risks and open questions
 
 - **Rotation latency.** A stash created host-side is invisible to the peer for up
-  to 5 s. Harmless for crafting; note it if a reader turns out to need the edge.
+  to *(key count × 5 s)*. Harmless for crafting. The workbench open turned out to
+  be the reader that does need the edge (§8) — a consumer that cannot wait calls
+  `xrr_world_mdata_touch` rather than accepting the rotation.
 - **Registry size.** `player_created_stashes` on a mature GAMMA save is tens of
   entries, re-encoded once per rotation. Measure with the `dump_timing` pattern
   `xrr_peer_mdata` already has; if a save with hundreds of entries costs more than

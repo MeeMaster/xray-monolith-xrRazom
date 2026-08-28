@@ -1,57 +1,25 @@
 --[[
-  xrRazom — the peer m_data surrogate
-  (docs/plans/xrr_actor_pstor_ownership.md §7).
+  xrRazom — the peer m_data surrogate.
 
   A peer never saves, so vanilla never fires the `save_state` / `load_state`
-  registry for it (alife_storage_manager fires both from inside the engine
-  save/load path) and every mod that persists through m_data starts empty each
-  session. collect() and apply() fire the same registry outside that path:
-  C++ calls collect() at clean leave / transition start, ships the manifest
-  slice to the host, and calls apply() once at the next join's world-ready
-  point.
-
-  Between those boundaries the blob is kept current by a rotation that never
-  fires anything (§7c): C++ visits one manifest key per reporter tick through
-  live_key(), diffs its encoded bytes, and re-ships the blob only when they
-  changed. The registry fire costs 51–70 ms and scales with the online-NPC
-  count — banned on a timer, which is why the periodic reads m_data directly
-  instead.
-
-  Both fire against the REAL m_data, exactly like vanilla. Firing into a
-  scratch table would harvest nothing from the mods that ignore the callback
-  argument and read `alife_storage_manager.get_state()` directly (Soulslike
-  Gamemode does precisely that, in both its save_state and its load_state) —
-  one table is also the only way there is a single source of truth for what a
-  callback sees. The manifest is what bounds the blob, not the table identity.
-
-  Vanilla's on_before_load_state / on_after_load_state are deliberately NOT
-  fired here: they are GAME_VERSION save-migration passes over the module's own
-  m_data, no-ops unless a save predates the running game version, and the
-  "after" one releases and re-creates alife objects. Neither converts CTime —
-  that is marshal's __persist metamethod (_G.script), which the PSTOR codec has
-  no equivalent of, so the walk below encodes CTime itself.
+  registry for it. collect() and apply() fire that registry outside the save
+  path — harvest at clean leave / transition, apply at the next join — and
+  live_key() reads m_data directly between those boundaries, one key per tick.
+  Both fires run against the REAL m_data, since mods read `get_state()` rather
+  than the callback argument; the manifest is what bounds the blob.
 ]]
 
--- Top-level m_data keys classified PER_PLAYER, each verified against the
--- owning mod's source. Default is EXCLUSION: a key absent here keeps today's
--- behaviour (empty every session), which is correct for the WORLD class — the
--- surrogate must never persist world state (warfare, treasure caches, squad
--- sim, se_object) on a peer. Adding a mod is one line.
+-- Top-level m_data keys that belong to the peer alone; a key absent here stays
+-- empty every session. Never list a key another channel replicates live — this
+-- blob applies last and would beat it.
 manifest = {
-	-- Skill System (haru_skills) — skill name → level. The G6 gate key.
+	-- Skill System (haru_skills) — skill name → level.
 	"skills_levels",
-
-	-- Water / sleep deprivation timers (actor_status_thirst / _sleep).
-	-- Values carry CTime already flattened by the mods themselves via
-	-- utils_data.CTime_to_table.
-	"drink",
-	"sleep",
 
 	-- Doom-like weapon inspection — section name → seen flag.
 	"inspected_weapons",
 
-	-- Psy health (arszi_psy); read by Dynamic Anomalies, Perk-Based Artefacts,
-	-- Gunslinger Controller.
+	-- Psy health (arszi_psy).
 	"psy_table",
 
 	-- Body Health System head-injury state (zzz_player_injuries).
@@ -60,8 +28,7 @@ manifest = {
 	-- Undercover / Modular Tweaks disguise flag (gameplay_disguise).
 	"disguise_state",
 
-	-- Campfires seen on the map — keyed by campfire ids, which are host/world
-	-- entities the shared id space hands the peer verbatim (§7a tier 1).
+	-- Campfires seen on the map — keyed by world ids, valid on both machines.
 	"visited_campfires",
 
 	-- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
@@ -71,47 +38,37 @@ manifest = {
 	-- BaS NVG scope toggle.
 	"snk_bas_nvg_flag",
 
-	-- Per-weapon ADS / grenade-mode FOV overrides dialled in with the adjust
-	-- keybinds (scope_fov_mcm), keyed by weapon section. The mod's per-scope
-	-- MCM defaults are a separate store in axr_options, already per-machine —
-	-- only these runtime overrides on top of them live in m_data.
+	-- Per-weapon ADS / grenade-mode FOV overrides (scope_fov_mcm), keyed by
+	-- weapon section.
 	"snk_saved_hud_fov",
 	"snk_saved_gl_fov",
 
-	-- Radio tuning frequency (item_radio). The rest of the RF chain's keys are
-	-- bookkeeping for peer-side package spawning and stay out.
+	-- Radio tuning frequency (item_radio).
 	"RF_freq",
 
-	-- "Angered the garrison" flags, one boolean each, read only against the
-	-- local actor: gameplay_peace_zone at the Bar, gameplay_duty_outpost at
-	-- the Duty outpost.
+	-- "Angered the garrison" flags (Bar peace zone, Duty outpost).
 	"gameplay_peace_zone",
 	"gameplay_duty_outpost_storage_data",
 
-	-- Artefact perk cooldowns (perk_based_artefacts) — a closed set of five
-	-- hardcoded effect names → threshold, on a campaign-absolute timebase, so
-	-- a threshold stored last session still names the same instant. Its
-	-- siblings stay out: status_effects embeds obj:name(), and
-	-- virtual_artefacts without the effects table that expires it is a
-	-- permanent perk.
+	-- Artefact perk cooldowns (perk_based_artefacts) — effect name → threshold
+	-- on a campaign-absolute timebase.
 	"perk_based_artefacts_cooldowns",
 }
 
--- Gate G7 evidence: log the collected key list at every harvest.
+-- Log the collected key list at every harvest.
 --   run_string xrr_peer_mdata.dump_keys = true
 dump_keys = false
 
--- Gate G10 evidence: log the slowest key of each rotation, per-key encode µs.
+-- Log the slowest key of each rotation, per-key encode µs.
 --   run_string xrr_peer_mdata.dump_timing = true
 dump_timing = false
 
--- Capture stamp, written by C++ at blob assembly and read back at apply. Not a
--- manifest key, so the overlay loop can never leak it into m_data — a rollback
--- then reads as "captured 43 min ago" in the first log line examined.
+-- Capture stamp, written at blob assembly and read back at apply. Deliberately
+-- not a manifest key, so the overlay loop can never leak it into m_data.
 local META_KEY = "__xrr_meta"
 
--- The PSTOR codec's table recursion limit for this channel (C++ side passes
--- the same 8). Deeper sub-tables serialise as nil, so the walk stops there too.
+-- The PSTOR codec's table recursion limit for this channel; the engine side
+-- passes the same 8. Deeper sub-tables serialise as nil, so the walk stops too.
 local MAX_DEPTH = 8
 
 -- CTime is the one userdata class vanilla supports inside m_data, and it rides
@@ -165,7 +122,7 @@ local function decode_value(v, depth)
 end
 
 -- Fire every registered save_state callback, then return a table holding only
--- the manifest keys. C++ serialises the result and ships it to the host.
+-- the manifest keys. No Lua caller: the engine harvests and ships the result.
 function xrr_peer_mdata_collect(reason)
 	local m = alife_storage_manager.get_state()
 	SendScriptCallback("save_state", m)
@@ -187,18 +144,16 @@ function xrr_peer_mdata_collect(reason)
 	return out
 end
 
--- The manifest as a flat array — C++ reads it once when the rotation arms.
+-- The manifest as a flat array. No Lua caller: the engine reads it once when
+-- the rotation arms.
 function xrr_peer_mdata_manifest()
 	return manifest
 end
 
--- One manifest key's current value, encoded exactly as collect() would encode
--- it, straight out of the live m_data. This is the rotation's read: no
--- save_state fire, so its cost is one key's walk and nothing scales with the
--- online-NPC count. Most manifest mods alias their live table into m_data
--- (haru_skills.script:434), so this sees current state; the copy-class ones
--- read as stale-at-last-boundary, which is what a boundary-only harvest ships
--- anyway. Returns nil for an absent key.
+-- One manifest key's current value, encoded as collect() would, read from live
+-- m_data with no save_state fire — so it only tracks a mod that aliases its
+-- live table into m_data (haru_skills does); one that rebuilds it inside
+-- save_state stays frozen at the last fire. No Lua caller.
 function xrr_peer_mdata_live_key(key)
 	local v = alife_storage_manager.get_state()[key]
 	if v == nil then
@@ -207,19 +162,15 @@ function xrr_peer_mdata_live_key(key)
 	return encode_value(v, MAX_DEPTH)
 end
 
--- One save_state fire for a first-time peer, whose m_data no restore has
--- populated. Establishes the aliasing the live read above depends on; a
--- restoring peer already pays this exact fire inside apply().
+-- One save_state fire for a first-time peer, establishing the aliasing
+-- live_key() depends on. No Lua caller.
 function xrr_peer_mdata_prime()
 	SendScriptCallback("save_state", alife_storage_manager.get_state())
 end
 
--- The capture stamp. Game time rather than wall time: it is what the reader
--- can diff, and it flattens through the PSTOR codec as plain numbers.
--- The session-end harvest can fire between worlds (end_session while a
--- save-load rejoin is mid-load); game.get_game_time() dereferences the level
--- there, so `at` is omitted — apply() already treats a missing stamp as
--- "no age known".
+-- ⚠ game.get_game_time() dereferences a missing level, and the session-end
+-- harvest can fire between worlds — hence the level.present() gate; apply()
+-- treats a missing stamp as "no age known".
 function xrr_peer_mdata_stamp(reason)
 	local stamp = { reason = reason or "?" }
 	if level.present() then
@@ -229,8 +180,7 @@ function xrr_peer_mdata_stamp(reason)
 end
 
 -- Overlay the restored manifest keys onto the live m_data, then fire every
--- registered load_state callback against it. Returns the restored key count
--- for the C++ log.
+-- registered load_state callback against it. Returns the restored key count.
 function xrr_peer_mdata_apply(surrogate)
 	local m = alife_storage_manager.get_state()
 
@@ -241,17 +191,9 @@ function xrr_peer_mdata_apply(surrogate)
 			tostring(meta.reason), tostring(math.floor(age)))
 	end
 
-	-- Fire save_state first — this is not redundant, it is what makes the
-	-- load fire safe. Vanilla only ever runs load_state against an m_data that
-	-- save_state has just filled, so a callback is entitled to assign straight
-	-- through: `tb_relations = m_data.tb_relations`
-	-- (TB_RF_Receiver_Packages.script, one of ~48 such sites across the pack).
-	-- A peer's m_data is a fresh skeleton that no save ever populated, so
-	-- firing load_state alone does not leave a non-manifest mod at its default
-	-- — it nils the live state the mod is holding, and the next consumer
-	-- indexes nil. Harvesting into m_data first restores the invariant: every
-	-- mod reads back exactly what it just wrote, and only the manifest keys
-	-- below are replaced with the host's copy.
+	-- Harvest first: load_state callbacks assign straight through (`x =
+	-- m_data.x`), so firing them against a peer's never-populated m_data would
+	-- nil the live state a non-manifest mod holds instead of leaving it alone.
 	SendScriptCallback("save_state", m)
 
 	local n = 0
@@ -273,7 +215,6 @@ _G.xrr_peer_mdata_live_key = xrr_peer_mdata_live_key
 _G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
 _G.xrr_peer_mdata_stamp    = xrr_peer_mdata_stamp
 
--- The CTime-aware codec is channel-agnostic: xrr_world_mdata mirrors world keys
--- the other way and must encode identically. Exported rather than copied.
+-- Shared with xrr_world_mdata, which must encode identically.
 _G.xrr_mdata_encode = encode_value
 _G.xrr_mdata_decode = decode_value

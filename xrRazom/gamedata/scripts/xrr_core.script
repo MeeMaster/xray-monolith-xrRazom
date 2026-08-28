@@ -3,8 +3,8 @@
   Разом нас багато. (Together we are many.)
 
   Module: Core — globals, DLL handles, alife wrappers, type helpers.
-  Configuration lives in engine console variables (xrRazom/core/xrr_settings.h),
-  edited through Options → xrRazom; nothing is mirrored into Lua.
+  Configuration lives in engine console variables, edited through
+  Options → xrRazom; nothing is mirrored into Lua.
 ]]
 
 -- ============================================================
@@ -14,11 +14,6 @@ local INVALID_ID = 65535
 
 -- ============================================================
 -- DLL HANDLE
--- XrrNet()     — session / connection singleton
--- XrrPlayers() — player proxy, peer data, animation
--- XrrMirrors() — mirror NPC registry
--- XrrAlife()   — entity lifecycle, ID mapping, tasks
--- XrrWorld()   — world state sync (weather, anomalies, interactables)
 -- ============================================================
 printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 
@@ -27,7 +22,7 @@ printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 -- ============================================================
 _G.GameLoaded     = false
 
--- Set by DLL when LOAD_LEVEL is received (client joining); cleared after ChangeLevel fires.
+-- Set engine-side when LOAD_LEVEL arrives (peer joining); cleared after ChangeLevel fires.
 _G.JoinTargetLevel = nil
 _G.JoinTargetLvid  = nil
 _G.JoinTargetGvid  = nil
@@ -98,8 +93,7 @@ _G.alife_object = function(id)
     return sim:object(id)
 end
 
--- Extract position data from either a vector + lid/gid, or an object reference.
--- Returns pos, lid, gid on success; nil on failure.
+-- Accepts either a vector + lid/gid or an object reference (server or client shape).
 local function _extract_pos(pos_or_obj, lid, gid)
     if type(pos_or_obj) == "userdata" and not pos_or_obj.x then
         local obj = pos_or_obj
@@ -140,7 +134,6 @@ local function _do_create(sec, pos, lid, gid, id, state)
     end
 end
 
--- Host-side standard create (records in alife tracker).
 _G.alife_create = function(sec, pos, lid, gid, id, state)
     pos, lid, gid = _extract_pos(pos, lid, gid)
     if not _validate_create(sec, pos, lid, gid) then return end
@@ -153,15 +146,12 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
--- Scoped by xrr_patch_workshop around the craft / cook / repair chain, where the
--- ingredients a mod consumes may sit in a trader's or a container's inventory.
--- Inside that window a host-owned release forwards to the host instead of being
--- refused, so the chain's own alife_release means the same thing on both
--- machines. Refusal stays the default: corpse loot and mod sweeps depend on it.
+-- Scoped by xrr_patch_workshop around the craft / cook / repair chain: inside
+-- that window a host-owned release forwards instead of being refused. Refusal
+-- stays the default — corpse loot and mod sweeps depend on it.
 local _release_forwarding = false
 _G.xrr_set_release_forwarding = function(on) _release_forwarding = on and true or false end
 
--- Standard release that handles squads and non-squad objects.
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
         se_obj = alife_object(se_obj:id())
@@ -198,11 +188,8 @@ _G.alife_release = function(se_obj, msg)
             return false
         end
         alife_record(se_obj, false)
-        -- Items / props: raw alife():release() frees the CSE and its id synchronously while the
-        -- client CObject is still only *queued* for async destroy. The orphan's later net_Destroy
-        -- walks a model-pool entry whose name shared_str is already gone → hard CTD in
-        -- CModelPool::DeleteInternal. xrr_release_entity sends GE_DESTROY instead, destroying
-        -- CSE + CObject together. Session-gated so solo keeps vanilla's timing byte-for-byte.
+        -- Raw alife():release() frees the CSE while the client CObject is only queued for
+        -- async destroy — the orphan's net_Destroy CTDs in CModelPool::DeleteInternal.
         if XrrIsHosted() or XrrIsConnected() then
             xrr_release_entity(se_obj.id)
         else
@@ -213,7 +200,6 @@ _G.alife_release = function(se_obj, msg)
     return false
 end
 
--- Client: request host to despawn entity.
 _G.alife_release_client = function(se_obj, msg)
     if XrrIsHost() then return alife_release(se_obj, msg) end
     if not se_obj then
@@ -230,21 +216,22 @@ end
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
 
--- Actor's persistent script storage; called from C++ (sync_join_actor_pstor).
+-- Actor's persistent script storage. No Lua caller: the engine reads it for the
+-- join snapshot and for peer pstor persistence.
 _G.xrr_get_actor_pstor = function()
     if not db.actor then return nil end
     local st = db.storage and db.storage[db.actor:id()]
     return st and st.pstor
 end
 
--- HOST: NPC pstor for the dialog-lock-grant snapshot (C++ xrr_rpc_npc_trade.cpp).
--- Peer dialog preconditions read pstor vars the mirror's severed AI never writes.
+-- HOST: NPC pstor for the dialog-lock-grant snapshot; no Lua caller.
 _G.xrr_get_npc_pstor = function(id)
     local st = db.storage and db.storage[id]
     return st and st.pstor
 end
 
--- PEER: install one snapshot var into the local mirror's pstor (C++ handle_npc_lock_result).
+-- PEER: install one snapshot var into a mirror's pstor. No Lua caller: the
+-- engine calls it when an NPC lock result arrives.
 _G.xrr_install_npc_pstor_var = function(id, key, value)
     local obj = level and level.object_by_id(id)
     if obj then save_var(obj, key, value) end

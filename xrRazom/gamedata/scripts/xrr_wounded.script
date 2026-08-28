@@ -2,15 +2,14 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Module: Wounded / rescue teammate — Lua side of sync/xrr_wounded.cpp
-  (docs/plans/xrr_wounded_rescue.md). Heavy state lives in C++; this file only
+  Module: Wounded / rescue teammate. Heavy state lives in C++; this file only
   swallows input while the LOCAL player is down, closes open UIs on entry,
   intercepts kUSE for the rescue hold, consumes the medkit on a granted
   rescue, and prints the news lines for remote state edges.
 ]]
 
 -- Binds swallowed while wounded. Movement + mouse-look stay live; torch/NV
--- deliberately not blocked (user decision §7.7).
+-- deliberately not blocked.
 local BLOCKED = {}
 
 local function build_blocklist()
@@ -58,7 +57,7 @@ local function on_before_key_release(dik, bind, dis, flags)
     end
 end
 
--- ── DLL callbacks (functor names referenced from xrr_wounded.cpp) ────────────
+-- ── DLL callbacks (no Lua caller: the engine calls these by name) ────────────
 
 -- Local player went down: close anything the input blocks would strand open.
 function on_wounded_enter(cause)

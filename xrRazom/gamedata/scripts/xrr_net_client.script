@@ -6,8 +6,7 @@
   target anchors, world/HUD mirrors, peer stats/condition persistence.
 ]]
 
--- Tip without GAME_NEWS broadcast: DLL callbacks fire on both host and peer,
--- so broadcasting the tip would duplicate it.
+-- DLL callbacks fire on both host and peer — a broadcast tip would duplicate.
 local function send_tip_local(...)
     local mgr = XrrNet()
     if mgr then mgr:SetNewsBroadcast(false) end
@@ -15,38 +14,29 @@ local function send_tip_local(...)
     if mgr then mgr:SetNewsBroadcast(true) end
 end
 
--- Shadows are peer-local entities — alife_release_client won't work (host
--- doesn't know about them), and they are parentless, so the peer ownership gate
--- reads them as host-owned and refuses. xrr_release_direct is the ungated door,
--- and its online-safe teardown is the right one for a live shadow anyway.
+-- Shadows are peer-local and parentless: the peer ownership gate refuses the normal
+-- release path, xrr_release_direct is the ungated one.
 local function release_shadow(shadow_id)
     if not alife_object(shadow_id) then return end
     xrr_release_direct(shadow_id)
 end
 
--- Marks a restored task so the post-restore settling burst stays silent (consumed by
--- xrr_patch_quests' send_task wrap). Per-task deadline avoids one task's drift extending the mute for all.
+-- Mutes a restored task's settling news burst; consumed by xrr_patch_quests' send_task wrap.
 local TASK_RESTORE_SILENCE_MS = 8000
 local function arm_task_restore_silence(task_id)
     _G.xrr_silent_restore_tasks = _G.xrr_silent_restore_tasks or {}
     _G.xrr_silent_restore_tasks[tostring(task_id)] = time_global() + TASK_RESTORE_SILENCE_MS
 end
 
--- A genuine stage advance/forced state must pop even inside an open settling window — clear the mark.
 local function clear_task_restore_silence(task_id)
     if _G.xrr_silent_restore_tasks then
         _G.xrr_silent_restore_tasks[tostring(task_id)] = nil
     end
 end
 
--- Materialise a host-originated task locally. Both flags are session-global and read
--- far from here: xrr_applying_remote_task suppresses give_task's SendQuestAccept echo,
--- xrr_restoring_tasks mutes the restore's news + storyline fade. give_task runs arbitrary
--- vanilla on_init / functor code, and the DLL calls these handlers through
--- xrr_lua_call_safe — a throw is logged and execution continues, so an unguarded give
--- would latch both flags for the rest of the session: the peer would then take every
--- later quest without the host ever hearing about it, and never show task news again.
--- pcall so they always clear.
+-- Session-global flags read far from here: xrr_applying_remote_task suppresses give_task's
+-- SendQuestAccept echo, xrr_restoring_tasks mutes the restore's news + storyline fade.
+-- pcall: the engine swallows a throw out of give_task, which would latch both flags.
 local function apply_remote_task(tm, task_id, giver_id, silent)
     if silent then
         _G.xrr_restoring_tasks = true
@@ -61,8 +51,8 @@ local function apply_remote_task(tm, task_id, giver_id, silent)
     end
 end
 
--- Re-stamps every marked task's deadline so the window counts from gameplay resume, not
--- give-time. Caller (actor_on_first_update in xrr_callbacks) is currently disabled.
+-- Re-stamps deadlines so the window counts from gameplay resume. Its caller in
+-- xrr_callbacks is currently disabled.
 function XrrTaskRestoreSilenceTick()
     local set = _G.xrr_silent_restore_tasks
     if not set then return end
@@ -113,22 +103,19 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
     end
 end
 
--- Recipient-side gift notice. sender_nick rides in PEER_GIVE_ITEM, so it
--- resolves even when the giver isn't in the local peer registry.
+-- sender_nick rides in PEER_GIVE_ITEM, so it resolves even for a giver the local
+-- peer registry doesn't hold.
 function OnPeerGiftReceived(sender_nick)
     if not db.actor then return end
-    -- Empty nick = quiet grant (host-synthesized SendGiftSection — e.g. a
-    -- use-intent pickup delivering its item): the item arrives, no gift tip.
+    -- Empty nick = host-synthesized grant (a use-intent pickup): item arrives, no tip.
     if not sender_nick or sender_nick == "" then return end
     local text = string.format(game.translate_string("st_xrr_gift_received"), sender_nick)
     send_tip_local(db.actor, text, nil, "nano", 8000)
 end
 
---- Money transfer (MONEY_TRANSFER). C++ already credited the actor; Lua's
---- share is the notice. sender_nick rides in the message, same as gifts.
+--- Money transfer (MONEY_TRANSFER): the credit is engine-side, Lua's share is the notice.
 
--- The Tronex inventory only redraws the money readout on open — if it's open
--- when the credit lands, refresh it in place.
+-- The Tronex inventory only redraws the money readout on open.
 local function refresh_inventory_money()
     local gui = ui_inventory and ui_inventory.GUI
     if gui and gui:IsShown() then gui:UpdateCharacter() end
@@ -153,12 +140,8 @@ function OnMoneyRefunded(amount)
 end
 
 -- ── Mid-session rename (PLAYER_NAME_CHANGE) ─────────────────────────────────
--- C++ owns the wire, the apply (peer_db re-key, live/CSE display refresh,
--- set_nickname on the renamed player) and persisting the accepted name into
--- xrr_player_name. Lua's share is the notice.
 
--- Fires on every machine for an accepted rename (host: synchronously from the
--- apply; peers: on NOTIFY). is_self = this machine is the renamed player.
+-- Fires on every machine for an accepted rename (host: from the apply; peers: on NOTIFY).
 function OnNameChanged(player_netid, old_name, new_name, is_self)
     log("[xrRazom] OnNameChanged: '" .. tostring(old_name) .. "' -> '"
         .. tostring(new_name) .. "' self=" .. tostring(is_self))
@@ -169,8 +152,7 @@ function OnNameChanged(player_netid, old_name, new_name, is_self)
     end
 end
 
--- Requester only (host self-rejects locally, peer via REJECT). C++ has already
--- rolled xrr_player_name back to the name still in use.
+-- Requester only; C++ has already rolled xrr_player_name back to the name still in use.
 local REJECT_REASON_STR = {
     [0] = "st_xrr_name_taken_active",   -- XRR_NAME_TAKEN_ACTIVE
     [1] = "st_xrr_name_taken_host",     -- XRR_NAME_TAKEN_HOST
@@ -186,10 +168,8 @@ function OnNameRejected(reason, attempted)
     end
 end
 
--- Host-resolved title/descr, keyed by task id. Must be stashed BEFORE give_task —
--- CGeneralTask.__init runs the text functors synchronously, and the wrap in
--- xrr_patch_task_guards reads this table from inside them. "" on the wire is the
--- host's "I had no text either", not an empty title.
+-- Must be stashed BEFORE give_task: CGeneralTask.__init runs the text functors
+-- synchronously, and the xrr_patch_task_guards wrap reads this table from inside them.
 local function stash_synced_task_text(task_id, title, descr)
     if title == "" then title = nil end
     if descr == "" then descr = nil end
@@ -207,12 +187,9 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
-    -- A same-stage target-id change (drift rebroadcast, squad anchor reshuffle, shadow→mirror
-    -- swap) isn't a new objective but still trips check_task's pop — mute it via the
-    -- restore-silence window. A genuine stage advance pops explicitly below instead of
-    -- through check_task's functor diff: the follow-up same-stage target broadcast (one
-    -- host tick behind every stage change) re-arms this mute before the peer's diff tick
-    -- fires, and the muted tick still consumes the diff — the news would be lost for good.
+    -- A same-stage target-id change isn't a new objective but still trips check_task's pop —
+    -- mute it. A stage advance pops explicitly below instead: the follow-up same-stage target
+    -- broadcast re-arms this mute one host tick later, before the peer's diff tick fires.
     local stage_advanced = false
     do
         local tsk0 = tm.task_info[task_id]
@@ -224,8 +201,8 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         end
     end
 
-    -- Pre-create the shadow for later lookup via _G.xrr_shadow_dedup (return value only logged).
-    -- pcall: anchoring is best-effort — a failure here must not abort the give below; the resolver retries every tick.
+    -- Pre-create the shadow for later dedup lookup; pcall keeps a failed anchor from
+    -- aborting the give below, since the resolver retries every tick.
     local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, task_mid,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     if not anchor_ok then
@@ -234,8 +211,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         anchor_id = nil
     end
 
-    -- Store host_id + shadow meta; the task_functor wrap resolves the best peer-local id
-    -- (mirror > host_id > shadow) each check_task tick, so shadow→mirror swaps need no explicit refetch.
+    -- The xrr_patch_task_guards wrap re-resolves this meta on every check_task tick.
     _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
     if task_mid and task_mid > 0 then
         _G.xrr_synced_task_targets[task_id] = {
@@ -254,24 +230,17 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
         task_id, tostring(task_giver), tostring(task_mid),
         tostring(anchor_id), tostring(task_state), tostring(task_stage))
 
-    -- Ensure the task exists locally (give_task guards duplicates; peer doesn't rebroadcast).
-    -- xrr_applying_remote_task suppresses the SendQuestAccept echo — avoids a re-give cascade.
     if not tm.task_info[task_id] then
         apply_remote_task(tm, task_id, task_giver, false)
     end
 
-    -- Update host-authoritative fields. Map-spot placement/updates are handled by vanilla
-    -- check_task via the task_functor wrap → resolver chain — no explicit spot code needed here.
-    -- NOTE: the wire task_state here is 0 = "in progress / newly acquired" (rpc_get_task) —
-    -- do NOT compare it against the engine task.* enums: task.fail == 0, so a state map
-    -- here forced-failed every synced task once the peer's task_fail honored forced_status.
-    -- Complete/fail/cancel travel exclusively via FORCED_TASK (OnForcedTaskState).
+    -- Wire task_state 0 = in progress; do NOT map it onto the engine task.* enums (task.fail
+    -- is also 0). Complete/fail/cancel travel exclusively via FORCED_TASK.
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = task_stage
         tsk.task_giver_id = task_giver
-        -- The same "Mission updated" news vanilla's check_task fires on its functor
-        -- diff (task_objects.script); re-arm the mute so that diff doesn't double-pop.
+        -- Re-arm the mute so check_task's functor diff doesn't pop this same news twice.
         if stage_advanced and tsk.t then
             news_manager.send_task(db.actor, "updated", tsk.t)
             arm_task_restore_silence(task_id)
@@ -280,8 +249,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
--- Join-time task sync — host sends task_id/giver/stage without state or target.
--- Distinct from OnPlayerTask (in-session broadcast) which carries full state.
+-- Join-time task sync — no state or target on the wire, unlike OnPlayerTask.
 function OnTaskSyncWith(netid, task_id, giver_id, stage)
     local tm = task_manager.get_task_manager()
     if not tm then return end
@@ -290,15 +258,13 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
         tsk.stage         = stage
         tsk.task_giver_id = giver_id
     else
-        -- Join-time restore — keep silent like a save-load: xrr_restoring_tasks mutes the
-        -- storyline fade + "New mission" pop; arm_task_restore_silence mutes the later "Mission updated" burst.
+        -- Join-time restore — silent, like a save-load.
         apply_remote_task(tm, task_id, giver_id, true)
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
--- task_state: 1 = fail, 2 = complete, 3 = cancelled (fail + cancelled_by_actor:
--- runs on_cancel instead of on_fail and counts the tasks_cancelled stat).
+-- task_state: 1 = fail, 2 = complete, 3 = cancelled (fail + cancelled_by_actor).
 function OnForcedTaskState(player_netid, task_id, task_state)
     local status_str = task_state == 2 and "complete"
         or (task_state == 1 or task_state == 3) and "fail" or task_state
@@ -311,23 +277,19 @@ function OnForcedTaskState(player_netid, task_id, task_state)
     tsk.forced_status = status_str
     tsk.cancelled_by_actor = (task_state == 3) or nil
     if XrrIsHost() then
-        -- Relay on receipt. The host's own task_callback re-broadcasts once its
-        -- engine consumes forced_status (its guard can't tell a peer-forced state
-        -- was already relayed) — receivers drop the duplicate: non-repeat tasks
-        -- lose their task_info entry, repeat-task handlers are idempotent. Keep
-        -- any future OnForcedTaskState side effect idempotent too.
+        -- The host's own task_callback re-broadcasts this once its engine consumes
+        -- forced_status, so receivers see a duplicate — keep any OnForcedTaskState
+        -- side effect idempotent.
         XrrAlife():SendForcedTaskState(task_id, task_state)
         return
     end
     if status_str == "complete" then
-        -- Still nil'd: the host removes the task's items wherever they are, so a
-        -- local on_complete replay would race an authoritative removal already in
-        -- flight. Also suppresses vanilla's save_var(db.actor, id, nil) pstor
-        -- reset, which lives inside the same `if (rtask.on_complete)` guard.
+        -- The host removes the task's items authoritatively; a local on_complete replay would
+        -- race it. Nil'ing also suppresses vanilla's save_var(db.actor, id, nil) pstor reset,
+        -- which lives inside the same `if (rtask.on_complete)` guard.
         tsk.on_complete = nil
         xrr_patch_quest_drx.xrr_drx_on_task_complete(task_id)
-        -- No local strip here: removing by SECTION could pick a different
-        -- instance than the host's authoritative removal and double-remove.
+        -- No local strip: removing by SECTION could pick a different instance than the host's.
     end
 end
 
@@ -349,9 +311,8 @@ function OnPlayerInteracted(player_netid, typea, obj_id, state)
     end
 end
 
--- Routes through the same section-switch applier as the join path (xr_logic.switch_to_section
--- via xrr_apply_join_door_state), which queues the state until the door binder is bound;
--- a raw open_door/close_door call would leave active_section stale and can weld the door.
+-- Routes through the section-switch applier, which queues the state until the door binder
+-- is bound; a raw open_door/close_door leaves active_section stale and can weld the door.
 function OnPlayerOpenDoorSection(door_id, section)
     if xrr_apply_join_door_state then
         xrr_apply_join_door_state(door_id, section)
@@ -376,9 +337,8 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
-    -- np_id is the HOST's object id, which our mirror wears too — anchor on it only
-    -- when it IS one of ours; play unowned (nil) otherwise, since an owned sound fires
-    -- a local AI-hearing event (anchoring to db.actor spiked the noise meter).
+    -- np_id is the host's object id, which our mirror wears too — anchor only when it IS
+    -- one of ours, since an owned sound fires a local AI-hearing event.
     local anchor = nil
     if XrrMirrors():IsMirrorOrCorpse(np_id) then
         anchor = level.object_by_id(np_id)
@@ -387,9 +347,8 @@ function OnPlaySound(sound_name, position, np_id)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
 end
 
--- Cosmetic sr_timer HUD mirror (WORLD_HUD_TIMER). Host broadcasts sr_timer enter/leave
--- (xrr_patch_common); peer renders a standalone countdown — purely visual, the authoritative
--- completion still arrives via the synced info portion. action: 1=start,0=stop. type: 0=inc,1=dec.
+-- Cosmetic sr_timer HUD mirror (WORLD_HUD_TIMER): purely visual, the authoritative completion
+-- arrives via the synced info portion. action: 1=start, 0=stop. type: 0=inc, 1=dec.
 local _hud_timers = {}  -- [timer_id] = { type, value_ms, start_tg, has_text }
 
 local function _hud_timer_fmt(value_ms)
@@ -421,7 +380,6 @@ function OnHudTimer(action, timer_id, string_id, type, value_ms)
         return
     end
 
-    -- (re)start: clear any prior instance first
     _hud_timer_remove(timer_id)
     hud:AddCustomStatic(timer_id, true)
     local wnd = hud:GetCustomStatic(timer_id):wnd()
@@ -447,25 +405,15 @@ function OnHudTimer(action, timer_id, string_id, type, value_ms)
     end)
 end
 
--- Called by DLL on LOAD_LEVEL (0x02): reconnect or in-game zone transition.
--- No faction UI — peer already has a character.
--- For initial join, DLL sends SHOW_START (0x01) which calls ShowFactionUI directly.
--- fresh_rejoin (C++ handle_load_level): take the disconnect + fresh-start path
--- instead of ChangeLevel. True for a same-level reload AND for any save load,
--- including a cross-level one. A save load's bundle is authoritative, and the
--- host mints its gear ids bounded above our BOOTSTRAP frontier only — a
--- ChangeLevel would bring our whole session world (and every id in it) into the
--- new one, so that bound would no longer describe us and the host's ids could
--- land anywhere. We cannot re-derive this here: auth_replace never reaches Lua.
+-- LOAD_LEVEL: reconnect or in-game zone transition. No faction UI — the peer already has a
+-- character (initial join arrives as SHOW_START). fresh_rejoin covers any save load, including
+-- a cross-level one: a ChangeLevel would carry our session ids past the host's id frontier.
 function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
-    -- Faction/community is set from C++ pending_join faction by xrr_callbacks.on_game_load, not
-    -- new_game_faction — that would re-trigger vanilla single-player character setup (DRX,
-    -- story info-portions, relations), which is host-synced state. Host owns the character
-    -- (initial join via PEER_CHARACTER_SELECT, reconnect via PeerDb).
-    -- Release shadow NPCs on the level we're entering — their snapshot is stale; the level's
-    -- task bulk re-seeds fresh meta and xrr_resolve_synced_target recreates on demand.
-    -- Targets are not pruned here — the resolver re-runs the live→shadow chain every check_task tick.
+    -- The faction arg is applied by xrr_callbacks.on_game_load, never new_game_faction —
+    -- that would re-trigger vanilla character setup (DRX, story info-portions, relations),
+    -- which is host-synced state.
+    -- Shadows on the level we're entering are stale; the level's task bulk re-seeds them.
     if _G.xrr_shadow_dedup then
         local sim = alife()
         local gg  = game_graph()
@@ -483,22 +431,18 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh
                 _G.xrr_shadow_dedup[host_id] = nil  -- stale entry
             end
         end
-        -- Stash anchor invalidation runs in C++ XrrPdaSync::invalidate_stale_stash_anchors()
-        -- (called from handle_load_level in xrr_rpc_join.cpp).
     end
-    -- C++ mirror_map cleared in the LOAD_LEVEL RPC handler (xrr_net_rpc.cpp)
     JoinTargetLevel = level_name
     JoinTargetLvid  = lvid
     JoinTargetGvid  = gvid
     JoinTargetX     = pos_x
     JoinTargetY     = pos_y
     JoinTargetZ     = pos_z
-    -- If already on a real level, trigger the transition immediately.
-    -- If pre-game: C++ try_start_game triggers engine boot with direct level load.
+    -- Pre-game there is nothing to transition from: the engine boot loads the target level.
     if level.present() then
         if fresh_rejoin then
-            -- Disconnect + fresh start (no autosave). Don't call
-            -- SetGameLoaded(false) here — C++ does it after return, then re-sets pending_join for the join relocation.
+            -- Don't SetGameLoaded(false) here — the engine does it after we return, then
+            -- re-sets pending_join for the relocation.
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
             log("[xrRazom] OnLoadLevel | fresh rejoin (same-level reload or save load) — disconnect")
@@ -512,23 +456,19 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh
             local l, g = JoinTargetLvid, JoinTargetGvid
             JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
             JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-            -- Host-directed transition: everyone's already reloading — suppress TRANSITION_PENDING
-            -- from the wrap (xrr_patch_common consumes this flag first thing).
+            -- Everyone's already reloading — suppress the TRANSITION_PENDING notice
+            -- (xrr_patch_common consumes this flag).
             _G.XrrSuppressTransitionNotice = true
             ChangeLevel(p, l, g, VEC_ZERO)
-            -- Ack for C++ handle_load_level: gates stay armed only if ChangeLevel was reached (a
-            -- throw earlier in this function must not strand them). C++ nils this before the call, reads it back after.
+            -- Set after the call: the join gates stay armed only if ChangeLevel was reached.
             _G.XrrChangeLevelIssued = true
         end
     end
 end
 
--- Resolves a host-side target id to a peer-local entity:
---   1. Mirror — online host entity mirrored to this peer (wears the host's id).
---   2. World-item mirror map — host runtime-spawned item recreated locally.
---   3. Direct alife slot at the same id — only trusted if its section matches
---      the host snapshot, since some peer ids are still allocated independently.
--- Shadow lookup/creation is the caller's fallback, not handled here.
+-- Resolves a host-side id to a peer-local entity: mirror, world-item mirror map, or the
+-- direct alife slot — the last trusted only on a section match, since some peer ids are
+-- still allocated independently.
 local function resolve_live_target(host_id, expect_section)
     if not host_id or host_id <= 0 then return nil end
 
@@ -552,8 +492,6 @@ local function resolve_live_target(host_id, expect_section)
     return nil
 end
 
--- Once a host target resolves live, any tracked shadow for it is redundant — release it
--- immediately rather than waiting for the post-join sweep (otherwise it lingers all session).
 local function release_superseded_shadow(host_id, live_id)
     local dedup = _G.xrr_shadow_dedup
     local sid = dedup and dedup[host_id]
@@ -566,9 +504,9 @@ local function release_superseded_shadow(host_id, live_id)
     end
 end
 
--- Resolves a host-srv task target to a peer-side alife slot for the marker anchor.
--- Chain: live resolution (mirror → item map → direct), then shadow spawn for targets
--- that never enter peer's alife (off-bubble NPCs, respawn NOPed by xrr_patch_client).
+-- Resolves a host task target to a peer-side alife slot for the marker anchor: live
+-- resolution, else a shadow for targets that never enter peer alife (off-bubble NPCs,
+-- respawn NOPed by xrr_patch_client).
 function xrr_resolve_task_anchor(host_target_id,
                                  shadow_section, shadow_x, shadow_y, shadow_z,
                                  shadow_lvid, shadow_gvid)
@@ -589,12 +527,8 @@ function xrr_resolve_task_anchor(host_target_id,
     return nil
 end
 
--- Re-resolves a synced task's target id, called by the task_functor wrap
--- (xrr_patch_task_guards) on every check_task tick:
---   1. Live resolution (mirror → item map → direct) — supersedes any shadow.
---   2. Shadow from _G.xrr_shadow_dedup, (re)created on demand if missing
---      (dedup-keyed by host_id; create failures throttled per task).
---   3. nil — wrap falls back to tsk.current_target / task_giver_id.
+-- Called by the xrr_patch_task_guards task_functor wrap on every check_task tick;
+-- nil lets the wrap fall back to tsk.current_target / task_giver_id.
 function xrr_resolve_synced_target(task_id)
     local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
     if not synced then return nil end
@@ -607,9 +541,9 @@ function xrr_resolve_synced_target(task_id)
         return live
     end
 
-    -- Squad-registry anchor: the host anchors squad targets to the commander srv id, which
-    -- an off-bubble commander won't resolve as mirror/item — use the squad registry's live
-    -- anchor (MOVE deltas at ~2s) instead of a frozen shadow.
+    -- The host anchors squad targets to the commander srv id; an off-bubble commander
+    -- resolves as neither mirror nor item, so prefer the squad registry's live anchor
+    -- over a frozen shadow.
     local sq = XrrAlife():SquadAnchor(synced.host_id)
     if sq and sq ~= 65535 and alife_object(sq) then
         release_superseded_shadow(synced.host_id, sq)
@@ -631,10 +565,8 @@ function xrr_resolve_synced_target(task_id)
     return nil
 end
 
--- Host-resolved task text stashed by OnPlayerTask / OnJoinTask. Read by the
--- task_functor wrap (xrr_patch_task_guards) on every title/descr call, so the peer
--- renders what the host rendered instead of re-running the functor locally.
--- Returns nil when the host had no text for that field.
+-- Read by the xrr_patch_task_guards wrap on every title/descr call, so the peer renders
+-- what the host rendered instead of re-running the functor locally.
 function xrr_get_synced_task_text(task_id, field)
     local t = _G.xrr_synced_task_text and _G.xrr_synced_task_text[task_id]
     if not t then return nil end
@@ -642,16 +574,10 @@ function xrr_get_synced_task_text(task_id, field)
     return t.descr
 end
 
--- Creates a peer-local "shadow" alife object so a synced task target can anchor a map
--- spot, for targets not in peer's alife (respawn-driven story NPCs, off-bubble entities).
--- Bypasses the C++ alife-spawn gate via alife():xrr_create_direct.
---
--- Pinned via XrrAlife():PinShadow (C++ side — the Lua can_switch_online binding is
--- missing on some server-class hierarchies): can_switch_online(false) keeps the engine
--- a-life from onlining it as a ghost duplicate; flCanSave=FALSE keeps it out of quicksaves.
---
--- Dedup-keyed by host_id — a moved/re-sectioned shadow is released and recreated so the
--- resolver picks up the new id.
+-- Creates a peer-local "shadow" alife object so a synced task target can anchor a map spot
+-- when it is not in peer alife. xrr_create_direct bypasses the peer alife-spawn gate;
+-- PinShadow does the can_switch_online(false) + flCanSave=FALSE pinning in C++, because the
+-- Lua binding is missing on some server-class hierarchies.
 function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
     if not section or section == "" then return nil end
     if not host_id or host_id <= 0 then return nil end
@@ -690,8 +616,7 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     local tm = task_manager.get_task_manager()
     if not tm then return end
 
-    -- Pre-create shadow if applicable (result only logged). pcall: same rationale as
-    -- OnPlayerTask — an anchor failure must not abort the meta store / give below.
+    -- pcall: a failed anchor must not abort the meta store / give below.
     local anchor_ok, anchor_id = pcall(xrr_resolve_task_anchor, target_id,
         shadow_section, shadow_x, shadow_y, shadow_z, shadow_lvid, shadow_gvid)
     if not anchor_ok then
@@ -700,8 +625,6 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
         anchor_id = nil
     end
 
-    -- Same table shape as OnPlayerTask — host_id + shadow meta. The wrap
-    -- re-resolves at every check_task tick.
     _G.xrr_synced_task_targets = _G.xrr_synced_task_targets or {}
     if target_id and target_id > 0 then
         _G.xrr_synced_task_targets[task_id] = {
@@ -725,18 +648,14 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 
     if not tm.task_info[task_id] then
-        -- Silent restore: join/transition bulk replay, not a fresh acceptance. xrr_restoring_tasks
-        -- mutes the storyline fade + "New mission" pop; arm_task_restore_silence mutes the later "Mission updated" burst.
+        -- Silent restore: join/transition bulk replay, not a fresh acceptance.
         apply_remote_task(tm, task_id, giver_id, true)
     else
-        -- Transition re-bulk over an existing task: fresh meta can move the shadow anchor and
-        -- trip check_task's pop — mute the settling burst same as the fresh-restore branch.
+        -- Re-bulk over an existing task: fresh meta can move the anchor and trip check_task's pop.
         arm_task_restore_silence(task_id)
     end
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 
-    -- Vanilla check_task picks up target changes on its next tick via the
-    -- wrap → xrr_resolve_synced_target chain. No explicit spot wiring here.
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = stage
@@ -753,22 +672,14 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 end
 
--- Join map-spot dispatch (sterrain, role markers) is in C++:
--- xrr_rpc_join.cpp::handle_join_map_spots → XrrPdaSync::recv_join_*.
--- Faction/warfare squad marks are host-authoritative and ride the squad
--- registry instead (JOIN_SQUAD_REGISTRY → XrrSquadSync::recv_join_chunk).
-
--- End of Phase A bulk. If first-update already ran (afterFirstUpdate), the just-delivered
--- info portions/map spots are missing their landmarks — re-run fill_primary_objects
--- (idempotent via level.map_has_object_spot) to keep join PDA/objectives correct either way.
+-- End of Phase A bulk. If first-update already ran, the just-delivered info portions and
+-- map spots are missing their landmarks — re-run fill_primary_objects (idempotent).
 function OnJoinPreComplete()
     local late = (db.actor and db.actor.afterFirstUpdate) and true or false
     if late and pda and pda.fill_primary_objects then
         pda.fill_primary_objects()
     end
-    -- Deferred shadow sweep: Phase B delivers mirrors after this point.
-    -- Wait for them to register, then release any shadow whose target now
-    -- resolves to a live mirror (shadow became redundant).
+    -- Deferred: Phase B delivers the mirrors that make shadows redundant after this point.
     CreateTimeEvent("xrr", "xrr_shadow_sweep", 2, function()
         xrr_release_redundant_shadows()
         return true
@@ -782,9 +693,8 @@ function xrr_release_redundant_shadows()
         if not se then
             _G.xrr_shadow_dedup[host_id] = nil
         elseif type(host_id) == "number" then
-            -- Redundant only when host_id now resolves to a live local entity. Same-level
-            -- targets outside the online bubble keep their shadow — no mirror will ever
-            -- arrive. live ~= shadow_id guards the coincidence where the peer allocator reused the host's own id.
+            -- Redundant only once host_id resolves to a live local entity; an off-bubble target
+            -- keeps its shadow. live ~= shadow_id guards a peer id that reused the host's own.
             local live = resolve_live_target(host_id, se:section_name())
             if live and live ~= shadow_id then
                 release_shadow(shadow_id)
@@ -794,20 +704,13 @@ function xrr_release_redundant_shadows()
             end
         end
     end
-    -- Don't prune xrr_synced_task_targets here — the wrap re-resolves every check_task tick,
-    -- so stale refs can't accumulate, and pruning could clobber an entry whose mirror just landed.
+    -- Don't prune xrr_synced_task_targets here: it could clobber an entry whose mirror just landed.
 end
 
 -- ── Assault-task "Unknown enemy" red squad spot (TASK_ENEMY_SPOT) ────────────
--- Host relays the vanilla red_location spot the assault target functor pins on
--- the enemy squad (host-only code — the functor wrap short-circuits on peers):
--- show edge + 5 s keepalive while shown, hide edge. Meta lands here; a 1 s
--- loop resolves the squad anchor through the same chain as task targets
--- (mirror → squad registry → shadow; mutant squads are NOT in the registry,
--- so the shadow path is the common case) and expires entries 15 s after the
--- last keepalive — covers a missed hide, task end (host functor stops ticking
--- → keepalives stop) and host quit with no explicit cleanup message.
--- A peer level transition resets the script env; the next keepalive reseeds.
+-- Host relays show / 5 s keepalive / hide edges for the vanilla red_location spot. A 1 s loop
+-- resolves the squad anchor (mirror → squad registry → shadow; mutant squads are not in the
+-- registry) and expires entries 15 s after the last keepalive, covering a missed hide.
 
 local ENEMY_SPOT      = "red_location"
 local ENEMY_SPOT_HINT = "st_ui_pda_task_unknown_enemy"
@@ -823,7 +726,6 @@ local function enemy_spot_remove(st)
     st.local_id = nil
 end
 
--- Same chain as xrr_resolve_synced_target, operating on an enemy-spot entry.
 local function enemy_spot_resolve(st)
     local live = resolve_live_target(st.host_id, st.shadow_section)
     if live then
@@ -853,7 +755,6 @@ local function ensure_enemy_spot_loop()
     if _enemy_loop_on then return end
     _enemy_loop_on = true
     CreateTimeEvent("xrr", "xrr_enemy_spot_loop", 1, function()
-        -- Disconnected (or became host) or nothing left — clean up and stop.
         if not XrrIsConnected() or not next(_enemy_spots) then
             for tid, st in pairs(_enemy_spots) do
                 enemy_spot_remove(st)
@@ -874,8 +775,7 @@ local function ensure_enemy_spot_loop()
                 if id ~= st.local_id then
                     enemy_spot_remove(st)
                     if id then
-                        -- map_has guard: two tasks on the same squad share one
-                        -- anchor — don't stack a duplicate spot on it.
+                        -- Two tasks on the same squad share one anchor — don't stack a spot.
                         if level.map_has_object_spot(id, ENEMY_SPOT) == 0 then
                             level.map_add_object_spot(id, ENEMY_SPOT, ENEMY_SPOT_HINT)
                         end
@@ -901,9 +801,8 @@ function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
     local st = _enemy_spots[task_id]
     if st and st.host_id == anchor_id then
         st.last_seen = time_global()
-        -- Refresh shadow coords only on a real move (>50 m): every 5 s
-        -- keepalive carries the live position, and updating unconditionally
-        -- would churn the shadow through its 2 m recreate check.
+        -- Refresh coords only on a real move (>50 m): the keepalive carries the live
+        -- position, and updating unconditionally churns the shadow through its recreate check.
         local dx = (x or 0) - (st.shadow_x or 0)
         local dy = (y or 0) - (st.shadow_y or 0)
         local dz = (z or 0) - (st.shadow_z or 0)
@@ -914,8 +813,7 @@ function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
             st.create_block_until = nil
         end
     else
-        -- New task or anchor re-pointed (commander died) — keep local_id so
-        -- the loop removes the old spot before placing the new one.
+        -- Keep local_id so the loop removes the old spot before placing the new one.
         _enemy_spots[task_id] = {
             host_id        = anchor_id,
             shadow_section = sec,
@@ -928,22 +826,15 @@ function OnTaskEnemySpot(task_id, show, anchor_id, sec, x, y, z, lvid, gvid)
     ensure_enemy_spot_loop()
 end
 
--- Mid-session map-spot deltas (role / faction / sterrain) dispatch in C++:
--- xrr_net_rpc.cpp handle_map_spot_delta → XrrPdaSync::recv_delta_*.
--- Stash messages route directly to XrrPdaSync::recv_* (xrr_rpc_join.cpp,
--- xrr_net_rpc.cpp); the Lua trampoline below is the only stash bridge.
-
--- Thin trampoline called from C++ XrrPdaSync::lua_resolve_stash_anchor.
--- Wraps xrr_resolve_task_anchor (mirror→direct→shadow chain).
+-- No Lua caller: the engine calls this to resolve a stash anchor.
 function xrr_resolve_anchor_for_pda(host_id, section, x, y, z, lvid, gvid)
     return xrr_resolve_task_anchor(host_id, section, x, y, z, lvid, gvid)
 end
 
 function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
     if not game_difficulties then return end
-    -- Apply through xrr_patch_difficulty's from-host bypass: the peer-side
-    -- setter gate (difficulty = host-owned session rules) must not eat the
-    -- host's own values. Fallback = raw setters (patch not installed).
+    -- from-host bypass: xrr_patch_difficulty's peer-side setter gate must not eat the
+    -- host's own values.
     local set_game = (xrr_patch_difficulty and xrr_patch_difficulty.set_game_factor_from_host)
                      or game_difficulties.set_game_factor
     local set_eco  = (xrr_patch_difficulty and xrr_patch_difficulty.set_eco_factor_from_host)
@@ -958,18 +849,16 @@ function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
             set_eco(k, v)
         end
     end
-    -- "Minimum item condition for sale" lives on the alife state, not in diff_eco.
-    -- trade_manager reads it live each time a trade opens, so storing it is enough.
+    -- Minimum item condition for sale lives on the alife state, not in diff_eco;
+    -- trade_manager reads it live each time a trade opens.
     if type(trader_cond) == "number" then
         alife_storage_manager.get_state().trader_buy_condition_override = trader_cond
     end
 end
 
--- Host-authored MCM keys changed mid-session (MCM_AUTHORITY delta/remove, and
--- the clear at session end). The values are already substituted in C++ — this
--- only tells mods that cached one to re-read, through the callbacks they
--- already listen to. Option functors are deliberately NOT run: they are UI-Apply
--- machinery, and a host-authored arrival is not an Apply.
+-- Host-authored MCM keys changed mid-session. The values are already substituted in C++ —
+-- this only tells mods that cached one to re-read. Option functors are deliberately not run:
+-- they are UI-Apply machinery, and a host-authored arrival is not an Apply.
 function OnMcmAuthorityDelta(keys_csv)
     if type(keys_csv) ~= "string" or keys_csv == "" then return end
 
@@ -988,9 +877,8 @@ function OnMcmAuthorityDelta(keys_csv)
     log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
 end
 
--- Join-time interactable sync — applies campfire/door state with a delta check so
--- already-correct objects don't replay animation. Doors route through
--- xrr_apply_join_door_state, which queues state until the door binder is bound.
+-- Join-time interactable sync; the delta check keeps already-correct objects from replaying
+-- their animation. Doors queue their state until the door binder is bound.
 function OnJoinInteractable(obj_id, typea, state)
     if typea == 0 then
         local obj = level.object_by_id(obj_id)
@@ -1007,24 +895,10 @@ function OnJoinInteractable(obj_id, typea, state)
     end
 end
 
--- ── A-Life entity mirroring ───────────────────────────────────────────────────
--- Mirror spawn, setup, release, and peer-side death notification are all
--- handled in C++:
---   drain_pending_mirror_spawns / drain_pending_mirror_setups  (spawn/setup)
---   ENTITY_RELEASED handler in xrr_rpc_alife.cpp              (release)
---   xrr_on_entity_die peer path in xrr_alife_send.cpp         (mirror death → host)
-
--- ── Container sync ──────────────────────────────────────────────────────────
--- NPC inventory sync lives in C++ (xrr_npc_inventory.cpp, drain_pending_inventories).
-
--- ── Trader trade profile (rides TRADER_STOCK_RESP, proto 50) ────────────────
--- Mirror NPCs never run xr_logic, so their trade_manager entry defaults to
--- trade_generic.ltx — wrong buy-category gates and wrong prices (bug: barman
--- accepted weapons and paid 45 for bread the host sells for 157). The host
--- sends the trader's real cfg with the stock; apply it before the trade UI
--- opens and remember it so a later local trade_init (mirror logic
--- re-configure on re-online) can't clobber it back to generic — see the
--- trade_manager.trade_init wrap in xrr_patch_client.
+-- ── Trader trade profile (rides TRADER_STOCK_RESP) ──────────────────────────
+-- Mirror NPCs never run xr_logic, so their trade_manager entry would default to
+-- trade_generic.ltx — wrong buy-category gates and prices. XrrTraderProfiles is remembered
+-- so the trade_manager.trade_init wrap in xrr_patch_client can't clobber the host's cfg.
 _G.XrrTraderProfiles = {}
 xrr_register_cleanup(function() _G.XrrTraderProfiles = {} end)  -- local ids are per-session
 function xrr_apply_trader_profile(npc_id, cfg)
@@ -1033,17 +907,13 @@ function xrr_apply_trader_profile(npc_id, cfg)
     if not npc then return end
     XrrTraderProfiles[npc_id] = cfg
     trade_manager.trade_init(npc, cfg)
-    -- Wrapped in xrr_patch_client: seeds resupply_time so buy_supplies never
-    -- rolls on the peer; runs setup_buy_sell_conditions with the new cfg.
+    -- Wrapped in xrr_patch_client: seeds resupply_time so buy_supplies never rolls on the peer.
     trade_manager.update(npc, false)
     printf("[xrRazom][Client] trader profile applied: id=%s cfg=%s", npc_id, cfg)
 end
 
--- Returns the Anomaly Lua UI instance if it's currently showing the given box.
--- The open inventory window, if it is showing THIS partner (box, corpse or
--- trader). Trade counts too: a trader restock destroys and respawns mirror
--- items underneath the open window, leaving Tronex's cells holding freed
--- PIItem pointers until something refreshes them.
+-- The open inventory window, if it is showing THIS partner. Trade counts too: a restock
+-- respawns mirror items under the window, leaving Tronex cells holding freed PIItem pointers.
 local function get_active_partner_ui(partner_id)
     local gui = ui_inventory and ui_inventory.GUI
     if not gui or not gui.IsShown or not gui:IsShown() then return nil end
@@ -1053,12 +923,8 @@ local function get_active_partner_ui(partner_id)
     return gui
 end
 
--- OnContainerContents / OnContainerDelta / container_create / container_release
--- promoted to C++ in xrr_container_sync.cpp (xrr_reconcile_box, xrr_apply_container_delta).
-
--- Called from C++ xrr_tick_container_refresh after a 5-frame delay.
--- Triggers Anomaly's Lua UI incremental refresh (add new / remove gone cells)
--- instead of the engine's CUIActorMenu which Anomaly doesn't use.
+-- No Lua caller: the engine calls this a few frames after a container change. Anomaly's Lua
+-- UI owns the incremental refresh — the engine's CUIActorMenu path is dead here.
 function on_container_ui_refresh(partner_id)
     local gui = get_active_partner_ui(partner_id)
     if not gui then return end
@@ -1069,10 +935,8 @@ function on_container_ui_refresh(partner_id)
     end
 end
 
--- Runs the world half of vanilla's use_callback corpse branch on the host: the
--- generation trigger for a peer's first open, and for stale save-game corpses.
--- Both halves are idempotent, and go through the module field so mod wrappers
--- on create_release_item still fire.
+-- Runs the world half of vanilla's use_callback corpse branch. Both halves are idempotent,
+-- and go through the module field so mod wrappers on create_release_item still fire.
 function xrr_ensure_corpse_loot(npc_id)
     local npc = level.object_by_id(npc_id)
     if not npc then return end
@@ -1085,23 +949,19 @@ function xrr_ensure_corpse_loot(npc_id)
 end
 
 -- ============================================================
--- MUTANT LOOT (peer side — see docs/plans/xrr_mutant_loot_sync.md)
+-- MUTANT LOOT (peer side)
 -- ============================================================
 
--- Host replied to our MUTANT_LOOT REQUEST. UI/pstor work lives in
--- xrr_patch_client (it owns the ui_mutant_loot wraps and the _orig refs).
+-- Host replied to our MUTANT_LOOT request; the UI/pstor work lives in xrr_patch_client.
 function OnMutantLootState(local_id, verdict, tbl)
     if xrr_patch_client and xrr_patch_client.on_mutant_loot_state then
         xrr_patch_client.on_mutant_loot_state(local_id, verdict, tbl)
     end
 end
 
--- Host's looted-flag edge (host player opened/looted the corpse, host NPC
--- field-dressed it, or a close/disconnect left loot behind): mirror the flag
--- so the local use-callback gates exactly like vanilla. Also mirror into the
--- pstor "looted" var — FillList checks it, which gates the FDDA EA anim-end
--- direct start too (it bypasses the use-callback's flag check). Peer NPCs
--- never loot (evaluator stubbed), so no set_valuable_loot bookkeeping.
+-- Host's looted-flag edge: mirror the flag so the local use-callback gates like vanilla, and
+-- mirror it into the pstor "looted" var that FillList checks — which also gates the FDDA
+-- anim-end direct start, since that bypasses the use-callback's flag check.
 function OnMutantLootedEdge(local_id, looted)
     local obj = level.object_by_id(local_id)
     if not obj then return end
@@ -1121,10 +981,8 @@ local function OnSessionEnd()
     xrr_session_cleanup()
 end
 
--- If the peer faction/loadout screen is up (menu hidden behind it), close it back to the
--- menu and queue the message for the PendingError watchdog (xrr_menu's Update). Without
--- this the screen stays up with a dead connection and Start falls back to local single-player.
--- Returns true when handled.
+-- Closes the peer faction/loadout screen back to the menu and queues the message for the
+-- PendingError watchdog; without it the screen stays up on a dead connection.
 local function close_faction_screen(msg)
     local mm = xrr_menu and xrr_menu.INSTANCE
     local dlg = mm and mm.peer_faction_dlg
@@ -1171,9 +1029,7 @@ local function OnSessionReset(reason)
     end)
 end
 
--- The co-op rejoin boot completed into fake_start with the session already gone
--- (C++ detects it; see arm_coop_boot_latch). There is no world to stand in, so
--- take the same route out as OnSessionReset.
+-- The co-op rejoin boot completed into fake_start with the session already gone.
 local function OnCoopBootLost()
     local msg = game.translate_string("ui_xrr_session_lost_during_load")
     log("[xrRazom] OnCoopBootLost — stranded in fake_start, returning to main menu")
@@ -1194,8 +1050,7 @@ local function OnSessionLost(reason)
     log("[xrRazom] OnSessionLost — connection to host dropped"
         .. (reason and reason ~= "" and (": " .. reason) or ""))
 
-    -- C++ already set m_pending_error; this just guarantees the watchdog has fallback text.
-    -- reason may be a string-table token or free text — translate_string handles both.
+    -- Fallback text for the watchdog; reason may be a string-table token or free text.
     local lost_msg = (reason and reason ~= "") and game.translate_string(reason)
         or game.translate_string("ui_xrr_connection_failed")
     if close_faction_screen(lost_msg) then
@@ -1205,9 +1060,8 @@ local function OnSessionLost(reason)
 
     local mm = xrr_menu and xrr_menu.INSTANCE
 
-    -- Show the failure dialog if we're at the main menu; don't gate on mm.xrr_connecting since
-    -- a join can reach here before the connecting dialog was raised. The PendingError watchdog
-    -- in xrr_menu's Update remains the fallback for a loss that arrives with no menu instance.
+    -- Don't gate on mm.xrr_connecting: a join can reach here before the connecting dialog was
+    -- raised. The PendingError watchdog is the fallback when there is no menu instance.
     if mm and not level.present() then
         if mm.xrr_connecting then
             mm:OnXrrConnectFailed(reason)
@@ -1234,11 +1088,9 @@ local function OnSessionLost(reason)
     end)
 end
 
--- Export C++ callbacks to _G (xray scripts run in module env via setfenv, not _G)
--- OnPlayerConnected lives in xrr_net_server only (host-side handshake callback;
--- peers hear about joins via the host's OnClientReady broadcast instead).
--- OnClientReady is only meaningful on the host — export a no-op here so the DLL
--- doesn't error if it fires before xrr_net_server has exported its version.
+-- Export the engine-called callbacks to _G (xray scripts run in a module env, not _G).
+-- OnClientReady is host-only (xrr_net_server exports the real one) — the no-op here keeps
+-- the engine from erroring if it fires first.
 _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
 _G.OnLoadLevel              = OnLoadLevel
@@ -1289,12 +1141,9 @@ _G.xrr_on_npc_lock_denied = function()
     end
 end
 
--- Screen message pushed by the host to this peer alone (PEER_SCREEN_MSG). The host
--- never sends composed text — it sends a kind plus an opaque argument, and the
--- message is built here so it resolves in this peer's locale.
---   kind 0 — warfare auto-capture; arg = the smart's raw name. Same two lines as
---            xrr_patch_warfare.announce_capture's host path.
---   kind 1 — the host's own save gate refused this peer's delegated save.
+-- Screen message pushed by the host to this peer alone (PEER_SCREEN_MSG): a kind plus an
+-- opaque argument, composed here so it resolves in this peer's locale.
+--   kind 0 — warfare auto-capture, arg = smart name; 1 — save refused by host; 2 — transition wait.
 _G.OnPeerScreenMsg = function(kind, arg)
     if not (db.actor and actor_menu and actor_menu.set_msg) then return end
     if kind == 0 then
@@ -1310,10 +1159,9 @@ _G.OnPeerScreenMsg = function(kind, arg)
     end
 end
 
--- Warfare base circle spots (STERRAIN channel) arrive with a hint in the HOST's locale.
--- Rebuild the durable part (smart name, faction, base/resource/territory/lair type) from
--- this machine's own string table; count/timer lines are dropped since they're add-time
--- snapshots that go stale immediately. On failure, the host-locale hint from C++ stays.
+-- Warfare base circle spots arrive with a hint in the HOST's locale — rebuild the durable
+-- part from this machine's string table. Count/timer lines are dropped as add-time snapshots;
+-- on failure the host-locale hint from C++ stays.
 _G.OnWarfareSpotApplied = function(id, spot_type)
     local ok, hint = pcall(function()
         local se = alife_object(id)
@@ -1373,11 +1221,9 @@ function OnStatIncrement(key, count, rank_delta, rep_delta)
     end
 end
 
--- PEER_PROGRESS_DELTA: rank/rep the engine cascades earned on this peer's
--- host-side proxy (kills, per-hit attack rep, fight help) — the peer can't run
--- those cascades locally. Vanilla appliers keep tier clamping + the
--- "rank improved" PDA news identical to a local gain; the next PEER_PROGRESS
--- report echoes the new total back to the host.
+-- Rank/rep the engine cascaded on this peer's host-side proxy (kills, attack rep, fight
+-- help), which the peer can't run locally. The next PEER_PROGRESS report echoes the new
+-- total back to the host.
 function OnProgressDelta(rank_delta, rep_delta)
     if not game_statistics then return end
     if rank_delta ~= 0 then game_statistics.increment_rank(rank_delta) end
@@ -1385,12 +1231,10 @@ function OnProgressDelta(rank_delta, rep_delta)
 end
 
 -- ── Peer PDA statistics persistence (peer-authored, host-persisted) ──────────
--- The peer self-credits most PDA stats locally but has no save file, so game_statistics
--- resets on every level transition / rejoin. We serialize counts + visited levels and hand
--- them to C++ (PEER_STATS), which gates + sends, persists in PeerDb, and restores via OnPeerStatsRestore.
+-- The peer self-credits stats locally but has no save file, so game_statistics resets on
+-- every level transition / rejoin; C++ persists this blob in PeerDb and restores it.
 
--- Serialize game_statistics into an opaque, DETERMINISTIC string (sorted keys) so the
--- C++ change-gate can compare successive blobs reliably.
+-- Deterministic (sorted keys) so the C++ change-gate can compare successive blobs:
 --   "<key>:<count>;<key>:<count>...|<level>,<level>,..."
 function xrr_collect_stats_blob()
     if not game_statistics then return "" end
@@ -1412,9 +1256,8 @@ function xrr_collect_stats_blob()
     return counts .. "|" .. table.concat(lv, ",")
 end
 
--- C++ host→peer RESTORE on spawn. SET counts (NEVER increment_statistic — restoring N
--- kills must not re-award N× rank/rep), then mark visited levels. Mirrors
--- game_statistics.load_state. Unknown keys (mod mismatch) are skipped defensively.
+-- Host→peer restore on spawn: SET counts (never increment_statistic — restoring N kills
+-- must not re-award N× rank/rep), then mark visited levels. Unknown keys are skipped.
 function OnPeerStatsRestore(blob)
     if not game_statistics then return end
     if not blob or blob == "" then return end
@@ -1435,9 +1278,8 @@ function OnPeerStatsRestore(blob)
 end
 
 -- C++ already SetRank/SetReputation'd the recreated actor; re-sync game_statistics'
--- notification baseline (actual_rank/actual_rept) to match — otherwise it sits at the
--- new-game default and the first increment pops a spurious rank/rep PDA news.
--- create_relations_tables() is an idempotent guard in case restore lands before on_game_start.
+-- notification baseline so the first increment doesn't pop a spurious rank/rep news.
+-- create_relations_tables is an idempotent guard for a restore landing before on_game_start.
 function OnPeerProgressRestore()
     if not (game_statistics and db.actor) then return end
     game_statistics.create_relations_tables()
@@ -1445,9 +1287,8 @@ function OnPeerProgressRestore()
     game_statistics.check_for_reputation_change(true)
 end
 
--- Peer-side periodic push: serialize + hand to C++, which gates + sends. Throttled to
--- ~1 s. Peers only (IsConnected() is the peer predicate; host/solo skip in both Lua and
--- C++). Registered as actor_on_update in xrr_callbacks.
+-- Peer-side periodic push; C++ gates + sends. IsConnected() is the peer predicate.
+-- Registered as actor_on_update in xrr_callbacks.
 local _xrr_stats_next_push = 0
 function xrr_stats_report_update()
     local mgr = XrrNet and XrrNet()
@@ -1458,9 +1299,8 @@ function xrr_stats_report_update()
     mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
--- Force a push (bypass throttle) so the last increment before a level transition is
--- captured before the Lua VM tears down. Registered after game_statistics' own
--- on_level_changing handler (alphabetical load order), so level_changes is already incremented.
+-- Force a push before the level transition tears the Lua VM down. Registered after
+-- game_statistics' own on_level_changing (alphabetical load order), so level_changes counts.
 function xrr_stats_report_flush()
     local mgr = XrrNet and XrrNet()
     if not (mgr and mgr:IsConnected()) then return end
@@ -1469,20 +1309,13 @@ function xrr_stats_report_flush()
 end
 
 -- ── Survival-condition persistence (hunger / thirst / sleep / vitals) ────────
--- Mirrors the stats round-trip: peer serializes its live condition, C++ gates +
--- sends (PEER_CONDITION), host persists in PeerDb, restores on (re)spawn. The fresh
--- new-game actor (transition / rejoin) resets these to defaults, so without restore
--- a rejoining peer loses hunger/thirst/sleep. Faithful restore: SET the levels
--- exactly; the thirst/sleep timer checkpoints re-baseline to "now" (no next-tick spike).
+-- Same round-trip as the stats blob: C++ gates + sends (PEER_CONDITION), the host persists it
+-- in PeerDb and restores on (re)spawn, since a fresh new-game actor resets these to defaults.
 
--- Read the live values. Hunger = engine satiety property; thirst/sleep = the
--- actor_status_* module-locals, read via their OWN save_state (populates a passed
--- table without exposing internals). Deterministic format so the C++ change-gate
--- can compare successive blobs.
+-- Deterministic format so the C++ change-gate can compare successive blobs.
 function xrr_collect_condition_blob()
-    -- Read satiety via the explicit engine accessor (what actor_status uses for the
-    -- Hunger indicator). The db.actor.satiety property was reading 1.0/nil here, which
-    -- defaulted hunger to full and never captured the real level.
+    -- Satiety via the explicit engine accessor: the db.actor.satiety property reads 1.0/nil
+    -- here, which would default hunger to full and never capture the real level.
     local sat = 1.0
     local cond = nil
     if db.actor then
@@ -1506,9 +1339,8 @@ function xrr_collect_condition_blob()
     local base = string.format("sat:%.3f;drink:%d;sleep:%d",
         sat, math.floor(drink + 0.5), math.floor(sleep + 0.5))
 
-    -- Active consumable boosters (CActorCondition::m_booster_influences) — persisted in the
-    -- same round-trip since a fresh new-game actor starts with none. Entry format:
-    -- "type,remaining_time,value" joined by '|'; restored verbatim via ApplyBooster.
+    -- Active consumable boosters — a fresh new-game actor starts with none.
+    -- Entry "type,remaining_time,value" joined by '|'; restored verbatim via ApplyBooster.
     local boosts = {}
     if cond then
         cond:BoosterForEach(function(btype, btime, bvalue)
@@ -1521,20 +1353,15 @@ function xrr_collect_condition_blob()
         base = base .. ";boost:" .. table.concat(boosts, "|")
     end
 
-    -- Accumulated radiation. The fresh new-game actor on rejoin/transition resets it
-    -- to 0, and unlike health there is no CSE→spawn path for it (CActor::net_Spawn
-    -- reads yaw/pitch/mstate/holder, never fRadiation), so it has to travel in this
-    -- blob. Health is deliberately absent: it rides PLAYER_STATE's AI_HEALTH to the
-    -- host and comes back on LOAD_LEVEL, seeded onto the actor's CSE before the
-    -- world is built — a fresh join actor reporting full HP here would overwrite
-    -- the host's stored value.
+    -- Radiation has no CSE→spawn path (CActor::net_Spawn never reads fRadiation), so it
+    -- travels here. Health deliberately does not: it rides PLAYER_STATE to the host and is
+    -- seeded onto the CSE on LOAD_LEVEL, so a full-HP join actor here would overwrite it.
     if db.actor then
         base = base .. string.format(";rad:%.3f", clamp(db.actor.radiation, 0, 1))
     end
 
-    -- Open wounds (bleeding). Per-wound "bone,total_size" — bleeding speed is
-    -- driven by TotalSize() alone (hit type only picks the blood VFX), so the
-    -- aggregate size restored as a generic wound-type hit is gameplay-faithful.
+    -- Open wounds, "bone,total_size" each: bleeding speed is driven by TotalSize() alone
+    -- (hit type only picks the blood VFX), so restoring the aggregate is faithful.
     local wounds = {}
     if cond then
         cond:WoundForEach(function(w)
@@ -1551,10 +1378,8 @@ function xrr_collect_condition_blob()
     return base
 end
 
--- C++ host→peer RESTORE on spawn. SET satiety + the thirst/sleep levels (never the
--- timer path) so a rejoining peer resumes exactly where they left. Checkpoints are
--- left nil → the next actor_on_update re-baselines them to current game time, so the
--- restored level can't trigger a stale-timestamp catch-up.
+-- Host→peer restore on spawn: SET the levels, never the timer path. Checkpoints are left nil
+-- so the next actor_on_update re-baselines them and a stale timestamp can't force a catch-up.
 function OnPeerConditionRestore(blob)
     if not blob or blob == "" then return end
     local sat   = tonumber(blob:match("sat:([%-%d%.]+)"))
@@ -1568,10 +1393,8 @@ function OnPeerConditionRestore(blob)
         actor_status_sleep.load_state({ sleep = { last_sleep = sleep } })
     end
 
-    -- Hunger = engine satiety. Unlike thirst/sleep (Lua module-locals nothing else
-    -- touches), CActorCondition::reinit() on the fresh new-game actor sets satiety=1.0
-    -- and can land just after this restore. Set now and re-apply on a short deferred
-    -- schedule so the restored value wins regardless of init timing.
+    -- CActorCondition::reinit() on the fresh actor sets satiety=1.0 and can land just after
+    -- this restore — set now and re-apply on a short deferred schedule so the restore wins.
     if db.actor and sat then
         local target = clamp(sat, 0, 1)
         db.actor.satiety = target
@@ -1583,9 +1406,8 @@ function OnPeerConditionRestore(blob)
         CreateTimeEvent("xrr_cond_satiety", "reapply_3", 3, reapply)
     end
 
-    -- Rebuild each saved booster via ApplyBooster (same path as vanilla CActorCondition::load).
-    -- reinit() doesn't clear boosters, so a single apply at spawn suffices — no deferred reapply
-    -- needed like satiety. Empty sect = no use-sound on restore.
+    -- reinit() doesn't clear boosters, so a single apply at spawn suffices — no deferred
+    -- reapply like satiety. Empty sect = no use-sound on restore.
     local bstr = blob:match("boost:([^;]*)")
     if bstr and bstr ~= "" and db.actor then
         local cond = db.actor:cast_Actor()
@@ -1605,13 +1427,8 @@ function OnPeerConditionRestore(blob)
         end
     end
 
-    -- Radiation + wounds. Same reinit() race as satiety (CActorCondition::reinit()
-    -- on the fresh actor resets them and can land just after this restore) → apply
-    -- now and re-apply on the same 1s/3s deferred schedule. The wound rebuild is
-    -- idempotent (ClearWounds + exact AddHit sizes), so a re-apply can't double the
-    -- bleeding. Health is absent by design: it arrives on the actor's CSE before
-    -- the world is built and the engine applies it after reinit(), so writing it
-    -- here would fight that; an older blob's `hp:` field is deliberately not parsed.
+    -- Same reinit() race as satiety → apply now and on the same deferred schedule; the wound
+    -- rebuild is idempotent (ClearWounds + exact sizes), so a re-apply can't double bleeding.
     local rad = tonumber(blob:match("rad:([%d%.]+)"))
     local wnd = blob:match("wnd:([^;]*)")
     if rad or wnd then
@@ -1627,8 +1444,8 @@ function OnPeerConditionRestore(blob)
                         local bone, sz = entry:match("(%d+),([%d%.]+)")
                         bone, sz = tonumber(bone), tonumber(sz)
                         if bone and sz and sz > 0 then
-                            -- AddWound randomizes its own initial hit → open the
-                            -- wound at size 0, then AddHit the exact saved size.
+                            -- AddWound randomizes its own initial hit → open at size 0,
+                            -- then AddHit the exact saved size.
                             if bone >= 64 then bone = 0 end -- engine bone cap
                             local w = cnd:AddWound(0, hit.wound, bone)
                             if w then w:AddHit(sz, hit.wound) end
@@ -1655,8 +1472,7 @@ function xrr_condition_report_update()
     mgr:SetLocalConditionBlob(xrr_collect_condition_blob())
 end
 
--- Force a push before a level transition tears the Lua VM down (the host reads
--- PeerDb at transition time), bypassing the throttle.
+-- Force a push before a level transition tears the Lua VM down.
 function xrr_condition_report_flush()
     local mgr = XrrNet and XrrNet()
     if not (mgr and mgr:IsConnected()) then return end
@@ -1695,16 +1511,12 @@ _G.OnPdaInfo            = OnPdaInfo
 _G.OnRfBind             = OnRfBind
 _G.OnRadioChannelState  = OnRadioChannelState
 
--- Stats persistence: publish to _G so C++ lua_getglobal finds OnPeerStatsRestore and
--- so xrr_callbacks can register the reporter via a bare cross-file ref. (Functions
--- defined this late in the file land in the xrr_net_client namespace, not _G, until
--- re-exported here — same as the three above.)
+-- Published to _G so the engine's global lookup and xrr_callbacks find these by bare name.
 _G.OnPeerStatsRestore      = OnPeerStatsRestore
 _G.OnPeerProgressRestore   = OnPeerProgressRestore
 _G.xrr_stats_report_update = xrr_stats_report_update
 _G.xrr_stats_report_flush  = xrr_stats_report_flush
 
--- Survival-condition persistence — same _G publish rationale as the stats trio.
 _G.OnPeerConditionRestore      = OnPeerConditionRestore
 _G.xrr_condition_report_update = xrr_condition_report_update
 _G.xrr_condition_report_flush  = xrr_condition_report_flush

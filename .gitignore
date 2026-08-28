@@ -12,6 +12,10 @@
 # per-machine build script overrides (test install paths, MSBuild location)
 build.local.ps1
 
+# ModDB pages assembled by docs/moddb/Build-ModdbPages.ps1 from the content.*.html
+# sources beside it. Rebuild rather than commit.
+docs/moddb/out/
+
 # exclude binaries and temporary files
 _build/
 /src/*.tss

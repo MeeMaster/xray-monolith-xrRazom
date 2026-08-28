@@ -7,8 +7,7 @@
   Tier 2: level.* primitive hooks, whitelist + scene-gated (scripted psy scenes).
 ]]
 
--- WORLD_EFFECTOR kinds — must match handle_world_effector in xrr_rpc_world.cpp
--- (the C++ side forwards kind/name/id/loop/param kind-agnostically).
+-- WORLD_EFFECTOR kinds — must match handle_world_effector engine-side.
 local K_STOPCAM    = 0
 local K_CAM        = 1
 local K_PP         = 2
@@ -32,12 +31,9 @@ local FACTOR_MIN_DELTA = 0.02
 local FACTOR_MIN_MS    = 150
 local _factor_last     = {}   -- [id] = { v = factor, t = time_global }
 
--- Scripted psy scenes whose quest logic applies effects on the HOST regardless of
--- which player drives the dialog. Gate each scene strictly on its OWN info
--- portions: the whitelisted sections are reused by per-player psy zones, so a
--- loose window would mirror a local tint to the peer.
--- Each entry: { start = opening portion, stops = { closing portions } };
--- window = has(start) and none of stops.
+-- Scripted psy scenes whose effects the host applies regardless of which player
+-- drives the dialog. Gate each new entry on its OWN info portions: the sections
+-- whitelisted below are reused by per-player psy zones.
 local SCENE_PORTIONS = {
     -- Greh / Sabaoth "Mortal Sin" psi attack (psi.ppe + fatigue.anm).
     { start = "kat_greh_sabaoth_psi",
@@ -61,15 +57,13 @@ local function scene_active()
     return false
 end
 
--- Tier-2 relay window: only while a scripted psy scene is active. Deliberately no
--- is_talking branch — a host merely in a dialog must not mirror local psy tint.
+-- Deliberately no is_talking branch — a host merely in a dialog must not mirror
+-- local psy tint.
 local function relay_window()
     return scene_active()
 end
 
--- WHITELIST, not blacklist: relay only known scene-disorientation effectors.
--- Everything else (per-player UI feedback, surge/sleep/scripted-shake effects
--- covered by dedicated paths) stays local by never being listed.
+-- WHITELIST: only scene-disorientation effectors relay; everything else stays local.
 local PP_SYNC = {
     ["psi.ppe"]       = true,   -- Sabaoth / Mortal Sin disorientation tint
     ["blur.ppe"]      = true,
@@ -78,8 +72,7 @@ local PP_SYNC = {
     ["deimos2.ppe"]   = true,
     ["snd_shock.ppe"] = true,
 }
--- Disorientation camera effectors, matched by bare anm name (per-player UI cams
--- are never whitelisted).
+-- Disorientation camera effectors, matched by bare anm name.
 local CAM_SYNC = {
     ["fatigue"] = true,         -- Sabaoth / Mortal Sin disorientation wobble
 }
@@ -88,8 +81,7 @@ local function cam_whitelisted(anm)
     return CAM_SYNC[bare] == true
 end
 
--- ids actually relayed: re-adds don't spam the wire, and factor / remove follow
--- only relayed effectors. Cleared on remove.
+-- ids actually relayed: factor / remove follow only these.
 local _relayed_pp  = {}
 local _relayed_cam = {}
 
@@ -100,7 +92,6 @@ local function send_fx(kind, name, id, loop, param)
     end
 end
 
--- Tier 1 broadcast: discrete world effect, always relayed (host only).
 local function bcast(kind, name, id, loop, param)
     if XrrIsHosted() then send_fx(kind, name, id, loop, param) end
 end
@@ -227,7 +218,6 @@ end
 -- TIER 2 — level.* primitive hooks (scene-gated; psy pipe)
 -- ============================================================
 -- Hooks forward args verbatim (...) so luabind arity matching is never disturbed.
--- Suppressed while a Tier-1 wrap runs (_in_wrap).
 local function apply_level_hooks()
     local _add_cam = level.add_cam_effector
     level.add_cam_effector = function(...)
@@ -302,10 +292,8 @@ function on_game_start()
 end
 
 -- ============================================================
--- PEER RECEIVE HANDLER (C++ handle_world_effector → OnWorldEffector)
+-- PEER RECEIVE HANDLER
 -- ============================================================
--- Replays with the SAME level.* primitive in an OFFSET id-space. No callback on
--- cam effectors (the host's callback pokes scheme signals that only exist there).
 function OnWorldEffector(kind, name, id, loop, param)
     if not db.actor then return end
     local rid = (id or 0) + RELAY_ID_OFFSET
@@ -321,8 +309,9 @@ function OnWorldEffector(kind, name, id, loop, param)
         else
             path = "camera_effects\\" .. name .. ".anm"   -- bare name (xr_effects origin)
         end
-        -- Pass fov verbatim: cam_fov ~= 0 makes the engine use absolute positioning
-        -- (camera jumps to the anim's world coords); host sends 0 for relative wobbles.
+        -- Pass fov verbatim: cam_fov ~= 0 makes the engine use absolute positioning;
+        -- the host sends 0 for relative wobbles. Empty callback — the host's pokes
+        -- scheme signals that exist only there.
         level.add_cam_effector(path, rid, loop == 1, "", param or 0)
 
     elseif kind == K_PP then
@@ -359,5 +348,5 @@ function OnWorldEffector(kind, name, id, loop, param)
     end
 end
 
--- Export to _G so the C++ dispatch (handle_world_effector) can find the handler.
+-- No Lua caller: handle_world_effector looks the handler up here by name.
 _G.OnWorldEffector = OnWorldEffector

@@ -6,9 +6,8 @@
   Called once from xrr_callbacks.on_game_start via apply().
 ]]
 
--- Join-time door sections whose binder hadn't bound yet at JOIN_INTERACTABLES
--- arrival: doors are alife-streamed, so far-level doors aren't online when
--- Phase B fires on the peer.  Drained by door_replay_poll.
+-- Join-time door sections whose binder hadn't bound yet on arrival; doors are
+-- alife-streamed. Drained by door_replay_poll.
 local pending_door_states = {}
 
 local function try_apply_door_state(obj_id, section)
@@ -16,17 +15,10 @@ local function try_apply_door_state(obj_id, section)
     local to = db.storage[obj_id]
     if not to or not to.ph_door or not to.ini then return false end
     if to.active_section == section then return true end
-    -- Wire section is the SENDER's condlist result, evaluated against ITS
-    -- local info state. Two poison values must never reach switch_to_section
-    -- on our authoritative copy:
-    --   "nil"  — activate_by_section treats the literal string as "deactivate
-    --            scheme"; a save before the next interaction bakes the door
-    --            permanently logic-less (same grave as the save-window bug).
-    --   a section our ini doesn't have — activate_by_section only warns, then
-    --            writes the bogus name into active_section with default-value
-    --            schemes.
-    -- Drop them; the door keeps its current (valid) section and self-heals on
-    -- the next interaction.
+    -- The wire section is the SENDER's condlist result. Two values must never
+    -- reach switch_to_section: "nil", read as "deactivate scheme" and baked in
+    -- by the next save, and a section our ini lacks, which activate_by_section
+    -- writes into active_section with default-value schemes.
     if section == "nil" or not to.ini:section_exist(section) then
         printf("![xrRazom] door_state REJECTED: id=%s section=%s (deactivation or unknown section)",
             obj_id, section)
@@ -52,8 +44,7 @@ function apply()
     _applied = true
 
     -- ---- CAMPFIRE SYNC ----
-    -- Host-side broadcasting lives in C++ (xrr_on_campfire_toggle, ZoneCampfire.cpp);
-    -- Lua keeps only the peer→host toggle request.
+    -- Host-side broadcasting is engine-side; Lua keeps only the peer→host toggle.
 
     bind_campfire.campfire_go_off = function(cf, obj)
         cf = cf or get_nearby_campfire(2, true)
@@ -106,7 +97,6 @@ function apply()
     end
 
     -- ---- DOOR JOIN-STATE REPLAY ----
-    -- Drains pending_door_states once binders come online.
     local function door_replay_poll()
         for id, state in pairs(pending_door_states) do
             if try_apply_door_state(id, state) then
@@ -155,9 +145,8 @@ function apply()
     end
 
     -- ---- DOOR ----
-    -- Sync the xr_logic active section, not a bool: a bool-only sync loses to
-    -- zone-driven section switches (on_actor_in_zone) that re-close the door on
-    -- the next update tick.  Same path as join-time xrr_apply_join_door_state.
+    -- Sync the xr_logic active section, not a bool: zone-driven section switches
+    -- (on_actor_in_zone) would re-close the door on the next update tick.
     function ph_door.action_door:use_callback(door, actor)
         if not self.object then return end
         if self.st.locked and self.st.snd_open_start then
@@ -201,9 +190,8 @@ function apply()
     end
 end
 
--- Host-side collector for join-time interactable sync.
--- Returns a flat array: {id1, type1, state1, id2, type2, state2, ...}
--- Called from C++ XrrJoinSync::interactables.
+-- No Lua caller: the engine calls this during join. Returns a flat array of
+-- {id, type, state} triples.
 function xrr_collect_interactable_states()
     local result = {}
     local n = 0

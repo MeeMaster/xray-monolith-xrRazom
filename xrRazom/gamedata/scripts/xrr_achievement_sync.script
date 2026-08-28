@@ -112,7 +112,7 @@ local function apply_host_rewards(name)
     end
 end
 
--- ─── C++ → Lua handlers ──────────────────────────────────────────────────
+-- ─── Engine → Lua handlers ───────────────────────────────────────────────
 
 -- Mid-game earn, peer side (host broadcast): full per-actor reward replay.
 function OnAchievementEarned(name)
@@ -123,8 +123,8 @@ function OnAchievementEarned(name)
     log("[xrRazom][achv] OnAchievementEarned applied: " .. tostring(name))
 end
 
--- Mid-game earn, host side (peer originator).  C++ fans out to the other
--- peers AFTER this handler returns.
+-- Mid-game earn, host side (peer originator).  The engine fans out to the
+-- other peers AFTER this handler returns.
 function OnPeerAchievementEarned(name)
     if not name or name == "" then return end
     if already_unlocked(name) then return end
@@ -164,7 +164,7 @@ end
 
 -- ─── Host-side collector for JOIN_ACHIEVEMENTS bulk ──────────────────────
 
--- Consumed by XrrAchievementSync::emit_join_bulk.
+-- No Lua caller: the engine collects this for the join bulk.
 function xrr_collect_achievements_unlocked()
     local out = {}
     for name, entry in pairs(game_statistics.actor_achievements) do
@@ -179,7 +179,7 @@ function on_game_start()
     RegisterScriptCallback("actor_on_achievement_earned", on_actor_achievement_earned)
 end
 
--- Export C++ entry points to _G (xray scripts run in a setfenv module env).
+-- Export the engine entry points to _G (xray scripts run in a module env).
 _G.OnAchievementEarned              = OnAchievementEarned
 _G.OnAchievementBulk                = OnAchievementBulk
 _G.OnPeerAchievementEarned          = OnPeerAchievementEarned

@@ -29,7 +29,7 @@ local function announce_capture(who, smart_obj)
         actor_menu.set_msg(1, msg, 3)
     else
         -- Raw smart name on the wire — the peer composes the message itself
-        -- (OnPeerScreenMsg, xrr_net_client) so it resolves in the peer's locale.
+        -- (OnPeerScreenMsg), so it resolves in the peer's own locale.
         XrrPlayers():SendPeerScreenMsg(who, 0, smart_obj:name())
     end
 end
@@ -48,8 +48,8 @@ local function process_manual_capture_mp(smart)
     local opts     = warfare_options.options
     local max_dist = opts.auto_capture_max_distance
 
-    -- Phase 1 — no capture in progress: scan this level's bases for any player
-    -- (host or peer) standing on an unowned base/resource smart.
+    -- Phase 1 — no capture in progress: any player, host or peer, standing on
+    -- an unowned base/resource smart starts one.
     if (stw.manual_point == nil) and opts.enable_auto_capture then
         local lvl = game_graph():vertex(smart.m_game_vertex_id):level_id()
         if (lvl == get_player_level_id() and warfare_levels.level_information[lvl]) then

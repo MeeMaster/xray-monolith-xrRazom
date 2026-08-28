@@ -105,17 +105,15 @@ function UIPeerList:InitControls()
 
     for i = 1, MAX_SLOTS do
         local s = {}
-        -- vanilla companion slot pieces (shared ui_hud.xml template)
         s.base       = hud_xml:InitStatic     ("companion_list:slot",            self.dialog)
         s.background = hud_xml:InitStatic     ("companion_list:slot:background", s.base)
         s.icon       = hud_xml:InitStatic     ("companion_list:slot:icon",       s.base)
         s.distance   = hud_xml:InitTextWnd    ("companion_list:slot:distance",   s.base)
         s.hp         = hud_xml:InitProgressBar("companion_list:slot:health",     s.base)
-        -- our pieces: shaded nameplate tag
         s.name_bg = xml:InitStatic ("peer_list:nameplate_bg", s.base)
         s.name    = xml:InitTextWnd("peer_list:nameplate",    s.base)
-        -- vanilla faction marker (companion_list:slot:team_role) over a black
-        -- drop-shadow; shadow created first so it draws behind.
+        -- Faction marker over a black drop-shadow: the shadow is created first
+        -- so it draws behind.
         s.role_shadow = hud_xml:InitStatic("companion_list:slot:team_role", s.base)
         s.role        = hud_xml:InitStatic("companion_list:slot:team_role", s.base)
 
@@ -243,7 +241,6 @@ function UIPeerList:Update(force)
 
             s.name:SetText(nick)
             s.hp:SetProgressPos(hp)
-            -- Corner marker: leader star for the host, dot for everyone else.
             local mark = XrrPlayers():IsPeerHostAt(i) and "ui_minimap_squad_leader" or "ui_minimap_point"
             if s._mark ~= mark then
                 s.role:InitTexture(mark)

@@ -80,10 +80,7 @@ function deserialize_quest_vars(blob)
             elseif vtype == "t" then
                 local ok, tbl = pcall(utils_data.read_from_ini_str, val)
                 if ok and tbl and type(tbl) == "table" then
-                    -- target_id / item_2_id / squad_id used to be rewritten
-                    -- host->local here. They name the same number on every
-                    -- machine now, so the ids ride through untouched (the C++
-                    -- twin in pstor_read_value lost the same rewrite).
+                    -- Ids in the table are shared host ids — no translation.
                     utils_data.save_var(db.actor, key, tbl)
                 end
             end
@@ -94,9 +91,7 @@ end
 -- ═══════════════════════════════════════════════════════════════
 -- OFFER-MESSAGE BLOB (host-rendered iconed task previews)
 -- ═══════════════════════════════════════════════════════════════
--- msgs: { [task_id] = { caption, text, icon, templ }, ... }
--- Tab/newline-separated; safe because translated UI strings use a literal
--- "\n" for line breaks, never a real newline or tab.
+-- Tab/newline-separated: translated UI strings carry a literal "\n", never a real one.
 
 function serialize_quest_msgs(msgs)
     if not msgs or not next(msgs) then return "" end

@@ -24,7 +24,7 @@ local _fft = false
 local TP_NO_DIR = 1.0e10  -- heading sentinel, mirrors xrr_patch_teleport
 local MOVE_EPS  = 0.5
 
-local REASON_FAST_TRAVEL = 1  -- XrrTimeAdvanceReason::XRR_TIME_ADV_FAST_TRAVEL
+local REASON_FAST_TRAVEL = 1  -- must match XRR_TIME_ADV_FAST_TRAVEL engine-side
 
 local function veto_travel()
     return xrr_group_action.party_fast_travel()

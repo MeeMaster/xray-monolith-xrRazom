@@ -89,7 +89,7 @@ local function unlock_article_wrapper(section)
     return res
 end
 
--- ── C++ → Lua handlers ───────────────────────────────────────────────────
+-- ── Engine → Lua handlers ────────────────────────────────────────────────
 
 -- Mid-game delta receive. Notes keep the vanilla PDA-note notification;
 -- articles apply silently. Unknown (mode-filtered) sections are a safe no-op.
@@ -118,10 +118,10 @@ end
 
 -- ── Host-side collector for the JOIN_ENCYCLOPEDIA bulk ───────────────────
 
--- Returns a flat array of unlocked section strings (notes + articles) for
--- XrrEncyclopediaSync::emit_join_bulk. The unlocked tables are module-locals
--- with no enumerator, so walk plugins\encyclopedia.ltx and filter through
--- the public is_unlocked_* predicates.
+-- Flat array of unlocked section strings (notes + articles); no Lua caller, the
+-- engine collects it for the join bulk. The unlocked tables are module-locals
+-- with no enumerator, so walk plugins\encyclopedia.ltx and filter through the
+-- public is_unlocked_* predicates.
 function xrr_collect_encyclopedia()
     local out = {}
     local enc = ui_pda_encyclopedia_tab
@@ -174,7 +174,7 @@ function on_game_start()
     log("[xrRazom] encyclopedia sync: wrapped unlock_note + unlock_article")
 end
 
--- Export C++ callbacks + collector to _G (xray scripts run in a module env, not _G).
+-- Export the engine callbacks + collector to _G (scripts run in a module env).
 _G.OnEncyclopediaUnlocked   = OnEncyclopediaUnlocked
 _G.OnEncyclopediaBulk       = OnEncyclopediaBulk
 _G.xrr_collect_encyclopedia = xrr_collect_encyclopedia

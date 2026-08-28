@@ -1,6 +1,5 @@
 --[[
-  xrRazom — the host→peer world m_data mirror
-  (docs/plans/xrr_peer_nearby_stash_reads.md §6).
+  xrRazom — the host→peer world m_data mirror.
 
   A peer never saves, so vanilla's load_state never populates its m_data and
   every mod that keeps a WORLD registry there reads an empty table — the player
@@ -21,12 +20,14 @@ manifest = {
 	-- (Craft From Stashes) and ~13 other GAMMA registry readers.
 	"player_created_stashes",
 
-	-- "workshop_stashes" joins here at stage 3, retiring the per-workbench
-	-- se_object bridge in the Hidden Furniture patch.
+	-- Hideout Furniture workbench → its hidden box. Four GAMMA mods walk the
+	-- whole table, so a peer filling it one resolved workbench at a time read
+	-- short. The HF patch touches this key on create — an open waits on it.
+	"workshop_stashes",
 }
 
--- Matches VALUE_DEPTH in sync/xrr_world_mdata.cpp — both walks must bottom out
--- together or the peer decodes a table the host truncated.
+-- Must match VALUE_DEPTH engine-side — both walks bottom out together or the
+-- peer decodes a table the host truncated.
 local MAX_DEPTH = 8
 
 -- The manifest as a flat array — C++ reads it once when the rotation arms.
