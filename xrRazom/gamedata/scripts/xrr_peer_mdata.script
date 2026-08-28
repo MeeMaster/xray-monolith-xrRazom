@@ -1,6 +1,5 @@
 --[[
-  xrRazom — the peer m_data surrogate
-  (docs/plans/xrr_actor_pstor_ownership.md §7).
+  xrRazom — the peer m_data surrogate.
 
   A peer never saves, so vanilla never fires the `save_state` / `load_state`
   registry for it (alife_storage_manager fires both from inside the engine
@@ -10,12 +9,12 @@
   slice to the host, and calls apply() once at the next join's world-ready
   point.
 
-  Between those boundaries the blob is kept current by a rotation that never
-  fires anything (§7c): C++ visits one manifest key per reporter tick through
-  live_key(), diffs its encoded bytes, and re-ships the blob only when they
-  changed. The registry fire costs 51–70 ms and scales with the online-NPC
-  count — banned on a timer, which is why the periodic reads m_data directly
-  instead.
+  Between those boundaries the blob tracks m_data through a rotation that fires
+  nothing: C++ visits one manifest key per reporter tick through live_key(),
+  diffs its encoded bytes, and re-ships the blob only when they changed. The
+  registry fire costs 51–70 ms and scales with the online-NPC count — banned on
+  a timer, which is why the periodic reads m_data directly instead. Whether
+  m_data itself tracks the mod is the limit live_key() documents.
 
   Both fire against the REAL m_data, exactly like vanilla. Firing into a
   scratch table would harvest nothing from the mods that ignore the callback
@@ -36,16 +35,13 @@
 -- owning mod's source. Default is EXCLUSION: a key absent here keeps today's
 -- behaviour (empty every session), which is correct for the WORLD class — the
 -- surrogate must never persist world state (warfare, treasure caches, squad
--- sim, se_object) on a peer. Adding a mod is one line.
+-- sim, se_object) on a peer. Adding a mod is one line — but never a key some
+-- other channel already replicates live, because a copy-class key (live_key
+-- below) applies last and would beat it. Satiety, thirst and sleep ride
+-- PEER_CONDITION for that reason.
 manifest = {
-	-- Skill System (haru_skills) — skill name → level. The G6 gate key.
+	-- Skill System (haru_skills) — skill name → level.
 	"skills_levels",
-
-	-- Water / sleep deprivation timers (actor_status_thirst / _sleep).
-	-- Values carry CTime already flattened by the mods themselves via
-	-- utils_data.CTime_to_table.
-	"drink",
-	"sleep",
 
 	-- Doom-like weapon inspection — section name → seen flag.
 	"inspected_weapons",
@@ -61,7 +57,7 @@ manifest = {
 	"disguise_state",
 
 	-- Campfires seen on the map — keyed by campfire ids, which are host/world
-	-- entities the shared id space hands the peer verbatim (§7a tier 1).
+	-- entities the shared id space hands the peer verbatim.
 	"visited_campfires",
 
 	-- SortingPlus favourite / junk marks — keyed by item SECTION, not id.
@@ -97,11 +93,11 @@ manifest = {
 	"perk_based_artefacts_cooldowns",
 }
 
--- Gate G7 evidence: log the collected key list at every harvest.
+-- Log the collected key list at every harvest.
 --   run_string xrr_peer_mdata.dump_keys = true
 dump_keys = false
 
--- Gate G10 evidence: log the slowest key of each rotation, per-key encode µs.
+-- Log the slowest key of each rotation, per-key encode µs.
 --   run_string xrr_peer_mdata.dump_timing = true
 dump_timing = false
 
@@ -195,10 +191,11 @@ end
 -- One manifest key's current value, encoded exactly as collect() would encode
 -- it, straight out of the live m_data. This is the rotation's read: no
 -- save_state fire, so its cost is one key's walk and nothing scales with the
--- online-NPC count. Most manifest mods alias their live table into m_data
--- (haru_skills.script:434), so this sees current state; the copy-class ones
--- read as stale-at-last-boundary, which is what a boundary-only harvest ships
--- anyway. Returns nil for an absent key.
+-- online-NPC count. It therefore only tracks a mod that aliases its live table
+-- into m_data (haru_skills does); one that rebuilds its table inside save_state
+-- is frozen at the last fire, so an exit that skips collect() leaves the host
+-- holding what apply() wrote at join — and the next apply() restores that over
+-- whatever the session actually reached. Returns nil for an absent key.
 function xrr_peer_mdata_live_key(key)
 	local v = alife_storage_manager.get_state()[key]
 	if v == nil then
