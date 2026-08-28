@@ -522,6 +522,10 @@ void xrr_tick_pending_item_props()
                 if (write != read) *write = std::move(*read);
                 ++write;
             }
+            else
+                Msg("![xrRazom] pending item props EXPIRED: id=%u sec=%s cont=%u — "
+                    "object never came online, client-only fields lost",
+                    read->item_id, read->snap.section.c_str(), read->container_id);
             continue;
         }
 
@@ -1055,6 +1059,13 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     // Surplus host items: spawn, adopting the host id so the mirror
     // shares identity from birth. A failed probe keeps the fresh mint,
     // identity-less: lootable, but a take of it is refused rather than guessed.
+    //
+    // Deferred-props deadline: join-window frames stall for seconds, so the 2 s
+    // default expires before the objects exist. It can't go entirely either — a
+    // pending entry counts as "present" in later reconciles of its container
+    // (the pending_ids merge above), so a deadline-less dead entry would
+    // suppress that item's respawn forever.
+    constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->section.empty()) continue;                    // consumed by pass 2
@@ -1082,7 +1093,8 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         if (adopt != u16(-1) && se->ID != adopt)
             Msg("![xrRazom] reconcile_set: adopt %u granted but spawn took %u (sec=%s into=%u)",
                 adopt, static_cast<u32>(se->ID), s->section.c_str(), local_id);
-        xrr_defer_item_props(se->ID, std::move(*s), local_id);
+        xrr_defer_item_props(se->ID, std::move(*s), local_id,
+                             RECONCILE_ITEM_PROPS_DEADLINE_MS);
     }
 
     // Surplus in-scope peer items — release. Never release a pending id: its

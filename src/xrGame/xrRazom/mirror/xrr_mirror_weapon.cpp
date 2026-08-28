@@ -31,12 +31,6 @@
 // and reports; it comfortably clears the host's deferred snapshot broadcast (≤3 s).
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
 
-// Deadline for replaying a WEAPON_CHANGE that beat its mirror into existence. On a
-// level transition the peer is still loading when the host fires these, so the gap
-// to mapping + online can span a load screen — keep the bound generous, but drop
-// the entry eventually so an NPC that went offline host-side doesn't leak.
-static constexpr u32 WEAPON_CHANGE_RETRY_TIMEOUT_MS = 15000u;
-
 // ── Mirror weapon magazine refill (peer-side fire sync) ───────────────────────
 
 // CInventoryOwner, not CAI_Stalker: the actor-class peer avatar replays shots
@@ -483,14 +477,12 @@ void MirrorRegistry::defer_weapon_change(u16 id, u8 slot, pcstr section)
     {
         if (e.id == id)
         {
-            e.slot        = slot;
-            e.section     = section ? section : "";
-            e.deadline_ms = Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS;
+            e.slot    = slot;
+            e.section = section ? section : "";
             return;
         }
     }
-    m_pending_weapon_changes.push_back({ id, slot, section ? section : "",
-                                         Device.dwTimeGlobal + WEAPON_CHANGE_RETRY_TIMEOUT_MS });
+    m_pending_weapon_changes.push_back({ id, slot, section ? section : "" });
 }
 
 void MirrorRegistry::drain_pending_weapon_changes()
@@ -503,15 +495,11 @@ void MirrorRegistry::drain_pending_weapon_changes()
             // Replay only once the mirror is registered AND online, so ensure_weapon's
             // own net_Find succeeds (it can't re-enter this queue — apply paths only
             // defer, and ensure_weapon never touches m_pending_weapon_changes).
+            // No timeout: the change is sent once, so the entry waits until the
+            // mirror onlines or cancel_pending_arm drops it on a despawn edge.
             if (resolve_obj(e.id))
             {
                 ensure_weapon(e.id, e.slot, e.section.c_str());
-                return true;
-            }
-            if (Device.dwTimeGlobal > e.deadline_ms)
-            {
-                Msg("![xrRazom][Client] weapon-change retry timeout: id=%u section=%s slot=%u — mirror never came online",
-                    e.id, e.section.empty() ? "<empty>" : e.section.c_str(), e.slot);
                 return true;
             }
             return false;

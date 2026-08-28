@@ -91,7 +91,16 @@ void MirrorRegistry::drop_pending_setup(u16 client_id)
 {
     m_pending_setups.erase(
         std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
-            [client_id](const PendingMirrorSetup& s) { return s.client_id == client_id; }),
+            [this, client_id](const PendingMirrorSetup& s)
+            {
+                if (s.client_id != client_id) return false;
+                // An avatar deferral is bound to the setup that would consume
+                // it — stranding it would make a later setup for the same
+                // netid apply this stale snapshot over its fresh entry.
+                if (s.planner_state == 254 && s.netid != 0)
+                    m_deferred_equipped.erase(s.netid);
+                return true;
+            }),
         m_pending_setups.end());
 }
 
@@ -290,9 +299,18 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
     setup.planner_state = entry.planner_state;
     setup.invulnerable  = entry.invulnerable;
     setup.alive         = entry.alive;
-    setup.deadline_ms   = Device.dwTimeGlobal + 3000u;
     if (entry.planner_state == 254)
         setup.netid = entry.owner_netid != 0 ? entry.owner_netid : inbound_netid;
+
+    // One entry per client, newest wins: a re-announce while the CObject is
+    // still materialising must not stack a second setup, and a stale one must
+    // not replay pre-offline state over a fresh re-online.
+    for (auto& s : m_pending_setups)
+        if (s.client_id == cid)
+        {
+            s = std::move(setup);
+            return;
+        }
     m_pending_setups.push_back(std::move(setup));
 }
 
@@ -348,21 +366,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
     auto it = std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
         [this, a](PendingMirrorSetup& entry)
         {
+            // No timeout: the state is sent once and unrecoverable, so the entry
+            // waits until net_Find resolves or an invalidation edge drops it.
             CObject* obj = Level().Objects.net_Find(entry.client_id);
             if (!obj)
-            {
-                if (Device.dwTimeGlobal > entry.deadline_ms)
-                {
-                    Msg("![xrRazom][Client] MirrorSetup timeout: client=%u", entry.client_id);
-                    // A deferral is bound to the spawn window it arrived in —
-                    // stranding it would make a later re-setup for the same
-                    // netid apply this stale snapshot over its fresh entry.
-                    if (entry.planner_state == 254 && entry.netid != 0)
-                        m_deferred_equipped.erase(entry.netid);
-                    return true;
-                }
                 return false;  // keep waiting
-            }
 
             // Crows: no inventory, weapons, AI state, or invulnerability.
             // Only handle corpse-on-join, then skip all NPC setup.

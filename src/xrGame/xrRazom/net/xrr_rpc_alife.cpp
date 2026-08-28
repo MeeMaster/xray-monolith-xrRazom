@@ -77,6 +77,9 @@ static void xrr_teardown_mirror(u32 host_id)
 
     const u16 id = u16(host_id);
     mgr->drop_npc_inventory(id);
+    // Unconditional: a weapon change can be queued for an id whose mirror is
+    // still only queued — the branch below then never runs for it.
+    mgr->mirrors().cancel_pending_arm(id);
 
     if (mgr->mirrors().is_mirror_or_corpse(id))
     {
@@ -122,8 +125,8 @@ static void xrr_offline_mirror(u32 host_id)
 
     // Above the branch, not inside it: either way nothing queued against this id
     // can land — the mirror is losing its CObject, or below never gets one. The
-    // setup goes too: it polls net_Find for 3 s, and push_mirror_setup does not
-    // dedupe, so a re-online inside that window would replay pre-offline state.
+    // setup goes too: it waits on net_Find with no deadline, so left behind it
+    // would fire pre-offline state at whatever next onlines under this id.
     mgr->drop_npc_inventory(id);
     mgr->mirrors().cancel_pending_arm(id);
     mgr->mirrors().drop_pending_setup(id);
