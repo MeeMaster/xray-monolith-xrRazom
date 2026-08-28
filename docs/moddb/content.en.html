@@ -1,0 +1,316 @@
+<!--
+  Section source for the ModDB pages, English.
+
+  Each section starts at a marker line - an HTML comment holding nothing but
+  its id, like #about or #req-full - and runs to the next marker. Anything
+  before the first marker is this comment and is ignored. See README.md.
+
+  Pages are assembled from these by Build-ModdbPages.ps1, driven by pages.psd1.
+  Edit here, never in out\ - those files are generated and overwritten.
+-->
+
+<!-- #header-mod -->
+<div class="center" style="text-align: center;">
+
+<p><em>English above / Українською нижче</em></p>
+
+<!-- SLOT: trailer. <iframe src="//www.youtube.com/embed/VIDEO_ID" width="600" height="338" frameborder="0" allowfullscreen></iframe> -->
+<!-- SLOT: logo banner, ~600x200 -->
+
+<p>Co-op modification for S.T.A.L.K.E.R. Anomaly 1.5.3, built on the <a href="https://github.com/themrdemonized/xray-monolith/releases/tag/2026.6.28" target="_blank" rel="noopener">Anomaly modded exes version 2026.6.28</a>.<br>Allows up to (currently) 4 players to fully enjoy Anomaly with friends via LAN or Steam.</p>
+
+<h3><a href="https://discord.gg/mpXUXjTQu8" target="_blank" rel="noopener">Discord</a></h3>
+<p>Support: <a href="https://base.monobank.ua/7Z6w3fWWU4gfUk" target="_blank" rel="noopener">Base</a> &nbsp;|&nbsp; <a href="https://donatello.to/xrRazom" target="_blank" rel="noopener">Donatello</a></p>
+
+<p><strong>Installing, hosting, joining and the settings are all covered on the <a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/downloads/xrrazom-stalker-anomaly-co-op-10" target="_blank" rel="noopener">download page</a>.</strong></p>
+
+</div>
+
+
+<!-- #header-file -->
+<div class="center" style="text-align: center;">
+
+<p><em>English above / Українською нижче</em></p>
+
+<p>Co-op modification for S.T.A.L.K.E.R. Anomaly 1.5.3, built on the <a href="https://github.com/themrdemonized/xray-monolith/releases/tag/2026.6.28" target="_blank" rel="noopener">Anomaly modded exes version 2026.6.28</a>.<br>Allows up to (currently) 4 players to fully enjoy Anomaly with friends via LAN or Steam.</p>
+
+<h3><a href="https://discord.gg/mpXUXjTQu8" target="_blank" rel="noopener">Discord</a></h3>
+<p>Support: <a href="https://base.monobank.ua/7Z6w3fWWU4gfUk" target="_blank" rel="noopener">Base</a> &nbsp;|&nbsp; <a href="https://donatello.to/xrRazom" target="_blank" rel="noopener">Donatello</a></p>
+
+<p><strong>This page is the setup guide.</strong> The feature list, what's synced, compatibility and known issues are on the <a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op" target="_blank" rel="noopener">mod page</a>.</p>
+
+</div>
+
+
+<!-- #header-slim -->
+<div class="center" style="text-align: center;">
+
+<!-- SLOT: trailer. <iframe src="//www.youtube.com/embed/VIDEO_ID" width="600" height="338" frameborder="0" allowfullscreen></iframe> -->
+<!-- SLOT: logo banner, ~600x200 -->
+
+<p>Co-op modification for S.T.A.L.K.E.R. Anomaly 1.5.3, built on the <a href="https://github.com/themrdemonized/xray-monolith/releases/tag/2026.6.28" target="_blank" rel="noopener">Anomaly modded exes version 2026.6.28</a>.<br>Allows up to (currently) 4 players to fully enjoy Anomaly with friends via LAN or Steam.</p>
+
+<p><strong>This is the Slim build.</strong> The <a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/downloads/xrrazom-stalker-anomaly-co-op-10" target="_blank" rel="noopener">Full Bundle</a> adds MCM, FDDA and the Ukrainian translation and voices.</p>
+
+<h3><a href="https://discord.gg/mpXUXjTQu8" target="_blank" rel="noopener">Discord</a></h3>
+<p>Support: <a href="https://base.monobank.ua/7Z6w3fWWU4gfUk" target="_blank" rel="noopener">Base</a> &nbsp;|&nbsp; <a href="https://donatello.to/xrRazom" target="_blank" rel="noopener">Donatello</a></p>
+
+</div>
+
+
+<!-- #about -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>ABOUT</strong></h2></div>
+<blockquote>
+<p>Co-op modification for S.T.A.L.K.E.R. Anomaly 1.5.3, built on the <a href="https://github.com/themrdemonized/xray-monolith/releases/tag/2026.6.28" target="_blank" rel="noopener">Anomaly modded exes version 2026.6.28</a>. Allows up to (currently) 4 players to fully enjoy Anomaly with friends via LAN or Steam. Everything is created, managed and stored on the host; the joined players mirror it. Trading, questing, sleeping, level transitions and so on are all routed through the host. All three storylines are completable.</p>
+<p>Pre-release demos can be found on <a href="https://www.youtube.com/@xrRazom" target="_blank" rel="noopener">YouTube</a>, the videos have timecodes in the description.</p>
+</blockquote>
+
+
+<!-- #features -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>FEATURES</strong></h2></div>
+<blockquote>
+<ul>
+<li>Up to 4 players, not counting the host</li>
+<li><strong>Join and leave anytime</strong> - new players can join at any stage, old players can leave without worrying about their character</li>
+<li><strong>In-game save and load</strong> - F5, F9 and "Last save" are available</li>
+<li><strong>Continuous session memory</strong> - if a joined player crashes or a minor desync happens, they can reconnect by quitting to the menu and rejoining. No save or game restart needed in most cases. (The host still must save before quitting the game, though.)</li>
+<li><strong>Host-authoritative persistence</strong> - all players' data is saved on the host; the player name you set in the settings is your profile</li>
+<li><strong>Multi-faction</strong> - join the host as a member of any faction (use at your own risk, not thoroughly tested)</li>
+<li><strong>Tag/ping</strong> - tag an NPC or a location for other players to see</li>
+<li><strong>Text chat</strong> - communicate via in-game text chat</li>
+<li><strong>"Send to"</strong> - send an item to a nearby player by walking up to them and right-clicking the item -&gt; "Send to...". Money transfer works too</li>
+<li><strong>UI</strong> - nameplates above players and party health indicators (can be turned off in the settings)</li>
+<li><strong>Rescue teammate</strong> - pick up a downed player instead of losing them</li>
+<li>Reworked Anabiotics for co-op: use one and you're immune to the current surge</li>
+<li>In-game currency reskinned as UAH</li>
+<li>Most of the Anomaly features work</li>
+</ul>
+<p>Tag and chat need a key bound in Settings -&gt; Keybindings -&gt; xrRazom Co-op (bottom of the list).</p>
+</blockquote>
+
+<!-- SLOT: two screenshots, width="49%" each, side by side -->
+
+
+<!-- #install -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>INSTALLATION</strong></h2></div>
+<blockquote>
+<p><strong>Direct install</strong></p>
+<ol>
+<li>Download <a href="https://www.moddb.com/mods/stalker-anomaly" target="_blank" rel="noopener">Anomaly 1.5.3</a> and unpack it into any folder</li>
+<li>Download the mod archive and unpack it into the Anomaly folder (confirm file replacement)</li>
+<li>Launch the game and go to Settings -&gt; xrRazom Co-op. Set your player name on the Player tab, and anything else you want while you're there</li>
+</ol>
+<p><strong>Install via Mod Organizer 2</strong> - if your install is managed by MO2 (G.A.M.M.A. included), the archive splits in two. The executables go into the real game folder; <strong>gamedata</strong> and <strong>db</strong> are the parts MO2 manages.</p>
+<ol>
+<li>Unpack the mod archive somewhere outside the game folder</li>
+<li>Copy <strong>bin</strong> out of it into the Anomaly folder - the one set as MO2's game path (confirm file replacement)</li>
+<li>Create a folder named <strong>xrRazom Co-op</strong> inside your MO2 <strong>mods</strong> folder, and move the archive's <strong>gamedata</strong> and <strong>db</strong> folders into it</li>
+<li>In MO2 press F5 to refresh, tick <strong>xrRazom Co-op</strong>, and drag it to the very bottom of the left-hand list, so its files win over everything else</li>
+<li>Launch the game through MO2 and go to Settings -&gt; xrRazom Co-op. Set your player name on the Player tab, and anything else you want while you're there</li>
+</ol>
+<p>If the GAMMA launcher reinstalls the game later, it puts the original exes back and resets the mod list - repeat steps 2 and 4.</p>
+<p>The modded exes are already included, you don't need to download them separately.</p>
+<p><strong>Experimental multi-threaded engine.</strong> The archive carries a second set of executables in the <strong>MT</strong> folder - a multi-threaded build of the same engine. It is experimental and tested far less than the single-threaded one that installs by default. To try it, copy <strong>MT\bin\*.exe</strong> over <strong>bin</strong>, replacing the single-threaded exes; to go back, restore <strong>bin</strong> from the archive. <strong>gamedata</strong> and <strong>db</strong> are shared by both engines - leave them as they are.</p>
+<p><strong>Important!</strong> Changing your name in the settings changes your identity for the host.</p>
+<p>Host and joined players need the same set of mods installed, otherwise the join is rejected. The log will tell you which file missmatched - look for <strong>[xrRazom] cfg-diff</strong>. Either remove that file from the host, or install the mod that adds it on the joining player.</p>
+</blockquote>
+
+
+<!-- #hosting -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>HOSTING THE GAME</strong></h2></div>
+<blockquote>
+<p>Before launching the game, decide whether you want to host through Steam or LAN. Different networking is used depending on this, and the game picks which one at startup by looking at whether Steam is running. So everyone in the session has to agree beforehand:</p>
+<ul>
+<li><strong>Steam session</strong> - every player launches Steam before the game, and every player needs a copy of S.T.A.L.K.E.R.: Call of Pripyat on their Steam account. Not just the host</li>
+<li><strong>LAN session</strong> - every player closes Steam before the game. If Steam is running, the game takes the Steam route and joining by IP might not work</li>
+</ul>
+<ol>
+<li>Go to Settings -&gt; xrRazom Co-op -&gt; Hosting and enable <strong>"Host session on game start"</strong> (and <strong>"Host via Steam ID"</strong> for Steam)</li>
+<li>Start a new game or load an existing save</li>
+<li>After the game is started you will see a notification about the server start</li>
+<li>Wait for other players to join</li>
+</ol>
+</blockquote>
+
+
+<!-- #joining -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>JOINING THE GAME</strong></h2></div>
+<blockquote>
+<p>Check with the host which kind of session it is first, and match it: Steam running before you launch the game for a Steam session, Steam closed for a LAN one.</p>
+<ul>
+<li><strong>LAN</strong> - in the Main Menu click Join Session, enter the host's IP in the dialog that opens (leave empty for 127.0.0.1), then click Join</li>
+<li><strong>Steam</strong> - from the Main Menu open the Steam overlay and join through the friend's menu</li>
+</ul>
+<p>If you're a new player, select a starting loadout and press Start.</p>
+</blockquote>
+
+
+<!-- #settings -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>SETTINGS</strong></h2></div>
+<blockquote>
+<p>Everything lives in Settings -&gt; xrRazom Co-op, split across three tabs. Keybinds for tag and chat are in Settings -&gt; Keybindings -&gt; xrRazom Co-op (bottom of the list).</p>
+<ul>
+<li><strong>Player</strong> - your player name, player markers on the PDA map, nameplates, other players' health bars, connection warnings, how long your ping tags last, text chat on/off and chat sound</li>
+<li><strong>Hosting</strong> - host session automatically on game start; host via Steam ID (P2P) or direct LAN/IP; LAN port for direct connections; max players</li>
+<li><strong>Session rules</strong> - friendly fire, allow players to save/load, require the whole party for fast travel and the gather radius it uses, and quest teleport sync with its follow radius (that last one is unused in vanilla Anomaly)</li>
+</ul>
+<p>Session rules belong to the host - whatever they set applies to everyone in the session.</p>
+</blockquote>
+
+
+<!-- #synced -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>WHAT'S SYNCED</strong></h2></div>
+<blockquote>
+<p>Most of what I could think of is synced. The full list would be too long, so here's what I can remember:</p>
+<ul>
+<li><strong>Players</strong> - improved animations (thanks to <a href="https://www.moddb.com/mods/x-ray-multiplayer-extension" target="_blank" rel="noopener">xrMPE</a> and <a href="https://www.moddb.com/mods/stalker-anomaly/addons/xrmpe-npc-animations-anomaly-gamma" target="_blank" rel="noopener">this mod</a>), consumable-use animations, weapon/armor switching, combat</li>
+<li><strong>Progress</strong> - players receive the host's quest log and achievements; reputation/rank/goodwill and inventory/position are stored separately for each player</li>
+<li><strong>Questing</strong> - shared quest progress and quest-item tracking; joined players can advance quests the same as the host</li>
+<li><strong>Saves</strong> - joined players can quick save and quick load</li>
+<li><strong>PDA</strong> - squad markers (Warfare mirrors host settings), quests and markers, encyclopedia, achievements, and personal stats/ranking/reputation/goodwill</li>
+<li><strong>Craft</strong> - shared recipe knowledge and workbench tools</li>
+<li><strong>Disguise</strong> - fully works for joined players (might not survive reconnect/save-load)</li>
+<li><strong>World</strong> - weather and time, surges, anomalies (dynamic and static), artifacts, items and objects (boxes, barrels, etc.), containers, traders</li>
+<li><strong>Combat</strong> - full combat mirroring, optional PVP (friendly fire, in the session rules)</li>
+<li><strong>Stalkers</strong> - spawn, inventory, animations, combat, reactions to the player, voice lines</li>
+<li><strong>Mutants</strong> - spawn, animations, combat, jumps and special abilities</li>
+<li><strong>Physics</strong> - objects (barrels, boxes), corpses, items, grenades</li>
+<li><strong>Companions</strong> - linked to the host; only the host can control them</li>
+<li><strong>Warfare</strong> - spots and their updates; joined players can capture spots for the host's faction (not thoroughly tested)</li>
+<li><strong>Helicopters</strong> - helicopters</li>
+</ul>
+</blockquote>
+
+
+<!-- #compat -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>COMPATIBILITY</strong></h2></div>
+<blockquote>
+<p>xrRazom theoretically should be compatible with most mods, if both host and peer have them installed.</p>
+<ul>
+<li><strong>Verified</strong> - localization, first- and third-person animations, UI and graphics mods, extra items and world objects</li>
+<li><strong>Patched</strong> - Hideout Furniture (plus Expansion and Gadgets), Dynamic Anomalies Overhaul, New Tasks - iTheon, iTheon's PDA Taskboard, Personal Adjustable Waypoint, RF Receiver Hidden Packages, Immersive Sleep, Perk-Based Artefacts, Ishmaeel's Kill Tracker, Zone FM, Books Pass Time, and more</li>
+<li><strong>Not supported</strong> - scripted mods that need host sync and don't have a patch yet. Complex custom questlines are the usual case</li>
+</ul>
+<p><strong>G.A.M.M.A.</strong> is playable on the base GAMMA profile - install xrRazom on top and it runs. Expect bugs; it's a lot of mods and not all of them have been through co-op.</p>
+<p>Mod support has its own patch layer - one small script per mod, kept separate from the co-op code. Supporting a new mod usually means writing one of those instead of touching anything core, so a broken addon is often one patch away.</p>
+<p>Mod authors get the same tools: a Lua API covering session and party state, host/peer checks, and the sync calls xrRazom uses internally. A mod can be made co-op aware, or given its own patch, without modifying xrRazom itself. The patching guide and the API documentation live in the mod channels on <a href="https://discord.gg/mpXUXjTQu8" target="_blank" rel="noopener">Discord</a>.</p>
+</blockquote>
+
+
+<!-- #issues -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>KNOWN ISSUES AND LIMITATIONS</strong></h2></div>
+<blockquote>
+<ul>
+<li>Rare crashes on save-load or level transitions (save frequently!)</li>
+<li><strong>Don't load an autosave made on a joined player's machine and carry on playing from it.</strong> Those are snapshots of a mirrored world, not a whole one - the real game state lives on the host</li>
+<li>Weather can drift slightly, visually, between host and other players</li>
+<li>Companions follow the host only</li>
+<li>Quest item not tracked / quest won't progress / can't take or give a quest item: give the item to the host, or ask the host to talk to the NPC</li>
+<li>Some quests and dialogs can be faction bound. For example a Freedom peer won't see Sidorovich's intro lines from a Loner host</li>
+<li><strong>Use the debug menu at your own risk!</strong> Some vanilla debug options persist across saves and can lead to desyncs (the Weather menu, for example)</li>
+</ul>
+<p><strong>Not implemented:</strong> custom player voice lines, custom emotion animations, personal companions for joined players, Azazel mode, vehicles. Ironman/Survival/Agony modes are not tested.</p>
+</blockquote>
+
+
+<!-- #req-full -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>REQUIREMENTS</strong></h2></div>
+<blockquote>
+<ul>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly" target="_blank" rel="noopener">Anomaly ver. 1.5.3</a></li>
+<li>For Steam sessions, every player needs a copy of <a href="https://store.steampowered.com/app/41700/" target="_blank" rel="noopener">S.T.A.L.K.E.R.: Call of Pripyat</a> on their Steam account - the host and everyone joining. LAN sessions don't need it.</li>
+</ul>
+<p><strong>Bundled and required:</strong></p>
+<ul>
+<li>GameNetworkingSockets.dll and steam_api64.dll - required by xrRazom itself for LAN/Steam connectivity</li>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly/addons/xrmpe-npc-animations-anomaly-gamma" target="_blank" rel="noopener">xrMPE NPC Animations ANOMALY-GAMMA</a> by <a href="https://www.moddb.com/members/chemzs" target="_blank" rel="noopener">Chemzs</a></li>
+</ul>
+<p>The rest ship in the same download for convenience, but they're optional add-ons and can be removed without breaking co-op:</p>
+<ul>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly/addons/anomaly-mod-configuration-menu" target="_blank" rel="noopener">MCM</a></li>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly/addons/na245822" target="_blank" rel="noopener">UA text translation</a> and <a href="https://www.moddb.com/mods/stalker-anomaly/addons/anomaly-ukrainian-voices" target="_blank" rel="noopener">UA voices</a> (packaged together)</li>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly/addons/food-drug-and-drinks-animations-reuploaded" target="_blank" rel="noopener">FDDA</a></li>
+</ul>
+<p>If you want none of that, the <a href="https://www.moddb.com/mods/stalker-anomaly/addons/xrrazom-stalker-anomaly-co-op-full-bundle-12" target="_blank" rel="noopener">Slim build</a> omits them - same binaries, smaller download.</p>
+</blockquote>
+
+
+<!-- #req-slim -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>REQUIREMENTS</strong></h2></div>
+<blockquote>
+<ul>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly" target="_blank" rel="noopener">Anomaly ver. 1.5.3</a></li>
+<li>For Steam sessions, every player needs a copy of <a href="https://store.steampowered.com/app/41700/" target="_blank" rel="noopener">S.T.A.L.K.E.R.: Call of Pripyat</a> on their Steam account - the host and everyone joining. LAN sessions don't need it.</li>
+</ul>
+<p><strong>Bundled and required:</strong></p>
+<ul>
+<li>GameNetworkingSockets.dll and steam_api64.dll - required by xrRazom itself for LAN/Steam connectivity</li>
+<li><a href="https://www.moddb.com/mods/stalker-anomaly/addons/xrmpe-npc-animations-anomaly-gamma" target="_blank" rel="noopener">xrMPE NPC Animations ANOMALY-GAMMA</a> by <a href="https://www.moddb.com/members/chemzs" target="_blank" rel="noopener">Chemzs</a></li>
+</ul>
+<p><strong>Slim vs Full Bundle.</strong> This is the Slim build: the two above and the co-op itself. The <a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/downloads/xrrazom-stalker-anomaly-co-op-10" target="_blank" rel="noopener">Full Bundle</a> is the same mod - same binaries - plus <a href="https://www.moddb.com/mods/stalker-anomaly/addons/anomaly-mod-configuration-menu" target="_blank" rel="noopener">MCM</a>, <a href="https://www.moddb.com/mods/stalker-anomaly/addons/food-drug-and-drinks-animations-reuploaded" target="_blank" rel="noopener">FDDA</a> and the <a href="https://www.moddb.com/mods/stalker-anomaly/addons/na245822" target="_blank" rel="noopener">Ukrainian translation</a> and <a href="https://www.moddb.com/mods/stalker-anomaly/addons/anomaly-ukrainian-voices" target="_blank" rel="noopener">voices</a>.</p>
+</blockquote>
+
+
+<!-- #how -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>HOW IT WORKS</strong></h2></div>
+<blockquote>
+<p>The mod uses a client-server architecture. Everything is created, managed, and stored on and by the server (host); clients/peers just mirror it.</p>
+<p>LAN connectivity uses <a href="https://github.com/ValveSoftware/GameNetworkingSockets" target="_blank" rel="noopener">GameNetworkingSockets ver. 1.5.1-static</a>; Steam features and connectivity use the <a href="https://partner.steamgames.com/doc/sdk" target="_blank" rel="noopener">Steamworks SDK 1.64</a>.</p>
+</blockquote>
+
+
+<!-- #credits -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>CREDITS</strong></h2></div>
+<blockquote>
+<ul>
+<li><a href="https://www.gsc-game.com/" target="_blank" rel="noopener">GSC Game World</a> for the S.T.A.L.K.E.R. franchise</li>
+<li>themrdemonized and everyone who has worked and still works on the <a href="https://github.com/themrdemonized/xray-monolith" target="_blank" rel="noopener">X-Ray engine</a> and <a href="https://www.moddb.com/mods/stalker-anomaly" target="_blank" rel="noopener">S.T.A.L.K.E.R. Anomaly</a></li>
+<li><a href="https://www.moddb.com/mods/x-ray-multiplayer-extension" target="_blank" rel="noopener">xrMPE team</a> for inspiration and animations, and for letting me use them</li>
+<li><a href="https://www.moddb.com/members/chemzs" target="_blank" rel="noopener">Chemzs</a> for <a href="https://www.moddb.com/mods/stalker-anomaly/addons/xrmpe-npc-animations-anomaly-gamma" target="_blank" rel="noopener">xrMPE NPC Animations ANOMALY-GAMMA</a>, the adaptation of those animations that ships with this mod - and <a href="https://www.moddb.com/members/nazerttop" target="_blank" rel="noopener">Nazerttop</a>, credited on it</li>
+</ul>
+<p>The mod was created by a bored solo software engineer with Claude LLM, over 2 months of full-time work and overtimes, to enjoy co-op with friends and share it. It will eventually become open-source once I deslopify it enough and/or start to lose interest.</p>
+</blockquote>
+
+
+<!-- #feedback -->
+<hr>
+<div class="center" style="text-align: center;">
+
+<h2><strong>FEEDBACK AND BUG REPORTS</strong></h2>
+<h3><a href="https://discord.gg/mpXUXjTQu8" target="_blank" rel="noopener">Discord</a></h3>
+
+<h2><strong>SUPPORT THE PROJECT</strong></h2>
+
+<!-- SLOT: donate buttons, ~285x72 each. Once uploaded, replace the <h3> line below with:
+<p>
+  <a href="https://base.monobank.ua/7Z6w3fWWU4gfUk" target="_blank" rel="noopener"><img src="MONO_BUTTON_URL" width="285" height="72" alt="Monobank"></a>
+  <a href="https://donatello.to/xrRazom" target="_blank" rel="noopener"><img src="DONATELLO_BUTTON_URL" width="285" height="72" alt="Donatello"></a>
+</p>
+-->
+<h3><a href="https://base.monobank.ua/7Z6w3fWWU4gfUk" target="_blank" rel="noopener">Monobank</a> &nbsp;&nbsp;|&nbsp;&nbsp; <a href="https://donatello.to/xrRazom" target="_blank" rel="noopener">Donatello</a></h3>
+
+</div>
+
+
+<!-- #changelog -->
+<hr>
+<div class="center" style="text-align: center;"><h2><strong>CHANGELOG</strong></h2></div>
+<blockquote>
+<ul>
+<li><a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-v12-rescue-money-transfer-and-fixes" target="_blank" rel="noopener">v1.2 - Rescue, money transfer and fixes</a></li>
+<li><a href="https://www.moddb.com/mods/xrrazom-stalker-anomaly-co-op/news/xrrazom-version-11-major-bug-fixing" target="_blank" rel="noopener">v1.1 - Major bug-fixing</a></li>
+</ul>
+</blockquote>
