@@ -15,11 +15,11 @@
     Packing is cached, so it is usually instant and the compiles dominate.
 
     Bundle composition comes from the mod table in lib\xrr-common.ps1 - a mod's
-    Bundle field decides which zips carry it. The base is identical in both, so a
-    Full player and a Slim player produce the same co-op config fingerprint and
-    can play together. That is why xrMPE is tagged Slim: it is the only optional
-    mod whose LTX reaches the merged pSettings the fingerprint hashes, so leaving
-    it out of one bundle would leave the two unable to connect.
+    Bundle field decides which zips carry it. Both bundles are the same build:
+    identical binaries and co-op gamedata, differing only in which optional mods
+    ride along. xrMPE is tagged Slim because its animations are what players see
+    on each other; MCM, FDDA and the UA translation are conveniences and ship in
+    Full only.
 
 .PARAMETER Version
     Release version, matching XRR_MOD_VERSION in xrr_net_handshake.cpp. Every
@@ -248,8 +248,8 @@ if (-not (Test-Path $OutDir)) { New-Item -Path $OutDir -ItemType Directory -Forc
 function New-Bundle([string]$name, [string]$tier) {
     Write-Host "`n=== $name ===" -ForegroundColor Cyan
 
-    # Slim carries the fingerprint-affecting archives only; Full carries them all
-    # plus MCM loose. Both come from the mod table, not from a list restated here.
+    # Slim carries the Bundle='Slim' archives only; Full carries them all plus
+    # MCM loose. Both come from the mod table, not from a list restated here.
     $db0  = @($archives | Where-Object { $tier -eq 'Full' -or $_.Bundle -eq 'Slim' })
     $dirs = @($baseXrr.XrrGamedata)
     if ($tier -eq 'Full') {
