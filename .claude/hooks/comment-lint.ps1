@@ -63,17 +63,19 @@ try {
 
     # Patterns measured against 21936 comment lines in this tree; see the
     # Tier A / Tier B split for why "phase", "pass" and "section" are absent
-    # (all three are runtime vocabulary here, not process labels).
+    # (all three are runtime vocabulary here, not process labels). "stage" is
+    # Tier B for the same reason: tsk.stage is a real task field.
     $tierA = @(
         @{ rx = '\d{4}-\d{2}-\d{2}';       o = $CI; why = 'date in a comment' }
         @{ rx = '\b[0-9a-f]{8,40}\b';      o = $CS; why = 'commit ref in a comment' }
         @{ rx = "docs/|\.md\b|$SECT";      o = $CI; why = 'doc path or section ref (they rot)' }
-        @{ rx = '\b(stage|wave)[ -]?\d';   o = $CI; why = 'dev-process label' }
+        @{ rx = '\bwave[ -]?\d';           o = $CI; why = 'dev-process label' }
     )
     $tierB = @(
         @{ rx = '\bused to (be|live|sit|do|call|hold)\b|\bformerly\b|\bwas (previously|once)\b'
            o = $CI; why = 'reads like a tombstone for deleted code' }
         @{ rx = '\bduty[ -]?\d'; o = $CI; why = '"duty N" - a dev label unless it names a real invariant' }
+        @{ rx = '\bstage[ -]?\d'; o = $CI; why = '"stage N" - a dev label unless it is a task stage' }
     )
 
     $blocks = @()
