@@ -570,10 +570,12 @@ void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
 // Spawn-id keyed (m_tSpawnID), so the two alife id spaces are never compared
 // and no section fingerprint is needed.
 
-void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
+u32 xrr_build_static_live_bitset(xr_vector<u8>& out_bits, u32& out_live)
 {
+    out_bits.clear();
+    out_live = 0;
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
+    if (!alife) return 0;
 
     const auto& objs = alife->objects().objects();
     u32 max_sid = 0, live = 0;
@@ -585,17 +587,27 @@ void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
         if (sid > max_sid) max_sid = sid;
         ++live;
     }
-    if (!live) return;   // degenerate host state — never reconcile against an empty set
+    if (!live) return 0;   // degenerate host state — never reconcile against an empty set
 
     const u32 bit_count = max_sid + 1;
-    xr_vector<u8> bits((bit_count + 7) / 8, 0);
+    out_bits.assign((bit_count + 7) / 8, 0);
     for (const auto& kv : objs)
     {
         CSE_ALifeDynamicObject* o = kv.second;
         if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
         const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        bits[sid >> 3] |= static_cast<u8>(1u << (sid & 7));
+        out_bits[sid >> 3] |= static_cast<u8>(1u << (sid & 7));
     }
+    out_live = live;
+    return bit_count;
+}
+
+void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
+{
+    xr_vector<u8> bits;
+    u32 live = 0;
+    const u32 bit_count = xrr_build_static_live_bitset(bits, live);
+    if (!bit_count) return;
 
     XrrWriter w;
     w.w_u32(bit_count);
@@ -605,36 +617,21 @@ void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
         live, static_cast<u32>(bits.size()), netid);
 }
 
-// Peer side. Releases run synchronously in the handler ON PURPOSE: the world
-// sweeps whose adopts need these ids freed (world items/objects, containers,
-// stash) ride the same reliable stream right behind this message and can
-// drain in the same tick — a deferred/rate-limited release would reorder
-// behind them. Overwhelmingly offline, so synchronous alife release is cheap;
-// the few online ghosts go through GE_DESTROY and free their ids async, with
-// stragglers caught by the probe fallback, bounded and logged.
-void xrr_handle_static_live_set(XrrReader& rd)
+// Peer sweep core, shared by two run sites. At world-create
+// (xrr_inject_peer_gear) every static is registered but none online, so each
+// release is a synchronous offline alife release — no GE_DESTROY, no doomed
+// CObject for a later adopt to collide with. The Phase-B STATIC_LIVE_SET
+// handler is the catch-up: normally 0 left, load-bearing on the
+// save-load-rejoin path where the stash is dropped against a live world.
+// Releases run synchronously either way — the adopt-heavy join sweeps ride
+// the same reliable stream right behind the message.
+void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site)
 {
-    const u32 bit_count  = rd.r_u32();
-    // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
-    // tiny byte_count and defeat the length guard (same overflow class
-    // r_str_raw defends against in xrr_buf.h).
-    const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
-    if (!rd.good() || static_cast<u64>(rd.end - rd.p) < byte_count)
-    {
-        Msg("![xrRazom][idspace] STATIC_LIVE_SET: malformed payload — ignored");
-        return;
-    }
-    const u8* bits = rd.p;
-
+    if (!bits || !bit_count) return;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
-
-    // Once per world entry, ahead of the adopt-heavy sweeps riding behind this
-    // message: close the previous entry's adopt-fallback tally and re-arm the
-    // divergence alarm.
-    xrr_adopt_fallback_new_entry();
 
     // Collect first — the releases mutate the registry being walked.
     // out_of_range: peer spawn ids the host's bitset cannot even express —
@@ -690,9 +687,9 @@ void xrr_handle_static_live_set(XrrReader& rd)
         xrr_release_entity(id);
         ++released;
     }
-    Msg("[xrRazom][idspace] STATIC_LIVE_SET: released %u ghost statics "
+    Msg("[xrRazom][idspace] static live set (%s): released %u ghost statics "
         "(%u ONLINE / %u offline, %u candidates, %u beyond host bitset, host set %u bits)",
-        released, online_released, released - online_released,
+        site, released, online_released, released - online_released,
         static_cast<u32>(ghosts.size()), out_of_range, bit_count);
 
     // ── [spawn]-children sweep ───────────────────────────────────────────────
@@ -743,9 +740,69 @@ void xrr_handle_static_live_set(XrrReader& rd)
         if (live) ++swept_online;
     }
     if (!children.empty())
-        Msg("[xrRazom][idspace] STATIC_LIVE_SET: swept %u [spawn]-children of live statics "
+        Msg("[xrRazom][idspace] static live set (%s): swept %u [spawn]-children of live statics "
             "(%u ONLINE, %u candidates)",
-            swept, swept_online, static_cast<u32>(children.size()));
+            site, swept, swept_online, static_cast<u32>(children.size()));
+}
+
+void xrr_handle_static_live_set(XrrReader& rd)
+{
+    const u32 bit_count  = rd.r_u32();
+    // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
+    // tiny byte_count and defeat the length guard (same overflow class
+    // r_str_raw defends against in xrr_buf.h).
+    const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
+    if (!rd.good() || static_cast<u64>(rd.end - rd.p) < byte_count)
+    {
+        Msg("![xrRazom][idspace] STATIC_LIVE_SET: malformed payload — ignored");
+        return;
+    }
+    xrr_apply_static_live_set(rd.p, bit_count, "catch-up");
+}
+
+// ── LOAD_LEVEL-carried bitset stash ─────────────────────────────────────────
+// Same lifecycle as the id lease's peer_stash_lease: stashed on receipt (the
+// RPC buffer is transient and the current world is about to be torn down),
+// swept at world-create by xrr_inject_peer_gear, dropped at session end and in
+// the two LOAD_LEVEL branches that never lead to a world build.
+
+static xr_vector<u8> s_static_live_stash;
+static u32           s_static_live_stash_bits = 0;
+
+void xrr_peer_stash_static_live_set(const u8* bits, u32 bit_count)
+{
+    // bit_count 0 (a save-load DETACH) still overwrites: the previous stash
+    // describes a world the host is discarding.
+    s_static_live_stash.assign(bits, bits + (bit_count + 7) / 8);
+    s_static_live_stash_bits = bit_count;
+    if (bit_count)
+        Msg("[xrRazom][idspace] static live set: %u bits stashed from LOAD_LEVEL — "
+            "swept at world-create", bit_count);
+}
+
+void xrr_peer_apply_static_live_set()
+{
+    if (!s_static_live_stash_bits) return;
+    xr_vector<u8> bits;
+    bits.swap(s_static_live_stash);
+    const u32 bit_count = s_static_live_stash_bits;
+    s_static_live_stash_bits = 0;
+
+    // ~985 releases each fire the Lua server_object_on_unregister chain inside
+    // the load screen — keep the cost visible.
+    CTimer t;
+    t.Start();
+    xrr_apply_static_live_set(bits.data(), bit_count, "world-create");
+    Msg("[xrRazom][idspace] static live set: world-create sweep took %u ms",
+        t.GetElapsed_ms());
+}
+
+void xrr_peer_drop_static_live_set()
+{
+    if (s_static_live_stash_bits)
+        Msg("[xrRazom][idspace] static live set: stash dropped unapplied");
+    s_static_live_stash.clear();
+    s_static_live_stash_bits = 0;
 }
 
 // Peer side: destroy the same-ID local copy of a host-released static. The

@@ -258,6 +258,24 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr::idspace::peer_stash_lease(lease_ids.data(), (u32)lease_ids.size());
     }
 
+    // Static live set. Always present like the lease (bit_count 0 on a DETACH).
+    // Stashed for the world-create sweep — copied out, the RPC buffer is
+    // transient. A malformed block is skipped, never a return: the level
+    // change itself must still proceed.
+    {
+        const u32 bit_count = rd.good() ? rd.r_u32() : 0;
+        // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
+        // tiny byte_count and defeat the length guard.
+        const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
+        if (rd.good() && static_cast<u64>(rd.end - rd.p) >= byte_count)
+        {
+            xrr_peer_stash_static_live_set(rd.p, bit_count);
+            rd.p += byte_count;
+        }
+        else if (bit_count)
+            Msg("![xrRazom][idspace] LOAD_LEVEL static live set: malformed block — skipped");
+    }
+
     Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
         (int)level_name.len, level_name.ptr, lvid, gvid,
         (int)faction.len, faction.ptr);
@@ -501,6 +519,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // world build — but the fixtures themselves land now, keeping
                 // every id-keyed sync coherent.
                 xrr::worldseed::peer_apply_stashed_seed();
+
+                // The static live set is the one stash NOT applied here: the
+                // world is live, so a sweep now would release ONLINE ghosts —
+                // the doomed-CObject window the world-create sweep exists to
+                // avoid. Drop it; the Phase-B catch-up sweeps this path.
+                xrr_peer_drop_static_live_set();
             }
             else if (!mgr->is_auto_rejoin_pending())
             {
@@ -538,6 +562,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // CLIENT_READY is suppressed, PLAYER_STATE frozen.
                 mgr->set_host_directed_level_change(false);
                 mgr->clear_pending_join();
+                // No world build follows — nothing would ever consume the
+                // static-live-set stash, and a stale one deletes world objects.
+                xrr_peer_drop_static_live_set();
                 Msg("! [xrRazom] LOAD_LEVEL | OnLoadLevel did NOT issue ChangeLevel — "
                     "transition gates rolled back (peer stays on %s)",
                     g_pGameLevel ? Level().name().c_str() : "<no level>");

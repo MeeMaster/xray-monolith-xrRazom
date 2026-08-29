@@ -1987,11 +1987,11 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_li
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
 
-    // is_ready gate: a mid-handshake peer has no STATIC_LIVE_SET yet, so the ghost
-    // statics it built locally still occupy the ids these contents name and every
-    // adopt refuses — tripping WORLD-BUILD DIVERGENT on an identical world.
-    // Skipping is free: the join bundle re-sends this snapshot, ordered after
-    // static_live_set on the same reliable stream.
+    // is_ready gate: a peer that has not booted yet has not swept its ghost
+    // statics (the world-create sweep needs LOAD_LEVEL's bitset + net_start2),
+    // so they still occupy the ids these contents name and every adopt refuses
+    // — tripping WORLD-BUILD DIVERGENT on an identical world. Skipping is free:
+    // the join bundle re-sends this snapshot after the sweep has run.
     u32 sent = 0, skipped = 0;
     for (const auto& p : pm->peers())
     {

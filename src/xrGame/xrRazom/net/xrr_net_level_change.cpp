@@ -10,6 +10,7 @@
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_destroyable_sync.h"
+#include "../sync/xrr_mirror_map.h"   // xrr_adopt_fallback_new_entry (world-entry reset)
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_world_items.h"
 #include "../sync/xrr_world_objects.h"
@@ -235,6 +236,24 @@ void xrr_inject_peer_gear()
     // last session's gear and the host's lease window shrank until the pool
     // starved.
     xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
+
+    // Ghost sweep — MUST stay inside this function, before the lease/seed/gear
+    // below (they adopt into the ids it frees) and before SLS_Default: the
+    // first online switch is the very next statement after this function
+    // returns (SLS_Default → game_sv_Single::sls_default → update_switch), and
+    // a sweep after it releases ONLINE ghosts, reopening the doomed-CObject
+    // window this seam exists to close. Positive session gate: this function
+    // also runs in SOLO, where a stale sweep would delete saveable world
+    // objects and the next autosave would persist the loss.
+    if (xrr_is_peer_session())
+    {
+        // Once per world entry, ahead of every adopt: close the previous
+        // entry's adopt-fallback tally and re-arm the divergence alarm.
+        // Unconditional — a DETACH-born world has no stash but is still a new
+        // entry.
+        xrr_adopt_fallback_new_entry();
+        xrr_peer_apply_static_live_set();
+    }
 
     // Reserve the LOAD_LEVEL-carried lease into THIS generator, before the gear
     // injection and before the first update. From here on every fresh mint
