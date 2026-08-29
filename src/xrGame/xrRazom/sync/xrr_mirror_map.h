@@ -25,8 +25,8 @@ void xrr_diag_note_released_id(u16 id, bool was_online);
 void xrr_diag_clear_released_ids();
 
 // Close the previous world entry's adopt-fallback tally and re-arm. Called once
-// per entry from the STATIC_LIVE_SET handler, ahead of the adopt-heavy join
-// sweeps; the alarm fires from inside xrr_adopt_host_id past its threshold.
+// per entry from xrr_inject_peer_gear (world-create, ahead of every adopt);
+// the alarm fires from inside xrr_adopt_host_id past its threshold.
 void xrr_adopt_fallback_new_entry();
 
 // Resolve a wire (host) id to the local CObject*, or nullptr. A direct net_Find:

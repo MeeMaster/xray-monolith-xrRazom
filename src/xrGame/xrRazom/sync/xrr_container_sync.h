@@ -47,10 +47,11 @@ void xrr_tick_container_refresh();
 // entry whose id is worn by a DIFFERENT section when it finally resolves is
 // dropped, not applied — the wait is fingerprinted (see the drain).
 // The 2 s default suits runtime spawns (the object materialises within a frame
-// or two). The world-create gear injection needs far more: it queues before the
-// level is built, and the drain only runs once the game is live — i.e. after the
-// whole load + precache. An expired entry is dropped silently, which would cost
-// the client-only fields (CEatableItem uses, the live GL round).
+// or two). Anything that can queue across a load or the join window needs far
+// more — the drain only runs once the game is live, and a join frame can stall
+// for seconds (world-create injection and reconcile_set both pass 120 s). An
+// expired entry is dropped with a Msg; it costs the client-only fields
+// (CEatableItem uses, the live GL round).
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1),
                           u32 deadline_ms = 2000);

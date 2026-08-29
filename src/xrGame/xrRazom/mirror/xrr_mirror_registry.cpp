@@ -107,6 +107,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     }
 
     xrr_invalidate_mirror_lean(client_id);
+    cancel_pending_arm(client_id);
 
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);

@@ -1,5 +1,6 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+#include "xrCore/_stl_extensions.h"   // xr_vector (static-live-set bitset)
 
 struct XrrReader;
 
@@ -30,9 +31,15 @@ void xrr_handle_static_released(XrrReader& rd);   // peer side
 
 // STATIC_LIVE_SET (Wave 2 Stage 0.5): join-time dead-statics reconciliation —
 // host live spawn-id bitset out, peer ghost-static release in. Defined in
-// xrr_alife_send.cpp next to the STATIC_RELEASED block.
+// xrr_alife_send.cpp next to the STATIC_RELEASED block. The primary sweep
+// rides LOAD_LEVEL (stash → world-create); the RPC is the Phase-B catch-up.
+u32  xrr_build_static_live_bitset(xr_vector<u8>& out_bits, u32& out_live);   // host; returns bit_count, 0 = degenerate
 void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid);
 void xrr_handle_static_live_set(XrrReader& rd);   // peer side
+void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site);  // peer sweep core
+void xrr_peer_stash_static_live_set(const u8* bits, u32 bit_count);   // LOAD_LEVEL read
+void xrr_peer_apply_static_live_set();   // world-create seam (xrr_inject_peer_gear)
+void xrr_peer_drop_static_live_set();    // session end + non-rebuild LOAD_LEVEL branches
 
 // ── Runtime handlers ────────────────────────────────────────────────────────
 void xrr_handle_peer_destroyable_hit(XrrReader& rd);

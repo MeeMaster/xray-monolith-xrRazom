@@ -6,6 +6,7 @@
 #include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
 #include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_destroyable_sync.h"  // xrr_build_static_live_bitset (LOAD_LEVEL block)
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -104,6 +105,23 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);
+
+    // Static live set: the dead-statics bitset, so the peer sweeps its ghost
+    // statics at world-create — before anything goes online and can leave a
+    // doomed CObject for the join adopts to collide with. Always present
+    // (bit_count 0 when skipped), keeping the bundle test "are there bytes left".
+    // Not on the DETACH — unlike the lease's generator reason, this one is world
+    // identity: the bitset describes the world the host is DISCARDING, and a
+    // sweep only releases, never resurrects. The SAVE_LOAD that follows carries
+    // the loaded world's own set.
+    {
+        xr_vector<u8> live_bits;
+        u32 live_count = 0, live_bit_count = 0;
+        if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
+            live_bit_count = xrr_build_static_live_bitset(live_bits, live_count);
+        w.w_u32(live_bit_count);
+        w.buf.insert(w.buf.end(), live_bits.begin(), live_bits.end());
+    }
 
     if (inv_count)
     {

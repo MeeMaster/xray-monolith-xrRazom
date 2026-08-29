@@ -13,8 +13,11 @@ class MirrorRegistry;
 // recycle under a waiting entry. What makes it sound here is `drop`: the host's
 // ENTITY_RELEASED / ENTITY_OFFLINE rides the same ordered reliable stream and
 // always precedes any re-mint of that id, and the teardown calls drop() — so no
-// entry can outlive the entity it was addressed to. A timeout is still the
-// backstop for an entity that simply never onlines.
+// entry can outlive the entity it was addressed to. Entries carry no deadline:
+// the host sends each set once, and at join framerates the mirror bulk
+// materialises seconds after the snapshots arrive, so any timer can expire a
+// loadout that is still deliverable. An entry waits until its mirror resolves
+// or a despawn edge / teardown invalidates it; one entry per owner, newest wins.
 class XrrNpcInventoryQueue
 {
 public:
@@ -24,7 +27,7 @@ public:
     // Called from the host-authoritative despawn edge; see the class comment.
     void drop(u16 id);
     void drain(const MirrorRegistry& mirrors);
-    void clear() { m_entries.clear(); m_settling.clear(); }
+    void clear();
     bool empty() const { return m_entries.empty(); }
 
     // True if an inventory snapshot for this NPC is still queued, OR was applied
@@ -43,7 +46,6 @@ private:
         u32                        money{ 0 };
         xr_string                  cfg;        // trade cfg path ("" = none sent)
         bool                       stock{ false };  // trade-stock semantics on apply
-        u32                        deadline_ms{ 0 };
     };
     xr_vector<Entry> m_entries;
     // entity id → settle deadline (Device.dwTimeGlobal ms); entries expire by

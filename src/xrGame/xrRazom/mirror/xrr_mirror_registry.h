@@ -47,12 +47,12 @@ struct PendingSlotActivate {
 // only *queues* the spawn, so neither the registry entry (added in
 // drain_pending_mirror_spawns) nor the CObject (online in the setup pass) exists
 // for several ticks. Changes dispatched in that window are held here until both
-// are ready. Latest wins.
+// are ready. Latest wins. No deadline: the change is sent once; the entry is
+// dropped by cancel_pending_arm on the offline/release edges instead.
 struct PendingWeaponChange {
     u16       id{ 0 };
     u8        slot{ 0 };
     xr_string section;
-    u32       deadline_ms{ 0 };
 };
 
 struct PendingTorchSwitch {
@@ -84,6 +84,14 @@ struct PendingMirrorSpawn {
     u8        npc_flags{ 1 };       // initial XrrNpcFlag byte (see xrr_npc_lock.h)
 };
 
+// No deadline: the entry waits on net_Find for as long as it takes (a join
+// frame can stall for seconds). Bounded instead by invalidation — both despawn
+// edges call drop_pending_setup, begin_level_teardown bulk-clears, and
+// push_mirror_setup keeps one entry per client_id (newest wins).
+// This queue is part of has_pending_spawns(), i.e. the join load-hold
+// predicate: a waiting entry keeps the load screen up. Deliberate — the only
+// writer is the in-process spawn pipeline (switch_online precedes every push),
+// and holding beats handing the player a half-spawned world.
 struct PendingMirrorSetup {
     u16       client_id{ 0 };
     u8        weap_slot{ 0 };
@@ -96,7 +104,6 @@ struct PendingMirrorSetup {
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };
     u8        alive{ 1 };           // 0 = corpse-on-join: ragdoll the mirror after setup
-    u32       deadline_ms{ 0 };
     u64       netid{ 0 };           // player dummy netid (planner_state 254 only)
 };
 

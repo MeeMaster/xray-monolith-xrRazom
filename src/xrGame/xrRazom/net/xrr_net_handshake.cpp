@@ -13,10 +13,10 @@
 
 // Protocol version. Bump on any wire-format change so a stale peer install
 // refuses the handshake cleanly instead of mis-parsing.
-static constexpr u8 XRR_PROTOCOL_VERSION = 88;   // 88: EMISSION carries the schedule
-                                                 // (delta + the last_*_time anchor)
-                                                 // so a peer counts down to the next
-                                                 // emission on the host's numbers
+static constexpr u8 XRR_PROTOCOL_VERSION = 89;   // 89: LOAD_LEVEL carries the static
+                                                 // live set, so the peer sweeps its
+                                                 // ghost statics at world-create,
+                                                 // before anything goes online
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag

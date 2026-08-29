@@ -514,7 +514,13 @@ void xrr_tick_pending_item_props()
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
+        // A destroy-flagged occupant is a doomed leftover awaiting removal (an
+        // online release frees the id but the CObject lingers through join
+        // stalls), not the wearer of this id — treat it as absent and keep
+        // waiting for the real object.
         CObject* obj = Level().Objects.net_Find(read->item_id);
+        if (obj && obj->getDestroy())
+            obj = nullptr;
         if (!obj)
         {
             if (now <= read->deadline)
@@ -522,6 +528,10 @@ void xrr_tick_pending_item_props()
                 if (write != read) *write = std::move(*read);
                 ++write;
             }
+            else
+                Msg("![xrRazom] pending item props EXPIRED: id=%u sec=%s cont=%u — "
+                    "object never came online, client-only fields lost",
+                    read->item_id, read->snap.section.c_str(), read->container_id);
             continue;
         }
 
@@ -1055,6 +1065,13 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     // Surplus host items: spawn, adopting the host id so the mirror
     // shares identity from birth. A failed probe keeps the fresh mint,
     // identity-less: lootable, but a take of it is refused rather than guessed.
+    //
+    // Deferred-props deadline: join-window frames stall for seconds, so the 2 s
+    // default expires before the objects exist. It can't go entirely either — a
+    // pending entry counts as "present" in later reconciles of its container
+    // (the pending_ids merge above), so a deadline-less dead entry would
+    // suppress that item's respawn forever.
+    constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->section.empty()) continue;                    // consumed by pass 2
@@ -1082,7 +1099,8 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         if (adopt != u16(-1) && se->ID != adopt)
             Msg("![xrRazom] reconcile_set: adopt %u granted but spawn took %u (sec=%s into=%u)",
                 adopt, static_cast<u32>(se->ID), s->section.c_str(), local_id);
-        xrr_defer_item_props(se->ID, std::move(*s), local_id);
+        xrr_defer_item_props(se->ID, std::move(*s), local_id,
+                             RECONCILE_ITEM_PROPS_DEADLINE_MS);
     }
 
     // Surplus in-scope peer items — release. Never release a pending id: its
@@ -1975,11 +1993,11 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_li
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
 
-    // is_ready gate: a mid-handshake peer has no STATIC_LIVE_SET yet, so the ghost
-    // statics it built locally still occupy the ids these contents name and every
-    // adopt refuses — tripping WORLD-BUILD DIVERGENT on an identical world.
-    // Skipping is free: the join bundle re-sends this snapshot, ordered after
-    // static_live_set on the same reliable stream.
+    // is_ready gate: a peer that has not booted yet has not swept its ghost
+    // statics (the world-create sweep needs LOAD_LEVEL's bitset + net_start2),
+    // so they still occupy the ids these contents name and every adopt refuses
+    // — tripping WORLD-BUILD DIVERGENT on an identical world. Skipping is free:
+    // the join bundle re-sends this snapshot after the sweep has run.
     u32 sent = 0, skipped = 0;
     for (const auto& p : pm->peers())
     {

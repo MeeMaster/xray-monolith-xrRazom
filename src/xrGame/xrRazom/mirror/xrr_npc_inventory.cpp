@@ -9,8 +9,6 @@
 #include "InventoryOwner.h"
 #include <algorithm>
 
-static constexpr u32 INVENTORY_QUEUE_TIMEOUT_MS = 5000;
-
 // Post-apply settle window (Wave 6 stage 3): how long an applied snapshot still
 // counts as "pending" while its spawned items come online. Same value and
 // rationale as the avatar side's GEAR_INFLIGHT_MS (xrr_possession.cpp), and
@@ -22,13 +20,19 @@ void XrrNpcInventoryQueue::queue(u32 host_id,
                                  xr_vector<XrrItemSnapshot> items,
                                  u32 money, xr_string cfg, bool stock)
 {
+    // One pending set per owner: a newer full list from the host supersedes an
+    // older one still waiting for its mirror.
+    m_entries.erase(
+        std::remove_if(m_entries.begin(), m_entries.end(),
+            [host_id](const Entry& e) { return e.host_id == host_id; }),
+        m_entries.end());
+
     Entry e;
-    e.host_id     = host_id;
-    e.items       = std::move(items);
-    e.money       = money;
-    e.cfg         = std::move(cfg);
-    e.stock       = stock;
-    e.deadline_ms = Device.dwTimeGlobal + INVENTORY_QUEUE_TIMEOUT_MS;
+    e.host_id = host_id;
+    e.items   = std::move(items);
+    e.money   = money;
+    e.cfg     = std::move(cfg);
+    e.stock   = stock;
     m_entries.push_back(std::move(e));
 }
 
@@ -38,6 +42,17 @@ bool XrrNpcInventoryQueue::has_pending(u16 id) const
         if (e.host_id == id) return true;
     auto it = m_settling.find(id);
     return it != m_settling.end() && Device.dwTimeGlobal < it->second;
+}
+
+void XrrNpcInventoryQueue::clear()
+{
+    // Undelivered sets are NPCs whose mirror never resolved — the one loss
+    // class left now that entries wait instead of expiring.
+    if (!m_entries.empty())
+        Msg("![xrRazom][Client] npc inventory queue: %u sets undelivered at teardown",
+            static_cast<u32>(m_entries.size()));
+    m_entries.clear();
+    m_settling.clear();
 }
 
 void XrrNpcInventoryQueue::drop(u16 id)
@@ -92,14 +107,6 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
             // waits for them instead of minting a duplicate (see the header).
             m_settling[local_id] = Device.dwTimeGlobal + SETTLE_MS;
             ++applied;
-            it = m_entries.erase(it);
-            continue;
-        }
-
-        if (Device.dwTimeGlobal >= it->deadline_ms)
-        {
-            Msg("![xrRazom][Client] inventory queue timeout: id=%u (mirror never came online)",
-                it->host_id);
             it = m_entries.erase(it);
             continue;
         }
