@@ -310,12 +310,49 @@ namespace
 
     // Entries whose id is still held by peer-local content the host does not
     // have. That content is a ghost by definition, and the id-space sweep frees
-    // it — but the sweep runs seconds AFTER world-create, so the seed's first
-    // pass sees the id occupied and must not overwrite it. Re-probed from tick()
-    // until the id frees. Reordering the seed behind the sweep is not an option:
-    // it has to precede the world scripts that read treasure caches.
+    // it — on a fresh join the sweep now runs ahead of the seed at the same
+    // world-create seam, but the save-load-rejoin path drops the LOAD_LEVEL
+    // bitset and its ids stay occupied until the Phase-B catch-up sweep, so the
+    // seed's first pass must not overwrite them. Re-probed from tick() until
+    // the id frees. Reordering the seed behind that sweep is not an option: it
+    // has to precede the world scripts that read treasure caches.
     struct PendingRetry { xr_vector<u8> bytes; u32 first_frame; bool bring_online; };
     xr_vector<PendingRetry> s_pending_retries;
+
+    // Light-owning fixtures pinned can_switch_online(false) until the settle
+    // drain: an engine light whose CObject is born before settled runtime stays
+    // dark for the session, immune to turn_off/turn_on. ONLY those classes —
+    // other renderables are fine born there, and holding the whole seed costs
+    // seconds of furniture pop-in plus an online spike after entry. The settle
+    // counter gates BOTH ends, not dwPrecacheFrame: PreCache is armed only
+    // after the world build returns. Section fingerprint: id pools recycle.
+    struct HeldOnline { u16 id; shared_str section; };
+    xr_vector<HeldOnline> s_online_held;
+    u32 s_postload_frames = 0;
+    constexpr u32 XRR_SEED_SETTLE_FRAMES = 120;  // ~2 s past precache, world-items cadence
+
+    void restore_held_online(const char* reason)
+    {
+        if (s_online_held.empty()) return;
+
+        u32 restored = 0;
+        const CALifeSimulator* alife = ai().get_alife();
+        if (alife)
+        {
+            for (const HeldOnline& h : s_online_held)
+            {
+                CSE_ALifeDynamicObject* se = alife->objects().object(h.id, true);
+                if (se && se->s_name == h.section)
+                {
+                    se->can_switch_online(true);
+                    ++restored;
+                }
+            }
+        }
+        Msg("[xrRazom][worldseed] online hold released (%s): %u of %u fixtures",
+            reason, restored, u32(s_online_held.size()));
+        s_online_held.clear();
+    }
 
     // Generous: the observed sweep lag is ~8 s, and the only cost of waiting is
     // one queue slot. Past this the id is genuinely someone else's.
@@ -505,6 +542,19 @@ namespace
             alife->register_object(dyn, true);
             dyn->m_bALifeControl = true;
 
+            // See HeldOnline. Any apply path can land before settled runtime —
+            // a delta arrives once the world exists, which is before it finished
+            // loading.
+            const bool held = s_postload_frames <= XRR_SEED_SETTLE_FRAMES
+                           && (smart_cast<CSE_ALifeObjectHangingLamp*>(dyn) != nullptr ||
+                               smart_cast<CSE_ALifeObjectProjector*>(dyn) != nullptr)
+                           && dyn->can_switch_online();
+            if (held)
+            {
+                dyn->can_switch_online(false);
+                s_online_held.push_back({ static_cast<u16>(dyn->ID), dyn->s_name });
+            }
+
             // Blob after registration: se_save_var resolves alife_object(id).
             store_seed_blob(id, std::move(blob), defer_blobs, st);
 
@@ -512,7 +562,7 @@ namespace
             // proximity, and a load-time spawn never registers with the renderer
             // (see engine notes) — mid-session neither applies, and the placer
             // may be standing next to it.
-            if (bring_online && !dyn->m_bOnline)
+            if (bring_online && !held && !dyn->m_bOnline)
                 alife->add_online(dyn, true);
 
             ++st.applied;
@@ -534,6 +584,13 @@ void xrr::worldseed::peer_stash_chunk(XrrReader& rd)
             Msg("[xrRazom][worldseed] stash: dropping %u stale entries (new burst)", s_stash_count);
         s_stash_bytes.clear();
         s_stash_count = 0;
+        // Restore, not drop: the pinned SEs belong to the world being replaced,
+        // but teardown order is not guaranteed and a fixture left pinned in a
+        // surviving world would never online again.
+        restore_held_online("new burst");
+        // A new burst precedes the world build it feeds; a counter left settled
+        // by the previous world would skip the pin for the whole next build.
+        s_postload_frames = 0;
         return;
     }
     if (count == XRR_SEED_DELTA)
@@ -622,6 +679,8 @@ void xrr::worldseed::peer_drop_stashed_seed()
         Msg("[xrRazom][sestore] stash: dropping %u pending mutations (session end)",
             u32(s_pending_mutations.size()));
     s_pending_mutations.clear();
+
+    restore_held_online("session end");
 }
 
 // ── Peer-side apply ────────────────────────────────────────────────────────
@@ -906,6 +965,13 @@ void xrr::worldseed::tick()
     drain_pending_retries();
     flush_pending_blobs();
     drain_pending_mutations();
+
+    if (g_pGameLevel && Device.dwPrecacheFrame == 0)
+        ++s_postload_frames;
+    else
+        s_postload_frames = 0;
+    if (s_postload_frames > XRR_SEED_SETTLE_FRAMES)
+        restore_held_online("postload settle");
 
     flush_se_mutations();
 }
