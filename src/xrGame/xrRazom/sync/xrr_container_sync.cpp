@@ -514,7 +514,13 @@ void xrr_tick_pending_item_props()
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
+        // A destroy-flagged occupant is a doomed leftover awaiting removal (an
+        // online release frees the id but the CObject lingers through join
+        // stalls), not the wearer of this id — treat it as absent and keep
+        // waiting for the real object.
         CObject* obj = Level().Objects.net_Find(read->item_id);
+        if (obj && obj->getDestroy())
+            obj = nullptr;
         if (!obj)
         {
             if (now <= read->deadline)
