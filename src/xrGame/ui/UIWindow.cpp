@@ -563,6 +563,16 @@ void CUIWindow::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 	}
 }
 
+// The capture chain holds one link per level, so the leaf is the control that
+// actually has focus.
+CUIWindow* CUIWindow::GetKeyboardFocus()
+{
+	CUIWindow* w = m_pKeyboardCapturer;
+	while (w && w->m_pKeyboardCapturer)
+		w = w->m_pKeyboardCapturer;
+	return w;
+}
+
 CUIWindow* CUIWindow::GetCurrentMouseHandler()
 {
 	return GetTop()->GetChildMouseHandler();
