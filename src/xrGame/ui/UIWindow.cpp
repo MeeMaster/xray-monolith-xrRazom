@@ -255,6 +255,14 @@ void CUIWindow::DetachChild(CUIWindow* pChild)
 	if (m_pMouseCapturer == pChild)
 		SetCapture(pChild, false);
 
+	// Keyboard capture propagates up the whole ancestor chain, so a captured
+	// child leaving the tree leaves every ancestor pointing at it. Nothing else
+	// drops it: a click a button consumes as a mouse action never reaches
+	// CUICustomEdit::OnKeyboardAction, where a click outside the box would have
+	// committed and released.
+	if (m_pKeyboardCapturer == pChild)
+		SetKeyboardCapture(pChild, false);
+
 	//.	SafeRemoveChild			(pChild);
 	WINDOW_LIST_it it = std::find(m_ChildWndList.begin(), m_ChildWndList.end(), pChild);
 	R_ASSERT(it!=m_ChildWndList.end());
