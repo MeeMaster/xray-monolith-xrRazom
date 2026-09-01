@@ -346,6 +346,26 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
+-- Host executor for a peer's box open: fire the mod-facing callback so loot
+-- generators run here, where alife spawns work. who = the peer's avatar (nil
+-- ok) — opener-local listeners self-gate on who:id() == AC_ID. Listener FX
+-- fire synchronously, so the sound mute brackets just the call; a direct
+-- give_game_news (engine method, unwrappable) stays visible on the host.
+function xrr_host_dispatch_box_open(box_id, avatar_id)
+    local box = level.object_by_id(box_id)
+    if not box or not IsInvbox(box) then return end
+    local avatar = avatar_id and avatar_id ~= 0 and level.object_by_id(avatar_id) or nil
+
+    local orig_sound = xr_sound.set_sound_play
+    xr_sound.set_sound_play = function() end
+    local ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
+    xr_sound.set_sound_play = orig_sound
+    if not ok then
+        printf("![xrRazom] host_box_open: dispatch failed for box %s: %s",
+            tostring(box_id), tostring(err))
+    end
+end
+
 -- Host: true if this box is a treasure that has/had content. Sources the
 -- CONTAINER_CONTENTS is_treasure bit.
 function xrr_is_treasure_box(box_id)
@@ -681,6 +701,7 @@ _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
+_G.xrr_host_dispatch_box_open = xrr_host_dispatch_box_open
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg

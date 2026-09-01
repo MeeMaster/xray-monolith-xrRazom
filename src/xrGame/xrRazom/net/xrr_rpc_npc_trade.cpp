@@ -75,12 +75,11 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         return;
     }
 
-    // Box (kind==0): treasure is normally pre-generated when the box comes online
-    // (eager box loot). Call xrr_ensure_box_loot anyway as an idempotent fallback
-    // (no-op once generated). The treasure wire bit itself is derived inside
-    // xrr_send_container_snapshot; here caches-state only picks the send mode:
-    // content treasures use a poll-send so a just-generated stash is never
-    // serialized empty; empty boxes send immediately.
+    // Box (kind==0): dispatch the box-open callback host-side, `who` = the
+    // peer's avatar — loot generators run where alife spawns work, opener-local
+    // listeners self-gate on who == actor, and treasure_manager's listener
+    // covers the old direct xrr_ensure_box_loot call. Content treasures poll
+    // so a just-generated stash is never serialized empty.
     auto call_box_predicate = [&](const char* fn_name) -> bool
     {
         bool result = false;
@@ -104,7 +103,12 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         return result;
     };
 
-    call_box_predicate("xrr_ensure_box_loot");                        // idempotent fallback
+    XrrPlayerManager* pm = mgr->get_player_manager();
+    const u64 sender_netid = pm ? pm->netid_by_conn(sender) : 0;
+    lua_pushnumber(L, id);
+    lua_pushnumber(L, sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0);
+    xrr_lua_call_safe(L, "xrr_host_dispatch_box_open", 2);
+
     const bool is_treasure = call_box_predicate("xrr_is_treasure_box");
     xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
                                    /*kind=*/0, /*poll=*/is_treasure);
