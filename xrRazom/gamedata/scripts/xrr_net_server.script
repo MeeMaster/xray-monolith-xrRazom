@@ -346,23 +346,38 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
+-- True only inside xrr_host_dispatch_box_open. Mod patches read it to suppress
+-- listener feedback that targets the local actor — the opener is a peer, so any
+-- "you found X" the listener emits would land on the wrong player.
+local _dispatching_box_open = false
+function xrr_host_box_open_for_peer()
+    return _dispatching_box_open
+end
+
 -- Host executor for a peer's box open: fire the mod-facing callback so loot
--- generators run here, where alife spawns work. who = the peer's avatar (nil
--- ok) — opener-local listeners self-gate on who:id() == AC_ID. Listener FX
--- fire synchronously, so the sound mute brackets just the call; a direct
--- give_game_news (engine method, unwrappable) stays visible on the host.
+-- generators run here, where alife spawns work. Most listeners take only the
+-- box and ignore `who`, so they act on host-global state for a peer — IsInvbox,
+-- the sound mute and the flag above are the whole containment.
+-- Treasure loot is generated directly rather than through treasure_manager's
+-- own listener: SendScriptCallback runs the chain unprotected, so one throwing
+-- third-party listener would drop every listener behind it and the peer would
+-- open a rare stash to find it empty.
 function xrr_host_dispatch_box_open(box_id, avatar_id)
     local box = level.object_by_id(box_id)
     if not box or not IsInvbox(box) then return end
     local avatar = avatar_id and avatar_id ~= 0 and level.object_by_id(avatar_id) or nil
 
+    xrr_ensure_box_loot(box_id)
+
     local orig_sound = xr_sound.set_sound_play
     xr_sound.set_sound_play = function() end
+    _dispatching_box_open = true
     local ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
+    _dispatching_box_open = false
     xr_sound.set_sound_play = orig_sound
     if not ok then
-        printf("![xrRazom] host_box_open: dispatch failed for box %s: %s",
-            tostring(box_id), tostring(err))
+        printe("![xrRazom] host_box_open: box %s — a listener threw, the rest of the "
+            .. "chain did not run: %s", tostring(box_id), tostring(err))
     end
 end
 
@@ -701,8 +716,9 @@ _G.OnEntityDespawnRequest   = OnEntityDespawnRequest
 _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
-_G.xrr_host_dispatch_box_open = xrr_host_dispatch_box_open
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
+_G.xrr_host_dispatch_box_open  = xrr_host_dispatch_box_open
+_G.xrr_host_box_open_for_peer  = xrr_host_box_open_for_peer
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest

@@ -60,6 +60,12 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0)
 // caller bakes its fields, and the fact must carry the settled state.
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
+// True while the creation seam above holds an un-drained entry for this parent,
+// i.e. something spawned into it this frame. CSE-accurate the instant
+// alife():create returns, long before the item's CObject reaches the holder —
+// which is what a caller deciding "did loot just appear here?" needs.
+bool xrr_creation_pending_for_parent(u16 parent_id);
+
 // Host-side alife-release seam (stage 5c): an item was released through
 // alife():release / alife_release rather than GE_DESTROY, so the destroy hook
 // never sees it. Broadcasts ITEM_REMOVE(DESTROY) when it died inside a holder

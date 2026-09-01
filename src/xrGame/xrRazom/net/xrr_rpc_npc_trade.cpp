@@ -10,13 +10,28 @@
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_pda_sync.h"
+#include "../sync/xrr_world_items.h"
 #include "Level.h"
+#include "ai_space.h"
+#include "script_engine.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "entity_alive.h"
 #include "../player/xrr_player_manager.h"
 
 // ── Container sync handlers ──────────────────────────────────────────────────
+
+// The avatar of the peer whose intent this is. A trade or container move is a
+// possession change, so the host needs somewhere to move its entity to. u16(-1)
+// when the peer's avatar has not materialised yet: the intent is still
+// honoured, it just degrades to destroy / spawn.
+static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
+{
+    if (!mgr || !mgr->is_host()) return u16(-1);
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
+    return hid ? static_cast<u16>(hid) : u16(-1);
+}
 
 // CONTAINER_OPEN — "I am opening this container, send me its contents". One
 // message, three prep arms: box loot generation, corpse loot generation,
@@ -75,43 +90,31 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         return;
     }
 
-    // Box (kind==0): dispatch the box-open callback host-side, `who` = the
-    // peer's avatar — loot generators run where alife spawns work, opener-local
-    // listeners self-gate on who == actor, and treasure_manager's listener
-    // covers the old direct xrr_ensure_box_loot call. Content treasures poll
-    // so a just-generated stash is never serialized empty.
-    auto call_box_predicate = [&](const char* fn_name) -> bool
-    {
-        bool result = false;
-        lua_getglobal(L, fn_name);
-        if (lua_isfunction(L, -1))
-        {
-            lua_pushnumber(L, id);
-            if (lua_pcall(L, 1, 1, 0) == 0)
-            {
-                result = lua_toboolean(L, -1) != 0;
-                lua_pop(L, 1);
-            }
-            else
-            {
-                Msg("[xrRazom] Lua error in %s: %s", fn_name, lua_tostring(L, -1));
-                lua_pop(L, 1);
-            }
-        }
-        else
-            lua_pop(L, 1);
-        return result;
-    };
-
-    XrrPlayerManager* pm = mgr->get_player_manager();
-    const u64 sender_netid = pm ? pm->netid_by_conn(sender) : 0;
+    // Box (kind==0): run the box-open callback host-side, `who` = the peer's
+    // avatar (0 = not materialised yet), so mod loot generators execute where
+    // alife spawns work. Third-party listeners on that callback are free to
+    // spawn into any box, not just treasures, and they mutate host-global state
+    // — xrr_host_dispatch_box_open owns the containment.
+    const u16 avatar = sender_avatar_id(mgr, sender);
     lua_pushnumber(L, id);
-    lua_pushnumber(L, sender_netid ? mgr->player_dummy_host_id(sender_netid) : 0);
-    xrr_lua_call_safe(L, "xrr_host_dispatch_box_open", 2);
+    lua_pushnumber(L, avatar == u16(-1) ? 0 : avatar);
+    if (!xrr_lua_call_safe(L, "xrr_host_dispatch_box_open", 2))
+        Msg("![xrRazom] container_open: xrr_host_dispatch_box_open missing — box "
+            "%u serves whatever is already inside it", id);
 
-    const bool is_treasure = call_box_predicate("xrr_is_treasure_box");
+    // A generator that just fired left its item on the CSE but not in the box's
+    // live m_items, which is what the snapshot enumerates — poll so the peer is
+    // never handed a set that omits it and then reconciles the creation fact
+    // back out. is_treasure stays an independent trigger: the eager online-time
+    // pass can still be materialising loot queued frames before this request.
+    bool is_treasure = false;
+    luabind::functor<bool> is_treasure_fn;
+    if (ai().script_engine().functor("xrr_is_treasure_box", is_treasure_fn))
+        is_treasure = is_treasure_fn(id);
+
+    const bool loot_just_spawned = xrr_creation_pending_for_parent(id);
     xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
-                                   /*kind=*/0, /*poll=*/is_treasure);
+                                   /*kind=*/0, /*poll=*/is_treasure || loot_just_spawned);
 }
 
 // Container intent ops (op consumed by the ITEM_INTENT dispatcher in
@@ -604,19 +607,6 @@ static void handle_npc_unlock(lua_State* /*L*/, XrrReader& rd, HSteamNetConnecti
 }
 
 // ── Trader sync handlers ─────────────────────────────────────────────────────
-
-// The avatar of the peer whose trade intent this is. A trade is a possession
-// change now, so the host needs somewhere to move its entity to — same resolve
-// xrr_handle_container_intent does for a container take. u16(-1) when the
-// peer's avatar has not materialised yet: the intent is still honoured, it
-// just degrades to destroy / spawn.
-static u16 sender_avatar_id(XrrNetManager* mgr, HSteamNetConnection sender)
-{
-    if (!mgr || !mgr->is_host()) return u16(-1);
-    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
-    const u32 hid   = netid ? mgr->player_dummy_host_id(netid) : 0;
-    return hid ? static_cast<u16>(hid) : u16(-1);
-}
 
 // Trader intent ops BUY / SELL (op consumed by the ITEM_INTENT dispatcher) —
 // the former TRADER_BUY / TRADER_SELL, payloads unchanged after the op byte.

@@ -1027,6 +1027,16 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
     s_pending_creations.push_back({ item_id, parent_id, Device.dwFrame });
 }
 
+bool xrr_creation_pending_for_parent(u16 parent_id)
+{
+    // This frame only: an entry parked waiting for an offline parent can sit in
+    // the queue for XRR_CREATION_PARENT_WAIT_FRAMES, and that is old news, not
+    // "loot just appeared".
+    for (const auto& c : s_pending_creations)
+        if (c.parent_id == parent_id && c.frame == Device.dwFrame) return true;
+    return false;
+}
+
 static void log_creation_drop(const PendingCreation& c, CSE_Abstract* se, const char* why)
 {
     if (s_create_drop_lines >= XRR_CREATE_MAX_DROP_LINES) return;
