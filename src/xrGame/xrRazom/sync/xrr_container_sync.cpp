@@ -343,21 +343,39 @@ struct DeferredBoxSend
     HSteamNetConnection conn;
     u16                 box_id;
     u32                 deadline;
+    u32                 earliest;    // a poll send never fires before this (the fixed-delay floor)
+    u32                 min_items;   // poll readiness: m_items reached at least this count
     u8                  kind;
     bool                solicited;
-    bool                poll;        // send as soon as box->m_items is non-empty (or at deadline)
+    bool                poll;
 };
 
 static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 static xr_set<u16>                s_pending_box_loot;   // boxes queued for eager loot gen
 
-void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll)
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll,
+                                    u32 pending_new)
 {
     // Treasure boxes poll until their freshly-generated loot materializes (capped
     // by BOX_POLL_DEADLINE_MS); corpses / empty boxes use the short fixed delay.
-    const u32 delay = poll ? BOX_POLL_DEADLINE_MS
-                           : ((kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS);
-    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, solicited, poll});
+    // A poll send also respects the fixed delay as a floor: listeners that defer
+    // their box work by a frame (CreateTimeEvent) land inside that window.
+    const u32 fixed = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
+    const u32 delay = poll ? BOX_POLL_DEADLINE_MS : fixed;
+
+    // "Non-empty" only means "generated" for a box that started empty. When
+    // pending_new items were just created into an already-stocked box, the poll
+    // must wait for the count to grow past the pre-creation baseline, or the
+    // snapshot ships exactly the set that omits them.
+    u32 min_items = 1;
+    if (poll && pending_new && g_pGameLevel)
+    {
+        CObject* obj = Level().Objects.net_Find(box_id);
+        if (CInventoryBox* box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr)
+            min_items = static_cast<u32>(box->m_items.size()) + pending_new;
+    }
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay,
+                                    Device.dwTimeGlobal + fixed, min_items, kind, solicited, poll});
 }
 
 void xrr_tick_deferred_box_send()
@@ -368,11 +386,11 @@ void xrr_tick_deferred_box_send()
     for (auto it = s_deferred_box_sends.begin(); it != s_deferred_box_sends.end(); )
     {
         bool ready = now >= it->deadline;
-        if (!ready && it->poll && g_pGameLevel)
+        if (!ready && it->poll && now >= it->earliest && g_pGameLevel)
         {
             CObject* obj = Level().Objects.net_Find(it->box_id);
             CInventoryBox* box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr;
-            if (box && !box->m_items.empty())
+            if (box && static_cast<u32>(box->m_items.size()) >= it->min_items)
                 ready = true;
         }
         if (ready)
@@ -408,9 +426,8 @@ void xrr_tick_pending_box_loot()
     auto it   = s_pending_box_loot.begin();
     while (it != s_pending_box_loot.end() && done < EAGER_BOX_LOOT_PER_TICK)
     {
-        luabind::functor<bool> fn;
-        if (ai().script_engine().functor("xrr_ensure_box_loot", fn))
-            fn(*it);   // spawns if a content treasure; idempotent (no-op) otherwise
+        // spawns if a content treasure; idempotent (no-op) otherwise
+        xrr_lua_call_bool(ai().script_engine().lua(), "xrr_ensure_box_loot", *it);
         it = s_pending_box_loot.erase(it);
         ++done;
     }
@@ -1838,10 +1855,8 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         }
         // Derived here, not caller-passed, so every send path carries it — a
         // sweep that drops the bit loses the peer's "Stash found" on the host.
-        luabind::functor<bool> fn;
-        if (ai().script_engine().functor("xrr_is_treasure_box", fn))
-            if (fn(id))
-                flags |= XRR_SNAP_TREASURE;
+        if (xrr_lua_call_bool(ai().script_engine().lua(), "xrr_is_treasure_box", id))
+            flags |= XRR_SNAP_TREASURE;
     }
     else
     {

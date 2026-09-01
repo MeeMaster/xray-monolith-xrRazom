@@ -287,9 +287,12 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd);
 // box->m_items. Schedule a delayed send so the peer gets the real contents.
 // poll=true: send as soon as box->m_items is non-empty (or at a hard deadline) —
 // used for treasure boxes so a freshly-generated stash is never serialized empty.
+// pending_new: creations made into the box this frame; a poll then waits for
+// m_items to grow past its pre-creation size, not merely for non-emptiness.
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id,
                                     bool solicited = false,
-                                    u8 kind = 0, bool poll = false);
+                                    u8 kind = 0, bool poll = false,
+                                    u32 pending_new = 0);
 void xrr_tick_deferred_box_send();
 
 // ── Eager box loot (host-side) ──────────────────────────────────────────────

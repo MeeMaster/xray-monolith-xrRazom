@@ -12,8 +12,6 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_world_items.h"
 #include "Level.h"
-#include "ai_space.h"
-#include "script_engine.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "entity_alive.h"
@@ -102,19 +100,17 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         Msg("![xrRazom] container_open: xrr_host_dispatch_box_open missing — box "
             "%u serves whatever is already inside it", id);
 
-    // A generator that just fired left its item on the CSE but not in the box's
-    // live m_items, which is what the snapshot enumerates — poll so the peer is
-    // never handed a set that omits it and then reconciles the creation fact
-    // back out. is_treasure stays an independent trigger: the eager online-time
-    // pass can still be materialising loot queued frames before this request.
-    bool is_treasure = false;
-    luabind::functor<bool> is_treasure_fn;
-    if (ai().script_engine().functor("xrr_is_treasure_box", is_treasure_fn))
-        is_treasure = is_treasure_fn(id);
-
-    const bool loot_just_spawned = xrr_creation_pending_for_parent(id);
+    // A generator that just fired left its items on the CSE but not in the box's
+    // live m_items, which is what the snapshot enumerates — poll until the count
+    // grows past the pre-creation baseline so the peer is never handed a set
+    // that omits them. is_treasure stays an independent trigger: the eager
+    // online-time pass can still be materialising loot queued frames before
+    // this request.
+    const bool is_treasure = xrr_lua_call_bool(L, "xrr_is_treasure_box", id);
+    const u32  pending_new = xrr_creations_pending_for_parent(id);
     xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
-                                   /*kind=*/0, /*poll=*/is_treasure || loot_just_spawned);
+                                   /*kind=*/0, /*poll=*/is_treasure || pending_new > 0,
+                                   pending_new);
 }
 
 // Container intent ops (op consumed by the ITEM_INTENT dispatcher in

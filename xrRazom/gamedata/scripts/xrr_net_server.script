@@ -361,18 +361,22 @@ end
 -- Treasure loot is generated directly rather than through treasure_manager's
 -- own listener: SendScriptCallback runs the chain unprotected, so one throwing
 -- third-party listener would drop every listener behind it and the peer would
--- open a rare stash to find it empty.
+-- open a rare stash to find it empty. The pre-spawn gets its own pcall for the
+-- same reason — a throw in it must not cost the peer the whole listener chain.
 function xrr_host_dispatch_box_open(box_id, avatar_id)
     local box = level.object_by_id(box_id)
     if not box or not IsInvbox(box) then return end
     local avatar = avatar_id and avatar_id ~= 0 and level.object_by_id(avatar_id) or nil
 
-    xrr_ensure_box_loot(box_id)
-
     local orig_sound = xr_sound.set_sound_play
     xr_sound.set_sound_play = function() end
     _dispatching_box_open = true
-    local ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
+    local ok, err = pcall(xrr_ensure_box_loot, box_id)
+    if not ok then
+        printe("![xrRazom] host_box_open: box %s — treasure pre-spawn threw: %s",
+            tostring(box_id), tostring(err))
+    end
+    ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
     _dispatching_box_open = false
     xr_sound.set_sound_play = orig_sound
     if not ok then

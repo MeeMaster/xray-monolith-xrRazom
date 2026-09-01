@@ -50,6 +50,18 @@ function on_game_start()
         return orig_try_spawn(box)
     end
 
+    -- try_spawn calls try_spawn_mag through the module table, so this wrap
+    -- covers the host-side dispatch too. The mag roll keys on db.actor's
+    -- equipped weapons — the host's loadout — which is the wrong player for a
+    -- peer's box open; skipping it beats handing the peer host-keyed mags.
+    local orig_try_spawn_mag = smr_loot.try_spawn_mag
+    if type(orig_try_spawn_mag) == "function" then
+        smr_loot.try_spawn_mag = function(box)
+            if xrr_host_box_open_for_peer and xrr_host_box_open_for_peer() then return end
+            return orig_try_spawn_mag(box)
+        end
+    end
+
     -- send_message drives pda_message, whose give_game_news lands on whoever is
     -- db.actor. During a peer's box open that is the host, who opened nothing.
     local orig_get_config = smr_loot_mcm and smr_loot_mcm.get_config
