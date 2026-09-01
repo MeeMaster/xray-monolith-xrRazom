@@ -1,0 +1,39 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Zone Customization Project (GAMMA "ZCP Balanced Spawns") — smr_* family.
+
+  smr_loot generates bonus loot from physic_object_on_use / npc_on_death. Both
+  fire on a peer (box opens, mirror deaths), where the client alife-spawn gate
+  makes alife_create_item return nil and create_item_random_uses derefs it — a
+  fatal. The client runs are dead on arrival anyway: the host's own callbacks
+  generate the death loot natively, and the peer receives items through the
+  container snapshot. Both entry points funnel into try_spawn, which the
+  callbacks resolve through the module table at call time (unlike their own
+  captured registrations), so one wrap suppresses the whole generator client-side.
+  Until the box-open callback is dispatched host-side for peer-opened boxes,
+  those get no ZCP bonus loot.
+
+  The smr_* MCM pages are world simulation — population factors, spawn odds,
+  loot chances — so the SMR root is host-authored, minus the per-machine keys.
+]]
+
+function on_game_start()
+    if not smr_loot then return end -- mod absent (plain Anomaly / different loadout)
+
+    xrr_mcm_authority.declare("SMR", "host")
+    xrr_mcm_authority.declare("SMR/smr_amain/smr_debug_log", "local") -- log verbosity only
+    xrr_mcm_authority.declare("SMR/smr_loot/send_message", "local")   -- PDA news + sound pref
+
+    local orig_try_spawn = smr_loot.try_spawn
+    if type(orig_try_spawn) ~= "function" then
+        log("[xrRazom][zcp] INSTALL FAILED: smr_loot.try_spawn missing")
+        return
+    end
+    smr_loot.try_spawn = function(box)
+        if XrrIsConnected() then return end
+        return orig_try_spawn(box)
+    end
+    log("[xrRazom][zcp] client loot-generator suppression installed")
+end
