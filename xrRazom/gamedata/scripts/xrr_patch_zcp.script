@@ -1,0 +1,79 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Module: Zone Customization Project (GAMMA "ZCP Balanced Spawns") — smr_* family.
+
+  smr_loot generates bonus loot from physic_object_on_use / npc_on_death. Both
+  fire on a peer (box opens, mirror deaths), where the client alife-spawn gate
+  makes alife_create_item return nil and create_item_random_uses derefs it — a
+  fatal. The client runs are dead on arrival anyway: the host generates both the
+  death loot and (through xrr_host_dispatch_box_open) the box loot, and the peer
+  receives the items through the container snapshot. Both entry points funnel
+  into try_spawn, which the callbacks resolve through the module table at call
+  time (unlike their own captured registrations), so one wrap suppresses the
+  whole generator client-side.
+
+  Host-side, a peer's box open runs try_spawn for a box the host never touched,
+  so smr_loot's "found repair kit" PDA news would fire at the host. Its sound is
+  muted by the dispatcher; the give_game_news call is an engine method and can
+  only be stopped at the mod's own send_message gate.
+
+  The smr_* MCM pages are world simulation — population factors, spawn odds,
+  loot chances — so the SMR root is host-authored, minus the per-machine keys.
+]]
+
+local _applied = false
+
+function on_game_start()
+    if _applied then return end
+    _applied = true
+
+    -- Independent of smr_loot: the spawn/population pages are the world
+    -- simulation, and a loadout can carry them without the loot module.
+    if smr_amain_mcm then
+        xrr_mcm_authority.declare("SMR", "host")
+        xrr_mcm_authority.declare("SMR/smr_amain/smr_debug_log", "local") -- log verbosity only
+        xrr_mcm_authority.declare("SMR/smr_loot/send_message", "local")   -- PDA news + sound pref
+    end
+
+    if not smr_loot then return end -- mod absent (plain Anomaly / different loadout)
+
+    local orig_try_spawn = smr_loot.try_spawn
+    if type(orig_try_spawn) ~= "function" then
+        printe("![xrRazom][zcp] INSTALL FAILED: smr_loot.try_spawn missing — the "
+            .. "client loot generator is unguarded")
+        return
+    end
+    smr_loot.try_spawn = function(box)
+        if XrrIsConnected() then return end
+        return orig_try_spawn(box)
+    end
+
+    -- try_spawn calls try_spawn_mag through the module table, so this wrap
+    -- covers the host-side dispatch too. The mag roll keys on db.actor's
+    -- equipped weapons — the host's loadout — which is the wrong player for a
+    -- peer's box open; skipping it beats handing the peer host-keyed mags.
+    local orig_try_spawn_mag = smr_loot.try_spawn_mag
+    if type(orig_try_spawn_mag) == "function" then
+        smr_loot.try_spawn_mag = function(box)
+            if xrr_host_box_open_for_peer and xrr_host_box_open_for_peer() then return end
+            return orig_try_spawn_mag(box)
+        end
+    end
+
+    -- send_message drives pda_message, whose give_game_news lands on whoever is
+    -- db.actor. During a peer's box open that is the host, who opened nothing.
+    local orig_get_config = smr_loot_mcm and smr_loot_mcm.get_config
+    if type(orig_get_config) == "function" then
+        smr_loot_mcm.get_config = function(key)
+            if key == "send_message" and xrr_host_box_open_for_peer
+               and xrr_host_box_open_for_peer() then
+                return false
+            end
+            return orig_get_config(key)
+        end
+    end
+
+    log("[xrRazom][zcp] client loot-generator suppression installed")
+end

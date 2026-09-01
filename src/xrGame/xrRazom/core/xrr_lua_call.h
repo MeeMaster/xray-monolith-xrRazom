@@ -48,6 +48,20 @@ inline bool xrr_lua_collect_table(lua_State* L, const char* collector_fn, const 
     return true;
 }
 
+// Call a global predicate fn(arg) and return its boolean result. Missing
+// function and Lua errors both come back false (errors logged) — a predicate
+// degrades to "no", it never aborts the caller.
+inline bool xrr_lua_call_bool(lua_State* L, const char* fn, u32 arg)
+{
+    lua_getglobal(L, fn);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    lua_pushnumber(L, arg);
+    if (!xrr_lua_pcall(L, 1, 1, fn)) return false;
+    const bool r = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return r;
+}
+
 // Push args first, then call fn by name. Handles not-found and pcall errors.
 // "Function not in _G" is silent (returns false) — many callbacks are optional.
 // For required callbacks, check the return value and log at the call site.
