@@ -6,36 +6,14 @@
 
 class XrrNetManager;
 
-// ── PLAYER_STATE send rate: g_xrr_player_sync_ms ─────────────────────────────
-// The sender's send-rate cap, live as console cvar "xrr_player_sync_ms" so a
-// rate can be A/B'd in-game without a rebuild. Declared in xrr_engine_bridge.h,
-// defined in xrr_player_sync.cpp, registered in console_commands.cpp — the
-// default is the variable's initialiser and the range is the CMD4 registration,
-// so neither is restated anywhere. This block is the sole home of the why.
-//
-// Receiver pairing: the avatar's make_Interpolation blend window is
-// ConstTime = (fixed_step - FrameTime)*1000 + GetInterpolationSteps() *
-// fixed_step*1000, and apply_player_state feeds CLevel::UpdateDeltaUpd so
-// lvInterpSteps tracks g_cl_lvInterp (net_cl_interpolation, default 0.1 s ->
-// window ~100 ms, i.e. each correction blends across one-to-two send
-// periods). Before that feed lvInterpSteps was 0 and every correction was a
-// near-snap. The default cadence has NOT been re-derived against the restored
-// window — shorter periods historically produced locomotion-clip flicker via
-// SpeedVector discontinuities; re-measure before changing the default.
-//
-// Trade-off at the default: ~40 ms more input-to-visual latency on peers vs a
-// 20 ms regime. NOT a match for vanilla MP, which ran 30 Hz in both directions
-// (psNET_ClientUpdate / psNET_ServerUpdate both default 30 — 33 ms; see
-// xrNetServer/NET_Client.cpp net_HasBandwidth and xrServer.cpp Update) —
-// roughly half that cadence.
-//
-// Purely sender-local: receivers are cadence-agnostic (the blend window follows
-// g_cl_lvInterp, not arrival spacing), so host and peer may run different values
-// and nothing on the wire changes.
+// PLAYER_STATE send-rate cap: cvar "xrr_player_sync_ms". Purely sender-local —
+// host and peer may run different values and nothing on the wire changes. Paired
+// with the avatar's ~100 ms interpolation window; shorter periods have caused
+// locomotion-clip flicker via SpeedVector discontinuities, so re-measure first.
 
-// Local actor's last-broadcast snapshot. Owned by XrrNetManager::m_player_sync so it's
-// reset cleanly on end_session and persists for the session's lifetime; mutated only
-// from xrr_player_sync.cpp.
+// Local actor's last-broadcast snapshot. Defined in xrr_player_sync.cpp,
+// reached from other TUs through xrr_player_sync_state(), and cleared by
+// xrr_player_sync_reset() — which end_session calls.
 struct XrrPlayerSyncState
 {
     // Outbound delta-compression baseline (PLAYER_STATE)
@@ -74,14 +52,12 @@ struct XrrPlayerSyncState
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
-    // One-shot: post-restore resend (XrrPendingRestore sets it when the holster
-    // window ends). The equip poll is suppressed for the whole restore, so when
-    // the baseline seeds AFTER the restore it seeds the already-dressed state and
-    // the no-change early-out would swallow the equip — while the only snapshot
-    // ever sent (send_full's, fired pre-restore) carried the naked spawn visual.
-    // Forcing one send after every restore guarantees the dressed state ships.
+    // One-shot: post-restore resend (XrrPendingRestore arms it when the holster window
+    // ends). The equip poll is suppressed during the restore, so the baseline would seed
+    // the already-dressed state and the no-change early-out would swallow the equip —
+    // forcing one send after every restore guarantees the dressed state actually ships.
     bool      equipped_force_send { false };
-    // Equipment changes at human speed — poll at 4 Hz, not per frame (plan 5).
+    // Equipment changes at human speed — poll at 4 Hz, not per frame.
     // 250 ms also matches the async slot/ActiveItem race guard inside the poll.
     u32       equipped_next_poll_ms { 0 };
     // One-shot: peer fires send_full to host once after receiving host's first
@@ -119,12 +95,10 @@ struct XrrPlayerSyncState
     xr_string last_quick_slots[4];
     bool      quick_slots_baseline_valid { false };
 
-    // ── AFK push state ───────────────────────────────────────────────────────
-    // Local actor's idle counter (PEER_PUSH receive-gate): accumulates while
-    // MovingState lacks mcAnyMove, cleared the moment it doesn't.  Position
-    // drift is deliberately ignored (see update_afk_counter) — an inbound push
-    // displaces the actor a few cm and must not re-arm the window.  Reaches
-    // XRR_PUSH_AFK_MS to arm acceptance.
+    // AFK push state (PEER_PUSH receive-gate): idle counter accumulates while
+    // MovingState lacks mcAnyMove, cleared otherwise. Position drift is deliberately
+    // ignored (see update_afk_counter) — an inbound push must not re-arm the window.
+    // Reaches XRR_PUSH_AFK_MS to arm acceptance.
     u32 afk_ms { 0 };
 
     // Per-target push-detection state.  Keyed by target peer snetid (the
@@ -137,11 +111,10 @@ struct XrrPlayerSyncState
     };
     std::unordered_map<u64, PushTargetState> push_targets;
 
-    // Receive-side push residual.  AddControlVel feeds vExternalImpulse, but
-    // ApplyAcceleration normalises the magnitude away (it becomes one frame of
-    // "walk in this direction" = ~1 cm displacement).  To get a visible nudge
-    // we keep calling AddControlVel each tick for push_residual_ms after a
-    // PEER_PUSH arrives.  push_residual_dir is the horizontal unit vector.
+    // Receive-side push residual. AddControlVel feeds vExternalImpulse, but
+    // ApplyAcceleration normalises the magnitude away to ~1cm/frame — to get a
+    // visible nudge we keep calling AddControlVel each tick for push_residual_ms
+    // after a PEER_PUSH arrives. push_residual_dir is the horizontal unit vector.
     Fvector push_residual_dir { 0, 0, 0 };
     u32     push_residual_ms { 0 };
 };
@@ -150,15 +123,10 @@ struct XrrPlayerSyncState
 class CActor;
 u8 derive_player_flags(CActor* actor);
 
-// Resolve the weapon the local actor's avatar should show (resolve_avatar_weapon):
-// the in-hand weapon/grenade, the incoming weapon mid-switch, or — when
-// holstered — the last-held strappable weapon (slung on the back). PDAs are
-// filtered out (their pose flows through the detector channel). Fills
-// weapon_sec/slot and returns true when a weapon should be shown; leaves
-// weapon_sec empty and slot = NO_ACTIVE_SLOT (0) otherwise. Every channel that
-// ships the actor's weapon (PLAYER_EQUIPPED poll, join-time send_full, the
-// join-bulk dummy entry) MUST use this same resolution — a channel reading
-// ActiveItem() raw diverges from the poll baseline and the change never sends.
+// Resolve the weapon the local actor's avatar should show: in-hand weapon/grenade,
+// mid-switch weapon, or (holstered) the last-held strappable weapon slung on the back;
+// PDAs are filtered out. Every channel shipping the actor's weapon (EQUIPPED poll,
+// send_full, join-bulk dummy) MUST use this: raw ActiveItem() diverges and never sends.
 bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
 
 // Per-tick send: read local actor state, send PLAYER_STATE delta if changed.
@@ -173,15 +141,10 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr);
 // Force-send full PLAYER_STATE snapshot to a specific peer (join-time).
 void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid);
 
-// Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon state are read
-// live from the local actor — callers supply only the resolved weapon view
-// (resolve_avatar_weapon output), which they may have race-guarded. Never sends
-// when the actor can't be resolved (cutscene view-entity swap) — a blank
-// visual/armor on the wire wipes the host's PeerDb gear.
-// Routes via the host (broadcast to peers) or to-host (peers only).
-// weapon_item_id is the sender's id for that item, 0xFFFF when there is none —
-// the receiver activates BY ID, which a section alone can no longer
-// disambiguate now that avatar mirrors carry real inventories (§0.2).
+// Send PLAYER_EQUIPPED. visual/armor/helmet/detector/torch/addon are read live from
+// the local actor; callers supply only the resolved weapon view. Never sends when the
+// actor can't be resolved (cutscene view-entity swap) — a blank visual/armor wipes
+// PeerDb gear. weapon_item_id: activate BY ID (0xFFFF = none); a section can't.
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr weapon_section, u8 slot,
                                    u16 weapon_item_id = u16(-1));
@@ -193,13 +156,13 @@ void xrr_player_inventory_tick(XrrNetManager* mgr);
 // Drain deferred per-item se_object (parts) resyncs. Ownership decides the
 // voice: host states its own AND box/corpse items with ITEM_STATE(SE_DATA),
 // a peer states only its own with MUTATE(SE_DATA). Defined in
-// xrr_net_manager_send.cpp; no-op outside a session.
+// xrr_item_intent_send.cpp; no-op outside a session.
 void xrr_tick_pending_parts_resync();
 
 // Queue one item's se_object table for the resync above. Called from
 // xrr_mark_se_object_dirty, i.e. for every se_save_var write on an item —
 // whatever wrote it (a repair's set_parts_con, evaluate_parts minting or
-// re-rolling, any mod key). Design: docs/plans/xrr_parts_ownership.md.
+// re-rolling, any mod key).
 void xrr_enqueue_parts_resync(u16 item_id);
 
 // Peer-side: force-send full inventory to host immediately.
@@ -207,6 +170,10 @@ void xrr_player_inventory_send_now(XrrNetManager* mgr);
 
 // Per-tick poll: detect quickslot changes and send PLAYER_QUICKSLOTS to host.
 void xrr_player_quickslots_poll(XrrNetManager* mgr);
+
+// The module's single instance of the state above. Non-const: several inbound
+// handlers write it (see xrr_rpc_player_sync.cpp, xrr_pending_restore.cpp).
+XrrPlayerSyncState& xrr_player_sync_state();
 
 // Reset baseline (on session end / level transition).
 void xrr_player_sync_reset();
