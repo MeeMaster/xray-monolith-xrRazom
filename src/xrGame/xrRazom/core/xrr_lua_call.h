@@ -25,7 +25,7 @@ inline u64 xrr_str_to_u64(const char* s)
 //   nresults — number of return values Lua will push after the call
 //   ctx      — optional label printed with the error message (may be nullptr)
 // Returns true on success; on failure pops the error string and returns false.
-// The msgh (message handler) slot is always 0 — we never use custom handlers.
+// The msgh (message handler) slot is 0: the error object comes back untransformed.
 inline bool xrr_lua_pcall(lua_State* L, int nargs, int nresults, const char* ctx = nullptr)
 {
     if (lua_pcall(L, nargs, nresults, 0) == 0) return true;
@@ -46,6 +46,20 @@ inline bool xrr_lua_collect_table(lua_State* L, const char* collector_fn, const 
     if (!xrr_lua_pcall(L, 0, 1, err_tag)) return false;
     if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
     return true;
+}
+
+// Call a global predicate fn(arg) and return its boolean result. Missing
+// function and Lua errors both come back false (errors logged) — a predicate
+// degrades to "no", it never aborts the caller.
+inline bool xrr_lua_call_bool(lua_State* L, const char* fn, u32 arg)
+{
+    lua_getglobal(L, fn);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    lua_pushnumber(L, arg);
+    if (!xrr_lua_pcall(L, 1, 1, fn)) return false;
+    const bool r = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return r;
 }
 
 // Push args first, then call fn by name. Handles not-found and pcall errors.

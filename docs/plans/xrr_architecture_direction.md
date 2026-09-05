@@ -259,17 +259,35 @@ so those methods must remain as forwarders).
 Also dropped: the grounding's own claim that "~22 domain fields have no owning
 module." Several already have homes — `sync/xrr_relation_sync.h` owns the peer
 progress/stats/condition domain, `net/xrr_net_health.h` owns connection health.
-**Do not create new modules for them.**
+**Do not create new modules for them.** That ban is about *orphan fields* — state
+whose logic lives elsewhere, where a new file only reparks the orphan. It does not
+ban a module for a **complete domain**, where logic, serializer, wire pair and state
+all travel together; that is a cohesion decision, not a parking spot.
+`sync/xrr_teleport_sync.*` is the worked example — the `TELEPORT_ALL` /
+`PEER_TELEPORT_REQUEST` pair, its payload writer, the four functions that use it and
+their dedup state leave the manager as one piece.
 
-5. [ ] **2a — free move.** `m_host_actor_wire_id` → `player/xrr_peer_proxy.cpp`,
+**[corrected v3, 2026-09-01]** A later grounding pass measured what actually regrew
+since the 2026-05 decomposition, and it is not fields: sender-shaped out-of-line
+`XrrNetManager::` definitions went 64 → 121 over 3.6 months, **+13 to +16 net per
+month**, and they are stateless — 65% of everything added to the class. No relocation
+fixes a growth rate; only a filing rule does. That rule is CLAUDE.md *Message protocol
+→ Adding a message*, step 2: a new sender is a free function in its domain module
+unless it must touch manager-private state.
+
+5. [x] **2a — free move.** `m_host_actor_wire_id` → `player/xrr_peer_proxy.cpp`,
        which already contains all of its logic.
-6. [ ] **2b — move into modules that already exist.** The rank/rep + stats-blob +
+6. [x] **2b — move into modules that already exist.** The rank/rep + stats-blob +
        condition-blob cluster → `sync/xrr_relation_sync.*`; the health throttle →
        `net/xrr_net_health.*`. No new files.
-7. [ ] **2c — encapsulation fix; do this regardless of whether 2a/2b happen.**
+7. [x] **2c — encapsulation fix; do this regardless of whether 2a/2b happen.**
        Four fields are public. The worst is `m_player_sync` (`xrr_net_manager.h:1095`)
        with 15 external raw-access sites including whole-struct reassignment at
        `player/xrr_player_sync.cpp:874`. Make all four private with accessors.
+       **Answered differently:** the fields left the class entirely, so there is
+       nothing to make private. `m_player_sync` became a file static behind
+       `xrr_player_sync_state()` — the same write surface as before, relocated,
+       not narrowed. Narrowing it is a separate decision, not this step.
 8. [ ] Leave the `XrrNet()` Lua facade untouched.
 
 ### Step 3 — Executable test seam **[proven feasible]**

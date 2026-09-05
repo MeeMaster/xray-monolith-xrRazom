@@ -17,6 +17,7 @@
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../player/xrr_peer_data.h"    // ITEM_STATE apply: PeerInventoryItem diff
+#include "../player/xrr_peer_proxy.h"   // host avatar id — the host-actor parent decode
 #include "Level.h"
 #include "InventoryBox.h"       // creation seam: deliverable-parent classification
 #include "InventoryOwner.h"     // refresh_if_container: live-owner arm
@@ -39,7 +40,8 @@
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Prevents duplicate ITEM_SPAWN when reject + net_Spawn fire for the same
-// item, and prevents echo-back to the peer who sent PLAYER_ITEM_DROP/PICKUP.
+// item, and prevents echo-back to the peer whose DROP / TAKE_GROUND intent
+// caused it.
 
 struct WorldItemSuppress
 {
@@ -92,13 +94,12 @@ static u32 pop_world_item_exclude(u16 item_id)
 
 // ── Authoritative-consume arm ───────────────────────────────────────────────
 // Upgrades one removal to XRR_ITEM_REMOVE_CONSUME, which an item's owner obeys
-// where it refuses DESTROY (see xrr_handle_item_remove). A WINDOW, not a per-id
-// mark: quest families remove by id from vanilla Lua, so only WHEN is known.
-//
-// ⚠ It destroys a player's item with no recourse. Host-only, avatar-parented only
-// (removal_cause_for), self-closing, armed from exactly two sites (the Lua
-// task_callback wrap, xrr_consume_party_section). Widening any of those lets the
-// host edit inventories that are not its own.
+// where it refuses DESTROY. A WINDOW, not a per-id mark: quest families remove
+// by id from vanilla Lua, so only WHEN is known.
+// ⚠ It destroys a player's item with no recourse. Host-only, avatar-parented
+// only, self-closing, armed from exactly two sites (the Lua task_callback wrap,
+// xrr_consume_party_section). Widening any of those lets the host edit
+// inventories that are not its own.
 static u32 s_consume_window_until = 0;
 static constexpr u32 CONSUME_WINDOW_MS = 2000;
 
@@ -634,12 +635,12 @@ static bool parent_is_box_cse(u16 parent_id)
 // Payload capture for ITEM_SPAWN and the join bulk. Prefers the live object
 // (richer: remaining_uses, canonical GL magazines); the SE fallback is what the
 // online hook needs, firing before the object registers in Level().Objects.
-XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se)
+XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
 {
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
     CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
     if (itm)
-        return XrrItemSnapshot::from_item(itm);
+        return XrrItemSnapshot::from_item(itm, with_se_data);
 
     XrrItemSnapshot s;
     s.item_id = static_cast<u16>(se->ID);
@@ -662,7 +663,8 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se)
     {
         s.ammo_count = am->a_elapsed;
     }
-    s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
+    if (with_se_data)
+        s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
     return s;
 }
 
@@ -814,41 +816,66 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
 
 // ── ITEM_STATE ──────────────────────────────────────────────────────────────
 // The host→all half of the InvFieldMask pair. An emit site names only the fields
-// it touched; the values come from the entity, never from the caller.
+// it touched; the values come from the entity — or, for a forwarded peer
+// MUTATE, from the diff as received — never transcribed by the caller.
 
-void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
+// The guards both writers share. Returns the entity, or nullptr for nothing to
+// send. Strips SLOT / PLACE from the mask in place.
+static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-    if (!g_pGameLevel) return;
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return nullptr;
+    if (!g_pGameLevel) return nullptr;
 
     // SLOT / PLACE belong to the equip channel — strip them here so no emit
     // site has to remember (the reader strips them too).
     field_mask &= ~u16(INV_F_SLOT | INV_F_PLACE);
-    if (!field_mask) return;
+    if (!field_mask) return nullptr;
 
     // A state fact whose CREATION fact is still queued would reach a peer that
     // has no such entity and be refused. The spawn carries these fields anyway.
     for (const auto& c : s_pending_creations)
-        if (c.item_id == item_id) return;
+        if (c.item_id == item_id) return nullptr;
 
     CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return nullptr;
 
     // No peer was told this prop exists (broadcast_item_spawn_to refuses it), so
     // a state fact about it names an entity nobody has.
-    if (xrr_section_is_anim_prop(se->s_name.c_str())) return;
+    if (xrr_section_is_anim_prop(se->s_name.c_str())) return nullptr;
+    return se;
+}
 
+static void send_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,
+                            u32 exclude_conn)
+{
     XrrWriter w;
     w.w_u16(item_id);
     w.w_u16(field_mask);
-    xrr_write_inv_fields(w, field_mask, xrr_item_snapshot_of_se(se));
+    xrr_write_inv_fields(w, field_mask, src);
 
+    XrrNetManager* mgr = XrrNetManager::get();   // non-null: item_state_target checked
     if (exclude_conn)
         mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude_conn),
                                  XrrMsgType::ITEM_STATE, w.buf);
     else
         mgr->send_rpc_all(XrrMsgType::ITEM_STATE, w.buf);
+}
+
+void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
+{
+    CSE_Abstract* se = item_state_target(item_id, field_mask);
+    if (!se) return;
+    send_item_state(item_id, field_mask,
+                    xrr_item_snapshot_of_se(se, (field_mask & INV_F_SE_DATA) != 0),
+                    exclude_conn);
+}
+
+void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,
+                            u32 exclude_conn)
+{
+    if (!item_state_target(item_id, field_mask)) return;
+    send_item_state(item_id, field_mask, src, exclude_conn);
 }
 
 static void broadcast_item_remove(u16 item_id, u8 reason)
@@ -967,9 +994,9 @@ void xrr_on_world_item_online(u16 item_id)
 static u32 avatar_owner_conn(u16 parent_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_player_dummy(parent_id)) return 0;
+    if (!mgr || !mgr->dummies().is_dummy(parent_id)) return 0;
 
-    const u64 netid = mgr->player_dummy_netid(parent_id);
+    const u64 netid = mgr->dummies().peer_netid(parent_id);
     if (!netid) return 0;
     for (const auto& p : mgr->get_player_manager()->peers())
         if (p.netid == netid) return static_cast<u32>(p.conn);
@@ -1025,6 +1052,17 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
     if (!g_pGameLevel) return;
 
     s_pending_creations.push_back({ item_id, parent_id, Device.dwFrame });
+}
+
+u32 xrr_creations_pending_for_parent(u16 parent_id)
+{
+    // This frame only: an entry parked waiting for an offline parent can sit in
+    // the queue for XRR_CREATION_PARENT_WAIT_FRAMES, and that is old news, not
+    // "loot just appeared".
+    u32 n = 0;
+    for (const auto& c : s_pending_creations)
+        if (c.parent_id == parent_id && c.frame == Device.dwFrame) ++n;
+    return n;
 }
 
 static void log_creation_drop(const PendingCreation& c, CSE_Abstract* se, const char* why)
@@ -1274,15 +1312,10 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
                  || parent_is_container(parent_at_destroy)))
     {
         // An item destroyed inside a player or a box/corpse — peers hold live
-        // copies of both and nothing else reports those destroys (a section swap
-        // clones the weapon at a new id and destroys the old one, which would
-        // otherwise linger as a ghost). Live NPCs stay out: the snapshot channel
-        // owns that inventory.
-        //
-        // Avatar TEARDOWN is excluded: a disconnect destroys the avatar and its
-        // inventory in one recursive cascade that ENTITY_RELEASED already mirrors.
-        // The avatar's own in-flight release is the discriminator, getDestroy the
-        // tail of the same cascade.
+        // copies of both and nothing else reports those destroys. Live NPCs stay
+        // out: the snapshot channel owns that inventory. Avatar TEARDOWN is
+        // excluded too, being one recursive cascade ENTITY_RELEASED already
+        // mirrors; the avatar's own in-flight release discriminates it.
         CObject* pobj = Level().Objects.net_Find(parent_at_destroy);
         const bool parent_dying = xrr_release_in_flight(parent_at_destroy)
                                || (pobj && pobj->getDestroy());
@@ -1416,7 +1449,7 @@ void xrr_send_join_player_items(u32 conn_as_u32, u64 joiner_netid)
     for (const auto& p : mgr->get_player_manager()->peers())
     {
         if (p.netid == joiner_netid) continue;
-        const u32 avatar_h = mgr->player_dummy_host_id(p.netid);
+        const u32 avatar_h = mgr->dummies().host_id(p.netid);
         if (avatar_h) players.push_back(static_cast<u16>(avatar_h));
     }
 
@@ -1607,7 +1640,7 @@ static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
 static u16 host_actor_parent_id()
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    return mgr ? static_cast<u16>(mgr->host_avatar_host_id()) : 0;
+    return mgr ? static_cast<u16>(xrr_proxy_host_avatar_host_id(mgr)) : 0;
 }
 
 // Ids are shared, so this resolves presence, not a value. The registry questions
@@ -1627,7 +1660,7 @@ static u16 resolve_fact_parent(u16 parent_host)
     }
 
     const u16  local         = parent_host;
-    const bool from_registry = mgr->is_player_dummy(parent_host)               // peer avatar
+    const bool from_registry = mgr->dummies().is_dummy(parent_host)            // peer avatar
                             || mgr->mirrors().is_mirror_or_corpse(parent_host) // NPC mirror / corpse
                             || XrrPdaSync::is_stash_anchor(parent_host);       // deployed anchor
 
@@ -1749,7 +1782,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     // The equip channel may be waiting on exactly this weapon: an avatar mirror
     // may not fall back to a minted stand-in, so re-run its arm now.
     if (XrrNetManager* mgr = XrrNetManager::get())
-        if (mgr->is_player_dummy_local(parent_local))
+        if (mgr->dummies().is_dummy_local(parent_local))
             mgr->mirrors().rearm(parent_local);
 
     refresh_if_container(parent_local);
@@ -1935,7 +1968,7 @@ void xrr_handle_item_remove(XrrReader& rd)
         const bool ours_to_release = mgr && me
                                   && (own_actor
                                       ? reason == XRR_ITEM_REMOVE_CONSUME
-                                      : (mgr->is_player_dummy_local(holder)
+                                      : (mgr->dummies().is_dummy_local(holder)
                                          || parent_is_container(holder)));
         if (ours_to_release)
         {

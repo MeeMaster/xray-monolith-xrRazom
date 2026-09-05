@@ -167,6 +167,7 @@ public:
 
 	CUIWindow* GetCurrentMouseHandler();
 	CUIWindow* GetChildMouseHandler();
+	CUIWindow* GetKeyboardFocus();
 
 
 	virtual bool OnKeyboardAction(int dik, EUIMessages keyboard_action);

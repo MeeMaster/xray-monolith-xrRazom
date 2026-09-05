@@ -12,6 +12,7 @@
 #include "../mirror/xrr_mirror_registry.h"  // forget_weapon_item / is_torch_item
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"          // InvFieldMask, XrrInvRemoveReason
+#include "../net/xrr_host_transition.h"  // save-load re-mint queue: skip stale reservations
 #include "../player/xrr_peer_data.h"
 #include "../player/xrr_peer_db.h"
 #include "../player/xrr_player_manager.h"
@@ -199,7 +200,7 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
     // reports stay idempotent, so they become confirmations.
     auto peer_nick_of_avatar = [&](u16 avatar_id) -> xr_string
     {
-        const u64 netid = mgr->player_dummy_netid(avatar_id);
+        const u64 netid = mgr->dummies().peer_netid(avatar_id);
         return netid ? mgr->get_player_manager()->peer_nickname(netid) : xr_string();
     };
 
@@ -556,14 +557,8 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
 }
 
 // ── Spike: xrr_spike_move ────────────────────────────────────────────────────
-//
-// Peer-side console exercise of xrr_move_item's detach-to-world arm.
-//
-//   xrr_spike_move            nearest mirror's first movable item
-//   xrr_spike_move <host_id>  move exactly this host id
-//
-// What it proves is not the success line but whether the item is STILL THERE on
-// the next frame — that is what the destroy exemption buys.
+// Peer-side console exercise of xrr_move_item's detach-to-world arm; argument
+// forms in docs/xrr_sync_reference.md, "xrr_spike_move console command".
 
 namespace
 {
@@ -855,8 +850,8 @@ namespace
 
     // The item's live object, but only when it is still held by `avatar_id`.
     // "Held by" is decided on the SERVER entity: the CObject keeps its
-    // H_Parent() a frame longer, and a peer's PLAYER_ITEM_DROP and the
-    // ITEM_INTENT REMOVE behind it land in the SAME dispatch drain.
+    // H_Parent() a frame longer, and a peer's ITEM_INTENT DROP and the REMOVE
+    // behind it land in the SAME dispatch drain.
     CInventoryItem* avatar_held_item(u16 avatar_id, u16 item_id)
     {
         if (!g_pGameLevel || avatar_id == u16(-1)) return nullptr;
@@ -1197,7 +1192,7 @@ void xrr_reserve_gear_ids_at_alife_load()
         // A save load re-mints this peer's whole bundle a few statements later.
         // The recorded ids describe the world we just LEFT, so reserving them is
         // work we undo — and every one the save owns reads as a collision.
-        if (mgr->save_load_notify_pending(rec_kv.first))
+        if (xrr_host_transition().save_load_notify_pending(rec_kv.first))
         {
             Msg("[xrRazom][possess] gear ids: peer %llu is re-minting its bundle for the loaded "
                 "save — %u recorded id(s) left alone", rec_kv.first, (u32)rec.inventory.size());
@@ -1469,7 +1464,7 @@ void xrr_forget_avatar_item_by_avatar(u16 avatar_id, u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
 
-    const u64 netid = mgr->player_dummy_netid(avatar_id);
+    const u64 netid = mgr->dummies().peer_netid(avatar_id);
     if (netid == 0) return;
 
     xrr_forget_avatar_item(netid, item_id);
@@ -1524,7 +1519,7 @@ u16 xrr_consume_party_section(pcstr section, u16 want)
         PeerPlayerData& pd = kv.second;
         if (!pd.connected) continue;
 
-        const u32 avatar32 = mgr->player_dummy_host_id(pd.netid);
+        const u32 avatar32 = mgr->dummies().host_id(pd.netid);
         if (avatar32 == 0 || avatar32 == u32(u16(-1))) continue;
         const u16 avatar_id = static_cast<u16>(avatar32);
 
@@ -1620,8 +1615,10 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
     if (!se) return;
 
     // Merge onto current state, then reuse the refresh helper: it writes BOTH
-    // representations.
-    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
+    // representations. No local blob: the diff's replaces it or the field is
+    // absent, and a captured one would only be re-applied to itself — a Lua
+    // capture plus every declared hook, on each condition tick.
+    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
 
     // SLOT / PLACE are deliberately NOT applied: the equip channel owns the
@@ -1726,9 +1723,10 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
     CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
 
     // Live object when there is one (richer: remaining_uses, canonical GL),
-    // otherwise the CSE — an item in an offline container has no CObject.
-    XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm)
-                               : xrr_item_snapshot_of_se(se);
+    // otherwise the CSE — an item in an offline container has no CObject. No
+    // local blob, as in xrr_mutate_avatar_item.
+    XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm, /*with_se_data=*/false)
+                               : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
     xrr_apply_item_refresh(se, itm, snap);
     return true;
@@ -1773,7 +1771,7 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id)
     CEntityAlive* alive = av ? smart_cast<CEntityAlive*>(av) : nullptr;
     if (!alive || alive->g_Alive()) return;
 
-    const u64 netid = mgr->player_dummy_netid(parent_id);
+    const u64 netid = mgr->dummies().peer_netid(parent_id);
     if (!netid) return;
 
     s_pending_settles.push_back({ item_id, netid, Device.dwFrame });

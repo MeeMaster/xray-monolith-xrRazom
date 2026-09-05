@@ -199,3 +199,71 @@ void pstor_read_value(XrrReader& rd, lua_State* L)
         break;
     }
 }
+
+// ── Reader: wire → shape ──────────────────────────────────────────────────────
+
+static void shape_put_u16(xr_vector<u8>& out, u16 v)
+{
+    out.push_back(u8(v));
+    out.push_back(u8(v >> 8));
+}
+
+// Above every depth pstor_write_value can emit (6 for an se_object value, 9 for
+// the m_data rider): a bound, not a tight one. Three input bytes of table header
+// per level is what an unbounded walk costs on a blob this side did not write.
+static constexpr int PSTOR_SHAPE_MAX_DEPTH = 16;
+
+// is_key mirrors pstor_write_value's own table loop: it writes a full value for
+// the key too, restricted to string/number by its filter. depth_left is spent
+// the same way that writer spends it — a level per table, keys at the parent's.
+static bool copy_value_shape(XrrReader& rd, xr_vector<u8>& out, bool is_key, int depth_left)
+{
+    const u8 tag = rd.r_u8();
+    if (!rd.good()) return false;
+    out.push_back(tag);
+
+    switch (tag)
+    {
+    case PSTOR_NIL:
+        return true;
+    case PSTOR_BOOL:
+        out.push_back(rd.r_u8());
+        return rd.good();
+    case PSTOR_NUMBER:
+    {
+        const u64 bits = rd.r_u64();
+        if (!rd.good()) return false;
+        if (is_key)
+            for (int i = 0; i < 8; ++i) out.push_back(u8(bits >> (i * 8)));
+        return true;
+    }
+    case PSTOR_STRING:
+    {
+        const XrrStrView s = rd.r_str();
+        if (!rd.good()) return false;
+        shape_put_u16(out, s.len);
+        const auto* b = reinterpret_cast<const u8*>(s.ptr);
+        out.insert(out.end(), b, b + s.len);
+        return true;
+    }
+    case PSTOR_TABLE:
+    {
+        if (depth_left <= 0) return false;
+        const u16 count = rd.r_u16();
+        if (!rd.good()) return false;
+        shape_put_u16(out, count);
+        for (u16 i = 0; i < count; ++i)
+            if (!copy_value_shape(rd, out, true, depth_left)
+                || !copy_value_shape(rd, out, false, depth_left - 1))
+                return false;
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+bool pstor_copy_value_shape(XrrReader& rd, xr_vector<u8>& out)
+{
+    return copy_value_shape(rd, out, false, PSTOR_SHAPE_MAX_DEPTH);
+}

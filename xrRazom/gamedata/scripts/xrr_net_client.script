@@ -8,10 +8,7 @@
 
 -- DLL callbacks fire on both host and peer — a broadcast tip would duplicate.
 local function send_tip_local(...)
-    local mgr = XrrNet()
-    if mgr then mgr:SetNewsBroadcast(false) end
-    news_manager.send_tip(...)
-    if mgr then mgr:SetNewsBroadcast(true) end
+    return xrr_without_news_broadcast(news_manager.send_tip, ...)
 end
 
 -- Shadows are peer-local and parentless: the peer ownership gate refuses the normal
@@ -103,8 +100,8 @@ function OnPlayerChangedLevel(player_netid, se_obj, nickname)
     end
 end
 
--- sender_nick rides in PEER_GIVE_ITEM, so it resolves even for a giver the local
--- peer registry doesn't hold.
+-- sender_nick rides in the GIVE intent, so it resolves even for a giver the
+-- local peer registry doesn't hold.
 function OnPeerGiftReceived(sender_nick)
     if not db.actor then return end
     -- Empty nick = host-synthesized grant (a use-intent pickup): item arrives, no tip.
@@ -672,13 +669,8 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     end
 end
 
--- End of Phase A bulk. If first-update already ran, the just-delivered info portions and
--- map spots are missing their landmarks — re-run fill_primary_objects (idempotent).
+-- End of Phase A bulk.
 function OnJoinPreComplete()
-    local late = (db.actor and db.actor.afterFirstUpdate) and true or false
-    if late and pda and pda.fill_primary_objects then
-        pda.fill_primary_objects()
-    end
     -- Deferred: Phase B delivers the mirrors that make shadows redundant after this point.
     CreateTimeEvent("xrr", "xrr_shadow_sweep", 2, function()
         xrr_release_redundant_shadows()
@@ -895,7 +887,7 @@ function OnJoinInteractable(obj_id, typea, state)
     end
 end
 
--- ── Trader trade profile (rides TRADER_STOCK_RESP) ──────────────────────────
+-- ── Trader trade profile (rides CONTAINER_SNAPSHOT kind=Npc) ────────────────
 -- Mirror NPCs never run xr_logic, so their trade_manager entry would default to
 -- trade_generic.ltx — wrong buy-category gates and prices. XrrTraderProfiles is remembered
 -- so the trade_manager.trade_init wrap in xrr_patch_client can't clobber the host's cfg.
@@ -1296,7 +1288,7 @@ function xrr_stats_report_update()
     local now = time_global()
     if now < _xrr_stats_next_push then return end
     _xrr_stats_next_push = now + 1000
-    mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
+    XrrPlayers():SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
 -- Force a push before the level transition tears the Lua VM down. Registered after
@@ -1305,7 +1297,7 @@ function xrr_stats_report_flush()
     local mgr = XrrNet and XrrNet()
     if not (mgr and mgr:IsConnected()) then return end
     _xrr_stats_next_push = time_global() + 1000
-    mgr:SetLocalStatsBlob(xrr_collect_stats_blob())
+    XrrPlayers():SetLocalStatsBlob(xrr_collect_stats_blob())
 end
 
 -- ── Survival-condition persistence (hunger / thirst / sleep / vitals) ────────
@@ -1469,7 +1461,7 @@ function xrr_condition_report_update()
     local now = time_global()
     if now < _xrr_cond_next_push then return end
     _xrr_cond_next_push = now + 5000
-    mgr:SetLocalConditionBlob(xrr_collect_condition_blob())
+    XrrPlayers():SetLocalConditionBlob(xrr_collect_condition_blob())
 end
 
 -- Force a push before a level transition tears the Lua VM down.
@@ -1477,7 +1469,7 @@ function xrr_condition_report_flush()
     local mgr = XrrNet and XrrNet()
     if not (mgr and mgr:IsConnected()) then return end
     _xrr_cond_next_push = time_global() + 5000
-    mgr:SetLocalConditionBlob(xrr_collect_condition_blob())
+    XrrPlayers():SetLocalConditionBlob(xrr_collect_condition_blob())
 end
 
 function OnRankingResponse(blob)

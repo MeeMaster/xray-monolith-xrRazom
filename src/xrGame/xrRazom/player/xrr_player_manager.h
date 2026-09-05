@@ -40,8 +40,17 @@ public:
         u64                 netid;
         HSteamNetConnection conn;
         xr_string           nickname;
+        // The actor snapshot normally rides behind this peer's LOAD_LEVEL. The
+        // save-load bundle is sent from the alife-load seam, where the host has
+        // no actor to read pstor from, so it marks the group owed instead and
+        // handle_client_ready pays it right before Phase A. Survives clear_ready
+        // — a debt from one level entry is still owed at the next one's ready.
+        bool                snapshot_owed{ false };
     };
     const xr_vector<PeerInfo>& peers() const { return m_peers; }
+
+    void mark_snapshot_owed(u64 netid);
+    bool take_snapshot_owed(u64 netid);
 
     bool is_ready(u64 netid) const;
 
@@ -56,3 +65,8 @@ private:
 // letting callers that also need the netid distinguish.
 PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn,
                                        u64* out_netid = nullptr);
+
+// The same scaffold keyed by a proxy's host-side object id instead of a
+// connection: proxy → netid → nickname → PeerPlayerData. Host-only; nullptr off
+// host, for an unmapped proxy, or with no PeerDb record.
+PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id);

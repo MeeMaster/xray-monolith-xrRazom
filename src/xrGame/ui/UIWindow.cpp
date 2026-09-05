@@ -280,6 +280,14 @@ void CUIWindow::DetachChild(CUIWindow* pChild)
 	if (m_pMouseCapturer == pChild)
 		SetCapture(pChild, false);
 
+	// Keyboard capture propagates up the whole ancestor chain, so a captured
+	// child leaving the tree leaves every ancestor pointing at it. Nothing else
+	// drops it: a click a button consumes as a mouse action never reaches
+	// CUICustomEdit::OnKeyboardAction, where a click outside the box would have
+	// committed and released.
+	if (m_pKeyboardCapturer == pChild)
+		SetKeyboardCapture(pChild, false);
+
 	{
 		xrCriticalSectionGuard guard(csUi);
 
@@ -589,6 +597,16 @@ void CUIWindow::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 		if ((*it)->IsEnabled())
 			(*it)->SendMessage(pWnd, msg, pData);
 	}
+}
+
+// The capture chain holds one link per level, so the leaf is the control that
+// actually has focus.
+CUIWindow* CUIWindow::GetKeyboardFocus()
+{
+	CUIWindow* w = m_pKeyboardCapturer;
+	while (w && w->m_pKeyboardCapturer)
+		w = w->m_pKeyboardCapturer;
+	return w;
 }
 
 CUIWindow* CUIWindow::GetCurrentMouseHandler()

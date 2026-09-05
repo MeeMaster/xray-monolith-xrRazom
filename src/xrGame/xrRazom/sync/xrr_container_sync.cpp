@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_container_sync.h"
+#include "../net/xrr_item_intent_send.h"   // TAKE_GROUND on a picked-up world item
 #include "xrr_entity_release.h"
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"   // xrr_mint_parts_on_look (the served look)
@@ -32,9 +33,10 @@
 #include "xrServer_Objects_ALife_Items.h"
 
 // ── Suppression map ─────────────────────────────────────────────────────────
-// Items mid container-transfer, so the engine's OnItemDrop / OnItemTake stay
-// silent instead of broadcasting PLAYER_ITEM_DROP / PLAYER_ITEM_PICKUP. The 2 s
-// window also covers a follow-up auto-destruction (item_money → money balance).
+// Items mid container-transfer: the actor's OnItemDrop bridge skips the DROP
+// intent for them, and the host's container arrival hooks skip the item the
+// PUT arm already moved. The 2 s window also covers a follow-up
+// auto-destruction (item_money → money balance).
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
 
@@ -243,7 +245,7 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
         // Live-NPC source: a trade buy and a companion loot are the same op —
         // the host resolves the id in the NPC's inventory and transfers it into
         // our avatar. The mirror wears the host's id, so from_id IS that id.
-        xrr_send_trader_buy(from_id, XrrItemSnapshot::from_item(itm));
+        xrr_send_trader_buy(from_id, XrrItemSnapshot::matcher_of(itm));
     }
     else
     {
@@ -282,7 +284,7 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id)
     if (!item_obj || item_obj->getDestroy()) return true;
 
     const Fvector& pos = item_obj->Position();
-    mgr->rpc_player_item_pickup(se->s_name.c_str(), pos.x, pos.y, pos.z,
+    xrr_item_intent_pickup(mgr, se->s_name.c_str(), pos.x, pos.y, pos.z,
                                 static_cast<u32>(what_id));
     xrr_intent_mark_inflight(what_id);
     Msg("[xrRazom][route] TAKE_GROUND intent: %s(%u)", se->s_name.c_str(), what_id);
@@ -343,21 +345,39 @@ struct DeferredBoxSend
     HSteamNetConnection conn;
     u16                 box_id;
     u32                 deadline;
+    u32                 earliest;    // a poll send never fires before this (the fixed-delay floor)
+    u32                 min_items;   // poll readiness: m_items reached at least this count
     u8                  kind;
     bool                solicited;
-    bool                poll;        // send as soon as box->m_items is non-empty (or at deadline)
+    bool                poll;
 };
 
 static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 static xr_set<u16>                s_pending_box_loot;   // boxes queued for eager loot gen
 
-void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll)
+void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll,
+                                    u32 pending_new)
 {
     // Treasure boxes poll until their freshly-generated loot materializes (capped
     // by BOX_POLL_DEADLINE_MS); corpses / empty boxes use the short fixed delay.
-    const u32 delay = poll ? BOX_POLL_DEADLINE_MS
-                           : ((kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS);
-    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay, kind, solicited, poll});
+    // A poll send also respects the fixed delay as a floor: listeners that defer
+    // their box work by a frame (CreateTimeEvent) land inside that window.
+    const u32 fixed = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
+    const u32 delay = poll ? BOX_POLL_DEADLINE_MS : fixed;
+
+    // "Non-empty" only means "generated" for a box that started empty. When
+    // pending_new items were just created into an already-stocked box, the poll
+    // must wait for the count to grow past the pre-creation baseline, or the
+    // snapshot ships exactly the set that omits them.
+    u32 min_items = 1;
+    if (poll && pending_new && g_pGameLevel)
+    {
+        CObject* obj = Level().Objects.net_Find(box_id);
+        if (CInventoryBox* box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr)
+            min_items = static_cast<u32>(box->m_items.size()) + pending_new;
+    }
+    s_deferred_box_sends.push_back({peer_conn, box_id, Device.dwTimeGlobal + delay,
+                                    Device.dwTimeGlobal + fixed, min_items, kind, solicited, poll});
 }
 
 void xrr_tick_deferred_box_send()
@@ -368,11 +388,11 @@ void xrr_tick_deferred_box_send()
     for (auto it = s_deferred_box_sends.begin(); it != s_deferred_box_sends.end(); )
     {
         bool ready = now >= it->deadline;
-        if (!ready && it->poll && g_pGameLevel)
+        if (!ready && it->poll && now >= it->earliest && g_pGameLevel)
         {
             CObject* obj = Level().Objects.net_Find(it->box_id);
             CInventoryBox* box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr;
-            if (box && !box->m_items.empty())
+            if (box && static_cast<u32>(box->m_items.size()) >= it->min_items)
                 ready = true;
         }
         if (ready)
@@ -408,9 +428,8 @@ void xrr_tick_pending_box_loot()
     auto it   = s_pending_box_loot.begin();
     while (it != s_pending_box_loot.end() && done < EAGER_BOX_LOOT_PER_TICK)
     {
-        luabind::functor<bool> fn;
-        if (ai().script_engine().functor("xrr_ensure_box_loot", fn))
-            fn(*it);   // spawns if a content treasure; idempotent (no-op) otherwise
+        // spawns if a content treasure; idempotent (no-op) otherwise
+        xrr_lua_call_bool(ai().script_engine().lua(), "xrr_ensure_box_loot", *it);
         it = s_pending_box_loot.erase(it);
         ++done;
     }
@@ -1062,15 +1081,13 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         s->section.clear();
     }
 
-    // Surplus host items: spawn, adopting the host id so the mirror
-    // shares identity from birth. A failed probe keeps the fresh mint,
-    // identity-less: lootable, but a take of it is refused rather than guessed.
-    //
-    // Deferred-props deadline: join-window frames stall for seconds, so the 2 s
-    // default expires before the objects exist. It can't go entirely either — a
-    // pending entry counts as "present" in later reconciles of its container
-    // (the pending_ids merge above), so a deadline-less dead entry would
-    // suppress that item's respawn forever.
+    // Surplus host items: spawn, adopting the host id so the mirror shares
+    // identity from birth. A failed probe keeps the fresh mint, identity-less —
+    // lootable, but a take of it is refused rather than guessed.
+    // Deferred-props deadline: join frames stall for seconds, so the 2 s default
+    // expires before the objects exist — but it cannot go entirely, since a
+    // pending entry counts as "present" in later reconciles and a deadline-less
+    // dead one would suppress that item's respawn forever.
     constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
     for (XrrItemSnapshot* s : unmatched_host)
     {
@@ -1375,7 +1392,7 @@ void xrr_apply_container_put(u8 kind, u16 local_cont_id,
     }
 }
 
-// ── Container addon detach (CONTAINER_DELTA action 2) ───────────────────────
+// ── Container addon detach (ITEM_INTENT DETACH_ADDON) ───────────────────────
 
 void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ)
 {
@@ -1405,7 +1422,7 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     w.w_u8(kind);
     w.w_u32(cont_local_id);
     w.w_u8(typ);
-    XrrItemSnapshot::from_item(itm).write(w);
+    XrrItemSnapshot::matcher_of(itm).write(w);
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
     // No optimistic local removal: the host answers per item —
@@ -1473,7 +1490,7 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     xrr_schedule_container_refresh(cont_id);
 }
 
-// ── Container weapon unload (CONTAINER_DELTA action 3) ──────────────────────
+// ── Container weapon unload (ITEM_INTENT UNLOAD) ────────────────────────────
 
 void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
 {
@@ -1503,7 +1520,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     w.w_u8(XRR_INTENT_UNLOAD);
     w.w_u8(kind);
     w.w_u32(cont_local_id);
-    XrrItemSnapshot::from_item(itm).write(w);   // pre-unload snapshot for matching
+    XrrItemSnapshot::matcher_of(itm).write(w);   // pre-unload snapshot for matching
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
 
     // No optimistic local unload: the host runs the authoritative one, and the
@@ -1838,10 +1855,8 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         }
         // Derived here, not caller-passed, so every send path carries it — a
         // sweep that drops the bit loses the peer's "Stash found" on the host.
-        luabind::functor<bool> fn;
-        if (ai().script_engine().functor("xrr_is_treasure_box", fn))
-            if (fn(id))
-                flags |= XRR_SNAP_TREASURE;
+        if (xrr_lua_call_bool(ai().script_engine().lua(), "xrr_is_treasure_box", id))
+            flags |= XRR_SNAP_TREASURE;
     }
     else
     {

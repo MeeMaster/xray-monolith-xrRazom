@@ -1,12 +1,16 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_net_manager.h"
+#include "xrr_net_level_change.h"   // the two LOAD_LEVEL writers this TU defines
+#include "xrr_world_entry.h"        // host-auto re-arm on a fresh net_Spawn
 #include "../core/xrr_buf.h"
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_destroyable_sync.h"  // xrr_build_static_live_bitset (LOAD_LEVEL block)
+#include "../sync/xrr_join_sync.h"    // xrr_send_actor_snapshot (rides behind LOAD_LEVEL)
+#include "../player/xrr_player_manager.h"  // peers() lookup + the owed-snapshot mark
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -14,6 +18,8 @@
 #include "Level.h"
 #include "character_info.h"
 #include "ai_object_location.h"
+#include "ai_space.h"
+#include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
 // ── Level transition RPCs ─────────────────────────────────────────────────────
@@ -34,13 +40,13 @@
 // load; handle_client_ready materializes the host-side avatar copies at exactly
 // those ids once the avatar spawns, and drop_gear_reservations frees them if the
 // peer never arrives.
-void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
-                                    u32 lvid, u32 gvid,
-                                    float x, float y, float z, pcstr faction,
-                                    bool with_seed,
-                                    PeerPlayerData* pd,
-                                    u8 kind,
-                                    float health)
+void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+                               u32 lvid, u32 gvid,
+                               float x, float y, float z, pcstr faction,
+                               bool with_seed,
+                               PeerPlayerData* pd,
+                               u8 kind,
+                               float health)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -166,18 +172,54 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
     // from the world the host is discarding, whose registry is the wrong one
     // to walk (docs/plans/xrr_seed_transition_skip.md).
     if (with_seed)
-        for (const auto& p : m_players.peers())
+        for (const auto& p : mgr->get_player_manager()->peers())
             if (p.netid == peer_netid)
             {
                 xrr_send_world_seed(p.conn, peer_netid);
                 break;
             }
 
-    send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
+    mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
+
+    // The actor-scoped snapshot rides straight behind LOAD_LEVEL, on the same
+    // reliable stream, so the peer's hold is armed by the LOAD_LEVEL it follows
+    // before the first group message is looked at. Excluded on a DETACH for the
+    // seed's reason — that message is sent from the world the host is discarding.
+    // Excluded again with no live host actor: XrrJoinSync::actor_pstor collects
+    // through Lua db.actor, so the group would go out missing its essentials.
+    // That is the save-load bundle, flushed from the alife-load seam before the
+    // host's own actor exists; it marks the group owed and handle_client_ready
+    // pays it before Phase A instead.
+    const char* snapshot_state = "none";
+    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
+    {
+        if (Actor())
+        {
+            for (const auto& p : mgr->get_player_manager()->peers())
+                if (p.netid == peer_netid)
+                {
+                    xrr_send_actor_snapshot(p.conn, peer_netid, ai().script_engine().lua());
+                    // Settles any debt from an earlier actor-less send (a bundle
+                    // followed by a wrong-level redirect), so CLIENT_READY does
+                    // not pay for a group that just went out.
+                    mgr->get_player_manager()->take_snapshot_owed(peer_netid);
+                    snapshot_state = "sent";
+                    break;
+                }
+        }
+        else
+        {
+            mgr->get_player_manager()->mark_snapshot_owed(peer_netid);
+            snapshot_state = "owed";
+            Msg("[xrRazom] actor snapshot owed to peer %llu (no host actor at send)", peer_netid);
+        }
+    }
+
     static const char* kKind[] = { "transition", "save-load", "save-load detach" };
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s seed=%d",
+    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s seed=%d snapshot=%s",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?", with_seed ? 1 : 0);
+        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?", with_seed ? 1 : 0,
+        snapshot_state);
     if (pd)
         Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
@@ -186,9 +228,9 @@ void XrrNetManager::send_load_level(u64 peer_netid, pcstr level_name,
             pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
 }
 
-void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
-                                    u32 lvid, u32 gvid,
-                                    float x, float y, float z, u8 game_mode_flags, u8 eco_tier)
+void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+                               u32 lvid, u32 gvid,
+                               float x, float y, float z, u8 game_mode_flags, u8 eco_tier)
 {
     XrrWriter w;
     w.w_str(level_name);
@@ -199,7 +241,7 @@ void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
     w.w_f32(z);
     w.w_u8(game_mode_flags);
     w.w_u8(eco_tier);
-    send_rpc_to(peer_netid, XrrMsgType::SHOW_START, w.buf);
+    mgr->send_rpc_to(peer_netid, XrrMsgType::SHOW_START, w.buf);
     Msg("[xrRazom] Sent SHOW_START to peer %llu: level=%s game_mode_flags=0x%02X eco_tier=%u",
         peer_netid, level_name, game_mode_flags, eco_tier);
 }
@@ -207,7 +249,7 @@ void XrrNetManager::send_show_start(u64 peer_netid, pcstr level_name,
 void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
                                       float x, float y, float z, u32 lvid, u32 gvid)
 {
-    if (!m_client.is_connected()) return;
+    if (!m_link.is_peer_connected()) return;
 
     // Get current weapon info for initial sync
     CActor* actor = smart_cast<CActor*>(Level().CurrentViewEntity());
@@ -239,7 +281,7 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     // peer's generator has never allocated. Host mints the ID lease above it.
     // Known here because CLIENT_READY always follows the world bootstrap.
     w.w_u16(static_cast<u16>(xrr::idspace::peer_virgin_frontier_block()));
-    m_rpc.send_reliable(m_client.connection(), XrrMsgType::CLIENT_READY, w.buf);
+    send_to_host_reliable(XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);
 }
@@ -253,11 +295,11 @@ void XrrNetManager::on_local_actor_net_spawned()
     // net_Spawn), so a peer that just left a session no longer re-hosts on 27015 and
     // blocks its own reconnect. Runs before the not-connected early return below so
     // it also re-arms a fresh solo/host actor.
-    m_host_auto_attempted = false;
+    xrr_world_entry().rearm_host_auto();
 
-    if (!m_client.is_connected())  return;  // solo or host — nothing to send
+    if (!m_link.is_peer_connected())  return;  // solo or host — nothing to send
 
-    if (has_pending_join())
+    if (m_pending_join.has())
     {
         // Normally the pending target's own net_Spawn is the one that reports.
         // The exception: we spawned in fake_start with the target still armed,
@@ -267,10 +309,10 @@ void XrrNetManager::on_local_actor_net_spawned()
         const bool stranded_in_fake_start =
             g_pGameLevel
             && 0 == xr_strcmp("fake_start", Level().name().c_str())
-            && 0 != xr_strcmp("fake_start", pending_join_level());
+            && 0 != xr_strcmp("fake_start", m_pending_join.level.c_str());
         if (!stranded_in_fake_start) return;
         Msg("! [xrRazom] actor spawned on fake_start with pending join to '%s' — "
-            "override failed, sending CLIENT_READY for redirect", pending_join_level());
+            "override failed, sending CLIENT_READY for redirect", m_pending_join.level.c_str());
     }
 
     CActor* actor = Actor();
@@ -287,5 +329,5 @@ void XrrNetManager::on_local_actor_net_spawned()
                       pos.x, pos.y, pos.z, lvid, gvid);
 
     Msg("[xrRazom] on_local_actor_net_spawned: CLIENT_READY sent  game_loaded=%d  auto_rejoin=%d",
-        (int)m_game_loaded, (int)m_pending_auto_rejoin);
+        (int)m_game_loaded, (int)xrr_world_entry().auto_rejoin_pending());
 }

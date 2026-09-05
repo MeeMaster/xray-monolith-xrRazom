@@ -131,16 +131,35 @@ static u32 write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
 static xr_set<u16> s_host_seeded;
 
 // Host-side mutation voice: ids the se_save_var wrap marked since the last
-// flush, plus the crc32 of the blob last sent per id. The crc is the change
-// gate — a mod that re-writes identical state every update must cost no wire.
-static xr_set<u16>      s_se_dirty;
-static xr_map<u16, u32> s_se_last_crc;
-static u32              s_se_last_flush_ms = 0;
+// flush, plus what was last sent for each. The crcs are the change gate — a mod
+// that re-writes identical state every update must cost no wire, and one that
+// re-writes DRIFTING state every update must cost no more than the heartbeat.
+struct SeSentState
+{
+    u32 crc;         // whole blob — nothing at all moved
+    u32 shape_crc;   // blob minus number magnitudes — see below
+    u32 ms;
+};
+static xr_set<u16>              s_se_dirty;
+static xr_map<u16, SeSentState> s_se_last_sent;
+static u32                      s_se_last_flush_ms = 0;
 
 // Coalescing window. A toggle the player can see is worth ~half a second of
 // latency; the bound that matters is that one id costs at most 2 messages/s
 // however hard its mod writes.
 static constexpr u32 XRR_SE_FLUSH_MS = 500;
+
+// Rate for an id whose blob only DRIFTS. Mod binders recompute an analog scalar
+// every update and persist it through se_save_var — Hideout Furniture's lamp
+// burns fuel into "condition", its harvester stamps a "last_time_sec" clock —
+// and an exact-crc gate calls every one of those a change, so three lit lamps
+// cost 6 messages/s forever. A time-derived scalar the receiver re-derives off
+// the same synced clock; a change of SHAPE (a key, a string, a bool) it cannot,
+// and that still crosses on the next flush. Traded away: a numbers-only write
+// that is NOT drift — an id, a reset to a sentinel — reads the same, so inside a
+// continuously writing id's stream it waits for the heartbeat too. Measured from
+// the last SEND, so a rarely-writing id is already past it and crosses at once.
+static constexpr u32 XRR_SE_ANALOG_MS = 10000;
 
 void xrr_world_seed_forget(u16 id)
 {
@@ -148,14 +167,14 @@ void xrr_world_seed_forget(u16 id)
     // Both mutation maps are id-keyed and id pools recycle: a stale crc would
     // silently suppress the first mutation of the number's next tenant.
     s_se_dirty.erase(id);
-    s_se_last_crc.erase(id);
+    s_se_last_sent.erase(id);
 }
 
 void xrr_world_seed_clear()
 {
     s_host_seeded.clear();
     s_se_dirty.clear();
-    s_se_last_crc.clear();
+    s_se_last_sent.clear();
 }
 
 // The se_save_var wrap fires for every role and every entity class, so this is
@@ -359,7 +378,7 @@ namespace
     constexpr u32 XRR_SEED_RETRY_FRAMES = 3000;
 
     // se_object mutations that could not be applied on arrival: no world yet
-    // (0xB1 is on the join-flow whitelist, so a batch can land at menu time),
+    // (JOIN_WORLD_SEED is join-flow, so a batch can land at menu time),
     // the fixture still parked in s_pending_retries behind the ghost sweep, or
     // the storage manager not up. Newest wins — a second mutation for a queued
     // id replaces the blob rather than queueing a generation nobody observes.
@@ -860,9 +879,9 @@ namespace
         dirty.assign(s_se_dirty.begin(), s_se_dirty.end());
         s_se_dirty.clear();
 
-        XrrWriter     body;
-        xr_vector<u16> staged_ids;
-        xr_vector<u32> staged_crcs;
+        XrrWriter              body;
+        xr_vector<u16>         staged_ids;
+        xr_vector<SeSentState> staged_state;
 
         // One batch out. The crc is committed only on success: a failed reliable
         // send is a drop, not a retry, and this channel is edge-triggered — a
@@ -883,7 +902,7 @@ namespace
             if (sent)
             {
                 for (size_t i = 0; i < staged_ids.size(); ++i)
-                    s_se_last_crc[staged_ids[i]] = staged_crcs[i];
+                    s_se_last_sent[staged_ids[i]] = staged_state[i];
                 Msg("[xrRazom][sestore] mutate -> peers: %u ids (%u bytes)",
                     u32(staged_ids.size()), u32(w.buf.size()));
             }
@@ -896,7 +915,7 @@ namespace
             }
 
             staged_ids.clear();
-            staged_crcs.clear();
+            staged_state.clear();
             body.buf.clear();
         };
 
@@ -908,8 +927,20 @@ namespace
 
             xr_vector<u8> blob = xrr_capture_item_se_blob(id);
             const u32 crc = blob.empty() ? 0 : crc32(blob.data(), u32(blob.size()));
-            auto it = s_se_last_crc.find(id);
-            if (it != s_se_last_crc.end() && it->second == crc) continue;
+            auto it = s_se_last_sent.find(id);
+            if (it != s_se_last_sent.end() && it->second.crc == crc) continue;
+
+            const u32 shape_crc = xrr_se_blob_shape_crc(blob);
+            if (it != s_se_last_sent.end() && it->second.shape_crc == shape_crc
+                && now - it->second.ms < XRR_SE_ANALOG_MS)
+            {
+                // Drift alone, inside the heartbeat. Re-arm rather than drop:
+                // the set is cleared per flush, so an id let go here would wait
+                // on the mod's NEXT write — and a binder whose last write was
+                // the drifting one would leave the peer stale until a rejoin.
+                s_se_dirty.insert(id);
+                continue;
+            }
 
             // Chunk on the channel's own cap, flushing BEFORE the write so a
             // single oversized entry still ships whole (JoinBulkChunker's rule;
@@ -921,7 +952,7 @@ namespace
                 emit();
 
             staged_ids.push_back(id);
-            staged_crcs.push_back(crc);
+            staged_state.push_back({ crc, shape_crc, now });
             body.w_u16(id);
             body.w_str(se->s_name.c_str());
             xrr_write_se_blob_field(body, blob);

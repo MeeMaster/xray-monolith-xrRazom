@@ -19,7 +19,7 @@ struct SHit;
 //    xrr_core.bind_avatar, never vanilla's — bind_stalker.actor_init on a
 //    second actor would clobber db.actor.
 //  - flCanSave = FALSE, online-pinned, registered as a player dummy — all done
-//    by the class-agnostic spawn sites (spawn_peer_proxy / mirror spawn drain).
+//    by the class-agnostic spawn sites (xrr_proxy_spawn / mirror spawn drain).
 class CXrrPeerAvatar : public CActorMP
 {
     typedef CActorMP inherited;
@@ -160,6 +160,13 @@ public:
     // GEG_PLAYER_USE_BOOSTER is the vanilla-MP game-event path — dead in our
     // sessions; everything else goes through CActor as usual.
     void OnEvent(NET_Packet& P, u16 type) override { actor_inherited::OnEvent(P, type); }
+
+    // CActor::UpdateArtefactsOnBeltAndOutfit keys its 0.1 s interval on a
+    // function-local static shared by EVERY CActor, so an avatar running it
+    // consumes the local player's accumulated interval and the player's belt /
+    // outfit restoration never applies. The avatar's own conditions are
+    // owner-authoritative (apply_player_state overwrites them), so drop it.
+    void UpdateArtefactsOnBeltAndOutfit() override {}
 
 protected:
     // CActorMP pins cam_active to eacFirstEye, which routes renderable_Render

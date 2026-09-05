@@ -346,14 +346,53 @@ function xrr_ensure_box_loot(box_id)
     return true
 end
 
+-- True only inside xrr_host_dispatch_box_open. Mod patches read it to suppress
+-- listener feedback that targets the local actor — the opener is a peer, so any
+-- "you found X" the listener emits would land on the wrong player.
+local _dispatching_box_open = false
+function xrr_host_box_open_for_peer()
+    return _dispatching_box_open
+end
+
+-- Host executor for a peer's box open: fire the mod-facing callback so loot
+-- generators run here, where alife spawns work. Most listeners take only the
+-- box and ignore `who`, so they act on host-global state for a peer — IsInvbox,
+-- the sound mute and the flag above are the whole containment.
+-- Treasure loot is generated directly rather than through treasure_manager's
+-- own listener: SendScriptCallback runs the chain unprotected, so one throwing
+-- third-party listener would drop every listener behind it and the peer would
+-- open a rare stash to find it empty. The pre-spawn gets its own pcall for the
+-- same reason — a throw in it must not cost the peer the whole listener chain.
+function xrr_host_dispatch_box_open(box_id, avatar_id)
+    local box = level.object_by_id(box_id)
+    if not box or not IsInvbox(box) then return end
+    local avatar = avatar_id and avatar_id ~= 0 and level.object_by_id(avatar_id) or nil
+
+    local orig_sound = xr_sound.set_sound_play
+    xr_sound.set_sound_play = function() end
+    _dispatching_box_open = true
+    local ok, err = pcall(xrr_ensure_box_loot, box_id)
+    if not ok then
+        printe("![xrRazom] host_box_open: box %s — treasure pre-spawn threw: %s",
+            tostring(box_id), tostring(err))
+    end
+    ok, err = pcall(SendScriptCallback, "physic_object_on_use_callback", box, avatar)
+    _dispatching_box_open = false
+    xr_sound.set_sound_play = orig_sound
+    if not ok then
+        printe("![xrRazom] host_box_open: box %s — a listener threw, the rest of the "
+            .. "chain did not run: %s", tostring(box_id), tostring(err))
+    end
+end
+
 -- Host: true if this box is a treasure that has/had content. Sources the
--- CONTAINER_CONTENTS is_treasure bit.
+-- CONTAINER_SNAPSHOT TREASURE flag bit.
 function xrr_is_treasure_box(box_id)
     return (treasure_manager and treasure_manager.caches
         and treasure_manager.caches[box_id] == true) or false
 end
 
--- Host: refresh stock before serving a peer's TRADER_STOCK request — vanilla only
+-- Host: refresh stock before serving a peer's CONTAINER_OPEN kind=Npc — vanilla only
 -- restocks traders near the HOST actor. trade_manager.update self-gates on resupply_time.
 function xrr_prepare_trader_stock(npc_id)
     local npc = level.object_by_id(npc_id)
@@ -363,7 +402,7 @@ function xrr_prepare_trader_stock(npc_id)
 end
 
 -- Host: the trader's live trade cfg path (items\trade\*.ltx), sent inside
--- TRADER_STOCK_RESP; peer mirrors never run xr_logic. "" = no profile known.
+-- CONTAINER_SNAPSHOT kind=Npc; peer mirrors never run xr_logic. "" = no profile known.
 function xrr_get_trader_cfg(npc_id)
     return trade_manager.get_trade_profile(npc_id, "cfg_ltx") or ""
 end
@@ -682,6 +721,8 @@ _G.OnPeerQuicksaveRequest   = OnPeerQuicksaveRequest
 _G.xrr_on_stash_cleaned     = xrr_on_stash_cleaned
 _G.xrr_ensure_box_loot      = xrr_ensure_box_loot
 _G.xrr_is_treasure_box      = xrr_is_treasure_box
+_G.xrr_host_dispatch_box_open  = xrr_host_dispatch_box_open
+_G.xrr_host_box_open_for_peer  = xrr_host_box_open_for_peer
 _G.xrr_prepare_trader_stock = xrr_prepare_trader_stock
 _G.xrr_get_trader_cfg       = xrr_get_trader_cfg
 _G.OnRankingRequest          = OnRankingRequest

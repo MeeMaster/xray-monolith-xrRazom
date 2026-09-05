@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
-#include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
@@ -59,6 +58,25 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
+// The debt lives on PeerInfo, so remove_peer and reset() drop it with the entry.
+void XrrPlayerManager::mark_snapshot_owed(u64 netid)
+{
+    for (auto& p : m_peers)
+        if (p.netid == netid) { p.snapshot_owed = true; return; }
+}
+
+bool XrrPlayerManager::take_snapshot_owed(u64 netid)
+{
+    for (auto& p : m_peers)
+        if (p.netid == netid)
+        {
+            const bool owed = p.snapshot_owed;
+            p.snapshot_owed = false;
+            return owed;
+        }
+    return false;
+}
+
 // ── Targeted in-session sync ──────────────────────────────────────────────────
 
 static HSteamNetConnection find_conn(const xr_vector<XrrPlayerManager::PeerInfo>& peers, u64 netid)
@@ -92,19 +110,13 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     HSteamNetConnection conn = find_conn(m_peers, netid);
     if (conn == k_HSteamNetConnection_Invalid) return true;
 
-    // Phase A — peer's first-update body reads these (info portions, pstor,
-    // and map spots feed pda.fill_primary_objects / dialog state).
-    // Sent before the gate-open sentinel so peer can run actor_on_first_update
-    // against fully-populated state.
-    XrrJoinSync::info_portions(conn, netid);
+    // Phase A — map spots and task state, drained ahead of the peer's dispatch
+    // gate. The actor-scoped snapshot is NOT here: it rides behind LOAD_LEVEL
+    // (xrr_net_send_level.cpp) or, when the host had no actor at that send, is
+    // paid just above by handle_client_ready — either way ahead of this, and
+    // ahead of the peer's first update, which Phase A never was
+    // (docs/plans/xrr_actor_state_before_first_update.md).
     XrrJoinSync::tasks        (conn, netid, L);
-    XrrJoinSync::actor_pstor  (conn, netid, L);
-    // Right after the essentials, still before the gate opens: the peer's own
-    // bucket overlays a disjoint key set, so precedence is stream order (§5.5).
-    xrr_peer_pstor_send_restore(conn, netid);
-    // The stage-2 m_data blob rides Phase A too, but the peer only stashes it
-    // here — the load_state fire waits for the world-ready point (§7).
-    xrr_peer_mdata_send_restore(conn, netid);
     // The host's own world m_data goes the other way — on the wire in Phase A,
     // but dispatched only after the peer's first update, so it lands on the
     // m_data the level load leaves behind (see is_join_flow_candidate).
@@ -131,7 +143,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::stash_spots    (conn, netid, L);
     // Squad registry: full snapshot on first join, delta-only catch-up on a
     // level-transition re-join (Phase B — peer-local state, doesn't feed the
-    // first-update gate; replaces the retired faction_spots emit).
+    // first-update gate).
     XrrSquadSync::emit_join_bulk(conn, netid);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
@@ -181,6 +193,16 @@ PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection c
     const u64 netid = mgr->get_player_manager()->netid_by_conn(conn);
     if (netid == 0) return nullptr;
     if (out_netid) *out_netid = netid;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    return mgr->peer_db().find(nick.c_str());
+}
+
+PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return nullptr;
+    const u64 netid = mgr->dummies().peer_netid(proxy_id);
+    if (netid == 0) return nullptr;
     const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
     return mgr->peer_db().find(nick.c_str());
 }

@@ -19,6 +19,7 @@
 #include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_essentials.h"
+#include "xrr_peer_pstor.h"   // the two RESTORE senders in xrr_send_actor_snapshot
 #include "xrr_pda_sync.h"
 #include "xrr_join_chunk.h"   // JoinBulkChunker (XRR_BULK_CHUNK_BYTES flush)
 #include "ai_space.h"
@@ -66,7 +67,7 @@ void info_portions(HSteamNetConnection conn, u64 netid)
         alife->registry().get<CInfoPortionRegistry>().object(actor->ID);
     if (!portions || portions->empty()) return;
 
-    // Same filter as the delta send paths (rpc_info_portion): the join bulk is
+    // Same filter as the delta send paths (xrr_rpc_join.cpp): the join bulk is
     // just a replay of every give the peer missed, so a name that must not
     // cross the wire live must not cross it here either.
     xr_vector<const char*> names;
@@ -252,7 +253,7 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
 
                 // Host-resolved task text — the peer's own title/descr functors
                 // read machine-local state and rebuild it wrong, or nil. Same
-                // field pair TASK_UPDATE carries (see rpc_get_task); a zero-
+                // field pair TASK_UPDATE carries (see xrr_pda_send_task_update); a zero-
                 // length string means the host had none either.
                 lua_getfield(L, -1, "current_title");
                 size_t      t_len = 0;
@@ -867,3 +868,22 @@ void encyclopedia(HSteamNetConnection conn, u64 netid, lua_State* L)
 }
 
 }  // namespace XrrJoinSync
+
+// ── The actor-scoped snapshot group ──────────────────────────────────────────
+// Contract and ordering rationale in xrr_join_sync.h. Order matters on the wire:
+// the essentials overlay the peer's carried pstor, and its own bucket overlays a
+// disjoint key set after them, so precedence is stream order.
+
+void xrr_send_actor_snapshot(HSteamNetConnection conn, u64 netid, lua_State* L)
+{
+    XrrJoinSync::info_portions(conn, netid);
+    XrrJoinSync::actor_pstor  (conn, netid, L);
+    xrr_peer_pstor_send_restore(conn, netid);
+    // Stashed peer-side; the load_state fire still waits for world-ready.
+    xrr_peer_mdata_send_restore(conn, netid);
+
+    XrrWriter w;
+    w.w_u8(XRR_PSTOR_SNAPSHOT_END);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
+    Msg("[xrRazom] actor snapshot → peer %llu (SNAPSHOT_END)", netid);
+}
