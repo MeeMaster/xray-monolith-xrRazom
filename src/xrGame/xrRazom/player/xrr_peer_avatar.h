@@ -161,6 +161,13 @@ public:
     // sessions; everything else goes through CActor as usual.
     void OnEvent(NET_Packet& P, u16 type) override { actor_inherited::OnEvent(P, type); }
 
+    // CActor::UpdateArtefactsOnBeltAndOutfit keys its 0.1 s interval on a
+    // function-local static shared by EVERY CActor, so an avatar running it
+    // consumes the local player's accumulated interval and the player's belt /
+    // outfit restoration never applies. The avatar's own conditions are
+    // owner-authoritative (apply_player_state overwrites them), so drop it.
+    void UpdateArtefactsOnBeltAndOutfit() override {}
+
 protected:
     // CActorMP pins cam_active to eacFirstEye, which routes renderable_Render
     // into the first-person body specialisation (legs/shadow only). The avatar
