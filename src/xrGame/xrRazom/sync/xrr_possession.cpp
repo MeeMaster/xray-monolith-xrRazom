@@ -1615,8 +1615,10 @@ void xrr_mutate_avatar_item(u16 avatar_id, u16 item_id, u16 field_mask,
     if (!se) return;
 
     // Merge onto current state, then reuse the refresh helper: it writes BOTH
-    // representations.
-    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm);
+    // representations. No local blob: the diff's replaces it or the field is
+    // absent, and a captured one would only be re-applied to itself — a Lua
+    // capture plus every declared hook, on each condition tick.
+    XrrItemSnapshot snap = XrrItemSnapshot::from_item(itm, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
 
     // SLOT / PLACE are deliberately NOT applied: the equip channel owns the
@@ -1721,9 +1723,10 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
     CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
 
     // Live object when there is one (richer: remaining_uses, canonical GL),
-    // otherwise the CSE — an item in an offline container has no CObject.
-    XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm)
-                               : xrr_item_snapshot_of_se(se);
+    // otherwise the CSE — an item in an offline container has no CObject. No
+    // local blob, as in xrr_mutate_avatar_item.
+    XrrItemSnapshot snap = itm ? XrrItemSnapshot::from_item(itm, /*with_se_data=*/false)
+                               : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
     xrr_apply_item_refresh(se, itm, snap);
     return true;

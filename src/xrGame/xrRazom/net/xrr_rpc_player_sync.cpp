@@ -792,11 +792,17 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         if (item_id != u16(-1) && avatar_id != u16(-1))
         {
             // Whether the ENTITY is already here decides which half runs. Held
-            // (another channel moved it into the avatar) → record half alone,
-            // else it dies at the next transition. Not held → promote it or the
+            // (another channel moved it into the avatar) → the peer's blob onto
+            // it, which the promote arm gets from its spawn, then the record —
+            // else the host's Lua copy sits at its pre-transfer state until the
+            // peer's poll happens to voice it, and every host-side capture in
+            // between states that stale set. Not held → promote it or the
             // avatar falls behind — except a bolt, machine-local, refuses loudly.
             if (xrr_avatar_holds_item(avatar_id, item_id))
+            {
+                snap.apply_se_data_to_cse(item_id);
                 xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
+            }
             else if (!xrr_section_is_bolt(snap.section.c_str()))
                 xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap, it);
         }
@@ -892,8 +898,11 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             // …the other half: every OTHER machine mirrors this same entity
             // inside its copy of the sender's avatar, so it needs telling too.
             // The sender is excluded — it owns the item and is where the diff
-            // came from.
-            xrr_broadcast_item_state(item_id, mask, static_cast<u32>(sender));
+            // came from. Forwarded as received: the host's own capture could
+            // restate a set the mirror never took (see xrr_forward_item_state).
+            XrrItemSnapshot fwd;
+            xrr_merge_inv_fields(mask, diff, fwd);
+            xrr_forward_item_state(item_id, mask, fwd, static_cast<u32>(sender));
         }
 
         // The possession record is what a CROSS-LEVEL transition re-materialises
