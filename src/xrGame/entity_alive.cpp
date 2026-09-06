@@ -337,7 +337,10 @@ void CEntityAlive::OnEvent(NET_Packet& P, u16 type)
 
 void CEntityAlive::Die(CObject* who)
 {
-	if (IsGameTypeSingle())
+	// xrRazom: a mirror's death replays the host's, killer included, and the host
+	// already ran this cascade and forwards the peer's rank/rep drift. Corpse-
+	// inclusive: NPC_DIED moves the mirror to the corpse set before Die().
+	if (IsGameTypeSingle() && !xrr_is_mirror_or_corpse(ID()))
 		RELATION_REGISTRY().Action(smart_cast<CEntityAlive*>(who), this, RELATION_REGISTRY::KILL);
 	inherited::Die(who);
 
@@ -348,7 +351,7 @@ void CEntityAlive::Die(CObject* who)
 	// NOT a release: the corpse keeps existing and keeps its id, which is what
 	// corpse loot and the peer's dead-mirror table both rely on. (On the peer
 	// this arm instead reports a locally-died mirror back to the host.)
-	xrr_on_entity_die(this);
+	xrr_on_entity_die(this, smart_cast<CGameObject*>(who));
 
 	if (!getDestroy() && (GameID() == eGameIDSingle))
 	{

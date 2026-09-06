@@ -645,6 +645,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // held rather than half-applied into the build.
             xrr_world_entry().arm_boot_in_flight();
             xrr_world_entry().arm_coop_boot_latch();
+            // The world this message discards is the one every message queued
+            // ahead of it describes. Only the branches that discard one drop
+            // the backlog: the bundle and the pre-game boot land in a queue
+            // that already speaks of the world being entered.
+            xrr_msg_queue_drop_preceding();
             // A DETACH is followed by the bundle on a second LOAD_LEVEL that
             // lands while we are already booting; without this it would re-enter
             // the pre-game boot branch below (consume_pending_auto_rejoin has
@@ -720,16 +725,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // being torn down. This branch is the one LOAD_LEVEL that does
                 // neither — the peer's world is already built and live (its
                 // bootstrap frontier was captured seconds ago), so the generator
-                // under us is the one the lease belongs to.
-                //
-                // Waiting cost the whole Phase A drain: JoinInfoPortions, the
-                // task drain and JOIN_PRE_COMPLETE all run at game_loaded=0, and
-                // the task drain SPAWNS — shadow anchors and squad beacons. Those
-                // mints ran pool-less and walked the peer's own generator straight
-                // through the frontier into the host's leased band, which is what
-                // put an xrr_squad_beacon on a host item id and cost an adopt
-                // fallback. Measured: 10 bootstrap mints at/above the frontier on
-                // this path, 0 on the join and transition paths.
+                // under us is the one the lease belongs to, and every mint from
+                // here on draws the pool instead of walking through the frontier
+                // into the host's leased band. The Phase A task drain, which
+                // spawns shadow anchors and squad beacons, now replays at the
+                // first update behind the set_game_loaded seam's own apply; the
+                // two seams are idempotent, first one wins.
                 xrr::idspace::peer_apply_stashed_lease();
 
                 // World seed likewise: no world-create follows on this path, so
@@ -772,6 +773,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // No coop-boot latch here: a ChangeLevel from a live world
                 // places the actor itself and can never end at fake_start.
                 xrr_world_entry().arm_boot_in_flight();
+                // Same rule as the fresh-rejoin branch: the backlog ahead of
+                // this message describes the level ChangeLevel is leaving.
+                xrr_msg_queue_drop_preceding();
                 Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
             }
             else

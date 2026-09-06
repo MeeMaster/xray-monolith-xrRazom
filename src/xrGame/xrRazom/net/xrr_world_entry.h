@@ -90,8 +90,10 @@ struct XrrWorldEntry
     // Replayed from update() once the world is live, where handle_load_level's in-game
     // branches are reachable; arrival order preserved. Cleared in reset() but explicitly
     // NOT in reset_for_level(), which runs as part of the very boot this queue outlives.
-    void defer_load_level(HSteamNetConnection conn, const xr_vector<u8>& raw)
-         { m_deferred_load_level.push_back(XrrRawMessage{ conn, raw }); }
+    // seq travels with it so the replayed LOAD_LEVEL can still drop the
+    // backlog that preceded it on the wire (xrr_msg_queue_drop_preceding).
+    void defer_load_level(HSteamNetConnection conn, const xr_vector<u8>& raw, u32 seq)
+         { m_deferred_load_level.push_back(XrrRawMessage{ conn, raw, 0, seq }); }
     bool has_deferred_load_level() const { return !m_deferred_load_level.empty(); }
     // Takes the whole queue, so a failure part-way leaves none half-drained.
     void take_deferred_load_level(xr_vector<XrrRawMessage>& out)

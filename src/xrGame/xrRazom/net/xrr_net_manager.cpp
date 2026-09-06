@@ -679,7 +679,7 @@ void XrrNetManager::maybe_host_auto_start(lua_State* L)
         return;
 
     xrr_world_entry().mark_host_auto_attempted();   // decision window for this world-entry consumed
-    if (xrr_setting(XRR_SET_HOST_SESSION) && !m_is_host && !m_link.is_peer_connected())
+    if (host_session_intended())   // same test Lua's XrrWillHost() answered earlier
     {
         int mode = start_host_auto(u16(g_xrr_host_lan_port),
                                    xrr_setting(XRR_SET_HOST_STEAM));
@@ -762,7 +762,7 @@ void XrrNetManager::replay_deferred_load_level(lua_State* L)
     Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
         "%u superseded entries dropped",
         (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
-    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data);
+    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data, 0, pending[pick].seq);
 }
 
 void XrrNetManager::fire_pending_join_notices(lua_State* L)

@@ -195,6 +195,14 @@ local function call_with_player_identity(avatar, fn, ...)
 end
 _G.XrrPlayerIdentityCall = call_with_player_identity
 
+-- "Is this id one of the players?" — the co-op reading of a script's
+-- `id == 0` test. Vocabulary for per-mod patches and for the load-time
+-- rewrites in configs/xrr_rewrites; no session needed (0 is always the local actor).
+function XrrIsPlayerId(id)
+    return id == 0 or (id ~= nil and XrrPlayers():IsPlayerDummy(id))
+end
+_G.XrrIsPlayerId = XrrIsPlayerId
+
 -- Mod code in npc_/monster_on_before_hit identifies "the player" as
 -- shit.draftsman:id() == AC_ID, so run a peer's hit under that peer's identity.
 -- The return must pass through verbatim: luabind DISCARDS the hit on false.
@@ -264,12 +272,27 @@ local function patch_combat_ignore_proxy_bypass()
         return orig_is_enemy(obj, enemy, no_memory)
     end
 
-    -- 3. evaluator_danger:evaluate
+    -- 3. evaluator_danger:evaluate — a danger sourced by a peer is judged
+    -- under that peer's identity. Keyed on the danger's source, not the
+    -- evaluating NPC: the body picks the actor inertion table and runs
+    -- is_danger / danger_in_radius against db.actor. Any other danger keeps
+    -- the class swap: is_danger resolves a corpse's killer by id and IsStalker
+    -- must still admit an avatar there.
     if xr_danger and xr_danger.evaluator_danger then
         local cls = xr_danger.evaluator_danger
         local orig_eval = cls.evaluate
         function cls:evaluate()
-            local ok, result = call_with_proxy_isstalker(orig_eval, self)
+            local danger = self.object and self.object:best_danger()
+            -- The grenade danger inverts the pair: dependent_object() is the
+            -- grenade itself, object() the thrower.
+            local src = danger and (danger:type() == danger_object.grenade
+                and danger:object() or danger:dependent_object() or danger:object())
+            local ok, result
+            if src and XrrPlayers():IsPlayerDummy(src:id()) then
+                ok, result = pcall(call_with_player_identity, src, orig_eval, self)
+            else
+                ok, result = call_with_proxy_isstalker(orig_eval, self)
+            end
             if not ok then
                 log("[xrRazom][combat] evaluator_danger crashed: " .. tostring(result))
                 return false
@@ -818,48 +841,6 @@ local function patch_game_relations_avatar_killer()
     RegisterScriptCallback("npc_on_death_callback", wrapped)
 end
 
--- Stalker kills by an avatar: counters travel to the owning peer, the
--- classification stays vanilla's — ⚠ restating those thresholds here would be a
--- second source that can disagree. Re-registered by value like game_relations.
-local function patch_game_statistics_avatar_killer()
-    local orig = game_statistics and game_statistics.npc_on_death_callback
-    if type(orig) ~= "function" then
-        log("[xrRazom][death] INSTALL FAILED: game_statistics.npc_on_death_callback missing")
-        return
-    end
-    local function wrapped(victim, killer)
-        orig(victim, killer)
-        if not (victim and killer) then return end
-        -- Host-only: on a client this would log an RPC drop per kill.
-        if not XrrIsHost() then return end
-        if not XrrPlayers():IsPlayerDummy(killer:id()) then return end
-
-        local netid = XrrPlayers():PlayerDummyPeerNetid(killer:id())
-        if not netid or netid == "0" then return end
-
-        local p = { character_community(killer), character_community(victim) }
-        local stat
-        if xr_conditions.is_factions_friends(nil, nil, p) then
-            stat = "killed_stalkers_f"
-        elseif xr_conditions.is_factions_enemies(nil, nil, p) then
-            stat = "killed_stalkers_e"
-        else
-            stat = "killed_stalkers_n"
-        end
-
-        -- 0/0 rank/rept: the peer applies each stat's own actor-table values,
-        -- and engine rank/rep rides PEER_PROGRESS_DELTA — sending it here too
-        -- would double-credit.
-        local pda = XrrPda()
-        if not pda then return end
-        pda:SendStatIncrement(netid, "killed_stalkers", 1, 0, 0)
-        pda:SendStatIncrement(netid, stat, 1, 0, 0)
-    end
-    game_statistics.npc_on_death_callback = wrapped
-    UnregisterScriptCallback("npc_on_death_callback", orig)
-    RegisterScriptCallback("npc_on_death_callback", wrapped)
-end
-
 -- Dynamic news drops peer kills at its IsStalker gates. Both methods take `who`
 -- second, and the manager registers `self`, so methods resolve at dispatch time
 -- — a class patch covers every instance and the GAMMA override.
@@ -903,7 +884,6 @@ function apply()
     patch_before_hit_identity_swap()
     patch_motivator_death_dispatch()
     patch_game_relations_avatar_killer()
-    patch_game_statistics_avatar_killer()
     patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()

@@ -253,14 +253,32 @@ static xr_vector<u8> make_packet(XrrMsgType type, const xr_vector<u8>& payload)
 // enqueue() may call it from whatever thread it ends up running on.
 static bool is_join_flow_candidate(u8 type_byte);
 
-// Arrival stamp of the message dispatch_one is currently running. Set once per
-// dispatch on the main thread; read by handlers through xrr_msg_queue_wait_ms().
+// Arrival stamp and queue sequence of the message dispatch_one is currently
+// running. Set once per dispatch on the main thread; read by handlers through
+// xrr_msg_queue_wait_ms() / xrr_msg_queue_drop_preceding().
 static u32 s_cur_recv_ms = 0;
+static u32 s_cur_seq     = 0;
+
+// Watermark: every queued message with seq <= this is dropped at its next
+// drain. Main-thread only, like the queue's two ends. Never reset — sequences
+// are monotonic for the process, so a stale watermark can only match messages
+// that are already gone.
+static u32 s_drop_before_seq = 0;
 
 u32 xrr_msg_queue_wait_ms()
 {
     if (!s_cur_recv_ms) return 0;
     return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
+}
+
+void xrr_msg_queue_drop_preceding()
+{
+    s_drop_before_seq = s_cur_seq;
+}
+
+static bool is_dropped_by_watermark(const XrrRawMessage& m)
+{
+    return m.seq != 0 && m.seq <= s_drop_before_seq;
 }
 
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size)
@@ -271,6 +289,7 @@ void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32
     msg.data.assign(static_cast<const u8*>(data),
                     static_cast<const u8*>(data) + size);
     std::lock_guard<std::mutex> lk(m_mutex);
+    msg.seq = ++m_next_seq;
     if (size > 0 && is_join_flow_candidate(static_cast<const u8*>(data)[0]))
         m_join_flow_pending = true;
     m_queue.push(std::move(msg));
@@ -706,7 +725,11 @@ bool xrr_peek_load_level_kind(const xr_vector<u8>& raw, u8& out_kind)
 // The host's actor-scoped snapshot group plus the info deltas that interleave
 // with it. PEER_PSTOR matches on every sub-action, SNAPSHOT_END included: it is
 // what the first-update wait reads, so it has to sit in the replay stream at its
-// true position.
+// true position. The two Phase A members that apply onto db.actor ride along:
+// the task bulk drives vanilla give_task, which dereferences the actor without
+// a check, and the Phase A terminator keeps its place behind it. They normally
+// land after the gate is up and dispatch straight through; the hold catches
+// the bulk that reaches the menu window of a host-driven reload.
 static bool is_actor_state_msg(XrrMsgType type)
 {
     switch (type)
@@ -715,6 +738,8 @@ static bool is_actor_state_msg(XrrMsgType type)
     case XrrMsgType::INFO_PORTION_DISABLE:
     case XrrMsgType::JOIN_ACTOR_PSTOR:
     case XrrMsgType::PEER_PSTOR:
+    case XrrMsgType::JOIN_TASK_BULK:
+    case XrrMsgType::JOIN_PRE_COMPLETE:
         return true;
     default:
         return false;
@@ -774,7 +799,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
                                 && !xrr_world_entry().has_deferred_load_level();
             if (!inline_ok)
             {
-                xrr_world_entry().defer_load_level(sender, raw);
+                xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
                 Msg("[xrRazom] deferring LOAD_LEVEL (boot in flight) kind=%u fresh_rejoin=%d",
                     have_kind ? (u32)kind : 0xFFu, (int)xrr_world_entry().fresh_rejoin_in_flight());
                 return;
@@ -958,11 +983,24 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
     }
     std::queue<XrrRawMessage> keep;
     bool keep_has_candidate = false;   // world-gated candidate (STATIC_LIVE_SET) must retry
+    u32  dropped = 0;
     while (!local.empty())
     {
         auto& msg = local.front();
-        if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
-            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+        if (is_dropped_by_watermark(msg))
+            ++dropped;
+        else if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
+        {
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
+            // This message discarded the world (LOAD_LEVEL moved the watermark
+            // onto itself): everything kept so far preceded it on the wire.
+            if (s_drop_before_seq == msg.seq && !keep.empty())
+            {
+                dropped += (u32)keep.size();
+                std::queue<XrrRawMessage>().swap(keep);
+                keep_has_candidate = false;
+            }
+        }
         else
         {
             if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
@@ -971,6 +1009,8 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         }
         local.pop();
     }
+    if (dropped)
+        Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire", dropped);
     if (!keep.empty())
     {
         // Put them back IN FRONT of whatever arrived while we were dispatching.
@@ -1011,11 +1051,25 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
             std::swap(m_queue, local);
         }
         msgs.reserve(local.size());
+        u32 dropped = 0;
         while (!local.empty())
         {
-            msgs.push_back(std::move(local.front()));
+            if (is_dropped_by_watermark(local.front()))
+                ++dropped;
+            else
+                msgs.push_back(std::move(local.front()));
             local.pop();
         }
+        // The backlog is the oldest of all — a moved watermark covers it first.
+        if (!m_deferred.empty() && is_dropped_by_watermark(m_deferred.front()))
+        {
+            const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
+                                           is_dropped_by_watermark);
+            dropped += (u32)(m_deferred.end() - it);
+            m_deferred.erase(it, m_deferred.end());
+        }
+        if (dropped)
+            Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire", dropped);
     }
     const size_t backlog_at_start = m_deferred.size();
 
@@ -1144,7 +1198,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         if (msg.data[0] != PS_TYPE) continue;
         auto it = last_ps.find(msg.sender);
         if (it != last_ps.end() && it->second != i) continue;
-        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         msg.data.clear();
     }
 
@@ -1158,7 +1212,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         auto& msg = msgs[i];
         if (msg.data.empty()) continue;
         if (msg.data[0] != JPC_TYPE) continue;
-        dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+        dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         msg.data.clear();
     }
 
@@ -1180,9 +1234,10 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
         // iteration: a handler may reach flush() or purge_type().
         const HSteamNetConnection sender = m_deferred[def_done].sender;
         const u32 recv_ms = m_deferred[def_done].recv_ms;
+        const u32 seq     = m_deferred[def_done].seq;
         payload.clear();
         payload.swap(m_deferred[def_done].data);
-        dispatch_one(L, sender, payload, recv_ms);
+        dispatch_one(L, sender, payload, recv_ms, seq);
     }
 
     if (!did_defer)
@@ -1208,7 +1263,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 break;
             }
 
-            dispatch_one(L, msg.sender, msg.data, msg.recv_ms);
+            dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
         }
     }
     else
@@ -1255,10 +1310,11 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 }
 
 void XrrRpcDispatcher::dispatch_one(lua_State* L, HSteamNetConnection sender,
-                                    const xr_vector<u8>& raw, u32 recv_ms)
+                                    const xr_vector<u8>& raw, u32 recv_ms, u32 seq)
 {
     if (raw.empty()) return;
     s_cur_recv_ms = recv_ms;
+    s_cur_seq     = seq;
     const u8 type_byte = raw[0];
     XrrReader rd(raw.data() + 1, raw.size() - 1);
     dispatch_typed(L, static_cast<XrrMsgType>(type_byte), rd, sender, raw);

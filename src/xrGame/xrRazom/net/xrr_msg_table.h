@@ -47,7 +47,7 @@ XRR_MSG( MCM_AUTHORITY,           1, "MCM_AUTH"      )  // host → peer: an ove
 // Numeric order is cosmetic — the join-sync send sequence sets wire order.
 XRR_MSG( ALIFE_ONLINE_BULK,       0, "AL_ONL_BULK"   )  // snapshot of online stalkers/monsters on host level
 XRR_MSG( JOIN_ACTOR_PSTOR,        1, "JOIN_PSTOR"    )  // actor pstor, host-owned essentials allowlist (xrr_pstor_essentials.h); drains into the peer's actor-state hold
-XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )
+XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )  // applies onto db.actor; drains into the peer's actor-state hold when it lands with no world
 XRR_MSG( JOIN_MAP_SPOTS,          0, "JOIN_MAP_SP"   )
 XRR_MSG( JOIN_STASH_SPOTS,        0, "JOIN_STASH"    )  // bulk treasure spots; hints ride as parts, rebuilt in the peer's locale
 XRR_MSG( JOIN_INFO_PORTIONS,      1, "JOIN_INFOP"    )  // bulk give of every set info portion (INFO_PORTION_DISABLE is the pair); drains into the peer's actor-state hold
@@ -68,7 +68,7 @@ XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // full squad snapshot, 
 // world-create seam applies whatever is stashed by then. Off join flow,
 // LOAD_LEVEL overtakes it and the world builds from an empty stash.
 XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
-XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; opens the peer's first-update gate
+XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // Phase B + mirror spawns delivered: the peer's world-ready signal
 
 // --- World / environment ---
@@ -159,7 +159,7 @@ XRR_MSG( ALIFE_NPC_STATE_BULK,    0, "AI_STATE_B"    )  // per-tick delta state 
 XRR_MSG( ALIFE_NPC_SCRIPT_ANIM,   0, "AI_ANIM"       )  // NPC play_cycle / add_animation (flags 0xFF/0xFE/0xFD are sentinels)
 XRR_MSG( ALIFE_NPC_WEAPON_CHANGE, 0, "AI_WEAP_CH"    )  // NPC active weapon section changed
 XRR_MSG( GRENADE_THROW,           0, "GRENADE"       )  // NPC grenade throw event
-XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // NPC died — the peer ragdolls its mirror via Die()
+XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // NPC died (+ killer id) — the peer ragdolls its mirror via Die()
 XRR_MSG( PEER_NPC_KILLED,         0, "PEER_NPC_K"    )  // peer → host: peer killed an NPC (host_id), host triggers death
 XRR_MSG( PEER_NPC_HIT,            0, "PEER_NPC_H"    )  // peer → host: the peer's actor hit a mirrored NPC
 XRR_MSG( NPC_HIT_PEER,            0, "NPC_HIT_P"     )  // host → peer: a mirrored NPC hit the peer's player proxy
