@@ -51,12 +51,7 @@ bool CInventoryOwner::OnReceiveInfo(shared_str info_id) const
 	KNOWN_INFO_VECTOR& known_info = m_known_info_registry->registry().objects();
 	KNOWN_INFO_VECTOR_IT it = std::find_if(known_info.begin(), known_info.end(), CFindByIDPred(info_id));
 	if (known_info.end() == it)
-	{
 		known_info.push_back(/*INFO_DATA(*/info_id/*, Level().GetGameTime())*/);
-		// Broadcast to connected peers when the actor (not an NPC) gains a new portion.
-		if (smart_cast<const CActor*>(this))
-			xrr_on_actor_info_portion(info_id.c_str());
-	}
 	else
 		return false;
 
@@ -98,12 +93,6 @@ void CInventoryOwner::OnDisableInfo(shared_str info_id) const
 	KNOWN_INFO_VECTOR_IT it = std::find_if(known_info.begin(), known_info.end(), CFindByIDPred(info_id));
 	if (known_info.end() == it) return;
 	known_info.erase(it);
-	// Broadcast to connected peers when the actor (not an NPC) loses a portion.
-	// Symmetric to the receive-side hook above. Engine-level idempotency in this
-	// function (early-return when not present) prevents repeated firing under
-	// duplicate disable calls.
-	if (smart_cast<const CActor*>(this))
-		xrr_on_actor_info_portion_disabled(info_id.c_str());
 }
 
 void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
@@ -122,11 +111,26 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 
 	CInfoPortion info_portion;
 	info_portion.Load(info_id);
+	const bool had_info = HasInfo(info_id);
 	{
 		if (add_info)
 			OnReceiveInfo(info_id);
 		else
 			OnDisableInfo(info_id);
+	}
+
+	// xrRazom: broadcast the actor's (not an NPC's) info-portion change to the peers
+	// from this synchronous apply only. The GE_INFO_TRANSFER event sent above replays
+	// the same change through OnEvent a frame later; hooking OnReceiveInfo/OnDisableInfo
+	// would also fire on that replay, outside the remote-apply guard, and when opposite
+	// deltas land within one frame the replay flips the registry back and forth for
+	// real — every change would be echoed to its sender and circulate forever.
+	if (had_info != add_info && smart_cast<const CActor*>(this))
+	{
+		if (add_info)
+			xrr_on_actor_info_portion(info_id.c_str());
+		else
+			xrr_on_actor_info_portion_disabled(info_id.c_str());
 	}
 }
 

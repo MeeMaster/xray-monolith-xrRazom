@@ -3,13 +3,14 @@
 // Thin bridge between vanilla engine code and xrRazom networking.
 // Engine files include only this header — they see no xrRazom internals.
 
-// Called from CInventoryOwner::OnReceiveInfo when the actor acquires a new
-// info portion (via dialog, task completion, or direct Lua give_info_portion).
+// Called from CInventoryOwner::TransferInfo's synchronous apply when the actor
+// acquires a new info portion (via dialog, task completion, or direct Lua
+// give_info_portion) — not from the GE_INFO_TRANSFER replay, see the call site.
 // No-op when no active session. Originator-skip semantics: peer→host→other peers.
 void xrr_on_actor_info_portion(const char* info_id);
 
-// Called from CInventoryOwner::OnDisableInfo when the actor loses an info
-// portion (via dialog <disable_info>, condlist effect, or Lua disable_info_portion).
+// Same site, when the actor loses an info portion (via dialog <disable_info>,
+// condlist effect, or Lua disable_info_portion).
 // Symmetric to xrr_on_actor_info_portion. No-op when no active session.
 void xrr_on_actor_info_portion_disabled(const char* info_id);
 
