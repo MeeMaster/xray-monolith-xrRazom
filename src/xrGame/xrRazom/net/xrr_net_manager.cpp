@@ -762,7 +762,7 @@ void XrrNetManager::replay_deferred_load_level(lua_State* L)
     Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
         "%u superseded entries dropped",
         (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
-    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data);
+    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data, 0, pending[pick].seq);
 }
 
 void XrrNetManager::fire_pending_join_notices(lua_State* L)

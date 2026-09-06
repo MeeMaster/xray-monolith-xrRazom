@@ -47,7 +47,7 @@ XRR_MSG( MCM_AUTHORITY,           1, "MCM_AUTH"      )  // host → peer: an ove
 // Numeric order is cosmetic — the join-sync send sequence sets wire order.
 XRR_MSG( ALIFE_ONLINE_BULK,       0, "AL_ONL_BULK"   )  // snapshot of online stalkers/monsters on host level
 XRR_MSG( JOIN_ACTOR_PSTOR,        1, "JOIN_PSTOR"    )  // actor pstor, host-owned essentials allowlist (xrr_pstor_essentials.h); drains into the peer's actor-state hold
-XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )
+XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )  // applies onto db.actor; drains into the peer's actor-state hold when it lands with no world
 XRR_MSG( JOIN_MAP_SPOTS,          0, "JOIN_MAP_SP"   )
 XRR_MSG( JOIN_STASH_SPOTS,        0, "JOIN_STASH"    )  // bulk treasure spots; hints ride as parts, rebuilt in the peer's locale
 XRR_MSG( JOIN_INFO_PORTIONS,      1, "JOIN_INFOP"    )  // bulk give of every set info portion (INFO_PORTION_DISABLE is the pair); drains into the peer's actor-state hold
@@ -68,7 +68,7 @@ XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // full squad snapshot, 
 // world-create seam applies whatever is stashed by then. Off join flow,
 // LOAD_LEVEL overtakes it and the world builds from an empty stash.
 XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
-XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; opens the peer's first-update gate
+XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // Phase B + mirror spawns delivered: the peer's world-ready signal
 
 // --- World / environment ---

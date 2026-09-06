@@ -321,6 +321,7 @@ struct XrrRawMessage
     HSteamNetConnection     sender;
     xr_vector<u8>           data;
     u32                     recv_ms = 0;    // GetTickCount() at enqueue (main thread)
+    u32                     seq     = 0;    // arrival order, 1-based; 0 = never queued
 };
 
 // Real milliseconds the message currently being dispatched spent waiting in the
@@ -329,6 +330,14 @@ struct XrrRawMessage
 // carrying an absolute host-side timestamp credit the sender's clock for the
 // wait instead of applying a value that went stale in the backlog.
 u32 xrr_msg_queue_wait_ms();
+
+// Drop every queued message that preceded the one being dispatched on the
+// wire. For the LOAD_LEVEL handler, at the point it discards the peer's world:
+// the queue has no level generation, so a backlog describing the world being
+// left would otherwise dispatch into the next one — a stale join bulk spawning
+// a second host avatar, its JOIN_BULK_COMPLETE releasing the new load's hold.
+// The peer's one connection is ordered, so arrival order is wire order.
+void xrr_msg_queue_drop_preceding();
 
 // Thread-safe inbound message queue.
 // Both ends run on the main thread: enqueue() from pull_inbound_messages() inside
@@ -351,9 +360,11 @@ public:
     void purge_type(XrrMsgType type);
     u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
-    // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO
+    // Called from dispatch_pending — exposed for XrrNetManager to call directly for HELLO.
+    // seq is the message's queue stamp; 0 for a synthesised dispatch, which can
+    // then never be the watermark of xrr_msg_queue_drop_preceding.
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
-                      u32 recv_ms = 0);
+                      u32 recv_ms = 0, u32 seq = 0);
 
     // Outbound helpers — called from XrrNetManager RPC methods.
     // The reliable pair returns whether GNS accepted the message. A failed
@@ -384,6 +395,7 @@ private:
 
     mutable std::mutex          m_mutex;
     std::queue<XrrRawMessage>   m_queue;
+    u32                         m_next_seq{ 0 };   // guarded by m_mutex; stamps XrrRawMessage::seq
     // Guarded by m_mutex. Armed by enqueue() when a join-flow-candidate type
     // lands; lets dispatch_pending_join early-out in steady state instead of
     // re-splicing the whole queue every frame.
