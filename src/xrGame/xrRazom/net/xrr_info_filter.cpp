@@ -129,6 +129,12 @@ namespace
         "esc_trader_hello_search_played",
         "esc_trader_bye_search_played",
         "esc_player_sleeps",
+
+        // ── GAMMA mod flags ──────────────────────────────────────────────────
+        // Cypret's SafeSpawn: given in on_level_changing, cleared in the next
+        // actor_on_first_update — "my actor just transitioned", never the other
+        // player's. Synced, the join snapshot re-gives it under the peer's clear.
+        "safespawn_active_on_transition",
     };
 
     // Extension entries registered through block(). Separate from the table
