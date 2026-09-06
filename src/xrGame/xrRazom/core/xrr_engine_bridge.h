@@ -525,7 +525,10 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 // On the host, broadcasts NPC_DIED so peers play death animation + ragdoll
 // on the mirror via CEntityAlive::Die. Filters out the actor (handled by its
 // own flow). No-op on non-host or outside an active session.
-void xrr_on_entity_die(CGameObject* victim);
+// killer rides the message so the peer's Die() carries the same attribution the
+// host had: everything downstream of the death callback reads it, from
+// db.storage.death_by_id to corpse-claim bookkeeping. May be null.
+void xrr_on_entity_die(CGameObject* victim, CGameObject* killer);
 
 // Called from CAI_Crow::Die for dying crows (CEntity, not CEntityAlive).
 // On host: broadcasts NPC_DIED so peers ragdoll the mirror crow.
@@ -1334,4 +1337,14 @@ void xrr_on_engine_time_factor_changed(float prev);
 // Engine slow-mo (console time_factor / freeze_time → Device.time_factor) is
 // disabled while a session is active; restoring to 1.0 always passes.
 bool xrr_device_time_factor_blocked(float requested);
+
+// Load-time source rewrites from $game_config$\xrr_rewrites\*.ltx (mod literals
+// such as `id() == 0` → XrrIsPlayerId). Both are no-ops without that folder.
+// CScriptStorage::do_file: true with the rewritten *.script source in `out`.
+#include <string>
+struct lua_State;
+bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len, std::string& out);
+// CScriptStorage::reinit, after the package library opens: installs the
+// package.loaders searcher that rewrites `require`d packages the same way.
+void xrr_install_lua_rewrite_searcher(lua_State* L);
 
