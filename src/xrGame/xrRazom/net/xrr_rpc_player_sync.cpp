@@ -660,20 +660,8 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // and failing it is a REFUSAL (picker's feel-deny expires), never a destroy.
     if (avatar_h != 0 && (best->m_bOnline || live))
     {
-        const u16 item_id = static_cast<u16>(best->ID);
-        if (xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, nullptr))
-        {
-            // A reparent fires no engine take callback, so id-trackers (aged-
-            // item GC, spawned-artefact tables) would keep the id forever.
-            // Lua fans this out via xrRazom's own xrr_on_peer_item_take, not
-            // a vanilla take contract — this taker is neither NPC nor player.
-            lua_pushnumber(L, avatar_h);
-            lua_pushnumber(L, item_id);
-            if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_take", 2))
-                Msg("![xrRazom][possess] pickup: xrr_host_on_peer_item_take missing — "
-                    "%s(%u) taken with no take callback", best->s_name.c_str(), item_id);
+        if (xrr_peer_take_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h)))
             return;
-        }
     }
 
     Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d live=%d) — "

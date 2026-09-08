@@ -26,6 +26,14 @@ bool xrr_transfer_item(u16 item_id, u16 new_parent, const Fvector* world_pos,
                        u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
                        u32 fact_exclude_conn = 0);
 
+// A peer takes item_id into its avatar — from the ground or out of a box /
+// corpse. Fires xrr_on_peer_item_take (host Lua) BEFORE the transfer, while
+// the item is still the host's, so bookkeeping keyed on the item runs and a
+// handler may bake it; whatever the handlers changed goes out as ITEM_STATE
+// ahead of the transfer's ITEM_MOVE and into the CSE + PeerDb row through
+// the transfer's refresh. Every refusal check belongs to the caller.
+bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn = 0);
+
 // ── The peer-side move verb ──────────────────────────────────────────────────
 // Peer-only, session-gated. Same event vocabulary as xrr_transfer_item and the
 // same "parentage from the SERVER entity, never H_Parent()" rule; the refusals
@@ -247,6 +255,11 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
 // Merge the named fields of `diff` onto `snap` (the item's current state).
 void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
                           XrrItemSnapshot& snap);
+
+// The InvFieldMask of every wire field that differs between two snapshots of
+// the same item. SLOT / PLACE are not snapshot fields; SE_DATA is compared only
+// when both sides captured it.
+u16 xrr_inv_fields_diff(const XrrItemSnapshot& before, const XrrItemSnapshot& after);
 
 // State refresh: write `snap` to BOTH representations — the CSE (what a save
 // serializes and what a later net_Spawn reads) and the live object.
