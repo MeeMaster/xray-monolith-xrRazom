@@ -11,10 +11,11 @@
 #include "ai_space.h"               // ai().script_engine().lua()
 #include "script_engine.h"
 
-// MUTANT_LOOT — host-authoritative loot from a dead mutant (sub-actions XRR_MLOOT_*,
-// wire spec in xrr_net_rpc.h; the switch below names each). A peer opening a corpse
-// does not roll its own loot: it asks the host, which open-locks the corpse, rolls
-// the table once and sends it back, so two peers on one carcass cannot duplicate it.
+// MUTANT_LOOT — host-locked loot from a dead mutant (sub-actions XRR_MLOOT_*, wire spec
+// in xrr_net_rpc.h; the switch below names each). A peer opening a corpse first asks the
+// host, which open-locks the corpse and sends back the stored remainder — or, for a fresh
+// corpse, lets the peer roll it with vanilla code, so the looter's own hunt kit and
+// callbacks apply. Either way two peers on one carcass cannot duplicate it.
 
 bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 local_corpse_id)
 {

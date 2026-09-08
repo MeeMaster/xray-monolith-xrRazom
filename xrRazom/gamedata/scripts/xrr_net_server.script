@@ -497,7 +497,10 @@ end
 -- Mutant-part loot never exists as items in the corpse: vanilla rolls a per-client table
 -- at UI open (pstor "loot") and gates re-looting on the se_save_var "looted" flag, which
 -- it also sets at OPEN as a lock. This section extends that open-lock over the wire:
--- REQUEST takes it, the host rolls once, CLOSE writes the remainder back.
+-- REQUEST takes it, CLOSE writes the remainder back. The roll itself stays with the
+-- looter: loot_mutant reads the local actor's hunt kit and fires the looter's callbacks
+-- (monster_on_loot_init skill XP, the guide unlock), so running it here would credit
+-- the host for a peer's skinning.
 
 -- host_id -> owner peer netid (string) while that peer has the loot UI open.
 local mutant_loot_locks = {}
@@ -506,7 +509,14 @@ local ini_mutant_loot = ini_file("items\\settings\\mutant_loot.ltx")
 local MUTANT_LOOT_DECAY = ini_mutant_loot:r_float_ex("mutant_loot_mod", "decay_time") or 7200
 
 -- Peer wants to open a mutant corpse. Returns verdict (+ loot table when 0):
---   0 = ok, table follows   1 = nothing to loot   2 = decayed   3 = in use
+--   0 = ok, stored remainder follows   1 = nothing to loot   2 = decayed   3 = in use
+--   4 = ok, nothing stored: the peer rolls its own table (vanilla FillList)
+local function serve_stored_loot(obj)
+    local loot = load_var(obj, "loot", nil)
+    if loot then return 0, loot end
+    return 4
+end
+
 function OnMutantLootRequest(host_id, peer_netid)
     if not XrrIsHosted() then return 1 end
     local obj = level.object_by_id(host_id)
@@ -516,7 +526,7 @@ function OnMutantLootRequest(host_id, peer_netid)
     local owner = mutant_loot_locks[host_id]
     if owner == peer_netid then
         -- Re-open by the lock owner (double press / lost STATE): idempotent.
-        return 0, load_var(obj, "loot", {})
+        return serve_stored_loot(obj)
     end
     if owner then return 3 end
     -- Host player's own loot UI is up for this corpse: "in use", not "nothing to loot".
@@ -540,22 +550,10 @@ function OnMutantLootRequest(host_id, peer_netid)
     save_var(obj, "looted", true)
     xr_corpse_detection.set_valuable_loot(host_id, false)
 
-    -- Roll once, exactly like UIMutantLoot:FillList — but pass the corpse as
-    -- npc so the host actor doesn't collect the peer's guide-article unlock.
-    local loot = load_var(obj, "loot", nil)
-    if not loot then
-        loot = {}
-        ui_mutant_loot.loot_mutant(obj:section(), obj:clsid(), loot, obj, true, obj)
-        save_var(obj, "loot", loot)
-    end
-    if is_empty(loot) then
-        -- Nothing rolled: terminal — flag stays set, no lock to hold.
-        XrrWorld():SendMutantLootedEdge(host_id, true)
-        return 1
-    end
-
+    -- An empty roll is the peer's to discover: it shows "useless" and CLOSEs with
+    -- more_loot=false, which is what marks the corpse looted.
     mutant_loot_locks[host_id] = peer_netid
-    return 0, loot
+    return serve_stored_loot(obj)
 end
 
 -- Peer closed the loot UI: write the remaining table back, release the lock.
@@ -568,7 +566,9 @@ function OnMutantLootClose(host_id, more_loot, tbl, peer_netid)
     mutant_loot_locks[host_id] = nil
     local obj = level.object_by_id(host_id)
     if not obj then return end
-    save_var(obj, "loot", tbl or {})
+    -- nil = the peer's UI never opened, so it never rolled: leave nothing stored and
+    -- the next opener rolls. Storing {} here would read as "rolled empty".
+    if tbl then save_var(obj, "loot", tbl) end
     se_save_var(host_id, obj:name(), "looted", not more_loot)
     if more_loot then
         save_var(obj, "looted", nil)
