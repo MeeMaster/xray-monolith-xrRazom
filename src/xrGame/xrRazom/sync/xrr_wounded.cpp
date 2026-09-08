@@ -21,7 +21,7 @@
 #include <steam/isteamnetworkingsockets.h>
 #include <unordered_set>
 
-// ── Tunables (docs/plans/xrr_wounded_rescue.md §3; MCM sliders are Stage-4) ──
+// ── Tunables (docs/plans/xrr_wounded_rescue.md §3) ───────────────────────────
 
 namespace
 {
@@ -53,6 +53,11 @@ bool s_weapons_blocked = false;
 // lower on the next tick came from outside it. Negative = no baseline worth
 // defending — nothing recorded yet, or already past dead.
 float s_pipeline_hp = -1.f;
+
+// A hit landed since the last condition tick, so the next external health drop
+// is damage rather than a lethal latch. Set by xrr_wounded_note_hit and spent
+// by the tick whether or not a drop followed — one tick of credit, no carry.
+bool s_hit_credit = false;
 
 // Every currently wounded player by session netid. Self is owned by
 // enter/exit_wounded; everyone else by xrr_wounded_observe off the PLAYER_STATE
@@ -96,22 +101,14 @@ u64 my_netid()
     return (mgr && mgr->is_session_active()) ? mgr->get_my_snetid() : 0;
 }
 
-void lua_notify_i(const char* fn, int a)
+// One entry point per Lua function, whatever it takes: a per-arity helper set
+// lets two call sites of the same function drift apart on argument count.
+// Widen u8 codes to int at the call site — luabind pushes what it is handed.
+template <class... A>
+void lua_notify(const char* fn, A... a)
 {
     ::luabind::functor<void> f;
-    if (ai().script_engine().functor(fn, f)) f(a);
-}
-
-void lua_notify_s(const char* fn, pcstr a)
-{
-    ::luabind::functor<void> f;
-    if (ai().script_engine().functor(fn, f)) f(a);
-}
-
-void lua_notify_ss(const char* fn, pcstr a, pcstr b, int c)
-{
-    ::luabind::functor<void> f;
-    if (ai().script_engine().functor(fn, f)) f(a, b, c);
+    if (ai().script_engine().functor(fn, f)) f(a...);
 }
 
 // A player's display name: own nickname for self, else the avatar's
@@ -196,11 +193,14 @@ void enter_wounded(CActor* actor, u8 cause)
         s_wounded_netids.insert(me);
         send_edge(XRR_WND_ENTER, me, cause, 0);
     }
-    lua_notify_i("xrr_wounded.on_wounded_enter", cause);
+    lua_notify("xrr_wounded.on_wounded_enter", int(cause));
     Msg("[xrRazom][wounded] ENTER cause=%u hp=%.3f", cause, actor->conditions().GetHealth());
 }
 
-void exit_wounded(CActor* actor, u8 reason, u64 rescuer)
+// medkit_sect: the rescuer's consumed medkit on a RESCUED exit, "" otherwise.
+// Its engine influence is applied by the caller; the section rides on to Lua so
+// mod patches can pay what it owes their own health model.
+void exit_wounded(CActor* actor, u8 reason, u64 rescuer, pcstr medkit_sect = "")
 {
     if (!s_wounded) return;
     s_wounded = false;
@@ -223,7 +223,7 @@ void exit_wounded(CActor* actor, u8 reason, u64 rescuer)
         s_wounded_netids.erase(me);
         send_edge(XRR_WND_EXIT, me, reason, rescuer);
     }
-    lua_notify_i("xrr_wounded.on_wounded_exit", reason);
+    lua_notify("xrr_wounded.on_wounded_exit", int(reason), medkit_sect ? medkit_sect : "");
     Msg("[xrRazom][wounded] EXIT reason=%u", reason);
 }
 
@@ -252,7 +252,12 @@ void apply_medkit_profile(pcstr sect)
 // grant exits wounded, !s_wounded denies every later request by itself.
 void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_sect)
 {
-    const u8 granted = (s_wounded && g_actor && g_actor->g_Alive()) ? 1 : 0;
+    // AlreadyDie(), never g_Alive(): a mod that applies hits as an absolute
+    // health write leaves a downed player under zero from the hit until the
+    // next condition update restores it (xrr_wounded_on_external_health), and
+    // the RPC pump runs from UpdateCL — a different frame phase, so a request
+    // that lands in that window would be denied while the player is up.
+    const u8 granted = (s_wounded && g_actor && !g_actor->AlreadyDie()) ? 1 : 0;
 
     XrrWriter w;
     w.w_u8(XRR_WND_RESCUE_RESULT);
@@ -271,7 +276,7 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
     // down would eat the revive HP back before they are on their feet.
     cond.ClearWounds();
     apply_medkit_profile(medkit_sect);
-    exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer);
+    exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer, medkit_sect);
 }
 
 // Rescuer-side: the medkit is consumed only on a granted result (no double
@@ -281,7 +286,7 @@ void rescuer_handle_result(u8 granted, pcstr medkit_sect)
     s_request_pending = false;
     Msg("[xrRazom][wounded] RESCUE_RESULT %s (%s)", granted ? "granted" : "denied", medkit_sect);
     if (!granted) return;
-    lua_notify_s("xrr_wounded.on_rescue_granted", medkit_sect);
+    lua_notify("xrr_wounded.on_rescue_granted", medkit_sect);
 }
 
 // ENTER/EXIT carry NEWS ONLY — the wounded set is driven by the PLAYER_STATE
@@ -294,7 +299,7 @@ void news_remote_enter(XrrNetManager* mgr, u64 snetid, u8 cause)
 {
     (void)cause;
     if (snetid == mgr->get_my_snetid()) return;   // echo guard
-    lua_notify_s("xrr_wounded.on_peer_wounded", nick_of(mgr, snetid).c_str());
+    lua_notify("xrr_wounded.on_peer_wounded", nick_of(mgr, snetid).c_str());
     Msg("[xrRazom][wounded] peer %llu is DOWN", snetid);
 }
 
@@ -302,8 +307,8 @@ void news_remote_exit(XrrNetManager* mgr, u64 snetid, u8 reason, u64 rescuer)
 {
     if (snetid == mgr->get_my_snetid()) return;   // echo guard
     const xr_string rescuer_nick = rescuer ? nick_of(mgr, rescuer) : xr_string();
-    lua_notify_ss("xrr_wounded.on_peer_recovered",
-                  nick_of(mgr, snetid).c_str(), rescuer_nick.c_str(), reason);
+    lua_notify("xrr_wounded.on_peer_recovered",
+               nick_of(mgr, snetid).c_str(), rescuer_nick.c_str(), int(reason));
     Msg("[xrRazom][wounded] peer %llu is UP (reason=%u)", snetid, reason);
 }
 
@@ -404,6 +409,7 @@ void xrr_wounded_on_local_actor_spawn()
     s_hud = {};
     s_weapons_blocked = false;   // fresh inventory, nothing of ours blocked in it
     s_pipeline_hp = -1.f;        // the loaded HP is nobody's drop
+    s_hit_credit  = false;       // and nothing hit the actor being replaced
     // Remote flags describe avatars of the world being replaced. No re-seed
     // needed: every other player's PLAYER_STATE refills this within a tick or
     // two of the stream resuming.
@@ -418,7 +424,7 @@ void xrr_wounded_on_local_actor_spawn()
     // No news edge: this is not a recovery, and everyone else reloaded with us.
     // If the loaded HP is still down there the entry check re-enters on the
     // first tick and announces normally.
-    lua_notify_i("xrr_wounded.on_wounded_exit", XRR_WREASON_GATE);
+    lua_notify("xrr_wounded.on_wounded_exit", int(XRR_WREASON_GATE), "");
     Msg("[xrRazom][wounded] local actor recreated — state re-derived from the loaded HP");
 }
 
@@ -598,9 +604,17 @@ void xrr_wounded_rescue_key_up()
 
 // ── Engine-bridge seams (declared in xrr_engine_bridge.h) ────────────────────
 
+void xrr_wounded_note_hit(CActor* actor)
+{
+    if (actor == g_actor) s_hit_credit = true;
+}
+
 void xrr_wounded_on_external_health(CActor* actor)
 {
     if (!actor || actor != g_actor) return;   // the LOCAL player only, never avatars
+
+    const bool from_hit = s_hit_credit;
+    s_hit_credit = false;
 
     CActorCondition& cond = actor->conditions();
     const float hp         = cond.GetHealth();
@@ -613,11 +627,20 @@ void xrr_wounded_on_external_health(CActor* actor)
     if (s_wounded)
     {
         // The downed HP budget IS the rescue window — the reason the bleed is
-        // rate-capped and not merely scaled. An external write carries no dt to
-        // cap it against and would spend the whole budget in one tick, so the
-        // bleed clock keeps sole ownership of it.
-        cond.SetHealth(sanctioned);
-        s_pipeline_hp = sanctioned;
+        // rate-capped and not merely scaled. A lethal latch (a mod re-asserting
+        // health = -1 or 0 every tick while its own state says dead) carries no
+        // dt to cap against and would spend the whole budget in one tick, so it
+        // is refused outright and the bleed clock keeps ownership.
+        //
+        // A drop with a hit behind it is damage, and refusing that made a downed
+        // player unkillable under any mod that applies hits as an absolute write
+        // instead of a staged delta. Charge it at the rate the staged path uses,
+        // so shooting a downed player still finishes them.
+        const float landed = from_hit
+            ? _max(sanctioned - (sanctioned - hp) * XRR_WND_DMG_SCALE, 0.f)
+            : sanctioned;
+        cond.SetHealth(landed);
+        s_pipeline_hp = landed;
         return;
     }
 

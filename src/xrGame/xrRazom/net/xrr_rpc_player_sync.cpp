@@ -467,10 +467,12 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 
     if (mgr->is_host())
     {
-        // Death is the one health edge PLAYER_STATE cannot carry: the sender
-        // stops the state stream on death (xrr_player_sync_tick's !is_alive
-        // arm), so the last AI_HEALTH seen predates the killing blow. Zeroing
-        // it here stops the peer from resurrecting at pre-death health on join.
+        // The sampled AI_HEALTH is not a death record. The sender's stream
+        // stops at its AlreadyDie() latch, so the last value seen predates the
+        // killing blow — and a script holding health under zero for a frame
+        // parks that value here with no death behind it at all. The reliable
+        // edge is the only thing that means dead, so it owns the zeroing;
+        // without it the peer rejoins at its pre-death health.
         const xr_string nick = mgr->get_player_manager()->peer_nickname(sender_netid);
         if (PeerPlayerData* pd = mgr->peer_db().find(nick.c_str()))
             pd->health = 0.f;
@@ -658,20 +660,8 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
     // and failing it is a REFUSAL (picker's feel-deny expires), never a destroy.
     if (avatar_h != 0 && (best->m_bOnline || live))
     {
-        const u16 item_id = static_cast<u16>(best->ID);
-        if (xrr_transfer_item(item_id, static_cast<u16>(avatar_h), nullptr, nullptr))
-        {
-            // A reparent fires no engine take callback, so id-trackers (aged-
-            // item GC, spawned-artefact tables) would keep the id forever.
-            // Lua fans this out via xrRazom's own xrr_on_peer_item_take, not
-            // a vanilla take contract — this taker is neither NPC nor player.
-            lua_pushnumber(L, avatar_h);
-            lua_pushnumber(L, item_id);
-            if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_take", 2))
-                Msg("![xrRazom][possess] pickup: xrr_host_on_peer_item_take missing — "
-                    "%s(%u) taken with no take callback", best->s_name.c_str(), item_id);
+        if (xrr_peer_take_item(static_cast<u16>(best->ID), static_cast<u16>(avatar_h)))
             return;
-        }
     }
 
     Msg("![xrRazom][possess] pickup: %s(%u) not transferable (avatar=%u online=%d live=%d) — "
