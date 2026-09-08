@@ -508,6 +508,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // the peer's loadout. Test the shape instead of relying on the no-op.
         if (rd.p < rd.end)
         {
+            const u32 mdata_len = rd.r_u32();
+            const bool mdata_ok = rd.good() && mdata_len <= XRR_PEER_PSTOR_TOTAL_MAX;
+            xr_vector<u8> mdata(mdata_ok ? mdata_len : 0);
+            if (!mdata.empty()) rd.r_raw(mdata.data(), mdata_len);
+
             u32 money      = rd.r_u32();
             u16 item_count = rd.r_u16();
             xr_vector<PeerInventoryItem> inv;
@@ -562,6 +567,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 pending_qs[0].c_str(), pending_qs[1].c_str(),
                 pending_qs[2].c_str(), pending_qs[3].c_str());
             mgr->pending_restore().set(std::move(inv), money, equip_slot, auth_replace);
+            mgr->pending_restore().set_mdata(std::move(mdata));
+            Msg("[xrRazom][PeerMData] LOAD_LEVEL carries %u B — applied ahead of the gear", mdata_len);
             // Only apply quickslots if the peer actually has saved bindings. A fresh
             // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
             // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/

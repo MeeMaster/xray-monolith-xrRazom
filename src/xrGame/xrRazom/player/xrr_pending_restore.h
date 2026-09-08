@@ -12,6 +12,10 @@ public:
     void set(xr_vector<PeerInventoryItem>&& inv, u32 money,
              u8 slot = 0, bool authoritative = false);
     void set_quickslots(const xr_string slots[4]);
+    // The peer's m_data blob, a field of the same bundle. Applied ahead of the
+    // gear on both paths below — the gear raises item_to_slot as it spawns, and
+    // mods answering that read m_data. Empty is still a delivery (first session).
+    void set_mdata(xr_vector<u8>&& blob);
     void clear();
 
     bool has_pending() const;
@@ -32,12 +36,15 @@ public:
     void inject_at_world_create();
 
 private:
+    void try_apply_mdata();
     void try_restore();
     void try_deferred_equip(XrrPlayerSyncState& sync_state);
     void apply_quickslots();
 
     xr_vector<PeerInventoryItem> m_inventory;
     u32       m_money{ 0 };
+    xr_vector<u8> m_mdata;
+    bool      m_mdata_pending{ false };
 
     u8        m_equip_slot{ 0 };
     int       m_equip_frames{ 0 };

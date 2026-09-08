@@ -6,6 +6,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"   // xrr_release_entity (online-safe GE_DESTROY)
 #include "../sync/xrr_mirror_map.h"       // xrr_adopt_host_id (shared ID space)
+#include "../sync/xrr_peer_pstor.h"       // xrr_peer_mdata_apply
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"
@@ -18,6 +19,7 @@
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"   // CSE_ALifeCreatureActor (world-create injection)
 #include "actor_defs.h"
+#include "script_engine.h"
 
 void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money,
                             u8 slot, bool authoritative)
@@ -36,10 +38,18 @@ void XrrPendingRestore::set_quickslots(const xr_string slots[4])
     m_has_quickslots = true;
 }
 
+void XrrPendingRestore::set_mdata(xr_vector<u8>&& blob)
+{
+    m_mdata         = std::move(blob);
+    m_mdata_pending = true;
+}
+
 void XrrPendingRestore::clear()
 {
     m_inventory.clear();
     m_money = 0;
+    m_mdata.clear();
+    m_mdata_pending = false;
     m_equip_slot       = 0;
     m_equip_frames     = 0;
     m_holster_frames   = 0;
@@ -53,12 +63,16 @@ void XrrPendingRestore::clear()
 
 bool XrrPendingRestore::has_pending() const
 {
-    return !m_inventory.empty() || m_money > 0 || m_has_quickslots
+    return !m_inventory.empty() || m_money > 0 || m_has_quickslots || m_mdata_pending
         || m_equip_frames > 0 || m_holster_frames > 0;
 }
 
 void XrrPendingRestore::tick(XrrPlayerSyncState& sync_state)
 {
+    // First: try_restore spawns into the live actor below, and each spawn
+    // raises item_to_slot.
+    if (m_mdata_pending)
+        try_apply_mdata();
     if (!m_inventory.empty() || m_money > 0 || m_has_quickslots)
         try_restore();
     if (m_equip_frames > 0 || m_holster_frames > 0)
@@ -129,8 +143,29 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item,
     xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
 }
 
+// The bundle arrived after net_start2, so the world-create apply never ran and
+// the gear takes the post-online path. Same order as there: m_data before the
+// first spawn. A live world by now, so the apply harvests first.
+void XrrPendingRestore::try_apply_mdata()
+{
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+    m_mdata_pending = false;
+    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, true);
+    m_mdata.clear();
+}
+
 void XrrPendingRestore::inject_at_world_create()
 {
+    // Ahead of the early returns: the blob applies whether or not gear does.
+    // No actor exists yet, so no harvest ahead of load_state.
+    if (m_mdata_pending)
+    {
+        m_mdata_pending = false;
+        xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, false);
+        m_mdata.clear();
+    }
+
     if (m_inventory.empty()) return;
     if (!ai().get_alife()) return;
 

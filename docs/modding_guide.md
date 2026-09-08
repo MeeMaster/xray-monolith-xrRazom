@@ -477,8 +477,12 @@ key **per-player**. xrRazom then automatically:
 - collects the key from the peer's live `m_data`,
 - ships it to the host, which stores it per player in the sidecar file next
   to the host's save,
-- puts it back into the peer's `m_data` at the next join — *before* your
-  mod's `load_state` runs, so the mod just works.
+- puts it back into the peer's `m_data` at the next join and fires your mod's
+  `load_state` against it, so the mod just works.
+
+That fire runs after every mod's `on_game_start` and before the peer's gear is
+placed. A mod that reads `m_data` from `actor_item_to_slot` (which the actor's
+gear raises as it spawns) sees the restored value, not its default.
 
 The list of covered keys is the `manifest` table in
 `xrr_peer_mdata.script`. There are three ways to get your key onto it —

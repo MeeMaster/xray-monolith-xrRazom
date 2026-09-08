@@ -493,14 +493,9 @@ brief forbids. So Stage 2 is in scope:
   real `axr_main` registry — the callbacks are registered function values, per
   `engine_script_callback_registry`). Non-manifest keys read as absent → callbacks set their
   defaults, exactly today's behaviour.
-  *Fire-point residual:* vanilla fires `load_state` **before** the actor updates
-  (`bind_stalker.script:362` re-applies at net_spawn because the real callback lands even
-  earlier); the surrogate fires after the first-update gate, so a mod that consumes `m_data`
-  *at first update* (init-once flags, spawn-time caches) acts on defaults first and is restored
-  too late. No regression — today a peer's `m_data` is empty all session — but this consumer
-  class is not fixed by the world-ready fire. Whether the fire can move earlier (blob delivered
-  in Phase A, callbacks fired pre-gate — risky for callbacks that touch world objects) is
-  settled by gate G8, not guessed here.
+  *Fire-point residual — **closed**, see §7e.* The world-ready fire was too late for any mod
+  that consumes `m_data` before or during the first update; the blob now rides the gear
+  bundle and is applied ahead of the gear on both of its paths.
 - **Save: on clean leave + at level-transition start only — no periodic.** Fire all registered
   `save_state` callbacks into a scratch table, keep only manifest keys, serialize (PSTOR codec,
   depth 8), report via `PEER_PSTOR sub 0x02`. Host stores the blob opaquely; ≤ 64 KB, oversize
@@ -652,8 +647,11 @@ Verification gaps:
 3. **G7 unexercised** — needs `run_string xrr_peer_mdata.dump_keys = true` and a
    collected-key list captured from an after-save dump, not a load-time one
    (world tables populate lazily, stage-0 results §7.5).
-4. **G8 unexercised** — no manifest mod that reads `m_data` at first update has
-   been deliberately tested against the world-ready fire point.
+4. ~~**G8 unexercised** — no manifest mod that reads `m_data` at first update has
+   been deliberately tested against the world-ready fire point.~~ **G8 answered
+   in play, and it failed:** Doom-like weapon inspection re-played its animation
+   on every join and every host save reload. The blob now rides the gear bundle,
+   applied ahead of the gear — §7e.
 
 Coverage and hygiene:
 
@@ -1126,6 +1124,78 @@ the design's stated knob. If it needs tightening as the manifest grows, visiting
 keys per tick holds the window near 60 s for ~150 µs worst case against measured 5–51 µs
 single-key encodes — a mechanism change, deliberately not taken here.
 
+## 7e. The blob rides the gear bundle, applied ahead of the gear
+
+**What failed.** Doom-like weapon inspection (`grok_doom_weapons_inspect`) keeps
+`inspected_weapons` — section → seen — and answers `actor_item_to_slot`: an
+unseen section arms a timer, and `actor_on_update` plays the inspect animation
+800 ms later. The engine raises that callback for **every slotted item as it
+spawns** (`CInventory::Take` → `Slot` → `OnItemSlot`), and again when the
+deferred equip re-slots. The peer's blob was applied at world-ready, seconds
+*after* — on one measured GAMMA join, `restore … stashed` at `T+0` and
+`load: applied 14 keys` at `T+19s`, with the binder's first update at `T+1s` in
+between. So the mod inspected the weapon in hand on every join and every host
+save reload, stored that "seen" mark, and the restore that followed changed
+nothing. The world-ready fire is later than **every** reader — first-update
+consumers *and* spawn-time callbacks — and "before the first update" is not the
+bar either: the gear is in its slots before that frame runs.
+
+**The invariant that holds: the blob is a field of the gear bundle.** A first
+attempt shipped it as its own `PEER_PSTOR` sub-action ahead of `LOAD_LEVEL`,
+stashed peer-side and applied at `net_start2`. Review found that every lifecycle
+edge the gear bundle already handles — the `boot_in_flight` deferral of
+`LOAD_LEVEL`, the DETACH's timeline drop, the per-`LOAD_LEVEL` clear, the `!pd`
+branch that skips the bundle — was one the separate message either missed or
+mis-ordered against, and that the gear has **two** consumption paths where the
+stash had one. The fix is to stop having a second mechanism:
+
+- **Wire.** `LOAD_LEVEL`'s bundle block (`if (inv_count)`) now leads with
+  `u32 len` + the blob, ahead of money and the item list. A DETACH carries no
+  bundle and so no blob; a first session carries a bundle with `len 0`. Proto
+  96. The `MDATA_RESTORE` sub-action, its handler, the hold exemption and the
+  stash are gone; the peer→host `MDATA` report is unchanged.
+- **Owner.** `XrrPendingRestore` holds the blob beside the inventory:
+  `set_mdata` from `handle_load_level`, cleared by `clear()` — which
+  `reset_level_state` runs on every `LOAD_LEVEL` kind and `end_session` runs at
+  teardown. Whatever happens to the bundle (deferred, replayed, dropped, never
+  sent) happens to the blob.
+- **Two apply seams, both ahead of the gear.** `inject_at_world_create()` applies
+  it first, before its own early returns, when the bundle beat `net_start2`.
+  Otherwise `tick()` applies it on the first frame with a live actor,
+  *before* `try_restore()` spawns into that actor. Second seam matters: the
+  detached save-load's bundle is flushed from the host's alife-load seam and
+  routinely lands after the peer's `net_start2`.
+
+**Harvest-first, per seam.** §7b's `save_state` ahead of the overlay protects a
+non-manifest mod's live state from its own straight-through `load_state`. At
+world-create there is no actor for those bodies to read (`itms_manager` reads
+`db.actor:item_in_slot(6)`; `axr_main.make_callback` does not pcall, so one
+raise aborts the chain) — that apply fires `load_state` alone. The post-online
+apply is in a live world and primes first, exactly the old order.
+
+**Stated honestly, not as vanilla parity:** vanilla fires *no* `load_state` on a
+peer at all — a peer boots a new game and `CALifeStorageManager_load` returns
+on the missing `.scoc`. The world-create fire is therefore net-new on this path,
+and a non-manifest mod whose `load_state` assigns straight through reads `nil`
+where it used to read its harvested default (`TB_Coordinate_Based_Safe_Zones`'s
+`cubesplaced`/`iconsplaced`: `false` → `nil`, truth-tested, benign). That is the
+shape every mod already meets when installed into an existing save, and the
+alternative — a `save_state` fire with no actor — is a lost blob.
+
+**Arming.** `s_mdata_applied` latches only a *successful* apply (an empty blob
+counts: a first session is what the harvest exists to capture). The post-online
+apply arms the channel itself; a world-create apply is armed by
+`xrr_peer_mdata_fire_if_ready` at world-ready, after the `save_state` prime the
+rotation needs. A failed apply never arms, so the boundary harvest logs
+`not armed` and the host keeps its copy — the pre-existing arm-before-apply
+erase is closed with it.
+
+**Residual, unchanged:** the prime runs after the overlay. A manifest mod whose
+`load_state` never ran (registered after `on_game_start`) would have its default
+written back. Every current manifest owner registers in `on_game_start` and
+aliases (`m_data.k = k`), so none hits it; the hazard class is the one the
+`live_key` comment already names.
+
 ## 7a. Id-bearing values — the rekeying trap
 
 Some mod keys embed entity ids in their values (favorites lists, "my container" refs,
@@ -1212,12 +1282,17 @@ fix — but G-gates below make the two riskiest (surge immunity, limb HP) explic
   essentials + own bucket)                PEER_VAR pushes, stats/condition/
                                           progress/disguise restores
                                         JOIN_BULK_COMPLETE
- world ready ──▶ Stage 2: fire load_state surrogate (mdata manifest keys)
+ world ready ──▶ Stage 2: save_state prime (rotation aliasing) + arm mdata harvest
  arm pstor reporter (baseline = restored bucket); 5 s delta loop begins
 ```
 
 All of Phase A rides one reliable ordered stream, so "essentials before own bucket before
 first-update" is a wire property, not a timing hope.
+
+The m_data blob is not in this picture: it is a field of the `LOAD_LEVEL` gear bundle, and
+`XrrPendingRestore` applies it ahead of the gear — at world-create when the bundle beat
+`net_start2`, else on the first frame with a live actor — one full level load before
+anything above. §7e.
 
 ## 10. Verification gates (2-machine, per repo discipline)
 

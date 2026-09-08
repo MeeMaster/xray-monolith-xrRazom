@@ -469,14 +469,14 @@ No `xrr_engine_bridge.h` change, no engine file touched.
 - **`actor_on_net_spawn` readers** run before the seam. GAMMA has one script that hooks it and
   reads infos — `420- Tactical Compass`'s `bind_stalker.script`, an unmodified vanilla copy —
   so effectively none. If one appears, seam C (§4) is the answer for infos.
-- **m_data at first update.** Vanilla fires `load_state` from `CALifeStorageManager_load`,
-  before the binder exists (`alife_storage_manager.script:273-275`, and the binder's own
-  `load` calls it "fake because binder not ready when load_state callback is really made").
-  The peer's m_data surrogate fires at world-ready, after the whole chain. The seam in §3.4 is
-  the earliest point with `db.actor` live; whether the surrogate can move there — with
-  `save_state` then `load_state` running before the chain, as the manifest's rejected keys
-  (`bolts`, `npe`, `disguise_can_communicate`, `drx_da_opened_articles`) need — is the
-  pstor design's §7 question and is left to it. This design gives it the seam.
+- **m_data at first update — settled, and not by this seam.** Vanilla fires `load_state` from
+  `CALifeStorageManager_load`, before the binder exists (`alife_storage_manager.script:273-275`,
+  and the binder's own `load` calls it "fake because binder not ready when load_state callback
+  is really made"). §3.4's seam was offered as the earliest point with `db.actor` live — but
+  the m_data readers that actually broke answer `actor_item_to_slot`, which the actor's gear
+  raises as it *spawns*, one full level load ahead of the first update. The blob now rides
+  the `LOAD_LEVEL` gear bundle and `XrrPendingRestore` applies it ahead of the gear on both
+  of the gear's paths; the reasoning is the pstor design's §7e. Nothing here changed.
 - **Module-load and `on_game_start` readers** (`has_alife_info` at file scope) run before any
   actor exists on any machine, vanilla included; not this class.
 - **The join clock (issue #56) — separate pass.** The join `TIME_SYNC` rides Phase B and is

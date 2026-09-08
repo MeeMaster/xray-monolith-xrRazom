@@ -131,6 +131,11 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 
     if (inv_count)
     {
+        // The peer's m_data blob leads the bundle: a peer that has its gear has
+        // its m_data, on every path the gear takes. len 0 for a first session.
+        w.w_u32(static_cast<u32>(pd->mdata_blob.size()));
+        w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
+
         w.w_u32(pd->money);
         w.w_u16(static_cast<u16>(pd->inventory.size()));
         for (const auto& kv : pd->inventory)

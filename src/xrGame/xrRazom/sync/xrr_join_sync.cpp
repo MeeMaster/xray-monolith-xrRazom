@@ -879,8 +879,6 @@ void xrr_send_actor_snapshot(HSteamNetConnection conn, u64 netid, lua_State* L)
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::actor_pstor  (conn, netid, L);
     xrr_peer_pstor_send_restore(conn, netid);
-    // Stashed peer-side; the load_state fire still waits for world-ready.
-    xrr_peer_mdata_send_restore(conn, netid);
 
     XrrWriter w;
     w.w_u8(XRR_PSTOR_SNAPSHOT_END);

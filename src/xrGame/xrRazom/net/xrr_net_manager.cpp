@@ -901,10 +901,8 @@ void XrrNetManager::run_peer_physics(bool game_live)
 // The two peer-side one-shots that wait on the world actually being live.
 void XrrNetManager::tick_peer_world_entry(lua_State* L, bool game_live)
 {
-    // m_data surrogate: fire the stashed load_state blob once the join bulk has
-    // landed and the actor's first update has run (same world-ready pair as the
-    // kill seam below). Firing it during Phase A would run every mod's
-    // load_state against a half-built world. One-shot — flag consumed inside.
+    // m_data surrogate: the blob applied ahead of the gear; what needs a live
+    // world is the save_state prime and the harvest arm behind it. One-shot inside.
     if (!m_is_host && game_live && !xrr_world_entry().pending_world_sync())
         xrr_peer_mdata_fire_if_ready(this, L);
 
