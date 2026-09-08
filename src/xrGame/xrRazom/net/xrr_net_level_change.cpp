@@ -298,6 +298,33 @@ void xrr_override_actor_level()
 // SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
 // the only window (the actor's children list is consumed when it goes online).
 
+// The loading pump runs only the front event and LoadDraw — update() never
+// ticks in here, so the hold pulls the wire itself. The menu's VM is the live
+// one this early (the game VM is rebuilt inside Server->Connect), the same one
+// the menu-time dispatch uses for LOAD_LEVEL.
+bool xrr_boot_hold()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_bundle()) return true;
+
+    if (lua_State* L = mgr->lua_state())
+        mgr->pump_join_flow(L);
+
+    if (!xrr_world_entry().awaiting_bundle())
+    {
+        Msg("[xrRazom] boot hold: gear bundle landed — load proceeds");
+        return true;
+    }
+    if (xrr_world_entry().await_bundle_expired())
+    {
+        Msg("![xrRazom] boot hold: gear bundle not received in time — loading without it");
+        xrr_world_entry().clear_await_bundle();
+        return true;
+    }
+    Sleep(10);
+    return false;
+}
+
 void xrr_inject_peer_gear()
 {
     XrrNetManager* mgr = XrrNetManager::get();

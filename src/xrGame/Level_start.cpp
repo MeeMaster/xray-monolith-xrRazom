@@ -92,6 +92,7 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 		}
 	}
 	//---------------------------------------------------------------------------
+	g_loading_events.push_back(LOADING_EVENT(&xrr_boot_hold));  // xrRazom: peer waits here for the host's bundle
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start1));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start2));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start3));

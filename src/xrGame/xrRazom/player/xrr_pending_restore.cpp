@@ -52,6 +52,7 @@ void XrrPendingRestore::clear()
     m_mdata_pending = false;
     m_equip_slot       = 0;
     m_equip_frames     = 0;
+    m_settle_frames    = 0;
     m_holster_frames   = 0;
     m_authoritative    = false;
     m_injected         = 0;
@@ -143,28 +144,27 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item,
     xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
 }
 
-// The bundle arrived after net_start2, so the world-create apply never ran and
-// the gear takes the post-online path. Same order as there: m_data before the
-// first spawn. A live world by now, so the apply harvests first.
+void XrrPendingRestore::apply_mdata(bool live_world)
+{
+    if (!m_mdata_pending) return;
+    m_mdata_pending = false;
+    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, live_world);
+    m_mdata.clear();
+}
+
+// Both earlier seams missed: the gear takes the post-online path, so the blob
+// goes just ahead of its first spawn, into a world whose mods have run.
 void XrrPendingRestore::try_apply_mdata()
 {
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
-    m_mdata_pending = false;
-    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, true);
-    m_mdata.clear();
+    apply_mdata(true);
 }
 
 void XrrPendingRestore::inject_at_world_create()
 {
     // Ahead of the early returns: the blob applies whether or not gear does.
-    // No actor exists yet, so no harvest ahead of load_state.
-    if (m_mdata_pending)
-    {
-        m_mdata_pending = false;
-        xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, false);
-        m_mdata.clear();
-    }
+    apply_mdata(false);
 
     if (m_inventory.empty()) return;
     if (!ai().get_alife()) return;
@@ -446,16 +446,41 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
 
     CInventory& inv = actor->inventory();
 
-    // Phase 1: Un-slot all items → ruck
+    // Nothing may be active or mid-switch while the pass moves items: Activate()
+    // reads an active slot as a shown item, so a target re-slotted while its
+    // own hide is in flight ends hidden with the slot still marked active. Take
+    // auto-activated whichever weapon spawned first — take it down the way a
+    // manual switch does and let Update finish before touching a slot.
+    if (inv.GetActiveSlot() != NO_ACTIVE_SLOT || inv.GetNextActiveSlot() != NO_ACTIVE_SLOT)
+    {
+        if (inv.GetNextActiveSlot() != NO_ACTIVE_SLOT)
+            inv.Activate(NO_ACTIVE_SLOT);
+        if (++m_settle_frames < 120)
+        {
+            m_equip_frames = 1;
+            return;
+        }
+        Msg("![xrRazom] Deferred equip: active slot never cleared (%u frames) — proceeding",
+            (u32)m_settle_frames);
+    }
+    m_settle_frames = 0;
+
+    // Phase 1: un-slot everything the record does not place there. Take slots
+    // each item into its base slot as it spawns, and an outfit the peer had
+    // stowed comes online worn — the record is what says otherwise. An
+    // occupant the record does place there stays put.
     u32 cleared = 0;
     for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
     {
         PIItem si = inv.ItemFromSlot(s);
-        if (si)
-        {
-            inv.Ruck(si);
-            ++cleared;
-        }
+        if (!si) continue;
+        bool keep = false;
+        for (const auto& a : m_slot_assignments)
+            if (a.place == 1 && a.slot == s && a.section == si->object().cNameSect().c_str())
+            { keep = true; break; }
+        if (keep) continue;
+        inv.Ruck(si);
+        ++cleared;
     }
 
     // Phase 2a: Slot items FIRST. Armor specifically must equip before
@@ -474,12 +499,10 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
             if (!pi) continue;
             if (a.section != pi->object().cNameSect().c_str()) continue;
             if (pi->CurrPlace() == eItemPlaceSlot) continue;
-            bool activate = (a.slot == m_equip_slot);
-            if (inv.Slot(a.slot, pi, !activate))
+            if (inv.Slot(a.slot, pi, true))
             {
                 ++slotted;
-                Msg("[xrRazom] Deferred equip: slotted %s → slot %u%s",
-                    a.section.c_str(), a.slot, activate ? " (active)" : "");
+                Msg("[xrRazom] Deferred equip: slotted %s → slot %u", a.section.c_str(), a.slot);
             }
             break;
         }
@@ -503,6 +526,16 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
             break;
         }
     }
+
+    // The active slot last, through the engine's own switch — nothing is active
+    // by now, so Activate() queues it and Update shows it. A bundle with no
+    // active slot matches no assignment and leaves the hands empty.
+    for (const auto& a : m_slot_assignments)
+        if (a.place == 1 && a.slot == m_equip_slot)
+        {
+            inv.Activate(m_equip_slot);
+            break;
+        }
 
     m_holster_frames = 15;
 

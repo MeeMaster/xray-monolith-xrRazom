@@ -405,7 +405,7 @@ end
 -- LOAD_LEVEL: reconnect or in-game zone transition. No faction UI — the peer already has a
 -- character (initial join arrives as SHOW_START). fresh_rejoin covers any save load, including
 -- a cross-level one: a ChangeLevel would carry our session ids past the host's id frontier.
-function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin)
+function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin, in_game)
     log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
     -- The faction arg is applied by xrr_callbacks.on_game_load, never new_game_faction —
     -- that would re-trigger vanilla character setup (DRX, story info-portions, relations),
@@ -435,8 +435,10 @@ function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh
     JoinTargetX     = pos_x
     JoinTargetY     = pos_y
     JoinTargetZ     = pos_z
-    -- Pre-game there is nothing to transition from: the engine boot loads the target level.
-    if level.present() then
+    -- Pre-game there is nothing to transition from: the engine boot loads the
+    -- target level. in_game is the C++ verdict — level.present() is already true
+    -- inside a boot, before any world exists.
+    if in_game then
         if fresh_rejoin then
             -- Don't SetGameLoaded(false) here — the engine does it after we return, then
             -- re-sets pending_join for the relocation.

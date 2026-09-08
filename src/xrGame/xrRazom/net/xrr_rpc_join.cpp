@@ -63,6 +63,7 @@ void XrrWorldEntry::reset()
     // A rejoin already consumed leaves the latch armed — the case it exists for.
     if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
+    m_await_bundle_since      = 0;
     m_pending_show_connecting = false;
     m_pending_world_sync      = false;
     m_join_bulk_received      = false;
@@ -77,6 +78,19 @@ void XrrWorldEntry::reset()
     // (the manager's shroud_release owns it and runs just before this).
     m_deferred_load_level.clear();
     m_held_actor_state.clear();
+}
+
+static constexpr u32 XRR_AWAIT_BUNDLE_MS = 30000;
+
+void XrrWorldEntry::arm_await_bundle()
+{
+    const u32 now = Device.TimerAsync();
+    m_await_bundle_since = now ? now : 1;
+}
+
+bool XrrWorldEntry::await_bundle_expired() const
+{
+    return m_await_bundle_since && Device.TimerAsync() - m_await_bundle_since >= XRR_AWAIT_BUNDLE_MS;
 }
 
 void XrrWorldEntry::drop_held_actor_state(pcstr reason)
@@ -621,9 +635,13 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     else
         lua_pushliteral(L, "");
     // Lua picks the same branch we do below — it cannot re-derive fresh_rejoin
-    // because auth_replace never reached it.
+    // because auth_replace never reached it, nor in-game: level.present() is
+    // already true inside a boot (xrr_boot_hold dispatches from there), and the
+    // cross-level branch's SetGameLoaded(false) would clear the pending_join the
+    // override needs.
     lua_pushboolean(L, fresh_rejoin ? 1 : 0);
-    xrr_lua_call_safe(L, "OnLoadLevel", 8);
+    lua_pushboolean(L, was_in_game ? 1 : 0);
+    xrr_lua_call_safe(L, "OnLoadLevel", 9);
 
     if (auto* mgr = XrrNetManager::get())
     {
@@ -673,6 +691,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // the host emits AFTER the detach describe the loading timeline
                 // and are correctly held.
                 xrr_world_entry().drop_held_actor_state("save-load detach");
+                xrr_world_entry().arm_await_bundle();
             }
 
             // Load-screen hold, same as the cross-level transition branch below:
@@ -722,37 +741,51 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // PEER_LEVEL_REQUEST. Same rollback the OnLoadLevel-failure
                 // branch below has always done, for the same reason.
                 mgr->set_host_directed_level_change(false);
-                Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
-                    "restore armed, no second boot");
+                xrr_world_entry().clear_await_bundle();
 
-                // Wave 5: apply the lease HERE, not at set_game_loaded.
-                //
-                // The stash normally waits for world-create because on the boot
-                // and ChangeLevel paths the generator still belongs to the world
-                // being torn down. This branch is the one LOAD_LEVEL that does
-                // neither — the peer's world is already built and live (its
-                // bootstrap frontier was captured seconds ago), so the generator
-                // under us is the one the lease belongs to, and every mint from
-                // here on draws the pool instead of walking through the frontier
-                // into the host's leased band. The Phase A task drain, which
-                // spawns shadow anchors and squad beacons, now replays at the
-                // first update behind the set_game_loaded seam's own apply; the
-                // two seams are idempotent, first one wins.
-                xrr::idspace::peer_apply_stashed_lease();
+                if (!ai().get_alife())
+                {
+                    // The normal shape: dispatched from xrr_boot_hold ahead of
+                    // net_start2, so the stashes stay for the world-create that
+                    // follows and gear + m_data land there like a fresh join's.
+                    Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
+                        "stashed for world-create");
+                }
+                else
+                {
+                    // The wait timed out and the world is already live.
+                    Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
+                        "restore armed, no second boot");
 
-                // World seed likewise: no world-create follows on this path, so
-                // the stash would never apply. The world is live and scripts
-                // have already run their (refused) creates, so script-derived
-                // state (treasure_manager caches) stays short until the next
-                // world build — but the fixtures themselves land now, keeping
-                // every id-keyed sync coherent.
-                xrr::worldseed::peer_apply_stashed_seed();
+                    // Wave 5: apply the lease HERE, not at set_game_loaded.
+                    //
+                    // The stash normally waits for world-create because on the boot
+                    // and ChangeLevel paths the generator still belongs to the world
+                    // being torn down. This branch is the one LOAD_LEVEL that does
+                    // neither — the peer's world is already built and live (its
+                    // bootstrap frontier was captured seconds ago), so the generator
+                    // under us is the one the lease belongs to, and every mint from
+                    // here on draws the pool instead of walking through the frontier
+                    // into the host's leased band. The Phase A task drain, which
+                    // spawns shadow anchors and squad beacons, now replays at the
+                    // first update behind the set_game_loaded seam's own apply; the
+                    // two seams are idempotent, first one wins.
+                    xrr::idspace::peer_apply_stashed_lease();
 
-                // The static live set is the one stash NOT applied here: the
-                // world is live, so a sweep now would release ONLINE ghosts —
-                // the doomed-CObject window the world-create sweep exists to
-                // avoid. Drop it; the Phase-B catch-up sweeps this path.
-                xrr_peer_drop_static_live_set();
+                    // World seed likewise: no world-create follows on this path, so
+                    // the stash would never apply. The world is live and scripts
+                    // have already run their (refused) creates, so script-derived
+                    // state (treasure_manager caches) stays short until the next
+                    // world build — but the fixtures themselves land now, keeping
+                    // every id-keyed sync coherent.
+                    xrr::worldseed::peer_apply_stashed_seed();
+
+                    // The static live set is the one stash NOT applied here: the
+                    // world is live, so a sweep now would release ONLINE ghosts —
+                    // the doomed-CObject window the world-create sweep exists to
+                    // avoid. Drop it; the Phase-B catch-up sweeps this path.
+                    xrr_peer_drop_static_live_set();
+                }
             }
             else if (!xrr_world_entry().auto_rejoin_pending())
             {

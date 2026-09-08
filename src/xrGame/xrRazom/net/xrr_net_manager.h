@@ -133,6 +133,10 @@ public:
     // engine closes and re-creates the VM (CScriptStorage::reinit) on every new
     // game and load. Null before the first VM exists.
     lua_State* lua_state() const;
+    // The join-flow half of update() alone — inbound pull + menu-time dispatch —
+    // for xrr_boot_hold, which runs from the loading pump where update() never
+    // does. Here because both halves are private.
+    void pump_join_flow(lua_State* L);
 
     // Unreliable fan-out to every ready peer: the per-tick position/pose streams
     // (artifact, corpse, heli, physics, player-sync). NOT the AI state stream —

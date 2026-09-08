@@ -1013,6 +1013,12 @@ void XrrNetManager::tick()
     if (L) update(L);
 }
 
+void XrrNetManager::pump_join_flow(lua_State* L)
+{
+    pull_inbound_messages();
+    m_rpc.dispatch_pending_join(L);
+}
+
 // ── Player dummy NPC management ───────────────────────────────────────────────
 
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)

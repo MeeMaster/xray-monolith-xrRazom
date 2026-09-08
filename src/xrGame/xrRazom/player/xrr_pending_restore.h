@@ -13,9 +13,13 @@ public:
              u8 slot = 0, bool authoritative = false);
     void set_quickslots(const xr_string slots[4]);
     // The peer's m_data blob, a field of the same bundle. Applied ahead of the
-    // gear on both paths below — the gear raises item_to_slot as it spawns, and
-    // mods answering that read m_data. Empty is still a delivery (first session).
+    // gear (which raises item_to_slot as it spawns): at world-create, else on
+    // the first live frame before try_restore. Empty is still a delivery
+    // (first session).
     void set_mdata(xr_vector<u8>&& blob);
+    // Consumes the blob if one is pending. live_world: an actor exists and mods
+    // have run, so save_state is harvested ahead of the overlay.
+    void apply_mdata(bool live_world);
     void clear();
 
     bool has_pending() const;
@@ -48,6 +52,7 @@ private:
 
     u8        m_equip_slot{ 0 };
     int       m_equip_frames{ 0 };
+    int       m_settle_frames{ 0 };   // frames spent waiting for the engine's auto-activation to clear
     int       m_holster_frames{ 0 };
 
     xr_vector<PendingSlotAssignment> m_slot_assignments;

@@ -40,6 +40,18 @@ struct XrrWorldEntry
              if (v) { arm_boot_in_flight(); arm_coop_boot_latch(); }
              return v;
          }
+
+    // Peer: a save-load DETACH evicts us before the host's own world exists;
+    // its bundle follows once that world is loaded. A world built ahead of it
+    // spawns the actor with no gear and no m_data, and everything a mod bakes at
+    // net_spawn is baked from defaults — so xrr_boot_hold keeps the engine's
+    // load ahead of net_start2 until the bundle lands, and the world-create seam
+    // sees it like a fresh join's. Real-time clock: dwTimeGlobal is frozen
+    // inside the loading pump.
+    void arm_await_bundle();
+    void clear_await_bundle() noexcept { m_await_bundle_since = 0; }
+    bool awaiting_bundle() const noexcept { return m_await_bundle_since != 0; }
+    bool await_bundle_expired() const;
     // Non-consuming peek: handle_load_level checks this before issuing its own
     // pre-game StartGame, so a fresh LOAD_LEVEL arriving at the menu while an
     // auto-rejoin is still queued doesn't queue a second "start server".
@@ -163,6 +175,7 @@ private:
     u8        m_host_eco_tier{ 1 };
 
     bool m_pending_auto_rejoin{ false };
+    u32  m_await_bundle_since{ 0 };   // Device.TimerAsync() at the DETACH; 0 = not waiting
     bool m_pending_show_connecting{ false };
     bool m_fresh_rejoin_in_flight{ false };
     bool m_boot_in_flight{ false };
