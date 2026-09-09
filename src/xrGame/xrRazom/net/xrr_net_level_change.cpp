@@ -356,20 +356,30 @@ void xrr_inject_peer_gear()
     // game-time baseline as the world comes up, reads it. Forward-only like
     // TIME_SYNC — a fresh boot's clock is the new-game date, so the delta IS
     // the host's clock; a cross-level transition's is already the host's and
-    // rounds to nothing. Credited for the real time since the message landed:
-    // the host's clock kept running through our load.
+    // rounds to nothing.
+    //
+    // No credit for the load itself: the alife clock is
+    // start + tf * (dwTimeGlobal - init), dwTimeGlobal is frozen through the
+    // load pump at the boot's last frame and catches up in one step after it,
+    // so the engine charges the whole load's real time on its own. What the
+    // stamp misses is only the gap between the host's send and that frozen
+    // frame — negative when the message landed during the boot (the host had
+    // advanced past the boot's start when it stamped), positive when it landed
+    // before. Crediting the full age here put the peer ahead by the hold's
+    // length, and forward-only never took it back.
     {
         u64 host_ms = 0; float tf = 1.f; u32 recv_ms = 0;
         if (xrr_world_entry().take_pending_clock(host_ms, tf, recv_ms) && ai().get_alife())
         {
-            const u32 age_ms   = Device.TimerAsync() - recv_ms;
-            const u64 host_now = host_ms + u64(double(tf) * double(age_ms));
-            const u64 local    = ai().alife().time_manager().game_time();
-            const s64 delta    = s64(host_now) - s64(local);
+            const s64 stamp_to_boot_ms = s64(Device.dwTimeGlobal) - s64(recv_ms);
+            const s64 host_at_boot     = s64(host_ms) + s64(double(tf) * double(stamp_to_boot_ms));
+            const s64 local            = s64(ai().alife().time_manager().game_time());
+            const s64 delta            = host_at_boot - local;
             if (delta > 0)
                 xrr_apply_clock_delta_ms(u64(delta));
-            Msg("[xrRazom][time] world-create clock: %+.3f game-sec (age %u ms, tf=%.1f)%s",
-                double(delta) / 1000.0, age_ms, tf, delta > 0 ? "" : " — already ahead, kept");
+            Msg("[xrRazom][time] world-create clock: %+.3f game-sec (stamp %+.1f s from the boot's frame, tf=%.1f)%s",
+                double(delta) / 1000.0, double(-stamp_to_boot_ms) / 1000.0, tf,
+                delta > 0 ? "" : " — already ahead, kept");
         }
     }
 

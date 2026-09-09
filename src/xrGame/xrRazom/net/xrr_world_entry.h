@@ -27,10 +27,10 @@ struct XrrWorldEntry
     u8   host_eco_tier() const   { return m_host_eco_tier; }
     void set_host_eco_tier(u8 t) { m_host_eco_tier = t ? t : u8(1); }
 
-    // The host's game clock from the last LOAD_LEVEL, for the world it builds:
-    // xrr_inject_peer_gear applies it at net_start2, ahead of the gear and of
-    // every script that stamps a game-time baseline as the world comes up. The
-    // Phase B TIME_SYNC lands after the first update — too late for those
+    // The host's game clock from WORLD_CREATE, for the world it builds:
+    // xrr_inject_peer_gear applies it at the world step, ahead of the gear and
+    // of every script that stamps a game-time baseline as the world comes up.
+    // The Phase B TIME_SYNC lands after the first update — too late for those
     // (issue #56). recv_ms is Device.TimerAsync() at dispatch.
     void set_pending_clock(u64 game_time_ms, float tf, u32 recv_ms) noexcept
          { m_pending_clock_ms = game_time_ms; m_pending_clock_tf = tf; m_pending_clock_recv_ms = recv_ms; }

@@ -484,6 +484,15 @@ static void handle_world_create(XrrReader& rd)
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
     mgr->pending_join().set_health(join_health);
 
+    // The host's clock, stashed for xrr_inject_peer_gear at the world step.
+    // Real-time receipt stamp: the load pump freezes dwTimeGlobal.
+    {
+        const u64   host_time_ms = rd.r_u64();
+        const float host_tf      = rd.r_f32();
+        if (rd.ok && host_time_ms)
+            xrr_world_entry().set_pending_clock(host_time_ms, host_tf, Device.TimerAsync());
+    }
+
     // ID lease. Always present, count 0 when the host minted none — so the
     // bundle-presence test further down stays "are there bytes left". Stashed,
     // not applied: this generator belongs to the world we are about to tear
@@ -613,15 +622,6 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // hold for the WORLD_CREATE minted against the loaded save.
     const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
     const bool is_save_load = (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
-
-    // The host's clock, stashed for xrr_inject_peer_gear at the world step.
-    // Real-time receipt stamp: the load pump freezes dwTimeGlobal.
-    {
-        const u64   host_time_ms = rd.r_u64();
-        const float host_tf      = rd.r_f32();
-        if (rd.ok && host_time_ms)
-            xrr_world_entry().set_pending_clock(host_time_ms, host_tf, Device.TimerAsync());
-    }
 
     Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u kind=%u",
         (int)level_name.len, level_name.ptr, lvid, gvid, (u32)load_kind);

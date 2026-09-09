@@ -50,14 +50,10 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
                                u8 kind,
                                float health)
 {
-    // LOAD_LEVEL is the destination alone: level, vertices, position, kind, and
-    // the host's game clock, which the peer applies at world-create ahead of
-    // its gear (issue #56: the Phase B TIME_SYNC lands after the first update,
-    // too late for a script stamping a game-time baseline as the world comes
-    // up; zero clock when no alife is up, the peer then waits for Phase B).
-    // A DETACH is this message and nothing more — everything else is minted
-    // against the loaded world and follows as WORLD_CREATE from the
-    // alife-load seam, with the actor-state group behind it.
+    // LOAD_LEVEL is the destination alone: level, vertices, position, kind. A
+    // DETACH is this message and nothing more — everything else, the clock
+    // included, is minted against the loaded world and follows as
+    // WORLD_CREATE from the alife-load seam, with the actor-state group behind it.
     {
         XrrWriter dest;
         dest.w_str(level_name);
@@ -67,9 +63,6 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
         dest.w_f32(y);
         dest.w_f32(z);
         dest.w_u8(kind);
-        const CALifeSimulator* alife = ai().get_alife();
-        dest.w_u64(alife ? alife->time_manager().game_time()   : 0);
-        dest.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
         mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, dest.buf);
     }
     if (kind == XRR_LOAD_SAVE_LOAD_DETACH)
@@ -115,6 +108,19 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // peer that died does not resurrect by rejoining. Every other value is the
     // peer's real health and travels verbatim.
     w.w_f32(health);
+
+    // The host's game clock, applied by the peer at world-create ahead of its
+    // gear (issue #56: the Phase B TIME_SYNC lands after the first update, too
+    // late for a script stamping a game-time baseline as the world comes up).
+    // Here and not on LOAD_LEVEL: a save load's DETACH is sent from the world
+    // the host is discarding, whose clock can be hours past the loaded save's,
+    // and the forward-only sync could never bring the peer back. Zero when no
+    // alife is up — the peer then waits for Phase B.
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        w.w_u64(alife ? alife->time_manager().game_time()   : 0);
+        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
+    }
 
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now

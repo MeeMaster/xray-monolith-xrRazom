@@ -483,12 +483,17 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   is join-flow 0, so it landed after gear injection and after the first update; every
   game-time baseline stamped before it recorded the new-game start clock and was charged the
   whole join offset at its next tick (GAMMA meat spoiling across a transition). Now
-  `LOAD_LEVEL` carries the host's clock after health (proto 97); the peer stashes it in
-  `XrrWorldEntry` (last one before a build wins, so a DETACH's is overwritten by its
-  bundle's) and `xrr_inject_peer_gear` applies it at `net_start2` ahead of gear, forward-only
-  like `TIME_SYNC`. The backwards case never arises: a rebuilding peer's clock is the
-  new-game date, and a cross-level transition's is already the host's. Phase B's
-  `TIME_SYNC` is now a correction for the load's duration plus the condition-clock rebaseline.
+  `WORLD_CREATE` carries the host's clock after health (proto 99; it rode `LOAD_LEVEL` for
+  one day, and a save load then applied the DETACH's stamp — the discarded world's clock,
+  hours past an earlier save, which forward-only could never undo). The peer stashes it in
+  `XrrWorldEntry` and `xrr_inject_peer_gear` applies it at the world step ahead of gear,
+  forward-only like `TIME_SYNC`. No credit for the load's real time: the alife clock is
+  `start + tf × (dwTimeGlobal − init)`, `dwTimeGlobal` is frozen through the load pump and
+  catches up in one step after it, so the engine charges the load itself — crediting it too
+  left every entry ~80 game-s ahead. Only the gap between the host's stamp and the boot's
+  frozen frame is applied, signed. The backwards case never arises: a rebuilding peer's
+  clock is the new-game date, and a cross-level transition's is already the host's. Phase
+  B's `TIME_SYNC` is now a transit-sized correction plus the condition-clock rebaseline.
 
 ## 7a. The group before the boot — implemented 2026-09-09, with one correction
 
