@@ -479,15 +479,16 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   of the gear's paths; the reasoning is the pstor design's §7e. Nothing here changed.
 - **Module-load and `on_game_start` readers** (`has_alife_info` at file scope) run before any
   actor exists on any machine, vanilla included; not this class.
-- **The join clock (issue #56) — separate pass.** The join `TIME_SYNC` rides Phase B and is
-  join-flow 0, so it lands after gear injection and after the first update; every game-time
-  baseline stamped before it records the new-game start clock. The same route works — a copy
-  behind `LOAD_LEVEL`, stashed when no world exists, applied at the world-create seam in
-  `xrr_inject_peer_gear` before gear — but the clock has a property nothing in this design
-  has: it is forward-only, and a host save reload moves it *backwards* relative to whatever
-  the peer applied last. Which `TIME_SYNC`s a rebuilding peer may apply, what a DETACH must
-  drop, and whether forward-only survives save reloads at all are one design, not a bullet
-  here. Nothing in this document depends on it, and nothing here makes it harder.
+- **The join clock (issue #56) — closed 2026-09-09.** The join `TIME_SYNC` rides Phase B and
+  is join-flow 0, so it landed after gear injection and after the first update; every
+  game-time baseline stamped before it recorded the new-game start clock and was charged the
+  whole join offset at its next tick (GAMMA meat spoiling across a transition). Now
+  `LOAD_LEVEL` carries the host's clock after health (proto 97); the peer stashes it in
+  `XrrWorldEntry` (last one before a build wins, so a DETACH's is overwritten by its
+  bundle's) and `xrr_inject_peer_gear` applies it at `net_start2` ahead of gear, forward-only
+  like `TIME_SYNC`. The backwards case never arises: a rebuilding peer's clock is the
+  new-game date, and a cross-level transition's is already the host's. Phase B's
+  `TIME_SYNC` is now a correction for the load's duration plus the condition-clock rebaseline.
 
 ## 7a. Next horizon: retire the hold by sending the group before the boot (design only)
 

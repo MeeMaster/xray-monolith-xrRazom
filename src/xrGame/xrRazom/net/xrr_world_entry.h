@@ -27,6 +27,22 @@ struct XrrWorldEntry
     u8   host_eco_tier() const   { return m_host_eco_tier; }
     void set_host_eco_tier(u8 t) { m_host_eco_tier = t ? t : u8(1); }
 
+    // The host's game clock from the last LOAD_LEVEL, for the world it builds:
+    // xrr_inject_peer_gear applies it at net_start2, ahead of the gear and of
+    // every script that stamps a game-time baseline as the world comes up. The
+    // Phase B TIME_SYNC lands after the first update — too late for those
+    // (issue #56). recv_ms is Device.TimerAsync() at dispatch.
+    void set_pending_clock(u64 game_time_ms, float tf, u32 recv_ms) noexcept
+         { m_pending_clock_ms = game_time_ms; m_pending_clock_tf = tf; m_pending_clock_recv_ms = recv_ms; }
+    void clear_pending_clock() noexcept { m_pending_clock_ms = 0; }
+    bool take_pending_clock(u64& game_time_ms, float& tf, u32& recv_ms) noexcept
+         {
+             if (!m_pending_clock_ms) return false;
+             game_time_ms = m_pending_clock_ms; tf = m_pending_clock_tf; recv_ms = m_pending_clock_recv_ms;
+             m_pending_clock_ms = 0;
+             return true;
+         }
+
     // ── The three boot shapes ────────────────────────────────────────────────
 
     // Peer-side: set when same-level reload requires disconnect + fresh start.
@@ -174,6 +190,9 @@ private:
     bool      m_join_died{ false };
     xr_string m_pending_faction;
     u8        m_host_eco_tier{ 1 };
+    u64       m_pending_clock_ms{ 0 };      // 0 = none stashed
+    float     m_pending_clock_tf{ 1.f };
+    u32       m_pending_clock_recv_ms{ 0 };
 
     bool m_pending_auto_rejoin{ false };
     u32  m_await_bundle_since{ 0 };   // Device.TimerAsync() at the DETACH; 0 = not waiting

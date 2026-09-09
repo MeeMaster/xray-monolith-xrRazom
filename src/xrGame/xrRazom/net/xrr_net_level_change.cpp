@@ -32,6 +32,7 @@
 #include "ui/UIDialogWnd.h"
 #include "saved_game_wrapper.h"
 #include "alife_simulator.h"
+#include "alife_time_manager.h"   // world-create clock apply
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeCreatureActor
@@ -346,6 +347,27 @@ void xrr_inject_peer_gear()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
+
+    // The host's clock first: every seam below, and every script that stamps a
+    // game-time baseline as the world comes up, reads it. Forward-only like
+    // TIME_SYNC — a fresh boot's clock is the new-game date, so the delta IS
+    // the host's clock; a cross-level transition's is already the host's and
+    // rounds to nothing. Credited for the real time since the message landed:
+    // the host's clock kept running through our load.
+    {
+        u64 host_ms = 0; float tf = 1.f; u32 recv_ms = 0;
+        if (xrr_world_entry().take_pending_clock(host_ms, tf, recv_ms) && ai().get_alife())
+        {
+            const u32 age_ms   = Device.TimerAsync() - recv_ms;
+            const u64 host_now = host_ms + u64(double(tf) * double(age_ms));
+            const u64 local    = ai().alife().time_manager().game_time();
+            const s64 delta    = s64(host_now) - s64(local);
+            if (delta > 0)
+                xrr_apply_clock_delta_ms(u64(delta));
+            Msg("[xrRazom][time] world-create clock: %+.3f game-sec (age %u ms, tf=%.1f)%s",
+                double(delta) / 1000.0, age_ms, tf, delta > 0 ? "" : " — already ahead, kept");
+        }
+    }
 
     // New world, new generator. Must precede the stash apply below so a lease
     // reserved into THIS generator is stamped with THIS generation — the stamp

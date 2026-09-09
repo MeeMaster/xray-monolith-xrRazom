@@ -19,6 +19,8 @@
 #include "character_info.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -78,6 +80,18 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     // the reading side ("are there bytes left") is undisturbed and a bundle-less
     // DETACH still carries it.
     w.w_f32(health);
+
+    // The host's game clock, applied by the peer at world-create ahead of its
+    // gear — before any script stamps a game-time baseline as the world comes
+    // up (issue #56: the Phase B TIME_SYNC lands after the first update, so
+    // those stamps recorded the new-game clock and were charged the whole join
+    // offset at their next tick). Fixed width like health, ahead of the lease.
+    // Zero when no alife is up — the peer then keeps waiting for Phase B.
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        w.w_u64(alife ? alife->time_manager().game_time()   : 0);
+        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
+    }
 
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now

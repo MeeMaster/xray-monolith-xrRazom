@@ -64,6 +64,7 @@ void XrrWorldEntry::reset()
     // A rejoin already consumed leaves the latch armed — the case it exists for.
     if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
+    m_pending_clock_ms        = 0;      // a SOLO world must not inherit a dead session's clock
     m_await_bundle_since      = 0;
     m_pending_show_connecting = false;
     m_pending_world_sync      = false;
@@ -485,6 +486,16 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float join_health = rd.r_f32();
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
 
+    // The host's clock, stashed for xrr_inject_peer_gear at net_start2 — the
+    // last LOAD_LEVEL before a world build wins (a DETACH's is overwritten by
+    // its bundle's). Real-time receipt stamp: the load pump freezes dwTimeGlobal.
+    {
+        const u64   host_time_ms = rd.r_u64();
+        const float host_tf      = rd.r_f32();
+        if (rd.ok && host_time_ms)
+            xrr_world_entry().set_pending_clock(host_time_ms, host_tf, Device.TimerAsync());
+    }
+
     // ID lease. Always present, count 0 when the host minted none — so the
     // bundle-presence test further down stays "are there bytes left". Stashed,
     // not applied: this generator belongs to the world we are about to tear
@@ -796,6 +807,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // hold has_pending forever).
                 xrr_peer_drop_static_live_set();
                 mgr->pending_restore().clear();
+                xrr_world_entry().clear_pending_clock();
                 Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
                     "transition gates rolled back (peer stays on %s)",
                     g_pGameLevel ? Level().name().c_str() : "<no level>");
