@@ -4,6 +4,7 @@
 #include "xrr_net_level_change.h"   // the two LOAD_LEVEL writers this TU defines
 #include "xrr_world_entry.h"        // host-auto re-arm on a fresh net_Spawn
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"  // xrr_game_time_now_ms (the WORLD_CREATE clock stamp)
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
@@ -118,7 +119,7 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // alife is up — the peer then waits for Phase B.
     {
         const CALifeSimulator* alife = ai().get_alife();
-        w.w_u64(alife ? alife->time_manager().game_time()   : 0);
+        w.w_u64(xrr_game_time_now_ms());
         w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
     }
 

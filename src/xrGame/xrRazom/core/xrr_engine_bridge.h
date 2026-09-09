@@ -1332,6 +1332,16 @@ void xrr_on_engine_time_advanced();
 // authorized apply and the host's TIME_ADVANCE_REQUEST apply go through here.
 void xrr_apply_clock_delta_ms(u64 delta_ms);
 
+// The alife clock as of THIS instant, not of the current frame's start.
+// game_time() is start + tf * (dwTimeGlobal - anchor), and dwTimeGlobal is
+// sampled once per frame — inside a long frame (GAMMA's join bulk, a stutter)
+// it reads stale by the frame's age so far. Every stamp we send and every
+// local reading we compare it against goes through here; comparing a
+// real-time transit estimate against the frame-start sample put the peer
+// ahead by exactly the frame's age, which forward-only never took back.
+// Zero with no alife.
+u64 xrr_game_time_now_ms();
+
 // Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).
 bool xrr_time_advance_host_apply(u32 sender_conn, u16 minutes, u8 reason);

@@ -380,7 +380,7 @@ void time_sync(HSteamNetConnection conn, u64 netid)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    const u64   game_time_ms = alife->time_manager().game_time();
+    const u64   game_time_ms = xrr_game_time_now_ms();
     const float time_factor  = alife->time_manager().time_factor();
 
     XrrWriter w;
