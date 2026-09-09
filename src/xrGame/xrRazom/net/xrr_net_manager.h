@@ -94,6 +94,7 @@ public:
 
     // Defer end_session() to the next update() tick. See m_pending_session_reset.
     void request_session_reset() { m_pending_session_reset = true; }
+    bool session_reset_pending() const { return m_pending_session_reset; }
 
     // ALIFE_ONLINE_BULK accumulator — join-time bulk send (host) +
     // inbound source netid (peer). See xrr_online_bulk.h.

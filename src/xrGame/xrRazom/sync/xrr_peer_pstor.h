@@ -72,11 +72,10 @@ void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool fi
 void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L);
 
 // Peer: overlay the blob and fire load_state. The blob rides the LOAD_LEVEL
-// gear bundle and XrrPendingRestore calls this ahead of the gear on both of its
-// paths: at world-create (no actor yet, so no harvest first) and post-online
-// (live_world — harvest first, and the channel arms right here). Returns false
-// when nothing applied; the harvest then stays disarmed.
-bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, bool live_world);
+// gear bundle and XrrPendingRestore calls this at world-create, ahead of the
+// gear (no actor yet, so no harvest first). Returns false when nothing
+// applied; the harvest then stays disarmed.
+bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob);
 
 // Peer: the world-ready one-shot behind a world-create apply — the save_state
 // prime the rotation reads back, then the harvest arm. Called every tick behind

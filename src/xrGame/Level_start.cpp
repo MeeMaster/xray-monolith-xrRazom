@@ -92,7 +92,7 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 		}
 	}
 	//---------------------------------------------------------------------------
-	g_loading_events.push_back(LOADING_EVENT(&xrr_boot_hold));  // xrRazom: peer waits here for the host's bundle
+	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::xrr_net_start_hold));  // xrRazom
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start1));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start2));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start3));
@@ -105,6 +105,16 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 
 shared_str level_version(const shared_str& server_options);
 shared_str level_name(const shared_str& server_options);
+
+// xrRazom: a peer waits here for the host's bundle. A wait that ends without
+// it fails the load like a refused connection — net_start6 returns to the menu.
+bool CLevel::xrr_net_start_hold()
+{
+	const XrrBootHold r = xrr_boot_hold();
+	if (r == XRR_BOOT_WAIT) return false;
+	if (r == XRR_BOOT_ABORT) net_start_result_total = FALSE;
+	return true;
+}
 
 bool CLevel::net_start1()
 {

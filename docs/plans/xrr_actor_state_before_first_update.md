@@ -489,6 +489,40 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   drop, and whether forward-only survives save reloads at all are one design, not a bullet
   here. Nothing in this document depends on it, and nothing here makes it harder.
 
+## 7a. Next horizon: retire the hold by sending the group before the boot (design only)
+
+The hold (§3.3), the replay at the gate flip (§3.4) and the binder-update wait (§3.5) all
+exist because the snapshot group rides *behind* `LOAD_LEVEL`, and on a save load is **owed**:
+the host sends the DETACH before its own world exists, and the group is paid only at the
+bundle's `CLIENT_READY` — after the peer's actor has spawned. Since 2026-09-09 the peer's
+engine load is held inside `CLevel::net_Start` (`xrr_boot_hold`) until the gear bundle has
+landed, and everything the world-create seams need is consumed there like a fresh join's.
+The same hold can wait for the group, and then the whole first-update apparatus goes.
+
+What has to change, in order:
+
+1. **Host: the group is sent from its first update, never owed.** `xrr_level_flush_save_load_notify`
+   runs from `xrr_on_alife_load` — before the host's actor exists, which is why the group is
+   owed today. Move the bundle send *and* the group behind the host's first live frame
+   (`set_game_loaded(true)` on the host; the per-item m_data prime already gates
+   `CLIENT_READY` there). Then `LOAD_LEVEL` + group is one contiguous reliable run for every
+   kind, and "owed at `CLIENT_READY`" retires with the `snapshot owed` bookkeeping.
+2. **Peer: the hold's condition widens** from `awaiting_bundle()` to "bundle landed **and**
+   `SNAPSHOT_END` held". `dispatch_typed` already holds the group members while
+   `!is_game_loaded()`; the hold only has to read `actor_state_pending()` after its pump.
+   The fresh-join path costs nothing: its group is in the queue before the boot.
+3. **Apply the held group at world-create, not at the gate flip.** The replay needs a
+   `db.actor` for `give_info`/`give_task`; at `net_start2` there is none. So the replay stays
+   at the flip — but it is now a *guaranteed* replay, not a wait: the binder-update wait
+   (`xrr_actor_binder_update`, `ActorStatePending`), `arm_actor_state_pending` and the
+   `JOIN_BULK_COMPLETE` release-with-warning become dead and go. Only `hold_actor_state` +
+   the flip replay remain, and they are then the ordinary "apply once the actor exists" seam.
+4. **Cross-level transition** is the one path where the group can land in the *old* world
+   (§5); the boot-in-flight deferral handles it today and is untouched by this.
+
+Not done blind: step 1 moves the host's send point, which every gate in §8 measures.
+Run G1/G5/G6/G6b after each step, not at the end.
+
 ## 8. Verification gates (host + 1 peer, GAMMA unless stated)
 
 | gate | run | expected evidence |

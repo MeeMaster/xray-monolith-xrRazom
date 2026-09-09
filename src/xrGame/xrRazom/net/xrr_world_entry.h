@@ -57,10 +57,11 @@ struct XrrWorldEntry
     // auto-rejoin is still queued doesn't queue a second "start server".
     bool auto_rejoin_pending() const { return m_pending_auto_rejoin; }
 
-    // Peer: a fresh rejoin is between "we left the old world" and "the new one
-    // is live". A save load sends TWO LOAD_LEVELs — a bare evict, then the gear
-    // bundle once the host's world exists — and the second lands mid-boot,
-    // after consume_pending_auto_rejoin cleared the guard that would stop it.
+    // Peer: a detached rejoin is between "we left the old world" and "the new
+    // one is live". A save load sends TWO LOAD_LEVELs — the bare DETACH, then
+    // the gear bundle once the host's world exists — and this is what lets
+    // dispatch_typed run the bundle inline past the boot_in_flight deferral:
+    // it is the message xrr_boot_hold is waiting for.
     void set_fresh_rejoin_in_flight(bool v) noexcept { m_fresh_rejoin_in_flight = v; }
     bool fresh_rejoin_in_flight() const noexcept     { return m_fresh_rejoin_in_flight; }
 

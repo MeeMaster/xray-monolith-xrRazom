@@ -80,7 +80,10 @@ void XrrWorldEntry::reset()
     m_held_actor_state.clear();
 }
 
-static constexpr u32 XRR_AWAIT_BUNDLE_MS = 30000;
+// Spans the host's whole save load (the DETACH is sent as it begins, the
+// bundle after its alife load) — a GAMMA load routinely runs past 30 s, and
+// the ceiling aborts the peer's boot, so it errs long.
+static constexpr u32 XRR_AWAIT_BUNDLE_MS = 120000;
 
 void XrrWorldEntry::arm_await_bundle()
 {
@@ -738,54 +741,16 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // ChangeLevel, so nothing ever consumes it. Left set, it would
                 // survive into the live world and the peer's next scripted
                 // travel would transition LOCALLY instead of forwarding
-                // PEER_LEVEL_REQUEST. Same rollback the OnLoadLevel-failure
+                // PEER_LEVEL_REQUEST. Same rollback the ChangeLevel-failure
                 // branch below has always done, for the same reason.
                 mgr->set_host_directed_level_change(false);
                 xrr_world_entry().clear_await_bundle();
-
-                if (!ai().get_alife())
-                {
-                    // The normal shape: dispatched from xrr_boot_hold ahead of
-                    // net_start2, so the stashes stay for the world-create that
-                    // follows and gear + m_data land there like a fresh join's.
-                    Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
-                        "stashed for world-create");
-                }
-                else
-                {
-                    // The wait timed out and the world is already live.
-                    Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
-                        "restore armed, no second boot");
-
-                    // Wave 5: apply the lease HERE, not at set_game_loaded.
-                    //
-                    // The stash normally waits for world-create because on the boot
-                    // and ChangeLevel paths the generator still belongs to the world
-                    // being torn down. This branch is the one LOAD_LEVEL that does
-                    // neither — the peer's world is already built and live (its
-                    // bootstrap frontier was captured seconds ago), so the generator
-                    // under us is the one the lease belongs to, and every mint from
-                    // here on draws the pool instead of walking through the frontier
-                    // into the host's leased band. The Phase A task drain, which
-                    // spawns shadow anchors and squad beacons, now replays at the
-                    // first update behind the set_game_loaded seam's own apply; the
-                    // two seams are idempotent, first one wins.
-                    xrr::idspace::peer_apply_stashed_lease();
-
-                    // World seed likewise: no world-create follows on this path, so
-                    // the stash would never apply. The world is live and scripts
-                    // have already run their (refused) creates, so script-derived
-                    // state (treasure_manager caches) stays short until the next
-                    // world build — but the fixtures themselves land now, keeping
-                    // every id-keyed sync coherent.
-                    xrr::worldseed::peer_apply_stashed_seed();
-
-                    // The static live set is the one stash NOT applied here: the
-                    // world is live, so a sweep now would release ONLINE ghosts —
-                    // the doomed-CObject window the world-create sweep exists to
-                    // avoid. Drop it; the Phase-B catch-up sweeps this path.
-                    xrr_peer_drop_static_live_set();
-                }
+                // Dispatched from xrr_boot_hold ahead of net_start2 (or at the
+                // menu just before the boot), so the stashes stay for the
+                // world-create that follows and gear + m_data land there like a
+                // fresh join's. A boot that could not wait for this aborts.
+                Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
+                    "stashed for world-create");
             }
             else if (!xrr_world_entry().auto_rejoin_pending())
             {

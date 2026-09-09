@@ -1159,10 +1159,10 @@ stash had one. The fix is to stop having a second mechanism:
   `reset_level_state` runs on every `LOAD_LEVEL` kind and `end_session` runs at
   teardown. Whatever happens to the bundle (deferred, replayed, dropped, never
   sent) happens to the blob.
-- **One seam, one fallback.** `inject_at_world_create()` applies it first,
-  before its own early returns. `tick()` applies it on the first live frame,
-  *before* `try_restore()` spawns into the actor — the fallback for a bundle
-  that arrives in a live world.
+- **One seam, no fallback.** `inject_at_world_create()` applies it first,
+  before its own early returns. A first live-frame fallback in `tick()` existed
+  for a bundle arriving in a live world; the boot hold below made that
+  unreachable and it was removed.
 - **The detached save-load now waits for its bundle.** Tested 2026-09-09: with
   the peer booting the instant the DETACH lands, its world was built before the
   host had even sent the bundle (peer `net_start2` 05:42.96, host send
@@ -1182,17 +1182,23 @@ stash had one. The fix is to stop having a second mechanism:
   menu's VM, which is the live one until `Server->Connect` rebuilds it. The
   bundle's LOAD_LEVEL is handled by the existing pre-game branch and stashed;
   world-create consumes it. `arm_await_bundle` on the DETACH, cleared by the
-  bundle, 30 s ceiling on `Device.TimerAsync()` (dwTimeGlobal is frozen in the
-  pump). Cost: the peer's load starts ~7.6 s later, in the banner-less phase of
-  the load screen. The mid-boot absorb branch (lease + seed inline, static set
-  dropped) stays for the timeout case only.
+  bundle, 120 s ceiling on `Device.TimerAsync()` (dwTimeGlobal is frozen in the
+  pump; the ceiling spans the host's whole save load, which on GAMMA runs past
+  30 s). Cost: the peer's load starts ~7.6 s later, in the banner-less phase of
+  the load screen. **A wait that cannot end with the bundle aborts** — host
+  connection gone, a `SESSION_RESET` dispatched from the pump (the host's
+  `!pd` branch now sends one), or the ceiling — by failing the load the way a
+  refused connection does (`CLevel::xrr_net_start_hold` sets
+  `net_start_result_total = FALSE`; `net_start6` returns to the menu). The peer
+  never boots a world without its gear, so the mid-boot absorb branch (lease +
+  seed inline, static set dropped) and the live-world m_data apply are gone.
 
-**Harvest-first, per seam.** §7b's `save_state` ahead of the overlay protects a
-non-manifest mod's live state from its own straight-through `load_state`. At
-world-create there is no actor for those bodies to read (`itms_manager` reads
-`db.actor:item_in_slot(6)`; `axr_main.make_callback` does not pcall, so one
-raise aborts the chain) — that apply fires `load_state` alone. The post-online
-apply is in a live world and primes first, exactly the old order.
+**No harvest-first at this seam.** §7b's `save_state` ahead of the overlay
+protected a non-manifest mod's live state from its own straight-through
+`load_state`. At world-create there is no actor for those bodies to read
+(`itms_manager` reads `db.actor:item_in_slot(6)`; `axr_main.make_callback` does
+not pcall, so one raise aborts the chain) — the apply fires `load_state` alone,
+and the prime runs at world-ready after it.
 
 **Stated honestly, not as vanilla parity:** vanilla fires *no* `load_state` on a
 peer at all — a peer boots a new game and `CALifeStorageManager_load` returns
@@ -1204,10 +1210,9 @@ shape every mod already meets when installed into an existing save, and the
 alternative — a `save_state` fire with no actor — is a lost blob.
 
 **Arming.** `s_mdata_applied` latches only a *successful* apply (an empty blob
-counts: a first session is what the harvest exists to capture). The post-online
-apply arms the channel itself; a world-create apply is armed by
-`xrr_peer_mdata_fire_if_ready` at world-ready, after the `save_state` prime the
-rotation needs. A failed apply never arms, so the boundary harvest logs
+counts: a first session is what the harvest exists to capture). The channel is
+armed by `xrr_peer_mdata_fire_if_ready` at world-ready, after the `save_state`
+prime the rotation needs. A failed apply never arms, so the boundary harvest logs
 `not armed` and the host keeps its copy — the pre-existing arm-before-apply
 erase is closed with it.
 
@@ -1312,7 +1317,7 @@ first-update" is a wire property, not a timing hope.
 
 The m_data blob is not in this picture: it is a field of the `LOAD_LEVEL` gear bundle, and
 `XrrPendingRestore` applies it ahead of the gear — at world-create when the bundle beat
-`net_start2`, else on the first frame with a live actor — one full level load before
+`net_start2` (every boot, since the boot hold) — one full level load before
 anything above. §7e.
 
 ## 10. Verification gates (2-machine, per repo discipline)

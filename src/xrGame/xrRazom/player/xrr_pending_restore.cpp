@@ -70,10 +70,6 @@ bool XrrPendingRestore::has_pending() const
 
 void XrrPendingRestore::tick(XrrPlayerSyncState& sync_state)
 {
-    // First: try_restore spawns into the live actor below, and each spawn
-    // raises item_to_slot.
-    if (m_mdata_pending)
-        try_apply_mdata();
     if (!m_inventory.empty() || m_money > 0 || m_has_quickslots)
         try_restore();
     if (m_equip_frames > 0 || m_holster_frames > 0)
@@ -144,27 +140,18 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item,
     xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
 }
 
-void XrrPendingRestore::apply_mdata(bool live_world)
+void XrrPendingRestore::apply_mdata()
 {
     if (!m_mdata_pending) return;
     m_mdata_pending = false;
-    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, live_world);
+    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata);
     m_mdata.clear();
-}
-
-// Both earlier seams missed: the gear takes the post-online path, so the blob
-// goes just ahead of its first spawn, into a world whose mods have run.
-void XrrPendingRestore::try_apply_mdata()
-{
-    CActor* actor = Actor();
-    if (!actor || !actor->g_Alive()) return;
-    apply_mdata(true);
 }
 
 void XrrPendingRestore::inject_at_world_create()
 {
     // Ahead of the early returns: the blob applies whether or not gear does.
-    apply_mdata(false);
+    apply_mdata();
 
     if (m_inventory.empty()) return;
     if (!ai().get_alife()) return;

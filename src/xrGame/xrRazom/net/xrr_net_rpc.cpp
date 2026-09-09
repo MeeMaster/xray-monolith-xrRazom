@@ -789,10 +789,11 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         {
             u8 kind = XRR_LOAD_TRANSITION;
             const bool have_kind = xrr_peek_load_level_kind(raw, kind);
-            // The one message that must still run inline: the gear bundle a
-            // running fresh rejoin is already waiting for, absorbed by its own
-            // handler branch. The empty-queue clause keeps arrival order — once
-            // anything is held, so is everything after it.
+            // The one message that must still run inline: the gear bundle
+            // xrr_boot_hold is waiting for, stashed by handle_load_level's
+            // pre-game branch for the world-create that follows. The
+            // empty-queue clause keeps arrival order — once anything is held,
+            // so is everything after it.
             const bool inline_ok = have_kind
                                 && kind == XRR_LOAD_SAVE_LOAD
                                 && xrr_world_entry().fresh_rejoin_in_flight()

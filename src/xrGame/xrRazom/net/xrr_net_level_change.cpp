@@ -302,10 +302,15 @@ void xrr_override_actor_level()
 // ticks in here, so the hold pulls the wire itself. The menu's VM is the live
 // one this early (the game VM is rebuilt inside Server->Connect), the same one
 // the menu-time dispatch uses for LOAD_LEVEL.
-bool xrr_boot_hold()
+//
+// A wait that cannot end with the bundle aborts: the host connection gone
+// (update() reports the loss at the menu), a SESSION_RESET already dispatched
+// from this pump (its handler queued the teardown and the message), or the
+// ceiling — the one case nothing else reports, so it ends the session itself.
+XrrBootHold xrr_boot_hold()
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_bundle()) return true;
+    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_bundle()) return XRR_BOOT_PROCEED;
 
     if (lua_State* L = mgr->lua_state())
         mgr->pump_join_flow(L);
@@ -313,16 +318,28 @@ bool xrr_boot_hold()
     if (!xrr_world_entry().awaiting_bundle())
     {
         Msg("[xrRazom] boot hold: gear bundle landed — load proceeds");
-        return true;
+        return XRR_BOOT_PROCEED;
     }
-    if (xrr_world_entry().await_bundle_expired())
+
+    pcstr abort = nullptr;
+    if (!mgr->is_connected_to_host())
+        abort = "host connection lost";
+    else if (mgr->session_reset_pending())
+        abort = "session reset received";
+    else if (xrr_world_entry().await_bundle_expired())
     {
-        Msg("![xrRazom] boot hold: gear bundle not received in time — loading without it");
+        abort = "gear bundle not received in time";
+        mgr->set_pending_error("ui_xrr_gear_bundle_timeout");
+        mgr->request_session_reset();
+    }
+    if (abort)
+    {
+        Msg("![xrRazom] boot hold: %s — load aborted, returning to the main menu", abort);
         xrr_world_entry().clear_await_bundle();
-        return true;
+        return XRR_BOOT_ABORT;
     }
     Sleep(10);
-    return false;
+    return XRR_BOOT_WAIT;
 }
 
 void xrr_inject_peer_gear()
@@ -843,11 +860,15 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
         PeerPlayerData* pd = mgr->peer_db().find(n.nick.c_str());
         if (!pd)
         {
-            // The sidecar re-read disagrees with the pre-load probe. Leave the
-            // peer waiting rather than send a bundle we cannot key — its
-            // connection is live and its next CLIENT_READY re-enters the join flow.
+            // The sidecar re-read disagrees with the pre-load probe. No bundle
+            // can be keyed, and the peer is holding its boot for one — the same
+            // "no data in this save" reset the pre-load probe sends lets it
+            // abort at once instead of at the hold's ceiling.
+            XrrWriter w;
+            w.w_u8(1);  // reason: no peer data in loaded save
+            mgr->send_rpc_to(n.netid, XrrMsgType::SESSION_RESET, w.buf);
             Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
-                "LOAD_LEVEL skipped", n.nick.c_str());
+                "SESSION_RESET (no data) sent instead of LOAD_LEVEL", n.nick.c_str());
             continue;
         }
 

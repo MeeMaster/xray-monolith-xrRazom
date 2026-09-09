@@ -12,14 +12,10 @@ public:
     void set(xr_vector<PeerInventoryItem>&& inv, u32 money,
              u8 slot = 0, bool authoritative = false);
     void set_quickslots(const xr_string slots[4]);
-    // The peer's m_data blob, a field of the same bundle. Applied ahead of the
-    // gear (which raises item_to_slot as it spawns): at world-create, else on
-    // the first live frame before try_restore. Empty is still a delivery
-    // (first session).
+    // The peer's m_data blob, a field of the same bundle. Applied at
+    // world-create ahead of the gear, which raises item_to_slot as it spawns.
+    // Empty is still a delivery (first session).
     void set_mdata(xr_vector<u8>&& blob);
-    // Consumes the blob if one is pending. live_world: an actor exists and mods
-    // have run, so save_state is harvested ahead of the overlay.
-    void apply_mdata(bool live_world);
     void clear();
 
     bool has_pending() const;
@@ -34,13 +30,14 @@ public:
     // actor comes online already carrying its gear through the engine's own
     // add_online path — the same mechanism that gives an NPC its configured
     // loadout — instead of materialising items into a live actor a frame after
-    // first update. Only reachable when the host's LOAD_LEVEL bundle arrived
-    // before the peer booted its world; otherwise nothing is injected and
-    // try_restore runs the post-online path with the same adopted ids instead.
+    // first update. Every boot has the bundle by then: a fresh join's arrives
+    // before the boot, a detached rejoin's is what xrr_boot_hold waits for.
+    // try_restore's post-online spawn is the reconcile for what this could not
+    // place (an actor already online, a rejected adoption), with the same ids.
     void inject_at_world_create();
 
 private:
-    void try_apply_mdata();
+    void apply_mdata();
     void try_restore();
     void try_deferred_equip(XrrPlayerSyncState& sync_state);
     void apply_quickslots();

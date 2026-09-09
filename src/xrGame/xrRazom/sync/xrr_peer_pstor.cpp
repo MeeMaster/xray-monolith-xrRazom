@@ -888,7 +888,7 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
     {
         // A re-clear, not the clear. dispatch_typed releases the wait where
         // SNAPSHOT_END is HELD, and the gate is closed on every path the group
-        // is sent on — false from the peer's OnLoadLevel until the binder's
+        // is sent on — false from the peer's LOAD_LEVEL until the binder's
         // first update flips it, and the owed group answers a CLIENT_READY sent
         // from the actor's net_Spawn. So this normally runs at the replay, with
         // the flag already down, and stands alone only for a group that finds
@@ -1051,26 +1051,20 @@ void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
     }
 }
 
-bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, bool live_world)
+bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
 {
     if (!L) return false;
-    // A live world holds state the manifest never touches, and load_state
-    // assigning straight through would nil it — hand it back first. At
-    // world-create there is no actor for those bodies to read.
-    if (live_world)
-        prime_mdata(L);
-
+    // No save_state prime ahead of the overlay: at world-create there is no
+    // actor for those bodies to read. The prime runs at world-ready instead
+    // (xrr_peer_mdata_fire_if_ready), after the overlay — §7e's residual.
     if (blob.empty())
         Msg("[xrRazom][PeerMData] load: nothing stored for this peer");
     else if (!apply_mdata_blob(L, blob))
         return false;   // not applied, so never armed — the host keeps its copy
 
-    // Armed even with nothing applied: a first-time peer's own session is what
-    // the harvest exists to capture.
-    if (live_world)
-        arm_mdata_channel(L);
-    else
-        s_mdata_applied = true;
+    // Latched even with nothing applied: a first-time peer's own session is
+    // what the harvest exists to capture.
+    s_mdata_applied = true;
     return true;
 }
 
