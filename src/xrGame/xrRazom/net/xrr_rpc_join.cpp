@@ -37,6 +37,7 @@
 #include "ai_object_location.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
+#include "../../../xrEngine/xr_ioconsole.h"   // "disconnect" on the detached rejoin
 
 // ── The world-entry machine ───────────────────────────────────────────────────
 // Filed here because handle_load_level below is its main writer and reader. The
@@ -433,6 +434,30 @@ static void try_start_game(lua_State* L)
     lua_pop(L, 2);  // INSTANCE + xrr_menu
 }
 
+// The one Lua-only step of a host-directed cross-level transition: vanilla
+// ChangeLevel (hide_hud_all, stop_talk, on_before_level_changing,
+// change_level_now), so the peer's transition is the vanilla one. True only
+// when the call returned — a throw inside it leaves the peer where it is.
+static bool lua_change_level(lua_State* L, float x, float y, float z, u32 lvid, u32 gvid)
+{
+    lua_getglobal(L, "xrr_change_level");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("! [xrRazom] LOAD_LEVEL | xrr_change_level missing");
+        return false;
+    }
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    lua_pushnumber(L, static_cast<lua_Number>(lvid));
+    lua_pushnumber(L, static_cast<lua_Number>(gvid));
+    if (!xrr_lua_pcall(L, 5, 1, "xrr_change_level")) return false;
+    const bool issued = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return issued;
+}
+
 // ── Join message handlers ────────────────────────────────────────────────────
 
 static void handle_load_level(lua_State* L, XrrReader& rd)
@@ -603,8 +628,13 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // resyncs it delta-only via the emit_join_bulk catch-up path on re-ready.
     XrrSquadSync::invalidate_local_anchors();
 
-    // Snapshot before Lua call — OnLoadLevel calls SetGameLoaded(false) which
-    // clears the flag, so we can't rely on is_game_loaded() afterwards.
+    // Shadows on the level we're entering are stale; the level's task bulk
+    // re-seeds them. Lua-owned registry, so the sweep is Lua's.
+    lua_pushlstring(L, level_name.ptr, level_name.len);
+    xrr_lua_call_safe(L, "xrr_release_level_shadows", 1);
+
+    // The in-game test. Not level.present(): that is already true inside a
+    // boot (xrr_boot_hold dispatches from there), before any world exists.
     const bool was_in_game = XrrNetManager::get() && XrrNetManager::get()->is_game_loaded();
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
@@ -621,31 +651,6 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // ordinary cross-level transition still takes the cheap ChangeLevel path.
     const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
-    // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
-    // right after issuing ChangeLevel. Read below to decide whether the
-    // transition gates stay armed (a swallowed Lua throw must not strand them).
-    lua_pushnil(L);
-    lua_setglobal(L, "XrrChangeLevelIssued");
-
-    lua_pushlstring(L, level_name.ptr, level_name.len);
-    lua_pushnumber(L, static_cast<lua_Number>(lvid));
-    lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
-    if (faction.ptr && faction.len > 0)
-        lua_pushlstring(L, faction.ptr, faction.len);
-    else
-        lua_pushliteral(L, "");
-    // Lua picks the same branch we do below — it cannot re-derive fresh_rejoin
-    // because auth_replace never reached it, nor in-game: level.present() is
-    // already true inside a boot (xrr_boot_hold dispatches from there), and the
-    // cross-level branch's SetGameLoaded(false) would clear the pending_join the
-    // override needs.
-    lua_pushboolean(L, fresh_rejoin ? 1 : 0);
-    lua_pushboolean(L, was_in_game ? 1 : 0);
-    xrr_lua_call_safe(L, "OnLoadLevel", 9);
-
     if (auto* mgr = XrrNetManager::get())
     {
         // A snapshot group follows every LOAD_LEVEL, so the binder's first update
@@ -657,12 +662,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
         if (fresh_rejoin)
         {
-            // Fresh rejoin (same-level reload, or ANY save load): Lua deferred a
-            // disconnect (no ChangeLevel, no autosave — the peer's autosave
-            // captures stale xrRazom state that crashes on reload). After
-            // engine restart, main_menu:Update sees
-            // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
-            // xrr_override_actor_level moves actor using pending_join data.
+            // Fresh rejoin (same-level reload, or ANY save load): disconnect,
+            // no ChangeLevel, no autosave — the peer's autosave captures stale
+            // xrRazom state that crashes on reload. After engine restart,
+            // main_menu:Update sees ConsumePendingAutoRejoin() and calls
+            // StartGame → fresh new game → xrr_override_actor_level moves the
+            // actor using pending_join data. The console command only defers
+            // KERNEL:disconnect to the event pump — nothing tears down inside
+            // this dispatch.
+            Console->Execute("disconnect");
             mgr->set_game_loaded(false);          // reset baselines
             mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z,
                                     join_health);  // re-set
@@ -763,16 +771,13 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !fresh_rejoin)
         {
-            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel —
-            // confirmed via the XrrChangeLevelIssued ack (set right after the
-            // ChangeLevel call, nil'd by us before the pcall). Only then arm the
-            // load-screen hold so the new level's "Press Any Key" screen waits
-            // until the host's full bulk + mirror spawns land. reset_level_state
-            // above already cleared join_bulk_received, so the gate starts closed.
-            lua_getglobal(L, "XrrChangeLevelIssued");
-            const bool change_level_issued = lua_toboolean(L, -1) != 0;
-            lua_pop(L, 1);
-            if (change_level_issued)
+            // In-game cross-level transition through vanilla ChangeLevel. Only
+            // a call that returned arms the load-screen hold, so the new
+            // level's "Press Any Key" screen waits until the host's full bulk +
+            // mirror spawns land. reset_level_state above already cleared
+            // join_bulk_received, so the gate starts closed.
+            mgr->set_game_loaded(false);
+            if (lua_change_level(L, x, y, z, lvid, gvid))
             {
                 xrr_world_entry().set_pending_world_sync(true);
                 // No coop-boot latch here: a ChangeLevel from a live world
@@ -785,16 +790,19 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             }
             else
             {
-                // OnLoadLevel threw (or never ran) before reaching ChangeLevel.
-                // Roll back the pre-armed gates — leaving them set strands the
-                // peer: next genuine level-changer transitions it ALONE,
-                // CLIENT_READY is suppressed, PLAYER_STATE frozen.
+                // ChangeLevel threw (or the Lua side is missing). Roll back the
+                // pre-armed gates — leaving them set strands the peer: next
+                // genuine level-changer transitions it ALONE, CLIENT_READY is
+                // suppressed, PLAYER_STATE frozen.
                 mgr->set_host_directed_level_change(false);
                 mgr->pending_join().clear();
                 // No world build follows — nothing would ever consume the
-                // static-live-set stash, and a stale one deletes world objects.
+                // static-live-set stash (a stale one deletes world objects) or
+                // the bundle (its m_data has no live-world apply, so it would
+                // hold has_pending forever).
                 xrr_peer_drop_static_live_set();
-                Msg("! [xrRazom] LOAD_LEVEL | OnLoadLevel did NOT issue ChangeLevel — "
+                mgr->pending_restore().clear();
+                Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
                     "transition gates rolled back (peer stays on %s)",
                     g_pGameLevel ? Level().name().c_str() : "<no level>");
             }

@@ -539,7 +539,7 @@ void XrrNetManager::update(lua_State* L)
     // Phase B during actor load and left the binder un-scheduled (consume lock).
 
     // In-session tick gate: m_game_loaded alone isn't enough — a same-level reload's
-    // late actor_on_first_update can re-raise it after OnLoadLevel tore the level
+    // late actor_on_first_update can re-raise it after LOAD_LEVEL tore the level
     // down, so gates below must also see a live level or dereference a dead
     // Level()/Actor(). Read-side only — flag stays raised for QuickLoad-reconnect.
     const bool game_live = m_game_loaded && g_pGameLevel;

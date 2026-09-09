@@ -22,14 +22,6 @@ printf("[xrRazom] xrr_core loaded; XrrNet=%s", tostring(XrrNet()))
 -- ============================================================
 _G.GameLoaded     = false
 
--- Set engine-side when LOAD_LEVEL arrives (peer joining); cleared after ChangeLevel fires.
-_G.JoinTargetLevel = nil
-_G.JoinTargetLvid  = nil
-_G.JoinTargetGvid  = nil
-_G.JoinTargetX     = nil
-_G.JoinTargetY     = nil
-_G.JoinTargetZ     = nil
-
 -- ============================================================
 -- SESSION CLEANUP REGISTRY
 -- ============================================================
@@ -48,12 +40,6 @@ _G.xrr_session_cleanup = function()
     _G.xrr_synced_task_text = nil
     _G.xrr_shadow_dedup = nil
     _G.xrr_weather_forced = nil
-    _G.JoinTargetLevel = nil
-    _G.JoinTargetLvid  = nil
-    _G.JoinTargetGvid  = nil
-    _G.JoinTargetX     = nil
-    _G.JoinTargetY     = nil
-    _G.JoinTargetZ     = nil
     db.actors = {}
     for _, fn in ipairs(cleanup_hooks) do
         local ok, err = pcall(fn)
