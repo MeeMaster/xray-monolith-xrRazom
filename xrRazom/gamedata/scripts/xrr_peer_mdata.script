@@ -202,6 +202,10 @@ function xrr_peer_mdata_apply(surrogate)
 			n = n + 1
 		end
 	end
+	-- The gear's per-item riders were written into m_data just before this
+	-- (XrrPendingRestore::inject_at_world_create); every declared key gets a
+	-- table now so each mod's load_state aliases one the later riders reach.
+	if xrr_item_mdata_ensure_tables then xrr_item_mdata_ensure_tables(m) end
 	SendScriptCallback("load_state", m)
 	return n
 end

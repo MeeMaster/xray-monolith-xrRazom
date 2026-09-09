@@ -4,6 +4,8 @@
 #include "xrr_player_sync.h"   // XrrPlayerSyncState
 #include "../sync/xrr_container_sync.h"   // xrr_defer_item_props
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_item_se_data.h"     // xrr_read_item_se_data (riders at world-create)
+#include "../core/xrr_buf.h"              // XrrReader
 #include "../sync/xrr_mirror_map.h"       // xrr_adopt_host_id (shared ID space)
 #include "../sync/xrr_peer_pstor.h"       // xrr_peer_mdata_apply
 #include "Actor.h"
@@ -108,10 +110,11 @@ static void bake_bundle_entry(CSE_Abstract* se, const PeerInventoryItem& item)
 }
 
 // Post-online payload for the client-only fields the spawn packet can't carry
-// (CEatableItem uses, the live GL round) + the se_object blob. 120 s: queued
-// before the level exists, and the drain is gated on game_live — a whole level
-// load and precache away. Entries are removed as soon as they apply, so the
-// long window costs nothing.
+// (CEatableItem uses, the live GL round). 120 s: queued before the level
+// exists, and the drain is gated on game_live — a whole level load and
+// precache away. Entries are removed as soon as they apply, so the long window
+// costs nothing. The se blob is NOT carried: it is applied at world-create,
+// and a second apply here would land after the mods' first tick.
 static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item)
 {
     constexpr u32 deadline_ms = 120000;
@@ -127,7 +130,6 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item)
     snap.upgrades.reserve(item.upgrades.size());
     for (const auto& upg : item.upgrades)
         snap.upgrades.emplace_back(upg);
-    snap.se_data_blob = item.se_data_blob;   // per-item Lua se_object data
     xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
 }
 
@@ -139,12 +141,20 @@ void XrrPendingRestore::apply_mdata()
     m_mdata.clear();
 }
 
+// Order matters, and it is vanilla's: a save load restores se_object and the
+// mods' per-item tables from the .scoc, then fires load_state, and only then
+// do objects come online. So the gear's se blobs (per-item riders included)
+// are written into m_data as each entity is created, and the m_data blob's
+// load_state fire comes AFTER the loop — the mods alias tables that are
+// already populated, and item_to_slot / actor_on_item_take find the entries
+// there instead of minting fresh ones.
 void XrrPendingRestore::inject_at_world_create()
 {
-    // Ahead of the early returns: the blob applies whether or not gear does.
-    apply_mdata();
-
-    if (m_inventory.empty()) return;
+    if (m_inventory.empty())
+    {
+        apply_mdata();
+        return;
+    }
 
     // Actor id is 0 by construction (the graph actor). It must still be OFFLINE:
     // add_online_impl walks `children` when the actor goes online, so a child
@@ -157,6 +167,7 @@ void XrrPendingRestore::inject_at_world_create()
         Msg("![xrRazom] Gear injection: no offline actor entity at world-create — "
             "%u bundle entries dropped", (u32)m_inventory.size());
         m_inventory.clear();
+        apply_mdata();
         return;
     }
     CALifeSimulatorBase* alife = const_cast<CALifeSimulator*>(ai().get_alife());
@@ -165,7 +176,7 @@ void XrrPendingRestore::inject_at_world_create()
     const u32      lvid = actor_se->m_tNodeID;
     const auto     gvid = actor_se->m_tGraphID;
 
-    u32 adopted = 0, fallback = 0;
+    u32 adopted = 0, fallback = 0, riders = 0;
     m_slot_assignments.clear();
     for (const auto& item : m_inventory)
     {
@@ -185,6 +196,12 @@ void XrrPendingRestore::inject_at_world_create()
         }
 
         bake_bundle_entry(se, item);
+        if (!item.se_data_blob.empty())
+        {
+            XrrReader rd(item.se_data_blob.data(), item.se_data_blob.size());
+            xrr_read_item_se_data(rd, se->ID);
+            ++riders;
+        }
         defer_bundle_props(se->ID, item);
         ++adopted;
 
@@ -193,10 +210,11 @@ void XrrPendingRestore::inject_at_world_create()
     }
 
     Msg("[xrRazom] Gear injected at world-create: %u of %u bundle entries as actor children "
-        "(%u id fallback(s)) — actor comes online carrying them; %u slot/belt assignments "
-        "for the deferred equip",
-        adopted, (u32)m_inventory.size(), fallback, (u32)m_slot_assignments.size());
+        "(%u id fallback(s), %u se blobs restored) — actor comes online carrying them; "
+        "%u slot/belt assignments for the deferred equip",
+        adopted, (u32)m_inventory.size(), fallback, riders, (u32)m_slot_assignments.size());
     m_inventory.clear();
+    apply_mdata();
     // Take slots each item into its base slot as it comes online; the equip
     // pass corrects that to the record once the actor is live.
     m_equip_frames = 3;
