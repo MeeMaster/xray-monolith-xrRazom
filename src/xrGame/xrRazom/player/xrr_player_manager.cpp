@@ -58,25 +58,6 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
-// The debt lives on PeerInfo, so remove_peer and reset() drop it with the entry.
-void XrrPlayerManager::mark_snapshot_owed(u64 netid)
-{
-    for (auto& p : m_peers)
-        if (p.netid == netid) { p.snapshot_owed = true; return; }
-}
-
-bool XrrPlayerManager::take_snapshot_owed(u64 netid)
-{
-    for (auto& p : m_peers)
-        if (p.netid == netid)
-        {
-            const bool owed = p.snapshot_owed;
-            p.snapshot_owed = false;
-            return owed;
-        }
-    return false;
-}
-
 // ── Targeted in-session sync ──────────────────────────────────────────────────
 
 static HSteamNetConnection find_conn(const xr_vector<XrrPlayerManager::PeerInfo>& peers, u64 netid)

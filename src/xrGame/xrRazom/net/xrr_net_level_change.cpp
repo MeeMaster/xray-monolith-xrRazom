@@ -295,19 +295,22 @@ void xrr_override_actor_level()
 }
 
 // ── Engine bridge: join-flow peer gear injection ───────────────────────────
-// Runs inside CLevel::net_start2, between the actor start-level override and
-// SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
-// the only window (the actor's children list is consumed when it goes online).
+// Runs inside CLevel::xrr_net_start_world, between the actor start-level
+// override and SLS_Default. See XrrPendingRestore::inject_at_world_create for
+// why this is the only window (the actor's children list is consumed when it
+// goes online).
 
 // The loading pump runs only the front event and LoadDraw — update() never
-// ticks in here, so the hold pulls the wire itself. The menu's VM is the live
-// one this early (the game VM is rebuilt inside Server->Connect), the same one
-// the menu-time dispatch uses for LOAD_LEVEL.
+// ticks in here, so the hold pulls the wire itself. It sits after the connect,
+// so the game VM is the live one and the spawn-registry load already ran
+// under the wait; the join-flow drain holds the actor-state group like the
+// menu-time one does.
 //
-// A wait that cannot end with the bundle aborts: the host connection gone
-// (update() reports the loss at the menu), a SESSION_RESET already dispatched
-// from this pump (its handler queued the teardown and the message), or the
-// ceiling — the one case nothing else reports, so it ends the session itself.
+// A wait that cannot end with the world-create data aborts: the host
+// connection gone (update() reports the loss at the menu), a SESSION_RESET
+// already dispatched from this pump (its handler queued the teardown and the
+// message), or the ceiling — the one case nothing else reports, so it ends
+// the session itself.
 XrrBootHold xrr_boot_hold()
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -318,7 +321,7 @@ XrrBootHold xrr_boot_hold()
 
     if (!xrr_world_entry().awaiting_bundle())
     {
-        Msg("[xrRazom] boot hold: gear bundle landed — load proceeds");
+        Msg("[xrRazom] boot hold: world-create data and actor snapshot landed — load proceeds");
         return XRR_BOOT_PROCEED;
     }
 
@@ -337,6 +340,7 @@ XrrBootHold xrr_boot_hold()
     {
         Msg("![xrRazom] boot hold: %s — load aborted, returning to the main menu", abort);
         xrr_world_entry().clear_await_bundle();
+        xrr_world_entry().clear_await_group();
         return XRR_BOOT_ABORT;
     }
     Sleep(10);
@@ -894,15 +898,15 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
             continue;
         }
 
-        // authoritative_replace=true: this is the loaded save's COMPLETE
-        // inventory, and it is also what routes the peer to its fresh-rejoin
-        // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
-        xrr_level_send_load_level(mgr, n.netid, n.level_name.c_str(), n.lvid, n.gvid,
-                                  n.pos.x, n.pos.y, n.pos.z,
-                                  n.faction.c_str(), /*with_seed=*/true, pd,
-                                  XRR_LOAD_SAVE_LOAD, pd->health);
+        // The peer already has the DETACH's destination and is holding its
+        // boot; this is the loaded save's COMPLETE inventory, minted against
+        // the loaded world, with the seed and the actor-state group behind it.
+        // No LOAD_LEVEL: one landing mid-boot is deferred, and it would take
+        // this WORLD_CREATE down with it — the very message the hold waits for.
+        xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
+                                    n.faction.c_str(), /*with_seed=*/true, pd, pd->health);
 
-        Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
+        Msg("[xrRazom] save-load notify: WORLD_CREATE sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,
             (u32)pd->inventory.size());
     }

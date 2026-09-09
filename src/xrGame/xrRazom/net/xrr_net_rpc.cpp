@@ -708,20 +708,6 @@ static void xrr_handle_npc_edge_batch(lua_State* L, XrrReader& rd)
     }
 }
 
-bool xrr_peek_load_level_kind(const xr_vector<u8>& raw, u8& out_kind)
-{
-    if (raw.empty()) return false;
-    XrrReader rd(raw.data() + 1, raw.size() - 1);
-    rd.r_str();                                   // level
-    rd.r_u32(); rd.r_u32();                       // lvid, gvid
-    rd.r_f32(); rd.r_f32(); rd.r_f32();           // x, y, z
-    rd.r_str();                                   // faction
-    const u8 kind = rd.r_u8();
-    if (!rd.ok) return false;
-    out_kind = kind;
-    return true;
-}
-
 // The host's actor-scoped snapshot group plus the info deltas that interleave
 // with it. PEER_PSTOR matches on every sub-action, SNAPSHOT_END included: it is
 // what the first-update wait reads, so it has to sit in the replay stream at its
@@ -762,17 +748,14 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         if (mgr && !mgr->is_host() && !mgr->is_game_loaded() && is_actor_state_msg(type))
         {
             xrr_world_entry().hold_actor_state(sender, raw);
-            // The terminator releases the binder's first-update wait the moment
-            // it is HELD, not when its handler runs: the replay happens inside
-            // set_game_loaded(true), which on a peer is only ever reached from
-            // that very first update. Waiting for the handler would deadlock the
-            // flip that runs it. Holding it is the fact the wait needs — the
-            // whole group is on this machine and will replay before any reader.
+            // The terminator is what the boot hold waits for after a DETACH:
+            // held here, the whole group is on this machine and replays at the
+            // gate flip before any reader.
             if (type == XrrMsgType::PEER_PSTOR && raw.size() >= 2
                 && raw[1] == XRR_PSTOR_SNAPSHOT_END)
             {
-                xrr_world_entry().clear_actor_state_pending();
-                Msg("[xrRazom] SNAPSHOT_END held — actor snapshot complete, first update released");
+                xrr_world_entry().clear_await_group();
+                Msg("[xrRazom] SNAPSHOT_END held — actor snapshot complete");
             }
             return;
         }
@@ -781,30 +764,20 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     // Peer world build in flight: handle_load_level's branches assume a settled
     // state, so a LOAD_LEVEL landing mid-build half-applies the new target
     // (the stranded-peer / far-away-avatar class). Hold it and replay at
-    // world-ready, where the in-game branches are reachable.
-    if (type == XrrMsgType::LOAD_LEVEL)
+    // world-ready, where the in-game branches are reachable. A WORLD_CREATE
+    // runs inline — it is what the boot hold is waiting for — unless a
+    // LOAD_LEVEL is already held, in which case it belongs to that one and
+    // keeps its place behind it.
+    if (type == XrrMsgType::LOAD_LEVEL || type == XrrMsgType::WORLD_CREATE)
     {
         auto* mgr = XrrNetManager::get();
-        if (mgr && !mgr->is_host() && xrr_world_entry().boot_in_flight())
+        if (mgr && !mgr->is_host() && xrr_world_entry().boot_in_flight()
+            && (type == XrrMsgType::LOAD_LEVEL || xrr_world_entry().has_deferred_load_level()))
         {
-            u8 kind = XRR_LOAD_TRANSITION;
-            const bool have_kind = xrr_peek_load_level_kind(raw, kind);
-            // The one message that must still run inline: the gear bundle
-            // xrr_boot_hold is waiting for, stashed by handle_load_level's
-            // pre-game branch for the world-create that follows. The
-            // empty-queue clause keeps arrival order — once anything is held,
-            // so is everything after it.
-            const bool inline_ok = have_kind
-                                && kind == XRR_LOAD_SAVE_LOAD
-                                && xrr_world_entry().fresh_rejoin_in_flight()
-                                && !xrr_world_entry().has_deferred_load_level();
-            if (!inline_ok)
-            {
-                xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
-                Msg("[xrRazom] deferring LOAD_LEVEL (boot in flight) kind=%u fresh_rejoin=%d",
-                    have_kind ? (u32)kind : 0xFFu, (int)xrr_world_entry().fresh_rejoin_in_flight());
-                return;
-            }
+            xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
+            Msg("[xrRazom] deferring %s (boot in flight)",
+                type == XrrMsgType::LOAD_LEVEL ? "LOAD_LEVEL" : "WORLD_CREATE");
+            return;
         }
     }
 

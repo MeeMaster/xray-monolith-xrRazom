@@ -885,17 +885,7 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
     else if (sub == XRR_PSTOR_MDATA && mgr->is_host())
         handle_mdata(mgr, rd, sender);
     else if (sub == XRR_PSTOR_SNAPSHOT_END && !mgr->is_host())
-    {
-        // A re-clear, not the clear. dispatch_typed releases the wait where
-        // SNAPSHOT_END is HELD, and the gate is closed on every path the group
-        // is sent on — false from the peer's LOAD_LEVEL until the binder's
-        // first update flips it, and the owed group answers a CLIENT_READY sent
-        // from the actor's net_Spawn. So this normally runs at the replay, with
-        // the flag already down, and stands alone only for a group that finds
-        // the dispatch gate open.
-        xrr_world_entry().clear_actor_state_pending();
         Msg("[xrRazom] SNAPSHOT_END received — actor snapshot complete");
-    }
 }
 
 void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid)

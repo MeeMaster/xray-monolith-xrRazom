@@ -208,11 +208,18 @@ _G.alife_release_id          = function(id, msg) return alife_release(alife_obje
 _G.alife_release_client_id   = function(id, msg) return alife_release_client(alife_object(id), msg) end
 
 -- Actor's persistent script storage. No Lua caller: the engine reads it for the
--- join snapshot and for peer pstor persistence.
+-- join snapshot and for peer pstor persistence. Before the actor's binder has
+-- loaded — the host's alife-load seam, where a save load's WORLD_CREATE and
+-- its snapshot group are sent — the loaded .scoc still holds it under
+-- game_object[0].pstor_all (the binder moves it into db.storage on load).
 _G.xrr_get_actor_pstor = function()
-    if not db.actor then return nil end
-    local st = db.storage and db.storage[db.actor:id()]
-    return st and st.pstor
+    if db.actor then
+        local st = db.storage and db.storage[db.actor:id()]
+        return st and st.pstor
+    end
+    local m = alife_storage_manager.get_state()
+    local go = m and m.game_object and m.game_object[0]
+    return go and go.pstor_all
 end
 
 -- HOST: NPC pstor for the dialog-lock-grant snapshot; no Lua caller.

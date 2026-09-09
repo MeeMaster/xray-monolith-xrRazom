@@ -3,13 +3,14 @@
 
 struct XrrPendingJoin
 {
-    void set(pcstr lvl, u32 lvid, u32 gvid, float x, float y, float z, float health)
+    // The destination (LOAD_LEVEL). Health is WORLD_CREATE's and arrives after.
+    void set(pcstr lvl, u32 lvid, u32 gvid, float x, float y, float z)
     {
         level = lvl ? lvl : "";
         m_lvid = lvid;  m_gvid = gvid;
         m_x = x;  m_y = y;  m_z = z;
-        m_health = health;
     }
+    void set_health(float health) { m_health = health; }
 
     void   clear()         { level.clear(); m_lvid = 0; m_gvid = 0; m_x = m_y = m_z = 0.f; m_health = 1.f; }
     bool   has()     const { return !level.empty(); }

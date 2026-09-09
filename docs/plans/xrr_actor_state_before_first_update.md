@@ -262,7 +262,7 @@ it.
 
 `actor_on_net_spawn` registrants run before the seam; §7 counts them.
 
-### 3.5 The first update waits for the snapshot group
+### 3.5 The first update waits for the snapshot group — retired 2026-09-09, see §7a
 
 Rev 1 assumed the group is always in the hold before the peer's world exists. It is not, on
 one path: a host save load sends two `LOAD_LEVEL`s (`xrr_net_level_change.cpp:655-680`,
@@ -490,7 +490,24 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   new-game date, and a cross-level transition's is already the host's. Phase B's
   `TIME_SYNC` is now a correction for the load's duration plus the condition-clock rebaseline.
 
-## 7a. Next horizon: retire the hold by sending the group before the boot (design only)
+## 7a. The group before the boot — implemented 2026-09-09, with one correction
+
+**Status.** Built the same day, with a correction to step 1: the group is NOT sent from the
+host's first live frame — that is a full level load after the alife-load seam and would have
+cost the peer ten more seconds of hold. It is sent from the seam itself: the three collectors
+never needed the host's actor (`info_portions` reads the alife registry, the own bucket reads
+PeerDb, and `xrr_get_actor_pstor` now falls back to the loaded `.scoc`'s
+`game_object[0].pstor_all` when `db.actor` is nil). With that, `LOAD_LEVEL` shrank to the
+destination plus the clock, everything the world step consumes became `WORLD_CREATE`
+(proto 98), the group rides behind it on every path, the boot hold moved to between the
+connect and the world step (`CLevel::xrr_net_start_hold` / `xrr_net_start_world`) and waits
+for `WORLD_CREATE` and the held `SNAPSHOT_END`. Retired: the owed-snapshot bookkeeping, the
+`CLIENT_READY` payment, `arm_actor_state_pending`, the binder-update wait in
+`xrr_callbacks.script` and its `ActorStatePending` accessor, the `JOIN_BULK_COMPLETE`
+release-with-warning, the second `LOAD_LEVEL` of a save load and its inline-dispatch latch.
+§3.5 below describes the retired wait; the hold-and-replay of §3.3/§3.4 is what remains.
+
+The original design note follows.
 
 The hold (§3.3), the replay at the gate flip (§3.4) and the binder-update wait (§3.5) all
 exist because the snapshot group rides *behind* `LOAD_LEVEL`, and on a save load is **owed**:

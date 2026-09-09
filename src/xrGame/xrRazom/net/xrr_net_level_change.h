@@ -11,10 +11,12 @@ class  XrrNetManager;
 // writers are filed one TU over, in xrr_net_send_level.cpp, beside the rest of
 // the level-transition RPCs.
 
-// kind (XrrLoadKind) says what this LOAD_LEVEL is for: transition, save-load
-// gear bundle, or its DETACH notice. pd is non-const — re-keyed onto fresh
-// ids as written; two senders pass pd=nullptr yet still need health kept
-// separate (else level change heals to full). with_seed: true only on a fresh world build.
+// Sends LOAD_LEVEL (the destination), then — unless kind is the save-load
+// DETACH — the seed, WORLD_CREATE (faction, health, lease, static set, the
+// gear bundle when pd is given) and the actor-state group. pd is non-const —
+// re-keyed onto fresh ids as written; two senders pass pd=nullptr yet still
+// need health kept separate (else level change heals to full). with_seed:
+// true only on a fresh world build.
 void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, pcstr faction,
@@ -22,6 +24,12 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
                                PeerPlayerData* pd = nullptr,
                                u8 kind = XRR_LOAD_TRANSITION,
                                float health = 1.f);
+
+// The second half alone: the seed, WORLD_CREATE and the actor-state group for a
+// destination the peer already holds — a DETACH's, once the host's world is
+// loaded. level_name is for the log only.
+void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+                                 pcstr faction, bool with_seed, PeerPlayerData* pd, float health);
 
 // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
 // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest

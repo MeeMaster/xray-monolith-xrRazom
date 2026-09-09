@@ -1032,12 +1032,14 @@ bool xrr_peer_blocks_online(u16 id);
 // join. See XrrNetManager::world_sync_ready.
 bool xrr_should_hold_load();
 
-// Loading event queued by CLevel::net_Start ahead of net_start1 (via
-// CLevel::xrr_net_start_hold): WAIT re-runs it next frame with the load screen
-// up. A peer rejoining after a host save-load waits here for the gear bundle,
-// so the world-create seam has it like a fresh join's; host / solo / a peer
-// with the bundle in hand PROCEED at once. ABORT fails the load the way a
-// refused connection does — the peer never boots a world without its gear.
+// Loading event queued by CLevel::net_Start between net_start2 (the connect)
+// and xrr_net_start_world (the first consumer of the host's data), via
+// CLevel::xrr_net_start_hold: WAIT re-runs it next frame with the load screen
+// up. A peer rejoining after a host save-load waits here for WORLD_CREATE and
+// the actor-state group, so the world step sees them like a fresh join's;
+// host / solo / a peer with them in hand PROCEED at once. ABORT fails the
+// load the way a refused connection does — the peer never boots a world
+// without its gear.
 enum XrrBootHold : u8 { XRR_BOOT_PROCEED, XRR_BOOT_WAIT, XRR_BOOT_ABORT };
 XrrBootHold xrr_boot_hold();
 

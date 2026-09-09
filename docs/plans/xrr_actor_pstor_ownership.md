@@ -1174,18 +1174,20 @@ stash had one. The fix is to stop having a second mechanism:
   was tried next and crashed: an in-session peer idling at the menu ticks
   `update()` every frame, and `XrrSquadSync::render` called `Actor()` ahead of
   its `g_pGameLevel` guard (fixed). The hold that stands is the engine's own:
-  `CLevel::net_Start` queues `xrr_boot_hold` as the first loading event, and
+  `CLevel::net_Start` queues `xrr_net_start_hold` as a loading event, and
   the pump (`device.cpp:427`) re-runs a step that returns false with the load
   screen up — `net_start_client6` waits for the server the same way. Inside the
   pump nothing else ticks, so the hold pulls the wire itself
-  (`XrrNetManager::pump_join_flow`: inbound pull + menu-time dispatch) on the
-  menu's VM, which is the live one until `Server->Connect` rebuilds it. The
-  bundle's LOAD_LEVEL is handled by the existing pre-game branch and stashed;
-  world-create consumes it. `arm_await_bundle` on the DETACH, cleared by the
-  bundle, 120 s ceiling on `Device.TimerAsync()` (dwTimeGlobal is frozen in the
-  pump; the ceiling spans the host's whole save load, which on GAMMA runs past
-  30 s). Cost: the peer's load starts ~7.6 s later, in the banner-less phase of
-  the load screen. **A wait that cannot end with the bundle aborts** — host
+  (`XrrNetManager::pump_join_flow`: inbound pull + join-flow dispatch). Since
+  the staged split of 2026-09-09 it sits *after* `net_start2`'s connect and
+  before `xrr_net_start_world` (the override, the injection, `SLS_Default`),
+  so the spawn-registry load runs under the wait and the game VM is the live
+  one; `LOAD_LEVEL` is the destination alone, and the hold waits for
+  `WORLD_CREATE` (faction, health, lease, static set, bundle) plus the held
+  `SNAPSHOT_END` of the actor-state group that follows it. `arm_await_bundle`
+  on the DETACH, 120 s ceiling on `Device.TimerAsync()` (dwTimeGlobal is frozen
+  in the pump; the ceiling spans the host's whole save load, which on GAMMA
+  runs past 30 s). **A wait that cannot end with the bundle aborts** — host
   connection gone, a `SESSION_RESET` dispatched from the pump (the host's
   `!pd` branch now sends one), or the ceiling — by failing the load the way a
   refused connection does (`CLevel::xrr_net_start_hold` sets

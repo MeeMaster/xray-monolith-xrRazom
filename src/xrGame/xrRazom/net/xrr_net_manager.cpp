@@ -737,10 +737,10 @@ void XrrNetManager::replay_deferred_client_ready(lua_State* L)
     }
 }
 
-// Peer: LOAD_LEVELs held across the world build (see dispatch_typed).
-// Only the newest authoritative one replays — earlier entries describe
-// levels the host already left. SAVE_LOAD wins over a later transition
-// (it alone carries the save's full inventory); CLIENT_READY's level check redirects if stale.
+// Peer: LOAD_LEVELs (and the WORLD_CREATEs behind them) held across the world
+// build (see dispatch_typed). Only the newest LOAD_LEVEL replays, with what
+// followed it — earlier entries describe levels the host already left;
+// CLIENT_READY's level check redirects if stale.
 void XrrNetManager::replay_deferred_load_level(lua_State* L)
 {
     if (!L || !xrr_world_entry().has_deferred_load_level()) return;
@@ -748,21 +748,19 @@ void XrrNetManager::replay_deferred_load_level(lua_State* L)
     xr_vector<XrrRawMessage> pending;
     xrr_world_entry().take_deferred_load_level(pending);
 
-    size_t pick = pending.size() - 1;
+    size_t pick = 0;
     for (size_t i = pending.size(); i-- > 0; )
-    {
-        u8 kind = XRR_LOAD_TRANSITION;
-        if (xrr_peek_load_level_kind(pending[i].data, kind)
-            && kind == XRR_LOAD_SAVE_LOAD)
+        if (!pending[i].data.empty()
+            && static_cast<XrrMsgType>(pending[i].data[0]) == XrrMsgType::LOAD_LEVEL)
         {
             pick = i;
             break;
         }
-    }
-    Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
+    Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u held (world live) — "
         "%u superseded entries dropped",
-        (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
-    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data, 0, pending[pick].seq);
+        (u32)pick + 1, (u32)pending.size(), (u32)pick);
+    for (size_t i = pick; i < pending.size(); ++i)
+        m_rpc.dispatch_one(L, pending[i].sender, pending[i].data, 0, pending[i].seq);
 }
 
 void XrrNetManager::fire_pending_join_notices(lua_State* L)
