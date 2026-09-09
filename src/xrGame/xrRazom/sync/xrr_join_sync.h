@@ -69,8 +69,9 @@ namespace XrrJoinSync
 }
 
 // Host: the actor-scoped snapshot group — info portions, host-owned pstor
-// essentials, the peer's own bucket, its m_data blob, then the SNAPSHOT_END
-// sentinel. Sent immediately behind LOAD_LEVEL so it reaches the peer while it
+// essentials, the peer's own bucket, then the SNAPSHOT_END sentinel (the m_data
+// blob rides the gear bundle inside LOAD_LEVEL itself). Sent immediately behind
+// LOAD_LEVEL so it reaches the peer while it
 // is still building its world, where the peer holds it and replays it at the
 // gate flip, ahead of every actor_on_first_update reader
 // (docs/plans/xrr_actor_state_before_first_update.md). Requires a live host

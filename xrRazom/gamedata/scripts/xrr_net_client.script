@@ -402,65 +402,17 @@ function OnHudTimer(action, timer_id, string_id, type, value_ms)
     end)
 end
 
--- LOAD_LEVEL: reconnect or in-game zone transition. No faction UI — the peer already has a
--- character (initial join arrives as SHOW_START). fresh_rejoin covers any save load, including
--- a cross-level one: a ChangeLevel would carry our session ids past the host's id frontier.
-function OnLoadLevel(level_name, lvid, gvid, pos_x, pos_y, pos_z, faction, fresh_rejoin)
-    log("[xrRazom] OnLoadLevel | target=" .. tostring(level_name) .. " faction=" .. tostring(faction))
-    -- The faction arg is applied by xrr_callbacks.on_game_load, never new_game_faction —
-    -- that would re-trigger vanilla character setup (DRX, story info-portions, relations),
-    -- which is host-synced state.
-    -- Shadows on the level we're entering are stale; the level's task bulk re-seeds them.
-    if _G.xrr_shadow_dedup then
-        local sim = alife()
-        local gg  = game_graph()
-        for host_id, shadow_id in pairs(_G.xrr_shadow_dedup) do
-            local se = alife_object(shadow_id)
-            if se then
-                local lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
-                if lvl == level_name then
-                    release_shadow(shadow_id)
-                    _G.xrr_shadow_dedup[host_id] = nil
-                    log("[xrRazom][shadow] released id=" .. tostring(shadow_id)
-                        .. " on level=" .. tostring(level_name))
-                end
-            else
-                _G.xrr_shadow_dedup[host_id] = nil  -- stale entry
-            end
-        end
-    end
-    JoinTargetLevel = level_name
-    JoinTargetLvid  = lvid
-    JoinTargetGvid  = gvid
-    JoinTargetX     = pos_x
-    JoinTargetY     = pos_y
-    JoinTargetZ     = pos_z
-    -- Pre-game there is nothing to transition from: the engine boot loads the target level.
-    if level.present() then
-        if fresh_rejoin then
-            -- Don't SetGameLoaded(false) here — the engine does it after we return, then
-            -- re-sets pending_join for the relocation.
-            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
-            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-            log("[xrRazom] OnLoadLevel | fresh rejoin (same-level reload or save load) — disconnect")
-            CreateTimeEvent(0, "xrr_samelevel_reload", 0, function()
-                exec_console_cmd("disconnect")
-                return true
-            end)
-        else
-            XrrNet():SetGameLoaded(false)
-            local p = vector():set(JoinTargetX or 0, JoinTargetY or 0, JoinTargetZ or 0)
-            local l, g = JoinTargetLvid, JoinTargetGvid
-            JoinTargetLevel = nil; JoinTargetLvid = nil; JoinTargetGvid = nil
-            JoinTargetX = nil; JoinTargetY = nil; JoinTargetZ = nil
-            -- Everyone's already reloading — suppress the TRANSITION_PENDING notice
-            -- (xrr_patch_common consumes this flag).
-            _G.XrrSuppressTransitionNotice = true
-            ChangeLevel(p, l, g, VEC_ZERO)
-            -- Set after the call: the join gates stay armed only if ChangeLevel was reached.
-            _G.XrrChangeLevelIssued = true
-        end
-    end
+-- LOAD_LEVEL's in-game cross-level branch (handle_load_level decides the branch): the vanilla
+-- ChangeLevel, so the peer's transition is the vanilla one. The host's faction is applied by
+-- xrr_callbacks.on_game_load, never new_game_faction — that would re-trigger vanilla character
+-- setup (DRX, story info-portions, relations), which is host-synced state.
+function xrr_change_level(x, y, z, lvid, gvid)
+    -- Everyone's already reloading — suppress the TRANSITION_PENDING notice
+    -- (xrr_patch_common consumes this flag).
+    _G.XrrSuppressTransitionNotice = true
+    ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
+    -- Reached only if ChangeLevel returned: the join gates stay armed on true alone.
+    return true
 end
 
 -- Resolves a host-side id to a peer-local entity: mirror, world-item mirror map, or the
@@ -605,6 +557,29 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
         .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
         .. " pos=" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z))
     return se.id
+end
+
+-- Every LOAD_LEVEL: shadows on the level we're entering are stale; that level's task bulk
+-- re-seeds them. No alife at the menu (a boot-hold dispatch) — nothing to release there.
+function xrr_release_level_shadows(level_name)
+    local dedup = _G.xrr_shadow_dedup
+    local sim = alife()
+    if not (dedup and sim) then return end
+    local gg = game_graph()
+    for host_id, shadow_id in pairs(dedup) do
+        local se = alife_object(shadow_id)
+        if se then
+            local lvl = sim:level_name(gg:vertex(se.m_game_vertex_id):level_id())
+            if lvl == level_name then
+                release_shadow(shadow_id)
+                dedup[host_id] = nil
+                log("[xrRazom][shadow] released id=" .. tostring(shadow_id)
+                    .. " on level=" .. tostring(level_name))
+            end
+        else
+            dedup[host_id] = nil  -- stale entry
+        end
+    end
 end
 
 function OnJoinTask(task_id, giver_id, stage, target_id,
@@ -1086,7 +1061,8 @@ end
 -- the engine from erroring if it fires first.
 _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
-_G.OnLoadLevel              = OnLoadLevel
+_G.xrr_change_level         = xrr_change_level
+_G.xrr_release_level_shadows = xrr_release_level_shadows
 _G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPeerGiftReceived       = OnPeerGiftReceived

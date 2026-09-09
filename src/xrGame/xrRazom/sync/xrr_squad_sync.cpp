@@ -729,8 +729,11 @@ namespace
     void render()
     {
         XrrNetManager* mgr = XrrNetManager::get();
+        // Level first: Actor() dereferences Level(), and update() runs from the
+        // main menu too.
+        if (!g_pGameLevel) return;
         CActor* actor = Actor();
-        if (!actor || !g_pGameLevel || !ai().get_game_graph()) return;
+        if (!actor || !ai().get_game_graph()) return;
 
         const u8 tier = actor_pda_tier();
 

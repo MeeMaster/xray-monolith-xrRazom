@@ -539,7 +539,7 @@ void XrrNetManager::update(lua_State* L)
     // Phase B during actor load and left the binder un-scheduled (consume lock).
 
     // In-session tick gate: m_game_loaded alone isn't enough — a same-level reload's
-    // late actor_on_first_update can re-raise it after OnLoadLevel tore the level
+    // late actor_on_first_update can re-raise it after LOAD_LEVEL tore the level
     // down, so gates below must also see a live level or dereference a dead
     // Level()/Actor(). Read-side only — flag stays raised for QuickLoad-reconnect.
     const bool game_live = m_game_loaded && g_pGameLevel;
@@ -737,10 +737,10 @@ void XrrNetManager::replay_deferred_client_ready(lua_State* L)
     }
 }
 
-// Peer: LOAD_LEVELs held across the world build (see dispatch_typed).
-// Only the newest authoritative one replays — earlier entries describe
-// levels the host already left. SAVE_LOAD wins over a later transition
-// (it alone carries the save's full inventory); CLIENT_READY's level check redirects if stale.
+// Peer: LOAD_LEVELs (and the WORLD_CREATEs behind them) held across the world
+// build (see dispatch_typed). Only the newest LOAD_LEVEL replays, with what
+// followed it — earlier entries describe levels the host already left;
+// CLIENT_READY's level check redirects if stale.
 void XrrNetManager::replay_deferred_load_level(lua_State* L)
 {
     if (!L || !xrr_world_entry().has_deferred_load_level()) return;
@@ -748,21 +748,19 @@ void XrrNetManager::replay_deferred_load_level(lua_State* L)
     xr_vector<XrrRawMessage> pending;
     xrr_world_entry().take_deferred_load_level(pending);
 
-    size_t pick = pending.size() - 1;
+    size_t pick = 0;
     for (size_t i = pending.size(); i-- > 0; )
-    {
-        u8 kind = XRR_LOAD_TRANSITION;
-        if (xrr_peek_load_level_kind(pending[i].data, kind)
-            && kind == XRR_LOAD_SAVE_LOAD)
+        if (!pending[i].data.empty()
+            && static_cast<XrrMsgType>(pending[i].data[0]) == XrrMsgType::LOAD_LEVEL)
         {
             pick = i;
             break;
         }
-    }
-    Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u (world live) — "
+    Msg("[xrRazom] replaying deferred LOAD_LEVEL #%u of %u held (world live) — "
         "%u superseded entries dropped",
-        (u32)pick + 1, (u32)pending.size(), (u32)(pending.size() - 1));
-    m_rpc.dispatch_one(L, pending[pick].sender, pending[pick].data, 0, pending[pick].seq);
+        (u32)pick + 1, (u32)pending.size(), (u32)pick);
+    for (size_t i = pick; i < pending.size(); ++i)
+        m_rpc.dispatch_one(L, pending[i].sender, pending[i].data, 0, pending[i].seq);
 }
 
 void XrrNetManager::fire_pending_join_notices(lua_State* L)
@@ -901,10 +899,8 @@ void XrrNetManager::run_peer_physics(bool game_live)
 // The two peer-side one-shots that wait on the world actually being live.
 void XrrNetManager::tick_peer_world_entry(lua_State* L, bool game_live)
 {
-    // m_data surrogate: fire the stashed load_state blob once the join bulk has
-    // landed and the actor's first update has run (same world-ready pair as the
-    // kill seam below). Firing it during Phase A would run every mod's
-    // load_state against a half-built world. One-shot — flag consumed inside.
+    // m_data surrogate: the blob applied ahead of the gear; what needs a live
+    // world is the save_state prime and the harvest arm behind it. One-shot inside.
     if (!m_is_host && game_live && !xrr_world_entry().pending_world_sync())
         xrr_peer_mdata_fire_if_ready(this, L);
 
@@ -1013,6 +1009,12 @@ void XrrNetManager::tick()
 {
     lua_State* L = lua_state();
     if (L) update(L);
+}
+
+void XrrNetManager::pump_join_flow(lua_State* L)
+{
+    pull_inbound_messages();
+    m_rpc.dispatch_pending_join(L);
 }
 
 // ── Player dummy NPC management ───────────────────────────────────────────────

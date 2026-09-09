@@ -32,6 +32,7 @@
 #include "ui/UIDialogWnd.h"
 #include "saved_game_wrapper.h"
 #include "alife_simulator.h"
+#include "alife_time_manager.h"   // world-create clock apply
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"  // CSE_ALifeCreatureActor
@@ -294,14 +295,97 @@ void xrr_override_actor_level()
 }
 
 // ── Engine bridge: join-flow peer gear injection ───────────────────────────
-// Runs inside CLevel::net_start2, between the actor start-level override and
-// SLS_Default. See XrrPendingRestore::inject_at_world_create for why this is
-// the only window (the actor's children list is consumed when it goes online).
+// Runs inside CLevel::xrr_net_start_world, between the actor start-level
+// override and SLS_Default. See XrrPendingRestore::inject_at_world_create for
+// why this is the only window (the actor's children list is consumed when it
+// goes online).
+
+// The loading pump runs only the front event and LoadDraw — update() never
+// ticks in here, so the hold pulls the wire itself. It sits after the connect,
+// so the game VM is the live one and the spawn-registry load already ran
+// under the wait; the join-flow drain holds the actor-state group like the
+// menu-time one does.
+//
+// A wait that cannot end with the world-create data aborts: the host
+// connection gone (update() reports the loss at the menu), a SESSION_RESET
+// already dispatched from this pump (its handler queued the teardown and the
+// message), or the ceiling — the one case nothing else reports, so it ends
+// the session itself.
+XrrBootHold xrr_boot_hold()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_bundle()) return XRR_BOOT_PROCEED;
+
+    if (lua_State* L = mgr->lua_state())
+        mgr->pump_join_flow(L);
+
+    if (!xrr_world_entry().awaiting_bundle())
+    {
+        Msg("[xrRazom] boot hold: world-create data and actor snapshot landed — load proceeds");
+        return XRR_BOOT_PROCEED;
+    }
+
+    pcstr abort = nullptr;
+    if (!mgr->is_connected_to_host())
+        abort = "host connection lost";
+    else if (mgr->session_reset_pending())
+        abort = "session reset received";
+    else if (xrr_world_entry().await_bundle_expired())
+    {
+        abort = "gear bundle not received in time";
+        mgr->set_pending_error("ui_xrr_gear_bundle_timeout");
+        mgr->request_session_reset();
+    }
+    if (abort)
+    {
+        Msg("![xrRazom] boot hold: %s — load aborted, returning to the main menu", abort);
+        xrr_world_entry().clear_await_bundle();
+        xrr_world_entry().clear_await_group();
+        return XRR_BOOT_ABORT;
+    }
+    Sleep(10);
+    return XRR_BOOT_WAIT;
+}
 
 void xrr_inject_peer_gear()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
+
+    // The host's clock first: every seam below, and every script that stamps a
+    // game-time baseline as the world comes up, reads it. Forward-only like
+    // TIME_SYNC — a fresh boot's clock is the new-game date, so the delta IS
+    // the host's clock; a cross-level transition's is already the host's and
+    // rounds to nothing.
+    //
+    // No credit for the load itself: the alife clock is
+    // start + tf * (dwTimeGlobal - init), dwTimeGlobal is frozen through the
+    // load pump at the boot's last frame and catches up in one step after it,
+    // so the engine charges the whole load's real time on its own. What the
+    // stamp misses is only the gap between the host's send and that frozen
+    // frame — negative when the message landed during the boot (the host had
+    // advanced past the boot's start when it stamped), positive when it landed
+    // before. Crediting the full age here put the peer ahead by the hold's
+    // length, and forward-only never took it back.
+    {
+        u64 host_ms = 0; float tf = 1.f; u32 recv_ms = 0;
+        if (xrr_world_entry().take_pending_clock(host_ms, tf, recv_ms) && ai().get_alife())
+        {
+            // The rate first: the world came up on alife.ltx's factor and would
+            // run at the host's only from Phase B. Re-anchoring is a no-op while
+            // dwTimeGlobal is frozen.
+            xrr_apply_time_factor(tf);
+            const s64 stamp_to_boot_ms = s64(Device.dwTimeGlobal) - s64(recv_ms);
+            const s64 host_at_boot     = s64(host_ms) + s64(double(tf) * double(stamp_to_boot_ms));
+            const s64 local            = s64(ai().alife().time_manager().game_time());
+            const s64 delta            = host_at_boot - local;
+            if (delta > 0)
+                xrr_apply_clock_delta_ms(u64(delta));
+            Msg("[xrRazom][time] world-create clock: %+.3f game-sec (stamp %+.1f s from the boot's frame, tf=%.1f)%s",
+                double(delta) / 1000.0, double(-stamp_to_boot_ms) / 1000.0, tf,
+                delta > 0 ? "" : " — already ahead, kept");
+        }
+    }
 
     // New world, new generator. Must precede the stash apply below so a lease
     // reserved into THIS generator is stamped with THIS generation — the stamp
@@ -816,23 +900,27 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
         PeerPlayerData* pd = mgr->peer_db().find(n.nick.c_str());
         if (!pd)
         {
-            // The sidecar re-read disagrees with the pre-load probe. Leave the
-            // peer waiting rather than send a bundle we cannot key — its
-            // connection is live and its next CLIENT_READY re-enters the join flow.
+            // The sidecar re-read disagrees with the pre-load probe. No bundle
+            // can be keyed, and the peer is holding its boot for one — the same
+            // "no data in this save" reset the pre-load probe sends lets it
+            // abort at once instead of at the hold's ceiling.
+            XrrWriter w;
+            w.w_u8(1);  // reason: no peer data in loaded save
+            mgr->send_rpc_to(n.netid, XrrMsgType::SESSION_RESET, w.buf);
             Msg("! [xrRazom] save-load notify: no PeerDb entry for '%s' after the load — "
-                "LOAD_LEVEL skipped", n.nick.c_str());
+                "SESSION_RESET (no data) sent instead of LOAD_LEVEL", n.nick.c_str());
             continue;
         }
 
-        // authoritative_replace=true: this is the loaded save's COMPLETE
-        // inventory, and it is also what routes the peer to its fresh-rejoin
-        // path (handle_load_level's fresh_rejoin) rather than a ChangeLevel.
-        xrr_level_send_load_level(mgr, n.netid, n.level_name.c_str(), n.lvid, n.gvid,
-                                  n.pos.x, n.pos.y, n.pos.z,
-                                  n.faction.c_str(), /*with_seed=*/true, pd,
-                                  XRR_LOAD_SAVE_LOAD, pd->health);
+        // The peer already has the DETACH's destination and is holding its
+        // boot; this is the loaded save's COMPLETE inventory, minted against
+        // the loaded world, with the seed and the actor-state group behind it.
+        // No LOAD_LEVEL: one landing mid-boot is deferred, and it would take
+        // this WORLD_CREATE down with it — the very message the hold waits for.
+        xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
+                                    n.faction.c_str(), /*with_seed=*/true, pd, pd->health);
 
-        Msg("[xrRazom] save-load notify: LOAD_LEVEL sent to '%s' (netid=%llu) with %u inv items "
+        Msg("[xrRazom] save-load notify: WORLD_CREATE sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,
             (u32)pd->inventory.size());
     }

@@ -195,6 +195,8 @@ protected:
 	bool synchronize_client();
 	bool xr_stdcall net_start1();
 	bool xr_stdcall net_start2();
+	bool xr_stdcall xrr_net_start_hold();   // xrRazom: peer boot hold, between the connect and the world step
+	bool xr_stdcall xrr_net_start_world();  // xrRazom: the tail of net_start2 (start-level override, gear, SLS_Default)
 	bool xr_stdcall net_start3();
 	bool xr_stdcall net_start4();
 	bool xr_stdcall net_start5();

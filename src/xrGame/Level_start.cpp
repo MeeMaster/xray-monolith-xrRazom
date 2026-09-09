@@ -94,6 +94,8 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 	//---------------------------------------------------------------------------
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start1));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start2));
+	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::xrr_net_start_hold));   // xrRazom
+	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::xrr_net_start_world));  // xrRazom
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start3));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start4));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start5));
@@ -104,6 +106,46 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 
 shared_str level_version(const shared_str& server_options);
 shared_str level_name(const shared_str& server_options);
+
+// xrRazom: a peer waits here for the host's world-create data, after the
+// connect (whose spawn-registry load needs nothing from the host) and before
+// the step that consumes it. A wait that ends without it fails the load like
+// a refused connection — net_start6 returns to the menu. The connected server
+// (and the alife it loaded) is freed here, since nothing on that path does;
+// only the server half exists yet, and net_Stop's client half would read a
+// game that is not there.
+bool CLevel::xrr_net_start_hold()
+{
+	if (!net_start_result_total) return true;
+	const XrrBootHold r = xrr_boot_hold();
+	if (r == XRR_BOOT_WAIT) return false;
+	if (r == XRR_BOOT_ABORT)
+	{
+		if (Server)
+		{
+			Server->Disconnect();
+			xr_delete(Server);
+		}
+		net_start_result_total = FALSE;
+	}
+	return true;
+}
+
+// xrRazom: the tail of net_start2, split off so the hold above sits between
+// the connect and the first consumer of the host's data.
+bool CLevel::xrr_net_start_world()
+{
+	if (net_start_result_total && m_caServerOptions.size())
+	{
+		xrr_override_actor_level();  // join-flow actor start-level override
+		xrr_inject_peer_gear();      // peer gear as offline actor children (must precede SLS_Default)
+		Server->SLS_Default();
+		map_data.m_name = Server->level_name(m_caServerOptions);
+		if (!g_dedicated_server)
+			g_pGamePersistent->LoadTitle(true, map_data.m_name);
+	}
+	return true;
+}
 
 bool CLevel::net_start1()
 {
@@ -162,12 +204,7 @@ bool CLevel::net_start2()
 			Msg("! Failed to start server.");
 			return true;
 		}
-		xrr_override_actor_level();  // xrRazom: join-flow actor start-level override
-		xrr_inject_peer_gear();      // xrRazom: peer gear as offline actor children (must precede SLS_Default)
-		Server->SLS_Default();
-		map_data.m_name = Server->level_name(m_caServerOptions);
-		if (!g_dedicated_server)
-			g_pGamePersistent->LoadTitle(true, map_data.m_name);
+		// xrRazom: the rest of this step is CLevel::xrr_net_start_world, behind the peer boot hold.
 	}
 	return true;
 }

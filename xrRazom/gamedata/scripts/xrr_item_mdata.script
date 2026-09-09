@@ -10,10 +10,14 @@
   from it is a delete — the only deletion an additive apply path can express.
   Ownership is per entry — the item's holder — never per key.
 
-  m_data[key] is the mod's live table only after one save_state fire, and that
-  fire is every mod's save handler (surge manager initialize, Hideout Furniture
-  object walk, db.actor reads), so it needs a live world. Until it has run,
-  captures state nothing and applies wait in `pending`.
+  Applies write straight into m_data, as a save load does: the peer's
+  world-create restores the gear's riders ahead of the load_state fire, so
+  the mods alias tables that are already populated. A mod that never aliased
+  (no key in m_data at its load_state) republishes its own table at the
+  prime — the one save_state fire per world, which needs a live world (surge
+  manager initialize, Hideout Furniture object walk, db.actor reads) — and the
+  prime merges what was written before that into it. Captures and the poll
+  wait for the prime: before it, m_data may not yet be what the mod reads.
 
   Design: docs/plans/xrr_item_mdata.md
 ]]
@@ -38,7 +42,6 @@ local MAX_DEPTH = 8      -- matches the C++ writer and the sibling codecs
 local POLL_MS   = 1000
 
 local primed_for       -- the m_data table save_state was fired against
-local pending  = {}    -- id -> encoded set, arrived before the prime
 local baseline = {}    -- id -> { key -> sig }: what the other side holds
 local rebuild  = true  -- next pass re-seeds the inventory without voicing
 local next_poll = 0
@@ -116,24 +119,45 @@ local function apply_set(m, id, set)
 	end
 end
 
+-- A mod whose load_state found no table for its key aliases a private one;
+-- its save_state then publishes that over anything written into m_data
+-- before now. Carry those entries across — the inbound set is what the
+-- holder stated, and beats whatever the mod minted on its own meanwhile.
 local function prime(m)
+	local before = {}
+	for _, d in ipairs(manifest) do before[d.key] = m[d.key] end
+
 	SendScriptCallback("save_state", m)
 	primed_for = m
 	rebuild = true
 
-	local n = 0
-	for id, set in pairs(pending) do
-		apply_set(m, id, set)
-		n = n + 1
+	local merged = 0
+	for _, d in ipairs(manifest) do
+		local ours, pub = before[d.key], m[d.key]
+		if ours and pub ~= ours then
+			if pub then
+				for id, v in pairs(ours) do pub[id] = v; merged = merged + 1 end
+			else
+				m[d.key] = ours
+			end
+		end
 	end
-	pending = {}
 
 	-- The declared set is logged here rather than at declare() so a solo game,
 	-- where every patch still installs, stays silent.
 	local keys = {}
 	for _, d in ipairs(manifest) do keys[#keys + 1] = d.key end
-	printf("[xrRazom][ItemMData] primed on [%s]; %s parked item%s flushed",
-		table.concat(keys, ", "), n, n == 1 and "" or "s")
+	printf("[xrRazom][ItemMData] primed on [%s]%s", table.concat(keys, ", "),
+		merged > 0 and strformat("; %s pre-prime entries merged", tostring(merged)) or "")
+end
+
+-- Every declared key present in m_data before a load_state fire, so each mod
+-- aliases a table the riders reach. Peer world-create calls this ahead of its
+-- fire; the empty tables cost nothing on a machine that never saves.
+function xrr_item_mdata_ensure_tables(m)
+	for _, d in ipairs(manifest) do
+		if m[d.key] == nil then m[d.key] = {} end
+	end
 end
 
 -- Called by xrr_item_se_data.cpp. `nil`, never an empty table, when there is
@@ -149,7 +173,8 @@ function xrr_item_mdata_capture(id)
 	return out
 end
 
--- Parked whole before the prime: a set is complete, so a later one replaces it.
+-- Straight into m_data, primed or not: after the prime it IS the mod's table;
+-- before it, the prime carries the entries into whatever the mod publishes.
 function xrr_item_mdata_apply(id, set)
 	if type(set) ~= "table" then return end
 	for key in pairs(set) do
@@ -158,11 +183,7 @@ function xrr_item_mdata_apply(id, set)
 			printe("![xrRazom][ItemMData] inbound key %s is not declared here — dropped", key)
 		end
 	end
-	if primed() then
-		apply_set(primed_for, id, set)
-	else
-		pending[id] = set
-	end
+	apply_set(primed() and primed_for or alife_storage_manager.get_state(), id, set)
 end
 
 -- Read by C++ before the host serves a join. A capture before the prime states
@@ -224,12 +245,10 @@ function server_entity_on_unregister(se_obj)
 	local id = se_obj and se_obj.id
 	if type(id) ~= "number" then return end
 	baseline[id] = nil
-	pending[id] = nil
 end
 
 local function reset()
 	primed_for = nil
-	pending = {}
 	baseline = {}
 	rebuild = true
 	next_poll = 0   -- a rejoin inside a live VM must not wait out the throttle un-primed
@@ -258,6 +277,7 @@ function on_game_start()
 	xrr_register_cleanup(reset)
 end
 
-_G.xrr_item_mdata_capture = xrr_item_mdata_capture
-_G.xrr_item_mdata_apply   = xrr_item_mdata_apply
-_G.xrr_item_mdata_ready   = xrr_item_mdata_ready
+_G.xrr_item_mdata_capture       = xrr_item_mdata_capture
+_G.xrr_item_mdata_apply         = xrr_item_mdata_apply
+_G.xrr_item_mdata_ready         = xrr_item_mdata_ready
+_G.xrr_item_mdata_ensure_tables = xrr_item_mdata_ensure_tables

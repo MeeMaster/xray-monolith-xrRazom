@@ -22,6 +22,7 @@ do everything described here.
    - 4.3 [Player state you can query](#43-player-state-you-can-query)
    - 4.4 [Peer side: keep your hands off the world](#44-peer-side-keep-your-hands-off-the-world)
    - 4.5 [When the mod compares against a literal `0`: `xrr_rewrites`](#45-when-the-mod-compares-against-a-literal-0-xrr_rewrites)
+   - 4.6 [When a peer picks something up: `xrr_on_peer_item_take`](#46-when-a-peer-picks-something-up-xrr_on_peer_item_take)
 5. [Saving mod data](#5-saving-mod-data)
    - 5.1 [Why peers lose your mod's data](#51-why-peers-lose-your-mods-data)
    - 5.2 [Mod data in `m_data`: add it to the manifest](#52-mod-data-in-m_data-add-it-to-the-manifest)
@@ -111,10 +112,12 @@ local function coop_peer()
 end
 ```
 
-Beyond the four helpers, xrRazom exposes its whole Lua API through five global
+Beyond the four helpers, xrRazom exposes its whole Lua API through seven global
 accessor objects: `XrrNet()` (session), `XrrPlayers()` (players and avatars),
-`XrrMirrors()` (mirror NPCs), `XrrAlife()` (entities, quests, stats) and
-`XrrWorld()` (world state). The full method-by-method reference is
+`XrrMirrors()` (mirror NPCs), `XrrAlife()` (entities, quests, stats),
+`XrrWorld()` (world state), `XrrPda()` (the player's own record: stats, info
+portions, rank) and `XrrMcm()` (host-authored MCM settings). The full
+method-by-method reference is
 [`docs/lua_api.md`](lua_api.md) — this guide only walks through the parts you
 will use most.
 
@@ -383,6 +386,63 @@ decide *which* player: that is still the wrapper running the code under a
 player's identity (the danger evaluator and the before-hit dispatch already
 do; a new surface needs its own wrap first). Think of the two as a pair.
 
+### 4.6 When a peer picks something up: `xrr_on_peer_item_take`
+
+A lot of mods do bookkeeping in `actor_on_item_take`: release a loot spot and
+reseed it, un-mark the item in a litter tracker, close a quest latch, apply a
+roll the mod parked until pickup. On the host, a **peer's** ground pickup
+never fires that callback — the item simply changes owner, and no vanilla take
+contract fits (`actor_on_item_take` means "the local player did this",
+`npc_on_item_take` handlers read the taker as a stalker). So the host's tables
+silently keep the item as still lying on the ground.
+
+xrRazom fires its own callback for exactly this:
+
+```lua
+-- host only; avatar_id is the taker's avatar, item_id the item
+local function on_peer_item_take(avatar_id, item_id)
+    if release_item_manager and release_item_manager.unmark_item then
+        release_item_manager.unmark_item(item_id)
+    end
+end
+
+function on_game_start()
+    RegisterScriptCallback("xrr_on_peer_item_take", on_peer_item_take)
+end
+```
+
+(That is the whole of `xrr_patch_release_item_manager.script`.) Register it
+unconditionally — nothing emits it on a peer, so a guard buys nothing.
+
+The contract, and the part that makes it useful:
+
+- **It fires *before* the item changes hands**, on the live, free-standing
+  item, for a take off the ground and out of a box or corpse alike.
+  `level.object_by_id(item_id)` returns it.
+- **You may bake the item in place** — `set_condition`, `set_remaining_uses`,
+  `ammo_set_count`, upgrades — and the change reaches the taker *ahead of*
+  their take, so their tooltip, inventory and save all show your value. Do it
+  synchronously: anything parked in `ItemProcessor` lands a tick later, on an
+  item the peer already owns.
+- **Never release, reparent or destroy the item** from the handler. The
+  transfer refuses, loudly.
+- **Never replay `actor_on_item_take` from it.** The taker's own machine
+  already ran every actor-local handler — HUD message, ammo aggregation,
+  animation. Replaying them on the host would run them against the *host's*
+  screen and inventory. Do the host's bookkeeping only. The mirror of this
+  rule: the peer's own `actor_on_item_take` does run, on the peer, with every
+  handler the peer has loaded, so anything actor-local is already covered.
+
+The worked example with a bake is `xrr_patch_game_setup.script`: base game
+`game_setup` (and GAMMA's ZCP copies) seeds world loot at section defaults and
+applies the real condition roll only from `actor_on_item_take`. The seam
+handler releases the spot, reseeds, and writes the roll onto the live item so
+the peer receives it already rolled. `xrr_patch_drx_da.script` and
+`xrr_patch_anomalies.script` are two more short ones.
+
+A peer's *drop* has the mirror-image gap (litter never gets marked on the
+host). There is no callback for it yet — if your mod needs one, say so.
+
 ---
 
 ## 5. Saving mod data
@@ -417,8 +477,12 @@ key **per-player**. xrRazom then automatically:
 - collects the key from the peer's live `m_data`,
 - ships it to the host, which stores it per player in the sidecar file next
   to the host's save,
-- puts it back into the peer's `m_data` at the next join — *before* your
-  mod's `load_state` runs, so the mod just works.
+- puts it back into the peer's `m_data` at the next join and fires your mod's
+  `load_state` against it, so the mod just works.
+
+That fire runs after every mod's `on_game_start` and before the peer's gear is
+placed. A mod that reads `m_data` from `actor_item_to_slot` (which the actor's
+gear raises as it spawns) sees the restored value, not its default.
 
 The list of covered keys is the `manifest` table in
 `xrr_peer_mdata.script`. There are three ways to get your key onto it —
@@ -856,6 +920,33 @@ local wire = XrrNet():PackI18nText(text)      -- sender, right after composing
 local text = XrrNet():UnpackI18nText(wire)    -- receiver; plain strings pass through
 ```
 
+**Your mod keeps its own lethal health.** In co-op, going down is not dying:
+a teammate can revive you, and the engine's health comes back up. A mod that
+tracks its own fatal state (a destroyed head, a psy meter that re-kills at
+zero) and only resets it on vanilla death will kill the revived player again
+on the next tick — forever, and across a save. Reset it on the revive
+callback instead:
+
+```lua
+-- reason 0 = rescued by a teammate (section = the medkit they spent),
+--        1 = self-recovery (section "")
+local function on_revived(reason, section)
+    if my_mod.psy_health() <= 0 then my_mod.set_psy_health(0.3) end
+end
+
+function on_game_start()
+    if not my_mod then return end
+    RegisterScriptCallback("xrr_on_actor_revived", on_revived)
+end
+```
+
+It fires on the revived machine only, and only inside a session — solo, the
+player simply dies and vanilla rules apply. The medkit's engine effect is
+already applied when you get the callback; if your mod has a per-part heal for
+that medkit, apply that too. Shipped examples: `xrr_patch_bhs.script` (Body
+Health System: floors head/torso, applies the kit's part heal) and
+`xrr_patch_arszi_psy.script` (lifts psy out of the lethal band).
+
 **Give the local player an item** (respecting all the co-op plumbing):
 
 ```lua
@@ -881,6 +972,10 @@ example of these techniques. Some good ones to read, by topic:
 | Reach a literal `id() == 0` that no wrap can (config only) | `configs/xrr_rewrites/xrr_useful_idiots.ltx` |
 | Same, for a hard-coded distance-to-`db.actor` test | `configs/xrr_rewrites/xrr_trader_autoinject.ltx` |
 | Gate a mod's world-sweeping lifecycle off on peers | `xrr_patch_drx_da.script` (`PEER_NOP`) |
+| Do host bookkeeping when a *peer* picks an item up (minimal) | `xrr_patch_release_item_manager.script` |
+| Same, baking a parked roll onto the item before the taker gets it | `xrr_patch_game_setup.script` |
+| Reset a mod's own lethal health state after a co-op revive | `xrr_patch_bhs.script`, `xrr_patch_arszi_psy.script` |
+| Carry a mod's per-item `m_data` table with the item | `xrr_patch_mags_redux.script` (`xrr_item_mdata.declare`) |
 | Full use-intent suite: toggles, refuel, pickup, place, linked stashes | `xrr_patch_hideout_furniture.script` |
 | Small linked-stash patch (minimal version of the above) | `xrr_patch_hf_expansion.script` |
 | Per-player persistence via Peer Vars | `xrr_patch_common.script` (`arena_deposit`) |

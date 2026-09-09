@@ -28,7 +28,8 @@ XRR_MSG( HELLO,                   0, "HELLO"         )  // handshake: protocol v
 XRR_MSG( HELLO_MODS_DIFF,         0, "MODS_DIFF"     )  // host → rejected peer: config manifest, so a log names the mismatch
 XRR_MSG( PEER_CHARACTER_SELECT,   0, "PEER_CHAR_SELECT" )  // peer → host: chosen faction, money, loadout; host replies LOAD_LEVEL
 XRR_MSG( SHOW_START,              1, "SHOW_START"    )  // initial join only: set target level + show faction UI
-XRR_MSG( LOAD_LEVEL,              1, "LOAD_LEVEL"    )  // level transition (no UI): reconnect or in-game zone change
+XRR_MSG( LOAD_LEVEL,              1, "LOAD_LEVEL"    )  // host → peer: the destination (level, vertices, position, kind); a DETACH is this alone
+XRR_MSG( WORLD_CREATE,            1, "WORLD_CREATE"  )  // host → peer: everything the world step consumes — faction, health, clock, id lease, static set, gear bundle
 XRR_MSG( CLIENT_READY,            0, "CLIENT_READY"  )  // peer → host: world built, ready for the join bulk
 XRR_MSG( PEER_LEVEL_REQUEST,      0, "PEER_LVL_R"    )  // peer → host: peer entered a level changer, request group transition
 XRR_MSG( TRANSITION_PENDING,      0, "TRANS_PEND"    )  // any↔any: sub-action byte — a transition was accepted (everyone else fades + locks input), or the host refused it after announcing (release)
@@ -64,9 +65,10 @@ XRR_MSG( JOIN_DIFFICULTY,         0, "JOIN_DIFF"     )
 XRR_MSG( JOIN_ENCYCLOPEDIA,       0, "JOIN_ENCY"     )  // unlocked notes + articles, silent (ENCYCLOPEDIA_UNLOCKED is the pair)
 XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // full squad snapshot, chunked; a re-join gets SQUAD_REGISTRY deltas
 
-// Precedes LOAD_LEVEL on the wire and must precede it in dispatch — the
-// world-create seam applies whatever is stashed by then. Off join flow,
-// LOAD_LEVEL overtakes it and the world builds from an empty stash.
+// Sent between LOAD_LEVEL and WORLD_CREATE, and must stay ahead of the world
+// step in dispatch — the world-create seam applies whatever is stashed by
+// then. Off join flow, the boot overtakes it and the world builds from an
+// empty stash.
 XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
 XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // Phase B + mirror spawns delivered: the peer's world-ready signal

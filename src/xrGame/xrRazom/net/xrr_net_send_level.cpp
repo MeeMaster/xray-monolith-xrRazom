@@ -4,6 +4,7 @@
 #include "xrr_net_level_change.h"   // the two LOAD_LEVEL writers this TU defines
 #include "xrr_world_entry.h"        // host-auto re-arm on a fresh net_Spawn
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"  // xrr_game_time_now_ms (the WORLD_CREATE clock stamp)
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
@@ -19,6 +20,8 @@
 #include "character_info.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_time_manager.h"
 #include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -48,18 +51,50 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
                                u8 kind,
                                float health)
 {
+    // LOAD_LEVEL is the destination alone: level, vertices, position, kind. A
+    // DETACH is this message and nothing more — everything else, the clock
+    // included, is minted against the loaded world and follows as
+    // WORLD_CREATE from the alife-load seam, with the actor-state group behind it.
+    {
+        XrrWriter dest;
+        dest.w_str(level_name);
+        dest.w_u32(lvid);
+        dest.w_u32(gvid);
+        dest.w_f32(x);
+        dest.w_f32(y);
+        dest.w_f32(z);
+        dest.w_u8(kind);
+        mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, dest.buf);
+    }
+    if (kind == XRR_LOAD_SAVE_LOAD_DETACH)
+    {
+        Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s kind=save-load detach (destination only)",
+            peer_netid, level_name);
+        return;
+    }
+    xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
+}
+
+void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+                                 pcstr faction, bool with_seed, PeerPlayerData* pd, float health)
+{
+    // World seed: buffered ahead of WORLD_CREATE on the same reliable stream so
+    // the peer's world-create seam has the full set when it builds. The caller
+    // decides: only a peer building a fresh world needs it — a cross-level
+    // transition's autosave already persists every entry
+    // (docs/plans/xrr_seed_transition_skip.md).
+    if (with_seed)
+        for (const auto& p : mgr->get_player_manager()->peers())
+            if (p.netid == peer_netid)
+            {
+                xrr_send_world_seed(p.conn, peer_netid);
+                break;
+            }
+
+    // WORLD_CREATE: what CLevel::xrr_net_start_world consumes, in the order the
+    // peer's stashes read it. The boot hold waits for this one.
     XrrWriter w;
-    w.w_str(level_name);
-    w.w_u32(lvid);
-    w.w_u32(gvid);
-    w.w_f32(x);
-    w.w_f32(y);
-    w.w_f32(z);
     w.w_str(faction ? faction : "");
-    // XrrLoadKind. Always written right after faction so the peer reads it even
-    // when no inventory block follows — which is precisely how the DETACH kind
-    // is carried. (Proto 24 wrote a bare bool here; widened to the enum at 62.)
-    w.w_u8(kind);
 
     // Actor health for the join. The host owns it: callers source it from
     // PeerPlayerData::health, fed by PLAYER_STATE's AI_HEALTH at ~17 Hz and
@@ -73,11 +108,20 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     // and CEntity::net_Spawn bringing the actor up dead on it is the point — a
     // peer that died does not resurrect by rejoining. Every other value is the
     // peer's real health and travels verbatim.
-    //
-    // Fixed width and written ahead of the lease, so the bundle-presence test on
-    // the reading side ("are there bytes left") is undisturbed and a bundle-less
-    // DETACH still carries it.
     w.w_f32(health);
+
+    // The host's game clock, applied by the peer at world-create ahead of its
+    // gear (issue #56: the Phase B TIME_SYNC lands after the first update, too
+    // late for a script stamping a game-time baseline as the world comes up).
+    // Here and not on LOAD_LEVEL: a save load's DETACH is sent from the world
+    // the host is discarding, whose clock can be hours past the loaded save's,
+    // and the forward-only sync could never bring the peer back. Zero when no
+    // alife is up — the peer then waits for Phase B.
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        w.w_u64(xrr_game_time_now_ms());
+        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
+    }
 
     // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
     // wire round-trip). Every bundle entry the peer is about to restore now
@@ -95,19 +139,13 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     // present — count 0 when there is none — so the bundle-presence test on the
     // reading side stays "are there bytes left".
     //
-    // Must ship from here, not handle_client_ready: net_start2 is where the peer
-    // reserves both the lease and the gear-mint block, and a lease that hasn't
-    // arrived yet lets the peer's generator resume at its bootstrap tail and
-    // squat ids the host just handed out. LOAD_LEVEL is the last message
-    // guaranteed to land before net_start2.
-    //
-    // Not on the DETACH: that one is sent from the world the host is discarding,
-    // whose generator is the wrong one to mint against — the same reason the
-    // gear bundle is deferred to the alife-load seam.
+    // Must ship from here, not handle_client_ready: net_start2's world step is
+    // where the peer reserves both the lease and the gear-mint block, and a
+    // lease that hasn't arrived yet lets the peer's generator resume at its
+    // bootstrap tail and squat ids the host just handed out.
     xr_vector<u16> lease_ids;
-    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
-        xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                             2048, lease_ids);
+    xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
+                                         2048, lease_ids);
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);
@@ -122,11 +160,21 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     // the loaded world's own set.
     {
         xr_vector<u8> live_bits;
-        u32 live_count = 0, live_bit_count = 0;
-        if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
-            live_bit_count = xrr_build_static_live_bitset(live_bits, live_count);
+        u32 live_count = 0;
+        const u32 live_bit_count = xrr_build_static_live_bitset(live_bits, live_count);
         w.w_u32(live_bit_count);
         w.buf.insert(w.buf.end(), live_bits.begin(), live_bits.end());
+    }
+
+    // The peer's m_data blob, ahead of the gear and always present — len 0 for
+    // a first session or a transition (no pd: the peer's own autosave carries
+    // its m_data across). Its delivery is what arms the peer's harvest, so a
+    // peer with nothing to wear still needs it.
+    {
+        const u32 mdata_len = pd ? static_cast<u32>(pd->mdata_blob.size()) : 0;
+        w.w_u32(mdata_len);
+        if (mdata_len)
+            w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
     }
 
     if (inv_count)
@@ -165,63 +213,25 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
             w.w_str(pd->quick_slots[i].c_str());
     }
 
-    // World seed: buffered ahead of LOAD_LEVEL on the same reliable stream so
-    // the peer's world-create seam has the full set when it builds. The caller
-    // decides: only a peer building a fresh world needs it — a cross-level
-    // transition's autosave already persists every entry, and a DETACH is sent
-    // from the world the host is discarding, whose registry is the wrong one
-    // to walk (docs/plans/xrr_seed_transition_skip.md).
-    if (with_seed)
-        for (const auto& p : mgr->get_player_manager()->peers())
-            if (p.netid == peer_netid)
-            {
-                xrr_send_world_seed(p.conn, peer_netid);
-                break;
-            }
+    mgr->send_rpc_to(peer_netid, XrrMsgType::WORLD_CREATE, w.buf);
 
-    mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, w.buf);
-
-    // The actor-scoped snapshot rides straight behind LOAD_LEVEL, on the same
-    // reliable stream, so the peer's hold is armed by the LOAD_LEVEL it follows
-    // before the first group message is looked at. Excluded on a DETACH for the
-    // seed's reason — that message is sent from the world the host is discarding.
-    // Excluded again with no live host actor: XrrJoinSync::actor_pstor collects
-    // through Lua db.actor, so the group would go out missing its essentials.
-    // That is the save-load bundle, flushed from the alife-load seam before the
-    // host's own actor exists; it marks the group owed and handle_client_ready
-    // pays it before Phase A instead.
-    const char* snapshot_state = "none";
-    if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
-    {
-        if (Actor())
+    // The actor-scoped snapshot group rides straight behind WORLD_CREATE on the
+    // same reliable stream, so every kind of world entry has it in hand before
+    // the peer boots — the collectors read the alife registries, the loaded
+    // m_data and PeerDb, none of them the host's actor, so the alife-load seam
+    // of a save load can send it as well as a live world can.
+    for (const auto& p : mgr->get_player_manager()->peers())
+        if (p.netid == peer_netid)
         {
-            for (const auto& p : mgr->get_player_manager()->peers())
-                if (p.netid == peer_netid)
-                {
-                    xrr_send_actor_snapshot(p.conn, peer_netid, ai().script_engine().lua());
-                    // Settles any debt from an earlier actor-less send (a bundle
-                    // followed by a wrong-level redirect), so CLIENT_READY does
-                    // not pay for a group that just went out.
-                    mgr->get_player_manager()->take_snapshot_owed(peer_netid);
-                    snapshot_state = "sent";
-                    break;
-                }
+            xrr_send_actor_snapshot(p.conn, peer_netid, ai().script_engine().lua());
+            break;
         }
-        else
-        {
-            mgr->get_player_manager()->mark_snapshot_owed(peer_netid);
-            snapshot_state = "owed";
-            Msg("[xrRazom] actor snapshot owed to peer %llu (no host actor at send)", peer_netid);
-        }
-    }
 
-    static const char* kKind[] = { "transition", "save-load", "save-load detach" };
-    Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s faction=%s inv=%u lease=%u kind=%s seed=%d snapshot=%s",
+    Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u seed=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), kind < 3 ? kKind[kind] : "?", with_seed ? 1 : 0,
-        snapshot_state);
+        (u32)lease_ids.size(), with_seed ? 1 : 0);
     if (pd)
-        Msg("[xrRazom] LOAD_LEVEL equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
+        Msg("[xrRazom] WORLD_CREATE equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
             pd->active_slot,
             pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),

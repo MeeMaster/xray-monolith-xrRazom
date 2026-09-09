@@ -44,8 +44,7 @@ enum XrrPeerPstorSub : u8
 {
     XRR_PSTOR_DELTA         = 0x00,
     XRR_PSTOR_RESTORE       = 0x01,
-    XRR_PSTOR_MDATA         = 0x02,
-    XRR_PSTOR_MDATA_RESTORE = 0x03,
+    XRR_PSTOR_MDATA         = 0x02,   // the restore direction rides the LOAD_LEVEL gear bundle
     // Empty body. Ends the actor snapshot group the host sends behind LOAD_LEVEL;
     // the peer's first-update wait keys on it (xrr_actor_state_before_first_update.md).
     XRR_PSTOR_SNAPSHOT_END  = 0x04,
@@ -151,31 +150,18 @@ enum XrrNameChangeSub : u8
 // not require.
 enum XrrLoadKind : u8
 {
-    // Ordinary transition. Bundle present only on a same-level change; the
-    // peer's restore is ADDITIVE (it keeps what the engine carried over).
+    // Ordinary transition, or a join: WORLD_CREATE follows on the same stream.
     XRR_LOAD_TRANSITION = 0,
 
-    // Save load, carrying the gear bundle. Authoritative: the bundle IS the
-    // loaded save's complete inventory, so the peer drops anything not in it.
-    // Also routes the peer to its fresh-rejoin path (handle_load_level's
-    // fresh_rejoin) rather than an engine ChangeLevel.
-    XRR_LOAD_SAVE_LOAD = 1,
-
-    // Save load, first of two: "leave your world now, the bundle follows".
-    // Carries no inventory block. It exists because the bundle cannot be minted
-    // until the host's target world is loaded (its ids come from that world's
-    // generator), and waiting for that left the peer playing a world the host
-    // had already discarded for the length of its own load. Same fresh-rejoin
-    // routing as SAVE_LOAD; the bundle arrives on a following SAVE_LOAD while
-    // the peer is already rebuilding.
-    XRR_LOAD_SAVE_LOAD_DETACH = 2,
+    // Host save load: "leave your world now, the rest follows". Sent the
+    // moment the host begins loading, so the peer stops playing a world the
+    // host has already discarded; its WORLD_CREATE cannot be minted until the
+    // host's target world is loaded (its ids come from that world's generator)
+    // and follows from the alife-load seam while the peer is already
+    // rebuilding — the boot hold waits for it. Routes the peer to its
+    // fresh-rejoin path rather than an engine ChangeLevel.
+    XRR_LOAD_SAVE_LOAD_DETACH = 1,
 };
-
-// Read a LOAD_LEVEL's XrrLoadKind without consuming the message. `raw` is the
-// whole frame including the leading XrrMsgType byte. False when the payload
-// ends before the kind field. Needed by the peer's boot-in-flight defer, which
-// has to route the message before any handler parses it.
-bool xrr_peek_load_level_kind(const xr_vector<u8>& raw, u8& out_kind);
 
 // REJECT reason codes (cross into Lua as plain numbers — keep in step with the
 // REJECT_REASON_STR table in xrr_net_client.script).

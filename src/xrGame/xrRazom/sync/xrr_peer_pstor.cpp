@@ -35,19 +35,17 @@ std::map<xr_string, xr_vector<u8>> s_baseline;
 // dropped since its last delivery.
 std::map<xr_string, xr_vector<u8>> s_host_baseline;
 
-// Stage 2 m_data surrogate (§7). The blob arrives in Phase A but is applied at
-// the world-ready point, so it waits here in the meantime. s_mdata_armed gates
-// the harvest: it flips at the fire, not at receipt, because a peer that left
-// before the restore applied would otherwise report its un-restored m_data and
-// erase the host's copy.
+// Stage 2 m_data surrogate (§7). The blob rides the gear bundle and
+// XrrPendingRestore applies it ahead of the gear. s_mdata_applied latches a
+// SUCCESSFUL apply until the harvest arms on it — arming on anything less would
+// report un-restored m_data and erase the host's copy.
 constexpr int MDATA_DEPTH = 8;
 // Depth the full-blob encode leaves each key's VALUE at: pstor_write_value
 // spends one level on the enclosing m_data table. The rotation encodes single
 // values, so it must start one level down or the same table would serialise to
 // different bytes depending on which path produced it.
 constexpr int MDATA_VALUE_DEPTH = MDATA_DEPTH - 1;
-xr_vector<u8> s_mdata_stash;
-bool s_mdata_pending = false;
+bool s_mdata_applied = false;
 bool s_mdata_armed   = false;
 
 using ByteMap = std::map<xr_string, xr_vector<u8>>;
@@ -474,29 +472,6 @@ void handle_mdata(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
     Msg("[xrRazom][PeerPstor] %s: mdata stored %u B", pd->nickname.c_str(), len);
 }
 
-// ── Peer side: stash the blob, arm the world-ready fire ──────────────────────
-// A len == 0 restore is not "nothing happened" — it is a first-time peer, and
-// landing it is what lets the fire arm the harvest.
-
-void handle_mdata_restore(XrrReader& rd)
-{
-    const u32 len = rd.r_u32();
-    if (!rd.good() || len > XRR_PEER_PSTOR_TOTAL_MAX)
-    {
-        Msg("![xrRazom][PeerMData] restore: bad length %u — ignored", len);
-        return;
-    }
-    s_mdata_stash.resize(len);
-    if (len) rd.r_raw(s_mdata_stash.data(), len);
-    if (!rd.good())
-    {
-        s_mdata_stash.clear();
-        return;
-    }
-    s_mdata_pending = true;
-    Msg("[xrRazom][PeerMData] restore: %u B stashed — fires at world-ready", len);
-}
-
 // ── Peer side: own-bucket overlay for task-id keys (§6) ──────────────────────
 // The bucket value holds own-only fields; overlay them onto the already-
 // applied host value WITHOUT touching host-named fields (host wins). No live
@@ -738,18 +713,17 @@ bool mdata_dump_timing(lua_State* L)
     return on;
 }
 
-// Decode the stashed blob and hand it to the Lua overlay (which fires
-// save_state, then load_state).
-void apply_stashed_mdata(lua_State* L, u32 len)
+// Decode the blob and hand it to the Lua overlay + load_state fire.
+bool apply_mdata_blob(lua_State* L, const xr_vector<u8>& blob)
 {
-    XrrReader rd(s_mdata_stash.data(), s_mdata_stash.size());
+    const u32 len = static_cast<u32>(blob.size());
+    XrrReader rd(blob.data(), blob.size());
     pstor_read_value(rd, L);
-    s_mdata_stash.clear();
     if (!lua_istable(L, -1))
     {
         lua_pop(L, 1);
         Msg("![xrRazom][PeerMData] load: blob did not decode to a table (%u B)", len);
-        return;
+        return false;
     }
 
     lua_getglobal(L, "xrr_peer_mdata_apply");
@@ -757,14 +731,34 @@ void apply_stashed_mdata(lua_State* L, u32 len)
     {
         lua_pop(L, 2);
         Msg("![xrRazom][PeerMData] load: xrr_peer_mdata_apply missing — %u B dropped", len);
-        return;
+        return false;
     }
     lua_insert(L, -2);                  // fn, surrogate
-    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: apply")) return;
+    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: apply")) return false;
 
     const u32 keys = static_cast<u32>(lua_tonumber(L, -1));
     lua_pop(L, 1);
     Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
+    return true;
+}
+
+// One save_state fire: it aliases each mod's live table into m_data, which the
+// rotation reads back one key per tick. Needs a live world.
+void prime_mdata(lua_State* L)
+{
+    if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
+        Msg("![xrRazom][PeerMData] prime failed — the rotation reads a stale m_data");
+}
+
+// Reached only behind a delivered blob (s_mdata_applied): a failed apply
+// leaves the channel disarmed for the session, and the host keeps its copy.
+// Seeding here is what keeps the rotation on — without a seeded cache it
+// self-gates off and the channel silently reverts to boundary-only.
+void arm_mdata_channel(lua_State* L)
+{
+    seed_mdata_rotation(L);
+    s_mdata_armed   = true;
+    s_mdata_applied = false;
 }
 
 } // namespace
@@ -800,8 +794,7 @@ void xrr_peer_pstor_on_level_change(lua_State* L)
     s_baseline.clear();
     s_host_baseline.clear();
     s_restore_applied = 0;
-    s_mdata_stash.clear();
-    s_mdata_pending = false;
+    s_mdata_applied = false;
     s_mdata_armed   = false;
     reset_mdata_rotation();
 }
@@ -892,20 +885,8 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
         handle_restore(rd, L);
     else if (sub == XRR_PSTOR_MDATA && mgr->is_host())
         handle_mdata(mgr, rd, sender);
-    else if (sub == XRR_PSTOR_MDATA_RESTORE && !mgr->is_host())
-        handle_mdata_restore(rd);
     else if (sub == XRR_PSTOR_SNAPSHOT_END && !mgr->is_host())
-    {
-        // A re-clear, not the clear. dispatch_typed releases the wait where
-        // SNAPSHOT_END is HELD, and the gate is closed on every path the group
-        // is sent on — false from the peer's OnLoadLevel until the binder's
-        // first update flips it, and the owed group answers a CLIENT_READY sent
-        // from the actor's net_Spawn. So this normally runs at the replay, with
-        // the flag already down, and stands alone only for a group that finds
-        // the dispatch gate open.
-        xrr_world_entry().clear_actor_state_pending();
         Msg("[xrRazom] SNAPSHOT_END received — actor snapshot complete");
-    }
 }
 
 void xrr_peer_pstor_send_restore(HSteamNetConnection conn, u64 netid)
@@ -949,8 +930,7 @@ void xrr_peer_pstor_reset()
     s_restore_applied = 0;
     s_baseline.clear();
     s_host_baseline.clear();
-    s_mdata_stash.clear();
-    s_mdata_pending = false;
+    s_mdata_applied = false;
     s_mdata_armed   = false;
     reset_mdata_rotation();
 }
@@ -1062,49 +1042,27 @@ void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
     }
 }
 
-void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
+bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
 {
-    if (!mgr || mgr->is_host() || !s_mdata_pending || !L) return;
-    s_mdata_pending = false;
-    // Armed even with nothing to apply: a first-time peer has no stored blob,
-    // and its session's state is exactly what the harvest exists to capture.
-    s_mdata_armed = true;
+    if (!L) return false;
+    // No save_state prime ahead of the overlay: at world-create there is no
+    // actor for those bodies to read. The prime runs at world-ready instead
+    // (xrr_peer_mdata_fire_if_ready), after the overlay — §7e's residual.
+    if (blob.empty())
+        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
+    else if (!apply_mdata_blob(L, blob))
+        return false;   // not applied, so never armed — the host keeps its copy
 
-    const u32 len = static_cast<u32>(s_mdata_stash.size());
-    if (len == 0)
-    {
-        // A first-time peer applies nothing, so nothing has fired save_state and
-        // its m_data is an unpopulated skeleton — the live read below would see
-        // an empty table and no mod would have aliased its state into it yet.
-        // One fire here, the same one a restoring peer pays inside apply(),
-        // closes that gap at the earliest possible point (§7c).
-        if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
-            Msg("![xrRazom][PeerMData] prime failed — first session reads an empty m_data");
-        Msg("[xrRazom][PeerMData] load: no stored blob — harvest armed");
-    }
-    else
-        apply_stashed_mdata(L, len);
-
-    // Unconditional, including the apply's error paths: without a seeded cache
-    // the rotation self-gates off and the channel silently reverts to
-    // boundary-only.
-    seed_mdata_rotation(L);
+    // Latched even with nothing applied: a first-time peer's own session is
+    // what the harvest exists to capture.
+    s_mdata_applied = true;
+    return true;
 }
 
-void xrr_peer_mdata_send_restore(HSteamNetConnection conn, u64 netid)
+void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
-    const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
-    const u32 len = pd ? static_cast<u32>(pd->mdata_blob.size()) : 0;
-
-    XrrWriter w;
-    w.w_u8(XRR_PSTOR_MDATA_RESTORE);
-    w.w_u32(len);
-    if (len)
-        w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::PEER_PSTOR, w.buf);
-
-    Msg("[xrRazom][PeerMData] restore → %s: %u B", nick.c_str(), len);
+    if (!mgr || mgr->is_host() || !L) return;
+    if (s_mdata_armed || !s_mdata_applied) return;
+    prime_mdata(L);
+    arm_mdata_channel(L);
 }

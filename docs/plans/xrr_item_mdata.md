@@ -331,11 +331,13 @@ So, until the prime has run against the current table:
 
 - `xrr_item_mdata_capture` returns **nil** — no pair at all. Omission is no statement, and
   every item apply path is additive, so the receiver's copy is simply left alone.
-- `xrr_item_mdata_apply` parks the whole set in a module-local `pending[id]`; the prime
-  flushes it into the freshly aliased tables through the same `apply_set` path, so the
-  declared `apply` hooks run then. Parking the **set** rather than its entries is what
-  makes a second set during the join replace the first: a delete that arrives after the
-  value it deletes is not lost behind it, which the per-key form could not express.
+- `xrr_item_mdata_apply` writes straight into `m_data` (2026-09-09; it used to park the
+  set until the prime, which landed after the peer's first tick and overwrote what the
+  mods had already stamped). The peer's world-create restores the gear's riders from the
+  bundle blobs ahead of its `load_state` fire and `xrr_item_mdata_ensure_tables` gives
+  every declared key a table first, so each mod aliases one already populated — the
+  order a save load has. A mod that still republishes a private table at the prime gets
+  the pre-prime entries merged into it there.
 
 A mod absent on this machine leaves `m_data[key] == nil` after the fire. `store` refuses
 to mint the table to hold a nil, so a set that merely fails to name that key writes
@@ -455,7 +457,7 @@ mod's next-frame write is what G10 verifies.
 - `server_entity_on_unregister` clears the baseline for the id — the mods prune their
   own tables there, bypassing every setter, and a stale signature against a recycled id
   would silently suppress the next voice (why `xrr_world_seed_forget` exists).
-- Session end clears the baseline table, the parked `pending` entries, the warned-key set,
+- Session end clears the baseline table, the warned-key set,
   the primed-table reference and the poll throttle (a rejoin inside a live VM must not
   spend its first second un-primed, capturing pair-less blobs into the sidecar) —
   through `xrr_register_cleanup` (`xrr_core.script:38`),

@@ -27,6 +27,22 @@ struct XrrWorldEntry
     u8   host_eco_tier() const   { return m_host_eco_tier; }
     void set_host_eco_tier(u8 t) { m_host_eco_tier = t ? t : u8(1); }
 
+    // The host's game clock from WORLD_CREATE, for the world it builds:
+    // xrr_inject_peer_gear applies it at the world step, ahead of the gear and
+    // of every script that stamps a game-time baseline as the world comes up.
+    // The Phase B TIME_SYNC lands after the first update — too late for those
+    // (issue #56). recv_ms is Device.TimerAsync() at dispatch.
+    void set_pending_clock(u64 game_time_ms, float tf, u32 recv_ms) noexcept
+         { m_pending_clock_ms = game_time_ms; m_pending_clock_tf = tf; m_pending_clock_recv_ms = recv_ms; }
+    void clear_pending_clock() noexcept { m_pending_clock_ms = 0; }
+    bool take_pending_clock(u64& game_time_ms, float& tf, u32& recv_ms) noexcept
+         {
+             if (!m_pending_clock_ms) return false;
+             game_time_ms = m_pending_clock_ms; tf = m_pending_clock_tf; recv_ms = m_pending_clock_recv_ms;
+             m_pending_clock_ms = 0;
+             return true;
+         }
+
     // ── The three boot shapes ────────────────────────────────────────────────
 
     // Peer-side: set when same-level reload requires disconnect + fresh start.
@@ -40,28 +56,34 @@ struct XrrWorldEntry
              if (v) { arm_boot_in_flight(); arm_coop_boot_latch(); }
              return v;
          }
+
+    // Peer: every LOAD_LEVEL starts a world build, and its WORLD_CREATE and
+    // actor-state group follow on the wire — behind the seed on a fresh join,
+    // behind the host's own load on a save-load DETACH. A world built ahead of
+    // them spawns the actor with no gear and no m_data, and everything a mod
+    // bakes at net_spawn is baked from defaults — so xrr_boot_hold keeps the
+    // engine's load ahead of its world step until both have landed. One
+    // ceiling for the pair, on the real-time clock: dwTimeGlobal is frozen
+    // inside the pump.
+    void arm_await_bundle();
+    void clear_await_bundle() noexcept { m_await_bundle = false; settle_await(); }
+    void clear_await_group()  noexcept { m_await_group  = false; settle_await(); }
+    bool awaiting_bundle() const noexcept { return m_await_bundle || m_await_group; }
+    bool await_bundle_expired() const;
     // Non-consuming peek: handle_load_level checks this before issuing its own
     // pre-game StartGame, so a fresh LOAD_LEVEL arriving at the menu while an
     // auto-rejoin is still queued doesn't queue a second "start server".
     bool auto_rejoin_pending() const { return m_pending_auto_rejoin; }
 
-    // Peer: a fresh rejoin is between "we left the old world" and "the new one
-    // is live". A save load sends TWO LOAD_LEVELs — a bare evict, then the gear
-    // bundle once the host's world exists — and the second lands mid-boot,
-    // after consume_pending_auto_rejoin cleared the guard that would stop it.
-    void set_fresh_rejoin_in_flight(bool v) noexcept { m_fresh_rejoin_in_flight = v; }
-    bool fresh_rejoin_in_flight() const noexcept     { return m_fresh_rejoin_in_flight; }
-
     // Peer: a world build from the join flow, between "asked the engine for it"
     // and "new world live" — spans all 3 boot shapes (auto-rejoin, pre-game
-    // StartGame, host-directed ChangeLevel), which neither fresh_rejoin_in_flight
-    // (DETACH-only) nor pending_world_sync (reset per LOAD_LEVEL) covers.
+    // StartGame, host-directed ChangeLevel), which pending_world_sync (reset
+    // per LOAD_LEVEL) does not cover.
     void arm_boot_in_flight() noexcept { m_boot_in_flight = true; }
     bool boot_in_flight() const noexcept { return m_boot_in_flight; }
 
     // set_game_loaded's world-entry job: the boot it was tracking is over.
-    void clear_boot_latches() noexcept
-         { m_fresh_rejoin_in_flight = false; m_boot_in_flight = false; }
+    void clear_boot_latches() noexcept { m_boot_in_flight = false; }
 
     // One-shot: a co-op REJOIN boot was issued. Consumed at the first live
     // frame; if the session is gone by then and the actor is in fake_start, the
@@ -87,9 +109,11 @@ struct XrrWorldEntry
          { const bool v = m_pending_show_connecting; m_pending_show_connecting = false; return v; }
 
     // ── LOAD_LEVEL held across a peer world build ────────────────────────────
-    // Replayed from update() once the world is live, where handle_load_level's in-game
-    // branches are reachable; arrival order preserved. Cleared in reset() but explicitly
-    // NOT in reset_for_level(), which runs as part of the very boot this queue outlives.
+    // With the WORLD_CREATE and the actor-state group behind it, which belong to
+    // its world. Replayed from update() once the world is live, where
+    // handle_load_level's in-game branches are reachable; arrival order preserved.
+    // Cleared in reset() but explicitly NOT in reset_for_level(), which runs as
+    // part of the very boot this queue outlives.
     // seq travels with it so the replayed LOAD_LEVEL can still drop the
     // backlog that preceded it on the wire (xrr_msg_queue_drop_preceding).
     void defer_load_level(HSteamNetConnection conn, const xr_vector<u8>& raw, u32 seq)
@@ -101,25 +125,19 @@ struct XrrWorldEntry
 
     // ── Actor-state snapshot held until the actor exists ─────────────────────
     // The host's actor-scoped group (infos, essentials, the peer's own bucket,
-    // SNAPSHOT_END) rides behind LOAD_LEVEL, so it lands while the peer is still
-    // building its world. dispatch_typed holds it here in arrival order and
-    // set_game_loaded(true) replays it at the gate flip — the seam that precedes
-    // every actor_on_first_update reader. Same lifetime as the LOAD_LEVEL backlog
-    // above: cleared in reset(), NOT in reset_for_level(); dropped on a save-load
-    // DETACH, whose gives describe the timeline the host is discarding.
+    // SNAPSHOT_END) rides behind WORLD_CREATE, so it lands while the peer is
+    // still building its world — before the boot on every path, since the boot
+    // hold waits for its terminator after a DETACH. dispatch_typed holds it
+    // here in arrival order and set_game_loaded(true) replays it at the gate
+    // flip — the seam that precedes every actor_on_first_update reader. Same
+    // lifetime as the LOAD_LEVEL backlog above: cleared in reset(), NOT in
+    // reset_for_level(); dropped on a save-load DETACH, whose gives describe
+    // the timeline the host is discarding.
     void hold_actor_state(HSteamNetConnection conn, const xr_vector<u8>& raw)
          { m_held_actor_state.push_back(XrrRawMessage{ conn, raw }); }
     void take_held_actor_state(xr_vector<XrrRawMessage>& out)
          { out.swap(m_held_actor_state); }
     void drop_held_actor_state(pcstr reason);
-
-    // The binder's first update waits on this. Armed by every LOAD_LEVEL dispatch
-    // (DETACH included — its snapshot is owed and paid at the bundle's
-    // CLIENT_READY), cleared when SNAPSHOT_END is dispatched, and released with a
-    // warning by JOIN_BULK_COMPLETE if the host never sent a group.
-    void arm_actor_state_pending() noexcept   { m_actor_state_pending = true; }
-    void clear_actor_state_pending() noexcept { m_actor_state_pending = false; }
-    bool actor_state_pending() const noexcept { return m_actor_state_pending; }
 
     // ── The load-screen hold ─────────────────────────────────────────────────
 
@@ -161,10 +179,16 @@ private:
     bool      m_join_died{ false };
     xr_string m_pending_faction;
     u8        m_host_eco_tier{ 1 };
+    u64       m_pending_clock_ms{ 0 };      // 0 = none stashed
+    float     m_pending_clock_tf{ 1.f };
+    u32       m_pending_clock_recv_ms{ 0 };
 
     bool m_pending_auto_rejoin{ false };
+    void settle_await() noexcept { if (!m_await_bundle && !m_await_group) m_await_bundle_since = 0; }
+    u32  m_await_bundle_since{ 0 };   // Device.TimerAsync() at the arm; 0 = not waiting
+    bool m_await_bundle{ false };     // cleared by WORLD_CREATE
+    bool m_await_group{ false };      // cleared when SNAPSHOT_END is held
     bool m_pending_show_connecting{ false };
-    bool m_fresh_rejoin_in_flight{ false };
     bool m_boot_in_flight{ false };
     bool m_coop_boot_latch{ false };
     bool m_host_auto_attempted{ false };
@@ -173,7 +197,6 @@ private:
     bool m_join_bulk_received{ false };
     bool m_shroud_on{ false };
     bool m_join_complete{ false };
-    bool m_actor_state_pending{ false };
 
     xr_vector<XrrRawMessage> m_deferred_load_level;
     xr_vector<XrrRawMessage> m_held_actor_state;

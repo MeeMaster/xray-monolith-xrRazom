@@ -113,6 +113,24 @@ void xrr_apply_clock_delta_ms(u64 delta_ms)
     }
 }
 
+void xrr_apply_time_factor(float tf)
+{
+    if (!(tf > 0.f) || !g_pGameLevel || !ai().get_alife())
+        return;
+    if (game_sv_Single* sv = smart_cast<game_sv_Single*>(Level().Server->game))
+        sv->SetGameTimeFactor(tf);
+}
+
+u64 xrr_game_time_now_ms()
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return 0;
+    const u32 now      = Device.TimerAsync();
+    const u32 frame_ms = now > Device.dwTimeGlobal ? now - Device.dwTimeGlobal : 0;
+    return alife->time_manager().game_time()
+         + u64(double(alife->time_manager().time_factor()) * double(frame_ms));
+}
+
 void xrr_on_engine_time_advanced()
 {
     if (!xrr_is_host() || !xrr_has_active_peers())
