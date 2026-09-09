@@ -195,10 +195,14 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     // That is the save-load bundle, flushed from the alife-load seam before the
     // host's own actor exists; it marks the group owed and handle_client_ready
     // pays it before Phase A instead.
+    // g_actor, not Actor(): the save-load bundle is sent from the alife-load
+    // seam inside xrServer::Connect, and after a cross-level load that is a
+    // fresh CLevel whose client game does not exist yet — Actor()'s game-type
+    // assert dereferences it.
     const char* snapshot_state = "none";
     if (kind != XRR_LOAD_SAVE_LOAD_DETACH)
     {
-        if (Actor())
+        if (g_actor)
         {
             for (const auto& p : mgr->get_player_manager()->peers())
                 if (p.netid == peer_netid)
