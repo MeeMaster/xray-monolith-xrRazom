@@ -6,11 +6,15 @@ struct XrrPlayerSyncState;
 
 struct PendingSlotAssignment { xr_string section; u8 slot; u8 place; };
 
+// The peer's LOAD_LEVEL gear bundle between its arrival and the world it is
+// for. Every bundle precedes a boot (a fresh join's is queued before it, a
+// detached rejoin's is what xrr_boot_hold waits for), so the gear is spawned
+// once, at world-create; the first live frames only apply what needs the live
+// actor — money, quickslots, the slot/belt placement.
 class XrrPendingRestore
 {
 public:
-    void set(xr_vector<PeerInventoryItem>&& inv, u32 money,
-             u8 slot = 0, bool authoritative = false);
+    void set(xr_vector<PeerInventoryItem>&& inv, u32 money, u8 slot = 0);
     void set_quickslots(const xr_string slots[4]);
     // The peer's m_data blob, a field of the same bundle. Applied at
     // world-create ahead of the gear, which raises item_to_slot as it spawns.
@@ -20,25 +24,23 @@ public:
 
     bool has_pending() const;
 
-    // Per-frame tick: runs restore + deferred equip when ready.
-    // sync_state.inv_force_send is set when the holster window ends so the
-    // next inventory tick rekeys host's PeerDb with the new peer-side IDs.
+    // Per-frame tick, game-live only: money + quickslots once the actor is
+    // alive, then the deferred equip pass. sync_state.inv_force_send is set
+    // when the holster window ends so the next inventory tick rekeys host's
+    // PeerDb with the peer-side ids.
     void tick(XrrPlayerSyncState& sync_state);
 
     // Spawns the bundle as OFFLINE server children of the actor while the world
     // is still being built (CLevel::net_start2, before SLS_Default), so the
     // actor comes online already carrying its gear through the engine's own
     // add_online path — the same mechanism that gives an NPC its configured
-    // loadout — instead of materialising items into a live actor a frame after
-    // first update. Every boot has the bundle by then: a fresh join's arrives
-    // before the boot, a detached rejoin's is what xrr_boot_hold waits for.
-    // try_restore's post-online spawn is the reconcile for what this could not
-    // place (an actor already online, a rejected adoption), with the same ids.
+    // loadout. Consumes the bundle: an entry that fails to spawn is logged and
+    // stays missing, nothing re-spawns it into the live actor.
     void inject_at_world_create();
 
 private:
     void apply_mdata();
-    void try_restore();
+    void apply_money_and_quickslots();
     void try_deferred_equip(XrrPlayerSyncState& sync_state);
     void apply_quickslots();
 
@@ -55,16 +57,4 @@ private:
     xr_vector<PendingSlotAssignment> m_slot_assignments;
     xr_string m_quickslots[4];
     bool      m_has_quickslots{ false };
-
-    // Items inject_at_world_create already materialised. try_restore then finds
-    // them live and spawns nothing — but the restore still HAPPENED, so it must
-    // not take the "all entries already present → no-op" exit that would skip
-    // money, quickslots and the equip pass.
-    u32       m_injected{ 0 };
-
-    // Save-load only (set by the LOAD_LEVEL authoritative-replace flag): the
-    // bundle is the loaded save's COMPLETE inventory, so try_restore additionally
-    // removes any live item the bundle didn't account for — stale gear the peer
-    // dragged in from the session it loaded out of. False = additive reconcile.
-    bool      m_authoritative{ false };
 };

@@ -470,16 +470,13 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      z          = rd.r_f32();
     XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
     // XrrLoadKind (xrr_net_rpc.h). SAVE_LOAD means the bundle that follows is
-    // the loaded save's COMPLETE inventory, so try_restore drops live items it
-    // does not list — the peer arrives carrying the loadout from the session it
-    // loaded OUT of and must not union it onto the loaded save's gear.
+    // the loaded save's COMPLETE inventory, injected into a fresh world.
     // SAVE_LOAD_DETACH is that same save load's first message: no bundle, sent
     // the moment the host begins loading so the peer stops playing a world that
     // is already gone. Both route to the fresh-rejoin path below.
     const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
     const bool is_save_load  = (load_kind == XRR_LOAD_SAVE_LOAD)
                             || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
-    const bool auth_replace  = is_save_load;
     // Host-authoritative actor health (seeded onto the actor's CSE by
     // xrr_override_actor_level; zero is valid — the host's died mark). Presence
     // must be tested via rd.ok, not the value: r_f32/r_u8 both yield 0 on an
@@ -542,12 +539,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->reset_level_state();
         // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
         // true once the last byte is consumed — and a DETACH (or any bundle-less
-        // transition) ends exactly there. Entering on good() ran the whole block
-        // against an exhausted reader and then armed the pending restore with an
-        // empty inventory AND auth_replace=true. Inert today only because every
-        // consumer bails on the empty inventory before it ever reads the
-        // authoritative flag; one change to that order and a DETACH would wipe
-        // the peer's loadout. Test the shape instead of relying on the no-op.
+        // transition) ends exactly there. Entering on good() would run the whole
+        // block against an exhausted reader and arm the pending restore with an
+        // empty inventory. Test the shape instead of relying on the no-op.
         if (rd.p < rd.end)
         {
             const u32 mdata_len = rd.r_u32();
@@ -608,7 +602,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
                 pending_qs[0].c_str(), pending_qs[1].c_str(),
                 pending_qs[2].c_str(), pending_qs[3].c_str());
-            mgr->pending_restore().set(std::move(inv), money, equip_slot, auth_replace);
+            mgr->pending_restore().set(std::move(inv), money, equip_slot);
             mgr->pending_restore().set_mdata(std::move(mdata));
             Msg("[xrRazom][PeerMData] LOAD_LEVEL carries %u B — applied ahead of the gear", mdata_len);
             // Only apply quickslots if the peer actually has saved bindings. A fresh
@@ -645,9 +639,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // minted/adopted), and the host's gear-id bound (host_mint_possession_id,
     // fresh-world-only) can then collide with any of it. A fresh rebuild
     // restores that bound by construction (occupancy = all.spawn on both
-    // machines) and matches auth_replace's own meaning — the bundle IS the
-    // save's complete inventory, so nothing from the discarded world should
-    // survive. Only xrr_level_on_host_save_load sends the save-load kinds, so an
+    // machines) and matches the bundle's meaning — it IS the save's complete
+    // inventory, so nothing from the discarded world should survive. Only
+    // xrr_level_on_host_save_load sends the save-load kinds, so an
     // ordinary cross-level transition still takes the cheap ChangeLevel path.
     const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
@@ -937,7 +931,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     pd.has_character  = true;
     pd.inventory.clear();
 
-    u32 synth_id = 1;   // try_restore matches by section, so the key is arbitrary
+    u32 synth_id = 1;   // map key only — xrr_mint_peer_gear_ids assigns the wire ids at send
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView sec = rd.r_str();
@@ -953,7 +947,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
         it.place     = 3;      // eItemPlaceRuck — first cut equips nothing automatically
 
         // Firearms come loaded: spawn with a full magazine of their default ammo
-        // (ammo_type 0 = first ammo_class entry). try_restore writes ammo_elapsed →
+        // (ammo_type 0 = first ammo_class entry). The injection bakes ammo_elapsed →
         // CSE_ALifeItemWeapon::a_elapsed. Non-firearms have no ammo_mag_size (or 0),
         // so they're left empty. Matches the player expectation of a ready loadout.
         if (pSettings->line_exist(it.section.c_str(), "ammo_mag_size"))
