@@ -1332,6 +1332,11 @@ void xrr_on_engine_time_advanced();
 // authorized apply and the host's TIME_ADVANCE_REQUEST apply go through here.
 void xrr_apply_clock_delta_ms(u64 delta_ms);
 
+// The host's clock rate, applied with its clock at the peer's world-create
+// (WORLD_CREATE carries both); Phase B's TIME_SYNC re-applies it through Lua.
+// Bypasses the peer-local chokepoint the same way the delta apply does.
+void xrr_apply_time_factor(float tf);
+
 // The alife clock as of THIS instant, not of the current frame's start.
 // game_time() is start + tf * (dwTimeGlobal - anchor), and dwTimeGlobal is
 // sampled once per frame — inside a long frame (GAMMA's join bulk, a stutter)

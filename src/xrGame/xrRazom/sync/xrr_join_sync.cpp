@@ -371,8 +371,8 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 }
 
 // ── Time sync ─────────────────────────────────────────────────────────────────
-// A correction, not the join's clock: LOAD_LEVEL carries that, applied at the
-// peer's world-create ahead of gear. This one settles the load's duration and
+// A correction, not the join's clock: WORLD_CREATE carries that, applied at
+// the peer's world-create ahead of gear. This one settles the load's duration and
 // carries the condition-clock rebaseline flag.
 
 void time_sync(HSteamNetConnection conn, u64 netid)

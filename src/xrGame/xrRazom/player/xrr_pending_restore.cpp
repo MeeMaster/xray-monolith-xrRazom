@@ -186,15 +186,10 @@ void XrrPendingRestore::inject_at_world_create()
         const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
         if (want == u16(-1)) ++fallback;
 
+        // Asserts on an unknown section — the HELLO config fingerprint is what
+        // keeps a peer's item set equal to the host's.
         CSE_Abstract* se = alife->spawn_item(item.section.c_str(), pos, lvid, gvid,
                                              actor_se->ID, true, want);
-        if (!se)
-        {
-            Msg("![xrRazom] Gear injection: spawn_item failed for %s — entry dropped",
-                item.section.c_str());
-            continue;
-        }
-
         bake_bundle_entry(se, item);
         if (!item.se_data_blob.empty())
         {

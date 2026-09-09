@@ -113,6 +113,14 @@ void xrr_apply_clock_delta_ms(u64 delta_ms)
     }
 }
 
+void xrr_apply_time_factor(float tf)
+{
+    if (!(tf > 0.f) || !g_pGameLevel || !ai().get_alife())
+        return;
+    if (game_sv_Single* sv = smart_cast<game_sv_Single*>(Level().Server->game))
+        sv->SetGameTimeFactor(tf);
+}
+
 u64 xrr_game_time_now_ms()
 {
     const CALifeSimulator* alife = ai().get_alife();

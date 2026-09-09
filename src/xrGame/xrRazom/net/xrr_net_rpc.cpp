@@ -747,6 +747,16 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         auto* mgr = XrrNetManager::get();
         if (mgr && !mgr->is_host() && !mgr->is_game_loaded() && is_actor_state_msg(type))
         {
+            // Behind a LOAD_LEVEL held for the next world it belongs to that
+            // world: it rides the same queue and is held again once that
+            // LOAD_LEVEL replays and lowers the gate. Held here, it would replay
+            // into the world being finished, and its SNAPSHOT_END would be spent
+            // before the boot that waits for it.
+            if (xrr_world_entry().has_deferred_load_level())
+            {
+                xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
+                return;
+            }
             xrr_world_entry().hold_actor_state(sender, raw);
             // The terminator is what the boot hold waits for after a DETACH:
             // held here, the whole group is on this machine and replays at the

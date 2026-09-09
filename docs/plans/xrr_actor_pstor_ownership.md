@@ -1149,13 +1149,17 @@ branch that skips the bundle — was one the separate message either missed or
 mis-ordered against, and that the gear has **two** consumption paths where the
 stash had one. The fix is to stop having a second mechanism:
 
-- **Wire.** `LOAD_LEVEL`'s bundle block (`if (inv_count)`) now leads with
-  `u32 len` + the blob, ahead of money and the item list. A DETACH carries no
-  bundle and so no blob; a first session carries a bundle with `len 0`. Proto
-  96. The `MDATA_RESTORE` sub-action, its handler, the hold exemption and the
-  stash are gone; the peer→host `MDATA` report is unchanged.
+- **Wire.** `WORLD_CREATE` carries the blob as `u32 len` + bytes, ahead of the
+  gear block (money, the item list) and always present — `len 0` for a first
+  session or a cross-level transition, which carries no gear. A DETACH carries
+  no `WORLD_CREATE`; its bundle follows from the host's alife-load seam. (Proto
+  96 put the blob inside `LOAD_LEVEL`'s gear block, 98 moved the bundle to
+  `WORLD_CREATE`, 100 made the blob unconditional: its delivery is what arms
+  the harvest, and a peer with no gear never got one.) The `MDATA_RESTORE`
+  sub-action, its handler, the hold exemption and the stash are gone; the
+  peer→host `MDATA` report is unchanged.
 - **Owner.** `XrrPendingRestore` holds the blob beside the inventory:
-  `set_mdata` from `handle_load_level`, cleared by `clear()` — which
+  `set_mdata` from `handle_world_create`, cleared by `clear()` — which
   `reset_level_state` runs on every `LOAD_LEVEL` kind and `end_session` runs at
   teardown. Whatever happens to the bundle (deferred, replayed, dropped, never
   sent) happens to the blob.
@@ -1317,7 +1321,7 @@ fix — but G-gates below make the two riskiest (surge immunity, limb HP) explic
 All of Phase A rides one reliable ordered stream, so "essentials before own bucket before
 first-update" is a wire property, not a timing hope.
 
-The m_data blob is not in this picture: it is a field of the `LOAD_LEVEL` gear bundle, and
+The m_data blob is not in this picture: it is a field of the `WORLD_CREATE` gear bundle, and
 `XrrPendingRestore` applies it ahead of the gear — at world-create when the bundle beat
 `net_start2` (every boot, since the boot hold) — one full level load before
 anything above. §7e.

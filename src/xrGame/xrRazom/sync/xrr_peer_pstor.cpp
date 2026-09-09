@@ -750,9 +750,10 @@ void prime_mdata(lua_State* L)
         Msg("![xrRazom][PeerMData] prime failed — the rotation reads a stale m_data");
 }
 
-// Unconditional, including the apply's error paths: without a seeded cache
-// the rotation self-gates off and the channel silently reverts to
-// boundary-only.
+// Reached only behind a delivered blob (s_mdata_applied): a failed apply
+// leaves the channel disarmed for the session, and the host keeps its copy.
+// Seeding here is what keeps the rotation on — without a seeded cache it
+// self-gates off and the channel silently reverts to boundary-only.
 void arm_mdata_channel(lua_State* L)
 {
     seed_mdata_rotation(L);
@@ -1048,7 +1049,7 @@ bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
     // actor for those bodies to read. The prime runs at world-ready instead
     // (xrr_peer_mdata_fire_if_ready), after the overlay — §7e's residual.
     if (blob.empty())
-        Msg("[xrRazom][PeerMData] load: nothing stored for this peer");
+        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
     else if (!apply_mdata_blob(L, blob))
         return false;   // not applied, so never armed — the host keeps its copy
 

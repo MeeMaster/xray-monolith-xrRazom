@@ -469,7 +469,16 @@ static bool lua_change_level(lua_State* L, float x, float y, float z, u32 lvid, 
 static void handle_world_create(XrrReader& rd)
 {
     auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    if (!mgr || mgr->is_host()) return;
+
+    // Consumed by the world build its LOAD_LEVEL started. With none in flight
+    // (that ChangeLevel was refused) there is nothing to stash for, and a
+    // stash left behind would be swept into the next world.
+    if (!xrr_world_entry().boot_in_flight())
+    {
+        Msg("! [xrRazom] WORLD_CREATE | no world build in flight — discarded");
+        return;
+    }
 
     XrrStrView faction = rd.r_str();
     xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
@@ -485,12 +494,14 @@ static void handle_world_create(XrrReader& rd)
     mgr->pending_join().set_health(join_health);
 
     // The host's clock, stashed for xrr_inject_peer_gear at the world step.
-    // Real-time receipt stamp: the load pump freezes dwTimeGlobal.
+    // Real-time receipt stamp, net of the inbound-queue residence (the stamp
+    // is the host's at the send): the load pump freezes dwTimeGlobal.
     {
         const u64   host_time_ms = rd.r_u64();
         const float host_tf      = rd.r_f32();
         if (rd.ok && host_time_ms)
-            xrr_world_entry().set_pending_clock(host_time_ms, host_tf, Device.TimerAsync());
+            xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
+                                                Device.TimerAsync() - xrr_msg_queue_wait_ms());
     }
 
     // ID lease. Always present, count 0 when the host minted none — so the
@@ -525,17 +536,33 @@ static void handle_world_create(XrrReader& rd)
             Msg("![xrRazom][idspace] WORLD_CREATE static live set: malformed block — skipped");
     }
 
-    // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
-    // true once the last byte is consumed — and a bundle-less transition ends
-    // exactly there. Entering on good() would run the whole block against an
-    // exhausted reader and arm the pending restore with an empty inventory.
-    if (rd.p < rd.end)
+    // The m_data blob, always present (len 0 when the peer has none). Its
+    // delivery is what arms the harvest, so it precedes the gear block and
+    // does not depend on one. A bad length loses the gear block's position,
+    // so the bundle is skipped as a whole; the world still builds.
     {
         const u32 mdata_len = rd.r_u32();
-        const bool mdata_ok = rd.good() && mdata_len <= XRR_PEER_PSTOR_TOTAL_MAX;
-        xr_vector<u8> mdata(mdata_ok ? mdata_len : 0);
-        if (!mdata.empty()) rd.r_raw(mdata.data(), mdata_len);
+        if (!rd.ok || mdata_len > XRR_PEER_PSTOR_TOTAL_MAX || mdata_len > rd.remaining())
+        {
+            rd.ok = false;
+            Msg("![xrRazom][PeerMData] WORLD_CREATE m_data block malformed (len %u) — bundle skipped",
+                mdata_len);
+        }
+        else
+        {
+            xr_vector<u8> mdata(mdata_len);
+            if (mdata_len) rd.r_raw(mdata.data(), mdata_len);
+            mgr->pending_restore().set_mdata(std::move(mdata));
+            Msg("[xrRazom][PeerMData] WORLD_CREATE carries %u B — applied ahead of the gear", mdata_len);
+        }
+    }
 
+    // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
+    // true once the last byte is consumed — and a gear-less transition ends
+    // exactly there. Entering on good() would run the whole block against an
+    // exhausted reader and arm the pending restore with an empty inventory.
+    if (rd.ok && rd.p < rd.end)
+    {
         u32 money      = rd.r_u32();
         u16 item_count = rd.r_u16();
         xr_vector<PeerInventoryItem> inv;
@@ -590,8 +617,6 @@ static void handle_world_create(XrrReader& rd)
             pending_qs[0].c_str(), pending_qs[1].c_str(),
             pending_qs[2].c_str(), pending_qs[3].c_str());
         mgr->pending_restore().set(std::move(inv), money, equip_slot);
-        mgr->pending_restore().set_mdata(std::move(mdata));
-        Msg("[xrRazom][PeerMData] WORLD_CREATE carries %u B — applied ahead of the gear", mdata_len);
         // Only apply quickslots if the peer actually has saved bindings. A fresh
         // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
         // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/
@@ -611,6 +636,12 @@ static void handle_world_create(XrrReader& rd)
 
 static void handle_load_level(lua_State* L, XrrReader& rd)
 {
+    // Host → peer only: on the host it would issue a disconnect.
+    {
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || mgr->is_host()) return;
+    }
+
     XrrStrView level_name = rd.r_str();
     u32        lvid       = rd.r_u32();
     u32        gvid       = rd.r_u32();
@@ -757,9 +788,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // level's "Press Any Key" screen waits until the host's full bulk +
             // mirror spawns land. reset_level_state above already cleared
             // join_bulk_received, so the gate starts closed.
-            mgr->set_game_loaded(false);
             if (lua_change_level(L, x, y, z, lvid, gvid))
             {
+                // Lowered once the transition is issued: the engine acts on it
+                // from its event pump, after this dispatch, and a refused call
+                // leaves the peer playing this world under the raised gate.
+                mgr->set_game_loaded(false);
                 xrr_world_entry().set_pending_world_sync(true);
                 // No coop-boot latch here: a ChangeLevel from a live world
                 // places the actor itself and can never end at fake_start.
@@ -774,16 +808,12 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 // ChangeLevel threw (or the Lua side is missing). Roll back the
                 // pre-armed gates — leaving them set strands the peer: next
                 // genuine level-changer transitions it ALONE, CLIENT_READY is
-                // suppressed, PLAYER_STATE frozen.
+                // suppressed. No world build follows, so the WORLD_CREATE behind
+                // this message is discarded on arrival (handle_world_create
+                // tests boot_in_flight) — nothing is stashed for a world that
+                // never comes.
                 mgr->set_host_directed_level_change(false);
                 mgr->pending_join().clear();
-                // No world build follows — nothing would ever consume the
-                // static-live-set stash (a stale one deletes world objects) or
-                // the bundle (its m_data has no live-world apply, so it would
-                // hold has_pending forever).
-                xrr_peer_drop_static_live_set();
-                mgr->pending_restore().clear();
-                xrr_world_entry().clear_pending_clock();
                 xrr_world_entry().clear_await_bundle();
                 xrr_world_entry().clear_await_group();
                 Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "

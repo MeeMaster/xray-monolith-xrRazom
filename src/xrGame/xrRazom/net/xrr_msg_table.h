@@ -65,9 +65,10 @@ XRR_MSG( JOIN_DIFFICULTY,         0, "JOIN_DIFF"     )
 XRR_MSG( JOIN_ENCYCLOPEDIA,       0, "JOIN_ENCY"     )  // unlocked notes + articles, silent (ENCYCLOPEDIA_UNLOCKED is the pair)
 XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // full squad snapshot, chunked; a re-join gets SQUAD_REGISTRY deltas
 
-// Precedes LOAD_LEVEL on the wire and must precede it in dispatch — the
-// world-create seam applies whatever is stashed by then. Off join flow,
-// LOAD_LEVEL overtakes it and the world builds from an empty stash.
+// Sent between LOAD_LEVEL and WORLD_CREATE, and must stay ahead of the world
+// step in dispatch — the world-create seam applies whatever is stashed by
+// then. Off join flow, the boot overtakes it and the world builds from an
+// empty stash.
 XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
 XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // empty: end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // Phase B + mirror spawns delivered: the peer's world-ready signal

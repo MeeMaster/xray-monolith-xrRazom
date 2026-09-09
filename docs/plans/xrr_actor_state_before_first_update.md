@@ -475,8 +475,8 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   is really made"). §3.4's seam was offered as the earliest point with `db.actor` live — but
   the m_data readers that actually broke answer `actor_item_to_slot`, which the actor's gear
   raises as it *spawns*, one full level load ahead of the first update. The blob now rides
-  the `LOAD_LEVEL` gear bundle and `XrrPendingRestore` applies it ahead of the gear on both
-  of the gear's paths; the reasoning is the pstor design's §7e. Nothing here changed.
+  the `WORLD_CREATE` gear bundle and `XrrPendingRestore` applies it ahead of the gear at
+  world-create; the reasoning is the pstor design's §7e. Nothing here changed.
 - **Module-load and `on_game_start` readers** (`has_alife_info` at file scope) run before any
   actor exists on any machine, vanilla included; not this class.
 - **The join clock (issue #56) — closed 2026-09-09.** The join `TIME_SYNC` rides Phase B and
@@ -503,8 +503,8 @@ cost the peer ten more seconds of hold. It is sent from the seam itself: the thr
 never needed the host's actor (`info_portions` reads the alife registry, the own bucket reads
 PeerDb, and `xrr_get_actor_pstor` now falls back to the loaded `.scoc`'s
 `game_object[0].pstor_all` when `db.actor` is nil). With that, `LOAD_LEVEL` shrank to the
-destination plus the clock, everything the world step consumes became `WORLD_CREATE`
-(proto 98), the group rides behind it on every path, the boot hold moved to between the
+destination, everything the world step consumes — the clock included — became `WORLD_CREATE`
+(proto 98, the clock following at 99), the group rides behind it on every path, the boot hold moved to between the
 connect and the world step (`CLevel::xrr_net_start_hold` / `xrr_net_start_world`) and waits
 for `WORLD_CREATE` and the held `SNAPSHOT_END`. Retired: the owed-snapshot bookkeeping, the
 `CLIENT_READY` payment, `arm_actor_state_pending`, the binder-update wait in

@@ -166,13 +166,19 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         w.buf.insert(w.buf.end(), live_bits.begin(), live_bits.end());
     }
 
+    // The peer's m_data blob, ahead of the gear and always present — len 0 for
+    // a first session or a transition (no pd: the peer's own autosave carries
+    // its m_data across). Its delivery is what arms the peer's harvest, so a
+    // peer with nothing to wear still needs it.
+    {
+        const u32 mdata_len = pd ? static_cast<u32>(pd->mdata_blob.size()) : 0;
+        w.w_u32(mdata_len);
+        if (mdata_len)
+            w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
+    }
+
     if (inv_count)
     {
-        // The peer's m_data blob leads the bundle: a peer that has its gear has
-        // its m_data, on every path the gear takes. len 0 for a first session.
-        w.w_u32(static_cast<u32>(pd->mdata_blob.size()));
-        w.buf.insert(w.buf.end(), pd->mdata_blob.begin(), pd->mdata_blob.end());
-
         w.w_u32(pd->money);
         w.w_u16(static_cast<u16>(pd->inventory.size()));
         for (const auto& kv : pd->inventory)

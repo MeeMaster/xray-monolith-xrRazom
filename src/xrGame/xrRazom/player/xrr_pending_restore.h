@@ -34,8 +34,8 @@ public:
     // is still being built (CLevel::net_start2, before SLS_Default), so the
     // actor comes online already carrying its gear through the engine's own
     // add_online path — the same mechanism that gives an NPC its configured
-    // loadout. Consumes the bundle: an entry that fails to spawn is logged and
-    // stays missing, nothing re-spawns it into the live actor.
+    // loadout. Consumes the bundle: nothing re-spawns an entry into the live
+    // actor afterwards.
     void inject_at_world_create();
 
 private:

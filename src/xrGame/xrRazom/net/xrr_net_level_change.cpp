@@ -371,6 +371,10 @@ void xrr_inject_peer_gear()
         u64 host_ms = 0; float tf = 1.f; u32 recv_ms = 0;
         if (xrr_world_entry().take_pending_clock(host_ms, tf, recv_ms) && ai().get_alife())
         {
+            // The rate first: the world came up on alife.ltx's factor and would
+            // run at the host's only from Phase B. Re-anchoring is a no-op while
+            // dwTimeGlobal is frozen.
+            xrr_apply_time_factor(tf);
             const s64 stamp_to_boot_ms = s64(Device.dwTimeGlobal) - s64(recv_ms);
             const s64 host_at_boot     = s64(host_ms) + s64(double(tf) * double(stamp_to_boot_ms));
             const s64 local            = s64(ai().alife().time_manager().game_time());
