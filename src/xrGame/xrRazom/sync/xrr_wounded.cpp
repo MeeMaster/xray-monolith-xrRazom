@@ -29,6 +29,7 @@ constexpr float XRR_WND_ENTER_T    = 0.10f;  // wounded entry threshold
 constexpr float XRR_WND_FLOOR_HP   = 0.10f;  // lethal-clamp landing HP (last_chance_health)
 constexpr float XRR_WND_EXIT_T     = 0.20f;  // self-recovery exit (hysteresis vs ENTER_T)
 constexpr float XRR_WND_REVIVE_HP  = 0.30f;  // HP floor after a rescue
+constexpr float XRR_WND_REVIVE_RAD = 0.30f;  // radiation ceiling after a rescue (dose is 0..1)
 constexpr float XRR_WND_DMG_SCALE  = 0.12f;  // wounded incoming health-damage multiplier
 constexpr float XRR_WND_INVUL_S    = 2.0f;   // invulnerability window on going down
 constexpr float XRR_WND_BLEED_OUT_S = 60.f;  // floor on real seconds from a full downed budget
@@ -194,7 +195,8 @@ void enter_wounded(CActor* actor, u8 cause)
         send_edge(XRR_WND_ENTER, me, cause, 0);
     }
     lua_notify("xrr_wounded.on_wounded_enter", int(cause));
-    Msg("[xrRazom][wounded] ENTER cause=%u hp=%.3f", cause, actor->conditions().GetHealth());
+    Msg("[xrRazom][wounded] ENTER cause=%u hp=%.3f rad=%.3f", cause,
+        actor->conditions().GetHealth(), actor->conditions().GetRadiation());
 }
 
 // medkit_sect: the rescuer's consumed medkit on a RESCUED exit, "" otherwise.
@@ -270,12 +272,17 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
     if (!granted) return;
 
     CActorCondition& cond = g_actor->conditions();
+    const float rad_before = cond.GetRadiation();
     if (cond.GetHealth() < XRR_WND_REVIVE_HP)
         cond.SetHealth(XRR_WND_REVIVE_HP);
     // Wounds carry over the rescue otherwise, and the bleed that put the player
     // down would eat the revive HP back before they are on their feet.
     cond.ClearWounds();
+    if (cond.GetRadiation() > XRR_WND_REVIVE_RAD)
+        cond.SetRadiation(XRR_WND_REVIVE_RAD);
     apply_medkit_profile(medkit_sect);
+    Msg("[xrRazom][wounded] REVIVE hp=%.3f rad %.3f -> %.3f", cond.GetHealth(), rad_before,
+        cond.GetRadiation());
     exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer, medkit_sect);
 }
 

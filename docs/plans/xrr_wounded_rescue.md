@@ -126,6 +126,9 @@ Tunables (single constants block first, MCM sliders later):
   ticking at 0.101 doesn't flap).
 - `REVIVE_HP = 0.30` — HP after being rescued, wounds cleared (plus the consumed
   medkit's booster profile applied to the woundee).
+- `REVIVE_RAD = 0.30` — radiation ceiling after a rescue. Radiation does not
+  decay on its own and rad-damage reworks scale health loss steeply off it, so
+  an uncapped dose re-downs the rescued player immediately.
 - `DMG_SCALE = 0.12` — wounded incoming health-damage multiplier (≈ 88% reduction).
 - `INVUL_S = 2.0` — invulnerability window armed on every wounded entry, not only
   the clamp path (`CEntityCondition::xrr_arm_invulnerable`). The engine skips the
