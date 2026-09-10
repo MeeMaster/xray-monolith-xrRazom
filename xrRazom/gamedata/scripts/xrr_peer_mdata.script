@@ -3,7 +3,8 @@
 
   A peer never saves, so vanilla never fires the `save_state` / `load_state`
   registry for it. collect() and apply() fire that registry outside the save
-  path — harvest at clean leave / transition, apply at the next join — and
+  path — harvest at clean leave / transition, apply at the next join ahead of
+  the actor's gear (which raises item_to_slot as it spawns) — and
   live_key() reads m_data directly between those boundaries, one key per tick.
   Both fires run against the REAL m_data, since mods read `get_state()` rather
   than the callback argument; the manifest is what bounds the blob.
@@ -162,8 +163,8 @@ function xrr_peer_mdata_live_key(key)
 	return encode_value(v, MAX_DEPTH)
 end
 
--- One save_state fire for a first-time peer, establishing the aliasing
--- live_key() depends on. No Lua caller.
+-- One save_state fire per world entry, establishing the aliasing live_key()
+-- depends on. Needs a live world. No Lua caller.
 function xrr_peer_mdata_prime()
 	SendScriptCallback("save_state", alife_storage_manager.get_state())
 end
@@ -181,6 +182,8 @@ end
 
 -- Overlay the restored manifest keys onto the live m_data, then fire every
 -- registered load_state callback against it. Returns the restored key count.
+-- No save_state fire here: at world-create those bodies would read a db.actor
+-- that does not exist yet. A live-world caller fires prime() first.
 function xrr_peer_mdata_apply(surrogate)
 	local m = alife_storage_manager.get_state()
 
@@ -191,11 +194,6 @@ function xrr_peer_mdata_apply(surrogate)
 			tostring(meta.reason), tostring(math.floor(age)))
 	end
 
-	-- Harvest first: load_state callbacks assign straight through (`x =
-	-- m_data.x`), so firing them against a peer's never-populated m_data would
-	-- nil the live state a non-manifest mod holds instead of leaving it alone.
-	SendScriptCallback("save_state", m)
-
 	local n = 0
 	for _, key in ipairs(manifest) do
 		local v = surrogate[key]
@@ -204,6 +202,10 @@ function xrr_peer_mdata_apply(surrogate)
 			n = n + 1
 		end
 	end
+	-- The gear's per-item riders were written into m_data just before this
+	-- (XrrPendingRestore::inject_at_world_create); every declared key gets a
+	-- table now so each mod's load_state aliases one the later riders reach.
+	if xrr_item_mdata_ensure_tables then xrr_item_mdata_ensure_tables(m) end
 	SendScriptCallback("load_state", m)
 	return n
 end

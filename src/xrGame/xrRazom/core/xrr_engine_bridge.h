@@ -713,8 +713,15 @@ class CSE_ALifeCreatureActor;
 // join, so solo and host-local boots stay byte-identical to vanilla.
 bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor);
 
+// The other half of the seed above: the join's host-authoritative health, which
+// rides WORLD_CREATE and so only lands in the boot hold — after the connect that
+// registered the actor. Called from CLevel::xrr_net_start_world, before the gear
+// injection below and before SLS_Default brings the actor online, so it still
+// rides the CSE. No-op on host / solo.
+void xrr_seed_join_health();
+
 // Join-flow gear injection: spawn a peer's pending gear bundle
-// as OFFLINE server children of its actor, immediately after the override above
+// as OFFLINE server children of its actor, immediately after the health seed above
 // and BEFORE SLS_Default brings the world online — so the actor materialises
 // already carrying its inventory through the engine's own add_online path
 // (add_online_impl walks `children`), the same way an NPC gets its loadout.
@@ -1056,6 +1063,17 @@ bool xrr_peer_blocks_online(u16 id);
 // join. See XrrNetManager::world_sync_ready.
 bool xrr_should_hold_load();
 
+// Loading event queued by CLevel::net_Start between net_start2 (the connect)
+// and xrr_net_start_world (the first consumer of the host's data), via
+// CLevel::xrr_net_start_hold: WAIT re-runs it next frame with the load screen
+// up. A peer rejoining after a host save-load waits here for WORLD_CREATE and
+// the actor-state group, so the world step sees them like a fresh join's;
+// host / solo / a peer with them in hand PROCEED at once. ABORT fails the
+// load the way a refused connection does — the peer never boots a world
+// without its gear.
+enum XrrBootHold : u8 { XRR_BOOT_PROCEED, XRR_BOOT_WAIT, XRR_BOOT_ABORT };
+XrrBootHold xrr_boot_hold();
+
 // Called from Level_network_messages.cpp before M_LOAD_GAME / M_RELOAD_GAME
 // processing begins. Notifies connected peers via LOAD_LEVEL or disconnects
 // them via SESSION_RESET if the target save has no data for that peer.
@@ -1344,6 +1362,21 @@ void xrr_on_engine_time_advanced();
 // residual under 60 game-seconds became change_game_time(0,0,0). Both the peer's
 // authorized apply and the host's TIME_ADVANCE_REQUEST apply go through here.
 void xrr_apply_clock_delta_ms(u64 delta_ms);
+
+// The host's clock rate, applied with its clock at the peer's world-create
+// (WORLD_CREATE carries both); Phase B's TIME_SYNC re-applies it through Lua.
+// Bypasses the peer-local chokepoint the same way the delta apply does.
+void xrr_apply_time_factor(float tf);
+
+// The alife clock as of THIS instant, not of the current frame's start.
+// game_time() is start + tf * (dwTimeGlobal - anchor), and dwTimeGlobal is
+// sampled once per frame — inside a long frame (GAMMA's join bulk, a stutter)
+// it reads stale by the frame's age so far. Every stamp we send and every
+// local reading we compare it against goes through here; comparing a
+// real-time transit estimate against the frame-start sample put the peer
+// ahead by exactly the frame's age, which forward-only never took back.
+// Zero with no alife.
+u64 xrr_game_time_now_ms();
 
 // Host apply for TIME_ADVANCE_REQUEST: validate + debounce, jump, broadcast.
 // True when applied (caller then fires the Lua OnTimeAdvanced latches).

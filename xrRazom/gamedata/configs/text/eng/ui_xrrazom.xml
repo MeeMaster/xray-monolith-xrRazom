@@ -337,4 +337,9 @@
 	<string id="ui_xrr_session_lost_during_load">
 		<text>The session was lost while loading - returning to the main menu</text>
 	</string>
+
+	<!-- Boot hold: the host's gear bundle never arrived within the ceiling -->
+	<string id="ui_xrr_gear_bundle_timeout">
+		<text>The host did not send your character data in time - returning to the main menu</text>
+	</string>
 </string_table>

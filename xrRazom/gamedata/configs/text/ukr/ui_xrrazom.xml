@@ -336,4 +336,9 @@
 	<string id="ui_xrr_session_lost_during_load">
 		<text>З'єднання із сесією втрачено під час завантаження - повернення до головного меню</text>
 	</string>
+
+	<!-- Boot hold: the host's gear bundle never arrived within the ceiling -->
+	<string id="ui_xrr_gear_bundle_timeout">
+		<text>Хост не надіслав дані вашого персонажа вчасно - повернення до головного меню</text>
+	</string>
 </string_table>

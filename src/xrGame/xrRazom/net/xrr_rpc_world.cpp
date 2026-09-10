@@ -372,7 +372,7 @@ void xrr_world_send_time_changed(XrrNetManager* mgr)
     if (!alife) return;
 
     XrrWriter w;
-    w.w_u64(alife->time_manager().game_time());
+    w.w_u64(xrr_game_time_now_ms());
     w.w_f32(alife->time_manager().time_factor());
     mgr->send_rpc_all(XrrMsgType::TIME_SYNC, w.buf);
 }
@@ -386,8 +386,10 @@ static void handle_time_sync(lua_State* L, XrrReader& rd)
         // Optional trailing flag set only by the join-phase time_sync (see
         // xrr_join_sync.cpp). The post-sleep broadcast omits it.
         bool  is_join       = (rd.end - rd.p >= 1) ? (rd.r_u8() != 0) : false;
-        u64   local_time_ms = ai().get_alife()
-            ? ai().alife().time_manager().game_time() : 0;
+        // As of now, not of frame start: this dispatch runs inside the frame
+        // that applies the join bulk, seconds long on GAMMA, and the stale
+        // sample would read the peer that far behind (xrr_game_time_now_ms).
+        u64   local_time_ms = xrr_game_time_now_ms();
 
         // host_time_ms was stamped when the host wrote the message, but both
         // clocks kept running while it sat in the inbound queue — seconds of it

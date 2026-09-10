@@ -371,13 +371,16 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
 }
 
 // ── Time sync ─────────────────────────────────────────────────────────────────
+// A correction, not the join's clock: WORLD_CREATE carries that, applied at
+// the peer's world-create ahead of gear. This one settles the load's duration and
+// carries the condition-clock rebaseline flag.
 
 void time_sync(HSteamNetConnection conn, u64 netid)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    const u64   game_time_ms = alife->time_manager().game_time();
+    const u64   game_time_ms = xrr_game_time_now_ms();
     const float time_factor  = alife->time_manager().time_factor();
 
     XrrWriter w;
@@ -879,8 +882,6 @@ void xrr_send_actor_snapshot(HSteamNetConnection conn, u64 netid, lua_State* L)
     XrrJoinSync::info_portions(conn, netid);
     XrrJoinSync::actor_pstor  (conn, netid, L);
     xrr_peer_pstor_send_restore(conn, netid);
-    // Stashed peer-side; the load_state fire still waits for world-ready.
-    xrr_peer_mdata_send_restore(conn, netid);
 
     XrrWriter w;
     w.w_u8(XRR_PSTOR_SNAPSHOT_END);

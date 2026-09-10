@@ -37,6 +37,7 @@
 #include "ai_object_location.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
+#include "../../../xrEngine/xr_ioconsole.h"   // "disconnect" on the detached rejoin
 
 // ── The world-entry machine ───────────────────────────────────────────────────
 // Filed here because handle_load_level below is its main writer and reader. The
@@ -56,6 +57,8 @@ void XrrWorldEntry::reset()
     // can disconnect mid-load, before the kill seam ever sees a live world, and
     // the next actor it owns may be a SOLO one.
     m_join_died     = false;
+    m_join_health   = 1.f;     // else a later SOLO new game spawns at this session's health
+    m_join_relocated = false;  // an unconsumed arm must not seed a later SOLO load
     m_join_complete = false;
     // A rejoin still QUEUED here never issued its boot, so there's no build for
     // the fake_start latch to report on — drop it, or the next solo new game
@@ -63,20 +66,38 @@ void XrrWorldEntry::reset()
     // A rejoin already consumed leaves the latch armed — the case it exists for.
     if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
+    m_pending_clock_ms        = 0;      // a SOLO world must not inherit a dead session's clock
+    m_await_bundle_since      = 0;
+    m_await_bundle            = false;
+    m_await_group             = false;
     m_pending_show_connecting = false;
     m_pending_world_sync      = false;
     m_join_bulk_received      = false;
-    m_fresh_rejoin_in_flight  = false;
     m_boot_in_flight          = false;
-    // Both halves of the actor-state wait: a later SOLO new game must not stall
-    // its first update on a snapshot no host will ever send.
-    m_actor_state_pending     = false;
     // Deliberately NOT reset: m_coop_boot_latch beyond the queued-rejoin case above
     // (end_session landing mid-boot is exactly what it reports at the first live frame),
     // m_host_auto_attempted (a mid-game disconnect must not re-host) and m_shroud_on
     // (the manager's shroud_release owns it and runs just before this).
     m_deferred_load_level.clear();
     m_held_actor_state.clear();
+}
+
+// Spans the host's whole save load (the DETACH is sent as it begins, the
+// bundle after its alife load) — a GAMMA load routinely runs past 30 s, and
+// the ceiling aborts the peer's boot, so it errs long.
+static constexpr u32 XRR_AWAIT_BUNDLE_MS = 120000;
+
+void XrrWorldEntry::arm_await_bundle()
+{
+    const u32 now = Device.TimerAsync();
+    m_await_bundle_since = now ? now : 1;
+    m_await_bundle       = true;
+    m_await_group        = true;
+}
+
+bool XrrWorldEntry::await_bundle_expired() const
+{
+    return m_await_bundle_since && Device.TimerAsync() - m_await_bundle_since >= XRR_AWAIT_BUNDLE_MS;
 }
 
 void XrrWorldEntry::drop_held_actor_state(pcstr reason)
@@ -416,42 +437,80 @@ static void try_start_game(lua_State* L)
     lua_pop(L, 2);  // INSTANCE + xrr_menu
 }
 
+// The one Lua-only step of a host-directed cross-level transition: vanilla
+// ChangeLevel (hide_hud_all, stop_talk, on_before_level_changing,
+// change_level_now), so the peer's transition is the vanilla one. True only
+// when the call returned — a throw inside it leaves the peer where it is.
+static bool lua_change_level(lua_State* L, float x, float y, float z, u32 lvid, u32 gvid)
+{
+    lua_getglobal(L, "xrr_change_level");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("! [xrRazom] LOAD_LEVEL | xrr_change_level missing");
+        return false;
+    }
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    lua_pushnumber(L, static_cast<lua_Number>(lvid));
+    lua_pushnumber(L, static_cast<lua_Number>(gvid));
+    if (!xrr_lua_pcall(L, 5, 1, "xrr_change_level")) return false;
+    const bool issued = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return issued;
+}
+
 // ── Join message handlers ────────────────────────────────────────────────────
 
-static void handle_load_level(lua_State* L, XrrReader& rd)
+// Everything CLevel::xrr_net_start_world consumes, stashed for it: faction and
+// health for the actor entity, the id lease and static live set for the
+// generator, the gear bundle with its m_data blob for the injection. Follows
+// every LOAD_LEVEL but a DETACH — that one's arrives once the host's world is
+// loaded, and the boot hold waits for it.
+static void handle_world_create(XrrReader& rd)
 {
-    XrrStrView level_name = rd.r_str();
-    u32        lvid       = rd.r_u32();
-    u32        gvid       = rd.r_u32();
-    float      x          = rd.r_f32();
-    float      y          = rd.r_f32();
-    float      z          = rd.r_f32();
-    XrrStrView faction    = rd.good() ? rd.r_str() : XrrStrView{};
-    // XrrLoadKind (xrr_net_rpc.h). SAVE_LOAD means the bundle that follows is
-    // the loaded save's COMPLETE inventory, so try_restore drops live items it
-    // does not list — the peer arrives carrying the loadout from the session it
-    // loaded OUT of and must not union it onto the loaded save's gear.
-    // SAVE_LOAD_DETACH is that same save load's first message: no bundle, sent
-    // the moment the host begins loading so the peer stops playing a world that
-    // is already gone. Both route to the fresh-rejoin path below.
-    const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
-    const bool is_save_load  = (load_kind == XRR_LOAD_SAVE_LOAD)
-                            || (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
-    const bool auth_replace  = is_save_load;
-    // Host-authoritative actor health (seeded onto the actor's CSE by
-    // xrr_relocate_join_actor; zero is valid — the host's died mark). Presence
-    // must be tested via rd.ok, not the value: r_f32/r_u8 both yield 0 on an
-    // exhausted reader and good() stays true past the end, so a truncated
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    // Consumed by the world build its LOAD_LEVEL started. With none in flight
+    // (that ChangeLevel was refused) there is nothing to stash for, and a
+    // stash left behind would be swept into the next world.
+    if (!xrr_world_entry().boot_in_flight())
+    {
+        Msg("! [xrRazom] WORLD_CREATE | no world build in flight — discarded");
+        return;
+    }
+
+    XrrStrView faction = rd.r_str();
+    xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
+    xrr_world_entry().set_pending_faction(faction_str.c_str());
+
+    // Host-authoritative actor health (seeded onto the actor's CSE at the world
+    // step by xrr_seed_join_health; zero is valid — the host's died mark).
+    // Presence must be tested via rd.ok, not the value: r_f32/r_u8 both yield 0
+    // on an exhausted reader and good() stays true past the end, so a truncated
     // packet would read identically to "dead".
     float join_health = rd.r_f32();
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
+    xrr_world_entry().set_join_health(join_health);
+
+    // The host's clock, stashed for xrr_inject_peer_gear at the world step.
+    // Real-time receipt stamp, net of the inbound-queue residence (the stamp
+    // is the host's at the send): the load pump freezes dwTimeGlobal.
+    {
+        const u64   host_time_ms = rd.r_u64();
+        const float host_tf      = rd.r_f32();
+        if (rd.ok && host_time_ms)
+            xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
+                                                Device.TimerAsync() - xrr_msg_queue_wait_ms());
+    }
 
     // ID lease. Always present, count 0 when the host minted none — so the
     // bundle-presence test further down stays "are there bytes left". Stashed,
     // not applied: this generator belongs to the world we are about to tear
-    // down. xrr_inject_peer_gear reserves the batch into the NEW one at
-    // net_start2, before the peer's first update — the old CLIENT_READY grant
-    // could not arrive in time.
+    // down. xrr_inject_peer_gear reserves the batch into the NEW one at the
+    // world step, before the peer's first update.
     {
         const u16 lease_n = rd.good() ? rd.r_u16() : 0;
         xr_vector<u16> lease_ids;
@@ -462,10 +521,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr::idspace::peer_stash_lease(lease_ids.data(), (u32)lease_ids.size());
     }
 
-    // Static live set. Always present like the lease (bit_count 0 on a DETACH).
-    // Stashed for the world-create sweep — copied out, the RPC buffer is
-    // transient. A malformed block is skipped, never a return: the level
-    // change itself must still proceed.
+    // Static live set. Always present like the lease. Stashed for the
+    // world-create sweep — copied out, the RPC buffer is transient. A malformed
+    // block is skipped, never a return: the world build must still proceed.
     {
         const u32 bit_count = rd.good() ? rd.r_u32() : 0;
         // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
@@ -477,20 +535,135 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             rd.p += byte_count;
         }
         else if (bit_count)
-            Msg("![xrRazom][idspace] LOAD_LEVEL static live set: malformed block — skipped");
+            Msg("![xrRazom][idspace] WORLD_CREATE static live set: malformed block — skipped");
     }
 
-    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u faction=%.*s",
-        (int)level_name.len, level_name.ptr, lvid, gvid,
-        (int)faction.len, faction.ptr);
+    // The m_data blob, always present (len 0 when the peer has none). Its
+    // delivery is what arms the harvest, so it precedes the gear block and
+    // does not depend on one. A bad length loses the gear block's position,
+    // so the bundle is skipped as a whole; the world still builds.
+    {
+        const u32 mdata_len = rd.r_u32();
+        if (!rd.ok || mdata_len > XRR_PEER_PSTOR_TOTAL_MAX || mdata_len > rd.remaining())
+        {
+            rd.ok = false;
+            Msg("![xrRazom][PeerMData] WORLD_CREATE m_data block malformed (len %u) — bundle skipped",
+                mdata_len);
+        }
+        else
+        {
+            xr_vector<u8> mdata(mdata_len);
+            if (mdata_len) rd.r_raw(mdata.data(), mdata_len);
+            mgr->pending_restore().set_mdata(std::move(mdata));
+            Msg("[xrRazom][PeerMData] WORLD_CREATE carries %u B — applied ahead of the gear", mdata_len);
+        }
+    }
+
+    // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
+    // true once the last byte is consumed — and a gear-less transition ends
+    // exactly there. Entering on good() would run the whole block against an
+    // exhausted reader and arm the pending restore with an empty inventory.
+    if (rd.ok && rd.p < rd.end)
+    {
+        u32 money      = rd.r_u32();
+        u16 item_count = rd.r_u16();
+        xr_vector<PeerInventoryItem> inv;
+        inv.reserve(item_count);
+        for (u16 i = 0; i < item_count && rd.good(); ++i)
+        {
+            PeerInventoryItem it;
+            it.peer_item_id = rd.r_u32();   // v4: stable key (echoed back unchanged)
+            XrrStrView sec = rd.r_str();
+            it.section.assign(sec.ptr, sec.len);
+            it.count          = rd.r_u16();
+            it.condition      = rd.r_f32();
+            it.ammo_elapsed   = rd.r_u16();
+            it.ammo_type      = rd.r_u8();
+            it.gl_grenades    = rd.r_u8();   // underbarrel GL packed byte
+            it.addon_state    = rd.r_u8();
+            it.slot           = rd.r_u8();
+            it.place          = rd.r_u8();
+            it.remaining_uses = rd.r_u8();  // v4
+            u8 upg_count = rd.good() ? rd.r_u8() : 0;
+            for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
+            {
+                XrrStrView sv = rd.r_str();
+                it.upgrades.emplace_back(sv.ptr, sv.len);
+            }
+            xrr_read_se_blob_field(rd, it.se_data_blob);
+            inv.push_back(std::move(it));
+        }
+        xr_string armor_sec, weapon_sec, helmet_sec;
+        u8 equip_slot = 0;
+        if (rd.good())
+        {
+            XrrStrView a = rd.r_str(); armor_sec.assign(a.ptr, a.len);
+            XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
+            equip_slot = rd.r_u8();
+        }
+        if (rd.good())
+        {
+            XrrStrView h = rd.r_str(); helmet_sec.assign(h.ptr, h.len);
+        }
+
+        xr_string pending_qs[4];
+        for (int i = 0; i < 4 && rd.good(); ++i)
+        {
+            XrrStrView sv = rd.r_str();
+            pending_qs[i].assign(sv.ptr, sv.len);
+        }
+
+        Msg("[xrRazom] WORLD_CREATE carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
+            item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
+        Msg("[xrRazom] WORLD_CREATE quickslots: [%s] [%s] [%s] [%s]",
+            pending_qs[0].c_str(), pending_qs[1].c_str(),
+            pending_qs[2].c_str(), pending_qs[3].c_str());
+        mgr->pending_restore().set(std::move(inv), money, equip_slot);
+        // Only apply quickslots if the peer actually has saved bindings. A fresh
+        // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
+        // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/
+        // stimpack) that pda.add_quick_slot_items_on_game_start loads on new-game
+        // boot — wiping the F1-F4 bindings. Leave the engine defaults in that case.
+        const bool any_qs = !pending_qs[0].empty() || !pending_qs[1].empty()
+                         || !pending_qs[2].empty() || !pending_qs[3].empty();
+        if (any_qs)
+            mgr->pending_restore().set_quickslots(pending_qs);
+    }
+
+    Msg("[xrRazom] WORLD_CREATE | faction=%s health=%.3f — stashed for the world step%s",
+        faction_str.c_str(), join_health,
+        xrr_world_entry().awaiting_bundle() ? " (boot hold waiting)" : "");
+    xrr_world_entry().clear_await_bundle();
+}
+
+static void handle_load_level(lua_State* L, XrrReader& rd)
+{
+    // Host → peer only: on the host it would issue a disconnect.
+    {
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || mgr->is_host()) return;
+    }
+
+    XrrStrView level_name = rd.r_str();
+    u32        lvid       = rd.r_u32();
+    u32        gvid       = rd.r_u32();
+    float      x          = rd.r_f32();
+    float      y          = rd.r_f32();
+    float      z          = rd.r_f32();
+    // XrrLoadKind (xrr_net_rpc.h). A DETACH is the host's save load starting:
+    // stop playing a world that is already gone, rebuild, and wait in the boot
+    // hold for the WORLD_CREATE minted against the loaded save.
+    const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
+    const bool is_save_load = (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
+
+    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u kind=%u",
+        (int)level_name.len, level_name.ptr, lvid, gvid, (u32)load_kind);
 
     // Persist in C++ — survives Lua VM restart for pre-game (reconnect) path.
     xr_string level_str(level_name.ptr, level_name.len);
-    xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
     if (auto* mgr = XrrNetManager::get())
     {
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, join_health);
-        xrr_world_entry().set_pending_faction(faction_str.c_str());
+        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
         mgr->set_host_directed_level_change(true);
 
         // Drop per-level state. Mirror NPCs + peer-side player dummies spawn
@@ -498,80 +671,14 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // resurrects none and they need no deferred release — the engine's
         // net_Stop/Unload destroys the live CObjects for free.
         mgr->reset_level_state();
-        // Bytes REMAINING, not rd.good(): good() is `p <= end`, so it is still
-        // true once the last byte is consumed — and a DETACH (or any bundle-less
-        // transition) ends exactly there. Entering on good() ran the whole block
-        // against an exhausted reader and then armed the pending restore with an
-        // empty inventory AND auth_replace=true. Inert today only because every
-        // consumer bails on the empty inventory before it ever reads the
-        // authoritative flag; one change to that order and a DETACH would wipe
-        // the peer's loadout. Test the shape instead of relying on the no-op.
-        if (rd.p < rd.end)
-        {
-            u32 money      = rd.r_u32();
-            u16 item_count = rd.r_u16();
-            xr_vector<PeerInventoryItem> inv;
-            inv.reserve(item_count);
-            for (u16 i = 0; i < item_count && rd.good(); ++i)
-            {
-                PeerInventoryItem it;
-                it.peer_item_id = rd.r_u32();   // v4: stable key (echoed back unchanged)
-                XrrStrView sec = rd.r_str();
-                it.section.assign(sec.ptr, sec.len);
-                it.count          = rd.r_u16();
-                it.condition      = rd.r_f32();
-                it.ammo_elapsed   = rd.r_u16();
-                it.ammo_type      = rd.r_u8();
-                it.gl_grenades    = rd.r_u8();   // underbarrel GL packed byte
-                it.addon_state    = rd.r_u8();
-                it.slot           = rd.r_u8();
-                it.place          = rd.r_u8();
-                it.remaining_uses = rd.r_u8();  // v4
-                u8 upg_count = rd.good() ? rd.r_u8() : 0;
-                for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-                {
-                    XrrStrView sv = rd.r_str();
-                    it.upgrades.emplace_back(sv.ptr, sv.len);
-                }
-                xrr_read_se_blob_field(rd, it.se_data_blob);
-                inv.push_back(std::move(it));
-            }
-            xr_string armor_sec, weapon_sec, helmet_sec;
-            u8 equip_slot = 0;
-            if (rd.good())
-            {
-                XrrStrView a = rd.r_str(); armor_sec.assign(a.ptr, a.len);
-                XrrStrView w = rd.r_str(); weapon_sec.assign(w.ptr, w.len);
-                equip_slot = rd.r_u8();
-            }
-            if (rd.good())
-            {
-                XrrStrView h = rd.r_str(); helmet_sec.assign(h.ptr, h.len);
-            }
 
-            xr_string pending_qs[4];
-            for (int i = 0; i < 4 && rd.good(); ++i)
-            {
-                XrrStrView sv = rd.r_str();
-                pending_qs[i].assign(sv.ptr, sv.len);
-            }
-
-            Msg("[xrRazom] LOAD_LEVEL carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u kind=%u",
-                item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot, (u32)load_kind);
-            Msg("[xrRazom] LOAD_LEVEL quickslots: [%s] [%s] [%s] [%s]",
-                pending_qs[0].c_str(), pending_qs[1].c_str(),
-                pending_qs[2].c_str(), pending_qs[3].c_str());
-            mgr->pending_restore().set(std::move(inv), money, equip_slot, auth_replace);
-            // Only apply quickslots if the peer actually has saved bindings. A fresh
-            // character (PEER_CHARACTER_SELECT) carries all-empty quickslots; applying
-            // them would overwrite the actor.ltx defaults (medkit/bandage/medkit_army/
-            // stimpack) that pda.add_quick_slot_items_on_game_start loads on new-game
-            // boot — wiping the F1-F4 bindings. Leave the engine defaults in that case.
-            const bool any_qs = !pending_qs[0].empty() || !pending_qs[1].empty()
-                             || !pending_qs[2].empty() || !pending_qs[3].empty();
-            if (any_qs)
-                mgr->pending_restore().set_quickslots(pending_qs);
-        }
+        // Every LOAD_LEVEL leads to a world build, and every one has a
+        // WORLD_CREATE and an actor-state group behind it on the wire — after
+        // the seed on a fresh join, after the host's own load on a DETACH. The
+        // boot hold waits for both, so a boot that starts on this message
+        // overlaps its connect with their transfer. The one branch that builds
+        // no world (ChangeLevel refused) disarms it below.
+        xrr_world_entry().arm_await_bundle();
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
     // Squad registry: drop local anchors/beacons/spots (they die with the old
@@ -579,8 +686,13 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // resyncs it delta-only via the emit_join_bulk catch-up path on re-ready.
     XrrSquadSync::invalidate_local_anchors();
 
-    // Snapshot before Lua call — OnLoadLevel calls SetGameLoaded(false) which
-    // clears the flag, so we can't rely on is_game_loaded() afterwards.
+    // Shadows on the level we're entering are stale; the level's task bulk
+    // re-seeds them. Lua-owned registry, so the sweep is Lua's.
+    lua_pushlstring(L, level_name.ptr, level_name.len);
+    xrr_lua_call_safe(L, "xrr_release_level_shadows", 1);
+
+    // The in-game test. Not level.present(): that is already true inside a
+    // boot (xrr_boot_hold dispatches from there), before any world exists.
     const bool was_in_game = XrrNetManager::get() && XrrNetManager::get()->is_game_loaded();
     const bool same_level  = was_in_game && g_pGameLevel
                              && level_str == Level().name().c_str();
@@ -591,53 +703,27 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     // minted/adopted), and the host's gear-id bound (host_mint_possession_id,
     // fresh-world-only) can then collide with any of it. A fresh rebuild
     // restores that bound by construction (occupancy = all.spawn on both
-    // machines) and matches auth_replace's own meaning — the bundle IS the
-    // save's complete inventory, so nothing from the discarded world should
-    // survive. Only xrr_level_on_host_save_load sends the save-load kinds, so an
+    // machines) and matches the bundle's meaning — it IS the save's complete
+    // inventory, so nothing from the discarded world should survive. Only
+    // xrr_level_on_host_save_load sends the save-load kinds, so an
     // ordinary cross-level transition still takes the cheap ChangeLevel path.
     const bool fresh_rejoin = was_in_game && (same_level || is_save_load);
 
-    // Clear the ChangeLevel ack — OnLoadLevel's cross-level branch sets it back
-    // right after issuing ChangeLevel. Read below to decide whether the
-    // transition gates stay armed (a swallowed Lua throw must not strand them).
-    lua_pushnil(L);
-    lua_setglobal(L, "XrrChangeLevelIssued");
-
-    lua_pushlstring(L, level_name.ptr, level_name.len);
-    lua_pushnumber(L, static_cast<lua_Number>(lvid));
-    lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
-    if (faction.ptr && faction.len > 0)
-        lua_pushlstring(L, faction.ptr, faction.len);
-    else
-        lua_pushliteral(L, "");
-    // Lua picks the same branch we do below — it cannot re-derive fresh_rejoin
-    // because auth_replace never reached it.
-    lua_pushboolean(L, fresh_rejoin ? 1 : 0);
-    xrr_lua_call_safe(L, "OnLoadLevel", 8);
-
     if (auto* mgr = XrrNetManager::get())
     {
-        // A snapshot group follows every LOAD_LEVEL, so the binder's first update
-        // in the world this one builds waits for its SNAPSHOT_END. Armed on every
-        // kind including the DETACH: that one's group is owed and arrives with the
-        // host's answer to the peer's CLIENT_READY, i.e. after its actor already
-        // spawned — the one path where the wait actually has to wait.
-        xrr_world_entry().arm_actor_state_pending();
-
         if (fresh_rejoin)
         {
-            // Fresh rejoin (same-level reload, or ANY save load): Lua deferred a
-            // disconnect (no ChangeLevel, no autosave — the peer's autosave
-            // captures stale xrRazom state that crashes on reload). After
-            // engine restart, main_menu:Update sees
-            // ConsumePendingAutoRejoin() and calls StartGame → fresh new game →
-            // xrr_relocate_join_actor seeds the actor's start level from pending_join.
+            // Fresh rejoin (same-level reload, or ANY save load): disconnect,
+            // no ChangeLevel, no autosave — the peer's autosave captures stale
+            // xrRazom state that crashes on reload. After engine restart,
+            // main_menu:Update sees ConsumePendingAutoRejoin() and calls
+            // StartGame → fresh new game → xrr_relocate_join_actor seeds the
+            // actor's start level from pending_join. The console command only
+            // defers KERNEL:disconnect to the event pump — nothing tears down
+            // inside this dispatch.
+            Console->Execute("disconnect");
             mgr->set_game_loaded(false);          // reset baselines
-            mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z,
-                                    join_health);  // re-set
+            mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);  // re-set
             mgr->set_host_directed_level_change(true);
             xrr_world_entry().set_pending_auto_rejoin(true);
             // The world rebuild starts as soon as the menu consumes the
@@ -650,15 +736,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // the backlog: the bundle and the pre-game boot land in a queue
             // that already speaks of the world being entered.
             xrr_msg_queue_drop_preceding();
-            // A DETACH is followed by the bundle on a second LOAD_LEVEL that
-            // lands while we are already booting; without this it would re-enter
-            // the pre-game boot branch below (consume_pending_auto_rejoin has
-            // cleared its guard by then) and start a second load. Only the
-            // DETACH arms it — a lone SAVE_LOAD (no detach preceding it) still
-            // has to be able to boot us from the menu.
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
             {
-                xrr_world_entry().set_fresh_rejoin_in_flight(true);
                 // Anything held describes the timeline the host is discarding —
                 // a give from a world that no longer exists is not a fact in the
                 // loaded one, and a union snapshot could not undo it. Same
@@ -670,12 +749,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
             // Load-screen hold, same as the cross-level transition branch below:
             // without it, a save load walks the peer into the new world ahead of
-            // the host and it watches the world populate (fresh_rejoin is true
-            // for any save load, so it takes this branch too). Armed on BOTH
-            // LOAD_LEVELs, not just the DETACH, because reset_level_state()
-            // above clears the flag every pass — arming only on the DETACH would
-            // have the bundle disarm it again; the bundle still lands before the
-            // actor's first update, so this stays in time.
+            // the host and it watches the world populate.
             xrr_world_entry().set_pending_world_sync(true);
             Msg("[xrRazom] LOAD_LEVEL | %s — disconnect + fresh rejoin, "
                 "load-screen hold armed  game_loaded=%d",
@@ -698,56 +772,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             //
             // Load-screen hold. Every path out of this branch ends with the peer
             // entering the HOST's world, which is exactly what the hold is for,
-            // and they all release on the same JOIN_BULK_COMPLETE. It matters
-            // most for a save load's SECOND LOAD_LEVEL (the bundle): by then the
-            // peer has already cleared game_loaded, so `was_in_game` is false and
-            // it lands HERE rather than in the fresh_rejoin branch that armed the
-            // hold on the DETACH — and reset_level_state() above has just cleared
-            // that arm.
+            // and they all release on the same JOIN_BULK_COMPLETE.
             xrr_world_entry().set_pending_world_sync(true);
-            if (xrr_world_entry().fresh_rejoin_in_flight())
-            {
-                // Roll back the header's host_directed_level_change arm — this
-                // path is the one LOAD_LEVEL that never leads to a boot or a
-                // ChangeLevel, so nothing ever consumes it. Left set, it would
-                // survive into the live world and the peer's next scripted
-                // travel would transition LOCALLY instead of forwarding
-                // PEER_LEVEL_REQUEST. Same rollback the OnLoadLevel-failure
-                // branch below has always done, for the same reason.
-                mgr->set_host_directed_level_change(false);
-                Msg("[xrRazom] LOAD_LEVEL | gear bundle for a detached rejoin — "
-                    "restore armed, no second boot");
-
-                // Wave 5: apply the lease HERE, not at set_game_loaded.
-                //
-                // The stash normally waits for world-create because on the boot
-                // and ChangeLevel paths the generator still belongs to the world
-                // being torn down. This branch is the one LOAD_LEVEL that does
-                // neither — the peer's world is already built and live (its
-                // bootstrap frontier was captured seconds ago), so the generator
-                // under us is the one the lease belongs to, and every mint from
-                // here on draws the pool instead of walking through the frontier
-                // into the host's leased band. The Phase A task drain, which
-                // spawns shadow anchors and squad beacons, now replays at the
-                // first update behind the set_game_loaded seam's own apply; the
-                // two seams are idempotent, first one wins.
-                xrr::idspace::peer_apply_stashed_lease();
-
-                // World seed likewise: no world-create follows on this path, so
-                // the stash would never apply. The world is live and scripts
-                // have already run their (refused) creates, so script-derived
-                // state (treasure_manager caches) stays short until the next
-                // world build — but the fixtures themselves land now, keeping
-                // every id-keyed sync coherent.
-                xrr::worldseed::peer_apply_stashed_seed();
-
-                // The static live set is the one stash NOT applied here: the
-                // world is live, so a sweep now would release ONLINE ghosts —
-                // the doomed-CObject window the world-create sweep exists to
-                // avoid. Drop it; the Phase-B catch-up sweeps this path.
-                xrr_peer_drop_static_live_set();
-            }
-            else if (!xrr_world_entry().auto_rejoin_pending())
+            if (!xrr_world_entry().auto_rejoin_pending())
             {
                 xrr_world_entry().arm_boot_in_flight();
                 xrr_world_entry().arm_coop_boot_latch();
@@ -758,17 +785,17 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !fresh_rejoin)
         {
-            // In-game cross-level transition: OnLoadLevel(Lua) issued ChangeLevel —
-            // confirmed via the XrrChangeLevelIssued ack (set right after the
-            // ChangeLevel call, nil'd by us before the pcall). Only then arm the
-            // load-screen hold so the new level's "Press Any Key" screen waits
-            // until the host's full bulk + mirror spawns land. reset_level_state
-            // above already cleared join_bulk_received, so the gate starts closed.
-            lua_getglobal(L, "XrrChangeLevelIssued");
-            const bool change_level_issued = lua_toboolean(L, -1) != 0;
-            lua_pop(L, 1);
-            if (change_level_issued)
+            // In-game cross-level transition through vanilla ChangeLevel. Only
+            // a call that returned arms the load-screen hold, so the new
+            // level's "Press Any Key" screen waits until the host's full bulk +
+            // mirror spawns land. reset_level_state above already cleared
+            // join_bulk_received, so the gate starts closed.
+            if (lua_change_level(L, x, y, z, lvid, gvid))
             {
+                // Lowered once the transition is issued: the engine acts on it
+                // from its event pump, after this dispatch, and a refused call
+                // leaves the peer playing this world under the raised gate.
+                mgr->set_game_loaded(false);
                 xrr_world_entry().set_pending_world_sync(true);
                 // No coop-boot latch here: a ChangeLevel from a live world
                 // places the actor itself and can never end at fake_start.
@@ -780,16 +807,18 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             }
             else
             {
-                // OnLoadLevel threw (or never ran) before reaching ChangeLevel.
-                // Roll back the pre-armed gates — leaving them set strands the
-                // peer: next genuine level-changer transitions it ALONE,
-                // CLIENT_READY is suppressed, PLAYER_STATE frozen.
+                // ChangeLevel threw (or the Lua side is missing). Roll back the
+                // pre-armed gates — leaving them set strands the peer: next
+                // genuine level-changer transitions it ALONE, CLIENT_READY is
+                // suppressed. No world build follows, so the WORLD_CREATE behind
+                // this message is discarded on arrival (handle_world_create
+                // tests boot_in_flight) — nothing is stashed for a world that
+                // never comes.
                 mgr->set_host_directed_level_change(false);
                 mgr->pending_join().clear();
-                // No world build follows — nothing would ever consume the
-                // static-live-set stash, and a stale one deletes world objects.
-                xrr_peer_drop_static_live_set();
-                Msg("! [xrRazom] LOAD_LEVEL | OnLoadLevel did NOT issue ChangeLevel — "
+                xrr_world_entry().clear_await_bundle();
+                xrr_world_entry().clear_await_group();
+                Msg("! [xrRazom] LOAD_LEVEL | ChangeLevel not issued — "
                     "transition gates rolled back (peer stays on %s)",
                     g_pGameLevel ? Level().name().c_str() : "<no level>");
             }
@@ -855,8 +884,9 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
     if (auto* mgr = XrrNetManager::get())
     {
         // Full health: SHOW_START is a brand-new character, with no PeerDb record
-        // to carry one. (LOAD_LEVEL passes the host's stored value instead.)
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, 1.f);
+        // to carry one. (WORLD_CREATE passes the host's stored value instead.)
+        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
+        xrr_world_entry().set_join_health(1.f);
         // Must land before try_show_faction_ui below: the peer loadout dialog reads
         // it (XrrNet():HostEcoTier()) while constructing.
         xrr_world_entry().set_host_eco_tier(eco_tier);
@@ -924,7 +954,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     pd.has_character  = true;
     pd.inventory.clear();
 
-    u32 synth_id = 1;   // try_restore matches by section, so the key is arbitrary
+    u32 synth_id = 1;   // map key only — xrr_mint_peer_gear_ids assigns the wire ids at send
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView sec = rd.r_str();
@@ -940,7 +970,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
         it.place     = 3;      // eItemPlaceRuck — first cut equips nothing automatically
 
         // Firearms come loaded: spawn with a full magazine of their default ammo
-        // (ammo_type 0 = first ammo_class entry). try_restore writes ammo_elapsed →
+        // (ammo_type 0 = first ammo_class entry). The injection bakes ammo_elapsed →
         // CSE_ALifeItemWeapon::a_elapsed. Non-firearms have no ammo_mag_size (or 0),
         // so they're left empty. Matches the player expectation of a ready loadout.
         if (pSettings->line_exist(it.section.c_str(), "ammo_mag_size"))
@@ -1222,23 +1252,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     else
         xrr::idspace::host_grant_lease(snetid, frontier, 2048);
 
-    // Pay an owed actor snapshot — the save-load bundle marked it because the
-    // alife-load seam it was flushed from has no host actor to read pstor from.
-    // We are game-live here (the level check above already read Actor()), and
-    // sending BEFORE sync_join_all puts SNAPSHOT_END ahead of JOIN_PRE_COMPLETE
-    // and JOIN_BULK_COMPLETE on the wire — which is what lets the peer treat a
-    // bulk-complete with the wait still armed as a host-side bug.
-    if (mgr->get_player_manager()->take_snapshot_owed(snetid))
-    {
-        for (const auto& p : mgr->get_player_manager()->peers())
-            if (p.netid == snetid)
-            {
-                Msg("[xrRazom] HOST: paying owed actor snapshot to peer %llu before Phase A", snetid);
-                xrr_send_actor_snapshot(p.conn, snetid, L);
-                break;
-            }
-    }
-
     // Only proceed to Lua (proxy spawn, tips) when this is the first
     // CLIENT_READY for the peer on this level — prevents double-spawn after
     // transitions (Lua player_ready survives ChangeLevel but C++
@@ -1355,18 +1368,6 @@ static void handle_join_bulk_complete(lua_State* /*L*/, XrrReader& /*rd*/)
         mgr ? (int)mgr->mirrors().has_pending_spawns() : -1);
     if (!mgr) return;
     xrr_world_entry().mark_join_bulk_received();
-
-    // SNAPSHOT_END precedes JOIN_BULK_COMPLETE on the wire for every peer on
-    // every path (the group rides behind LOAD_LEVEL, or is paid before Phase A),
-    // so arriving here with the wait still armed means the host sent no group at
-    // all — e.g. it skipped the save-load bundle on a PeerDb miss and then
-    // answered CLIENT_READY. Release rather than hang: the peer enters
-    // snapshot-less, as it does today on that path.
-    if (xrr_world_entry().actor_state_pending())
-    {
-        xrr_world_entry().clear_actor_state_pending();
-        Msg("![xrRazom] actor-state wait released by JOIN_BULK_COMPLETE — host sent no SNAPSHOT_END");
-    }
 }
 
 // ── Torrid zone (walking anomaly) animation seek ────────────────────────────
@@ -1488,6 +1489,10 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_ACTOR_PSTOR:
         handle_join_actor_pstor(rd, L);
+        return true;
+
+    case XrrMsgType::WORLD_CREATE:
+        handle_world_create(rd);
         return true;
 
     case XrrMsgType::CLIENT_READY:

@@ -16,7 +16,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 95;   // 95: MUTANT_LOOT STATE verdict 4 = lock granted, peer rolls
+static constexpr u8 XRR_PROTOCOL_VERSION = 100;  // 100: WORLD_CREATE's m_data block precedes the gear block and is always present
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag

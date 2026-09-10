@@ -262,7 +262,7 @@ it.
 
 `actor_on_net_spawn` registrants run before the seam; §7 counts them.
 
-### 3.5 The first update waits for the snapshot group
+### 3.5 The first update waits for the snapshot group — retired 2026-09-09, see §7a
 
 Rev 1 assumed the group is always in the hold before the peer's world exists. It is not, on
 one path: a host save load sends two `LOAD_LEVEL`s (`xrr_net_level_change.cpp:655-680`,
@@ -469,25 +469,82 @@ No `xrr_engine_bridge.h` change, no engine file touched.
 - **`actor_on_net_spawn` readers** run before the seam. GAMMA has one script that hooks it and
   reads infos — `420- Tactical Compass`'s `bind_stalker.script`, an unmodified vanilla copy —
   so effectively none. If one appears, seam C (§4) is the answer for infos.
-- **m_data at first update.** Vanilla fires `load_state` from `CALifeStorageManager_load`,
-  before the binder exists (`alife_storage_manager.script:273-275`, and the binder's own
-  `load` calls it "fake because binder not ready when load_state callback is really made").
-  The peer's m_data surrogate fires at world-ready, after the whole chain. The seam in §3.4 is
-  the earliest point with `db.actor` live; whether the surrogate can move there — with
-  `save_state` then `load_state` running before the chain, as the manifest's rejected keys
-  (`bolts`, `npe`, `disguise_can_communicate`, `drx_da_opened_articles`) need — is the
-  pstor design's §7 question and is left to it. This design gives it the seam.
+- **m_data at first update — settled, and not by this seam.** Vanilla fires `load_state` from
+  `CALifeStorageManager_load`, before the binder exists (`alife_storage_manager.script:273-275`,
+  and the binder's own `load` calls it "fake because binder not ready when load_state callback
+  is really made"). §3.4's seam was offered as the earliest point with `db.actor` live — but
+  the m_data readers that actually broke answer `actor_item_to_slot`, which the actor's gear
+  raises as it *spawns*, one full level load ahead of the first update. The blob now rides
+  the `WORLD_CREATE` gear bundle and `XrrPendingRestore` applies it ahead of the gear at
+  world-create; the reasoning is the pstor design's §7e. Nothing here changed.
 - **Module-load and `on_game_start` readers** (`has_alife_info` at file scope) run before any
   actor exists on any machine, vanilla included; not this class.
-- **The join clock (issue #56) — separate pass.** The join `TIME_SYNC` rides Phase B and is
-  join-flow 0, so it lands after gear injection and after the first update; every game-time
-  baseline stamped before it records the new-game start clock. The same route works — a copy
-  behind `LOAD_LEVEL`, stashed when no world exists, applied at the world-create seam in
-  `xrr_inject_peer_gear` before gear — but the clock has a property nothing in this design
-  has: it is forward-only, and a host save reload moves it *backwards* relative to whatever
-  the peer applied last. Which `TIME_SYNC`s a rebuilding peer may apply, what a DETACH must
-  drop, and whether forward-only survives save reloads at all are one design, not a bullet
-  here. Nothing in this document depends on it, and nothing here makes it harder.
+- **The join clock (issue #56) — closed 2026-09-09.** The join `TIME_SYNC` rides Phase B and
+  is join-flow 0, so it landed after gear injection and after the first update; every
+  game-time baseline stamped before it recorded the new-game start clock and was charged the
+  whole join offset at its next tick (GAMMA meat spoiling across a transition). Now
+  `WORLD_CREATE` carries the host's clock after health (proto 99; it rode `LOAD_LEVEL` for
+  one day, and a save load then applied the DETACH's stamp — the discarded world's clock,
+  hours past an earlier save, which forward-only could never undo). The peer stashes it in
+  `XrrWorldEntry` and `xrr_inject_peer_gear` applies it at the world step ahead of gear,
+  forward-only like `TIME_SYNC`. No credit for the load's real time: the alife clock is
+  `start + tf × (dwTimeGlobal − init)`, `dwTimeGlobal` is frozen through the load pump and
+  catches up in one step after it, so the engine charges the load itself — crediting it too
+  left every entry ~80 game-s ahead. Only the gap between the host's stamp and the boot's
+  frozen frame is applied, signed. The backwards case never arises: a rebuilding peer's
+  clock is the new-game date, and a cross-level transition's is already the host's. Phase
+  B's `TIME_SYNC` is now a transit-sized correction plus the condition-clock rebaseline.
+
+## 7a. The group before the boot — implemented 2026-09-09, with one correction
+
+**Status.** Built the same day, with a correction to step 1: the group is NOT sent from the
+host's first live frame — that is a full level load after the alife-load seam and would have
+cost the peer ten more seconds of hold. It is sent from the seam itself: the three collectors
+never needed the host's actor (`info_portions` reads the alife registry, the own bucket reads
+PeerDb, and `xrr_get_actor_pstor` now falls back to the loaded `.scoc`'s
+`game_object[0].pstor_all` when `db.actor` is nil). With that, `LOAD_LEVEL` shrank to the
+destination, everything the world step consumes — the clock included — became `WORLD_CREATE`
+(proto 98, the clock following at 99), the group rides behind it on every path, the boot hold moved to between the
+connect and the world step (`CLevel::xrr_net_start_hold` / `xrr_net_start_world`) and waits
+for `WORLD_CREATE` and the held `SNAPSHOT_END`. Retired: the owed-snapshot bookkeeping, the
+`CLIENT_READY` payment, `arm_actor_state_pending`, the binder-update wait in
+`xrr_callbacks.script` and its `ActorStatePending` accessor, the `JOIN_BULK_COMPLETE`
+release-with-warning, the second `LOAD_LEVEL` of a save load and its inline-dispatch latch.
+§3.5 below describes the retired wait; the hold-and-replay of §3.3/§3.4 is what remains.
+
+The original design note follows.
+
+The hold (§3.3), the replay at the gate flip (§3.4) and the binder-update wait (§3.5) all
+exist because the snapshot group rides *behind* `LOAD_LEVEL`, and on a save load is **owed**:
+the host sends the DETACH before its own world exists, and the group is paid only at the
+bundle's `CLIENT_READY` — after the peer's actor has spawned. Since 2026-09-09 the peer's
+engine load is held inside `CLevel::net_Start` (`xrr_boot_hold`) until the gear bundle has
+landed, and everything the world-create seams need is consumed there like a fresh join's.
+The same hold can wait for the group, and then the whole first-update apparatus goes.
+
+What has to change, in order:
+
+1. **Host: the group is sent from its first update, never owed.** `xrr_level_flush_save_load_notify`
+   runs from `xrr_on_alife_load` — before the host's actor exists, which is why the group is
+   owed today. Move the bundle send *and* the group behind the host's first live frame
+   (`set_game_loaded(true)` on the host; the per-item m_data prime already gates
+   `CLIENT_READY` there). Then `LOAD_LEVEL` + group is one contiguous reliable run for every
+   kind, and "owed at `CLIENT_READY`" retires with the `snapshot owed` bookkeeping.
+2. **Peer: the hold's condition widens** from `awaiting_bundle()` to "bundle landed **and**
+   `SNAPSHOT_END` held". `dispatch_typed` already holds the group members while
+   `!is_game_loaded()`; the hold only has to read `actor_state_pending()` after its pump.
+   The fresh-join path costs nothing: its group is in the queue before the boot.
+3. **Apply the held group at world-create, not at the gate flip.** The replay needs a
+   `db.actor` for `give_info`/`give_task`; at `net_start2` there is none. So the replay stays
+   at the flip — but it is now a *guaranteed* replay, not a wait: the binder-update wait
+   (`xrr_actor_binder_update`, `ActorStatePending`), `arm_actor_state_pending` and the
+   `JOIN_BULK_COMPLETE` release-with-warning become dead and go. Only `hold_actor_state` +
+   the flip replay remain, and they are then the ordinary "apply once the actor exists" seam.
+4. **Cross-level transition** is the one path where the group can land in the *old* world
+   (§5); the boot-in-flight deferral handles it today and is untouched by this.
+
+Not done blind: step 1 moves the host's send point, which every gate in §8 measures.
+Run G1/G5/G6/G6b after each step, not at the end.
 
 ## 8. Verification gates (host + 1 peer, GAMMA unless stated)
 
