@@ -491,6 +491,34 @@ local function install_mirage()
     end
 end
 
+-- ═══════════════════════════════════════════════════════════════
+-- STASH TASKS
+-- ═══════════════════════════════════════════════════════════════
+-- The shared stash functor advances only when db.actor holds the quest item, so
+-- a peer carrying it never reaches the turn-in stage. Post-correct: after the
+-- original, any player holding the item raises stage 0 -> 1.
+local function install_stash_tasks()
+    local mod = tasks_nta_stash
+    local fname = "nta_stash_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (mod and type(orig) == "function") then
+        log("[xrRazom] NTA: " .. fname .. " missing — skipped")
+        return
+    end
+
+    task_status_functor[fname] = function(tsk, task_id)
+        local ret = orig(tsk, task_id)
+        if not (XrrIsHosted() and tsk and tsk.stage == 0) then return ret end
+        local st = live_state(mod, "nta_stash_task_data")
+        local entry = st and st[task_id]
+        if entry and player_holding(entry.target_id) then
+            printf("[xrRazom][nta] stash task %s: item held by a player, stage 0 -> 1", task_id)
+            tsk.stage = 1
+        end
+        return ret
+    end
+end
+
 function on_game_start()
     if _applied then return end
     if not nta_utils then return end   -- mod not installed
@@ -501,5 +529,6 @@ function on_game_start()
     install_big_game()
     install_baba_yaga()
     install_mirage()
+    install_stash_tasks()
     log("[xrRazom] NTA (New Tasks - iTheon): party-aware task patches installed")
 end
