@@ -1,9 +1,8 @@
 # Stable peer item ids
 
-**Status:** design rev 3 (2026-09-11), reviewed twice against `develop` @ 24a7e3381, nothing
-implemented. Rev 1 served recorded ids and announced re-keys to script consumers; rev 2 kept
-the ids reserved instead; rev 3 fixes the seams rev 2 relied on and unifies the id record
-(§9).
+**Status:** rev 3 implemented on `fix/stable-peer-item-ids` (2026-09-11), not merged. GAMMA
+gates G1, G2, G3b, G4, G6 and G7 passed; G3, G5, G8 and G9 not run (§7). Three deviations
+from rev 3 and one fix round: §10. Design history: §9.
 **Trigger:** NTA stash tasks (Monolith Plans et al.) keep the quest item's alife id in the
 host's m_data; a peer carrying the item across a rejoin leaves that id pointing at nothing,
 or at something else.
@@ -390,7 +389,11 @@ script change; the uncommitted `xrr_patch_nta.script` stash-task post-correct re
 
 ## 7. Open
 
-- Log line wording.
+- Gates not run: G3 (leave with the documents, solo mint, rejoin), G5 (two peers), G8 (stop
+  hosting, play solo, host again in one world), G9 (floor).
+- Not exercised in-game: a disconnect while PeerDb holds ids drawn from the peer's lease
+  (§10.2).
+- Deferred: §8 lease reduction; runtime eviction (§3.8) until a census shows the floor binding.
 
 ## 8. Follow-up: lease reduction
 
@@ -465,3 +468,51 @@ now a set; lease re-take moved after gear re-take; runtime eviction cut back to 
 floor until a census shows pressure; lease step is 1024 first, 512 only after the drain is
 measured; the vanilla `remove_online` mark and the rejected saveable-gear alternative are
 recorded.
+
+## 10. Implementation notes
+
+### 10.1 Deviations from rev 3
+
+- **The serve keeps an id the peer's own avatar holds.** A same-level host transition sends its
+  bundle while the avatar still holds every item, so branches 1–3 alone would re-key the whole
+  inventory. A recorded id held by this peer's live avatar, same section, is served unmarked.
+- **Session end still clears the frontier map.** §3.4 dropped `s_possession.clear()` because the
+  marks lived there; they now live on `PeerPlayerData`, so the clear only ends the
+  session-scoped frontier.
+- **No floor at the disconnect seam.** Those ids were avatar children an instant earlier; the
+  re-take adds nothing the connected peer did not already occupy. The floor applies after load.
+
+### 10.2 Fix round
+
+The first GAMMA run left 22 bolts unmaterialised after a cross-level transition. Bolts are never
+saved, so the peer re-created them from its lease pool; its inventory snapshot re-keyed PeerDb
+onto those ids just before the materialise, which then read the peer's own lease mark as owned
+by the loaded world. Two changes:
+
+- The materialise converts an id held by this peer's lease as `xrr_promote_leased_id` does:
+  lease consume, `FreeID`, requested spawn.
+- The disconnect re-take runs after `host_free_lease`, so a pool-drawn PeerDb key is kept, not
+  freed.
+
+### 10.3 Verified (GAMMA, host + 1 peer)
+
+| Gate | Evidence |
+| --- | --- |
+| G1, G3b | load at launch re-took all 4 sidecar characters before the session; rejoin `108 served, 0 taken-free, 0 minted`, peer `108 of 108 … 0 id fallback(s)`. Hosted 22 s after the load, not minutes. |
+| G2 | save load with the peer connected: `0 already owned by the loaded save`, `107 served … 0 minted`, 0 fallbacks |
+| G4 | Hospital and Pripyat transitions after the fix round: `(22 from its lease), 0 not materialised` |
+| G6 | first-ever character select: `0 served, 0 taken-free, 31 minted`, peer 31 of 31, 0 fallbacks; save and reload then `31 served, 0 minted` |
+| G7 | v12 sidecars load and migrate; ids shared with another peer re-key once, loudly; the next sidecar is v13 |
+| §3.9 | Monolith Plans' documents kept id 39708 through pickup, transition and reload; the turn-in consumed exactly that id |
+
+### 10.4 Residuals seen, not addressed
+
+- A pre-v13 sidecar has no `last_seen`, so the re-take order is arbitrary: a returning peer can
+  lose ids it shares with an offline peer taken first, and re-keys them once (§3.5).
+- Until an offline legacy peer rejoins, every load logs up to 8 "already owned by the loaded
+  save" lines for it.
+- An inventory snapshot landing after the materialise leaves the avatar's bolts at their
+  pre-transition ids until the next rejoin, as before this change.
+- A peer whose lease pool runs dry mints locally; if that id is an offline peer's mark, its ADD is
+  refused as neither leased nor free.
+- `GEAR_FLOOR_LEASE` repeats `LEASE_INITIAL` until §8 exports it.
