@@ -40,6 +40,11 @@ namespace idspace
     void dump_mint_stats(const char* tag);
 
     // ── Wave 1: host-leased ID pool (§3.3.4) ────────────────────────────────
+    // Ids per lease grant, and the refill target. The initial grant alone must
+    // cover a join drain: a refill requested during it rides the same reliable
+    // FIFO and lands only after the drain.
+    constexpr u32 LEASE_INITIAL = 1024;
+
     // Host side: mint `count` IDs from the host generator restricted to blocks
     // >= frontier_block, record them against `netid`, and send ID_LEASE_GRANT.
     // Frees any previous lease for the same netid first (per-world-entry

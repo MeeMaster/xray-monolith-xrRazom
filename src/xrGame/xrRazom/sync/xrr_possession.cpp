@@ -998,8 +998,6 @@ namespace
         }
         return freed;
     }
-
-    constexpr u32 GEAR_FLOOR_LEASE = 2048;   // must equal LEASE_INITIAL until xrr_id_space.h exports it
 }
 
 u32 xrr_peer_frontier_block(u64 netid)
@@ -1254,7 +1252,7 @@ u32 xrr_gear_reserve_floor()
     if (XrrNetManager* mgr = XrrNetManager::get())
         for (const auto& kv : mgr->peer_db())
             if (kv.second.has_character) ++characters;
-    return (characters + 1) * GEAR_FLOOR_LEASE;
+    return (characters + 1) * xrr::idspace::LEASE_INITIAL;
 }
 
 void xrr_reserve_gear_ids_after_load()

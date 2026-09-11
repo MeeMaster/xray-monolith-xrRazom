@@ -1229,7 +1229,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);
     else
-        xrr::idspace::host_grant_lease(snetid, frontier, 2048);
+        xrr::idspace::host_grant_lease(snetid, frontier, xrr::idspace::LEASE_INITIAL);
 
     // Only proceed to Lua (proxy spawn, tips) when this is the first
     // CLIENT_READY for the peer on this level — prevents double-spawn after

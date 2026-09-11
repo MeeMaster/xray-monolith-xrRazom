@@ -139,7 +139,7 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // bootstrap tail and squat ids the host just handed out.
     xr_vector<u16> lease_ids;
     xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                         2048, lease_ids);
+                                         xrr::idspace::LEASE_INITIAL, lease_ids);
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);

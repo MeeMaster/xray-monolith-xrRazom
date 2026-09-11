@@ -391,11 +391,15 @@ script change; the uncommitted `xrr_patch_nta.script` stash-task post-correct re
 
 - Gates not run: G3 (leave with the documents, solo mint, rejoin), G5 (two peers), G8 (stop
   hosting, play solo, host again in one world), G9 (floor).
-- Not exercised in-game: a disconnect while PeerDb holds ids drawn from the peer's lease
-  (§10.2).
-- Deferred: §8 lease reduction; runtime eviction (§3.8) until a census shows the floor binding.
+- L1 at stress scale: the busiest save's drain (~650 ids) has not run against a 1024 lease —
+  the measured entries drew 6, 29 and 7.
+- Deferred: runtime eviction (§3.8), until a census shows the floor binding.
 
 ## 8. Follow-up: lease reduction
+
+**Status:** implemented. `LEASE_INITIAL` is 1024 and exported from `xrr_id_space.h`; the two
+host-side literals and the §3.8 floor read it, and `REFILL_AT` stays at half. L1 and L2 pass
+at GAMMA scale (§10.3); L3 was measured with one peer, not four.
 
 Separate change, own commit, after this design lands. Not a prerequisite for anything above:
 the floor in §3.8 is written against the lease constant and moves with it.
@@ -504,6 +508,8 @@ by the loaded world. Two changes:
 | G6 | first-ever character select: `0 served, 0 taken-free, 31 minted`, peer 31 of 31, 0 fallbacks; save and reload then `31 served, 0 minted` |
 | G7 | v12 sidecars load and migrate; ids shared with another peer re-key once, loudly; the next sidecar is v13 |
 | §3.9 | Monolith Plans' documents kept id 39708 through pickup, transition and reload; the turn-in consumed exactly that id |
+| L1, L2 | three world entries drew 6, 29 and 7 of a 1024 lease; every unload `0 starved mints`, no `lease pool DRY`, no refill requested; a save load with the peer connected re-granted `1024/1024`; census `floor=5120` |
+| §10.2 disconnect | PeerDb held 22 pool-drawn ids at the disconnect: `108 reserved, 0 already taken` |
 
 ### 10.4 Residuals seen, not addressed
 
@@ -512,7 +518,8 @@ by the loaded world. Two changes:
 - Until an offline legacy peer rejoins, every load logs up to 8 "already owned by the loaded
   save" lines for it.
 - An inventory snapshot landing after the materialise leaves the avatar's bolts at their
-  pre-transition ids until the next rejoin, as before this change.
+  pre-transition ids until the next rejoin, as before this change. Seen once: the next load's
+  gear re-take claimed those ids, the lease re-take logged them lost, and the serve kept them.
 - A peer whose lease pool runs dry mints locally; if that id is an offline peer's mark, its ADD is
   refused as neither leased nor free.
 - `GEAR_FLOOR_LEASE` repeats `LEASE_INITIAL` until §8 exports it.

@@ -271,13 +271,7 @@ namespace
     u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
     bool s_peer_refill_in_flight = false;
 
-    // A refill requested DURING the join drain rides the same reliable FIFO as
-    // the drain bulk and cannot arrive until the drain ends — the initial grant
-    // alone must cover a full drain. Drains run roughly 1.2-1.7k ids (container
-    // mirrors can't adopt host IDs yet, so they burn pool). Refills then only
-    // serve steady-state.
-    constexpr u32 LEASE_INITIAL = 2048;
-    constexpr u32 REFILL_AT     = LEASE_INITIAL / 2;
+    constexpr u32 REFILL_AT = xrr::idspace::LEASE_INITIAL / 2;
 
     // Original bootstrap frontier (see header). valid==false -> fall back to
     // the live watermark.
@@ -662,7 +656,7 @@ void xrr::idspace::peer_drop_stashed_lease()
     // Session end. Without this a stash left by a LOAD_LEVEL the peer never
     // acted on would be applied by the next world-create — and xrr_inject_peer_gear
     // runs in SOLO too (it only skips the host), so a dead session's lease would
-    // reserve 2048 ids in a single-player world.
+    // reserve a whole lease in a single-player world.
     if (!s_peer_lease_stash.empty())
         Msg("[xrRazom][idspace] lease: dropping %u stashed ids (session end)",
             (u32)s_peer_lease_stash.size());
@@ -786,7 +780,7 @@ u16 xrr_lease_draw()
     if (!s_peer_refill_in_flight && s_peer_pool.size() < REFILL_AT && mgr)
     {
         s_peer_refill_in_flight = true;
-        const u16 wanted = static_cast<u16>(LEASE_INITIAL - s_peer_pool.size());
+        const u16 wanted = static_cast<u16>(xrr::idspace::LEASE_INITIAL - s_peer_pool.size());
         XrrWriter w;
         w.w_u64(mgr->get_my_snetid());
         w.w_u16(wanted);
