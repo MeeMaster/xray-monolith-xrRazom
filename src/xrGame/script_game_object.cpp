@@ -124,8 +124,35 @@ BIND_FUNCTION10(&object(), CScriptGameObject::GetFOV, CEntityAlive, ffGetFov, fl
 BIND_FUNCTION10(&object(), CScriptGameObject::GetRange, CEntityAlive, ffGetRange, float, -1);
 
 BIND_FUNCTION10(&object(), CScriptGameObject::GetHealth, CEntityAlive, conditions().GetHealth, float, -1);
-BIND_FUNCTION01(&object(), CScriptGameObject::SetHealth, CEntityAlive, conditions().SetHealth, float, float);
-BIND_FUNCTION01(&object(), CScriptGameObject::ChangeHealth, CEntityAlive, conditions().ChangeHealth, float, float);
+// xrRazom: a mirror's health is owned elsewhere and streamed in (NPCs through
+// ALIFE_NPC_STATE_BULK, avatars through PLAYER_STATE); a script write would fight
+// that stream. Corpses too: g_Alive() is health > 0, so a positive write revives
+// one locally. set_health_ex refuses the same.
+void CScriptGameObject::SetHealth(float f)
+{
+	CEntityAlive* entity = smart_cast<CEntityAlive*>(&object());
+	if (!entity)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CEntityAlive : cannot access class member CScriptGameObject::SetHealth!");
+		return;
+	}
+	if (xrr_is_mirror_or_corpse(entity->ID()))
+		return;
+	entity->conditions().SetHealth(f);
+}
+
+void CScriptGameObject::ChangeHealth(float f)
+{
+	CEntityAlive* entity = smart_cast<CEntityAlive*>(&object());
+	if (!entity)
+	{
+		ai().script_engine().script_log(ScriptStorage::eLuaMessageTypeError, "CEntityAlive : cannot access class member CScriptGameObject::ChangeHealth!");
+		return;
+	}
+	if (xrr_is_mirror_or_corpse(entity->ID()))
+		return;
+	entity->conditions().ChangeHealth(f);
+}
 
 BIND_FUNCTION10(&object(), CScriptGameObject::GetPsyHealth, CEntityAlive, conditions().GetPsyHealth, float, -1);
 BIND_FUNCTION01(&object(), CScriptGameObject::SetPsyHealth, CEntityAlive, conditions().SetPsyHealth, float, float);
