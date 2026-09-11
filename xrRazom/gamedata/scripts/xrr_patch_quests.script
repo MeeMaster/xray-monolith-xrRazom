@@ -703,6 +703,7 @@ function apply()
     local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
     local _orig_task_callback          = task_manager.task_callback
     local _orig_give_reward            = task_objects.CGeneralTask.give_reward
+    local _orig_general_give_task      = task_objects.CGeneralTask.give_task
 
     -- (1) generate_available_tasks — the peer filters the host's cached snapshot,
     --     which is refreshed from the wire only on dialog (re)open.
@@ -1034,6 +1035,15 @@ function apply()
     function task_objects.CGeneralTask:give_reward()
         if XrrIsClient() then return end
         _orig_give_reward(self)
+    end
+
+    -- (4d) CGeneralTask:give_task — peer never runs on_init. The host runs it on every
+    --      give, a peer's accept included, and its effects replicate; a peer copy runs
+    --      against state only the host has. Dialog accept, broadcast apply and join
+    --      restore all land here.
+    function task_objects.CGeneralTask:give_task()
+        if XrrIsClient() then self.on_init = nil end
+        return _orig_general_give_task(self)
     end
 
     -- (5) set_task_completed / set_task_failed — broadcast forced state.
