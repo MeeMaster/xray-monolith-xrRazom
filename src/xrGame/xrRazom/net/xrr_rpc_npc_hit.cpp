@@ -109,6 +109,16 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     if (bypass_gate && mon_target && target->g_Alive())
         mon_target->set_invulnerable_direct(true);
 
+    // Vanilla's server broadcasts every applied hit back, and each client runs the
+    // victim's Hit() on receipt (game_sv_base.cpp GAME_EVENT_ON_HIT →
+    // CGameObject::OnEvent GE_HIT). This echo is that step for the shooter's
+    // mirror; a hit dropped above never gets one.
+    XrrWriter echo;
+    echo.w_u16(target_id);
+    echo.w_f32(target->GetfHealth());
+    wire.write(echo);
+    mgr->send_rpc_to(sender_netid, XrrMsgType::PEER_NPC_HIT_ECHO, echo.buf);
+
     // Rank and rep credit is not measurable here: the ATTACK cascade inside Hit
     // and the later KILL cascade both land on the PROXY, the KILL one only on the
     // victim's next update tick. The peer gets that drift through the periodic
@@ -275,34 +285,55 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     }
 }
 
-// A mirror's Hit() returns before its own body reaches the engine's eHit raise, so
-// the relay raises it in that body's place, on vanilla's scale: 100 × damage for a
-// stalker (its hit memory's figure), the bare damage for a monster (HitSignal gets a
-// health fraction). The victim's condition is never touched — it is the host's.
-static void raise_hit_callbacks(CGameObject* victim, const SHit& hit)
-{
-    CCustomMonster* creature = smart_cast<CCustomMonster*>(victim);
-    if (!creature || !creature->g_Alive() || creature->invulnerable()) return;
+// ── PEER_NPC_HIT_ECHO peer-side handler ──────────────────────────────────────
+// The receiving half of the echo sent from xrr_handle_peer_npc_hit. The mirror
+// cannot run the vanilla Hit() a broadcast hit would — damage and the before-hit
+// chain are the host's — so it takes the health the host left and raises eHit the
+// way vanilla's two sites do: a stalker's hit memory with 100 × damage, a monster's
+// HitSignal with the bare damage and never for a boneless or killing hit.
+//
+// Wire layout (host → the shooting peer, reliable):
+//   u16  target_id      — the NPC's id
+//   f32  health         — its health once the host applied the hit
+//   XrrHitWire          — the hit as the peer relayed it
 
-    const CGameObject* who = smart_cast<const CGameObject*>(hit.who);
-    if (!who) return;
+void xrr_handle_peer_npc_hit_echo(XrrReader& rd)
+{
+    const u16 target_id   = rd.r_u16();
+    const float health    = rd.r_f32();
+    const XrrHitWire wire = XrrHitWire::read(rd);
+    if (!rd.good() || !g_pGameLevel) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->mirrors().is_mirror(target_id)) return;
+
+    CCustomMonster* victim = smart_cast<CCustomMonster*>(Level().Objects.net_Find(target_id));
+    CGameObject* who = smart_cast<CGameObject*>(Level().CurrentEntity());
+    if (!victim || !victim->g_Alive() || !who) return;
+
+    // Only ever lowered: the NPC stream may already have delivered a newer value.
+    // A killing hit parks just above zero: NPC_DIED calls Die() only on a mirror
+    // that is still g_Alive().
+    if (health < victim->GetfHealth())
+        victim->SetfHealth(_max(health, EPS));
 
     const bool stalker = smart_cast<CAI_Stalker*>(victim) != nullptr;
-    if (!stalker && hit.bone() == BI_NONE) return;   // CBaseMonster::HitSignal drops a boneless hit
+    if (!stalker && (wire.bone == BI_NONE || health <= 0.f)) return;
 
-    const float amount = stalker ? 100.f * hit.damage() : hit.damage();
+    const float amount = stalker ? 100.f * wire.power : wire.power;
     victim->callback(GameObject::eHit)(
         victim->lua_game_object(),
         amount,
-        hit.direction(),
+        wire.dir,
         who->lua_game_object(),
-        static_cast<s16>(hit.boneID));
+        static_cast<s16>(wire.bone));
 }
 
 // ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
 // From CAI_Stalker::Hit / CBaseMonster::Hit (mirror branch), ahead of the
 // inherited invulnerability gate: a mirror's own flag must not decide a hit the
-// host arbitrates against the peer. It decides only the local raise, as in vanilla.
+// host arbitrates against the peer. The mirror's hit callback waits for the host's
+// PEER_NPC_HIT_ECHO.
 
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
 {
@@ -322,8 +353,6 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
-
-    raise_hit_callbacks(victim, hit);
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy

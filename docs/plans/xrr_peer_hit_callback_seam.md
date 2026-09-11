@@ -4,6 +4,56 @@ Implementation brief. Phase 1 (post-hit, stalkers + monsters) is the work;
 phase 2 (before-hit) and helicopters are specified here but explicitly **not**
 part of it.
 
+## Revision 2 — the raise moves to a host echo
+
+The local raise described below was committed (616b18ad7) and worked in-game,
+with two faults the local model cannot fix:
+
+- **The bar is always one shot behind.** `ui_enemy_health.hbar` reads
+  `obj.health` a frame after the raise, and the host's result takes a round
+  trip, so every shot shows the previous shot's health and the first a full bar.
+  (A separate fault looked similar: the NPC stream's `HEALTH_THRESH` was `1.0f`
+  against a 0..1 health, so mirror health moved only on the ~2.4 s heartbeat —
+  fixed in 638adaa08.)
+- **The invulnerable gate reads the wrong player's verdict.** `AI_INVULN` is the
+  host's flag, and vanilla evaluates `[logic] invulnerable` and the squad
+  `invulnerability` condlist against `db.actor`, the host's player. The host
+  judges a relayed hit against the peer's relation instead
+  (`xrr_handle_peer_npc_hit`), so an NPC only the peer provoked takes the peer's
+  damage and shows no bar.
+
+Vanilla answers both. A bullet hit is never applied on the shooter: the bullet
+manager packs it into `GE_HIT` for the server (`Level_bullet_manager_firetrace.cpp`),
+the server applies it and broadcasts the same packet (`game_sv_base.cpp`,
+`GAME_EVENT_ON_HIT`: `OnHit`, then `SendBroadcast`), and each client runs the
+victim's `Hit()` on receipt (`CGameObject::OnEvent`, `GE_HIT`) — which is where
+`eHit` is raised. For a peer's shot the host is that server:
+
+- after `target->Hit()`, `xrr_handle_peer_npc_hit` sends `PEER_NPC_HIT_ECHO`
+  (reliable, to the shooter): the NPC's id, its health after the hit, and the
+  relayed `XrrHitWire`;
+- `xrr_handle_peer_npc_hit_echo` lowers the mirror's health to that value and
+  raises `eHit` with vanilla's scale and gates — 100 × power from a stalker's hit
+  memory, the bare power from a monster's `HitSignal`, skipped for a boneless or
+  killing hit. The mirror cannot run vanilla's `Hit()` (damage and the before-hit
+  chain are the host's), so the health vanilla's client would compute comes from
+  the host. It is only ever lowered, since the stream may already be newer, and a
+  killing hit parks at `EPS` because death is `NPC_DIED`'s to deliver;
+- `xrr_on_mirror_hit` goes back to sending only, and the peer-side
+  `invulnerable()` gate is gone: a hit the host drops is never echoed.
+
+Scope is the shooter only. Vanilla broadcasts to every client, but no mirror
+raises for the host's own hits either; widening both is a separate question.
+
+This supersedes, below: "no new wire message" and **No new `XrrMsgType`**; "do
+not mutate the victim's health" as far as `SetfHealth` goes; the invulnerable
+bullet and the raise site under *Files to change*; the "lags one hit behind, by
+design" acceptance item; and answer 3's rejection of a host-relayed result (the
+peer raises it, so `who` stays the local actor). Phase 2's before-hit raise stays
+at fire time in `xrr_on_mirror_hit`; only `eHit` waits for the echo. Still open:
+a hit a host-side script vetoes is echoed anyway — the veto is invisible from
+outside `Hit()` — so it shows a bar at unchanged health.
+
 ## Sequencing — two things come first
 
 1. **The phase 2 audit is done and settles the model** (see *Phase 2 audit*).

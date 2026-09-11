@@ -131,10 +131,10 @@ struct SHit;
 class CGameObject;
 // Called from CAI_Stalker::Hit / CBaseMonster::Hit for a peer-side mirror NPC or
 // mirror corpse, which then return without running their own hit body. When the
-// local actor is the attacker, raises GameObject::eHit on a live, vulnerable mirror
-// in that body's place, then sends PEER_NPC_HIT (reliable, peer→host) so the host
-// applies the damage to the authoritative NPC and runs the faction goodwill
-// cascade with the peer's proxy as attacker.
+// local actor is the attacker, sends PEER_NPC_HIT (reliable, peer→host): the host
+// applies the damage to the authoritative NPC, runs the faction goodwill cascade
+// with the peer's proxy as attacker, and echoes the result back
+// (PEER_NPC_HIT_ECHO), which raises the mirror's GameObject::eHit.
 // No-op on host, outside an active session, for player-dummy targets, or non-actor attackers.
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
