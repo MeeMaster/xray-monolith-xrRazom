@@ -19,6 +19,7 @@
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
 #include "script_callback_ex.h"             // eHit raise on a peer-hit mirror
 #include "script_game_object.h"             // lua_game_object() arguments of that raise
+#include "script_hit.h"                     // CScriptHit — the before-hit functor's hit
 #include "../../xrphysics/PhysicsShell.h"   // CPhysicsShell::applyHit — corpse-shot ragdoll shove
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
@@ -329,11 +330,33 @@ void xrr_handle_peer_npc_hit_echo(XrrReader& rd)
         static_cast<s16>(wire.bone));
 }
 
+// Vanilla runs the before-hit functor on the victim's own machine; a mirror never
+// runs that body, so the hitter's half — impact FX, perk procs, skill XP — never
+// fires for the peer. Raised here on the hit about to be relayed, with the
+// CScriptHit discarded instead of fed back through ApplyScriptHit: every mutation
+// and every veto belongs to the host, which runs the same chain on the
+// authoritative NPC. Power is the relayed value — vanilla scales by rank and
+// armour first, which is the host's arithmetic and discarded here anyway.
+static void raise_before_hit(CGameObject* victim, const SHit& hit)
+{
+    CCustomMonster* creature = smart_cast<CCustomMonster*>(victim);
+    if (!creature || !creature->g_Alive()) return;
+    if (!smart_cast<const CGameObject*>(hit.who)) return;   // CScriptHit derefs it
+
+    pcstr name = smart_cast<CAI_Stalker*>(victim) ? "_G.CAI_Stalker__BeforeHitCallback"
+                                                  : "_G.CBaseMonster__BeforeHitCallback";
+    luabind::functor<bool> funct;
+    if (!ai().script_engine().functor(name, funct)) return;
+
+    CScriptHit lua_hit(&hit);
+    funct(victim->lua_game_object(), &lua_hit, hit.boneID);
+}
+
 // ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
 // From CAI_Stalker::Hit / CBaseMonster::Hit (mirror branch), ahead of the
 // inherited invulnerability gate: a mirror's own flag must not decide a hit the
 // host arbitrates against the peer. The mirror's hit callback waits for the host's
-// PEER_NPC_HIT_ECHO.
+// PEER_NPC_HIT_ECHO; only the before-hit functor runs at fire time, as in vanilla.
 
 void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
 {
@@ -353,6 +376,8 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
+
+    raise_before_hit(victim, hit);
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy

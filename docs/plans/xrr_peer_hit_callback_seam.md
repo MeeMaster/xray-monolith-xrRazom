@@ -54,6 +54,39 @@ at fire time in `xrr_on_mirror_hit`; only `eHit` waits for the echo. Still open:
 a hit a host-side script vetoes is echoed anyway — the veto is invisible from
 outside `Hit()` — so it shows a bar at unchanged health.
 
+## Revision 3 — phase 2, the before-hit functor
+
+Both prerequisites the audit named are in: the mirror health-setter guard
+(2cd89a1ac), and the peer-side alife guard — `xrr_client_alife_create_blocked`
+on `create` / `spawn_item*` / `spawn_ammo` / `register`, and
+`xrr_peer_release_blocked` on `alife():release` / `destroy_object`.
+
+`raise_before_hit`, called from `xrr_on_mirror_hit` behind the gates the relay
+already passed, raises `_G.CAI_Stalker__BeforeHitCallback` or
+`_G.CBaseMonster__BeforeHitCallback` at fire time. The `CScriptHit` its consumers
+mutate is dropped rather than fed back through `ApplyScriptHit`, so the relayed
+bytes are unchanged and every mutation and every veto stays the host's, which runs
+the same chain on the authoritative NPC. The order matches vanilla: before-hit at
+fire time, `eHit` on the echo.
+
+Three deliberate departures, each following from the host being the authority:
+
+- **no invulnerable gate**, where vanilla's `CBaseMonster::Hit` returns before the
+  functor — the mirror's flag is the host's verdict against its own player, the
+  same fault revision 2 removed from the `eHit` path;
+- **no raise on a mirror corpse**, where vanilla's monster path still reaches the
+  functor on a dead victim — a peer's corpse shot is a ragdoll shove, relayed for
+  physics only;
+- **power is the relayed value**, not the rank- and armour-scaled one vanilla
+  passes; that arithmetic is the host's, and its result is discarded here anyway.
+
+What the peer gains on GAMMA, by the classification above: GBO's impact FX, PBA's
+before-hit procs, haru's melee XP, the ammo tutorial, and Experience Framework's
+kill XP — each already declined on the host by its `xrr_patch_*`, so no half is
+counted twice. On vanilla almost nothing changes: of the enabled consumers only
+`gameplay_silent_kills` keys on a player draftsman, and the replacement hit it
+issues re-enters the mirror branch with a non-actor `who` and is dropped.
+
 ## Sequencing — two things come first
 
 1. **The phase 2 audit is done and settles the model** (see *Phase 2 audit*).
