@@ -17,6 +17,8 @@
 #include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
 #include "CustomZone.h"                     // anomaly-hit filter in xrr_relay_npc_hit_to_peer
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
+#include "script_callback_ex.h"             // eHit raise on a peer-hit mirror
+#include "script_game_object.h"             // lua_game_object() arguments of that raise
 #include "../../xrphysics/PhysicsShell.h"   // CPhysicsShell::applyHit — corpse-shot ragdoll shove
 
 // ── PEER_NPC_HIT host-side handler ───────────────────────────────────────────
@@ -273,15 +275,41 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     }
 }
 
+// A mirror's Hit() returns before its own body reaches the engine's eHit raise, so
+// the relay raises it in that body's place, on vanilla's scale: 100 × damage for a
+// stalker (its hit memory's figure), the bare damage for a monster (HitSignal gets a
+// health fraction). The victim's condition is never touched — it is the host's.
+static void raise_hit_callbacks(CGameObject* victim, const SHit& hit)
+{
+    CCustomMonster* creature = smart_cast<CCustomMonster*>(victim);
+    if (!creature || !creature->g_Alive() || creature->invulnerable()) return;
+
+    const CGameObject* who = smart_cast<const CGameObject*>(hit.who);
+    if (!who) return;
+
+    const bool stalker = smart_cast<CAI_Stalker*>(victim) != nullptr;
+    if (!stalker && hit.bone() == BI_NONE) return;   // CBaseMonster::HitSignal drops a boneless hit
+
+    const float amount = stalker ? 100.f * hit.damage() : hit.damage();
+    victim->callback(GameObject::eHit)(
+        victim->lua_game_object(),
+        amount,
+        hit.direction(),
+        who->lua_game_object(),
+        static_cast<s16>(hit.boneID));
+}
+
 // ── PEER_NPC_HIT send (peer side) ─────────────────────────────────────────────
 // From CAI_Stalker::Hit / CBaseMonster::Hit (mirror branch), ahead of the
 // inherited invulnerability gate: a mirror's own flag must not decide a hit the
-// host arbitrates against the peer.
+// host arbitrates against the peer. It decides only the local raise, as in vanilla.
 
-void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
+void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host() || !mgr->is_session_active()) return;
+
+    const u16 target_client_id = victim->ID();
 
     // Must be a mirror NPC or a mirror corpse — not a player dummy (those are
     // peer avatars, not NPCs). A corpse is no longer in is_mirror() after
@@ -294,6 +322,8 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit)
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
+
+    raise_hit_callbacks(victim, hit);
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());          // sender netid → host resolves peer proxy

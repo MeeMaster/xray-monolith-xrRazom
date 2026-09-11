@@ -475,7 +475,7 @@ void CBaseMonster::Hit(SHit* pHDS)
 	// xrr_is_mirror_npc is false for a corpse, hence the extra test.
 	if (xrr_is_mirror_npc(ID()) || xrr_is_mirror_corpse(ID()))
 	{
-		xrr_send_peer_npc_hit(ID(), *pHDS);
+		xrr_on_mirror_hit(this, *pHDS);
 		return;
 	}
 

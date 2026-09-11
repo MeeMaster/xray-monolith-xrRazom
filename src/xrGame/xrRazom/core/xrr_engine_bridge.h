@@ -128,11 +128,15 @@ bool xrr_is_mirror_torch_item(u16 id);
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 
 struct SHit;
-// Called from CEntityAlive::Hit when the local actor damages a mirrored NPC on peer side.
-// Sends PEER_NPC_HIT (reliable, peer→host) so the host can apply the damage to the
-// authoritative NPC and trigger faction goodwill cascade with the peer's proxy as attacker.
+class CGameObject;
+// Called from CAI_Stalker::Hit / CBaseMonster::Hit for a peer-side mirror NPC or
+// mirror corpse, which then return without running their own hit body. When the
+// local actor is the attacker, raises GameObject::eHit on a live, vulnerable mirror
+// in that body's place, then sends PEER_NPC_HIT (reliable, peer→host) so the host
+// applies the damage to the authoritative NPC and runs the faction goodwill
+// cascade with the peer's proxy as attacker.
 // No-op on host, outside an active session, for player-dummy targets, or non-actor attackers.
-void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
+void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit);
 
 // Called from CCustomMonster::Hit before the invulnerability gate when an NPC hits a
 // player-dummy proxy on the host. Sends NPC_HIT_PEER (reliable, host→peer) so the peer
@@ -140,7 +144,7 @@ void xrr_send_peer_npc_hit(u16 target_client_id, const SHit& hit);
 // No-op on peer, outside an active session, or when target is not a player dummy.
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit& hit);
 
-// PvP companion to xrr_send_peer_npc_hit: a peer-side actor hit on a
+// PvP companion to xrr_on_mirror_hit: a peer-side actor hit on a
 // player-dummy relays PEER_ACTOR_HIT to the host, tagged with the victim's
 // netid. The host gates it on the session FF rule, then applies it to its own
 // actor or forwards it to the victim peer. No goodwill cascade — PvP does not
