@@ -952,7 +952,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     pd.has_character  = true;
     pd.inventory.clear();
 
-    u32 synth_id = 1;   // map key only — xrr_mint_peer_gear_ids assigns the wire ids at send
+    u32 synth_id = 0x10000;   // above every u16 id: the serve mints them all
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView sec = rd.r_str();
@@ -1217,33 +1217,14 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         xrr_host_transition().clear_redirects(snetid);
     }
 
-    // Grant the lease BEFORE the join drain so it rides the reliable FIFO
-    // ahead of every Phase A/B emit — the peer's drain mints then draw the
-    // pool instead of generator-fresh ids. Granting after the drain left every
-    // drain mint pool-less: those pre-grant mints (NPC-inventory faction
-    // patches etc.) deterministically squatted the id region the host also
-    // mints from — the entire "deterministic adopt-fallback" class, plus the
-    // refill-grant drops.
-    // The peer's own frontier, for THIS session only. The gear mint reads it
-    // back at the next LOAD_LEVEL, which runs before that join's lease exists.
-    // Recorded before the grant so a reconnect within one session is bounded
-    // correctly.
+    // Before the grant, so a reconnect within this session is bounded by it.
     xrr_note_peer_frontier(snetid, frontier);
 
-    // Before the grant mints anything, take back the ids this peer's gear
-    // already occupies on ITS side. On a cross-level transition nothing was
-    // minted this join, yet the peer still holds its items at the recorded ids
-    // — and the host's generator, rebuilt by its own level load, considers them
-    // free. Granting them would hand the peer ids it cannot use (dropped
-    // peer-side) and cost the avatar its identity when the inventory
-    // materialises. No-op on a fresh join (already reserved).
+    // Before the grant mints: it must not hand the peer an id its gear holds.
     xrr_reserve_recorded_gear_ids(snetid);
 
-    // The lease normally rode out on this peer's LOAD_LEVEL, early enough to
-    // exist before its world does. Re-granting here would host_free_lease the
-    // very ids it is already holding, so only grant when there is no lease
-    // for this entry — the peer got here without a LOAD_LEVEL, or the mint
-    // found no capacity.
+    // Before the join drain, so its mints draw the pool. Skipped when the
+    // LOAD_LEVEL lease exists: a re-grant would free the ids the peer holds.
     if (xrr::idspace::host_has_lease(snetid))
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);

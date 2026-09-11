@@ -3,6 +3,7 @@
 #include "xrCore/_stl_extensions.h"
 #include <cstring>
 #include <map>
+#include <set>
 #include <unordered_map>
 
 struct PeerInventoryItem
@@ -105,6 +106,9 @@ struct PeerPlayerData
     // Maintained by delta RPCs (ITEM_INTENT) and rebuilt from PLAYER_INVENTORY
     // snapshot on first-join, recovery, and post-level-transition rekey.
     std::unordered_map<u32, PeerInventoryItem> inventory;
+    // Generator marks for `inventory` ids no entity holds. In-memory only: a mark
+    // belongs to one generator, so every alife load forgets it, never frees it.
+    std::set<u16> reserved;
     u32        money{ 0 };
 
     // Consumable quickslots (section names, max 4)
@@ -151,12 +155,12 @@ struct PeerPlayerData
     // opaquely and echoes them back in Phase A at rejoin; the peer owns the
     // content. Caps in xrr_peer_pstor.h.
     std::map<xr_string, xr_vector<u8>> pstor;
-    // Stage 2 (§7): manifest-filtered m_data blob. Serialized in v12 (empty
-    // until stage 2 ships) so the layout never needs a v13.
+    // Manifest-filtered m_data blob (sidecar v12).
     xr_vector<u8> mdata_blob;
 
     // Lifecycle
     bool       connected{ false };
     bool       has_character{ false };
     u32        proxy_host_id{ 0 };
+    u64        last_seen{ 0 };   // host game time (ms) last connected; orders the gear re-take
 };

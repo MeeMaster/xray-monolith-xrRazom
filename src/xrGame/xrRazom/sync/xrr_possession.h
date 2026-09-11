@@ -88,11 +88,9 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
 // peer made inside its own inventory (detach clone, craft, disassembly, unload
 // spill, quest reward). Promote it parented to the avatar, the equip channel's
 // only source. Refuses rather than mint a fresh id — the peer keys every later
-// ITEM_INTENT by ITS id — and writes the possession record itself, since the
-// spawn only QUEUES the client object.
+// ITEM_INTENT by ITS id.
 bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
-                                       const XrrItemSnapshot& snap,
-                                       const PeerInventoryItem& item);
+                                       const XrrItemSnapshot& snap);
 
 // ── Contention telemetry (count, never act) ──────────────────────────────────
 // One line + a counter per id-addressed intent that arrives for an entity which
@@ -112,39 +110,25 @@ void xrr_dump_possession_telemetry(const char* tag);
 // across sessions.
 void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
 
-// The frontier recorded for this peer (0 = none yet). Bounds both the gear mint
-// and the LOAD_LEVEL lease so they come out of one window.
+// The frontier recorded for this peer (0 = none yet). Bounds both the gear
+// serve's fresh mints and the LOAD_LEVEL lease so they come out of one window.
 u32 xrr_peer_frontier_block(u64 netid);
 
-// Host, at LOAD_LEVEL send time: re-key `pd.inventory` onto freshly minted
-// shared ids and hold them as bare generator reservations until the peer's
-// avatar exists. Bounded above the peer's reported bootstrap frontier so its
-// adopt probe succeeds even before the dead-statics reconcile runs. Supersedes
-// (and frees) un-materialized reservations from a previous LOAD_LEVEL to the
-// same peer. Returns the number of entries re-keyed.
-u32 xrr_mint_peer_gear_ids(u64 netid, PeerPlayerData& pd);
+// Host, at world-create send: serve each PeerDb entry its recorded id when that id
+// is marked, free, or still held by this peer's avatar; otherwise re-key it onto
+// a fresh mint. Returns the entries served; 0 means no bundle may be written.
+u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd);
 
-// Host, at CLIENT_READY and BEFORE the lease grant: re-reserve the ids the live
-// possession record holds for this peer's gear. Needed on a cross-level
-// transition, where nothing was minted this join (the peer kept its inventory
-// AND its ids) but the host's generator was rebuilt by its own level load.
-// Without it the lease grant mints those very ids into the peer's pool — the
-// peer drops them, and the host then finds them taken when it materialises,
-// losing identity on both sides. No-op when this join already minted a bundle.
+// Host, at CLIENT_READY before the lease grant: mark any recorded gear id still
+// unmarked, so the grant cannot mint it.
 u32 xrr_reserve_recorded_gear_ids(u64 netid);
 
-// Host, at CLIENT_READY once the avatar is online: give the avatar its real
-// inventory — one entity per PeerDb entry, at the id PeerDb records,
-// flCanSave=FALSE by construction. Two id provenances: a reservation from
-// xrr_mint_peer_gear_ids (FreeID + requested re-reserve), or none at all on a
-// cross-level transition, where the recorded id is probed for freedom and
-// requested as-is and a taken id falls back to a fresh mint + a loud log.
-// Returns the number of entities created.
+// Host, once the avatar is online: one flCanSave=FALSE entity per PeerDb entry, at
+// its recorded id. An id the loaded world owns is skipped and kept in PeerDb.
 u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd);
 
-// Host: release any gear reservations this peer never materialized (disconnect
-// before CLIENT_READY, session end). Safe to call for an unknown netid.
-void xrr_drop_gear_reservations(u64 netid);
+// Host, session end: free the marks no PeerDb entry names. The rest outlive the
+// session, so solo play before the next one cannot mint them.
 void xrr_drop_all_gear_reservations();
 
 // Session end: drop the deferred-work lists parked between ticks. They hold
@@ -152,18 +136,20 @@ void xrr_drop_all_gear_reservations();
 // session already expired and pointed at a recycled id.
 void xrr_possession_clear_pending();
 
-// Host: forget the generator RESERVATIONS without freeing them — the generator
-// was rebuilt from a save, so they do not exist in it. Freeing them pushes
-// unallocated ids into the block free lists, and vfFreeID's bounds VERIFY
-// compiles out in release: past tBlockSize the write corrupts the heap. The
-// id↔item records are KEPT — the next CLIENT_READY re-reserves from them.
+// Host, first at every alife load: forget the gear marks, never free them — they
+// belong to the replaced generator, and vfFreeID does not bounds-check in release.
 void xrr_forget_gear_reservations();
 
-// Host: re-take every recorded gear id at the alife-load seam, the instant the
-// rebuilt generator exists and before anything else can mint from it. This is
-// where transition continuity is actually enforced;
-// xrr_reserve_recorded_gear_ids is only a second chance and no-ops after this.
-void xrr_reserve_gear_ids_at_alife_load();
+// Host, right after an alife load: re-take every PeerDb character's recorded gear
+// ids, newest last_seen first, until free ids fall under xrr_gear_reserve_floor().
+void xrr_reserve_gear_ids_after_load();
+
+// Host, peer disconnect: the same re-take for one peer, once its avatar is
+// destroyed and its lease freed, while the nick still resolves.
+void xrr_reserve_gear_ids_at_disconnect(u64 netid);
+
+// The free-id floor of the after-load re-take: a lease per character, plus one.
+u32 xrr_gear_reserve_floor();
 
 // Host: queue the avatar's inventory materialisation. NOT done inline at
 // CLIENT_READY: xrr_proxy_spawn's switch_online only QUEUES the avatar's client
@@ -185,8 +171,8 @@ bool xrr_avatar_gear_pending(u16 avatar_id);
 // telemetry, the parent is the decision.
 bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason);
 
-// HOST: drop `item_id` from the owning peer's possession record AND PeerDb,
-// addressed by the AVATAR that held it. The peer's own release hook cannot
+// HOST: drop `item_id` from the owning peer's PeerDb record, addressed by the
+// AVATAR that held it. The peer's own release hook cannot
 // report a host-side destroy (Process_event_destroy clears ID_Parent before
 // release runs, so its parent-chain walk early-returns), and a record that
 // outlives the entity is persisted and re-materialised — the item comes back.
@@ -221,15 +207,6 @@ bool xrr_section_is_bolt(pcstr section);
 // `want`: a partially-used instance is never split, and an item the materialise
 // skipped has no host entity to destroy. Both shortfalls are logged.
 u16 xrr_consume_party_section(pcstr section, u16 want);
-
-// Host, ITEM_INTENT ADD / REMOVE: keep the live possession record in step with
-// what the avatar holds. The record — NOT PeerDb — is what re-materialises the
-// avatar across a level transition, so an item that arrived by pickup must be
-// written here or it dies with the old avatar and the equip channel
-// fallback-spawns a duplicate. Container / trade / gift ADDs are ignored.
-void xrr_record_avatar_item(u64 netid, u16 avatar_id, u16 item_id,
-                            const PeerInventoryItem& item);
-void xrr_forget_avatar_item(u64 netid, u16 item_id);
 
 // Host: true when `item_id` names a live entity currently parented to
 // `avatar_id`. The drop seam uses it to pick its arm. `section`, when given,

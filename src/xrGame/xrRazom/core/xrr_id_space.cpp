@@ -13,6 +13,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../player/xrr_player_manager.h"   // netid_by_conn (refill sender check)
+#include "../sync/xrr_possession.h"          // xrr_gear_reserve_floor (census)
 #include "xrr_buf.h"
 
 #include <algorithm>
@@ -105,6 +106,26 @@ void xrr::idspace::log_high_water(const char* tag)
 
     Msg("[xrRazom][idspace] %s: block fill: empty=%u 1-25%%=%u 26-75%%=%u 76-99%%=%u full=%u",
         tag, fill_empty, fill_low, fill_mid, fill_high, fill_full);
+
+    if (XrrNetManager* mgr = XrrNetManager::get())
+    {
+        u32 offline = 0;
+        xr_string entries;
+        for (const auto& kv : mgr->peer_db())
+        {
+            const PeerPlayerData& pd = kv.second;
+            if (!pd.has_character) continue;
+            if (!pd.connected)
+                offline += static_cast<u32>(pd.reserved.size());
+            entries += " ";
+            entries += pd.nickname;
+            entries += ":";
+            entries += std::to_string(pd.inventory.size()).c_str();
+        }
+        Msg("[xrRazom][idspace] %s: offline gear reservations=%u floor=%u free=%u | entries:%s",
+            tag, offline, xrr_gear_reserve_floor(), 0x10000u - used,
+            entries.empty() ? " none" : entries.c_str());
+    }
 
     log_static_census(tag);
 }

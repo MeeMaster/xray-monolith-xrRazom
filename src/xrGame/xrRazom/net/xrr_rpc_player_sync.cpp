@@ -781,20 +781,12 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         mgr->peer_db().on_item_add(nick.c_str(), pid, it);
         if (item_id != u16(-1) && avatar_id != u16(-1))
         {
-            // Whether the ENTITY is already here decides which half runs. Held
-            // (another channel moved it into the avatar) → the peer's blob onto
-            // it, which the promote arm gets from its spawn, then the record —
-            // else the host's Lua copy sits at its pre-transfer state until the
-            // peer's poll happens to voice it, and every host-side capture in
-            // between states that stale set. Not held → promote it or the
-            // avatar falls behind — except a bolt, machine-local, refuses loudly.
+            // Held: the peer's blob onto it (the promote arm gets it from its
+            // spawn). Not held: promote, except the machine-local bolt.
             if (xrr_avatar_holds_item(avatar_id, item_id))
-            {
                 snap.apply_se_data_to_cse(item_id);
-                xrr_record_avatar_item(sender_netid, avatar_id, item_id, it);
-            }
             else if (!xrr_section_is_bolt(snap.section.c_str()))
-                xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap, it);
+                xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap);
         }
         break;
     }
@@ -820,11 +812,8 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
                     "hold it (entity %s, parent %d)", nick.c_str(), item_id, (u32)reason,
                     avatar_id, se ? se->s_name.c_str() : "<none>", se ? int(se->ID_Parent) : -1);
             }
-            // Out of the peer's hands either way — destroyed above, or moved
-            // elsewhere by the intent that preceded this (a drop transfer). The
-            // record must not re-materialise it into the next avatar.
-            xrr_forget_avatar_item(sender_netid, item_id);
         }
+        // Either way: destroyed above, or re-homed by the intent before this one.
         mgr->peer_db().on_item_remove(nick.c_str(), pid);
         break;
     }
@@ -893,18 +882,6 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             XrrItemSnapshot fwd;
             xrr_merge_inv_fields(mask, diff, fwd);
             xrr_forward_item_state(item_id, mask, fwd, static_cast<u32>(sender));
-        }
-
-        // The possession record is what a CROSS-LEVEL transition re-materialises
-        // the avatar from; without updating it, drift accumulates and entities
-        // come back at last-mint state. Copies PeerDb's just-applied `diff`
-        // rather than replacing it — the record's lifetime is the WORLD, not the session.
-        if (item_id != u16(-1) && avatar_id != u16(-1) && pd
-            && (mask & ~u16(INV_F_SLOT | INV_F_PLACE)))
-        {
-            auto pit = pd->inventory.find(pid);
-            if (pit != pd->inventory.end())
-                xrr_record_avatar_item(sender_netid, avatar_id, item_id, pit->second);
         }
         break;
     }
