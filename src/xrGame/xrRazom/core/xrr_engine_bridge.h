@@ -36,8 +36,9 @@ bool xrr_is_mirror_or_corpse(u16 id);
 // Only ever true for ids xrRazom itself released, so solo is untouched.
 bool xrr_release_in_flight(u16 id);
 
-// Called from CLevel::net_Stop right after remove_objects() has destroyed every
-// live CObject. Drops the mirror + player-dummy id registrations — deferred to
+// Called at the end of CLevel::remove_objects(), once every live CObject is
+// destroyed — on net_Stop and on a same-level save load (Game:QuickLoad), which
+// skips net_Stop. Drops the mirror + player-dummy id registrations — deferred to
 // this point because the two predicates above must keep gating UpdateCL/
 // shedule_Update for the whole remaining lifetime of the mirror objects
 // (un-gating a live mirror runs its never-driven vanilla brain → CTD during the

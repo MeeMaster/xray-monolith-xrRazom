@@ -451,9 +451,11 @@ void XrrNetManager::reset_level_state()
 }
 
 // ── Level teardown, phase 2 ──────────────────────────────────────────────
-// Bridge target for xrr_on_level_objects_removed(), called from net_Stop right
-// after remove_objects() destroys every live CObject — only now is it safe to
-// drop the mirror/dummy id maps (see reset_level_state); idempotent across every net_Stop path.
+// Bridge target for xrr_on_level_objects_removed(), called at the end of
+// CLevel::remove_objects() once every live CObject is destroyed — only now is it
+// safe to drop the mirror/dummy id maps (see reset_level_state). That covers
+// net_Stop and the same-level save load (Game:QuickLoad), which never reaches
+// net_Stop; idempotent across both.
 
 void XrrNetManager::on_level_objects_removed()
 {
@@ -798,8 +800,9 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
     }
 
     // Proxies need no deferred release: they spawn flCanSave=FALSE (never
-    // serialized — the loaded save contains none) and the load's net_Stop/Unload
-    // frees the live CObjects. Fresh proxies spawn on peer CLIENT_READY.
+    // serialized — the loaded save contains none) and the load's remove_objects
+    // frees the live CObjects (net_Stop for a cross-level load, Game:QuickLoad
+    // for a same-level one). Fresh proxies spawn on peer CLIENT_READY.
 
     // ── 4. Clear level-specific tracking state ───────────────────────────────
 
