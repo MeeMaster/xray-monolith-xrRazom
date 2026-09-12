@@ -290,7 +290,10 @@ rule, not a tuned number. It is kept to what the seams already do:
   log. A skipped peer's items are intact; only host-side references to them can go stale.
   Game-time order survives loading an older save because the sidecar loads with it.
 - **Census.** The session-start census line gains the offline reservation count, the floor,
-  and per-peer inventory sizes. It is the trigger for anything beyond this.
+  and per-peer inventory sizes. It is the trigger for anything beyond this — but it samples
+  once per process launch, before that session's growth. The floor skip
+  (`xrr_possession.cpp:1274`) is the only mid-play sample, and it is a trip-wire rather than a
+  gauge: silent until it trips, so the first news is that the budget is already tight.
 
 Runtime eviction under pressure during solo play is **deferred**, not designed: the numbers
 above put it an order of magnitude away, and it would need a sidecar field, a console var, a
@@ -300,7 +303,34 @@ one with a bundle in flight (a materialised id is an entity — freeing it dupli
 object); an O(1) reserved counter; and it cannot hang off `xrr_note_fresh_id_mint` alone —
 xrRazom's own lease and possession mints go through `xrr_idgen_bounded` / direct
 `PerformIDgen` (`xrr_id_space.cpp:333,525,540`) and never touch that bridge, and the lease is
-the burst that moves the free count by 2048 at once.
+the burst that moves the free count by one `LEASE_INITIAL` at once.
+
+**If exhaustion happens anyway.** There is no soft limit and no degradation phase: the guard
+is `R_ASSERT2(m_available_count, "Not enough IDs")` (`id_generator.h:109`), and
+`m_available_count` counts non-empty *blocks*, so it fires only when every id is taken. The
+mint before it succeeds normally.
+
+The player sees a `Fatal Error` message box — the game force-minimises itself first — built by
+`gather_info` in `xrDebugNew.cpp` (`xrDebug.cpp` is excluded from every Release config, so its
+dialog is not the one that ships). It carries `Description   : Not enough IDs` with the file
+and line, so a photo of that box is the whole diagnosis. Its twin one line-range up,
+`Requesting ID has already been used!` (`:80`), is the opposite finding — an id collision,
+i.e. a reservation bug rather than a full world. The Description line and the line number are
+the only discriminator, and a report that says only "id_generator.h" is ambiguous between them.
+
+Without a screenshot the signature is: crashes within seconds of any load, every load,
+independent of location or activity; the pre-crash `fatal_ctd_save_<N>.scop` (`Level.cpp:164`)
+reloads straight back into the wall; older saves last in proportion to how much smaller they
+are. Only a long-lived world reaches it.
+
+Recovery, ranked — including the two levers that look obvious and pay nothing:
+
+| Lever | Recovers at the wall |
+| --- | --- |
+| peers disconnect / host plays solo | up to `LEASE_INITIAL` per connected peer — the lease re-take has no floor, so this is the only lever here that returns a real number |
+| fewer entities in the save | the only thing that moves `used` at all; Anomaly's release timers and save cleaners, not ours |
+| delete characters from the sidecar | ~0 — below the floor the seam already reserved nothing, so there is nothing to give back |
+| renumber or compact ids | 0 — `clear_ids()` (`game_sv_single.cpp:353`) rebuilds the generator at every load and the save re-takes one id per entity, so `used` ≡ saved entities and no id is ever stale |
 
 ### 3.9 Dependents this keeps correct without touching them
 
