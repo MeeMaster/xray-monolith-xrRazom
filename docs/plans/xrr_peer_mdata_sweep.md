@@ -270,7 +270,7 @@ into both host paths. Two maps, one reader.
   `xrr_game_time_now_ms()` returns 0 with no alife up (`xrr_net_send_level.cpp:116-124`), which
   is exactly when a departing peer's level-change delta can land, and 0 must keep meaning
   "age unknown" rather than overwrite a real stamp.
-- **Sidecar v14** (`XRR_PEERS_VERSION` 13 → 14, `xrr_peer_db.cpp:270`): the map written exactly
+- **Sidecar v14** (`XRR_PEERS_VERSION` 13 → 14, `xrr_peer_db.cpp:271`): the map written exactly
   as the pstor bucket is, then `mdata_at`, ahead of v13's `last_seen` tail. **This is the first
   version that replaces a tail field instead of appending one** — v12's `u32 len + blob` becomes
   `u16 count + entries + u64`, so the load is an explicit `version >= 14 ? map : blob` branch,
@@ -405,7 +405,9 @@ the owning mod writes `m_data`:
 - **`WORLD_MDATA` has the same rotation flaw on the host** (`xrr_world_mdata.cpp:151-165`:
   one key per 5 s, `xrr_world_mdata_touch` as the per-mod bypass). The C++ encoder of §4.2 is
   its natural second user and the same sweep would close its window; it is host→peer world
-  state on its own message and gets its own change after this one is verified.
+  state on its own message and gets its own change after this one is verified. Tracked with
+  the item-rider poll's Lua cost in
+  [#68](https://github.com/Riabkov/xray-monolith-xrRazom/issues/68).
 - **Sidecar rewrite after a post-save delta** (§3.3) — stays dropped.
 - **Per-frame spreading of the sweep** (§4.1) — only if G3 asks for it.
 - **Manifest v3 growth** — this design removes the per-key-window reason to hold the manifest
