@@ -167,7 +167,11 @@ and logs once a minute: `sweep: 12 runs, max 84us, avg 41us (slowest key '…' 3
 first minute's line is unconditional (one per session, so the number exists even when nobody
 set the flag); later ones need `dump_timing`. A send line names what went out
 (`sweep(tick): 2 keys, 0 deleted (3813 B): skills_levels experience_framework_savedata`,
-deletes with a `-`), so a key that re-sends every tick is identifiable from the log alone.
+deletes with a `-`), so a key that re-sends every tick is identifiable from the log alone —
+but since `skills_levels` moves on every step, a tick's plain updates log only under
+`dump_sends`; boundary sweeps and deletes always log. The host mirrors that: its
+`stored N keys` line fires only on a delete or a change in how many keys it holds, and the
+over-cap error is once per key until it shrinks.
 
 Cost bound: one traversal of every manifest key's live table every 5 s, zero Lua allocation,
 zero C++ allocation after warm-up. The absolute number is unmeasured (§2); the bar is 1 ms

@@ -345,7 +345,11 @@ void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
 
     const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PSTOR_VALUE_MAX,
                              XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
-    xrr_pstor_store_delta_entries(rd, pd->pstor, caps, pd->nickname.c_str(), "PeerPstor");
+    const XrrPstorStoreStats st =
+        xrr_pstor_store_delta_entries(rd, pd->pstor, caps, pd->nickname.c_str(), "PeerPstor");
+    if (st.stored || st.erased)
+        Msg("[xrRazom][PeerPstor] %s: stored %u keys, %u deleted (%u held)",
+            pd->nickname.c_str(), st.stored, st.erased, static_cast<u32>(pd->pstor.size()));
 }
 
 // ── Peer side: own-bucket overlay for task-id keys (§6) ──────────────────────
@@ -445,11 +449,11 @@ void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8
     count = 0;
 }
 
-void xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
-                                   const XrrPstorCaps& caps, pcstr who, pcstr tag)
+XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
+                                                 const XrrPstorCaps& caps, pcstr who, pcstr tag)
 {
+    XrrPstorStoreStats st;
     const u16 count = rd.r_u16();
-    u16 stored = 0, erased = 0;
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
         XrrStrView key = rd.r_str();
@@ -458,17 +462,17 @@ void xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
         {
             Msg("![xrRazom][%s] %s: malformed entry (key=%u len=%u) — chunk dropped",
                 tag, who, key.len, len);
-            return;
+            return st;
         }
         xr_string k(key.ptr, key.len);
         if (len == 0)
         {
-            erased += map.erase(k) ? 1 : 0;
+            st.erased += map.erase(k) ? 1 : 0;
             continue;
         }
         xr_vector<u8> value(len);
         rd.r_raw(value.data(), len);
-        if (!rd.good()) return;
+        if (!rd.good()) return st;
 
         if (!map.count(k) && map.size() >= caps.count_max)
         {
@@ -484,11 +488,9 @@ void xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
             continue;
         }
         map[std::move(k)] = std::move(value);
-        ++stored;
+        ++st.stored;
     }
-    if (stored || erased)
-        Msg("[xrRazom][%s] %s: stored %u keys, %u deleted (%u held)",
-            tag, who, stored, erased, static_cast<u32>(map.size()));
+    return st;
 }
 
 void xrr_peer_pstor_tick(XrrNetManager* mgr, lua_State* L)

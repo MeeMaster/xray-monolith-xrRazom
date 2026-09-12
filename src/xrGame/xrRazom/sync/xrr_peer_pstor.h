@@ -72,6 +72,12 @@ void xrr_peer_pstor_reset();
 void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8 sub);
 
 // Host: read a [key, len, bytes] entry run out of rd into map under caps, len 0
-// meaning delete. `who` names the peer and `tag` the channel, for the log line.
-void xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
-                                   const XrrPstorCaps& caps, pcstr who, pcstr tag);
+// meaning delete. `who` names the peer and `tag` the channel, for the error
+// lines; the caller decides whether a successful store is worth a line.
+struct XrrPstorStoreStats
+{
+    u16 stored{ 0 };
+    u16 erased{ 0 };
+};
+XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
+                                                 const XrrPstorCaps& caps, pcstr who, pcstr tag);

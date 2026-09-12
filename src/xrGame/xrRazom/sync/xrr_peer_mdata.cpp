@@ -13,6 +13,7 @@
 #include "xr_time.h"
 #include <algorithm>
 #include <cstring>
+#include <set>
 
 namespace
 {
@@ -40,20 +41,25 @@ XrrWriter s_scratch;   // one key's encode
 XrrWriter s_delta;     // the outgoing entry run
 
 u32       s_next_ms = 0;
-bool      s_timing  = false;
+bool      s_timing  = false;   // xrr_peer_mdata.dump_timing
+bool      s_sends   = false;   // xrr_peer_mdata.dump_sends
 bool      s_timing_reported = false;
+std::set<xr_string> s_over_cap;   // keys already reported over cap, until they shrink
 u32       s_timing_next_ms = 0;
 u32       s_runs = 0, s_total_us = 0, s_max_us = 0, s_key_max_us = 0;
 xr_string s_key_max_name;
 
-bool dump_timing(lua_State* L)
+// Both debug flags off the script table, one read per sweep.
+void read_flags(lua_State* L)
 {
+    s_timing = s_sends = false;
     lua_getglobal(L, "xrr_peer_mdata");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
     lua_getfield(L, -1, "dump_timing");
-    const bool on = lua_toboolean(L, -1) != 0;
-    lua_pop(L, 2);
-    return on;
+    s_timing = lua_toboolean(L, -1) != 0;
+    lua_getfield(L, -2, "dump_sends");
+    s_sends = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 3);
 }
 
 // Push the live m_data table. Its identity is replaced by a load, so it is
@@ -150,7 +156,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
     }
     const int m_idx = lua_gettop(L);
 
-    s_timing = dump_timing(L);
+    read_flags(L);
 
     u32 total = 0;
     for (const auto& kv : s_cache) total += static_cast<u32>(kv.second.size());
@@ -193,10 +199,12 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
             || total - prev + len > XRR_PEER_PSTOR_TOTAL_MAX
             || (it == s_cache.end() && s_cache.size() >= XRR_PEER_PSTOR_COUNT_MAX))
         {
-            Msg("![xrRazom][PeerMData] key '%s' over cap (%u B) — not reported, "
-                "the host keeps its last copy", key.c_str(), len);
+            if (s_over_cap.insert(key).second)
+                Msg("![xrRazom][PeerMData] key '%s' over cap (%u B) — not reported until it "
+                    "shrinks, the host keeps its last copy", key.c_str(), len);
             continue;
         }
+        s_over_cap.erase(key);
 
         total = total - prev + len;
         s_cache[key].assign(s_scratch.buf.begin(), s_scratch.buf.end());
@@ -219,9 +227,12 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
 
     xrr_pstor_send_delta_chunk(mgr, s_delta, count, XRR_PSTOR_MDATA);
 
-    // A boundary logs even when nothing moved: a silent boundary is otherwise
-    // indistinguishable from one that never ran.
-    if (changed || deleted || std::strcmp(reason, "tick") != 0)
+    // A boundary logs even when nothing moved (a silent boundary is otherwise
+    // indistinguishable from one that never ran) and a delete always does; a
+    // tick's plain updates recur every 5 s while the player moves, so those
+    // are behind dump_sends.
+    const bool boundary = std::strcmp(reason, "tick") != 0;
+    if (boundary || deleted || (s_sends && changed))
         Msg("[xrRazom][PeerMData] sweep(%s): %u keys, %u deleted (%u B):%s",
             reason, changed, deleted, bytes, names.c_str());
 }
@@ -238,6 +249,7 @@ void disarm()
     s_timing_reported = false;
     s_runs = s_total_us = s_max_us = s_key_max_us = 0;
     s_key_max_name.clear();
+    s_over_cap.clear();
     pstor_mdata_reset_ctime();
 }
 
@@ -478,7 +490,15 @@ void xrr_peer_mdata_handle(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnectio
 
     const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_MDATA_VALUE_MAX,
                              XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
-    xrr_pstor_store_delta_entries(rd, pd->mdata, caps, pd->nickname.c_str(), "PeerMData");
+    const size_t held_before = pd->mdata.size();
+    const XrrPstorStoreStats st =
+        xrr_pstor_store_delta_entries(rd, pd->mdata, caps, pd->nickname.c_str(), "PeerMData");
+    // Plain updates recur every 5 s while the peer moves and say nothing the
+    // peer's own send line does not; a delete or a change in what is held is
+    // the shape of the bucket changing, and that stays visible.
+    if (st.erased || pd->mdata.size() != held_before)
+        Msg("[xrRazom][PeerMData] %s: stored %u keys, %u deleted (%u held)",
+            pd->nickname.c_str(), st.stored, st.erased, static_cast<u32>(pd->mdata.size()));
 
     // 0 means no alife is up, which is exactly when a departing peer's
     // level-change delta can land — it must not overwrite a real stamp with

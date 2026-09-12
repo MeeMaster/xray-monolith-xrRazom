@@ -78,9 +78,15 @@ function register(key, subs)
 	sub_filter[key] = subs
 end
 
--- Log per-sweep timing once a minute, whether or not anything is sent.
+-- Log per-sweep timing once a minute, whether or not anything is sent. The
+-- first minute's line comes regardless.
 --   run_string xrr_peer_mdata.dump_timing = true
 dump_timing = false
+
+-- Log every tick send with the keys it carried. Off, only boundaries and
+-- deletes log — a key like skills_levels changes on every step.
+--   run_string xrr_peer_mdata.dump_sends = true
+dump_sends = false
 
 -- Store stamp, written by the host at blob assembly and read back at apply.
 -- Deliberately not a manifest key, so the overlay loop can never leak it into
