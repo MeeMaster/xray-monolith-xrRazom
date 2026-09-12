@@ -510,7 +510,12 @@ brief forbids. So Stage 2 is in scope:
   classified PER_PLAYER, seeded from `PEER_PERSISTENCE.md`'s PER_PLAYER rows + the named keys of
   the MIXED rows (top-level granularity suffices for every row in the sweep). Adding a mod =
   one manifest line. This is data-driven classification, not a per-mod patch: the mechanism
-  (surrogate fire + blob + restore) is written once.
+  (surrogate fire + blob + restore) is written once. `sub_filter` narrows a key whose table
+  mixes both classes — Experience Framework packs the player's XP, skills, traits, XP tasks and
+  potion buff into the same key as every NPC's level — so only the named sub-keys travel and
+  `apply` merges them into the live key instead of replacing it, leaving the half the peer
+  rebuilds locally intact. A mixed key is declared by `register(key, subs)` from that mod's own
+  `xrr_patch_*` file, keeping its sub-list with the rest of its handling.
 
 **Boundary (must not violate):** keys absent from the manifest keep today's behaviour — empty
 every session — which is *correct* for the 29 WORLD mods; the surrogate must never persist a
@@ -735,6 +740,15 @@ by magazine item id), and `zoomed_out_scope_draw_saved_magnifications` (keyed by
 nested `tabs[i].__ids`.
 
 ## 7c. Reliable m_data sync — the fire-free periodic
+
+> **Superseded by `docs/plans/xrr_peer_mdata_sweep.md` (2026-09-12).** The key rotation
+> this section designed — one manifest key re-encoded per 5 s tick, a change re-shipping
+> the whole blob — gave each key a staleness of `manifest_count × 5 s`, which is what lost
+> a spent skill point across a host save/reload. It is replaced by a full sweep of every
+> manifest key per tick, encoded in C++ off the live table and shipped as per-key deltas
+> under the same `PEER_PSTOR` sub `0x02`. The rest of §7 stands: §7, §7b, §7d and §7e —
+> the manifest, the boundary fires, the world-create apply and the gear-bundle ride — are
+> untouched. Read this section for the history of the trade, not for the mechanism.
 
 **Status: IMPLEMENTED 2026-08-14 — uncommitted, G9–G12 pending in-game.**
 Designed and reworked the same day on user direction; the as-built deviation is recorded

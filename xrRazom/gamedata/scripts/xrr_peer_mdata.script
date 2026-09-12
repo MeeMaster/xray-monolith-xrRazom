@@ -2,12 +2,13 @@
   xrRazom — the peer m_data surrogate.
 
   A peer never saves, so vanilla never fires the `save_state` / `load_state`
-  registry for it. collect() and apply() fire that registry outside the save
-  path — harvest at clean leave / transition, apply at the next join ahead of
-  the actor's gear (which raises item_to_slot as it spawns) — and
-  live_key() reads m_data directly between those boundaries, one key per tick.
+  registry for it. prime() and apply() fire that registry outside the save path
+  — prime at each boundary (join, transition, clean leave), apply at the next
+  join ahead of the actor's gear (which raises item_to_slot as it spawns).
+  Between boundaries the engine sweeps every manifest key straight off the live
+  m_data (sync/xrr_peer_mdata.cpp), so nothing here is on the periodic path.
   Both fires run against the REAL m_data, since mods read `get_state()` rather
-  than the callback argument; the manifest is what bounds the blob.
+  than the callback argument; the manifest is what bounds what travels.
 ]]
 
 -- Top-level m_data keys that belong to the peer alone; a key absent here stays
@@ -56,16 +57,34 @@ manifest = {
 	"perk_based_artefacts_cooldowns",
 }
 
--- Log the collected key list at every harvest.
---   run_string xrr_peer_mdata.dump_keys = true
-dump_keys = false
+-- Manifest keys whose table mixes peer-owned with host-owned or transient state:
+-- key → the sub-keys that travel. apply() merges those into the live table
+-- instead of replacing it, so the peer's own half of the key survives. A key
+-- absent from here travels whole. Filled through register(), not by hand.
+sub_filter = {}
 
--- Log the slowest key of each rotation, per-key encode µs.
+-- Declare a key from a mod's own xrr_patch_* file, so a mixed key's sub-list
+-- lives with the rest of that mod's handling. Call it from on_game_start: the
+-- engine reads the manifest later still, when the sweep arms at session start.
+-- `subs` nil means the key travels whole.
+function register(key, subs)
+	for _, k in ipairs(manifest) do
+		if k == key then
+			if subs then sub_filter[key] = subs end
+			return
+		end
+	end
+	manifest[#manifest + 1] = key
+	sub_filter[key] = subs
+end
+
+-- Log per-sweep timing once a minute, whether or not anything is sent.
 --   run_string xrr_peer_mdata.dump_timing = true
 dump_timing = false
 
--- Capture stamp, written at blob assembly and read back at apply. Deliberately
--- not a manifest key, so the overlay loop can never leak it into m_data.
+-- Store stamp, written by the host at blob assembly and read back at apply.
+-- Deliberately not a manifest key, so the overlay loop can never leak it into
+-- m_data.
 local META_KEY = "__xrr_meta"
 
 -- The PSTOR codec's table recursion limit for this channel; the engine side
@@ -122,62 +141,19 @@ local function decode_value(v, depth)
 	return out
 end
 
--- Fire every registered save_state callback, then return a table holding only
--- the manifest keys. No Lua caller: the engine harvests and ships the result.
-function xrr_peer_mdata_collect(reason)
-	local m = alife_storage_manager.get_state()
-	SendScriptCallback("save_state", m)
-
-	local out, names = {}, {}
-	for _, key in ipairs(manifest) do
-		local v = m[key]
-		if v ~= nil then
-			out[key] = encode_value(v, MAX_DEPTH)
-			names[#names + 1] = key
-		end
-	end
-	out[META_KEY] = xrr_peer_mdata_stamp(reason)
-	names[#names + 1] = META_KEY
-
-	if dump_keys then
-		printf("[xrRazom][PeerMData] collected: %s", table.concat(names, ", "))
-	end
-	return out
-end
-
--- The manifest as a flat array. No Lua caller: the engine reads it once when
--- the rotation arms.
+-- The manifest and its sub-key filter, together. No Lua caller: the engine
+-- reads both once when the sweep arms, and reading them from one call is what
+-- stops the two drifting a session apart.
 function xrr_peer_mdata_manifest()
-	return manifest
+	return manifest, sub_filter
 end
 
--- One manifest key's current value, encoded as collect() would, read from live
--- m_data with no save_state fire — so it only tracks a mod that aliases its
--- live table into m_data (haru_skills does); one that rebuilds it inside
--- save_state stays frozen at the last fire. No Lua caller.
-function xrr_peer_mdata_live_key(key)
-	local v = alife_storage_manager.get_state()[key]
-	if v == nil then
-		return nil
-	end
-	return encode_value(v, MAX_DEPTH)
-end
-
--- One save_state fire per world entry, establishing the aliasing live_key()
--- depends on. Needs a live world. No Lua caller.
+-- One save_state fire, at each boundary. It is the only thing that refreshes a
+-- key its mod rebuilds inside save_state, and it aliases every other mod's live
+-- table into m_data, which is what the engine sweep then reads. Needs a live
+-- world. No Lua caller.
 function xrr_peer_mdata_prime()
 	SendScriptCallback("save_state", alife_storage_manager.get_state())
-end
-
--- ⚠ game.get_game_time() dereferences a missing level, and the session-end
--- harvest can fire between worlds — hence the level.present() gate; apply()
--- treats a missing stamp as "no age known".
-function xrr_peer_mdata_stamp(reason)
-	local stamp = { reason = reason or "?" }
-	if level.present() then
-		stamp.at = utils_data.CTime_to_table(game.get_game_time())
-	end
-	return stamp
 end
 
 -- Overlay the restored manifest keys onto the live m_data, then fire every
@@ -188,19 +164,35 @@ function xrr_peer_mdata_apply(surrogate)
 	local m = alife_storage_manager.get_state()
 
 	local meta = surrogate[META_KEY]
-	if meta and meta.at then
-		local age = game.get_game_time():diffSec(utils_data.CTime_from_table(meta.at))
-		printf("[xrRazom][PeerMData] blob captured '%s', game-age %ss",
-			tostring(meta.reason), tostring(math.floor(age)))
-	end
-
 	local n = 0
 	for _, key in ipairs(manifest) do
 		local v = surrogate[key]
 		if v ~= nil then
-			m[key] = decode_value(v, MAX_DEPTH)
+			local subs = sub_filter[key]
+			if subs then
+				-- Merge, never replace: the rest of a filtered key is the half the
+				-- peer rebuilds locally (EF's nls_storage fills from its own NPC
+				-- registrations), and an assignment here would drop it.
+				local live = m[key]
+				if type(live) ~= "table" then
+					live = {}
+					m[key] = live
+				end
+				for _, sub in ipairs(subs) do
+					if v[sub] ~= nil then
+						live[sub] = decode_value(v[sub], MAX_DEPTH - 1)
+					end
+				end
+			else
+				m[key] = decode_value(v, MAX_DEPTH)
+			end
 			n = n + 1
 		end
+	end
+	if meta and meta.at then
+		local age = game.get_game_time():diffSec(utils_data.CTime_from_table(meta.at))
+		printf("[xrRazom][PeerMData] blob assembled from %s keys, newest stored game-age %ss",
+			tostring(n), tostring(math.floor(age)))
 	end
 	-- The gear's per-item riders were written into m_data just before this
 	-- (XrrPendingRestore::inject_at_world_create); every declared key gets a
@@ -210,12 +202,9 @@ function xrr_peer_mdata_apply(surrogate)
 	return n
 end
 
-_G.xrr_peer_mdata_collect  = xrr_peer_mdata_collect
 _G.xrr_peer_mdata_apply    = xrr_peer_mdata_apply
 _G.xrr_peer_mdata_manifest = xrr_peer_mdata_manifest
-_G.xrr_peer_mdata_live_key = xrr_peer_mdata_live_key
 _G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
-_G.xrr_peer_mdata_stamp    = xrr_peer_mdata_stamp
 
 -- Shared with xrr_world_mdata, which must encode identically.
 _G.xrr_mdata_encode = encode_value

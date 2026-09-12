@@ -519,19 +519,29 @@ keeps every NPC's level under an `nls_storage` sub-table.
 - **Phase 2 fixes it with no mod patch:** on the peer the draftsman is its own
   actor, id 0; the mirror's death flips `alive()`, the poll fires, and XP,
   levels and skill points land in the peer's own table. Bonuses need no sync.
-- **Persistence — separate work, the manifest sub-key filter.** Its state
-  lives in the `experience_framework_savedata` m_data key. Peers never save, so
-  the key must join the `xrr_peer_mdata` manifest (today only the Skill
-  System's `skills_levels`). The key cannot be carried whole: it also holds
-  `nls_storage` (host-authored, every NPC, easily past the 64 KB blob cap) and
-  `enemy_last_hits` (transient). The manifest needs a per-key sub-key filter —
-  keep `XP` and `skills_savedata`, drop the rest. General mechanism: any mod
-  that packs world and player state under one key has the same shape.
-- **NPC levels on the peer — known gap, accept for now.** `nls_storage` is
-  host state, so the peer's copy stays empty: incoming NPC damage is not
-  level-scaled on the peer, the level-difference XP multiplier falls back to
-  the flat rank multiplier, and the target bar shows no level. A fix is
-  host→peer per-NPC state, the per-entity m_data class, not a new message.
+- **Persistence — done, via a manifest sub-key filter.** Its state lives in the
+  `experience_framework_savedata` m_data key, which six of its scripts write.
+  Peers never save, so the key had to join the `xrr_peer_mdata` manifest, but it
+  cannot be carried whole: it also holds `nls_storage` (host-authored, every
+  NPC's level, by far the largest part) and `enemy_last_hits` (kill-credit
+  bookkeeping that expires in seconds). The mechanism is `sub_filter` +
+  `register()` in `xrr_peer_mdata.script`, where `apply` merges the named
+  sub-keys into the live key instead of replacing it so the peer's locally
+  rebuilt `nls_storage` survives; the mod's own list — `XP`, `skills_savedata`,
+  `traits_savedata`, `tasks_manager`, `potion_xp_buff` — is declared by
+  `xrr_patch_experience_framework.script`. General mechanism: any mod that packs
+  world and player state under one key registers a sub-list from its own patch.
+- **NPC levels on the peer — known gap, accept for now.** The peer's copy does
+  not stay empty: `npc_on_net_spawn` registers every mirror it sees, and
+  `GetBaseNPCLevel()` is a `math.random` over the level's configured band (plus
+  prestige), so both machines hold a level for the same NPC and they disagree.
+  The peer's per-kill XP multiplier (`GetDifferenceEXPMultiplier`, ±0.2 per 5
+  levels) is computed against its own roll, its target bar shows that level, and
+  with the mod's damage system enabled incoming damage scales by it too. Base XP
+  is unaffected — an unknown victim only drops the multiplier. A fix is host→peer
+  per-NPC state, the per-entity m_data class, not a new message; carrying
+  `nls_storage` in the peer blob would preserve the divergence instead of fixing
+  it, which is why `sub_filter` leaves it behind.
 
 ### Gaps found in passing (host side, independent of this seam)
 

@@ -114,7 +114,131 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
     }
 }
 
+// ── Writer: the m_data variant (CTime-aware) ─────────────────────────────────
+
+static const char MDATA_CTIME_TAG[] = "__xrr_ctime";
+
+// The CTime class metatable, by identity. A pointer rather than a registry
+// ref: the script VM is rebuilt per game start, and releasing a ref into a
+// state that is not the one that minted it would free someone else's slot. A
+// stale pointer can only miscompare, and every arm re-reads it.
+static const void* s_ctime_mt = nullptr;
+
+void pstor_mdata_arm_ctime(lua_State* L)
+{
+    s_ctime_mt = nullptr;
+    if (!L) return;
+
+    lua_getglobal(L, "game");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    lua_getfield(L, -1, "CTime");
+    lua_remove(L, -2);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
+    if (!xrr_lua_pcall(L, 0, 1, "PStor: game.CTime")) return;
+    if (lua_getmetatable(L, -1))
+    {
+        s_ctime_mt = lua_topointer(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+}
+
+void pstor_mdata_reset_ctime()
+{
+    s_ctime_mt = nullptr;
+}
+
+static bool value_is_ctime(lua_State* L, int idx)
+{
+    if (!s_ctime_mt) return false;
+    if (!lua_getmetatable(L, idx)) return false;
+    const bool eq = lua_topointer(L, -1) == s_ctime_mt;
+    lua_pop(L, 1);
+    return eq;
+}
+
+// Lua does the component split: CTime's seven fields are reachable through
+// ct:get() alone, and the codec has no luabind cast to reach it from here.
+static void write_ctime_tag(XrrWriter& w, lua_State* L, int idx, int depth_left)
+{
+    lua_getglobal(L, "utils_data");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); w.w_u8(PSTOR_NIL); return; }
+    lua_getfield(L, -1, "CTime_to_table");
+    lua_remove(L, -2);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); w.w_u8(PSTOR_NIL); return; }
+    lua_pushvalue(L, idx);
+    if (!xrr_lua_pcall(L, 1, 1, "PStor: CTime_to_table")) { w.w_u8(PSTOR_NIL); return; }
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); w.w_u8(PSTOR_NIL); return; }
+
+    w.w_u8(PSTOR_TABLE);
+    w.w_u16(1);
+    w.w_u8(PSTOR_STRING);
+    pstor_write_lua_str(w, MDATA_CTIME_TAG, sizeof(MDATA_CTIME_TAG) - 1);
+    pstor_write_value(w, L, -1, depth_left - 1);
+    lua_pop(L, 1);
+}
+
+void pstor_write_mdata_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
+{
+    if (idx < 0) idx = lua_gettop(L) + 1 + idx;
+
+    if (lua_type(L, idx) == LUA_TUSERDATA)
+    {
+        if (depth_left <= 0 || !value_is_ctime(L, idx)) w.w_u8(PSTOR_NIL);
+        else                                            write_ctime_tag(w, L, idx, depth_left);
+        return;
+    }
+    if (lua_type(L, idx) != LUA_TTABLE || depth_left <= 0)
+    {
+        pstor_write_value(w, L, idx, depth_left);
+        return;
+    }
+
+    w.w_u8(PSTOR_TABLE);
+    const size_t count_offset = w.buf.size();
+    w.w_u16(0);
+
+    u16 count = 0;
+    lua_pushnil(L);
+    while (lua_next(L, idx) != 0)
+    {
+        const int kt = lua_type(L, -2);
+        const int vt = lua_type(L, -1);
+        // The userdata drop sits in this loop, not in the value switch, so a
+        // CTime has to be let through HERE as well to reach the tag writer.
+        if ((kt == LUA_TSTRING || kt == LUA_TNUMBER) &&
+            vt != LUA_TFUNCTION && vt != LUA_TTHREAD &&
+            (vt != LUA_TUSERDATA || value_is_ctime(L, lua_gettop(L))))
+        {
+            pstor_write_value(w, L, -2, depth_left);
+            pstor_write_mdata_value(w, L, -1, depth_left - 1);
+            ++count;
+        }
+        lua_pop(L, 1);
+    }
+    pstor_patch_u16(w.buf, count_offset, count);
+}
+
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
+
+bool pstor_skip_value(XrrReader& rd)
+{
+    switch (rd.r_u8())
+    {
+    case PSTOR_NIL:    return rd.good();
+    case PSTOR_BOOL:   rd.r_u8();  return rd.good();
+    case PSTOR_NUMBER: rd.r_u64(); return rd.good();
+    case PSTOR_STRING: rd.r_str(); return rd.good();
+    case PSTOR_TABLE:
+    {
+        const u16 n = rd.r_u16();
+        for (u16 i = 0; i < n && rd.good(); ++i)
+            if (!pstor_skip_value(rd) || !pstor_skip_value(rd)) return false;
+        return rd.good();
+    }
+    default: return false;
+    }
+}
 
 bool pstor_apply_actor_var(lua_State* L, const char* key, size_t klen, XrrReader& rd)
 {

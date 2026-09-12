@@ -316,6 +316,9 @@
     <ClCompile Include="sync\xrr_peer_pstor.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_peer_mdata.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_pstor_essentials.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -518,6 +521,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_peer_pstor.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_peer_mdata.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_pstor_essentials.h">

@@ -7,7 +7,7 @@
 #include "../sync/xrr_item_se_data.h"     // xrr_read_item_se_data (riders at world-create)
 #include "../core/xrr_buf.h"              // XrrReader
 #include "../sync/xrr_mirror_map.h"       // xrr_adopt_host_id (shared ID space)
-#include "../sync/xrr_peer_pstor.h"       // xrr_peer_mdata_apply
+#include "../sync/xrr_peer_mdata.h"       // xrr_peer_mdata_apply
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"

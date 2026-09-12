@@ -15,6 +15,7 @@
 #include "../sync/xrr_join_sync.h"      // XrrJoinSync::difficulty (the re-push)
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_peer_mdata.h"   // XRR_PEER_MDATA_BLOB_MAX (the WORLD_CREATE block)
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
@@ -542,7 +543,7 @@ static void handle_world_create(XrrReader& rd)
     // so the bundle is skipped as a whole; the world still builds.
     {
         const u32 mdata_len = rd.r_u32();
-        if (!rd.ok || mdata_len > XRR_PEER_PSTOR_TOTAL_MAX || mdata_len > rd.remaining())
+        if (!rd.ok || mdata_len > XRR_PEER_MDATA_BLOB_MAX || mdata_len > rd.remaining())
         {
             rd.ok = false;
             Msg("![xrRazom][PeerMData] WORLD_CREATE m_data block malformed (len %u) — bundle skipped",

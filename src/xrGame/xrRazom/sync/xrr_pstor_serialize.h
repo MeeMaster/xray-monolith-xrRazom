@@ -22,6 +22,17 @@ bool pstor_strip_key(const char* k, size_t n);
 // depth_left prevents runaway on pathological tables.
 void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left = 3);
 
+// The m_data variant: identical, except a CTime userdata writes as the tagged
+// table { __xrr_ctime = { Y, M, D, h, m, s, ms } } — the shape
+// utils_data.CTime_to_table produces and xrr_peer_mdata.script's decode_value
+// reads back. Every other userdata is dropped, as by pstor_write_value.
+// Recognising a CTime needs its class metatable, which only a live VM can
+// produce: arm it when the channel arms, forget it at reset. Unarmed, every
+// userdata is dropped.
+void pstor_write_mdata_value(XrrWriter& w, lua_State* L, int idx, int depth_left);
+void pstor_mdata_arm_ctime(lua_State* L);
+void pstor_mdata_reset_ctime();
+
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
 
 // Reads one typed value from the wire and pushes it onto the Lua stack.
@@ -29,6 +40,10 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left = 3);
 // / squad_id were rewritten through the avatar id table): a host id IS the local
 // id now, so the rewrite was the identity function.
 void pstor_read_value(XrrReader& rd, lua_State* L);
+
+// Advance rd past one serialized value without materialising it. False on a
+// malformed stream.
+bool pstor_skip_value(XrrReader& rd);
 
 // Reads one PSTOR value from rd and applies it as save_var(db.actor, key, v).
 // Returns true when actually applied; false (consuming the value) when
