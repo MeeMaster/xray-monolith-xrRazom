@@ -451,7 +451,7 @@ void CScriptGameObject::SetHealthEx(float hp)
 {
 	CEntity* obj = smart_cast<CEntity*>(&object());
 	if (!obj) return;
-	if (xrr_is_mirror_or_corpse(obj->ID())) return;  // xrRazom: see CScriptGameObject::SetHealth
+	if (xrr_script_health_write_refused(obj->ID())) return;  // xrRazom: see CScriptGameObject::SetHealth
 	clamp(hp, -0.01f, 1.0f);
 	obj->SetfHealth(hp);
 }

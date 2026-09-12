@@ -50,9 +50,17 @@ not mutate the victim's health" as far as `SetfHealth` goes; the invulnerable
 bullet and the raise site under *Files to change*; the "lags one hit behind, by
 design" acceptance item; and answer 3's rejection of a host-relayed result (the
 peer raises it, so `who` stays the local actor). Phase 2's before-hit raise stays
-at fire time in `xrr_on_mirror_hit`; only `eHit` waits for the echo. Still open:
-a hit a host-side script vetoes is echoed anyway — the veto is invisible from
-outside `Hit()` — so it shows a bar at unchanged health.
+at fire time in `xrr_on_mirror_hit`; only `eHit` waits for the echo. The echo is
+sent only for a hit the host's `Hit()` chain actually applied — health dropped, or
+(stalker) the hit memory's `last_hit_time` advanced, which is what survives armour
+absorbing the whole loss. A before-hit veto returns ahead of both, and a zeroed
+power reaches the binders at amount 0, so neither produces a bar. Two misses are
+accepted: a second stalker hit inside one tick whose loss armour absorbs (the
+stamp is `dwTimeGlobal`), and a `can_be_harmed = false` monster, whose health
+never moves — vanilla raises `eHit` for both, the peer sees no echo. The echo's
+`lost` is `conditions().GetHealthLost()`, the value `CEntity::Hit` hands
+`HitSignal`, read only behind the applied test since a refused hit leaves the
+previous hit's value in it.
 
 ## Revision 3 — phase 2, the before-hit functor
 
@@ -78,7 +86,12 @@ Three deliberate departures, each following from the host being the authority:
   functor on a dead victim — a peer's corpse shot is a ragdoll shove, relayed for
   physics only;
 - **power is the relayed value**, not the rank- and armour-scaled one vanilla
-  passes; that arithmetic is the host's, and its result is discarded here anyway.
+  passes; that arithmetic is the host's, and its result is discarded here anyway;
+- **no smart-cover gate**, where a stalker inside a smart cover has the animation
+  planner's `m_hit_callback` bound: vanilla skips the whole before-hit block for it
+  (`smart_cover_animation_planner.cpp:390-411` returns false after raising `eHit`
+  itself with `damage()`), while the peer cannot see the host NPC's cover state and
+  runs the functor anyway. An over-grant of before-hit procs, accepted.
 
 What the peer gains on GAMMA, by the classification above: GBO's impact FX, PBA's
 before-hit procs, haru's melee XP, the ammo tutorial, and Experience Framework's
@@ -188,18 +201,22 @@ The helper must:
 
 - **Stalker** (`smart_cast<CAI_Stalker*>` succeeds): pass `100.f * hit.damage()`.
   The vanilla path is `damage_factor * HDS.damage()` with `damage_factor == 100.f`.
-- **Monster** (otherwise): pass `hit.damage()` un-scaled. Vanilla monsters reach
-  `eHit` through `CEntity::Hit` → `CalcCondition` → `HitSignal(lost_health, …)`,
-  so their `amount` is a health *fraction* (0..1), not a ×100 figure.
+- **Monster** (otherwise): pass the `lost` field the echo carries. Vanilla monsters
+  reach `eHit` through `CEntity::Hit` → `CalcCondition` → `HitSignal(lost_health, …)`,
+  so their `amount` is the health *actually lost* (0..1), not a ×100 figure.
   `CalcCondition` itself **must not be called here** — it mutates the victim's
-  condition, and on a peer that health belongs to the host.
+  condition, and on a peer that health belongs to the host; the host computes
+  `lost` once and puts it on the wire instead.
 
 Both Lua binders early-return on `amount <= 0`, so the value has to be positive
 for a real hit; nothing downstream that we care about reads its magnitude — the
 class split is there to keep the estimate on vanilla's scale, not because a
 consumer needs it.
 
-`local_direction`: pass `hit.direction()` — what the stalker path passes.
+`local_direction` follows the same split: the world `hit.direction()` for a
+stalker (what `memory().hit().add` is given), and for a monster the direction
+inverted into the victim's frame, exactly as `CEntity::Hit` builds it before
+`HitSignal` (`Entity.cpp:114-117`).
 
 ### 2. `src/xrGame/xrRazom/core/xrr_engine_bridge.h`
 
@@ -378,13 +395,11 @@ is wanted.
   peer (local actor) and false on the host (the attacker there is the avatar),
   and `xr_bribe`'s state is `m_data.bribe`. Confirm in-game whether a peer's
   shot during a bribe leaves the two machines disagreeing.
-- A second asymmetry to check, not to fix here: the peer raises before the host
-  has run the before-hit chain on the relayed hit. That chain — including the
-  identity-swapped mod callbacks in `xrr_patch_common` — can veto the hit
-  (`return false`, no host raise) or zero its power (host raises with amount 0,
-  which every binder discards). The peer will already have raised with a
-  positive amount. Same class as phase 2; record any in-game case where it
-  matters and carry it into the phase 2 audit.
+- A second asymmetry, closed by revision 2's applied test: the host's before-hit
+  chain — including the identity-swapped mod callbacks in `xrr_patch_common` — can
+  veto the hit (`return false`, no host raise) or zero its power (host raises with
+  amount 0, which every binder discards). Neither reaches the peer now, because
+  neither moves health or the hit memory and so neither is echoed.
 
 ## Phase 2 audit — before-hit consumers across the GAMMA set
 

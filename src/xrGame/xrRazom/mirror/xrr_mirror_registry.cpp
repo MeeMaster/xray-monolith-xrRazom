@@ -309,6 +309,18 @@ bool xrr_is_mirror_or_corpse(u16 id)
     return mgr && mgr->mirrors().is_mirror_or_corpse(id);
 }
 
+bool xrr_script_health_write_refused(u16 id)
+{
+    if (!xrr_is_mirror_or_corpse(id)) return false;
+    static u32 s_last_ms = 0;
+    if (Device.dwTimeGlobal - s_last_ms >= 1000)
+    {
+        s_last_ms = Device.dwTimeGlobal;
+        Msg("[xrRazom] script health write on %u refused: its health is streamed from the owner", id);
+    }
+    return true;
+}
+
 void xrr_on_level_objects_removed()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())

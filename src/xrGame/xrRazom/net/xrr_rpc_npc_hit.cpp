@@ -17,6 +17,8 @@
 #include "CustomMonster.h"                  // invulnerable() / set_invulnerable_direct() on the host target
 #include "CustomZone.h"                     // anomaly-hit filter in xrr_relay_npc_hit_to_peer
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker — classify kill as stalker vs monster
+#include "memory_manager.h"                 // memory().hit() on the host's stalker target
+#include "hit_memory_manager.h"             // last_hit_time() — the "host applied it" witness
 #include "script_callback_ex.h"             // eHit raise on a peer-hit mirror
 #include "script_game_object.h"             // lua_game_object() arguments of that raise
 #include "script_hit.h"                     // CScriptHit — the before-hit functor's hit
@@ -105,6 +107,10 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     if (bypass_gate)
         mon_target->set_invulnerable_direct(false);
 
+    CAI_Stalker* stalker_target = smart_cast<CAI_Stalker*>(target);
+    const float hp_before       = target->GetfHealth();
+    const u32   hit_time_before = stalker_target ? stalker_target->memory().hit().last_hit_time() : 0u;
+
     target->Hit(&hit);
 
     if (bypass_gate && mon_target && target->g_Alive())
@@ -113,12 +119,28 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     // Vanilla's server broadcasts every applied hit back, and each client runs the
     // victim's Hit() on receipt (game_sv_base.cpp GAME_EVENT_ON_HIT →
     // CGameObject::OnEvent GE_HIT). This echo is that step for the shooter's
-    // mirror; a hit dropped above never gets one.
-    XrrWriter echo;
-    echo.w_u16(target_id);
-    echo.w_f32(target->GetfHealth());
-    wire.write(echo);
-    mgr->send_rpc_to(sender_netid, XrrMsgType::PEER_NPC_HIT_ECHO, echo.buf);
+    // mirror; a hit dropped above never gets one, and neither does one the host's
+    // own Hit() chain refused — a before-hit veto returns ahead of both the damage
+    // and the hit memory, and a zeroed power reaches the binders at amount 0,
+    // which they discard. Health alone cannot be the witness: a stalker's armour
+    // can absorb the whole loss while eHit still fires, hence the hit-memory stamp.
+    // Two misses accepted: a second stalker hit inside one tick (the stamp is
+    // dwTimeGlobal) and a can_be_harmed=false monster, whose health never moves.
+    const bool applied = target->GetfHealth() < hp_before ||
+        (stalker_target && stalker_target->memory().hit().last_hit_time() != hit_time_before);
+
+    if (applied)
+    {
+        // GetHealthLost is what this hit's ConditionHit computed — the amount
+        // vanilla's CEntity::Hit hands a monster's HitSignal. Read only behind
+        // `applied`: a refused hit leaves the previous hit's value in it.
+        XrrWriter echo;
+        echo.w_u16(target_id);
+        echo.w_f32(target->GetfHealth());
+        echo.w_f32(_max(target->conditions().GetHealthLost(), 0.f));
+        wire.write(echo);
+        mgr->send_rpc_to(sender_netid, XrrMsgType::PEER_NPC_HIT_ECHO, echo.buf);
+    }
 
     // Rank and rep credit is not measurable here: the ATTACK cascade inside Hit
     // and the later KILL cascade both land on the PROXY, the KILL one only on the
@@ -290,18 +312,21 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
 // The receiving half of the echo sent from xrr_handle_peer_npc_hit. The mirror
 // cannot run the vanilla Hit() a broadcast hit would — damage and the before-hit
 // chain are the host's — so it takes the health the host left and raises eHit the
-// way vanilla's two sites do: a stalker's hit memory with 100 × damage, a monster's
-// HitSignal with the bare damage and never for a boneless or killing hit.
+// way vanilla's two sites do: a stalker's hit memory with 100 × damage and the
+// world direction, a monster's HitSignal with the health it lost and the direction
+// in its own frame, never for a boneless or killing hit.
 //
 // Wire layout (host → the shooting peer, reliable):
 //   u16  target_id      — the NPC's id
 //   f32  health         — its health once the host applied the hit
+//   f32  lost           — health the hit took off (CEntity::Hit's lost_health)
 //   XrrHitWire          — the hit as the peer relayed it
 
 void xrr_handle_peer_npc_hit_echo(XrrReader& rd)
 {
     const u16 target_id   = rd.r_u16();
     const float health    = rd.r_f32();
+    const float lost      = rd.r_f32();
     const XrrHitWire wire = XrrHitWire::read(rd);
     if (!rd.good() || !g_pGameLevel) return;
 
@@ -321,11 +346,24 @@ void xrr_handle_peer_npc_hit_echo(XrrReader& rd)
     const bool stalker = smart_cast<CAI_Stalker*>(victim) != nullptr;
     if (!stalker && (wire.bone == BI_NONE || health <= 0.f)) return;
 
-    const float amount = stalker ? 100.f * wire.power : wire.power;
+    // A monster's eHit comes from CEntity::Hit, which passes the health the hit
+    // actually took off and the world direction inverted into the victim's frame
+    // (Entity.cpp:114-117); the stalker path passes the raw hit as it stands.
+    float amount = 100.f * wire.power;
+    Fvector dir  = wire.dir;
+    if (!stalker)
+    {
+        amount = lost;
+        Fmatrix inv;
+        inv.invert(victim->XFORM());
+        inv.transform_dir(dir, wire.dir);
+        dir.invert();
+    }
+
     victim->callback(GameObject::eHit)(
         victim->lua_game_object(),
         amount,
-        wire.dir,
+        dir,
         who->lua_game_object(),
         static_cast<s16>(wire.bone));
 }

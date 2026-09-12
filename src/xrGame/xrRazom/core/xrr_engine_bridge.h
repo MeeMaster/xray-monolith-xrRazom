@@ -28,6 +28,11 @@ bool xrr_is_player_dummy(u16 id);
 // question is "does xrRazom own this entity's contents", not "is it alive".
 bool xrr_is_mirror_or_corpse(u16 id);
 
+// xrr_is_mirror_or_corpse as the script health setters ask it (CScriptGameObject::
+// SetHealth / ChangeHealth / SetHealthEx): same answer, plus a rate-limited log
+// line — a refused write is otherwise indistinguishable from a mod that never ran.
+bool xrr_script_health_write_refused(u16 id);
+
 // True while an xrRazom-driven release of this id is still tearing down (this
 // frame or the last). An online release goes out as GE_DESTROY, which frees the
 // server entity immediately but destroys the CObject a frame later; vanilla's
