@@ -16,7 +16,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 101;  // 101: PEER_PSTOR sub 0x02 carries per-key m_data entries, not one whole blob
+static constexpr u8 XRR_PROTOCOL_VERSION = 101;  // 101: PEER_PSTOR sub 0x02 carries per-key m_data entries, not one whole blob; WORLD_CREATE's m_data block is followed by a u64 store time
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag

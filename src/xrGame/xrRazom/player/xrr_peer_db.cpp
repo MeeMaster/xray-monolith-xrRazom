@@ -450,6 +450,36 @@ void XrrPeerDb::save(pcstr save_name) const
     Msg("[xrRazom][PeerDb] Saved %u peers to '%s'", count, full_path);
 }
 
+// The pre-v14 blob was written under no per-key cap, so a record split out of
+// one can hold an entry the v14 loader refuses — and that refusal abandons the
+// rest of the file. Drop it here instead, once, at the migration.
+static void trim_migrated_mdata(XrrPstorByteMap& map, pcstr nickname)
+{
+    u32 kept = 0, surplus = 0;
+    for (auto it = map.begin(); it != map.end(); )
+    {
+        if (it->second.size() > XRR_PEER_MDATA_VALUE_MAX || it->first.size() > XRR_PEER_PSTOR_KEY_MAX)
+        {
+            Msg("! [xrRazom][PeerDb] peer '%s' migration dropped key '%s' (%u B value, %u B key — over cap)",
+                nickname, it->first.c_str(), static_cast<u32>(it->second.size()),
+                static_cast<u32>(it->first.size()));
+            it = map.erase(it);
+            continue;
+        }
+        if (kept == XRR_PEER_PSTOR_COUNT_MAX)
+        {
+            it = map.erase(it);
+            ++surplus;
+            continue;
+        }
+        ++kept;
+        ++it;
+    }
+    if (surplus)
+        Msg("! [xrRazom][PeerDb] peer '%s' migration dropped %u key(s) over the %u-entry cap",
+            nickname, surplus, XRR_PEER_PSTOR_COUNT_MAX);
+}
+
 void XrrPeerDb::load(pcstr save_name)
 {
     if (!save_name || !save_name[0]) return;
@@ -721,7 +751,9 @@ void XrrPeerDb::load(pcstr save_name)
                 if (mdata_len)
                 {
                     r->r(blob.data(), mdata_len);
-                    if (!xrr_peer_mdata_split_blob(blob, pd.mdata))
+                    if (xrr_peer_mdata_split_blob(blob, pd.mdata))
+                        trim_migrated_mdata(pd.mdata, pd.nickname.c_str());
+                    else
                     {
                         pd.mdata.clear();
                         Msg("! [xrRazom][PeerDb] '%s' pre-v14 mdata blob did not split — peer '%s' "

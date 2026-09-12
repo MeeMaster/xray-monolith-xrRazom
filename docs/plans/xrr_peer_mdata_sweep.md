@@ -222,9 +222,12 @@ are deleted. `decode_value` (`:108`) and the apply's decode are unchanged — th
 shape on the wire is what they read today.
 
 Sub-filtered keys (EF): the sweep writes a `PSTOR_TABLE` holding only the listed sub-keys,
-read by `lua_rawget` on the live value; none present → absent (delete), matching `encode_key`'s
-`nil` (`sub_filter` diff, `encode_key`). Values encode at `MDATA_VALUE_DEPTH` (7) as today,
-sub-values one less.
+read by `lua_rawget` on the live value. Values encode at `MDATA_VALUE_DEPTH` (7) as today,
+sub-values one less. **None of the subs present is not a delete** — a key's encode is
+three-way (`KeyEncode`): `nil` in `m_data` → delete, at least one sub present → encode,
+anything else → skipped, the cache entry untouched and nothing reported. The mod owning the
+key simply has not filled its half yet, and since the cache is seeded from the host's own blob
+(§4.5), reporting absence there would erase the host's stored copy of the key.
 
 Field order: the encoder writes in `lua_next` order, as today. A mod that rebuilds a table with
 equal content may emit one spurious delta for that key; under per-key sends that is ~100 B,
@@ -278,21 +281,24 @@ into both host paths. Two maps, one reader.
   is updated with the change. **v12/v13 files load**: the blob is split into the map
   (`split_mdata_blob`, `:584`, which stays in `sync/` because it needs the codec's
   `skip_pstor_value` — `player/xrr_peer_db.cpp` calls it, it does not absorb it) with its
-  `__xrr_meta` entry dropped and `mdata_at = 0`. `XRR_PEERS_VERSION_MIN` stays 9.
-- **`WORLD_CREATE`** (`xrr_net_send_level.cpp:170-178`): unchanged shape, `u32 len + blob`. The
-  host assembles the blob from the map by concatenation — `PSTOR_TABLE, u16 n, [PSTOR_STRING
-  key, value bytes]*` — which is `assemble_mdata_blob` (`:606`) moved host-side, plus the stamp
-  `__xrr_meta = { at = { Y = …, M = …, D = …, h = …, m = …, s = …, ms = … } }` (string keys, from
-  `xrTime(mdata_at).get`, `src/xrGame/xr_time.h:40`) when `mdata_at ≠ 0`. **An empty map
-  assembles to `len 0`**, not to a three-byte empty table: `xrr_peer_mdata_apply`'s
-  `blob.empty()` branch (`xrr_peer_pstor.cpp:1051`) is the first-session path and must keep
-  firing. The peer's `xrr_peer_mdata_apply` (`xrr_peer_mdata.script:187`) keeps its decode and
-  overlay as-is; its one edit is the stamp line (`:190-195`), which loses `reason` (there is no
-  assembly reason any more) and becomes `blob assembled from N keys, newest stored game-age Ns`.
-  Assembly is per join, not per tick, so its cost is irrelevant.
+  `__xrr_meta` entry dropped and `mdata_at = 0`. The old blob was written under no per-key cap,
+  so the migrated map is trimmed to the v14 loader's caps (`trim_migrated_mdata`, one log line
+  per dropped key): a record the next load would refuse takes the whole sidecar with it.
+  `XRR_PEERS_VERSION_MIN` stays 9.
+- **`WORLD_CREATE`** (`xrr_net_send_level.cpp:170-178`): `u32 len + blob`, then a `u64` store
+  time (`mdata_at`, 0 = unknown). The host assembles the blob from the map by concatenation —
+  `PSTOR_TABLE, u16 n, [PSTOR_STRING key, value bytes]*` — which is `assemble_mdata_blob`
+  (`:606`) moved host-side. **The store time travels beside the block, never as a key inside
+  it**: the blob is the peer's own `m_data`, and a host-authored entry among its keys had to be
+  hand-written in raw PSTOR bytes, filtered back out at every split, and read by Lua. **An empty
+  map assembles to `len 0`**, not to a three-byte empty table: `xrr_peer_mdata_apply`'s
+  `blob.empty()` branch is the first-session path and must keep firing. The peer's Lua
+  `xrr_peer_mdata_apply` keeps its decode and overlay as-is and knows nothing of the time; C++
+  logs the age (`xrr_game_time_now_ms()` − `at`) on the apply line. Assembly is per join, not
+  per tick, so its cost is irrelevant.
 
-Time base: `mdata_at` is host game time, and the peer's clock is synced to the host's, so the
-age computed peer-side is meaningful — the same premise the current stamp already rests on.
+Time base: `mdata_at` is host game time, and the peer's clock is synced to the host's (applied
+earlier in the same `WORLD_CREATE`), so the age computed peer-side is meaningful.
 
 ### 4.5 Boundaries and arming — unchanged discipline, one function
 
@@ -418,11 +424,11 @@ the owning mod writes `m_data`:
 
 | gate | run | pass |
 | --- | --- | --- |
-| G1 replay of §1 | peer earns XP, spends a point, waits > 5 s; host quicksaves, then reloads that save | peer restored with the point spent; apply line shows `newest stored game-age` ≤ ~10 s |
+| G1 replay of §1 | peer earns XP, spends a point, waits > 5 s; host quicksaves, then reloads that save | peer restored with the point spent; the apply line's `stored N s of game time ago` ≤ ~10 s |
 | G2 idle silence | peer stands still 3 min after a change | zero `sweep:` sends; a change then ships within one tick |
 | G3 sweep cost | `run_string xrr_peer_mdata.dump_timing = true`, 10 min play incl. idle | the once-a-minute timing line (§4.1) shows max / avg per-sweep µs while **no** sends occur; bar 1 ms, slowest key named |
 | G4 per-key wire | one `skills_levels` change | one send, < 300 B (not 4.5 KB); host `stored 1 keys` |
-| G5 blob → map round trip | host loads a pre-change save with a `.xrr_peers` v12/v13; saves; loads *that* save | `migrating to 14` line, peer restored with every key, apply line reports no age; the v14 file loads and restores the same keys, with an age |
+| G5 blob → map round trip | host loads a pre-change save with a `.xrr_peers` v12/v13; saves; loads *that* save | `migrating to 14` line, peer restored with every key (any over-cap key named by a `migration dropped` line), apply line reports no age; the v14 file loads and restores the same keys, with an age |
 | G6 boundaries | level transition; clean quit | boundary sweep lines on the peer, host stores, rejoin restores post-boundary state |
 | G7 sub-filter merge | EF key restored | `nls_storage` intact on the peer after apply (not replaced) |
 | G8 delete, armed | `run_string` a manifest key to `nil` mid-session | next sweep: host `1 deleted`; next join does not re-apply it |
@@ -488,15 +494,14 @@ host quicksave, peer clean quit. Zero errors on either machine.
 
 - **`XRR_PEER_MDATA_BLOB_MAX`** bounds the `WORLD_CREATE` m_data block instead of the bucket
   total: the bucket cap bounds the *sum of values*, and the assembled blob adds per-entry
-  framing (tag, length, key) plus the stamp on top, so a legitimately full bucket would have
-  tripped the reader and skipped the whole gear bundle (`xrr_rpc_join.cpp`, the block's
-  length check).
+  framing (tag, length, key) on top, so a legitimately full bucket would have tripped the
+  reader and skipped the whole gear bundle (`xrr_rpc_join.cpp`, the block's length check).
 - **`pstor_skip_value`** is promoted into the codec (`xrr_pstor_serialize.cpp`) — the split
   moved out of `xrr_peer_pstor.cpp` and both files need it.
-- **The CTime metatable is held by pointer identity** (`lua_topointer`), not by a registry
-  ref: the script VM is rebuilt per game start, and releasing a ref into a state other than
-  the one that minted it would free someone else's registry slot. A stale pointer can only
-  miscompare, and every arm re-reads it.
+- **A CTime is recognised by its luabind class**, `is_class_object` + `crep()->name() ==
+  "CTime"`, not by its metatable: luabind gives every C++-bound instance the same shared
+  metatable, so a metatable compare would pass any engine userdata. Nothing is armed, so
+  nothing is held across the per-game-start VM rebuild.
 - **A sweep with an empty manifest is refused, loudly.** Without that the orphan pass would
   read every host-held key as one to delete on the first boundary after a failed manifest
   read.

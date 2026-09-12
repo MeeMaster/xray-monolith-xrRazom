@@ -88,11 +88,6 @@ dump_timing = false
 --   run_string xrr_peer_mdata.dump_sends = true
 dump_sends = false
 
--- Store stamp, written by the host at blob assembly and read back at apply.
--- Deliberately not a manifest key, so the overlay loop can never leak it into
--- m_data.
-local META_KEY = "__xrr_meta"
-
 -- The PSTOR codec's table recursion limit for this channel; the engine side
 -- passes the same 8. Deeper sub-tables serialise as nil, so the walk stops too.
 local MAX_DEPTH = 8
@@ -169,7 +164,6 @@ end
 function xrr_peer_mdata_apply(surrogate)
 	local m = alife_storage_manager.get_state()
 
-	local meta = surrogate[META_KEY]
 	local n = 0
 	for _, key in ipairs(manifest) do
 		local v = surrogate[key]
@@ -194,11 +188,6 @@ function xrr_peer_mdata_apply(surrogate)
 			end
 			n = n + 1
 		end
-	end
-	if meta and meta.at then
-		local age = game.get_game_time():diffSec(utils_data.CTime_from_table(meta.at))
-		printf("[xrRazom][PeerMData] blob assembled from %s keys, newest stored game-age %ss",
-			tostring(n), tostring(math.floor(age)))
 	end
 	-- The gear's per-item riders were written into m_data just before this
 	-- (XrrPendingRestore::inject_at_world_create); every declared key gets a

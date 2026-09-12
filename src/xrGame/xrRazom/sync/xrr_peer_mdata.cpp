@@ -6,11 +6,10 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
-#include "../core/xrr_engine_bridge.h"   // xrr_game_time_now_ms (the store stamp)
+#include "../core/xrr_engine_bridge.h"   // xrr_game_time_now_ms (the store time)
 #include "../ai/xrr_ai_broadcast.h"      // XRR_BULK_CHUNK_BYTES
 #include "../player/xrr_player_manager.h"
 #include "../player/xrr_peer_data.h"
-#include "xr_time.h"
 #include <algorithm>
 #include <cstring>
 #include <set>
@@ -26,7 +25,10 @@ constexpr u32 TIMING_PERIOD_MS = 60000;
 // back. A sub-filtered key spends one more on the sub-table it builds.
 constexpr int MDATA_VALUE_DEPTH = 7;
 
-constexpr char MDATA_META_KEY[] = "__xrr_meta";
+// What one key's encode says about the host's copy. SKIPPED is not ABSENT: it
+// means the sweep learned nothing about the key, so the host keeps what it
+// holds — only a key that is truly nil in m_data is a delete.
+enum class KeyEncode { ENCODED, ABSENT, SKIPPED };
 
 bool s_applied = false;
 bool s_armed   = false;
@@ -76,9 +78,10 @@ bool push_mdata_state(lua_State* L)
     return true;
 }
 
-// A sub-filtered key travels as a table of only the listed sub-keys. None
-// present means the key holds nothing of the peer's, which the caller reads as
-// absent — the same nil the Lua encoder returned.
+// A sub-filtered key travels as a table of only the listed sub-keys. False
+// means none of them is there yet — the mod owning the key has not filled its
+// half — which says nothing about the host's copy and must never reach the
+// wire as a delete.
 bool encode_sub_filtered(lua_State* L, int vidx, const xr_vector<xr_string>& subs)
 {
     if (!lua_istable(L, vidx)) return false;
@@ -106,25 +109,25 @@ bool encode_sub_filtered(lua_State* L, int vidx, const xr_vector<xr_string>& sub
 }
 
 // One manifest key straight off the live table, into s_scratch. No save_state
-// fire on this path — false means the key is absent, which is a delete.
-bool encode_live_key(lua_State* L, int m_idx, const xr_string& key)
+// fire on this path.
+KeyEncode encode_live_key(lua_State* L, int m_idx, const xr_string& key)
 {
     s_scratch.buf.clear();
 
     lua_pushlstring(L, key.c_str(), key.size());
     lua_rawget(L, m_idx);
-    if (lua_isnil(L, -1)) { lua_pop(L, 1); return false; }
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return KeyEncode::ABSENT; }
 
-    bool live = true;
+    KeyEncode state = KeyEncode::ENCODED;
     auto sub = s_subs.find(key);
     if (sub == s_subs.end())
         pstor_write_mdata_value(s_scratch, L, -1, MDATA_VALUE_DEPTH);
-    else
-        live = encode_sub_filtered(L, lua_gettop(L), sub->second);
+    else if (!encode_sub_filtered(L, lua_gettop(L), sub->second))
+        state = KeyEncode::SKIPPED;
 
     lua_pop(L, 1);
-    if (!live) s_scratch.buf.clear();
-    return live;
+    if (state != KeyEncode::ENCODED) s_scratch.buf.clear();
+    return state;
 }
 
 void emit_entry(XrrNetManager* mgr, const xr_string& key, const u8* data, u32 len, u16& count)
@@ -172,12 +175,13 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
     {
         CTimerBase key_timer;
         key_timer.Start();
-        const bool live = encode_live_key(L, m_idx, key);
+        const KeyEncode state = encode_live_key(L, m_idx, key);
         const u32 key_us = u32(key_timer.GetElapsed_sec() * 1000000.f);
         if (key_us > s_key_max_us) { s_key_max_us = key_us; s_key_max_name = key; }
+        if (state == KeyEncode::SKIPPED) continue;
 
         auto it = s_cache.find(key);
-        if (!live)
+        if (state == KeyEncode::ABSENT)
         {
             if (it == s_cache.end()) continue;
             total -= static_cast<u32>(it->second.size());
@@ -250,7 +254,6 @@ void disarm()
     s_runs = s_total_us = s_max_us = s_key_max_us = 0;
     s_key_max_name.clear();
     s_over_cap.clear();
-    pstor_mdata_reset_ctime();
 }
 
 // manifest, sub_filter — both from the one call, so the two can never be read
@@ -323,7 +326,6 @@ void read_manifest(lua_State* L)
 void arm_channel(lua_State* L)
 {
     read_manifest(L);
-    pstor_mdata_arm_ctime(L);
     s_armed   = true;
     s_applied = false;
     s_next_ms = 0;
@@ -331,8 +333,9 @@ void arm_channel(lua_State* L)
         static_cast<u32>(s_keys.size()), static_cast<u32>(s_cache.size()));
 }
 
-// Decode the blob and hand it to the Lua overlay + load_state fire.
-bool apply_blob(lua_State* L, const xr_vector<u8>& blob)
+// Decode the blob and hand it to the Lua overlay + load_state fire. `at` is the
+// host game time of the newest store behind these bytes, 0 when unknown.
+bool apply_blob(lua_State* L, const xr_vector<u8>& blob, u64 at)
 {
     const u32 len = static_cast<u32>(blob.size());
     XrrReader rd(blob.data(), blob.size());
@@ -356,19 +359,16 @@ bool apply_blob(lua_State* L, const xr_vector<u8>& blob)
 
     const u32 keys = static_cast<u32>(lua_tonumber(L, -1));
     lua_pop(L, 1);
-    Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
-    return true;
-}
 
-void write_num_field(XrrWriter& w, const char* name, u32 v)
-{
-    w.w_u8(PSTOR_STRING);
-    pstor_write_lua_str(w, name, std::strlen(name));
-    w.w_u8(PSTOR_NUMBER);
-    const double d = double(v);
-    u64 bits;
-    std::memcpy(&bits, &d, 8);
-    w.w_u64(bits);
+    // Both clocks are the host's game time (the peer's is synced to it), so the
+    // difference is the age of what was restored.
+    const u64 now = xrr_game_time_now_ms();
+    if (at && now > at)
+        Msg("[xrRazom][PeerMData] load: applied %u keys (%u B), stored %u s of game time ago",
+            keys, len, static_cast<u32>((now - at) / 1000));
+    else
+        Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
+    return true;
 }
 
 } // namespace
@@ -439,7 +439,7 @@ void xrr_peer_mdata_on_level_change(XrrNetManager* mgr, lua_State* L)
     disarm();
 }
 
-bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
+bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, u64 at)
 {
     if (!L) return false;
     // No save_state prime ahead of the overlay: at world-create there is no
@@ -447,7 +447,7 @@ bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
     // (xrr_peer_mdata_fire_if_ready), after the overlay.
     if (blob.empty())
         Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
-    else if (!apply_blob(L, blob))
+    else if (!apply_blob(L, blob, at))
         return false;   // not applied, so never armed — the host keeps its copy
 
     // Seeded from the host's own key set, not from a re-encode of live state:
@@ -526,36 +526,16 @@ void xrr_peer_mdata_assemble(const PeerPlayerData& pd, XrrWriter& out)
         ++count;
     }
 
-    if (pd.mdata_at)
-    {
-        xrTime at(pd.mdata_at);
-        u32 y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0, ms = 0;
-        at.get(y, mo, d, h, mi, s, ms);
-
-        out.w_u8(PSTOR_STRING);
-        pstor_write_lua_str(out, MDATA_META_KEY, sizeof(MDATA_META_KEY) - 1);
-        out.w_u8(PSTOR_TABLE);
-        out.w_u16(1);
-        out.w_u8(PSTOR_STRING);
-        pstor_write_lua_str(out, "at", 2);
-        // utils_data.CTime_from_table's seven fields, by name.
-        out.w_u8(PSTOR_TABLE);
-        out.w_u16(7);
-        write_num_field(out, "Y",  y);
-        write_num_field(out, "M",  mo);
-        write_num_field(out, "D",  d);
-        write_num_field(out, "h",  h);
-        write_num_field(out, "m",  mi);
-        write_num_field(out, "s",  s);
-        write_num_field(out, "ms", ms);
-        ++count;
-    }
-
     pstor_patch_u16(out.buf, count_off, count);
 }
 
 bool xrr_peer_mdata_split_blob(const xr_vector<u8>& bytes, XrrPstorByteMap& out)
 {
+    // A v12/v13 sidecar's blob still carries the store stamp this channel used
+    // to write into it, and it is not one of the peer's keys. The name is
+    // reserved on both callers' paths, the live seed included.
+    constexpr pcstr LEGACY_STAMP_KEY = "__xrr_meta";
+
     if (bytes.empty()) return false;
 
     XrrReader rd(bytes.data(), bytes.size());
@@ -569,9 +549,7 @@ bool xrr_peer_mdata_split_blob(const xr_vector<u8>& bytes, XrrPstorByteMap& out)
         xr_string key(k.ptr, k.len);
         const u8* value_begin = rd.p;
         if (!pstor_skip_value(rd)) return false;
-        // The stamp is re-made at every assembly; caching it would make the
-        // next sweep read every key as changed.
-        if (key != MDATA_META_KEY)
+        if (key != LEGACY_STAMP_KEY)
             out[std::move(key)].assign(value_begin, rd.p);
     }
     return rd.good();

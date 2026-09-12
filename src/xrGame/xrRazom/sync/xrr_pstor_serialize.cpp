@@ -52,6 +52,9 @@ bool pstor_strip_key(const char* k, size_t n)
     return false;
 }
 
+// Defined down in the CTime section: the shared walk needs value_is_ctime.
+static void write_table(XrrWriter& w, lua_State* L, int idx, int depth_left, bool ctime_aware);
+
 void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
 {
     if (idx < 0) idx = lua_gettop(L) + 1 + idx;
@@ -80,33 +83,8 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
         break;
     }
     case LUA_TTABLE:
-        if (depth_left <= 0)
-        {
-            w.w_u8(PSTOR_NIL);
-            break;
-        }
-        {
-            w.w_u8(PSTOR_TABLE);
-            const size_t count_offset = w.buf.size();
-            w.w_u16(0);
-
-            u16 count = 0;
-            lua_pushnil(L);
-            while (lua_next(L, idx) != 0)
-            {
-                int kt = lua_type(L, -2);
-                int vt = lua_type(L, -1);
-                if ((kt == LUA_TSTRING || kt == LUA_TNUMBER) &&
-                    vt != LUA_TFUNCTION && vt != LUA_TUSERDATA && vt != LUA_TTHREAD)
-                {
-                    pstor_write_value(w, L, -2, depth_left);
-                    pstor_write_value(w, L, -1, depth_left - 1);
-                    ++count;
-                }
-                lua_pop(L, 1);
-            }
-            pstor_patch_u16(w.buf, count_offset, count);
-        }
+        if (depth_left <= 0) w.w_u8(PSTOR_NIL);
+        else                 write_table(w, L, idx, depth_left, false);
         break;
     default:
         w.w_u8(PSTOR_NIL);
@@ -118,43 +96,43 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left)
 
 static const char MDATA_CTIME_TAG[] = "__xrr_ctime";
 
-// The CTime class metatable, by identity. A pointer rather than a registry
-// ref: the script VM is rebuilt per game start, and releasing a ref into a
-// state that is not the one that minted it would free someone else's slot. A
-// stale pointer can only miscompare, and every arm re-reads it.
-static const void* s_ctime_mt = nullptr;
-
-void pstor_mdata_arm_ctime(lua_State* L)
-{
-    s_ctime_mt = nullptr;
-    if (!L) return;
-
-    lua_getglobal(L, "game");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
-    lua_getfield(L, -1, "CTime");
-    lua_remove(L, -2);
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    if (!xrr_lua_pcall(L, 0, 1, "PStor: game.CTime")) return;
-    if (lua_getmetatable(L, -1))
-    {
-        s_ctime_mt = lua_topointer(L, -1);
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-}
-
-void pstor_mdata_reset_ctime()
-{
-    s_ctime_mt = nullptr;
-}
-
+// luabind gives every C++-bound class instance the SAME metatable (class_rep's
+// m_instance_metatable is the registry's shared cpp_instance table), so a
+// metatable compare passes any engine userdata. The class the instance carries
+// is the identity; "CTime" is the name level_script.cpp binds xrTime under, and
+// the class utils_data.CTime_to_table is written for.
 static bool value_is_ctime(lua_State* L, int idx)
 {
-    if (!s_ctime_mt) return false;
-    if (!lua_getmetatable(L, idx)) return false;
-    const bool eq = lua_topointer(L, -1) == s_ctime_mt;
-    lua_pop(L, 1);
-    return eq;
+    luabind::detail::object_rep* rep = luabind::detail::is_class_object(L, idx);
+    return rep && rep->crep() && std::strcmp(rep->crep()->name(), "CTime") == 0;
+}
+
+// The userdata drop sits in this loop, not in the value switch, so a CTime has
+// to be let through HERE as well to reach the tag writer.
+static void write_table(XrrWriter& w, lua_State* L, int idx, int depth_left, bool ctime_aware)
+{
+    w.w_u8(PSTOR_TABLE);
+    const size_t count_offset = w.buf.size();
+    w.w_u16(0);
+
+    u16 count = 0;
+    lua_pushnil(L);
+    while (lua_next(L, idx) != 0)
+    {
+        const int kt = lua_type(L, -2);
+        const int vt = lua_type(L, -1);
+        const bool value_ok = vt != LUA_TFUNCTION && vt != LUA_TTHREAD &&
+            (vt != LUA_TUSERDATA || (ctime_aware && value_is_ctime(L, lua_gettop(L))));
+        if ((kt == LUA_TSTRING || kt == LUA_TNUMBER) && value_ok)
+        {
+            pstor_write_value(w, L, -2, depth_left);
+            if (ctime_aware) pstor_write_mdata_value(w, L, -1, depth_left - 1);
+            else             pstor_write_value(w, L, -1, depth_left - 1);
+            ++count;
+        }
+        lua_pop(L, 1);
+    }
+    pstor_patch_u16(w.buf, count_offset, count);
 }
 
 // Lua does the component split: CTime's seven fields are reachable through
@@ -194,29 +172,7 @@ void pstor_write_mdata_value(XrrWriter& w, lua_State* L, int idx, int depth_left
         return;
     }
 
-    w.w_u8(PSTOR_TABLE);
-    const size_t count_offset = w.buf.size();
-    w.w_u16(0);
-
-    u16 count = 0;
-    lua_pushnil(L);
-    while (lua_next(L, idx) != 0)
-    {
-        const int kt = lua_type(L, -2);
-        const int vt = lua_type(L, -1);
-        // The userdata drop sits in this loop, not in the value switch, so a
-        // CTime has to be let through HERE as well to reach the tag writer.
-        if ((kt == LUA_TSTRING || kt == LUA_TNUMBER) &&
-            vt != LUA_TFUNCTION && vt != LUA_TTHREAD &&
-            (vt != LUA_TUSERDATA || value_is_ctime(L, lua_gettop(L))))
-        {
-            pstor_write_value(w, L, -2, depth_left);
-            pstor_write_mdata_value(w, L, -1, depth_left - 1);
-            ++count;
-        }
-        lua_pop(L, 1);
-    }
-    pstor_patch_u16(w.buf, count_offset, count);
+    write_table(w, L, idx, depth_left, true);
 }
 
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────

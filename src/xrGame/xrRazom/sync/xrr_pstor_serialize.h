@@ -26,12 +26,7 @@ void pstor_write_value(XrrWriter& w, lua_State* L, int idx, int depth_left = 3);
 // table { __xrr_ctime = { Y, M, D, h, m, s, ms } } — the shape
 // utils_data.CTime_to_table produces and xrr_peer_mdata.script's decode_value
 // reads back. Every other userdata is dropped, as by pstor_write_value.
-// Recognising a CTime needs its class metatable, which only a live VM can
-// produce: arm it when the channel arms, forget it at reset. Unarmed, every
-// userdata is dropped.
 void pstor_write_mdata_value(XrrWriter& w, lua_State* L, int idx, int depth_left);
-void pstor_mdata_arm_ctime(lua_State* L);
-void pstor_mdata_reset_ctime();
 
 // ── Reader: wire → Lua ────────────────────────────────────────────────────────
 

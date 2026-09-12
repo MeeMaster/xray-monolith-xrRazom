@@ -164,12 +164,15 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // The peer's m_data blob, ahead of the gear and always present — len 0 for
     // a first session or a transition (no pd: the peer's own autosave carries
     // its m_data across). Its delivery is what arms the peer's harvest, so a
-    // peer with nothing to wear still needs it.
+    // peer with nothing to wear still needs it. The store time follows the
+    // block rather than riding inside it as a key: the blob is the peer's own
+    // m_data, and nothing host-authored belongs among its keys.
     {
         XrrWriter body;
         if (pd) xrr_peer_mdata_assemble(*pd, body);
         w.w_u32(static_cast<u32>(body.buf.size()));
         w.buf.insert(w.buf.end(), body.buf.begin(), body.buf.end());
+        w.w_u64(pd ? pd->mdata_at : 0);
     }
 
     if (inv_count)

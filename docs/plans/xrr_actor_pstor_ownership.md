@@ -831,7 +831,9 @@ reporter tick (same arm discipline as the pstor reporter):
 2. `memcmp` against that key's cache entry. Unchanged → done; the tick cost was one
    key's encode. Changed → update the cache, assemble the whole blob from the caches
    (a memcpy concatenation — no re-encoding of the other 11 keys — plus the
-   `__xrr_meta` stamp appended at assembly time only), send sub `0x02`.
+   `__xrr_meta` stamp appended at assembly time only), send sub `0x02`. *(Superseded:
+   the stamp is gone — the store time is a `u64` beside the `WORLD_CREATE` block, see
+   `xrr_peer_mdata_sweep.md` §4.4.)*
 3. Advance the index.
 
 Boundary events keep today's full harvest (registry fire + all keys) and re-seed
@@ -960,7 +962,9 @@ indistinguishable from a fresh one of coincidentally similar size, and a lost ha
 plus a working restore is a *rollback*, not merely lost persistence. Two cheap
 counters:
 
-- **The in-blob capture stamp.** `collect` appends one reserved key **after** the
+- **The in-blob capture stamp** *(superseded: replaced by a `u64` store time beside the
+  `WORLD_CREATE` block, `xrr_peer_mdata_sweep.md` §4.4; a pre-v14 sidecar blob still
+  carries the key and the split skips it)*. `collect` appends one reserved key **after** the
   manifest filter — `__xrr_meta = { at = <game seconds>, reason = <"session end" |
   "level change" | "tick"> }` (the harvest call's existing `reason` string) — and
   `apply` pops it before the overlay (it is not in the manifest, so the overlay loop
@@ -1359,7 +1363,7 @@ flatten robocopies host `appdata\` onto the peer and false-passes replication te
 | G6 | **Stage 2 canonical**: Skill System XP (`m_data.skills_levels`) earned as a peer survives disconnect + rejoin | XP intact on rejoin | peer `[PeerMData] save: %u B (session end)`; host `[PeerPstor] %s: mdata stored %u B`; peer next join `[PeerMData] load: applied %u keys (%u B)` — **after** `JOIN_BULK_COMPLETE`, not during Phase A |
 | G7 | **Stage 2 boundary**: a WORLD key (e.g. `treasure_manager.caches`) never appears in the peer blob | key absent from the collected key list | `run_string xrr_peer_mdata.dump_keys = true` → peer `[PeerMData] collected: …` at each harvest |
 | G8 | **Stage 2 fire point**: a manifest mod that reads `m_data` at first update (init-once flag class, §7 residual) across disconnect + rejoin | no double-init / no default-value action before the surrogate fires — else the fire point moves to Phase A and this gate re-runs | `[PeerMData] load: applied …` timestamp vs the mod's own first-update log line |
-| G9 | **§7c crash rescue (the periodic's reason to exist)**: peer earns XP, waits ≥ one full rotation (≈ 60 s at 12 keys), peer process is killed (Task Manager, not menu); peer relaunches and rejoins | XP restored at the pre-crash value (aliasing key, `skills_levels`) — loss ≤ one rotation | peer periodic `[PeerMData] save: %u B (tick)` before the kill; host `mdata stored`; rejoin `load: applied … (captured 'tick', game-age …)`; G7 dump lists `__xrr_meta` and **nothing else** beyond the manifest |
+| G9 | **§7c crash rescue (the periodic's reason to exist)**: peer earns XP, waits ≥ one full rotation (≈ 60 s at 12 keys), peer process is killed (Task Manager, not menu); peer relaunches and rejoins | XP restored at the pre-crash value (aliasing key, `skills_levels`) — loss ≤ one rotation | peer periodic `[PeerMData] save: %u B (tick)` before the kill; host `mdata stored`; rejoin `load: applied … (captured 'tick', game-age …)`; G7 dump lists `__xrr_meta` and **nothing else** beyond the manifest — *superseded: the apply line now reads `stored N s of game time ago` and no stamp key exists* |
 | G10 | **§7c performance on numbers**: a GAMMA session with the per-key timing log enabled; record encode µs per key (incl. the largest key) and the send cadence/sizes | per-key encode ≪ 1 ms with no visible frame cost (record the mature-save number when one exists, and the largest-key outlier by name); sends only when the visited key's bytes changed — an idle-at-menu peer goes silent (diff on **pre-stamp** bytes, or this gate fails as an always-send) | peer `[PeerMData] tick: '%s' %uus, %u B%s` (new, terse); gaps in the send log while the peer idles |
 | G11 | **§7c transition autosave freshness**: play ≥ 2 rotations on the source level, transition, kill the host (no further saves), relaunch, load the transition autosave; peer joins | peer m_data is within one rotation of the transition (XP earned ≥ 60 s before the transition present; the last-rotation sliver may be missing — that is the accepted bound) | on the reloaded save, peer `load: applied …` with a `tick` stamp aged ≈ the transition time, not a boundary-old one |
 | G12 | **Solo byte-identical** (extends G5 to §7c): solo play, save/load, quit | no §7c line ever appears; everything gates on the session-active + armed predicates | absence of all `[PeerMData]` tick/walk lines in a solo log |
