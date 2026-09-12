@@ -13,7 +13,8 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = tr
 
 // Host-side: called from xrServer::Process_event_reject after ID_Parent is set
 // to 0xffff. Broadcasts ITEM_SPAWN (one frame deferred) when the entity ends up
-// a free-standing item.
+// a free-standing item — except one a player just had switched offline, which
+// xrr_on_world_item_offline already stated as a removal.
 void xrr_on_world_item_reject(u16 item_id, u16 parent_id);
 
 // Host-side: called from xrServer::Process_event_ownership BEFORE ID_Parent is
@@ -24,7 +25,8 @@ void xrr_on_world_item_taken(u16 item_id, u16 new_parent);
 
 // Host-side: called from alife_switch_manager::remove_online before
 // Perform_destroy. Broadcasts ITEM_REMOVE(OFFLINE) for independent items going
-// offline — the peer keeps both the entity and the id.
+// offline — the peer keeps both the entity and the id. An item switched offline
+// out of a player's hands is a removal instead (CONSUME inside the quest window).
 void xrr_on_world_item_offline(u16 item_id);
 
 // Host-side: from xrServer::Process_event_destroy before entity_Destroy.

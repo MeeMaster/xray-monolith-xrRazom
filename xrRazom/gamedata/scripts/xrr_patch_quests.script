@@ -180,16 +180,8 @@ end
 -- "A peer is carrying the quest pda" — by id, not by section: broken_pda is common
 -- junk loot, and a section match would complete the search off an unrelated pickup.
 local function fate_peer_holds(var)
-    if not var.item_2_id then return false end
-    local se = alife_object(var.item_2_id)
-    if not se or se.parent_id == 65535 then return false end
-    local players = XrrPlayers()
-    if not players then return false end
-    for i = 1, players:GetPeerCount() do
-        local cid = players:GetPeerLocalIdAt(i)
-        if cid and cid > 0 and cid ~= 65535 and se.parent_id == cid then return true end
-    end
-    return false
+    local p = var.item_2_id and xrr_patch_common.player_holder_id(var.item_2_id)
+    return p ~= nil and not (db.actor and p == db.actor:id())
 end
 
 -- Mirrors vanilla's unpin of the dead squad on pda recovery, for the peer path.
@@ -703,6 +695,7 @@ function apply()
     local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
     local _orig_task_callback          = task_manager.task_callback
     local _orig_give_reward            = task_objects.CGeneralTask.give_reward
+    local _orig_general_give_task      = task_objects.CGeneralTask.give_task
 
     -- (1) generate_available_tasks — the peer filters the host's cached snapshot,
     --     which is refreshed from the wire only on dialog (re)open.
@@ -1034,6 +1027,15 @@ function apply()
     function task_objects.CGeneralTask:give_reward()
         if XrrIsClient() then return end
         _orig_give_reward(self)
+    end
+
+    -- (4d) CGeneralTask:give_task — peer never runs on_init. The host runs it on every
+    --      give, a peer's accept included, and its effects replicate; a peer copy runs
+    --      against state only the host has. Dialog accept, broadcast apply and join
+    --      restore all land here.
+    function task_objects.CGeneralTask:give_task()
+        if XrrIsClient() then self.on_init = nil end
+        return _orig_general_give_task(self)
     end
 
     -- (5) set_task_completed / set_task_failed — broadcast forced state.

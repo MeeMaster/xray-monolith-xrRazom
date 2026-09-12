@@ -110,8 +110,8 @@ void xrr_arm_quest_consume_window()
     s_consume_window_until = Device.dwTimeGlobal + CONSUME_WINDOW_MS;
 }
 
-// The cause an avatar-held item's removal should carry. Only the two hooks that
-// still know the parent may call it: by broadcast time the engine has already
+// The cause an avatar-held item's removal should carry. Only hooks that still
+// know the parent may call it: by broadcast time the engine has already
 // rejected the item from its holder, so the SE reads free-standing.
 static u8 removal_cause_for(u16 parent_id)
 {
@@ -966,6 +966,12 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
     if (!is_ground_item_se(se))
         return;
 
+    // Offline limbo on its way to release, already stated as a removal by
+    // xrr_on_world_item_offline — an offline entity is on nobody's ground.
+    const CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+    if (ao && !ao->m_bOnline && parent_is_player(parent_id))
+        return;
+
     s_pending_rejects.push_back({ item_id, Device.dwFrame });
 }
 
@@ -1155,17 +1161,10 @@ static void drain_pending_creations()
     s_pending_creations.erase(w, s_pending_creations.end());
 }
 
-void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
+// The removal of an item leaving a player's or a box's hands, stated while the
+// parent is still known. Callers have already checked that the parent is one.
+static void state_held_item_removal(u16 item_id, u16 parent_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-    if (!g_pGameLevel || parent_id == u16(-1)) return;
-
-    CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
-
-    if (!parent_is_player(parent_id) && !parent_is_container(parent_id)) return;
-
     // Same cascade guard the destroy hook uses: a holder being torn down takes
     // its children with it on every machine, so per-child REMOVEs race it.
     CObject* pobj = Level().Objects.net_Find(parent_id);
@@ -1184,6 +1183,20 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
     if (cause == XRR_ITEM_REMOVE_CONSUME)
         xrr_forget_avatar_item_by_avatar(parent_id, item_id);
     broadcast_item_remove(item_id, cause);
+}
+
+void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
+    if (!g_pGameLevel || parent_id == u16(-1)) return;
+
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
+
+    if (!parent_is_player(parent_id) && !parent_is_container(parent_id)) return;
+
+    state_held_item_removal(item_id, parent_id);
 }
 
 void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
@@ -1257,6 +1270,17 @@ void xrr_on_world_item_offline(u16 item_id)
     }
 
     CSE_Abstract* se = alife->objects().object(item_id, true);
+
+    // A script switching a held item offline (vanilla safe_release_manager)
+    // rejects it into offline limbo and releases it a frame later, and both see a
+    // free-standing entity — this is the last hook that sees it held.
+    if (se && se->ID_Parent != u16(-1) && smart_cast<CSE_ALifeItem*>(se)
+        && parent_is_player(se->ID_Parent))
+    {
+        state_held_item_removal(item_id, se->ID_Parent);
+        return;
+    }
+
     if (is_ground_item_se(se))
     {
         if (!xrr_is_world_item_suppressed(item_id))  // never announced → never remove

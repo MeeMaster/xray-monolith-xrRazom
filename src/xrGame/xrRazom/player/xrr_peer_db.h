@@ -15,8 +15,10 @@ public:
     // Create or return existing entry.  Sets connected=true, updates netid.
     PeerPlayerData&       ensure(pcstr nickname, u64 netid);
 
-    // Mark disconnected (connected=false, proxy_host_id=0).  Does NOT erase.
-    void                  mark_disconnected(pcstr nickname);
+    // Mark disconnected (connected=false, proxy_host_id=0, last_seen stamped
+    // unless game_time_ms is 0 — an unavailable clock, not "never seen" —
+    // in which case the previous stamp is kept). Does NOT erase.
+    void                  mark_disconnected(pcstr nickname, u64 game_time_ms);
 
     // Re-key an entry under a new nickname, preserving the whole payload
     // (mid-session rename, PLAYER_NAME_CHANGE). Case-only renames keep the key
@@ -66,10 +68,10 @@ public:
     // ── Persistence (Phase 2) ──────────────────────────────────────────────
     void save(pcstr save_name) const;
     void load(pcstr save_name);
+    bool has_any_character() const;
 
     static xr_string to_lower(pcstr s);
 
 private:
-    bool has_any_character() const;
     Map m_db;
 };

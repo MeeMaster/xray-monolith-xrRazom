@@ -41,6 +41,7 @@
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_world_mdata.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
@@ -347,10 +348,11 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         xrr_proxy_release(this, netid);
         m_ai_broadcast.prune_peer(netid);   // drop this peer's per-entity AI baselines
         XrrSquadSync::on_peer_disconnected(netid);  // forget squad bulk-sent tick (fresh full snapshot on reconnect)
-        m_peer_db.mark_disconnected(nick.c_str());
+        m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
         xrr_host_transition().clear_redirects(netid);
         xrr::idspace::host_free_lease(netid);   // return the leaver's ID lease
-        xrr_drop_gear_reservations(netid);      // gear ids minted for a join that never landed
+        // After the avatar destroy and the lease free, before remove_peer drops the nick.
+        xrr_reserve_gear_ids_at_disconnect(netid);
         xrr_trade_forget_peer(conn);            // trader-stock recipients (connection handles recycle)
         m_players.remove_peer(netid);
 
@@ -825,7 +827,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_tick_restock_diffs();
     xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
     xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
-    xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
+    xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data full sweep, per-key deltas
     xrr_world_mdata_tick(this, L);  // host: 5 s world m_data key-rotation
     xrr_probe_zone_end(XPZ_POLLS);
 }
@@ -1503,9 +1505,9 @@ void XrrNetManager::send_final_peer_reports(lua_State* L)
     // Peer: final own-pstor delta while the link may still be up (clean leave).
     // On a lost link the send is a harmless no-op; a crash loses ≤5 s.
     xrr_peer_pstor_flush(this, L, "session end");
-    // The m_data surrogate's last full harvest: the registry fire runs at
-    // boundaries only — between them the fire-free rotation keeps the host's
-    // blob current. Last chance, so a skipped one is an error.
+    // The m_data channel's last boundary: the registry fire runs here only —
+    // between boundaries the fire-free sweep keeps the host's keys current.
+    // Last chance, so a skipped one is an error.
     xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
 
     // Peer mint census: flush the final segment while the session state is
@@ -1600,7 +1602,7 @@ void XrrNetManager::reset_session_modules()
     xrr_destroyed_clear();
     xrr_released_statics_clear();               // join-replay list
     xrr::idspace::host_free_all_leases();       // host: return leased IDs
-    xrr_drop_all_gear_reservations();           // host: return un-materialized gear IDs
+    xrr_drop_all_gear_reservations();           // host: free gear marks no PeerDb entry names
     xrr_possession_clear_pending();             // host: drop deferred drops/materialises/settles
     xrr::idspace::peer_clear_lease_pool("session end");   // peer: drop pool bookkeeping
     xrr::idspace::peer_drop_stashed_lease();    // peer: un-applied LOAD_LEVEL lease

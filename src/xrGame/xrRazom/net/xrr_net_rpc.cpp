@@ -53,6 +53,7 @@ void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sen
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_npc_hit_peer      (lua_State* L, XrrReader& rd);
+void xrr_handle_peer_npc_hit_echo (XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrReader& rd);
 void xrr_handle_monster_control_edge(XrrReader& rd);
 void xrr_handle_stalker_planner_edge(XrrReader& rd);
@@ -589,20 +590,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // Refresh on every transfer OUT of an avatar.
             moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
         }
-        if (moved)
-        {
-            // The intent that re-homed the entity owns the record update (same
-            // split as pickup: PICKUP owns the entity, ADD owns the record) —
-            // a gift destroys the peer's copy rather than moving it, so the
-            // giver's REMOVE never fires. Idempotent if one does turn up.
-            xrr_forget_avatar_item(sender_netid, snap.item_id);
-
-            // The reparent is already stated on the fact channel by
-            // xrr_transfer_item's ownership seam, which fires DURING the
-            // transfer — so recipients get dest-self ahead of the relayed GIVE
-            // below, and never race the gift handler's presence check.
-        }
-        else
+        if (!moved)
         {
             // Refuse rather than relay: the giver no longer destroys its copy
             // optimistically, so completing only on transfer success is what
@@ -850,6 +838,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     switch (type)
     {
     case XrrMsgType::NPC_HIT_PEER:           xrr_handle_npc_hit_peer(L, rd); break;
+    case XrrMsgType::PEER_NPC_HIT_ECHO:      xrr_handle_peer_npc_hit_echo(rd); break;
     case XrrMsgType::MONSTER_ABILITY_EFFECT:  xrr_apply_monster_ability_effect(rd); break;
     case XrrMsgType::PEER_DESTROYABLE_HIT:   xrr_handle_peer_destroyable_hit(rd); break;
     case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;

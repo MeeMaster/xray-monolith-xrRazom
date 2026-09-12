@@ -68,7 +68,7 @@ static xr_vector<u32>      s_tick_to_prune;
 static const u32  HEARTBEAT_TICKS = 150;  // force full re-send every ~2 s at 75 fps host
 static const float POS_THRESH     = 0.05f; // 5 cm
 static const float YAW_THRESH     = 0.035f; // ~2 deg in radians
-static const float HEALTH_THRESH  = 1.0f;
+static const float HEALTH_THRESH  = 0.01f;  // GetfHealth() is normalized 0..1
 
 // velocity tier thresholds (m/s) — tune against live stalker configs
 static const float VEL_WALK  = 0.5f;

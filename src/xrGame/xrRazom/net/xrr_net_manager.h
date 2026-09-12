@@ -198,7 +198,7 @@ public:
     void    reset_level_state();
 
     // Level-state teardown, phase 2: called via the xrr_on_level_objects_removed
-    // bridge from CLevel::net_Stop, after remove_objects() destroyed all CObjects.
+    // bridge at the end of CLevel::remove_objects(), after all CObjects are destroyed.
     void    on_level_objects_removed();
 
     // Low-level piece — prefer reset_level_state() unless only the per-level

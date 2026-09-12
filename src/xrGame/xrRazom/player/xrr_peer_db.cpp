@@ -2,6 +2,7 @@
 #include "xrr_peer_db.h"
 #include "../net/xrr_net_rpc.h"  // AiStateMask
 #include "../sync/xrr_peer_pstor.h"  // XRR_PEER_PSTOR_* caps
+#include "../sync/xrr_peer_mdata.h"  // the m_data cap + the pre-v14 blob split
 #include "../sync/xrr_possession.h"  // xrr_section_is_anim_prop
 #include <cctype>
 
@@ -54,12 +55,16 @@ PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
     return res.first->second;
 }
 
-void XrrPeerDb::mark_disconnected(pcstr nickname)
+void XrrPeerDb::mark_disconnected(pcstr nickname, u64 game_time_ms)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
     pd->connected     = false;
     pd->proxy_host_id = 0;
+    // 0 means the clock was unavailable (no alife simulator yet), not "never
+    // seen" — keep the previous stamp rather than sorting this peer oldest.
+    if (game_time_ms)
+        pd->last_seen = game_time_ms;
 }
 
 bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
@@ -195,7 +200,6 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
         // A use-animation prop is only real for the length of the animation that
         // spawned it. Persisting one restores a phantom on every later join.
         if (xrr_section_is_anim_prop(it.section.c_str())) continue;
@@ -212,7 +216,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
 {
     PeerPlayerData* pd = find(nickname);
-    if (!pd || peer_item_id == 0) return;
+    if (!pd) return;
     if (xrr_section_is_anim_prop(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
@@ -257,46 +261,14 @@ void XrrPeerDb::clear()
 // ── Persistence (Phase 2) ────────────────────────────────────────────────────
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
-// v4 (2026-05-18): inventory rekeyed to std::unordered_map<u32, PeerInventoryItem>;
-//                  per-item record gains peer_item_id (u32) + remaining_uses (u8).
-// v5 (2026-05-31): per-item record gains se_data_blob (opaque Lua se_object bytes:
-//                  parts/PDA-info/disguise/…).
-// v6 (2026-06-05): per-item record gains ammo_type (loaded ammo index, u8).
-// v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
-// v8 (2026-06-21): per-item record gains gl_grenades (underbarrel GL packed byte);
-//                  per-peer record gains condition_blob (satiety/thirst/sleep).
-// v9 (2026-06-22): SAME byte layout as v8. relation_community is a POSITIVE-only overlay
-//                  (enemy hostility is community_to_community's job, not this overlay).
-//                  save() persists only >0 and xrr_restore_proxy_relations applies only >0, so
-//                  any negative baked by an older build — or by a rare storyline event that
-//                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
-//                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
-//                  the save/restore guards, no load scrub needed.) No layout change.
-// v10 (2026-07-17): per-peer record gains disguise_faction (bare community the peer is
-//                  disguised as; empty = not disguised) appended as the LAST per-peer
-//                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
-//                  `faction` so a disguise can never bake in as the true faction.
-// Deliberately does NOT bump this version. Gear ids are session-scoped (§4.4)
-// — every join re-keys the whole inventory through xrr_mint_peer_gear_ids
-// before the bundle is written, so the per-item peer_item_id stored here is an
-// arbitrary index the next join overwrites unread. The live id↔item record
-// lives in memory (sync/xrr_possession.cpp), which is also where the peer's
-// reported frontier belongs: persisting either only lets a stale value
-// outlive the process that could still verify it.
-// v11 (2026-08-06): per-peer record gains the peer-var map (PEER_VAR — small
-//                  peer-authored key→value store, e.g. the arena gear deposit
-//                  record) appended as the LAST per-peer field; v9/v10 records
-//                  read as a strict prefix and load with an empty map.
-// v12 (2026-08-13): per-peer record gains the actor-pstor bucket (PEER_PSTOR —
-//                  peer-authored non-essential pstor keys as opaque PSTOR-codec
-//                  bytes) and the stage-2 mdata blob (empty until stage 2),
-//                  appended as the LAST per-peer fields; v9–v11 records read as
-//                  a strict prefix and load with empty buckets.
-// load() accepts the current version and migrates v9–v11 (per-peer layout is a
-// strict prefix — missing tail fields keep their defaults; the next save writes
-// the current version). Anything older is refused (pre-publish, no legacy saves
-// to preserve).
-static const u32 XRR_PEERS_VERSION        = 12;
+// Every field added since v9 is appended to the end of the per-peer record (marked
+// vN at save/load), so an older record reads as a strict prefix and keeps defaults
+// for the missing tail. Anything older than v9 is refused.
+// v14 is the one exception: it REPLACES v12's mdata tail field (`u32 len + blob`)
+// with a per-key map plus the u64 game time of its newest store, so the load
+// branches on the version there instead of reading a prefix — a v12/v13 blob splits
+// into the map, its assembly-time stamp dropped and the time left unknown.
+static const u32 XRR_PEERS_VERSION        = 14;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -449,7 +421,7 @@ void XrrPeerDb::save(pcstr save_name) const
             w->w_stringZ(var.second.c_str());
         }
 
-        // v12: actor-pstor bucket (opaque PSTOR bytes) + stage-2 mdata blob.
+        // v12: actor-pstor bucket (opaque PSTOR bytes).
         w->w_u16(static_cast<u16>(pd.pstor.size()));
         for (const auto& kv : pd.pstor)
         {
@@ -458,13 +430,54 @@ void XrrPeerDb::save(pcstr save_name) const
             if (!kv.second.empty())
                 w->w(kv.second.data(), static_cast<u32>(kv.second.size()));
         }
-        w->w_u32(static_cast<u32>(pd.mdata_blob.size()));
-        if (!pd.mdata_blob.empty())
-            w->w(pd.mdata_blob.data(), static_cast<u32>(pd.mdata_blob.size()));
+        // v14: the m_data bucket, keyed exactly like the pstor one above, then
+        // the game time of its newest store.
+        w->w_u16(static_cast<u16>(pd.mdata.size()));
+        for (const auto& kv : pd.mdata)
+        {
+            w->w_stringZ(kv.first.c_str());
+            w->w_u16(static_cast<u16>(kv.second.size()));
+            if (!kv.second.empty())
+                w->w(kv.second.data(), static_cast<u32>(kv.second.size()));
+        }
+        w->w_u64(pd.mdata_at);
+
+        // v13: host game time the peer was last connected.
+        w->w_u64(pd.last_seen);
     }
 
     FS.w_close(w);
     Msg("[xrRazom][PeerDb] Saved %u peers to '%s'", count, full_path);
+}
+
+// The pre-v14 blob was written under no per-key cap, so a record split out of
+// one can hold an entry the v14 loader refuses — and that refusal abandons the
+// rest of the file. Drop it here instead, once, at the migration.
+static void trim_migrated_mdata(XrrPstorByteMap& map, pcstr nickname)
+{
+    u32 kept = 0, surplus = 0;
+    for (auto it = map.begin(); it != map.end(); )
+    {
+        if (it->second.size() > XRR_PEER_MDATA_VALUE_MAX || it->first.size() > XRR_PEER_PSTOR_KEY_MAX)
+        {
+            Msg("! [xrRazom][PeerDb] peer '%s' migration dropped key '%s' (%u B value, %u B key — over cap)",
+                nickname, it->first.c_str(), static_cast<u32>(it->second.size()),
+                static_cast<u32>(it->first.size()));
+            it = map.erase(it);
+            continue;
+        }
+        if (kept == XRR_PEER_PSTOR_COUNT_MAX)
+        {
+            it = map.erase(it);
+            ++surplus;
+            continue;
+        }
+        ++kept;
+        ++it;
+    }
+    if (surplus)
+        Msg("! [xrRazom][PeerDb] peer '%s' migration dropped %u key(s) over the %u-entry cap",
+            nickname, surplus, XRR_PEER_PSTOR_COUNT_MAX);
 }
 
 void XrrPeerDb::load(pcstr save_name)
@@ -653,10 +666,11 @@ void XrrPeerDb::load(pcstr save_name)
             }
         }
 
-        // v12: actor-pstor bucket + mdata blob. Older records end here.
-        // save() only ever writes capped data, so an over-cap length here means
-        // the file is corrupt/hand-edited — same caps as the wire path (handle_delta
-        // / handle_mdata in xrr_peer_pstor.cpp), stop parsing rather than trust it.
+        // v12: actor-pstor bucket + the m_data bucket (a single blob until v14).
+        // Older records end here. save() only ever writes capped data, so an
+        // over-cap length here means the file is corrupt/hand-edited — same caps
+        // as the wire path (xrr_pstor_store_delta_entries), stop parsing rather
+        // than trust it.
         if (version >= 12)
         {
             u16 pstor_count = r->r_u16();
@@ -691,18 +705,67 @@ void XrrPeerDb::load(pcstr save_name)
                     r->r(bytes.data(), len);
                 pd.pstor[std::move(k)] = std::move(bytes);
             }
-            u32 mdata_len = r->r_u32();
-            if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+            if (version >= 14)
             {
-                Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
-                    full_path, mdata_len);
-                FS.r_close(r);
-                return;
+                u16 mdata_count = r->r_u16();
+                if (mdata_count > XRR_PEER_PSTOR_COUNT_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' mdata_count=%u exceeds cap, skipping rest",
+                        full_path, mdata_count);
+                    FS.r_close(r);
+                    return;
+                }
+                for (u16 mi = 0; mi < mdata_count; ++mi)
+                {
+                    xr_string k;
+                    r->r_stringZ(k);
+                    u16 len = r->r_u16();
+                    if (k.size() > XRR_PEER_PSTOR_KEY_MAX || len > XRR_PEER_MDATA_VALUE_MAX)
+                    {
+                        Msg("! [xrRazom][PeerDb] '%s' mdata entry over cap (key %u B, value %u B), "
+                            "skipping rest", full_path, static_cast<u32>(k.size()), len);
+                        FS.r_close(r);
+                        return;
+                    }
+                    xr_vector<u8> bytes(len);
+                    if (len)
+                        r->r(bytes.data(), len);
+                    pd.mdata[std::move(k)] = std::move(bytes);
+                }
+                pd.mdata_at = r->r_u64();
             }
-            pd.mdata_blob.resize(mdata_len);
-            if (mdata_len)
-                r->r(pd.mdata_blob.data(), mdata_len);
+            else
+            {
+                // The v12/v13 single blob: the same concatenation WORLD_CREATE
+                // still ships, so the split that feeds the peer's cache reads it
+                // too. Its stamp is assembly-time and dies with the blob.
+                u32 mdata_len = r->r_u32();
+                if (mdata_len > XRR_PEER_PSTOR_TOTAL_MAX)
+                {
+                    Msg("! [xrRazom][PeerDb] '%s' mdata_len=%u exceeds cap, skipping rest",
+                        full_path, mdata_len);
+                    FS.r_close(r);
+                    return;
+                }
+                xr_vector<u8> blob(mdata_len);
+                if (mdata_len)
+                {
+                    r->r(blob.data(), mdata_len);
+                    if (xrr_peer_mdata_split_blob(blob, pd.mdata))
+                        trim_migrated_mdata(pd.mdata, pd.nickname.c_str());
+                    else
+                    {
+                        pd.mdata.clear();
+                        Msg("! [xrRazom][PeerDb] '%s' pre-v14 mdata blob did not split — peer '%s' "
+                            "starts with none", full_path, pd.nickname.c_str());
+                    }
+                }
+            }
         }
+
+        // v13: last_seen. Older records end here — 0 sorts them oldest.
+        if (version >= 13)
+            pd.last_seen = r->r_u64();
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);

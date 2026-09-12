@@ -411,6 +411,7 @@
     <ClCompile Include="sync\xrr_pda_stash.cpp" />
     <ClCompile Include="sync\xrr_squad_sync.cpp" />
     <ClCompile Include="sync\xrr_peer_pstor.cpp" />
+    <ClCompile Include="sync\xrr_peer_mdata.cpp" />
     <ClCompile Include="sync\xrr_world_mdata.cpp" />
     <ClCompile Include="sync\xrr_pstor_essentials.cpp" />
     <ClCompile Include="sync\xrr_pstor_serialize.cpp" />
@@ -459,6 +460,7 @@
     <ClInclude Include="sync\xrr_pda_detail.h" />
     <ClInclude Include="sync\xrr_squad_sync.h" />
     <ClInclude Include="sync\xrr_peer_pstor.h" />
+    <ClInclude Include="sync\xrr_peer_mdata.h" />
     <ClInclude Include="sync\xrr_world_mdata.h" />
     <ClInclude Include="sync\xrr_pstor_essentials.h" />
     <ClInclude Include="sync\xrr_pstor_serialize.h" />

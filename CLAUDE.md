@@ -149,7 +149,7 @@ bool xrr_is_player_dummy(u16 id);
 bool xrr_is_mirror_torch_item(u16 id);
 void xrr_on_object_net_spawn(CGameObject*);
 void xrr_on_entity_die(CGameObject*);
-void xrr_send_peer_npc_hit(u16 target_client_id, const SHit&);
+void xrr_on_mirror_hit(CGameObject* victim, const SHit&);
 void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 // ... (see xrr_engine_bridge.h for full list)
 ```
