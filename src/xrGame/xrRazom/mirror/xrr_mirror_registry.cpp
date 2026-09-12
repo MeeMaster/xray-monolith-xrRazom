@@ -7,7 +7,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
 #include "../core/xrr_id_space.h"     // host_reserve_lease_records_after_load (Wave 1)
-#include "../sync/xrr_possession.h"   // xrr_forget_gear_reservations (Wave 2 Stage 1)
+#include "../sync/xrr_possession.h"   // gear id forget / re-take at alife load
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "../player/xrr_peer_proxy.h" // proxy relation snapshot + host wire-id drop
 #include "../net/xrr_net_level_change.h"  // PeerDb world seam + save-load notify flush
@@ -440,6 +440,10 @@ void xrr_on_alife_save(const char* save_name)
     // persists current values, not the stale snapshot from the last peer
     // disconnect. Both calls no-op when not hosting / no peers connected.
     xrr_proxy_snapshot_all_relations(mgr);
+    const u64 now = xrr_game_time_now_ms();
+    for (auto& kv : mgr->peer_db())
+        if (kv.second.connected)
+            kv.second.last_seen = now;
     mgr->peer_db().save(save_name);
 }
 
@@ -447,43 +451,32 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    // Wave 1: the generator was just rebuilt from the save — re-take the
-    // leased ids in it, exactly like the gear ids below. Skipping this lets
-    // the reloaded world's first mints reuse the freed band while the peer's
-    // pool reservation still names those ids.
-    if (mgr->is_host() && mgr->is_session_active())
+    const bool hosting = mgr->is_host() && mgr->is_session_active();
+
+    // First and unconditional: the marks belong to the generator this load
+    // replaced, and a keep-live transition carries PeerDb across it.
+    xrr_forget_gear_reservations();
+    // A bare reservation too; the next join mints a fresh one.
+    if (hosting)
+        xrr_proxy_drop_host_actor_wire_id("alife load");
+
+    // Only a fresh new game resets the peer's frontier capture.
+    xrr::idspace::peer_on_world_created(loaded_from_save);
+    xrr_level_on_alife_load(mgr, game_name, loaded_from_save);
+
+    // Before anything mints from the new generator. Gated on world history: the
+    // load that starts a hosting session runs before the session does.
+    if (!xrr_is_peer_session() && mgr->peer_db().has_any_character())
+        xrr_reserve_gear_ids_after_load();
+
+    // After the gear: losing a lease id is cheap, losing a gear id re-keys an item.
+    if (hosting)
     {
         xrr::idspace::host_reserve_lease_records_after_load();
         xrr::idspace::host_reset_static_watermark();   // describes the world that just died
-        // Wave 2 Stage 1: same reasoning, same hazard — gear reservations are
-        // generator marks with no entity behind them, so a rebuilt generator
-        // has no record of them. Freeing them into it corrupts the block free
-        // lists (vfFreeID is unchecked in release). Forget, never free.
-        xrr_forget_gear_reservations();
-        // Wave 5 stage 3: the host-actor stand-in is a generator reservation
-        // with no entity behind it, exactly like a gear id — the rebuilt
-        // generator has no record of it. Forget it here and let the next join
-        // mint a fresh one; a host save-load forces a peer rejoin anyway.
-        xrr_proxy_drop_host_actor_wire_id("alife load");
-        // …and re-take them immediately. The generator now holds exactly the
-        // ids the save carried and nothing else has minted from it yet, so this
-        // is both the earliest and the only collision-free instant to do it.
-        // Forget MUST precede this: the two halves live in different generator
-        // instances and freeing across that boundary corrupts the heap.
-        xrr_reserve_gear_ids_at_alife_load();
     }
-    // Wave 1: frontier lineage — only a FRESH new game resets the peer's
-    // bootstrap-frontier capture; save reloads keep it (§3.3.4 ratchet fix).
-    xrr::idspace::peer_on_world_created(loaded_from_save);
-    // Sidecar = single source of truth: PeerDb always mirrors the world that
-    // was just created. See xrr_level_on_alife_load / bridge contract.
-    xrr_level_on_alife_load(mgr, game_name, loaded_from_save);
 
-    // …and only NOW can a save-load's LOAD_LEVEL go out: its gear bundle is
-    // minted as it is written, from THIS world's generator, so the ids it hands
-    // the peer cannot be ones the loaded save already owns. PeerDb was just
-    // re-read from that save's sidecar above, which is the data the bundle is
-    // built from.
+    // Only now: the bundle is served from this world's generator and sidecar.
     if (mgr->is_host())
         xrr_level_flush_save_load_notify(mgr);
 }

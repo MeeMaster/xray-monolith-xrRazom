@@ -13,6 +13,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../player/xrr_player_manager.h"   // netid_by_conn (refill sender check)
+#include "../sync/xrr_possession.h"          // xrr_gear_reserve_floor (census)
 #include "xrr_buf.h"
 
 #include <algorithm>
@@ -105,6 +106,29 @@ void xrr::idspace::log_high_water(const char* tag)
 
     Msg("[xrRazom][idspace] %s: block fill: empty=%u 1-25%%=%u 26-75%%=%u 76-99%%=%u full=%u",
         tag, fill_empty, fill_low, fill_mid, fill_high, fill_full);
+
+    if (XrrNetManager* mgr = XrrNetManager::get())
+    {
+        u32 offline = 0;
+        string4096 entries;
+        int pos = 0;
+        // Fragment is offline-only and keys off reserved (the actual gear-id
+        // reservation), not inventory size — a connected peer's inventory
+        // count read next to "reservations=0" was misreadable as its share
+        // of that total.
+        for (const auto& kv : mgr->peer_db())
+        {
+            const PeerPlayerData& pd = kv.second;
+            if (!pd.has_character || pd.connected) continue;
+            offline += static_cast<u32>(pd.reserved.size());
+            if (pos < (int)sizeof(entries) - 64)
+                pos += xr_sprintf(entries + pos, sizeof(entries) - pos,
+                                  " %s:%u", pd.nickname.c_str(), (u32)pd.reserved.size());
+        }
+        Msg("[xrRazom][idspace] %s: offline gear reservations=%u floor=%u free=%u | entries:%s",
+            tag, offline, xrr_gear_reserve_floor(), 0x10000u - used,
+            pos ? entries : " none");
+    }
 
     log_static_census(tag);
 }
@@ -250,13 +274,7 @@ namespace
     u32 s_peer_starved_mints = 0;        // fresh mints that ran with a dry pool
     bool s_peer_refill_in_flight = false;
 
-    // A refill requested DURING the join drain rides the same reliable FIFO as
-    // the drain bulk and cannot arrive until the drain ends — the initial grant
-    // alone must cover a full drain. Drains run roughly 1.2-1.7k ids (container
-    // mirrors can't adopt host IDs yet, so they burn pool). Refills then only
-    // serve steady-state.
-    constexpr u32 LEASE_INITIAL = 2048;
-    constexpr u32 REFILL_AT     = LEASE_INITIAL / 2;
+    constexpr u32 REFILL_AT = xrr::idspace::LEASE_INITIAL / 2;
 
     // Original bootstrap frontier (see header). valid==false -> fall back to
     // the live watermark.
@@ -641,7 +659,7 @@ void xrr::idspace::peer_drop_stashed_lease()
     // Session end. Without this a stash left by a LOAD_LEVEL the peer never
     // acted on would be applied by the next world-create — and xrr_inject_peer_gear
     // runs in SOLO too (it only skips the host), so a dead session's lease would
-    // reserve 2048 ids in a single-player world.
+    // reserve a whole lease in a single-player world.
     if (!s_peer_lease_stash.empty())
         Msg("[xrRazom][idspace] lease: dropping %u stashed ids (session end)",
             (u32)s_peer_lease_stash.size());
@@ -765,7 +783,7 @@ u16 xrr_lease_draw()
     if (!s_peer_refill_in_flight && s_peer_pool.size() < REFILL_AT && mgr)
     {
         s_peer_refill_in_flight = true;
-        const u16 wanted = static_cast<u16>(LEASE_INITIAL - s_peer_pool.size());
+        const u16 wanted = static_cast<u16>(xrr::idspace::LEASE_INITIAL - s_peer_pool.size());
         XrrWriter w;
         w.w_u64(mgr->get_my_snetid());
         w.w_u16(wanted);

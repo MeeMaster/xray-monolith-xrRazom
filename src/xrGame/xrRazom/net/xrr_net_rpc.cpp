@@ -589,20 +589,7 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
             // Refresh on every transfer OUT of an avatar.
             moved = xrr_transfer_item(snap.item_id, dst, nullptr, &snap);
         }
-        if (moved)
-        {
-            // The intent that re-homed the entity owns the record update (same
-            // split as pickup: PICKUP owns the entity, ADD owns the record) —
-            // a gift destroys the peer's copy rather than moving it, so the
-            // giver's REMOVE never fires. Idempotent if one does turn up.
-            xrr_forget_avatar_item(sender_netid, snap.item_id);
-
-            // The reparent is already stated on the fact channel by
-            // xrr_transfer_item's ownership seam, which fires DURING the
-            // transfer — so recipients get dest-self ahead of the relayed GIVE
-            // below, and never race the gift handler's presence check.
-        }
-        else
+        if (!moved)
         {
             // Refuse rather than relay: the giver no longer destroys its copy
             // optimistically, so completing only on transfer success is what

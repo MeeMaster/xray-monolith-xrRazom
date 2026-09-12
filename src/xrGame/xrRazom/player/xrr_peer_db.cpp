@@ -54,12 +54,16 @@ PeerPlayerData& XrrPeerDb::ensure(pcstr nickname, u64 netid)
     return res.first->second;
 }
 
-void XrrPeerDb::mark_disconnected(pcstr nickname)
+void XrrPeerDb::mark_disconnected(pcstr nickname, u64 game_time_ms)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
     pd->connected     = false;
     pd->proxy_host_id = 0;
+    // 0 means the clock was unavailable (no alife simulator yet), not "never
+    // seen" — keep the previous stamp rather than sorting this peer oldest.
+    if (game_time_ms)
+        pd->last_seen = game_time_ms;
 }
 
 bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
@@ -195,7 +199,6 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
         // A use-animation prop is only real for the length of the animation that
         // spawned it. Persisting one restores a phantom on every later join.
         if (xrr_section_is_anim_prop(it.section.c_str())) continue;
@@ -212,7 +215,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
 {
     PeerPlayerData* pd = find(nickname);
-    if (!pd || peer_item_id == 0) return;
+    if (!pd) return;
     if (xrr_section_is_anim_prop(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
@@ -257,46 +260,10 @@ void XrrPeerDb::clear()
 // ── Persistence (Phase 2) ────────────────────────────────────────────────────
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
-// v4 (2026-05-18): inventory rekeyed to std::unordered_map<u32, PeerInventoryItem>;
-//                  per-item record gains peer_item_id (u32) + remaining_uses (u8).
-// v5 (2026-05-31): per-item record gains se_data_blob (opaque Lua se_object bytes:
-//                  parts/PDA-info/disguise/…).
-// v6 (2026-06-05): per-item record gains ammo_type (loaded ammo index, u8).
-// v7 (2026-06-05): per-peer record gains stats_blob (PDA game_statistics counts).
-// v8 (2026-06-21): per-item record gains gl_grenades (underbarrel GL packed byte);
-//                  per-peer record gains condition_blob (satiety/thirst/sleep).
-// v9 (2026-06-22): SAME byte layout as v8. relation_community is a POSITIVE-only overlay
-//                  (enemy hostility is community_to_community's job, not this overlay).
-//                  save() persists only >0 and xrr_restore_proxy_relations applies only >0, so
-//                  any negative baked by an older build — or by a rare storyline event that
-//                  drove the overlay to the -3000 "enemy" clamp — is inert and drops on the
-//                  next save. (v9 shipped a one-time load-time scrub for this; superseded by
-//                  the save/restore guards, no load scrub needed.) No layout change.
-// v10 (2026-07-17): per-peer record gains disguise_faction (bare community the peer is
-//                  disguised as; empty = not disguised) appended as the LAST per-peer
-//                  field, so a v9 record reads as a strict prefix. Kept SEPARATE from
-//                  `faction` so a disguise can never bake in as the true faction.
-// Deliberately does NOT bump this version. Gear ids are session-scoped (§4.4)
-// — every join re-keys the whole inventory through xrr_mint_peer_gear_ids
-// before the bundle is written, so the per-item peer_item_id stored here is an
-// arbitrary index the next join overwrites unread. The live id↔item record
-// lives in memory (sync/xrr_possession.cpp), which is also where the peer's
-// reported frontier belongs: persisting either only lets a stale value
-// outlive the process that could still verify it.
-// v11 (2026-08-06): per-peer record gains the peer-var map (PEER_VAR — small
-//                  peer-authored key→value store, e.g. the arena gear deposit
-//                  record) appended as the LAST per-peer field; v9/v10 records
-//                  read as a strict prefix and load with an empty map.
-// v12 (2026-08-13): per-peer record gains the actor-pstor bucket (PEER_PSTOR —
-//                  peer-authored non-essential pstor keys as opaque PSTOR-codec
-//                  bytes) and the stage-2 mdata blob (empty until stage 2),
-//                  appended as the LAST per-peer fields; v9–v11 records read as
-//                  a strict prefix and load with empty buckets.
-// load() accepts the current version and migrates v9–v11 (per-peer layout is a
-// strict prefix — missing tail fields keep their defaults; the next save writes
-// the current version). Anything older is refused (pre-publish, no legacy saves
-// to preserve).
-static const u32 XRR_PEERS_VERSION        = 12;
+// Every field added since v9 is appended to the end of the per-peer record (marked
+// vN at save/load), so an older record reads as a strict prefix and keeps defaults
+// for the missing tail. Anything older than v9 is refused.
+static const u32 XRR_PEERS_VERSION        = 13;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -461,6 +428,9 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_u32(static_cast<u32>(pd.mdata_blob.size()));
         if (!pd.mdata_blob.empty())
             w->w(pd.mdata_blob.data(), static_cast<u32>(pd.mdata_blob.size()));
+
+        // v13: host game time the peer was last connected.
+        w->w_u64(pd.last_seen);
     }
 
     FS.w_close(w);
@@ -703,6 +673,10 @@ void XrrPeerDb::load(pcstr save_name)
             if (mdata_len)
                 r->r(pd.mdata_blob.data(), mdata_len);
         }
+
+        // v13: last_seen. Older records end here — 0 sorts them oldest.
+        if (version >= 13)
+            pd.last_seen = r->r_u64();
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);

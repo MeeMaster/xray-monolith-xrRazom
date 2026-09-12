@@ -40,6 +40,11 @@ namespace idspace
     void dump_mint_stats(const char* tag);
 
     // ── Wave 1: host-leased ID pool (§3.3.4) ────────────────────────────────
+    // Ids per lease grant, and the refill target. The initial grant alone must
+    // cover a join drain: a refill requested during it rides the same reliable
+    // FIFO and lands only after the drain. The busiest measured entry drew 251.
+    constexpr u32 LEASE_INITIAL = 512;
+
     // Host side: mint `count` IDs from the host generator restricted to blocks
     // >= frontier_block, record them against `netid`, and send ID_LEASE_GRANT.
     // Frees any previous lease for the same netid first (per-world-entry
@@ -72,16 +77,8 @@ namespace idspace
     void host_free_lease(u64 netid);
     void host_free_all_leases();
 
-    // Host side: the generator was rebuilt from a save — the reservations
-    // behind the lease records died with it. Re-take every leased id in the
-    // NEW generator (probe-guarded; ids a save-resident entity re-took are
-    // dropped from the record, logged). Same treatment, same seam, same
-    // reasoning as the gear ids (xrr_reserve_gear_ids_at_alife_load): the
-    // host PROMISED these ids to the peer, and a save load must not
-    // un-promise them silently — the old drop-only handling left the peer's
-    // pool squatting a band the reloaded world's first mints (the NPC-bolt
-    // online wave) immediately re-used, blocking every adopt in it
-    // (IN LEASE POOL fallbacks). See xrr_on_alife_load.
+    // Host side, after a world load: re-take every leased id in the rebuilt
+    // generator; an id the loaded world owns is dropped from the record, logged.
     void host_reserve_lease_records_after_load();
 
     // Host side: invalidate the cached bootstrap-static watermark (the cold-start

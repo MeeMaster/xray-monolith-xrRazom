@@ -6,7 +6,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"  // xrr_game_time_now_ms (the WORLD_CREATE clock stamp)
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
-#include "../sync/xrr_possession.h"   // xrr_mint_peer_gear_ids (Wave 2 Stage 1)
+#include "../sync/xrr_possession.h"   // xrr_serve_peer_gear_ids
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_destroyable_sync.h"  // xrr_build_static_live_bitset (LOAD_LEVEL block)
@@ -123,17 +123,11 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
     }
 
-    // Re-key PeerDb to freshly minted shared ids (host-side, synchronous — no
-    // wire round-trip). Every bundle entry the peer is about to restore now
-    // names the id its avatar copy will hold on the host.
-    //
-    // Minted BEFORE the lease although it is written after it: both draw the
-    // same bounded window, and a window too tight for both must short the lease
-    // (the peer then falls back to generator-fresh mints, i.e. merely today's
-    // behaviour) rather than drop gear entries, which loses the player's items.
+    // Before the lease mint although written after it: the lease must not take a
+    // recorded id, and a window too tight for both shorts the lease, not the gear.
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())
-        inv_count = xrr_mint_peer_gear_ids(peer_netid, *pd);
+        inv_count = xrr_serve_peer_gear_ids(peer_netid, *pd);
 
     // The peer's ID lease (proto 63). Written ahead of the bundle and always
     // present — count 0 when there is none — so the bundle-presence test on the
@@ -145,7 +139,7 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // bootstrap tail and squat ids the host just handed out.
     xr_vector<u16> lease_ids;
     xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                         2048, lease_ids);
+                                         xrr::idspace::LEASE_INITIAL, lease_ids);
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);
