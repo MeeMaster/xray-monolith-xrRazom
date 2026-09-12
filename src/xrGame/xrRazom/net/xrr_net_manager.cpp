@@ -1362,6 +1362,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     m_link.open_listen_steam(virtual_port);
     enter_session(/*as_host=*/true, "Hosting xrRazom co-op");
     xrr::idspace::log_high_water("host session start (steam)");
+    xrr::idspace::host_reserve_wire_sentinels("session start");
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1405,6 +1406,7 @@ void XrrNetManager::start_host_lan(u16 port)
     // LAN endpoints aren't routable through the Steam overlay → no "connect" key.
     enter_session(/*as_host=*/true, "Hosting xrRazom (LAN)");
     xrr::idspace::log_high_water("host session start (lan)");
+    xrr::idspace::host_reserve_wire_sentinels("session start");
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 }

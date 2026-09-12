@@ -600,6 +600,29 @@ void xrr::idspace::host_reserve_lease_records_after_load()
         "(%u lost to the loaded world)", kept, lost);
 }
 
+void xrr::idspace::host_reserve_wire_sentinels(pcstr when)
+{
+    static_assert(XRR_AIM_TARGET_SELF == XRR_ITEM_DEST_SELF, "one 'you' sentinel on the wire");
+    xrServer* srv = xrr_server();
+    if (!srv) return;
+
+    const u16 sentinels[] = { XRR_PARENT_HOST_ACTOR, XRR_ITEM_DEST_SELF };
+    for (u16 id : sentinels)
+    {
+        if (srv->xrr_id_is_free(id))
+        {
+            srv->PerformIDgen(id);
+            Msg("[xrRazom][idspace] wire sentinel id %u reserved (%s)", u32(id), when);
+            continue;
+        }
+        // Loaded from the save, or minted before this reservation existed: a
+        // move into / a kill by / an aim at this entity reads as "you" on
+        // every peer for as long as it lives.
+        Msg("![xrRazom][idspace] wire sentinel id %u already taken (%s) — the entity wearing it "
+            "reads as 'self' on every peer", u32(id), when);
+    }
+}
+
 void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
 {
     xrServer* srv = xrr_server();

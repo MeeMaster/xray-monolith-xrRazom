@@ -484,6 +484,7 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
     // After the gear: losing a lease id is cheap, losing a gear id re-keys an item.
     if (hosting)
     {
+        xrr::idspace::host_reserve_wire_sentinels("after load");
         xrr::idspace::host_reserve_lease_records_after_load();
         xrr::idspace::host_reset_static_watermark();   // describes the world that just died
     }

@@ -81,6 +81,13 @@ namespace idspace
     // generator; an id the loaded world owns is dropped from the record, logged.
     void host_reserve_lease_records_after_load();
 
+    // Host side: take the wire's per-receiver sentinels (XRR_ITEM_DEST_SELF /
+    // XRR_AIM_TARGET_SELF, XRR_PARENT_HOST_ACTOR) out of the generator. Its max
+    // value is u16(-2), so a crowded world can mint an avatar at 65534 — and
+    // every OTHER peer then reads a move into that avatar as a move into
+    // itself. Runs at session start and again after each load (new generator).
+    void host_reserve_wire_sentinels(pcstr when);
+
     // Host side: invalidate the cached bootstrap-static watermark (the cold-start
     // bound for possession mints). It describes ONE world, and a save load
     // replaces the world — same seam as host_reserve_lease_records_after_load.
