@@ -1339,24 +1339,40 @@ void xrr_apply_container_put(u8 kind, u16 local_cont_id,
                     return;
                 }
 
-        if (can_move && snap.item_id != u16(-1))
+        if (snap.item_id == u16(-1))
         {
-            // Arm 1: the avatar holds the entity → transfer it into the container.
-            // Mark the id BEFORE the move: the arrival lands in
+            Msg("![xrRazom][possess] container-put: %s named no id — refused, nothing spawned",
+                snap.section.c_str());
+            return;
+        }
+
+        {
+            // Arm 1 (needs the avatar): it holds the entity → transfer it into the
+            // container. Mark the id BEFORE the move: the arrival lands in
             // xrr_on_box_item_added, which would double-claim the ITEM_MOVE fact.
-            if (xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
+            if (can_move && xrr_avatar_holds_item(taker_avatar_id, snap.item_id, snap.section.c_str()))
             {
                 s_suppressed_items[snap.item_id] = Device.dwTimeGlobal;
                 if (xrr_transfer_item(snap.item_id, local_cont_id, nullptr, &snap,
                                       u32(-1), u16(-1), sender_conn))
                     return;
                 Msg("![xrRazom][possess] container-put: %s(%u) avatar %u -> container %u FAILED "
-                    "— falling back to a fresh spawn", snap.section.c_str(), snap.item_id,
+                    "— nothing moved anywhere", snap.section.c_str(), snap.item_id,
                     taker_avatar_id, local_cont_id);
                 s_suppressed_items.erase(snap.item_id);
             }
             else
             {
+                // The sender's view of the box is wrong too: correct it like a
+                // divergent take.
+                if (xrr_retire_phantom_intent(snap.item_id, snap.section.c_str(), sender_conn,
+                                              "container-put"))
+                {
+                    if (sender_conn)
+                        xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
+                                                       local_cont_id, false, kind, false);
+                    return;
+                }
                 // Arm 2: no entity behind the id — the peer minted this item
                 // itself from its lease pool (bolt, craft, unload spill). Promote
                 // the reservation into a real entity, parented to the container.
@@ -1368,24 +1384,9 @@ void xrr_apply_container_put(u8 kind, u16 local_cont_id,
                     s_suppressed_items[se->ID] = Device.dwTimeGlobal;
                     return;
                 }
-                Msg("![xrRazom][possess] container-put: promote of id %u (%s) FAILED — "
-                    "falling back to a fresh spawn", snap.item_id, snap.section.c_str());
+                // Refused inside (loud): the sender keeps its copy, the box gets
+                // nothing — never a fresh spawn under a number the peer can't reach.
             }
-        }
-
-        CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-        // Host fallback: adopt the id the snapshot names so the sender's copy
-        // shares identity; a failed probe keeps the fresh mint, identity-less.
-        // The creation seam announces it as ITEM_SPAWN(parent = container).
-        const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
-                                                        local_cont_id, adopt);
-        if (se)
-        {
-            xrr_defer_item_props(se->ID, snap, local_cont_id);
-            // Mark it so the GE_OWNERSHIP_TAKE that fires when it materializes
-            // doesn't trigger a redundant full-contents push.
-            s_suppressed_items[se->ID] = Device.dwTimeGlobal;
         }
     }
 }
