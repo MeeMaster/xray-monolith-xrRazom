@@ -54,22 +54,6 @@ local function party_teleport(dest, origin_obj)
     end
 end
 
--- Game object of the player (host or peer avatar) holding item `id`, or nil.
-local function player_holding(id)
-    local se = id and alife_object(id)
-    if not se then return nil end
-    local p = se.parent_id
-    if not p or p == 65535 then return nil end
-    if db.actor and p == db.actor:id() then return db.actor end
-    local players = XrrPlayers()
-    if players then
-        for i = 1, players:GetPeerCount() do
-            if players:GetPeerLocalIdAt(i) == p then return level.object_by_id(p) end
-        end
-    end
-    return nil
-end
-
 -- Only players who entered the radius are pulled back when they leave; one who
 -- never entered is never dragged in.
 local function make_area_anchor()
@@ -349,7 +333,7 @@ local function install_baba_yaga()
 
         if stage == 1 then
             if not st.was_teleported then
-                local origin = player_holding(st.art_id)
+                local origin = xrr_patch_common.player_holding(st.art_id)
                 if not origin and near(cfg.art_location.vector) > 50 * 50 then
                     origin = xrr_patch_common.nearest_player_obj(cfg.art_location.vector)
                 end
@@ -511,7 +495,7 @@ local function install_stash_tasks()
         if not (XrrIsHosted() and tsk and tsk.stage == 0) then return ret end
         local st = live_state(mod, "nta_stash_task_data")
         local entry = st and st[task_id]
-        if entry and player_holding(entry.target_id) then
+        if entry and xrr_patch_common.player_holding(entry.target_id) then
             printf("[xrRazom][nta] stash task %s: item held by a player, stage 0 -> 1", task_id)
             tsk.stage = 1
         end
