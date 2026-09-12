@@ -280,12 +280,17 @@ it.
 Hoarding is normal Anomaly play and a measured typical is not a bound, so the budget is a
 rule, not a tuned number. It is kept to what the seams already do:
 
-- **Floor.** `free_ids ≥ characters_in_PeerDb × LEASE_INITIAL + LEASE_INITIAL`: every peer
-  that could return can still take a lease at its next world entry, plus one lease of world
-  growth. Written against the lease constant, so §8 moves it.
+- **Floor.** `free_ids ≥ max_players × LEASE_INITIAL + LEASE_INITIAL`: everyone who can be
+  connected at once can still take a lease at its next world entry, plus one lease of world
+  growth. Only `max_players` peers hold a lease at a time and a leaver's lease is freed at
+  disconnect, so the requirement does not grow with the characters the sidecar has seen —
+  the first version counted those, and skipped the oldest rotating players first in exactly
+  the worlds where many people join and leave. Written against the lease constant, so §8
+  moves it. Expiring a character's marks by age (`last_seen`) stays deferred with eviction.
 - **Order.** PeerDb gains `last_seen` (host game time, stamped at disconnect and in
   `xrr_on_alife_save` beside the relation snapshot, `xrr_mirror_registry.cpp:442` — `save()`
-  is const). Both seams walk offline peers newest-first and **stop at the floor**: the rest
+  is const). The after-load seam walks connected peers first, then offline ones newest-first
+  (`last_seen` is never stamped at join, so a live peer can carry 0), and **stops at the floor**: the rest
   are skipped, logged, and rejoin through branches 2/3 — today's behaviour, today's collision
   log. A skipped peer's items are intact; only host-side references to them can go stale.
   Game-time order survives loading an older save because the sidecar loads with it.
@@ -329,7 +334,7 @@ Recovery, ranked — including the two levers that look obvious and pay nothing:
 | --- | --- |
 | peers disconnect / host plays solo | up to `LEASE_INITIAL` per connected peer — the lease re-take has no floor, so this is the only lever here that returns a real number |
 | fewer entities in the save | the only thing that moves `used` at all; Anomaly's release timers and save cleaners, not ours |
-| delete characters from the sidecar | ~0 — below the floor the seam already reserved nothing, so there is nothing to give back |
+| delete characters from the sidecar | their gear ids (100–300 each) at the next load — small, and only for characters the floor had not already skipped |
 | renumber or compact ids | 0 — `clear_ids()` (`game_sv_single.cpp:353`) rebuilds the generator at every load and the save re-takes one id per entity, so `used` ≡ saved entities and no id is ever stale |
 
 ### 3.9 Dependents this keeps correct without touching them
@@ -427,9 +432,10 @@ script change; the uncommitted `xrr_patch_nta.script` stash-task post-correct re
 
 ## 8. Follow-up: lease reduction
 
-**Status:** implemented. `LEASE_INITIAL` is 1024 and exported from `xrr_id_space.h`; the two
-host-side literals and the §3.8 floor read it, and `REFILL_AT` stays at half. L1 and L2 pass
-at GAMMA scale (§10.3); L3 was measured with one peer, not four.
+**Status:** implemented. `LEASE_INITIAL` is 512 and exported from `xrr_id_space.h`; the two
+host-side literals and the §3.8 floor read it, and `REFILL_AT` stays at half. 1024 passed L1
+and L2 at GAMMA scale (§10.3); 512 passed both, including a deliberate starve attempt
+(§10.3.1). L3 was measured with one peer, not four.
 
 Separate change, own commit, after this design lands. Not a prerequisite for anything above:
 the floor in §3.8 is written against the lease constant and moves with it.
@@ -441,7 +447,8 @@ over-provisioned for what the peer actually mints:
 | --- | --- |
 | lease per connected peer, per world entry | 2048 (`LEASE_INITIAL`, `core/xrr_id_space.cpp:258`) |
 | drawn per world entry, GAMMA session 2026-09-11 | 17, 34, 40 |
-| drawn in the busiest vanilla entry on record | ~650 (`xrr_track_b_possession.md:1941`, Wave 1 era) |
+| drawn in the busiest vanilla entry on record | 251 (`xrr_track_b_possession.md:1617`, the 1293-item stash stress run) |
+| drawn before `9cae96f98` | ~650 — the temp-CSE leak cost one pool id per adopted item; that entry restored a 650-item inventory |
 | heaviest sidecar on disk, all peers together (§3.8) | 975 |
 
 The 2048 was sized when the peer's own mints were the main id consumer. The comment at
@@ -460,10 +467,10 @@ start, not a ceiling — once the drain is over.
 
 **Change.**
 
-1. `LEASE_INITIAL` 2048 → 1024, `REFILL_AT` stays at half. Recovers 1024 ids per connected
-   peer and still covers the busiest drain on record (~650) without a refill; a burst of up to
-   512 mints inside one refill round-trip never starves afterwards. 512 follows in a second
-   step only once L1 shows the drain draws near zero on `develop`.
+1. `LEASE_INITIAL` 2048 → 1024 → 512, `REFILL_AT` stays at half. Recovers 1536 ids per
+   connected peer and still covers the busiest drain on record (251) without a refill; a
+   burst of up to 256 mints inside one refill round-trip never starves afterwards. The
+   second step was taken once L1 showed 1024 drawing 6–29 per entry.
 2. The two host-side literal `2048`s (`xrr_net_send_level.cpp:148`, `xrr_rpc_join.cpp:1251`)
    become the constant, exported from `xrr_id_space.h` — today it sits in an anonymous
    namespace in the `.cpp` and the host sites repeat the number by hand.
@@ -482,7 +489,8 @@ drops after a QuickLoad. Shrinking the lease is what finally exercises that path
 - **L3 GAMMA host, four connected peers** (the `server - quicksave_20` sidecar): session-start
   census shows 4 × 1024 outstanding; free ids up by ~4000 against the same save on `develop`.
 
-If L1 shows a drain starving a 1024 pool, the lease stays and the drain is what gets fixed.
+If L1 shows a drain starving a 512 pool, the lease goes back to 1024 and the drain is what
+gets fixed.
 
 ## 9. Review log
 
@@ -540,6 +548,25 @@ by the loaded world. Two changes:
 | §3.9 | Monolith Plans' documents kept id 39708 through pickup, transition and reload; the turn-in consumed exactly that id |
 | L1, L2 | three world entries drew 6, 29 and 7 of a 1024 lease; every unload `0 starved mints`, no `lease pool DRY`, no refill requested; a save load with the peer connected re-granted `1024/1024`; census `floor=5120` |
 | §10.2 disconnect | PeerDb held 22 pool-drawn ids at the disconnect: `108 reserved, 0 already taken` |
+
+### 10.3.1 Verified after the fix round (lease 512, constant floor)
+
+| Gate | Evidence |
+| --- | --- |
+| census, floor | `offline gear reservations=101 floor=2048 free=21586 \| entries: Peer:101` — offline only, keyed on `reserved` |
+| disconnect / rejoin | `2255 reserved, 0 already taken` → `2255 served (0 newly marked), 0 minted`; peer `2255 of 2255 … 0 id fallback(s), 2255 se blobs restored` |
+| after-load re-take | two host loads with the peer connected: `2254 reserved, 0 held by its own avatar, 0 already owned by the loaded save`, no re-key lines |
+| CLIENT_READY | `re-reserved 0 … (already reserved, 0 held by its own avatar, 0 already taken)` at every join; session end `taken_at_load=0 taken_at_ready=0 not_materialised=0`, promote `id_taken=0 failed=0` |
+| L1 at 512 | ordinary entries drew 24, 7, 8. A 528-item spawn spree drew 542 in one entry: pool bottomed at 255 twice, each refill accepted `257/257` in ~40 ms with no draw in flight, `0 starved mints`, never `lease pool DRY` |
+| store_inventory | `items=N stored=N` at 101 and 2254 ×3 — nothing lost to the removed `peer_item_id == 0` guards |
+
+Not exercised: the connected-first order (one character in the sidecar), and the live arm of
+the re-take — both host loads rebuilt the world, so the avatar was destroyed and respawned and
+`held by its own avatar` is correctly 0. That arm still wants a same-level QuickLoad.
+
+The §10.4 bolt residual recurred once, unchanged and self-healing: one load logged
+`re-reserved 511 leased id(s) … (1 lost to the loaded world)`, the id was never drawn, and no
+renumber echo followed.
 
 ### 10.4 Residuals seen, not addressed
 

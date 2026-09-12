@@ -127,8 +127,9 @@ u32 xrr_reserve_recorded_gear_ids(u64 netid);
 // its recorded id. An id the loaded world owns is skipped and kept in PeerDb.
 u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd);
 
-// Host, session end: free the marks no PeerDb entry names. The rest outlive the
-// session, so solo play before the next one cannot mint them.
+// Any session end (a peer never marks, so a no-op there): free the marks no
+// PeerDb entry names. The rest outlive the session, so solo play before the
+// next one cannot mint them.
 void xrr_drop_all_gear_reservations();
 
 // Session end: drop the deferred-work lists parked between ticks. They hold
@@ -136,19 +137,23 @@ void xrr_drop_all_gear_reservations();
 // session already expired and pointed at a recycled id.
 void xrr_possession_clear_pending();
 
-// Host, first at every alife load: forget the gear marks, never free them — they
-// belong to the replaced generator, and vfFreeID does not bounds-check in release.
+// First at every alife load, any role: forget the gear marks, never free them —
+// they belong to the replaced generator, and vfFreeID does not bounds-check in
+// release.
 void xrr_forget_gear_reservations();
 
-// Host, right after an alife load: re-take every PeerDb character's recorded gear
-// ids, newest last_seen first, until free ids fall under xrr_gear_reserve_floor().
+// Right after an alife load, solo included (a sidecar's departed characters keep
+// their ids through single-player play on purpose): re-take every PeerDb
+// character's recorded gear ids, connected peers first then newest last_seen,
+// until free ids fall under xrr_gear_reserve_floor().
 void xrr_reserve_gear_ids_after_load();
 
 // Host, peer disconnect: the same re-take for one peer, once its avatar is
 // destroyed and its lease freed, while the nick still resolves.
 void xrr_reserve_gear_ids_at_disconnect(u64 netid);
 
-// The free-id floor of the after-load re-take: a lease per character, plus one.
+// The free-id floor of the after-load re-take: a lease per connectable peer
+// (max_players), plus one of world growth.
 u32 xrr_gear_reserve_floor();
 
 // Host: queue the avatar's inventory materialisation. NOT done inline at

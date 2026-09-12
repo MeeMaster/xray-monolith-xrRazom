@@ -110,21 +110,24 @@ void xrr::idspace::log_high_water(const char* tag)
     if (XrrNetManager* mgr = XrrNetManager::get())
     {
         u32 offline = 0;
-        xr_string entries;
+        string4096 entries;
+        int pos = 0;
+        // Fragment is offline-only and keys off reserved (the actual gear-id
+        // reservation), not inventory size — a connected peer's inventory
+        // count read next to "reservations=0" was misreadable as its share
+        // of that total.
         for (const auto& kv : mgr->peer_db())
         {
             const PeerPlayerData& pd = kv.second;
-            if (!pd.has_character) continue;
-            if (!pd.connected)
-                offline += static_cast<u32>(pd.reserved.size());
-            entries += " ";
-            entries += pd.nickname;
-            entries += ":";
-            entries += std::to_string(pd.inventory.size()).c_str();
+            if (!pd.has_character || pd.connected) continue;
+            offline += static_cast<u32>(pd.reserved.size());
+            if (pos < (int)sizeof(entries) - 64)
+                pos += xr_sprintf(entries + pos, sizeof(entries) - pos,
+                                  " %s:%u", pd.nickname.c_str(), (u32)pd.reserved.size());
         }
         Msg("[xrRazom][idspace] %s: offline gear reservations=%u floor=%u free=%u | entries:%s",
             tag, offline, xrr_gear_reserve_floor(), 0x10000u - used,
-            entries.empty() ? " none" : entries.c_str());
+            pos ? entries : " none");
     }
 
     log_static_census(tag);

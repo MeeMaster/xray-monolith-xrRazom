@@ -60,7 +60,10 @@ void XrrPeerDb::mark_disconnected(pcstr nickname, u64 game_time_ms)
     if (!pd) return;
     pd->connected     = false;
     pd->proxy_host_id = 0;
-    pd->last_seen     = game_time_ms;
+    // 0 means the clock was unavailable (no alife simulator yet), not "never
+    // seen" — keep the previous stamp rather than sorting this peer oldest.
+    if (game_time_ms)
+        pd->last_seen = game_time_ms;
 }
 
 bool XrrPeerDb::rename(pcstr old_nickname, pcstr new_nickname)
@@ -196,7 +199,6 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        if (it.peer_item_id == 0) continue;  // ignore stale v3-shape data
         // A use-animation prop is only real for the length of the animation that
         // spawned it. Persisting one restores a phantom on every later join.
         if (xrr_section_is_anim_prop(it.section.c_str())) continue;
@@ -213,7 +215,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
                             const PeerInventoryItem& item)
 {
     PeerPlayerData* pd = find(nickname);
-    if (!pd || peer_item_id == 0) return;
+    if (!pd) return;
     if (xrr_section_is_anim_prop(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
