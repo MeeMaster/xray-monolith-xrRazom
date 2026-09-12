@@ -15,6 +15,7 @@
 #include "../sync/xrr_join_sync.h"      // XrrJoinSync::difficulty (the re-push)
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_peer_mdata.h"   // XRR_PEER_MDATA_BLOB_MAX (the WORLD_CREATE block)
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
@@ -542,7 +543,7 @@ static void handle_world_create(XrrReader& rd)
     // so the bundle is skipped as a whole; the world still builds.
     {
         const u32 mdata_len = rd.r_u32();
-        if (!rd.ok || mdata_len > XRR_PEER_PSTOR_TOTAL_MAX || mdata_len > rd.remaining())
+        if (!rd.ok || mdata_len > XRR_PEER_MDATA_BLOB_MAX || mdata_len > rd.remaining())
         {
             rd.ok = false;
             Msg("![xrRazom][PeerMData] WORLD_CREATE m_data block malformed (len %u) — bundle skipped",
@@ -552,7 +553,10 @@ static void handle_world_create(XrrReader& rd)
         {
             xr_vector<u8> mdata(mdata_len);
             if (mdata_len) rd.r_raw(mdata.data(), mdata_len);
-            mgr->pending_restore().set_mdata(std::move(mdata));
+            // Host game time of the newest store behind those bytes, beside the
+            // block and not among its keys. 0 = unknown; the apply logs the age.
+            const u64 mdata_at = rd.r_u64();
+            mgr->pending_restore().set_mdata(std::move(mdata), mdata_at);
             Msg("[xrRazom][PeerMData] WORLD_CREATE carries %u B — applied ahead of the gear", mdata_len);
         }
     }

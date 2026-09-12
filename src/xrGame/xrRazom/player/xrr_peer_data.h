@@ -155,8 +155,15 @@ struct PeerPlayerData
     // opaquely and echoes them back in Phase A at rejoin; the peer owns the
     // content. Caps in xrr_peer_pstor.h.
     std::map<xr_string, xr_vector<u8>> pstor;
-    // Manifest-filtered m_data blob (sidecar v12).
-    xr_vector<u8> mdata_blob;
+    // Peer-authored m_data bucket (PEER_PSTOR sub 0x02, sidecar v14): the
+    // manifest keys from xrr_peer_mdata.script, per key, opaque here too — the
+    // host stores and echoes them, only the peer reads them. Assembled into one
+    // blob at WORLD_CREATE. Caps in xrr_peer_mdata.h.
+    std::map<xr_string, xr_vector<u8>> mdata;
+    // Host game time of the newest store, stamped into that blob so the peer
+    // can log how stale its restored copy is. 0 = unknown (no alife up when the
+    // delta landed).
+    u64 mdata_at{ 0 };
 
     // Lifecycle
     bool       connected{ false };

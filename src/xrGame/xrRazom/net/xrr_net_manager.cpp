@@ -41,6 +41,7 @@
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_peer_pstor.h"
+#include "../sync/xrr_peer_mdata.h"
 #include "../sync/xrr_world_mdata.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "xrr_rpc_monster_ability.h"
@@ -826,7 +827,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_tick_restock_diffs();
     xrr_wounded_frame(L);   // rescuer target detection + hold-to-rescue progress
     xrr_peer_pstor_tick(this, L);   // peer: 5 s own-pstor diff reporter
-    xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data key-rotation reporter
+    xrr_peer_mdata_tick(this, L);   // peer: 5 s m_data full sweep, per-key deltas
     xrr_world_mdata_tick(this, L);  // host: 5 s world m_data key-rotation
     xrr_probe_zone_end(XPZ_POLLS);
 }
@@ -1504,9 +1505,9 @@ void XrrNetManager::send_final_peer_reports(lua_State* L)
     // Peer: final own-pstor delta while the link may still be up (clean leave).
     // On a lost link the send is a harmless no-op; a crash loses ≤5 s.
     xrr_peer_pstor_flush(this, L, "session end");
-    // The m_data surrogate's last full harvest: the registry fire runs at
-    // boundaries only — between them the fire-free rotation keeps the host's
-    // blob current. Last chance, so a skipped one is an error.
+    // The m_data channel's last boundary: the registry fire runs here only —
+    // between boundaries the fire-free sweep keeps the host's keys current.
+    // Last chance, so a skipped one is an error.
     xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
 
     // Peer mint census: flush the final segment while the session state is

@@ -5,6 +5,7 @@
 #include "pch_script.h"
 #include "script_game_object.h"
 #include "script_game_object_impl.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 #include "script_zone.h"
 #include "ai/trader/ai_trader.h"
@@ -450,6 +451,7 @@ void CScriptGameObject::SetHealthEx(float hp)
 {
 	CEntity* obj = smart_cast<CEntity*>(&object());
 	if (!obj) return;
+	if (xrr_script_health_write_refused(obj->ID())) return;  // xrRazom: see CScriptGameObject::SetHealth
 	clamp(hp, -0.01f, 1.0f);
 	obj->SetfHealth(hp);
 }

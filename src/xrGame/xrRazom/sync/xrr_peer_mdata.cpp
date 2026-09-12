@@ -1,0 +1,556 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_peer_mdata.h"
+#include "xrr_pstor_serialize.h"
+#include "xrr_pstor_types.h"          // PSTOR_* tags (blob assembly / split)
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"   // xrr_game_time_now_ms (the store time)
+#include "../ai/xrr_ai_broadcast.h"      // XRR_BULK_CHUNK_BYTES
+#include "../player/xrr_player_manager.h"
+#include "../player/xrr_peer_data.h"
+#include <algorithm>
+#include <cstring>
+#include <set>
+
+namespace
+{
+
+constexpr u32 REPORT_PERIOD_MS = 5000;
+constexpr u32 TIMING_PERIOD_MS = 60000;
+
+// Depth a key's VALUE is written at: one level below xrr_peer_mdata.script's
+// MAX_DEPTH, which counts the enclosing m_data table the assembled blob adds
+// back. A sub-filtered key spends one more on the sub-table it builds.
+constexpr int MDATA_VALUE_DEPTH = 7;
+
+// What one key's encode says about the host's copy. SKIPPED is not ABSENT: it
+// means the sweep learned nothing about the key, so the host keeps what it
+// holds — only a key that is truly nil in m_data is a delete.
+enum class KeyEncode { ENCODED, ABSENT, SKIPPED };
+
+bool s_applied = false;
+bool s_armed   = false;
+
+xr_vector<xr_string> s_keys;                        // manifest, read once at arm
+std::map<xr_string, xr_vector<xr_string>> s_subs;   // key -> travelling sub-keys
+XrrPstorByteMap s_cache;                            // key -> the bytes the host holds
+
+// Reused across sweeps: buf.clear() keeps capacity, so a steady-state sweep
+// allocates nothing.
+XrrWriter s_scratch;   // one key's encode
+XrrWriter s_delta;     // the outgoing entry run
+
+u32       s_next_ms = 0;
+bool      s_timing  = false;   // xrr_peer_mdata.dump_timing
+bool      s_sends   = false;   // xrr_peer_mdata.dump_sends
+bool      s_timing_reported = false;
+std::set<xr_string> s_over_cap;   // keys already reported over cap, until they shrink
+u32       s_timing_next_ms = 0;
+u32       s_runs = 0, s_total_us = 0, s_max_us = 0, s_key_max_us = 0;
+xr_string s_key_max_name;
+
+// Both debug flags off the script table, one read per sweep.
+void read_flags(lua_State* L)
+{
+    s_timing = s_sends = false;
+    lua_getglobal(L, "xrr_peer_mdata");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
+    lua_getfield(L, -1, "dump_timing");
+    s_timing = lua_toboolean(L, -1) != 0;
+    lua_getfield(L, -2, "dump_sends");
+    s_sends = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 3);
+}
+
+// Push the live m_data table. Its identity is replaced by a load, so it is
+// re-read every sweep rather than cached.
+bool push_mdata_state(lua_State* L)
+{
+    lua_getglobal(L, "alife_storage_manager");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    lua_getfield(L, -1, "get_state");
+    lua_remove(L, -2);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    if (!xrr_lua_pcall(L, 0, 1, "PeerMData: get_state")) return false;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    return true;
+}
+
+// A sub-filtered key travels as a table of only the listed sub-keys. False
+// means none of them is there yet — the mod owning the key has not filled its
+// half — which says nothing about the host's copy and must never reach the
+// wire as a delete.
+bool encode_sub_filtered(lua_State* L, int vidx, const xr_vector<xr_string>& subs)
+{
+    if (!lua_istable(L, vidx)) return false;
+
+    s_scratch.w_u8(PSTOR_TABLE);
+    const size_t count_off = s_scratch.buf.size();
+    s_scratch.w_u16(0);
+    u16 count = 0;
+    for (const xr_string& sub : subs)
+    {
+        lua_pushlstring(L, sub.c_str(), sub.size());
+        lua_rawget(L, vidx);
+        if (!lua_isnil(L, -1))
+        {
+            s_scratch.w_u8(PSTOR_STRING);
+            pstor_write_lua_str(s_scratch, sub.c_str(), sub.size());
+            pstor_write_mdata_value(s_scratch, L, -1, MDATA_VALUE_DEPTH - 1);
+            ++count;
+        }
+        lua_pop(L, 1);
+    }
+    if (count == 0) return false;
+    pstor_patch_u16(s_scratch.buf, count_off, count);
+    return true;
+}
+
+// One manifest key straight off the live table, into s_scratch. No save_state
+// fire on this path.
+KeyEncode encode_live_key(lua_State* L, int m_idx, const xr_string& key)
+{
+    s_scratch.buf.clear();
+
+    lua_pushlstring(L, key.c_str(), key.size());
+    lua_rawget(L, m_idx);
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); return KeyEncode::ABSENT; }
+
+    KeyEncode state = KeyEncode::ENCODED;
+    auto sub = s_subs.find(key);
+    if (sub == s_subs.end())
+        pstor_write_mdata_value(s_scratch, L, -1, MDATA_VALUE_DEPTH);
+    else if (!encode_sub_filtered(L, lua_gettop(L), sub->second))
+        state = KeyEncode::SKIPPED;
+
+    lua_pop(L, 1);
+    if (state != KeyEncode::ENCODED) s_scratch.buf.clear();
+    return state;
+}
+
+void emit_entry(XrrNetManager* mgr, const xr_string& key, const u8* data, u32 len, u16& count)
+{
+    s_delta.w_str(key.c_str());
+    s_delta.w_u16(static_cast<u16>(len));
+    if (len) s_delta.buf.insert(s_delta.buf.end(), data, data + len);
+    ++count;
+    if (s_delta.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
+        xrr_pstor_send_delta_chunk(mgr, s_delta, count, XRR_PSTOR_MDATA);
+}
+
+// Every manifest key re-encoded and diffed against what the host holds, plus
+// the cache keys the manifest no longer names, so the host's map converges on
+// the manifest instead of carrying orphans forever.
+void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
+{
+    // With no manifest the orphan pass below would read every host-held key as
+    // one to delete.
+    if (s_keys.empty())
+    {
+        Msg("![xrRazom][PeerMData] sweep(%s): manifest empty — nothing swept", reason);
+        return;
+    }
+    if (!push_mdata_state(L))
+    {
+        Msg("![xrRazom][PeerMData] sweep(%s): m_data unavailable", reason);
+        return;
+    }
+    const int m_idx = lua_gettop(L);
+
+    read_flags(L);
+
+    u32 total = 0;
+    for (const auto& kv : s_cache) total += static_cast<u32>(kv.second.size());
+
+    s_delta.buf.clear();
+    s_delta.w_u8(XRR_PSTOR_MDATA);
+    s_delta.w_u16(0);
+    u16 count = 0;
+    u32 changed = 0, deleted = 0, bytes = 0;
+    xr_string names;   // what went out, for the log: a deleted key carries a '-'
+
+    for (const xr_string& key : s_keys)
+    {
+        CTimerBase key_timer;
+        key_timer.Start();
+        const KeyEncode state = encode_live_key(L, m_idx, key);
+        const u32 key_us = u32(key_timer.GetElapsed_sec() * 1000000.f);
+        if (key_us > s_key_max_us) { s_key_max_us = key_us; s_key_max_name = key; }
+        if (state == KeyEncode::SKIPPED) continue;
+
+        auto it = s_cache.find(key);
+        if (state == KeyEncode::ABSENT)
+        {
+            if (it == s_cache.end()) continue;
+            total -= static_cast<u32>(it->second.size());
+            s_cache.erase(it);
+            emit_entry(mgr, key, nullptr, 0, count);
+            names += " -" + key;
+            ++deleted;
+            continue;
+        }
+        if (it != s_cache.end() && it->second == s_scratch.buf) continue;
+
+        // The caps the host enforces, mirrored before the commit: the cache
+        // means "what the host holds", so an entry the host would refuse must
+        // never be recorded as sent — the key would then never be retried.
+        // Checked ahead of the u16 length cast, which the cap alone bounds.
+        const u32 len  = static_cast<u32>(s_scratch.buf.size());
+        const u32 prev = it != s_cache.end() ? static_cast<u32>(it->second.size()) : 0;
+        if (len > XRR_PEER_MDATA_VALUE_MAX
+            || total - prev + len > XRR_PEER_PSTOR_TOTAL_MAX
+            || (it == s_cache.end() && s_cache.size() >= XRR_PEER_PSTOR_COUNT_MAX))
+        {
+            if (s_over_cap.insert(key).second)
+                Msg("![xrRazom][PeerMData] key '%s' over cap (%u B) — not reported until it "
+                    "shrinks, the host keeps its last copy", key.c_str(), len);
+            continue;
+        }
+        s_over_cap.erase(key);
+
+        total = total - prev + len;
+        s_cache[key].assign(s_scratch.buf.begin(), s_scratch.buf.end());
+        emit_entry(mgr, key, s_scratch.buf.data(), len, count);
+        names += " " + key;
+        bytes += len;
+        ++changed;
+    }
+
+    for (auto it = s_cache.begin(); it != s_cache.end(); )
+    {
+        if (std::find(s_keys.begin(), s_keys.end(), it->first) != s_keys.end()) { ++it; continue; }
+        emit_entry(mgr, it->first, nullptr, 0, count);
+        names += " -" + it->first;
+        ++deleted;
+        it = s_cache.erase(it);
+    }
+
+    lua_pop(L, 1);   // m_data
+
+    xrr_pstor_send_delta_chunk(mgr, s_delta, count, XRR_PSTOR_MDATA);
+
+    // A boundary logs even when nothing moved (a silent boundary is otherwise
+    // indistinguishable from one that never ran) and a delete always does; a
+    // tick's plain updates recur every 5 s while the player moves, so those
+    // are behind dump_sends.
+    const bool boundary = std::strcmp(reason, "tick") != 0;
+    if (boundary || deleted || (s_sends && changed))
+        Msg("[xrRazom][PeerMData] sweep(%s): %u keys, %u deleted (%u B):%s",
+            reason, changed, deleted, bytes, names.c_str());
+}
+
+void disarm()
+{
+    s_armed   = false;
+    s_applied = false;
+    s_keys.clear();
+    s_subs.clear();
+    s_cache.clear();
+    s_next_ms = 0;
+    s_timing_next_ms = 0;
+    s_timing_reported = false;
+    s_runs = s_total_us = s_max_us = s_key_max_us = 0;
+    s_key_max_name.clear();
+    s_over_cap.clear();
+}
+
+// manifest, sub_filter — both from the one call, so the two can never be read
+// a session apart.
+void read_manifest(lua_State* L)
+{
+    lua_getglobal(L, "xrr_peer_mdata_manifest");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("![xrRazom][PeerMData] manifest unavailable — sweep disabled");
+        return;
+    }
+    if (!xrr_lua_pcall(L, 0, 2, "PeerMData: manifest")) return;
+
+    if (lua_istable(L, -2))
+    {
+        const int n = static_cast<int>(lua_objlen(L, -2));
+        s_keys.reserve(n > 0 ? n : 0);
+        for (int i = 1; i <= n; ++i)
+        {
+            lua_rawgeti(L, -2, i);
+            if (lua_type(L, -1) == LUA_TSTRING)
+            {
+                size_t klen = 0;
+                const char* k = lua_tolstring(L, -1, &klen);
+                if (klen && klen <= XRR_PEER_PSTOR_KEY_MAX)
+                    s_keys.emplace_back(k, klen);
+            }
+            lua_pop(L, 1);
+        }
+    }
+
+    if (lua_istable(L, -1))
+    {
+        lua_pushnil(L);
+        while (lua_next(L, -2) != 0)
+        {
+            // lua_tolstring on a NUMBER key would rewrite it in place and break
+            // the traversal — hence the exact type test, not lua_isstring.
+            if (lua_type(L, -2) == LUA_TSTRING && lua_istable(L, -1))
+            {
+                size_t klen = 0;
+                const char* k = lua_tolstring(L, -2, &klen);
+                xr_vector<xr_string> subs;
+                const int sn = static_cast<int>(lua_objlen(L, -1));
+                for (int i = 1; i <= sn; ++i)
+                {
+                    lua_rawgeti(L, -1, i);
+                    if (lua_type(L, -1) == LUA_TSTRING)
+                    {
+                        size_t sl = 0;
+                        const char* s = lua_tolstring(L, -1, &sl);
+                        if (sl) subs.emplace_back(s, sl);
+                    }
+                    lua_pop(L, 1);
+                }
+                if (!subs.empty()) s_subs[xr_string(k, klen)] = std::move(subs);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 2);
+}
+
+// Reached only behind a delivered blob (s_applied): a failed apply leaves the
+// channel disarmed for the session and the host keeps its copy. The cache the
+// apply seeded stands — the first sweep diffs live state against the host's own
+// key set and emits the deletes and changes that opens.
+void arm_channel(lua_State* L)
+{
+    read_manifest(L);
+    s_armed   = true;
+    s_applied = false;
+    s_next_ms = 0;
+    Msg("[xrRazom][PeerMData] sweep armed: %u manifest keys, %u host-held",
+        static_cast<u32>(s_keys.size()), static_cast<u32>(s_cache.size()));
+}
+
+// Decode the blob and hand it to the Lua overlay + load_state fire. `at` is the
+// host game time of the newest store behind these bytes, 0 when unknown.
+bool apply_blob(lua_State* L, const xr_vector<u8>& blob, u64 at)
+{
+    const u32 len = static_cast<u32>(blob.size());
+    XrrReader rd(blob.data(), blob.size());
+    pstor_read_value(rd, L);
+    if (!lua_istable(L, -1))
+    {
+        lua_pop(L, 1);
+        Msg("![xrRazom][PeerMData] load: blob did not decode to a table (%u B)", len);
+        return false;
+    }
+
+    lua_getglobal(L, "xrr_peer_mdata_apply");
+    if (!lua_isfunction(L, -1))
+    {
+        lua_pop(L, 2);
+        Msg("![xrRazom][PeerMData] load: xrr_peer_mdata_apply missing — %u B dropped", len);
+        return false;
+    }
+    lua_insert(L, -2);                  // fn, surrogate
+    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: apply")) return false;
+
+    const u32 keys = static_cast<u32>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    // Both clocks are the host's game time (the peer's is synced to it), so the
+    // difference is the age of what was restored.
+    const u64 now = xrr_game_time_now_ms();
+    if (at && now > at)
+        Msg("[xrRazom][PeerMData] load: applied %u keys (%u B), stored %u s of game time ago",
+            keys, len, static_cast<u32>((now - at) / 1000));
+    else
+        Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
+    return true;
+}
+
+} // namespace
+
+// ── Peer ─────────────────────────────────────────────────────────────────────
+
+void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
+{
+    if (!mgr || mgr->is_host() || !s_armed || !L || s_keys.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
+    if (now < s_next_ms) return;
+    s_next_ms = now + REPORT_PERIOD_MS;
+
+    CTimerBase sweep_timer;
+    sweep_timer.Start();
+    sweep(mgr, L, "tick");
+    const u32 us = u32(sweep_timer.GetElapsed_sec() * 1000000.f);
+
+    // The cost of an UNCHANGED sweep is the number this design turns on, and an
+    // idle peer sends nothing — so the timing line runs on its own clock, never
+    // off the back of a send. The first minute's line is unconditional: one
+    // line per session whether or not anyone remembered the flag.
+    ++s_runs;
+    s_total_us += us;
+    if (us > s_max_us) s_max_us = us;
+    if (!s_timing_next_ms) { s_timing_next_ms = now + TIMING_PERIOD_MS; return; }
+    if (now < s_timing_next_ms) return;
+    s_timing_next_ms = now + TIMING_PERIOD_MS;
+    if (s_timing || !s_timing_reported)
+        Msg("[xrRazom][PeerMData] sweep: %u runs, max %uus, avg %uus (slowest key '%s' %uus)",
+            s_runs, s_max_us, s_runs ? s_total_us / s_runs : 0,
+            s_key_max_name.c_str(), s_key_max_us);
+    s_timing_reported = true;
+    s_runs = s_total_us = s_max_us = s_key_max_us = 0;
+    s_key_max_name.clear();
+}
+
+void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final)
+{
+    if (!mgr || mgr->is_host() || !L) return;
+    if (!s_armed)
+    {
+        // A skipped LAST boundary is the rollback shape: the host keeps its old
+        // keys and the next join re-applies them over live state. Only that one
+        // earns the error prefix — the level-change call is structurally
+        // unarmed on both the join-side and leave-side ChangeLevel, and an alarm
+        // that fires every session carries nothing. Session-gated so a solo quit
+        // stays silent either way.
+        if (mgr->is_session_active())
+            Msg("%s[xrRazom][PeerMData] save skipped (%s): not armed",
+                final ? "!" : "", reason);
+        return;
+    }
+
+    // The registry fire is the only way to refresh a key its mod rebuilds inside
+    // save_state; it scales with online-NPC count, so it runs here and never on
+    // the tick. The sweep that follows ships whatever it changed.
+    if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
+        Msg("![xrRazom][PeerMData] prime failed (%s) — copy-class keys stay at their last fire",
+            reason);
+    sweep(mgr, L, reason);
+}
+
+void xrr_peer_mdata_on_level_change(XrrNetManager* mgr, lua_State* L)
+{
+    if (!mgr || mgr->is_host()) return;
+    xrr_peer_mdata_send(mgr, L, "level change");
+    disarm();
+}
+
+bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob, u64 at)
+{
+    if (!L) return false;
+    // No save_state prime ahead of the overlay: at world-create there is no
+    // actor for those bodies to read. The prime runs at world-ready instead
+    // (xrr_peer_mdata_fire_if_ready), after the overlay.
+    if (blob.empty())
+        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
+    else if (!apply_blob(L, blob, at))
+        return false;   // not applied, so never armed — the host keeps its copy
+
+    // Seeded from the host's own key set, not from a re-encode of live state:
+    // only that lets the first sweep after arming delete a key a mod nil'd while
+    // the channel was down. Seeded here because XrrPendingRestore drops the
+    // bytes the moment this returns.
+    s_cache.clear();
+    if (!blob.empty() && !xrr_peer_mdata_split_blob(blob, s_cache))
+    {
+        s_cache.clear();
+        Msg("![xrRazom][PeerMData] load: blob did not split — the first sweep re-sends every key");
+    }
+
+    // Latched even with nothing applied: a first-time peer's own session is
+    // what the channel exists to capture.
+    s_applied = true;
+    return true;
+}
+
+void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
+{
+    if (!mgr || mgr->is_host() || !L) return;
+    if (s_armed || !s_applied) return;
+    if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
+        Msg("![xrRazom][PeerMData] prime failed — the sweep reads a stale m_data");
+    arm_channel(L);
+}
+
+void xrr_peer_mdata_reset()
+{
+    disarm();
+}
+
+// ── Host ─────────────────────────────────────────────────────────────────────
+
+void xrr_peer_mdata_handle(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
+{
+    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
+    if (!pd) return;
+
+    const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_MDATA_VALUE_MAX,
+                             XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
+    const size_t held_before = pd->mdata.size();
+    const XrrPstorStoreStats st =
+        xrr_pstor_store_delta_entries(rd, pd->mdata, caps, pd->nickname.c_str(), "PeerMData");
+    // Plain updates recur every 5 s while the peer moves and say nothing the
+    // peer's own send line does not; a delete or a change in what is held is
+    // the shape of the bucket changing, and that stays visible.
+    if (st.erased || pd->mdata.size() != held_before)
+        Msg("[xrRazom][PeerMData] %s: stored %u keys, %u deleted (%u held)",
+            pd->nickname.c_str(), st.stored, st.erased, static_cast<u32>(pd->mdata.size()));
+
+    // 0 means no alife is up, which is exactly when a departing peer's
+    // level-change delta can land — it must not overwrite a real stamp with
+    // "age unknown".
+    const u64 now = xrr_game_time_now_ms();
+    if (now) pd->mdata_at = now;
+}
+
+void xrr_peer_mdata_assemble(const PeerPlayerData& pd, XrrWriter& out)
+{
+    // Not an empty table: the peer reads a zero-length blob as its first
+    // session, and that branch has to keep firing.
+    if (pd.mdata.empty()) return;
+
+    out.w_u8(PSTOR_TABLE);
+    const size_t count_off = out.buf.size();
+    out.w_u16(0);
+    u16 count = 0;
+
+    for (const auto& kv : pd.mdata)
+    {
+        out.w_u8(PSTOR_STRING);
+        pstor_write_lua_str(out, kv.first.c_str(), kv.first.size());
+        out.buf.insert(out.buf.end(), kv.second.begin(), kv.second.end());
+        ++count;
+    }
+
+    pstor_patch_u16(out.buf, count_off, count);
+}
+
+bool xrr_peer_mdata_split_blob(const xr_vector<u8>& bytes, XrrPstorByteMap& out)
+{
+    // A v12/v13 sidecar's blob still carries the store stamp this channel used
+    // to write into it, and it is not one of the peer's keys. The name is
+    // reserved on both callers' paths, the live seed included.
+    constexpr pcstr LEGACY_STAMP_KEY = "__xrr_meta";
+
+    if (bytes.empty()) return false;
+
+    XrrReader rd(bytes.data(), bytes.size());
+    if (rd.r_u8() != PSTOR_TABLE) return false;
+    const u16 n = rd.r_u16();
+    for (u16 i = 0; i < n && rd.good(); ++i)
+    {
+        if (rd.r_u8() != PSTOR_STRING) return false;
+        const XrrStrView k = rd.r_str();
+        if (!rd.good()) return false;
+        xr_string key(k.ptr, k.len);
+        const u8* value_begin = rd.p;
+        if (!pstor_skip_value(rd)) return false;
+        if (key != LEGACY_STAMP_KEY)
+            out[std::move(key)].assign(value_begin, rd.p);
+    }
+    return rd.good();
+}

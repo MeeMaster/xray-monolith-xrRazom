@@ -53,6 +53,7 @@ void xrr_handle_inv_item_op       (u8 op, XrrReader& rd, HSteamNetConnection sen
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_player_item_drop  (XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_npc_hit_peer      (lua_State* L, XrrReader& rd);
+void xrr_handle_peer_npc_hit_echo (XrrReader& rd);
 void xrr_apply_monster_ability_effect(XrrReader& rd);
 void xrr_handle_monster_control_edge(XrrReader& rd);
 void xrr_handle_stalker_planner_edge(XrrReader& rd);
@@ -837,6 +838,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     switch (type)
     {
     case XrrMsgType::NPC_HIT_PEER:           xrr_handle_npc_hit_peer(L, rd); break;
+    case XrrMsgType::PEER_NPC_HIT_ECHO:      xrr_handle_peer_npc_hit_echo(rd); break;
     case XrrMsgType::MONSTER_ABILITY_EFFECT:  xrr_apply_monster_ability_effect(rd); break;
     case XrrMsgType::PEER_DESTROYABLE_HIT:   xrr_handle_peer_destroyable_hit(rd); break;
     case XrrMsgType::DESTROYABLE_DESTROY:    xrr_handle_destroyable_destroy(rd); break;

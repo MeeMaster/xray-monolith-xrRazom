@@ -7,7 +7,7 @@
 #include "../sync/xrr_item_se_data.h"     // xrr_read_item_se_data (riders at world-create)
 #include "../core/xrr_buf.h"              // XrrReader
 #include "../sync/xrr_mirror_map.h"       // xrr_adopt_host_id (shared ID space)
-#include "../sync/xrr_peer_pstor.h"       // xrr_peer_mdata_apply
+#include "../sync/xrr_peer_mdata.h"       // xrr_peer_mdata_apply
 #include "Actor.h"
 #include "Inventory.h"
 #include "Weapon.h"
@@ -33,9 +33,10 @@ void XrrPendingRestore::set_quickslots(const xr_string slots[4])
     m_has_quickslots = true;
 }
 
-void XrrPendingRestore::set_mdata(xr_vector<u8>&& blob)
+void XrrPendingRestore::set_mdata(xr_vector<u8>&& blob, u64 at)
 {
     m_mdata         = std::move(blob);
+    m_mdata_at      = at;
     m_mdata_pending = true;
 }
 
@@ -44,6 +45,7 @@ void XrrPendingRestore::clear()
     m_inventory.clear();
     m_money = 0;
     m_mdata.clear();
+    m_mdata_at      = 0;
     m_mdata_pending = false;
     m_equip_slot       = 0;
     m_equip_frames     = 0;
@@ -137,8 +139,9 @@ void XrrPendingRestore::apply_mdata()
 {
     if (!m_mdata_pending) return;
     m_mdata_pending = false;
-    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata);
+    xrr_peer_mdata_apply(ai().script_engine().lua(), m_mdata, m_mdata_at);
     m_mdata.clear();
+    m_mdata_at = 0;
 }
 
 // Order matters, and it is vanilla's: a save load restores se_object and the

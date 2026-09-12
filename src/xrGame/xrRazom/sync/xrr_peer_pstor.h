@@ -1,9 +1,15 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+#include <map>
 
 struct lua_State;
+struct XrrWriter;
 class  XrrNetManager;
 class  XrrReader;
+
+// Key → opaque PSTOR-codec bytes. The shape both PEER_PSTOR buckets store, on
+// the wire, in PeerPlayerData and in the sidecar.
+using XrrPstorByteMap = std::map<xr_string, xr_vector<u8>>;
 
 // PEER_PSTOR (§5 of docs/plans/xrr_actor_pstor_ownership.md): the peer's own
 // non-essential actor-pstor keys, persisted host-side in PeerDb and echoed
@@ -18,15 +24,26 @@ constexpr u32 XRR_PEER_PSTOR_VALUE_MAX = 4096;
 constexpr u32 XRR_PEER_PSTOR_COUNT_MAX = 256;
 constexpr u32 XRR_PEER_PSTOR_TOTAL_MAX = 64 * 1024;
 
+// One bucket's limits, so the delta reader below serves both channels — they
+// differ only in the per-key value cap (m_data keys run far larger).
+struct XrrPstorCaps
+{
+    u32 key_max;
+    u32 value_max;
+    u32 count_max;
+    u32 total_max;
+};
+
 // Peer: 5 s diff reporter (no-op on the host / while disarmed).
 void xrr_peer_pstor_tick(XrrNetManager* mgr, lua_State* L);
 
 // Peer: immediate report — clean leave (end_session, link still up).
 void xrr_peer_pstor_flush(XrrNetManager* mgr, lua_State* L, pcstr reason);
 
-// Peer: flush + disarm at level-transition start (LOAD_LEVEL receipt). The
-// rejoin's RESTORE re-seeds the baseline and re-arms; without the disarm the
-// fresh VM's near-empty pstor would diff as a mass delete (§5.6).
+// Peer: flush + disarm at level-transition start (LOAD_LEVEL receipt), and the
+// m_data channel's own boundary with it. The rejoin's RESTORE re-seeds the
+// baseline and re-arms; without the disarm the fresh VM's near-empty pstor
+// would diff as a mass delete (§5.6).
 void xrr_peer_pstor_on_level_change(lua_State* L);
 
 // Both directions of PEER_PSTOR (dispatch_one).
@@ -47,37 +64,20 @@ bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrR
 // end_session: disarm + drop baselines.
 void xrr_peer_pstor_reset();
 
-// ── Stage 2: the m_data surrogate (§7) ───────────────────────────────────────
-// A peer never saves, so vanilla never fires save_state/load_state for it and
-// every m_data-backed mod starts empty. These fire the same registry from
-// xrr_peer_mdata.script, outside the save path, and carry a manifest-filtered
-// blob through PeerDb. Blob cap is XRR_PEER_PSTOR_TOTAL_MAX.
+// ── Shared by both PEER_PSTOR buckets ────────────────────────────────────────
 
-// Peer: fire save_state, keep the manifest keys, report the blob. Clean leave
-// and level-transition start only — the registry fire scales with online-NPC
-// count (stage-0 results §5) and is never put on a timer. No-op until the
-// channel is armed: harvesting before the restore applies would overwrite the
-// host's copy with un-restored state, and a skipped boundary harvest says so in
-// the log — as an error only when `final`
-// marks this the session's last chance (end_session), since the level-change
-// call is structurally unarmed at both the join-side and leave-side ChangeLevel.
-void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final = false);
+// Peer: flush the pending entries as one PEER_PSTOR chunk under `sub` and
+// re-arm w for the next one (sub byte + a zeroed count at offset 1). No-op
+// while count == 0.
+void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8 sub);
 
-// Peer: the fire-free rotation (§7c) — one manifest key per 5 s tick is
-// re-encoded straight out of the live m_data and diffed against its cached
-// bytes; a change re-ships the whole blob, concatenated from the caches. No
-// save_state fire on this path at any cadence, and per-tick cost is
-// O(largest single key) rather than O(manifest). Bounds crash / unwrapped-quit
-// loss to one rotation (manifest_count × 5 s) instead of one boundary.
-void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L);
-
-// Peer: overlay the blob and fire load_state. The blob rides the LOAD_LEVEL
-// gear bundle and XrrPendingRestore calls this at world-create, ahead of the
-// gear (no actor yet, so no harvest first). Returns false when nothing
-// applied; the harvest then stays disarmed.
-bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob);
-
-// Peer: the world-ready one-shot behind a world-create apply — the save_state
-// prime the rotation reads back, then the harvest arm. Called every tick behind
-// the caller's world-live gate.
-void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L);
+// Host: read a [key, len, bytes] entry run out of rd into map under caps, len 0
+// meaning delete. `who` names the peer and `tag` the channel, for the error
+// lines; the caller decides whether a successful store is worth a line.
+struct XrrPstorStoreStats
+{
+    u16 stored{ 0 };
+    u16 erased{ 0 };
+};
+XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
+                                                 const XrrPstorCaps& caps, pcstr who, pcstr tag);

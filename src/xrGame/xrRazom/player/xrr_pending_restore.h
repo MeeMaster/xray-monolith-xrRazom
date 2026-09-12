@@ -18,8 +18,9 @@ public:
     void set_quickslots(const xr_string slots[4]);
     // The peer's m_data blob, a field of the same bundle. Applied at
     // world-create ahead of the gear, which raises item_to_slot as it spawns.
-    // Empty is still a delivery (first session).
-    void set_mdata(xr_vector<u8>&& blob);
+    // Empty is still a delivery (first session). `at` is the host game time of
+    // the newest store behind the bytes, 0 when unknown.
+    void set_mdata(xr_vector<u8>&& blob, u64 at);
     void clear();
 
     bool has_pending() const;
@@ -47,6 +48,7 @@ private:
     xr_vector<PeerInventoryItem> m_inventory;
     u32       m_money{ 0 };
     xr_vector<u8> m_mdata;
+    u64       m_mdata_at{ 0 };
     bool      m_mdata_pending{ false };
 
     u8        m_equip_slot{ 0 };

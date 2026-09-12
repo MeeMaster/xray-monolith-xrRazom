@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_peer_pstor.h"
+#include "xrr_peer_mdata.h"
 #include "xrr_pstor_serialize.h"
 #include "xrr_pstor_essentials.h"
 #include "../net/xrr_net_manager.h"
@@ -35,35 +36,7 @@ std::map<xr_string, xr_vector<u8>> s_baseline;
 // dropped since its last delivery.
 std::map<xr_string, xr_vector<u8>> s_host_baseline;
 
-// Stage 2 m_data surrogate (§7). The blob rides the gear bundle and
-// XrrPendingRestore applies it ahead of the gear. s_mdata_applied latches a
-// SUCCESSFUL apply until the harvest arms on it — arming on anything less would
-// report un-restored m_data and erase the host's copy.
-constexpr int MDATA_DEPTH = 8;
-// Depth the full-blob encode leaves each key's VALUE at: pstor_write_value
-// spends one level on the enclosing m_data table. The rotation encodes single
-// values, so it must start one level down or the same table would serialise to
-// different bytes depending on which path produced it.
-constexpr int MDATA_VALUE_DEPTH = MDATA_DEPTH - 1;
-bool s_mdata_applied = false;
-bool s_mdata_armed   = false;
-
-using ByteMap = std::map<xr_string, xr_vector<u8>>;
-
-// Stage 3 rotation (§7c): the m_data channel's continuous-reliability half.
-// One manifest key is re-encoded per reporter tick and diffed against its
-// cached bytes; a change re-ships the whole blob, concatenated from the caches
-// so the other keys are never re-encoded. Per-tick cost is therefore
-// O(largest single key), not O(manifest) — the manifest can grow toward the
-// ~83-mod horizon without the main thread noticing, only the refresh window
-// (manifest_count × tick) widens.
-constexpr char MDATA_META_KEY[] = "__xrr_meta";
-xr_vector<xr_string> s_mdata_keys;      // manifest, read once when the rotation arms
-ByteMap   s_mdata_cache;                // key → last-shipped PSTOR value bytes
-size_t    s_mdata_rot     = 0;
-u32       s_mdata_next_ms = 0;
-u32       s_mdata_max_us  = 0;          // slowest encode of the current rotation
-xr_string s_mdata_max_key;
+using ByteMap = XrrPstorByteMap;
 
 // ── PSTOR field-set parsing (top level of a serialized table value) ──────────
 
@@ -78,25 +51,6 @@ struct FieldKey
         return is_num ? num < o.num : str < o.str;
     }
 };
-
-bool skip_pstor_value(XrrReader& rd)
-{
-    switch (rd.r_u8())
-    {
-    case PSTOR_NIL:    return rd.good();
-    case PSTOR_BOOL:   rd.r_u8();  return rd.good();
-    case PSTOR_NUMBER: rd.r_u64(); return rd.good();
-    case PSTOR_STRING: rd.r_str(); return rd.good();
-    case PSTOR_TABLE:
-    {
-        const u16 n = rd.r_u16();
-        for (u16 i = 0; i < n && rd.good(); ++i)
-            if (!skip_pstor_value(rd) || !skip_pstor_value(rd)) return false;
-        return rd.good();
-    }
-    default: return false;
-    }
-}
 
 bool parse_top_fields(const xr_vector<u8>& bytes, std::set<FieldKey>& out)
 {
@@ -119,7 +73,7 @@ bool parse_top_fields(const xr_vector<u8>& bytes, std::set<FieldKey>& out)
             std::memcpy(&f.num, &bits, 8);
         }
         else return false;
-        if (!skip_pstor_value(rd)) return false;
+        if (!pstor_skip_value(rd)) return false;
         out.insert(std::move(f));
     }
     return rd.good();
@@ -322,17 +276,6 @@ bool snapshot_capturable(lua_State* L, ByteMap& out, u32& over_cap)
     return true;
 }
 
-void send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, size_t count_off, u16& count)
-{
-    if (count == 0) return;
-    pstor_patch_u16(w.buf, count_off, count);
-    mgr->send_to_host_reliable(XrrMsgType::PEER_PSTOR, w.buf);
-    w.buf.clear();
-    w.w_u8(XRR_PSTOR_DELTA);
-    w.w_u16(0);
-    count = 0;
-}
-
 // Host side: flush one RESTORE chunk to a specific connection and re-arm the
 // writer for the next one. No-op when count == 0 — the terminator send at the
 // end of xrr_peer_pstor_send_restore is a separate, unconditional call.
@@ -357,7 +300,6 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
 
     XrrWriter w;
     w.w_u8(XRR_PSTOR_DELTA);
-    const size_t count_off = 1;
     w.w_u16(0);
     u16 count = 0;
     u32 changed = 0, deleted = 0, bytes = 0;
@@ -372,7 +314,7 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
         bytes += static_cast<u32>(kv.second.size());
         ++changed; ++count;
         if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            send_delta_chunk(mgr, w, count_off, count);
+            xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
     }
     for (const auto& kv : s_baseline)
     {
@@ -381,9 +323,9 @@ void report(XrrNetManager* mgr, lua_State* L, pcstr reason)
         w.w_u16(0);
         ++deleted; ++count;
         if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 256)
-            send_delta_chunk(mgr, w, count_off, count);
+            xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
     }
-    send_delta_chunk(mgr, w, count_off, count);
+    xrr_pstor_send_delta_chunk(mgr, w, count, XRR_PSTOR_DELTA);
 
     if (changed || deleted || over_cap)
         Msg("[xrRazom][PeerPstor] report(%s): %u keys, %u deleted (%u B)%s",
@@ -401,75 +343,13 @@ void handle_delta(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
     PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
     if (!pd) return;
 
-    const u16 count = rd.r_u16();
-    u16 stored = 0, erased = 0;
-    for (u16 i = 0; i < count && rd.good(); ++i)
-    {
-        XrrStrView key = rd.r_str();
-        const u16 len = rd.r_u16();
-        if (!rd.good() || key.len == 0 || key.len > XRR_PEER_PSTOR_KEY_MAX
-            || len > XRR_PEER_PSTOR_VALUE_MAX)
-        {
-            Msg("![xrRazom][PeerPstor] %s: malformed entry (key=%u len=%u) — chunk dropped",
-                pd->nickname.c_str(), key.len, len);
-            return;
-        }
-        xr_string k(key.ptr, key.len);
-        if (len == 0)
-        {
-            erased += pd->pstor.erase(k) ? 1 : 0;
-            continue;
-        }
-        xr_vector<u8> value(len);
-        rd.r_raw(value.data(), len);
-        if (!rd.good()) return;
-
-        if (!pd->pstor.count(k) && pd->pstor.size() >= XRR_PEER_PSTOR_COUNT_MAX)
-        {
-            Msg("![xrRazom][PeerPstor] %s: key '%s' over count cap — dropped",
-                pd->nickname.c_str(), k.c_str());
-            continue;
-        }
-        u32 total = static_cast<u32>(len);
-        for (const auto& kv : pd->pstor)
-            if (kv.first != k) total += static_cast<u32>(kv.second.size());
-        if (total > XRR_PEER_PSTOR_TOTAL_MAX)
-        {
-            Msg("![xrRazom][PeerPstor] %s: key '%s' over bucket cap — dropped",
-                pd->nickname.c_str(), k.c_str());
-            continue;
-        }
-        pd->pstor[std::move(k)] = std::move(value);
-        ++stored;
-    }
-    if (stored || erased)
+    const XrrPstorCaps caps{ XRR_PEER_PSTOR_KEY_MAX, XRR_PEER_PSTOR_VALUE_MAX,
+                             XRR_PEER_PSTOR_COUNT_MAX, XRR_PEER_PSTOR_TOTAL_MAX };
+    const XrrPstorStoreStats st =
+        xrr_pstor_store_delta_entries(rd, pd->pstor, caps, pd->nickname.c_str(), "PeerPstor");
+    if (st.stored || st.erased)
         Msg("[xrRazom][PeerPstor] %s: stored %u keys, %u deleted (%u held)",
-            pd->nickname.c_str(), stored, erased, static_cast<u32>(pd->pstor.size()));
-}
-
-// ── Host side: store a peer's m_data blob (§7) ───────────────────────────────
-// Opaque bytes — the host never deserialises them; the manifest that produced
-// them lives peer-side and only the peer reads them back.
-
-void handle_mdata(XrrNetManager* mgr, XrrReader& rd, HSteamNetConnection sender)
-{
-    PeerPlayerData* pd = xrr_peer_data_for_conn(mgr, sender);
-    if (!pd) return;
-
-    const u32 len = rd.r_u32();
-    if (!rd.good()) return;
-    if (len > XRR_PEER_PSTOR_TOTAL_MAX)
-    {
-        Msg("![xrRazom][PeerPstor] %s: mdata blob %u B over cap — dropped",
-            pd->nickname.c_str(), len);
-        return;
-    }
-    xr_vector<u8> blob(len);
-    if (len) rd.r_raw(blob.data(), len);
-    if (!rd.good()) return;
-
-    pd->mdata_blob = std::move(blob);
-    Msg("[xrRazom][PeerPstor] %s: mdata stored %u B", pd->nickname.c_str(), len);
+            pd->nickname.c_str(), st.stored, st.erased, static_cast<u32>(pd->pstor.size()));
 }
 
 // ── Peer side: own-bucket overlay for task-id keys (§6) ──────────────────────
@@ -554,216 +434,64 @@ void handle_restore(XrrReader& rd, lua_State* L)
     }
 }
 
-// ── Peer side: the fire-free m_data rotation (§7c) ───────────────────────────
-
-// One manifest key's live value, encoded as the full-blob writer would encode
-// it. The Lua side reads m_data directly, so nothing here fires the save_state
-// registry. False = the key is absent, which the caller treats as a delete.
-bool encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
-{
-    lua_getglobal(L, "xrr_peer_mdata_live_key");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
-    lua_pushlstring(L, key.c_str(), key.size());
-    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: live key")) return false;
-
-    const bool live = !lua_isnil(L, -1);
-    if (live)
-    {
-        XrrWriter w;
-        pstor_write_value(w, L, -1, MDATA_VALUE_DEPTH);
-        out = std::move(w.buf);
-    }
-    lua_pop(L, 1);
-    return live;
-}
-
-// Record each top-level key's value bytes from an assembled blob, so a boundary
-// harvest re-seeds the caches with exactly what the host now holds. The stamp
-// is skipped deliberately: it is re-made at every assembly, and caching it
-// would make the next visit to every key read as changed.
-bool split_mdata_blob(const xr_vector<u8>& bytes, ByteMap& out)
-{
-    XrrReader rd(bytes.data(), bytes.size());
-    if (rd.r_u8() != PSTOR_TABLE) return false;
-    const u16 n = rd.r_u16();
-    for (u16 i = 0; i < n && rd.good(); ++i)
-    {
-        if (rd.r_u8() != PSTOR_STRING) return false;
-        const XrrStrView k = rd.r_str();
-        if (!rd.good()) return false;
-        xr_string key(k.ptr, k.len);
-        const u8* value_begin = rd.p;
-        if (!skip_pstor_value(rd)) return false;
-        if (key != MDATA_META_KEY)
-            out[std::move(key)].assign(value_begin, rd.p);
-    }
-    return rd.good();
-}
-
-// Concatenate the cached bytes into a whole blob — no key is re-encoded — and
-// append the capture stamp, which lives only here and never in a cache entry
-// (§7c: diff on pre-stamp bytes, always).
-void assemble_mdata_blob(XrrWriter& body, lua_State* L, pcstr reason)
-{
-    body.w_u8(PSTOR_TABLE);
-    const size_t count_off = body.buf.size();
-    body.w_u16(0);
-    u16 count = 0;
-
-    for (const auto& kv : s_mdata_cache)
-    {
-        body.w_u8(PSTOR_STRING);
-        pstor_write_lua_str(body, kv.first.c_str(), kv.first.size());
-        body.buf.insert(body.buf.end(), kv.second.begin(), kv.second.end());
-        ++count;
-    }
-
-    lua_getglobal(L, "xrr_peer_mdata_stamp");
-    if (!lua_isfunction(L, -1))
-        lua_pop(L, 1);
-    else
-    {
-        lua_pushstring(L, reason);
-        if (xrr_lua_pcall(L, 1, 1, "PeerMData: stamp"))
-        {
-            body.w_u8(PSTOR_STRING);
-            pstor_write_lua_str(body, MDATA_META_KEY, sizeof(MDATA_META_KEY) - 1);
-            pstor_write_value(body, L, -1, MDATA_VALUE_DEPTH);
-            lua_pop(L, 1);
-            ++count;
-        }
-    }
-
-    pstor_patch_u16(body.buf, count_off, count);
-}
-
-// Frame an assembled body as sub 0x02 and ship it. Over-cap is loud and keeps
-// the caches: the host's stored copy stays the last good one.
-bool ship_mdata_blob(XrrNetManager* mgr, const xr_vector<u8>& body, pcstr context)
-{
-    const u32 len = static_cast<u32>(body.size());
-    if (len > XRR_PEER_PSTOR_TOTAL_MAX)
-    {
-        Msg("![xrRazom][PeerMData] %s: blob %u B over cap — not reported", context, len);
-        return false;
-    }
-    XrrWriter w;
-    w.w_u8(XRR_PSTOR_MDATA);
-    w.w_u32(len);
-    w.buf.insert(w.buf.end(), body.begin(), body.end());
-    mgr->send_to_host_reliable(XrrMsgType::PEER_PSTOR, w.buf);
-    return true;
-}
-
-void reset_mdata_rotation()
-{
-    s_mdata_keys.clear();
-    s_mdata_cache.clear();
-    s_mdata_rot     = 0;
-    s_mdata_next_ms = 0;
-    s_mdata_max_us  = 0;
-    s_mdata_max_key.clear();
-}
-
-// Arm the rotation at world-ready: read the manifest once, then cache every
-// key's current bytes WITHOUT sending. Seeding against post-fire reality is
-// what stops the first rotation from emitting one send per manifest key.
-void seed_mdata_rotation(lua_State* L)
-{
-    reset_mdata_rotation();
-
-    if (!xrr_lua_collect_table(L, "xrr_peer_mdata_manifest", "PeerMData: manifest"))
-    {
-        Msg("![xrRazom][PeerMData] manifest unavailable — rotation disabled");
-        return;
-    }
-    const int n = static_cast<int>(lua_objlen(L, -1));
-    s_mdata_keys.reserve(n > 0 ? n : 0);
-    for (int i = 1; i <= n; ++i)
-    {
-        lua_rawgeti(L, -1, i);
-        if (lua_isstring(L, -1))
-        {
-            size_t klen = 0;
-            const char* k = lua_tolstring(L, -1, &klen);
-            if (klen && klen <= XRR_PEER_PSTOR_KEY_MAX)
-                s_mdata_keys.emplace_back(k, klen);
-        }
-        lua_pop(L, 1);
-    }
-    lua_pop(L, 1);
-
-    for (const xr_string& key : s_mdata_keys)
-    {
-        xr_vector<u8> bytes;
-        if (encode_live_key(L, key, bytes))
-            s_mdata_cache[key] = std::move(bytes);
-    }
-    Msg("[xrRazom][PeerMData] rotation armed: %u/%u manifest keys live",
-        static_cast<u32>(s_mdata_cache.size()), static_cast<u32>(s_mdata_keys.size()));
-}
-
-bool mdata_dump_timing(lua_State* L)
-{
-    lua_getglobal(L, "xrr_peer_mdata");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
-    lua_getfield(L, -1, "dump_timing");
-    const bool on = lua_toboolean(L, -1) != 0;
-    lua_pop(L, 2);
-    return on;
-}
-
-// Decode the blob and hand it to the Lua overlay + load_state fire.
-bool apply_mdata_blob(lua_State* L, const xr_vector<u8>& blob)
-{
-    const u32 len = static_cast<u32>(blob.size());
-    XrrReader rd(blob.data(), blob.size());
-    pstor_read_value(rd, L);
-    if (!lua_istable(L, -1))
-    {
-        lua_pop(L, 1);
-        Msg("![xrRazom][PeerMData] load: blob did not decode to a table (%u B)", len);
-        return false;
-    }
-
-    lua_getglobal(L, "xrr_peer_mdata_apply");
-    if (!lua_isfunction(L, -1))
-    {
-        lua_pop(L, 2);
-        Msg("![xrRazom][PeerMData] load: xrr_peer_mdata_apply missing — %u B dropped", len);
-        return false;
-    }
-    lua_insert(L, -2);                  // fn, surrogate
-    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: apply")) return false;
-
-    const u32 keys = static_cast<u32>(lua_tonumber(L, -1));
-    lua_pop(L, 1);
-    Msg("[xrRazom][PeerMData] load: applied %u keys (%u B)", keys, len);
-    return true;
-}
-
-// One save_state fire: it aliases each mod's live table into m_data, which the
-// rotation reads back one key per tick. Needs a live world.
-void prime_mdata(lua_State* L)
-{
-    if (!xrr_lua_call_safe(L, "xrr_peer_mdata_prime", 0))
-        Msg("![xrRazom][PeerMData] prime failed — the rotation reads a stale m_data");
-}
-
-// Reached only behind a delivered blob (s_mdata_applied): a failed apply
-// leaves the channel disarmed for the session, and the host keeps its copy.
-// Seeding here is what keeps the rotation on — without a seeded cache it
-// self-gates off and the channel silently reverts to boundary-only.
-void arm_mdata_channel(lua_State* L)
-{
-    seed_mdata_rotation(L);
-    s_mdata_armed   = true;
-    s_mdata_applied = false;
-}
-
 } // namespace
 
 // ── Public entry points ──────────────────────────────────────────────────────
+
+void xrr_pstor_send_delta_chunk(XrrNetManager* mgr, XrrWriter& w, u16& count, u8 sub)
+{
+    if (count == 0) return;
+    pstor_patch_u16(w.buf, 1, count);
+    mgr->send_to_host_reliable(XrrMsgType::PEER_PSTOR, w.buf);
+    w.buf.clear();
+    w.w_u8(sub);
+    w.w_u16(0);
+    count = 0;
+}
+
+XrrPstorStoreStats xrr_pstor_store_delta_entries(XrrReader& rd, XrrPstorByteMap& map,
+                                                 const XrrPstorCaps& caps, pcstr who, pcstr tag)
+{
+    XrrPstorStoreStats st;
+    const u16 count = rd.r_u16();
+    for (u16 i = 0; i < count && rd.good(); ++i)
+    {
+        XrrStrView key = rd.r_str();
+        const u16 len = rd.r_u16();
+        if (!rd.good() || key.len == 0 || key.len > caps.key_max || len > caps.value_max)
+        {
+            Msg("![xrRazom][%s] %s: malformed entry (key=%u len=%u) — chunk dropped",
+                tag, who, key.len, len);
+            return st;
+        }
+        xr_string k(key.ptr, key.len);
+        if (len == 0)
+        {
+            st.erased += map.erase(k) ? 1 : 0;
+            continue;
+        }
+        xr_vector<u8> value(len);
+        rd.r_raw(value.data(), len);
+        if (!rd.good()) return st;
+
+        if (!map.count(k) && map.size() >= caps.count_max)
+        {
+            Msg("![xrRazom][%s] %s: key '%s' over count cap — dropped", tag, who, k.c_str());
+            continue;
+        }
+        u32 total = static_cast<u32>(len);
+        for (const auto& kv : map)
+            if (kv.first != k) total += static_cast<u32>(kv.second.size());
+        if (total > caps.total_max)
+        {
+            Msg("![xrRazom][%s] %s: key '%s' over bucket cap — dropped", tag, who, k.c_str());
+            continue;
+        }
+        map[std::move(k)] = std::move(value);
+        ++st.stored;
+    }
+    return st;
+}
 
 void xrr_peer_pstor_tick(XrrNetManager* mgr, lua_State* L)
 {
@@ -785,18 +513,13 @@ void xrr_peer_pstor_on_level_change(lua_State* L)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
     xrr_peer_pstor_flush(mgr, L, "level change");
-    xrr_peer_mdata_send(mgr, L, "level change");
+    xrr_peer_mdata_on_level_change(mgr, L);
     // Disarmed until the rejoin's RESTORE re-seeds the baseline — the fresh
-    // VM's near-empty pstor must never diff as a mass delete. The m_data
-    // surrogate disarms for the same reason: the new VM's m_data is a fresh
-    // skeleton until the rejoin's blob lands and fires.
+    // VM's near-empty pstor must never diff as a mass delete.
     s_armed = false;
     s_baseline.clear();
     s_host_baseline.clear();
     s_restore_applied = 0;
-    s_mdata_applied = false;
-    s_mdata_armed   = false;
-    reset_mdata_rotation();
 }
 
 bool xrr_pstor_apply_host_value(lua_State* L, const char* key, size_t klen, XrrReader& rd)
@@ -884,7 +607,7 @@ void xrr_peer_pstor_handle(XrrReader& rd, HSteamNetConnection sender, lua_State*
     else if (sub == XRR_PSTOR_RESTORE && !mgr->is_host())
         handle_restore(rd, L);
     else if (sub == XRR_PSTOR_MDATA && mgr->is_host())
-        handle_mdata(mgr, rd, sender);
+        xrr_peer_mdata_handle(mgr, rd, sender);
     else if (sub == XRR_PSTOR_SNAPSHOT_END && !mgr->is_host())
         Msg("[xrRazom] SNAPSHOT_END received — actor snapshot complete");
 }
@@ -930,139 +653,5 @@ void xrr_peer_pstor_reset()
     s_restore_applied = 0;
     s_baseline.clear();
     s_host_baseline.clear();
-    s_mdata_applied = false;
-    s_mdata_armed   = false;
-    reset_mdata_rotation();
-}
-
-// ── Stage 2: the m_data surrogate (§7) ───────────────────────────────────────
-
-void xrr_peer_mdata_send(XrrNetManager* mgr, lua_State* L, pcstr reason, bool final)
-{
-    if (!mgr || mgr->is_host() || !L) return;
-    if (!s_mdata_armed)
-    {
-        // A skipped LAST harvest is the §7b rollback shape: the host keeps its
-        // old blob and the next join re-applies it over live state. Only the
-        // final boundary earns the error prefix — the level-change call is
-        // structurally unarmed on both the join-side and leave-side
-        // ChangeLevel, and an alarm that fires every session carries nothing.
-        // Session-gated so a solo quit stays silent either way.
-        if (mgr->is_session_active())
-            Msg("%s[xrRazom][PeerMData] save skipped (%s): not armed",
-                final ? "!" : "", reason);
-        return;
-    }
-
-    lua_getglobal(L, "xrr_peer_mdata_collect");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return; }
-    lua_pushstring(L, reason);
-    if (!xrr_lua_pcall(L, 1, 1, "PeerMData: collect")) return;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return; }
-
-    XrrWriter body;
-    pstor_write_value(body, L, -1, MDATA_DEPTH);
-    lua_pop(L, 1);
-
-    if (!ship_mdata_blob(mgr, body.buf, reason)) return;
-    Msg("[xrRazom][PeerMData] save: %u B (%s)", static_cast<u32>(body.buf.size()), reason);
-
-    // The rotation resumes from this snapshot instead of re-discovering it one
-    // key at a time — every cache entry now matches what the host holds. Only
-    // committed whole: a half-parsed split would ship blobs missing keys, and
-    // the host stores what it is sent.
-    ByteMap fresh;
-    if (split_mdata_blob(body.buf, fresh))
-    {
-        s_mdata_cache = std::move(fresh);
-        s_mdata_rot = 0;
-    }
-    else
-        Msg("![xrRazom][PeerMData] save(%s): blob did not split — rotation cache kept", reason);
-}
-
-void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L)
-{
-    if (!mgr || mgr->is_host() || !s_mdata_armed || !L || s_mdata_keys.empty()) return;
-    const u32 now = Device.dwTimeGlobal;
-    if (now < s_mdata_next_ms) return;
-    s_mdata_next_ms = now + REPORT_PERIOD_MS;
-
-    const xr_string& key = s_mdata_keys[s_mdata_rot];
-    const bool wrapped = ++s_mdata_rot >= s_mdata_keys.size();
-    if (wrapped) s_mdata_rot = 0;
-
-    CTimerBase encode_timer;
-    encode_timer.Start();
-    xr_vector<u8> bytes;
-    const bool live = encode_live_key(L, key, bytes);
-    const u32 us = u32(encode_timer.GetElapsed_sec() * 1000000.f);
-    if (us > s_mdata_max_us) { s_mdata_max_us = us; s_mdata_max_key = key; }
-
-    auto it = s_mdata_cache.find(key);
-    const bool had_prev = it != s_mdata_cache.end();
-    xr_vector<u8> prev_bytes;
-    if (had_prev) prev_bytes = it->second;
-
-    bool changed;
-    if (!live)
-    {
-        changed = had_prev;
-        if (changed) s_mdata_cache.erase(key);
-    }
-    else
-    {
-        changed = !had_prev || it->second != bytes;
-        if (changed) s_mdata_cache[key] = std::move(bytes);
-    }
-
-    if (changed)
-    {
-        XrrWriter body;
-        assemble_mdata_blob(body, L, "tick");
-        if (ship_mdata_blob(mgr, body.buf, "tick"))
-            Msg("[xrRazom][PeerMData] tick: '%s' %uus, %u B",
-                key.c_str(), us, static_cast<u32>(body.buf.size()));
-        else
-        {
-            // Ship rejected (over cap): the cache commit above got ahead of the
-            // send — roll this key back so the next visit re-diffs as changed
-            // and retries, instead of the failed send being recorded as sent.
-            if (had_prev) s_mdata_cache[key] = std::move(prev_bytes);
-            else          s_mdata_cache.erase(key);
-        }
-    }
-
-    if (wrapped)
-    {
-        if (s_mdata_max_us && mdata_dump_timing(L))
-            Msg("[xrRazom][PeerMData] rot: max '%s' %uus", s_mdata_max_key.c_str(), s_mdata_max_us);
-        s_mdata_max_us = 0;
-        s_mdata_max_key.clear();
-    }
-}
-
-bool xrr_peer_mdata_apply(lua_State* L, const xr_vector<u8>& blob)
-{
-    if (!L) return false;
-    // No save_state prime ahead of the overlay: at world-create there is no
-    // actor for those bodies to read. The prime runs at world-ready instead
-    // (xrr_peer_mdata_fire_if_ready), after the overlay — §7e's residual.
-    if (blob.empty())
-        Msg("[xrRazom][PeerMData] load: empty blob — nothing to overlay");
-    else if (!apply_mdata_blob(L, blob))
-        return false;   // not applied, so never armed — the host keeps its copy
-
-    // Latched even with nothing applied: a first-time peer's own session is
-    // what the harvest exists to capture.
-    s_mdata_applied = true;
-    return true;
-}
-
-void xrr_peer_mdata_fire_if_ready(XrrNetManager* mgr, lua_State* L)
-{
-    if (!mgr || mgr->is_host() || !L) return;
-    if (s_mdata_armed || !s_mdata_applied) return;
-    prime_mdata(L);
-    arm_mdata_channel(L);
+    xrr_peer_mdata_reset();
 }

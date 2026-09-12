@@ -164,6 +164,7 @@ XRR_MSG( GRENADE_THROW,           0, "GRENADE"       )  // NPC grenade throw eve
 XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // NPC died (+ killer id) — the peer ragdolls its mirror via Die()
 XRR_MSG( PEER_NPC_KILLED,         0, "PEER_NPC_K"    )  // peer → host: peer killed an NPC (host_id), host triggers death
 XRR_MSG( PEER_NPC_HIT,            0, "PEER_NPC_H"    )  // peer → host: the peer's actor hit a mirrored NPC
+XRR_MSG( PEER_NPC_HIT_ECHO,       0, "PEER_NPC_E"    )  // host → that peer: the hit as applied + the NPC's health after; raises the mirror's eHit
 XRR_MSG( NPC_HIT_PEER,            0, "NPC_HIT_P"     )  // host → peer: a mirrored NPC hit the peer's player proxy
 XRR_MSG( NPC_SHOTS,               0, "NPC_SHOTS"     )  // host → peers: exact shell counts per firing NPC, per tick
 XRR_MSG( MONSTER_CONTROL_EDGE,    0, "MON_EDGE"      )  // every control-state edge on a mutant mirror; peer drives CControl*
