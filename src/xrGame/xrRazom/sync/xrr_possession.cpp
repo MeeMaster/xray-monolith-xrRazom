@@ -955,14 +955,16 @@ namespace
         return mgr->peer_db().find(mgr->get_player_manager()->peer_nickname(netid).c_str());
     }
 
-    // "live" = held by the peer's live avatar: an entity, not a mark.
-    struct GearRetake { u32 reserved{ 0 }; u32 held{ 0 }; u32 taken{ 0 }; u32 live{ 0 }; };
+    struct GearRetake { u32 reserved{ 0 }; u32 held{ 0 }; u32 taken{ 0 }; };
 
+    // No avatar test here: every seam that calls this runs with the peer's
+    // avatar already gone — after remove_objects at any load, before the spawn
+    // at CLIENT_READY, after the destroy at disconnect. The serve is where a
+    // live avatar can still hold a recorded id.
     GearRetake retake_recorded_gear_ids(PeerPlayerData& pd, pcstr seam)
     {
         GearRetake n;
         xrServer& srv = *Level().Server;
-        const u16 avatar_id = pd.proxy_host_id ? static_cast<u16>(pd.proxy_host_id) : u16(-1);
         for (const auto& kv : pd.inventory)
         {
             if (kv.first > 0xFFFFu) continue;
@@ -970,13 +972,6 @@ namespace
             if (pd.reserved.count(id))
             {
                 ++n.held;
-                continue;
-            }
-            // The avatar's own entity is not a collision — it is the same
-            // possession the record already names, just not re-marked yet.
-            if (xrr_avatar_holds_item(avatar_id, id, kv.second.section.c_str()))
-            {
-                ++n.live;
                 continue;
             }
             // PerformIDgen on a taken id is an R_ASSERT CTD.
@@ -1104,8 +1099,8 @@ u32 xrr_reserve_recorded_gear_ids(u64 netid)
     const GearRetake n = retake_recorded_gear_ids(*pd, "at CLIENT_READY");
     s_gear_taken_at_ready += n.taken;
     Msg("[xrRazom][possess] re-reserved %u recorded gear id(s) for peer %llu before the lease "
-        "grant (%u already reserved, %u held by its own avatar, %u already taken by the reloaded world)",
-        n.reserved, netid, n.held, n.live, n.taken);
+        "grant (%u already reserved, %u already taken by the reloaded world)",
+        n.reserved, netid, n.held, n.taken);
     return n.reserved;
 }
 
@@ -1287,8 +1282,7 @@ void xrr_reserve_gear_ids_after_load()
         s_gear_probed_at_load += n.reserved;
         s_gear_taken_at_load  += n.taken;
         Msg("[xrRazom][possess] gear ids re-taken after load: peer %s — %u reserved, "
-            "%u held by its own avatar, %u already owned by the loaded save",
-            pd->nickname.c_str(), n.reserved, n.live, n.taken);
+            "%u already owned by the loaded save", pd->nickname.c_str(), n.reserved, n.taken);
     }
 }
 

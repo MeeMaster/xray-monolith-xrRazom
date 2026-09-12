@@ -1,7 +1,7 @@
 # Stable peer item ids
 
 **Status:** rev 3 implemented on `fix/stable-peer-item-ids` (2026-09-11), not merged. GAMMA
-gates G1, G2, G3b, G4, G6 and G7 passed; G3, G5, G8 and G9 not run (§7). Three deviations
+gates G1, G2, G3b, G4, G5, G6 and G7 passed; G3, G8 and G9 not run (§7). Three deviations
 from rev 3 and one fix round: §10. Design history: §9.
 **Trigger:** NTA stash tasks (Monolith Plans et al.) keep the quest item's alife id in the
 host's m_data; a peer carrying the item across a rejoin leaves that id pointing at nothing,
@@ -424,10 +424,11 @@ script change; the uncommitted `xrr_patch_nta.script` stash-task post-correct re
 
 ## 7. Open
 
-- Gates not run: G3 (leave with the documents, solo mint, rejoin), G5 (two peers), G8 (stop
-  hosting, play solo, host again in one world), G9 (floor).
-- L1 at stress scale: the busiest save's drain (~650 ids) has not run against a 1024 lease —
-  the measured entries drew 6, 29 and 7.
+- Gates not run: G3 (leave with the documents, solo mint, rejoin), G8 (stop hosting, play solo,
+  host again in one world), G9 (floor). G5 passed at two peers (§10.3.2); three and four
+  remain untried.
+- L1 at stress scale passed against a 512 lease (§10.3.1): 542 ids drawn in one world entry,
+  refilled twice, never dry.
 - Deferred: runtime eviction (§3.8), until a census shows the floor binding.
 
 ## 8. Follow-up: lease reduction
@@ -555,18 +556,42 @@ by the loaded world. Two changes:
 | --- | --- |
 | census, floor | `offline gear reservations=101 floor=2048 free=21586 \| entries: Peer:101` — offline only, keyed on `reserved` |
 | disconnect / rejoin | `2255 reserved, 0 already taken` → `2255 served (0 newly marked), 0 minted`; peer `2255 of 2255 … 0 id fallback(s), 2255 se blobs restored` |
-| after-load re-take | two host loads with the peer connected: `2254 reserved, 0 held by its own avatar, 0 already owned by the loaded save`, no re-key lines |
-| CLIENT_READY | `re-reserved 0 … (already reserved, 0 held by its own avatar, 0 already taken)` at every join; session end `taken_at_load=0 taken_at_ready=0 not_materialised=0`, promote `id_taken=0 failed=0` |
+| after-load re-take | two host loads with the peer connected: `2254 reserved, 0 already owned by the loaded save`, no re-key lines |
+| CLIENT_READY | `re-reserved 0 … (already reserved, 0 already taken)` at every join; session end `taken_at_load=0 taken_at_ready=0 not_materialised=0`, promote `id_taken=0 failed=0` |
 | L1 at 512 | ordinary entries drew 24, 7, 8. A 528-item spawn spree drew 542 in one entry: pool bottomed at 255 twice, each refill accepted `257/257` in ~40 ms with no draw in flight, `0 starved mints`, never `lease pool DRY` |
 | store_inventory | `items=N stored=N` at 101 and 2254 ×3 — nothing lost to the removed `peer_item_id == 0` guards |
-
-Not exercised: the connected-first order (one character in the sidecar), and the live arm of
-the re-take — both host loads rebuilt the world, so the avatar was destroyed and respawned and
-`held by its own avatar` is correctly 0. That arm still wants a same-level QuickLoad.
 
 The §10.4 bolt residual recurred once, unchanged and self-healing: one load logged
 `re-reserved 511 leased id(s) … (1 lost to the loaded world)`, the id was never drawn, and no
 renumber echo followed.
+
+### 10.3.2 Two peers (G5), and the arm that could not fire
+
+Host + two peers, one of them on a second machine. Both held a 512 lease at once
+(`re-reserved 1024 leased id(s) after alife load`) and neither touched the other's record: the
+returning character served `106 served (0 newly marked), 0 minted` at every world entry, the
+new one minted 32 on its first join and served 95 thereafter. Across four gear injections
+`0 id fallback(s)`, across eight world unloads `0 starved mints` and no refill requested
+(deepest draw 39 of 512). Session end `taken_at_ready=0 not_materialised=0`, promote
+`id_taken=0 failed=0`, `0 contended intents`, zero adopt fallbacks on either peer.
+`xrr_max_players 3` on all three installs, census `floor=2048` = (3+1) × `LEASE_INITIAL`.
+
+**Connected-first order confirmed.** The load before hosting listed the four sidecar characters
+in `last_seen` order; the two loads with both peers connected listed those two first, ahead of
+every offline character, despite their `last_seen` being 0.
+
+**The live arm of the re-take was removed, not tested.** It could not fire at any of its three
+seams: after a load every client object is already gone (`remove_objects` runs on every load
+path — Anomaly's quickload is an ordinary load), at CLIENT_READY the avatar has not spawned yet,
+and at disconnect `mark_disconnected` has zeroed `proxy_host_id`. The two-peer run proves it:
+both peers were connected with live avatars an instant before a load, and both re-take lines
+still read 0. `xrr_avatar_holds_item` stays in the **serve**, which is the one seam that does
+run against a live avatar (§10.1).
+
+`taken_at_load` is 593 here against 0 in the single-peer run: this save's sidecar carries three
+legacy characters whose recorded ids the loaded save occupies, ~149 per load over four loads —
+the pre-v13 residual below, not a regression. The bolt residual appeared as 23 lost lease ids on
+one load, again with no fallback, no renumber and no `id_taken`.
 
 ### 10.4 Residuals seen, not addressed
 
