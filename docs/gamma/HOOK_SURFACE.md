@@ -83,10 +83,17 @@ These vanilla modules are **known to be replaced or heavily rewritten by GAMMA i
 (repair/crafting/parts economy is GAMMA's core identity). Our patches here are the most likely
 to hit target drift:
 
-- `xrr_patch_workshop.script` → `item_cooking.UICook.OnCook`, `item_repair.UIRepair.OnRepair`,
-  `ui_workshop.UIWorkshopCraft.Craft`, `ui_workshop.UIWorkshopRepair.Repair`
-  (it does **not** wrap `item_parts.set_parts_con`: that write is observed through the
-  `se_save_var` wrap below, which every `set_parts_con` call goes through)
+- `xrr_patch_workshop.script` → the `InitCallBacks` of six dialogs:
+  `ui_workshop.UIWorkshopCraft` / `UIWorkshopRepair` / `UIWorkshopUpgrade`,
+  `item_cooking.UICook`, `item_repair.UIRepair` and `grok_artefacts_melter.UIRepair`
+  (GAMMA-only, bound when the module exists). Each wrapper re-registers the dialog's own
+  click callback (`button_craft` / `button_repair` / `button_upgrade` / `btn_cook` /
+  `btn_repair`) after the original `InitCallBacks` ran; the engine replaces a callback for
+  the same control and event, so ours is the last word, and the body it calls is resolved
+  on `self` at click time. No class method is overridden, so a mod that binds after us is
+  inside the gate rather than outside it.
+  (It does **not** wrap `item_parts.set_parts_con`: that write is observed through the
+  `se_save_var` wrap below, which every `set_parts_con` call goes through.)
 - `xrr_patch_se_store.script` → **`_G.se_save_var`** — both roles, the runtime voice for the
   Lua per-object store; C++ classifies each write into the channel owning the entity class
   (`docs/plans/xrr_parts_ownership.md`). Wraps the global, so a mod that *replaces*
