@@ -8,11 +8,11 @@ Seven global accessor functions return seven singleton objects:
 | Accessor | Lua class | Domain |
 | --- | --- | --- |
 | `XrrNet()` | `XrrNetType` | session, connection, config, global toggles |
-| `XrrMcm()` | `XrrMcmType` | Host-authored MCM settings + the peer's overlay reads |
+| `XrrMcm()` | `XrrMcmType` | host-authored MCM settings, the peer's overlay reads |
 | `XrrPlayers()` | `XrrPlayersType` | peer avatars, party list, peer→peer actions |
 | `XrrMirrors()` | `XrrMirrorsType` | mirror-NPC membership tests |
 | `XrrAlife()` | `XrrAlifeType` | entity lifecycle, tasks, quests |
-| `XrrPda()` | `XrrPdaType` | The actor's own knowledge and record: once-only grants that replicate without echoing, plus PDA stats and ranking |
+| `XrrPda()` | `XrrPdaType` | the actor's own knowledge and record: knowledge grants, stats, ranking |
 | `XrrWorld()` | `XrrWorldType` | world-state sync RPCs |
 
 Plus eight free functions registered in the global namespace (bottom of this doc).
@@ -121,6 +121,7 @@ XrrIsClient()     -- not XrrIsHost()
 | `IsHost()` | — | `bool` | True on the hosting process. Also true solo. |
 | `IsListening()` | — | `bool` | Host socket is open — i.e. a session is actually up. |
 | `IsConnected()` | — | `bool` | Peer-side: client connection is established. |
+| `WillHost()` | — | `bool` | Install-time hosting predicate: `IsListening()`, or the `xrr_host_session` option is on and this machine is neither hosting nor joined yet. The socket opens off the actor's first update, so `IsListening()` is still `false` through `on_game_start` — this is the check for host-only setup that runs there. Undefined at the main menu. |
 | `JoinSettling()` | — | `bool` | True while a just-joined peer is still settling: the world sync or the inventory restore hasn't finished. The actor is already alive in the level through both, so anything reading its inventory to decide something reads it empty — gate such checks on this. |
 | `GetMySNETID()` | — | `string` | This machine's own netid (decimal string). |
 | `GetNickName()` | — | `string` | Local player name. Authored in the `xrr_player_name` console variable; C++ owns assignment, so there is no setter here. Mid-session rename goes through that same console variable — `core/xrr_settings.cpp` applies it (see `xrr_request_name_change` there). |
@@ -147,7 +148,7 @@ the socket once the level is ready, off the `xrr_host_session` / `xrr_host_steam
 
 ### Settings
 
-xrRazom's 18 player-facing options are **engine console variables**, not Lua
+xrRazom's 19 player-facing options are **engine console variables**, not Lua
 values: `xrRazom/core/xrr_settings.h` owns the storage and the defaults,
 `console_commands.cpp` registers them, Options → xrRazom edits them, and
 `user.ltx` persists them. There is nothing to push from Lua, and no `Set*`
@@ -185,7 +186,7 @@ Use this for any Lua-owned channel that ships composed player-facing text
 
 ## `XrrMcm()` — host-authored MCM settings
 
-Third-party **MCM** settings are a separate story from the 18 above. While a
+Third-party **MCM** settings are a separate story from the 19 above. While a
 session is live, a declared set of MCM keys reads back the *host's* values on
 every peer, the peer's own `axr_options.ltx` is never written, and the peer's MCM
 panels covering those keys render locked with a note. Everything undeclared stays
@@ -458,6 +459,8 @@ Mirrors have their AI severed in C++ (`xrr_is_mirror_npc` cuts `UpdateCL` and
 | `SquadAnchor(host_id)` | `number` | `number` (u16) | Peer-side: squad srv id (or its commander's srv id) → a local anchor to hang a task marker on — the commander's mirror, or an on-demand invisible beacon. `65535` when not a registry squad. Also stamps a task-reference time so the beacon stays alive while a task rides it. |
 | `HostIdIsSquad(host_id)` | `number` | `bool` | Host-side: is this srv id a tracked squad (or its commander)? Gates the task-drift re-broadcast. |
 | `PinShadow(se_id)` | `number` (u16) | — | Marks a peer-local shadow anchor (map-spot-only entity) as never-online and never-saved. Done in C++ because the Lua `can_switch_online` binding is missing on several server-class hierarchies — calling it directly throws and aborts the whole task handler. |
+| `SetItemCondition(item_id, condition)` | `number(u16), float` | `bool` | Host: write a world item's condition onto its server entity (and the live object, when there is one). The engine gives Lua no setter for an *offline* item, which is why `game_setup` parks its roll until pickup. An item already announced to peers states the change as `ITEM_STATE`; one still queued carries it in its spawn. Clamped to 0–1. `false` on a peer, or when the id is not an alife item. The entity is not the whole truth for condition — the vanilla binder tables (`bind_item.item_condition`, `item_device.dev_condition`) restore over it on the binder's first update, so write those too (see `bake` in `xrr_patch_game_setup.script`). |
+| `SetAmmoCount(item_id, count)` | `number(u16), number(u16)` | `bool` | Same, for an ammo box's round count. No binder table shadows this one. |
 
 ### Tasks
 

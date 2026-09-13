@@ -113,11 +113,18 @@ local function coop_peer()
 end
 ```
 
-Beyond the four helpers, xrRazom exposes its whole Lua API through seven global
+One timing trap: the host's socket opens on the actor's first update, so
+`XrrIsHosted()` is still `false` inside `on_game_start`. Host-only setup that
+has to run there (a one-time bake of world loot, say) checks
+**`XrrWillHost()`** instead — true when the session is already up *or* the
+player has hosting switched on and this machine hasn't joined anyone. See
+`xrr_patch_game_setup.script` for the shape.
+
+Beyond these helpers, xrRazom exposes its whole Lua API through seven global
 accessor objects: `XrrNet()` (session), `XrrPlayers()` (players and avatars),
-`XrrMirrors()` (mirror NPCs), `XrrAlife()` (entities, quests, stats),
-`XrrWorld()` (world state), `XrrPda()` (the player's own record: stats, info
-portions, rank) and `XrrMcm()` (host-authored MCM settings). The full
+`XrrMirrors()` (mirror NPCs), `XrrAlife()` (entities, tasks, quests),
+`XrrWorld()` (world state), `XrrPda()` (the player's own record: knowledge
+grants, stats, rank) and `XrrMcm()` (host-authored MCM settings). The full
 method-by-method reference is
 [`docs/lua_api.md`](lua_api.md) — this guide only walks through the parts you
 will use most.
@@ -204,6 +211,25 @@ XrrPlayers():NearestPlayerInRangeXZ(x, z, r) -- host-only: who is closest to
 
 `NearestPlayerInRangeXZ` is what makes warfare base captures work when a peer,
 not the host, is standing on the point — see `xrr_patch_warfare.script`.
+
+The same question for **possession** — "is a player carrying this item?" —
+has two helpers in `xrr_patch_common.script`, for the host side:
+
+```lua
+xrr_patch_common.player_holder_id(item_id)  -- id of the player holding the
+                                            -- server object (host actor or a
+                                            -- peer avatar), or nil
+xrr_patch_common.player_holding(item_id)    -- that holder's game object, or
+                                            -- nil when it is not online here
+```
+
+Both answer from the server object's parent, so a peer who carried the item
+onto another level still counts. Reach for them where a mod tests
+`utils_item.has_item_by_id` or walks `db.actor`'s inventory for a specific
+id: that reads a peer-held item as absent. The shipped user is the fate
+quest in `xrr_patch_quests.script`, which completes the search when *any*
+player picks up the quest PDA — by id, not by section, since `broken_pda` is
+common junk loot.
 
 ### 4.2 When vanilla asks "is this a stalker?"
 
@@ -387,6 +413,12 @@ decide *which* player: that is still the wrapper running the code under a
 player's identity (the danger evaluator and the before-hit dispatch already
 do; a new surface needs its own wrap first). Think of the two as a pair.
 
+The wrap for that is the global **`XrrPlayerIdentityCall(avatar, fn, ...)`**:
+it runs `fn` with `db.actor`, `AC_ID` *and* `IsStalker` all answering as
+`avatar`, restores them, and re-raises any error `fn` threw (so wrap it in
+`pcall` yourself if the call may fail). `xrr_patch_ai_rework.script` and
+`xrr_patch_night_mutants.script` are the shipped users.
+
 ### 4.6 When a peer picks something up: `xrr_on_peer_item_take`
 
 A lot of mods do bookkeeping in `actor_on_item_take`: release a loot spot and
@@ -424,7 +456,10 @@ The contract, and the part that makes it useful:
   `ammo_set_count`, upgrades — and the change reaches the taker *ahead of*
   their take, so their tooltip, inventory and save all show your value. Do it
   synchronously: anything parked in `ItemProcessor` lands a tick later, on an
-  item the peer already owns.
+  item the peer already owns. For an item that has no live object yet (an
+  eager bake at session start, before the loot onlines), the engine gives
+  Lua no setter — `XrrAlife():SetItemCondition(id, c)` /
+  `XrrAlife():SetAmmoCount(id, n)` write the server entity for you.
 - **Never release, reparent or destroy the item** from the handler. The
   transfer refuses, loudly.
 - **Never replay `actor_on_item_take` from it.** The taker's own machine
@@ -489,15 +524,22 @@ The list of covered keys is the `manifest` table in
 `xrr_peer_mdata.script`. There are three ways to get your key onto it —
 pick whichever fits how your mod ships:
 
-**A. From your own script (recommended for mod authors).** Add the key at
+**A. From your own script (recommended for mod authors).** Declare the key at
 runtime; this survives xrRazom updates because you never touch xrRazom's files:
 
 ```lua
--- in your script's on_game_start(), or at file scope
+-- in your script's on_game_start()
 if xrr_peer_mdata then
-    table.insert(xrr_peer_mdata.manifest, "my_mod_progress")
+    xrr_peer_mdata.register("my_mod_progress")
 end
 ```
+
+`register` is safe to call twice for one key. If the key's table **mixes**
+per-player state with host-owned or transient state, pass the list of
+sub-keys that should travel as the second argument —
+`xrr_peer_mdata.register("my_mod_state", { "xp", "unlocks" })` — and the
+restore merges those into the live table instead of replacing it, so the half
+the peer rebuilds locally survives.
 
 **B. Edit the manifest directly.** Open `xrr_peer_mdata.script` and add one
 line to the `manifest` table, next to the existing entries. Simplest for a
@@ -528,15 +570,17 @@ Rules for a manifest key, whichever route you take:
   means the same entity on every machine.
 
 To check your key is actually being picked up, flip the built-in debug flag
-in the console and watch the log:
+in the console and watch the log — every send then names the keys it carried:
 
 ```
-run_string xrr_peer_mdata.dump_keys = true
+run_string xrr_peer_mdata.dump_sends = true
 ```
 
-The shipped manifest already covers Skill System, thirst/sleep timers, psy
-health, disguise state, radio frequency and a dozen more — read the comments
-in `xrr_peer_mdata.script` for the worked examples.
+The shipped manifest already covers Skill System, psy health, head injuries,
+disguise state, radio frequency, SortingPlus marks and a handful more — read
+the comments in `xrr_peer_mdata.script` for the worked examples, and
+`xrr_patch_experience_framework.script` for a mixed key declared with a
+sub-key list from a patch.
 
 ### 5.3 Peer Vars: the explicit per-player store
 
@@ -855,10 +899,23 @@ xrr_use_intent.request{
 }                                                    -- peer's copy is ready
 ```
 
-Complete shipped examples of the whole flow: `hf:workshop_stash` in
-`xrr_patch_hideout_furniture.script`, `hf:stove_stash` in
-`xrr_patch_hf_expansion.script`, `hf:harvester_stash` in
-`xrr_patch_hf_gadgets.script`.
+The resolver validates that the id really is an inventory box before
+answering. It takes an optional second argument, `mirror_fn(owner_id, box_id)`,
+which runs on every hit — use it to copy the link into the mod's own table
+when the mod's read paths look it up there (`xrr_patch_hf_expansion.script`
+does this for `m_data.stove_stashes`). Omit it when that table feeds a
+teardown sweep.
+
+When the mod already keeps the fixture → box map as a **world registry in
+`m_data`**, skip the bridge key altogether: put the registry on the world
+manifest (§5.6) and resolve out of the mirrored table with
+`xrr_use_intent.mdata_box_resolver("my_registry_key")`. That is how
+`hf:workshop_stash` works today.
+
+Complete shipped examples of the whole flow: `hf:stove_stash` in
+`xrr_patch_hf_expansion.script` and `hf:harvester_stash` in
+`xrr_patch_hf_gadgets.script` (bridge key), `hf:workshop_stash` in
+`xrr_patch_hideout_furniture.script` (world-manifest registry).
 
 ### 6.5 Use-intent rules
 
@@ -1035,6 +1092,7 @@ example of these techniques. Some good ones to read, by topic:
 | If you want to… | Read |
 | --- | --- |
 | Make zone/proximity conditions team-aware | `xrr_patch_common.script` (`patch_actor_in_zone_team`) |
+| Test whether *any* player is carrying a specific item | `xrr_patch_quests.script` (`fate_peer_holds`, via `player_holder_id`) |
 | Credit peer kills in a tracker mod | `xrr_patch_kill_tracker.script` (short and complete) |
 | Make stealth/detection mods see avatars | `xrr_patch_stealth.script` |
 | Reach a literal `id() == 0` that no wrap can (config only) | `configs/xrr_rewrites/xrr_useful_idiots.ltx` |
