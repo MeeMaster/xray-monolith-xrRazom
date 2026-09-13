@@ -81,5 +81,13 @@ void xrr_world_send_effector(XrrNetManager* mgr, u8 kind, pcstr name, u16 id,
 void xrr_world_send_mine_plant(XrrNetManager* mgr, pcstr section, u8 mode, u8 delay,
                                float x, float y, float z, u32 lvid, u16 gvid);
 
-// Host -> one peer: a canned screen message (kind + argument). Host-only.
+// Host -> one peer: a canned screen message (kind + argument), composed by
+// OnPeerScreenMsg in the peer's locale. Host-only; C++ senders only — Lua
+// notices go through xrr_script_event.
 void xrr_world_send_peer_screen_msg(XrrNetManager* mgr, u64 target_netid, u8 kind, pcstr arg);
+
+// SCRIPT_EVENT — mod-facing named event. scope 0 = every other player, 1 = the
+// host, 2 = one peer (target = its netid). false = not handed to the network:
+// silent with no session, one log line when refused.
+// See docs/plans/xrr_script_event_channel.md.
+bool xrr_script_event_send(XrrNetManager* mgr, u8 scope, u64 target, pcstr name, pcstr args);

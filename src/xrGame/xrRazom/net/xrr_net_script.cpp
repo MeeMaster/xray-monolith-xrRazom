@@ -464,9 +464,21 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     return buf;
 }
 
-static void lua_players_send_peer_screen_msg(XrrPlayersFacade*, pcstr netid_str, int kind, pcstr arg)
+// target: null/"" = every other player, "host" = the host, otherwise a netid string.
+static bool lua_players_send_script_event(XrrPlayersFacade*, pcstr target, pcstr name, pcstr args)
 {
-    xrr_world_send_peer_screen_msg(M(), xrr_str_to_u64(netid_str), static_cast<u8>(kind), arg);
+    if (!target || !*target)
+        return xrr_script_event_send(M(), 0, 0, name, args);
+    if (0 == xr_strcmp(target, "host"))
+        return xrr_script_event_send(M(), 1, 0, name, args);
+
+    const u64 netid = xrr_str_to_u64(target);
+    if (netid == 0)
+    {
+        Msg("![xrRazom][evt] refused: target '%s' is not a netid", target);
+        return false;
+    }
+    return xrr_script_event_send(M(), 2, netid, name, args);
 }
 
 static pcstr lua_players_get_peer_faction(XrrPlayersFacade*, pcstr nickname)
@@ -1239,8 +1251,8 @@ void xrr_script_register(lua_State* L)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)
             .def("IsProxyWeaponStrapped",        &lua_players_proxy_strapped)
             .def("NearestPlayerInRangeXZ",       &lua_players_nearest_in_range_xz)
-            // Host → one peer: kind + opaque arg, composed peer-side
-            .def("SendPeerScreenMsg",            &lua_players_send_peer_screen_msg)
+            // Named event: "" = all, "host", or a netid string
+            .def("SendScriptEvent",              &lua_players_send_script_event)
             // The local player's own persisted state.
             .def("SetLocalStatsBlob",            &lua_players_set_local_stats_blob)
             .def("SetLocalConditionBlob",        &lua_players_set_local_condition_blob)

@@ -627,6 +627,154 @@ static void handle_peer_screen_msg(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnPeerScreenMsg", 2);
 }
 
+// SCRIPT_EVENT — the mod-facing named-event channel; xrRazom never reads name or
+// args. See docs/plans/xrr_script_event_channel.md.
+// An oversized event is refused, never truncated: a truncated payload hands the
+// receiver garbage under a name it thinks it understands.
+static const size_t XRR_EVT_NAME_MAX = 64;
+static const size_t XRR_EVT_ARGS_MAX = 4096;
+
+// The targeted leg, host-side. send_rpc_to is not used: it has no readiness
+// filter, and a joining peer has no world to run a handler in.
+static bool send_to_ready_peer(XrrNetManager* mgr, u64 target, const xr_vector<u8>& buf)
+{
+    XrrPlayerManager* pm = mgr->get_player_manager();
+    for (const auto& p : pm->peers())
+    {
+        if (p.netid != target) continue;
+        if (p.conn == k_HSteamNetConnection_Invalid || !pm->is_ready(p.netid)) return false;
+        mgr->send_rpc_to_conn(p.conn, XrrMsgType::SCRIPT_EVENT, buf);
+        return true;
+    }
+    return false;
+}
+
+bool xrr_script_event_send(XrrNetManager* mgr, u8 scope, u64 target, pcstr name, pcstr args)
+{
+    if (!mgr || !mgr->is_session_active()) return false;
+
+    const size_t name_len = name ? strlen(name) : 0;
+    const size_t args_len = args ? strlen(args) : 0;
+    if (name_len == 0 || name_len > XRR_EVT_NAME_MAX || args_len > XRR_EVT_ARGS_MAX)
+    {
+        Msg("![xrRazom][evt] refused: name=%u args=%u bytes", (u32)name_len, (u32)args_len);
+        return false;
+    }
+
+    XrrWriter w;
+    w.w_u8(scope);
+    w.w_u64(scope == 2 ? target : 0);
+    w.w_u64(0);  // sender — the host stamps it on receive; a peer cannot forge one
+    w.w_str(name);
+    w.w_str(args ? args : "");
+
+    switch (scope)
+    {
+    case 0:
+        mgr->route_any_to_any(XrrMsgType::SCRIPT_EVENT, w.buf);
+        return true;
+    case 1:
+        if (mgr->is_host())
+        {
+            Msg("![xrRazom][evt] refused: host cannot send to itself (%s)", name);
+            return false;
+        }
+        mgr->send_to_host_reliable(XrrMsgType::SCRIPT_EVENT, w.buf);
+        return true;
+    case 2:
+        if (!mgr->is_host())
+        {
+            mgr->send_to_host_reliable(XrrMsgType::SCRIPT_EVENT, w.buf);
+            return true;
+        }
+        if (!send_to_ready_peer(mgr, target, w.buf))
+        {
+            Msg("![xrRazom][evt] refused: peer %llu is not connected or not ready (%s)", target, name);
+            return false;
+        }
+        return true;
+    default:
+        Msg("![xrRazom][evt] refused: bad scope %u (%s)", scope, name);
+        return false;
+    }
+}
+
+static void dispatch_script_event(lua_State* L, const XrrStrView& name,
+                                  const XrrStrView& args, u64 sender)
+{
+    if (!L) return;
+    lua_pushlstring(L, name.ptr, name.len);
+    lua_pushlstring(L, args.ptr, args.len);
+    if (sender == 0) lua_pushstring(L, "host");
+    else             xrr_lua_push_u64_str(L, sender);
+    xrr_lua_call_safe(L, "OnScriptEvent", 3);
+}
+
+static void handle_script_event(lua_State* L, XrrReader& rd, HSteamNetConnection sender_conn)
+{
+    const u8   scope       = rd.r_u8();
+    const u64  target      = rd.r_u64();
+    const u64  wire_sender = rd.r_u64();  // trusted only on a peer: the host stamped it
+    XrrStrView name        = rd.r_str();
+    XrrStrView args        = rd.r_str();
+    if (!rd.good()) return;
+
+    auto* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (!mgr->is_host())
+    {
+        dispatch_script_event(L, name, args, wire_sender);
+        return;
+    }
+
+    const u64 from = mgr->get_player_manager()->netid_by_conn(sender_conn);
+    if (from == 0)
+    {
+        Msg("![xrRazom][evt] dropped: unknown sender connection");
+        return;
+    }
+    // The caps are the wire contract, and a peer's client is not trusted to
+    // have enforced them before every ready peer receives the fan-out.
+    if (name.len == 0 || name.len > XRR_EVT_NAME_MAX || args.len > XRR_EVT_ARGS_MAX)
+    {
+        Msg("![xrRazom][evt] dropped: peer %llu sent name=%u args=%u bytes", from, (u32)name.len, (u32)args.len);
+        return;
+    }
+
+    // Every relayed leg is re-serialized with the stamped sender; the inbound
+    // packet is never forwarded.
+    XrrWriter w;
+    w.w_u8(scope);
+    w.w_u64(target);
+    w.w_u64(from);
+    w.w_u16(name.len); w.w_raw(name.ptr, name.len);
+    w.w_u16(args.len); w.w_raw(args.ptr, args.len);
+
+    switch (scope)
+    {
+    case 0:
+        dispatch_script_event(L, name, args, from);
+        mgr->route_any_to_any(XrrMsgType::SCRIPT_EVENT, w.buf, sender_conn);
+        return;
+    case 1:
+        dispatch_script_event(L, name, args, from);
+        return;
+    case 2:
+        if (target == from)
+        {
+            Msg("![xrRazom][evt] dropped: peer %llu addressed itself", from);
+            return;
+        }
+        if (!send_to_ready_peer(mgr, target, w.buf))
+            Msg("![xrRazom][evt] dropped: target %llu is not connected or not ready", target);
+        return;
+    default:
+        Msg("![xrRazom][evt] dropped: bad scope %u", scope);
+        return;
+    }
+}
+
 void xrr_world_send_anomaly_zones_sync(XrrNetManager* mgr)
 {
     if (!mgr->is_host() || mgr->get_player_manager()->peers().empty()) return;
@@ -820,6 +968,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::WORLD_HUD_TIMER:   handle_hud_timer(L, rd); return true;
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
     case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
+    case XrrMsgType::SCRIPT_EVENT:      handle_script_event(L, rd, sender); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;
     case XrrMsgType::ZONE_STATE:         XrrZoneStateSync::handle(rd); return true;
     case XrrMsgType::MCM_AUTHORITY:      XrrMcmSync::handle(L, rd); return true;

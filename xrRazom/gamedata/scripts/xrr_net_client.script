@@ -1110,19 +1110,20 @@ _G.xrr_on_npc_lock_denied = function()
     end
 end
 
--- Screen message pushed by the host to this peer alone (PEER_SCREEN_MSG): a kind plus an
--- opaque argument, composed here so it resolves in this peer's locale.
---   kind 0 — warfare auto-capture, arg = smart name; 1 — save refused by host; 2 — transition wait.
+-- The host's save gate refused this peer's quicksave request (xrr_net_server.OnPeerQuicksaveRequest).
+xrr_script_event.register("xrr:save_refused", function(args, sender)
+    if db.actor and sender == "host" then
+        actor_menu.set_msg(1, game.translate_string("st_xrr_save_refused_by_host"), 4)
+    end
+end)
+
+-- Screen message pushed by the host to this peer alone (PEER_SCREEN_MSG), composed here so
+-- it resolves in this peer's locale. One kind, sent from C++ (xrr_net_level_change.cpp):
+-- kind 2 — transition wait, arg = the nick still loading. Lua-authored notices are
+-- xrr_script_event events instead.
 _G.OnPeerScreenMsg = function(kind, arg)
     if not (db.actor and actor_menu and actor_menu.set_msg) then return end
-    if kind == 0 then
-        local stw  = smart_terrain_warfare
-        local name = (stw and stw.translate_smart_name(arg)) or arg
-        actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
-                                            tostring(name)), 3)
-    elseif kind == 1 then
-        actor_menu.set_msg(1, game.translate_string("st_xrr_save_refused_by_host"), 4)
-    elseif kind == 2 then
+    if kind == 2 then
         actor_menu.set_msg(1, string.format(game.translate_string("st_xrr_transition_waiting"),
                                             tostring(arg)), 4)
     end

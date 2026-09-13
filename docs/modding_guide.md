@@ -37,10 +37,11 @@ do everything described here.
    - 6.3 [Fire-and-forget requests](#63-fire-and-forget-requests)
    - 6.4 [Requests that wait for an answer](#64-requests-that-wait-for-an-answer)
    - 6.5 [Use-intent rules](#65-use-intent-rules)
-7. [Smaller tools you will reach for](#7-smaller-tools-you-will-reach-for)
-8. [A worked catalog: the shipped patches](#8-a-worked-catalog-the-shipped-patches)
-9. [Testing your patch](#9-testing-your-patch)
-10. [Things that are NOT yours to solve](#10-things-that-are-not-yours-to-solve)
+7. [Telling another player's machine to do something: `xrr_script_event`](#7-telling-another-players-machine-to-do-something-xrr_script_event)
+8. [Smaller tools you will reach for](#8-smaller-tools-you-will-reach-for)
+9. [A worked catalog: the shipped patches](#9-a-worked-catalog-the-shipped-patches)
+10. [Testing your patch](#10-testing-your-patch)
+11. [Things that are NOT yours to solve](#11-things-that-are-not-yours-to-solve)
 
 ---
 
@@ -876,7 +877,74 @@ Complete shipped examples of the whole flow: `hf:workshop_stash` in
 
 ---
 
-## 7. Smaller tools you will reach for
+## 7. Telling another player's machine to do something: `xrr_script_event`
+
+`xrr_use_intent` (§6) is for changing the shared world. Sometimes you need the
+opposite: make **one specific machine** do something purely local — show a
+message, play a sound, pop a prompt, drive a HUD cue, run the receiver's own
+actor half of something. `xrr_script_event.script` is a named event for
+exactly that, sendable to one player, the host, or every other player.
+
+Register a handler on every machine, and send from wherever the mod decides
+another player should react:
+
+```lua
+-- every machine, on_game_start
+xrr_script_event.register("mymod:tip", function(args, sender)
+    -- sender is "host" or a decimal netid string; never your own machine's id
+    actor_menu.set_msg(1, XrrNet():UnpackI18nText(args), 4)
+end)
+
+-- host, once the mod decides that peer `netid` should see it
+xrr_script_event.send("mymod:tip", netid, XrrNet():PackI18nText(text))
+
+-- or nil/"" for target: every other player gets it
+xrr_script_event.send("mymod:server_wide_tip", nil, text)
+```
+
+`send(name, target, args)` returns `true` when the event was handed to the
+network, `false` solo or when refused (oversized name/args, bad target — the
+refusal is logged for you, so don't add your own). Namespace event names
+`"mymod:event"`, the same convention as use-intent verbs.
+
+An event is **not state**:
+
+- not persisted;
+- not replayed to a player who joins later;
+- not delivered to a player who is still joining;
+- not delivered to a player whose level change discards the queue behind it;
+- not delivered to its own sender — run your local half yourself, at the send
+  site.
+
+Anything that must still be true after a rejoin belongs in peer vars, the
+`m_data` manifest, per-item mdata, or pstor (§5) — not in an event.
+
+It is also **not a request channel, and not a reply channel for verbs
+either**. A peer asking the host to change the world is `xrr_use_intent`; the
+answer to that request is replicated state, not an event sent back. Answering
+a verb with an event would give that piece of state two sources of truth.
+
+**Validate anything whose sender is not `"host"`** — it was written by a
+peer's mod code, the same as a use-intent handler's `args`. An unregistered
+event name is not an error: the receiving machine may simply lack your mod
+(HELLO's fingerprint checks configs, not scripts), so it logs one drop line
+and moves on.
+
+**Timing:** reliable and ordered per connection, dispatched on the receiver's
+main tick once its world is live. Peer → peer always goes through the host.
+**Don't spam it** — there is no rate limit, and an event every frame backs up
+the same reliable connection everything else rides on.
+
+| | `xrr_use_intent` | `xrr_script_event` |
+| --- | --- | --- |
+| Direction | peer → host only | any player → any player (or all) |
+| What it changes | the shared world, on the host | nothing shared — local effects on the receiver |
+| How the answer arrives | replicated state, polled via `resolve` | there is no answer — it's fire-and-forget |
+| When to use | "make the host do X to the world" | "make machine Y show/play/run something local" |
+
+---
+
+## 8. Smaller tools you will reach for
 
 **Credit a statistic / rank to the right player.** When host-side logic
 detects an achievement-worthy act by a peer, route the counter to them:
@@ -959,7 +1027,7 @@ boxes through its own UI path, ask the host for fresh contents first:
 
 ---
 
-## 8. A worked catalog: the shipped patches
+## 9. A worked catalog: the shipped patches
 
 Every `xrr_patch_*.script` in `xrRazom/gamedata/scripts/` is a real, tested
 example of these techniques. Some good ones to read, by topic:
@@ -994,7 +1062,7 @@ with one of xrRazom's wraps, and load order decides who wraps whom.
 
 ---
 
-## 9. Testing your patch
+## 10. Testing your patch
 
 A patch is not done until it survives this list:
 
@@ -1019,7 +1087,7 @@ A patch is not done until it survives this list:
 
 ---
 
-## 10. Things that are NOT yours to solve
+## 11. Things that are NOT yours to solve
 
 For completeness — problems you might notice that belong to xrRazom itself,
 not to a mod patch:
