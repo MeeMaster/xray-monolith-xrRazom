@@ -1933,9 +1933,12 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     begin_chunk();
 
     // A SOLICITED snapshot serves the peer's LOOK — the moment the game itself
-    // evaluates parts, and the only one where condition is settled: the
-    // unsolicited loot broadcast fires while death_manager is still writing it,
-    // and a parts roll taken there is wrong and (WPO-class mods) permanent.
+    // evaluates parts, and the only one where condition is settled: a corpse's
+    // loot is created on that first LOOK (xrr_ensure_corpse_loot) and served a
+    // tick later, once death_manager's condition writes have landed. The
+    // unsolicited sends are post-mutation settles (a corpse detach swap, a
+    // magazine eject) where nothing has looked yet; a parts roll taken there is
+    // ahead of vanilla and (WPO-class mods) permanent.
     const bool serving_a_look = (flags & XRR_SNAP_SOLICITED) != 0;
 
     if (kind == XrrSnapKind::Box && box_se)
