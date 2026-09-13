@@ -1344,6 +1344,9 @@ static void xrr_restore_always_active()
 void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
 {
     m_is_host = as_host;
+    if (as_host && xrr_setting(XRR_SET_SKIP_MOD_CHECK))
+        Msg("![xrRazom] UNSUPPORTED SESSION: xrr_skip_mod_check is on — peers with a "
+            "different mod set will be admitted; no support for reports from this run");
     XrrPdaSync::on_session_start(as_host);
     xrr_force_always_active();
 

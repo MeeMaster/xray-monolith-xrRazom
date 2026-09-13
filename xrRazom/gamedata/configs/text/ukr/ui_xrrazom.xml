@@ -140,6 +140,9 @@
 	<string id="ui_mm_menu_xrr_hosting">
 		<text>Хостинг</text>
 	</string>
+	<string id="ui_mm_menu_xrr_danger">
+		<text>НЕБЕЗПЕЧНА ЗОНА -- на власний ризик</text>
+	</string>
 	<string id="ui_mm_menu_xrr_session">
 		<text>Правила сесії</text>
 	</string>
@@ -257,6 +260,12 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port_desc">
 		<text>UDP-порт для прямих LAN/IP-підключень. Використовується лише коли мережу Steam вимкнено.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_hosting_skip_mod_check">
+		<text>Пропускати перевірку модів</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_hosting_skip_mod_check_desc">
+		<text>Пускати гравців, навіть якщо їхній набір модів/конфігів відрізняється від вашого. На власний ризик: неспівпадіння модів може розсинхронізувати або обвалити сесію, і підтримка для таких сесій не надається. Розбіжність усе одно записується у ваш лог.</text>
 	</string>
 	<string id="st_xrr_mutant_body_busy">
 		<text>Хтось уже свіжує цю тушу</text>

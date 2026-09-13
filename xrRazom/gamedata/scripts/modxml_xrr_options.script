@@ -74,6 +74,8 @@ local function build_page()
                 -- track pulls min/max off the console variable.
                 ob.track { id = "max_players", cmd = "xrr_max_players", step = 1,
                            curr = { curr_num, "xrr_max_players" } },
+                slide("xrr_danger"),
+                chk("skip_mod_check", "xrr_skip_mod_check"),
             }, },
             { id = "xrr_session", sh = true, gr = {
                 slide("xrr_session"),

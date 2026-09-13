@@ -57,6 +57,10 @@ void xrr_settings_on_flag_changed(u32 mask)
         // line is here because a PvP rule flip is worth one log entry per session.
         Msg("[xrRazom] friendly_fire = %s", xrr_setting(mask) ? "on" : "off");
         break;
+    case XRR_SET_SKIP_MOD_CHECK:
+        Msg("![xrRazom] skip_mod_check = %s (UNSUPPORTED when on: peers with a "
+            "different mod set are admitted)", xrr_setting(mask) ? "on" : "off");
+        break;
     default: break;   // read at point of use — nothing to push
     }
 }
