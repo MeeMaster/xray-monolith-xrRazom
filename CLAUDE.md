@@ -201,7 +201,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 - `xrr_core.script` — init, module registration, `bind_avatar` (the peer avatar's Lua binder, wired via `[xrr_avatar] script_binding`).
 - `xrr_callbacks.script` — lifecycle callbacks (`actor_on_first_update`, etc.).
 - `xrr_net_client.script` / `xrr_net_server.script` — peer-side / host-side RPC handlers.
-- `modxml_xrr_options.script` — the Options → xrRazom page (three sub-pages) + the keybind-group dxml injection. The 18 settings themselves are **engine console variables** owned by `src/xrGame/xrRazom/core/xrr_settings.h` and registered in `console_commands.cpp`; nothing is mirrored into Lua. Read one with `get_console_cmd`, write one with `exec_console_cmd` + `cfg_save`.
+- `modxml_xrr_options.script` — the Options → xrRazom page (three sub-pages) + the keybind-group dxml injection. The 19 settings themselves are **engine console variables** owned by `src/xrGame/xrRazom/core/xrr_settings.h` and registered in `console_commands.cpp`; nothing is mirrored into Lua. Read one with `get_console_cmd`, write one with `exec_console_cmd` + `cfg_save`.
 - `ui_main_menu.script` — main-menu override (host/join UI).
 - `xrr_patch_*.script` — per-domain vanilla monkey-patches (quests, weather, anomalies, activatables, pda, inventory, …). Patch vanilla here via `module.ClassName` — never edit `deps/` (reference-only, never deployed).
 

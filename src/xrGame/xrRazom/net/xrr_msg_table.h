@@ -25,7 +25,7 @@
 
 // --- Session & lifecycle ---
 XRR_MSG( HELLO,                   0, "HELLO"         )  // handshake: protocol version, identity, config fingerprint
-XRR_MSG( HELLO_MODS_DIFF,         0, "MODS_DIFF"     )  // host → rejected peer: config manifest, so a log names the mismatch
+XRR_MSG( HELLO_MODS_DIFF,         0, "MODS_DIFF"     )  // host → mismatching peer: waived byte + config manifest, so a log names the mismatch
 XRR_MSG( PEER_CHARACTER_SELECT,   0, "PEER_CHAR_SELECT" )  // peer → host: chosen faction, money, loadout; host replies LOAD_LEVEL
 XRR_MSG( SHOW_START,              1, "SHOW_START"    )  // initial join only: set target level + show faction UI
 XRR_MSG( LOAD_LEVEL,              1, "LOAD_LEVEL"    )  // host → peer: the destination (level, vertices, position, kind); a DETACH is this alone
@@ -196,6 +196,7 @@ XRR_MSG( MAP_SPOT_DELTA,          0, "MAP_SPOT_D"    )  // host → peers: role/
 XRR_MSG( SQUAD_REGISTRY,          0, "SQUAD_REG"     )  // host → peers: UPSERT/MOVE/REMOVE deltas; peers draw their own spots
 XRR_MSG( GAME_NEWS,               0, "GAME_NEWS"     )  // host → peers: PDA notification, rebuilt in the peer's locale
 XRR_MSG( PEER_SCREEN_MSG,         0, "SCREEN_MSG"    )  // host → one peer: kind + arg; the peer composes the text
+XRR_MSG( SCRIPT_EVENT,            0, "SCRIPT_EVT"    )  // any↔any: a named mod event for one player or all; the host stamps the sender
 XRR_MSG( STAT_INCREMENT,          0, "STAT_INC"      )  // host → peer(s): increment a game_statistics counter
 XRR_MSG( RANKING_REQUEST,         0, "RANK_REQ"      )  // peer → host: request the ranking list (carries actor rank)
 XRR_MSG( RANKING_RESPONSE,        0, "RANK_RESP"     )  // host → peer: top-N ranking entries (opaque Lua blob)

@@ -142,10 +142,11 @@ the two scoped flags.
 
 Cheapest and least risky first; each stage is independently testable and revertible.
 
-- **S1 — `OnRepair`.** No `alife_release`, no `alife_create_item` in our body, so peer
-  can call `_orig` today with **no new mechanism at all**. Verify the mod chain's own
-  `OnRepair` body (`zz_item_repair_keep_crafting_window_open.script:206`,
-  `zz_item_repair_sounds_oleh.script`) also releases nothing before relying on this.
+- **S1 — `OnRepair`.** Held at the time that field repair reached no `alife_release`
+  and no `alife_create_item`, so the peer could call `_orig` with no new mechanism.
+  **Stale since Craft From Stashes**: field repair now consumes stash materials and does
+  release them, so `OnRepair` needs the window like the rest
+  ([xrr_container_item_mutate_forward](xrr_container_item_mutate_forward.md) §5).
 - **S2 — `OnCook`.** Needs the create bypass only if its ingredients are always
   actor-owned. Cooking ingredients come from the actor's inventory, so likely no
   forwarding needed — confirm, then it is create-bypass-only.

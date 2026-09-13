@@ -292,7 +292,7 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
     auto& mm = Level().MapManager();
     for (u16 client_id : m_dummies.client_ids())
     {
-        const bool has = mm.HasMapLocation("green_location", client_id);
+        const bool has = mm.HasMapLocation("xrr_player_location", client_id);
         // Only add a marker for a proxy whose alife se_object actually exists:
         // CMapLocation caches objects().object(id) at construction, and a null
         // owner crashes the per-frame minimap update (CMapLocation::UpdateSpot).
@@ -300,12 +300,12 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
         const bool owner_live = ca && ca->objects().object(client_id, true);
         if (marks && !has && owner_live)
         {
-            if (CMapLocation* ml = mm.AddMapLocation("green_location", client_id))
+            if (CMapLocation* ml = mm.AddMapLocation("xrr_player_location", client_id))
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
         }
         else if (!marks && has)
         {
-            mm.RemoveMapLocation("green_location", client_id);
+            mm.RemoveMapLocation("xrr_player_location", client_id);
         }
     }
 }
@@ -1033,12 +1033,12 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain
     // just created it), but a deferred/failed spawn would otherwise leave an
-    // ownerless green_location that null-derefs in CMapLocation::UpdateSpot.
+    // ownerless spot that null-derefs in CMapLocation::UpdateSpot.
     if (g_pGameLevel && m_show_marks)
     {
         const CALifeSimulator* ca = ai().get_alife();
         if (ca && ca->objects().object(client_id, true))
-            if (CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id))
+            if (CMapLocation* ml = Level().MapManager().AddMapLocation("xrr_player_location", client_id))
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
@@ -1053,7 +1053,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     {
         m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
-            Level().MapManager().RemoveMapLocation("green_location", r.client_id);
+            Level().MapManager().RemoveMapLocation("xrr_player_location", r.client_id);
         m_mirrors.release_detector(r.client_id);
     }
 
@@ -1344,6 +1344,9 @@ static void xrr_restore_always_active()
 void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
 {
     m_is_host = as_host;
+    if (as_host && xrr_setting(XRR_SET_SKIP_MOD_CHECK))
+        Msg("![xrRazom] UNSUPPORTED SESSION: xrr_skip_mod_check is on — peers with a "
+            "different mod set will be admitted; no support for reports from this run");
     XrrPdaSync::on_session_start(as_host);
     xrr_force_always_active();
 
@@ -1362,6 +1365,7 @@ void XrrNetManager::start_host(u16 virtual_port)
     m_link.open_listen_steam(virtual_port);
     enter_session(/*as_host=*/true, "Hosting xrRazom co-op");
     xrr::idspace::log_high_water("host session start (steam)");
+    xrr::idspace::host_reserve_wire_sentinels("session start");
 
     // PeerDb needs no load here: it follows the world (xrr_on_alife_load seam),
     // and session start/end never touches it — sidecar is the source of truth.
@@ -1405,6 +1409,7 @@ void XrrNetManager::start_host_lan(u16 port)
     // LAN endpoints aren't routable through the Steam overlay → no "connect" key.
     enter_session(/*as_host=*/true, "Hosting xrRazom (LAN)");
     xrr::idspace::log_high_water("host session start (lan)");
+    xrr::idspace::host_reserve_wire_sentinels("session start");
 
     // PeerDb: loaded by the xrr_on_alife_load world seam — see start_host note.
 }
@@ -1578,6 +1583,7 @@ void XrrNetManager::reset_session_flags()
     m_game_loaded   = false;
     m_had_peers     = false;
     m_host_directed_level_change = false;  // host-directed transition can't outlive the session
+    m_peer_chain_window = false;  // a dialog torn down with the session never closes its own window
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // shroud_release reads only the shroud's own latch, so its order against the
     // world-entry reset does not matter — but it must run at all: update(), the

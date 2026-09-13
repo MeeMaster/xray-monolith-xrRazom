@@ -1,6 +1,6 @@
 #pragma once
 
-// xrRazom configuration — the engine-owned store for the 18 player-facing
+// xrRazom configuration — the engine-owned store for the 19 player-facing
 // options (docs/plans/xrr_settings_migration_from_mcm.md).
 //
 // Every value is a console variable registered in console_commands.cpp. The
@@ -31,6 +31,10 @@ enum XrrSettingsFlag : u32
     XRR_SET_CHAT_ENABLE          = 1u << 9,   // xrr_chat_enable
     XRR_SET_CHAT_SOUND           = 1u << 10,  // xrr_chat_sound
     XRR_SET_PARTY_FAST_TRAVEL    = 1u << 11,  // xrr_party_fast_travel
+    // Host lets a peer with a different merged-config fingerprint join.
+    // Unsupported: read at the HELLO check (xrr_net_handshake.cpp), and
+    // every session it is on is stamped in the host log as such.
+    XRR_SET_SKIP_MOD_CHECK       = 1u << 12,  // xrr_skip_mod_check
 };
 
 extern Flags32  g_xrr_flags;

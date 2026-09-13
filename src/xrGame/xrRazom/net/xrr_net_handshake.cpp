@@ -16,7 +16,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 101;  // 101: PEER_PSTOR sub 0x02 carries per-key m_data entries, not one whole blob; WORLD_CREATE's m_data block is followed by a u64 store time
+static constexpr u8 XRR_PROTOCOL_VERSION = 103;  // 103: HELLO_MODS_DIFF gains a leading waived byte
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag
@@ -352,13 +352,18 @@ void xrr_on_mods_diff_received(const xr_vector<u8>& raw)
     if (raw.size() <= 1)
         return;
     XrrReader rd(raw.data() + 1, raw.size() - 1);
+    const u8 waived = rd.r_u8();
     xr_vector<XrrCfgFileEntry> host_manifest;
     if (!xrr_read_config_manifest(rd, host_manifest) || !rd.good())
     {
         Msg("![xrRazom] HELLO_MODS_DIFF: malformed manifest");
         return;
     }
-    Msg("![xrRazom] host rejected the join: mod config mismatch — differences vs the host:");
+    if (waived)
+        Msg("![xrRazom] host WAIVED the mod check (xrr_skip_mod_check): UNSUPPORTED session — "
+            "differences vs the host:");
+    else
+        Msg("![xrRazom] host rejected the join: mod config mismatch — differences vs the host:");
     xrr_log_config_manifest_diff(host_manifest, "host");
 }
 
@@ -434,20 +439,33 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
 
     if (cfg_hash != xrr_local_config_fingerprint())
     {
-        Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x) — diff follows",
-            cfg_hash, xrr_local_config_fingerprint());
+        // xrr_skip_mod_check admits the peer anyway. Both logs still carry the
+        // diff, so a report from such a session can be told apart from a
+        // supported one on either machine.
+        const bool waived = xrr_setting(XRR_SET_SKIP_MOD_CHECK);
+        if (waived)
+            Msg("![xrRazom] HELLO: config mismatch IGNORED (peer=%08x host=%08x) — "
+                "xrr_skip_mod_check is on; UNSUPPORTED session, diff follows",
+                cfg_hash, xrr_local_config_fingerprint());
+        else
+            Msg("[xrRazom] HELLO rejected: config mismatch (peer=%08x host=%08x) — diff follows",
+                cfg_hash, xrr_local_config_fingerprint());
         xrr_log_config_manifest_diff(peer_manifest, "peer");
 
-        // Mirror the diff into the peer's log too: send our manifest back and
-        // close with linger so the reliable message flushes before the
-        // connection dies. The peer consumes it at receive time (see
-        // xrr_on_mods_diff_received).
+        // Mirror the diff into the peer's log too: send our manifest back. The
+        // peer consumes it at receive time (see xrr_on_mods_diff_received).
         XrrWriter w;
+        w.w_u8(waived ? 1 : 0);
         xrr_write_config_manifest(w);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELLO_MODS_DIFF, w.buf);
-        mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_mods_mismatch");
-        SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", true);
-        return;
+        if (!waived)
+        {
+            // Close with linger so the reliable message flushes before the
+            // connection dies.
+            mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_mods_mismatch");
+            SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_mods_mismatch", true);
+            return;
+        }
     }
     // task_manager.ltx (+ tm_*/mod_task_manager_* overlays) isn't part of
     // pSettings, so it's invisible to cfg_hash above — a mismatch here is still

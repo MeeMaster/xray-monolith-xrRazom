@@ -467,41 +467,32 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
                                   u32(-1), u16(-1), static_cast<u32>(seller)))
                 return;
             Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
-                "falling back to a fresh spawn", snap.section.c_str(), snap.item_id,
+                "nothing moved anywhere", snap.section.c_str(), snap.item_id,
                 seller_avatar_id, npc_id);
+            return;
         }
         else
         {
+            if (xrr_retire_phantom_intent(snap.item_id, snap.section.c_str(),
+                                          static_cast<u32>(seller), "trade-sell"))
+                return;
             // Arm 2: no entity behind the id — the peer minted this item itself
             // (bolt, craft, unload spill, or a sell that predates transfer
             // support). Promote the reservation into a real entity parented to
             // the trader. A creation into a live NPC emits no fact; other
             // peers converge at their next solicited stock, and NPC_LOCK keeps
             // them out of this trader meanwhile.
+            // Refused inside (loud): the seller keeps its copy, the trader gets
+            // nothing — never a fresh spawn under a number the peer can't reach.
             CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id);
             if (pse)
-            {
                 xrr_defer_item_props(pse->ID, snap);
-                return;
-            }
-            Msg("![xrRazom][possess] trade-sell: promote of id %u (%s) FAILED — "
-                "falling back to a fresh spawn", snap.item_id, snap.section.c_str());
         }
-    }
-
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    // Baked spawn: trader NPC inventories persist in the host save, so the
-    // sold item's condition/addons/upgrades must be on the CSE at spawn — the
-    // deferred apply_to alone leaves the CSE at section defaults (naked after
-    // a save in the apply window / in the CSE-reading stock rebroadcast).
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, npc_id);
-    if (!se)
-    {
-        Msg("![xrRazom] host_process_sell: spawn FAILED sec=%s npc=%u",
-            snap.section.c_str(), npc_host_id);
         return;
     }
-    xrr_defer_item_props(se->ID, snap);
+
+    Msg("![xrRazom][possess] trade-sell: %s named no id — refused, nothing spawned",
+        snap.section.c_str());
 }
 
 // ── Trade transfer suppression ──────────────────────────────────────────────

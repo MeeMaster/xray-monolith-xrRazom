@@ -61,10 +61,12 @@ bool xrr_se_apply_in_progress();
 
 // Mint the item's parts table if it has none, by running the game's own
 // evaluator. Only the owner may, and only at a LOOK — vanilla's own lazy
-// semantics, and the only moment the item's condition is settled. Deliberately
-// not part of capture: the fresh-corpse loot broadcast fires while
-// death_manager's condition is still landing, and parts mods that freeze their
-// first roll would keep a permanently pristine weapon.
+// semantics, and the only moment the item's condition is settled: corpse loot
+// is created on the peer's first LOOK and served a tick later, after
+// death_manager's condition writes. Deliberately not part of capture: a
+// capture can run mid-write or from a settle broadcast nothing has looked at,
+// and parts mods that freeze their first roll would keep a permanently
+// pristine weapon.
 void xrr_mint_parts_on_look(u16 item_id);
 
 // Flag-gated blob field: w_u8(has) [w_u16(len) bytes]?

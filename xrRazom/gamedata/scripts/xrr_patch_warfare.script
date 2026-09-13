@@ -20,17 +20,24 @@ local function trigger_near(pos, max_dist)
     return who
 end
 
+-- Composed on the machine that shows it, so the name resolves in that
+-- player's own locale — the wire carries the raw smart name.
+local function show_capture_tip(smart_name)
+    local stw  = smart_terrain_warfare
+    local name = (stw and stw.translate_smart_name(smart_name)) or smart_name
+    actor_menu.set_msg(1, string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
+                                        tostring(name)), 3)
+end
+
+xrr_script_event.register("xrr:warfare_capture_tip", function(args, sender)
+    if db.actor then show_capture_tip(args) end
+end)
+
 local function announce_capture(who, smart_obj)
     if who == "host" then
-        local stw  = smart_terrain_warfare
-        local name = stw.translate_smart_name(smart_obj:name()) or smart_obj:name()
-        local msg  = string.format(game.translate_string("st_wrfr_smrt_auto_capture"),
-                                   tostring(name))
-        actor_menu.set_msg(1, msg, 3)
+        show_capture_tip(smart_obj:name())
     else
-        -- Raw smart name on the wire — the peer composes the message itself
-        -- (OnPeerScreenMsg), so it resolves in the peer's own locale.
-        XrrPlayers():SendPeerScreenMsg(who, 0, smart_obj:name())
+        xrr_script_event.send("xrr:warfare_capture_tip", who, smart_obj:name())
     end
 end
 

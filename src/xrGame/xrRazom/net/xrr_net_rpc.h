@@ -125,6 +125,10 @@ enum XrrItemIntentOp : u8
     XRR_INTENT_SELL         = 10,
     XRR_INTENT_GIVE         = 11,  // host relays to the recipient
     XRR_INTENT_DISASSEMBLE  = 12,  // a container-held item
+    // A field the peer ALREADY wrote on a container-held item (uses/condition/
+    // se_object parts): a report, not a request. Payload: kind u8, cont_id u32, item_id u16,
+    // mask u16, then xrr_write_inv_fields for that mask.
+    XRR_INTENT_CONTAINER_MUTATE = 13,
 };
 
 // Kind byte for MONEY_TRANSFER.

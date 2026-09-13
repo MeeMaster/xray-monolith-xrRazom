@@ -742,8 +742,9 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     if (!owner)
     {
         // An id we never leased. The peer keys every later ITEM_INTENT by it, so
-        // adopt it whenever the generator says it is free; only a taken id is a
-        // genuine identity loss. Both branches stay loud.
+        // adopt it whenever the generator says it is free. A taken id is
+        // identity or nothing: an entity under any other number is unreachable
+        // for the peer, and the second copy is how items dupe.
         if (Level().Server->xrr_id_is_free(id))
         {
             Msg("![xrRazom][possess] promote: id %u (%s) in no lease record but free — adopted",
@@ -751,8 +752,8 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
             return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, id);
         }
         Msg("![xrRazom][possess] promote: id %u (%s) in no lease record and TAKEN on host — "
-            "fresh mint, identity lost", id, snap.section.c_str());
-        return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id);
+            "not promoted; the peer keeps its copy", id, snap.section.c_str());
+        return nullptr;
     }
 
     consume_leased_id_for_spawn(owner, id);
@@ -767,6 +768,22 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     Msg("[xrRazom][possess] promoted leased id %u (%s) of peer %llu into a world entity",
         id, snap.section.c_str(), owner);
     return se;
+}
+
+bool xrr_retire_phantom_intent(u16 item_id, pcstr section, u32 sender_conn, pcstr seam)
+{
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (!se || xr_strcmp(se->s_name.c_str(), section) != 0) return false;
+
+    XrrWriter rm;
+    rm.w_u16(item_id);
+    rm.w_u8(XRR_ITEM_REMOVE_RETIRE);
+    XrrRpcDispatcher::send_reliable(static_cast<HSteamNetConnection>(sender_conn),
+                                    XrrMsgType::ITEM_REMOVE, rm.buf);
+    Msg("![xrRazom][possess] %s: id %u (%s) already names a live entity (parent %d) — the "
+        "sender's copy is a phantom, retired; nothing minted", seam, item_id, section,
+        int(se->ID_Parent));
+    return true;
 }
 
 // ── Contention telemetry ─────────────────────────────────────────────────────

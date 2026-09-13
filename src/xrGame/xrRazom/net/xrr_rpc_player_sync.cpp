@@ -531,8 +531,11 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     }
 
     // ── Arm 2: promote the peer's own id into a world entity ────────────────
-    // Falls back internally (loud) when the id is neither leased nor free.
+    // Identity or nothing: a refusal (loud, inside) leaves the dropper's copy
+    // untracked rather than minting a second one under a number it can't reach.
     if (item_id == u16(-1)) return;
+    if (xrr_retire_phantom_intent(item_id, snap.section.c_str(), static_cast<u32>(sender), "drop"))
+        return;
     CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
     if (!se) return;
 
@@ -540,24 +543,8 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     // round) and re-applies the se_object blob (parts/PDA-info/…) to the CSE.
     xrr_defer_item_props(se->ID, snap);
 
-    if (se->ID == item_id)
-    {
-        // Identity held — the dropper's own item IS this entity, so it must not
-        // receive the spawn echo.
-        xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(sender));
-        return;
-    }
-
-    // The id could not be preserved, so the peer can't re-learn it from the
-    // transfer echo — its local copy is a phantom nothing can reach. Retire
-    // it explicitly and leave ITEM_SPAWN unsuppressed so the dropper re-adopts
-    // the host's id as an ordinary ground mirror; RETIRE arrives before SPAWN.
-    XrrWriter rm;
-    rm.w_u16(item_id);
-    rm.w_u8(XRR_ITEM_REMOVE_RETIRE);
-    XrrRpcDispatcher::send_reliable(sender, XrrMsgType::ITEM_REMOVE, rm.buf);
-    Msg("![xrRazom][possess] drop: id %u could not be preserved (now %u) — dropper told to "
-        "retire its local %s and re-adopt the host's id", item_id, se->ID, snap.section.c_str());
+    // The dropper's own item IS this entity, so it must not receive the spawn echo.
+    xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(sender));
 }
 
 // ── ITEM_INTENT op TAKE_GROUND ───────────────────────────────────────────────

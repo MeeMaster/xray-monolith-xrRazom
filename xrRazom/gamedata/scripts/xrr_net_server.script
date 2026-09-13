@@ -204,7 +204,7 @@ function OnPeerQuicksaveRequest(requester_netid)
     SendScriptCallback("on_before_save_input", flags, 2, game.translate_string("st_ui_save"))
     if flags.ret == true then
         log("[xrRazom] PEER_QUICKSAVE_REQUEST refused by host save gate")
-        XrrPlayers():SendPeerScreenMsg(requester_netid, 1, "")
+        xrr_script_event.send("xrr:save_refused", requester_netid, "")
         return
     end
 

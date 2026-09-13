@@ -609,7 +609,7 @@ static bool parent_is_player(u16 parent_id)
 // Box or corpse — the container classes every peer mirrors as real entities. A
 // live NPC is excluded: the snapshot channel owns its inventory. Falls back to the
 // CSE so an offline box's mutations ride the same fact channel.
-static bool parent_is_container(u16 parent_id)
+bool xrr_parent_is_container(u16 parent_id)
 {
     if (!g_pGameLevel) return false;
     if (CObject* o = Level().Objects.net_Find(parent_id))
@@ -625,7 +625,7 @@ static bool parent_is_container(u16 parent_id)
 }
 
 // The only offline parent spawn_item_into_parent can resolve. Narrower than
-// parent_is_container, which also answers for a corpse.
+// xrr_parent_is_container, which also answers for a corpse.
 static bool parent_is_box_cse(u16 parent_id)
 {
     if (!g_pGameLevel) return false;
@@ -1129,7 +1129,7 @@ static void drain_pending_creations()
         // Emit only what the peer's spawn arm can resolve, or the fact parks until
         // its TTL: a live player/box/corpse, or failing that a box CSE.
         const bool deliverable = pobj
-            ? (parent_is_player(r->parent_id) || parent_is_container(r->parent_id))
+            ? (parent_is_player(r->parent_id) || xrr_parent_is_container(r->parent_id))
             : parent_is_box_cse(r->parent_id);
         if (!deliverable)
         {
@@ -1194,7 +1194,7 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
 
-    if (!parent_is_player(parent_id) && !parent_is_container(parent_id)) return;
+    if (!parent_is_player(parent_id) && !xrr_parent_is_container(parent_id)) return;
 
     state_held_item_removal(item_id, parent_id);
 }
@@ -1333,7 +1333,7 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
     }
     else if (se && smart_cast<CSE_ALifeItem*>(se)
              && (parent_is_player(parent_at_destroy)
-                 || parent_is_container(parent_at_destroy)))
+                 || xrr_parent_is_container(parent_at_destroy)))
     {
         // An item destroyed inside a player or a box/corpse — peers hold live
         // copies of both and nothing else reports those destroys. Live NPCs stay
@@ -1993,7 +1993,7 @@ void xrr_handle_item_remove(XrrReader& rd)
                                   && (own_actor
                                       ? reason == XRR_ITEM_REMOVE_CONSUME
                                       : (mgr->dummies().is_dummy_local(holder)
-                                         || parent_is_container(holder)));
+                                         || xrr_parent_is_container(holder)));
         if (ours_to_release)
         {
             Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u%s — releasing "

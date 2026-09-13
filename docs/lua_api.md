@@ -50,7 +50,7 @@ without xrRazom; the inner `XrrNet()` check is belt-and-braces.
   - [Peer posture queries (for NPC-reaction logic)](#peer-posture-queries-for-npc-reaction-logic)
   - [Wounded / rescue](#wounded--rescue)
   - [Disguise](#disguise)
-  - [Warfare & peer screen messages](#warfare--peer-screen-messages)
+  - [Warfare](#warfare)
   - [Animations](#animations)
 - [`XrrMirrors()` — mirror NPCs](#xrrmirrors--mirror-npcs)
 - [`XrrAlife()` — entities, tasks, quests](#xrralife--entities-tasks-quests)
@@ -177,8 +177,9 @@ Use this for any Lua-owned channel that ships composed player-facing text
 | Method | Args | Notes |
 | --- | --- | --- |
 | `SetClientCreateGate(armed)` | `bool` | The peer-side alife-spawn gate. While armed, Lua-facing `alife():create` / `alife():register` on a peer return `nil` — the host owns world spawning, and a peer-minted id can collide with the host's id space. Actor-parented spawns and `create_ammo` are exempt (the peer owns its own inventory; delta-inventory syncs them like pickups). **xrRazom arms this itself on every connected peer** (`xrr_patch_client.apply`) — mods should not touch it. |
-| `SetClientCreateBypass(allow)` | `bool` | Scoped allow-window while the gate is armed, for the few legitimate non-actor peer-side spawns whose results sync anyway. Open, `pcall` the spawning code, close — an error with the window open defeats the gate for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
+| `SetPeerChainWindow(on)` / `PeerChainWindow()` | `bool` / — | The peer-chain window: one scoped window around a dialog click that bypasses the create gate, forwards a host-owned `alife_release` instead of refusing it, and forwards the peer's field writes to container-held items. Open, `pcall` the chain, close — an error with the window open defeats all three for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative for a spawn alone: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [`XrrMcm()`](#xrrmcm--host-authored-mcm-settings). |
+| `xrr_script_event.register(name, handler)` | `string, function` | **Mod extension point** (a Lua module, not a method — listed here because this is where you look for one). Registers a handler for a named cross-machine event sent with `SendScriptEvent` / `xrr_script_event.send`. See the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event). |
 
 ---
 
@@ -337,6 +338,7 @@ it rides the savegame (e.g. `xrr_local_arena_deposit`).
 | `SendMoneyTransfer(target_netid, amount)` | `string, number` | `number` | Clamps to the local actor's balance, deducts and sends in one step. Returns the amount **actually** sent — `0` means refused (broke, bad target, no session). Pre-clamp to `db.actor:money()` in Lua so the value fits `u32`. |
 | `SendChat(text)` | `string` | — | Co-op text chat. C++ owns the echo, transmission and overlay — there is no inbound Lua callback to write. |
 | `SetChatInputOpen(open)` | `bool` | — | Tell C++ the chat input box is focused (suppresses game input binds). |
+| `SendScriptEvent(target, name, args)` | `string, string, string` | `bool` | A named mod event to `""` (every other player), `"host"`, or a decimal netid. `true` when handed to the network. Not state — see the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event); call through `xrr_script_event.send` rather than this directly. |
 
 ### Teleport
 
@@ -367,8 +369,8 @@ through the peer queries above.
 | `ForceSendInventorySnapshot()` | — | Push a full inventory snapshot immediately instead of waiting for the next delta. |
 
 (A peer's quicksave *request* has no Lua binding — the save console command
-routes to the host from C++; the refusal, if any, comes back as a
-`SendPeerScreenMsg` kind `1`.)
+routes to the host from C++; the refusal, if any, comes back as the
+`xrr:save_refused` script event.)
 
 ### Peer posture queries (for NPC-reaction logic)
 
@@ -407,12 +409,11 @@ and read the resulting meter for the vanilla bar.
 | `SetDisguiseAwareness(a0, a1, a2, a3, a4, a5)` | 6×`float` | — | Awareness curve. |
 | `BroadcastMyDisguise(community)` | `string` | — | Host: publish its own disguise community so peers' local copy of the host shows the disguise faction. Cosmetic, multi-peer only. |
 
-### Warfare & peer screen messages
+### Warfare
 
 | Method | Args | Returns | Notes |
 | --- | --- | --- | --- |
 | `NearestPlayerInRangeXZ(x, z, max_dist)` | 3×`float` | `string` | Host-only. Nearest player within `max_dist` (horizontal XZ) of `(x,z)`: `""` = none, `"host"` = the host actor, otherwise a decimal netid. Lets a peer standing on an unowned base trigger and sustain a capture the same way the host actor does. |
-| `SendPeerScreenMsg(netid, kind, arg)` | `string, number(u8), string` | — | Host → one peer: show a screen message, composed peer-side so it renders in that player's locale. Kind meanings are owned by `OnPeerScreenMsg` in `xrr_net_client.script`: `0` = warfare auto-capture tip (`arg` = smart name), `1` = save refused by host, `2` = waiting-for-transition. Add a kind there for a new message instead of minting a wire slot. (Replaces the old `SendWarfareTip`.) |
 
 ### Animations
 

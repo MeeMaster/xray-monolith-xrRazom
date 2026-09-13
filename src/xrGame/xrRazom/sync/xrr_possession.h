@@ -77,12 +77,20 @@ void xrr_intent_clear_all_inflight();
 // lease-reserved in the host generator but names no entity — FreeID + re-reserve
 // through the requested-id spawn, synchronously so nothing interleaves. An id in
 // no lease record is still adopted while the generator says it is free, since
-// the peer keys every later ITEM_INTENT by it; only a TAKEN id forces a fresh
-// mint, and both off-lease paths log loudly. parent_id 0xffff = free-standing.
-// Snapshot is baked; the caller still runs xrr_defer_item_props.
+// the peer keys every later ITEM_INTENT by it. A TAKEN id is refused (nullptr)
+// — never a fresh mint, which is unreachable for the peer and a second copy for
+// everyone else. Both off-lease paths log loudly. parent_id 0xffff =
+// free-standing. Snapshot is baked; the caller still runs xrr_defer_item_props.
 CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid,
                                     u16 parent_id = u16(-1));
+
+// Host, before any arm-2 promote (DROP / container PUT / trade SELL): the id
+// already names a live entity of that section held by something other than the
+// sender's avatar. The sender's copy is a phantom of an entity the host owns
+// elsewhere — promoting would mint a second one. Retires the phantom on the
+// sender and returns true; false when the id is genuinely unclaimed.
+bool xrr_retire_phantom_intent(u16 item_id, pcstr section, u32 sender_conn, pcstr seam);
 
 // Host, ITEM_INTENT ADD: an id the peer named with NO entity here is an item the
 // peer made inside its own inventory (detach clone, craft, disassembly, unload

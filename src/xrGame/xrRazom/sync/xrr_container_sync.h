@@ -170,6 +170,13 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
                                      u8 kind, u16 cont_id,
                                      u8 typ, const XrrItemSnapshot& snap);
 
+// ── Container-held field report (ITEM_INTENT CONTAINER_MUTATE) ──────────────
+// Peer → host: a field the peer ALREADY wrote on a box/corpse item (remaining
+// uses, condition, se_object parts), so the host applies it and fans it out.
+// A report, not a request — the peer already ran the body.
+// Refuses a live-NPC parent: that inventory is the snapshot channel's.
+void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask);
+
 // ── Container weapon unload (ITEM_INTENT UNLOAD) ────────────────────────────
 // A peer unloading a weapon inside a box/corpse spawns the ammo locally only
 // (CWeapon::SpawnAmmo is a local-server spawn) — the host never hears about it,
