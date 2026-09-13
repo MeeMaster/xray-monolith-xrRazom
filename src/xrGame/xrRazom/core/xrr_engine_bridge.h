@@ -988,12 +988,12 @@ u16 xrr_lease_draw();
 // peer session, Lua-facing alife():create / alife():register is blocked — the
 // host owns world spawning. Actor-parented spawns (id_parent == 0) are exempt at
 // the binding: the peer owns its own inventory, and itms_manager spawns straight
-// into the actor. Armed from xrr_patch_client.apply; the bypass is a scoped
-// allow-window for legitimate non-actor peer-side spawns (workshop craft).
+// into the actor. Armed from xrr_patch_client.apply; the manager's peer-chain
+// window is the scoped allow-window for legitimate non-actor peer-side spawns
+// (the workshop and cooking dialog chains).
 // Ungated Lua alias: alife():xrr_create_direct(...). Solo and host untouched.
 bool xrr_client_alife_create_blocked(const char* what);
 void xrr_set_client_alife_create_gate(bool armed);
-void xrr_set_client_alife_create_bypass(bool allow);
 
 // Peer-side release/destroy gate (sync/xrr_entity_release.cpp) — the create
 // gate's ownership rule on the teardown side. In a peer session a Lua-facing

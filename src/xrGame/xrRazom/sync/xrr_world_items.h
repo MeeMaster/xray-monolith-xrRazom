@@ -58,6 +58,11 @@ void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0)
 void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,
                             u32 exclude_conn);
 
+// Box or corpse, live object first and the CSE otherwise — the parents whose
+// held items ride the fact channel. A live NPC is excluded: the snapshot
+// channel owns its inventory.
+bool xrr_parent_is_container(u16 parent_id);
+
 // Drop the condition-mutate rate cap xrr_on_item_condition_set applies on both
 // sides (host ITEM_STATE, peer ITEM_INTENT). Called from end_session: item ids
 // are session-scoped, so a recycled id must not inherit the old session's

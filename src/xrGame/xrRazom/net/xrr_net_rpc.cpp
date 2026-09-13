@@ -818,7 +818,8 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         case XRR_INTENT_PUT:
         case XRR_INTENT_DETACH_ADDON:
         case XRR_INTENT_UNLOAD:
-        case XRR_INTENT_DISASSEMBLE:   xrr_handle_container_intent(L, op, rd, sender); return;
+        case XRR_INTENT_DISASSEMBLE:
+        case XRR_INTENT_CONTAINER_MUTATE: xrr_handle_container_intent(L, op, rd, sender); return;
         case XRR_INTENT_BUY:
         case XRR_INTENT_SELL:          xrr_handle_trader_intent(op, rd, sender); return;
         case XRR_INTENT_GIVE:          handle_peer_give_item(L, rd); return;

@@ -1086,13 +1086,9 @@ static void lua_players_send_teleport_request(XrrPlayersFacade*,
 
 // Client-side alife-spawn gate — impl in xrr_mirror_registry.cpp.
 void xrr_set_client_alife_create_gate(bool armed);
-void xrr_set_client_alife_create_bypass(bool allow);
 
 static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
 { xrr_set_client_alife_create_gate(armed); }
-
-static void lua_net_set_client_create_bypass(XrrNetManager*, bool allow)
-{ xrr_set_client_alife_create_bypass(allow); }
 
 // Peer-session ownership gate on the two global teardown verbs. _G.alife_release
 // routes through xrr_release_entity, so these thunks — not alife():release — are
@@ -1192,7 +1188,8 @@ void xrr_script_register(lua_State* L)
             .def("PendingError",             &XrrNetManager::pending_error)
             .def("ClearPendingError",        &XrrNetManager::clear_pending_error)
             .def("SetClientCreateGate",      &lua_net_set_client_create_gate)
-            .def("SetClientCreateBypass",    &lua_net_set_client_create_bypass)
+            .def("SetPeerChainWindow",       &XrrNetManager::set_peer_chain_window)
+            .def("PeerChainWindow",          &XrrNetManager::peer_chain_window)
             .def("PendingJoinFaction",       &lua_net_pending_join_faction)
             .def("HostEcoTier",              &lua_net_host_eco_tier),
 

@@ -387,8 +387,8 @@ function apply()
     end
 
     -- Engine-side alife-spawn gate: every Lua-facing alife():create / register is
-    -- blocked at the binding; peer spawns go through xrr_create_direct or
-    -- SetClientCreateBypass.
+    -- blocked at the binding; peer spawns go through xrr_create_direct or the
+    -- peer-chain window (SetPeerChainWindow).
     XrrNet():SetClientCreateGate(true)
     xrr_register_cleanup(function() XrrNet():SetClientCreateGate(false) end)
 

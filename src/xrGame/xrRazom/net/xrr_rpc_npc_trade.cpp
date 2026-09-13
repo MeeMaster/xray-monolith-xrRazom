@@ -11,9 +11,13 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_world_items.h"
+#include "../sync/xrr_entity_release.h"   // xrr_server_entity (CONTAINER_MUTATE parent check)
+#include "../sync/xrr_possession.h"       // xrr_read_inv_fields / xrr_apply_item_state
+#include "../player/xrr_peer_data.h"      // PeerInventoryItem (the field diff)
 #include "Level.h"
 #include "Actor.h"
 #include "InventoryOwner.h"
+#include "inventory_item.h"
 #include "entity_alive.h"
 #include "../player/xrr_player_manager.h"
 #include "xrr_rpc_npc_trade.h"
@@ -115,7 +119,8 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
 }
 
 // Container intent ops (op consumed by the ITEM_INTENT dispatcher in
-// xrr_net_rpc.cpp): TAKE / PUT / DETACH_ADDON / UNLOAD.
+// xrr_net_rpc.cpp): TAKE / PUT / DETACH_ADDON / UNLOAD / DISASSEMBLE /
+// CONTAINER_MUTATE.
 void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
     const u8  kind    = rd.r_u8();
@@ -167,6 +172,53 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         xrr_host_container_disassemble(L, sender, kind, static_cast<u16>(cont_id),
                                        item_id, sec, tool,
                                        hid ? static_cast<u16>(hid) : u16(-1));
+        return;
+    }
+
+    // CONTAINER_MUTATE: a field the peer already wrote on a box/corpse item.
+    // Not a request — the host applies the reported value and fans it out.
+    if (op == XRR_INTENT_CONTAINER_MUTATE)
+    {
+        const u16 item_id = rd.r_u16();
+        const u16 mask    = rd.r_u16();
+        PeerInventoryItem diff;
+        if (!xrr_read_inv_fields(rd, mask, diff) || !rd.good()) return;
+
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !mgr->is_host()) return;
+
+        // A peer may only report fields on an item nobody carries.
+        const u16 ALLOWED = INV_F_REMAINING_USES | INV_F_CONDITION | INV_F_SE_DATA;
+        CSE_Abstract* se = xrr_server_entity(item_id);
+        if ((mask & ~ALLOWED) || !se || se->ID_Parent != cont_id ||
+            !xrr_parent_is_container(static_cast<u16>(cont_id)))
+        {
+            Msg("![xrRazom] container_mutate: refused item=%u cont=%u mask=0x%04X",
+                item_id, cont_id, mask);
+            return;
+        }
+
+        // Remaining uses live on the live object only, never on the CSE — a box
+        // offline here (peer on another level) cannot take the write, so say so
+        // instead of applying nothing and fanning out a zero.
+        CObject* obj = Level().Objects.net_Find(item_id);
+        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        if (!itm && (mask & INV_F_REMAINING_USES))
+        {
+            Msg("![xrRazom] container_mutate: item=%u cont=%u offline on host — uses write dropped",
+                item_id, cont_id);
+            return;
+        }
+
+        if (!xrr_apply_item_state(item_id, mask, diff)) return;
+
+        // Engine fields are re-read rather than forwarded: apply may have clamped
+        // them, and every other peer must land on the host's value.
+        XrrItemSnapshot snap = itm
+            ? XrrItemSnapshot::from_item(itm, /*with_se_data=*/false)
+            : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
+        if (mask & INV_F_SE_DATA) snap.se_data_blob = diff.se_data_blob;
+        xrr_forward_item_state(item_id, mask, snap, sender);
         return;
     }
 

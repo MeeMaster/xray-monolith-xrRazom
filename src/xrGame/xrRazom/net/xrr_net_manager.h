@@ -167,6 +167,13 @@ public:
     void    set_host_directed_level_change(bool v) { m_host_directed_level_change = v; }
     bool    host_directed_level_change()     const { return m_host_directed_level_change; }
 
+    // Open while a peer runs a dialog chain the host authored no answer for —
+    // around the click, by Lua. Outside it a peer write on a box child is cache,
+    // not truth: bind_item's first-update restore replays a stale value, and
+    // forwarding that would push it onto the host.
+    void    set_peer_chain_window(bool v) { m_peer_chain_window = v; }
+    bool    peer_chain_window()     const { return m_peer_chain_window; }
+
     // World is ready to be handed to the player: the join bulk completion sentinel
     // has landed (XrrWorldEntry) AND the mirror spawn/setup queues have drained
     // into live objects. The composite is here because only this class sees both.
@@ -295,6 +302,7 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    bool                m_peer_chain_window{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
     XrrPendingJoin      m_pending_join;

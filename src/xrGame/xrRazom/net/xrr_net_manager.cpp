@@ -1580,6 +1580,7 @@ void XrrNetManager::reset_session_flags()
     m_game_loaded   = false;
     m_had_peers     = false;
     m_host_directed_level_change = false;  // host-directed transition can't outlive the session
+    m_peer_chain_window = false;  // a dialog torn down with the session never closes its own window
     m_pending_actor_shots = 0;   // drop any un-flushed local-actor shells (ACTOR_SHOTS)
     // shroud_release reads only the shroud's own latch, so its order against the
     // world-entry reset does not matter — but it must run at all: update(), the

@@ -1430,6 +1430,39 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
     xrr_schedule_container_refresh(cont_local_id);
 }
 
+// ── Container-held field report (ITEM_INTENT CONTAINER_MUTATE) ──────────────
+
+void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || mgr->is_host())
+        return;
+
+    CObject* cont_obj = Level().Objects.net_Find(cont_id);
+    const u8 kind = cont_obj ? classify_container(cont_obj) : u8(0xFF);
+    if (kind == 0xFF)
+    {
+        Msg("[xrRazom] container_mutate: id=%u is not a container", cont_id);
+        return;
+    }
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (!itm || obj->getDestroy())
+        return;
+
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_CONTAINER_MUTATE);
+    w.w_u8(kind);
+    w.w_u32(cont_id);
+    w.w_u16(item_id);
+    w.w_u16(mask);
+    // se_object capture runs Lua — gated on the mask naming it.
+    xrr_write_inv_fields(w, mask,
+        XrrItemSnapshot::from_item(itm, /*with_se_data=*/(mask & INV_F_SE_DATA) != 0));
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+}
+
 void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
                                      u8 kind, u16 cont_id,
                                      u8 typ, const XrrItemSnapshot& snap)

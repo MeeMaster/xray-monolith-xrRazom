@@ -613,7 +613,7 @@ xr_vector<u16>& get_children(const CALifeSimulator *self, CSE_Abstract *object)
 // alife():create / create_ammo / register is refused — the host owns spawning.
 // Armed from xrr_patch_client.apply, inert otherwise, so solo and host stay
 // byte-identical. Escapes: the ungated xrr_create_direct alias, and the
-// workshop's scoped xrr_set_client_alife_create_bypass window.
+// dialog chains' scoped peer-chain window (XrrNet():SetPeerChainWindow).
 // id_parent == 0 (the local actor) is exempt — the peer owns its own inventory,
 // and delta-inventory reporting syncs an item created there like a pickup.
 static CSE_ALifeDynamicObject* xrr_gated_create(CALifeSimulator* self, ALife::_SPAWN_ID spawn_id)

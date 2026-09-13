@@ -137,12 +137,6 @@ _G.alife_create = function(sec, pos, lid, gid, id, state)
     return se_obj
 end
 
--- Scoped by xrr_patch_workshop around the craft / cook / repair chain: inside
--- that window a host-owned release forwards instead of being refused. Refusal
--- stays the default — corpse loot and mod sweeps depend on it.
-local _release_forwarding = false
-_G.xrr_set_release_forwarding = function(on) _release_forwarding = on and true or false end
-
 _G.alife_release = function(se_obj, msg)
     if se_obj and type(se_obj.id) == "function" then
         se_obj = alife_object(se_obj:id())
@@ -169,7 +163,11 @@ _G.alife_release = function(se_obj, msg)
         -- Peer: a release the ownership gate will refuse must not first
         -- unregister a live entity from the script-side registry.
         if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
-            if _release_forwarding then
+            -- Inside the peer-chain window (opened by xrr_patch_workshop around a
+            -- dialog click) a host-owned release forwards instead of being
+            -- refused. Refusal stays the default — corpse loot and mod sweeps
+            -- depend on it.
+            if XrrNet():PeerChainWindow() then
                 XrrAlife():RequestEntityDespawn(se_obj.id)
                 return true
             end

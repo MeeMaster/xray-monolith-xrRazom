@@ -27,8 +27,8 @@
 #include "eatable_item.h"
 #include "WeaponAmmo.h"
 #include "WeaponMagazinedWGrenade.h"
-#include "InventoryBox.h"     // xrr_host_container_held_item (in-container addon facts)
-#include "entity_alive.h"     // xrr_host_container_held_item (corpse check)
+#include "InventoryBox.h"     // xrr_container_held_item (in-container addon facts)
+#include "entity_alive.h"     // xrr_container_held_item (corpse check)
 
 static void send_item_drop(XrrNetManager* mgr, const XrrItemSnapshot& snap, float x, float y,
                            float z, u32 lvid, u16 gvid, u32 shared_id)
@@ -400,20 +400,33 @@ static CInventoryItem* xrr_own_item_to_voice(u16 item_id)
     return itm;
 }
 
-// Host-only widening of the gate above for ADDON seams: the host can flip a
-// weapon's addon bitfield while it sits in a BOX or CORPSE (vanilla Detach fires
-// wherever the weapon lives). The actor-owned gate alone drops an in-place GL
-// detach, leaving peers with the launcher attached. Live NPCs stay excluded.
-static bool xrr_host_container_held_item(u16 item_id)
+// Widening of the gate above for writes on items nobody carries: a live
+// CInventoryItem inside a BOX or a CORPSE. The host flips addon bitfields and
+// writes condition there (vanilla Detach and the workbench fire wherever the
+// item lives); the peer's dialog chains discharge toolkits there. Live NPCs and
+// avatars stay excluded — their inventories have their own channels.
+static CInventoryItem* xrr_container_held_item(u16 item_id)
 {
     CObject* obj = Level().Objects.net_Find(item_id);
     CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
-    if (!itm) return false;
+    if (!itm) return nullptr;
     CObject* parent = itm->object().H_Parent();
-    if (!parent) return false;
-    if (smart_cast<CInventoryBox*>(parent)) return true;
+    if (!parent) return nullptr;
+    if (smart_cast<CInventoryBox*>(parent)) return itm;
     CEntityAlive* ea = smart_cast<CEntityAlive*>(parent);
-    return ea && !ea->g_Alive();
+    return (ea && !ea->g_Alive()) ? itm : nullptr;
+}
+
+// Scoped to the peer-chain window: outside it the peer's own binder restores a
+// stale cached value onto every box child coming online, and forwarding that
+// would hand the host back the charge it just spent.
+static u16 xrr_peer_container_mutate_parent(XrrNetManager* mgr, u16 item_id)
+{
+    if (!mgr->peer_chain_window() || xrr_verb_applying()) return 0;
+    CInventoryItem* itm = xrr_container_held_item(item_id);
+    if (!itm) return 0;
+    if (xrr_section_is_anim_prop(itm->object().cNameSect().c_str())) return 0;
+    return itm->object().H_Parent()->ID();
 }
 
 // ── Engine-bridge: inventory slot/place change ──────────────────────────────
@@ -518,9 +531,7 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
     if (!mgr || !mgr->is_session_active()) return;
     if (mgr->is_host())
     {
-        // Actor-held OR box/corpse-held (in-container addon change) — see
-        // xrr_host_container_held_item.
-        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
+        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -542,9 +553,8 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
     {
         // Only the bitfield: the consumed addon's disappearance rides the destroy
         // hook (ITEM_REMOVE(DESTROY)) — its container arm covers in-box/corpse the
-        // same way the actor/avatar arm covers a player. Actor-held OR box/corpse-
-        // held: in-place attach onto a weapon inside a container mirrors the detach seam.
-        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
+        // same way the actor/avatar arm covers a player.
+        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -565,10 +575,9 @@ void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state)
     if (!mgr || !mgr->is_session_active()) return;
     if (mgr->is_host())
     {
-        // Actor-held OR box/corpse-held: the in-place GL detach inside a
-        // container is exactly the case the actor-only gate dropped — see
-        // xrr_host_container_held_item.
-        if (xrr_own_item_to_voice(weapon_id) || xrr_host_container_held_item(weapon_id))
+        // The in-place GL detach inside a container is exactly the case an
+        // actor-only gate dropped.
+        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -610,10 +619,18 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_own_item_to_voice(item_id)) return;
+
     if (mgr->is_host())
     {
-        xrr_broadcast_item_state(item_id, INV_F_REMAINING_USES);
+        if (xrr_own_item_to_voice(item_id) || xrr_container_held_item(item_id))
+            xrr_broadcast_item_state(item_id, INV_F_REMAINING_USES);
+        return;
+    }
+
+    if (!xrr_own_item_to_voice(item_id))
+    {
+        if (const u16 cont = xrr_peer_container_mutate_parent(mgr, item_id))
+            xrr_send_container_mutate(cont, item_id, INV_F_REMAINING_USES);
         return;
     }
     send_inv_item_mutate_remaining_uses(mgr, static_cast<u32>(item_id), new_uses);
@@ -623,7 +640,9 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 // The Lua-side se_object table (per-part condition, mod state) is invisible to
 // engine item sync, so a plain condition MUTATE leaves it stale. se_save_var routes
 // every write here, deferred ~100ms to coalesce a frame's rewrites into one capture.
-struct XrrPendingPartsResync { u16 item_id; u32 ready_at_ms; };
+// in_window: the peer-chain window was open at the write. The defer outlives the
+// click that opened it, so the tick reads this instead of the flag.
+struct XrrPendingPartsResync { u16 item_id; u32 ready_at_ms; bool in_window; };
 static xr_vector<XrrPendingPartsResync> s_pending_parts_resync;
 
 void xrr_enqueue_parts_resync(u16 item_id)
@@ -633,10 +652,16 @@ void xrr_enqueue_parts_resync(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
-    const u32 ready = Device.dwTimeGlobal + 100;   // a later frame, after set_parts_con
+    const u32  ready     = Device.dwTimeGlobal + 100;   // a later frame, after set_parts_con
+    const bool in_window = mgr->peer_chain_window();
     for (auto& e : s_pending_parts_resync)
-        if (e.item_id == item_id) { e.ready_at_ms = ready; return; }   // coalesce bursts
-    s_pending_parts_resync.push_back({ item_id, ready });
+        if (e.item_id == item_id)   // coalesce bursts
+        {
+            e.ready_at_ms = ready;
+            e.in_window   = e.in_window || in_window;
+            return;
+        }
+    s_pending_parts_resync.push_back({ item_id, ready, in_window });
 }
 
 void xrr_tick_pending_parts_resync()
@@ -665,19 +690,26 @@ void xrr_tick_pending_parts_resync()
             continue;
         }
         // Ownership decides the voice. Host: its own inventory OR box/corpse (same
-        // widening as the ADDON seams). Peer: its own inventory only. The rest drops
-        // silently by design — live NPC stock converges via its own channel, ground
-        // items via world-items; a gone pid inside the defer window would trip drift-recovery.
+        // widening as the ADDON seams). Peer: its own inventory, plus a box/corpse
+        // item written inside the peer-chain window (a stash weapon repaired at the
+        // workbench). The rest drops silently by design — live NPC stock converges
+        // via its own channel, ground items via world-items; a gone pid inside the
+        // defer window would trip drift-recovery.
         const u16 id = e.item_id;
         if (mgr->is_host())
         {
-            if (xrr_actor_owned_item(id) || xrr_host_container_held_item(id))
+            if (xrr_actor_owned_item(id) || xrr_container_held_item(id))
                 xrr_broadcast_item_state(id, INV_F_SE_DATA);
         }
         else if (xrr_actor_owned_item(id))
         {
             send_inv_item_mutate_se(mgr, static_cast<u32>(id),
                                         xrr_capture_item_se_blob(id));
+        }
+        else if (e.in_window)
+        {
+            if (CInventoryItem* itm = xrr_container_held_item(id))
+                xrr_send_container_mutate(itm->object().H_Parent()->ID(), id, INV_F_SE_DATA);
         }
         // ready entries are processed (or dropped) — not carried forward
     }
@@ -702,7 +734,21 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (!xrr_own_item_to_voice(item_id)) return;
+
+    const bool own = xrr_own_item_to_voice(item_id) != nullptr;
+    u16 cont = 0;
+    if (!own)
+    {
+        if (mgr->is_host())
+        {
+            if (!xrr_container_held_item(item_id)) return;
+        }
+        else
+        {
+            cont = xrr_peer_container_mutate_parent(mgr, item_id);
+            if (!cont) return;
+        }
+    }
 
     const float CONDITION_DELTA_THRESHOLD = 0.01f;
 
@@ -719,8 +765,10 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
     // message than the peer's.
     if (mgr->is_host())
         xrr_broadcast_item_state(item_id, INV_F_CONDITION);
-    else
+    else if (own)
         send_inv_item_mutate_condition(mgr, static_cast<u32>(item_id), new_condition);
+    else
+        xrr_send_container_mutate(cont, item_id, INV_F_CONDITION);
 }
 
 // ── Engine-bridge: alife release for an actor-owned item ────────────────────

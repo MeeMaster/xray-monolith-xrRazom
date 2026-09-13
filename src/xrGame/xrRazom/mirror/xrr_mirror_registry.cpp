@@ -359,28 +359,23 @@ bool xrr_is_peer_session()
 
 // ── Client-side alife-spawn gate ─────────────────────────────────────────────
 // Backs the gated create/register bindings in alife_simulator_script.cpp.
-// Armed from xrr_patch_client.apply (Lua), bypassed for the workshop's scoped
-// craft window. Inert outside a peer session, so a stale armed flag from an
+// Armed from xrr_patch_client.apply (Lua); bypassed inside the manager's
+// peer-chain window. Inert outside a peer session, so a stale armed flag from an
 // earlier session (VM restarts don't reset DLL statics) cannot affect solo or
 // host play.
-static bool s_client_create_gate   = false;
-static bool s_client_create_bypass = false;
+static bool s_client_create_gate = false;
 
 void xrr_set_client_alife_create_gate(bool armed)
 {
-    s_client_create_gate   = armed;
-    s_client_create_bypass = false;
-}
-
-void xrr_set_client_alife_create_bypass(bool allow)
-{
-    s_client_create_bypass = allow;
+    s_client_create_gate = armed;
 }
 
 bool xrr_client_alife_create_blocked(const char* what)
 {
-    if (!s_client_create_gate || s_client_create_bypass) return false;
-    if (!xrr_is_peer_session())                          return false;
+    if (!s_client_create_gate)  return false;
+    if (!xrr_is_peer_session()) return false;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->peer_chain_window()) return false;
     Msg("!XRR: alife():%s blocked on client", what ? what : "create");
     return true;
 }
