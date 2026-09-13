@@ -327,6 +327,52 @@ static void MergeParentSet(RStringVec* ParentsBase, RStringVec* ParentsOverride,
 	}
 };
 
+// xrRazom: byte record of every file the loader opens, read by the
+// config-mismatch diff (xrr_net_handshake.cpp). 0x0D is excluded from the crc
+// so a line-ending-normalised install hashes like the original; size is raw.
+void CInifile::record_loaded_file(LPCSTR full_path, IReader* F)
+{
+	if (!full_path || !full_path[0] || !F)
+		return;
+
+	const u8* p = (const u8*)F->pointer();
+	const u32 len = (u32)F->elapsed();
+	u32 crc = 0;
+	for (u32 i = 0; i < len;)
+	{
+		u32 run = i;
+		while (run < len && p[run] != 0x0D)
+			++run;
+		if (run > i)
+			crc = crc32(p + i, run - i, crc);
+		while (run < len && p[run] == 0x0D)
+			++run;
+		i = run;
+	}
+
+	// The loader builds every path it opens by concatenating onto this same
+	// _splitpath of m_file_name, so the prefix either matches on both machines
+	// or on neither.
+	xr_string key;
+	string_path root_dir, root_folder;
+	_splitpath(m_file_name, root_dir, root_folder, 0, 0);
+	xr_strcat(root_dir, sizeof(root_dir), root_folder);
+	const size_t root_len = xr_strlen(root_dir);
+	if (root_len && _strnicmp(full_path, root_dir, root_len) == 0)
+		key = full_path + root_len;
+	else
+	{
+		std::string path_str(full_path);
+		key = getFilename(path_str).c_str();
+	}
+	toLowerCase(key);
+
+	LoadedFile& rec = m_loaded_files[key];
+	rec.crc = crc;
+	rec.size = len;
+	rec.path = full_path;
+}
+
 void CInifile::loadFile(
 		const string_path _fn,
 		const string_path inc_path,
@@ -344,6 +390,8 @@ void CInifile::loadFile(
 	{
 		IReader* I = FS.r_open(_fn);
 		R_ASSERT3(I, "Can't find include file:", name);
+
+		record_loaded_file(_fn, I);  // xrRazom: hash before the parse consumes the stream
 
 		strcpy(currentFileName, name);
 
@@ -1301,7 +1349,10 @@ void CInifile::Load(IReader* F, LPCSTR path
 )
 {
 	R_ASSERT(F);
-	
+
+	if (m_file_name[0])
+		record_loaded_file(m_file_name, F);  // xrRazom: hash before LTXLoad consumes the stream
+
 	static shared_str DLTX_DELETE = "DLTX_DELETE";
 	string_path currentFileName;
 
