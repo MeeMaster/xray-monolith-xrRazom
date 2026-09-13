@@ -292,7 +292,7 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
     auto& mm = Level().MapManager();
     for (u16 client_id : m_dummies.client_ids())
     {
-        const bool has = mm.HasMapLocation("green_location", client_id);
+        const bool has = mm.HasMapLocation("xrr_player_location", client_id);
         // Only add a marker for a proxy whose alife se_object actually exists:
         // CMapLocation caches objects().object(id) at construction, and a null
         // owner crashes the per-frame minimap update (CMapLocation::UpdateSpot).
@@ -300,12 +300,12 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
         const bool owner_live = ca && ca->objects().object(client_id, true);
         if (marks && !has && owner_live)
         {
-            if (CMapLocation* ml = mm.AddMapLocation("green_location", client_id))
+            if (CMapLocation* ml = mm.AddMapLocation("xrr_player_location", client_id))
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
         }
         else if (!marks && has)
         {
-            mm.RemoveMapLocation("green_location", client_id);
+            mm.RemoveMapLocation("xrr_player_location", client_id);
         }
     }
 }
@@ -1033,12 +1033,12 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     // Guard the marker on owner existence — see set_draw_player_marks. The proxy
     // se_object is normally live here (the mirror spawn that triggered this drain
     // just created it), but a deferred/failed spawn would otherwise leave an
-    // ownerless green_location that null-derefs in CMapLocation::UpdateSpot.
+    // ownerless spot that null-derefs in CMapLocation::UpdateSpot.
     if (g_pGameLevel && m_show_marks)
     {
         const CALifeSimulator* ca = ai().get_alife();
         if (ca && ca->objects().object(client_id, true))
-            if (CMapLocation* ml = Level().MapManager().AddMapLocation("green_location", client_id))
+            if (CMapLocation* ml = Level().MapManager().AddMapLocation("xrr_player_location", client_id))
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
     }
 
@@ -1053,7 +1053,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     {
         m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
-            Level().MapManager().RemoveMapLocation("green_location", r.client_id);
+            Level().MapManager().RemoveMapLocation("xrr_player_location", r.client_id);
         m_mirrors.release_detector(r.client_id);
     }
 
