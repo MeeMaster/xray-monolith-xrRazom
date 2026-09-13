@@ -102,6 +102,10 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
 // true. No-op (false) otherwise. Pairs with xrr_corpse_drag_capture as the toggle.
 bool xrr_corpse_drag_release();
 
+class CGameObject;
+
+bool xrr_relay_mirror_npc_use(CGameObject* target);
+
 // True on the host while a Bar-arena monster fight is in its walk-in phase
 // (actor has bar_arena_spawn_monstr but not yet bar_arena_monstr_ready). The
 // arena monster is community-hostile to ALL players; vanilla relies on the

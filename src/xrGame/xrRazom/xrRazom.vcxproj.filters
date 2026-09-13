@@ -403,6 +403,9 @@
     <ClCompile Include="sync\xrr_mutant_loot_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_npc_use.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_teleport_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -494,6 +497,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_mutant_loot_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_npc_use.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_teleport_sync.h">

@@ -13,6 +13,7 @@
 #include "../core/xrr_id_space.h"   // lease grant/refill handlers
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
+#include "../sync/xrr_npc_use.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
@@ -852,6 +853,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
     case XrrMsgType::CORPSE_POSE:            xrr_handle_corpse_pose(rd); break;
     case XrrMsgType::CORPSE_DRAG:            xrr_handle_corpse_drag(rd); break;
+    case XrrMsgType::PEER_NPC_USE:           xrr_handle_peer_npc_use(rd); break;
     case XrrMsgType::TELE_GRAB:              xrr_handle_tele_grab(rd); break;
     case XrrMsgType::TELE_RELEASE:           xrr_handle_tele_release(rd); break;
     case XrrMsgType::PEER_QUICKSAVE_REQUEST:      handle_peer_quicksave_request(L, rd); break;

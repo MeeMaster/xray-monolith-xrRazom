@@ -546,7 +546,10 @@ void CActor::ActorUse()
 
 	if (m_pUsableObject && NULL == m_pObjectWeLookingAt->cast_inventory_item())
 	{
-		m_pUsableObject->use(this);
+		// xrRazom: a live mirrored monster's use callback lives on the host — relay the
+		// press instead of running the peer's empty one. False on host / solo.
+		if (!xrr_relay_mirror_npc_use(m_pObjectWeLookingAt))
+			m_pUsableObject->use(this);
 	}
 
 	if (m_pInvBoxWeLookingAt && m_pInvBoxWeLookingAt->nonscript_usable())
