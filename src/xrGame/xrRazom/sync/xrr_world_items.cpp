@@ -36,7 +36,6 @@
 #include "level_graph.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
-#include <algorithm>   // std::remove_if (verb-exemption expiry)
 
 // ── Suppression map ─────────────────────────────────────────────────────────
 // Prevents duplicate ITEM_SPAWN when reject + net_Spawn fire for the same
@@ -177,63 +176,25 @@ struct PendingReject
 };
 static xr_vector<PendingReject> s_pending_rejects;
 
-// ── Deferred peer reject cleanup ──────────────────────────────────────────
-// On the peer, NPC death also rejects items from the local alife. Those are
-// duplicates of the host's ITEM_SPAWN — queue them for release next frame.
-//
-// ⚠ A raw id held across a frame can be freed and re-handed to a different entity
-// (class: engine_deferred_id_keyed_queues), making the drain a wrongful destroy.
-// The section is carried to detect that, but is only REPORTED, not enforced.
-struct PendingPeerDestroy
+// ── Deferred ITEM_MOVE (peer) ─────────────────────────────────────────────
+// The verb answered InFlight: the wire fields wait here and are re-asked each
+// tick until the copy's CObject lands.
+struct PendingMove
 {
-    u16       local_id;
-    u16       parent;      // the parent it was rejected from
-    u32       frame;       // Device.dwFrame at enqueue
-    bool      ours;        // the detach was OUR OWN GE_DESTROY cascade
-    xr_string section;     // section at enqueue — the fingerprint half
+    u16     item_id;
+    u16     new_parent;   // resolved: the sentinel is decoded at read time
+    Fvector pos;
+    Fvector angle;
+    bool    fixed;
+    u32     lvid;
+    u16     gvid;
+    u32     deadline;     // Device.dwFrame
 };
-static xr_vector<PendingPeerDestroy> s_pending_peer_destroys;
+static xr_vector<PendingMove> s_pending_moves;
+static u32 s_move_defer_lines = 0;
+static constexpr u32 XRR_MOVE_DEFER_MAX_LINES = 32;
 
-// Verb exemption. A verb-issued detach produces EXACTLY the signature
-// the queue above selects for, so without this the verb undoes itself a frame
-// later. One arming covers GE_OWNERSHIP_REJECT and GE_TRADE_SELL alike (both land
-// in Process_event_reject) and is consumed on first hit.
-struct PeerDestroyExempt { u16 local_id; u32 frame; };
-static xr_vector<PeerDestroyExempt> s_peer_destroy_exempt;
-
-// Diag volume caps, per world entry. A fingerprint MISMATCH gets its own budget
-// so an ordinary reject flood can never bury it.
-static constexpr u32 XRR_PEERDESTROY_MAX_LINES = 64;
-static u32 s_pd_enq_logged      = 0;
-static u32 s_pd_drain_logged    = 0;
-static u32 s_pd_mismatch_logged = 0;
-static u32 s_pd_enq_total       = 0;
-static u32 s_pd_exempted        = 0;
-static u32 s_pd_released        = 0;
-static u32 s_pd_mismatch        = 0;
-// Cause split: ours = churn xrRazom's own GE_DESTROY cascade created and may
-// delete; ext = something else detached it and the queue is doing real work.
-static u32 s_pd_enq_ours        = 0;
-static u32 s_pd_enq_ext         = 0;
-static u32 s_pd_rel_ours        = 0;
-static u32 s_pd_rel_ext         = 0;
-
-static void reset_peer_destroy_diag(const char* reason)
-{
-    if (s_pd_enq_total || s_pd_exempted)
-        Msg("[xrRazom][diag] peer-destroy census (%s): enqueued=%u (ours=%u external=%u) "
-            "released=%u (ours=%u external=%u) fingerprint_mismatch=%u verb_exempt=%u",
-            reason, s_pd_enq_total, s_pd_enq_ours, s_pd_enq_ext,
-            s_pd_released, s_pd_rel_ours, s_pd_rel_ext, s_pd_mismatch, s_pd_exempted);
-    s_pd_enq_logged = s_pd_drain_logged = s_pd_mismatch_logged = 0;
-    s_pd_enq_total  = s_pd_exempted = s_pd_released = s_pd_mismatch = 0;
-    s_pd_enq_ours   = s_pd_enq_ext = s_pd_rel_ours = s_pd_rel_ext = 0;
-}
-
-void xrr_exempt_peer_destroy(u16 local_id)
-{
-    s_peer_destroy_exempt.push_back({ local_id, Device.dwFrame });
-}
+static XrrMoveResult apply_item_move(const PendingMove& m);
 
 // ── Link-arm census ─────────────────────────────────────────────────────────
 // try_link_existing_world_item returns false silently on two of its exits.
@@ -256,27 +217,6 @@ static void reset_stage1_diag(const char* reason)
             s1_verb_ok, s1_no_placement);
     s1_calls = s1_no_entity = s1_sec_mismatch = s1_free = 0;
     s1_parented = s1_verb_ok = s1_no_placement = s1_lines = 0;
-}
-
-// Consume-on-hit; expired entries are dropped in the same pass. On a peer the
-// GE_* events are processed inline, so the reject lands inside the verb's own
-// call — the second frame of window is slack, not a requirement.
-static bool peer_destroy_exempted(u16 local_id)
-{
-    bool hit = false;
-    const u32 now = Device.dwFrame;
-    for (auto it = s_peer_destroy_exempt.begin(); it != s_peer_destroy_exempt.end(); )
-    {
-        if (now > it->frame + 1) { it = s_peer_destroy_exempt.erase(it); continue; }
-        if (!hit && it->local_id == local_id)
-        {
-            hit = true;
-            it  = s_peer_destroy_exempt.erase(it);
-            continue;
-        }
-        ++it;
-    }
-    return hit;
 }
 
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle)
@@ -351,16 +291,6 @@ void xrr_world_items_update()
 
     xrr::worldseed::tick();
 
-    // Expire verb exemptions the reject hook never consumed — an arming whose
-    // Process_event_reject bailed early produces no reject to prune it, and a
-    // surviving entry would swallow a genuine reject for the same id later.
-    if (!s_peer_destroy_exempt.empty())
-    {
-        auto stale = std::remove_if(s_peer_destroy_exempt.begin(), s_peer_destroy_exempt.end(),
-            [now](const PeerDestroyExempt& e) { return now > e.frame + 1; });
-        s_peer_destroy_exempt.erase(stale, s_peer_destroy_exempt.end());
-    }
-
     // ── Peer: deferred position fixups for synced ground items ──
     if (!s_pending_fixups.empty())
     {
@@ -413,6 +343,29 @@ void xrr_world_items_update()
         s_pending_parented.erase(w2, s_pending_parented.end());
     }
 
+    // ── Peer: ITEM_MOVE facts waiting on an in-flight copy ──
+    if (!s_pending_moves.empty())
+    {
+        auto wm = s_pending_moves.begin();
+        for (auto r = s_pending_moves.begin(); r != s_pending_moves.end(); ++r)
+        {
+            if (apply_item_move(*r) != XrrMoveResult::InFlight)
+                continue;   // landed, already true, or refused — done either way
+            if (now <= r->deadline)
+            {
+                if (wm != r) *wm = std::move(*r);
+                ++wm;
+                continue;
+            }
+            CSE_Abstract* se = xrr_server_entity(r->item_id);
+            Msg("![xrRazom][possess] ItemMove %u -> %u: online with no client object after "
+                "%u frames (CSE parent %u) — fact dropped, this is a divergence",
+                r->item_id, r->new_parent, XRR_CREATION_PARENT_WAIT_FRAMES,
+                se ? se->ID_Parent : u16(-1));
+        }
+        s_pending_moves.erase(wm, s_pending_moves.end());
+    }
+
     // ── Host: creation-seam facts (one frame behind the seam) ──
     drain_pending_creations();
 
@@ -431,78 +384,6 @@ void xrr_world_items_update()
         }
         s_pending_rejects.erase(w, s_pending_rejects.end());
     }
-
-    // ── Peer: destroy NPC-rejected items that the host is authoritative over ──
-    if (!s_pending_peer_destroys.empty())
-    {
-        CALifeSimulator* alife = ai().get_alife()
-                                     ? const_cast<CALifeSimulator*>(ai().get_alife())
-                                     : nullptr;
-        auto w = s_pending_peer_destroys.begin();
-        for (auto r = s_pending_peer_destroys.begin(); r != s_pending_peer_destroys.end(); ++r)
-        {
-            if (now <= r->frame) { if (w != r) *w = std::move(*r); ++w; continue; }
-
-            if (alife)
-            {
-                CSE_Abstract* se = ai().get_alife()->objects().object(r->local_id, true);
-
-                // DIAGNOSTIC ONLY, and deliberately wider than the release
-                // decision below: the non-alife NPC bolt is a real server entity
-                // with no registry row, which a registry-only lookup calls "gone".
-                CSE_Abstract* se_any = se ? se : xrr_server_entity(r->local_id);
-                const char* now_sec = se_any ? se_any->s_name.c_str() : "";
-                const bool  free_standing = se && se->ID_Parent == u16(-1);
-                const bool  mismatch = se_any && !r->section.empty()
-                                       && xr_strcmp(now_sec, r->section.c_str()) != 0;
-
-                if (mismatch)
-                {
-                    ++s_pd_mismatch;
-                    if (s_pd_mismatch_logged < XRR_PEERDESTROY_MAX_LINES)
-                    {
-                        ++s_pd_mismatch_logged;
-                        Msg("![xrRazom][diag] peer-destroy FINGERPRINT MISMATCH id=%u enq_sec=%s "
-                            "now_sec=%s enq_parent=%u now_parent=%u — the id was recycled under the "
-                            "queue. Stage 0 only reports: the release below still runs as before.",
-                            r->local_id, r->section.c_str(), now_sec,
-                            r->parent, se_any->ID_Parent);
-                    }
-                }
-
-                if (s_pd_drain_logged < XRR_PEERDESTROY_MAX_LINES)
-                {
-                    ++s_pd_drain_logged;
-                    // `se == nullptr` with `se_any` live is the non-alife bolt,
-                    // which the release skips — not a re-parent.
-                    const char* verdict = free_standing ? "RELEASE"
-                                        : se           ? "kept (re-parented)"
-                                        : se_any       ? "kept (not in the alife registry)"
-                                                       : "kept (entity gone)";
-                    Msg("[xrRazom][diag] peer-destroy DRAIN id=%u enq_sec=%s now_sec=%s "
-                        "enq_parent=%u now_parent=%u cause=%s -> %s",
-                        r->local_id,
-                        r->section.empty() ? "<no-cse>" : r->section.c_str(),
-                        se_any ? now_sec : "<gone>",
-                        r->parent,
-                        se_any ? se_any->ID_Parent : u16(-1),
-                        r->ours ? "xrr-release" : "external",
-                        verdict);
-                }
-
-                // Free-standing only, and through xrr_release_entity: a raw release
-                // would orphan the live CObject and recycle its id. The parent test
-                // guards re-parenting, not id recycling — see PendingPeerDestroy.
-                if (free_standing)
-                {
-                    ++s_pd_released;
-                    if (r->ours) ++s_pd_rel_ours; else ++s_pd_rel_ext;
-                    xrr_release_entity(r->local_id);
-                }
-            }
-        }
-        s_pending_peer_destroys.erase(w, s_pending_peer_destroys.end());
-    }
 }
 
 void xrr_world_items_clear()
@@ -515,28 +396,16 @@ void xrr_world_items_clear()
     s_consume_window_until = 0;
     s_pending_fixups.clear();
     s_pending_rejects.clear();
-    s_pending_peer_destroys.clear();
-    s_peer_destroy_exempt.clear();
+    s_pending_moves.clear();
+    s_move_defer_lines = 0;
     s_pending_parented.clear();
     s_pending_creations.clear();
-    reset_peer_destroy_diag("session end");
     reset_stage1_diag("session end");
     reset_creation_diag("session end");
     reset_state_diag("session end");
     s_deferred_online.clear();
     s_postload_frames = 0;
     s_planted_explosives.clear();
-}
-
-void xrr_world_items_drop_stale_peer_destroys()
-{
-    // See the header. Every id here belongs to a world that no longer exists.
-    // Counters are left alone: the census still reports what the unload enqueued.
-    const size_t n = s_pending_peer_destroys.size();
-    if (!n) return;
-    s_pending_peer_destroys.clear();
-    Msg("[xrRazom][diag] peer-destroy purge (level objects removed): dropped %u stale "
-        "entries from the dead world", (u32)n);
 }
 
 void xrr_world_items_reset_maps()
@@ -546,11 +415,10 @@ void xrr_world_items_reset_maps()
     s_consume_window_until = 0;
     s_pending_fixups.clear();
     s_pending_rejects.clear();
-    s_pending_peer_destroys.clear();
-    s_peer_destroy_exempt.clear();
+    s_pending_moves.clear();
+    s_move_defer_lines = 0;
     s_pending_parented.clear();
     s_pending_creations.clear();
-    reset_peer_destroy_diag("level transition");
     reset_stage1_diag("level transition");
     reset_creation_diag("level transition");
     reset_state_diag("level transition");
@@ -903,53 +771,10 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
     if (!mgr || !mgr->is_session_active())
         return;
 
-    // Peer side: local NPC-death drops duplicate the host's ITEM_SPAWN, so queue
-    // them for destruction. Non-actor rejects only — the player's own drops stay.
+    // Peer side: nothing. An ejected copy is the host's entity at the host's id;
+    // its next fact lands on that copy, and releasing it first left nothing to move.
     if (!mgr->is_host())
-    {
-        if (parent_id != 0 && g_pGameLevel)
-        {
-            CObject* actor = Level().CurrentEntity();
-            if (!actor || actor->ID() != parent_id)
-            {
-                // A verb-issued detach lands here with exactly this signature,
-                // and would undo itself on the next frame's drain.
-                if (peer_destroy_exempted(item_id))
-                {
-                    ++s_pd_exempted;
-                    Msg("[xrRazom][possess] peer-destroy EXEMPT id=%u parent=%u — verb-issued move",
-                        item_id, parent_id);
-                    return;
-                }
-
-                // xrr_server_entity, not the registry: the non-alife NPC bolt has
-                // no registry row, and would enqueue with an empty fingerprint.
-                CSE_Abstract* se = xrr_server_entity(item_id);
-
-                PendingPeerDestroy e;
-                e.local_id = item_id;
-                e.parent   = parent_id;
-                e.frame    = Device.dwFrame;
-                // Process_event_reject knows the item and its old parent but NOT
-                // who detached it; an in-flight release of the same id is ours.
-                e.ours     = xrr_release_in_flight(item_id);
-                if (se) e.section = se->s_name.c_str();
-
-                ++s_pd_enq_total;
-                if (e.ours) ++s_pd_enq_ours; else ++s_pd_enq_ext;
-                if (s_pd_enq_logged < XRR_PEERDESTROY_MAX_LINES)
-                {
-                    ++s_pd_enq_logged;
-                    Msg("[xrRazom][diag] peer-destroy ENQUEUE #%u id=%u sec=%s parent=%u cause=%s",
-                        s_pd_enq_total, item_id,
-                        e.section.empty() ? "<no-cse>" : e.section.c_str(), parent_id,
-                        e.ours ? "xrr-release" : "external");
-                }
-                s_pending_peer_destroys.push_back(std::move(e));
-            }
-        }
         return;
-    }
 
     // Death settlement. This is the engine's universal "item left parent"
     // chokepoint, so it also catches vanilla transfer_item looting a dead avatar's
@@ -1630,8 +1455,8 @@ static bool try_link_existing_world_item(const XrrItemSnapshot& snap,
         // it, rather than minting a second entity for an id we own. The verb does
         // the whole job; repeating any part here (a second physics fixup) fights it.
         if (!move_to) { ++s1_no_placement; return false; }  // join bulk — see the caller
-        if (!xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid,
-                           /*host_stated=*/true))
+        if (xrr_move_item(host_item_id, 0xFFFFu, move_to, move_lvid, move_gvid,
+                          /*host_stated=*/true) != XrrMoveResult::Applied)
             return false;                                  // the verb logged its own reason
         ++s1_verb_ok;
     }
@@ -1728,17 +1553,22 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
     const u16 parent_local = resolve_fact_parent(parent_host);
 
-    // resolve_fact_parent requires a LIVE parent, so an offline box arrives with no
-    // local id and parking it would leave the peer reading that box empty. The
-    // host-actor sentinel is excluded: its mirror is never offline, so a miss there
-    // really is "not ready yet".
-    CSE_ALifeInventoryBox* offline_box = nullptr;
+    // resolve_fact_parent requires a LIVE parent, so an offline holder (a corpse
+    // the host loots outside this peer's bubble) arrives with no local id, and
+    // parking the fact would leave that holder empty here. Same classes as its
+    // CInventoryBox / CEntityAlive test. The host-actor sentinel is excluded: its
+    // mirror is never offline, so a miss there really is "not ready yet".
+    CSE_ALifeDynamicObject* offline_holder = nullptr;
     if (parent_local == u16(-1) && parent_host != XRR_PARENT_HOST_ACTOR)
     {
-        CSE_ALifeInventoryBox* box = smart_cast<CSE_ALifeInventoryBox*>(xrr_server_entity(parent_host));
-        if (box && !box->m_bOnline) offline_box = box;
+        CSE_Abstract* pse = xrr_server_entity(parent_host);
+        CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(pse);
+        if (dyn && !dyn->m_bOnline
+            && (smart_cast<CSE_ALifeInventoryBox*>(pse)
+                || smart_cast<CSE_ALifeCreatureAbstract*>(pse)))
+            offline_holder = dyn;
     }
-    if (parent_local == u16(-1) && !offline_box) return false;
+    if (parent_local == u16(-1) && !offline_holder) return false;
 
     // Duplicate guard (a MOVE beat the dump, or this is a resend): same identity →
     // refresh only; a section mismatch is an id collision and is dropped loudly.
@@ -1755,15 +1585,16 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
         return true;
     }
 
-    if (offline_box)
+    if (offline_holder)
     {
         const u16 adopt = xrr_adopt_host_id(item_id, snap.section.c_str());
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, offline_box->o_Position,
-                                                        offline_box->m_tNodeID, offline_box->m_tGraphID,
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, offline_holder->o_Position,
+                                                        offline_holder->m_tNodeID,
+                                                        offline_holder->m_tGraphID,
                                                         parent_host, adopt);
         if (!se)
         {
-            Msg("![xrRazom] ItemSpawn(parent): OFFLINE box %u spawn FAILED sec=%s",
+            Msg("![xrRazom] ItemSpawn(parent): OFFLINE holder %u spawn FAILED sec=%s",
                 parent_host, snap.section.c_str());
             return true;
         }
@@ -1773,7 +1604,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
         // so the entry could only sit until its deadline. The se blob has a CSE
         // home and goes straight on.
         snap.apply_se_data_to_cse(static_cast<u16>(se->ID));
-        Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE box %u (CSE apply)",
+        Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (CSE apply)",
             item_id, snap.section.c_str(), parent_host);
         return true;
     }
@@ -1862,6 +1693,58 @@ void xrr_handle_item_spawn(XrrReader& rd)
     xrr_defer_item_props(local_id, snap);
 }
 
+// The verb plus its post-actions, shared by the incoming fact and the in-flight
+// retry. No raw `new_parent == ID_Parent` shortcut: DEST_SELF resolves inside the
+// verb, which owns the no-op verdict.
+static XrrMoveResult apply_item_move(const PendingMove& m)
+{
+    // Nothing at that id → nothing to move. Routine: the host also announces moves
+    // of items this peer never held, which the owning channel's adopt-spawn covers.
+    CSE_Abstract* cur = xrr_server_entity(m.item_id);
+    if (!cur) return XrrMoveResult::Refused;
+
+    // The container the item is LEAVING: an open panel has to lose it now, not
+    // on reopen.
+    const u16  old_parent_local = cur->ID_Parent;
+    const bool to_world         = (m.new_parent == u16(-1));
+
+    const XrrMoveResult res = to_world
+        ? xrr_move_item(m.item_id, 0xFFFFu, &m.pos, m.lvid, m.gvid, /*host_stated=*/true)
+        : xrr_move_item(m.item_id, m.new_parent, nullptr, u32(-1), u16(-1),
+                        /*host_stated=*/true);
+    if (res == XrrMoveResult::Refused)
+    {
+        // Release a free-standing copy so no ghost ground item survives an item
+        // the host has already handed to an owner; a parented copy is left to its
+        // owning channel.
+        CSE_Abstract* se = xrr_server_entity(m.item_id);
+        if (se && se->ID_Parent == u16(-1) && smart_cast<CSE_ALifeItem*>(se))
+        {
+            Msg("[xrRazom][possess] ItemMove %u -> %u refused by the verb — releasing the "
+                "free-standing local copy (pre-split pickup semantics)",
+                m.item_id, m.new_parent);
+            release_ground_item(m.item_id);
+        }
+        return res;
+    }
+    if (res != XrrMoveResult::Applied) return res;
+
+    if (to_world)
+    {
+        // The move places the item; only the fixup poses it. A pinned one is
+        // skipped for the same reason as at spawn — the lift would float it.
+        if (!m.fixed)
+            xrr_queue_world_item_fixup(m.item_id, m.pos, m.angle);
+        refresh_if_container(old_parent_local);
+        return res;
+    }
+
+    refresh_if_container(old_parent_local);
+    if (CSE_Abstract* moved = xrr_server_entity(m.item_id))
+        refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
+    return res;
+}
+
 void xrr_handle_item_move(XrrReader& rd)
 {
     const u16 host_item_id = rd.r_u16();
@@ -1897,54 +1780,33 @@ void xrr_handle_item_move(XrrReader& rd)
         return;
     }
 
-    // Nothing at that id → nothing to move. Routine: the host also announces moves
-    // of items this peer never held, which the owning channel's adopt-spawn covers.
-    CSE_Abstract* cur = xrr_server_entity(host_item_id);
-    if (!cur)
-        return;
-
-    // No raw `new_parent == cur->ID_Parent` shortcut: the sentinel and DEST_SELF
-    // resolve only inside the verb, which runs its own post-resolution test.
-
-    // The container the item is LEAVING: an open panel has to lose it now, not
-    // on reopen.
-    const u16 old_parent_local = cur->ID_Parent;
-
-    // The verb is the ONLY parent-writing path. It refuses and changes nothing
-    // on failure, logging its own reason.
-    const Fvector pos{ x, y, z };
-    if (new_parent == u16(-1))
+    // A newer fact supersedes a parked one, or the drain re-applies the older one.
+    for (auto it = s_pending_moves.begin(); it != s_pending_moves.end(); )
     {
-        if (xrr_move_item(host_item_id, 0xFFFFu, &pos, lvid, gvid, /*host_stated=*/true))
-        {
-            // The move places the item; only the fixup poses it. A pinned one is
-            // skipped for the same reason as at spawn — the lift would float it.
-            if (!fixed)
-                xrr_queue_world_item_fixup(host_item_id, pos, angle);
-            refresh_if_container(old_parent_local);
-        }
-        return;
-    }
-    if (xrr_move_item(host_item_id, new_parent, nullptr,
-                      u32(-1), u16(-1), /*host_stated=*/true))
-    {
-        refresh_if_container(old_parent_local);
-        if (CSE_Abstract* moved = xrr_server_entity(host_item_id))
-            refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
-        return;
+        if (it->item_id == host_item_id) it = s_pending_moves.erase(it);
+        else                             ++it;
     }
 
-    // Refused (offline destination, CanTakeItem, dest is our own actor, …). Release
-    // a free-standing copy so no ghost ground item survives an item the host has
-    // already handed to an owner; a parented copy is left to its owning channel.
-    CSE_Abstract* se = xrr_server_entity(host_item_id);
-    if (se && se->ID_Parent == u16(-1) && smart_cast<CSE_ALifeItem*>(se))
+    PendingMove mv;
+    mv.item_id    = host_item_id;
+    mv.new_parent = new_parent;
+    mv.pos        = Fvector{ x, y, z };
+    mv.angle      = angle;
+    mv.fixed      = fixed;
+    mv.lvid       = lvid;
+    mv.gvid       = gvid;
+    mv.deadline   = Device.dwFrame + XRR_CREATION_PARENT_WAIT_FRAMES;
+
+    if (apply_item_move(mv) != XrrMoveResult::InFlight)
+        return;
+
+    if (s_move_defer_lines < XRR_MOVE_DEFER_MAX_LINES)
     {
-        Msg("[xrRazom][possess] ItemMove %u -> %u refused by the verb — releasing the "
-            "free-standing local copy (pre-split pickup semantics)",
+        ++s_move_defer_lines;
+        Msg("[xrRazom][possess] ItemMove %u -> %u: in flight — deferred",
             host_item_id, new_parent);
-        release_ground_item(host_item_id);
     }
+    s_pending_moves.push_back(mv);
 }
 
 void xrr_handle_item_remove(XrrReader& rd)
@@ -1994,9 +1856,13 @@ void xrr_handle_item_remove(XrrReader& rd)
     }
 
     CObject* me = Level().CurrentEntity();
+    // Before the release: the binding is id-keyed, so a recycled id would bind
+    // whatever the mirror's teardown then releases.
+    const u16 forgot = mgr->mirrors().forget_weapon_item(host_item_id);
     Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u reason=%u%s — releasing "
-        "the local copy", host_item_id, se->s_name.c_str(), holder, reason,
-        (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "");
+        "the local copy%s", host_item_id, se->s_name.c_str(), holder, reason,
+        (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "",
+        forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
     mgr->phys_broadcast().on_object_destroyed(host_item_id);
     xrr_release_entity(host_item_id);
     refresh_if_container(holder);   // an open panel must lose it now

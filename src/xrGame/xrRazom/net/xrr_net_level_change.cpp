@@ -463,10 +463,6 @@ void XrrNetManager::on_level_objects_removed()
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     m_dummies.clear();
-    // Phase-2 purge of the peer-destroy queue: the bulk destroy that just ran
-    // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
-    // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
-    xrr_world_items_drop_stale_peer_destroys();
     // Zone states cached against ids of the world that just died — cleared here
     // rather than in clear_level_sync_state so quit-to-menu and save-load are
     // covered too.

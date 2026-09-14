@@ -6,7 +6,7 @@
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../core/xrr_buf.h"             // InvFieldMask codec: XrrReader / XrrWriter
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
-#include "xrr_world_items.h"             // xrr_suppress_world_item, verb exemption + fixup hooks
+#include "xrr_world_items.h"             // xrr_suppress_world_item, deferred fixup hook
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
 #include "../core/xrr_settings.h"        // g_xrr_max_players (gear reserve floor)
@@ -34,9 +34,11 @@
 #include "../core/xrr_lua_call.h"        // xrr_lua_call_safe
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_graph_registry.h"        // verb CSE arms: registry attach / detach
 #include "xrServer.h"
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"  // alife_add_online_child (CSE -> live arm)
 #include <cmath>                         // spike: sin/cos/sqrt
 #include <cstdlib>                       // spike: atoi
 
@@ -318,16 +320,30 @@ void xrr_intent_clear_all_inflight()
     s_intent_inflight.clear();
 }
 
-bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
-                   u32 world_lvid, u16 world_gvid, bool host_stated)
+namespace
+{
+    // The verb's routine verdicts are capped, never silent.
+    bool log_budget(u32& lines) { return lines++ < 20; }
+
+    void send_item_event(u16 type, u16 target, u16 item)
+    {
+        NET_Packet P;
+        CGameObject::u_EventGen(P, type, target);
+        P.w_u16(item);
+        CGameObject::u_EventSend(P);
+    }
+}
+
+XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
+                            u32 world_lvid, u16 world_gvid, bool host_stated)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return false;
-    if (!g_pGameLevel || !Level().Server) return false;
+    if (!mgr || mgr->is_host() || !mgr->is_session_active()) return XrrMoveResult::Refused;
+    if (!g_pGameLevel || !Level().Server) return XrrMoveResult::Refused;
     if (host_item_id > 0xFFFFu)
     {
         Msg("![xrRazom][possess] move: host id %u out of range", host_item_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
 
     const bool to_world = (dest_host_id == 0xFFFFu);
@@ -337,7 +353,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (to_world && !world_pos)
     {
         Msg("![xrRazom][possess] move %u: world destination needs a position", host_item_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
 
     // ── Resolve through xrr_server_entity, not the alife registry ───────────
@@ -352,7 +368,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     {
         Msg("![xrRazom][possess] move: host %u -> local %u has no server entity",
             host_item_id, local_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
     if (!smart_cast<CSE_ALifeItem*>(se_abs))
     {
@@ -360,39 +376,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         // must survive a stray verb call.
         Msg("![xrRazom][possess] move: host %u -> local %u is %s, not an item — refused",
             host_item_id, local_id, se_abs->s_name.c_str());
-        return false;
-    }
-
-    // Both ends must be ONLINE locally: Process_event_ownership gates the parent
-    // write behind is_object_valid_on_svclient for BOTH ids, which needs a live
-    // CGameObject. Mirror NPCs go offline by distance, so a distant one is not a
-    // legal source or destination; avatars are pinned and a corpse is legal.
-    CObject* obj = Level().Objects.net_Find(local_id);
-    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
-    if (!itm || obj->getDestroy())
-    {
-        Msg("![xrRazom][possess] move: host %u -> local %u is not a live inventory item",
-            host_item_id, local_id);
-        return false;
-    }
-
-    // Section cross-check: two views of ONE entity can only disagree when
-    // `local_id` resolved to two different things. Self-consistency only — the
-    // primitive takes no section, so a caller that has one must check it itself.
-    if (xr_strcmp(se_abs->s_name.c_str(), itm->object().cNameSect().c_str()) != 0)
-    {
-        Msg("![xrRazom][possess] move: local %u CSE says %s but the object says %s — id diverged, "
-            "refused", local_id, se_abs->s_name.c_str(), itm->object().cNameSect().c_str());
-        return false;
-    }
-
-    // A mirror's device_torch is peer-local furniture owned outright by the
-    // registry, never shared-world loot.
-    if (mgr->mirrors().is_torch_item(local_id))
-    {
-        Msg("![xrRazom][possess] move: local %u is a registry-owned mirror torch — refused",
-            local_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
 
     // Parentage from the SERVER entity, never H_Parent() — see xrr_transfer_item.
@@ -408,14 +392,14 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         // run the checks vacuously.
         Msg("![xrRazom][possess] move %u: no local actor — refused (duty 7 is unenforceable)",
             host_item_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
     const u16 my_id = static_cast<u16>(me->ID());
     if (cur_parent == my_id && !to_self && !host_stated)
     {
         Msg("![xrRazom][possess] move: local %u is held by THIS peer's own actor — refused "
             "(the peer owns its own inventory; ITEM_INTENT reports it)", local_id);
-        return false;
+        return XrrMoveResult::Refused;
     }
 
     // ── Destination resolve ──────────────────────────────────────────────────
@@ -430,7 +414,7 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         {
             Msg("![xrRazom][possess] move %u: destination id %u out of range",
                 host_item_id, dest_host_id);
-            return false;
+            return XrrMoveResult::Refused;
         }
         dest_local = static_cast<u16>(dest_host_id);
 
@@ -438,61 +422,139 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
         {
             Msg("![xrRazom][possess] move %u: destination %u resolved to THIS peer's own actor "
                 "— refused (duty 7)", host_item_id, dest_host_id);
-            return false;
+            return XrrMoveResult::Refused;
         }
     }
 
     const u16 want_parent = to_world ? u16(-1) : dest_local;
     if (cur_parent == want_parent)
     {
-        // The authoritative "already true" test, run after resolution so a host
-        // id that aliases a local one cannot fool it. Commonly benign — an NPC
-        // death re-parents into the corpse on every machine — hence capped, not
-        // silent.
+        // Reads the CSE alone, ahead of any look at the local copy: a re-parent
+        // that lands while the copy's spawn is in flight is already true.
         static u32 s_noop_lines = 0;
-        if (s_noop_lines < 20)
-        {
-            ++s_noop_lines;
+        if (log_budget(s_noop_lines))
             Msg("[xrRazom][possess] move: local %u already parented to %u — no-op",
                 local_id, want_parent);
-        }
-        return false;
+        return XrrMoveResult::NoOp;
     }
 
-    CObject* dst = nullptr;
+    // A mirror's device_torch is peer-local furniture owned outright by the
+    // registry, never shared-world loot.
+    if (mgr->mirrors().is_torch_item(local_id))
+    {
+        Msg("![xrRazom][possess] move: local %u is a registry-owned mirror torch — refused",
+            local_id);
+        return XrrMoveResult::Refused;
+    }
+
+    // ── Classify the copy ────────────────────────────────────────────────────
+    // On m_bOnline, never on whether a CObject exists. Every item is a dynamic
+    // object and an inventory item; an offline one is always registered.
+    CSE_ALifeDynamicObject* dyn   = smart_cast<CSE_ALifeDynamicObject*>(se_abs);
+    CSE_ALifeInventoryItem* se_ii = smart_cast<CSE_ALifeInventoryItem*>(se_abs);
+    CObject*                obj   = Level().Objects.net_Find(local_id);
+    const bool copy_online = dyn->m_bOnline;
+
+    if (obj && obj->getDestroy())
+    {
+        Msg("![xrRazom][possess] move: local %u is mid-destroy (CSE parent %u, asked for %u) — "
+            "refused; the host does not move what it has destroyed, so this is a divergence",
+            local_id, cur_parent, want_parent);
+        return XrrMoveResult::Refused;
+    }
+    if (copy_online && !obj)
+    {
+        // The M_SPAWN is still in the client's net queue; the caller re-asks.
+        static u32 s_inflight_lines = 0;
+        if (log_budget(s_inflight_lines))
+            Msg("[xrRazom][possess] move: local %u online with no object yet (CSE parent %u) — "
+                "in flight, deferred", local_id, cur_parent);
+        return XrrMoveResult::InFlight;
+    }
+
+    CInventoryItem* itm = copy_online ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (copy_online)
+    {
+        if (!itm)
+        {
+            Msg("![xrRazom][possess] move: host %u -> local %u is not a live inventory item",
+                host_item_id, local_id);
+            return XrrMoveResult::Refused;
+        }
+        // Section cross-check: two views of ONE entity can only disagree when
+        // `local_id` resolved to two different things. Self-consistency only — the
+        // primitive takes no section, so a caller that has one must check it itself.
+        if (xr_strcmp(se_abs->s_name.c_str(), itm->object().cNameSect().c_str()) != 0)
+        {
+            Msg("![xrRazom][possess] move: local %u CSE says %s but the object says %s — id "
+                "diverged, refused", local_id, se_abs->s_name.c_str(),
+                itm->object().cNameSect().c_str());
+            return XrrMoveResult::Refused;
+        }
+    }
+
+    // ── Classify the destination holder ──────────────────────────────────────
+    CObject*                dst       = nullptr;
+    CSE_ALifeDynamicObject* dst_dyn   = nullptr;
+    bool                    dest_live = false;
     if (!to_world)
     {
-        dst = Level().Objects.net_Find(dest_local);
-        if (!dst || dst->getDestroy())
+        dst       = Level().Objects.net_Find(dest_local);
+        dest_live = dst && !dst->getDestroy();
+        dst_dyn   = smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(dest_local));
+
+        // The holder's own spawn can be the one in flight.
+        if (!dest_live && dst_dyn && dst_dyn->m_bOnline && !dst)
         {
-            Msg("![xrRazom][possess] move %u: destination host %u -> local %u not live locally "
-                "(offline mirror?) — refused", host_item_id, dest_host_id, dest_local);
-            return false;
+            static u32 s_dest_inflight_lines = 0;
+            if (log_budget(s_dest_inflight_lines))
+                Msg("[xrRazom][possess] move %u: destination %u online with no object yet — "
+                    "in flight, deferred", host_item_id, dest_local);
+            return XrrMoveResult::InFlight;
+        }
+        if (!dest_live && (!dst_dyn || dst_dyn->m_bOnline))
+        {
+            Msg("![xrRazom][possess] move %u: destination host %u -> local %u is neither live nor "
+                "an offline a-life holder here — refused (the peer never met this holder)",
+                host_item_id, dest_host_id, dest_local);
+            return XrrMoveResult::Refused;
+        }
+        if (!copy_online && !dst_dyn)
+        {
+            Msg("![xrRazom][possess] move %u: destination %u is not an a-life object — refused, "
+                "the registry attach has nothing to file under", host_item_id, dest_local);
+            return XrrMoveResult::Refused;
         }
 
         // A take the destination refuses is destructive on a peer: the engine
-        // answers with its own GE_OWNERSHIP_REJECT, which lands in
-        // s_pending_peer_destroys and kills the item a frame later. Running the
-        // predicate up-front is the only way to change NOTHING on failure.
-        if (CInventoryOwner* dst_io = smart_cast<CInventoryOwner*>(dst))
+        // answers with its own GE_OWNERSHIP_REJECT. Running the predicate up-front
+        // is the only way to change NOTHING on failure.
+        if (dest_live && copy_online)
         {
-            if (!dst_io->inventory().CanTakeItem(itm))
+            if (CInventoryOwner* dst_io = smart_cast<CInventoryOwner*>(dst))
             {
-                Msg("![xrRazom][possess] move %u (%s): destination %u would refuse the take "
-                    "(CanTakeItem) — refused up-front, nothing changed",
-                    host_item_id, se_abs->s_name.c_str(), dest_local);
-                return false;
+                if (!dst_io->inventory().CanTakeItem(itm))
+                {
+                    Msg("![xrRazom][possess] move %u (%s): destination %u would refuse the take "
+                        "(CanTakeItem) — refused up-front, nothing changed",
+                        host_item_id, se_abs->s_name.c_str(), dest_local);
+                    return XrrMoveResult::Refused;
+                }
             }
         }
     }
 
-    // ── Exempt this move from s_pending_peer_destroys ───────────────────────
-    // A verb-issued detach has exactly the signature xrr_on_world_item_reject's
-    // peer branch selects for, so without this the drain undoes the move a frame
-    // later. Both arms detach first, so one arming covers both — and it must
-    // precede the send: on a peer the reject fires INLINE inside u_EventSend.
-    if (cur_parent != u16(-1))
-        xrr_exempt_peer_destroy(local_id);
+    CSE_ALifeDynamicObject* src_dyn = (cur_parent != u16(-1))
+        ? smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(cur_parent))
+        : nullptr;
+    if (!copy_online && cur_parent != u16(-1) && !src_dyn)
+    {
+        Msg("![xrRazom][possess] move %s(local %u): offline holder %u has no CSE to detach from "
+            "— refused", se_abs->s_name.c_str(), local_id, cur_parent);
+        return XrrMoveResult::Refused;
+    }
+
+    const u16 dest_gvid = (world_gvid != u16(-1)) ? world_gvid : dyn->m_tGraphID;
 
     // ── The same exemption, for the one source the actor guard allows ───────
     // A host-stated move OUT of our own actor fires CActor::OnItemDrop inside
@@ -505,50 +567,75 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     // arm calls SendPickUpEvent, which is itself a routed seam.
     s_verb_applying = true;
 
-    if (to_world)
+    // An online end moves by engine event, an offline end by the a-life registry:
+    // detach, at most one online→offline transition, attach.
+
+    // ── Detach ───────────────────────────────────────────────────────────────
+    if (cur_parent != u16(-1))
     {
-        NET_Packet P;
-        CGameObject::u_EventGen(P, GE_OWNERSHIP_REJECT, cur_parent);
-        P.w_u16(local_id);
-        CGameObject::u_EventSend(P);
-
-        NET_Packet PP;
-        CGameObject::u_EventGen(PP, GE_CHANGE_POS, local_id);
-        PP.w_vec3(*world_pos);
-        CGameObject::u_EventSend(PP);
-
-        // Place the SERVER entity too, same reasoning as the host twin.
-        if (CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se_abs))
+        if (!copy_online)
         {
-            dyn->o_Position = *world_pos;
-            if (world_lvid != u32(-1)) dyn->m_tNodeID  = world_lvid;
-            if (world_gvid != u16(-1)) dyn->m_tGraphID = world_gvid;
+            // Buckets the item at the gvid passed, then copies the holder's
+            // coordinates onto it; the attach step rewrites those for the world.
+            dyn->alife().graph().detach(*src_dyn, se_ii,
+                                        to_world ? dest_gvid : src_dyn->m_tGraphID, true);
         }
-    }
-    else if (cur_parent != u16(-1))
-    {
-        // The container-transfer mark CScriptGameObject::TransferItem would have
-        // set (the verb sends the GE pair itself): item_money's consumption
-        // fires OnItemDrop right after the take, and unmarked the drop bridge
-        // reads that as a ground drop. No-op for non-container sources.
-        if (to_self)
-            xrr_suppress_if_container(cur_parent, my_id, local_id);
+        else if (dest_live)
+        {
+            // The container-transfer mark CScriptGameObject::TransferItem would have
+            // set (the verb sends the GE pair itself): item_money's consumption
+            // fires OnItemDrop right after the take, and unmarked the drop bridge
+            // reads that as a ground drop. No-op for non-container sources.
+            if (to_self)
+                xrr_suppress_if_container(cur_parent, my_id, local_id);
 
-        // owner/box → owner. SELL/BUY, not a take: GE_OWNERSHIP_TAKE only works
-        // on a free-standing item (Process_event_ownership:59).
-        NET_Packet P;
-        CGameObject::u_EventGen(P, GE_TRADE_SELL, cur_parent);
-        P.w_u16(local_id);
-        CGameObject::u_EventSend(P);
-
-        CGameObject::u_EventGen(P, GE_TRADE_BUY, dest_local);
-        P.w_u16(local_id);
-        CGameObject::u_EventSend(P);
+            // owner/box → owner is SELL/BUY, not a take: GE_OWNERSHIP_TAKE only
+            // works on a free-standing item (Process_event_ownership:59).
+            send_item_event(GE_TRADE_SELL, cur_parent, local_id);
+        }
+        else
+            send_item_event(GE_OWNERSHIP_REJECT, cur_parent, local_id);
     }
-    else
+    // An engine detach can be refused; the verify below reports it.
+    const bool detached = (se_abs->ID_Parent == u16(-1));
+
+    // ── Transition ───────────────────────────────────────────────────────────
+    // switch_offline is the engine's road from a free-standing online item to a
+    // CSE the registry can file, and it keeps the id. A world-bound copy stays
+    // online; the switch manager offlines it by distance.
+    if (detached && copy_online && !to_world && !dest_live)
+        dyn->switch_offline();
+
+    // ── Attach ───────────────────────────────────────────────────────────────
+    if (detached && to_world)
     {
-        // ground → owner (vanilla pickup event).
-        Game().SendPickUpEvent(dest_local, local_id);
+        if (copy_online)
+        {
+            NET_Packet P;
+            CGameObject::u_EventGen(P, GE_CHANGE_POS, local_id);
+            P.w_vec3(*world_pos);
+            CGameObject::u_EventSend(P);
+        }
+        // Place the SERVER entity too, same reasoning as the host twin.
+        dyn->o_Position = *world_pos;
+        if (world_lvid != u32(-1)) dyn->m_tNodeID = world_lvid;
+        dyn->m_tGraphID = dest_gvid;
+    }
+    else if (detached && copy_online && dest_live)
+    {
+        if (cur_parent != u16(-1))
+            send_item_event(GE_TRADE_BUY, dest_local, local_id);
+        else
+            Game().SendPickUpEvent(dest_local, local_id);   // ground → owner
+    }
+    else if (detached)
+    {
+        // attach's remove() expects the bucket entry detach / add_offline left.
+        dyn->alife().graph().attach(*dst_dyn, se_ii, dyn->m_tGraphID, true);
+
+        // Under a live holder the item onlines the way NPC gear does on online.
+        if (dest_live)
+            alife_add_online_child(dst_dyn, dyn);
     }
 
     s_verb_applying = false;
@@ -560,10 +647,9 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     if (se_abs->ID_Parent != want_parent)
     {
         Msg("![xrRazom][possess] move %s(local %u): asked for parent %u, server left it at %u — "
-            "the move did NOT land. The detach half already ran, so the item is free-standing "
-            "at its old holder (the destroy exemption kept it alive).",
-            se_abs->s_name.c_str(), local_id, want_parent, se_abs->ID_Parent);
-        return false;
+            "the move did NOT land", se_abs->s_name.c_str(), local_id, want_parent,
+            se_abs->ID_Parent);
+        return XrrMoveResult::Refused;
     }
 
     // ── Force flCanSave = FALSE — except into our own actor ─────────────────
@@ -580,17 +666,18 @@ bool xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* world_pos,
     // The item is ALREADY online, so it takes neither of xrr_world_items' spawn
     // fixups and its physics shell would keep the pose it had inside its old
     // parent. Identity rotation: this path places the item, it does not pose it.
-    if (to_world)
+    if (to_world && copy_online)
     {
         xrr_queue_world_item_fixup(local_id, *world_pos, Fvector{0.f, 0.f, 0.f});
     }
 
-    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s",
+    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
         to_world ? " (world)" : "",
         to_self  ? " (self)"  : "",
+        copy_online ? "" : " [from CSE]",
         forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
-    return true;
+    return XrrMoveResult::Applied;
 }
 
 // ── Spike: xrr_spike_move ────────────────────────────────────────────────────
@@ -634,6 +721,17 @@ namespace
         }
         return u16(-1);
     }
+
+    const char* spike_verdict(XrrMoveResult r)
+    {
+        switch (r)
+        {
+        case XrrMoveResult::Applied:  return "MOVED";
+        case XrrMoveResult::NoOp:     return "no-op (already there)";
+        case XrrMoveResult::InFlight: return "in flight (ask again next frame)";
+        default:                      return "refused (see the line above)";
+        }
+    }
 }
 
 void xrr_spike_move(const char* args)
@@ -670,8 +768,8 @@ void xrr_spike_move(const char* args)
     {
         Msg("[xrRazom][possess] spike_move: host id %d -> ground (%.2f %.2f %.2f)",
             want_host, ground.x, ground.y, ground.z);
-        const bool ok = xrr_move_item(static_cast<u32>(want_host), 0xFFFFu, &ground);
-        Msg("[xrRazom][possess] spike_move: %s", ok ? "MOVED" : "refused (see the line above)");
+        const XrrMoveResult r = xrr_move_item(static_cast<u32>(want_host), 0xFFFFu, &ground);
+        Msg("[xrRazom][possess] spike_move: %s", spike_verdict(r));
         return;
     }
 
@@ -708,10 +806,9 @@ void xrr_spike_move(const char* args)
         "(host %u) -> ground (%.2f %.2f %.2f)",
         best_mirror, std::sqrt(best_d2), best_item, arg_id, ground.x, ground.y, ground.z);
 
-    const bool ok = xrr_move_item(arg_id, 0xFFFFu, &ground);
-    Msg("[xrRazom][possess] spike_move: %s — now look at the ground on the NEXT frame; an item "
-        "that vanishes a frame later means the peer-destroy exemption (duty 2) is wrong",
-        ok ? "MOVED" : "refused (see the line above)");
+    const XrrMoveResult r = xrr_move_item(arg_id, 0xFFFFu, &ground);
+    Msg("[xrRazom][possess] spike_move: %s — now look at the ground on the NEXT frame",
+        spike_verdict(r));
 }
 
 // ── Lease-id promotion ────────────────────────────────────────────────

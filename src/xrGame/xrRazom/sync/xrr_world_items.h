@@ -14,7 +14,9 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = tr
 // Host-side: called from xrServer::Process_event_reject after ID_Parent is set
 // to 0xffff. Broadcasts ITEM_SPAWN (one frame deferred) when the entity ends up
 // a free-standing item — except one a player just had switched offline, which
-// xrr_on_world_item_offline already stated as a removal.
+// xrr_on_world_item_offline already stated as a removal. Peer-side it does
+// nothing: an ejected copy is the host's entity, and the host's next fact
+// re-homes it.
 void xrr_on_world_item_reject(u16 item_id, u16 parent_id);
 
 // Host-side: called from xrServer::Process_event_ownership BEFORE ID_Parent is
@@ -154,14 +156,6 @@ bool xrr_is_world_item_suppressed(u16 item_id, u32 conn = 0,
 // recourse.
 void xrr_arm_quest_consume_window();
 
-// Peer-side: exempt ONE id from s_pending_peer_destroys for this frame and the
-// next. The reject hook's peer branch queues any item detached from a non-actor
-// parent and the drain releases it a frame later precisely because it is now
-// free-standing — which is what a verb-issued detach also looks like, so
-// xrr_move_item arms this before its own events. Consumed on the first matching
-// reject, so a genuine one afterwards is still queued.
-void xrr_exempt_peer_destroy(u16 local_id);
-
 // Peer-side: queue the deferred physics placement for an item that is ALREADY
 // online. spawn_ground_item does this itself on its runtime path and the join
 // bulk on its deferred-online one; an item the verb moves takes neither, so its
@@ -185,10 +179,3 @@ void xrr_world_items_clear();
 // Peer-side: clear tracking maps without releasing entities (level transition).
 // Entities go offline naturally during level unload — releasing mid-frame crashes.
 void xrr_world_items_reset_maps();
-
-// Peer-side, teardown phase 2 (on_level_objects_removed): drop every queued
-// peer-destroy entry. reset_maps' purge runs at LOAD_LEVEL receipt, BEFORE the
-// engine bulk-destroys the old world, so that destroy wave refills the queue and
-// its entries survive into the NEW world — where fresh mints recycle the hottest
-// ids and a recycled occupant gets wrongfully released.
-void xrr_world_items_drop_stale_peer_destroys();
