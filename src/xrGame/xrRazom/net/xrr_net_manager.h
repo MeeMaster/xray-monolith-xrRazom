@@ -243,6 +243,13 @@ public:
     // Generalisation of relay_player_state_to_all_except used by host-fanout
     // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
     void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
+    // The recipient set every fan-out is built from: connected peers, optionally
+    // minus one (originator) and optionally including those still joining.
+    // Returns a capacity-retaining scratch buffer, main-thread-only; the
+    // reference dies at the next call — send helpers must not hold it across a nested send.
+    const xr_vector<HSteamNetConnection>& ready_conns(
+        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
+        bool include_joining = false);
     // Raw reliable relay of a full inbound packet (type byte included) to every
     // peer except `exclude`. Reliable twin of relay_player_state_to_all_except;
     // shared by the player-sync handlers and the INTERACT/DOOR_STATE dispatcher.
@@ -284,14 +291,6 @@ public:
 
 private:
     XrrNetManager();
-
-    // The recipient set every fan-out is built from: connected peers, optionally
-    // minus one (originator) and optionally including those still joining.
-    // Returns a capacity-retaining scratch buffer, main-thread-only; the
-    // reference dies at the next call — send helpers must not hold it across a nested send.
-    const xr_vector<HSteamNetConnection>& ready_conns(
-        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
-        bool include_joining = false);
 
     // Per-tick assert/release of the hold shroud. See shroud_release.
     void    shroud_reconcile();

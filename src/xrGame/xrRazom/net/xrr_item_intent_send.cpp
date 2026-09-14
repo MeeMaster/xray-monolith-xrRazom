@@ -8,7 +8,7 @@
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_possession.h"   // xrr_transfer_item (host-as-giver gift)
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../player/xrr_player_sync.h"  // xrr_enqueue_parts_resync / xrr_tick_pending_parts_resync decls

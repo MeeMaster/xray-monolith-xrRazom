@@ -36,7 +36,8 @@
 #include "../sync/xrr_alife_send.h"       // JOIN_ARTIFACT_PATHS re-push
 #include "xrr_item_intent_send.h"         // ITEM_INTENT give / gift-section binds
 #include "../sync/xrr_peer_report.h"      // peer vars, stats / condition setters
-#include "../sync/xrr_world_items.h"      // xrr_mark_planted_explosive (mine sync)
+#include "../sync/xrr_item_facts_host.h"  // xrr_mark_planted_explosive (mine sync)
+#include "../sync/xrr_item_facts.h"       // xrr_item_snapshot_of_se
 #include "../sync/xrr_world_seed.h"       // xrr_mark_se_object_dirty (se_save_var wrap)
 #include "../sync/xrr_world_mdata.h"      // xrr_world_mdata_touch (host m_data mirror)
 #include "../sync/xrr_squad_sync.h"       // squad-registry task anchor

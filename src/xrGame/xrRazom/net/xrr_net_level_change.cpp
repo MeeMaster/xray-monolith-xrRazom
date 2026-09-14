@@ -17,7 +17,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_mirror_map.h"   // xrr_adopt_fallback_new_entry (world-entry reset)
 #include "../sync/xrr_artifact_sync.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_physics_sync.h"
@@ -154,7 +154,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_npc_lock_clear();
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
-    xrr_world_items_reset_maps();   // per-entry state + diag census (no entity release)
+    xrr_item_facts_clear("level transition");   // drops queues + ledgers on both sides (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition

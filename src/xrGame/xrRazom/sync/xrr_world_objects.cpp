@@ -323,9 +323,7 @@ void xrr_on_world_object_offline(u16 object_id)
 }
 
 // ── Per-frame deferred transform fixup (peer-side) ────────────────────────
-// Invoked from xrr_world_items_update (cheaper than wiring a second per-tick
-// site); world_items and world_objects share the engine update plumbing.
-// Declared in xrr_world_objects.h, called from xrr_world_items_update below.
+// Invoked from xrr_world_objects_tick, called by XrrNetManager::run_frame_polls.
 
 static void apply_pending_fixups()
 {
@@ -363,7 +361,7 @@ static void apply_pending_fixups()
     s_pending_fixups.erase(w, s_pending_fixups.end());
 }
 
-// Public hook called from xrr_world_items_update each tick.
+// Public hook called from XrrNetManager::run_frame_polls each tick.
 void xrr_world_objects_tick()
 {
     apply_pending_fixups();

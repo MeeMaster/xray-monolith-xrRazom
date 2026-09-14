@@ -6,7 +6,9 @@
 #include "xrr_container_sync.h"          // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../core/xrr_buf.h"             // InvFieldMask codec: XrrReader / XrrWriter
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
-#include "xrr_world_items.h"             // xrr_suppress_world_item, deferred fixup hook
+#include "xrr_item_facts.h"               // xrr_log_budget
+#include "xrr_item_facts_host.h"          // xrr_suppress_world_item
+#include "xrr_item_facts_peer.h"          // xrr_queue_world_item_fixup
 #include "../core/xrr_engine_bridge.h"   // xrr_is_player_dummy, spike declarations
 #include "../core/xrr_id_space.h"        // lease owner/consume, possession mint
 #include "../core/xrr_settings.h"        // g_xrr_max_players (gear reserve floor)
@@ -322,9 +324,6 @@ void xrr_intent_clear_all_inflight()
 
 namespace
 {
-    // The verb's routine verdicts are capped, never silent.
-    bool log_budget(u32& lines) { return lines++ < 20; }
-
     void send_item_event(u16 type, u16 target, u16 item)
     {
         NET_Packet P;
@@ -432,7 +431,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         // Reads the CSE alone, ahead of any look at the local copy: a re-parent
         // that lands while the copy's spawn is in flight is already true.
         static u32 s_noop_lines = 0;
-        if (log_budget(s_noop_lines))
+        if (xrr_log_budget(s_noop_lines))
             Msg("[xrRazom][possess] move: local %u already parented to %u — no-op",
                 local_id, want_parent);
         return XrrMoveResult::NoOp;
@@ -466,7 +465,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     {
         // The M_SPAWN is still in the client's net queue; the caller re-asks.
         static u32 s_inflight_lines = 0;
-        if (log_budget(s_inflight_lines))
+        if (xrr_log_budget(s_inflight_lines))
             Msg("[xrRazom][possess] move: local %u online with no object yet (CSE parent %u) — "
                 "in flight, deferred", local_id, cur_parent);
         return XrrMoveResult::InFlight;
@@ -507,7 +506,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         if (!dest_live && dst_dyn && dst_dyn->m_bOnline && !dst)
         {
             static u32 s_dest_inflight_lines = 0;
-            if (log_budget(s_dest_inflight_lines))
+            if (xrr_log_budget(s_dest_inflight_lines))
                 Msg("[xrRazom][possess] move %u: destination %u online with no object yet — "
                     "in flight, deferred", host_item_id, dest_local);
             return XrrMoveResult::InFlight;
@@ -662,15 +661,6 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     // ── Re-point or erase m_weapons[client] ─────────────────────────────────
     const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
 
-    // ── Queue the physics fixup on the world arm ────────────────────────────
-    // The item is ALREADY online, so it takes neither of xrr_world_items' spawn
-    // fixups and its physics shell would keep the pose it had inside its old
-    // parent. Identity rotation: this path places the item, it does not pose it.
-    if (to_world && copy_online)
-    {
-        xrr_queue_world_item_fixup(local_id, *world_pos, Fvector{0.f, 0.f, 0.f});
-    }
-
     Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
         to_world ? " (world)" : "",
@@ -769,6 +759,10 @@ void xrr_spike_move(const char* args)
         Msg("[xrRazom][possess] spike_move: host id %d -> ground (%.2f %.2f %.2f)",
             want_host, ground.x, ground.y, ground.z);
         const XrrMoveResult r = xrr_move_item(static_cast<u32>(want_host), 0xFFFFu, &ground);
+        // The verb no longer poses a world move itself — the spike stands in for
+        // the fact handler that would, so it still lands at the actor's feet.
+        if (r == XrrMoveResult::Applied)
+            xrr_queue_world_item_fixup(static_cast<u16>(want_host), ground, Fvector{0.f, 0.f, 0.f});
         Msg("[xrRazom][possess] spike_move: %s", spike_verdict(r));
         return;
     }
@@ -807,6 +801,8 @@ void xrr_spike_move(const char* args)
         best_mirror, std::sqrt(best_d2), best_item, arg_id, ground.x, ground.y, ground.z);
 
     const XrrMoveResult r = xrr_move_item(arg_id, 0xFFFFu, &ground);
+    if (r == XrrMoveResult::Applied)
+        xrr_queue_world_item_fixup(static_cast<u16>(arg_id), ground, Fvector{0.f, 0.f, 0.f});
     Msg("[xrRazom][possess] spike_move: %s — now look at the ground on the NEXT frame",
         spike_verdict(r));
 }

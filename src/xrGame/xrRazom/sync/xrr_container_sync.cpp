@@ -8,7 +8,7 @@
 #include "xrr_mirror_map.h"     // adopt-by-id + fallback record
 #include "xrr_possession.h"     // transfer / promote / contention telemetry
 #include "xrr_trade_sync.h"     // Npc-kind snapshot hand-off + stock-recipient registry
-#include "xrr_world_items.h"    // ITEM_STATE emit + container-arrival fact
+#include "xrr_item_facts_host.h" // ITEM_STATE emit + container-arrival fact
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"

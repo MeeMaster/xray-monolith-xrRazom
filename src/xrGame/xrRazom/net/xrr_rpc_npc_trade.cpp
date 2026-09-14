@@ -10,7 +10,8 @@
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_pda_sync.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts_host.h"  // xrr_forward_item_state
+#include "../sync/xrr_item_facts.h"       // xrr_classify_holder, xrr_item_snapshot_of_se
 #include "../sync/xrr_entity_release.h"   // xrr_server_entity (CONTAINER_MUTATE parent check)
 #include "../sync/xrr_possession.h"       // xrr_read_inv_fields / xrr_apply_item_state
 #include "../player/xrr_peer_data.h"      // PeerInventoryItem (the field diff)
@@ -191,7 +192,7 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         const u16 ALLOWED = INV_F_REMAINING_USES | INV_F_CONDITION | INV_F_SE_DATA;
         CSE_Abstract* se = xrr_server_entity(item_id);
         if ((mask & ~ALLOWED) || !se || se->ID_Parent != cont_id ||
-            !xrr_parent_is_container(static_cast<u16>(cont_id)))
+            !xrr_classify_holder(static_cast<u16>(cont_id)).is_container())
         {
             Msg("![xrRazom] container_mutate: refused item=%u cont=%u mask=0x%04X",
                 item_id, cont_id, mask);

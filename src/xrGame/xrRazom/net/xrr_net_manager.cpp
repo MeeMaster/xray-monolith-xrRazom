@@ -9,6 +9,7 @@
 #include "xrr_perf_probe.h"   // xrr_probe_frame() — per-tick stutter/timer probe
 #include "xrr_net_health.h"
 #include "xrr_transport.h"  // single-point transport (Steam SDK or standalone GNS)
+#include "xrr_item_intent_send.h"  // xrr_item_condition_cap_clear
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_perf_stats.h"   // always-on workload counters
@@ -22,7 +23,9 @@
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_possession.h"   // gear reservations + death settlement
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts.h"
+#include "../sync/xrr_item_facts_host.h"
+#include "../sync/xrr_item_facts_peer.h"
 #include "../sync/xrr_item_se_data.h"    // xrr_item_mdata_ready: the CLIENT_READY hold
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
@@ -820,7 +823,9 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_peer_progress_delta_tick();
     xrr_tick_pending_item_props();
     xrr_tick_possession();      // death-settlement drain (one-frame deferred)
-    xrr_world_items_update();
+    if (is_host()) xrr_item_facts_host_tick(); else xrr_item_facts_peer_tick();
+    xrr_world_objects_tick();
+    xrr::worldseed::tick();
     xrr_npc_lock_tick();
     xrr_trade_lock_tick();
     xrr_tick_trade_open();
@@ -1600,7 +1605,7 @@ void XrrNetManager::reset_session_modules()
 {
     xrr_clear_synced_containers();
     xrr_clear_pending_npc_lock();
-    xrr_world_items_clear();   // drops per-session state (engine destroys the entities)
+    xrr_item_facts_clear("session end");   // drops per-session state (engine destroys the entities)
     xrr_world_objects_clear(); // drops world-object accumulator + fixup queue
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();

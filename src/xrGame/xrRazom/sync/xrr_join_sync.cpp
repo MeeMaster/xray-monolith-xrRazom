@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_join_sync.h"
 #include "xrr_container_sync.h"
-#include "xrr_world_items.h"
+#include "xrr_item_join.h"
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_physics_sync.h"
@@ -687,11 +687,11 @@ void traders(HSteamNetConnection conn, u64 netid)
 
 void world_items(HSteamNetConnection conn, u64 netid)
 {
-    xrr_send_join_world_items(static_cast<u32>(conn), netid);
+    xrr_send_join_world_items(conn, netid);
     // Player inventories ride the same channel — every held item of the host
     // actor + the other avatars, as ITEM_SPAWN(parent) facts. The peer parks
     // facts whose avatar mirror hasn't spawned yet and retries.
-    xrr_send_join_player_items(static_cast<u32>(conn), netid);
+    xrr_send_join_player_items(conn, netid);
 }
 
 // ── Explosive props (barrel / fuelcan / gas balloon) ───────────────────────

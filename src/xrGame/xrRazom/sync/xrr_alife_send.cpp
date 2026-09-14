@@ -7,7 +7,8 @@
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_pda_sync.h"
 #include "xrr_container_sync.h"
-#include "xrr_world_items.h"
+#include "xrr_item_facts_host.h"  // xrr_on_world_item_online
+#include "xrr_item_facts_peer.h"  // xrr_apply_item_spawn_fixed
 #include "xrr_mirror_map.h"       // adopt probe + released-id diag
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"        // xrr_is_static_world_seed_se (STATIC_RELEASED widening)

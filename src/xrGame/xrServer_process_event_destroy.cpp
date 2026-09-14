@@ -116,6 +116,7 @@ void xrServer::Process_event_destroy(NET_Packet& P, ClientID sender, u32 time, u
 	// entity's ID_Parent — the hook keys off it, since post-reject state reads
 	// free-standing for every destroyed inventory item.
 	xrr_on_world_item_destroy(id_dest, parent_id);
+	xrr_on_world_object_destroy(id_dest);
 
 	// Everything OK, so perform entity-destroy
 	if (e_dest->m_bALifeControl && ai().get_alife())
