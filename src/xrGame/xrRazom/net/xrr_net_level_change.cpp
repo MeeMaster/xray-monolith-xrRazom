@@ -929,13 +929,17 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
 // Both gates that can pull the world out from under a joining peer — the host's
 // own changer contact and a peer's request — ask this first.
 
+// Live, not ready: ready flips when the join bulk starts, seconds before the
+// peer's first frame past its load screen applies the gear restore. A
+// transition in that gap makes the peer autosave an actor with no money and
+// nothing equipped, and that autosave is all a cross-level reload carries.
 bool xrr_level_any_peer_in_flight(XrrNetManager* mgr, xr_string& out_nick)
 {
     for (const XrrPlayerManager::PeerInfo& p : mgr->get_player_manager()->peers())
     {
         const PeerPlayerData* pd = mgr->peer_db().find(p.nickname.c_str());
         if (!pd || !pd->has_character) continue;
-        if (mgr->get_player_manager()->is_ready(p.netid)) continue;
+        if (mgr->get_player_manager()->is_live(p.netid)) continue;
         out_nick = p.nickname;
         return true;
     }

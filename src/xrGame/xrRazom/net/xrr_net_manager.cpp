@@ -168,6 +168,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
         u32 money = actor ? actor->get_money() : 0;
         Msg("[xrRazom] set_game_loaded(true): actor money=%u, pending_restore=%s",
             money, m_pending_restore.has_pending() ? "yes" : "no");
+        m_live_sent = false;
 
         // Peer mint census: the local world just finished loading. Everything
         // counted so far is bootstrap (statics load / autosave reload), not
@@ -559,6 +560,22 @@ void XrrNetManager::update(lua_State* L)
         fire_pending_join_notices(L);
 
         m_pending_restore.tick(xrr_player_sync_state());
+        // The host's transition barrier waits for this, not for CLIENT_READY:
+        // only now would a cross-level autosave carry the restored actor. A dead
+        // actor takes no restore and the death flow rebuilds it, so it must not
+        // hold the host either.
+        if (!m_is_host && !m_live_sent && is_session_active())
+        {
+            CActor* actor = Actor();
+            const bool alive = actor && actor->g_Alive();
+            if (!m_pending_restore.has_pending() || !alive)
+            {
+                m_live_sent = true;
+                send_to_host_reliable(XrrMsgType::PEER_LIVE, xr_vector<u8>{});
+                Msg("[xrRazom] PEER_LIVE sent — past the load screen, gear restore %s",
+                    alive ? "settled" : "skipped (actor dead)");
+            }
+        }
         xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
         xrr_probe_zone_end(XPZ_DISPATCH);

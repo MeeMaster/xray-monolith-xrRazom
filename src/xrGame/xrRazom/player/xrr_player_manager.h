@@ -45,9 +45,17 @@ public:
 
     bool is_ready(u64 netid) const;
 
+    // PEER_LIVE: the peer is past its load screen with the gear restore settled.
+    // Ready is what the join bulk waits for; live is what a level transition or
+    // a save load waits for — between the two the peer's actor is not yet the
+    // one its autosave would have to carry. Cleared with ready.
+    void mark_live(u64 netid);
+    bool is_live(u64 netid) const;
+
 private:
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;  // netids that already received join bundle
+    xr_vector<u64>       m_live_peers;
 };
 
 // Shared host-side scaffold of a peer-authored report handler: conn → netid →

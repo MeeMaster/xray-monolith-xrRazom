@@ -301,6 +301,8 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    // Peer: PEER_LIVE went out for this world entry. Re-armed at set_game_loaded(true).
+    bool                m_live_sent{ false };
     bool                m_peer_chain_window{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 

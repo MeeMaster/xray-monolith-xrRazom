@@ -31,6 +31,7 @@ XRR_MSG( SHOW_START,              1, "SHOW_START"    )  // initial join only: se
 XRR_MSG( LOAD_LEVEL,              1, "LOAD_LEVEL"    )  // host → peer: the destination (level, vertices, position, kind); a DETACH is this alone
 XRR_MSG( WORLD_CREATE,            1, "WORLD_CREATE"  )  // host → peer: everything the world step consumes — faction, health, clock, id lease, static set, gear bundle
 XRR_MSG( CLIENT_READY,            0, "CLIENT_READY"  )  // peer → host: world built, ready for the join bulk
+XRR_MSG( PEER_LIVE,               0, "PEER_LIVE"     )  // peer → host: past the load screen with its gear restore settled — the transition barrier's signal
 XRR_MSG( PEER_LEVEL_REQUEST,      0, "PEER_LVL_R"    )  // peer → host: peer entered a level changer, request group transition
 XRR_MSG( TRANSITION_PENDING,      0, "TRANS_PEND"    )  // any↔any: sub-action byte — a transition was accepted (everyone else fades + locks input), or the host refused it after announcing (release)
 XRR_MSG( SESSION_RESET,           1, "SESS_RESET"    )  // host → peers: session ending, clean up and disconnect

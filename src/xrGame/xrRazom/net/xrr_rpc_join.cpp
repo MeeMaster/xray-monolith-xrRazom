@@ -668,6 +668,15 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
         mgr->set_host_directed_level_change(true);
 
+        // The host's barrier waits for PEER_LIVE, so this cannot happen; if it
+        // does, the cross-level autosave below carries an unrestored actor. A
+        // dead actor sent PEER_LIVE with the restore still pending, by design.
+        // Actor() needs a level: this message also arrives at the menu.
+        CActor* actor = g_pGameLevel ? Actor() : nullptr;
+        if (mgr->pending_restore().has_pending() && actor && actor->g_Alive())
+            Msg("! [xrRazom] LOAD_LEVEL | the gear restore is still pending — the host let a "
+                "transition through before PEER_LIVE; money and slots will not survive it");
+
         // Drop per-level state. Mirror NPCs + peer-side player dummies spawn
         // flCanSave=FALSE (never serialized), so the cross-level autosave reload
         // resurrects none and they need no deferred release — the engine's
@@ -1480,6 +1489,19 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::CLIENT_READY:
         handle_client_ready(L, rd);
+        return true;
+
+    case XrrMsgType::PEER_LIVE:
+        if (auto* mgr = XrrNetManager::get(); mgr && mgr->is_host())
+        {
+            const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+            if (netid)
+            {
+                mgr->get_player_manager()->mark_live(netid);
+                Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
+                    netid);
+            }
+        }
         return true;
 
     case XrrMsgType::JOIN_PRE_COMPLETE:

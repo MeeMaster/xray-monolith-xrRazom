@@ -25,9 +25,7 @@ void XrrPlayerManager::remove_peer(u64 netid)
     if (it != m_peers.end())
         m_peers.erase(it);
 
-    auto rit = std::find(m_ready_peers.begin(), m_ready_peers.end(), netid);
-    if (rit != m_ready_peers.end())
-        m_ready_peers.erase(rit);
+    clear_ready(netid);
 }
 
 void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
@@ -159,12 +157,28 @@ void XrrPlayerManager::clear_ready(u64 netid)
     auto it = std::find(m_ready_peers.begin(), m_ready_peers.end(), netid);
     if (it != m_ready_peers.end())
         m_ready_peers.erase(it);
+    auto lit = std::find(m_live_peers.begin(), m_live_peers.end(), netid);
+    if (lit != m_live_peers.end())
+        m_live_peers.erase(lit);
+}
+
+void XrrPlayerManager::mark_live(u64 netid)
+{
+    if (!is_live(netid)) m_live_peers.push_back(netid);
+}
+
+bool XrrPlayerManager::is_live(u64 netid) const
+{
+    for (u64 id : m_live_peers)
+        if (id == netid) return true;
+    return false;
 }
 
 void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
+    m_live_peers.clear();
 }
 
 PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection conn, u64* out_netid)
