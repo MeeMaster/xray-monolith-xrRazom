@@ -1,11 +1,15 @@
 # Peer item-fact authority — plan
 
-**Status:** step 1 committed on `fix/peer-follows-host-item-facts` (`fcea9c396`). Its
-tracked-weapon follow-up, steps 2–4 and the queue retirement are implemented in the
-working tree (uncommitted), `cl /Zs` clean, **untested in-game** — every gate in §7 is
-still to run. Two additions beyond the text below: a newer ITEM_MOVE for an id supersedes
-its parked entry, and a destination holder whose own spawn is in flight defers the same
-way the copy does. Rewritten 2026-09-14 after the refusal census (triage §3) and the decision
+**Status:** all of it committed on `fix/peer-follows-host-item-facts` (`fcea9c396`,
+`040505979`) after one GAMMA host + peer session: G1, G6, G8, G10, G11, G13 pass on the
+log, G12 never triggered, G7's "open the corpse later" half was blocked by the corpse
+gate below. Two additions beyond the text: a newer ITEM_MOVE for an id supersedes its
+parked entry, and a destination holder whose own spawn is in flight defers the same way
+the copy does. **Follow-ups found by that session, uncommitted, untested:** the peer's
+online gate admitted only live mirrors, so a corpse the peer had offlined by distance
+never came back (`xrr_peer_blocks_online` now takes corpses too), and `NPC_DIED` now
+carries the resting spot so an offline corpse CSE onlines where the NPC fell rather than
+where the peer last had it — proto 104. Rewritten 2026-09-14 after the refusal census (triage §3) and the decision
 that the goal is an id-perfect peer, not a peer that detects divergence; design-reviewed
 the same day (in-flight spawns, the `entity_Destroy` step, the peer death-eject queue —
 §4).

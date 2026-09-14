@@ -125,13 +125,19 @@ static u16 wire_killer_id(CGameObject* killer)
 // A peer has no mirror of its OWN avatar, so the killing peer cannot resolve the
 // id everyone else uses — it gets XRR_ITEM_DEST_SELF and maps it to its own
 // actor. Same per-recipient rewrite ITEM_MOVE does for a gift destination.
-static void send_npc_died(XrrNetManager* mgr, u32 host_id, u16 killer_id, u64 self_netid)
+// The resting spot rides along for a peer holding the victim offline: its CSE
+// sits wherever it last went offline, and the corpse must online where it fell.
+static void send_npc_died(XrrNetManager* mgr, CGameObject* victim, u16 killer_id, u64 self_netid)
 {
+    const Fvector pos = victim->Position();
     auto build = [&](u16 kid)
     {
         XrrWriter w;
-        w.w_u32(host_id);
+        w.w_u32(victim->ID());
         w.w_u16(kid);
+        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+        w.w_u32(victim->ai_location().level_vertex_id());
+        w.w_u16(victim->ai_location().game_vertex_id());
         return w.buf;
     };
 
@@ -946,7 +952,7 @@ void xrr_on_entity_die(CGameObject* victim, CGameObject* killer)
         const u16 kid = killer ? static_cast<u16>(killer->ID()) : u16(-1);
         const u64 self_netid = (killer && mgr->dummies().is_dummy_local(kid))
                                ? mgr->dummies().peer_netid(kid) : 0;
-        send_npc_died(mgr, victim->ID(), wire_killer_id(killer), self_netid);
+        send_npc_died(mgr, victim, wire_killer_id(killer), self_netid);
 
         // Start streaming the corpse's ragdoll so peers see the same fall and
         // resting pose, and reactions (push/shot/grenade) echo back. Tolerant of
@@ -982,7 +988,7 @@ void xrr_on_crow_die(CGameObject* crow)
     {
         // No killer plumbed: CAI_Crow::Die's caller is not on this seam, and
         // nothing reads a crow's death attribution.
-        send_npc_died(mgr, crow->ID(), u16(-1), 0);
+        send_npc_died(mgr, crow, u16(-1), 0);
     }
     else
     {

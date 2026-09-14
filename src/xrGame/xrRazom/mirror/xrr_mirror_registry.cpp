@@ -498,7 +498,9 @@ bool xrr_peer_blocks_online(u16 id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host())
         return false;                          // host / solo — vanilla path untouched
-    if (mgr->mirrors().is_mirror(id))          // host-driven mirror creature — allowed online
+    // Corpses too: one the peer offlined by distance has no host edge to bring it
+    // back — the host never re-onlines what it still has online.
+    if (mgr->mirrors().is_mirror_or_corpse(id))
         return false;
     if (mgr->dummies().is_dummy_local(id))     // remote-player avatar proxy — allowed online
         return false;
