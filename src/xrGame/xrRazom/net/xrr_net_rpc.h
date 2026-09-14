@@ -68,18 +68,17 @@ enum XrrMcmValueTag : u8
     XRR_MCM_TAG_STRING = 2,
 };
 
-// Reason byte for ITEM_REMOVE.
+// Reason byte for ITEM_REMOVE: why the entity went, not whether the receiver may
+// act. Every reason but OFFLINE releases the local copy wherever it sits.
 enum XrrItemRemoveReason : u8
 {
     XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
     XRR_ITEM_REMOVE_OFFLINE = 1,  // switched offline by distance → peer keeps entity AND id
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
-    // CONSUME — DESTROY plus the authority to reach an item in the
-    // OWNER'S OWN hands, the one holder DESTROY deliberately refuses.
-    // The host's quest machinery consumes turn-in items wherever they are, and
-    // under shared ids "wherever" includes a peer's own inventory. Emitted only
-    // for an AVATAR-held item inside the host's self-closing quest-consume
-    // window — see xrr_arm_quest_consume_window.
+    // CONSUME — the host's quest machinery consumed a turn-in item, which under
+    // shared ids can be sitting in a peer's own inventory. Emitted only for an
+    // AVATAR-held item inside the host's self-closing quest-consume window — see
+    // xrr_arm_quest_consume_window.
     XRR_ITEM_REMOVE_CONSUME = 3,
 };
 

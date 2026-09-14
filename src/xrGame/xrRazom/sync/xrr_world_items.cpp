@@ -93,13 +93,12 @@ static u32 pop_world_item_exclude(u16 item_id)
 }
 
 // ── Authoritative-consume arm ───────────────────────────────────────────────
-// Upgrades one removal to XRR_ITEM_REMOVE_CONSUME, which an item's owner obeys
-// where it refuses DESTROY. A WINDOW, not a per-id mark: quest families remove
-// by id from vanilla Lua, so only WHEN is known.
-// ⚠ It destroys a player's item with no recourse. Host-only, avatar-parented
-// only, self-closing, armed from exactly two sites (the Lua task_callback wrap,
-// xrr_consume_party_section). Widening any of those lets the host edit
-// inventories that are not its own.
+// Marks one removal XRR_ITEM_REMOVE_CONSUME, the only cause that also drops the
+// item from the avatar's recorded gear — the record a peer cannot correct for an
+// item it never chose to give up. A WINDOW, not a per-id mark: quest families
+// remove by id from vanilla Lua, so only WHEN is known. Host-only,
+// avatar-parented only, self-closing, armed from exactly two sites (the Lua
+// task_callback wrap, xrr_consume_party_section).
 static u32 s_consume_window_until = 0;
 static constexpr u32 CONSUME_WINDOW_MS = 2000;
 
@@ -1976,38 +1975,31 @@ void xrr_handle_item_remove(XrrReader& rd)
         return;
     }
 
-    // DESTROY of a held copy. Two holder classes qualify, the same two the destroy
-    // hook emits for: a player avatar mirror and a box/corpse. Never a live NPC
-    // (the snapshot channel owns that inventory), and — for a plain DESTROY —
-    // never our own actor, whose inventory is peer-authoritative. CONSUME is the
-    // one carve-out, on the same rule as a host-stated gift: the host stating a
-    // fact about our inventory is authority, not prediction.
-    if ((reason == XRR_ITEM_REMOVE_DESTROY || reason == XRR_ITEM_REMOVE_CONSUME)
-        && smart_cast<CSE_ALifeItem*>(se))
+    // Release wherever the copy sits: the holder is deliberately not classified
+    // here. Emission is where a removal is decided against, and it decides from
+    // the authoritative view — a second opinion from this side's laggier one can
+    // only drop a true fact. Our own inventory is no exception; the peer's
+    // authority over it is over intent, never existence.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    const u16 holder = se->ID_Parent;
+    if (!smart_cast<CSE_ALifeItem*>(se))
     {
-        XrrNetManager* mgr = XrrNetManager::get();
-        CObject* me = Level().CurrentEntity();
-        const u16 holder = se->ID_Parent;
-        const bool own_actor = me && holder == me->ID();
-        const bool ours_to_release = mgr && me
-                                  && (own_actor
-                                      ? reason == XRR_ITEM_REMOVE_CONSUME
-                                      : (mgr->dummies().is_dummy_local(holder)
-                                         || xrr_parent_is_container(holder)));
-        if (ours_to_release)
-        {
-            Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u%s — releasing "
-                "the mirror copy", host_item_id, se->s_name.c_str(), holder,
-                own_actor ? " (OUR OWN actor — host-stated CONSUME)" : "");
-            mgr->phys_broadcast().on_object_destroyed(host_item_id);
-            xrr_release_entity(host_item_id);
-            refresh_if_container(holder);   // an open panel must lose it now
-            return;
-        }
+        // A removal can only name an item on the host, so the id naming something
+        // else here is a live divergence, not a routine refusal.
+        Msg("![xrRazom] ItemRemove: id=%u names %s (parent %u) here, not an item — kept",
+            host_item_id, se->s_name.c_str(), holder);
+        return;
     }
 
-    Msg("[xrRazom] ItemRemove: id=%u sec=%s parent=%u reason=%u — parented copy left to "
-        "its owning channel", host_item_id, se->s_name.c_str(), se->ID_Parent, reason);
+    CObject* me = Level().CurrentEntity();
+    Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u reason=%u%s — releasing "
+        "the local copy", host_item_id, se->s_name.c_str(), holder, reason,
+        (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "");
+    mgr->phys_broadcast().on_object_destroyed(host_item_id);
+    xrr_release_entity(host_item_id);
+    refresh_if_container(holder);   // an open panel must lose it now
 }
 
 void xrr_handle_item_state(XrrReader& rd)
