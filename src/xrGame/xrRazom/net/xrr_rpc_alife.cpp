@@ -238,6 +238,13 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return true;
 
         const u16 client_id = u16(host_id);
+
+        // A live-inventory snapshot still waiting for this mirror's CObject is
+        // void: applied after the death facts it would re-file the ejected
+        // weapon into the corpse and release the death loot as surplus. The
+        // corpse channel owns the inventory from here.
+        mgr->drop_npc_inventory(client_id);
+
         if (!mgr->mirrors().is_mirror_or_corpse(client_id))
         {
             // Death beat the mirror's queued spawn: flip the queued entry so it
