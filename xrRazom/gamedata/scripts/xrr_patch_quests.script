@@ -845,17 +845,27 @@ function apply()
         -- while the host lacks the items, and gated on a peer actually contributing.
         local w = task_watch[self.id]
         if w and w.pass and self.stage == 0 then
+            -- Peer holdings first (a C++ map walk); the host's inventory is only
+            -- iterated once a peer actually holds something. This runs every
+            -- actor update for every fetch task, and the inventory walk allocates
+            -- a closure per item (docs/plans/perf/86, §7).
             local peer_contrib = false
-            local satisfied = true
-            for sec, need in pairs(w.pass) do
-                local pc = peer_task_section_count(self.id, sec)
-                if pc > 0 then peer_contrib = true end
-                if get_personal_item_count(sec) + pc < need then
-                    satisfied = false
+            for sec in pairs(w.pass) do
+                if peer_task_section_count(self.id, sec) > 0 then
+                    peer_contrib = true
                     break
                 end
             end
-            if peer_contrib and satisfied then
+            local satisfied = peer_contrib
+            if peer_contrib then
+                for sec, need in pairs(w.pass) do
+                    if get_personal_item_count(sec) + peer_task_section_count(self.id, sec) < need then
+                        satisfied = false
+                        break
+                    end
+                end
+            end
+            if satisfied then
                 if prev_stage ~= 1 then  -- steady-state re-raises happen every tick; log the transition only
                     printf("[xrRazom][quest] check_task TEAM PASS id=%s -> stage=1", self.id)
                 end
