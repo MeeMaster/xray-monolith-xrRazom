@@ -446,6 +446,11 @@ private:
     // opened it. Called only once the link is up: a failed connect must arm
     // none of it, because no end_session will come to undo it.
     void enter_session(bool as_host, pcstr presence_status);
+    // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, rewritten on every
+    // session or dummy-count transition. Per-frame script wrappers gate on them:
+    // an XrrNet()/XrrPlayers() call mints a luabind userdata each time, so the
+    // XrrIs* predicates are GC garbage on a hot path (docs/plans/perf/86).
+    void push_lua_session_flags();
 
     // end_session()'s steps, in teardown order. The order is load-bearing across
     // them — the reports and the peer notify both read m_is_host, which

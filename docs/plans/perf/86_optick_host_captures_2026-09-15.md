@@ -297,3 +297,53 @@ cost (§2a, ~+1.4 ms when the peer stands away) comes on top of that.
 3. The quest team pass (§7) — xrRazom's, save-dependent, ~1 ms/frame per host with active fetch tasks; fix sketched.
 4. Peer-bubble think promotion (§2a) — plan 81 W1, the only co-op cost that grows with distance.
 5. xrRazom's tick, 0.25 ms — squad chunking and broadcast; nothing to gain worth a change.
+
+---
+
+## 9. Follow-up (2026-09-16): the team pass fixed, and the per-think wrappers audited
+
+**Team pass verified.** A peerless Base Anomaly capture after the fix
+(`anomaly_host_solo_quest_fixed.opt`): frame 8.2 → 7.5 ms (122 → 133 fps),
+inventory scans 1.07 → 0, Lua GC on the main thread 1.06 → 0.39, luabind
+dispatch 1.43 → 0.34, actor update 1.71 → 0.65 — all back at solo level.
+
+**Root cause behind every remaining wrapper cost: the facade accessors
+allocate.** luabind's pointer converter creates a fresh userdata on every
+pointer return (`3rd party/luabind/detail/policy.hpp` ~654, no identity
+cache), so each `XrrNet()` / `XrrPlayers()` call is ~70 B of GC garbage, and
+the `XrrIsHosted()` / `XrrIsClient()` predicates built on them cost one to
+three of those per call. Wrappers that gated on the predicates paid up to
+four allocations and four luabind crossings before deciding there was no
+session.
+
+Audited sites (all ran peerless), ranked by cost on a GAMMA host:
+
+| site | per call, before | fix |
+|---|---|---|
+| `xr_logic.pick_section_from_condlist` wrap, `xrr_patch_quest_story_effects` — every condlist evaluation, hundreds/frame | 4 userdata + 4 crossings to resolve the gate | gate on the `XrrSessionActive` global |
+| `process_npc_usability` / `meet_sync_active`, `xrr_patch_meet` — per NPC per motivator update | 3 userdata + 4 crossings | `XrrHosting` / `XrrPeerCount` globals |
+| `evaluator_danger:evaluate`, `xrr_patch_common` — per NPC danger evaluation; on GAMMA Stealth Overhaul calls the wrapped `is_enemy` from inside it | closure + 2 `_G` writes + pcall + userdata, and an `IsStalker` re-swap that deopts LuaJIT traces | vanilla path when `XrrPeerCount == 0`; replacement hoisted to module scope with a depth counter |
+| `is_enemy` / `ignore_enemy_by_overrides` — per (NPC, candidate) per think, and per frame from Weapon Cover Tilt's aim check | userdata + 3 crossings | `XrrPeerCount` gate, cached facade |
+| `alive_proxies()` (meet + common twins) — per NPC think with a peer | fresh table + 1+N crossings, called up to 3× per think | one module table rebuilt once per ms |
+| `push_peer_npc_flags` | closure per NPC per 500 ms | module function passed to pcall |
+| `actor_is_safemode` / `actor_has_weapon` overrides, heli `is_enemy`, anomaly before-activate, `schemes_ai_gamma` selectors | userdata + crossings per call | `XrrPeerCount` gate, cached facade |
+
+**The mechanism:** `XrrNetManager::push_lua_session_flags()` writes three
+plain Lua globals — `XrrSessionActive`, `XrrHosting`, `XrrPeerCount` (the
+dummy count, so it is right on both host and peer) — on every transition:
+session entry, client connected, session end, dummy register/release, and
+world load (the VM is rebuilt per game start; `xrr_core` seeds them at load
+too). `xrr_core`'s predicates now fetch the manager once. Hot paths read the
+globals and touch a facade only when a dummy exists.
+
+**Re-profiled, peerless, one capture per launch.** Base Anomaly
+(`anomaly_host_peerless_fixed`): every Lua row at solo level (GC 0.35 vs
+solo 0.34, dispatch 0.39 vs 0.26 ms); the frame moved 7.5 → 7.9 ms against
+the quest-fix-only run, all of it render and NPC count, i.e. scene. GAMMA
+(`gamma_host_peerless_fixed`): 18.51 → 18.29 ms, Lua 5.16 → 5.01, GC
+1.19 → 1.11, dispatch 1.77 → 1.72 — a ~0.2 ms improvement, inside the
+run-to-run band. The accessor churn was real but smaller than the call
+counts suggested at this NPC density; the change is kept for its shape (no
+allocation, no crossing while nobody is connected), not for a measured
+frame-rate win. The one-peer case, where the wrappers actually do work, is
+not re-profiled.

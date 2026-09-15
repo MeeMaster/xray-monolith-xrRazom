@@ -52,13 +52,31 @@ end
 -- ============================================================
 -- HOST / CLIENT PREDICATES
 -- ============================================================
-_G.XrrIsConnected = function() return XrrNet():IsConnected() end
-_G.XrrIsHosted    = function() return XrrNet():IsListening() end
+-- XrrNet() mints a luabind userdata per call (no identity cache), so the
+-- manager is fetched once; it lives for the whole process.
+local NET
+local function net()
+    if not NET then NET = XrrNet() end
+    return NET
+end
+_G.XrrIsConnected = function() return net():IsConnected() end
+_G.XrrIsHosted    = function() return net():IsListening() end
 _G.XrrIsHost      = function()
     if not (XrrIsHosted() or XrrIsConnected()) then return true end
-    return XrrNet():IsHost()
+    return net():IsHost()
 end
 _G.XrrIsClient    = function() return not XrrIsHost() end
+
+-- Plain-global mirrors of the session state for per-frame / per-NPC-think
+-- wrappers, which must not pay a luabind crossing to find out there is no
+-- session. C++ rewrites them on every transition
+-- (XrrNetManager::push_lua_session_flags); this seeds them when the VM loads.
+do
+    local n = XrrNet()
+    _G.XrrHosting       = n and n:IsListening() or false
+    _G.XrrSessionActive = n and (n:IsListening() or n:IsConnected()) or false
+    _G.XrrPeerCount     = n and XrrPlayers():GetPeerCount() or 0
+end
 
 -- Install-time host predicate. XrrIsHosted() reads a socket the engine opens
 -- only once the actor is live, so it is false through on_game_start and true on

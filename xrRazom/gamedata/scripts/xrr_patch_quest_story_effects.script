@@ -254,7 +254,8 @@ function apply()
     --     their gating info's originator from it.
     local _orig_pick = xr_logic.pick_section_from_condlist
     xr_logic.pick_section_from_condlist = function(obj, npc, condlist)
-        if not (XrrIsClient() or XrrIsHosted()) then
+        -- Every condlist evaluation lands here; the gate is a plain global read.
+        if not XrrSessionActive then
             return _orig_pick(obj, npc, condlist)
         end
         local prev_in, prev_cl, prev_px, prev_sup =

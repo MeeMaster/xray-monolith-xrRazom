@@ -23,16 +23,24 @@ local good_acts = { [xr_actions_id.animpoint_action + 1] = true }
 
 -- ── Helpers ────────────────────────────────────────────────────────────────
 
+-- Plain-global reads: this runs per NPC per motivator update.
 local function meet_sync_active()
-    return XrrIsHosted() and XrrPlayers():GetPeerCount() > 0
+    return XrrHosting and XrrPeerCount > 0
 end
 
--- Alive peer proxy game objects on this level (host-side ids).
+-- Alive peer proxy game objects on this level (host-side ids). Rebuilt once
+-- per millisecond and shared by every caller in the tick — several NPCs ask
+-- per frame, and the set only changes on connect, disconnect or death.
+local PLAYERS = XrrPlayers()
+local proxies_cache, proxies_at = {}, -1
 local function alive_proxies()
-    local out = {}
-    local players = XrrPlayers()
-    for i = 1, players:GetPeerCount() do
-        local cid = players:GetPeerLocalIdAt(i)
+    local tg = time_global()
+    if tg == proxies_at then return proxies_cache end
+    proxies_at = tg
+    local out = proxies_cache
+    for i = #out, 1, -1 do out[i] = nil end
+    for i = 1, XrrPeerCount do
+        local cid = PLAYERS:GetPeerLocalIdAt(i)
         if cid and cid > 0 and cid ~= 65535 then
             local obj = level.object_by_id(cid)
             if obj and obj:alive() then
@@ -395,22 +403,22 @@ end
 -- ── xr_conditions posture overrides for proxies ────────────────────────────
 
 local function patched_actor_is_safemode(actor, npc)
-    if actor and XrrIsHosted() then
+    if XrrPeerCount > 0 and actor and XrrHosting then
         local id = actor:id()
-        if id ~= AC_ID and XrrPlayers():IsPlayerDummy(id) then
-            return XrrPlayers():IsProxySafemode(id)
+        if id ~= AC_ID and PLAYERS:IsPlayerDummy(id) then
+            return PLAYERS:IsProxySafemode(id)
         end
     end
     return _orig_actor_is_safemode(actor, npc)
 end
 
 local function patched_actor_has_weapon(actor, npc)
-    if actor and XrrIsHosted() then
+    if XrrPeerCount > 0 and actor and XrrHosting then
         local id = actor:id()
-        if id ~= AC_ID and XrrPlayers():IsPlayerDummy(id) then
+        if id ~= AC_ID and PLAYERS:IsPlayerDummy(id) then
             local obj = actor:active_item()
             return obj ~= nil and IsWeapon(obj)
-                and not XrrPlayers():IsProxyWeaponStrapped(id)
+                and not PLAYERS:IsProxyWeaponStrapped(id)
         end
     end
     return _orig_actor_has_weapon(actor, npc)
@@ -619,6 +627,11 @@ end
 -- dedupes and broadcasts flips (NPC_FLAGS).
 local flags_next = {}
 
+local function eval_peer_flags(npc, who)
+    local t = can_peer_talk_eval(npc, who)   -- truncated to its first return
+    return t, declares_trade(npc)
+end
+
 local function push_peer_npc_flags(npc)
     local id = npc:id()
     local tg = time_global()
@@ -635,10 +648,7 @@ local function push_peer_npc_flags(npc)
     end
     -- Runs inside motivator_binder:update: a modded condlist choking on a proxy actor
     -- must not abort the host's NPC binder tick. On error keep the last pushed byte.
-    local ok, talk, trader = pcall(function()
-        local t = can_peer_talk_eval(npc, who)   -- truncated to its first return
-        return t, declares_trade(npc)
-    end)
+    local ok, talk, trader = pcall(eval_peer_flags, npc, who)
     if ok then
         XrrAlife():SetNpcFlags(id, talk == true, trader == true)
     end
@@ -648,7 +658,7 @@ end
 -- A peer-requested level change tears down db.storage[id] while the NPC binder gets one
 -- more update; the vanilla function then indexes nil storage and CTDs.
 local function process_npc_usability(npc)
-    if (XrrIsHosted() or XrrIsConnected()) and not db.storage[npc:id()] then
+    if XrrSessionActive and not db.storage[npc:id()] then
         return
     end
     -- Order matters: can_peer_talk_eval reads this tick's talk-enabled state.

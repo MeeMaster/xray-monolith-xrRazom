@@ -147,6 +147,9 @@ void XrrNetManager::set_game_loaded(bool loaded)
 {
     bool was = m_game_loaded;
     m_game_loaded = loaded;
+    // The script VM is rebuilt per game start; xrr_core seeds the globals at
+    // load, this re-asserts them once the world is live.
+    if (loaded) push_lua_session_flags();
     // Peer world unload: the generator dies with the world, so the lease
     // pool's reservations are gone — drop the bookkeeping. A fresh lease
     // arrives with the next world-entry's CLIENT_READY.
@@ -652,6 +655,7 @@ bool XrrNetManager::service_session_lifecycle(lua_State* L)
     // and the OnConnected notification was silently lost.
     if (L && m_link.take_client_connected())
     {
+        push_lua_session_flags();
         lua_pushboolean(L, false);
         xrr_lua_call_safe(L, "OnConnected", 1);
     }
@@ -1040,6 +1044,19 @@ lua_State* XrrNetManager::lua_state() const
     return ai().script_engine().lua();
 }
 
+void XrrNetManager::push_lua_session_flags()
+{
+    lua_State* L = lua_state();
+    if (!L) return;
+    const bool hosting = is_listening();
+    lua_pushboolean(L, hosting || m_link.is_peer_connected());
+    lua_setglobal(L, "XrrSessionActive");
+    lua_pushboolean(L, hosting);
+    lua_setglobal(L, "XrrHosting");
+    lua_pushinteger(L, (lua_Integer)m_dummies.host_ids().size());
+    lua_setglobal(L, "XrrPeerCount");
+}
+
 void XrrNetManager::tick()
 {
     lua_State* L = lua_state();
@@ -1076,6 +1093,7 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
     }
 
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);
+    push_lua_session_flags();
 }
 
 void XrrNetManager::release_player_dummy(u64 peer_netid)
@@ -1094,6 +1112,7 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
     xrr_wounded_on_peer_left(peer_netid);
 
     Msg("[xrRazom][player-sync] release dummy peer=%llu", peer_netid);
+    push_lua_session_flags();
 }
 
 bool XrrNetManager::any_peer_proxy_beyond(float radius) const
@@ -1380,6 +1399,7 @@ void XrrNetManager::enter_session(bool as_host, pcstr presence_status)
             "different mod set will be admitted; no support for reports from this run");
     XrrPdaSync::on_session_start(as_host);
     xrr_force_always_active();
+    push_lua_session_flags();
 
     if (auto* f = SteamFriends())
         f->SetRichPresence("status", presence_status);
@@ -1520,6 +1540,7 @@ void XrrNetManager::end_session()
     reset_session_flags();
     reset_session_modules();
     reset_owned_subsystems();
+    push_lua_session_flags();
 
     // ── Per-module session state ────────────────────────────────────────────
     // Where a new module's file-scope state is reset unless it needs a specific
