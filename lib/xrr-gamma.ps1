@@ -142,11 +142,7 @@ function Deploy-XrrGammaEnv {
         [switch]   $SkipModlist
     )
 
-    foreach ($cfg in $Configs) {
-        $src = Join-Path $Xrr.BuildOut $XrrExeMap[$cfg]
-        if (-not (Test-Path -LiteralPath $src)) { throw "$cfg was not built: $src" }
-        Copy-Item $src (Join-Path $Env.Bin $XrrExeMap[$cfg]) -Force
-    }
+    foreach ($cfg in $Configs) { Copy-XrrBuiltExe -Xrr $Xrr -Config $cfg -DestDir $Env.Bin }
     foreach ($f in $XrrRuntimeFiles) {
         $src = Join-Path $Xrr.XrrBinDir $f
         if (-not (Test-Path -LiteralPath $src)) { throw "Networking runtime missing from $($Xrr.XrrBinDir): $f" }

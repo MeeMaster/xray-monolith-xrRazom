@@ -192,8 +192,32 @@ function Resolve-XrrMSBuild {
 
 # ── Utilities ────────────────────────────────────────────────────────────────
 
+function Copy-XrrBuiltExe {
+    <#
+        Copy one configuration's exe out of the build tree, with its .pdb beside
+        it when the build produced one. The pdb is what makes an Optick sampling
+        capture or a crash dump readable, so installs get it; zips do not
+        (New-XrrZip skips *.pdb).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object] $Xrr,
+        [Parameter(Mandatory = $true)][string] $Config,
+        [Parameter(Mandatory = $true)][string] $DestDir
+    )
+    $exe = $XrrExeMap[$Config]
+    $src = Join-Path $Xrr.BuildOut $exe
+    if (-not (Test-Path -LiteralPath $src)) { throw "$Config was not built: $src" }
+    Copy-Item $src (Join-Path $DestDir $exe) -Force
+    $pdb = [System.IO.Path]::ChangeExtension($src, '.pdb')
+    if (Test-Path -LiteralPath $pdb) { Copy-Item $pdb $DestDir -Force }
+}
+
 function New-XrrZip {
-    <# Forward-slash entry names: some extractors mangle backslash separators. #>
+    <#
+        Forward-slash entry names: some extractors mangle backslash separators.
+        *.pdb is left out: a staged tree carries the symbols beside each exe for
+        installs, and they are a few hundred MB nobody downloading a build wants.
+    #>
     param(
         [Parameter(Mandatory = $true)][string] $SourceDir,
         [Parameter(Mandatory = $true)][string] $ZipPath
@@ -205,6 +229,7 @@ function New-XrrZip {
     $zip  = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($f in Get-ChildItem -LiteralPath $SourceDir -Recurse -File -Force) {
+            if ($f.Extension -eq '.pdb') { continue }
             $rel = $f.FullName.Substring($root.Length).Replace('\', '/')
             [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null

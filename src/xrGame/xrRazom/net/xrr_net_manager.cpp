@@ -534,6 +534,11 @@ void XrrNetManager::update(lua_State* L)
         return;
     m_last_update_frame = Device.dwFrame;
 
+    // Optick zone (ProfiledDX11 only; empty macro elsewhere). The phases below
+    // open their own, mirroring the probe's XPZ_* zones, so a capture shows
+    // xrRazom and the engine on one timeline.
+    PROF_EVENT("xrr::update");
+
     // Perf probe: off (default) it is a single cvar compare + return, so the
     // SP path is byte-identical. dwFrame keys the frame boundary — robust to
     // update() being skipped on paused frames.
@@ -801,6 +806,7 @@ void XrrNetManager::fire_pending_join_notices(lua_State* L)
 
 void XrrNetManager::drain_mirror_queues()
 {
+    PROF_EVENT("xrr::drains");
     xrr_probe_zone_begin(XPZ_DRAINS);
     m_mirrors.drain_pending_mirror_spawns(
         m_online_bulk.inbound_source_netid(),
@@ -818,6 +824,7 @@ void XrrNetManager::drain_mirror_queues()
 
 void XrrNetManager::run_frame_polls(lua_State* L)
 {
+    PROF_EVENT("xrr::polls");
     xrr_probe_zone_begin(XPZ_POLLS);
     // Peerless-host gate: a solo player with MCM auto-host on is
     // "in session" from world entry — don't run the equipment poll for
@@ -861,6 +868,7 @@ void XrrNetManager::refresh_peer_view_caches(bool game_live)
 {
     if (m_is_host && game_live && !m_players.peers().empty())
     {
+        PROF_EVENT("xrr::crow");
         xrr_probe_zone_begin(XPZ_CROW);
         refresh_sched_peer_views();
         xrr_crow_set_rebuild();
@@ -883,6 +891,7 @@ void XrrNetManager::run_host_broadcasts(bool game_live)
         || xrr_host_transition().settling(Device.dwTimeGlobal))
         return;
 
+    PROF_EVENT("xrr::broadcast");
     xrr_probe_zone_begin(XPZ_BROADCAST);
     m_ai_broadcast.on_host_tick(Device.dwTimeDelta, this);
     m_phys_broadcast.on_host_tick(Device.dwTimeDelta, this);
@@ -900,6 +909,7 @@ void XrrNetManager::flush_host_npc_edges(bool game_live)
 {
     if (!m_is_host || !game_live || m_players.peers().empty()) return;
 
+    PROF_EVENT("xrr::npc_edges");
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
     // Flushed here so the batch picks up this tick's on_host_tick rising edges
     // plus any engine-chokepoint falling edges queued earlier in the frame.
@@ -914,6 +924,7 @@ void XrrNetManager::run_peer_physics(bool game_live)
 {
     if (m_is_host || !game_live || !m_link.is_peer_connected()) return;
 
+    PROF_EVENT("xrr::peer_physics");
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
     m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
     xrr_probe_zone_end(XPZ_PLAYER_SYNC);
@@ -949,6 +960,7 @@ void XrrNetManager::tick_peer_world_entry(lua_State* L, bool game_live)
 
 void XrrNetManager::run_player_streams(bool game_live)
 {
+    PROF_EVENT("xrr::player_sync");
     // PLAYER_STATE: suppressed on the peer while the load-screen hold is armed —
     // the sim runs behind it (bulk applies) but the actor isn't truly live yet,
     // so streaming position would show the peer before the world is placed.

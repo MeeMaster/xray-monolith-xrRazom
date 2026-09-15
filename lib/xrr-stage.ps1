@@ -38,9 +38,7 @@ function New-XrrStage {
         if (-not $XrrExeMap.Contains($cfg)) {
             throw "Unknown configuration '$cfg'. Known: $(($XrrExeMap.Keys) -join ', ')"
         }
-        $src = Join-Path $Xrr.BuildOut $XrrExeMap[$cfg]
-        if (-not (Test-Path -LiteralPath $src)) { throw "$cfg was not built: $src" }
-        Copy-Item $src (Join-Path $bin $XrrExeMap[$cfg]) -Force
+        Copy-XrrBuiltExe -Xrr $Xrr -Config $cfg -DestDir $bin
     }
 
     # Dual-transport networking runtime: steam_api64.dll (Steam SDK, preferred)
