@@ -15,11 +15,6 @@ void xrr_handle_item_move(XrrReader& rd);
 void xrr_handle_item_remove(XrrReader& rd);
 void xrr_handle_item_state(XrrReader& rd);
 
-// The host declared this item pinned in place. Applied from inside
-// CGameObject::net_Spawn (xrr_on_object_net_spawn) so the body never simulates —
-// "let it fall, then pin it back" loses that race.
-void xrr_apply_item_spawn_fixed(CGameObject* go);
-
 // Queue the deferred physics pose for an item that is ALREADY online and has no
 // fact carrying its pose — the console spike's own world moves. Every fact path
 // poses through the placement arm. Applies the same anti-sink lift.

@@ -12,6 +12,7 @@ struct XrrReader;
 class  CSE_Abstract;
 class  CSE_ALifeDynamicObject;
 class  CGameObject;
+class  CPhysicsShell;
 
 // ── Holder classification ───────────────────────────────────────────────────
 // What a parent id names, decided the same way on both machines: the live
@@ -52,6 +53,12 @@ struct XrrItemPlacement
 // CSE fallback serves the online hook, which fires before the object registers
 // in Level().Objects. with_se_data as XrrItemSnapshot::from_item.
 XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data = true);
+
+// ── Physics shell ───────────────────────────────────────────────────────────
+// Null while the item is held, and until CPhysicItem::net_Spawn has built it —
+// which is after the net_Spawn seam fires. The peer's pin and the host's
+// `fixed` read both go through here.
+CPhysicsShell* xrr_item_shell(CGameObject* go);
 
 // ── Deferred-fact queues ────────────────────────────────────────────────────
 // One shape for every queue on either side: an entry waits at least one frame

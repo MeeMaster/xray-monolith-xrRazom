@@ -110,6 +110,14 @@ public:
 
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
+    // Peer → host PEER_LIVE, once per world entry: past the load screen with the
+    // gear restore settled. The host's transition barrier waits for this, not
+    // for CLIENT_READY — only now would a cross-level autosave carry the
+    // restored actor. A dead actor takes no restore and the death flow rebuilds
+    // it, so it must not hold the host either. On the manager because it reads
+    // m_pending_restore and owns the m_live_sent latch.
+    void send_peer_live_if_settled();
+
     // Engine hook from CActor::net_Spawn (local actor only). Always re-arms the
     // host auto-start window; then sends CLIENT_READY if peer + no pending join,
     // or when stranded in fake_start — that case sends WITH a pending join, to

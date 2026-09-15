@@ -511,6 +511,20 @@ void XrrNetManager::shroud_release(pcstr reason)
     Msg("[xrRazom] hold shroud OFF (%s)", reason);
 }
 
+void XrrNetManager::send_peer_live_if_settled()
+{
+    if (m_is_host || m_live_sent || !is_session_active()) return;
+
+    CActor* actor = Actor();
+    const bool alive = actor && actor->g_Alive();
+    if (m_pending_restore.has_pending() && alive) return;
+
+    m_live_sent = true;
+    send_to_host_reliable(XrrMsgType::PEER_LIVE, xr_vector<u8>{});
+    Msg("[xrRazom] PEER_LIVE sent — past the load screen, gear restore %s",
+        alive ? "settled" : "skipped (actor dead)");
+}
+
 void XrrNetManager::update(lua_State* L)
 {
     // Called from every CActor::UpdateCL (host actor and each peer avatar) via
@@ -560,22 +574,7 @@ void XrrNetManager::update(lua_State* L)
         fire_pending_join_notices(L);
 
         m_pending_restore.tick(xrr_player_sync_state());
-        // The host's transition barrier waits for this, not for CLIENT_READY:
-        // only now would a cross-level autosave carry the restored actor. A dead
-        // actor takes no restore and the death flow rebuilds it, so it must not
-        // hold the host either.
-        if (!m_is_host && !m_live_sent && is_session_active())
-        {
-            CActor* actor = Actor();
-            const bool alive = actor && actor->g_Alive();
-            if (!m_pending_restore.has_pending() || !alive)
-            {
-                m_live_sent = true;
-                send_to_host_reliable(XrrMsgType::PEER_LIVE, xr_vector<u8>{});
-                Msg("[xrRazom] PEER_LIVE sent — past the load screen, gear restore %s",
-                    alive ? "settled" : "skipped (actor dead)");
-            }
-        }
+        send_peer_live_if_settled();
         xrr_probe_zone_begin(XPZ_DISPATCH);
         m_rpc.dispatch_pending(L);
         xrr_probe_zone_end(XPZ_DISPATCH);
@@ -1148,13 +1147,11 @@ void XrrNetManager::send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>
 
 void XrrNetManager::send_rpc_to(u64 netid, XrrMsgType type, const xr_vector<u8>& payload)
 {
-    for (const auto& p : m_players.peers())
+    const HSteamNetConnection conn = m_players.conn_by_netid(netid);
+    if (conn != k_HSteamNetConnection_Invalid)
     {
-        if (p.netid == netid)
-        {
-            m_rpc.send_reliable(p.conn, type, payload);
-            return;
-        }
+        m_rpc.send_reliable(conn, type, payload);
+        return;
     }
     // Unknown netid = message DROPPED. Logged because it's a real possibility for
     // anything sent across a peer's own level teardown (e.g. save-load gear bundle

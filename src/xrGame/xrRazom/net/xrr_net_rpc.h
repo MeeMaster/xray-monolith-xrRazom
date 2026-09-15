@@ -230,6 +230,11 @@ enum InvFieldMask : u16
                                     // Read immediately after AMMO_TYPE and BEFORE the
                                     // variable-length SE_DATA blob, despite the higher
                                     // bit value — no message ever combines GL + SE_DATA.
+    INV_F_FIXED          = 0x0800,  // u8  — physics shell pinned (Fix() on every element),
+                                    // followed by the host's pose (pos + euler, 6 f32) when
+                                    // set. Host → all only, always alone in its mask: a
+                                    // script freeze / unfreeze of a free-standing item.
+                                    // Read after GL_GRENADES, before SE_DATA.
 };
 
 // Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN,

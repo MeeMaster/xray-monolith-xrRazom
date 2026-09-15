@@ -56,18 +56,18 @@ u64 XrrPlayerManager::netid_by_conn(HSteamNetConnection conn) const
     return 0;
 }
 
-// ── Targeted in-session sync ──────────────────────────────────────────────────
-
-static HSteamNetConnection find_conn(const xr_vector<XrrPlayerManager::PeerInfo>& peers, u64 netid)
+HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
 {
-    for (const auto& p : peers)
+    for (const auto& p : m_peers)
         if (p.netid == netid) return p.conn;
     return k_HSteamNetConnection_Invalid;
 }
 
+// ── Targeted in-session sync ──────────────────────────────────────────────────
+
 void XrrPlayerManager::sync_task_with(u64 netid, pcstr task, u32 giver_id, u16 stage)
 {
-    HSteamNetConnection conn = find_conn(m_peers, netid);
+    HSteamNetConnection conn = conn_by_netid(netid);
     if (conn == k_HSteamNetConnection_Invalid) return;
     XrrWriter w;
     w.w_u64(netid);
@@ -86,7 +86,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
 
     m_ready_peers.push_back(netid);
 
-    HSteamNetConnection conn = find_conn(m_peers, netid);
+    HSteamNetConnection conn = conn_by_netid(netid);
     if (conn == k_HSteamNetConnection_Invalid) return true;
 
     // Phase A — map spots and task state, drained ahead of the peer's dispatch

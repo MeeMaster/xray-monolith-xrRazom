@@ -592,6 +592,14 @@ void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 
+// A script pinned or released a physics shell (cphysics_shell_scripted::freeze /
+// unfreeze — the mod-facing freeze, Fix() on every element). The item facts
+// measure `fixed` when they are built, and a freeze always lands after the
+// spawn that announced the item, so the host states it here as ITEM_STATE.
+// Free-standing items only; no-op on peer / outside a hosted session.
+class CPhysicsShell;
+void xrr_on_item_shell_frozen(CPhysicsShell* shell, bool frozen);
+
 // World-object (non-item dynamic visual) and reject-time possession seams. The
 // engine calls each side by side with the matching item hook above, the way
 // xrr_on_object_net_spawn already does for online — the item channel itself no

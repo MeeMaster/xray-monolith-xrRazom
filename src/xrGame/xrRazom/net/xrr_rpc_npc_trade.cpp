@@ -188,11 +188,17 @@ void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetCo
         auto* mgr = XrrNetManager::get();
         if (!mgr || !mgr->is_host()) return;
 
-        // A peer may only report fields on an item nobody carries.
+        // A peer may only report fields on an item nobody carries. A dead peer
+        // avatar is corpse loot too, but the classifier answers Player for any
+        // dummy before it looks at liveness.
         const u16 ALLOWED = INV_F_REMAINING_USES | INV_F_CONDITION | INV_F_SE_DATA;
         CSE_Abstract* se = xrr_server_entity(item_id);
+        const XrrHolder holder = xrr_classify_holder(static_cast<u16>(cont_id));
+        CEntityAlive* holder_ea = holder.live ? smart_cast<CEntityAlive*>(holder.live) : nullptr;
+        const bool dead_avatar = holder.cls == XrrHolderClass::Player && holder_ea
+                              && !holder_ea->g_Alive();
         if ((mask & ~ALLOWED) || !se || se->ID_Parent != cont_id ||
-            !xrr_classify_holder(static_cast<u16>(cont_id)).is_container())
+            !(holder.is_container() || dead_avatar))
         {
             Msg("![xrRazom] container_mutate: refused item=%u cont=%u mask=0x%04X",
                 item_id, cont_id, mask);

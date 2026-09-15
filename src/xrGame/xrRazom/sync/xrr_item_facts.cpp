@@ -14,6 +14,7 @@
 #include "Inventory_item.h"
 #include "entity_alive.h"
 #include "GameObject.h"
+#include "PhysicsShellHolder.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 
@@ -48,6 +49,12 @@ XrrHolder xrr_classify_holder(u16 id)
             h.cls = ca->get_health() <= 0.f ? XrrHolderClass::Corpse : XrrHolderClass::LiveNpc;
     }
     return h;
+}
+
+CPhysicsShell* xrr_item_shell(CGameObject* go)
+{
+    CPhysicsShellHolder* psh = go ? go->cast_physics_shell_holder() : nullptr;
+    return psh ? psh->PPhysicsShell() : nullptr;
 }
 
 void XrrItemPlacement::write(XrrWriter& w) const

@@ -546,10 +546,33 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     CSE_ALifeDynamicObject* src_dyn = (cur_parent != u16(-1))
         ? smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(cur_parent))
         : nullptr;
-    if (!copy_online && cur_parent != u16(-1) && !src_dyn)
+    if (!copy_online && cur_parent != u16(-1))
     {
-        Msg("![xrRazom][possess] move %s(local %u): offline holder %u has no CSE to detach from "
-            "— refused", se_abs->s_name.c_str(), local_id, cur_parent);
+        if (!src_dyn)
+        {
+            Msg("![xrRazom][possess] move %s(local %u): offline holder %u has no CSE to detach "
+                "from — refused", se_abs->s_name.c_str(), local_id, cur_parent);
+            return XrrMoveResult::Refused;
+        }
+        // CSE_ALifeDynamicObject::detach asserts membership, and the assert is
+        // live in Release — a holder whose children disagree with the item's
+        // ID_Parent is refused here rather than crashed on there.
+        if (std::find(src_dyn->children.begin(), src_dyn->children.end(), local_id)
+            == src_dyn->children.end())
+        {
+            Msg("![xrRazom][possess] move %s(local %u): offline holder %u does not list it "
+                "among its children — refused", se_abs->s_name.c_str(), local_id, cur_parent);
+            return XrrMoveResult::Refused;
+        }
+    }
+    // The registry attach (every offline copy, and an online copy bound for an
+    // offline holder) asserts the mirror image.
+    if (!to_world && dst_dyn && (!copy_online || !dest_live)
+        && std::find(dst_dyn->children.begin(), dst_dyn->children.end(), local_id)
+           != dst_dyn->children.end())
+    {
+        Msg("![xrRazom][possess] move %s(local %u): holder %u already lists it among its "
+            "children — refused", se_abs->s_name.c_str(), local_id, dest_local);
         return XrrMoveResult::Refused;
     }
 
@@ -597,44 +620,46 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     }
     // An engine detach can be refused; the verify below reports it.
     const bool detached = (se_abs->ID_Parent == u16(-1));
-
-    // ── Transition ───────────────────────────────────────────────────────────
-    // switch_offline is the engine's road from a free-standing online item to a
-    // CSE the registry can file, and it keeps the id. A world-bound copy stays
-    // online; the switch manager offlines it by distance.
-    if (detached && copy_online && !to_world && !dest_live)
-        dyn->switch_offline();
-
-    // ── Attach ───────────────────────────────────────────────────────────────
-    if (detached && to_world)
+    if (detached)
     {
-        if (copy_online)
+        // ── Transition ───────────────────────────────────────────────────────
+        // switch_offline is the engine's road from a free-standing online item
+        // to a CSE the registry can file, and it keeps the id. A world-bound
+        // copy stays online; the switch manager offlines it by distance.
+        if (copy_online && !to_world && !dest_live)
+            dyn->switch_offline();
+
+        // ── Attach ───────────────────────────────────────────────────────────
+        if (to_world)
         {
-            NET_Packet P;
-            CGameObject::u_EventGen(P, GE_CHANGE_POS, local_id);
-            P.w_vec3(*world_pos);
-            CGameObject::u_EventSend(P);
+            if (copy_online)
+            {
+                NET_Packet P;
+                CGameObject::u_EventGen(P, GE_CHANGE_POS, local_id);
+                P.w_vec3(*world_pos);
+                CGameObject::u_EventSend(P);
+            }
+            // Place the SERVER entity too, same reasoning as the host twin.
+            dyn->o_Position = *world_pos;
+            if (world_lvid != u32(-1)) dyn->m_tNodeID = world_lvid;
+            dyn->m_tGraphID = dest_gvid;
         }
-        // Place the SERVER entity too, same reasoning as the host twin.
-        dyn->o_Position = *world_pos;
-        if (world_lvid != u32(-1)) dyn->m_tNodeID = world_lvid;
-        dyn->m_tGraphID = dest_gvid;
-    }
-    else if (detached && copy_online && dest_live)
-    {
-        if (cur_parent != u16(-1))
-            send_item_event(GE_TRADE_BUY, dest_local, local_id);
+        else if (copy_online && dest_live)
+        {
+            if (cur_parent != u16(-1))
+                send_item_event(GE_TRADE_BUY, dest_local, local_id);
+            else
+                Game().SendPickUpEvent(dest_local, local_id);   // ground → owner
+        }
         else
-            Game().SendPickUpEvent(dest_local, local_id);   // ground → owner
-    }
-    else if (detached)
-    {
-        // attach's remove() expects the bucket entry detach / add_offline left.
-        dyn->alife().graph().attach(*dst_dyn, se_ii, dyn->m_tGraphID, true);
+        {
+            // attach's remove() expects the bucket entry detach / add_offline left.
+            dyn->alife().graph().attach(*dst_dyn, se_ii, dyn->m_tGraphID, true);
 
-        // Under a live holder the item onlines the way NPC gear does on online.
-        if (dest_live)
-            alife_add_online_child(dst_dyn, dyn);
+            // Under a live holder the item onlines the way NPC gear does on online.
+            if (dest_live)
+                alife_add_online_child(dst_dyn, dyn);
+        }
     }
 
     s_verb_applying = false;
@@ -1803,6 +1828,15 @@ bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out)
     // GL_GRENADES after AMMO_TYPE, before the variable-length blob, despite its
     // higher bit (0x400 vs SE_DATA's 0x200) — no message combines the two.
     if (field_mask & INV_F_GL_GRENADES)    out.gl_grenades    = rd.r_u8();
+    if (field_mask & INV_F_FIXED)
+    {
+        out.fixed = rd.r_u8() != 0;
+        if (out.fixed)
+        {
+            out.fixed_pos.x   = rd.r_f32(); out.fixed_pos.y   = rd.r_f32(); out.fixed_pos.z   = rd.r_f32();
+            out.fixed_angle.x = rd.r_f32(); out.fixed_angle.y = rd.r_f32(); out.fixed_angle.z = rd.r_f32();
+        }
+    }
     if (field_mask & INV_F_SE_DATA)
     {
         if (!xrr_read_se_blob_field(rd, out.se_data_blob)) return false;
@@ -1828,6 +1862,24 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
     }
     if (field_mask & INV_F_AMMO_TYPE)      w.w_u8(src.ammo_type);
     if (field_mask & INV_F_GL_GRENADES)    w.w_u8(src.gl_grenades);
+    if (field_mask & INV_F_FIXED)
+    {
+        // Read off the live object, not the snapshot: stated from the freeze
+        // itself, where the shell is already fixed at its final pose. The pose
+        // rides along so the peer pins its copy where the host's rests, not
+        // where the spawn's anti-sink lift left it.
+        CObject* o = g_pGameLevel ? Level().Objects.net_Find(src.item_id) : nullptr;
+        const bool fixed = o && xrr_item_is_fixed(src.item_id);
+        w.w_u8(fixed ? 1u : 0u);
+        if (fixed)
+        {
+            const Fvector& pos = o->XFORM().c;
+            Fvector ang;
+            o->XFORM().getXYZ(ang);   // the inverse of the setXYZ the peer poses with
+            w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+            w.w_f32(ang.x); w.w_f32(ang.y); w.w_f32(ang.z);
+        }
+    }
     if (field_mask & INV_F_SE_DATA)        xrr_write_se_blob_field(w, src.se_data_blob);
 }
 

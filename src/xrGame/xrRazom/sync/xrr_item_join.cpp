@@ -82,12 +82,12 @@ void xrr_send_join_world_items(HSteamNetConnection conn, u64 netid)
 // ITEM_SPAWN(parent = the player's id) per held item. Real entities at shared
 // ids, which is what lets a gift or a drop re-parent an entity everyone owns.
 
-// One ITEM_SPAWN payload per held item of `player_id`, via the same writer the
-// runtime emitters use. Its placement carries the ITEM's own CSE position, not
-// the player's — unread by the receiver for a parented fact either way.
+// One ITEM_SPAWN per held item of `player_id`, via the same writer the runtime
+// emitters use. Its placement carries the ITEM's own CSE position, not the
+// player's — unread by the receiver for a parented fact either way.
 // device_torch is skipped: the mirror torch registry seats its own peer-local one.
-static u32 build_player_item_facts(const CALifeSimulator* alife, u16 player_id,
-                                   xr_vector<xr_vector<u8>>& out)
+static u32 send_player_item_facts(HSteamNetConnection conn, const CALifeSimulator* alife,
+                                  u16 player_id)
 {
     CSE_Abstract* pse = alife->objects().object(player_id, true);
     if (!pse) return 0;
@@ -103,7 +103,7 @@ static u32 build_player_item_facts(const CALifeSimulator* alife, u16 player_id,
 
         XrrWriter w;
         xrr_write_item_spawn(w, cse, parent_wire);
-        out.push_back(std::move(w.buf));
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ITEM_SPAWN, w.buf);
         ++n;
     }
     return n;
@@ -129,13 +129,7 @@ void xrr_send_join_player_items(HSteamNetConnection conn, u64 joiner_netid)
 
     u32 total = 0;
     for (u16 pid : players)
-    {
-        xr_vector<xr_vector<u8>> facts;
-        const u32 n = build_player_item_facts(alife, pid, facts);
-        for (auto& buf : facts)
-            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ITEM_SPAWN, buf);
-        total += n;
-    }
+        total += send_player_item_facts(conn, alife, pid);
     Msg("[xrRazom] JoinPlayerItems: %u items across %u players -> peer %llu",
         total, static_cast<u32>(players.size()), joiner_netid);
 }

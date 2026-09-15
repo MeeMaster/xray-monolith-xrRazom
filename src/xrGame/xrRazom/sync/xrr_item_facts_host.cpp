@@ -11,8 +11,8 @@
 #include "GameObject.h"
 #include "Missile.h"              // the non-alife fake missile a thrown bolt flies as
 #include "Explosive.h"
-#include "PhysicsShellHolder.h"
 #include "../../xrphysics/PhysicsShell.h"   // item_is_fixed: per-element isFixed()
+#include "../../xrphysics/IPhysicsShellHolder.h"   // the frozen shell's owner
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -51,34 +51,35 @@ void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero, bool spawn_on
                            Device.dwTimeGlobal + SUPPRESS_TTL_MS, spawn_only });
 }
 
-static bool spawn_announced_elsewhere(u16 item_id)
+// The first live entry for `item_id` that `pred` accepts; expired entries are
+// dropped on the way.
+template <class Pred>
+static xr_vector<WorldItemSuppress>::iterator find_suppress(u16 item_id, Pred pred)
 {
     const u32 now = Device.dwTimeGlobal;
     for (auto it = s_suppress.begin(); it != s_suppress.end(); )
     {
         if (now > it->expire_tick) { it = s_suppress.erase(it); continue; }
-        if (it->item_id == item_id && it->spawn_only) return true;
+        if (it->item_id == item_id && pred(*it)) return it;
         ++it;
     }
-    return false;
+    return s_suppress.end();
+}
+
+static bool spawn_announced_elsewhere(u16 item_id)
+{
+    // Sequenced: find_suppress erases expired entries, which moves end().
+    const auto it = find_suppress(item_id, [](const WorldItemSuppress& s) { return s.spawn_only; });
+    return it != s_suppress.end();
 }
 
 // The sender to exclude from the fact about to go out, consumed as it is read.
 static u32 pop_world_item_exclude(u16 item_id)
 {
-    const u32 now = Device.dwTimeGlobal;
-    u32 result = 0;
-    for (auto it = s_suppress.begin(); it != s_suppress.end(); )
-    {
-        if (now > it->expire_tick) { it = s_suppress.erase(it); continue; }
-        if (it->item_id == item_id && it->sender_conn != 0)
-        {
-            result = it->sender_conn;
-            it = s_suppress.erase(it);
-            break;
-        }
-        ++it;
-    }
+    auto it = find_suppress(item_id, [](const WorldItemSuppress& s) { return s.sender_conn != 0; });
+    if (it == s_suppress.end()) return 0;
+    const u32 result = it->sender_conn;
+    s_suppress.erase(it);
     return result;
 }
 
@@ -181,9 +182,8 @@ static u32 avatar_owner_conn(u16 parent_id)
 
     const u64 netid = mgr->dummies().peer_netid(parent_id);
     if (!netid) return 0;
-    for (const auto& p : mgr->get_player_manager()->peers())
-        if (p.netid == netid) return static_cast<u32>(p.conn);
-    return 0;
+    const HSteamNetConnection conn = mgr->get_player_manager()->conn_by_netid(netid);
+    return conn == k_HSteamNetConnection_Invalid ? 0 : static_cast<u32>(conn);
 }
 
 // Is this item pinned on THIS machine? The mod-facing freeze
@@ -193,9 +193,7 @@ bool xrr_item_is_fixed(u16 id)
 {
     if (!g_pGameLevel) return false;
     CObject* obj = Level().Objects.net_Find(id);
-    CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
-    CPhysicsShellHolder* psh = go ? go->cast_physics_shell_holder() : nullptr;
-    CPhysicsShell* sh = psh ? psh->PPhysicsShell() : nullptr;
+    CPhysicsShell* sh = xrr_item_shell(obj ? smart_cast<CGameObject*>(obj) : nullptr);
     if (!sh || !sh->get_ElementsNumber()) return false;
     for (u16 i = 0; i < sh->get_ElementsNumber(); ++i)
         if (!sh->get_ElementByStoreOrder(i)->isFixed()) return false;
@@ -411,6 +409,21 @@ void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& 
 {
     if (!item_state_target(item_id, field_mask)) return;
     send_item_state(item_id, field_mask, src, exclude_conn);
+}
+
+void xrr_on_item_shell_frozen(CPhysicsShell* shell, bool /*frozen*/)
+{
+    if (!host_session() || !shell || !shell->get_ElementsNumber()) return;
+
+    IPhysicsShellHolder* holder = shell->get_ElementByStoreOrder(0)->PhysicsRefObject();
+    if (!holder) return;
+    const u16 id = holder->ObjectID();
+
+    // A held item has no shell to freeze and a parented one is its holder
+    // channel's; the value itself is read off the shell by the writer.
+    CSE_Abstract* se = xrr_server_entity(id);
+    if (!se || se->ID_Parent != u16(-1) || !xrr_item_rides_world_channel(se)) return;
+    xrr_broadcast_item_state(id, INV_F_FIXED);
 }
 
 // ── Held-item removal ───────────────────────────────────────────────────────

@@ -8,7 +8,6 @@
 #include "xrr_pda_sync.h"
 #include "xrr_container_sync.h"
 #include "xrr_item_facts_host.h"  // xrr_on_world_item_online
-#include "xrr_item_facts_peer.h"  // xrr_apply_item_spawn_fixed
 #include "xrr_mirror_map.h"       // adopt probe + released-id diag
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"        // xrr_is_static_world_seed_se (STATIC_RELEASED widening)
@@ -333,12 +332,6 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     if (!mgr->is_host() && smart_cast<CInventoryItem*>(obj)
         && !obj->TestServerFlag(CSE_ALifeObject::flCanSave))
         obj->SetServerFlag(CSE_ALifeObject::flCanSave, TRUE);
-
-    // Peer: pin an item the host declared static, here rather than from a
-    // deferred queue — this runs inside net_Spawn, so the shell is fixed before
-    // the physics world ever steps it. Anything later is a race with gravity.
-    if (!mgr->is_host())
-        xrr_apply_item_spawn_fixed(obj);
 
     // Peer: a zone whose host state arrived before the peer had the object —
     // the join bulk races the seed's world-create apply. Cheap: the cache is

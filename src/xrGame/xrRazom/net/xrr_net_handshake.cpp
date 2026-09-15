@@ -16,7 +16,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 104;  // 104: NPC_DIED carries the resting spot
+static constexpr u8 XRR_PROTOCOL_VERSION = 105;  // 105: ITEM_STATE carries the pin (INV_F_FIXED)
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag

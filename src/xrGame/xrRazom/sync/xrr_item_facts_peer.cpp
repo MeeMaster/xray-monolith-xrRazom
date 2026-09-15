@@ -79,10 +79,10 @@ static void refresh_if_container(u16 id)
 
 // ── Physics placement ───────────────────────────────────────────────────────
 
-// Ids the host declared pinned, waiting for their net_Spawn. A queue rather than
-// a plain set because the pin must act INSIDE net_Spawn, and an entity that
-// never arrives (a level change in the deferred-online gap) would otherwise
-// leave the number pinned for whatever inherits it.
+// Ids the host declared pinned, waiting for their copy's physics shell. A queue
+// rather than a plain set because an entity that never arrives (a level change
+// in the deferred-online gap) would otherwise leave the number pinned for
+// whatever inherits it.
 static xr_vector<XrrDeferred> s_spawn_fixed;
 static constexpr u32 SPAWN_FIXED_WAIT_FRAMES = 600;
 
@@ -101,6 +101,12 @@ static void note_spawn_fixed(u16 id)
     s_spawn_fixed.push_back({ id, Device.dwFrame, Device.dwFrame + SPAWN_FIXED_WAIT_FRAMES });
 }
 
+static void forget_spawn_fixed(u16 id)
+{
+    for (auto it = s_spawn_fixed.begin(); it != s_spawn_fixed.end(); )
+        it = (it->id == id) ? s_spawn_fixed.erase(it) : it + 1;
+}
+
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle)
 {
     // Placed ON the resting spot, not sunk into it.
@@ -108,35 +114,49 @@ void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector&
                                  { pos.x, pos.y + 0.15f, pos.z }, angle });
 }
 
+// The host's exact pose, no lift: a pin sits where the host's shell rests.
+static void queue_exact_fixup(u16 id, const Fvector& pos, const Fvector& angle)
+{
+    s_pending_fixups.push_back({ { id, Device.dwFrame, Device.dwFrame + FIXUP_WAIT_FRAMES },
+                                 pos, angle });
+}
+
+static void forget_fixup(u16 id)
+{
+    for (auto it = s_pending_fixups.begin(); it != s_pending_fixups.end(); )
+        it = (it->id == id) ? s_pending_fixups.erase(it) : it + 1;
+}
+
+// setXYZ from o_Angle, the same call net_Spawn makes: one orientation
+// convention, no physics quaternion to mis-convert. False until the shell exists.
+static bool pose_shell(u16 id, const Fvector& pos, const Fvector& angle)
+{
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
+    CPhysicsShellHolder* psh = obj ? smart_cast<CPhysicsShellHolder*>(obj) : nullptr;
+    if (!psh || !psh->PPhysicsShell()) return false;
+
+    Fmatrix xf;
+    xf.setXYZ(angle);
+    xf.c = pos;
+    psh->XFORM().set(xf);
+    psh->PPhysicsShell()->SetGlTransformDynamic(xf);
+    return true;
+}
+
 // Pinning is Fix() on every element: the exact state the host's `fixed` byte
 // measured, and what the mod-facing freeze (cphysics_shell_scripted::freeze)
 // does. CPHObject::Freeze answers a different question.
 static void fix_shell(CGameObject* go)
 {
-    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
-    CPhysicsShell* sh = psh ? psh->PPhysicsShell() : nullptr;
+    CPhysicsShell* sh = xrr_item_shell(go);
     if (!sh) return;
     for (u16 i = 0; i < sh->get_ElementsNumber(); ++i)
         sh->get_ElementByStoreOrder(i)->Fix();
 }
 
-void xrr_apply_item_spawn_fixed(CGameObject* go)
-{
-    if (s_spawn_fixed.empty() || !go) return;
-
-    const u16 id = static_cast<u16>(go->ID());
-    for (auto it = s_spawn_fixed.begin(); it != s_spawn_fixed.end(); ++it)
-    {
-        if (it->id != id) continue;
-        s_spawn_fixed.erase(it);
-        fix_shell(go);
-        return;
-    }
-}
-
 // The placement tail a copy that LINKED (or was moved by the verb) has to adopt:
-// the fact carried it. Online — pin it now if the host says fixed, else queue
-// the pose; offline — the CSE fields its next net_Spawn reads.
+// the fact carried it. Online — pin it at its first shell if the host says
+// fixed, else queue the pose; offline — the CSE fields its next net_Spawn reads.
 static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
 {
     CSE_Abstract* se = fact_entity(id);
@@ -148,10 +168,13 @@ static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
         // anti-sink lift would only float it.
         if (!pl.fixed) { xrr_queue_world_item_fixup(id, pl.pos, pl.angle); return; }
 
+        // No shell yet means the spawn is still in the net queue, or the reject
+        // that freed a held copy has not reached the client: the drain pins it
+        // the frame the shell appears.
         CObject* o = Level().Objects.net_Find(id);
         CGameObject* go = o ? smart_cast<CGameObject*>(o) : nullptr;
-        if (go) fix_shell(go);
-        else    note_spawn_fixed(id);   // spawn still in the net queue
+        if (go && xrr_item_shell(go)) fix_shell(go);
+        else                          note_spawn_fixed(id);
         return;
     }
 
@@ -251,8 +274,8 @@ static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
             s_deferred_online.push_back({ id, pl.pos, pl.angle, pl.fixed });
         else
         {
-            // Declared before add_online so the net_Spawn seam pins the shell
-            // the moment it exists — the body never gets a tick to fall in.
+            // Declared before add_online so the pin drain sees the entry on the
+            // copy's first tick with a shell.
             if (pl.fixed) note_spawn_fixed(id);
             alife->add_online(dyn, true);
             if (!pl.fixed) xrr_queue_world_item_fixup(id, pl.pos, pl.angle);
@@ -313,6 +336,22 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
 
     if (parented && !allow_verb) { ++s_link_no_move; return LinkOutcome::Blocked; }
 
+    // The host says this item is on the ground and we hold it parented: move the
+    // one entity we own instead of minting a second one for its id. The verb goes
+    // before the bake so a refusal leaves the copy untouched; a copy whose
+    // CObject is still in the net queue is re-asked from the move queue, the way
+    // a parented ITEM_MOVE is.
+    XrrMoveResult r = XrrMoveResult::NoOp;
+    if (parented)
+    {
+        r = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid, /*host_stated=*/true);
+        if (r != XrrMoveResult::Applied && r != XrrMoveResult::InFlight)
+        {
+            ++s_link_refused;   // the verb logged its own reason
+            return LinkOutcome::Blocked;
+        }
+    }
+
     if (CSE_ALifeInventoryItem* inv = smart_cast<CSE_ALifeInventoryItem*>(existing))
         inv->m_fCondition = snap.condition;
 
@@ -335,19 +374,8 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
         return LinkOutcome::Linked;
     }
 
-    // The host says this item is on the ground and we hold it parented: move the
-    // one entity we own instead of minting a second one for its id. The verb does
-    // the whole job; a copy whose CObject is still in the net queue is re-asked
-    // from the move queue, the way a parented ITEM_MOVE is.
-    const XrrMoveResult r = xrr_move_item(id, 0xFFFFu, &pl.pos, pl.lvid, pl.gvid,
-                                          /*host_stated=*/true);
-    if (r == XrrMoveResult::Applied)  apply_placement_to_copy(id, pl);
-    else if (r == XrrMoveResult::InFlight) park_world_move(id, pl);
-    else
-    {
-        ++s_link_refused;   // the verb logged its own reason
-        return LinkOutcome::Blocked;
-    }
+    if (r == XrrMoveResult::Applied) apply_placement_to_copy(id, pl);
+    else                             park_world_move(id, pl);
     ++s_link_moved;
     return LinkOutcome::Linked;
 }
@@ -559,16 +587,19 @@ static XrrMoveResult apply_item_move(const PendingMove& m)
             m.id, m.dest, from);
         return res;
     }
-    if (res != XrrMoveResult::Applied) return res;
+    if (res == XrrMoveResult::InFlight) return res;
 
-    refresh_if_container(from);
+    if (res == XrrMoveResult::Applied) refresh_if_container(from);
     if (to_world)
     {
         // The verb places the item, the placement poses it — and the pose is
-        // queued here alone, so one move means one fixup.
+        // queued here alone, so one move means one fixup. A no-op carries it
+        // too: the copy was already free-standing (a local eject beat the
+        // fact) and sits wherever it fell, not where the host says.
         apply_placement_to_copy(m.id, m.pl);
         return res;
     }
+    if (res != XrrMoveResult::Applied) return res;
 
     if (CSE_Abstract* moved = fact_entity(m.id))
         refresh_if_container(moved->ID_Parent);   // the LOCAL parent the verb resolved
@@ -596,6 +627,36 @@ static bool merge_into_parked(u16 item_id, u16 field_mask, const PeerInventoryIt
         return true;
     }
     return false;
+}
+
+// The host's pin, stated from the script freeze there — the spawn fact could not
+// carry it, the freeze came after. The copy is posed exactly where the host's
+// rests and pinned there, now if it has a shell, else from the queues at its
+// first one. The spawn's anti-sink lift is dropped either way: it would float
+// the pin. A release voids a pin still waiting.
+static bool apply_item_pinned(u16 id, const PeerInventoryItem& diff)
+{
+    if (!smart_cast<CSE_ALifeItem*>(fact_entity(id))) return false;
+
+    forget_fixup(id);
+    CObject* o = Level().Objects.net_Find(id);
+    CGameObject* go = o ? smart_cast<CGameObject*>(o) : nullptr;
+    if (diff.fixed)
+    {
+        if (pose_shell(id, diff.fixed_pos, diff.fixed_angle))
+            fix_shell(go);
+        else
+        {
+            queue_exact_fixup(id, diff.fixed_pos, diff.fixed_angle);   // drained before the pin
+            note_spawn_fixed(id);
+        }
+        return true;
+    }
+    forget_spawn_fixed(id);
+    if (CPhysicsShell* sh = go ? xrr_item_shell(go) : nullptr)
+        for (u16 i = 0; i < sh->get_ElementsNumber(); ++i)
+            sh->get_ElementByStoreOrder(i)->ReleaseFixed();
+    return true;
 }
 
 // ── Fact handlers ───────────────────────────────────────────────────────────
@@ -749,6 +810,17 @@ void xrr_handle_item_state(XrrReader& rd)
     PeerInventoryItem diff{};
     if (!xrr_read_inv_fields(rd, field_mask, diff)) return;
 
+    // The pin is not an inventory field and rides alone: it lands on the shell.
+    if (field_mask == INV_F_FIXED)
+    {
+        const bool pinned = apply_item_pinned(item_id, diff);
+        if (pinned) ++s_state_applied; else ++s_state_refused;
+        if (!pinned || xrr_log_budget(s_state_lines, 40))
+            Msg("[xrRazom][diag] ItemState id=%u pin=%d -> %s", item_id, diff.fixed ? 1 : 0,
+                pinned ? "applied" : "refused");
+        return;
+    }
+
     // Never re-parents — parentage is the verb's alone. The apply owns its own
     // class guard and its refusal of our own actor's items.
     bool applied = xrr_apply_item_state(item_id, field_mask, diff);
@@ -802,18 +874,7 @@ void xrr_item_facts_peer_tick()
 
     xrr_drain_deferred(s_pending_fixups, "item-fixup", [](PendingFixup& f, bool)
     {
-        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(f.id) : nullptr;
-        CPhysicsShellHolder* psh = obj ? smart_cast<CPhysicsShellHolder*>(obj) : nullptr;
-        if (!psh || !psh->PPhysicsShell()) return false;
-
-        // setXYZ from o_Angle, the same call net_Spawn makes: one orientation
-        // convention, no physics quaternion to mis-convert.
-        Fmatrix xf;
-        xf.setXYZ(f.angle);
-        xf.c = f.pos;
-        psh->XFORM().set(xf);
-        psh->PPhysicsShell()->SetGlTransformDynamic(xf);
-        return true;
+        return pose_shell(f.id, f.pos, f.angle);
     });
 
     xrr_drain_deferred(s_pending_parented, "item-spawn(parent)",
@@ -840,9 +901,19 @@ void xrr_item_facts_peer_tick()
         return true;
     });
 
-    // apply never consumes: this drain exists only to expire a pin whose entity
-    // never spawned, so a recycled id cannot inherit it.
-    xrr_drain_deferred(s_spawn_fixed, "item-pin", [](XrrDeferred&, bool) { return false; });
+    // Pinned at the first tick the copy has a shell. CPhysicItem::net_Spawn
+    // builds it after the net_Spawn seam has fired, so nothing earlier can act;
+    // one frame of gravity on a body at rest is a millimetre.
+    xrr_drain_deferred(s_spawn_fixed, "item-pin", [](XrrDeferred& d, bool)
+    {
+        // Item-class only: the number can be re-minted inside the window.
+        if (!smart_cast<CSE_ALifeItem*>(fact_entity(d.id))) return false;
+        CObject* obj = g_pGameLevel ? Level().Objects.net_Find(d.id) : nullptr;
+        CGameObject* go = obj ? smart_cast<CGameObject*>(obj) : nullptr;
+        if (!go || !xrr_item_shell(go)) return false;
+        fix_shell(go);
+        return true;
+    });
 }
 
 void xrr_item_facts_peer_clear(const char* reason)
