@@ -1024,7 +1024,7 @@ function apply()
                     end
                 end
             end
-            _G.xrr_completing_task_id = nil
+            _G.xrr_completing_task_id = false
             if reward_task then
                 xrr_quest_reward.broadcast(reward_task, reward_fetch)
             elseif penalty_task then

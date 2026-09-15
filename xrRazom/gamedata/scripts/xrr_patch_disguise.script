@@ -281,6 +281,7 @@ end
 -- pcall shield: examinate_* derefs vanilla chains a broken mod can nil out mid-tick.
 local next_err_tg = 0
 local function disguise_update()
+    if not XrrSessionActive then return end   -- per frame: no pcall, no facade, in solo
     local ok, err = pcall(disguise_update_impl)
     if not ok then
         local tg = time_global()

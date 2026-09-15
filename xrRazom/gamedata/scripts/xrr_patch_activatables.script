@@ -47,7 +47,7 @@ function apply()
     -- Host-side broadcasting is engine-side; Lua keeps only the peer→host toggle.
 
     bind_campfire.campfire_go_off = function(cf, obj)
-        cf = cf or get_nearby_campfire(2, true)
+        cf = cf or bind_campfire.get_nearby_campfire(2, true)
         if cf and cf:is_on() then
             actor_effects.play_item_fx("matches_script")
             cf:turn_off()
