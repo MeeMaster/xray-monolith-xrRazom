@@ -22,3 +22,9 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id);
 // spawns its own copy and reports back with an ADD. Empty nick = quiet grant.
 void xrr_item_intent_gift_section(XrrNetManager* mgr, u64 target_netid, pcstr section,
                                   float condition);
+
+// Drop the condition-mutate rate cap xrr_on_item_condition_set applies on both
+// sides (host ITEM_STATE, peer ITEM_INTENT). Called from end_session: item ids
+// are session-scoped, so a recycled id must not inherit the old session's
+// baseline — and the map would grow unbounded otherwise.
+void xrr_item_condition_cap_clear();

@@ -988,8 +988,8 @@ function apply()
                 for sec in pairs(need_by_sec) do before[sec] = get_personal_item_count(sec) end
             end
             -- The by-id removal families reach an item parked in a peer's avatar on
-            -- their own, but the owner refuses a plain DESTROY for something in its
-            -- own hands; this window restates those removals as ITEM_REMOVE(CONSUME).
+            -- their own, restated as ITEM_REMOVE(CONSUME) so the host forgets the
+            -- PeerDb record at once instead of waiting for the peer's echo.
             -- It self-closes, so a throw below cannot latch it open.
             if completing then XrrAlife():ArmQuestConsume() end
             if reward_task or penalty_task then

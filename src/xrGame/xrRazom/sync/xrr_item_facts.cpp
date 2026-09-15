@@ -1,0 +1,117 @@
+#include "stdafx.h"
+#include "pch_script.h"
+#include "xrr_item_facts.h"
+#include "xrr_item_facts_host.h"
+#include "xrr_item_facts_peer.h"
+#include "xrr_item_se_data.h"
+#include "xrr_entity_release.h"     // xrr_server_entity
+#include "xrr_mirror_map.h"         // xrr_diag_clear_released_ids
+#include "xrr_possession.h"         // xrr_intent_clear_all_inflight
+#include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy
+#include "../core/xrr_buf.h"
+#include "Level.h"
+#include "InventoryBox.h"
+#include "Inventory_item.h"
+#include "entity_alive.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
+#include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+
+XrrHolder xrr_classify_holder(u16 id)
+{
+    XrrHolder h;
+    if (id == u16(-1) || !g_pGameLevel) return h;
+
+    CObject* o = Level().Objects.net_Find(id);
+    h.live = (o && !o->getDestroy()) ? smart_cast<CGameObject*>(o) : nullptr;
+    h.se   = smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(id));
+
+    CObject* me = Level().CurrentEntity();
+    if (xrr_is_player_dummy(id) || (me && me->ID() == id))
+    {
+        h.cls = XrrHolderClass::Player;
+        return h;
+    }
+    if (h.live)
+    {
+        if (smart_cast<CInventoryBox*>(h.live))
+            h.cls = XrrHolderClass::Box;
+        else if (CEntityAlive* ea = smart_cast<CEntityAlive*>(h.live))
+            h.cls = ea->g_Alive() ? XrrHolderClass::LiveNpc : XrrHolderClass::Corpse;
+        return h;
+    }
+    if (h.se)
+    {
+        if (smart_cast<CSE_ALifeInventoryBox*>(h.se))
+            h.cls = XrrHolderClass::Box;
+        else if (CSE_ALifeCreatureAbstract* ca = smart_cast<CSE_ALifeCreatureAbstract*>(h.se))
+            h.cls = ca->get_health() <= 0.f ? XrrHolderClass::Corpse : XrrHolderClass::LiveNpc;
+    }
+    return h;
+}
+
+CPhysicsShell* xrr_item_shell(CGameObject* go)
+{
+    CPhysicsShellHolder* psh = go ? go->cast_physics_shell_holder() : nullptr;
+    return psh ? psh->PPhysicsShell() : nullptr;
+}
+
+void XrrItemPlacement::write(XrrWriter& w) const
+{
+    w.w_f32(pos.x);   w.w_f32(pos.y);   w.w_f32(pos.z);
+    w.w_f32(angle.x); w.w_f32(angle.y); w.w_f32(angle.z);
+    w.w_u8(fixed ? 1u : 0u);
+    w.w_u32(lvid);
+    w.w_u16(gvid);
+}
+
+void XrrItemPlacement::read(XrrReader& rd)
+{
+    pos.x   = rd.r_f32(); pos.y   = rd.r_f32(); pos.z   = rd.r_f32();
+    angle.x = rd.r_f32(); angle.y = rd.r_f32(); angle.z = rd.r_f32();
+    fixed   = rd.r_u8() != 0;
+    lvid    = rd.r_u32();
+    gvid    = rd.r_u16();
+}
+
+XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
+{
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(se->ID) : nullptr;
+    CInventoryItem* itm = (obj && !obj->getDestroy()) ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    if (itm)
+        return XrrItemSnapshot::from_item(itm, with_se_data);
+
+    XrrItemSnapshot s;
+    s.item_id = static_cast<u16>(se->ID);
+    s.section = se->s_name.c_str();
+    if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+    {
+        s.condition = ii->m_fCondition;
+        s.upgrades.reserve(ii->m_upgrades.size());
+        for (const shared_str& upg : ii->m_upgrades)
+            s.upgrades.emplace_back(upg.c_str());
+    }
+    if (CSE_ALifeItemWeapon* wpn = smart_cast<CSE_ALifeItemWeapon*>(se))
+    {
+        s.ammo_elapsed = wpn->a_elapsed;
+        s.ammo_type    = wpn->ammo_type;
+        s.addon_state  = static_cast<u8>(wpn->m_addon_flags.get());
+        s.gl_grenades  = wpn->a_elapsed_grenades.pack_to_byte();
+    }
+    else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))
+    {
+        s.ammo_count = am->a_elapsed;
+    }
+    if (with_se_data)
+        s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
+    return s;
+}
+
+void xrr_item_facts_clear(const char* reason)
+{
+    xrr_diag_clear_released_ids();
+    xrr_item_facts_host_clear(reason);
+    xrr_item_facts_peer_clear(reason);
+    xrr_intent_clear_all_inflight();   // pending answers died with the world
+}

@@ -6,7 +6,8 @@
 #include "../core/xrr_buf.h"
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts_peer.h"
+#include "../sync/xrr_item_join.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
@@ -19,6 +20,7 @@
 #include "entity_alive.h"
 #include "CustomMonster.h"
 #include "ai_space.h"
+#include "level_graph.h"                       // NPC_DIED: resting spot on this level
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Monsters.h"   // CSE_ALifeCreatureAbstract::set_health (dead-on-offline)
@@ -229,10 +231,21 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         const u32 host_id   = rd.r_u32();   // the id the mirror wears
         const u16 killer_id = rd.r_u16();   // u16(-1) when the host had none
+        Fvector   pos;                      // where it fell, for an offline mirror
+        pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
+        const u32 lvid = rd.r_u32();
+        const u16 gvid = rd.r_u16();
         auto* mgr = XrrNetManager::get();
         if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return true;
 
         const u16 client_id = u16(host_id);
+
+        // A live-inventory snapshot still waiting for this mirror's CObject is
+        // void: applied after the death facts it would re-file the ejected
+        // weapon into the corpse and release the death loot as surplus. The
+        // corpse channel owns the inventory from here.
+        mgr->drop_npc_inventory(client_id);
+
         if (!mgr->mirrors().is_mirror_or_corpse(client_id))
         {
             // Death beat the mirror's queued spawn: flip the queued entry so it
@@ -312,24 +325,23 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         }
         else if (!obj)
         {
-            // No live CObject — the mirror is either mid-spawn (setup pending) or the
-            // peer-autonomous engine has offlined it (peer far). The Die() above was a
-            // no-op; flip any queued setup to a corpse, and zero the CSE health so the
-            // mirror onlines DEAD (not resurrected alive) whenever the peer next nears
-            // it — that resurrect prevention is the critical part.
-            //
-            // It does NOT itself build a visible ragdoll for a death that landed while
-            // the mirror was offline (the engine builds the ragdoll from the Die()
-            // EVENT, not from a health-0 spawn). That missing-corpse-on-approach case
-            // is a non-critical mid-rework gap, left for the full offline map
-            // population (Stage D.2) to cover properly rather than band-aided here.
-            // objects() is only reachable via the const overload (the non-const path
-            // is protected through the virtual base); the returned CSE is still mutable.
+            // No live CObject — the mirror is mid-spawn (setup pending) or offline
+            // by this peer's own distance. Flip any queued setup to a corpse, and
+            // zero the CSE health so the mirror onlines DEAD when the peer next
+            // nears it. An offline CSE also moves to where the NPC fell: it sits
+            // wherever it last went offline here, and the corpse must online at
+            // the host's spot. A mid-spawn one is left alone — teleport_object
+            // would offline an entity whose CObject is still in the net queue.
             mgr->mirrors().mark_pending_setup_dead(client_id);
             if (const CALifeSimulator* ca = ai().get_alife())
             {
                 CSE_Abstract* se = ca->objects().object(client_id, true);
-                if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se))
+                auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se);
+                if (cr && rd.good() && !cr->m_bOnline
+                    && ai().game_graph().valid_vertex_id(gvid)
+                    && ai().game_graph().vertex(gvid)->level_id() == ai().level_graph().level_id())
+                    const_cast<CALifeSimulator*>(ca)->teleport_object(client_id, gvid, lvid, pos);
+                if (cr)
                     cr->set_health(0.f);
             }
         }

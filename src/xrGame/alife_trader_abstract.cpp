@@ -160,13 +160,44 @@ void CSE_ALifeDynamicObject::detach(CSE_ALifeInventoryItem* tpALifeInventoryItem
 	children.erase(i);
 }
 
-void add_online_impl(CSE_ALifeDynamicObject* object, const bool& update_registries)
+void alife_add_online_child(CSE_ALifeDynamicObject* object, CSE_ALifeDynamicObject* l_tpALifeDynamicObject)
 {
 	NET_Packet tNetPacket;
 	ClientID clientID;
 	clientID.set(
 		object->alife().server().GetServerClient() ? object->alife().server().GetServerClient()->ID.value() : 0);
 
+	CSE_ALifeInventoryItem* l_tpALifeInventoryItem = smart_cast<CSE_ALifeInventoryItem*>(l_tpALifeDynamicObject);
+
+	l_tpALifeInventoryItem->base()->s_flags.or(M_SPAWN_UPDATE);
+	CSE_Abstract* l_tpAbstract = smart_cast<CSE_Abstract*>(l_tpALifeInventoryItem);
+	object->alife().server().entity_Destroy(l_tpAbstract);
+
+#ifdef DEBUG
+	//		if (psAI_Flags.test(aiALife))
+//			Msg					("[LSS] Spawning item [%s][%s][%d]",l_tpALifeInventoryItem->base()->name_replace(),*l_tpALifeInventoryItem->base()->s_name,l_tpALifeDynamicObject->ID);
+	Msg						(
+		"[LSS][%d] Going online [%d][%s][%d] with parent [%d][%s] on '%s'",
+		Device.dwFrame,
+		Device.dwTimeGlobal,
+		l_tpALifeInventoryItem->base()->name_replace(),
+		l_tpALifeInventoryItem->base()->ID,
+		object->ID,
+		object->name_replace(),
+		"*SERVER*"
+	);
+#endif
+
+	//		R_ASSERT3								(ai().level_graph().valid_vertex_id(l_tpALifeDynamicObject->m_tNodeID),"Invalid vertex for object ",l_tpALifeInventoryItem->name_replace());
+	l_tpALifeDynamicObject->o_Position = object->o_Position;
+	l_tpALifeDynamicObject->m_tNodeID = object->m_tNodeID;
+	object->alife().server().Process_spawn(tNetPacket, clientID,FALSE, l_tpALifeInventoryItem->base());
+	l_tpALifeDynamicObject->s_flags.and(u16(-1) ^ M_SPAWN_UPDATE);
+	l_tpALifeDynamicObject->m_bOnline = true;
+}
+
+void add_online_impl(CSE_ALifeDynamicObject* object, const bool& update_registries)
+{
 	ALife::OBJECT_IT I = object->children.begin();
 	ALife::OBJECT_IT E = object->children.end();
 	for (; I != E; ++I)
@@ -186,31 +217,7 @@ void add_online_impl(CSE_ALifeDynamicObject* object, const bool& update_registri
 
 		//R_ASSERT2				(l_tpALifeInventoryItem,"Non inventory item object has parent?!");
 
-		l_tpALifeInventoryItem->base()->s_flags.or(M_SPAWN_UPDATE);
-		CSE_Abstract* l_tpAbstract = smart_cast<CSE_Abstract*>(l_tpALifeInventoryItem);
-		object->alife().server().entity_Destroy(l_tpAbstract);
-
-#ifdef DEBUG
-		//		if (psAI_Flags.test(aiALife))
-//			Msg					("[LSS] Spawning item [%s][%s][%d]",l_tpALifeInventoryItem->base()->name_replace(),*l_tpALifeInventoryItem->base()->s_name,l_tpALifeDynamicObject->ID);
-		Msg						(
-			"[LSS][%d] Going online [%d][%s][%d] with parent [%d][%s] on '%s'",
-			Device.dwFrame,
-			Device.dwTimeGlobal,
-			l_tpALifeInventoryItem->base()->name_replace(),
-			l_tpALifeInventoryItem->base()->ID,
-			object->ID,
-			object->name_replace(),
-			"*SERVER*"
-		);
-#endif
-
-		//		R_ASSERT3								(ai().level_graph().valid_vertex_id(l_tpALifeDynamicObject->m_tNodeID),"Invalid vertex for object ",l_tpALifeInventoryItem->name_replace());
-		l_tpALifeDynamicObject->o_Position = object->o_Position;
-		l_tpALifeDynamicObject->m_tNodeID = object->m_tNodeID;
-		object->alife().server().Process_spawn(tNetPacket, clientID,FALSE, l_tpALifeInventoryItem->base());
-		l_tpALifeDynamicObject->s_flags.and(u16(-1) ^ M_SPAWN_UPDATE);
-		l_tpALifeDynamicObject->m_bOnline = true;
+		alife_add_online_child(object, l_tpALifeDynamicObject);
 	}
 
 	if (!update_registries)

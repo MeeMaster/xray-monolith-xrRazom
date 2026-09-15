@@ -7,9 +7,9 @@ class  CSE_Abstract;
 // Host-authoritative replication for non-item dynamic visuals — anything
 // CSE_PHSkeleton-derived that isn't a CSE_ALifeItem or CSE_ALifeCreatureAbstract
 // (debris from destroyable hulls, generic CSE_ALifeObjectPhysic props, lamps,
-// vehicles, ...). Parallel to xrr_world_items; shares the host_id↔local_id
-// id resolver in xrr_mirror_map so physics sync / telekinesis / artifact
-// sync resolve non-item mirrors transparently.
+// vehicles, ...). Parallel to the item-fact channel (sync/xrr_item_facts*);
+// shares the host_id↔local_id id resolver in xrr_mirror_map so physics sync /
+// telekinesis / artifact sync resolve non-item mirrors transparently.
 
 // True when the alife entity is a non-item, non-creature, CSE_PHSkeleton-
 // derived independent dynamic visual.  Used by both the broadcast filter
@@ -39,15 +39,16 @@ void xrr_handle_world_object_spawn (XrrReader& rd);
 void xrr_handle_world_object_remove(XrrReader& rd);
 
 // Per-frame tick — drains the deferred transform fixup queue.  Called from
-// xrr_world_items_update so we don't need a second per-tick wiring site.
+// XrrNetManager::run_frame_polls.
 void xrr_world_objects_tick();
 
 // Peer-side: clear partial-receive accumulator state, clear suppress map.
 // Entity teardown is the engine's: session end kicks the peer to the menu and
-// net_Stop/Unload destroys these mirrors, so this only drops bookkeeping
-// (called by xrr_world_items_clear); this function does NOT touch the map.
+// net_Stop/Unload destroys these mirrors, so this only drops bookkeeping.
+// Called by XrrNetManager::reset_session_modules.
 void xrr_world_objects_clear();
 
-// Peer-side: lightweight reset for level transitions.  Mirror map is cleared
-// by xrr_world_items_reset_maps; this function only drops accumulator state.
+// Peer-side: lightweight reset for level transitions, called by
+// XrrNetManager::clear_level_sync_state. Drops accumulator state only — there
+// is no separate mirror-id map to clear.
 void xrr_world_objects_reset_maps();

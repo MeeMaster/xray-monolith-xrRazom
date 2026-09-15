@@ -10,7 +10,8 @@
 #include "../player/xrr_peer_avatar.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full, xrr_player_inventory_send_now
 #include "../core/xrr_lua_call.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts_host.h"  // xrr_suppress_world_item
+#include "../sync/xrr_item_facts.h"       // xrr_log_budget
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_item_snapshot.h"
@@ -725,11 +726,9 @@ static void handle_request_inventory()
 // magazine / addon / upgrade / condition / uses mutations the snapshot
 // heartbeat cannot reach in time.
 
-// Line cap for the REMOVE no-op diagnostic below — the same shape as the
-// creation/state drop caps in xrr_world_items.cpp. Session-scoped: this is a
-// question about one investigation, not a running counter.
+// Line cap for the REMOVE no-op diagnostic below, via xrr_log_budget.
+// Session-scoped: this is a question about one investigation, not a running counter.
 static u32 s_inv_remove_noop_lines = 0;
-static constexpr u32 XRR_INV_REMOVE_MAX_LINES = 40;
 
 // op (XRR_INTENT_ADD/REMOVE/MUTATE) is consumed by the ITEM_INTENT dispatcher
 // in xrr_net_rpc.cpp before this is called.
@@ -791,9 +790,8 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
             // unless something logs it — nothing else on this path does.
             if (!xrr_destroy_avatar_item(avatar_id, item_id, reason)
                 && avatar_id != u16(-1)
-                && s_inv_remove_noop_lines < XRR_INV_REMOVE_MAX_LINES)
+                && xrr_log_budget(s_inv_remove_noop_lines, 40))
             {
-                ++s_inv_remove_noop_lines;
                 CSE_Abstract* se = xrr_server_entity(item_id);
                 Msg("[xrRazom][diag] InvRemove no-op: '%s' id=%u reason=%u — avatar %u does not "
                     "hold it (entity %s, parent %d)", nick.c_str(), item_id, (u32)reason,

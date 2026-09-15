@@ -17,7 +17,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_mirror_map.h"   // xrr_adopt_fallback_new_entry (world-entry reset)
 #include "../sync/xrr_artifact_sync.h"
-#include "../sync/xrr_world_items.h"
+#include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_physics_sync.h"
@@ -154,7 +154,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_npc_lock_clear();
     xrr_destroyed_clear();
     xrr_artifact_sync_clear();
-    xrr_world_items_reset_maps();   // per-entry state + diag census (no entity release)
+    xrr_item_facts_clear("level transition");   // drops queues + ledgers on both sides (no entity release)
     xrr_world_objects_reset_maps(); // drops world-object accumulator + fixup queue
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();        // drops tracked corpses (host) — re-scanned after transition
@@ -463,10 +463,6 @@ void XrrNetManager::on_level_objects_removed()
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     m_dummies.clear();
-    // Phase-2 purge of the peer-destroy queue: the bulk destroy that just ran
-    // refilled it with the dead world's ids AFTER reset_maps' phase-1 purge
-    // (see xrr_world_items.h — recycled-id wrongful releases otherwise).
-    xrr_world_items_drop_stale_peer_destroys();
     // Zone states cached against ids of the world that just died — cleared here
     // rather than in clear_level_sync_state so quit-to-menu and save-load are
     // covered too.
@@ -933,13 +929,17 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
 // Both gates that can pull the world out from under a joining peer — the host's
 // own changer contact and a peer's request — ask this first.
 
+// Live, not ready: ready flips when the join bulk starts, seconds before the
+// peer's first frame past its load screen applies the gear restore. A
+// transition in that gap makes the peer autosave an actor with no money and
+// nothing equipped, and that autosave is all a cross-level reload carries.
 bool xrr_level_any_peer_in_flight(XrrNetManager* mgr, xr_string& out_nick)
 {
     for (const XrrPlayerManager::PeerInfo& p : mgr->get_player_manager()->peers())
     {
         const PeerPlayerData* pd = mgr->peer_db().find(p.nickname.c_str());
         if (!pd || !pd->has_character) continue;
-        if (mgr->get_player_manager()->is_ready(p.netid)) continue;
+        if (mgr->get_player_manager()->is_live(p.netid)) continue;
         out_nick = p.nickname;
         return true;
     }
