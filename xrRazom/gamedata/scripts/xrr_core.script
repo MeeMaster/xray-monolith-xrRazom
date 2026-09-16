@@ -36,10 +36,12 @@ _G.xrr_session_cleanup = function()
     local gm = XrrNet and XrrNet()
     if gm then gm:SetGameLoaded(false) end
     _G.GameLoaded     = false
-    _G.xrr_synced_task_targets = nil
-    _G.xrr_synced_task_text = nil
-    _G.xrr_shadow_dedup = nil
-    _G.xrr_weather_forced = nil
+    -- Emptied, never nil'd: a nil global is a file-system probe on every read
+    -- (auto_load), and these are read from per-task and per-frame paths.
+    _G.xrr_synced_task_targets = {}
+    _G.xrr_synced_task_text = {}
+    _G.xrr_shadow_dedup = {}
+    _G.xrr_weather_forced = false
     db.actors = {}
     for _, fn in ipairs(cleanup_hooks) do
         local ok, err = pcall(fn)
@@ -52,6 +54,15 @@ end
 -- ============================================================
 -- HOST / CLIENT PREDICATES
 -- ============================================================
+-- Each accessor is a luabind def returning a process-stable pointer, and
+-- luabind mints a fresh userdata per call. Rebind each global to a Lua
+-- closure over one userdata: every call site is covered, and a Lua call
+-- stays JIT-compiled where a C function would abort the trace.
+for _, name in ipairs({ "XrrNet", "XrrPlayers", "XrrMirrors", "XrrAlife",
+                        "XrrWorld", "XrrMcm", "XrrPda" }) do
+    local facade = _G[name]()
+    _G[name] = function() return facade end
+end
 _G.XrrIsConnected = function() return XrrNet():IsConnected() end
 _G.XrrIsHosted    = function() return XrrNet():IsListening() end
 _G.XrrIsHost      = function()
@@ -59,6 +70,32 @@ _G.XrrIsHost      = function()
     return XrrNet():IsHost()
 end
 _G.XrrIsClient    = function() return not XrrIsHost() end
+
+-- Plain-global mirrors of the session state for per-frame / per-NPC-think
+-- wrappers, which must not pay a luabind crossing to find out there is no
+-- session. C++ rewrites them whenever they change
+-- (XrrNetManager::sync_lua_session_flags); this seeds them when the VM loads.
+do
+    local n = XrrNet()
+    _G.XrrHosting       = n and n:IsListening() or false
+    _G.XrrSessionActive = n and (n:IsListening() or n:IsConnected()) or false
+    _G.XrrPeerCount     = n and XrrPlayers():GetPeerCount() or 0
+end
+
+-- Session-scoped context globals, seeded so no reader ever meets nil: the
+-- script engine resolves a nil global through auto_load, a file-system probe
+-- for <name>.script, cached one name deep — two nil names read in turn probe
+-- on every read. Every reader tests truthiness; false and {} are equivalent
+-- to nil for them. Writers assign false / {} too, never nil.
+_G.xrr_synced_task_targets     = _G.xrr_synced_task_targets or {}
+_G.xrr_synced_task_text        = _G.xrr_synced_task_text or {}
+_G.xrr_shadow_dedup            = _G.xrr_shadow_dedup or {}
+_G.xrr_weather_forced          = _G.xrr_weather_forced or false
+_G.xrr_restoring_tasks         = _G.xrr_restoring_tasks or false
+_G.xrr_applying_remote_task    = _G.xrr_applying_remote_task or false
+_G.xrr_host_driven_task_effect = _G.xrr_host_driven_task_effect or false
+_G.xrr_completing_task_id      = _G.xrr_completing_task_id or false
+_G.XrrDebugTasks               = _G.XrrDebugTasks or false
 
 -- Install-time host predicate. XrrIsHosted() reads a socket the engine opens
 -- only once the actor is live, so it is false through on_game_start and true on

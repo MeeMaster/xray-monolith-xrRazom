@@ -847,6 +847,7 @@ void update()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
+    PROF_EVENT("xrr::squad");
     const u32 now = Device.dwTimeGlobal;
     if (mgr->is_host())
     {

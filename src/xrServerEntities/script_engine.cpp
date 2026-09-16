@@ -138,8 +138,6 @@ CScriptEngine::CScriptEngine()
 {
 	m_stack_level = 0;
 	m_reload_modules = false;
-	m_last_no_file_length = 0;
-	*m_last_no_file = 0;
 
 #ifdef USE_DEBUGGER
 #	ifndef USE_LUA_STUDIO
@@ -172,8 +170,7 @@ CScriptEngine::~CScriptEngine()
 void CScriptEngine::unload()
 {
 	lua_settop(lua(), m_stack_level);
-	m_last_no_file_length = 0;
-	*m_last_no_file = 0;
+	m_no_files.clear();
 }
 
 int CScriptEngine::lua_panic(lua_State* L)
@@ -613,16 +610,12 @@ void CScriptEngine::restartDebugger				()
 
 bool CScriptEngine::no_file_exists(LPCSTR file_name, u32 string_length)
 {
-	if (m_last_no_file_length != string_length)
-		return (false);
-
-	return (!memcmp(m_last_no_file, file_name, string_length * sizeof(char)));
+	return m_no_files.find(std::string_view(file_name, string_length)) != m_no_files.end();
 }
 
 void CScriptEngine::add_no_file(LPCSTR file_name, u32 string_length)
 {
-	m_last_no_file_length = string_length;
-	CopyMemory(m_last_no_file, file_name, (string_length + 1)*sizeof(char));
+	m_no_files.emplace(file_name, string_length);
 }
 
 void CScriptEngine::collect_all_garbage()

@@ -166,15 +166,25 @@ local function patch_character_community_avatar()
 end
 
 -- Run `fn` with `_G.IsStalker` avatar-aware; returns (ok, result_or_error).
+-- The replacement is one module-scope function, swapped in at depth 0 only:
+-- this runs per NPC danger evaluation, and a closure per call was GC garbage.
+local vanilla_IsStalker, swap_depth = nil, 0
+local function proxy_IsStalker(o, c)
+    if not c and o then c = o:clsid() end
+    if c and AVATAR_CLSID and c == AVATAR_CLSID then return true end
+    return vanilla_IsStalker(o, c)
+end
 local function call_with_proxy_isstalker(fn, ...)
-    local vanilla_IsStalker = _G.IsStalker
-    _G.IsStalker = function(o, c)
-        if not c and o then c = o:clsid() end
-        if c and AVATAR_CLSID and c == AVATAR_CLSID then return true end
-        return vanilla_IsStalker(o, c)
+    if swap_depth == 0 then
+        -- A mod that saved IsStalker mid-swap and restored it after unwind
+        -- leaves the proxy installed; capturing it as vanilla would recurse.
+        if _G.IsStalker ~= proxy_IsStalker then vanilla_IsStalker = _G.IsStalker end
+        _G.IsStalker = proxy_IsStalker
     end
+    swap_depth = swap_depth + 1
     local ok, result = pcall(fn, ...)
-    _G.IsStalker = vanilla_IsStalker
+    swap_depth = swap_depth - 1
+    if swap_depth == 0 then _G.IsStalker = vanilla_IsStalker end
     return ok, result
 end
 
@@ -238,8 +248,10 @@ local function patch_combat_ignore_proxy_bypass()
 
     -- 1. ignore_enemy_by_overrides — never ignore a proxy.
     local orig_ignore_overrides = xr_combat_ignore.ignore_enemy_by_overrides
+    -- Both fire per (NPC, candidate) per think, and per frame from mods that
+    -- ask is_enemy in weapon updates: no crossing until a dummy exists.
     xr_combat_ignore.ignore_enemy_by_overrides = function(obj, enemy, no_check_job)
-        if enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+        if XrrPeerCount > 0 and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
             return false
         end
         return orig_ignore_overrides(obj, enemy, no_check_job)
@@ -248,7 +260,7 @@ local function patch_combat_ignore_proxy_bypass()
     -- 2. is_enemy — direct alive+hostile check for proxies.
     local orig_is_enemy = xr_combat_ignore.is_enemy
     xr_combat_ignore.is_enemy = function(obj, enemy, no_memory)
-        if obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+        if XrrPeerCount > 0 and obj and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
             -- The vanilla body skipped here is the SOLE dispatch point of
             -- on_enemy_eval: dispatch it avatar-aware and honor overrides.
             local flags = {override = false, result = false}
@@ -282,16 +294,21 @@ local function patch_combat_ignore_proxy_bypass()
         local cls = xr_danger.evaluator_danger
         local orig_eval = cls.evaluate
         function cls:evaluate()
-            local danger = self.object and self.object:best_danger()
-            -- The grenade danger inverts the pair: dependent_object() is the
-            -- grenade itself, object() the thrower.
-            local src = danger and (danger:type() == danger_object.grenade
-                and danger:object() or danger:dependent_object() or danger:object())
             local ok, result
-            if src and XrrPlayers():IsPlayerDummy(src:id()) then
-                ok, result = pcall(call_with_player_identity, src, orig_eval, self)
+            if XrrPeerCount == 0 then
+                -- No dummies, nothing for the swap to admit; the shield still applies.
+                ok, result = pcall(orig_eval, self)
             else
-                ok, result = call_with_proxy_isstalker(orig_eval, self)
+                local danger = self.object and self.object:best_danger()
+                -- The grenade danger inverts the pair: dependent_object() is
+                -- the grenade itself, object() the thrower.
+                local src = danger and (danger:type() == danger_object.grenade
+                    and danger:object() or danger:dependent_object() or danger:object())
+                if src and XrrPlayers():IsPlayerDummy(src:id()) then
+                    ok, result = pcall(call_with_player_identity, src, orig_eval, self)
+                else
+                    ok, result = call_with_proxy_isstalker(orig_eval, self)
+                end
             end
             if not ok then
                 log("[xrRazom][combat] evaluator_danger crashed: " .. tostring(result))
@@ -308,7 +325,7 @@ local function patch_combat_ignore_proxy_bypass()
     if heli_cls and heli_cls.is_enemy then
         local orig_heli_is_enemy = heli_cls.is_enemy
         function heli_cls:is_enemy(obj)
-            if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+            if XrrPeerCount > 0 and obj and XrrPlayers():IsPlayerDummy(obj:id()) then
                 local ok, result = call_with_proxy_isstalker(orig_heli_is_enemy, self, obj)
                 if not ok then
                     log("[xrRazom][combat] heli_combat:is_enemy crashed: " .. tostring(result))
@@ -332,7 +349,7 @@ local function patch_anomaly_before_activate_proxy_bypass()
         return
     end
     _G.CCustomZone_BeforeActivateCallback = function(zone, obj)
-        if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
+        if XrrPeerCount > 0 and obj and XrrPlayers():IsPlayerDummy(obj:id()) then
             local ok, result = call_with_proxy_isstalker(orig, zone, obj)
             if not ok then
                 log("[xrRazom][anomaly] CCustomZone_BeforeActivateCallback crashed: " .. tostring(result))
@@ -425,12 +442,23 @@ local function patch_arena_reward_all()
     wrap_reward("new_arena_give_reward")
 end
 
-local function alive_proxies()
-    local out = {}
-    local players = XrrPlayers()
-    if not players then return out end
-    for i = 1, players:GetPeerCount() do
-        local cid = players:GetPeerLocalIdAt(i)
+-- Alive peer proxy game objects on this level, rebuilt once per frame and
+-- shared by every caller in it (the meet evaluator asks per NPC per frame;
+-- xrr_patch_meet uses it too). Keyed on the frame counter: time_global()
+-- freezes across the level-change pause and resumes at the same value, which
+-- would hand the new level's first frame a table of freed objects. A destroy
+-- raised mid-frame is deferred past the object pass, so no entry dangles
+-- within its frame.
+local DEVICE = device()
+local proxies_cache, proxies_at = {}, -1
+function alive_proxies()
+    local fr = DEVICE.frame
+    if fr == proxies_at then return proxies_cache end
+    proxies_at = fr
+    local out = proxies_cache
+    for i = #out, 1, -1 do out[i] = nil end
+    for i = 1, XrrPeerCount do
+        local cid = XrrPlayers():GetPeerLocalIdAt(i)
         if cid and cid > 0 and cid ~= 65535 then
             local obj = level.object_by_id(cid)
             if obj and obj:alive() then out[#out + 1] = obj end

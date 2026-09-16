@@ -940,6 +940,7 @@ static bool is_join_flow_msg(u8 type_byte)
 
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 {
+    PROF_EVENT("xrr::dispatch_join");
     std::queue<XrrRawMessage> local;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
@@ -1015,6 +1016,7 @@ static const u32 DISPATCH_BUDGET_MS = 4;
 
 void XrrRpcDispatcher::dispatch_pending(lua_State* L)
 {
+    PROF_EVENT("xrr::dispatch");
     // `msgs` holds THIS frame's arrivals only. The deferred backlog is not
     // re-merged and re-scanned every frame — PLAYER_STATE and JOIN_PRE_COMPLETE
     // never defer, so it only ever carries pass-3b traffic — because re-merging
