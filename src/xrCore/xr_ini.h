@@ -100,6 +100,19 @@ private:
 public:
 	enum { eSaveAtEnd = (1 << 0), eReadOnly = (1 << 1), eOverrideNames = (1 << 2), };
 
+	// xrRazom: every file this ini pulled in (root, #include, DLTX mod_*), as
+	// opened, before parsing. Key = path relative to the root file's directory,
+	// lowercased (basename for reader-constructed instances). crc skips 0x0D so a
+	// line-ending-normalised install hashes like the original; size is raw.
+	struct LoadedFile
+	{
+		u32 crc;
+		u32 size;
+		shared_str path;
+	};
+
+	const xr_map<xr_string, LoadedFile>& loaded_files() const { return m_loaded_files; }
+
 	Flags8 m_flags;
 	CInifile(IReader* F,
 	         LPCSTR path = 0
@@ -256,6 +269,9 @@ private:
 	);
 	void insert_item(CInifile::Sect* tgt, CInifile::Item& I);
 	void SortAndFilterSection(Sect& Data);
+	void record_loaded_file(LPCSTR full_path, IReader* F);  // xrRazom
+
+	xr_map<xr_string, LoadedFile> m_loaded_files;  // xrRazom
 
 public:
 	void save_as(IWriter& writer, bool bcheck = false) const;

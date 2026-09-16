@@ -102,6 +102,10 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element);
 // true. No-op (false) otherwise. Pairs with xrr_corpse_drag_capture as the toggle.
 bool xrr_corpse_drag_release();
 
+class CGameObject;
+
+bool xrr_relay_mirror_npc_use(CGameObject* target);
+
 // True on the host while a Bar-arena monster fight is in its walk-in phase
 // (actor has bar_arena_spawn_monstr but not yet bar_arena_monstr_ready). The
 // arena monster is community-hostile to ALL players; vanilla relies on the
@@ -606,6 +610,22 @@ void xrr_on_world_item_reject (u16 item_id, u16 parent_id);
 void xrr_on_world_item_taken  (u16 item_id, u16 new_parent);
 void xrr_on_world_item_offline(u16 item_id);
 void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
+
+// A script pinned or released a physics shell (cphysics_shell_scripted::freeze /
+// unfreeze — the mod-facing freeze, Fix() on every element). The item facts
+// measure `fixed` when they are built, and a freeze always lands after the
+// spawn that announced the item, so the host states it here as ITEM_STATE.
+// Free-standing items only; no-op on peer / outside a hosted session.
+class CPhysicsShell;
+void xrr_on_item_shell_frozen(CPhysicsShell* shell, bool frozen);
+
+// World-object (non-item dynamic visual) and reject-time possession seams. The
+// engine calls each side by side with the matching item hook above, the way
+// xrr_on_object_net_spawn already does for online — the item channel itself no
+// longer chains to these.
+void xrr_on_world_object_offline(u16 object_id);
+void xrr_on_world_object_destroy(u16 object_id);
+void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 
 // Symmetric counterpart to xrr_on_object_net_spawn's online broadcast: the host's
 // a-life just switched an NPC / monster / crow OFFLINE (it left every player's

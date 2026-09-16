@@ -192,8 +192,36 @@ function Resolve-XrrMSBuild {
 
 # ── Utilities ────────────────────────────────────────────────────────────────
 
+function Copy-XrrBuiltExe {
+    <#
+        Copy one configuration's exe out of the build tree. The profiled build
+        also gets its .pdb beside the exe: an Optick sampling capture needs the
+        symbols in place. Every Release config emits a pdb too, but at ~270 MB
+        each they stay in the build tree (cdb can be pointed there), or every
+        deploy would push them to every install, SMB targets included; zips
+        skip them regardless (New-XrrZip).
+    #>
+    param(
+        [Parameter(Mandatory = $true)][object] $Xrr,
+        [Parameter(Mandatory = $true)][string] $Config,
+        [Parameter(Mandatory = $true)][string] $DestDir
+    )
+    $exe = $XrrExeMap[$Config]
+    $src = Join-Path $Xrr.BuildOut $exe
+    if (-not (Test-Path -LiteralPath $src)) { throw "$Config was not built: $src" }
+    Copy-Item $src (Join-Path $DestDir $exe) -Force
+    if ($Config -eq 'ProfiledDX11') {
+        $pdb = [System.IO.Path]::ChangeExtension($src, '.pdb')
+        if (Test-Path -LiteralPath $pdb) { Copy-Item $pdb $DestDir -Force }
+    }
+}
+
 function New-XrrZip {
-    <# Forward-slash entry names: some extractors mangle backslash separators. #>
+    <#
+        Forward-slash entry names: some extractors mangle backslash separators.
+        *.pdb is left out: a profiled stage carries the symbols beside its exe
+        for installs, and they are a few hundred MB nobody downloading a build wants.
+    #>
     param(
         [Parameter(Mandatory = $true)][string] $SourceDir,
         [Parameter(Mandatory = $true)][string] $ZipPath
@@ -205,6 +233,7 @@ function New-XrrZip {
     $zip  = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
     try {
         foreach ($f in Get-ChildItem -LiteralPath $SourceDir -Recurse -File -Force) {
+            if ($f.Extension -eq '.pdb') { continue }
             $rel = $f.FullName.Substring($root.Length).Replace('\', '/')
             [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
                 $zip, $f.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null

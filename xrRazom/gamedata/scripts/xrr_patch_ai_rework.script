@@ -39,7 +39,7 @@ local function wrap_selector(name)
     -- xr_conditions reaches both through the module table, so one wrap covers
     -- every condlist that names them.
     schemes_ai_gamma[name] = function(enemy, npc, actor)
-        if not (enemy and XrrPlayers():IsPlayerDummy(enemy:id())) then
+        if XrrPeerCount == 0 or not (enemy and XrrPlayers():IsPlayerDummy(enemy:id())) then
             return orig(enemy, npc, actor)
         end
         -- A throw here would land inside a condlist evaluation; the mod's own

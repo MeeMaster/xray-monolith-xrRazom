@@ -252,9 +252,19 @@ function apply()
 
     -- (1) Mark condlist-effect context + stash the live condlist; crate effects resolve
     --     their gating info's originator from it.
+    -- Seeded to false, never left nil: a read of an undefined global goes through
+    -- the script engine's auto_load, which probes the file system for a script of
+    -- that name — four probes per condlist evaluation while a session is up.
+    -- Every reader tests truthiness, so false and nil mean the same thing.
+    _G.xrr_in_condlist_effects        = _G.xrr_in_condlist_effects or false
+    _G.xrr_current_condlist           = _G.xrr_current_condlist or false
+    _G.xrr_condlist_proximity         = _G.xrr_condlist_proximity or false
+    _G.xrr_suppress_condlist_info_sync = _G.xrr_suppress_condlist_info_sync or false
+
     local _orig_pick = xr_logic.pick_section_from_condlist
     xr_logic.pick_section_from_condlist = function(obj, npc, condlist)
-        if not (XrrIsClient() or XrrIsHosted()) then
+        -- Every condlist evaluation lands here; the gate is a plain global read.
+        if not XrrSessionActive then
             return _orig_pick(obj, npc, condlist)
         end
         local prev_in, prev_cl, prev_px, prev_sup =

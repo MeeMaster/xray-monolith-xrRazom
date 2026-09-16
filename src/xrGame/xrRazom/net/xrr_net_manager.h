@@ -110,6 +110,14 @@ public:
 
     void send_client_ready(pcstr visual, pcstr faction, float x, float y, float z, u32 lvid, u32 gvid);
 
+    // Peer → host PEER_LIVE, once per world entry: past the load screen with the
+    // gear restore settled. The host's transition barrier waits for this, not
+    // for CLIENT_READY — only now would a cross-level autosave carry the
+    // restored actor. A dead actor takes no restore and the death flow rebuilds
+    // it, so it must not hold the host either. On the manager because it reads
+    // m_pending_restore and owns the m_live_sent latch.
+    void send_peer_live_if_settled();
+
     // Engine hook from CActor::net_Spawn (local actor only). Always re-arms the
     // host auto-start window; then sends CLIENT_READY if peer + no pending join,
     // or when stranded in fake_start — that case sends WITH a pending join, to
@@ -244,6 +252,13 @@ public:
     // Generalisation of relay_player_state_to_all_except used by host-fanout
     // RPCs that re-broadcast peer-originated deltas (e.g. PDA spot deltas).
     void    send_rpc_all_except(HSteamNetConnection exclude, XrrMsgType type, const xr_vector<u8>& payload);
+    // The recipient set every fan-out is built from: connected peers, optionally
+    // minus one (originator) and optionally including those still joining.
+    // Returns a capacity-retaining scratch buffer, main-thread-only; the
+    // reference dies at the next call — send helpers must not hold it across a nested send.
+    const xr_vector<HSteamNetConnection>& ready_conns(
+        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
+        bool include_joining = false);
     // Raw reliable relay of a full inbound packet (type byte included) to every
     // peer except `exclude`. Reliable twin of relay_player_state_to_all_except;
     // shared by the player-sync handlers and the INTERACT/DOOR_STATE dispatcher.
@@ -286,14 +301,6 @@ public:
 private:
     XrrNetManager();
 
-    // The recipient set every fan-out is built from: connected peers, optionally
-    // minus one (originator) and optionally including those still joining.
-    // Returns a capacity-retaining scratch buffer, main-thread-only; the
-    // reference dies at the next call — send helpers must not hold it across a nested send.
-    const xr_vector<HSteamNetConnection>& ready_conns(
-        HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
-        bool include_joining = false);
-
     // Per-tick assert/release of the hold shroud. See shroud_release.
     void    shroud_reconcile();
 
@@ -303,6 +310,8 @@ private:
     // after the intercept is skipped. Prevents the peer from re-intercepting
     // the host-directed transition as a new level-changer request.
     bool                m_host_directed_level_change{ false };
+    // Peer: PEER_LIVE went out for this world entry. Re-armed at set_game_loaded(true).
+    bool                m_live_sent{ false };
     bool                m_peer_chain_window{ false };
     u32                 m_peer_save_load_cooldown_ms{ 0 };
 
@@ -313,6 +322,8 @@ private:
     // Enforces one update() per Device.dwFrame: every CActor-derived object's
     // UpdateCL (host actor + each peer avatar) calls xrr_tick.
     u32                 m_last_update_frame{ 0 };
+    // Last values written by sync_lua_session_flags.
+    struct { bool active{ false }; bool hosting{ false }; u32 peers{ 0 }; } m_lua_flags;
 
     // See queue_join_notice.
     struct PendingJoinNotice
@@ -438,6 +449,14 @@ private:
     // opened it. Called only once the link is up: a failed connect must arm
     // none of it, because no end_session will come to undo it.
     void enter_session(bool as_host, pcstr presence_status);
+    // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount: a plain global
+    // read is what a per-NPC-think script gate can afford (docs/plans/perf/86).
+    // Written when the values differ from the last write, so the per-frame call
+    // in update() is a compare — the net under every in-frame transition
+    // (dummy register/release) — and the forced calls cover the menu, where
+    // update() does not run, and the points where the VM is rebuilt under the
+    // cached values (level teardown, set_game_loaded).
+    void sync_lua_session_flags(bool force = false);
 
     // end_session()'s steps, in teardown order. The order is load-bearing across
     // them — the reports and the peer notify both read m_is_host, which

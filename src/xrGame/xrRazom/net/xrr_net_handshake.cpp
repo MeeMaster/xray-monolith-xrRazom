@@ -16,7 +16,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 103;  // 103: HELLO_MODS_DIFF gains a leading waived byte
+static constexpr u8 XRR_PROTOCOL_VERSION = 105;  // 105: ITEM_STATE carries the pin (INV_F_FIXED)
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag
@@ -79,24 +79,20 @@ static u32 xrr_local_config_fingerprint()
 }
 
 // ── Per-file config manifest ─────────────────────────────────────────────────
-// The u32 fingerprint above says the merged configs differ, but not WHERE.
-// DLTX already stamps every winning value with the lowercase basename of the
-// file it came from (CInifile::Item::filename), so the same pSettings walk can
-// be regrouped into per-file CRCs: a manifest the peer ships inside HELLO and
-// both sides diff on mismatch, turning "config mismatch 1A2B3C4D" into file
-// names in the log. [string_table] is skipped for the same language reason as
-// the fingerprint. Cached like the fingerprint — pSettings is immutable.
+// The u32 fingerprint above says the merged configs differ, but not WHERE. The
+// ini loader keeps a byte record of every file it opens — root, #include and
+// DLTX mod_* alike (CInifile::loaded_files, Xr_ini.cpp) — and the manifest is
+// that record: the peer ships it inside HELLO and both sides diff on mismatch,
+// turning "config mismatch 1A2B3C4D" into file names in the log. Cached like
+// the fingerprint — pSettings is immutable after engine init.
 //
-// Reading a diff, by construction:
-//  - a missing DLTX mod also shifts attribution of the values it overrode back
-//    to their base file, so one absent mod logs both its own ONLY/NOT-HERE
-//    line AND DIFFERS lines for the base files it touched — the missing-file
-//    line is the actionable one;
-//  - basenames are not unique across directories; same-named files accumulate
-//    into one entry (deterministically on both sides, so the diff still holds);
-//  - sections with zero items feed the fingerprint but no manifest entry, so
-//    a mismatch with an empty diff is possible — logged explicitly, since it
-//    means the fingerprint itself hashes something the manifest can't name.
+// DIFFERS therefore means the two files' bytes differ (0x0D excluded, see
+// record_loaded_file), never "another file took its keys". Nothing here reads
+// the parse result, so a file that wins no key in the merge and a DLTX `!key`
+// delete are both on the list like any other byte difference.
+//
+// localization.ltx is skipped: it carries the per-install display language,
+// the same reason the fingerprint above skips [string_table].
 struct XrrCfgFileEntry
 {
     xr_string name;
@@ -114,30 +110,15 @@ static const xr_vector<XrrCfgFileEntry>& xrr_local_config_manifest()
     if (!pSettings)
         return s_manifest;
 
-    xr_map<xr_string, u32> files;
-    for (const CInifile::Sect& sect : pSettings->sections())
-    {
-        pcstr sn = sect.Name.c_str();
-        if (sn && xr_strcmp(sn, "string_table") == 0)
-            continue;
-        for (const CInifile::Item& item : sect.Data)
-        {
-            pcstr fn = item.filename.c_str();
-            u32& crc = files[(fn && *fn) ? fn : "(unknown)"];
-            if (sn)
-                crc = crc32(sn, (u32)xr_strlen(sn), crc);
-            pcstr k = item.first.c_str();
-            pcstr v = item.second.c_str();
-            if (k)
-                crc = crc32(k, (u32)xr_strlen(k), crc);
-            if (v)
-                crc = crc32(v, (u32)xr_strlen(v), crc);
-        }
-    }
-
+    // Map-sorted by key, which is the order the differ below merges on.
+    const auto& files = pSettings->loaded_files();
     s_manifest.reserve(files.size());
     for (const auto& kv : files)
-        s_manifest.push_back({ kv.first, kv.second });
+    {
+        if (kv.first == "localization.ltx")
+            continue;
+        s_manifest.push_back({ kv.first, kv.second.crc });
+    }
     return s_manifest;
 }
 
@@ -178,6 +159,46 @@ static bool xrr_read_config_manifest(XrrReader& rd, xr_vector<XrrCfgFileEntry>& 
     return true;
 }
 
+// Where this install's copy of a manifest entry came from: the path the loader
+// actually opened, plus the archive it was served from when it isn't loose —
+// otherwise a player compares an MO2 folder copy the engine never reads.
+struct XrrCfgFileWhere
+{
+    u32       size;
+    xr_string path;
+    xr_string archive;  // " [<db path>]", or empty for a loose file
+};
+
+static XrrCfgFileWhere xrr_cfg_file_where(const xr_string& key)
+{
+    XrrCfgFileWhere w;
+    w.size = 0;
+    if (!pSettings)
+        return w;
+
+    const auto& files = pSettings->loaded_files();
+    const auto it = files.find(key);
+    if (it == files.end())
+        return w;
+
+    w.size = it->second.size;
+    w.path = it->second.path.c_str();
+
+    // The registry is keyed lowercase and exist() does not fold case the way
+    // r_open() does, so the path is folded here or an archived file reads as loose.
+    string_path lower;
+    xr_strcpy(lower, sizeof(lower), it->second.path.c_str());
+    xr_strlwr(lower);
+    const CLocatorAPI::file* f = FS.exist(lower);
+    if (f && f->vfs != u32(-1) && f->vfs < FS.m_archives.size())
+    {
+        w.archive = " [";
+        w.archive += FS.m_archives[f->vfs].path.c_str();
+        w.archive += "]";
+    }
+    return w;
+}
+
 // Log the per-file differences between this install's manifest and a remote
 // one. Wording is relative to THIS machine, so the same function reads
 // correctly in both the host's log (remote_label="peer") and the peer's
@@ -209,7 +230,10 @@ static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remot
                 if (lines < MAX_LINES)
                 {
                     ++lines;
-                    Msg("![xrRazom] cfg-diff: DIFFERS   %s", local[i].name.c_str());
+                    const XrrCfgFileWhere w = xrr_cfg_file_where(local[i].name);
+                    Msg("![xrRazom] cfg-diff: DIFFERS   %s  here %08x %u B, %s %08x — %s%s",
+                        local[i].name.c_str(), local[i].crc, w.size,
+                        remote_label, remote[j].crc, w.path.c_str(), w.archive.c_str());
                 }
             }
             ++i; ++j;
@@ -220,8 +244,10 @@ static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remot
             if (lines < MAX_LINES)
             {
                 ++lines;
-                Msg("![xrRazom] cfg-diff: ONLY HERE %s (the %s doesn't have it)",
-                    local[i].name.c_str(), remote_label);
+                const XrrCfgFileWhere w = xrr_cfg_file_where(local[i].name);
+                Msg("![xrRazom] cfg-diff: ONLY HERE %s  here %08x %u B (the %s doesn't have it) — %s%s",
+                    local[i].name.c_str(), local[i].crc, w.size,
+                    remote_label, w.path.c_str(), w.archive.c_str());
             }
             ++i;
         }
@@ -231,8 +257,8 @@ static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remot
             if (lines < MAX_LINES)
             {
                 ++lines;
-                Msg("![xrRazom] cfg-diff: NOT HERE  %s (the %s has it, this install doesn't)",
-                    remote[j].name.c_str(), remote_label);
+                Msg("![xrRazom] cfg-diff: NOT HERE  %s  %s %08x (the %s has it, this install doesn't)",
+                    remote[j].name.c_str(), remote_label, remote[j].crc, remote_label);
             }
             ++j;
         }
@@ -242,9 +268,9 @@ static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remot
     if (total > lines)
         Msg("![xrRazom] cfg-diff: ... and %u more (capped at %u lines)", total - lines, MAX_LINES);
     if (total == 0)
-        Msg("![xrRazom] cfg-diff: fingerprints differ but no per-file difference found — "
-            "the mismatch comes from config data the manifest can't attribute to a file "
-            "(e.g. an item-less section); please report this");
+        Msg("![xrRazom] cfg-diff: fingerprints differ but every loaded config file is "
+            "byte-identical — the merged config differs while no file does, which should "
+            "not happen; please report this");
     Msg("![xrRazom] cfg-diff vs %s: %u differ, %u missing here, %u extra here "
         "(%u files here, %u on the %s)",
         remote_label, n_differ, n_missing, n_extra,

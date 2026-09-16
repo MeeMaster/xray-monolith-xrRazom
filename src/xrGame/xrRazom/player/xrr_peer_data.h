@@ -25,6 +25,9 @@ struct PeerInventoryItem
     // serialized (xrr_capture_item_se_blob). Empty for items with no se_object
     // data. Re-applied at restore via XrrItemSnapshot::apply_se_data_to_cse.
     xr_vector<u8> se_data_blob;
+    bool      fixed{ false };    // INV_F_FIXED: the shell is pinned (host → all only) …
+    Fvector   fixed_pos  { 0.f, 0.f, 0.f };   // … at this pose, the host's exact one
+    Fvector   fixed_angle{ 0.f, 0.f, 0.f };
 };
 
 struct PeerRelationEntry

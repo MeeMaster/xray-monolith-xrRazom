@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_artifact_sync.h"
-#include "xrr_world_items.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"

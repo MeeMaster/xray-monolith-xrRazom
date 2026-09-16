@@ -8,6 +8,9 @@
 
 #pragma once
 
+#include <functional>
+#include <set>
+#include <string_view>
 #include "script_storage.h"
 #include "script_export_space.h"
 #include "script_space_forward.h"
@@ -78,8 +81,10 @@ protected:
 #endif // #ifdef USE_DEBUGGER
 
 private:
-	string128 m_last_no_file;
-	u32 m_last_no_file_length;
+	// Names auto_load has already found no <name>.script for. A nil-global read
+	// lands here before the file-registry probe, and script code reads many
+	// distinct nil names per frame; cleared with the VM in unload().
+	xr_set<xr_string, std::less<>> m_no_files;
 
 #ifdef USE_LUA_FUNCTOR_CACHE
 

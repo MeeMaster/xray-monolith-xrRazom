@@ -4,6 +4,7 @@
 
 #include "physics_element_scripted.h"
 #include "physics_joint_scripted.h"
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_on_item_shell_frozen
 
 using namespace luabind;
 
@@ -63,6 +64,7 @@ void cphysics_shell_scripted::freeze()
 		get_ElementByStoreOrder(i)->Fix();
 	}
 	physics_impl().collide_class_bits().set(2, TRUE); //cbNCStatic
+	xrr_on_item_shell_frozen(&physics_impl(), true);   // xrRazom
 }
 
 void cphysics_shell_scripted::unfreeze()
@@ -73,6 +75,7 @@ void cphysics_shell_scripted::unfreeze()
 		get_ElementByStoreOrder(i)->ReleaseFixed();
 	}
 	physics_impl().collide_class_bits().set(2, FALSE); //cbNCStatic
+	xrr_on_item_shell_frozen(&physics_impl(), false);  // xrRazom
 }
 
 #pragma optimize("s",on)

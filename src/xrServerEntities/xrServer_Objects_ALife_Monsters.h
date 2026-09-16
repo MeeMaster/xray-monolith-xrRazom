@@ -96,6 +96,12 @@ public:
 #endif
 SERVER_ENTITY_DECLARE_END
 
+#ifdef XRGAME_EXPORTS
+// add_online_impl's per-child step; xrRazom's peer move verb lands an offline
+// item inside a live holder through it.
+extern void alife_add_online_child(CSE_ALifeDynamicObject* object, CSE_ALifeDynamicObject* child);
+#endif
+
 SERVER_ENTITY_DECLARE_BEGIN2(CSE_ALifeTrader, CSE_ALifeDynamicObjectVisual, CSE_ALifeTraderAbstract)
 	CSE_ALifeTrader(LPCSTR caSection);
 	virtual ~CSE_ALifeTrader();

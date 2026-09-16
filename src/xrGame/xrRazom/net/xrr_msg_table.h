@@ -31,6 +31,7 @@ XRR_MSG( SHOW_START,              1, "SHOW_START"    )  // initial join only: se
 XRR_MSG( LOAD_LEVEL,              1, "LOAD_LEVEL"    )  // host → peer: the destination (level, vertices, position, kind); a DETACH is this alone
 XRR_MSG( WORLD_CREATE,            1, "WORLD_CREATE"  )  // host → peer: everything the world step consumes — faction, health, clock, id lease, static set, gear bundle
 XRR_MSG( CLIENT_READY,            0, "CLIENT_READY"  )  // peer → host: world built, ready for the join bulk
+XRR_MSG( PEER_LIVE,               0, "PEER_LIVE"     )  // peer → host: past the load screen with its gear restore settled — the transition barrier's signal
 XRR_MSG( PEER_LEVEL_REQUEST,      0, "PEER_LVL_R"    )  // peer → host: peer entered a level changer, request group transition
 XRR_MSG( TRANSITION_PENDING,      0, "TRANS_PEND"    )  // any↔any: sub-action byte — a transition was accepted (everyone else fades + locks input), or the host refused it after announcing (release)
 XRR_MSG( SESSION_RESET,           1, "SESS_RESET"    )  // host → peers: session ending, clean up and disconnect
@@ -161,10 +162,11 @@ XRR_MSG( ALIFE_NPC_STATE_BULK,    0, "AI_STATE_B"    )  // per-tick delta state 
 XRR_MSG( ALIFE_NPC_SCRIPT_ANIM,   0, "AI_ANIM"       )  // NPC play_cycle / add_animation (flags 0xFF/0xFE/0xFD are sentinels)
 XRR_MSG( ALIFE_NPC_WEAPON_CHANGE, 0, "AI_WEAP_CH"    )  // NPC active weapon section changed
 XRR_MSG( GRENADE_THROW,           0, "GRENADE"       )  // NPC grenade throw event
-XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // NPC died (+ killer id) — the peer ragdolls its mirror via Die()
+XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // NPC died (+ killer id, resting spot) — the peer ragdolls its mirror via Die()
 XRR_MSG( PEER_NPC_KILLED,         0, "PEER_NPC_K"    )  // peer → host: peer killed an NPC (host_id), host triggers death
 XRR_MSG( PEER_NPC_HIT,            0, "PEER_NPC_H"    )  // peer → host: the peer's actor hit a mirrored NPC
 XRR_MSG( PEER_NPC_HIT_ECHO,       0, "PEER_NPC_E"    )  // host → that peer: the hit as applied + the NPC's health after; raises the mirror's eHit
+XRR_MSG( PEER_NPC_USE,            0, "PEER_NPC_U"    )  // peer → host: run a mirrored live monster's use-object callback with the peer's proxy as who_use
 XRR_MSG( NPC_HIT_PEER,            0, "NPC_HIT_P"     )  // host → peer: a mirrored NPC hit the peer's player proxy
 XRR_MSG( NPC_SHOTS,               0, "NPC_SHOTS"     )  // host → peers: exact shell counts per firing NPC, per tick
 XRR_MSG( MONSTER_CONTROL_EDGE,    0, "MON_EDGE"      )  // every control-state edge on a mutant mirror; peer drives CControl*

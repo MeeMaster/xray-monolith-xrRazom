@@ -68,18 +68,20 @@ enum XrrMcmValueTag : u8
     XRR_MCM_TAG_STRING = 2,
 };
 
-// Reason byte for ITEM_REMOVE.
+// Reason byte for ITEM_REMOVE: why the entity went, not whether the receiver may
+// act. Every reason but OFFLINE releases the local copy wherever it sits.
 enum XrrItemRemoveReason : u8
 {
     XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
     XRR_ITEM_REMOVE_OFFLINE = 1,  // switched offline by distance → peer keeps entity AND id
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
-    // CONSUME — DESTROY plus the authority to reach an item in the
-    // OWNER'S OWN hands, the one holder DESTROY deliberately refuses.
-    // The host's quest machinery consumes turn-in items wherever they are, and
-    // under shared ids "wherever" includes a peer's own inventory. Emitted only
-    // for an AVATAR-held item inside the host's self-closing quest-consume
-    // window — see xrr_arm_quest_consume_window.
+    // CONSUME — the host's quest machinery consumed a turn-in item, which under
+    // shared ids can be sitting in a peer's own inventory. The receiver treats it
+    // exactly like DESTROY; what the byte buys is host-side, at the emit: the
+    // host drops the item from the avatar's PeerDb record there and then instead
+    // of waiting for an echo the owner cannot send for an item it never chose to
+    // give up. Emitted only for an AVATAR-held item inside the host's
+    // self-closing quest-consume window — see xrr_arm_quest_consume_window.
     XRR_ITEM_REMOVE_CONSUME = 3,
 };
 
@@ -228,6 +230,11 @@ enum InvFieldMask : u16
                                     // Read immediately after AMMO_TYPE and BEFORE the
                                     // variable-length SE_DATA blob, despite the higher
                                     // bit value — no message ever combines GL + SE_DATA.
+    INV_F_FIXED          = 0x0800,  // u8  — physics shell pinned (Fix() on every element),
+                                    // followed by the host's pose (pos + euler, 6 f32) when
+                                    // set. Host → all only, always alone in its mask: a
+                                    // script freeze / unfreeze of a free-standing item.
+                                    // Read after GL_GRENADES, before SE_DATA.
 };
 
 // Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN,

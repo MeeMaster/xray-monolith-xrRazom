@@ -77,6 +77,7 @@ bool xrServer::Process_event_reject(NET_Packet& P, const ClientID sender, const 
 	C.erase(c);
 
 	xrr_on_world_item_reject(id_entity, id_parent);
+	xrr_note_avatar_item_reject(id_entity, id_parent);
 
 	// Signal to everyone (including sender)
 	if (send_message)

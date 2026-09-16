@@ -122,6 +122,17 @@ local function party_item_count(sec)
     return XrrAlife():PartyItemCount(sec)
 end
 
+-- Team-pass scratch: section -> peer count, then + the host's own in one
+-- inventory pass. Module-level so the pass allocates nothing per tick.
+local team_counts = {}
+local function add_team_count(_, item)
+    local sec = item:section()
+    local c = team_counts[sec]
+    if c then
+        team_counts[sec] = c + (IsItem("multiuse", sec) and item:get_remaining_uses() or 1)
+    end
+end
+
 -- Compat shims: both read the party histogram by section, so task_id is ignored.
 local function peer_task_section_count(_task_id, sec) return party_item_count(sec) end
 local function xrr_peer_item_count(sec)               return party_item_count(sec) end
@@ -845,17 +856,27 @@ function apply()
         -- while the host lacks the items, and gated on a peer actually contributing.
         local w = task_watch[self.id]
         if w and w.pass and self.stage == 0 then
+            -- Runs every actor update for every fetch task: peer holdings first
+            -- (a C++ walk per section), and the host's inventory is walked once,
+            -- only when a peer actually holds something.
             local peer_contrib = false
-            local satisfied = true
-            for sec, need in pairs(w.pass) do
+            for sec in pairs(w.pass) do
                 local pc = peer_task_section_count(self.id, sec)
+                team_counts[sec] = pc
                 if pc > 0 then peer_contrib = true end
-                if get_personal_item_count(sec) + pc < need then
-                    satisfied = false
-                    break
+            end
+            local satisfied = peer_contrib
+            if peer_contrib then
+                db.actor:iterate_inventory(add_team_count)
+                for sec, need in pairs(w.pass) do
+                    if team_counts[sec] < need then
+                        satisfied = false
+                        break
+                    end
                 end
             end
-            if peer_contrib and satisfied then
+            for sec in pairs(w.pass) do team_counts[sec] = nil end
+            if satisfied then
                 if prev_stage ~= 1 then  -- steady-state re-raises happen every tick; log the transition only
                     printf("[xrRazom][quest] check_task TEAM PASS id=%s -> stage=1", self.id)
                 end
@@ -988,8 +1009,8 @@ function apply()
                 for sec in pairs(need_by_sec) do before[sec] = get_personal_item_count(sec) end
             end
             -- The by-id removal families reach an item parked in a peer's avatar on
-            -- their own, but the owner refuses a plain DESTROY for something in its
-            -- own hands; this window restates those removals as ITEM_REMOVE(CONSUME).
+            -- their own, restated as ITEM_REMOVE(CONSUME) so the host forgets the
+            -- PeerDb record at once instead of waiting for the peer's echo.
             -- It self-closes, so a throw below cannot latch it open.
             if completing then XrrAlife():ArmQuestConsume() end
             if reward_task or penalty_task then
@@ -1014,7 +1035,7 @@ function apply()
                     end
                 end
             end
-            _G.xrr_completing_task_id = nil
+            _G.xrr_completing_task_id = false
             if reward_task then
                 xrr_quest_reward.broadcast(reward_task, reward_fetch)
             elseif penalty_task then

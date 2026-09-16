@@ -41,11 +41,22 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn = 0);
 // the server entity because the non-alife NPC bolt has no registry row.
 // XRR_ITEM_DEST_SELF → THIS peer's own actor: the host's gift rewrite, the only
 // sanctioned move of the peer's own items (what `host_stated` relaxes), and the
-// one arm leaving flCanSave TRUE. False changes NOTHING.
-bool xrr_move_item(u32 host_item_id, u32 dest_host_id,
-                   const Fvector* world_pos,
-                   u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
-                   bool host_stated = false);
+// one arm leaving flCanSave TRUE. Anything but Applied changes NOTHING, save a
+// Refused whose line says the detach already ran.
+//
+// Each end's state is the server entity's m_bOnline, never whether a CObject
+// exists — docs/plans/xrr_peer_item_fact_authority.md §4.
+enum class XrrMoveResult : u8
+{
+    Applied,
+    NoOp,      // already true of the server entity
+    InFlight,  // online, CObject still in the net queue — ask again next frame
+    Refused,   // logged its own reason
+};
+XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id,
+                            const Fvector* world_pos,
+                            u32 world_lvid = u32(-1), u16 world_gvid = u16(-1),
+                            bool host_stated = false);
 
 // True while xrr_move_item is detaching `local_id` from THIS peer's own actor
 // (a host-stated move — the only kind allowed to). The drop bridge reads it to

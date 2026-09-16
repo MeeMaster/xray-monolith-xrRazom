@@ -4,7 +4,6 @@
 #include "xrr_mirror_map.h"       // xrr_resolve_host_id
 #include "xrr_telekinesis_sync.h"
 #include "../core/xrr_perf_stats.h"
-#include "xrr_world_items.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_engine_bridge.h"

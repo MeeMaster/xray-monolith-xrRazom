@@ -388,7 +388,10 @@
     <ClCompile Include="sync\xrr_entity_release.cpp" />
     <ClCompile Include="sync\xrr_item_snapshot.cpp" />
     <ClCompile Include="sync\xrr_mirror_map.cpp" />
-    <ClCompile Include="sync\xrr_world_items.cpp" />
+    <ClCompile Include="sync\xrr_item_facts.cpp" />
+    <ClCompile Include="sync\xrr_item_facts_host.cpp" />
+    <ClCompile Include="sync\xrr_item_facts_peer.cpp" />
+    <ClCompile Include="sync\xrr_item_join.cpp" />
     <ClCompile Include="sync\xrr_world_objects.cpp" />
     <ClCompile Include="sync\xrr_zone_state_sync.cpp" />
     <ClCompile Include="sync\xrr_mcm_sync.cpp" />
@@ -402,6 +405,7 @@
     <ClCompile Include="sync\xrr_peer_report.cpp" />
     <ClCompile Include="sync\xrr_relation_sync.cpp" />
     <ClCompile Include="sync\xrr_mutant_loot_sync.cpp" />
+    <ClCompile Include="sync\xrr_npc_use.cpp" />
     <ClCompile Include="sync\xrr_teleport_sync.cpp" />
     <ClCompile Include="sync\xrr_artifact_sync.cpp" />
     <ClCompile Include="sync\xrr_news_i18n.cpp" />
@@ -438,7 +442,10 @@
     <ClInclude Include="sync\xrr_entity_release.h" />
     <ClInclude Include="sync\xrr_item_snapshot.h" />
     <ClInclude Include="sync\xrr_mirror_map.h" />
-    <ClInclude Include="sync\xrr_world_items.h" />
+    <ClInclude Include="sync\xrr_item_facts.h" />
+    <ClInclude Include="sync\xrr_item_facts_host.h" />
+    <ClInclude Include="sync\xrr_item_facts_peer.h" />
+    <ClInclude Include="sync\xrr_item_join.h" />
     <ClInclude Include="sync\xrr_world_objects.h" />
     <ClInclude Include="sync\xrr_zone_state_sync.h" />
     <ClInclude Include="sync\xrr_mcm_sync.h" />
@@ -453,6 +460,7 @@
     <ClInclude Include="sync\xrr_relation_sync.h" />
     <ClInclude Include="sync\xrr_alife_send.h" />
     <ClInclude Include="sync\xrr_mutant_loot_sync.h" />
+    <ClInclude Include="sync\xrr_npc_use.h" />
     <ClInclude Include="sync\xrr_teleport_sync.h" />
     <ClInclude Include="sync\xrr_artifact_sync.h" />
     <ClInclude Include="sync\xrr_news_i18n.h" />
