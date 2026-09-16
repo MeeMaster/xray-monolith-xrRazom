@@ -122,6 +122,17 @@ local function party_item_count(sec)
     return XrrAlife():PartyItemCount(sec)
 end
 
+-- Team-pass scratch: section -> peer count, then + the host's own in one
+-- inventory pass. Module-level so the pass allocates nothing per tick.
+local team_counts = {}
+local function add_team_count(_, item)
+    local sec = item:section()
+    local c = team_counts[sec]
+    if c then
+        team_counts[sec] = c + (IsItem("multiuse", sec) and item:get_remaining_uses() or 1)
+    end
+end
+
 -- Compat shims: both read the party histogram by section, so task_id is ignored.
 local function peer_task_section_count(_task_id, sec) return party_item_count(sec) end
 local function xrr_peer_item_count(sec)               return party_item_count(sec) end
@@ -845,26 +856,26 @@ function apply()
         -- while the host lacks the items, and gated on a peer actually contributing.
         local w = task_watch[self.id]
         if w and w.pass and self.stage == 0 then
-            -- Peer holdings first (a C++ map walk); the host's inventory is only
-            -- iterated once a peer actually holds something. This runs every
-            -- actor update for every fetch task, and the inventory walk allocates
-            -- a closure per item (docs/plans/perf/86, §7).
+            -- Runs every actor update for every fetch task: peer holdings first
+            -- (a C++ walk per section), and the host's inventory is walked once,
+            -- only when a peer actually holds something.
             local peer_contrib = false
             for sec in pairs(w.pass) do
-                if peer_task_section_count(self.id, sec) > 0 then
-                    peer_contrib = true
-                    break
-                end
+                local pc = peer_task_section_count(self.id, sec)
+                team_counts[sec] = pc
+                if pc > 0 then peer_contrib = true end
             end
             local satisfied = peer_contrib
             if peer_contrib then
+                db.actor:iterate_inventory(add_team_count)
                 for sec, need in pairs(w.pass) do
-                    if get_personal_item_count(sec) + peer_task_section_count(self.id, sec) < need then
+                    if team_counts[sec] < need then
                         satisfied = false
                         break
                     end
                 end
             end
+            for sec in pairs(w.pass) do team_counts[sec] = nil end
             if satisfied then
                 if prev_stage ~= 1 then  -- steady-state re-raises happen every tick; log the transition only
                     printf("[xrRazom][quest] check_task TEAM PASS id=%s -> stage=1", self.id)

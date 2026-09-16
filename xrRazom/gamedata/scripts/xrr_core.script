@@ -54,25 +54,27 @@ end
 -- ============================================================
 -- HOST / CLIENT PREDICATES
 -- ============================================================
--- XrrNet() mints a luabind userdata per call (no identity cache), so the
--- manager is fetched once; it lives for the whole process.
-local NET
-local function net()
-    if not NET then NET = XrrNet() end
-    return NET
+-- Each accessor is a luabind def returning a process-stable pointer, and
+-- luabind mints a fresh userdata per call. Rebind each global to a Lua
+-- closure over one userdata: every call site is covered, and a Lua call
+-- stays JIT-compiled where a C function would abort the trace.
+for _, name in ipairs({ "XrrNet", "XrrPlayers", "XrrMirrors", "XrrAlife",
+                        "XrrWorld", "XrrMcm", "XrrPda" }) do
+    local facade = _G[name]()
+    _G[name] = function() return facade end
 end
-_G.XrrIsConnected = function() return net():IsConnected() end
-_G.XrrIsHosted    = function() return net():IsListening() end
+_G.XrrIsConnected = function() return XrrNet():IsConnected() end
+_G.XrrIsHosted    = function() return XrrNet():IsListening() end
 _G.XrrIsHost      = function()
     if not (XrrIsHosted() or XrrIsConnected()) then return true end
-    return net():IsHost()
+    return XrrNet():IsHost()
 end
 _G.XrrIsClient    = function() return not XrrIsHost() end
 
 -- Plain-global mirrors of the session state for per-frame / per-NPC-think
 -- wrappers, which must not pay a luabind crossing to find out there is no
--- session. C++ rewrites them on every transition
--- (XrrNetManager::push_lua_session_flags); this seeds them when the VM loads.
+-- session. C++ rewrites them whenever they change
+-- (XrrNetManager::sync_lua_session_flags); this seeds them when the VM loads.
 do
     local n = XrrNet()
     _G.XrrHosting       = n and n:IsListening() or false

@@ -463,6 +463,10 @@ void XrrNetManager::on_level_objects_removed()
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     m_dummies.clear();
+    // Forced: a save load rebuilds the script VM after this, and the proxies
+    // re-register during the load — the compare in update() would then see the
+    // old count again and leave the new VM on xrr_core's seed.
+    sync_lua_session_flags(true);
     // Zone states cached against ids of the world that just died — cleared here
     // rather than in clear_level_sync_state so quit-to-menu and save-load are
     // covered too.

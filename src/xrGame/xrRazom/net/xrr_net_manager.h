@@ -321,6 +321,8 @@ private:
     // Enforces one update() per Device.dwFrame: every CActor-derived object's
     // UpdateCL (host actor + each peer avatar) calls xrr_tick.
     u32                 m_last_update_frame{ 0 };
+    // Last values written by sync_lua_session_flags.
+    struct { bool active{ false }; bool hosting{ false }; u32 peers{ 0 }; } m_lua_flags;
 
     // See queue_join_notice.
     struct PendingJoinNotice
@@ -446,11 +448,14 @@ private:
     // opened it. Called only once the link is up: a failed connect must arm
     // none of it, because no end_session will come to undo it.
     void enter_session(bool as_host, pcstr presence_status);
-    // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount, rewritten on every
-    // session or dummy-count transition. Per-frame script wrappers gate on them:
-    // an XrrNet()/XrrPlayers() call mints a luabind userdata each time, so the
-    // XrrIs* predicates are GC garbage on a hot path (docs/plans/perf/86).
-    void push_lua_session_flags();
+    // Lua globals XrrSessionActive / XrrHosting / XrrPeerCount: a plain global
+    // read is what a per-NPC-think script gate can afford (docs/plans/perf/86).
+    // Written when the values differ from the last write, so the per-frame call
+    // in update() is a compare — the net under every in-frame transition
+    // (dummy register/release) — and the forced calls cover the menu, where
+    // update() does not run, and the points where the VM is rebuilt under the
+    // cached values (level teardown, set_game_loaded).
+    void sync_lua_session_flags(bool force = false);
 
     // end_session()'s steps, in teardown order. The order is load-bearing across
     // them — the reports and the peer notify both read m_is_host, which
