@@ -112,7 +112,6 @@ struct PendingMirrorSetup {
     u16       client_id{ 0 };
     u8        weap_slot{ 0 };
     xr_string weap_sec;
-    xr_string visual;
     u8        body_state{ 1 };     // eBodyStateStand — see PendingMirrorSpawn
     u8        mental_state{ 1 };   // eMentalStateFree
     u8        movement_type{ 2 };  // eMovementTypeStand

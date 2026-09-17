@@ -290,7 +290,6 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
     setup.client_id     = cid;
     setup.weap_slot     = entry.weap_slot;
     setup.weap_sec      = entry.weap_sec;
-    setup.visual        = entry.visual;
     setup.body_state    = entry.body_state;
     setup.mental_state  = entry.mental_state;
     setup.movement_type = entry.movement_type;
