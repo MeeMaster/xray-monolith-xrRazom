@@ -9,6 +9,7 @@
 #include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
+#include "xrr_artifact_sync.h"   // xrr_write_artifact_path_entry
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
 #include "xrr_zone_state_sync.h"
@@ -740,27 +741,7 @@ void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
     for (u16 i = 0; i < count; ++i)
     {
         c.next_entry();
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const char* path = lua_tostring(L, -1);
-        c.w.w_str(path ? path : "");                          // path_name
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
-        lua_pop(L, 1);
+        xrr_write_artifact_path_entry(L, idx, c.w);
     }
 
     lua_pop(L, 1);  // result table

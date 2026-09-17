@@ -434,30 +434,26 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         const u16 count = rd.r_u16();
         for (u16 i = 0; i < count; ++i)
         {
-            const u32  host_id = rd.r_u32();
-            XrrStrView path    = rd.r_str();
-            const u16  wp_idx  = rd.r_u16();
-            const float fxz    = rd.r_f32();
-            const float fy     = rd.r_f32();
-            if (!rd.good()) break;   // truncated packet — don't replay zeroed entries
+            XrrArtifactPathWire e;
+            if (!e.read(rd)) break;   // truncated packet — don't replay zeroed entries
 
             // continue, not break: unmatched entries must still be consumed to
             // keep the rest of the bulk read aligned.
-            if (host_id > 0xFFFF) continue;
-            const u16 local_id = static_cast<u16>(host_id);
+            if (e.host_id > 0xFFFF) continue;
+            const u16 local_id = static_cast<u16>(e.host_id);
             if (!g_pGameLevel || !Level().Objects.net_Find(local_id)) continue;
 
             char path_buf[256];
-            xrr_copy_strview(path_buf, path);
+            xrr_copy_strview(path_buf, e.path);
 
             lua_getglobal(L, "OnArtifactPath");
             if (lua_isfunction(L, -1))
             {
                 lua_pushnumber(L, local_id);
                 lua_pushstring(L, path_buf);
-                lua_pushnumber(L, wp_idx);
-                lua_pushnumber(L, fxz);
-                lua_pushnumber(L, fy);
+                lua_pushnumber(L, e.waypoint);
+                lua_pushnumber(L, e.force_xz);
+                lua_pushnumber(L, e.force_y);
                 xrr_lua_pcall(L, 5, 0, "OnArtifactPath");
             }
             else

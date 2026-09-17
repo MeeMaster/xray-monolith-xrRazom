@@ -6,6 +6,7 @@
 #include "../core/xrr_lua_call.h"   // xrr_lua_collect_table (artifact-path collector)
 #include "../core/xrr_engine_bridge.h"
 #include "xrr_pda_sync.h"
+#include "xrr_artifact_sync.h"    // xrr_write_artifact_path_entry
 #include "xrr_container_sync.h"
 #include "xrr_item_facts_host.h"  // xrr_on_world_item_online
 #include "xrr_mirror_map.h"       // adopt probe + released-id diag
@@ -155,28 +156,7 @@ void xrr_alife_send_artifact_paths(XrrNetManager* mgr)
     w.w_u16(count);
 
     for (u16 i = 0; i < count; ++i)
-    {
-        lua_rawgeti(L, -1, idx++);
-        w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const char* path = lua_tostring(L, -1);
-        w.w_str(path ? path : "");
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        w.w_f32(static_cast<float>(lua_tonumber(L, -1)));
-        lua_pop(L, 1);
-    }
+        xrr_write_artifact_path_entry(L, idx, w);
 
     lua_pop(L, 1);  // result table
 
