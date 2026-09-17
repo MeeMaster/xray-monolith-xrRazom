@@ -430,25 +430,26 @@ void MirrorRegistry::drain_pending_mirror_setups()
             {
                 using namespace MonsterSpace;
 
-                // Decode body state from flags
-                EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+                // All three come from their own field, holding the raw enum value
+                // xrr_fill_creature_record read off the host. Pose used to be
+                // decoded out of the flags byte instead — but that byte's layout
+                // is per entity kind (creature senders put STRAPPED/FIRING or the
+                // monster bits there, the host-actor record puts the PLAYER_STATE
+                // layout), and its CROUCH / MENTAL bits belong to the per-tick
+                // AI_FLAGS stream, which is a different byte. No spawn sender ever
+                // set them, so every mirror came up Stand + Free.
+                EBodyState body = (entry.body_state == u8(eBodyStateCrouch))
+                                ? eBodyStateCrouch : eBodyStateStand;
 
-                // entry.movement_type is the raw EMovementType enum value the host
-                // wrote in derive_stalker_initial_state (xrr_peer_proxy.cpp):
                 // Walk=0, Run=1, Stand=2 — NOT a vtier; do not remap.
                 EMovementType mtype = static_cast<EMovementType>(entry.movement_type);
                 if (mtype != eMovementTypeWalk && mtype != eMovementTypeRun
                     && mtype != eMovementTypeStand)
                     mtype = eMovementTypeStand;
 
-                // Decode mental state from flags bits
-                u8 mental_bits = entry.flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
-                EMentalState mental;
-                if (mental_bits == FLAG_MENTAL_LO)
-                    mental = eMentalStateDanger;
-                else if (mental_bits == FLAG_MENTAL_HI)
-                    mental = eMentalStatePanic;
-                else
+                EMentalState mental = static_cast<EMentalState>(entry.mental_state);
+                if (mental != eMentalStateDanger && mental != eMentalStateFree
+                    && mental != eMentalStatePanic)
                     mental = eMentalStateFree;
 
                 // Apply initial body/movement/mental state. Body and mental

@@ -80,9 +80,13 @@ struct PendingMirrorSpawn {
     u8        weap_slot{ 0 };
     xr_string visual;
     xr_string char_name;
-    u8        body_state{ 0 };
-    u8        mental_state{ 0 };
-    u8        movement_type{ 0 };
+    // Raw MonsterSpace enum values, read as-is by the spawn apply. Defaulted to
+    // the neutral pose rather than to zero, because zero is eBodyStateCrouch /
+    // eMentalStateDanger / eMovementTypeWalk — a record that simply omits them
+    // would otherwise mint a crouching, alarmed, walking mirror.
+    u8        body_state{ 1 };     // eBodyStateStand
+    u8        mental_state{ 1 };   // eMentalStateFree
+    u8        movement_type{ 2 };  // eMovementTypeStand
     u8        flags{ 0 };
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };
@@ -109,9 +113,9 @@ struct PendingMirrorSetup {
     u8        weap_slot{ 0 };
     xr_string weap_sec;
     xr_string visual;
-    u8        body_state{ 0 };
-    u8        mental_state{ 0 };
-    u8        movement_type{ 0 };
+    u8        body_state{ 1 };     // eBodyStateStand — see PendingMirrorSpawn
+    u8        mental_state{ 1 };   // eMentalStateFree
+    u8        movement_type{ 2 };  // eMovementTypeStand
     u8        flags{ 0 };
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };

@@ -10,6 +10,24 @@ class XrrNetManager;
 // ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK writer so mirrors spawn facing the host's heading.
 float xrr_spawn_body_yaw(class CObject* o);
 
+// planner_state doubles as an entity-kind marker. 255 is u8(-1), which the spawn
+// apply reads as "no planner override"; 254 says the record is a player avatar.
+constexpr u8 XRR_PLANNER_PLAYER_DUMMY = 254;
+constexpr u8 XRR_PLANNER_NPC          = 255;
+
+// The one filler for a creature's spawn record. Both senders go through it —
+// ALIFE_ONLINE_BULK at join and ALIFE_ENTITY_ONLINE at runtime — so a mirror
+// minted mid-session matches one minted from the join snapshot. Filling this
+// twice by hand is how the runtime path came to ship a default planner_state.
+//
+// pose_observable is false at the net_Spawn seam, which is the one thing the two
+// senders genuinely do not share: nothing there has run yet, so body/mental/
+// movement would be read out of a just-constructed movement manager. Say so
+// rather than sampling it — see derive_stalker_initial_state.
+void xrr_fill_creature_record(struct PendingMirrorSpawn& e, class CObject* o,
+                              class CCustomMonster* mon, u16 host_id, pcstr section,
+                              bool pose_observable);
+
 // ALIFE_ONLINE_BULK accumulator. Send-side: begin(target_netid), add_entity(...) per
 // online entity, flush() for the final chunk — mid-flushes fire at CHUNK_ENTITIES,
 // which the GNS unreliable MTU ceiling bounds. Recv-side: stores the host's snetid

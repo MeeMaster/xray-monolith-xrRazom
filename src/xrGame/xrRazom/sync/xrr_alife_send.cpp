@@ -31,11 +31,7 @@
 #include "InventoryOwner.h"
 #include "InventoryBox.h"
 #include "GameObject.h"
-#include "ai/monsters/basemonster/base_monster.h"
-#include "ai/monsters/control_animation_base.h"
-#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/crow/ai_crow.h"
-#include "../ai/xrr_ai_flags.h"
 #include <algorithm>
 #include <cstring>
 
@@ -359,7 +355,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                     e.body_state    = 1;
                     e.mental_state  = 1;
                     e.movement_type = 2;
-                    e.planner_state = 254;   // player-dummy marker (PLANNER_PLAYER_DUMMY)
+                    e.planner_state = XRR_PLANNER_PLAYER_DUMMY;
                     e.owner_netid   = owner_netid;
                     send_entity_online(mgr, e);
                 }
@@ -418,68 +414,11 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     // the death, offline and release edges.
     mgr->ai_broadcast().add_alive_npc(static_cast<u32>(host_id));
 
-    const Fvector& pos = mon->Position();
-    u32 lvid = mon->ai_location().level_vertex_id();
-    u16 gvid = mon->ai_location().game_vertex_id();
-
-    pcstr section_name = obj->cNameSect().c_str();
-
-    pcstr   weapon_sec  = "";
-    u8      active_slot = 0;
-    pcstr   visual_name = "";
-    pcstr   char_name   = "";
-    pcstr   community   = "";
-
-    u8 flags = 0;
-
-    if (CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj))
-    {
-        if (PIItem item = stalker->inventory().ActiveItem())
-            weapon_sec = item->object().cNameSect().c_str();
-        active_slot = static_cast<u8>(stalker->inventory().GetActiveSlot());
-        visual_name = obj->cNameVisual().c_str();
-        // LIVE community, not the section profile — a story faction swap
-        // (agent-rescue join) must survive into the mirror.
-        community   = *stalker->CharacterInfo().Community().id();
-
-        if (const CALifeSimulator* alife = ai().get_alife())
-        {
-            CSE_Abstract* se = alife->objects().object(host_id, true);
-            // Raw name key (string ID / "first:lname" pair), NOT the translated
-            // m_character_name — the mirror-spawn apply TranslateName()s it, so
-            // each peer resolves the name in its own locale.
-            if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                char_name = trader->m_character_name_str.c_str();
-        }
-    }
-    else if (auto* bm = smart_cast<CBaseMonster*>(obj))
-    {
-        if (bm->anim().is_attacking())
-            flags |= FLAG_MONSTER_MELEE;
-        if (auto* bs = smart_cast<CAI_Bloodsucker*>(bm))
-        {
-            auto vis = bs->get_visibility_state();
-            if (vis == CAI_Bloodsucker::partial_visibility)
-                flags |= FLAG_MONSTER_VIS_PARTIAL;
-            else if (vis == CAI_Bloodsucker::no_visibility)
-                flags |= FLAG_MONSTER_VIS_NONE;
-        }
-    }
-
     PendingMirrorSpawn e;
-    e.host_id   = host_id;
-    e.section   = xrr_wire_str(section_name);
-    e.pos       = pos;
-    e.yaw       = xrr_spawn_body_yaw(mon);
-    e.gvid      = gvid;
-    e.lvid      = lvid;
-    e.alive     = mon->g_Alive() ? 1 : 0;
-    e.weap_sec  = xrr_wire_str(weapon_sec);
-    e.weap_slot = active_slot;
-    e.visual    = xrr_wire_str(visual_name);
-    e.char_name = xrr_wire_str(char_name);
-    e.flags     = flags;
-    e.community = xrr_wire_str(community);
+    // Inside CGameObject::net_Spawn — the derived classes' own spawn work and the
+    // script binder both run after this, so there is no pose to read yet.
+    xrr_fill_creature_record(e, obj, mon, host_id, obj->cNameSect().c_str(),
+                             /*pose_observable=*/false);
     send_entity_online(mgr, e);
 
     // Runtime mirrors got no inventory while alive: EmitJoinSync phase 2 covers

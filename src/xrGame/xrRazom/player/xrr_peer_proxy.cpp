@@ -6,29 +6,24 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_id_space.h"      // host_mint_possession_id (W5 s3)
-#include "../ai/xrr_ai_flags.h"
 #include "../player/xrr_player_sync.h"  // xrr_player_sync_send_full
+#include "../sync/xrr_online_bulk.h"    // xrr_fill_creature_record + the planner markers
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_container_sync.h"  // xrr_send_container_snapshot (join kind=Npc)
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
-#include "stalker_movement_manager_smart_cover.h"
 #include "ai_object_location.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "Inventory.h"
-#include "Weapon.h"
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
-#include "ai/monsters/basemonster/base_monster.h"
 #include "../sync/xrr_relation_sync.h"  // xrr_snapshot/restore_proxy_relations
 #include "../sync/xrr_disguise_sync.h"  // disguise mirror / restore at proxy spawn
 #include "../sync/xrr_peer_report.h"    // progress / stats / condition / var restores
-#include "ai/monsters/control_animation_base.h"
-#include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/crow/ai_crow.h"
 #include "xrServer.h"
 #include "xrServer_Objects_Abstract.h"
@@ -93,9 +88,6 @@ void xrr_proxy_drop_host_actor_wire_id(const char* reason)
 
 namespace {
 
-constexpr u8    PLANNER_PLAYER_DUMMY  = 254;  // marker so peer treats this as player avatar
-constexpr u8    PLANNER_NPC           = 255;  // generic NPC (real planner state filled by AI broadcast)
-
 // CActor-derived avatar section — the only peer-avatar spawn path.
 constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 
@@ -104,38 +96,6 @@ constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 pcstr proxy_section_for_faction(pcstr /*faction*/)
 {
     return AVATAR_SECTION;
-}
-
-// Stalker initial AI state for ALIFE_ONLINE_BULK. State stream corrects within ~33ms,
-// so accuracy here only matters for the first frame of pose rendering on the peer.
-void derive_stalker_initial_state(CAI_Stalker* s, u8& body, u8& mental, u8& movement, u8& flags)
-{
-    body     = static_cast<u8>(s->movement().body_state());
-    mental   = static_cast<u8>(s->movement().mental_state());
-    movement = static_cast<u8>(s->movement().movement_type());
-
-    flags = 0;
-    if (auto* w = smart_cast<CWeapon*>(s->inventory().ActiveItem()))
-    {
-        if (w->strapped_mode()) flags |= FLAG_STRAPPED;
-        if (w->IsWorking())     flags |= FLAG_FIRING;
-    }
-}
-
-static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
-{
-    flags = 0;
-    if (m->anim().is_attacking())
-        flags |= FLAG_MONSTER_MELEE;
-
-    if (auto* bs = smart_cast<CAI_Bloodsucker*>(m))
-    {
-        auto vis = bs->get_visibility_state();
-        if (vis == CAI_Bloodsucker::partial_visibility)
-            flags |= FLAG_MONSTER_VIS_PARTIAL;
-        else if (vis == CAI_Bloodsucker::no_visibility)
-            flags |= FLAG_MONSTER_VIS_NONE;
-    }
 }
 
 // True when the owner holds at least one live item — the join inventory sweep
@@ -248,7 +208,7 @@ static bool bulk_add_peer_avatar(XrrNetManager* mgr, CObject* o, u16 host_id, pc
     e.body_state    = 1;
     e.mental_state  = 1;
     e.movement_type = 2;
-    e.planner_state = PLANNER_PLAYER_DUMMY;
+    e.planner_state = XRR_PLANNER_PLAYER_DUMMY;
     e.owner_netid   = owner_netid;
     mgr->online_bulk().add_entity(e);
 
@@ -270,81 +230,20 @@ static void bulk_add_crow(XrrNetManager* mgr, CAI_Crow* crow)
     e.pos     = crow->Position();
     e.yaw     = xrr_spawn_body_yaw(crow);
     e.alive   = crow->g_Alive() ? 1 : 0;
-    if (CActor* a = smart_cast<CActor*>(Level().CurrentEntity()))
-    {
-        e.lvid = a->ai_location().level_vertex_id();
-        e.gvid = a->ai_location().game_vertex_id();
-    }
+    // The crow's own location, matching the runtime sender: this used to take the
+    // host actor's vertices, which file the mirror under a node that has nothing
+    // to do with where the bird is — and under vertex 0 when the current entity
+    // was not an actor at all.
+    e.gvid    = crow->ai_location().game_vertex_id();
+    e.lvid    = crow->ai_location().level_vertex_id();
     mgr->online_bulk().add_entity(e);
 }
 
 static void bulk_add_creature(XrrNetManager* mgr, CObject* o, CCustomMonster* mon,
                               u16 host_id, pcstr section)
 {
-    const Fvector& pos     = mon->Position();
-    const u32      lvid    = mon->ai_location().level_vertex_id();
-    const u16      gvid    = mon->ai_location().game_vertex_id();
-    const u8       alive   = mon->g_Alive() ? 1 : 0;
-
-    pcstr weapon_sec  = "";
-    u8    active_slot = 0;
-    pcstr visual_name = "";
-    pcstr char_name   = "";
-    pcstr community   = "";
-    u8    body_state = 0, mental_state = 0, movement_type = 0, flags = 0;
-    u8    planner_state  = PLANNER_NPC;
-    u8    invulnerable   = mon->invulnerable() ? 1 : 0;
-
-    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(o))
-    {
-        // Snapshot the host's *actual* drawn weapon: ActiveItem() is null when
-        // stowed (scripted idle/sit/talk), so the mirror must be weaponless too.
-        // A strapped rifle is still the active item and carries normally. The
-        // spawn-race null is covered by ALIFE_NPC_WEAPON_CHANGE's deferral (MirrorRegistry).
-        if (PIItem item = st->inventory().ActiveItem())
-            weapon_sec = item->object().cNameSect().c_str();
-        active_slot = static_cast<u8>(st->inventory().GetActiveSlot());
-        visual_name = o->cNameVisual().c_str();
-        // LIVE community, not the section profile — a story faction swap
-        // (agent-rescue join) must survive into the joiner's mirror.
-        community   = *st->CharacterInfo().Community().id();
-
-        if (const CALifeSimulator* alife = ai().get_alife())
-        {
-            CSE_Abstract* se = alife->objects().object(host_id, true);
-            // Raw name key (string ID / "first:lname" pair), NOT the translated
-            // m_character_name — the mirror-spawn apply TranslateName()s it, so
-            // each peer resolves the name in its own locale.
-            if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
-                char_name = trader->m_character_name_str.c_str();
-        }
-
-        derive_stalker_initial_state(st, body_state, mental_state, movement_type, flags);
-    }
-    else if (auto* bm = smart_cast<CBaseMonster*>(o))
-    {
-        derive_monster_initial_flags(bm, flags);
-    }
-
     PendingMirrorSpawn e;
-    e.host_id       = host_id;
-    e.section       = xrr_wire_str(section);
-    e.pos           = pos;
-    e.yaw           = xrr_spawn_body_yaw(mon);
-    e.gvid          = gvid;
-    e.lvid          = lvid;
-    e.alive         = alive;
-    e.weap_sec      = xrr_wire_str(weapon_sec);
-    e.weap_slot     = active_slot;
-    e.visual        = xrr_wire_str(visual_name);
-    e.char_name     = xrr_wire_str(char_name);
-    e.body_state    = body_state;
-    e.mental_state  = mental_state;
-    e.movement_type = movement_type;
-    e.flags         = flags;
-    e.planner_state = planner_state;
-    e.invulnerable  = invulnerable;
-    e.community     = xrr_wire_str(community);
+    xrr_fill_creature_record(e, o, mon, host_id, section, /*pose_observable=*/true);
     mgr->online_bulk().add_entity(e);
 }
 
@@ -401,7 +300,7 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
     e.mental_state  = 1;
     e.movement_type = 2;
     e.flags         = host_flags;
-    e.planner_state = PLANNER_PLAYER_DUMMY;
+    e.planner_state = XRR_PLANNER_PLAYER_DUMMY;
     e.owner_netid   = mgr->get_my_snetid();
     mgr->online_bulk().add_entity(e);
 
