@@ -233,18 +233,24 @@ static bool bulk_add_peer_avatar(XrrNetManager* mgr, CObject* o, u16 host_id, pc
             char_name = trader->m_character_name_str.c_str();
     }
 
-    const Fvector& pos  = go->Position();
-    const u32      lvid = go->ai_location().level_vertex_id();
-    const u16      gvid = go->ai_location().game_vertex_id();
-
-    mgr->online_bulk().add_entity(host_id, section,
-                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(go),
-                                  gvid, lvid, /*alive=*/1,
-                                  weapon_sec, active_slot,
-                                  visual_name, char_name,
-                                  /*body*/1, /*mental*/1, /*movement*/2,
-                                  /*flags*/0, PLANNER_PLAYER_DUMMY,
-                                  /*invulnerable*/0, owner_netid);
+    PendingMirrorSpawn e;
+    e.host_id       = host_id;
+    e.section       = xrr_wire_str(section);
+    e.pos           = go->Position();
+    e.yaw           = xrr_spawn_body_yaw(go);
+    e.gvid          = go->ai_location().game_vertex_id();
+    e.lvid          = go->ai_location().level_vertex_id();
+    e.alive         = 1;
+    e.weap_sec      = xrr_wire_str(weapon_sec);
+    e.weap_slot     = active_slot;
+    e.visual        = xrr_wire_str(visual_name);
+    e.char_name     = xrr_wire_str(char_name);
+    e.body_state    = 1;
+    e.mental_state  = 1;
+    e.movement_type = 2;
+    e.planner_state = PLANNER_PLAYER_DUMMY;
+    e.owner_netid   = owner_netid;
+    mgr->online_bulk().add_entity(e);
 
     // Seed this player's community (faction colour) to the joiner: the
     // avatar spawns from the neutral xrr_avatar section and the change-
@@ -258,19 +264,18 @@ static bool bulk_add_peer_avatar(XrrNetManager* mgr, CObject* o, u16 host_id, pc
 
 static void bulk_add_crow(XrrNetManager* mgr, CAI_Crow* crow)
 {
-    const Fvector& pos = crow->Position();
-    const u8 alive = crow->g_Alive() ? 1 : 0;
-    u32 lvid = 0;
-    u16 gvid = 0;
+    PendingMirrorSpawn e;
+    e.host_id = crow->ID();
+    e.section = xrr_wire_str(crow->cNameSect().c_str());
+    e.pos     = crow->Position();
+    e.yaw     = xrr_spawn_body_yaw(crow);
+    e.alive   = crow->g_Alive() ? 1 : 0;
     if (CActor* a = smart_cast<CActor*>(Level().CurrentEntity()))
     {
-        lvid = a->ai_location().level_vertex_id();
-        gvid = a->ai_location().game_vertex_id();
+        e.lvid = a->ai_location().level_vertex_id();
+        e.gvid = a->ai_location().game_vertex_id();
     }
-    mgr->online_bulk().add_entity(crow->ID(), crow->cNameSect().c_str(),
-                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(crow),
-                                  gvid, lvid, alive,
-                                  "", 0, "", "", 0, 0, 0, 0, 0);
+    mgr->online_bulk().add_entity(e);
 }
 
 static void bulk_add_creature(XrrNetManager* mgr, CObject* o, CCustomMonster* mon,
@@ -321,13 +326,26 @@ static void bulk_add_creature(XrrNetManager* mgr, CObject* o, CCustomMonster* mo
         derive_monster_initial_flags(bm, flags);
     }
 
-    mgr->online_bulk().add_entity(host_id, section,
-                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
-                                  gvid, lvid, alive,
-                                  weapon_sec, active_slot,
-                                  visual_name, char_name,
-                                  body_state, mental_state, movement_type, flags, planner_state,
-                                  invulnerable, /*owner_netid*/0, community);
+    PendingMirrorSpawn e;
+    e.host_id       = host_id;
+    e.section       = xrr_wire_str(section);
+    e.pos           = pos;
+    e.yaw           = xrr_spawn_body_yaw(mon);
+    e.gvid          = gvid;
+    e.lvid          = lvid;
+    e.alive         = alive;
+    e.weap_sec      = xrr_wire_str(weapon_sec);
+    e.weap_slot     = active_slot;
+    e.visual        = xrr_wire_str(visual_name);
+    e.char_name     = xrr_wire_str(char_name);
+    e.body_state    = body_state;
+    e.mental_state  = mental_state;
+    e.movement_type = movement_type;
+    e.flags         = flags;
+    e.planner_state = planner_state;
+    e.invulnerable  = invulnerable;
+    e.community     = xrr_wire_str(community);
+    mgr->online_bulk().add_entity(e);
 }
 
 static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
@@ -367,14 +385,25 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
     // back to the real id if the mint could not run.
     const u16 minted  = host_actor_wire_id(mgr);
     const u16 wire_id = minted ? minted : a->ID();
-    mgr->online_bulk().add_entity(wire_id, proxy_section_for_faction(host_faction),
-                                  pos.x, pos.y, pos.z, xrr_spawn_body_yaw(a),
-                                  gvid, lvid, /*alive=*/1,
-                                  weapon_sec.c_str(), active_slot,
-                                  visual_name, char_name,
-                                  /*body*/1, /*mental*/1, /*movement*/2,
-                                  host_flags, PLANNER_PLAYER_DUMMY,
-                                  /*invulnerable*/0, /*owner_netid*/mgr->get_my_snetid());
+    PendingMirrorSpawn e;
+    e.host_id       = wire_id;
+    e.section       = xrr_wire_str(proxy_section_for_faction(host_faction));
+    e.pos           = pos;
+    e.yaw           = xrr_spawn_body_yaw(a);
+    e.gvid          = gvid;
+    e.lvid          = lvid;
+    e.alive         = 1;
+    e.weap_sec      = weapon_sec;          // already an xr_string
+    e.weap_slot     = active_slot;
+    e.visual        = xrr_wire_str(visual_name);
+    e.char_name     = xrr_wire_str(char_name);
+    e.body_state    = 1;
+    e.mental_state  = 1;
+    e.movement_type = 2;
+    e.flags         = host_flags;
+    e.planner_state = PLANNER_PLAYER_DUMMY;
+    e.owner_netid   = mgr->get_my_snetid();
+    mgr->online_bulk().add_entity(e);
 
     // Seed the host's own community to the joiner (same rationale as the
     // per-dummy seed above — the host_own_disguise_poll broadcast only

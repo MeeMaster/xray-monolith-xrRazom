@@ -152,8 +152,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // plus a loud line naming the occupant.
             const u16 adopt = xrr_adopt_host_id(entry.host_id, entry.section.c_str());
 
-            Fvector pos{ entry.x, entry.y, entry.z };
-            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
+            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), entry.pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
             if (!se)
             {
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
@@ -345,8 +344,7 @@ void MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     // teleport_object owns the move: add_offline files the object into the graph
     // registry under m_tGraphID, so a bare field write leaves it in the old bucket.
     // It overwrites o_Position/m_tNodeID, hence the wire values go through it.
-    Fvector pos{ entry.x, entry.y, entry.z };
-    a->teleport_object(cid, entry.gvid, entry.lvid, pos);
+    a->teleport_object(cid, entry.gvid, entry.lvid, entry.pos);
 
     a->switch_online(dyn);
     ++xrr_stats().mir_reon;

@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/xrr_buf.h"
+#include "../mirror/xrr_mirror_registry.h"   // PendingMirrorSpawn — the entry's wire form
 
 class XrrNetManager;
 
@@ -20,13 +21,7 @@ public:
 
     // Send-side
     void begin(u64 target_netid);
-    void add_entity(u32 host_id, pcstr section,
-                    float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
-                    pcstr weapon_section, u8 active_slot,
-                    pcstr visual_name, pcstr character_name,
-                    u8 body_state, u8 mental_state, u8 movement_type,
-                    u8 flags, u8 planner_state, u8 invulnerable = 0,
-                    u64 owner_netid = 0, pcstr community = "");
+    void add_entity(const PendingMirrorSpawn& e);
     void flush();
 
     // Recv-side

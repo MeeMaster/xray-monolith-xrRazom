@@ -48,40 +48,12 @@ extern bool g_xrr_trace_prop_sync;
 // gate when these fire. Bulk-accumulator state and methods live in
 // sync/xrr_online_bulk.{h,cpp}.
 
-static void send_entity_online(XrrNetManager* mgr, u32 host_id, pcstr section,
-                               float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
-                               pcstr weapon_section, u8 active_slot,
-                               pcstr visual_name, pcstr character_name,
-                               u8 body_state, u8 mental_state, u8 movement_type,
-                               u8 flags, u8 planner_state, u8 invulnerable = 0,
-                               u64 owner_netid = 0, pcstr community = "")
+// Single-entity twin of OnlineBulkAccumulator::add_entity — same record, one
+// message instead of a bulk entry.
+static void send_entity_online(XrrNetManager* mgr, const PendingMirrorSpawn& e)
 {
     XrrWriter w;
-    w.w_u32(host_id);
-    w.w_str(section);
-    w.w_f32(x); w.w_f32(y); w.w_f32(z);
-    w.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
-    w.w_u16(gvid);
-    w.w_u32(lvid);
-    w.w_u8(alive);
-    w.w_str(weapon_section);
-    w.w_u8(active_slot);
-    w.w_str(visual_name);
-    w.w_str(character_name);
-    // Initial AI state
-    w.w_u8(body_state);
-    w.w_u8(mental_state);
-    w.w_u8(movement_type);
-    w.w_u8(flags);
-    w.w_u8(planner_state);
-    w.w_u8(invulnerable);
-    // Owner netid — non-zero only for player-dummy entries (planner_state == 254).
-    w.w_u64(owner_netid);
-    // Live community for stalker NPCs ("" elsewhere) — see OnlineBulkAccumulator.
-    w.w_str(community);
-    // Current capability flags (talkable / trader); flips after this ride
-    // NPC_FLAGS edges.
-    w.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
+    e.write(w);
     mgr->send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
 
@@ -135,7 +107,7 @@ static void send_npc_died(XrrNetManager* mgr, CGameObject* victim, u16 killer_id
         XrrWriter w;
         w.w_u32(victim->ID());
         w.w_u16(kid);
-        w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
+        w.w_vec3(pos);
         w.w_u32(victim->ai_location().level_vertex_id());
         w.w_u16(victim->ai_location().game_vertex_id());
         return w.buf;
@@ -372,18 +344,24 @@ void xrr_on_object_net_spawn(CGameObject* obj)
                         if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(se))
                             char_name = trader->m_character_name_str.c_str();
                     }
-                    const Fvector& pos = obj->Position();
-                    send_entity_online(mgr,
-                        dummy_id, obj->cNameSect().c_str(),
-                        pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
-                        obj->ai_location().game_vertex_id(),
-                        obj->ai_location().level_vertex_id(),
-                        /*alive=*/1,
-                        weapon_sec, active_slot,
-                        visual_name, char_name,
-                        /*body*/1, /*mental*/1, /*movement*/2,
-                        /*flags*/0, /*planner_state*/254,
-                        /*invulnerable*/0, owner_netid);
+                    PendingMirrorSpawn e;
+                    e.host_id       = dummy_id;
+                    e.section       = xrr_wire_str(obj->cNameSect().c_str());
+                    e.pos           = obj->Position();
+                    e.yaw           = xrr_spawn_body_yaw(obj);
+                    e.gvid          = obj->ai_location().game_vertex_id();
+                    e.lvid          = obj->ai_location().level_vertex_id();
+                    e.alive         = 1;
+                    e.weap_sec      = xrr_wire_str(weapon_sec);
+                    e.weap_slot     = active_slot;
+                    e.visual        = xrr_wire_str(visual_name);
+                    e.char_name     = xrr_wire_str(char_name);
+                    e.body_state    = 1;
+                    e.mental_state  = 1;
+                    e.movement_type = 2;
+                    e.planner_state = 254;   // player-dummy marker (PLANNER_PLAYER_DUMMY)
+                    e.owner_netid   = owner_netid;
+                    send_entity_online(mgr, e);
                 }
             }
 
@@ -404,13 +382,15 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         // The crow's own location, like every other entity here — the host
         // actor's would file the mirror under a vertex that has nothing to do
         // with where the bird is.
-        const Fvector& pos = obj->Position();
-        const u32 lvid = crow->ai_location().level_vertex_id();
-        const u16 gvid = crow->ai_location().game_vertex_id();
-        send_entity_online(mgr, obj->ID(), obj->cNameSect().c_str(),
-                                     pos.x, pos.y, pos.z, xrr_spawn_body_yaw(obj),
-                                     gvid, lvid, u8(crow->g_Alive() ? 1 : 0),
-                                     "", 0, "", "", 0, 0, 0, 0, 0);
+        PendingMirrorSpawn e;
+        e.host_id = obj->ID();
+        e.section = xrr_wire_str(obj->cNameSect().c_str());
+        e.pos     = obj->Position();
+        e.yaw     = xrr_spawn_body_yaw(obj);
+        e.gvid    = crow->ai_location().game_vertex_id();
+        e.lvid    = crow->ai_location().level_vertex_id();
+        e.alive   = crow->g_Alive() ? 1 : 0;
+        send_entity_online(mgr, e);
         return;
     }
 
@@ -486,14 +466,21 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         }
     }
 
-    send_entity_online(mgr, host_id, section_name,
-                                 pos.x, pos.y, pos.z, xrr_spawn_body_yaw(mon),
-                                 gvid, lvid, u8(mon->g_Alive() ? 1 : 0),
-                                 weapon_sec, active_slot,
-                                 visual_name, char_name,
-                                 /*body_state*/0, /*mental_state*/0, /*movement_type*/0,
-                                 flags, /*planner_state*/0, /*invulnerable*/0,
-                                 /*owner_netid*/0, community);
+    PendingMirrorSpawn e;
+    e.host_id   = host_id;
+    e.section   = xrr_wire_str(section_name);
+    e.pos       = pos;
+    e.yaw       = xrr_spawn_body_yaw(mon);
+    e.gvid      = gvid;
+    e.lvid      = lvid;
+    e.alive     = mon->g_Alive() ? 1 : 0;
+    e.weap_sec  = xrr_wire_str(weapon_sec);
+    e.weap_slot = active_slot;
+    e.visual    = xrr_wire_str(visual_name);
+    e.char_name = xrr_wire_str(char_name);
+    e.flags     = flags;
+    e.community = xrr_wire_str(community);
+    send_entity_online(mgr, e);
 
     // Runtime mirrors got no inventory while alive: EmitJoinSync phase 2 covers
     // only NPCs online at join. Schedule the same kind=Npc full-list snapshot for

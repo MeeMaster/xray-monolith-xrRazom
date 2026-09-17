@@ -3,7 +3,6 @@
 #include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_pstor_serialize.h"  // pstor_patch_u16
-#include "xrr_npc_lock.h"         // xrr_npc_flags_get (NPC_FLAGS initial value)
 #include "../../xrEngine/xr_object.h"
 #include "CustomMonster.h"
 #include "movement_manager.h"
@@ -32,43 +31,9 @@ void OnlineBulkAccumulator::begin(u64 target_netid)
     m_count        = 0;
 }
 
-void OnlineBulkAccumulator::add_entity(u32 host_id, pcstr section,
-                                       float x, float y, float z, float yaw, u16 gvid, u32 lvid, u8 alive,
-                                       pcstr weapon_section, u8 active_slot,
-                                       pcstr visual_name, pcstr character_name,
-                                       u8 body_state, u8 mental_state, u8 movement_type,
-                                       u8 flags, u8 planner_state, u8 invulnerable,
-                                       u64 owner_netid, pcstr community)
+void OnlineBulkAccumulator::add_entity(const PendingMirrorSpawn& e)
 {
-    m_writer.w_u32(host_id);
-    m_writer.w_str(section);
-    m_writer.w_f32(x);
-    m_writer.w_f32(y);
-    m_writer.w_f32(z);
-    m_writer.w_f32(yaw);   // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
-    m_writer.w_u16(gvid);
-    m_writer.w_u32(lvid);
-    m_writer.w_u8(alive);
-    m_writer.w_str(weapon_section);
-    m_writer.w_u8(active_slot);
-    m_writer.w_str(visual_name);
-    m_writer.w_str(character_name);
-    // Initial AI state for spawn-time animation sync
-    m_writer.w_u8(body_state);
-    m_writer.w_u8(mental_state);
-    m_writer.w_u8(movement_type);
-    m_writer.w_u8(flags);
-    m_writer.w_u8(planner_state);
-    m_writer.w_u8(invulnerable);
-    // Owner netid — non-zero only for player-dummy entries (planner_state == 254).
-    // Used by drain_pending_mirror_spawns to register the dummy under the right peer.
-    m_writer.w_u64(owner_netid);
-    // Live community for stalker NPCs ("" elsewhere): the section profile goes
-    // stale the moment the host changes an NPC's faction (agent-rescue join).
-    m_writer.w_str(community);
-    // Current capability flags (talkable / trader); flips after this ride
-    // NPC_FLAGS edges.
-    m_writer.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
+    e.write(m_writer);
     ++m_count;
 
     // Mid-accumulation flush when chunk threshold reached
