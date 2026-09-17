@@ -3,6 +3,7 @@
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
 #include "xrr_news_i18n.h"
+#include "../core/xrr_section_placement.h"   // the stash entry's section+placement
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_mirror_map.h"   // xrr_adopt_host_id
@@ -469,10 +470,13 @@ void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
             c.next_entry();
             c.w.w_u32(host_id);
             c.w.w_str(sv.first.c_str());
-            c.w.w_str(meta.section.c_str());
-            c.w.w_vec3(meta.pos);
-            c.w.w_u32(meta.lvid);
-            c.w.w_u16(meta.gvid);
+            XrrSectionPlacement place;
+            place.section = XrrStrView{ meta.section.c_str(),
+                                        u16(meta.section.size()) };
+            place.pos  = meta.pos;
+            place.lvid = meta.lvid;
+            place.gvid = meta.gvid;
+            place.write(c.w);
             XrrNewsI18n::write_parts(c.w, meta.hint_parts);
         }
     }

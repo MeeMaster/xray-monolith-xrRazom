@@ -1,8 +1,9 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
-// xrr_buf.h is not self-contained — it needs xrCore.h already in the TU — so
-// this header inherits that requirement. Every includer is behind stdafx.h.
-#include "../core/xrr_buf.h"       // XrrStrView — the borrowed section below
+// xrr_section_placement.h pulls xrr_buf.h, which is not self-contained — it
+// needs xrCore.h already in the TU — so this header inherits that requirement.
+// Every includer is behind stdafx.h.
+#include "../core/xrr_section_placement.h"
 
 struct lua_State;
 
@@ -11,31 +12,14 @@ struct lua_State;
 // Each function reads current host game state and sends one packet to conn.
 namespace XrrJoinSync
 {
-    // The 6-field tail that TASK_UPDATE, TASK_ENEMY_SPOT and every JOIN_TASKS
-    // entry carry: where a peer may shadow-spawn an anchor for an off-level
-    // story target it cannot otherwise mirror (smart-terrain respawns are
-    // suppressed there). Empty section + zeros means "no shadow possible".
-    // This was one shared writer and three hand-written readers, each of which
-    // then pushed the same six values to Lua in the same order.
-    //
-    // section is BORROWED, never owned: the resolved CSE's name when sending,
-    // the message buffer when receiving. Both outlive the write/push that
-    // consumes it, and nothing keeps one of these past its handler.
-    struct TaskShadowMeta
-    {
-        XrrStrView section{ "", 0 };
-        Fvector    pos    { 0.f, 0.f, 0.f };
-        u32        lvid   { 0 };
-        u16        gvid   { 0 };
-
-        // Resolves the target's server entity. target_id 0, no alife, or an id
-        // with no CSE all yield the empty form rather than failing.
-        static TaskShadowMeta of_target(u32 target_id);
-
-        void write(XrrWriter& w) const;
-        bool read(XrrReader& rd);
-        void push(lua_State* L) const;   // the same six values, in wire order
-    };
+    // The shadow-spawn tail on TASK_UPDATE, TASK_ENEMY_SPOT and every JOIN_TASKS
+    // entry: where a peer may anchor an off-level story target it cannot mirror
+    // (smart-terrain respawns are suppressed there). The form itself is
+    // XrrSectionPlacement, shared with the stash spots; this is the one
+    // task-specific half — resolving a target id to one. target_id 0, no alife,
+    // or an id with no CSE all yield the empty placement rather than failing.
+    // Handing one to Lua is xrr_lua_push_section_placement (core/xrr_lua_call.h).
+    XrrSectionPlacement task_shadow_of(u32 target_id);
 
     // Dead-statics reconciliation — MUST run before every sweep whose adopts
     // need the freed ids (entities, containers, stash, world items/objects):

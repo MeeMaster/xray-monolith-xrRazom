@@ -1011,7 +1011,7 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
         u32        giver_id    = rd.r_u32();
         u16        stage       = rd.r_u16();
         u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
-        XrrJoinSync::TaskShadowMeta shadow;   // "" section = no shadow possible
+        XrrSectionPlacement shadow;   // "" section = no shadow possible
         shadow.read(rd);
         XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
         XrrStrView descr       = rd.r_str();
@@ -1019,7 +1019,7 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
         lua_pushnumber(L, giver_id);
         lua_pushnumber(L, stage);
         lua_pushnumber(L, target_id);
-        shadow.push(L);
+        xrr_lua_push_section_placement(L, shadow);
         lua_pushlstring(L, title.ptr, title.len);
         lua_pushlstring(L, descr.ptr, descr.len);
         xrr_lua_call_safe(L, "OnJoinTask", 12);
@@ -1061,18 +1061,16 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
     {
         u32        host_id = rd.r_u32();
         XrrStrView spot    = rd.r_str();
-        XrrStrView section = rd.r_str();
-        float      x       = rd.r_f32();
-        float      y       = rd.r_f32();
-        float      z       = rd.r_f32();
-        u32        lvid    = rd.r_u32();
-        u16        gvid    = rd.r_u16();
+        XrrSectionPlacement place;
+        place.read(rd);
         xr_vector<XrrNewsPart> hint_parts;
         if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot);
-        xrr_copy_strview(sec_buf,  section);
-        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint.c_str());
+        xrr_copy_strview(sec_buf,  place.section);
+        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf,
+                                         place.pos.x, place.pos.y, place.pos.z,
+                                         place.lvid, place.gvid, hint.c_str());
     }
 }
 

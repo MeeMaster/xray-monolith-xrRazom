@@ -4,6 +4,10 @@
 // Minimal little-endian binary writer/reader for xrRazom wire messages.
 // All message schemas are fixed — a general serializer adds no value here.
 
+// A borrowed slice of wire string: what r_str hands back, pointing into the
+// message buffer. Declared ahead of XrrWriter so the writer can take one.
+struct XrrStrView { const char* ptr; u16 len; };
+
 struct XrrWriter
 {
     xr_vector<u8> buf;
@@ -19,6 +23,21 @@ struct XrrWriter
         u16 len = s ? static_cast<u16>(strlen(s)) : 0;
         w_u16(len);
         const auto* b = reinterpret_cast<const u8*>(s);
+        buf.insert(buf.end(), b, b + len);
+    }
+    // Same bytes as w_str, for a slice that is not NUL-terminated — a view read
+    // off the wire, or a Lua string with its own length. This is what
+    // pstor_write_lua_str does; it predates the view type and lives in sync/,
+    // which is why core-side holders of a view had nothing to call.
+    //
+    // Guards the pointer for the same reason the pcstr overload does: these two
+    // share a name, so they must share a null contract, or the one that happens
+    // to be picked decides whether a NULL from an unset shared_str (see
+    // xrr_wire_str below) is absorbed or memcpy'd from address zero.
+    void w_str (const XrrStrView& s) {
+        const u16 len = s.ptr ? s.len : u16(0);
+        w_u16(len);
+        const auto* b = reinterpret_cast<const u8*>(s.ptr);
         buf.insert(buf.end(), b, b + len);
     }
     void w_raw (const void* data, u16 len) {
@@ -46,8 +65,6 @@ struct XrrWriter
         w_float_q8(q.z, -1.f, 1.f); w_float_q8(q.w, -1.f, 1.f);
     }
 };
-
-struct XrrStrView { const char* ptr; u16 len; };
 
 // Copy a wire string view into a fixed stack buffer, truncating to the buffer
 // capacity and always NUL-terminating. Replaces the hand-rolled

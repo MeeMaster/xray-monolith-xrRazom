@@ -1,7 +1,27 @@
 #pragma once
-// Include after pch_script.h — needs full Lua headers for lua_getglobal etc.
+// Include after pch_script.h — needs full Lua headers for lua_getglobal etc. —
+// and after xrCore, which xrr_section_placement.h's own chain requires.
 #include <cstdio>
 #include <cstdlib>
+#include "xrr_section_placement.h"
+
+// Push a section+placement's six values, in wire order. Four handlers hand this
+// exact run to Lua — the three task ones and the peer stash deploy — so the
+// order lives here rather than being spelled out at each.
+//
+// It lives beside the other push helpers rather than on the struct because the
+// struct is deliberately Lua-free and header-only; the alternative homes are a
+// third file or a .cpp for a six-line function. The cost is that this header
+// now pulls xrr_buf.h, which all but one of its includers already had.
+inline void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
+{
+    lua_pushlstring(L, m.section.ptr, m.section.len);
+    lua_pushnumber(L, m.pos.x);
+    lua_pushnumber(L, m.pos.y);
+    lua_pushnumber(L, m.pos.z);
+    lua_pushnumber(L, m.lvid);
+    lua_pushnumber(L, m.gvid);
+}
 
 // Push a u64 (e.g., Steam ID) to Lua as a decimal string.
 // lua_Number is double — its 53-bit mantissa truncates 64-bit Steam IDs (~57

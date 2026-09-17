@@ -249,7 +249,7 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 c.w.w_u32(giver_id);
                 c.w.w_u16(stage);
                 c.w.w_u32(anchor);
-                TaskShadowMeta::of_target(anchor).write(c.w);
+                task_shadow_of(anchor).write(c.w);
 
                 // Host-resolved task text — the peer's own title/descr functors
                 // read machine-local state and rebuild it wrong, or nil. Same
@@ -456,13 +456,14 @@ u32 resolve_task_marker_anchor(u32 target_id)
     return target_id;  // empty/invalid squad — keep legacy behaviour
 }
 
-// ── Task shadow meta wire form ──────────────────────────────────────────────
-// Defined here because the resolve needs the alife registry this module already
-// talks to; write / read / push sit together so they cannot drift.
+// ── Task shadow meta ────────────────────────────────────────────────────────
+// The wire form is XrrSectionPlacement (core), shared with the stash spot.
+// These are the task-specific halves: the resolve needs the alife registry this
+// module already talks to, and the push is the order all three task handlers use.
 
-TaskShadowMeta TaskShadowMeta::of_target(u32 target_id)
+XrrSectionPlacement task_shadow_of(u32 target_id)
 {
-    TaskShadowMeta m;
+    XrrSectionPlacement m;
     if (target_id == 0) return m;
 
     const CALifeSimulator* alife_sim = ai().get_alife();
@@ -481,32 +482,6 @@ TaskShadowMeta TaskShadowMeta::of_target(u32 target_id)
     return m;
 }
 
-void TaskShadowMeta::write(XrrWriter& w) const
-{
-    pstor_write_lua_str(w, section.ptr, section.len);
-    w.w_vec3(pos);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
-}
-
-bool TaskShadowMeta::read(XrrReader& rd)
-{
-    section = rd.r_str();
-    pos     = rd.r_vec3();
-    lvid    = rd.r_u32();
-    gvid    = rd.r_u16();
-    return rd.good();
-}
-
-void TaskShadowMeta::push(lua_State* L) const
-{
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, pos.x);
-    lua_pushnumber(L, pos.y);
-    lua_pushnumber(L, pos.z);
-    lua_pushnumber(L, lvid);
-    lua_pushnumber(L, gvid);
-}
 
 // ── Interactables (campfires, doors) ─────────────────────────────────────────
 
