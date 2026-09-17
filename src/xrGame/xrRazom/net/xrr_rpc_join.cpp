@@ -16,7 +16,6 @@
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"   // XRR_PEER_MDATA_BLOB_MAX (the WORLD_CREATE block)
-#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
@@ -574,25 +573,7 @@ static void handle_world_create(XrrReader& rd)
         for (u16 i = 0; i < item_count && rd.good(); ++i)
         {
             PeerInventoryItem it;
-            it.peer_item_id = rd.r_u32();   // v4: stable key (echoed back unchanged)
-            XrrStrView sec = rd.r_str();
-            it.section.assign(sec.ptr, sec.len);
-            it.count          = rd.r_u16();
-            it.condition      = rd.r_f32();
-            it.ammo_elapsed   = rd.r_u16();
-            it.ammo_type      = rd.r_u8();
-            it.gl_grenades    = rd.r_u8();   // underbarrel GL packed byte
-            it.addon_state    = rd.r_u8();
-            it.slot           = rd.r_u8();
-            it.place          = rd.r_u8();
-            it.remaining_uses = rd.r_u8();  // v4
-            u8 upg_count = rd.good() ? rd.r_u8() : 0;
-            for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-            {
-                XrrStrView sv = rd.r_str();
-                it.upgrades.emplace_back(sv.ptr, sv.len);
-            }
-            xrr_read_se_blob_field(rd, it.se_data_blob);
+            it.read_entry(rd);   // peer_item_id is the stable key, echoed back unchanged
             inv.push_back(std::move(it));
         }
         xr_string armor_sec, weapon_sec, helmet_sec;

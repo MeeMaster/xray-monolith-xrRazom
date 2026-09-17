@@ -6,6 +6,9 @@
 #include <set>
 #include <unordered_map>
 
+struct XrrWriter;
+struct XrrReader;
+
 struct PeerInventoryItem
 {
     u32       peer_item_id{ 0 }; // peer-side CGameObject::ID() — stable key on this peer
@@ -25,9 +28,26 @@ struct PeerInventoryItem
     // serialized (xrr_capture_item_se_blob). Empty for items with no se_object
     // data. Re-applied at restore via XrrItemSnapshot::apply_se_data_to_cse.
     xr_vector<u8> se_data_blob;
-    bool      fixed{ false };    // INV_F_FIXED: the shell is pinned (host → all only) …
+    // Field-mask form only (INV_F_FIXED) — never on the entry form below.
+    bool      fixed{ false };    // the shell is pinned (host → all only) …
     Fvector   fixed_pos  { 0.f, 0.f, 0.f };   // … at this pose, the host's exact one
     Fvector   fixed_angle{ 0.f, 0.f, 0.f };
+
+    // The entry as PLAYER_INVENTORY and WORLD_CREATE carry it: everything above
+    // EXCEPT fixed / fixed_pos / fixed_angle, which belong to the ITEM_INTENT
+    // field-mask form (INV_F_FIXED, xrr_possession.cpp) and never ride here.
+    // Writer and reader sit next to each other in xrr_item_snapshot.cpp; the two
+    // senders and the two receivers were four copies of this field list.
+    //
+    // The savegame sidecar in xrr_peer_db.cpp is a FIFTH hand-written copy and
+    // stays one: it serializes through IWriter/IReader, not XrrWriter, and its
+    // field order differs on purpose — gl_grenades is appended last there so an
+    // older save still loads.
+    // Named for the form, not "the" serialization: this struct speaks THREE.
+    // The entry form is these two; the field-mask form is xrr_write_inv_fields /
+    // xrr_read_inv_fields; the savegame sidecar is hand-written in xrr_peer_db.cpp.
+    void write_entry(XrrWriter& w) const;
+    bool read_entry(XrrReader& rd);   // false when the reader ran dry mid-entry
 };
 
 struct PeerRelationEntry

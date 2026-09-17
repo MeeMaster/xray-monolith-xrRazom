@@ -15,7 +15,6 @@
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_item_snapshot.h"
-#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate
@@ -656,25 +655,7 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
     for (u16 i = 0; i < item_count && rd.good(); ++i)
     {
         PeerInventoryItem item;
-        item.peer_item_id = rd.r_u32();   // v4: peer-side CGameObject::ID()
-        XrrStrView sec = rd.r_str();
-        item.section.assign(sec.ptr, sec.len);
-        item.count          = rd.r_u16();
-        item.condition      = rd.r_f32();
-        item.ammo_elapsed   = rd.r_u16();
-        item.ammo_type      = rd.r_u8();
-        item.gl_grenades    = rd.r_u8();  // underbarrel GL packed byte
-        item.addon_state    = rd.r_u8();
-        item.slot           = rd.r_u8();
-        item.place          = rd.r_u8();
-        item.remaining_uses = rd.r_u8();  // v4
-        u8 upg_count = rd.good() ? rd.r_u8() : 0;
-        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-        {
-            XrrStrView sv = rd.r_str();
-            item.upgrades.emplace_back(sv.ptr, sv.len);
-        }
-        xrr_read_se_blob_field(rd, item.se_data_blob);
+        item.read_entry(rd);
         items.push_back(std::move(item));
     }
     xr_string qslots[4];

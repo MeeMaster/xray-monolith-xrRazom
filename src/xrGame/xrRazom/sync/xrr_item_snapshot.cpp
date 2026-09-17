@@ -275,3 +275,58 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
     it.place          = place;
     return it;
 }
+
+// ── PeerInventoryItem wire form ─────────────────────────────────────────────
+// PLAYER_INVENTORY (peer → host) and the WORLD_CREATE inventory block
+// (host → peer) carry the same entry. Adjacent on purpose — read them as a
+// diff. See the note on the declaration for what is deliberately absent.
+
+void PeerInventoryItem::write_entry(XrrWriter& w) const
+{
+    w.w_u32(peer_item_id);
+    w.w_str(section.c_str());
+    w.w_u16(count);
+    w.w_f32(condition);
+    w.w_u16(ammo_elapsed);
+    w.w_u8(ammo_type);
+    w.w_u8(gl_grenades);
+    w.w_u8(addon_state);
+    w.w_u8(slot);
+    w.w_u8(place);
+    w.w_u8(remaining_uses);
+    const u8 upg_count = upgrades.size() < 255 ? static_cast<u8>(upgrades.size()) : u8(255);
+    w.w_u8(upg_count);
+    for (u8 i = 0; i < upg_count; ++i)
+        w.w_str(upgrades[i].c_str());
+    xrr_write_se_blob_field(w, se_data_blob);
+}
+
+bool PeerInventoryItem::read_entry(XrrReader& rd)
+{
+    peer_item_id = rd.r_u32();
+    XrrStrView sec = rd.r_str();   section.assign(sec.ptr, sec.len);
+    count          = rd.r_u16();
+    condition      = rd.r_f32();
+    ammo_elapsed   = rd.r_u16();
+    ammo_type      = rd.r_u8();
+    gl_grenades    = rd.r_u8();
+    addon_state    = rd.r_u8();
+    slot           = rd.r_u8();
+    place          = rd.r_u8();
+    remaining_uses = rd.r_u8();
+    // The count byte is read only when the reader is still good: a truncated
+    // entry must not spin a 255-iteration loop over an exhausted reader.
+    const u8 upg_count = rd.good() ? rd.r_u8() : u8(0);
+    upgrades.clear();          // as XrrItemSnapshot::read does — reserve alone
+    upgrades.reserve(upg_count);   // would append onto a reused item
+    for (u8 i = 0; i < upg_count; ++i)
+    {
+        XrrStrView sv = rd.r_str();
+        // Stop rather than record: an overrun r_str yields {"",0}, and an empty
+        // upgrade name reaches upgrade_install as shared_str("").
+        if (!rd.good()) break;
+        upgrades.emplace_back(sv.ptr, sv.len);
+    }
+    xrr_read_se_blob_field(rd, se_data_blob);
+    return rd.good();
+}
