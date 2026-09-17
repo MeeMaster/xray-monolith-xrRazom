@@ -15,6 +15,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_emission_wire.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
@@ -345,23 +346,18 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     };
 
     auto send = [&](bool is_psy, int base) {
+        XrrEmissionWire e;
+        e.is_psy = is_psy;
+        e.active = num(base) != 0;
+        e.inited = { num(base + 1), num(base + 2), num(base + 3),
+                     num(base + 4), num(base + 5), num(base + 6) };
+        e.delta  = num(base + 7);
+        e.last   = { num(base + 8),  num(base + 9),  num(base + 10),
+                     num(base + 11), num(base + 12), num(base + 13) };
+
         XrrWriter w;
-        w.w_u64(netid);
-        w.w_bool(is_psy);
-        w.w_bool(num(base) != 0);                    // active
-        w.w_u16(static_cast<u16>(num(base + 1)));    // Y
-        w.w_u8 (static_cast<u8> (num(base + 2)));    // M
-        w.w_u8 (static_cast<u8> (num(base + 3)));    // D
-        w.w_u8 (static_cast<u8> (num(base + 4)));    // h
-        w.w_u8 (static_cast<u8> (num(base + 5)));    // mi
-        w.w_u8 (static_cast<u8> (num(base + 6)));    // s
-        w.w_u32(                 num(base + 7));     // schedule: delta (game sec)
-        w.w_u16(static_cast<u16>(num(base + 8)));    // last_*_time anchor: Y
-        w.w_u8 (static_cast<u8> (num(base + 9)));    // M
-        w.w_u8 (static_cast<u8> (num(base + 10)));   // D
-        w.w_u8 (static_cast<u8> (num(base + 11)));   // h
-        w.w_u8 (static_cast<u8> (num(base + 12)));   // mi
-        w.w_u8 (static_cast<u8> (num(base + 13)));   // s
+        w.w_u64(netid);                              // routing, then the payload
+        e.write(w);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
     };
     send(false, 1);    // surge
