@@ -1126,40 +1126,62 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
 // relay, every player in the session applies the same impulse on their own
 // ODE, matching the smooth feel of direct host↔peer pushes.
 
+// The kick: what it hits, where, and how hard. target is host-canonical by
+// adoption, so it names the same entity on every machine — which is why the
+// host's relay can forward the record it just read, unchanged.
+struct XrrPhysImpulseWire
+{
+    u16     target { 0 };
+    Fvector pos    { 0.f, 0.f, 0.f };
+    Fvector dir    { 0.f, 0.f, 0.f };
+    float   impulse{ 0.f };
+    u16     bone   { 0 };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u16(target);
+        w.w_vec3(pos);
+        w.w_vec3(dir);
+        w.w_f32(impulse);
+        w.w_u16(bone);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        target  = rd.r_u16();
+        pos     = rd.r_vec3();
+        dir     = rd.r_vec3();
+        impulse = rd.r_f32();
+        bone    = rd.r_u16();
+        return rd.good();
+    }
+};
+
 void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
 {
     if (!g_pGameLevel) return;
 
-    const u16     wire_target = rd.r_u16();
-    const Fvector field_pos   = rd.r_vec3();
-    const Fvector field_dir   = rd.r_vec3();
-    const float impulse = rd.r_f32();
-    const u16 bone_id   = rd.r_u16();
+    XrrPhysImpulseWire kick;
+    kick.read(rd);
 
-    CObject* obj = resolve_object(wire_target);
+    CObject* obj = resolve_object(kick.target);
     if (!obj || !is_physics_prop(obj)) return;
 
     CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
     CPhysicsShell* shell = psh->PPhysicsShell();
     if (!shell) return;
 
-    shell->applyHit(field_pos, field_dir, impulse, bone_id, ALife::eHitTypeStrike);
+    shell->applyHit(kick.pos, kick.dir, kick.impulse, kick.bone, ALife::eHitTypeStrike);
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     mgr->phys_broadcast().mark_interesting(obj->ID());
 
-    // Host relays peer kicks to all other peers — keeps the wire_target as-is
-    // (it's the host-canonical id, which names the same entity on every peer).
     if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
     {
         XrrWriter w;
-        w.w_u16(wire_target);
-        w.w_vec3(field_pos);
-        w.w_vec3(field_dir);
-        w.w_f32(impulse);
-        w.w_u16(bone_id);
+        kick.write(w);
         mgr->send_rpc_all_except(sender, XrrMsgType::PHYS_IMPULSE, w.buf);
     }
 }
@@ -1175,12 +1197,15 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     mgr->phys_broadcast().mark_interesting(target_id);
 
+    XrrPhysImpulseWire kick;
+    kick.target  = target_id;
+    kick.pos     = hit_pos;
+    kick.dir     = dir;
+    kick.impulse = impulse;
+    kick.bone    = bone_id;
+
     XrrWriter w;
-    w.w_u16(target_id);   // host-canonical by adoption, both roles
-    w.w_vec3(hit_pos);
-    w.w_vec3(dir);
-    w.w_f32(impulse);
-    w.w_u16(bone_id);
+    kick.write(w);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PHYS_IMPULSE, w.buf);
