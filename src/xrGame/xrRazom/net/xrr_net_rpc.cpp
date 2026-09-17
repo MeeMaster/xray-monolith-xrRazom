@@ -507,12 +507,11 @@ static void handle_peer_teleport_request(XrrReader& rd)
 
 static void handle_teleport_all(XrrReader& rd)
 {
-    Fvector dest, origin;
-    dest.x   = rd.r_f32(); dest.y   = rd.r_f32(); dest.z   = rd.r_f32();
-    const float heading = rd.r_f32();
-    const bool  has_dir = rd.r_u8() != 0;
-    origin.x = rd.r_f32(); origin.y = rd.r_f32(); origin.z = rd.r_f32();
-    const u16   gvid    = rd.r_u16();
+    const Fvector dest    = rd.r_vec3();
+    const float   heading = rd.r_f32();
+    const bool    has_dir = rd.r_u8() != 0;
+    const Fvector origin  = rd.r_vec3();
+    const u16     gvid    = rd.r_u16();
     const float radius  = rd.r_f32();
     xrr_teleport_apply_filtered(dest, heading, has_dir, origin, gvid, radius);
 }

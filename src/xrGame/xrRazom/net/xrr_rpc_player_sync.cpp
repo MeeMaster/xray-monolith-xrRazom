@@ -130,11 +130,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     bool        have_phys = false;
 
     if (mask & AI_POS)
-    {
-        pos.x = rd.r_f32();
-        pos.y = rd.r_f32();
-        pos.z = rd.r_f32();
-    }
+        pos = rd.r_vec3();
     if (mask & AI_YAW)
         body_yaw = rd.r_f32();
     if (mask & AI_AIM)
@@ -164,16 +160,13 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     // ACTOR_SHOTS channel now (handle_actor_shots). Nothing to read here.
     if (mask & PLAYER_VEL)
     {
-        vel.x = rd.r_f32();
-        vel.y = rd.r_f32();
-        vel.z = rd.r_f32();
+        vel = rd.r_vec3();
         have_vel = true;
     }
     if (mask & PLAYER_PHYS)
     {
-        phys_lin_vel.x  = rd.r_f32(); phys_lin_vel.y  = rd.r_f32(); phys_lin_vel.z  = rd.r_f32();
-        phys_quat.x     = rd.r_f32(); phys_quat.y     = rd.r_f32();
-        phys_quat.z     = rd.r_f32(); phys_quat.w     = rd.r_f32();
+        phys_lin_vel = rd.r_vec3();
+        phys_quat    = rd.r_quat();
         have_phys = true;
     }
     (void)vtier;          // parsed for wire-format symmetry only — not read by the avatar
@@ -319,17 +312,14 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     u64        sender_netid = rd.r_u64();
     u32        grenade_id   = rd.r_u32();
     XrrStrView section      = rd.r_str();
-    float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
-    float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+    const Fvector origin   = rd.r_vec3();
+    const Fvector velocity = rd.r_vec3();
 
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
     char sec_buf[128];
     xrr_copy_strview(sec_buf, section);
-
-    const Fvector origin{ox, oy, oz};
-    const Fvector velocity{vx, vy, vz};
 
     if (!mgr->is_host() && sender_netid == mgr->get_my_snetid())
     {
@@ -495,7 +485,7 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 
 void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
-    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    Fvector pos     = rd.r_vec3();   // non-const: xrr_transfer_item takes its address
     u32   lvid      = rd.r_u32();
     u16   gvid      = rd.r_u16();
     u32   shared_id = rd.r_u32();
@@ -507,7 +497,6 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !ai().get_alife()) return;
 
-    Fvector   pos{x, y, z};
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
     const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
@@ -556,7 +545,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     XrrStrView section_sv = rd.r_str();
-    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    const Fvector pickup_pos = rd.r_vec3();
     u32 shared_id = rd.r_u32();
     if (!rd.good()) return;
 
@@ -631,7 +620,6 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         // live first: o_Position is the spawn pos and goes stale the moment
         // anything carries or moves the item.
         Fvector host_pos = live ? live->Position() : best->o_Position;
-        const Fvector pickup_pos{x, y, z};
         const float   d2 = pickup_pos.distance_to_sqr(host_pos);
         if (d2 > NAMED_ID_MATCH_DIST_SQ)
         {

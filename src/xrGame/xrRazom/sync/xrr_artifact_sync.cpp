@@ -148,9 +148,7 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         sent.last_ms = now;
 
         w.w_u16(id);
-        w.w_f32(p.x);
-        w.w_f32(p.y);
-        w.w_f32(p.z);
+        w.w_vec3(p);
         w.w_u16(vertex);
 
         ++count;

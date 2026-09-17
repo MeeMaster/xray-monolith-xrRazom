@@ -31,10 +31,10 @@ void xrr_teleport_sync_reset()
 static void write_teleport_payload(XrrWriter& w, const Fvector& dest, float heading,
                                    bool has_dir, const Fvector& origin, u16 gvid, float radius)
 {
-    w.w_f32(dest.x); w.w_f32(dest.y); w.w_f32(dest.z);
+    w.w_vec3(dest);
     w.w_f32(heading);
     w.w_u8(has_dir ? 1 : 0);
-    w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
+    w.w_vec3(origin);
     w.w_u16(gvid);
     w.w_f32(radius);
 }
@@ -108,12 +108,11 @@ void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float he
 void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd)
 {
     if (!mgr->is_host()) return;
-    Fvector dest, origin;
-    dest.x   = rd.r_f32(); dest.y   = rd.r_f32(); dest.z   = rd.r_f32();
-    const float heading  = rd.r_f32();
-    const bool  has_dir  = rd.r_u8() != 0;
-    origin.x = rd.r_f32(); origin.y = rd.r_f32(); origin.z = rd.r_f32();
-    const u16   gvid     = rd.r_u16();
+    const Fvector dest    = rd.r_vec3();
+    const float   heading = rd.r_f32();
+    const bool    has_dir = rd.r_u8() != 0;
+    const Fvector origin  = rd.r_vec3();
+    const u16     gvid    = rd.r_u16();
     const float radius   = rd.r_f32();
 
     // Apply to host-self using the originator's radius (carried in the wire).

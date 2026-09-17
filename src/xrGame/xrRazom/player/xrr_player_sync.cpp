@@ -462,11 +462,7 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
     w.w_u16(mask);
 
     if (mask & AI_POS)
-    {
-        w.w_f32(s.pos.x);
-        w.w_f32(s.pos.y);
-        w.w_f32(s.pos.z);
-    }
+        w.w_vec3(s.pos);
     if (mask & AI_YAW)
         w.w_f32(s.body_yaw);
     if (mask & AI_AIM)
@@ -493,19 +489,15 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
     if (mask & PLAYER_LEAN)
         w.w_f32(s.torso_roll);
     if (mask & PLAYER_VEL)
-    {
-        w.w_f32(s.vel.x);
-        w.w_f32(s.vel.y);
-        w.w_f32(s.vel.z);
-    }
+        w.w_vec3(s.vel);
     // PLAYER_PHYS slice: body linear velocity + quaternion. Consumed by
     // CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's native
     // NET_A/CrPr pipeline), which takes SPHNetState.position from AI_POS and
     // collapses previous_position onto it — so no previous position ships.
     if (mask & PLAYER_PHYS)
     {
-        w.w_f32(s.phys_lin_vel.x);  w.w_f32(s.phys_lin_vel.y);  w.w_f32(s.phys_lin_vel.z);
-        w.w_f32(s.phys_quat.x);     w.w_f32(s.phys_quat.y);     w.w_f32(s.phys_quat.z);     w.w_f32(s.phys_quat.w);
+        w.w_vec3(s.phys_lin_vel);
+        w.w_quat(s.phys_quat);
     }
 }
 

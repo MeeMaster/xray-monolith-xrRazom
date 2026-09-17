@@ -37,6 +37,14 @@ struct XrrWriter
         if (q < 0.f) q = 0.f; if (q > 1.f) q = 1.f;
         w_u16(static_cast<u16>(iFloor(q * 65535.f + 0.5f)));
     }
+    void w_vec3(const Fvector& v) { w_f32(v.x); w_f32(v.y); w_f32(v.z); }
+    void w_quat(const Fquaternion& q) { w_f32(q.x); w_f32(q.y); w_f32(q.z); w_f32(q.w); }
+    // A unit quaternion's components are bounded by construction, so the pose
+    // streams quantise all four to a byte apiece.
+    void w_quat_q8(const Fquaternion& q) {
+        w_float_q8(q.x, -1.f, 1.f); w_float_q8(q.y, -1.f, 1.f);
+        w_float_q8(q.z, -1.f, 1.f); w_float_q8(q.w, -1.f, 1.f);
+    }
 };
 
 struct XrrStrView { const char* ptr; u16 len; };
@@ -52,6 +60,11 @@ inline void xrr_copy_strview(char (&dst)[N], const XrrStrView& sv)
     std::memcpy(dst, sv.ptr, n);
     dst[n] = '\0';
 }
+
+// pcstr → xr_string for wire records that hold their strings. shared_str::c_str()
+// yields NULL when the value was never set — an NPC with no character name, a
+// missing visual — which w_str() absorbs but std::string assignment does not.
+inline xr_string xrr_wire_str(pcstr s) { return s ? xr_string(s) : xr_string(); }
 
 struct XrrReader
 {
@@ -97,6 +110,20 @@ struct XrrReader
     }
     float r_float_q16(float mn, float mx) {
         return mn + (r_u16() / 65535.f) * (mx - mn);
+    }
+    // Statements, not an initialiser list: the component reads must stay in
+    // wire order, and only sequenced statements guarantee that.
+    Fvector r_vec3() {
+        Fvector v; v.x = r_f32(); v.y = r_f32(); v.z = r_f32(); return v;
+    }
+    Fquaternion r_quat() {
+        Fquaternion q; q.x = r_f32(); q.y = r_f32(); q.z = r_f32(); q.w = r_f32(); return q;
+    }
+    Fquaternion r_quat_q8() {
+        Fquaternion q;
+        q.x = r_float_q8(-1.f, 1.f); q.y = r_float_q8(-1.f, 1.f);
+        q.z = r_float_q8(-1.f, 1.f); q.w = r_float_q8(-1.f, 1.f);
+        return q;
     }
     size_t remaining() const { return size_t(end - p); }
     bool good() const { return ok && p <= end; }

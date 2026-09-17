@@ -1833,8 +1833,8 @@ bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out)
         out.fixed = rd.r_u8() != 0;
         if (out.fixed)
         {
-            out.fixed_pos.x   = rd.r_f32(); out.fixed_pos.y   = rd.r_f32(); out.fixed_pos.z   = rd.r_f32();
-            out.fixed_angle.x = rd.r_f32(); out.fixed_angle.y = rd.r_f32(); out.fixed_angle.z = rd.r_f32();
+            out.fixed_pos   = rd.r_vec3();
+            out.fixed_angle = rd.r_vec3();
         }
     }
     if (field_mask & INV_F_SE_DATA)
@@ -1873,11 +1873,10 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
         w.w_u8(fixed ? 1u : 0u);
         if (fixed)
         {
-            const Fvector& pos = o->XFORM().c;
             Fvector ang;
             o->XFORM().getXYZ(ang);   // the inverse of the setXYZ the peer poses with
-            w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-            w.w_f32(ang.x); w.w_f32(ang.y); w.w_f32(ang.z);
+            w.w_vec3(o->XFORM().c);
+            w.w_vec3(ang);
         }
     }
     if (field_mask & INV_F_SE_DATA)        xrr_write_se_blob_field(w, src.se_data_blob);

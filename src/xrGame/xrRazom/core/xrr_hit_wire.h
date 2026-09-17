@@ -38,7 +38,7 @@ struct XrrHitWire
     void write(XrrWriter& w) const
     {
         w.w_f32(power);
-        w.w_f32(dir.x); w.w_f32(dir.y); w.w_f32(dir.z);
+        w.w_vec3(dir);
         w.w_u16(bone);
         w.w_u8(hit_type);
         w.w_f32(impulse);
@@ -51,7 +51,7 @@ struct XrrHitWire
     {
         XrrHitWire x;
         x.power = rd.r_f32();
-        x.dir.x = rd.r_f32(); x.dir.y = rd.r_f32(); x.dir.z = rd.r_f32();
+        x.dir = rd.r_vec3();
         x.bone = rd.r_u16();
         x.hit_type = rd.r_u8();
         x.impulse = rd.r_f32();

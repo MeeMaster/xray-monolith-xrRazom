@@ -1524,9 +1524,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         {
             u16     gvid = rd.r_u16();
             u32     lvid = rd.r_u32();
-            Fvector pos, angles;
-            pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
-            angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            const Fvector pos    = rd.r_vec3();
+            const Fvector angles = rd.r_vec3();
             if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
             {

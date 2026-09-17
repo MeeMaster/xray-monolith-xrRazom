@@ -89,9 +89,7 @@ void send_place(XrrNetManager* mgr, const XrrTag& tag, u16 duration_sec)
     else
     {
         w.w_str(Level().name().c_str());
-        w.w_f32(tag.pos.x);
-        w.w_f32(tag.pos.y);
-        w.w_f32(tag.pos.z);
+        w.w_vec3(tag.pos);
     }
     mgr->route_any_to_any(XrrMsgType::PLAYER_TAG, w.buf);
 }
@@ -208,9 +206,7 @@ bool xrr_tag_apply_wire(XrrReader& rd)
     else
     {
         XrrStrView lvl = rd.r_str();
-        tag.pos.x = rd.r_f32();
-        tag.pos.y = rd.r_f32();
-        tag.pos.z = rd.r_f32();
+        tag.pos = rd.r_vec3();
         if (!rd.good()) return false;
         // Spot tags are world coordinates of the tagger's level — drop the
         // local apply when we're elsewhere (host still relays; see dispatch).

@@ -483,9 +483,7 @@ void write_task_shadow_meta(XrrWriter& w, u32 target_id)
     }
 
     pstor_write_lua_str(w, section, section_len);
-    w.w_f32(pos.x);
-    w.w_f32(pos.y);
-    w.w_f32(pos.z);
+    w.w_vec3(pos);
     w.w_u32(lvid);
     w.w_u16(gvid);
 }

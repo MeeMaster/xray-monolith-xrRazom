@@ -322,7 +322,7 @@ namespace
         w.w_u32(e.comm_srv);
         w.w_u8(e.fac_id);
         w.w_u16(e.gvid);
-        w.w_f32(e.pos.x); w.w_f32(e.pos.y); w.w_f32(e.pos.z);
+        w.w_vec3(e.pos);
         w.w_u8(e.warfare ? UPF_WARFARE : 0);
     }
 
@@ -398,7 +398,7 @@ namespace
                 e.move_tick = s_tick;
                 moves.w_u32(c.squad);
                 moves.w_u16(e.gvid);
-                moves.w_f32(e.pos.x); moves.w_f32(e.pos.y); moves.w_f32(e.pos.z);
+                moves.w_vec3(e.pos);
                 ++n_move;
             }
         }
@@ -943,7 +943,7 @@ void emit_join_bulk(HSteamNetConnection conn, u64 netid)
             {
                 moves.w_u32(kv.first);
                 moves.w_u16(e.gvid);
-                moves.w_f32(e.pos.x); moves.w_f32(e.pos.y); moves.w_f32(e.pos.z);
+                moves.w_vec3(e.pos);
                 ++n_move;
             }
         }
@@ -985,8 +985,7 @@ void recv_join_chunk(XrrReader& rd)
         const u32 comm  = rd.r_u32();
         const u8  fac   = rd.r_u8();
         const u16 gvid  = rd.r_u16();
-        Fvector pos;
-        pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
+        const Fvector pos = rd.r_vec3();
         const u8 flags = rd.r_u8();
         apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
     }
@@ -1010,8 +1009,7 @@ void recv_delta(XrrReader& rd)
             const u32 comm  = rd.r_u32();
             const u8  fac   = rd.r_u8();
             const u16 gvid  = rd.r_u16();
-            Fvector pos;
-            pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
+            const Fvector pos = rd.r_vec3();
             const u8 flags = rd.r_u8();
             apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
             break;
@@ -1020,8 +1018,7 @@ void recv_delta(XrrReader& rd)
         {
             const u32 squad = rd.r_u32();
             const u16 gvid  = rd.r_u16();
-            Fvector pos;
-            pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
+            const Fvector pos = rd.r_vec3();
             apply_move(squad, gvid, pos);
             break;
         }

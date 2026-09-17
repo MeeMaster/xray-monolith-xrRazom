@@ -260,13 +260,8 @@ static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st,
 
     w.w_u16(object_id);
     w.w_u8(flags);
-    w.w_f32(st.position.x);
-    w.w_f32(st.position.y);
-    w.w_f32(st.position.z);
-    w.w_float_q8(st.quaternion.x, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.y, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.z, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.w, -1.f, 1.f);
+    w.w_vec3(st.position);
+    w.w_quat_q8(st.quaternion);
 
     if (has_lv)
     {
@@ -289,13 +284,8 @@ static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
 {
     out_id = rd.r_u16();
     u8 flags = rd.r_u8();
-    st.position.x = rd.r_f32();
-    st.position.y = rd.r_f32();
-    st.position.z = rd.r_f32();
-    st.quaternion.x = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.y = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.z = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.w = rd.r_float_q8(-1.f, 1.f);
+    st.position   = rd.r_vec3();
+    st.quaternion = rd.r_quat_q8();
     st.previous_position = st.position;
     st.previous_quaternion = st.quaternion;
     st.enabled = !!(flags & FLAG_ENABLED);
@@ -1140,10 +1130,9 @@ void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
 {
     if (!g_pGameLevel) return;
 
-    const u16 wire_target = rd.r_u16();
-    Fvector field_pos, field_dir;
-    field_pos.x = rd.r_f32(); field_pos.y = rd.r_f32(); field_pos.z = rd.r_f32();
-    field_dir.x = rd.r_f32(); field_dir.y = rd.r_f32(); field_dir.z = rd.r_f32();
+    const u16     wire_target = rd.r_u16();
+    const Fvector field_pos   = rd.r_vec3();
+    const Fvector field_dir   = rd.r_vec3();
     const float impulse = rd.r_f32();
     const u16 bone_id   = rd.r_u16();
 
@@ -1167,8 +1156,8 @@ void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
     {
         XrrWriter w;
         w.w_u16(wire_target);
-        w.w_f32(field_pos.x); w.w_f32(field_pos.y); w.w_f32(field_pos.z);
-        w.w_f32(field_dir.x); w.w_f32(field_dir.y); w.w_f32(field_dir.z);
+        w.w_vec3(field_pos);
+        w.w_vec3(field_dir);
         w.w_f32(impulse);
         w.w_u16(bone_id);
         mgr->send_rpc_all_except(sender, XrrMsgType::PHYS_IMPULSE, w.buf);
@@ -1188,8 +1177,8 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     XrrWriter w;
     w.w_u16(target_id);   // host-canonical by adoption, both roles
-    w.w_f32(hit_pos.x); w.w_f32(hit_pos.y); w.w_f32(hit_pos.z);
-    w.w_f32(dir.x);     w.w_f32(dir.y);     w.w_f32(dir.z);
+    w.w_vec3(hit_pos);
+    w.w_vec3(dir);
     w.w_f32(impulse);
     w.w_u16(bone_id);
 

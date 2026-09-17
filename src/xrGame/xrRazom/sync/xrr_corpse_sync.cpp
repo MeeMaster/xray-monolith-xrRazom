@@ -297,13 +297,8 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         w.w_u8(static_cast<u8>(ne));
         for (const SPHNetState& st : states)
         {
-            w.w_f32(st.position.x);
-            w.w_f32(st.position.y);
-            w.w_f32(st.position.z);
-            w.w_float_q8(st.quaternion.x, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.y, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.z, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.w, -1.f, 1.f);
+            w.w_vec3(st.position);
+            w.w_quat_q8(st.quaternion);
         }
         ++count;
         e.last_emit_ms = now;
@@ -350,13 +345,8 @@ void xrr_handle_corpse_pose(XrrReader& rd)
         Fquaternion equat[MAX_ELEMS];
         for (u16 i = 0; i < ne; ++i)
         {
-            epos[i].x = rd.r_f32();
-            epos[i].y = rd.r_f32();
-            epos[i].z = rd.r_f32();
-            equat[i].x = rd.r_float_q8(-1.f, 1.f);
-            equat[i].y = rd.r_float_q8(-1.f, 1.f);
-            equat[i].z = rd.r_float_q8(-1.f, 1.f);
-            equat[i].w = rd.r_float_q8(-1.f, 1.f);
+            epos[i]  = rd.r_vec3();
+            equat[i] = rd.r_quat_q8();
         }
         if (!rd.good()) return;
 
