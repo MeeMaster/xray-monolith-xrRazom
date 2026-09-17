@@ -143,10 +143,14 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 
         mgr->online_bulk().set_inbound_source_netid(bulk_sender);
         const u64 my_netid = mgr->get_my_snetid();
-        for (u16 i = 0; i < count; ++i)
+        // Guarded on the reader, not on count alone: count is wire-controlled, and
+        // every read past the end returns a zero rather than failing, so a truncated
+        // bulk would otherwise enqueue `count` blank entries — into the queue that
+        // holds the join load screen up (has_pending_spawns).
+        for (u16 i = 0; i < count && rd.good(); ++i)
         {
             PendingMirrorSpawn entry;
-            entry.read(rd);
+            if (!entry.read(rd)) break;
             xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
             // Self-mirror guard: a player-dummy entry owned by this peer is
             // its own actor — never spawn a mirror of ourselves.
@@ -162,7 +166,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!mgr) return true;   // see ALIFE_ONLINE_BULK above
 
         PendingMirrorSpawn entry;
-        entry.read(rd);
+        if (!entry.read(rd)) return true;
         xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
         // Self-mirror guard — see ALIFE_ONLINE_BULK above.
         if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())

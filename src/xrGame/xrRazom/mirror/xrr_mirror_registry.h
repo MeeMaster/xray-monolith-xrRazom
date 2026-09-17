@@ -97,7 +97,7 @@ struct PendingMirrorSpawn {
     // write() derives the trailing npc_flags byte from host_id rather than
     // reading the member — see the note beside it. read() fills the member.
     void write(XrrWriter& w) const;
-    void read(XrrReader& rd);       // the caller checks rd.good()
+    bool read(XrrReader& rd);       // false when the reader ran dry mid-record
 };
 
 // No deadline: the entry waits on net_Find for as long as it takes (a join

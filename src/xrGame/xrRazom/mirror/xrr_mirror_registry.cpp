@@ -77,7 +77,7 @@ void PendingMirrorSpawn::write(XrrWriter& w) const
 
 // Line for line against write() above — read it as a diff, not as prose. The one
 // asymmetry is the trailing flags byte, noted there.
-void PendingMirrorSpawn::read(XrrReader& rd)
+bool PendingMirrorSpawn::read(XrrReader& rd)
 {
     host_id = rd.r_u32();
     XrrStrView sec = rd.r_str();   section.assign(sec.ptr, sec.len);
@@ -99,6 +99,7 @@ void PendingMirrorSpawn::read(XrrReader& rd)
     owner_netid   = rd.r_u64();
     XrrStrView comm = rd.r_str();  community.assign(comm.ptr, comm.len);
     npc_flags     = rd.r_u8();
+    return rd.good();
 }
 
 bool MirrorRegistry::is_mirror(u16 id) const
