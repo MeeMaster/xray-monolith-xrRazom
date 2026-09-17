@@ -1,14 +1,42 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+// xrr_buf.h is not self-contained — it needs xrCore.h already in the TU — so
+// this header inherits that requirement. Every includer is behind stdafx.h.
+#include "../core/xrr_buf.h"       // XrrStrView — the borrowed section below
 
 struct lua_State;
-class  XrrWriter;
 
 // Host-side join-time bulk sync.
 // Called by XrrPlayerManager::sync_join_all after the connection is resolved.
 // Each function reads current host game state and sends one packet to conn.
 namespace XrrJoinSync
 {
+    // The 6-field tail that TASK_UPDATE, TASK_ENEMY_SPOT and every JOIN_TASKS
+    // entry carry: where a peer may shadow-spawn an anchor for an off-level
+    // story target it cannot otherwise mirror (smart-terrain respawns are
+    // suppressed there). Empty section + zeros means "no shadow possible".
+    // This was one shared writer and three hand-written readers, each of which
+    // then pushed the same six values to Lua in the same order.
+    //
+    // section is BORROWED, never owned: the resolved CSE's name when sending,
+    // the message buffer when receiving. Both outlive the write/push that
+    // consumes it, and nothing keeps one of these past its handler.
+    struct TaskShadowMeta
+    {
+        XrrStrView section{ "", 0 };
+        Fvector    pos    { 0.f, 0.f, 0.f };
+        u32        lvid   { 0 };
+        u16        gvid   { 0 };
+
+        // Resolves the target's server entity. target_id 0, no alife, or an id
+        // with no CSE all yield the empty form rather than failing.
+        static TaskShadowMeta of_target(u32 target_id);
+
+        void write(XrrWriter& w) const;
+        bool read(XrrReader& rd);
+        void push(lua_State* L) const;   // the same six values, in wire order
+    };
+
     // Dead-statics reconciliation — MUST run before every sweep whose adopts
     // need the freed ids (entities, containers, stash, world items/objects):
     // first Phase B emit.
@@ -39,15 +67,6 @@ namespace XrrJoinSync
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
     void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);
     void encyclopedia       (HSteamNetConnection conn, u64 netid, lua_State* L);
-
-    // Writes shadow-spawn metadata for a task target into the provided writer:
-    //   str section, f32 x, f32 y, f32 z, u32 lvid, u16 gvid
-    // Empty section + zeros indicates "no shadow possible". Used by both the
-    // join bulk (xrr_join_sync.cpp tasks()) and the runtime TASK_UPDATE delta
-    // (xrr_rpc_pda.cpp xrr_pda_send_task_update) so peer's OnJoinTask /
-    // OnPlayerTask can spawn an offline anchor for off-level story NPCs that
-    // can't exist on peer due to suppressed smart-terrain respawns.
-    void write_task_shadow_meta(XrrWriter& w, u32 target_id);
 
     // Maps a task target id to a peer-mirrorable anchor id. A target that is an
     // online_offline_group (squad) can't anchor a peer map spot: the mirror

@@ -67,7 +67,7 @@ void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 
     w.w_u16(stage);
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
     w.w_u32(anchor);  // peer-mirrorable anchor for host's current_target; 0 = no target
-    XrrJoinSync::write_task_shadow_meta(w, anchor);
+    XrrJoinSync::TaskShadowMeta::of_target(anchor).write(w);
     // The host's already-resolved text: without it, the peer re-runs title/descr
     // functors against its own machine-local state, which reads wrong or nil for
     // functors that depend on the giving machine (CGameTask::SetTitle_script gets
@@ -86,12 +86,8 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     u16        stage       = rd.r_u16();
     u8         state       = rd.r_u8();
     u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
-    XrrStrView shadow_sec  = rd.r_str();   // shadow-spawn metadata (see the sender above)
-    float      shadow_x    = rd.r_f32();
-    float      shadow_y    = rd.r_f32();
-    float      shadow_z    = rd.r_f32();
-    u32        shadow_lvid = rd.r_u32();
-    u16        shadow_gvid = rd.r_u16();
+    XrrJoinSync::TaskShadowMeta shadow;   // see the sender above
+    shadow.read(rd);
     XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
     XrrStrView descr       = rd.r_str();
 
@@ -100,15 +96,10 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, target_id); 
+    lua_pushnumber(L, target_id);
     lua_pushnumber(L, state);
     lua_pushnumber(L, stage);
-    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-    lua_pushnumber(L, shadow_x);
-    lua_pushnumber(L, shadow_y);
-    lua_pushnumber(L, shadow_z);
-    lua_pushnumber(L, shadow_lvid);
-    lua_pushnumber(L, shadow_gvid);
+    shadow.push(L);
     lua_pushlstring(L, title.ptr, title.len);
     lua_pushlstring(L, descr.ptr, descr.len);
     xrr_lua_call_safe(L, "OnPlayerTask", 14);
@@ -131,7 +122,7 @@ void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
     {
         const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(squad_srv_id);
         w.w_u32(anchor);
-        XrrJoinSync::write_task_shadow_meta(w, anchor);
+        XrrJoinSync::TaskShadowMeta::of_target(anchor).write(w);
     }
     mgr->send_rpc_all(XrrMsgType::TASK_ENEMY_SPOT, w.buf);
 }
@@ -149,23 +140,14 @@ static void handle_task_enemy_spot(lua_State* L, XrrReader& rd)
         return;
     }
 
-    u32        anchor_id   = rd.r_u32();
-    XrrStrView shadow_sec  = rd.r_str();
-    float      shadow_x    = rd.r_f32();
-    float      shadow_y    = rd.r_f32();
-    float      shadow_z    = rd.r_f32();
-    u32        shadow_lvid = rd.r_u32();
-    u16        shadow_gvid = rd.r_u16();
+    u32 anchor_id = rd.r_u32();
+    XrrJoinSync::TaskShadowMeta shadow;
+    shadow.read(rd);
 
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushboolean(L, 1);
     lua_pushnumber(L, anchor_id);
-    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-    lua_pushnumber(L, shadow_x);
-    lua_pushnumber(L, shadow_y);
-    lua_pushnumber(L, shadow_z);
-    lua_pushnumber(L, shadow_lvid);
-    lua_pushnumber(L, shadow_gvid);
+    shadow.push(L);
     xrr_lua_call_safe(L, "OnTaskEnemySpot", 9);
 }
 

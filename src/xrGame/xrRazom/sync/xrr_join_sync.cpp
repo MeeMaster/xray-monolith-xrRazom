@@ -249,7 +249,7 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 c.w.w_u32(giver_id);
                 c.w.w_u16(stage);
                 c.w.w_u32(anchor);
-                write_task_shadow_meta(c.w, anchor);
+                TaskShadowMeta::of_target(anchor).write(c.w);
 
                 // Host-resolved task text — the peer's own title/descr functors
                 // read machine-local state and rebuild it wrong, or nil. Same
@@ -456,36 +456,56 @@ u32 resolve_task_marker_anchor(u32 target_id)
     return target_id;  // empty/invalid squad — keep legacy behaviour
 }
 
-void write_task_shadow_meta(XrrWriter& w, u32 target_id)
+// ── Task shadow meta wire form ──────────────────────────────────────────────
+// Defined here because the resolve needs the alife registry this module already
+// talks to; write / read / push sit together so they cannot drift.
+
+TaskShadowMeta TaskShadowMeta::of_target(u32 target_id)
 {
-    pcstr   section     = "";
-    size_t  section_len = 0;
-    Fvector pos         = {0.f, 0.f, 0.f};
-    u32     lvid        = 0;
-    u16     gvid        = 0;
+    TaskShadowMeta m;
+    if (target_id == 0) return m;
 
-    if (target_id != 0)
-    {
-        const CALifeSimulator* alife_sim = ai().get_alife();
-        if (alife_sim)
-        {
-            const CSE_ALifeDynamicObject* se = alife_sim->objects().object(
-                static_cast<u16>(target_id), true);
-            if (se)
-            {
-                section     = se->s_name.c_str();
-                section_len = section ? std::strlen(section) : 0;
-                pos         = se->o_Position;
-                lvid        = se->m_tNodeID;
-                gvid        = se->m_tGraphID;
-            }
-        }
-    }
+    const CALifeSimulator* alife_sim = ai().get_alife();
+    if (!alife_sim) return m;
 
-    pstor_write_lua_str(w, section, section_len);
+    const CSE_ALifeDynamicObject* se = alife_sim->objects().object(
+        static_cast<u16>(target_id), true);
+    if (!se) return m;
+
+    pcstr name = se->s_name.c_str();
+    m.section  = XrrStrView{ name ? name : "",
+                             name ? static_cast<u16>(std::strlen(name)) : u16(0) };
+    m.pos  = se->o_Position;
+    m.lvid = se->m_tNodeID;
+    m.gvid = se->m_tGraphID;
+    return m;
+}
+
+void TaskShadowMeta::write(XrrWriter& w) const
+{
+    pstor_write_lua_str(w, section.ptr, section.len);
     w.w_vec3(pos);
     w.w_u32(lvid);
     w.w_u16(gvid);
+}
+
+bool TaskShadowMeta::read(XrrReader& rd)
+{
+    section = rd.r_str();
+    pos     = rd.r_vec3();
+    lvid    = rd.r_u32();
+    gvid    = rd.r_u16();
+    return rd.good();
+}
+
+void TaskShadowMeta::push(lua_State* L) const
+{
+    lua_pushlstring(L, section.ptr, section.len);
+    lua_pushnumber(L, pos.x);
+    lua_pushnumber(L, pos.y);
+    lua_pushnumber(L, pos.z);
+    lua_pushnumber(L, lvid);
+    lua_pushnumber(L, gvid);
 }
 
 // ── Interactables (campfires, doors) ─────────────────────────────────────────

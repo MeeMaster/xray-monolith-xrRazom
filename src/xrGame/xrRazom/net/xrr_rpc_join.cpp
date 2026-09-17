@@ -1011,24 +1011,15 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
         u32        giver_id    = rd.r_u32();
         u16        stage       = rd.r_u16();
         u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
-        XrrStrView shadow_sec  = rd.r_str();   // section for shadow spawn; "" = none
-        float      shadow_x    = rd.r_f32();
-        float      shadow_y    = rd.r_f32();
-        float      shadow_z    = rd.r_f32();
-        u32        shadow_lvid = rd.r_u32();
-        u16        shadow_gvid = rd.r_u16();
+        XrrJoinSync::TaskShadowMeta shadow;   // "" section = no shadow possible
+        shadow.read(rd);
         XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
         XrrStrView descr       = rd.r_str();
         lua_pushlstring(L, task_id.ptr, task_id.len);
         lua_pushnumber(L, giver_id);
         lua_pushnumber(L, stage);
         lua_pushnumber(L, target_id);
-        lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-        lua_pushnumber(L, shadow_x);
-        lua_pushnumber(L, shadow_y);
-        lua_pushnumber(L, shadow_z);
-        lua_pushnumber(L, shadow_lvid);
-        lua_pushnumber(L, shadow_gvid);
+        shadow.push(L);
         lua_pushlstring(L, title.ptr, title.len);
         lua_pushlstring(L, descr.ptr, descr.len);
         xrr_lua_call_safe(L, "OnJoinTask", 12);

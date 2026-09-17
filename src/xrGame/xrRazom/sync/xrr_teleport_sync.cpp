@@ -28,8 +28,10 @@ void xrr_teleport_sync_reset()
     s_dedup = TeleportDedup{};
 }
 
-static void write_teleport_payload(XrrWriter& w, const Fvector& dest, float heading,
-                                   bool has_dir, const Fvector& origin, u16 gvid, float radius)
+// ── Wire form ───────────────────────────────────────────────────────────────
+// Adjacent on purpose — read them as a diff.
+
+void XrrTeleportWire::write(XrrWriter& w) const
 {
     w.w_vec3(dest);
     w.w_f32(heading);
@@ -39,9 +41,23 @@ static void write_teleport_payload(XrrWriter& w, const Fvector& dest, float head
     w.w_f32(radius);
 }
 
-void xrr_teleport_apply_filtered(const Fvector& dest, float heading,
-                                 bool has_dir, const Fvector& origin, u16 gvid, float radius)
+bool XrrTeleportWire::read(XrrReader& rd)
 {
+    dest    = rd.r_vec3();
+    heading = rd.r_f32();
+    has_dir = rd.r_u8() != 0;
+    origin  = rd.r_vec3();
+    gvid    = rd.r_u16();
+    radius  = rd.r_f32();
+    return rd.good();
+}
+
+void xrr_teleport_apply_filtered(const XrrTeleportWire& tp)
+{
+    const Fvector& dest   = tp.dest;
+    const Fvector& origin = tp.origin;
+    const u16      gvid   = tp.gvid;
+    const float    radius = tp.radius;
     CActor* actor = Actor();
     if (!actor) return;
 
@@ -71,8 +87,8 @@ void xrr_teleport_apply_filtered(const Fvector& dest, float heading,
     lua_pushnumber(L, dest.x);
     lua_pushnumber(L, dest.y);
     lua_pushnumber(L, dest.z);
-    lua_pushnumber(L, heading);
-    lua_pushboolean(L, has_dir ? 1 : 0);
+    lua_pushnumber(L, tp.heading);
+    lua_pushboolean(L, tp.has_dir ? 1 : 0);
     xrr_lua_call_safe(L, "OnTeleportApply", 5);
 }
 
@@ -82,45 +98,43 @@ void xrr_teleport_send_all(XrrNetManager* mgr, const Fvector& dest, float headin
     if (!mgr->is_host()) return;
     // Party-follow radius in metres (0 = whole level). Carried in the wire so
     // behaviour follows the initiator's setting, not the recipient's.
-    const float radius = float(g_xrr_teleport_radius);
+    const XrrTeleportWire tp{ dest, heading, has_dir, origin, gvid,
+                              float(g_xrr_teleport_radius) };
     // Host sits at `origin` (its own pre-teleport pos) → applies to itself.
-    xrr_teleport_apply_filtered(dest, heading, has_dir, origin, gvid, radius);
+    xrr_teleport_apply_filtered(tp);
     if (mgr->get_player_manager()->peers().empty()) return;
     XrrWriter w;
-    write_teleport_payload(w, dest, heading, has_dir, origin, gvid, radius);
+    tp.write(w);
     mgr->send_rpc_all(XrrMsgType::TELEPORT_ALL, w.buf);
     Msg("[xrRazom][tp] host TELEPORT_ALL dest=(%.1f,%.1f,%.1f) r=%.0f",
-        dest.x, dest.y, dest.z, radius);
+        dest.x, dest.y, dest.z, tp.radius);
 }
 
 void xrr_teleport_send_request(XrrNetManager* mgr, const Fvector& dest, float heading,
                                bool has_dir, const Fvector& origin, u16 gvid)
 {
     if (mgr->is_host()) return;  // host path is xrr_teleport_send_all
-    const float radius = float(g_xrr_teleport_radius);
+    const XrrTeleportWire tp{ dest, heading, has_dir, origin, gvid,
+                              float(g_xrr_teleport_radius) };
     XrrWriter w;
-    write_teleport_payload(w, dest, heading, has_dir, origin, gvid, radius);
+    tp.write(w);
     mgr->send_to_host_reliable(XrrMsgType::PEER_TELEPORT_REQUEST, w.buf);
     Msg("[xrRazom][tp] peer PEER_TELEPORT_REQUEST dest=(%.1f,%.1f,%.1f) r=%.0f",
-        dest.x, dest.y, dest.z, radius);
+        dest.x, dest.y, dest.z, tp.radius);
 }
 
 void xrr_teleport_handle_request(XrrNetManager* mgr, XrrReader& rd)
 {
     if (!mgr->is_host()) return;
-    const Fvector dest    = rd.r_vec3();
-    const float   heading = rd.r_f32();
-    const bool    has_dir = rd.r_u8() != 0;
-    const Fvector origin  = rd.r_vec3();
-    const u16     gvid    = rd.r_u16();
-    const float radius   = rd.r_f32();
+    XrrTeleportWire tp;
+    if (!tp.read(rd)) return;
 
     // Apply to host-self using the originator's radius (carried in the wire).
-    xrr_teleport_apply_filtered(dest, heading, has_dir, origin, gvid, radius);
+    xrr_teleport_apply_filtered(tp);
 
     // Re-broadcast verbatim to all peers, incl. originator (it suppressed its
     // local move and relies on this echo; dest dist 0 ≤ radius → it applies).
     XrrWriter w;
-    write_teleport_payload(w, dest, heading, has_dir, origin, gvid, radius);
+    tp.write(w);
     mgr->send_rpc_all(XrrMsgType::TELEPORT_ALL, w.buf);
 }
