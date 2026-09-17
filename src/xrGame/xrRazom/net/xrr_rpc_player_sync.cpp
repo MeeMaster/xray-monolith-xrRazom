@@ -1044,6 +1044,45 @@ static void handle_peer_push(XrrReader& rd)
 // xrr_player_send_money_transfer). Host credits its own actor when it's the
 // target, else relays; a missing target gets amount back as kind=refund.
 
+// The whole payload, and all four senders speak it: the host's direct send, the
+// peer's send-via-host, the host's relay of one, and the refund the host mints
+// when the target left. Only kind changes what it asks for.
+//
+// nick is BORROWED — the local nickname when sending, the message buffer when
+// relaying — and both outlive the write that consumes it.
+struct XrrMoneyWire
+{
+    u8         kind         { XRR_MONEY_SEND };
+    u64        sender_netid { 0 };   // 0 = host
+    u64        target_netid { 0 };
+    XrrStrView nick         { "", 0 };  // sender's display name; empty on a refund
+    u32        amount       { 0 };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u8(kind);
+        w.w_u64(sender_netid);
+        w.w_u64(target_netid);
+        w.w_str(nick);
+        w.w_u32(amount);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        kind         = rd.r_u8();
+        sender_netid = rd.r_u64();
+        target_netid = rd.r_u64();
+        nick         = rd.r_str();
+        amount       = rd.r_u32();
+        return rd.good();
+    }
+};
+
+static XrrStrView money_nick(pcstr s)
+{
+    return XrrStrView{ s ? s : "", s ? u16(std::strlen(s)) : u16(0) };
+}
+
 u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amount)
 {
     if (!mgr->is_session_active() || !g_pGameLevel) return 0;
@@ -1076,12 +1115,13 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
 
         actor->set_money(have - amount, true);
 
+        XrrMoneyWire m;                 // sender_netid stays 0: the host is sending
+        m.target_netid = target_netid;
+        m.nick         = money_nick(mgr->get_nickname());
+        m.amount       = amount;
+
         XrrWriter w;
-        w.w_u8(XRR_MONEY_SEND);
-        w.w_u64(0);                 // sender_netid: 0 = host
-        w.w_u64(target_netid);
-        w.w_str(mgr->get_nickname());
-        w.w_u32(amount);
+        m.write(w);
         mgr->send_rpc_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, w.buf);
         Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
         return amount;
@@ -1089,12 +1129,14 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
 
     actor->set_money(have - amount, true);
 
+    XrrMoneyWire m;
+    m.sender_netid = mgr->get_my_snetid();
+    m.target_netid = target_netid;
+    m.nick         = money_nick(mgr->get_nickname());
+    m.amount       = amount;
+
     XrrWriter w;
-    w.w_u8(XRR_MONEY_SEND);
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u64(target_netid);
-    w.w_str(mgr->get_nickname());
-    w.w_u32(amount);
+    m.write(w);
     mgr->send_to_host_reliable(XrrMsgType::MONEY_TRANSFER, w.buf);
     Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
     return amount;
@@ -1114,78 +1156,76 @@ static void credit_local_actor_money(u32 amount)
 
 static void handle_money_transfer(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8  kind          = rd.r_u8();
-    const u64 sender_netid  = rd.r_u64();
-    const u64 target_netid  = rd.r_u64();
-    const XrrStrView nick_sv = rd.r_str();
-    const u32 amount        = rd.r_u32();
-    if (!rd.good() || amount == 0) return;
+    XrrMoneyWire m;
+    if (!m.read(rd) || m.amount == 0) return;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     // Refund is terminal: credit back on the original sender's machine.
-    if (kind == XRR_MONEY_REFUND)
+    if (m.kind == XRR_MONEY_REFUND)
     {
-        credit_local_actor_money(amount);
+        credit_local_actor_money(m.amount);
         if (L)
         {
-            lua_pushnumber(L, amount);
+            lua_pushnumber(L, m.amount);
             xrr_lua_call_safe(L, "OnMoneyRefunded", 1);
         }
-        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", amount, target_netid);
+        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", m.amount, m.target_netid);
         return;
     }
 
     const auto notify_received = [&]()
     {
         if (!L) return;
-        lua_pushlstring(L, nick_sv.ptr, nick_sv.len);
-        lua_pushnumber(L, amount);
+        lua_pushlstring(L, m.nick.ptr, m.nick.len);
+        lua_pushnumber(L, m.amount);
         xrr_lua_call_safe(L, "OnMoneyReceived", 2);
     };
 
     if (mgr->is_host())
     {
-        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
+        if (m.target_netid == 0 || m.target_netid == mgr->get_my_snetid())
         {
-            credit_local_actor_money(amount);
+            credit_local_actor_money(m.amount);
             notify_received();
-            Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+            Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
             return;
         }
 
         for (const auto& p : mgr->get_player_manager()->peers())
         {
-            if (p.netid != target_netid) continue;
+            if (p.netid != m.target_netid) continue;
+            // A relay is the message it received, forwarded unchanged. kind
+            // rides along rather than being re-stamped XRR_MONEY_SEND: those
+            // are the same byte for every sender we have, since the refund
+            // branch above consumed the only other kind we mint.
             XrrWriter w;
-            w.w_u8(XRR_MONEY_SEND);
-            w.w_u64(sender_netid);
-            w.w_u64(target_netid);
-            w.w_str(xr_string(nick_sv.ptr, nick_sv.len).c_str());
-            w.w_u32(amount);
+            m.write(w);
             mgr->send_rpc_to_conn(p.conn, XrrMsgType::MONEY_TRANSFER, w.buf);
-            Msg("[xrRazom][money] relayed %u: %llu -> %llu", amount, sender_netid, target_netid);
+            Msg("[xrRazom][money] relayed %u: %llu -> %llu",
+                m.amount, m.sender_netid, m.target_netid);
             return;
         }
 
         // Target left between the sender's confirm and this receipt.
+        XrrMoneyWire back;
+        back.kind         = XRR_MONEY_REFUND;
+        back.target_netid = m.target_netid;
+        back.amount       = m.amount;
+
         XrrWriter w;
-        w.w_u8(XRR_MONEY_REFUND);
-        w.w_u64(0);
-        w.w_u64(target_netid);
-        w.w_str("");
-        w.w_u32(amount);
+        back.write(w);
         mgr->send_rpc_to_conn(sender, XrrMsgType::MONEY_TRANSFER, w.buf);
         Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
-            target_netid, amount, sender_netid);
+            m.target_netid, m.amount, m.sender_netid);
         return;
     }
 
     // Peer: the host already validated and routed this to us.
-    credit_local_actor_money(amount);
+    credit_local_actor_money(m.amount);
     notify_received();
-    Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+    Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
 }
 
 // ── ACTOR_SHOTS ──────────────────────────────────────────────────────────────
