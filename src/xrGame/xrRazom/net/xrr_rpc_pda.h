@@ -50,8 +50,6 @@ void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
 // STAT_INCREMENT to one player; target_netid 0 = everyone.
 void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key,
                                  u8 count, s16 rank_delta, s16 rep_delta);
-void xrr_pda_send_stat_increment_all(XrrNetManager* mgr, pcstr key, u8 count,
-                                     s16 rank_delta, s16 rep_delta);
 
 void xrr_pda_send_ranking_request(XrrNetManager* mgr, u32 actor_rank);
 void xrr_pda_send_ranking_response(XrrNetManager* mgr, HSteamNetConnection conn,

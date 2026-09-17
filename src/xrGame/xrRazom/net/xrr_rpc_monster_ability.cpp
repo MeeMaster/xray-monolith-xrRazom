@@ -31,6 +31,55 @@
 
 // ── Host-side: send ability effect to a specific peer ───────────────────────
 
+// One ability effect. effect_type is the sub-action, and the two senders speak
+// the same record — the per-peer route and the broadcast differ only in where
+// it goes.
+//
+// param1 and dir are a payload of four floats whose meaning is the sub-action's:
+// an impulse and a direction for the gravi hit, a target position in dir for the
+// psy pull, and — for the poltergeist flame and the blood burst — a position
+// spanning param1 and dir's first two components. The names are the common case,
+// not a contract.
+struct XrrMonsterAbilityWire
+{
+    u16     source     { 0 };   // host id of the source; a mirror on the peer
+    u8      effect_type{ 0 };
+    u8      intensity  { 0 };
+    float   param1     { 0.f };
+    Fvector dir        { 0.f, 0.f, 0.f };
+
+    static XrrMonsterAbilityWire from(u32 source_host_id, u8 effect_type, u8 intensity,
+                                      float param1, float dir_x, float dir_y, float dir_z)
+    {
+        XrrMonsterAbilityWire fx;
+        fx.source      = static_cast<u16>(source_host_id);
+        fx.effect_type = effect_type;
+        fx.intensity   = intensity;
+        fx.param1      = param1;
+        fx.dir.set(dir_x, dir_y, dir_z);
+        return fx;
+    }
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u16(source);
+        w.w_u8(effect_type);
+        w.w_u8(intensity);
+        w.w_f32(param1);
+        w.w_vec3(dir);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        source      = rd.r_u16();
+        effect_type = rd.r_u8();
+        intensity   = rd.r_u8();
+        param1      = rd.r_f32();
+        dir         = rd.r_vec3();
+        return rd.good();
+    }
+};
+
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u32 source_host_id,
                                      u8  effect_type,
@@ -45,14 +94,8 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(source_host_id));
-    w.w_u8(effect_type);
-    w.w_u8(intensity);
-    w.w_f32(param1);
-    w.w_f32(dir_x);
-    w.w_f32(dir_y);
-    w.w_f32(dir_z);
-
+    XrrMonsterAbilityWire::from(source_host_id, effect_type, intensity,
+                                param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
 
@@ -67,14 +110,8 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(source_host_id));
-    w.w_u8(effect_type);
-    w.w_u8(intensity);
-    w.w_f32(param1);
-    w.w_f32(dir_x);
-    w.w_f32(dir_y);
-    w.w_f32(dir_z);
-
+    XrrMonsterAbilityWire::from(source_host_id, effect_type, intensity,
+                                param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
 
@@ -188,25 +225,20 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 {
     if (!Actor() || !Actor()->g_Alive()) return;
 
-    u16 source_id    = rd.r_u16();   // host id of the effect source (mirror on this peer)
-    u8  effect_type  = rd.r_u8();
-    u8  intensity    = rd.r_u8();
-    f32 param1       = rd.r_f32();
-    f32 dir_x        = rd.r_f32();
-    f32 dir_y        = rd.r_f32();
-    f32 dir_z        = rd.r_f32();
+    XrrMonsterAbilityWire fx;
+    fx.read(rd);
 
-    switch (effect_type)
+    switch (fx.effect_type)
     {
     case ME_GRAVI_HIT:
     {
-        Fvector dir = { dir_x, dir_y, dir_z };
-        float impulse = param1;
+        const Fvector& dir = fx.dir;
+        float impulse = fx.param1;
 
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_wave)
             {
@@ -254,7 +286,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
         // Camera effector: pull toward controller position (sent via dir)
         Fvector src_pos  = Actor()->cam_Active()->vPosition;
-        Fvector tgt_pos  = { dir_x, dir_y, dir_z };
+        Fvector tgt_pos  = fx.dir;
 
         float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(
             ALife::eHitTypeTelepatic);
@@ -269,7 +301,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         float base_fov = g_fov;
         float dest_fov = g_fov - (g_fov - 10.f) * actor_psy_immunity;
 
-        float duration = param1;
+        float duration = fx.param1;
         if (duration < 0.5f) duration = 3.f;
 
         Actor()->Cameras().AddCamEffector(
@@ -319,7 +351,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CAI_Bloodsucker* bs = src ? smart_cast<CAI_Bloodsucker*>(src) : nullptr;
             if (bs)
             {
@@ -343,7 +375,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -361,7 +393,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -380,7 +412,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) break;
 
-        CObject* src = mgr->mirrors().resolve_obj(source_id);
+        CObject* src = mgr->mirrors().resolve_obj(fx.source);
         CController* ctrl = src ? smart_cast<CController*>(src) : nullptr;
         if (!ctrl) break;
 
@@ -404,7 +436,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         // applied to OUR actor: power/inventory are local state, the host relays
         // param1 = the controller's m_stamina_hit and we replay the vanilla block.
         if (GodMode()) break;
-        const float stamina_hit = param1;
+        const float stamina_hit = fx.param1;
         Actor()->conditions().PowerHit(stamina_hit, false);
         if (Actor()->conditions().GetPower() < stamina_hit)
         {
@@ -416,7 +448,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_STOMP_HIT:
     {
-        float hv = param1;
+        float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
         if (hv < 0.01f) break;
 
@@ -450,7 +482,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             XrrNetManager* mgr = XrrNetManager::get();
             if (mgr)
             {
-                CObject* src = mgr->mirrors().resolve_obj(source_id);
+                CObject* src = mgr->mirrors().resolve_obj(fx.source);
                 if (src)
                 {
                     LPCSTR sect = src->cNameSect().c_str();
@@ -468,7 +500,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_POLTER_FLAME:
     {
-        Fvector flame_pos = { param1, dir_x, dir_y };
+        Fvector flame_pos = { fx.param1, fx.dir.x, fx.dir.y };
         Fvector flame_dir;
         flame_dir.sub(Actor()->Position(), flame_pos);
         float flame_mag = flame_dir.magnitude();
@@ -483,7 +515,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -532,11 +564,11 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         // invisible poltergeist tracks m_current_position separately from its streamed
         // Position(), so deriving the spot from src->Position() put the blood burst
         // somewhere other than where the peer actually killed it.
-        Fvector pos = { param1, dir_x, dir_y };
+        Fvector pos = { fx.param1, fx.dir.x, fx.dir.y };
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -570,9 +602,9 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
-                polter->xrr_set_detection_factor(param1);
+                polter->xrr_set_detection_factor(fx.param1);
         }
         break;
     }
@@ -582,7 +614,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         break;
 
     default:
-        Msg("[xrRazom][RPC] Unknown monster ability effect type 0x%02X", effect_type);
+        Msg("[xrRazom][RPC] Unknown monster ability effect type 0x%02X", fx.effect_type);
         break;
     }
 }

@@ -208,7 +208,7 @@ static void lua_pda_send_stat_increment(XrrPdaFacade*, pcstr netid_str, pcstr ke
 { xrr_pda_send_stat_increment(M(), xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
 static void lua_pda_send_stat_increment_all(XrrPdaFacade*, pcstr key, u8 count, s16 rank, s16 rep)
-{ xrr_pda_send_stat_increment_all(M(), key, count, rank, rep); }
+{ xrr_pda_send_stat_increment(M(), 0, key, count, rank, rep); }   // target 0 = everyone
 
 static void lua_pda_send_ranking_request(XrrPdaFacade*, u32 actor_rank)
 { xrr_pda_send_ranking_request(M(), actor_rank); }

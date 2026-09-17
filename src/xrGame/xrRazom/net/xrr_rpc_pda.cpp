@@ -463,17 +463,6 @@ void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key
         mgr->send_rpc_to(target_netid, XrrMsgType::STAT_INCREMENT, w.buf);
 }
 
-void xrr_pda_send_stat_increment_all(XrrNetManager* mgr, pcstr key, u8 count,
-                                     s16 rank_delta, s16 rep_delta)
-{
-    XrrWriter w;
-    w.w_str(key);
-    w.w_u8(count);
-    w.w_i16(rank_delta);
-    w.w_i16(rep_delta);
-    mgr->send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
-}
-
 static void handle_stat_increment(lua_State* L, XrrReader& rd)
 {
     XrrStrView key = rd.r_str();
