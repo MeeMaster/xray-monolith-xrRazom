@@ -379,9 +379,14 @@ void CPseudoGigant::on_threaten_execute()
 	xrr_on_pseudogiant_stomp(ID(), Position(), m_kick_damage, m_threaten_dist_max);
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(EnemyMan.get_enemy()));
+	// xrRazom: with peers in the session the local player takes the block by
+	// range, not only as the target — the same rule every avatar got above.
+	if (xrr_has_active_peers() && Actor()
+		&& Actor()->Position().distance_to(Position()) < m_threaten_dist_max)
+		pA = Actor();
 	if (!pA) return;
-	// xrRazom: a peer avatar is a CActor too, and its owner already got the block
-	// below from xrr_on_pseudogiant_stomp; only the LOCAL player runs it here.
+	// xrRazom: a peer avatar is a CActor too, and its owner already ran the block
+	// below on its own machine.
 	if (pA != Actor()) return;
 	if ((pA->MovingState() & ACTOR_DEFS::mcJump) != 0) return;
 
