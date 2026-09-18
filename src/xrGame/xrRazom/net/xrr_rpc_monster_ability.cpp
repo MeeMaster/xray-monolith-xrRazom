@@ -221,7 +221,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
     if (!Actor() || !Actor()->g_Alive()) return;
 
     XrrMonsterAbilityWire fx;
-    fx.read(rd);
+    if (!fx.read(rd)) return;
 
     switch (fx.effect_type)
     {

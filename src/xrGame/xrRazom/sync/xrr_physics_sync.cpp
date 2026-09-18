@@ -1162,7 +1162,7 @@ void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
     if (!g_pGameLevel) return;
 
     XrrPhysImpulseWire kick;
-    kick.read(rd);
+    if (!kick.read(rd)) return;
 
     CObject* obj = resolve_object(kick.target);
     if (!obj || !is_physics_prop(obj)) return;
