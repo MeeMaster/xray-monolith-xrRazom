@@ -397,8 +397,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     PendingMirrorSpawn e;
     // Inside CGameObject::net_Spawn — the derived classes' own spawn work and the
     // script binder both run after this, so there is no pose to read yet.
-    xrr_fill_creature_record(e, obj, mon, host_id, obj->cNameSect().c_str(),
-                             /*pose_observable=*/false);
+    xrr_fill_creature_record(e, mon, /*pose_observable=*/false);
     send_entity_online(mgr, e);
 
     // Runtime mirrors got no inventory while alive: EmitJoinSync phase 2 covers

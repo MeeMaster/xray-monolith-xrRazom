@@ -86,11 +86,11 @@ static void derive_monster_initial_flags(CBaseMonster* m, u8& flags)
     }
 }
 
-void xrr_fill_creature_record(PendingMirrorSpawn& e, CObject* o, CCustomMonster* mon,
-                              u16 host_id, pcstr section, bool pose_observable)
+void xrr_fill_creature_record(PendingMirrorSpawn& e, CCustomMonster* mon, bool pose_observable)
 {
+    const u16 host_id = mon->ID();
     e.host_id       = host_id;
-    e.section       = xrr_wire_str(section);
+    e.section       = xrr_wire_str(mon->cNameSect().c_str());
     e.pos           = mon->Position();
     e.yaw           = xrr_spawn_body_yaw(mon);
     e.gvid          = mon->ai_location().game_vertex_id();
@@ -99,7 +99,7 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CObject* o, CCustomMonster*
     e.planner_state = XRR_PLANNER_NPC;
     e.invulnerable  = mon->invulnerable() ? 1 : 0;
 
-    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(o))
+    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(mon))
     {
         // Snapshot the host's *actual* drawn weapon: ActiveItem() is null when
         // stowed (scripted idle/sit/talk), so the mirror must be weaponless too.
@@ -108,7 +108,7 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CObject* o, CCustomMonster*
         if (PIItem item = st->inventory().ActiveItem())
             e.weap_sec = xrr_wire_str(item->object().cNameSect().c_str());
         e.weap_slot = static_cast<u8>(st->inventory().GetActiveSlot());
-        e.visual    = xrr_wire_str(o->cNameVisual().c_str());
+        e.visual    = xrr_wire_str(mon->cNameVisual().c_str());
         // LIVE community, not the section profile — a story faction swap
         // (agent-rescue join) must survive into the mirror.
         e.community = xrr_wire_str(*st->CharacterInfo().Community().id());
@@ -126,7 +126,7 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CObject* o, CCustomMonster*
         derive_stalker_initial_state(st, pose_observable, e.body_state,
                                      e.mental_state, e.movement_type, e.flags);
     }
-    else if (auto* bm = smart_cast<CBaseMonster*>(o))
+    else if (auto* bm = smart_cast<CBaseMonster*>(mon))
     {
         // Not gated on pose_observable: "not attacking, fully visible" is the
         // right answer for a monster that has only just spawned.

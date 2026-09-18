@@ -230,20 +230,15 @@ static void bulk_add_crow(XrrNetManager* mgr, CAI_Crow* crow)
     e.pos     = crow->Position();
     e.yaw     = xrr_spawn_body_yaw(crow);
     e.alive   = crow->g_Alive() ? 1 : 0;
-    // The crow's own location, matching the runtime sender: this used to take the
-    // host actor's vertices, which file the mirror under a node that has nothing
-    // to do with where the bird is — and under vertex 0 when the current entity
-    // was not an actor at all.
     e.gvid    = crow->ai_location().game_vertex_id();
     e.lvid    = crow->ai_location().level_vertex_id();
     mgr->online_bulk().add_entity(e);
 }
 
-static void bulk_add_creature(XrrNetManager* mgr, CObject* o, CCustomMonster* mon,
-                              u16 host_id, pcstr section)
+static void bulk_add_creature(XrrNetManager* mgr, CCustomMonster* mon)
 {
     PendingMirrorSpawn e;
-    xrr_fill_creature_record(e, o, mon, host_id, section, /*pose_observable=*/true);
+    xrr_fill_creature_record(e, mon, /*pose_observable=*/true);
     mgr->online_bulk().add_entity(e);
 }
 
@@ -403,7 +398,7 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(o);
         if (!mon) continue;
 
-        bulk_add_creature(mgr, o, mon, host_id, section);
+        bulk_add_creature(mgr, mon);
         ++bulk_count;
     }
 
