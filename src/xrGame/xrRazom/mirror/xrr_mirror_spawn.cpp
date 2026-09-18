@@ -429,14 +429,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
             {
                 using namespace MonsterSpace;
 
-                // All three come from their own field, holding the raw enum value
-                // xrr_fill_creature_record read off the host. Pose used to be
-                // decoded out of the flags byte instead — but that byte's layout
-                // is per entity kind (creature senders put STRAPPED/FIRING or the
-                // monster bits there, the host-actor record puts the PLAYER_STATE
-                // layout), and its CROUCH / MENTAL bits belong to the per-tick
-                // AI_FLAGS stream, which is a different byte. No spawn sender ever
-                // set them, so every mirror came up Stand + Free.
+                // Raw enum values from their own fields. flags is a per-kind byte
+                // (xrr_ai_flags.h); the pose never lives there.
                 EBodyState body = (entry.body_state == u8(eBodyStateCrouch))
                                 ? eBodyStateCrouch : eBodyStateStand;
 

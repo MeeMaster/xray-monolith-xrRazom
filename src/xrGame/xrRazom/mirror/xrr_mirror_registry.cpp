@@ -43,9 +43,6 @@
 
 // ── Spawn-record wire form ───────────────────────────────────────────────────
 // The one field list for ALIFE_ENTITY_ONLINE and every ALIFE_ONLINE_BULK entry.
-// Kept adjacent on purpose: these two were four hand-written copies (two host
-// senders, a reader and a skipper), which is how a field goes missing from
-// three of them.
 
 void PendingMirrorSpawn::write(XrrWriter& w) const
 {

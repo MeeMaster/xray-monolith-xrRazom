@@ -1084,9 +1084,8 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
 
         PeerInventoryItem it = xrr_peer_item_from_snapshot(
             static_cast<u32>(pi->object().ID()), snap, slot, place);
-        // count is the box stack and is read back only through cast_item_ammo,
-        // so it says nothing for anything else — 1, as this sender has always
-        // sent, rather than the snapshot's zero.
+        // count is the box stack and is read back only through cast_item_ammo;
+        // for anything else it is 1, not the snapshot's zero.
         if (!smart_cast<CWeaponAmmo*>(&pi->object()))
             it.count = 1;
         it.write_entry(w);

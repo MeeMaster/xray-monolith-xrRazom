@@ -13,8 +13,7 @@ class  XrrNetManager;
 // The payload PEER_TELEPORT_REQUEST and TELEPORT_ALL both carry — the two are
 // the same move, travelling up and then back down. radius rides along because
 // the gate applies the ORIGINATOR's setting on every machine, not the
-// recipient's. Writer and reader sit next to each other in the .cpp; this was
-// one shared writer and two hand-written readers.
+// recipient's. Writer and reader sit next to each other in the .cpp.
 struct XrrTeleportWire
 {
     Fvector dest   { 0.f, 0.f, 0.f };

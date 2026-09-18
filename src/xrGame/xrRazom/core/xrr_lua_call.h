@@ -7,12 +7,8 @@
 
 // Push a section+placement's six values, in wire order. Four handlers hand this
 // exact run to Lua — the three task ones and the peer stash deploy — so the
-// order lives here rather than being spelled out at each.
-//
-// It lives beside the other push helpers rather than on the struct because the
-// struct is deliberately Lua-free and header-only; the alternative homes are a
-// third file or a .cpp for a six-line function. The cost is that this header
-// now pulls xrr_buf.h, which all but one of its includers already had.
+// order lives here rather than being spelled out at each. The struct itself
+// stays Lua-free.
 inline void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
 {
     lua_pushlstring(L, m.section.ptr, m.section.len);

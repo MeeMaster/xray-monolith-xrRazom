@@ -39,9 +39,7 @@
 //   sub=2 MOVE:   SquadEntry::write_move
 //   sub=3 REMOVE: u32 squad
 // JOIN_SQUAD_REGISTRY (chunked, first join only): u16 count × UPSERT entries.
-// The field lists live on SquadEntry below and nowhere else: this block used to
-// spell UPSERT out and had been missing its trailing flags byte since the byte
-// was added.
+// The field lists live on SquadEntry below and nowhere else.
 
 namespace XrrSquadSync
 {
@@ -321,8 +319,7 @@ namespace
     // SQUAD_REGISTRY speaks two entry forms over the same fields, and the
     // sub-action byte says which. UPSERT is the whole squad; MOVE is the three
     // fields that change when it only walks. Each form's writer and reader sit
-    // together — the upsert writer was shared but read by hand twice, and the
-    // move form was written by hand twice and read once.
+    // together.
     struct SquadEntry
     {
         u32     squad{ 0 };

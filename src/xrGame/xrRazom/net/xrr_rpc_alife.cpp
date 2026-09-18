@@ -135,9 +135,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u16 count           = rd.r_u16();
         u64 bulk_sender     = rd.r_u64();  // host snetid — kept for backward-compat logging only
-        // No manager means no mirrors to queue. dispatch_one gives each message
-        // its own reader over its own buffer and throws it away afterwards, so
-        // there is nothing left to stay aligned for — just stop reading.
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
 

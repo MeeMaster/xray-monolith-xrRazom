@@ -169,7 +169,7 @@ void CControllerPsyHit::deactivate()
 
 	// Host-only: weapon-unblock / proxy psy-end effect.  Mirror has no
 	// Actor()/proxy interaction here — the actor-side damage + camera + weapon
-	// block on the *targeted* peer flows via MONSTER_ABILITY_EFFECT (0x32).
+	// block on the *targeted* peer flows via MONSTER_ABILITY_EFFECT.
 	if (m_blocked && !mirror)
 	{
 		if (m_target_is_proxy)
@@ -203,7 +203,7 @@ void CControllerPsyHit::on_event(ControlCom::EEventType type, ControlCom::IEvent
 		// xrRazom mirror short-circuit: drive the 4-stage anim sequence locally
 		// but skip every side-effecting branch (death_glide_*, hit) — those
 		// touch Actor()/camera/weapon-block/damage and only make sense on host.
-		// Damage flows separately via MONSTER_ABILITY_EFFECT (0x32).
+		// Damage flows separately via MONSTER_ABILITY_EFFECT.
 		CBaseMonster* bm = smart_cast<CBaseMonster*>(m_object);
 		const bool mirror = bm && bm->xrr_mirror_anim;
 

@@ -54,13 +54,9 @@ struct XrrEmissionWire
         last.write(w);
     }
 
-    // The two length guards are vestigial, not a live contract: the anchor
-    // arrived in protocol 23 and the schedule in 88, and the handshake has
-    // rejected a peer at any other protocol since long before either. They stay
-    // because dropping them would change what a truncated message does, which
-    // is a hardening question and not this one. Nothing here can fail, so the
-    // read returns nothing: a missing tail just leaves zeros, the same "no
-    // phase" / "no schedule" the receiving side already handles.
+    // A short message leaves the tail at zero, which the receiver already reads
+    // as "no phase" / "no schedule" — nothing here can fail, so read returns
+    // nothing.
     void read(XrrReader& rd)
     {
         is_psy = rd.r_bool();

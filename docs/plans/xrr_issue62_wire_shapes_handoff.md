@@ -54,7 +54,9 @@ pairs, plus the serializer primitives and `xrr_str_view`.
 
 Everything on the branch is wire-identical except:
 
-- `063112669` — mirror spawn pose / initial state now actually applies.
+- `063112669` — mirror spawn pose / initial state now actually applies. The
+  same commit's crow entry in `ALIFE_ONLINE_BULK` now carries the crow's own
+  `lvid`/`gvid` instead of the host actor's, matching the runtime sender.
 - `f49c31cf4` — `MONSTER_ABILITY_EFFECT` is 19 bytes instead of 20. **No
   protocol bump**, by the rule for unpublished branches: host and peer must run
   the same build, or the stale side mis-parses this one message instead of being
@@ -77,7 +79,10 @@ stomp's own range; the peer runs the player block locally — sound, its own jum
 test, effectors, slowdown, the hit. Effect: jumping dodges, a peer at 15–20 m is
 no longer skipped, `pseudogiant_can_damage_objects_on_stomp 0` no longer makes
 peers immune, and the stomp stops drawing claw marks. Bystanders are hit on
-purpose. **Tested in-game 2026-09-18.**
+purpose, and with peers in the session that includes the host's own player: it
+takes the block by range too, not only as the target, so every player in range
+gets the same stomp on every machine. **Tested in-game 2026-09-18** (before the
+host-player rule was added).
 
 ## Remaining
 
@@ -176,8 +181,8 @@ authorise: **re-explain before touching.**
 
 Related, also unclaimed: `[[nodiscard]]` on the wire structs' `read()` would turn
 the discarded results into diagnostics — `grep -rnE '^\s+[a-z_]+\.read(_entry)?\(rd\);'`
-lists 13 bare calls today, two of which (`XrrEmissionWire`, `xrr_rpc_world.cpp`)
-return nothing by design. Acting on them *is* the parked class, so it waits.
+lists 14 bare calls today, seven of which (`XrrEmissionWire`, `XrrGameTimeAnchor`,
+`XrrItemPlacement`) return nothing by design. Acting on them *is* the parked class, so it waits.
 And `sync/xrr_pda_stash.cpp` (`:337`, `:519`) assigns `se->s_name.c_str()`
 straight into a `std::string`, which is UB for an unset `shared_str` — the
 hazard `xrr_wire_str` exists to absorb.
@@ -190,6 +195,8 @@ Wire-identical does not mean exercised. Worth a deliberate pass:
   apply path logs nothing, so a silent failure looks identical in the log), an
   assault-task `TASK_ENEMY_SPOT`, `ENTITY_RELEASED` teardown, and everything in
   `3f050a4b3` (stash spots and `PEER_STASH_DEPLOY`).
+- A crow online at join: its bulk entry now carries the crow's own vertices.
+- The stomp with the host player as a bystander, in range but not the target.
 - Step 5b: an emission (live, and joining mid-surge), a join with artifacts on
   paths plus an anomaly reshuffle, a kicked prop the host relays, a telekinesis
   grab in progress at join, dragging a corpse as the peer.

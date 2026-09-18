@@ -26,9 +26,7 @@ struct XrrWriter
         buf.insert(buf.end(), b, b + len);
     }
     // Same bytes as w_str, for a slice that is not NUL-terminated — a view read
-    // off the wire, or a Lua string with its own length. This is what
-    // pstor_write_lua_str does; it predates the view type and lives in sync/,
-    // which is why core-side holders of a view had nothing to call.
+    // off the wire, or a Lua string with its own length.
     //
     // Guards the pointer for the same reason the pcstr overload does: these two
     // share a name, so they must share a null contract, or the one that happens
