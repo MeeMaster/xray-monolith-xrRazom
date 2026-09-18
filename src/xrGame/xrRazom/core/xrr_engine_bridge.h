@@ -781,7 +781,7 @@ enum MonsterEffectType : u8
     ME_PSYDOG_AURA_OFF  = 0x07,
     ME_GRAVI_PREPARE     = 0x08,
     ME_GRAVI_PREPARE_END = 0x09,
-    ME_STOMP_HIT         = 0x0A,  // pseudogigant stomp: camera shake + PPE on peer
+    ME_STOMP_HIT         = 0x0A,  // pseudogigant stomp: the peer runs the player's whole stomp block (param1=hit value)
     ME_POLTER_FLAME      = 0x0B,  // poltergeist flame: create flame particles at position
     ME_POLTER_DEATH      = 0x0C,  // poltergeist death: play death particles at position
     ME_POLTER_DETECT     = 0x0D,  // poltergeist detection: per-peer screen tint factor (param1=0..1)
@@ -804,6 +804,12 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           u8  effect_type,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z);
+
+// Host: a pseudogiant stomp went off at pos. Every peer avatar within dist_max
+// gets ME_STOMP_HIT with vanilla's distance-scaled hit value, and its owner runs
+// the player's stomp block locally. No-op outside a hosted session.
+void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
+                              float kick_damage, float dist_max);
 
 // Shared MONSTER_CONTROL_EDGE sender (host-only).  All mutant control-edge
 // broadcasts go through this — the engine-bridge END/GROUND senders below

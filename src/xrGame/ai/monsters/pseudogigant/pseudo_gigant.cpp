@@ -298,7 +298,10 @@ void CPseudoGigant::on_threaten_execute()
 		CPhysicsShellHolder* obj = smart_cast<CPhysicsShellHolder *>(m_nearest[i]);
 		CInventoryItem* itm = smart_cast<CInventoryItem*>(m_nearest[i]);
 
-		if (pseudogiantCanDamageObjects && obj && obj->ID() != 0 && obj->ID() != ID()) {
+		// xrRazom: a peer avatar is skipped like the actor (id 0) — its owner takes
+		// the player's stomp on its own machine (xrr_on_pseudogiant_stomp below).
+		if (pseudogiantCanDamageObjects && obj && obj->ID() != 0 && obj->ID() != ID()
+			&& !xrr_is_player_dummy(obj->ID())) {
 			float dist_to_enemy = obj->Position().distance_to(Position());
 			float hit_value;
 			hit_value = m_kick_damage - m_kick_damage * dist_to_enemy / m_threaten_dist_max;
@@ -371,25 +374,14 @@ void CPseudoGigant::on_threaten_execute()
 	// играть партиклы
 	PlayParticles(m_kick_particles, pos, Direction());
 
-	// xrRazom: send stomp screen effects to remote peers whose proxies are in range
-	for (u32 j = 0; j < m_nearest.size(); ++j)
-	{
-		CObject* o = m_nearest[j];
-		if (!o || !xrr_is_player_dummy(o->ID())) continue;
-		float d = o->Position().distance_to(Position());
-		if (d >= m_threaten_dist_max) continue;
-		float hv = m_kick_damage - m_kick_damage * d / m_threaten_dist_max;
-		clamp(hv, 0.f, 1.f);
-		xrr_send_monster_ability_effect(
-			u32(o->ID()), u32(ID()),
-			ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
-	}
+	// xrRazom: every peer avatar in range runs the player's stomp block below on
+	// its own machine.
+	xrr_on_pseudogiant_stomp(ID(), Position(), m_kick_damage, m_threaten_dist_max);
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(EnemyMan.get_enemy()));
 	if (!pA) return;
-	// xrRazom: a peer avatar is a CActor too — its owner already got ME_STOMP_HIT
-	// (loop above) plus the nearby-objects hit; only the LOCAL player takes the
-	// camera shake / accel lock / enemy kick below.
+	// xrRazom: a peer avatar is a CActor too, and its owner already got the block
+	// below from xrr_on_pseudogiant_stomp; only the LOCAL player runs it here.
 	if (pA != Actor()) return;
 	if ((pA->MovingState() & ACTOR_DEFS::mcJump) != 0) return;
 
