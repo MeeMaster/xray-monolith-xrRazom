@@ -107,8 +107,17 @@ void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
 
-    s_host_grabs[object_id] = { monster_id, monster_type, height };
-    send_tele_grab_msg(mgr, { object_id, monster_id, monster_type, height });
+    TeleGrabEntry& held = s_host_grabs[object_id];
+    held.monster_id    = monster_id;
+    held.monster_type  = monster_type;
+    held.target_height = height;
+
+    XrrTeleGrabWire g;
+    g.object       = object_id;
+    g.monster      = monster_id;
+    g.monster_type = monster_type;
+    g.height       = height;
+    send_tele_grab_msg(mgr, g);
     mgr->phys_broadcast().mark_interesting(object_id);
 }
 
@@ -395,7 +404,11 @@ void xrr_send_join_tele_objects(HSteamNetConnection conn, u64 netid)
 {
     for (const auto& kv : s_host_grabs)
     {
-        send_tele_grab_to(conn, { kv.first, kv.second.monster_id,
-                                  kv.second.monster_type, kv.second.target_height });
+        XrrTeleGrabWire g;
+        g.object       = kv.first;
+        g.monster      = kv.second.monster_id;
+        g.monster_type = kv.second.monster_type;
+        g.height       = kv.second.target_height;
+        send_tele_grab_to(conn, g);
     }
 }
