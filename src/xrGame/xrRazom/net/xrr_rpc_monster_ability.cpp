@@ -39,9 +39,9 @@
 //
 // param1 and dir are a payload of four floats whose meaning is the sub-action's:
 // an impulse and a direction for the gravi hit, a target position in dir for the
-// psy pull, and — for the poltergeist flame and the blood burst — a position
-// spanning param1 and dir's first two components. The names are the common case,
-// not a contract.
+// psy pull and the gravi wave, and — for the poltergeist flame and the blood
+// burst — a position spanning param1 and dir's first two components. The names
+// are the common case, not a contract.
 struct XrrMonsterAbilityWire
 {
     u16     source     { 0 };   // host id of the source; a mirror on the peer
@@ -168,6 +168,34 @@ struct GraviWaveState
 
 static xr_vector<GraviWaveState> s_active_waves;
 
+// Start replaying a burer's gravi wave from the mirror toward `to`, vanilla's
+// target_pos (already lifted 0.5 m). The wave itself is host-simulated; this
+// is the trail of particles it leaves, drawn at the host's speed and step.
+static void launch_gravi_wave(CBurer& burer, const Fvector& to)
+{
+    if (!burer.particle_gravi_wave) return;
+
+    Fvector from = burer.Position();
+    from.y += 0.5f;
+    Fvector wave_dir;
+    wave_dir.sub(to, from);
+    const float dist = wave_dir.magnitude();
+    if (dist <= 0.1f) return;
+    wave_dir.div(dist);
+
+    GraviWaveState ws;
+    ws.from               = from;
+    ws.dir                = wave_dir;
+    ws.total_dist         = dist;
+    ws.cur_dist           = 0.f;
+    ws.speed              = burer.m_gravi.speed;
+    ws.step               = burer.m_gravi.step;
+    ws.next_particle_dist = 0.f;
+    ws.particle           = burer.particle_gravi_wave;
+    ws.last_time          = Device.dwTimeGlobal;
+    s_active_waves.push_back(ws);
+}
+
 // ── Timed looped-particle cleanup ──────────────────────────────────────────
 
 struct TimedParticle
@@ -252,46 +280,23 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     switch (fx.effect_type)
     {
+    case ME_GRAVI_WAVE:
+    {
+        // Broadcast at launch: the trail every player sees, whoever the wave
+        // is aimed at. The hit, if any, arrives separately below.
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        if (CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr)
+            launch_gravi_wave(*burer, fx.dir);
+        break;
+    }
+
     case ME_GRAVI_HIT:
     {
-        const Fvector& dir = fx.dir;
-        float impulse = fx.param1;
-
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
-        {
-            CObject* src = mgr->mirrors().resolve_obj(fx.source);
-            CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
-            if (burer && burer->particle_gravi_wave)
-            {
-                Fvector from = burer->Position();
-                from.y += 0.5f;
-                Fvector to = Actor()->Position();
-                to.y += 0.5f;
-                Fvector wave_dir;
-                wave_dir.sub(to, from);
-                float dist = wave_dir.magnitude();
-                if (dist > 0.1f)
-                {
-                    wave_dir.div(dist);
-                    GraviWaveState ws;
-                    ws.from          = from;
-                    ws.dir           = wave_dir;
-                    ws.total_dist    = dist;
-                    ws.cur_dist      = 0.f;
-                    ws.speed         = burer->m_gravi.speed;
-                    ws.step          = burer->m_gravi.step;
-                    ws.next_particle_dist = 0.f;
-                    ws.particle      = burer->particle_gravi_wave;
-                    ws.last_time     = Device.dwTimeGlobal;
-                    s_active_waves.push_back(ws);
-                }
-            }
-        }
-
+        // The wave reached OUR avatar on the host: the impulse it applied there.
         if (auto* phys = Actor()->character_physics_support())
             if (auto* mc = phys->movement())
-                mc->ApplyImpulse(dir, Actor()->GetMass() * impulse);
+                mc->ApplyImpulse(fx.dir, Actor()->GetMass() * fx.param1);
         break;
     }
 

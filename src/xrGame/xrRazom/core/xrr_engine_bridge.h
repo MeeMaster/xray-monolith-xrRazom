@@ -772,7 +772,7 @@ enum MonsterAbility : u8
 // companions to the sticky xrr_ability state above.
 enum MonsterEffectType : u8
 {
-    ME_GRAVI_HIT        = 0x01,
+    ME_GRAVI_HIT        = 0x01,   // burer gravi wave reached the targeted peer: impulse only (param1=impulse, dir)
     ME_PSY_START        = 0x02,
     ME_PSY_END          = 0x03,
     ME_VAMPIRE_START    = 0x04,
@@ -787,6 +787,7 @@ enum MonsterEffectType : u8
     ME_POLTER_DETECT     = 0x0D,  // poltergeist detection: per-peer screen tint factor (param1=0..1)
     ME_CONTROL_HIT       = 0x0E,  // controller melee psy-shock: camera shake + PPE + head sound on peer
     ME_CONTROL_POWER_HIT = 0x0F,  // controller melee stamina drain (param1=stamina_hit); peer applies PowerHit + disarm-on-exhaust
+    ME_GRAVI_WAVE        = 0x10,  // burer gravi wave launched (broadcast): every peer draws it from the burer to the target position in dir, whoever the target is
 };
 
 // Host → specific peer: send a monster ability effect to the peer owning the
