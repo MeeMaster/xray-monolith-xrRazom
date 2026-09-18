@@ -365,7 +365,7 @@ void CBurer::UpdateGraviObject()
 					if (eo && xrr_is_player_dummy(eo->ID()))
 					{
 						xrr_send_monster_ability_effect(
-							eo->ID(), ID(), ME_GRAVI_HIT, 255,
+							eo->ID(), ID(), ME_GRAVI_HIT,
 							m_gravi.impulse_to_enemy,
 							impulse_dir.x, impulse_dir.y, impulse_dir.z);
 					}
@@ -454,7 +454,7 @@ void CBurer::StartGraviPrepare()
 	else if (xrr_is_player_dummy(enemy->ID()))
 	{
 		xrr_send_monster_ability_effect(
-			enemy->ID(), ID(), ME_GRAVI_PREPARE, 0, 0.f, 0.f, 0.f, 0.f);
+			enemy->ID(), ID(), ME_GRAVI_PREPARE, 0.f, 0.f, 0.f, 0.f);
 	}
 }
 
@@ -474,7 +474,7 @@ void CBurer::StopGraviPrepare()
 	if (enemy && xrr_is_player_dummy(enemy->ID()))
 	{
 		xrr_send_monster_ability_effect(
-			enemy->ID(), ID(), ME_GRAVI_PREPARE_END, 0, 0.f, 0.f, 0.f, 0.f);
+			enemy->ID(), ID(), ME_GRAVI_PREPARE_END, 0.f, 0.f, 0.f, 0.f);
 	}
 }
 

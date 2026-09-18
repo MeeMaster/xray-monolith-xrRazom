@@ -796,14 +796,12 @@ enum MonsterEffectType : u8
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u32 source_host_id,
                                      u8  effect_type,
-                                     u8  intensity,
                                      float param1,
                                      float dir_x, float dir_y, float dir_z);
 
 // Broadcast a monster ability effect to ALL peers (visual-only, no proxy routing).
 void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           u8  effect_type,
-                                          u8  intensity,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z);
 

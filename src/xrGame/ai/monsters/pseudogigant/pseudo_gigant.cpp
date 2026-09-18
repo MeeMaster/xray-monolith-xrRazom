@@ -382,8 +382,7 @@ void CPseudoGigant::on_threaten_execute()
 		clamp(hv, 0.f, 1.f);
 		xrr_send_monster_ability_effect(
 			u32(o->ID()), u32(ID()),
-			ME_STOMP_HIT, static_cast<u8>(hv * 255.f),
-			hv, 0.f, 0.f, 0.f);
+			ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
 	}
 
 	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(EnemyMan.get_enemy()));

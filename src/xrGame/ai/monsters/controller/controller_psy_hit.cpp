@@ -176,7 +176,7 @@ void CControllerPsyHit::deactivate()
 		{
 			xrr_send_monster_ability_effect(
 				m_target ? m_target->ID() : 0, m_object->ID(),
-				ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+				ME_PSY_END, 0.f, 0.f, 0.f, 0.f);
 		}
 		else
 		{
@@ -334,7 +334,7 @@ void CControllerPsyHit::death_glide_start()
 
 		xrr_send_monster_ability_effect(
 			m_target->ID(), m_object->ID(),
-			ME_PSY_START, 0, duration,
+			ME_PSY_START, duration,
 			ctrl_pos.x, ctrl_pos.y, ctrl_pos.z);
 	}
 	else
@@ -427,7 +427,7 @@ void CControllerPsyHit::death_glide_end()
 
 		xrr_send_monster_ability_effect(
 			m_target->ID(), m_object->ID(),
-			ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+			ME_PSY_END, 0.f, 0.f, 0.f, 0.f);
 
 		m_blocked = false;
 	}
@@ -529,7 +529,7 @@ void CControllerPsyHit::on_death()
 	{
 		xrr_send_monster_ability_effect(
 			m_target->ID(), m_object->ID(),
-			ME_PSY_END, 0, 0.f, 0.f, 0.f, 0.f);
+			ME_PSY_END, 0.f, 0.f, 0.f, 0.f);
 	}
 
 	stop();

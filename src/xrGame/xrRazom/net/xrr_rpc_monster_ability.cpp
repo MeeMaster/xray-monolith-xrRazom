@@ -44,17 +44,15 @@ struct XrrMonsterAbilityWire
 {
     u16     source     { 0 };   // host id of the source; a mirror on the peer
     u8      effect_type{ 0 };
-    u8      intensity  { 0 };
     float   param1     { 0.f };
     Fvector dir        { 0.f, 0.f, 0.f };
 
-    static XrrMonsterAbilityWire from(u32 source_host_id, u8 effect_type, u8 intensity,
+    static XrrMonsterAbilityWire from(u32 source_host_id, u8 effect_type,
                                       float param1, float dir_x, float dir_y, float dir_z)
     {
         XrrMonsterAbilityWire fx;
         fx.source      = static_cast<u16>(source_host_id);
         fx.effect_type = effect_type;
-        fx.intensity   = intensity;
         fx.param1      = param1;
         fx.dir.set(dir_x, dir_y, dir_z);
         return fx;
@@ -64,7 +62,6 @@ struct XrrMonsterAbilityWire
     {
         w.w_u16(source);
         w.w_u8(effect_type);
-        w.w_u8(intensity);
         w.w_f32(param1);
         w.w_vec3(dir);
     }
@@ -73,7 +70,6 @@ struct XrrMonsterAbilityWire
     {
         source      = rd.r_u16();
         effect_type = rd.r_u8();
-        intensity   = rd.r_u8();
         param1      = rd.r_f32();
         dir         = rd.r_vec3();
         return rd.good();
@@ -83,7 +79,6 @@ struct XrrMonsterAbilityWire
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u32 source_host_id,
                                      u8  effect_type,
-                                     u8  intensity,
                                      float param1,
                                      float dir_x, float dir_y, float dir_z)
 {
@@ -94,14 +89,13 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    XrrMonsterAbilityWire::from(source_host_id, effect_type, intensity,
+    XrrMonsterAbilityWire::from(source_host_id, effect_type,
                                 param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
 
 void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           u8  effect_type,
-                                          u8  intensity,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z)
 {
@@ -110,7 +104,7 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
     XrrWriter w;
-    XrrMonsterAbilityWire::from(source_host_id, effect_type, intensity,
+    XrrMonsterAbilityWire::from(source_host_id, effect_type,
                                 param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
@@ -121,7 +115,7 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor)
 {
     xrr_send_monster_ability_effect(u32(proxy_host_id), u32(source_host_id),
-                                    ME_POLTER_DETECT, 0, factor, 0.f, 0.f, 0.f);
+                                    ME_POLTER_DETECT, factor, 0.f, 0.f, 0.f);
 }
 
 // ── Peer-side state ─────────────────────────────────────────────────────────
@@ -681,10 +675,10 @@ void xrr_cleanup_monster_ability_effects()
 
 void xrr_on_vampire_start(u16 target_id, u16 source_id)
 {
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0, 0.f, 0.f, 0.f, 0.f);
+    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0.f, 0.f, 0.f, 0.f);
 }
 
 void xrr_on_vampire_end(u16 target_id, u16 source_id)
 {
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_END, 0, 0.f, 0.f, 0.f, 0.f);
+    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_END, 0.f, 0.f, 0.f, 0.f);
 }
