@@ -414,7 +414,7 @@ void xrr_write_artifact_path_entry(lua_State* L, int& idx, XrrWriter& w)
 
     lua_rawgeti(L, t, idx++);
     const char* path = lua_tostring(L, -1);
-    e.path = XrrStrView{ path ? path : "", path ? u16(std::strlen(path)) : u16(0) };
+    e.path = xrr_str_view(path);
 
     lua_rawgeti(L, t, idx++);
     e.waypoint = static_cast<u16>(lua_tointeger(L, -1));

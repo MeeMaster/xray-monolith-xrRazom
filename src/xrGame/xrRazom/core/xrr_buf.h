@@ -83,6 +83,15 @@ inline void xrr_copy_strview(char (&dst)[N], const XrrStrView& sv)
 // missing visual — which w_str() absorbs but std::string assignment does not.
 inline xr_string xrr_wire_str(pcstr s) { return s ? xr_string(s) : xr_string(); }
 
+// pcstr → XrrStrView for wire records whose string field is a borrowed view.
+// Same NULL contract as w_str(pcstr), and the same length: this is what the
+// writer would have computed anyway, hoisted so the record can carry it.
+// The view borrows s — it must outlive the write that consumes it.
+inline XrrStrView xrr_str_view(pcstr s)
+{
+    return XrrStrView{ s ? s : "", s ? static_cast<u16>(strlen(s)) : u16(0) };
+}
+
 struct XrrReader
 {
     const u8* p;

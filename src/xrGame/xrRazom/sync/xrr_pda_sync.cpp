@@ -190,8 +190,7 @@ void send_stash_add(u32 server_id, pcstr spot_type, pcstr section,
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
     XrrSectionPlacement place;
-    place.section = XrrStrView{ section ? section : "",
-                                section ? u16(std::strlen(section)) : u16(0) };
+    place.section = xrr_str_view(section);
     place.pos.set(x, y, z);
     place.lvid = lvid;
     place.gvid = gvid;
@@ -238,8 +237,7 @@ void send_peer_stash_deploy(pcstr section, float x, float y, float z,
         item_section ? item_section : "", x, y, z, lvid);
     XrrWriter w;
     XrrSectionPlacement place;
-    place.section = XrrStrView{ section ? section : "",
-                                section ? u16(std::strlen(section)) : u16(0) };
+    place.section = xrr_str_view(section);
     place.pos.set(x, y, z);
     place.lvid = lvid;
     place.gvid = gvid;

@@ -470,9 +470,7 @@ XrrSectionPlacement task_shadow_of(u32 target_id)
         static_cast<u16>(target_id), true);
     if (!se) return m;
 
-    pcstr name = se->s_name.c_str();
-    m.section  = XrrStrView{ name ? name : "",
-                             name ? static_cast<u16>(std::strlen(name)) : u16(0) };
+    m.section = xrr_str_view(se->s_name.c_str());
     m.pos  = se->o_Position;
     m.lvid = se->m_tNodeID;
     m.gvid = se->m_tGraphID;

@@ -1078,11 +1078,6 @@ struct XrrMoneyWire
     }
 };
 
-static XrrStrView money_nick(pcstr s)
-{
-    return XrrStrView{ s ? s : "", s ? u16(std::strlen(s)) : u16(0) };
-}
-
 u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amount)
 {
     if (!mgr->is_session_active() || !g_pGameLevel) return 0;
@@ -1117,7 +1112,7 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
 
         XrrMoneyWire m;                 // sender_netid stays 0: the host is sending
         m.target_netid = target_netid;
-        m.nick         = money_nick(mgr->get_nickname());
+        m.nick         = xrr_str_view(mgr->get_nickname());
         m.amount       = amount;
 
         XrrWriter w;
@@ -1132,7 +1127,7 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
     XrrMoneyWire m;
     m.sender_netid = mgr->get_my_snetid();
     m.target_netid = target_netid;
-    m.nick         = money_nick(mgr->get_nickname());
+    m.nick         = xrr_str_view(mgr->get_nickname());
     m.amount       = amount;
 
     XrrWriter w;
