@@ -960,12 +960,8 @@ void xrr_level_send_peer_request(XrrNetManager* mgr, u16 gvid, u32 lvid,
     XrrWriter w;
     w.w_u16(gvid);
     w.w_u32(lvid);
-    w.w_f32(pos.x);
-    w.w_f32(pos.y);
-    w.w_f32(pos.z);
-    w.w_f32(angles.x);
-    w.w_f32(angles.y);
-    w.w_f32(angles.z);
+    w.w_vec3(pos);
+    w.w_vec3(angles);
     mgr->send_to_host_reliable(XrrMsgType::PEER_LEVEL_REQUEST, w.buf);
 
     const CGameGraph::CVertex* gv = ai().game_graph().vertex(gvid);

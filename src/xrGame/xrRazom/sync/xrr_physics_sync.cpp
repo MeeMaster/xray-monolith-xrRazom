@@ -260,13 +260,8 @@ static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st,
 
     w.w_u16(object_id);
     w.w_u8(flags);
-    w.w_f32(st.position.x);
-    w.w_f32(st.position.y);
-    w.w_f32(st.position.z);
-    w.w_float_q8(st.quaternion.x, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.y, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.z, -1.f, 1.f);
-    w.w_float_q8(st.quaternion.w, -1.f, 1.f);
+    w.w_vec3(st.position);
+    w.w_quat_q8(st.quaternion);
 
     if (has_lv)
     {
@@ -289,13 +284,8 @@ static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
 {
     out_id = rd.r_u16();
     u8 flags = rd.r_u8();
-    st.position.x = rd.r_f32();
-    st.position.y = rd.r_f32();
-    st.position.z = rd.r_f32();
-    st.quaternion.x = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.y = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.z = rd.r_float_q8(-1.f, 1.f);
-    st.quaternion.w = rd.r_float_q8(-1.f, 1.f);
+    st.position   = rd.r_vec3();
+    st.quaternion = rd.r_quat_q8();
     st.previous_position = st.position;
     st.previous_quaternion = st.quaternion;
     st.enabled = !!(flags & FLAG_ENABLED);
@@ -1136,41 +1126,62 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
 // relay, every player in the session applies the same impulse on their own
 // ODE, matching the smooth feel of direct host↔peer pushes.
 
+// The kick: what it hits, where, and how hard. target is host-canonical by
+// adoption, so it names the same entity on every machine — which is why the
+// host's relay can forward the record it just read, unchanged.
+struct XrrPhysImpulseWire
+{
+    u16     target { 0 };
+    Fvector pos    { 0.f, 0.f, 0.f };
+    Fvector dir    { 0.f, 0.f, 0.f };
+    float   impulse{ 0.f };
+    u16     bone   { 0 };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u16(target);
+        w.w_vec3(pos);
+        w.w_vec3(dir);
+        w.w_f32(impulse);
+        w.w_u16(bone);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        target  = rd.r_u16();
+        pos     = rd.r_vec3();
+        dir     = rd.r_vec3();
+        impulse = rd.r_f32();
+        bone    = rd.r_u16();
+        return rd.good();
+    }
+};
+
 void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender)
 {
     if (!g_pGameLevel) return;
 
-    const u16 wire_target = rd.r_u16();
-    Fvector field_pos, field_dir;
-    field_pos.x = rd.r_f32(); field_pos.y = rd.r_f32(); field_pos.z = rd.r_f32();
-    field_dir.x = rd.r_f32(); field_dir.y = rd.r_f32(); field_dir.z = rd.r_f32();
-    const float impulse = rd.r_f32();
-    const u16 bone_id   = rd.r_u16();
+    XrrPhysImpulseWire kick;
+    if (!kick.read(rd)) return;
 
-    CObject* obj = resolve_object(wire_target);
+    CObject* obj = resolve_object(kick.target);
     if (!obj || !is_physics_prop(obj)) return;
 
     CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
     CPhysicsShell* shell = psh->PPhysicsShell();
     if (!shell) return;
 
-    shell->applyHit(field_pos, field_dir, impulse, bone_id, ALife::eHitTypeStrike);
+    shell->applyHit(kick.pos, kick.dir, kick.impulse, kick.bone, ALife::eHitTypeStrike);
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     mgr->phys_broadcast().mark_interesting(obj->ID());
 
-    // Host relays peer kicks to all other peers — keeps the wire_target as-is
-    // (it's the host-canonical id, which names the same entity on every peer).
     if (mgr->is_host() && sender != k_HSteamNetConnection_Invalid)
     {
         XrrWriter w;
-        w.w_u16(wire_target);
-        w.w_f32(field_pos.x); w.w_f32(field_pos.y); w.w_f32(field_pos.z);
-        w.w_f32(field_dir.x); w.w_f32(field_dir.y); w.w_f32(field_dir.z);
-        w.w_f32(impulse);
-        w.w_u16(bone_id);
+        kick.write(w);
         mgr->send_rpc_all_except(sender, XrrMsgType::PHYS_IMPULSE, w.buf);
     }
 }
@@ -1186,12 +1197,15 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
 
     mgr->phys_broadcast().mark_interesting(target_id);
 
+    XrrPhysImpulseWire kick;
+    kick.target  = target_id;
+    kick.pos     = hit_pos;
+    kick.dir     = dir;
+    kick.impulse = impulse;
+    kick.bone    = bone_id;
+
     XrrWriter w;
-    w.w_u16(target_id);   // host-canonical by adoption, both roles
-    w.w_f32(hit_pos.x); w.w_f32(hit_pos.y); w.w_f32(hit_pos.z);
-    w.w_f32(dir.x);     w.w_f32(dir.y);     w.w_f32(dir.z);
-    w.w_f32(impulse);
-    w.w_u16(bone_id);
+    kick.write(w);
 
     if (mgr->is_host())
         mgr->send_rpc_all(XrrMsgType::PHYS_IMPULSE, w.buf);

@@ -492,7 +492,7 @@ static void handle_sleep_begin(lua_State* L, XrrReader& rd)
 // ── Teleport sync handlers ────────────────────────────────────────────────────
 // PEER_TELEPORT_REQUEST: host applies to itself (if in range) + re-broadcasts.
 // TELEPORT_ALL: every recipient applies through the shared radius/level/dedup
-// gate.  Payload read is symmetric with the writer in xrr_teleport_sync.cpp.
+// gate.  Both payloads are XrrTeleportWire, which owns its own read and write.
 
 static void handle_peer_teleport_request(XrrReader& rd)
 {
@@ -507,14 +507,9 @@ static void handle_peer_teleport_request(XrrReader& rd)
 
 static void handle_teleport_all(XrrReader& rd)
 {
-    Fvector dest, origin;
-    dest.x   = rd.r_f32(); dest.y   = rd.r_f32(); dest.z   = rd.r_f32();
-    const float heading = rd.r_f32();
-    const bool  has_dir = rd.r_u8() != 0;
-    origin.x = rd.r_f32(); origin.y = rd.r_f32(); origin.z = rd.r_f32();
-    const u16   gvid    = rd.r_u16();
-    const float radius  = rd.r_f32();
-    xrr_teleport_apply_filtered(dest, heading, has_dir, origin, gvid, radius);
+    XrrTeleportWire tp;
+    if (tp.read(rd))
+        xrr_teleport_apply_filtered(tp);
 }
 
 static void handle_host_game_saved(XrrReader& rd)

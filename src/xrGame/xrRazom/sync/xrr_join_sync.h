@@ -1,14 +1,26 @@
 #pragma once
 #include <steam/steamnetworkingtypes.h>
+// xrr_section_placement.h pulls xrr_buf.h, which is not self-contained — it
+// needs xrCore.h already in the TU — so this header inherits that requirement.
+// Every includer is behind stdafx.h.
+#include "../core/xrr_section_placement.h"
 
 struct lua_State;
-class  XrrWriter;
 
 // Host-side join-time bulk sync.
 // Called by XrrPlayerManager::sync_join_all after the connection is resolved.
 // Each function reads current host game state and sends one packet to conn.
 namespace XrrJoinSync
 {
+    // The shadow-spawn tail on TASK_UPDATE, TASK_ENEMY_SPOT and every JOIN_TASKS
+    // entry: where a peer may anchor an off-level story target it cannot mirror
+    // (smart-terrain respawns are suppressed there). The form itself is
+    // XrrSectionPlacement, shared with the stash spots; this is the one
+    // task-specific half — resolving a target id to one. target_id 0, no alife,
+    // or an id with no CSE all yield the empty placement rather than failing.
+    // Handing one to Lua is xrr_lua_push_section_placement (net/xrr_rpc_pda.h).
+    XrrSectionPlacement task_shadow_of(u32 target_id);
+
     // Dead-statics reconciliation — MUST run before every sweep whose adopts
     // need the freed ids (entities, containers, stash, world items/objects):
     // first Phase B emit.
@@ -39,15 +51,6 @@ namespace XrrJoinSync
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
     void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);
     void encyclopedia       (HSteamNetConnection conn, u64 netid, lua_State* L);
-
-    // Writes shadow-spawn metadata for a task target into the provided writer:
-    //   str section, f32 x, f32 y, f32 z, u32 lvid, u16 gvid
-    // Empty section + zeros indicates "no shadow possible". Used by both the
-    // join bulk (xrr_join_sync.cpp tasks()) and the runtime TASK_UPDATE delta
-    // (xrr_rpc_pda.cpp xrr_pda_send_task_update) so peer's OnJoinTask /
-    // OnPlayerTask can spawn an offline anchor for off-level story NPCs that
-    // can't exist on peer due to suppressed smart-terrain respawns.
-    void write_task_shadow_meta(XrrWriter& w, u32 target_id);
 
     // Maps a task target id to a peer-mirrorable anchor id. A target that is an
     // online_offline_group (squad) can't anchor a peer map spot: the mirror

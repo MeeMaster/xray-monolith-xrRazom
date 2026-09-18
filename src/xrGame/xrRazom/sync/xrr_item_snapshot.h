@@ -93,6 +93,9 @@ struct XrrItemSnapshot
 // its own acquisition (ITEM_INTENT ADD) and the host recording a transfer it
 // performed itself. Two hand-written copies of this field list is how the
 // ledger's two writers drift apart.
+//
+// By value so a caller that is done with the snapshot can std::move it in and
+// the entry takes its strings and blob instead of copying them.
 PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
-                                              const XrrItemSnapshot& snap,
+                                              XrrItemSnapshot snap,
                                               u8 slot, u8 place);

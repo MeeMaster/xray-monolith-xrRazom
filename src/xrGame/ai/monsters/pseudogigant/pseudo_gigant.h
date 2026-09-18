@@ -3,6 +3,7 @@
 #include "../controlled_entity.h"
 #include "../../../../xrServerEntities/script_export_space.h"
 
+class CActor;
 
 class CPseudoGigant : public CBaseMonster,
                       public CControlledEntity<CPseudoGigant>
@@ -41,6 +42,16 @@ private:
 
 	LPCSTR m_kick_particles;
 
+
+public:
+	// The player's half of the stomp: jump dodge, effectors, slowdown, hit.
+	// on_threaten_execute runs it for the local player with hit_value scaled for
+	// distance; xrRazom runs the same block on a peer's machine against this
+	// monster's mirror, with the value the host computed (ME_STOMP_HIT).
+	void stomp_player(CActor* pA, float hit_value);
+	// xrRazom: the impact sound plays for everyone, player or not, so it sits
+	// outside stomp_player; the peer plays it off its mirror.
+	ref_sound& xrr_threaten_hit_sound() { return m_sound_threaten_hit; }
 
 public:
 	CPseudoGigant();

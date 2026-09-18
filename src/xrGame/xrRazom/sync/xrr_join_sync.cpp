@@ -9,12 +9,14 @@
 #include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
+#include "xrr_artifact_sync.h"   // xrr_write_artifact_path_entry
 #include "xrr_route_sync.h"
 #include "xrr_encyclopedia_sync.h"
 #include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_emission_wire.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"   // g_xrr_pstor_dump_dropped cvar (defined below)
 #include "xrr_pstor_serialize.h"
@@ -249,7 +251,7 @@ void tasks(HSteamNetConnection conn, u64 netid, lua_State* L)
                 c.w.w_u32(giver_id);
                 c.w.w_u16(stage);
                 c.w.w_u32(anchor);
-                write_task_shadow_meta(c.w, anchor);
+                task_shadow_of(anchor).write(c.w);
 
                 // Host-resolved task text — the peer's own title/descr functors
                 // read machine-local state and rebuild it wrong, or nil. Same
@@ -345,23 +347,18 @@ void emission(HSteamNetConnection conn, u64 netid, lua_State* L)
     };
 
     auto send = [&](bool is_psy, int base) {
+        XrrEmissionWire e;
+        e.is_psy = is_psy;
+        e.active = num(base) != 0;
+        e.inited = { num(base + 1), num(base + 2), num(base + 3),
+                     num(base + 4), num(base + 5), num(base + 6) };
+        e.delta  = num(base + 7);
+        e.last   = { num(base + 8),  num(base + 9),  num(base + 10),
+                     num(base + 11), num(base + 12), num(base + 13) };
+
         XrrWriter w;
-        w.w_u64(netid);
-        w.w_bool(is_psy);
-        w.w_bool(num(base) != 0);                    // active
-        w.w_u16(static_cast<u16>(num(base + 1)));    // Y
-        w.w_u8 (static_cast<u8> (num(base + 2)));    // M
-        w.w_u8 (static_cast<u8> (num(base + 3)));    // D
-        w.w_u8 (static_cast<u8> (num(base + 4)));    // h
-        w.w_u8 (static_cast<u8> (num(base + 5)));    // mi
-        w.w_u8 (static_cast<u8> (num(base + 6)));    // s
-        w.w_u32(                 num(base + 7));     // schedule: delta (game sec)
-        w.w_u16(static_cast<u16>(num(base + 8)));    // last_*_time anchor: Y
-        w.w_u8 (static_cast<u8> (num(base + 9)));    // M
-        w.w_u8 (static_cast<u8> (num(base + 10)));   // D
-        w.w_u8 (static_cast<u8> (num(base + 11)));   // h
-        w.w_u8 (static_cast<u8> (num(base + 12)));   // mi
-        w.w_u8 (static_cast<u8> (num(base + 13)));   // s
+        w.w_u64(netid);                              // routing, then the payload
+        e.write(w);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::EMISSION_SYNC_WITH, w.buf);
     };
     send(false, 1);    // surge
@@ -456,39 +453,30 @@ u32 resolve_task_marker_anchor(u32 target_id)
     return target_id;  // empty/invalid squad — keep legacy behaviour
 }
 
-void write_task_shadow_meta(XrrWriter& w, u32 target_id)
+// ── Task shadow meta ────────────────────────────────────────────────────────
+// The wire form is XrrSectionPlacement (core), shared with the stash spot.
+// These are the task-specific halves: the resolve needs the alife registry this
+// module already talks to, and the push is the order all three task handlers use.
+
+XrrSectionPlacement task_shadow_of(u32 target_id)
 {
-    pcstr   section     = "";
-    size_t  section_len = 0;
-    Fvector pos         = {0.f, 0.f, 0.f};
-    u32     lvid        = 0;
-    u16     gvid        = 0;
+    XrrSectionPlacement m;
+    if (target_id == 0) return m;
 
-    if (target_id != 0)
-    {
-        const CALifeSimulator* alife_sim = ai().get_alife();
-        if (alife_sim)
-        {
-            const CSE_ALifeDynamicObject* se = alife_sim->objects().object(
-                static_cast<u16>(target_id), true);
-            if (se)
-            {
-                section     = se->s_name.c_str();
-                section_len = section ? std::strlen(section) : 0;
-                pos         = se->o_Position;
-                lvid        = se->m_tNodeID;
-                gvid        = se->m_tGraphID;
-            }
-        }
-    }
+    const CALifeSimulator* alife_sim = ai().get_alife();
+    if (!alife_sim) return m;
 
-    pstor_write_lua_str(w, section, section_len);
-    w.w_f32(pos.x);
-    w.w_f32(pos.y);
-    w.w_f32(pos.z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
+    const CSE_ALifeDynamicObject* se = alife_sim->objects().object(
+        static_cast<u16>(target_id), true);
+    if (!se) return m;
+
+    m.section = xrr_str_view(se->s_name.c_str());
+    m.pos  = se->o_Position;
+    m.lvid = se->m_tNodeID;
+    m.gvid = se->m_tGraphID;
+    return m;
 }
+
 
 // ── Interactables (campfires, doors) ─────────────────────────────────────────
 
@@ -751,27 +739,7 @@ void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
     for (u16 i = 0; i < count; ++i)
     {
         c.next_entry();
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_u32(static_cast<u32>(lua_tointeger(L, -1)));   // host_id
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const char* path = lua_tostring(L, -1);
-        c.w.w_str(path ? path : "");                          // path_name
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_u16(static_cast<u16>(lua_tointeger(L, -1)));   // waypoint_idx
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_xz
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        c.w.w_f32(static_cast<float>(lua_tonumber(L, -1)));  // force_y
-        lua_pop(L, 1);
+        xrr_write_artifact_path_entry(L, idx, c.w);
     }
 
     lua_pop(L, 1);  // result table

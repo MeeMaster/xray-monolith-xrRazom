@@ -110,7 +110,7 @@ void CPolterFlame::create_flame(const CObject* target_object)
 
 	xrr_broadcast_monster_ability_effect(
 		u32(m_object->ID()),
-		ME_POLTER_FLAME, 0,
+		ME_POLTER_FLAME,
 		position.x, position.y, position.z, 0.f);
 }
 

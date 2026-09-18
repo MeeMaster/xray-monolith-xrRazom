@@ -3,6 +3,7 @@
 
 struct lua_State;
 struct XrrReader;
+struct XrrSectionPlacement;
 class  XrrNetManager;
 
 // The PDA domain: the shared task journal, the NPC quest handshake, statistics
@@ -30,6 +31,12 @@ void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
 // FORCED_TASK — a task state pushed rather than derived (completed/failed).
 void xrr_pda_send_forced_task_state(XrrNetManager* mgr, pcstr task_id, u8 state);
 
+// Push a section+placement's six values, in wire order. Four handlers hand this
+// exact run to Lua — the three task ones and the peer stash deploy — so the
+// order lives here rather than being spelled out at each. The struct itself
+// stays Lua-free.
+void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m);
+
 // ── NPC quest handshake ──────────────────────────────────────────────────────
 
 void xrr_pda_send_quest_list_request(XrrNetManager* mgr, u32 npc_host_id);
@@ -50,8 +57,6 @@ void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
 // STAT_INCREMENT to one player; target_netid 0 = everyone.
 void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key,
                                  u8 count, s16 rank_delta, s16 rep_delta);
-void xrr_pda_send_stat_increment_all(XrrNetManager* mgr, pcstr key, u8 count,
-                                     s16 rank_delta, s16 rep_delta);
 
 void xrr_pda_send_ranking_request(XrrNetManager* mgr, u32 actor_rank);
 void xrr_pda_send_ranking_response(XrrNetManager* mgr, HSteamNetConnection conn,

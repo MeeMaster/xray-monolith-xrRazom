@@ -113,8 +113,8 @@ static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
     CSE_Visual* vis = smart_cast<CSE_Visual*>(se);
     pcstr visual = vis ? vis->get_visual() : "";
     w.w_str(visual ? visual : "");
-    w.w_f32(live_pos.x); w.w_f32(live_pos.y); w.w_f32(live_pos.z);
-    w.w_f32(quat.x); w.w_f32(quat.y); w.w_f32(quat.z); w.w_f32(quat.w);
+    w.w_vec3(live_pos);
+    w.w_quat(quat);
     w.w_u32(lvid);
     w.w_u16(gvid);
 }
@@ -374,10 +374,8 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     const u32 host_id = rd.r_u32();
     XrrStrView section = rd.r_str();
     XrrStrView visual  = rd.r_str();
-    const float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
-    Fquaternion quat;
-    quat.x = rd.r_f32(); quat.y = rd.r_f32();
-    quat.z = rd.r_f32(); quat.w = rd.r_f32();
+    const Fvector     pos  = rd.r_vec3();
+    const Fquaternion quat = rd.r_quat();
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good()) return;
@@ -391,7 +389,7 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     // object under identity, so no separate staleness guard is needed here.
     if (try_link_existing_world_object(host_id, sec_buf)) return;
 
-    spawn_world_object(host_id, sec_buf, vis_buf, {x, y, z}, quat, lvid, gvid);
+    spawn_world_object(host_id, sec_buf, vis_buf, pos, quat, lvid, gvid);
 }
 
 void xrr_handle_world_object_remove(XrrReader& rd)

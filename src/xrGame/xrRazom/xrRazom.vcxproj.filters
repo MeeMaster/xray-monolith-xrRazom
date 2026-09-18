@@ -28,6 +28,9 @@
     <ClInclude Include="core\xrr_buf.h">
       <Filter>core</Filter>
     </ClInclude>
+    <ClInclude Include="core\xrr_emission_wire.h">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="core\xrr_engine_bridge.h">
       <Filter>core</Filter>
     </ClInclude>
@@ -44,6 +47,9 @@
       <Filter>core</Filter>
     </ClInclude>
     <ClInclude Include="core\xrr_lua_call.h">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\xrr_section_placement.h">
       <Filter>core</Filter>
     </ClInclude>
     <ClCompile Include="core\xrr_script_rewrite.cpp">

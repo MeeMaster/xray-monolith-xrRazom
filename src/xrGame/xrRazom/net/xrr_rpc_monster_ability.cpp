@@ -21,20 +21,66 @@
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
+#include "ai/monsters/pseudogigant/pseudo_gigant.h"
 #include "ai/monsters/bloodsucker/bloodsucker_vampire_effector.h"
 #include "ai/monsters/ai_monster_utils.h"
 #include "ai/monsters/ai_monster_effector.h"
 #include "ParticlesPlayer.h"
 #include "ParticlesObject.h"
+#include "../Include/xrRender/Kinematics.h"   // ME_STOMP_HIT: the hit's root bone
 #include "../mirror/xrr_mirror_registry.h"
 #include "xr_level_controller.h"
 
 // ── Host-side: send ability effect to a specific peer ───────────────────────
 
+// One ability effect. effect_type is the sub-action, and the two senders speak
+// the same record — the per-peer route and the broadcast differ only in where
+// it goes.
+//
+// param1 and dir are a payload of four floats whose meaning is the sub-action's:
+// an impulse and a direction for the gravi hit, a target position in dir for the
+// psy pull and the gravi wave, and — for the poltergeist flame and the blood
+// burst — a position spanning param1 and dir's first two components. The names
+// are the common case, not a contract.
+struct XrrMonsterAbilityWire
+{
+    u16     source     { 0 };   // host id of the source; a mirror on the peer
+    u8      effect_type{ 0 };
+    float   param1     { 0.f };
+    Fvector dir        { 0.f, 0.f, 0.f };
+
+    static XrrMonsterAbilityWire from(u32 source_host_id, u8 effect_type,
+                                      float param1, float dir_x, float dir_y, float dir_z)
+    {
+        XrrMonsterAbilityWire fx;
+        fx.source      = static_cast<u16>(source_host_id);
+        fx.effect_type = effect_type;
+        fx.param1      = param1;
+        fx.dir.set(dir_x, dir_y, dir_z);
+        return fx;
+    }
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u16(source);
+        w.w_u8(effect_type);
+        w.w_f32(param1);
+        w.w_vec3(dir);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        source      = rd.r_u16();
+        effect_type = rd.r_u8();
+        param1      = rd.r_f32();
+        dir         = rd.r_vec3();
+        return rd.good();
+    }
+};
+
 void xrr_send_monster_ability_effect(u32 proxy_host_id,
                                      u32 source_host_id,
                                      u8  effect_type,
-                                     u8  intensity,
                                      float param1,
                                      float dir_x, float dir_y, float dir_z)
 {
@@ -45,20 +91,13 @@ void xrr_send_monster_ability_effect(u32 proxy_host_id,
     if (peer_netid == 0) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(source_host_id));
-    w.w_u8(effect_type);
-    w.w_u8(intensity);
-    w.w_f32(param1);
-    w.w_f32(dir_x);
-    w.w_f32(dir_y);
-    w.w_f32(dir_z);
-
+    XrrMonsterAbilityWire::from(source_host_id, effect_type,
+                                param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_to(peer_netid, XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
 }
 
 void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           u8  effect_type,
-                                          u8  intensity,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z)
 {
@@ -67,15 +106,35 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
     if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(source_host_id));
-    w.w_u8(effect_type);
-    w.w_u8(intensity);
-    w.w_f32(param1);
-    w.w_f32(dir_x);
-    w.w_f32(dir_y);
-    w.w_f32(dir_z);
-
+    XrrMonsterAbilityWire::from(source_host_id, effect_type,
+                                param1, dir_x, dir_y, dir_z).write(w);
     mgr->send_rpc_all(XrrMsgType::MONSTER_ABILITY_EFFECT, w.buf);
+}
+
+// An avatar is kept out of the stomp's object blast the way the actor is, so the
+// only stomp its owner takes is this one: the player path, run on the peer. The
+// range and the hit value are vanilla's own for the player — the blast's 15 m
+// list would drop a peer the stomp was aimed at from 15 to 20 m — and the
+// target is sent regardless of range, as vanilla stomps its target regardless:
+// past dist_max the value clamps to zero but the slowdown still lands.
+void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
+                              float kick_damage, float dist_max, u16 target_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !g_pGameLevel) return;
+
+    for (const u32 proxy_id : mgr->dummies().host_ids())
+    {
+        CObject* avatar = Level().Objects.net_Find(static_cast<u16>(proxy_id));
+        if (!avatar) continue;
+
+        const float d = avatar->Position().distance_to(pos);
+        if (d >= dist_max && proxy_id != target_id) continue;
+
+        float hv = kick_damage - kick_damage * d / dist_max;
+        clamp(hv, 0.f, 1.f);
+        xrr_send_monster_ability_effect(proxy_id, gigant_id, ME_STOMP_HIT, hv, 0.f, 0.f, 0.f);
+    }
 }
 
 // Host → specific peer: poltergeist per-peer detection factor.  Thin wrapper over
@@ -84,7 +143,7 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 void xrr_send_polter_detection(u16 source_host_id, u16 proxy_host_id, float factor)
 {
     xrr_send_monster_ability_effect(u32(proxy_host_id), u32(source_host_id),
-                                    ME_POLTER_DETECT, 0, factor, 0.f, 0.f, 0.f);
+                                    ME_POLTER_DETECT, factor, 0.f, 0.f, 0.f);
 }
 
 // ── Peer-side state ─────────────────────────────────────────────────────────
@@ -108,6 +167,34 @@ struct GraviWaveState
 };
 
 static xr_vector<GraviWaveState> s_active_waves;
+
+// Start replaying a burer's gravi wave from the mirror toward `to`, vanilla's
+// target_pos (already lifted 0.5 m). The wave itself is host-simulated; this
+// is the trail of particles it leaves, drawn at the host's speed and step.
+static void launch_gravi_wave(CBurer& burer, const Fvector& to)
+{
+    if (!burer.particle_gravi_wave) return;
+
+    Fvector from = burer.Position();
+    from.y += 0.5f;
+    Fvector wave_dir;
+    wave_dir.sub(to, from);
+    const float dist = wave_dir.magnitude();
+    if (dist <= 0.1f) return;
+    wave_dir.div(dist);
+
+    GraviWaveState ws;
+    ws.from               = from;
+    ws.dir                = wave_dir;
+    ws.total_dist         = dist;
+    ws.cur_dist           = 0.f;
+    ws.speed              = burer.m_gravi.speed;
+    ws.step               = burer.m_gravi.step;
+    ws.next_particle_dist = 0.f;
+    ws.particle           = burer.particle_gravi_wave;
+    ws.last_time          = Device.dwTimeGlobal;
+    s_active_waves.push_back(ws);
+}
 
 // ── Timed looped-particle cleanup ──────────────────────────────────────────
 
@@ -188,56 +275,28 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 {
     if (!Actor() || !Actor()->g_Alive()) return;
 
-    u16 source_id    = rd.r_u16();   // host id of the effect source (mirror on this peer)
-    u8  effect_type  = rd.r_u8();
-    u8  intensity    = rd.r_u8();
-    f32 param1       = rd.r_f32();
-    f32 dir_x        = rd.r_f32();
-    f32 dir_y        = rd.r_f32();
-    f32 dir_z        = rd.r_f32();
+    XrrMonsterAbilityWire fx;
+    if (!fx.read(rd)) return;
 
-    switch (effect_type)
+    switch (fx.effect_type)
     {
+    case ME_GRAVI_WAVE:
+    {
+        // Broadcast at launch: the trail every player sees, whoever the wave
+        // is aimed at. The hit, if any, arrives separately below.
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        if (CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr)
+            launch_gravi_wave(*burer, fx.dir);
+        break;
+    }
+
     case ME_GRAVI_HIT:
     {
-        Fvector dir = { dir_x, dir_y, dir_z };
-        float impulse = param1;
-
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (mgr)
-        {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
-            CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
-            if (burer && burer->particle_gravi_wave)
-            {
-                Fvector from = burer->Position();
-                from.y += 0.5f;
-                Fvector to = Actor()->Position();
-                to.y += 0.5f;
-                Fvector wave_dir;
-                wave_dir.sub(to, from);
-                float dist = wave_dir.magnitude();
-                if (dist > 0.1f)
-                {
-                    wave_dir.div(dist);
-                    GraviWaveState ws;
-                    ws.from          = from;
-                    ws.dir           = wave_dir;
-                    ws.total_dist    = dist;
-                    ws.cur_dist      = 0.f;
-                    ws.speed         = burer->m_gravi.speed;
-                    ws.step          = burer->m_gravi.step;
-                    ws.next_particle_dist = 0.f;
-                    ws.particle      = burer->particle_gravi_wave;
-                    ws.last_time     = Device.dwTimeGlobal;
-                    s_active_waves.push_back(ws);
-                }
-            }
-        }
-
+        // The wave reached OUR avatar on the host: the impulse it applied there.
         if (auto* phys = Actor()->character_physics_support())
             if (auto* mc = phys->movement())
-                mc->ApplyImpulse(dir, Actor()->GetMass() * impulse);
+                mc->ApplyImpulse(fx.dir, Actor()->GetMass() * fx.param1);
         break;
     }
 
@@ -254,7 +313,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
         // Camera effector: pull toward controller position (sent via dir)
         Fvector src_pos  = Actor()->cam_Active()->vPosition;
-        Fvector tgt_pos  = { dir_x, dir_y, dir_z };
+        Fvector tgt_pos  = fx.dir;
 
         float const actor_psy_immunity = Actor()->conditions().GetHitImmunity(
             ALife::eHitTypeTelepatic);
@@ -269,7 +328,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         float base_fov = g_fov;
         float dest_fov = g_fov - (g_fov - 10.f) * actor_psy_immunity;
 
-        float duration = param1;
+        float duration = fx.param1;
         if (duration < 0.5f) duration = 3.f;
 
         Actor()->Cameras().AddCamEffector(
@@ -319,7 +378,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CAI_Bloodsucker* bs = src ? smart_cast<CAI_Bloodsucker*>(src) : nullptr;
             if (bs)
             {
@@ -343,7 +402,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -361,7 +420,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             CBurer* burer = src ? smart_cast<CBurer*>(src) : nullptr;
             if (burer && burer->particle_gravi_prepare)
             {
@@ -380,7 +439,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (!mgr) break;
 
-        CObject* src = mgr->mirrors().resolve_obj(source_id);
+        CObject* src = mgr->mirrors().resolve_obj(fx.source);
         CController* ctrl = src ? smart_cast<CController*>(src) : nullptr;
         if (!ctrl) break;
 
@@ -404,7 +463,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         // applied to OUR actor: power/inventory are local state, the host relays
         // param1 = the controller's m_stamina_hit and we replay the vanilla block.
         if (GodMode()) break;
-        const float stamina_hit = param1;
+        const float stamina_hit = fx.param1;
         Actor()->conditions().PowerHit(stamina_hit, false);
         if (Actor()->conditions().GetPower() < stamina_hit)
         {
@@ -416,59 +475,49 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_STOMP_HIT:
     {
-        float hv = param1;
+        // A pseudogiant stomp caught OUR avatar: the host keeps avatars out of
+        // the stomp's object blast, so this is the whole stomp as far as this
+        // player is concerned, damage included. It is vanilla's own player
+        // block, run on the local mirror — effector, slowdown and sound are the
+        // monster's config, so a mod that retunes the pseudogiant reaches this
+        // screen too — and its jump test runs here, where the jump actually
+        // happens, not on the host, which learns of it a trip late.
+        CActor* actor = Actor();
+        float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
-        if (hv < 0.01f) break;
 
-        Actor()->Cameras().AddCamEffector(
-            xr_new<CMonsterEffectorHit>(0.5f, 1.5f * hv, 3.0f, 1.0f * hv));
-
-        SPPInfo ppi;
-        ppi.duality.h     = 0.02f;
-        ppi.duality.v     = 0.02f;
-        ppi.gray           = 0.5f;
-        ppi.blur           = 0.5f;
-        ppi.noise.intensity = 0.5f;
-        ppi.noise.grain     = 1.0f;
-        ppi.noise.fps       = 30.f;
-        ppi.color_base.set(0.7f, 0.7f, 0.7f);
-        ppi.color_gray.set(0.5f, 0.5f, 0.5f);
-        ppi.color_add.set(0.0f, 0.0f, 0.0f);
-        Actor()->Cameras().AddPPEffector(
-            xr_new<CMonsterEffector>(ppi, 1.0f, 0.3f, 0.5f, hv));
-
-        if (Actor()->cam_Active())
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
         {
-            Actor()->cam_Active()->Move(Random.randI(2) ? kRIGHT : kLEFT, Random.randF(0.3f * hv));
-            Actor()->cam_Active()->Move(Random.randI(2) ? kUP : kDOWN,    Random.randF(0.3f * hv));
+            // The impact sound belongs to the stomp, not the victim: vanilla
+            // plays it ahead of the jump test, so a player in the air still
+            // hears it.
+            Fvector snd_pos = gigant->Position();
+            snd_pos.y += 0.1f;
+            gigant->xrr_threaten_hit_sound().play_at_pos(gigant, snd_pos);
+            gigant->stomp_player(actor, hv);
+            break;
         }
 
-        Actor()->lock_accel_for(2000);
-
-        // Impact sound at the monster's position
-        {
-            XrrNetManager* mgr = XrrNetManager::get();
-            if (mgr)
-            {
-                CObject* src = mgr->mirrors().resolve_obj(source_id);
-                if (src)
-                {
-                    LPCSTR sect = src->cNameSect().c_str();
-                    if (pSettings->line_exist(sect, "sound_threaten_hit"))
-                    {
-                        static ref_sound s_stomp_hit;
-                        s_stomp_hit.create(pSettings->r_string(sect, "sound_threaten_hit"), st_Effect, sg_SourceType);
-                        s_stomp_hit.play_at_pos(src, src->Position());
-                    }
-                }
-            }
-        }
+        // No mirror to run the block on — the gigant is still in the spawn
+        // drain, or offline here. The host applied nothing, so the damage has
+        // to land regardless: the bare hit, no effectors, with the actor as its
+        // own attacker the way the relayed NPC hit falls back.
+        if ((actor->MovingState() & ACTOR_DEFS::mcJump) != 0) break;
+        Fvector dir;      dir.set(0.f, 1.f, 0.f);
+        Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
+        SHit hit(hv, dir, actor,
+                 smart_cast<IKinematics*>(actor->Visual())->LL_GetBoneRoot(), bone_pos,
+                 80.f * actor->character_physics_support()->movement()->GetMass(),
+                 ALife::eHitTypeStrike, 0.f, false);
+        actor->Hit(&hit);
         break;
     }
 
     case ME_POLTER_FLAME:
     {
-        Fvector flame_pos = { param1, dir_x, dir_y };
+        Fvector flame_pos = { fx.param1, fx.dir.x, fx.dir.y };
         Fvector flame_dir;
         flame_dir.sub(Actor()->Position(), flame_pos);
         float flame_mag = flame_dir.magnitude();
@@ -483,7 +532,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -532,11 +581,11 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         // invisible poltergeist tracks m_current_position separately from its streamed
         // Position(), so deriving the spot from src->Position() put the blood burst
         // somewhere other than where the peer actually killed it.
-        Fvector pos = { param1, dir_x, dir_y };
+        Fvector pos = { fx.param1, fx.dir.x, fx.dir.y };
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (src)
             {
                 LPCSTR sect = src->cNameSect().c_str();
@@ -570,9 +619,9 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         XrrNetManager* mgr = XrrNetManager::get();
         if (mgr)
         {
-            CObject* src = mgr->mirrors().resolve_obj(source_id);
+            CObject* src = mgr->mirrors().resolve_obj(fx.source);
             if (CPoltergeist* polter = smart_cast<CPoltergeist*>(src))
-                polter->xrr_set_detection_factor(param1);
+                polter->xrr_set_detection_factor(fx.param1);
         }
         break;
     }
@@ -582,7 +631,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         break;
 
     default:
-        Msg("[xrRazom][RPC] Unknown monster ability effect type 0x%02X", effect_type);
+        Msg("[xrRazom][RPC] Unknown monster ability effect type 0x%02X", fx.effect_type);
         break;
     }
 }
@@ -649,10 +698,10 @@ void xrr_cleanup_monster_ability_effects()
 
 void xrr_on_vampire_start(u16 target_id, u16 source_id)
 {
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0, 0.f, 0.f, 0.f, 0.f);
+    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_START, 0.f, 0.f, 0.f, 0.f);
 }
 
 void xrr_on_vampire_end(u16 target_id, u16 source_id)
 {
-    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_END, 0, 0.f, 0.f, 0.f, 0.f);
+    xrr_send_monster_ability_effect(u32(target_id), u32(source_id), ME_VAMPIRE_END, 0.f, 0.f, 0.f, 0.f);
 }

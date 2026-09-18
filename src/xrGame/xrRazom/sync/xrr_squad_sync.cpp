@@ -34,12 +34,12 @@
 // Squad registry sync — see xrr_squad_sync.h and
 // docs/plans/xrr_squad_registry_sync.md.
 //
-// Wire (SQUAD_REGISTRY, reliable):
-//   u8 sub, then
-//   sub=1 UPSERT: u16 count × { u32 squad, u32 comm, u8 fac, u16 gvid, f32 x,y,z }
-//   sub=2 MOVE:   u16 count × { u32 squad, u16 gvid, f32 x,y,z }
-//   sub=3 REMOVE: u16 count × { u32 squad }
+// Wire (SQUAD_REGISTRY, reliable): u8 sub, then u16 count × entries —
+//   sub=1 UPSERT: SquadEntry::write_upsert
+//   sub=2 MOVE:   SquadEntry::write_move
+//   sub=3 REMOVE: u32 squad
 // JOIN_SQUAD_REGISTRY (chunked, first join only): u16 count × UPSERT entries.
+// The field lists live on SquadEntry below and nowhere else.
 
 namespace XrrSquadSync
 {
@@ -316,15 +316,67 @@ namespace
     // UPSERT flags byte (bit0 = registered_with_warfare).
     constexpr u8 UPF_WARFARE = 0x01;
 
-    void w_upsert_entry(XrrWriter& w, u32 squad, const HostSquad& e)
+    // SQUAD_REGISTRY speaks two entry forms over the same fields, and the
+    // sub-action byte says which. UPSERT is the whole squad; MOVE is the three
+    // fields that change when it only walks. Each form's writer and reader sit
+    // together.
+    struct SquadEntry
     {
-        w.w_u32(squad);
-        w.w_u32(e.comm_srv);
-        w.w_u8(e.fac_id);
-        w.w_u16(e.gvid);
-        w.w_f32(e.pos.x); w.w_f32(e.pos.y); w.w_f32(e.pos.z);
-        w.w_u8(e.warfare ? UPF_WARFARE : 0);
-    }
+        u32     squad{ 0 };
+        u32     comm{ 0 };
+        u8      fac{ 0 };
+        u16     gvid{ 0 };
+        Fvector pos{ 0.f, 0.f, 0.f };
+        bool    warfare{ false };
+
+        void write_upsert(XrrWriter& w) const
+        {
+            w.w_u32(squad);
+            w.w_u32(comm);
+            w.w_u8(fac);
+            w.w_u16(gvid);
+            w.w_vec3(pos);
+            w.w_u8(warfare ? UPF_WARFARE : 0);
+        }
+        bool read_upsert(XrrReader& rd)
+        {
+            squad   = rd.r_u32();
+            comm    = rd.r_u32();
+            fac     = rd.r_u8();
+            gvid    = rd.r_u16();
+            pos     = rd.r_vec3();
+            warfare = (rd.r_u8() & UPF_WARFARE) != 0;
+            return rd.good();
+        }
+
+        // comm / fac / warfare are untouched by a MOVE — the receiver keeps the
+        // ones its last UPSERT established (apply_move only writes gvid + pos).
+        void write_move(XrrWriter& w) const
+        {
+            w.w_u32(squad);
+            w.w_u16(gvid);
+            w.w_vec3(pos);
+        }
+        bool read_move(XrrReader& rd)
+        {
+            squad = rd.r_u32();
+            gvid  = rd.r_u16();
+            pos   = rd.r_vec3();
+            return rd.good();
+        }
+
+        static SquadEntry of(u32 squad_id, const HostSquad& e)
+        {
+            SquadEntry s;
+            s.squad   = squad_id;
+            s.comm    = e.comm_srv;
+            s.fac     = e.fac_id;
+            s.gvid    = e.gvid;
+            s.pos     = e.pos;
+            s.warfare = e.warfare;
+            return s;
+        }
+    };
 
     void send_delta_batch(u8 sub, u16 count, const XrrWriter& body,
                           HSteamNetConnection conn = k_HSteamNetConnection_Invalid)
@@ -374,7 +426,7 @@ namespace
             if (it == s_host.end())
             {
                 HostSquad e{ c.comm, c.fac, c.gvid, c.pos, c.warfare, s_tick, s_tick };
-                w_upsert_entry(upserts, c.squad, e); ++n_upsert;
+                SquadEntry::of(c.squad, e).write_upsert(upserts); ++n_upsert;
                 s_host.emplace(c.squad, e);
                 continue;
             }
@@ -391,14 +443,12 @@ namespace
             if (identity_changed)
             {
                 e.upsert_tick = e.move_tick = s_tick;
-                w_upsert_entry(upserts, c.squad, e); ++n_upsert;
+                SquadEntry::of(c.squad, e).write_upsert(upserts); ++n_upsert;
             }
             else
             {
                 e.move_tick = s_tick;
-                moves.w_u32(c.squad);
-                moves.w_u16(e.gvid);
-                moves.w_f32(e.pos.x); moves.w_f32(e.pos.y); moves.w_f32(e.pos.z);
+                SquadEntry::of(c.squad, e).write_move(moves);
                 ++n_move;
             }
         }
@@ -937,13 +987,11 @@ void emit_join_bulk(HSteamNetConnection conn, u64 netid)
             const HostSquad& e = kv.second;
             if (e.upsert_tick > since)
             {
-                w_upsert_entry(upserts, kv.first, e); ++n_upsert;
+                SquadEntry::of(kv.first, e).write_upsert(upserts); ++n_upsert;
             }
             else if (e.move_tick > since)
             {
-                moves.w_u32(kv.first);
-                moves.w_u16(e.gvid);
-                moves.w_f32(e.pos.x); moves.w_f32(e.pos.y); moves.w_f32(e.pos.z);
+                SquadEntry::of(kv.first, e).write_move(moves);
                 ++n_move;
             }
         }
@@ -965,7 +1013,7 @@ void emit_join_bulk(HSteamNetConnection conn, u64 netid)
     for (const auto& kv : s_host)
     {
         c.next_entry();
-        w_upsert_entry(c.w, kv.first, kv.second);
+        SquadEntry::of(kv.first, kv.second).write_upsert(c.w);
     }
     const u32 total = c.finish();
     s_peer_tick[netid] = s_tick;
@@ -981,14 +1029,9 @@ void recv_join_chunk(XrrReader& rd)
     const u16 count = rd.r_u16();
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
-        const u32 squad = rd.r_u32();
-        const u32 comm  = rd.r_u32();
-        const u8  fac   = rd.r_u8();
-        const u16 gvid  = rd.r_u16();
-        Fvector pos;
-        pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-        const u8 flags = rd.r_u8();
-        apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
+        SquadEntry s;
+        if (!s.read_upsert(rd)) break;
+        apply_upsert(s.squad, s.comm, s.fac, s.gvid, s.pos, s.warfare);
     }
     Msg("[xrRazom][SQD] join chunk: %u squads (%u tracked)", count, (u32)s_reg.size());
 }
@@ -1006,23 +1049,16 @@ void recv_delta(XrrReader& rd)
         {
         case SUB_UPSERT:
         {
-            const u32 squad = rd.r_u32();
-            const u32 comm  = rd.r_u32();
-            const u8  fac   = rd.r_u8();
-            const u16 gvid  = rd.r_u16();
-            Fvector pos;
-            pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-            const u8 flags = rd.r_u8();
-            apply_upsert(squad, comm, fac, gvid, pos, (flags & UPF_WARFARE) != 0);
+            SquadEntry s;
+            if (!s.read_upsert(rd)) return;
+            apply_upsert(s.squad, s.comm, s.fac, s.gvid, s.pos, s.warfare);
             break;
         }
         case SUB_MOVE:
         {
-            const u32 squad = rd.r_u32();
-            const u16 gvid  = rd.r_u16();
-            Fvector pos;
-            pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-            apply_move(squad, gvid, pos);
+            SquadEntry s;
+            if (!s.read_move(rd)) return;
+            apply_move(s.squad, s.gvid, s.pos);
             break;
         }
         case SUB_REMOVE:

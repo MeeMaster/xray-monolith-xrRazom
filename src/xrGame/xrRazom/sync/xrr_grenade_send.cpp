@@ -69,8 +69,8 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
     w.w_u16(static_cast<u16>(thrower_id));   // throwing mirror
     w.w_u32(grenade_id);                     // grenade entity id (item-map, unchanged)
     w.w_str(section);
-    w.w_f32(origin.x); w.w_f32(origin.y); w.w_f32(origin.z);
-    w.w_f32(vel.x);    w.w_f32(vel.y);    w.w_f32(vel.z);
+    w.w_vec3(origin);
+    w.w_vec3(vel);
     mgr->send_rpc_all(XrrMsgType::GRENADE_THROW, w.buf);
 
     // Kick PHYS_STATE_BULK immediately — without this the 1 Hz proximity scan

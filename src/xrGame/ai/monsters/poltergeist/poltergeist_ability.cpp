@@ -78,7 +78,7 @@ void CPolterSpecialAbility::on_die()
 	if (xrr_is_host())
 	{
 		xrr_broadcast_monster_ability_effect(
-			u32(m_object->ID()), ME_POLTER_DEATH, 0,
+			u32(m_object->ID()), ME_POLTER_DEATH,
 			particles_position.x, particles_position.y, particles_position.z, 0.f);
 	}
 

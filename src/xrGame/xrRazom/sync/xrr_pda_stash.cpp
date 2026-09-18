@@ -3,6 +3,7 @@
 #include "xrr_pda_sync.h"
 #include "xrr_pda_detail.h"
 #include "xrr_news_i18n.h"
+#include "../core/xrr_section_placement.h"   // the stash entry's section+placement
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_mirror_map.h"   // xrr_adopt_host_id
@@ -64,7 +65,7 @@ namespace
     struct StashMeta
     {
         std::string section;
-        float x = 0.f, y = 0.f, z = 0.f;
+        Fvector pos { 0.f, 0.f, 0.f };
         u32   lvid = 0;
         u16   gvid = 0;
         // Locale-ref parts (xrr_news_i18n): raw ID hints stay IDs, composed
@@ -334,7 +335,7 @@ namespace
 
             StashMeta meta;
             meta.section = se->s_name.c_str();
-            meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+            meta.pos = se->o_Position;
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
             // Raw live hint: ID hints localize on the peer; text
@@ -469,12 +470,13 @@ void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
             c.next_entry();
             c.w.w_u32(host_id);
             c.w.w_str(sv.first.c_str());
-            c.w.w_str(meta.section.c_str());
-            c.w.w_f32(meta.x);
-            c.w.w_f32(meta.y);
-            c.w.w_f32(meta.z);
-            c.w.w_u32(meta.lvid);
-            c.w.w_u16(meta.gvid);
+            XrrSectionPlacement place;
+            place.section = XrrStrView{ meta.section.c_str(),
+                                        u16(meta.section.size()) };
+            place.pos  = meta.pos;
+            place.lvid = meta.lvid;
+            place.gvid = meta.gvid;
+            place.write(c.w);
             XrrNewsI18n::write_parts(c.w, meta.hint_parts);
         }
     }
@@ -515,7 +517,7 @@ namespace detail
         if (se)
         {
             meta.section = se->s_name.c_str();
-            meta.x = se->o_Position.x; meta.y = se->o_Position.y; meta.z = se->o_Position.z;
+            meta.pos = se->o_Position;
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
         }
@@ -524,7 +526,7 @@ namespace detail
         capture_hint_parts(id, spot_type, hint, meta.hint_parts);
 
         send_stash_add(uid, spot_type, meta.section.c_str(),
-                       meta.x, meta.y, meta.z, meta.lvid, meta.gvid,
+                       meta.pos.x, meta.pos.y, meta.pos.z, meta.lvid, meta.gvid,
                        meta.hint_parts);
         slots.emplace(spot_type, std::move(meta));
     }

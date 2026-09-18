@@ -6,6 +6,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_rpc_world.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_emission_wire.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_time_manager.h"
@@ -295,57 +296,36 @@ void xrr_world_send_emission_psy(XrrNetManager* mgr, bool is_psy, bool active,
                                  u32 y, u32 mo, u32 d, u32 h, u32 mi, u32 s, u32 delta,
                                  u32 ay, u32 amo, u32 ad, u32 ah, u32 ami, u32 as)
 {
-    // Two independent halves: inited_time anchor (y..s) resumes a running emission
-    // at the host's phase; schedule (delta + last_*_time anchor ay..as) is the
-    // countdown to the next one, ships even at rest (ay==0 = no schedule).
-    // Components only, no clock arithmetic — generate_time() rejects negative offsets.
+    XrrEmissionWire e;
+    e.is_psy = is_psy;
+    e.active = active;
+    e.inited = { y,  mo,  d,  h,  mi,  s  };
+    e.delta  = delta;
+    e.last   = { ay, amo, ad, ah, ami, as };
+
     XrrWriter w;
-    w.w_bool(is_psy);
-    w.w_bool(active);
-    w.w_u16(static_cast<u16>(y));
-    w.w_u8(static_cast<u8>(mo));
-    w.w_u8(static_cast<u8>(d));
-    w.w_u8(static_cast<u8>(h));
-    w.w_u8(static_cast<u8>(mi));
-    w.w_u8(static_cast<u8>(s));
-    w.w_u32(delta);
-    w.w_u16(static_cast<u16>(ay));
-    w.w_u8(static_cast<u8>(amo));
-    w.w_u8(static_cast<u8>(ad));
-    w.w_u8(static_cast<u8>(ah));
-    w.w_u8(static_cast<u8>(ami));
-    w.w_u8(static_cast<u8>(as));
+    e.write(w);
     mgr->send_rpc_all(XrrMsgType::EMISSION, w.buf);
+}
+
+// Fifteen values in one fixed order — the tail both emission handlers hand Lua.
+static void push_emission(lua_State* L, const XrrEmissionWire& e)
+{
+    lua_pushboolean(L, e.is_psy);
+    lua_pushboolean(L, e.active);
+    lua_pushnumber(L, e.inited.y); lua_pushnumber(L, e.inited.mo); lua_pushnumber(L, e.inited.d);
+    lua_pushnumber(L, e.inited.h); lua_pushnumber(L, e.inited.mi); lua_pushnumber(L, e.inited.s);
+    lua_pushnumber(L, e.delta);
+    lua_pushnumber(L, e.last.y);   lua_pushnumber(L, e.last.mo);   lua_pushnumber(L, e.last.d);
+    lua_pushnumber(L, e.last.h);   lua_pushnumber(L, e.last.mi);   lua_pushnumber(L, e.last.s);
 }
 
 static void handle_emission(lua_State* L, XrrReader& rd)
 {
-    bool is_psy = rd.r_bool();
-    bool active = rd.r_bool();
-    // Trailing inited_time anchor (protocol >= 23): Y/M/D/h/mi/s.
-    u32 y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
-    if (rd.end - rd.p >= 7)
-    {
-        y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
-        h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
-    }
-    // Schedule tail (protocol >= 88): countdown to the *next* emission, sent
-    // even at rest. ay == 0 = the host has no schedule; the peer skips the apply.
-    u32 delta = 0, ay = 0, amo = 0, ad = 0, ah = 0, ami = 0, as = 0;
-    if (rd.end - rd.p >= 11)
-    {
-        delta = rd.r_u32();
-        ay = rd.r_u16(); amo = rd.r_u8(); ad = rd.r_u8();
-        ah = rd.r_u8();  ami = rd.r_u8(); as = rd.r_u8();
-    }
+    XrrEmissionWire e;
+    e.read(rd);
 
-    lua_pushboolean(L, is_psy);
-    lua_pushboolean(L, active);
-    lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
-    lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
-    lua_pushnumber(L, delta);
-    lua_pushnumber(L, ay); lua_pushnumber(L, amo); lua_pushnumber(L, ad);
-    lua_pushnumber(L, ah); lua_pushnumber(L, ami); lua_pushnumber(L, as);
+    push_emission(L, e);
     xrr_lua_call_safe(L, "OnEmissionPsy", 15);
 }
 
@@ -493,34 +473,12 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
 
 static void handle_emission_sync_with(lua_State* L, XrrReader& rd)
 {
-    u64  netid   = rd.r_u64();
-    bool is_psy  = rd.r_bool();
-    bool active  = rd.r_bool();
-    // Trailing inited_time anchor (protocol >= 23): Y/M/D/h/mi/s.
-    u32 y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
-    if (rd.end - rd.p >= 7)
-    {
-        y = rd.r_u16(); mo = rd.r_u8(); d = rd.r_u8();
-        h = rd.r_u8();  mi = rd.r_u8(); s = rd.r_u8();
-    }
-    // Schedule tail (protocol >= 88) — the join seed for the next emission's
-    // countdown. ay == 0 = the host has no schedule; the peer skips the apply.
-    u32 delta = 0, ay = 0, amo = 0, ad = 0, ah = 0, ami = 0, as = 0;
-    if (rd.end - rd.p >= 11)
-    {
-        delta = rd.r_u32();
-        ay = rd.r_u16(); amo = rd.r_u8(); ad = rd.r_u8();
-        ah = rd.r_u8();  ami = rd.r_u8(); as = rd.r_u8();
-    }
+    u64 netid = rd.r_u64();
+    XrrEmissionWire e;
+    e.read(rd);
 
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
-    lua_pushboolean(L, is_psy);
-    lua_pushboolean(L, active);
-    lua_pushnumber(L, y);  lua_pushnumber(L, mo); lua_pushnumber(L, d);
-    lua_pushnumber(L, h);  lua_pushnumber(L, mi); lua_pushnumber(L, s);
-    lua_pushnumber(L, delta);
-    lua_pushnumber(L, ay); lua_pushnumber(L, amo); lua_pushnumber(L, ad);
-    lua_pushnumber(L, ah); lua_pushnumber(L, ami); lua_pushnumber(L, as);
+    push_emission(L, e);
     xrr_lua_call_safe(L, "OnEmissionPsyTarget", 16);
 }
 

@@ -148,9 +148,7 @@ void xrr_artifact_pos_host_tick(u32 dt_ms, XrrNetManager* mgr)
         sent.last_ms = now;
 
         w.w_u16(id);
-        w.w_f32(p.x);
-        w.w_f32(p.y);
-        w.w_f32(p.z);
+        w.w_vec3(p);
         w.w_u16(vertex);
 
         ++count;
@@ -396,6 +394,42 @@ void xrr_handle_detector_beep(XrrReader& rd)
     ensure_beep_sound();
     if (s_beep_snd._handle())
         s_beep_snd.play_at_pos(nullptr, proxy_pos, 0);
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// JOIN_ARTIFACT_PATHS
+// ══════════════════════════════════════════════════════════════════════════════
+
+void xrr_write_artifact_path_entry(lua_State* L, int& idx, XrrWriter& w)
+{
+    // The table is addressed absolutely so the path value can sit above it
+    // until the write; a relative -1 would move under every push.
+    const int t = lua_gettop(L);
+
+    XrrArtifactPathWire e;
+
+    lua_rawgeti(L, t, idx++);
+    e.host_id = static_cast<u32>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    lua_rawgeti(L, t, idx++);
+    const char* path = lua_tostring(L, -1);
+    e.path = xrr_str_view(path);
+
+    lua_rawgeti(L, t, idx++);
+    e.waypoint = static_cast<u16>(lua_tointeger(L, -1));
+    lua_pop(L, 1);
+
+    lua_rawgeti(L, t, idx++);
+    e.force_xz = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_rawgeti(L, t, idx++);
+    e.force_y = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    e.write(w);
+    lua_pop(L, 1);   // the borrowed path
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
