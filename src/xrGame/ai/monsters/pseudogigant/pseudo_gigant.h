@@ -43,6 +43,16 @@ private:
 
 
 public:
+	// xrRazom: expose the stomp's local-actor params so the peer-side
+	// MONSTER_ABILITY_EFFECT handler (ME_STOMP_HIT) can replay
+	// on_threaten_execute's effectors, slowdown and sound on the victim peer's
+	// own screen. All three are config-driven, so the peer has to read them off
+	// its mirror rather than carry a hard-coded copy.
+	const SAttackEffector& xrr_threaten_effector() const { return m_threaten_effector; }
+	u32 xrr_kick_slowdown_ms() const { return m_time_kick_actor_slow_down; }
+	ref_sound& xrr_threaten_hit_sound() { return m_sound_threaten_hit; }
+
+public:
 	CPseudoGigant();
 	virtual ~CPseudoGigant();
 

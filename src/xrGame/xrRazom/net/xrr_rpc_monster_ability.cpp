@@ -21,6 +21,7 @@
 #include "ai/monsters/burer/burer.h"
 #include "ai/monsters/bloodsucker/bloodsucker.h"
 #include "ai/monsters/poltergeist/poltergeist.h"
+#include "ai/monsters/pseudogigant/pseudo_gigant.h"
 #include "ai/monsters/bloodsucker/bloodsucker_vampire_effector.h"
 #include "ai/monsters/ai_monster_utils.h"
 #include "ai/monsters/ai_monster_effector.h"
@@ -442,26 +443,28 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_STOMP_HIT:
     {
+        // Pseudogiant stomp landed near OUR avatar: replay the local-actor block
+        // of CPseudoGigant::on_threaten_execute on this peer's screen, reading
+        // the params off the local pseudogiant mirror. Every one of them is the
+        // monster's config — effector, slowdown and sound alike — so a mod that
+        // retunes the pseudogiant must reach the peer's screen too, which is why
+        // none of it is spelled out here.
         float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
         if (hv < 0.01f) break;
 
-        Actor()->Cameras().AddCamEffector(
-            xr_new<CMonsterEffectorHit>(0.5f, 1.5f * hv, 3.0f, 1.0f * hv));
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr) break;
 
-        SPPInfo ppi;
-        ppi.duality.h     = 0.02f;
-        ppi.duality.v     = 0.02f;
-        ppi.gray           = 0.5f;
-        ppi.blur           = 0.5f;
-        ppi.noise.intensity = 0.5f;
-        ppi.noise.grain     = 1.0f;
-        ppi.noise.fps       = 30.f;
-        ppi.color_base.set(0.7f, 0.7f, 0.7f);
-        ppi.color_gray.set(0.5f, 0.5f, 0.5f);
-        ppi.color_add.set(0.0f, 0.0f, 0.0f);
-        Actor()->Cameras().AddPPEffector(
-            xr_new<CMonsterEffector>(ppi, 1.0f, 0.3f, 0.5f, hv));
+        CObject* src = mgr->mirrors().resolve_obj(fx.source);
+        CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr;
+        if (!gigant) break;
+
+        const SAttackEffector& e = gigant->xrr_threaten_effector();
+        Actor()->Cameras().AddCamEffector(xr_new<CMonsterEffectorHit>(
+            e.ce_time, e.ce_amplitude * hv, e.ce_period_number, e.ce_power * hv));
+        Actor()->Cameras().AddPPEffector(xr_new<CMonsterEffector>(
+            e.ppi, e.time, e.time_attack, e.time_release, hv));
 
         if (Actor()->cam_Active())
         {
@@ -469,26 +472,13 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
             Actor()->cam_Active()->Move(Random.randI(2) ? kUP : kDOWN,    Random.randF(0.3f * hv));
         }
 
-        Actor()->lock_accel_for(2000);
+        Actor()->lock_accel_for(gigant->xrr_kick_slowdown_ms());
 
-        // Impact sound at the monster's position
-        {
-            XrrNetManager* mgr = XrrNetManager::get();
-            if (mgr)
-            {
-                CObject* src = mgr->mirrors().resolve_obj(fx.source);
-                if (src)
-                {
-                    LPCSTR sect = src->cNameSect().c_str();
-                    if (pSettings->line_exist(sect, "sound_threaten_hit"))
-                    {
-                        static ref_sound s_stomp_hit;
-                        s_stomp_hit.create(pSettings->r_string(sect, "sound_threaten_hit"), st_Effect, sg_SourceType);
-                        s_stomp_hit.play_at_pos(src, src->Position());
-                    }
-                }
-            }
-        }
+        // Impact sound, as on_threaten_execute plays it: the mirror's own sound
+        // at the mirror's feet.
+        Fvector pos = gigant->Position();
+        pos.y += 0.1f;
+        gigant->xrr_threaten_hit_sound().play_at_pos(gigant, pos);
         break;
     }
 
