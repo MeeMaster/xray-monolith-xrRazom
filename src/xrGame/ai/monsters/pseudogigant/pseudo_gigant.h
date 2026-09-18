@@ -3,6 +3,7 @@
 #include "../controlled_entity.h"
 #include "../../../../xrServerEntities/script_export_space.h"
 
+class CActor;
 
 class CPseudoGigant : public CBaseMonster,
                       public CControlledEntity<CPseudoGigant>
@@ -43,13 +44,13 @@ private:
 
 
 public:
-	// xrRazom: expose the stomp's local-actor params so the peer-side
-	// MONSTER_ABILITY_EFFECT handler (ME_STOMP_HIT) can replay
-	// on_threaten_execute's effectors, slowdown and sound on the victim peer's
-	// own screen. All three are config-driven, so the peer has to read them off
-	// its mirror rather than carry a hard-coded copy.
-	const SAttackEffector& xrr_threaten_effector() const { return m_threaten_effector; }
-	u32 xrr_kick_slowdown_ms() const { return m_time_kick_actor_slow_down; }
+	// The player's half of the stomp: jump dodge, effectors, slowdown, hit.
+	// on_threaten_execute runs it for the local player with hit_value scaled for
+	// distance; xrRazom runs the same block on a peer's machine against this
+	// monster's mirror, with the value the host computed (ME_STOMP_HIT).
+	void stomp_player(CActor* pA, float hit_value);
+	// xrRazom: the impact sound plays for everyone, player or not, so it sits
+	// outside stomp_player; the peer plays it off its mirror.
 	ref_sound& xrr_threaten_hit_sound() { return m_sound_threaten_hit; }
 
 public:

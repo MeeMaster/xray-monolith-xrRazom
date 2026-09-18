@@ -256,12 +256,12 @@ void XrrItemSnapshot::apply_se_data_to_cse(u16 item_id) const
 }
 
 PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
-                                             const XrrItemSnapshot& snap,
+                                             XrrItemSnapshot snap,
                                              u8 slot, u8 place)
 {
     PeerInventoryItem it;
     it.peer_item_id   = peer_item_id;
-    it.section        = snap.section;
+    it.section        = std::move(snap.section);
     it.condition      = snap.condition;
     it.count          = snap.ammo_count;       // CWeaponAmmo box stack
     it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
@@ -269,8 +269,8 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
     it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
     it.addon_state    = snap.addon_state;
     it.remaining_uses = snap.remaining_uses;
-    it.upgrades       = snap.upgrades;
-    it.se_data_blob   = snap.se_data_blob;     // per-item Lua se_object data
+    it.upgrades       = std::move(snap.upgrades);
+    it.se_data_blob   = std::move(snap.se_data_blob);   // per-item Lua se_object data
     it.slot           = slot;
     it.place          = place;
     return it;

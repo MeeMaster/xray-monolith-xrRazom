@@ -805,11 +805,14 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
                                           float param1,
                                           float dir_x, float dir_y, float dir_z);
 
-// Host: a pseudogiant stomp went off at pos. Every peer avatar within dist_max
-// gets ME_STOMP_HIT with vanilla's distance-scaled hit value, and its owner runs
-// the player's stomp block locally. No-op outside a hosted session.
+// Host: a pseudogiant stomp went off at pos. Every peer avatar within dist_max —
+// plus the one the stomp targets wherever it stands, since vanilla runs the
+// player's block for its target unconditionally — gets ME_STOMP_HIT with
+// vanilla's distance-scaled hit value, and its owner runs the player's stomp
+// block locally. target_id is u16(-1) when the monster has no enemy. No-op
+// outside a hosted session.
 void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
-                              float kick_damage, float dist_max);
+                              float kick_damage, float dist_max, u16 target_id);
 
 // Shared MONSTER_CONTROL_EDGE sender (host-only).  All mutant control-edge
 // broadcasts go through this — the engine-bridge END/GROUND senders below

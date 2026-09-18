@@ -1078,12 +1078,11 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
 
         // Canonical capture — XrrItemSnapshot::from_item owns per-field semantics
         // (incl. GL/primary magazine swap re-read and the se_object blob).
-        const XrrItemSnapshot snap = XrrItemSnapshot::from_item(pi);
         const u8 slot  = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
         const u8 place = static_cast<u8>(pi->CurrPlace());
 
         PeerInventoryItem it = xrr_peer_item_from_snapshot(
-            static_cast<u32>(pi->object().ID()), snap, slot, place);
+            static_cast<u32>(pi->object().ID()), XrrItemSnapshot::from_item(pi), slot, place);
         // count is the box stack and is read back only through cast_item_ammo;
         // for anything else it is 1, not the snapshot's zero.
         if (!smart_cast<CWeaponAmmo*>(&pi->object()))

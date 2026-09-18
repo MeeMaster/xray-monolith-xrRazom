@@ -18,7 +18,7 @@ namespace XrrJoinSync
     // XrrSectionPlacement, shared with the stash spots; this is the one
     // task-specific half — resolving a target id to one. target_id 0, no alife,
     // or an id with no CSE all yield the empty placement rather than failing.
-    // Handing one to Lua is xrr_lua_push_section_placement (core/xrr_lua_call.h).
+    // Handing one to Lua is xrr_lua_push_section_placement (net/xrr_rpc_pda.h).
     XrrSectionPlacement task_shadow_of(u32 target_id);
 
     // Dead-statics reconciliation — MUST run before every sweep whose adopts

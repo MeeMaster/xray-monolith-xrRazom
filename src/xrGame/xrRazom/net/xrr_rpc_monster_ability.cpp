@@ -114,9 +114,11 @@ void xrr_broadcast_monster_ability_effect(u32 source_host_id,
 // An avatar is kept out of the stomp's object blast the way the actor is, so the
 // only stomp its owner takes is this one: the player path, run on the peer. The
 // range and the hit value are vanilla's own for the player — the blast's 15 m
-// list would drop a peer the stomp was aimed at from 15 to 20 m.
+// list would drop a peer the stomp was aimed at from 15 to 20 m — and the
+// target is sent regardless of range, as vanilla stomps its target regardless:
+// past dist_max the value clamps to zero but the slowdown still lands.
 void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
-                              float kick_damage, float dist_max)
+                              float kick_damage, float dist_max, u16 target_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !g_pGameLevel) return;
@@ -127,7 +129,7 @@ void xrr_on_pseudogiant_stomp(u16 gigant_id, const Fvector& pos,
         if (!avatar) continue;
 
         const float d = avatar->Position().distance_to(pos);
-        if (d >= dist_max) continue;
+        if (d >= dist_max && proxy_id != target_id) continue;
 
         float hv = kick_damage - kick_damage * d / dist_max;
         clamp(hv, 0.f, 1.f);
@@ -468,59 +470,42 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
 
     case ME_STOMP_HIT:
     {
-        // A pseudogiant stomp caught OUR avatar in range: run the player's block
-        // of CPseudoGigant::on_threaten_execute here, on the actor it is really
-        // for. The host keeps avatars out of the stomp's object blast, so this
-        // is the whole stomp as far as this player is concerned, damage
-        // included. Every param is the monster's config — effector, slowdown,
-        // sound — read off the local mirror, so a mod that retunes the
-        // pseudogiant reaches this screen too.
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) break;
-
-        CObject* src = mgr->mirrors().resolve_obj(fx.source);
-        CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr;
-        if (!gigant) break;
-
-        // The impact sound belongs to the stomp, not the victim: vanilla plays
-        // it ahead of the jump test, so a player in the air still hears it.
-        Fvector snd_pos = gigant->Position();
-        snd_pos.y += 0.1f;
-        gigant->xrr_threaten_hit_sound().play_at_pos(gigant, snd_pos);
-
-        // Jumping over the stomp dodges it. Tested here, where the jump actually
-        // happens, against the stomp as this player sees it land — not on the
-        // host, which learns of the jump a trip late.
+        // A pseudogiant stomp caught OUR avatar: the host keeps avatars out of
+        // the stomp's object blast, so this is the whole stomp as far as this
+        // player is concerned, damage included. It is vanilla's own player
+        // block, run on the local mirror — effector, slowdown and sound are the
+        // monster's config, so a mod that retunes the pseudogiant reaches this
+        // screen too — and its jump test runs here, where the jump actually
+        // happens, not on the host, which learns of it a trip late.
         CActor* actor = Actor();
-        if ((actor->MovingState() & ACTOR_DEFS::mcJump) != 0) break;
-
         float hv = fx.param1;
         clamp(hv, 0.f, 1.f);
 
-        const SAttackEffector& e = gigant->xrr_threaten_effector();
-        actor->Cameras().AddCamEffector(xr_new<CMonsterEffectorHit>(
-            e.ce_time, e.ce_amplitude * hv, e.ce_period_number, e.ce_power * hv));
-        actor->Cameras().AddPPEffector(xr_new<CMonsterEffector>(
-            e.ppi, e.time, e.time_attack, e.time_release, hv));
-
-        if (actor->cam_Active())
+        XrrNetManager* mgr = XrrNetManager::get();
+        CObject* src = mgr ? mgr->mirrors().resolve_obj(fx.source) : nullptr;
+        if (CPseudoGigant* gigant = src ? smart_cast<CPseudoGigant*>(src) : nullptr)
         {
-            actor->cam_Active()->Move(Random.randI(2) ? kRIGHT : kLEFT, Random.randF(0.3f * hv));
-            actor->cam_Active()->Move(Random.randI(2) ? kUP : kDOWN,    Random.randF(0.3f * hv));
+            // The impact sound belongs to the stomp, not the victim: vanilla
+            // plays it ahead of the jump test, so a player in the air still
+            // hears it.
+            Fvector snd_pos = gigant->Position();
+            snd_pos.y += 0.1f;
+            gigant->xrr_threaten_hit_sound().play_at_pos(gigant, snd_pos);
+            gigant->stomp_player(actor, hv);
+            break;
         }
 
-        actor->lock_accel_for(gigant->xrr_kick_slowdown_ms());
-
-        SHit hit;
-        hit.who      = gigant;
-        hit.whoID    = gigant->ID();
-        hit.weaponID = gigant->ID();
-        hit.dir.set(0.f, 1.f, 0.f);
-        hit.power    = hv;
-        hit.boneID   = smart_cast<IKinematics*>(actor->Visual())->LL_GetBoneRoot();
-        hit.p_in_bone_space.set(0.f, 0.f, 0.f);
-        hit.impulse  = 80.f * actor->character_physics_support()->movement()->GetMass();
-        hit.hit_type = ALife::eHitTypeStrike;
+        // No mirror to run the block on — the gigant is still in the spawn
+        // drain, or offline here. The host applied nothing, so the damage has
+        // to land regardless: the bare hit, no effectors, with the actor as its
+        // own attacker the way the relayed NPC hit falls back.
+        if ((actor->MovingState() & ACTOR_DEFS::mcJump) != 0) break;
+        Fvector dir;      dir.set(0.f, 1.f, 0.f);
+        Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
+        SHit hit(hv, dir, actor,
+                 smart_cast<IKinematics*>(actor->Visual())->LL_GetBoneRoot(), bone_pos,
+                 80.f * actor->character_physics_support()->movement()->GetMass(),
+                 ALife::eHitTypeStrike, 0.f, false);
         actor->Hit(&hit);
         break;
     }

@@ -3,6 +3,7 @@
 
 struct lua_State;
 struct XrrReader;
+struct XrrSectionPlacement;
 class  XrrNetManager;
 
 // The PDA domain: the shared task journal, the NPC quest handshake, statistics
@@ -29,6 +30,12 @@ void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
 
 // FORCED_TASK — a task state pushed rather than derived (completed/failed).
 void xrr_pda_send_forced_task_state(XrrNetManager* mgr, pcstr task_id, u8 state);
+
+// Push a section+placement's six values, in wire order. Four handlers hand this
+// exact run to Lua — the three task ones and the peer stash deploy — so the
+// order lives here rather than being spelled out at each. The struct itself
+// stays Lua-free.
+void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m);
 
 // ── NPC quest handshake ──────────────────────────────────────────────────────
 

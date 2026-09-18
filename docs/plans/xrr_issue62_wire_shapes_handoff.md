@@ -56,7 +56,13 @@ Everything on the branch is wire-identical except:
 
 - `063112669` — mirror spawn pose / initial state now actually applies. The
   same commit's crow entry in `ALIFE_ONLINE_BULK` now carries the crow's own
-  `lvid`/`gvid` instead of the host actor's, matching the runtime sender.
+  `lvid`/`gvid` instead of the host actor's, matching the runtime sender. And
+  the runtime `ALIFE_ENTITY_ONLINE` record now says what the join bulk always
+  said: `planner_state` 255 (was 0 — a runtime-minted stalker no longer gets a
+  spawn-time planner override of 0; its first `STALKER_PLANNER_EDGE` fires on
+  the first tick regardless, the sent baseline being unknown), `invulnerable`
+  live (was a constant 0), movement Stand (was Walk). The crow's pose bytes are
+  the neutral defaults (was zeros); the receiver reads them for stalkers only.
 - `f49c31cf4` — `MONSTER_ABILITY_EFFECT` is 19 bytes instead of 20. **No
   protocol bump**, by the rule for unpublished branches: host and peer must run
   the same build, or the stale side mis-parses this one message instead of being
@@ -75,14 +81,23 @@ that skips the actor, and a separate player block that a jump dodges. A peer's
 avatar is an actor that isn't id 0, so it used to take the blast and never the
 player block. Now the blast skips avatars like the actor, and
 `xrr_on_pseudogiant_stomp` sends `ME_STOMP_HIT` to every avatar within the
-stomp's own range; the peer runs the player block locally — sound, its own jump
-test, effectors, slowdown, the hit. Effect: jumping dodges, a peer at 15–20 m is
-no longer skipped, `pseudogiant_can_damage_objects_on_stomp 0` no longer makes
-peers immune, and the stomp stops drawing claw marks. Bystanders are hit on
-purpose, and with peers in the session that includes the host's own player: it
-takes the block by range too, not only as the target, so every player in range
-gets the same stomp on every machine. **Tested in-game 2026-09-18** (before the
-host-player rule was added).
+stomp's own range plus the avatar it targets wherever that stands (vanilla
+stomps its target unconditionally; past range the value clamps to zero but the
+slowdown lands). The peer plays the sound off its mirror and runs
+`CPseudoGigant::stomp_player` on it — vanilla's player block, lifted into one
+method so the peer path is that code and not a copy: its own jump test,
+effectors, slowdown, the hit through `u_EventSend` like the host's. When the
+mirror cannot be resolved (still in the spawn drain, or offline on the peer) the
+bare hit still lands with the actor as its own attacker, since the host applied
+none. Effect: jumping dodges, a peer at 15–20 m is no longer skipped,
+`pseudogiant_can_damage_objects_on_stomp 0` no longer makes peers immune, and
+the stomp stops drawing claw marks. Bystanders are hit on purpose, and with
+peers in the session that includes the host's own player: it takes the block by
+range too, not only as the target, so every player in range gets the same stomp
+on every machine. **Tested in-game 2026-09-18** with the effector copy the
+handler carried at the time; the `stomp_player` lift, the always-send for the
+target, the unresolved-mirror fallback and the host-player rule came after that
+run and are untested.
 
 ## Remaining
 
@@ -196,7 +211,10 @@ Wire-identical does not mean exercised. Worth a deliberate pass:
   assault-task `TASK_ENEMY_SPOT`, `ENTITY_RELEASED` teardown, and everything in
   `3f050a4b3` (stash spots and `PEER_STASH_DEPLOY`).
 - A crow online at join: its bulk entry now carries the crow's own vertices.
-- The stomp with the host player as a bystander, in range but not the target.
+- The stomp with the host player as a bystander, in range but not the target;
+  the stomp on a peer after the `stomp_player` lift; a targeted peer that ends
+  up past `dist_max` when the foot lands; and the fallback with the gigant's
+  mirror unresolved (hard to stage — a stomp in the gigant's first seconds).
 - Step 5b: an emission (live, and joining mid-surge), a join with artifacts on
   paths plus an anomaly reshuffle, a kicked prop the host relays, a telekinesis
   grab in progress at join, dragging a corpse as the peer.

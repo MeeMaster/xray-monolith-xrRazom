@@ -72,6 +72,16 @@ struct XrrTeleGrabWire
         height       = rd.r_f32();
         return rd.good();
     }
+
+    static XrrTeleGrabWire of(u16 object_id, const TeleGrabEntry& e)
+    {
+        XrrTeleGrabWire g;
+        g.object       = object_id;
+        g.monster      = e.monster_id;
+        g.monster_type = e.monster_type;
+        g.height       = e.target_height;
+        return g;
+    }
 };
 
 static void send_tele_grab_msg(XrrNetManager* mgr, const XrrTeleGrabWire& g)
@@ -112,12 +122,7 @@ void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float 
     held.monster_type  = monster_type;
     held.target_height = height;
 
-    XrrTeleGrabWire g;
-    g.object       = object_id;
-    g.monster      = monster_id;
-    g.monster_type = monster_type;
-    g.height       = height;
-    send_tele_grab_msg(mgr, g);
+    send_tele_grab_msg(mgr, XrrTeleGrabWire::of(object_id, held));
     mgr->phys_broadcast().mark_interesting(object_id);
 }
 
@@ -403,12 +408,5 @@ void xrr_tele_cleanup_peer_effects()
 void xrr_send_join_tele_objects(HSteamNetConnection conn, u64 netid)
 {
     for (const auto& kv : s_host_grabs)
-    {
-        XrrTeleGrabWire g;
-        g.object       = kv.first;
-        g.monster      = kv.second.monster_id;
-        g.monster_type = kv.second.monster_type;
-        g.height       = kv.second.target_height;
-        send_tele_grab_to(conn, g);
-    }
+        send_tele_grab_to(conn, XrrTeleGrabWire::of(kv.first, kv.second));
 }

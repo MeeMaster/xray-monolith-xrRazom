@@ -19,6 +19,16 @@
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
 
+void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
+{
+    lua_pushlstring(L, m.section.ptr, m.section.len);
+    lua_pushnumber(L, m.pos.x);
+    lua_pushnumber(L, m.pos.y);
+    lua_pushnumber(L, m.pos.z);
+    lua_pushnumber(L, m.lvid);
+    lua_pushnumber(L, m.gvid);
+}
+
 // Installs the host's actor-pstor entry for this task (see write_task_pstor_var
 // below). Must land before OnPlayerTask runs give_task, so the task's
 // name/description functors have their generated parameters on first render.

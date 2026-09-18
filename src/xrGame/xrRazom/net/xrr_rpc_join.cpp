@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_join.h"
+#include "xrr_rpc_pda.h"              // xrr_lua_push_section_placement (JOIN_TASKS shadow)
 #include "xrr_info_filter.h"          // is_local — the info-portion send-side policy
 #include "xrr_host_transition.h"       // TRANSITION_PENDING dedup latch
 #include "xrr_world_entry.h"           // the world-entry latches this TU owns

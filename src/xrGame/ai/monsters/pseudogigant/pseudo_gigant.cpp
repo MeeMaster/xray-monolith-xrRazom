@@ -374,11 +374,13 @@ void CPseudoGigant::on_threaten_execute()
 	// играть партиклы
 	PlayParticles(m_kick_particles, pos, Direction());
 
-	// xrRazom: every peer avatar in range runs the player's stomp block below on
-	// its own machine.
-	xrr_on_pseudogiant_stomp(ID(), Position(), m_kick_damage, m_threaten_dist_max);
+	// xrRazom: every peer avatar in range — and the one this stomp targets,
+	// wherever it stands — runs stomp_player on its own machine.
+	const CEntityAlive* enemy = EnemyMan.get_enemy();
+	xrr_on_pseudogiant_stomp(ID(), Position(), m_kick_damage, m_threaten_dist_max,
+	                         enemy ? enemy->ID() : u16(-1));
 
-	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(EnemyMan.get_enemy()));
+	CActor* pA = const_cast<CActor *>(smart_cast<const CActor *>(enemy));
 	// xrRazom: with peers in the session the local player takes the block by
 	// range, not only as the target — the same rule every avatar got above.
 	if (xrr_has_active_peers() && Actor()
@@ -386,14 +388,19 @@ void CPseudoGigant::on_threaten_execute()
 		pA = Actor();
 	if (!pA) return;
 	// xrRazom: a peer avatar is a CActor too, and its owner already ran the block
-	// below on its own machine.
+	// on its own machine.
 	if (pA != Actor()) return;
-	if ((pA->MovingState() & ACTOR_DEFS::mcJump) != 0) return;
 
 	float dist_to_enemy = pA->Position().distance_to(Position());
 	float hit_value;
 	hit_value = m_kick_damage - m_kick_damage * dist_to_enemy / m_threaten_dist_max;
 	clamp(hit_value, 0.f, 1.f);
+	stomp_player(pA, hit_value);
+}
+
+void CPseudoGigant::stomp_player(CActor* pA, float hit_value)
+{
+	if ((pA->MovingState() & ACTOR_DEFS::mcJump) != 0) return;
 
 	// запустить эффектор
 	Actor()->Cameras().AddCamEffector(xr_new<CMonsterEffectorHit>(m_threaten_effector.ce_time,
