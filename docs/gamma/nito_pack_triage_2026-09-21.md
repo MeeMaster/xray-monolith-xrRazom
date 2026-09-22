@@ -1,0 +1,841 @@
+# Nito's GAMMA additive-fixes collection — audit of the audit (written 2026-09-21)
+
+Triage of an 18-package third-party compatibility collection:
+`D:\Playground\Nito patches\XRR-GAMMA_Latest_Additive_Fixes_Collection_2026-09-20`
+(~6000 lines of Lua, 27 `.script` files, 18 MO2-ready mods, plus a 577-mod
+compatibility tracker and copies of our modding guide and Lua API).
+
+Question answered here: which diagnoses are right, what can be imported as-is,
+and what has to be adapted first. **Read-only audit — nothing was imported.**
+
+## 0. Baseline — effectively current, despite the odd commit
+
+Their stated baseline `e41dab0fe` is a **`develop-mt`** commit (2026-09-16) and is
+**not** an ancestor of `develop` HEAD `500ea9e40`. It does not matter:
+
+- `git merge-base e41dab0fe HEAD` = `c0878e475`.
+- `git diff c0878e475..HEAD -- xrRazom/gamedata/ gamedata/` is **empty**.
+- The only change to `net/xrr_net_script.cpp` in that range is one internal line
+  (`SendStatIncrementAll` now routes through `xrr_pda_send_stat_increment` with
+  target 0).
+
+The 27 intervening commits are the wire-shape refactor plus the stomp/gravi-wave
+fixes, all below the Lua seam. **The mod-facing surface they built against is our
+current surface**, so no verdict below is a staleness artefact.
+
+## 1. What their method gets right
+
+Verified independently, not taken from their `VALIDATION.md`:
+
+- **No intra-pack `gamedata` path collisions**, and **no collision with our
+  shipped `gamedata`** (checked against both `xrRazom/gamedata/` and repo-root
+  `gamedata/`). Both claims hold.
+- **All 27 scripts parse.** They validated with a *Lua 5.4* parser, which is the
+  wrong runtime; re-run under LuaJIT (`luajit -bl`), 0 failures. Right answer,
+  wrong method.
+- **Zero install-time `XrrIsHosted()` bugs across 18 packages.** They read
+  `HOOK_SURFACE.md`'s session-gating contract and gate at call time, with one
+  install gate correctly on `XrrWillHost()`.
+- **No wire slots minted.** 15 uses of `xrr_script_event.send` — the sanctioned
+  mod relay — and no new `XrrMsgType` rows.
+- API surface used is narrow (7 facade methods) and, with one exception (§4.5),
+  each exists on the facade they call it on.
+
+## 2. What their method gets wrong, systematically
+
+**They audited our documentation, not our C++.** Four of the six redesign verdicts
+below trace to a Lua workaround built on top of a mechanism we already ship one
+layer down. Their bundled copies of `docs/modding_guide.md` (33 923 B) and
+`docs/lua_api.md` (46 746 B) are older and shorter than the repo's (54 868 /
+50 548 B).
+
+**Their mocked tests are actively misleading**, and the pattern is worth naming
+because their READMEs lead with the pass counts:
+
+- `05`'s suite asserted `SendPdaStashReveal` arguments against a mock built from
+  their own script — which is exactly how a call on the wrong facade passed thirty
+  assertions (§4.5).
+- `07/tests/test_v030_contract.py` is substring searches over its own source
+  (`'local PREFIX = "HG3"' in script`). It asserts the file says what the author
+  typed, and its final line always prints N/N because any failure raises first.
+- `14`/`15` have real unit tests, but against hand-written engine doubles that
+  encode the assumptions that turned out wrong — one double makes the footstep
+  callback work by fiat (§4.14), and none models the gain clamp (§3.6).
+- Every `run()`/`test()` aborts its file on first failure, so "24/24" means
+  "reached the end", never a partial score.
+- The runners load Lua 5.4 via `ctypes.util.find_library("lua5.4")`, which returns
+  `None` on Windows — as shipped the harnesses cannot run on this machine.
+
+**Package 15 redistributes third-party audio.** 35 re-encoded mono `.ogg` files
+(~1.54 MB) derived from `Voiced Actor` (DesmanMetzger), `G.A.M.M.A. Voiced Actor`
+and `Voiced Actor Refined` (SaloEater), while the collection README states the
+packages bridge gaps "without redistributing or editing their source packages".
+The technical reason is real (OpenAL ignores positional attenuation on stereo
+buffers), but a derivative re-encode is still redistribution and no license grant
+is cited. This blocks import regardless of merit, and is a problem for the
+external package too. Alternatives: reference the installed bank by path and
+accept non-positional playback for stereo; or ship a converter the user runs
+against their own files.
+
+## 3. Defects in **our** code and docs that this audit surfaced
+
+The most valuable output of the pack. Each verified against source here.
+
+### 3.1 Dead-mirror hole in the peer release gate
+
+`host_owns()` at `src/xrGame/xrRazom/sync/xrr_entity_release.cpp:105` tests
+`xrr_is_mirror_npc(u16(se->ID))`, which goes false the moment the mirror dies
+(`mirror/xrr_mirror_registry.h:175-182`). `xrr_is_mirror_or_corpse` exists and is
+documented for precisely this question — *"stays true after the mirror dies — ask
+this when the question is does xrRazom own this entity's contents, not is it
+alive"* (`core/xrr_engine_bridge.h:27-29`).
+
+So a peer-side raw `alife():release` on a host NPC's **corpse** is not blocked.
+Autolooter does exactly that (`z_auto_looter.script:411`). The comment block above
+`host_owns` enumerates what is deliberately uncovered (host-dropped ground items,
+helicopters) and does not mention corpses, so this reads as an oversight.
+
+**Fix:** one word. Own commit; independent of any import.
+
+### 3.2 The ownership class is two-thirds closed, and the open third is undocumented
+
+| Half | Status |
+| --- | --- |
+| Peer **releases** a host-owned entity | Closed (B4) — `xrr_core.script:202`, `alife_simulator_script.cpp:661`, `script_game_object3.cpp:2079`. One hole: §3.1. |
+| Peer **creates** into a host-owned parent | Closed — see §3.3. |
+| Peer **mutates** a host-owned item in place | **Open and undocumented.** |
+
+`set_condition` on a container item *is* voiced to the host
+(`net/xrr_item_intent_send.cpp:733-751`), but `ammo_set_count`
+(`script_game_object_script3.cpp:491`), `force_unload_magazine`
+(`script_game_object_inventory_owner.cpp:409`, whose only xrRazom hook is the
+host-side broadcast) and direct `se_load_var(id, nil, "parts")` edits are not.
+Three separate packages (03, 04, 18) are circling this. It deserves a row beside
+`SUPPORT_STATUS.md` Follow-up #1.
+
+### 3.3 `SUPPORT_STATUS.md` Follow-up finding #1 is stale
+
+It states there is no gate on peer-side `alife():create` / `alife_create_item`.
+There is, and has been since `d69010e45` (2026-07-12), two months before that file
+was last touched:
+
+- `src/xrGame/alife_simulator_script.cpp:618-658` — `xrr_gated_create`,
+  `xrr_gated_spawn_item` (unconditional), `_spawn_item2/3`, `_spawn_ammo` and
+  `_register`, the last four gated unless `id_parent == 0`.
+- Armed for the whole peer session at `xrRazom/gamedata/scripts/xrr_patch_client.script:392`
+  (`XrrNet():SetClientCreateGate(true)`), with a cleanup hook.
+- Predicate `xrr_client_alife_create_blocked`,
+  `src/xrGame/xrRazom/mirror/xrr_mirror_registry.cpp:433` — inert off-peer,
+  bypassed only inside the peer-chain window.
+
+`_G.alife_create` (`xrr_core.script:165`) carries no guard of its own because it
+does not need one: it calls `alife():create`, gated one layer below in C++.
+
+Two rows lean on the stale claim and need re-verifying: **G_FLAT's Individualy
+Recruitable Companions** (NEEDS VERIFICATION, `:110`) and **56- Phantoms at low psy
+health** (UNSUPPORTED rationale, `:76`).
+
+The correct framing for packages 09 and 10 is therefore **not** "an ungated peer
+mint" but "the peer spawn is already refused safely; what is lost is the mod's
+*effect*". A blocking gate can never make such a mod work — only fail safely.
+
+### 3.4 `SUPPORT_STATUS.md:214` is wrong
+
+The Ashot/Yar row clears the money reward because "`dialogs.relocate_money` is
+generically wrapped in `xrr_patch_common`". It is not:
+
+- `xrr_patch_common.script:142` wraps **`news_manager.relocate_money`** — news
+  suppression only (`patch_relocate_news_local_only`).
+- The only money capture is `dialogs.relocate_money_to_actor` at `:402-412`, armed
+  exclusively inside the Bar-arena reward functions.
+- `dialogs.relocate_money` — what the mod's `reward_exact_money` actually calls —
+  is wrapped nowhere.
+
+No double-pay hazard from adding a capture; the row is simply wrong.
+
+### 3.5 Mirror NPCs carry no squad identity
+
+`xrr_mirror_spawn.cpp:155` spawns with `a->spawn_item(section, pos, lvid, gvid,
+u16(-1), true, adopt)`; `group_id` is never assigned anywhere under `mirror/`, so
+it stays at its default. `PendingMirrorSpawn` carries no squad field
+(`xrr_mirror_registry.h:71-101`), and `xrr_squad_sync` gives the peer a POD
+`PeerSquad` record plus an inert beacon CSE, never a `CSE_ALifeOnlineOfflineGroup`
+under the host's squad id.
+
+Consequence: `get_object_squad(mirror)` is nil on a peer. This silently breaks any
+mod that asks a mirror about its squad — and it settles two packages at once
+(§4.9, §4.16). Worth filing as a structural gap.
+
+### 3.6 Our own guitar track cap
+
+`xrr_patch_activatables.script:115` uses `math.random(28)` while
+`G.A.M.M.A. More guitar tracks` ships `guitar_1..38.ogg`. Ours, not theirs, and
+independent of any import. The harmonica twin at `:124-132` needs the same look.
+
+### 3.7 Engine facts that decide three of their packages
+
+**Sound gain is clamped to 1.0, after attenuation.**
+`src/xrSound/SoundRender_Emitter_FSM.cpp:383` builds
+`smooth_volume = base_volume * volume_att * psSoundVEffects * psSoundVFactor *
+occluder * fade` — distance attenuation is folded in *here* — and
+`src/xrSound/SoundRender_TargetA.cpp:184-185` then does
+`float _gain = m_pEmitter->smooth_volume; clamp(_gain, EPS_S, 1.f);` before
+`alSourcef(AL_GAIN, …)`. `CScriptSound::SetVolume` (`script_sound_inline.h:109`)
+does **not** clamp and `snd.volume` reads the stored value back, so a Lua
+"readback check" reports a number the mixer never uses.
+
+Two consequences for packages 13/14/15, all of which request up to 10×:
+their master sliders are inert from roughly 10 % upward, and — worse — a 10×
+request cancels 3D distance falloff until attenuation drops the product below 1.0.
+
+**The engine already plays a positional footstep for a peer avatar.**
+`src/xrGame/step_manager.cpp:199` gates the `_G.CActor__FootstepCallback` path on
+`object->ID() == 0`; the `else` branch at `:215-219`, taken by every non-ID-0
+object, calls `m_step_sound.play_next(...)` **unconditionally** and only then fires
+`object->FootStepCallback(...)`. `[xrr_avatar]:actor` inherits `LegsCount` /
+`step_params`, and `CActor::UpdateCL` drives the step manager.
+
+Across all 577 GAMMA mods, exactly two override `_g.script` (`Log spam remover`,
+`No logs`) and both carry a byte-identical pass-through `CActor__FootstepCallback`
+body. Nothing in the live profile touches the dispatch.
+
+## 4. Per-package verdicts
+
+| # | Package | Diagnosis | Import verdict |
+| --- | --- | --- | --- |
+| 01 | AI-Minimal v1.7.4 | Partly correct | Redesign; import 7 rewrite rows |
+| 02 | Ashot-Yar v0.1.0 | **Correct** | Rewrite (~60 % cut) |
+| 03 | Ammo Converter v0.1.0 | Partly correct | **Reject** |
+| 04 | Autolooter v0.2.0 | **Correct** | Redesign → two C++ fixes |
+| 05 | GSO Corpse Stash v0.1.0 | **Correct** | Redesign (never fired as shipped) |
+| 06 | Guitar Sync v0.1.1 | Partly correct | Redesign to ~50 lines |
+| 07 | Held Glowstick v0.3.0 | Partly correct | **Import 12 config lines**; light → C++ |
+| 08 | Hideout Radio v0.2.0 | **Correct** | **Import after small fixes** |
+| 09 | Recruitable Companions v0.1.0 | Premise obsolete | Reference only |
+| 10 | Item Drop Model Relay v0.1.0 | **Correct** | **Reject** |
+| 11 | Killing Friends Goodwill v0.1.0 | **Correct** | Redesign → one rewrite row |
+| 12 | Optional Script Guards v0.2.0 | Partly correct | **Reject** (out of scope) |
+| 13 | Remote Exo Servos v0.1.1 | Symptom right, mechanism wrong | **Reject** |
+| 14 | Remote Footsteps v1.6.0 | Probably a non-problem | Keep external, pending A/B |
+| 15 | Remote Player Voices v1.0.1 | **Correct**, relay is right here | Keep external, minus audio |
+| 16 | Scrunkly Guide Job v0.1.0 | **Wrong** | **Reject** |
+| 17 | Stealth Kill Detection v0.1.0 | Partly correct | Reject → 3-row rewrite ltx |
+| 18 | WPO Shared-Owner Guard v0.1.0 | Partly correct | Import after small fixes |
+
+### 4.1 AI-Minimal v1.7.4
+
+Corpse literal **correct**: `G.A.M.M.A. AI Rework\...\xr_danger.script:629` and
+`:642` hold literal `killer:id() == 0`, which no identity swap can rebind.
+
+Hit literal **correct, right module**: the live one is
+`schemes_ai_gamma.script:38` (`npc_on_hit_callback`), body `who:id() == AC_ID` at
+`:43`. `xr_danger.script`'s copy is inside a `--[[ ]]--` block with its
+registration commented out, and Useful Idiots stubs it anyway.
+
+Hearing branch **effectively dead**: `xr_danger.script:149` gates on
+`s_type == "WPN_hit"`, and `SOUND_TYPE_WEAPON_BULLET_HIT` has only readers in the
+engine, no play site. Gunfire is `WPN_shoot`, which the branch does not list. Our
+`xrr_patch_ai_rework.script:14-16` already records this.
+
+Stealth memory/mark keying **correct**: `visual_memory_manager.script:121` wipes
+the observer's whole per-target table per sighting; `:257`/`:263` mark by observer
+only; `:130` reads a blanket `marked[npc:id()]`; `actor_marked` leaks the previous
+target's bonus. Real bugs with no equivalent anywhere in our tree — **the genuinely
+valuable part of the package.**
+
+All nine `from_N` strings match exactly once at the declared namespaces, no `to_N`
+adds a line, and the one `;`-bearing value survives `Xr_ini.cpp`'s comment
+stripping because it sits between quotes. Unlocalizer entries are valid except
+`socfg_debugx`, which exists in no shipped `visual_memory_manager` variant.
+
+Blocking defects:
+
+- **Double-wrap.** Our `xrr_patch_stealth.script` already wraps
+  `visual_memory_manager.get_visible_value` at `on_game_start`; theirs wraps it
+  again at `actor_on_first_update`, producing a nested identity swap on the
+  hottest AI path. Their README does not mention ours.
+- `gammp_patch_stealth.script:122` returns `0` unconditionally on any peer —
+  blanket disabling of the stealth formula, undocumented.
+- The stealth transport is `XrrPlayers():SetPeerVar` at **10 Hz**, and PEER_VAR is
+  a *persistence* store (`player/xrr_peer_db.cpp:416`, save sidecar v11), not a
+  telemetry channel. Five of its seven fields need no transport at all: `weight`,
+  `camo`, `jacket` are readable host-side from the avatar's real inventory;
+  `stance` is already on the wire as `PLAYER_STATE`'s trailing `mstate`
+  (`player/xrr_peer_avatar.cpp:145`, read for crouch at `:684`); `shots` is already
+  `ACTOR_SHOTS`.
+- `to_6` rewrites `db.actor:get_total_weight()` into a call on their own module, so
+  the ltx installed without the script indexes a nil.
+- Per-call closure and string allocation in `get_visible_value` and in the AI
+  wrappers; no reads of `XrrSessionActive` / `XrrPeerCount` anywhere.
+
+**Aligned shape:** their 150-line AI script collapses to **three ltx rows** — their
+two corpse rows plus `[schemes_ai_gamma] "who:id() == AC_ID"` →
+`"XrrIsPlayerId(who:id())"`. Import the five `visual_memory_manager` keying rows.
+Rebuild the stealth inputs on host-side avatar reads plus two small C++ accessors
+(avatar `mstate`, shot recency). Reject the hearing wrapper and its `from_3`.
+
+### 4.2 Ashot-Yar v0.1.0
+
+Both halves correct. `aysd.script:62` advances `tsk.stage` inside a `<text>`
+functor, so only the machine owning the talk UI moves it; and
+`xr_effects.reward_exact_money` (`aysd.script:135`) is in neither
+`SUPPRESS_ON_PEER` nor `REWARD_CAPTURE`
+(`xrr_patch_quest_story_effects.script:13-39`, `:91-140`). See §3.4 — our tracker
+row said otherwise and was wrong.
+
+The item half *is* already covered: `reward_random_item` is in both tables, and the
+host sets `_G.xrr_completing_task_id` for fail/cancel too
+(`xrr_patch_quests.script:971`), so the tier item drains through
+`xrr_quest_reward.broadcast_fail`.
+
+Their host-side broadcast half is redundant: `xrr_patch_quests.script:834-892`
+already wraps `CGeneralTask:check_task` and calls `broadcast_task` on a
+stage/target change. Their `broadcast_host_task`, `authoritative_target` and the
+`current_target` commit re-implement it, and their explicit
+`news_manager.send_task(..., "updated", ...)` duplicates the pop vanilla
+`check_task` already fires.
+
+**Aligned shape, two commits:** (a) one `SUPPRESS_ON_PEER` row plus one
+`REWARD_CAPTURE` row for `reward_exact_money` — that replaces their whole
+money-capture wrapper with the nested guard and fail-open handling we already
+have; (b) `xrr_patch_aysd.script` holding only the dialog wrap and the
+`xrr_use_intent` verb, with `host_advance` ending at `tsk.stage = current + 1`.
+285 → ~90 lines.
+
+### 4.3 Ammo Converter v0.1.0
+
+The "stale full-file implementation" is **GAMMA mod 205 itself** — the only
+`item_weapon.script` among all installed mods, and it reverts the base fix in
+`move()` (base resolves by id inside the time event; 205 captures live userdata).
+That much is substantiated.
+
+But the damage model is wrong in two places and short in one: the *release* is
+already refused by our own gate (the log line their README quotes is
+`xrr_core.script:211` firing), the *clone* cannot happen (`create_ammo` gated on
+`id_parent != 0` since 2026-08-26), and the only genuinely uncovered harm is
+`ammo_set_count` on a host-owned box — §3.2.
+
+Reject for three independent reasons:
+
+- It is a **balance mod** (`_bad`/`_verybad` ammo → pristine) wearing a
+  compatibility label.
+- It instructs users to disable a GAMMA mod, and both it and 205 are
+  **script-only**, so the HELLO config fingerprint (CRC32 over merged `pSettings`)
+  cannot catch a host/peer mismatch. They hand-shake cleanly and then diverge on
+  every ammo pickup.
+- `:78` treats only `released == false` as failure, but `_G.alife_release` returns
+  *nil* when there is no server object (`xrr_core.script:181-185`) — that path
+  falls through and creates the replacement anyway, duplicating.
+
+### 4.4 Autolooter v0.2.0
+
+Best-founded claim in the pack: `z_auto_looter.script:154-165` calls
+`force_unload_magazine` / `mag_support.eject_mag` **directly**, not through
+`ui_inventory.UIInventory.Action_Unload`, which is the only unload path we wrap
+(`xrr_patch_client.script:452-461`). `ForceUnloadMagazine` has no peer gate.
+
+Its corpse delete (`:411`, raw `sim:release`) is what exposed §3.1.
+
+Its item delete (`:420-427`) is already refused today; their replacement converts
+a refusal into a host-executed delete, which is feature restoration, not a safety
+fix. They correctly left disassembly and `transfer_item` alone — both already
+routed.
+
+Defects:
+
+- **The headline corpse delete is a guaranteed no-op.** They send
+  `DESPAWN_REQUEST` for a dead stalker and the host refuses every creature clsid
+  (`xrr_net_server.script:176-179`). None of their live tests were run.
+- It turns `DESPAWN_REQUEST` — minted for "peer consumes an NPC-trader-owned
+  crafting ingredient" — into an unvalidated bulk channel, one reliable message
+  per leftover item per corpse.
+- `:144-156` drops the magazine branch entirely, so with Mags Redux active
+  mag-carrying weapons are left loaded.
+- `:158-186` duplicates package 18's field-strip guard, more crudely (suppresses
+  all strips rather than testing ownership), and captures 18's wrapper because
+  `zzzzz…` sorts after `zzz…`.
+
+**Aligned shape, two structural commits:** (1) §3.1's one-word corpse fix;
+(2) gate `CScriptGameObject::ForceUnloadMagazine` on a peer for a container-held
+weapon — refuse, or route through the existing `xrr_send_container_unload`, which
+already takes `(cont_id, wpn_id)` and self-validates. That removes their entire
+`wrapped_unload` **and** covers WPO's two direct calls, with no Lua. Then, if the
+delete feature is still wanted, ~40 lines rather than 215.
+
+Credit where due: their `IsItemIntentPending` wait loop is the one place in the
+three item packages where the architecture is used exactly right — Autolooter's
+`transfer_item` really is marked in flight (`xrr_container_sync.cpp:202` → `:255`).
+
+### 4.5 GSO Corpse Stash Relay v0.1.0
+
+Diagnosis correct: `grok_stashes_on_corpses.script:23-29` calls
+`treasure_manager.create_random_stash` on `npc_on_use`, and we NOP that on peers
+(`xrr_patch_client.script:520-522`). Mod 62 wins the load-order fight over mod 60,
+so they targeted the right copy. Reusing the existing `PDA_STASH_REVEAL` slot
+rather than minting one is the right instinct.
+
+**Blocker: the relay has never fired.** `:52-57` calls
+`XrrAlife():SendPdaStashReveal`. That method is registered on **`XrrPdaType`**
+(`xrr_net_script.cpp:1342`); the `XrrAlifeType` block spans `:1267-1296` and ends
+at `SendRfBind`. Their own bundled API doc lists it under `XrrPda()` — the mocked
+test asserted against a mock built from their script, not from the C++.
+
+The failure mode is worse than the bug: `:50` already called `set_random_stash`,
+which writes `caches[id]` and adds the map spot without spawning, and
+`try_spawn_treasure` is NOPed on the peer — so the player walks to a marked,
+permanently empty stash.
+
+Even with the facade fixed, the box is chosen by the peer's own `math.random`
+(`get_random_stash`, `:40`) against the peer's `caches` table, and the host
+silently rejects any box it has already used. The PDA path gets away with this
+because its box id comes from the message, not a local roll.
+
+**Aligned shape:** the peer sends the trigger plus its level name; the **host**
+runs `get_random_stash` + `set_random_stash`, and the marker reaches every peer
+through the existing `MAP_SPOT_DELTA` / `STASH_ADD` broadcast. 107 → ~35 lines.
+Whether that is a new mode on `PDA_STASH_REVEAL` or an `xrr_use_intent` verb
+should be stated out loud before coding, per the protocol-generalisation rule.
+
+Also worth keeping: their callback re-wiring at `:88-90` is the textbook handling
+of the registered-by-value trap.
+
+### 4.6 Guitar Sync v0.1.1
+
+Bypass claim correct: `mod_system_guitar_anim.ltx` sets
+`![guitar_a] use1_action_functor = guitar_anim.play_guitar_anim`, so our
+`itms_manager.use_guitar` replacement (`xrr_patch_activatables.script:114-122`) is
+unreachable under GAMMA. **They missed half the class** — the same ltx redirects
+`![harmonica_a]`, so our `use_harmonica` wrapper is dead too and their package does
+not cover it.
+
+Track-count claim correct, and it is our bug too — §3.6.
+
+The 255 claim is **wrong and their fix cannot execute**: `game.stop_hud_motion` is
+bound to `void StopHudMotion()`, zero parameters (`level_script.cpp:1605`), so
+`stop_hud_motion(2)` is a luabind no-matching-overload error their own pcall
+swallows. The real cause is that the engine already self-stopped the anim
+(`player_hud.cpp:1340` resets `script_anim_part` to `u8(-1)`) and GAMMA's
+`restore()` calls stop again 3 s after a ~2.4 s holster motion, hitting the
+`part > 2` warning at `:1509`. Cosmetic log line, no functional effect.
+
+The admitted "delay after selecting Play Guitar" is GAMMA's own draw chain, not the
+network: a 1 s `CreateTimeEvent`, then a holster clip plus 3.075 s more — a
+≥4.08 s floor, extended while `can_play_anim()` is false. Their hook sits after
+the whole delay, so the broadcast is correctly aligned; nothing they added can
+shorten it.
+
+Other defects: the claimed interrupt recovery only arms *after* playback starts, so
+it misses the realistic interrupt (movekeys locked, `hud_fov 0.55` stranded);
+`discover_tracks` never calls `file_list_close` and dereferences a null
+`FS_file_list` if `sounds\music\` is absent; ~120 lines are per-play telemetry.
+
+**Aligned shape:** one `xrr_patch_guitar_anim.script`, ~50 lines, replacing
+`guitar_anim.play_guitar` and `harmonica_anim.play_harmonica`, calling back into
+the mod's own `holster_guitar` instead of re-implementing it. Plus §3.6 in our own
+patch.
+
+### 4.7 Held Glowstick Observer v0.3.0
+
+Missing light **correct** — `AttachLight` appears nowhere in `src/xrGame/xrRazom/`
+or `xrRazom/gamedata/`. A remote held glowstick is a dark mesh. Real gap, and
+general: it affects every light-emitting handheld, not four glowstick sections.
+
+Placement **already solved by us**: `mirror/xrr_mirror_detector.cpp:44-79` attaches
+the active detector's OGF to `bip01_l_hand` and reads
+`xrr_hand_offset_pos` / `xrr_hand_offset_rot` from the item section. Only the
+offset rows were missing — and theirs are verbatim copies of the pair already in
+`mod_system_xrr_attachments.ltx:23-50`.
+
+"Native attachment light" **wrong**: nothing in this codebase or in GAMMA ever
+calls `attach_light` on an attachment named `xrr_detector` — that name is minted
+only by our own `xrr_mirror_detector.cpp:47`. 30 lines plus the `verified_att`
+plumbing are unreachable by construction.
+
+The 619-line `HG3` protocol re-derives a fact the observer already has:
+`PLAYER_EQUIPPED` carries the detector section and `CXrrPeerAvatar` hands it to
+`MirrorRegistry::ensure_detector` (`xrr_peer_avatar.cpp:599-606`). Two sources of
+truth for one engine concept. It also heartbeats reliably every 1000 ms whether or
+not anything is held, and `update()` does two Lua string allocations, two
+`string.match` runs and a three-way concatenation **every frame, in solo play**.
+
+**Verdict:** import the 12 offset lines into
+`xrRazom/gamedata/configs/mod_system_xrr_attachments.ltx`. Implement the light in
+`MirrorRegistry::ensure_detector` — read `light_section` from the item section,
+`att->AttachLight(...)` with `color_r2` / `range_r2`, drop it in
+`release_detector`. ~25 lines of C++, zero wire, covers every future emissive
+handheld. Reject the protocol, the suppression block and the second
+`spawn_glowstick` wrapper.
+
+### 4.8 Hideout Radio Sync v0.2.0 — best import candidate
+
+Desync correct: `placeable_radio.script:163-213` independently rolls `math.random(3)`
+and `radio_pick` per machine, per channel, with nothing persisted or replicated.
+
+**Not** a collision with `xrr_patch_radio.script` (that is the handheld RF
+receiver — different domain, no shared function). Their unlocalizer promotes
+`[placeable_radio]`; ours promotes `[ui_pda_radio_tab]`. Only overlap with
+`xrr_patch_hideout_furniture.script` is the same class, different method
+(`:503-505` wraps `Pickup`; they wrap `Update` / `OnSelectChannel`). No
+double-wrap.
+
+It *is* a duplicate concept: `xrr_patch_radio_fm.script` is structurally the same
+host-authoritative clock, including join catch-up from `OnClientReady`.
+
+**The resend half is redundant.** A player-placed radio is parentless and
+runtime-minted, so it is both `xrr_is_static_world_seed_se` and
+`is_se_mutation_eligible` (`sync/xrr_world_seed.cpp:38-62`). The join walk already
+ships the blob (`:107-131`, `:245-258`), and mid-join changes already flush with
+`send_rpc_all_incl_joining` (`:901`) precisely so a peer inside its join window
+hears what the walk missed. Their `RESYNC_VERB` + settle timer + cooldown +
+`revision` is ~45 lines re-solving that — and the `revision` bump is a numbers-only
+blob change, exactly the shape `XRR_SE_ANALOG_MS` suppresses, so the resend can
+legitimately do nothing for up to 10 s.
+
+Main defect otherwise: `host_update` → `encode(...)` builds a 9-element table, four
+`tostring`s and a `table.concat` **every frame per placed radio**, purely to
+compare against `m.published`.
+
+Their `native()` global swap/restore around each call is correct and should be
+kept.
+
+**Import as `xrr_patch_hf_radio.script`** after: dropping the whole
+resync/revision/v1 layer, removing the per-frame `encode`, re-heading to house
+convention, and deciding whether it and `xrr_patch_radio_fm.script` should share a
+catalog helper rather than two copies of the same 40 lines. ~300 of 484 lines
+survive.
+
+### 4.9 Individual Recruitable Companions v0.1.0
+
+Premise obsolete. Both injected dialogs carry
+`<precondition>individually_recruitable_companions.not_a_one_man_squad</precondition>`,
+which resolves through `utils_obj.get_squad_count` → `get_object_squad` — nil on a
+mirror (§3.5). The option is never offered on a peer. The paid variant is doubly
+unreachable. Even if reached, `clone_stalker` dies on its first line and the
+create gate refuses the spawn.
+
+Transport is also wrong: they mint `xrrgamma:irc_request` with a hand-rolled
+`npc_id|kind|amount` codec when `xrr_use_intent.request{verb, obj_id, state, args}`
+is the sanctioned peer→host verb seam and `xrr_story_quest_handlers` already owns
+the companion domain. And the host trusts the peer's claimed refund amount
+(`:45-50`) and performs no NPC-lock validation — our trade RPC does exactly that
+check at `net/xrr_rpc_npc_trade.cpp:460`.
+
+Note that `xrr_patch_companions.script:50-80` already delegates the *vanilla*
+companion recruit/dismiss to the host; G_FLAT's separate entry points are a genuine
+uncovered gap, just not a reachable one today.
+
+**Keep as a design reference.** The host-side handler is a decent sketch of what a
+host verb must do. Order: file §3.5; correct §3.3's rows; only then write the mod
+patch over the existing seam. Their cap and refund logic *is* legitimately
+mod-specific business logic that no generic gate could supply.
+
+### 4.10 Item Drop Model Relay v0.1.0
+
+Diagnosis correct and matches our own `SUPPORT_STATUS.md:88`, which already rates
+the symptom "a minor, non-blocking visual desync". Only the host reaches their
+`alife_create` (`:155`); a peer cannot, and their peer-side suppression is sound.
+
+But §3.3 means this is not closing a safety hole — the create gate already refuses
+the peer mint. And deriving the debris locally is *not* the answer either: it is a
+saved, onlined alife entity, so local derivation means each machine minting its own
+id for the same object — the class `docs/peer_local_minting_audit_2026-09-13.md`
+exists to eliminate. The choice is host-owned or nothing.
+
+Given our own "minor, non-blocking" verdict, **the 10-line null option is the
+right one**: make `model_dropper_mcm.spawn_object` a no-op returning `true` on a
+peer. Zero wire, zero host state, zero per-frame work.
+
+Their rate limit is nominal (12 requests / 5 s per sender × up to 6 objects each =
+72 replicated physics entities per peer per 5 s, for cosmetics), and
+`actor_on_update` runs `pcall(update)` on every machine in every mode including
+solo.
+
+Worth keeping from it: the finding that the mod needs the server object back
+*synchronously* (it sets `angle`, `custom_data` and applies force to the returned
+handle), so a transparent `alife_create` shim cannot work — any future
+route-to-host seam has to be use-intent-shaped, where the peer gives up the handle.
+
+### 4.11 Killing Friends Goodwill v0.1.0
+
+Diagnosis correct: `grok_killing_friends_reduces_goodwill.script:6` gates on
+`shit.draftsman:id() == 0` and `:18` on `killer:id() == db.actor:id()`.
+
+**Not covered by our before-hit identity swap** — that rebinds `db.actor`, `AC_ID`
+and `IsStalker`, and cannot touch a literal `0`. Their patch reaches a site ours
+does not. What our code *does* supply, and they depend on unknowingly, is
+`patch_motivator_death_dispatch` (`xrr_patch_common.script:867-885`), the only
+reason `npc_on_death_callback` fires at all with an avatar killer. No
+double-dispatch, and no double-application via relation sync
+(`SetCommunityGoodwill` is absolute, so a redundant push converges).
+
+Two defects, one fatal:
+
+- **The self-defence branch does not work.** `xr_conditions.is_enemy_fighting_actor`
+  ignores its second argument and reads
+  `xr_combat_ignore.fighting_with_actor_npcs[enemy:id()]`, which is only written
+  when `ene_id == AC_ID` (`xr_combat_ignore.script:357`) and is nowhere made
+  peer-aware. An NPC fighting only the peer is never flagged, so the peer still
+  eats the full penalty — the exact case their test 4 is meant to prove.
+- `aggressive_npcs` is keyed by NPC id alone with no notion of *whom* the NPC was
+  fighting, so a peer shooting an NPC that is fighting the **host** downgrades the
+  host's later cold-blooded penalty from −140 to −10.
+
+**And the penalties would not be durable anyway.** A negative goodwill against a
+proxy is clamped out in three places — the push
+(`sync/xrr_relation_sync.cpp:274-282`, `if (it->second.Goodwill() > 0)`), the
+transition/save snapshot (`:44-52`), and the peer-db write
+(`player/xrr_peer_db.cpp:383-396`). The host-side half evaporates at the next level
+transition and the peer's local half is overwritten by the host's positive-only
+restore.
+
+That is our design constraint, not their bug — and the push site states its
+reason: a negative overlay there "is corruption that would read a disguised peer
+as hostile to a faction the host stays neutral to", with enemy hostility owned by
+`community_to_community`. So the general gap is real — **no mod can apply a
+durable negative faction penalty to a peer** — but lifting the clamp is not free,
+and any fix has to keep the disguise invariant intact.
+
+**Aligned shape:** one `xrr_rewrites` row turning the mod's `id == 0` into
+`XrrIsPlayerId(...)`, which makes both the aggression and the kill path peer-aware
+with no new script and no new channel. Then a separate decision on the clamp,
+without which no variant survives a level change.
+
+Also: their refund/notification text is a hardcoded English literal, against the
+all-three-locales rule.
+
+### 4.12 Optional Script Guards v0.2.0 — out of scope
+
+The ZoomCalc half is correct and confirmed from **our own GAMMA logs**, every
+session back to August:
+
+```
+! [LUA] ...zzz_mspizza_godis_zoomcalc.script:113: unexpected symbol near '/'
+! [ERROR] --- Failed to load script zzz_mspizza_godis_zoomcalc
+```
+
+Mod 410 (3DSS) is active in the default profile and ships a script containing a
+C-style `/* … */` block, which is not Lua. So the bug is real and pre-existing in
+**single-player GAMMA** — nothing to do with co-op. Their fix is also half a fix:
+the sibling `zzz_mspizza_godis_zoom_control.script:109` fails the same way in the
+same log and is untouched. (Their one deletion, the unused `min_mag` local, is
+harmless — it is dead in the original.)
+
+The dependency half is partly wrong: `a_faction_prices.script:16` really does
+reference an absent `faction_stocks`, but `bas_adder` is 10 lines, references
+nothing missing, and compiles cleanly — suppressing it is a content decision, not
+a crash fix.
+
+**Reject.** It ships a full-file override of a third-party mod's script —
+collision model #1 in `HOOK_SURFACE.md:15-16`, the highest-severity mode, for a
+mod we do not own, to fix a bug that is not ours. Split the advice instead:
+fix the MO2 profile; report the two syntax errors upstream to the 410- package,
+where a two-line fix helps every GAMMA player; and if a local workaround is wanted
+meanwhile, both defects are same-line-count replaceable, i.e. `xrr_rewrites`
+material rather than a file copy.
+
+One latent hazard worth noting either way: their suppression sentinel is a
+**table**, so `if some_module then` stays truthy everywhere. `rawset(_G, name,
+false)` blocks `auto_load` identically while keeping such tests falsy — and our own
+`xrr_patch_mags_redux.script:210` (`if mags_patches then …`) is exactly the shape
+that would be fooled.
+
+### 4.13 Remote Exo Servos v0.1.1
+
+Symptom correct, and confirmed for the real mod set (§3.7):
+`footstep_sounds.script:131-136` plays the servo sample 2D on `db.actor` from
+`actor_on_footstep`, which reaches Lua only via `_G.CActor__FootstepCallback`,
+gated on `object->ID() == 0`.
+
+Mechanism wrong. Both inputs are local on the receiver: outfit class from
+`XrrPlayers():GetPeerOutfitAt(i)` (already used by `xrr_peer_hud.script:167`) and
+the step event from the engine's own `on_foot_step` callback on the avatar
+(`GameObject.cpp:1331-1333`). **Package 14, by the same author, proves this by
+using it.** Instead they send one reliable `SCRIPT_EVENT` per step with a 70 ms
+floor — up to ~14 msg/s per exo-wearing player, each re-broadcast by the host —
+and the payload carries the *emitter's* volume slider, which is the listener's
+business.
+
+Plus: the per-footstep work in `on_footstep` happens **before** the `active()`
+gate, so every footstep in single-player pays for it; and the receiver loop is
+unthrottled over up to 48 records with three pcall closures each per frame.
+
+**Reject.** Folded into one listener-local remote-avatar audio module (with 14), it
+is roughly 60 lines.
+
+### 4.14 Remote Footsteps v1.6.0
+
+Their stated reason is wrong — the empty Lua binder is not why `actor_on_footstep`
+does not fire; `step_manager.cpp:199`'s `object->ID() == 0` gate is, and a
+non-empty binder would change nothing. More importantly the **conclusion** is
+probably wrong: the engine already plays a positional step for the avatar (§3.7),
+so their callback at `:562` plays a **second** sound microseconds later. Their
+README's "conservative tuning to avoid doubled steps" is guarding the wrong
+doubling source.
+
+What is genuinely absent is the *modded* scripted layer (Oleh's `footstep\n_*`,
+cloth, gear rattle), not sound as such.
+
+Other findings: the volume slider is dead (§3.7); the MCM option writes a *percent*
+to `xrr_remote_footsteps/volume` while `set_volume` writes a *gain* to the same key;
+`nearby_ladder_material` allocates a closure, a table, four vectors and four
+`geometry_ray` objects **every frame** while any peer moves vertically; and
+`refresh_active_sounds()` re-resolves every avatar a second time each frame.
+
+Credit: it derives locally and sends nothing over the wire, and declares its MCM
+prefix `"local"` correctly.
+
+**Keep external pending one in-game A/B** — walk a peer past with the addon
+disabled and listen. That single test decides whether this is a fix or a doubling
+bug, and it is the one residual unknown the static audit could not close
+(`mtl_pair->StepSounds` population for actor-vs-material pairs under GAMMA's
+`gamemtl.xr`).
+
+Note for later: `obj:set_callback(callback.on_foot_step, …)` is a **single slot per
+object per event**. Free real estate now; not a shareable resource later.
+
+### 4.15 Remote Player Voices v1.0.1
+
+The one of the four where **a relay is the right answer**: a voice line is a
+decision made by mod logic on the speaker's machine (injury state, companion wheel,
+fear trigger), not a function of replicated avatar state. Nothing on the observer
+can derive it. Their adapter reports only after observing local playback, which is
+a sound design, and `valid_netid` keeps Steam64 as a string — the `u64` trap is
+respected.
+
+Blocked by the audio redistribution (§2). Also: the mixer is largely fictional
+(§3.7 — 100/100 requests 10.0 and everything from ~10 % up saturates), and
+`get_volume_group` allocates two strings per call inside a per-frame, per-voice
+lookup that loops every group's rules. The volume-group priority system with
+rule-conflict detection is single-use code for "play a wav at a position".
+
+**Keep external, minus the audio.** If ever wanted in-repo it is ~150 lines: wrap
+the two voice entry points, `xrr_script_event.send(path)`, play at the avatar —
+with the mono problem solved by policy, not by shipping copies.
+
+### 4.16 Scrunkly Guide Job v0.1.0 — patches a non-bug
+
+Mechanism is real in the abstract: `tasks_guide.script:298-314` (`ins_mass_onl`)
+iterates `db.OnlineStalkers`, which on a peer is dominated by mirrors. But the
+loop guards on `and squad` at `:303`, and `get_object_squad(mirror)` is nil
+(§3.5) — **mirrors are already excluded.** The package fixes nothing.
+
+Even if the premise held, filtering mirrors would not make the job work: `complete()`
+does a peer-local `dialogs.relocate_money`, `increment_reputation(100)` and
+`remove_from_actor_squad` on a host-owned squad. It is a disable-on-peer patch
+wearing a filter's clothes, and their README concedes it falls back to the
+15-minute retry path.
+
+Their approach also punches nil holes in `db.OnlineStalkers`, which happens to be
+safe here (`ins_mass_onl` uses `pairs`) but truncates any `for i=1,#…` iteration
+of the same table elsewhere in the live merge.
+
+**Reject.** If the guide job on peers is ever wanted, it is a host-authority
+design, not a filter.
+
+### 4.17 Stealth Kill Detection v0.1.0
+
+They found one of **three** literals. Catspaw's `stealth_kill_detection.script:98`
+(`killer_id ~= 0`) is real, but the evaluator it then calls has its own first:
+`gameplay_silent_kills.script:204` — `shit.draftsman:id() == 0` — and a second at
+`:214` (`npc:best_enemy():id() == 0`). `XrrPlayerIdentityCall` cannot rebind the
+*value* returned by `shit.draftsman:id()`, so the evaluator returns at `:204`
+regardless.
+
+Two independent blockers:
+
+- **The wrapper is never called.** `gameplay_silent_kills.script:72` registers
+  `npc_on_before_hit` **by value**, and the registry keys on the function object.
+  `gameplay_silent_kills` sorts before `gammp_patch_stealth_kill_detection`, so the
+  registry already holds Catspaw's function when they assign the module field.
+  Nothing reads that field again. Their own package 05 handles this trap correctly;
+  this one does not.
+- Even if reached, it is a no-op (above), and `pcall` swallows nothing because
+  there is no error — the function simply returns. The install still logs success.
+
+They also swap `game_statistics.increment_statistic` globally for the duration of
+each hit, building a fresh closure per hit on the host.
+
+Our own docs already hold the analysis: `docs/plans/xrr_literal_zero_player_test.md:376-379`
+names this exact trio as "first candidate for the §4.6 escalation", and
+`docs/plans/xrr_peer_hit_callback_seam.md:462` records `gameplay_silent_kills` as
+"defeated: tests literal `id() == 0`".
+
+**Aligned shape:** one `xrr_rewrites/xrr_silent_kills.ltx` with three same-line
+substitutions. The existing before-hit identity swap then carries the whole 60-line
+body — `db.actor:active_item()`, `anybody_see(db.actor)`, `closest_npc_dist` and
+Catspaw's own callback all resolve to the avatar. ~105 lines become ~10 lines of
+config.
+
+### 4.18 WPO Shared-Owner Guard v0.1.0
+
+Harm is correctly identified where reachable: `replace_part` consumes the peer's own
+kit via `utils_item.discharge(kit)` and then mutates `se_load_var(id, nil, "parts")`
+on a host-owned weapon — a host-authoritative blob that the host's next state push
+overwrites, so the kit is spent for nothing.
+
+But **two of the three arms are probably unreachable**: Field Strip and
+Maintain/Clean register with `override_bags = false`
+(`zzzz_arti_jamming_repairs.script:837-838`), which wires them to `Cont_Custom`,
+whose default excludes `npc_bag` — so they do not appear on a corpse or box panel
+at all. The one confirmed caller of `act_fieldstrip` on a container item is
+Autolooter, i.e. the path package 04 already suppresses.
+
+Drag-replace is plausibly reachable (`ActorMenu_on_item_drag_drop`) but that needs
+one in-game look.
+
+Defects: it hand-rolls the ownership test a third time
+(`obj:parent():id() == db.actor:id()`), which disagrees with `xrr_is_host_owned`
+for parentless items; ~20 lines are capability scaffolding for a nine-line patch.
+
+**Import after small fixes**, contingent on the reachability check: replace
+`connected_peer_owns` with `xrr_is_host_owned`, cut the scaffolding, drop whichever
+arms turn out unreachable, and delete package 04's duplicate strip guard so
+field-strip is guarded in one place. If only drag-replace survives, this is ~15
+lines wrapping `arti_jamming.try_replace_part`.
+
+Their README's claim that we already forward shared-container disassembly to the
+host is **correct** (`xrr_patch_client.script:466-493`), and they were right to
+leave it alone.
+
+## 5. One predicate they should all have called
+
+Three packages hand-roll three different, differently-wrong ownership tests (03
+`:30-34`, 18 `:14-24`, 04 none at all). `xrr_is_host_owned(id)` is a global
+(`xrr_net_script.cpp:1368` → `sync/xrr_entity_release.cpp:110`), is parentage-correct,
+covers the mirror / avatar / world-seed arms, and **already returns false outside a
+peer session** — so it replaces both the owner test and the `XrrIsConnected()` gate
+in every one of them. Clearest single simplicity finding across the set.
+
+## 6. Ordered plan
+
+1. **§3.1 one-word corpse fix.** Real, cheap, closes a class. Own commit.
+2. **Correct the four doc defects** (§3.2 new row, §3.3 Follow-up #1 + two rows,
+   §3.4, §3.5 new gap) before anything is built on them. Own commit.
+3. **Package 08** → `xrr_patch_hf_radio.script`, resync layer and per-frame
+   `encode` removed.
+4. **Package 07's 12 config lines** into `mod_system_xrr_attachments.ltx`.
+5. **The rewrite-ltx cluster** — packages 11 and 17 collapse from ~215 lines of
+   script into ~5 `xrr_rewrites` rows, plus 01's 7 rows. Highest value per hour in
+   the pack, and it exercises the rewrite mechanism on real cases.
+6. **Two in-game questions that decide three packages:** does a remote avatar
+   already make footstep sounds (14 — §3.7), and can WPO's Field Strip appear on a
+   corpse panel (18)?
+
+Structural work these imply, each its own commit, none blocking the above:
+`ForceUnloadMagazine` peer gate (§4.4); the mutate-side gate for `ammo_set_count`
+(§3.2); mirror squad identity (§3.5); the negative-goodwill clamp decision (§4.11);
+remote held-light attach in `ensure_detector` (§4.7).
+
+## 7. What to tell Nito
+
+- **Check the C++, not the docs.** Four of six redesign verdicts trace to building
+  on a doc claim instead of `src/`. The bundled guide and API copies are older and
+  shorter than the repo's.
+- **The mocked suites give false confidence** — §2. A mock built from the code under
+  test cannot catch a call on the wrong facade.
+- **Stop shipping the .ogg files** — §2 — regardless of what we import.
+- Positives worth saying plainly: the gating discipline, the `xrr_script_event`
+  choice, minting no wire slots, the `IsItemIntentPending` wait in 04, the
+  callback re-wiring in 05, the `native()` swap in 08, and the `visual_memory_manager`
+  keying analysis in 01 — which is the single most valuable piece of new analysis in
+  the pack and has no equivalent anywhere in our tree.
