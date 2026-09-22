@@ -274,6 +274,41 @@ two corpse rows plus `[schemes_ai_gamma] "who:id() == AC_ID"` →
 Rebuild the stealth inputs on host-side avatar reads plus two small C++ accessors
 (avatar `mstate`, shot recency). Reject the hearing wrapper and its `from_3`.
 
+**Imported 2026-09-22** as `configs/xrr_rewrites/xrr_gamma_ai.ltx` — all eight
+rows, both scripts and both unlocalizers rejected (a source rewrite runs
+pre-compile and needs no local exposed). Verified by modelling
+`xrr_script_rewrite.cpp` + `Xr_ini.cpp`'s quote-aware comment stripping against
+the live files: every `from_N` matches exactly once, line counts hold, all three
+rewritten files re-parse under LuaJIT, and the `marked` write sites and read site
+agree on the key encoding. Untested in-game. Two corrections to the above:
+
+- **The live `visual_memory_manager.script` is `290- Atmospherics Shaders
+  Weathers and Reshade`, not Stealth Overhaul's copy** — resolved by hashing the
+  flattened MO2 merge (`$XrrGammaPeerRoot`) against each candidate rather than
+  reasoning about modlist order. It does not change the verdict: all five sites
+  are byte-identical in all three shipped variants, and the simulation applies
+  cleanly to each, so a merge-order change cannot strand the rows. Worth using
+  the flatten for every "which copy wins" question from here on.
+- **The corpse rows are reachable only through an undocumented dependency.**
+  `killer` resolves as `db.storage[death_by_id].object`, and `bind_avatar` is a
+  deliberate no-op — so the sole writer of `db.storage` for a peer avatar is the
+  **helicopter-target poll** in `xrr_callbacks.script`, on a 1.5 s cadence. The
+  chain otherwise holds end to end: `Entity.cpp:299` records an avatar killer
+  with no class filter, `patch_motivator_death_dispatch` writes `death_time` /
+  `death_by_id`, and Useful Idiots' own corpse branch in `is_danger` passes
+  because `evaluator_danger:evaluate` runs under the proxy-`IsStalker` swap and
+  `character_community` is patched for avatars. A paired comment now sits at the
+  heli site naming this second consumer.
+
+Two of their `to_N` values were changed rather than imported verbatim, both on
+`get_visible_value`, which runs per NPC per target per think: `XrrIsHosted()` →
+the plain `XrrHosting` global (theirs is a luabind crossing), and the pair key
+from `npc:id() .. ':' .. who:id()` to `npc:id() * 65536 + who:id()` — ids are
+`u16` (`alife_space.h:39`), so the composite is exact and allocation-free, and
+`marked` is never iterated, sized or saved. Their `marked[new] = marked[old] or
+true` also left the read side on the stale key; the `from` now spans the whole
+assignment so both halves move together.
+
 ### 4.2 Ashot-Yar v0.1.0
 
 Both halves correct. `aysd.script:62` advances `tsk.stage` inside a `<text>`
@@ -595,10 +630,26 @@ as hostile to a faction the host stays neutral to", with enemy hostility owned b
 durable negative faction penalty to a peer** — but lifting the clamp is not free,
 and any fix has to keep the disguise invariant intact.
 
-**Aligned shape:** one `xrr_rewrites` row turning the mod's `id == 0` into
-`XrrIsPlayerId(...)`, which makes both the aggression and the kill path peer-aware
-with no new script and no new channel. Then a separate decision on the clamp,
-without which no variant survives a level change.
+~~**Aligned shape:** one `xrr_rewrites` row turning the mod's `id == 0` into
+`XrrIsPlayerId(...)`.~~ **Withdrawn 2026-09-22 — that row would be a new bug.**
+Unlike the before-hit path, `npc_on_death_callback` is dispatched for an avatar
+killer **without** an identity swap: `patch_motivator_death_dispatch`
+(`xrr_patch_common.script`) calls `SendScriptCallback` directly, so `db.actor`
+inside `relation_kill_check` is the *host's* actor. Rewriting `killer:id() ==
+db.actor:id()` alone would let a peer's kill charge the host — `k_faction =
+character_community(db.actor)`, `change_factions_community_num(v_faction,
+db.actor:id(), -140)`, `increment_reputation(-300)` and a tip on the host's
+screen. The other site (`:6`, under the before-hit swap) is safe to rewrite but
+pointless on its own: `is_enemy_fighting_actor` reads
+`xr_combat_ignore.fighting_with_actor_npcs`, which is only written for
+`ene_id == AC_ID` during the NPC's own think — never under a swap — so a
+peer-only fight is still never flagged.
+
+Package 11 therefore has **no config-only shape**. It needs one of the two
+structural decisions first: an identity swap on the death dispatch (broad — it
+changes every `npc_on_death_callback` listener, and `increment_reputation` would
+then target an avatar), or the negative-goodwill clamp, without which no variant
+survives a level change anyway. Left unimported.
 
 Also: their refund/notification text is a hardcoded English literal, against the
 all-three-locales rule.
@@ -741,16 +792,23 @@ They found one of **three** literals. Catspaw's `stealth_kill_detection.script:9
 *value* returned by `shit.draftsman:id()`, so the evaluator returns at `:204`
 regardless.
 
-Two independent blockers:
+Blocker — and **one claim here was wrong, corrected 2026-09-22 while importing:**
 
-- **The wrapper is never called.** `gameplay_silent_kills.script:72` registers
-  `npc_on_before_hit` **by value**, and the registry keys on the function object.
-  `gameplay_silent_kills` sorts before `gammp_patch_stealth_kill_detection`, so the
-  registry already holds Catspaw's function when they assign the module field.
-  Nothing reads that field again. Their own package 05 handles this trap correctly;
-  this one does not.
-- Even if reached, it is a no-op (above), and `pcall` swallows nothing because
-  there is no error — the function simply returns. The install still logs success.
+- ~~The wrapper is never called.~~ **Wrong.** This read the registered-by-value
+  trap onto the wrong pair of files. Catspaw's own wrap of
+  `gameplay_silent_kills.npc_on_before_hit` **is** live: `axr_main.on_game_start`
+  runs *every* module body in pass 1 (`_G[file_name]` → `auto_load`) before pass 2
+  calls a single `on_game_start`, and the base declares `function
+  npc_on_before_hit` at `:190` as a module-env global, which `:72` resolves at
+  registration time — by then Catspaw has replaced it. The trap would have bitten
+  a patch assigning the field *after* pass 2; Catspaw assigns at file scope.
+- The surviving blocker: even reached, Catspaw's gate returns on its own literal
+  `killer_id ~= 0`, and the evaluator it calls returns again at `:204`. `pcall`
+  swallows nothing because there is no error — the function simply returns, and
+  the install still logs success.
+
+The aligned shape below therefore stands, and gains a row: Catspaw's own gate
+has to be rewritten too, not just the evaluator's two literals.
 
 They also swap `game_statistics.increment_statistic` globally for the duration of
 each hit, building a fresh closure per hit on the host.

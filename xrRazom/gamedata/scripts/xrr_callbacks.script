@@ -118,6 +118,11 @@ end
 
 -- Peer proxies are absent from db.storage / db.heli_enemies (the avatar's
 -- script_binding is a no-op), which is where heli combat resolves its targets.
+--
+-- ⚠ A second consumer now depends on the db.storage half: GAMMA's corpse-danger
+-- path resolves a kill's killer as db.storage[death_by_id].object, so the
+-- xrr_rewrites/xrr_gamma_ai.ltx rows for xr_danger go inert without it. If the
+-- heli channel ever stops needing this, the registration still has to stay.
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0
 
