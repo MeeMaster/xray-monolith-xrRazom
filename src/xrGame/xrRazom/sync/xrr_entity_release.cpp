@@ -101,9 +101,12 @@ namespace
         // id-keyed registry with the recycled-id hazard that costs more than the
         // class is worth — the one destructive ground-item sweep
         // (release_item_manager) is gated in xrr_patch_client.
-        return xrr_is_static_world_seed_se(se)   // host world fixtures (seed cargo)
-            || xrr_is_mirror_npc(u16(se->ID))    // host-driven creature
-            || xrr_is_player_dummy(u16(se->ID)); // a peer avatar
+        // The creature arm asks _or_corpse: ownership of the body and its loot
+        // outlives the mirror's life, and a peer-side sweep over corpses is the
+        // realistic caller here.
+        return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
+            || xrr_is_mirror_or_corpse(u16(se->ID)) // host-driven creature, alive or dead
+            || xrr_is_player_dummy(u16(se->ID));    // a peer avatar
     }
 }
 
