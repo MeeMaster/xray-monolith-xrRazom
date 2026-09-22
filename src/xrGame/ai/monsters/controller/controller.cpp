@@ -433,7 +433,7 @@ void CController::control_hit()
 	if (pA != Actor())
 	{
 		if (xrr_is_player_dummy(pA->ID()))
-			xrr_send_monster_ability_effect(pA->ID(), ID(), ME_CONTROL_HIT, 255, 0.f, 0.f, 0.f, 0.f);
+			xrr_send_monster_ability_effect(pA->ID(), ID(), ME_CONTROL_HIT, 0.f, 0.f, 0.f, 0.f);
 		return;
 	}
 
@@ -778,7 +778,7 @@ void CController::HitEntity(const CEntity* pEntity, float fDamage, float impulse
 	// apply it (the peer checks its own god mode / power there).
 	else if (pEntity && xrr_is_player_dummy(pEntity->ID()))
 	{
-		xrr_send_monster_ability_effect(pEntity->ID(), ID(), ME_CONTROL_POWER_HIT, 0,
+		xrr_send_monster_ability_effect(pEntity->ID(), ID(), ME_CONTROL_POWER_HIT,
 		                                m_stamina_hit, 0.f, 0.f, 0.f);
 	}
 

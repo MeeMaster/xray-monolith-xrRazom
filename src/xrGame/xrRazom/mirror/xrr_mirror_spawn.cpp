@@ -152,8 +152,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
             // plus a loud line naming the occupant.
             const u16 adopt = xrr_adopt_host_id(entry.host_id, entry.section.c_str());
 
-            Fvector pos{ entry.x, entry.y, entry.z };
-            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
+            CSE_Abstract* se = a->spawn_item(entry.section.c_str(), entry.pos, entry.lvid, entry.gvid, u16(-1), true, adopt);
             if (!se)
             {
                 Msg("![xrRazom][Client] MirrorSpawn failed: host=%u sec=%s", entry.host_id, entry.section.c_str());
@@ -291,7 +290,6 @@ void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid,
     setup.client_id     = cid;
     setup.weap_slot     = entry.weap_slot;
     setup.weap_sec      = entry.weap_sec;
-    setup.visual        = entry.visual;
     setup.body_state    = entry.body_state;
     setup.mental_state  = entry.mental_state;
     setup.movement_type = entry.movement_type;
@@ -345,8 +343,7 @@ void MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     // teleport_object owns the move: add_offline files the object into the graph
     // registry under m_tGraphID, so a bare field write leaves it in the old bucket.
     // It overwrites o_Position/m_tNodeID, hence the wire values go through it.
-    Fvector pos{ entry.x, entry.y, entry.z };
-    a->teleport_object(cid, entry.gvid, entry.lvid, pos);
+    a->teleport_object(cid, entry.gvid, entry.lvid, entry.pos);
 
     a->switch_online(dyn);
     ++xrr_stats().mir_reon;
@@ -432,25 +429,20 @@ void MirrorRegistry::drain_pending_mirror_setups()
             {
                 using namespace MonsterSpace;
 
-                // Decode body state from flags
-                EBodyState body = (entry.flags & FLAG_CROUCH) ? eBodyStateCrouch : eBodyStateStand;
+                // Raw enum values from their own fields. flags is a per-kind byte
+                // (xrr_ai_flags.h); the pose never lives there.
+                EBodyState body = (entry.body_state == u8(eBodyStateCrouch))
+                                ? eBodyStateCrouch : eBodyStateStand;
 
-                // entry.movement_type is the raw EMovementType enum value the host
-                // wrote in derive_stalker_initial_state (xrr_peer_proxy.cpp):
                 // Walk=0, Run=1, Stand=2 — NOT a vtier; do not remap.
                 EMovementType mtype = static_cast<EMovementType>(entry.movement_type);
                 if (mtype != eMovementTypeWalk && mtype != eMovementTypeRun
                     && mtype != eMovementTypeStand)
                     mtype = eMovementTypeStand;
 
-                // Decode mental state from flags bits
-                u8 mental_bits = entry.flags & (FLAG_MENTAL_LO | FLAG_MENTAL_HI);
-                EMentalState mental;
-                if (mental_bits == FLAG_MENTAL_LO)
-                    mental = eMentalStateDanger;
-                else if (mental_bits == FLAG_MENTAL_HI)
-                    mental = eMentalStatePanic;
-                else
+                EMentalState mental = static_cast<EMentalState>(entry.mental_state);
+                if (mental != eMentalStateDanger && mental != eMentalStateFree
+                    && mental != eMentalStatePanic)
                     mental = eMentalStateFree;
 
                 // Apply initial body/movement/mental state. Body and mental

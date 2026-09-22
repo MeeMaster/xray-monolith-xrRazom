@@ -284,12 +284,14 @@
   <ItemGroup>
     <!-- core/ -->
     <ClInclude Include="core\xrr_buf.h" />
+    <ClInclude Include="core\xrr_emission_wire.h" />
     <ClInclude Include="core\xrr_engine_bridge.h" />
     <ClInclude Include="core\xrr_gns_version.h" />
     <ClInclude Include="core\xrr_hit_wire.h" />
     <ClCompile Include="core\xrr_id_space.cpp" />
     <ClInclude Include="core\xrr_id_space.h" />
     <ClInclude Include="core\xrr_lua_call.h" />
+    <ClInclude Include="core\xrr_section_placement.h" />
     <ClCompile Include="core\xrr_script_rewrite.cpp" />
     <ClCompile Include="core\xrr_settings.cpp" />
     <ClInclude Include="core\xrr_settings.h" />

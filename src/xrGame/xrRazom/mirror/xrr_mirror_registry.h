@@ -9,6 +9,8 @@ class CAI_Stalker;
 class CInventoryOwner;
 class CObject;
 class CALifeSimulator;
+struct XrrWriter;
+struct XrrReader;
 
 // ── Pending-action queue entries ─────────────────────────────────────────────
 // All previously private nested types of XrrNetManager. Lifted to namespace
@@ -61,10 +63,15 @@ struct PendingTorchSwitch {
     u32  deadline_ms{ 0 };
 };
 
+// The spawn record for one mirrorable entity — the payload ALIFE_ENTITY_ONLINE
+// carries once and ALIFE_ONLINE_BULK carries per entry, and the queue entry the
+// peer holds until it can mint the mirror. One struct for both, so the host's
+// two senders and the peer's reader cannot drift: writer and reader sit next to
+// each other in xrr_mirror_registry.cpp.
 struct PendingMirrorSpawn {
     u32       host_id{ 0 };
     xr_string section;
-    float     x{ 0.f }, y{ 0.f }, z{ 0.f };
+    Fvector   pos{ 0.f, 0.f, 0.f };
     float     yaw{ 0.f };           // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
     u16       gvid{ 0 };
     u32       lvid{ 0 };
@@ -73,15 +80,24 @@ struct PendingMirrorSpawn {
     u8        weap_slot{ 0 };
     xr_string visual;
     xr_string char_name;
-    u8        body_state{ 0 };
-    u8        mental_state{ 0 };
-    u8        movement_type{ 0 };
+    // Raw MonsterSpace enum values, read as-is by the spawn apply. Defaulted to
+    // the neutral pose rather than to zero, because zero is eBodyStateCrouch /
+    // eMentalStateDanger / eMovementTypeWalk — a record that simply omits them
+    // would otherwise mint a crouching, alarmed, walking mirror.
+    u8        body_state{ 1 };     // eBodyStateStand
+    u8        mental_state{ 1 };   // eMentalStateFree
+    u8        movement_type{ 2 };  // eMovementTypeStand
     u8        flags{ 0 };
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };
     u64       owner_netid{ 0 };     // player dummy netid (planner_state 254 only; 0 for NPCs/monsters)
     xr_string community;            // live community for stalker NPCs ("" elsewhere)
     u8        npc_flags{ 1 };       // initial XrrNpcFlag byte (see xrr_npc_lock.h)
+
+    // write() derives the trailing npc_flags byte from host_id rather than
+    // reading the member — see the note beside it. read() fills the member.
+    void write(XrrWriter& w) const;
+    bool read(XrrReader& rd);       // false when the reader ran dry mid-record
 };
 
 // No deadline: the entry waits on net_Find for as long as it takes (a join
@@ -96,10 +112,9 @@ struct PendingMirrorSetup {
     u16       client_id{ 0 };
     u8        weap_slot{ 0 };
     xr_string weap_sec;
-    xr_string visual;
-    u8        body_state{ 0 };
-    u8        mental_state{ 0 };
-    u8        movement_type{ 0 };
+    u8        body_state{ 1 };     // eBodyStateStand — see PendingMirrorSpawn
+    u8        mental_state{ 1 };   // eMentalStateFree
+    u8        movement_type{ 2 };  // eMovementTypeStand
     u8        flags{ 0 };
     u8        planner_state{ 0 };
     u8        invulnerable{ 0 };

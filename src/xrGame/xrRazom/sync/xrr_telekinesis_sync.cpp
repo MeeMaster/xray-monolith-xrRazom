@@ -45,15 +45,57 @@ static CPhysicsShellHolder* resolve_psh(u16 id)
 
 // ── Wire helpers ──────────────────────────────────────────────────────────
 
-static void send_tele_grab_msg(XrrNetManager* mgr, u16 object_id, u16 monster_id,
-                               u8 monster_type, float height)
+// A grab: which prop, held by which monster. Both senders speak it — the live
+// broadcast and the join-time replay — and differ only in where it goes.
+// height is where the host lifts the prop to; the peer never applies it (the
+// motion arrives as PHYS_STATE_BULK), so it rides along unread.
+struct XrrTeleGrabWire
+{
+    u16   object      { 0 };   // grabbed prop; host-canonical id
+    u16   monster     { 0 };   // effect source; a mirror on the peer
+    u8    monster_type{ 0 };
+    float height      { 0.f };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u16(object);
+        w.w_u16(monster);
+        w.w_u8(monster_type);
+        w.w_f32(height);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        object       = rd.r_u16();
+        monster      = rd.r_u16();
+        monster_type = rd.r_u8();
+        height       = rd.r_f32();
+        return rd.good();
+    }
+
+    static XrrTeleGrabWire of(u16 object_id, const TeleGrabEntry& e)
+    {
+        XrrTeleGrabWire g;
+        g.object       = object_id;
+        g.monster      = e.monster_id;
+        g.monster_type = e.monster_type;
+        g.height       = e.target_height;
+        return g;
+    }
+};
+
+static void send_tele_grab_msg(XrrNetManager* mgr, const XrrTeleGrabWire& g)
 {
     XrrWriter w;
-    w.w_u16(object_id);                          // grabbed prop (item-map, unchanged)
-    w.w_u16(monster_id);
-    w.w_u8(monster_type);
-    w.w_f32(height);
+    g.write(w);
     mgr->send_rpc_all(XrrMsgType::TELE_GRAB, w.buf);
+}
+
+static void send_tele_grab_to(HSteamNetConnection conn, const XrrTeleGrabWire& g)
+{
+    XrrWriter w;
+    g.write(w);
+    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, w.buf);
 }
 
 // fire_mode: 0 = passive drop (monster gave up), 1 = throw (monster fired).
@@ -68,18 +110,6 @@ static void send_tele_release_msg(XrrNetManager* mgr, u16 object_id, u8 fire_mod
     mgr->send_rpc_all(XrrMsgType::TELE_RELEASE, w.buf);
 }
 
-static void send_tele_grab_to(XrrNetManager* mgr, HSteamNetConnection conn,
-                              u16 object_id, u16 monster_id,
-                              u8 monster_type, float height)
-{
-    XrrWriter w;
-    w.w_u16(object_id);                          // grabbed prop (item-map, unchanged)
-    w.w_u16(monster_id);
-    w.w_u8(monster_type);
-    w.w_f32(height);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TELE_GRAB, w.buf);
-}
-
 // ── Host API ──────────────────────────────────────────────────────────────
 
 void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float height)
@@ -87,8 +117,12 @@ void xrr_tele_on_activate(u16 monster_id, u16 object_id, u8 monster_type, float 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
 
-    s_host_grabs[object_id] = { monster_id, monster_type, height };
-    send_tele_grab_msg(mgr, object_id, monster_id, monster_type, height);
+    TeleGrabEntry& held = s_host_grabs[object_id];
+    held.monster_id    = monster_id;
+    held.monster_type  = monster_type;
+    held.target_height = height;
+
+    send_tele_grab_msg(mgr, XrrTeleGrabWire::of(object_id, held));
     mgr->phys_broadcast().mark_interesting(object_id);
 }
 
@@ -269,13 +303,8 @@ static void peer_stop_effects(u16 local_id, const TelePeerEntry& entry)
 
 void xrr_handle_tele_grab(XrrReader& rd)
 {
-    u16 object_id    = rd.r_u16();
-    u16 monster_id   = rd.r_u16();   // effect source (mirror on this peer)
-    u8  monster_type = rd.r_u8();
-    float height     = rd.r_f32();
-    (void)height;
-
-    if (!rd.good()) return;
+    XrrTeleGrabWire g;
+    if (!g.read(rd)) return;
 
     // No body-state writes here: the prop's motion (lift, hover, throw flight)
     // is driven host-side and replicated via PHYS_STATE_BULK → push_kinematic_
@@ -283,19 +312,19 @@ void xrr_handle_tele_grab(XrrReader& rd)
     // would un-Disable the body and let peer-side ODE fight the kinematic
     // playback, producing duplicated collision audio.
 
-    CPhysicsShellHolder* psh = resolve_psh(object_id);
+    CPhysicsShellHolder* psh = resolve_psh(g.object);
     if (!psh) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     const u16 monster_mirror =
-        (mgr && mgr->mirrors().is_mirror_or_corpse(monster_id)) ? monster_id : u16(-1);
+        (mgr && mgr->mirrors().is_mirror_or_corpse(g.monster)) ? g.monster : u16(-1);
 
     TelePeerEntry entry = {};
     entry.monster_mirror_id = monster_mirror;
-    entry.monster_type      = monster_type;
+    entry.monster_type      = g.monster_type;
     entry.effects_active    = false;
 
-    if (monster_type == 0 && monster_mirror != u16(-1))
+    if (g.monster_type == 0 && monster_mirror != u16(-1))
     {
         CObject* mon = Level().Objects.net_Find(monster_mirror);
         CBurer* burer = mon ? smart_cast<CBurer*>(mon) : nullptr;
@@ -311,7 +340,7 @@ void xrr_handle_tele_grab(XrrReader& rd)
         }
     }
 
-    s_peer_grabs[object_id] = entry;
+    s_peer_grabs[g.object] = entry;
 }
 
 void xrr_handle_tele_release(XrrReader& rd)
@@ -378,13 +407,6 @@ void xrr_tele_cleanup_peer_effects()
 
 void xrr_send_join_tele_objects(HSteamNetConnection conn, u64 netid)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
     for (const auto& kv : s_host_grabs)
-    {
-        send_tele_grab_to(mgr, conn, kv.first,
-                          kv.second.monster_id, kv.second.monster_type,
-                          kv.second.target_height);
-    }
+        send_tele_grab_to(conn, XrrTeleGrabWire::of(kv.first, kv.second));
 }

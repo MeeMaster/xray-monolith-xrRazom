@@ -11,7 +11,6 @@
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"  // xrr_on_actor_item_use declaration
 #include "../core/xrr_perf_stats.h"     // equipped-poll counter
-#include "../sync/xrr_item_se_data.h"  // xrr_write_se_blob_field
 #include "../sync/xrr_item_snapshot.h" // XrrItemSnapshot::from_item (canonical capture)
 #include "../sync/xrr_wounded.h"       // xrr_wounded_local (XRR_MSTATE_WOUNDED bit)
 #include "Actor.h"
@@ -462,11 +461,7 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
     w.w_u16(mask);
 
     if (mask & AI_POS)
-    {
-        w.w_f32(s.pos.x);
-        w.w_f32(s.pos.y);
-        w.w_f32(s.pos.z);
-    }
+        w.w_vec3(s.pos);
     if (mask & AI_YAW)
         w.w_f32(s.body_yaw);
     if (mask & AI_AIM)
@@ -493,19 +488,15 @@ static void write_player_state(XrrWriter& w, u64 snetid, u16 mask, const XrrPlay
     if (mask & PLAYER_LEAN)
         w.w_f32(s.torso_roll);
     if (mask & PLAYER_VEL)
-    {
-        w.w_f32(s.vel.x);
-        w.w_f32(s.vel.y);
-        w.w_f32(s.vel.z);
-    }
+        w.w_vec3(s.vel);
     // PLAYER_PHYS slice: body linear velocity + quaternion. Consumed by
     // CXrrPeerAvatar::apply_player_state's net_update_A (CActorMP's native
     // NET_A/CrPr pipeline), which takes SPHNetState.position from AI_POS and
     // collapses previous_position onto it — so no previous position ships.
     if (mask & PLAYER_PHYS)
     {
-        w.w_f32(s.phys_lin_vel.x);  w.w_f32(s.phys_lin_vel.y);  w.w_f32(s.phys_lin_vel.z);
-        w.w_f32(s.phys_quat.x);     w.w_f32(s.phys_quat.y);     w.w_f32(s.phys_quat.z);     w.w_f32(s.phys_quat.w);
+        w.w_vec3(s.phys_lin_vel);
+        w.w_quat(s.phys_quat);
     }
 }
 
@@ -1086,35 +1077,17 @@ static void send_inventory_snapshot(XrrNetManager* mgr)
         if (!sec || !sec[0]) continue;
 
         // Canonical capture — XrrItemSnapshot::from_item owns per-field semantics
-        // (incl. GL/primary magazine swap re-read and the se_object blob). Only
-        // the wire ORDER here is PLAYER_INVENTORY-specific (v4: id+count+
-        // slot/place inline), so fields are written manually from the snapshot.
-        const XrrItemSnapshot snap = XrrItemSnapshot::from_item(pi);
-        const bool is_ammo = smart_cast<CWeaponAmmo*>(&pi->object()) != nullptr;
-        const u16  count   = is_ammo ? snap.ammo_count : u16(1);
-        const u8   slot    = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
-        const u8   place   = static_cast<u8>(pi->CurrPlace());
+        // (incl. GL/primary magazine swap re-read and the se_object blob).
+        const u8 slot  = static_cast<u8>(std::min(pi->CurrSlot(), u16(0xFE)));
+        const u8 place = static_cast<u8>(pi->CurrPlace());
 
-        w.w_u32(static_cast<u32>(pi->object().ID()));   // v4: peer-side stable key
-        w.w_str(sec);
-        w.w_u16(count);
-        w.w_f32(snap.condition);
-        w.w_u16(snap.ammo_elapsed);
-        w.w_u8(snap.ammo_type);
-        w.w_u8(snap.gl_grenades);
-        w.w_u8(snap.addon_state);
-        w.w_u8(slot);
-        w.w_u8(place);
-        w.w_u8(snap.remaining_uses);    // v4
-        const u8 upg_count = snap.upgrades.size() < 255
-            ? static_cast<u8>(snap.upgrades.size()) : u8(255);
-        w.w_u8(upg_count);
-        for (u8 ui = 0; ui < upg_count; ++ui)
-            w.w_str(snap.upgrades[ui].c_str());
-
-        // Per-item Lua se_object blob (parts/PDA-info/…). The recovery snapshot
-        // wipes + rebuilds host PeerDb, so it must carry it or it'd be lost.
-        xrr_write_se_blob_field(w, snap.se_data_blob);
+        PeerInventoryItem it = xrr_peer_item_from_snapshot(
+            static_cast<u32>(pi->object().ID()), XrrItemSnapshot::from_item(pi), slot, place);
+        // count is the box stack and is read back only through cast_item_ammo;
+        // for anything else it is 1, not the snapshot's zero.
+        if (!smart_cast<CWeaponAmmo*>(&pi->object()))
+            it.count = 1;
+        it.write_entry(w);
         ++item_count;
     }
 

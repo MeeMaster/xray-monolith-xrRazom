@@ -297,13 +297,8 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         w.w_u8(static_cast<u8>(ne));
         for (const SPHNetState& st : states)
         {
-            w.w_f32(st.position.x);
-            w.w_f32(st.position.y);
-            w.w_f32(st.position.z);
-            w.w_float_q8(st.quaternion.x, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.y, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.z, -1.f, 1.f);
-            w.w_float_q8(st.quaternion.w, -1.f, 1.f);
+            w.w_vec3(st.position);
+            w.w_quat_q8(st.quaternion);
         }
         ++count;
         e.last_emit_ms = now;
@@ -350,13 +345,8 @@ void xrr_handle_corpse_pose(XrrReader& rd)
         Fquaternion equat[MAX_ELEMS];
         for (u16 i = 0; i < ne; ++i)
         {
-            epos[i].x = rd.r_f32();
-            epos[i].y = rd.r_f32();
-            epos[i].z = rd.r_f32();
-            equat[i].x = rd.r_float_q8(-1.f, 1.f);
-            equat[i].y = rd.r_float_q8(-1.f, 1.f);
-            equat[i].z = rd.r_float_q8(-1.f, 1.f);
-            equat[i].w = rd.r_float_q8(-1.f, 1.f);
+            epos[i]  = rd.r_vec3();
+            equat[i] = rd.r_quat_q8();
         }
         if (!rd.good()) return;
 
@@ -409,6 +399,47 @@ void xrr_corpse_sync_reset()
 // peer's PROXY PHCapture/PHRelease the authoritative ragdoll. The proxy drags it as
 // it follows the peer, and the motion streams back to everyone via CORPSE_POSE.
 
+// Who is dragging what. action 1 = grab, and element names the bone taken;
+// 0 = release, and element is unused.
+struct XrrCorpseDragWire
+{
+    u64 sender { 0 };
+    u16 corpse { 0 };
+    u8  action { 0 };
+    u16 element{ 0 };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u64(sender);
+        w.w_u16(corpse);
+        w.w_u8(action);
+        w.w_u16(element);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        sender  = rd.r_u64();
+        corpse  = rd.r_u16();
+        action  = rd.r_u8();
+        element = rd.r_u16();
+        return rd.good();
+    }
+};
+
+// Both edges take the same route to the host, so they share one sender.
+static void send_corpse_drag(XrrNetManager* mgr, u16 corpse_id, u8 action, u16 element)
+{
+    XrrCorpseDragWire d;
+    d.sender  = mgr->get_my_snetid();
+    d.corpse  = corpse_id;
+    d.action  = action;
+    d.element = element;
+
+    XrrWriter w;
+    d.write(w);
+    mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
+}
+
 bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -420,12 +451,7 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
 
     mgr->corpse_broadcast().set_peer_drag(cid);        // remember for the release toggle
 
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u16(cid);
-    w.w_u8(1);                                          // grab
-    w.w_u16(element);
-    mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
+    send_corpse_drag(mgr, cid, 1, element);
     return true;                                        // caller skips the local capture
 }
 
@@ -439,12 +465,7 @@ bool xrr_corpse_drag_release()
 
     mgr->corpse_broadcast().clear_peer_drag();
 
-    XrrWriter w;
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u16(corpse_id);
-    w.w_u8(0);                                          // release
-    w.w_u16(0);
-    mgr->send_to_host_reliable(XrrMsgType::CORPSE_DRAG, w.buf);
+    send_corpse_drag(mgr, corpse_id, 0, 0);
     return true;
 }
 
@@ -452,16 +473,13 @@ bool xrr_corpse_drag_release()
 // ragdoll with that peer's proxy movement control.
 void xrr_handle_corpse_drag(XrrReader& rd)
 {
-    const u64 sender    = rd.r_u64();
-    const u16 corpse_id = rd.r_u16();
-    const u8  action    = rd.r_u8();
-    const u16 element   = rd.r_u16();
-    if (!rd.good()) return;
+    XrrCorpseDragWire d;
+    if (!d.read(rd)) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
 
-    const u32 proxy_hid = mgr->dummies().host_id(sender);
+    const u32 proxy_hid = mgr->dummies().host_id(d.sender);
     if (proxy_hid == 0) return;
     CEntityAlive* proxy = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(proxy_hid)));
     if (!proxy) return;
@@ -469,7 +487,7 @@ void xrr_handle_corpse_drag(XrrReader& rd)
     CPHMovementControl* mc = cps ? cps->movement() : nullptr;
     if (!mc || !mc->CharacterExist()) return;
 
-    if (action == 0)   // release
+    if (d.action == 0)   // release
     {
         if (mc->PHCapture())
             mc->PHReleaseObject();
@@ -477,12 +495,12 @@ void xrr_handle_corpse_drag(XrrReader& rd)
     }
 
     // Grab — resolve the authoritative corpse and PHCapture it with the proxy.
-    CEntityAlive* corpse = smart_cast<CEntityAlive*>(Level().Objects.net_Find(corpse_id));
+    CEntityAlive* corpse = smart_cast<CEntityAlive*>(Level().Objects.net_Find(d.corpse));
     if (!corpse || corpse->g_Alive()) return;
     CPhysicsShellHolder* cpsh = corpse->cast_physics_shell_holder();
     if (!cpsh || !cpsh->PPhysicsShell() || !cpsh->PPhysicsShell()->isActive()) return;
 
     if (mc->PHCapture())
         mc->PHReleaseObject();          // drop any prior capture first
-    mc->PHCaptureObject(cpsh, element);
+    mc->PHCaptureObject(cpsh, d.element);
 }

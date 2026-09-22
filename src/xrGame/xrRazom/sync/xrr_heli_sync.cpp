@@ -99,8 +99,8 @@ static bool build_heli_spawn(XrrWriter& w, u16 hid)
     w.w_str(visual ? visual : "");
     w.w_str(heli_se->startup_animation.c_str());
     w.w_str(heli_se->engine_sound.c_str());
-    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-    w.w_f32(quat.x); w.w_f32(quat.y); w.w_f32(quat.z); w.w_f32(quat.w);
+    w.w_vec3(pos);
+    w.w_quat(quat);
     w.w_u32(lvid);
     w.w_u16(gvid);
     return true;
@@ -230,8 +230,8 @@ void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector&
     XrrWriter w;
     w.w_u16(static_cast<u16>(heli->ID()));
     w.w_u8(HELI_EVT_DEATH);
-    w.w_f32(lin_vel.x); w.w_f32(lin_vel.y); w.w_f32(lin_vel.z);
-    w.w_f32(ang_vel.x); w.w_f32(ang_vel.y); w.w_f32(ang_vel.z);
+    w.w_vec3(lin_vel);
+    w.w_vec3(ang_vel);
     mgr->send_rpc_all(XrrMsgType::HELI_LIFECYCLE, w.buf);
 }
 
@@ -279,14 +279,11 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const u8   flags      = (dead ? 0x1u : 0u) | (has_enemy ? 0x2u : 0u) | (flaming ? 0x4u : 0u);
 
         w.w_u16(kv.first);
-        w.w_f32(xf.c.x); w.w_f32(xf.c.y); w.w_f32(xf.c.z);
-        w.w_f32(q.x); w.w_f32(q.y); w.w_f32(q.z); w.w_f32(q.w);
+        w.w_vec3(xf.c);
+        w.w_quat(q);
         w.w_u8(flags);
         if (has_enemy)
-        {
-            const Fvector& ep = h->GetEnemyPos();
-            w.w_f32(ep.x); w.w_f32(ep.y); w.w_f32(ep.z);
-        }
+            w.w_vec3(h->GetEnemyPos());
         ++count;
     }
 
@@ -305,19 +302,15 @@ void xrr_handle_heli_state(XrrReader& rd)
     const u32 now = Device.dwTimeGlobal;
     for (u16 i = 0; i < count && rd.good(); ++i)
     {
-        const u16 id = rd.r_u16();
-        Fvector pos;
-        pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-        Fquaternion quat;
-        quat.x = rd.r_f32(); quat.y = rd.r_f32(); quat.z = rd.r_f32(); quat.w = rd.r_f32();
+        const u16         id   = rd.r_u16();
+        const Fvector     pos  = rd.r_vec3();
+        const Fquaternion quat = rd.r_quat();
         const u8 flags = rd.r_u8();  // bit0 = dead (informational), bit1 = has_enemy, bit2 = flaming
         const bool has_enemy = (flags & 0x2) != 0;
         const bool flaming   = (flags & 0x4) != 0;
         Fvector epos; epos.set(0.f, 0.f, 0.f);
         if (has_enemy)
-        {
-            epos.x = rd.r_f32(); epos.y = rd.r_f32(); epos.z = rd.r_f32();
-        }
+            epos = rd.r_vec3();
         if (!rd.good()) break;
 
         HeliSnap& s = s_snaps[id];
@@ -394,9 +387,8 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     XrrStrView visual_v  = rd.r_str();
     XrrStrView anim_v    = rd.r_str();
     XrrStrView snd_v     = rd.r_str();
-    Fvector pos; pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-    Fquaternion quat;
-    quat.x = rd.r_f32(); quat.y = rd.r_f32(); quat.z = rd.r_f32(); quat.w = rd.r_f32();
+    const Fvector     pos  = rd.r_vec3();
+    const Fquaternion quat = rd.r_quat();
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;

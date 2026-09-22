@@ -872,7 +872,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         bool    has_torch { false };
         u16     aim_target_host_id { 0xFFFF };
 
-        if (mask & AI_POS)   { pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32(); }
+        if (mask & AI_POS)   { pos = rd.r_vec3(); }
         if (mask & AI_YAW)   { body_yaw = rd.r_f32(); }
         if (mask & AI_AIM)   { torso_yaw = rd.r_f32(); torso_pitch = rd.r_f32(); }
         if (mask & AI_HEALTH){ health = rd.r_f32(); }

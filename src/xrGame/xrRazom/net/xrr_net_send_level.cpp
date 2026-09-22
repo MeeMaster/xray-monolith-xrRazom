@@ -8,7 +8,6 @@
 #include "../core/xrr_id_space.h"  // peer_virgin_frontier_block (Wave 1 lease)
 #include "../sync/xrr_possession.h"   // xrr_serve_peer_gear_ids
 #include "../sync/xrr_world_seed.h"   // xrr_send_world_seed
-#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_destroyable_sync.h"  // xrr_build_static_live_bitset (LOAD_LEVEL block)
 #include "../sync/xrr_join_sync.h"    // xrr_send_actor_snapshot (rides behind LOAD_LEVEL)
 #include "../sync/xrr_peer_mdata.h"   // xrr_peer_mdata_assemble (the m_data block)
@@ -181,25 +180,9 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         w.w_u16(static_cast<u16>(pd->inventory.size()));
         for (const auto& kv : pd->inventory)
         {
-            const PeerInventoryItem& item = kv.second;
-            // Shared id (§2). u32 on the wire — the field, the PeerDb map key and
-            // the sidecar all stay u32; only the meaning changed.
-            w.w_u32(item.peer_item_id);
-            w.w_str(item.section.c_str());
-            w.w_u16(item.count);
-            w.w_f32(item.condition);
-            w.w_u16(item.ammo_elapsed);
-            w.w_u8(item.ammo_type);
-            w.w_u8(item.gl_grenades);       // underbarrel GL packed byte
-            w.w_u8(item.addon_state);
-            w.w_u8(item.slot);
-            w.w_u8(item.place);
-            w.w_u8(item.remaining_uses);    // v4: CEatableItem uses
-            u8 upg_count = item.upgrades.size() < 255 ? static_cast<u8>(item.upgrades.size()) : u8(255);
-            w.w_u8(upg_count);
-            for (u8 ui = 0; ui < upg_count; ++ui)
-                w.w_str(item.upgrades[ui].c_str());
-            xrr_write_se_blob_field(w, item.se_data_blob);
+            // Shared id (§2): peer_item_id is u32 on the wire — the field, the
+            // PeerDb map key and the sidecar all stay u32; only the meaning changed.
+            kv.second.write_entry(w);
         }
 
         w.w_str(pd->armor_section.c_str());

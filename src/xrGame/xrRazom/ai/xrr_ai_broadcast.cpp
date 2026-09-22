@@ -756,11 +756,7 @@ static void write_state_wire(XrrWriter& w, u16 npc_id, u16 mask, const AiEntityS
     w.w_u16(mask);
 
     if (mask & AI_POS)
-    {
-        w.w_f32(cur.pos.x);
-        w.w_f32(cur.pos.y);
-        w.w_f32(cur.pos.z);
-    }
+        w.w_vec3(cur.pos);
     if (mask & AI_YAW)
         w.w_f32(cur.body_yaw);
     if (mask & AI_AIM)

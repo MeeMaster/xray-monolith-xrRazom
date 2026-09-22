@@ -8,6 +8,7 @@
 #include "../core/xrr_perf_stats.h"   // crow_forced / sched_bubble counters
 #include "../core/xrr_id_space.h"     // host_reserve_lease_records_after_load (Wave 1)
 #include "../sync/xrr_possession.h"   // gear id forget / re-take at alife load
+#include "../sync/xrr_npc_lock.h"     // xrr_npc_flags_get — the send-side flags byte
 #include "../ai/xrr_ai_broadcast.h"   // alive-NPC registry — crow-set population
 #include "../player/xrr_peer_proxy.h" // proxy relation snapshot + host wire-id drop
 #include "../net/xrr_net_level_change.h"  // PeerDb world seam + save-load notify flush
@@ -39,6 +40,64 @@
 //
 // Peer/host hit RPC senders and host-side relay live in
 // net/xrr_rpc_npc_hit.cpp alongside the receive-side handlers.
+
+// ── Spawn-record wire form ───────────────────────────────────────────────────
+// The one field list for ALIFE_ENTITY_ONLINE and every ALIFE_ONLINE_BULK entry.
+
+void PendingMirrorSpawn::write(XrrWriter& w) const
+{
+    w.w_u32(host_id);
+    w.w_str(section.c_str());
+    w.w_vec3(pos);
+    w.w_f32(yaw);           // body yaw, rotateY convention (same as the AI bulk's AI_YAW)
+    w.w_u16(gvid);
+    w.w_u32(lvid);
+    w.w_u8(alive);
+    w.w_str(weap_sec.c_str());
+    w.w_u8(weap_slot);
+    w.w_str(visual.c_str());
+    w.w_str(char_name.c_str());
+    w.w_u8(body_state);
+    w.w_u8(mental_state);
+    w.w_u8(movement_type);
+    w.w_u8(flags);
+    w.w_u8(planner_state);
+    w.w_u8(invulnerable);
+    w.w_u64(owner_netid);
+    w.w_str(community.c_str());
+    // The one field NOT taken from the record: capability flags are live host
+    // state, derived from the id, and a sender that had to remember to stamp
+    // them could ship the default by forgetting — which is the drift this
+    // struct exists to stop. read() fills the member; only send derives.
+    w.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
+}
+
+// Line for line against write() above — read it as a diff, not as prose. The one
+// asymmetry is the trailing flags byte, noted there.
+bool PendingMirrorSpawn::read(XrrReader& rd)
+{
+    host_id = rd.r_u32();
+    XrrStrView sec = rd.r_str();   section.assign(sec.ptr, sec.len);
+    pos = rd.r_vec3();
+    yaw = rd.r_f32();
+    gvid = rd.r_u16();
+    lvid = rd.r_u32();
+    alive = rd.r_u8();
+    XrrStrView weap = rd.r_str();  weap_sec.assign(weap.ptr, weap.len);
+    weap_slot = rd.r_u8();
+    XrrStrView vis = rd.r_str();   visual.assign(vis.ptr, vis.len);
+    XrrStrView chr = rd.r_str();   char_name.assign(chr.ptr, chr.len);
+    body_state    = rd.r_u8();
+    mental_state  = rd.r_u8();
+    movement_type = rd.r_u8();
+    flags         = rd.r_u8();
+    planner_state = rd.r_u8();
+    invulnerable  = rd.r_u8();
+    owner_netid   = rd.r_u64();
+    XrrStrView comm = rd.r_str();  community.assign(comm.ptr, comm.len);
+    npc_flags     = rd.r_u8();
+    return rd.good();
+}
 
 bool MirrorRegistry::is_mirror(u16 id) const
 {

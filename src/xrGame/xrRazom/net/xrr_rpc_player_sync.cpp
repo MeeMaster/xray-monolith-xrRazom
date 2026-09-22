@@ -15,7 +15,6 @@
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_item_snapshot.h"
-#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_container_sync.h"  // xrr_spawn_item_with_snapshot, xrr_defer_item_props
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"      // avatar-held item destroy / mutate
@@ -130,11 +129,7 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     bool        have_phys = false;
 
     if (mask & AI_POS)
-    {
-        pos.x = rd.r_f32();
-        pos.y = rd.r_f32();
-        pos.z = rd.r_f32();
-    }
+        pos = rd.r_vec3();
     if (mask & AI_YAW)
         body_yaw = rd.r_f32();
     if (mask & AI_AIM)
@@ -164,16 +159,13 @@ static void handle_player_state(XrrReader& rd, HSteamNetConnection sender,
     // ACTOR_SHOTS channel now (handle_actor_shots). Nothing to read here.
     if (mask & PLAYER_VEL)
     {
-        vel.x = rd.r_f32();
-        vel.y = rd.r_f32();
-        vel.z = rd.r_f32();
+        vel = rd.r_vec3();
         have_vel = true;
     }
     if (mask & PLAYER_PHYS)
     {
-        phys_lin_vel.x  = rd.r_f32(); phys_lin_vel.y  = rd.r_f32(); phys_lin_vel.z  = rd.r_f32();
-        phys_quat.x     = rd.r_f32(); phys_quat.y     = rd.r_f32();
-        phys_quat.z     = rd.r_f32(); phys_quat.w     = rd.r_f32();
+        phys_lin_vel = rd.r_vec3();
+        phys_quat    = rd.r_quat();
         have_phys = true;
     }
     (void)vtier;          // parsed for wire-format symmetry only — not read by the avatar
@@ -319,17 +311,14 @@ static void handle_player_grenade_throw(XrrReader& rd, HSteamNetConnection sende
     u64        sender_netid = rd.r_u64();
     u32        grenade_id   = rd.r_u32();
     XrrStrView section      = rd.r_str();
-    float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
-    float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+    const Fvector origin   = rd.r_vec3();
+    const Fvector velocity = rd.r_vec3();
 
     auto* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel) return;
 
     char sec_buf[128];
     xrr_copy_strview(sec_buf, section);
-
-    const Fvector origin{ox, oy, oz};
-    const Fvector velocity{vx, vy, vz};
 
     if (!mgr->is_host() && sender_netid == mgr->get_my_snetid())
     {
@@ -495,7 +484,7 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
 
 void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 {
-    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    Fvector pos     = rd.r_vec3();   // non-const: xrr_transfer_item takes its address
     u32   lvid      = rd.r_u32();
     u16   gvid      = rd.r_u16();
     u32   shared_id = rd.r_u32();
@@ -507,7 +496,6 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !ai().get_alife()) return;
 
-    Fvector   pos{x, y, z};
     const u16 item_id = (shared_id <= 0xFFFFu) ? static_cast<u16>(shared_id) : u16(-1);
 
     const u64 netid     = mgr->get_player_manager()->netid_by_conn(sender);
@@ -556,7 +544,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
 void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
     XrrStrView section_sv = rd.r_str();
-    float x = rd.r_f32(), y = rd.r_f32(), z = rd.r_f32();
+    const Fvector pickup_pos = rd.r_vec3();
     u32 shared_id = rd.r_u32();
     if (!rd.good()) return;
 
@@ -631,7 +619,6 @@ void xrr_handle_player_item_pickup(lua_State* L, XrrReader& rd, HSteamNetConnect
         // live first: o_Position is the spawn pos and goes stale the moment
         // anything carries or moves the item.
         Fvector host_pos = live ? live->Position() : best->o_Position;
-        const Fvector pickup_pos{x, y, z};
         const float   d2 = pickup_pos.distance_to_sqr(host_pos);
         if (d2 > NAMED_ID_MATCH_DIST_SQ)
         {
@@ -668,25 +655,7 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
     for (u16 i = 0; i < item_count && rd.good(); ++i)
     {
         PeerInventoryItem item;
-        item.peer_item_id = rd.r_u32();   // v4: peer-side CGameObject::ID()
-        XrrStrView sec = rd.r_str();
-        item.section.assign(sec.ptr, sec.len);
-        item.count          = rd.r_u16();
-        item.condition      = rd.r_f32();
-        item.ammo_elapsed   = rd.r_u16();
-        item.ammo_type      = rd.r_u8();
-        item.gl_grenades    = rd.r_u8();  // underbarrel GL packed byte
-        item.addon_state    = rd.r_u8();
-        item.slot           = rd.r_u8();
-        item.place          = rd.r_u8();
-        item.remaining_uses = rd.r_u8();  // v4
-        u8 upg_count = rd.good() ? rd.r_u8() : 0;
-        for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-        {
-            XrrStrView sv = rd.r_str();
-            item.upgrades.emplace_back(sv.ptr, sv.len);
-        }
-        xrr_read_se_blob_field(rd, item.se_data_blob);
+        item.read_entry(rd);
         items.push_back(std::move(item));
     }
     xr_string qslots[4];
@@ -1075,6 +1044,40 @@ static void handle_peer_push(XrrReader& rd)
 // xrr_player_send_money_transfer). Host credits its own actor when it's the
 // target, else relays; a missing target gets amount back as kind=refund.
 
+// The whole payload, and all four senders speak it: the host's direct send, the
+// peer's send-via-host, the host's relay of one, and the refund the host mints
+// when the target left. Only kind changes what it asks for.
+//
+// nick is BORROWED — the local nickname when sending, the message buffer when
+// relaying — and both outlive the write that consumes it.
+struct XrrMoneyWire
+{
+    u8         kind         { XRR_MONEY_SEND };
+    u64        sender_netid { 0 };   // 0 = host
+    u64        target_netid { 0 };
+    XrrStrView nick         { "", 0 };  // sender's display name; empty on a refund
+    u32        amount       { 0 };
+
+    void write(XrrWriter& w) const
+    {
+        w.w_u8(kind);
+        w.w_u64(sender_netid);
+        w.w_u64(target_netid);
+        w.w_str(nick);
+        w.w_u32(amount);
+    }
+
+    bool read(XrrReader& rd)
+    {
+        kind         = rd.r_u8();
+        sender_netid = rd.r_u64();
+        target_netid = rd.r_u64();
+        nick         = rd.r_str();
+        amount       = rd.r_u32();
+        return rd.good();
+    }
+};
+
 u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amount)
 {
     if (!mgr->is_session_active() || !g_pGameLevel) return 0;
@@ -1107,12 +1110,13 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
 
         actor->set_money(have - amount, true);
 
+        XrrMoneyWire m;                 // sender_netid stays 0: the host is sending
+        m.target_netid = target_netid;
+        m.nick         = xrr_str_view(mgr->get_nickname());
+        m.amount       = amount;
+
         XrrWriter w;
-        w.w_u8(XRR_MONEY_SEND);
-        w.w_u64(0);                 // sender_netid: 0 = host
-        w.w_u64(target_netid);
-        w.w_str(mgr->get_nickname());
-        w.w_u32(amount);
+        m.write(w);
         mgr->send_rpc_to_conn(target->conn, XrrMsgType::MONEY_TRANSFER, w.buf);
         Msg("[xrRazom][money] sent %u to peer %llu (host sender)", amount, target_netid);
         return amount;
@@ -1120,12 +1124,14 @@ u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amo
 
     actor->set_money(have - amount, true);
 
+    XrrMoneyWire m;
+    m.sender_netid = mgr->get_my_snetid();
+    m.target_netid = target_netid;
+    m.nick         = xrr_str_view(mgr->get_nickname());
+    m.amount       = amount;
+
     XrrWriter w;
-    w.w_u8(XRR_MONEY_SEND);
-    w.w_u64(mgr->get_my_snetid());
-    w.w_u64(target_netid);
-    w.w_str(mgr->get_nickname());
-    w.w_u32(amount);
+    m.write(w);
     mgr->send_to_host_reliable(XrrMsgType::MONEY_TRANSFER, w.buf);
     Msg("[xrRazom][money] sent %u to %llu (via host)", amount, target_netid);
     return amount;
@@ -1145,78 +1151,76 @@ static void credit_local_actor_money(u32 amount)
 
 static void handle_money_transfer(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8  kind          = rd.r_u8();
-    const u64 sender_netid  = rd.r_u64();
-    const u64 target_netid  = rd.r_u64();
-    const XrrStrView nick_sv = rd.r_str();
-    const u32 amount        = rd.r_u32();
-    if (!rd.good() || amount == 0) return;
+    XrrMoneyWire m;
+    if (!m.read(rd) || m.amount == 0) return;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
 
     // Refund is terminal: credit back on the original sender's machine.
-    if (kind == XRR_MONEY_REFUND)
+    if (m.kind == XRR_MONEY_REFUND)
     {
-        credit_local_actor_money(amount);
+        credit_local_actor_money(m.amount);
         if (L)
         {
-            lua_pushnumber(L, amount);
+            lua_pushnumber(L, m.amount);
             xrr_lua_call_safe(L, "OnMoneyRefunded", 1);
         }
-        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", amount, target_netid);
+        Msg("[xrRazom][money] refunded %u (target %llu unreachable)", m.amount, m.target_netid);
         return;
     }
 
     const auto notify_received = [&]()
     {
         if (!L) return;
-        lua_pushlstring(L, nick_sv.ptr, nick_sv.len);
-        lua_pushnumber(L, amount);
+        lua_pushlstring(L, m.nick.ptr, m.nick.len);
+        lua_pushnumber(L, m.amount);
         xrr_lua_call_safe(L, "OnMoneyReceived", 2);
     };
 
     if (mgr->is_host())
     {
-        if (target_netid == 0 || target_netid == mgr->get_my_snetid())
+        if (m.target_netid == 0 || m.target_netid == mgr->get_my_snetid())
         {
-            credit_local_actor_money(amount);
+            credit_local_actor_money(m.amount);
             notify_received();
-            Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+            Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
             return;
         }
 
         for (const auto& p : mgr->get_player_manager()->peers())
         {
-            if (p.netid != target_netid) continue;
+            if (p.netid != m.target_netid) continue;
+            // A relay is the message it received, forwarded unchanged. kind
+            // rides along rather than being re-stamped XRR_MONEY_SEND: those
+            // are the same byte for every sender we have, since the refund
+            // branch above consumed the only other kind we mint.
             XrrWriter w;
-            w.w_u8(XRR_MONEY_SEND);
-            w.w_u64(sender_netid);
-            w.w_u64(target_netid);
-            w.w_str(xr_string(nick_sv.ptr, nick_sv.len).c_str());
-            w.w_u32(amount);
+            m.write(w);
             mgr->send_rpc_to_conn(p.conn, XrrMsgType::MONEY_TRANSFER, w.buf);
-            Msg("[xrRazom][money] relayed %u: %llu -> %llu", amount, sender_netid, target_netid);
+            Msg("[xrRazom][money] relayed %u: %llu -> %llu",
+                m.amount, m.sender_netid, m.target_netid);
             return;
         }
 
         // Target left between the sender's confirm and this receipt.
+        XrrMoneyWire back;
+        back.kind         = XRR_MONEY_REFUND;
+        back.target_netid = m.target_netid;
+        back.amount       = m.amount;
+
         XrrWriter w;
-        w.w_u8(XRR_MONEY_REFUND);
-        w.w_u64(0);
-        w.w_u64(target_netid);
-        w.w_str("");
-        w.w_u32(amount);
+        back.write(w);
         mgr->send_rpc_to_conn(sender, XrrMsgType::MONEY_TRANSFER, w.buf);
         Msg("![xrRazom][money] target %llu not connected — refunded %u to %llu",
-            target_netid, amount, sender_netid);
+            m.target_netid, m.amount, m.sender_netid);
         return;
     }
 
     // Peer: the host already validated and routed this to us.
-    credit_local_actor_money(amount);
+    credit_local_actor_money(m.amount);
     notify_received();
-    Msg("[xrRazom][money] received %u from %llu", amount, sender_netid);
+    Msg("[xrRazom][money] received %u from %llu", m.amount, m.sender_netid);
 }
 
 // ── ACTOR_SHOTS ──────────────────────────────────────────────────────────────

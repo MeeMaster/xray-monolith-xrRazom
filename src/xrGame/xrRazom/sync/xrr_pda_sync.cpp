@@ -4,6 +4,7 @@
 #include "xrr_news_i18n.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_section_placement.h"   // the stash entry's section+placement
 
 // Coordinator — lifecycle, Lua-seam dispatch, per-tick routing.
 // The four spot families (sterrain, role, faction, stash) live in their own
@@ -188,12 +189,12 @@ void send_stash_add(u32 server_id, pcstr spot_type, pcstr section,
     w.w_u8(ACT_STASH_ADD);
     w.w_u32(server_id);
     w.w_str(spot_type ? spot_type : "");
-    w.w_str(section ? section : "");
-    w.w_f32(x);
-    w.w_f32(y);
-    w.w_f32(z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
+    XrrSectionPlacement place;
+    place.section = xrr_str_view(section);
+    place.pos.set(x, y, z);
+    place.lvid = lvid;
+    place.gvid = gvid;
+    place.write(w);
     XrrNewsI18n::write_parts(w, hint_parts);
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
@@ -235,12 +236,12 @@ void send_peer_stash_deploy(pcstr section, float x, float y, float z,
         section ? section : "", spot_type ? spot_type : "",
         item_section ? item_section : "", x, y, z, lvid);
     XrrWriter w;
-    w.w_str(section ? section : "");
-    w.w_f32(x);
-    w.w_f32(y);
-    w.w_f32(z);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
+    XrrSectionPlacement place;
+    place.section = xrr_str_view(section);
+    place.pos.set(x, y, z);
+    place.lvid = lvid;
+    place.gvid = gvid;
+    place.write(w);
     w.w_str(hint ? hint : "");
     w.w_str(spot_type ? spot_type : "treasure");
     w.w_str(item_section ? item_section : "");

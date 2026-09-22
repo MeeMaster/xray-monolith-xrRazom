@@ -30,43 +30,6 @@ void xrr_handle_peer_actor_hit(XrrReader& rd);
 
 // ── ALife / NPC mirror handlers ───────────────────────────────────────────────
 
-static void read_mirror_spawn_entry(XrrReader& rd, PendingMirrorSpawn& e)
-{
-    e.host_id = rd.r_u32();
-    XrrStrView sec = rd.r_str();  e.section.assign(sec.ptr, sec.len);
-    e.x = rd.r_f32(); e.y = rd.r_f32(); e.z = rd.r_f32();
-    e.yaw = rd.r_f32();
-    e.gvid = rd.r_u16();
-    e.lvid = rd.r_u32();
-    e.alive = rd.r_u8();
-    XrrStrView weap = rd.r_str();  e.weap_sec.assign(weap.ptr, weap.len);
-    e.weap_slot = rd.r_u8();
-    XrrStrView vis = rd.r_str();   e.visual.assign(vis.ptr, vis.len);
-    XrrStrView chr = rd.r_str();   e.char_name.assign(chr.ptr, chr.len);
-    e.body_state    = rd.r_u8();
-    e.mental_state  = rd.r_u8();
-    e.movement_type = rd.r_u8();
-    e.flags         = rd.r_u8();
-    e.planner_state = rd.r_u8();
-    e.invulnerable  = rd.r_u8();
-    e.owner_netid   = rd.r_u64();
-    XrrStrView comm = rd.r_str();  e.community.assign(comm.ptr, comm.len);
-    e.npc_flags     = rd.r_u8();
-}
-
-static void skip_mirror_spawn_entry(XrrReader& rd)
-{
-    rd.r_u32(); rd.r_str();   // host_id, section
-    rd.r_f32(); rd.r_f32(); rd.r_f32(); rd.r_f32();   // x, y, z, yaw
-    rd.r_u16(); rd.r_u32(); rd.r_u8();
-    rd.r_str(); rd.r_u8();
-    rd.r_str(); rd.r_str();
-    rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8(); rd.r_u8();
-    rd.r_u64();
-    rd.r_str();   // community
-    rd.r_u8();    // npc flags
-}
-
 // Mirror teardown for the host-authoritative TRUE release (ENTITY_RELEASED).
 // The a-life offline edge does NOT come here — see xrr_offline_mirror below.
 //
@@ -172,45 +135,40 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         u16 count           = rd.r_u16();
         u64 bulk_sender     = rd.r_u64();  // host snetid — kept for backward-compat logging only
-        if (auto* mgr = XrrNetManager::get())
+        auto* mgr = XrrNetManager::get();
+        if (!mgr) return true;
+
+        mgr->online_bulk().set_inbound_source_netid(bulk_sender);
+        const u64 my_netid = mgr->get_my_snetid();
+        // Guarded on the reader, not on count alone: count is wire-controlled, and
+        // every read past the end returns a zero rather than failing, so a truncated
+        // bulk would otherwise enqueue `count` blank entries — into the queue that
+        // holds the join load screen up (has_pending_spawns).
+        for (u16 i = 0; i < count && rd.good(); ++i)
         {
-            mgr->online_bulk().set_inbound_source_netid(bulk_sender);
-            const u64 my_netid = mgr->get_my_snetid();
-            for (u16 i = 0; i < count; ++i)
-            {
-                PendingMirrorSpawn entry;
-                read_mirror_spawn_entry(rd, entry);
-                xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
-                // Self-mirror guard: a player-dummy entry owned by this peer is
-                // its own actor — never spawn a mirror of ourselves.
-                if (entry.planner_state == 254 && entry.owner_netid == my_netid)
-                    continue;
-                mgr->mirrors().enqueue_spawn(std::move(entry));
-            }
-        }
-        else
-        {
-            for (u16 i = 0; i < count; ++i)
-                skip_mirror_spawn_entry(rd);
+            PendingMirrorSpawn entry;
+            if (!entry.read(rd)) break;
+            xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
+            // Self-mirror guard: a player-dummy entry owned by this peer is
+            // its own actor — never spawn a mirror of ourselves.
+            if (entry.planner_state == 254 && entry.owner_netid == my_netid)
+                continue;
+            mgr->mirrors().enqueue_spawn(std::move(entry));
         }
         return true;
     }
     case XrrMsgType::ALIFE_ENTITY_ONLINE:
     {
-        if (auto* mgr = XrrNetManager::get())
-        {
-            PendingMirrorSpawn entry;
-            read_mirror_spawn_entry(rd, entry);
-            xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
-            // Self-mirror guard — see ALIFE_ONLINE_BULK above.
-            if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
-                return true;
-            mgr->mirrors().enqueue_spawn(std::move(entry));
-        }
-        else
-        {
-            skip_mirror_spawn_entry(rd);
-        }
+        auto* mgr = XrrNetManager::get();
+        if (!mgr) return true;   // see ALIFE_ONLINE_BULK above
+
+        PendingMirrorSpawn entry;
+        if (!entry.read(rd)) return true;
+        xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
+        // Self-mirror guard — see ALIFE_ONLINE_BULK above.
+        if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
+            return true;
+        mgr->mirrors().enqueue_spawn(std::move(entry));
         return true;
     }
     case XrrMsgType::ENTITY_RELEASED:
@@ -231,8 +189,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     {
         const u32 host_id   = rd.r_u32();   // the id the mirror wears
         const u16 killer_id = rd.r_u16();   // u16(-1) when the host had none
-        Fvector   pos;                      // where it fell, for an offline mirror
-        pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
+        const Fvector pos = rd.r_vec3();    // where it fell, for an offline mirror
         const u32 lvid = rd.r_u32();
         const u16 gvid = rd.r_u16();
         auto* mgr = XrrNetManager::get();
@@ -367,8 +324,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         u16        thrower_id      = rd.r_u16();   // host id of the throwing mirror
         u32        host_grenade_id = rd.r_u32();   // grenade entity id (item-map, unchanged)
         XrrStrView section         = rd.r_str();
-        float ox = rd.r_f32(), oy = rd.r_f32(), oz = rd.r_f32();
-        float vx = rd.r_f32(), vy = rd.r_f32(), vz = rd.r_f32();
+        const Fvector origin   = rd.r_vec3();
+        const Fvector velocity = rd.r_vec3();
 
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
@@ -386,8 +343,8 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         // Use origin + velocity sent by host — no need to recompute on peer.
         PendingPeerGrenade e;
         e.section         = sec_buf;
-        e.pos             = Fvector{ox, oy, oz};
-        e.vel             = Fvector{vx, vy, vz};
+        e.pos             = origin;
+        e.vel             = velocity;
         e.lvid            = st->ai_location().level_vertex_id();
         e.gvid            = st->ai_location().game_vertex_id();
         e.entity_id       = 0;
@@ -474,30 +431,26 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         const u16 count = rd.r_u16();
         for (u16 i = 0; i < count; ++i)
         {
-            const u32  host_id = rd.r_u32();
-            XrrStrView path    = rd.r_str();
-            const u16  wp_idx  = rd.r_u16();
-            const float fxz    = rd.r_f32();
-            const float fy     = rd.r_f32();
-            if (!rd.good()) break;   // truncated packet — don't replay zeroed entries
+            XrrArtifactPathWire e;
+            if (!e.read(rd)) break;   // truncated packet — don't replay zeroed entries
 
             // continue, not break: unmatched entries must still be consumed to
             // keep the rest of the bulk read aligned.
-            if (host_id > 0xFFFF) continue;
-            const u16 local_id = static_cast<u16>(host_id);
+            if (e.host_id > 0xFFFF) continue;
+            const u16 local_id = static_cast<u16>(e.host_id);
             if (!g_pGameLevel || !Level().Objects.net_Find(local_id)) continue;
 
             char path_buf[256];
-            xrr_copy_strview(path_buf, path);
+            xrr_copy_strview(path_buf, e.path);
 
             lua_getglobal(L, "OnArtifactPath");
             if (lua_isfunction(L, -1))
             {
                 lua_pushnumber(L, local_id);
                 lua_pushstring(L, path_buf);
-                lua_pushnumber(L, wp_idx);
-                lua_pushnumber(L, fxz);
-                lua_pushnumber(L, fy);
+                lua_pushnumber(L, e.waypoint);
+                lua_pushnumber(L, e.force_xz);
+                lua_pushnumber(L, e.force_y);
                 xrr_lua_pcall(L, 5, 0, "OnArtifactPath");
             }
             else

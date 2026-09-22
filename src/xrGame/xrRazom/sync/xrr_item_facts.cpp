@@ -59,8 +59,8 @@ CPhysicsShell* xrr_item_shell(CGameObject* go)
 
 void XrrItemPlacement::write(XrrWriter& w) const
 {
-    w.w_f32(pos.x);   w.w_f32(pos.y);   w.w_f32(pos.z);
-    w.w_f32(angle.x); w.w_f32(angle.y); w.w_f32(angle.z);
+    w.w_vec3(pos);
+    w.w_vec3(angle);
     w.w_u8(fixed ? 1u : 0u);
     w.w_u32(lvid);
     w.w_u16(gvid);
@@ -68,8 +68,8 @@ void XrrItemPlacement::write(XrrWriter& w) const
 
 void XrrItemPlacement::read(XrrReader& rd)
 {
-    pos.x   = rd.r_f32(); pos.y   = rd.r_f32(); pos.z   = rd.r_f32();
-    angle.x = rd.r_f32(); angle.y = rd.r_f32(); angle.z = rd.r_f32();
+    pos     = rd.r_vec3();
+    angle   = rd.r_vec3();
     fixed   = rd.r_u8() != 0;
     lvid    = rd.r_u32();
     gvid    = rd.r_u16();

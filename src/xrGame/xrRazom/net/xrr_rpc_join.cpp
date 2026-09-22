@@ -4,6 +4,7 @@
 #include "xrr_net_rpc.h"
 #include "xrr_net_manager.h"
 #include "xrr_rpc_join.h"
+#include "xrr_rpc_pda.h"              // xrr_lua_push_section_placement (JOIN_TASKS shadow)
 #include "xrr_info_filter.h"          // is_local — the info-portion send-side policy
 #include "xrr_host_transition.h"       // TRANSITION_PENDING dedup latch
 #include "xrr_world_entry.h"           // the world-entry latches this TU owns
@@ -16,7 +17,6 @@
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"   // XRR_PEER_MDATA_BLOB_MAX (the WORLD_CREATE block)
-#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_destroyable_sync.h"
@@ -576,25 +576,7 @@ static void handle_world_create(XrrReader& rd)
         for (u16 i = 0; i < item_count && rd.good(); ++i)
         {
             PeerInventoryItem it;
-            it.peer_item_id = rd.r_u32();   // v4: stable key (echoed back unchanged)
-            XrrStrView sec = rd.r_str();
-            it.section.assign(sec.ptr, sec.len);
-            it.count          = rd.r_u16();
-            it.condition      = rd.r_f32();
-            it.ammo_elapsed   = rd.r_u16();
-            it.ammo_type      = rd.r_u8();
-            it.gl_grenades    = rd.r_u8();   // underbarrel GL packed byte
-            it.addon_state    = rd.r_u8();
-            it.slot           = rd.r_u8();
-            it.place          = rd.r_u8();
-            it.remaining_uses = rd.r_u8();  // v4
-            u8 upg_count = rd.good() ? rd.r_u8() : 0;
-            for (u8 ui = 0; ui < upg_count && rd.good(); ++ui)
-            {
-                XrrStrView sv = rd.r_str();
-                it.upgrades.emplace_back(sv.ptr, sv.len);
-            }
-            xrr_read_se_blob_field(rd, it.se_data_blob);
+            it.read_entry(rd);   // peer_item_id is the stable key, echoed back unchanged
             inv.push_back(std::move(it));
         }
         xr_string armor_sec, weapon_sec, helmet_sec;
@@ -1032,24 +1014,15 @@ static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
         u32        giver_id    = rd.r_u32();
         u16        stage       = rd.r_u16();
         u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
-        XrrStrView shadow_sec  = rd.r_str();   // section for shadow spawn; "" = none
-        float      shadow_x    = rd.r_f32();
-        float      shadow_y    = rd.r_f32();
-        float      shadow_z    = rd.r_f32();
-        u32        shadow_lvid = rd.r_u32();
-        u16        shadow_gvid = rd.r_u16();
+        XrrSectionPlacement shadow;   // "" section = no shadow possible
+        shadow.read(rd);
         XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
         XrrStrView descr       = rd.r_str();
         lua_pushlstring(L, task_id.ptr, task_id.len);
         lua_pushnumber(L, giver_id);
         lua_pushnumber(L, stage);
         lua_pushnumber(L, target_id);
-        lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-        lua_pushnumber(L, shadow_x);
-        lua_pushnumber(L, shadow_y);
-        lua_pushnumber(L, shadow_z);
-        lua_pushnumber(L, shadow_lvid);
-        lua_pushnumber(L, shadow_gvid);
+        xrr_lua_push_section_placement(L, shadow);
         lua_pushlstring(L, title.ptr, title.len);
         lua_pushlstring(L, descr.ptr, descr.len);
         xrr_lua_call_safe(L, "OnJoinTask", 12);
@@ -1091,18 +1064,16 @@ static void handle_join_stash_spots(lua_State* /*L*/, XrrReader& rd)
     {
         u32        host_id = rd.r_u32();
         XrrStrView spot    = rd.r_str();
-        XrrStrView section = rd.r_str();
-        float      x       = rd.r_f32();
-        float      y       = rd.r_f32();
-        float      z       = rd.r_f32();
-        u32        lvid    = rd.r_u32();
-        u16        gvid    = rd.r_u16();
+        XrrSectionPlacement place;
+        place.read(rd);
         xr_vector<XrrNewsPart> hint_parts;
         if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
         xrr_copy_strview(spot_buf, spot);
-        xrr_copy_strview(sec_buf,  section);
-        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint.c_str());
+        xrr_copy_strview(sec_buf,  place.section);
+        XrrPdaSync::recv_join_stash_spot(host_id, spot_buf, sec_buf,
+                                         place.pos.x, place.pos.y, place.pos.z,
+                                         place.lvid, place.gvid, hint.c_str());
     }
 }
 
@@ -1526,9 +1497,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         {
             u16     gvid = rd.r_u16();
             u32     lvid = rd.r_u32();
-            Fvector pos, angles;
-            pos.x    = rd.r_f32(); pos.y    = rd.r_f32(); pos.z    = rd.r_f32();
-            angles.x = rd.r_f32(); angles.y = rd.r_f32(); angles.z = rd.r_f32();
+            const Fvector pos    = rd.r_vec3();
+            const Fvector angles = rd.r_vec3();
             if (!rd.good()) return true;
             if (auto* mgr = XrrNetManager::get())
             {

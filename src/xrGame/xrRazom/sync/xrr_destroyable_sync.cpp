@@ -65,7 +65,7 @@ void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
 
     XrrWriter w;
     w.w_u16(object_id);
-    w.w_f32(hit_dir.x); w.w_f32(hit_dir.y); w.w_f32(hit_dir.z);
+    w.w_vec3(hit_dir);
     mgr->send_rpc_all(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
 }
 
@@ -91,8 +91,8 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     XrrWriter w;
     w.w_u16(object_id);
     w.w_u16(initiator_id);
-    w.w_f32(pos.x); w.w_f32(pos.y); w.w_f32(pos.z);
-    w.w_f32(normal.x); w.w_f32(normal.y); w.w_f32(normal.z);
+    w.w_vec3(pos);
+    w.w_vec3(normal);
     mgr->send_rpc_all(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
 }
 
@@ -137,9 +137,8 @@ void xrr_handle_peer_destroyable_hit(XrrReader& rd)
 
 void xrr_handle_destroyable_destroy(XrrReader& rd)
 {
-    const u16 object_id = rd.r_u16();
-    Fvector hit_dir;
-    hit_dir.x = rd.r_f32(); hit_dir.y = rd.r_f32(); hit_dir.z = rd.r_f32();
+    const u16     object_id = rd.r_u16();
+    const Fvector hit_dir   = rd.r_vec3();
 
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);
@@ -160,9 +159,8 @@ void xrr_handle_explosive_explode(XrrReader& rd)
 {
     const u16 object_id    = rd.r_u16();
     const u16 initiator_id = rd.r_u16();
-    Fvector pos, normal;
-    pos.x = rd.r_f32(); pos.y = rd.r_f32(); pos.z = rd.r_f32();
-    normal.x = rd.r_f32(); normal.y = rd.r_f32(); normal.z = rd.r_f32();
+    const Fvector pos    = rd.r_vec3();
+    const Fvector normal = rd.r_vec3();
 
     if (!g_pGameLevel) return;
     xrr_destroyed_add(object_id);

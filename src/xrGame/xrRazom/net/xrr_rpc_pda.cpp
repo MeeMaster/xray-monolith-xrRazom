@@ -19,6 +19,16 @@
 
 // ── PDA / task message handlers ──────────────────────────────────────────────
 
+void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
+{
+    lua_pushlstring(L, m.section.ptr, m.section.len);
+    lua_pushnumber(L, m.pos.x);
+    lua_pushnumber(L, m.pos.y);
+    lua_pushnumber(L, m.pos.z);
+    lua_pushnumber(L, m.lvid);
+    lua_pushnumber(L, m.gvid);
+}
+
 // Installs the host's actor-pstor entry for this task (see write_task_pstor_var
 // below). Must land before OnPlayerTask runs give_task, so the task's
 // name/description functors have their generated parameters on first render.
@@ -67,7 +77,7 @@ void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 
     w.w_u16(stage);
     w.w_u8(0);  // state=0 means "in progress / newly acquired"
     w.w_u32(anchor);  // peer-mirrorable anchor for host's current_target; 0 = no target
-    XrrJoinSync::write_task_shadow_meta(w, anchor);
+    XrrJoinSync::task_shadow_of(anchor).write(w);
     // The host's already-resolved text: without it, the peer re-runs title/descr
     // functors against its own machine-local state, which reads wrong or nil for
     // functors that depend on the giving machine (CGameTask::SetTitle_script gets
@@ -86,12 +96,8 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     u16        stage       = rd.r_u16();
     u8         state       = rd.r_u8();
     u32        target_id   = rd.r_u32();  // host's current_target; 0 = no target
-    XrrStrView shadow_sec  = rd.r_str();   // shadow-spawn metadata (see the sender above)
-    float      shadow_x    = rd.r_f32();
-    float      shadow_y    = rd.r_f32();
-    float      shadow_z    = rd.r_f32();
-    u32        shadow_lvid = rd.r_u32();
-    u16        shadow_gvid = rd.r_u16();
+    XrrSectionPlacement shadow;   // see the sender above
+    shadow.read(rd);
     XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
     XrrStrView descr       = rd.r_str();
 
@@ -100,15 +106,10 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     xrr_lua_push_u64_str(L, netid);   // steam64 → string (precision)
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, target_id); 
+    lua_pushnumber(L, target_id);
     lua_pushnumber(L, state);
     lua_pushnumber(L, stage);
-    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-    lua_pushnumber(L, shadow_x);
-    lua_pushnumber(L, shadow_y);
-    lua_pushnumber(L, shadow_z);
-    lua_pushnumber(L, shadow_lvid);
-    lua_pushnumber(L, shadow_gvid);
+    xrr_lua_push_section_placement(L, shadow);
     lua_pushlstring(L, title.ptr, title.len);
     lua_pushlstring(L, descr.ptr, descr.len);
     xrr_lua_call_safe(L, "OnPlayerTask", 14);
@@ -131,7 +132,7 @@ void xrr_pda_send_task_enemy_spot(XrrNetManager* mgr, pcstr task_id, bool show,
     {
         const u32 anchor = XrrJoinSync::resolve_task_marker_anchor(squad_srv_id);
         w.w_u32(anchor);
-        XrrJoinSync::write_task_shadow_meta(w, anchor);
+        XrrJoinSync::task_shadow_of(anchor).write(w);
     }
     mgr->send_rpc_all(XrrMsgType::TASK_ENEMY_SPOT, w.buf);
 }
@@ -149,23 +150,14 @@ static void handle_task_enemy_spot(lua_State* L, XrrReader& rd)
         return;
     }
 
-    u32        anchor_id   = rd.r_u32();
-    XrrStrView shadow_sec  = rd.r_str();
-    float      shadow_x    = rd.r_f32();
-    float      shadow_y    = rd.r_f32();
-    float      shadow_z    = rd.r_f32();
-    u32        shadow_lvid = rd.r_u32();
-    u16        shadow_gvid = rd.r_u16();
+    u32 anchor_id = rd.r_u32();
+    XrrSectionPlacement shadow;
+    shadow.read(rd);
 
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushboolean(L, 1);
     lua_pushnumber(L, anchor_id);
-    lua_pushlstring(L, shadow_sec.ptr, shadow_sec.len);
-    lua_pushnumber(L, shadow_x);
-    lua_pushnumber(L, shadow_y);
-    lua_pushnumber(L, shadow_z);
-    lua_pushnumber(L, shadow_lvid);
-    lua_pushnumber(L, shadow_gvid);
+    xrr_lua_push_section_placement(L, shadow);
     xrr_lua_call_safe(L, "OnTaskEnemySpot", 9);
 }
 
@@ -282,22 +274,21 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
     {
         u32        srv_id  = rd.r_u32();
         XrrStrView spot    = rd.r_str();
-        XrrStrView section = rd.r_str();
-        float      x       = rd.r_f32();
-        float      y       = rd.r_f32();
-        float      z       = rd.r_f32();
-        u32        lvid    = rd.r_u32();
-        u16        gvid    = rd.r_u16();
+        XrrSectionPlacement place;
+        place.read(rd);
         xr_vector<XrrNewsPart> hint_parts;
         if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
         // Rebuild in this machine's locale; unmatched parts carry host text.
         const xr_string hint = XrrNewsI18n::rebuild(hint_parts);
         Msg("[xrRazom][PDA] MAP_SPOT_DELTA STASH_ADD srv=%u spot=%.*s section=%.*s hint=%s",
-            srv_id, (int)spot.len, spot.ptr, (int)section.len, section.ptr, hint.c_str());
+            srv_id, (int)spot.len, spot.ptr,
+            (int)place.section.len, place.section.ptr, hint.c_str());
         char spot_buf[128], sec_buf[128];
         xrr_copy_strview(spot_buf, spot);
-        xrr_copy_strview(sec_buf,  section);
-        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf, x, y, z, lvid, gvid, hint.c_str());
+        xrr_copy_strview(sec_buf,  place.section);
+        XrrPdaSync::recv_delta_stash_add(srv_id, spot_buf, sec_buf,
+                                         place.pos.x, place.pos.y, place.pos.z,
+                                         place.lvid, place.gvid, hint.c_str());
         break;
     }
     case MAP_SPOT_STASH_REMOVE:
@@ -325,24 +316,15 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
 // through the host wrapper and rebroadcasts STASH_ADD to all peers.
 static void handle_peer_stash_deploy(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
 {
-    XrrStrView section      = rd.r_str();
-    float      x            = rd.r_f32();
-    float      y            = rd.r_f32();
-    float      z            = rd.r_f32();
-    u32        lvid         = rd.r_u32();
-    u16        gvid         = rd.r_u16();
+    XrrSectionPlacement place;
+    place.read(rd);
     XrrStrView hint         = rd.r_str();
     XrrStrView spot_type    = rd.r_str();
     XrrStrView item_section = rd.r_str();
     Msg("[xrRazom][PDA] PEER_STASH_DEPLOY recv: section=%.*s spot=%.*s item=%.*s pos=(%.1f,%.1f,%.1f)",
-        (int)section.len, section.ptr, (int)spot_type.len, spot_type.ptr,
-        (int)item_section.len, item_section.ptr, x, y, z);
-    lua_pushlstring(L, section.ptr, section.len);
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
-    lua_pushnumber(L, lvid);
-    lua_pushnumber(L, gvid);
+        (int)place.section.len, place.section.ptr, (int)spot_type.len, spot_type.ptr,
+        (int)item_section.len, item_section.ptr, place.pos.x, place.pos.y, place.pos.z);
+    xrr_lua_push_section_placement(L, place);
     lua_pushlstring(L, hint.ptr, hint.len);
     lua_pushlstring(L, spot_type.ptr, spot_type.len);
     lua_pushlstring(L, item_section.ptr, item_section.len);
@@ -489,17 +471,6 @@ void xrr_pda_send_stat_increment(XrrNetManager* mgr, u64 target_netid, pcstr key
         mgr->send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
     else
         mgr->send_rpc_to(target_netid, XrrMsgType::STAT_INCREMENT, w.buf);
-}
-
-void xrr_pda_send_stat_increment_all(XrrNetManager* mgr, pcstr key, u8 count,
-                                     s16 rank_delta, s16 rep_delta)
-{
-    XrrWriter w;
-    w.w_str(key);
-    w.w_u8(count);
-    w.w_i16(rank_delta);
-    w.w_i16(rep_delta);
-    mgr->send_rpc_all(XrrMsgType::STAT_INCREMENT, w.buf);
 }
 
 static void handle_stat_increment(lua_State* L, XrrReader& rd)
