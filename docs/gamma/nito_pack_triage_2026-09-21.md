@@ -337,6 +337,36 @@ have; (b) `xrr_patch_aysd.script` holding only the dialog wrap and the
 `xrr_use_intent` verb, with `host_advance` ending at `tsk.stage = current + 1`.
 285 → ~90 lines.
 
+**Imported 2026-09-22**, both halves, 285 → 88 lines plus two table rows.
+In-game result: **the money half works, the stage bridge is correct but
+currently unreachable** — and what blocks it is ours, not the mod's.
+
+- Money: verified. `peer-suppress 43/45` at boot, and a peer's cancel paid
+  `money=1742 items=[freedom_patch]` through the normal quest-reward channel.
+- Stage: the host side behaved exactly as designed — `[xrRazom][aysd] stage
+  0 -> 1`, `broadcast_task … stage=1`, peer `OnPlayerTask … stage=1` 11 ms
+  later, and a second request correctly refused as *"npc 19856 is not the
+  stage-1 receiver"*. The peer's stage tracked the host all session (1,1,2,3,4).
+- What fails is the mod's **dialog precondition**, which needs a story id the
+  peer no longer has. See the new Follow-up on mirror story identity: a mirror
+  respawn logs *"Story Objects | Multiple objects trying to use same story_id"*
+  and `story_objects.register` then returns without binding, so
+  `get_object_story_id(mirror)` is nil for the rest of the session. Three
+  refusals in one session, each matching a transition to `sid: nil`.
+
+Two corrections to the reasoning above, both found by testing:
+
+- The claim that `check_task`'s stage diff carries an out-of-band advance is
+  **half wrong**. `prev_stage` is sampled at the top of the tick, so a write
+  made between ticks is already in it — the log shows `stage 1->1`. The
+  broadcast fires anyway because the **target** changes (the mod's task_target
+  functor reads the new parity), and `check_task` diffs target as well as
+  stage. It works, but for a reason worth writing down: a stage advance whose
+  target does not move would not broadcast.
+- Nito's `broadcast_host_task` was therefore not simply redundant — it was
+  belt-and-braces against exactly that case. Cut here on purpose, with the
+  target-diff dependency recorded instead.
+
 ### 4.3 Ammo Converter v0.1.0
 
 The "stale full-file implementation" is **GAMMA mod 205 itself** — the only

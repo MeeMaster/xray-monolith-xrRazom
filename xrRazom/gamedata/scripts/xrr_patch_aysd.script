@@ -1,0 +1,117 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Module: Ashot and Yar's Special Delivery (451- FreeStalkerLhan) — the quest
+  stage is advanced by the host, whoever is doing the talking.
+
+  The mod advances tsk.stage from inside a dialog TEXT getter: dialogs.xml wires
+  dm_ashot_and_yar_dialog through dialog_manager's SetScriptText, so the bump is
+  a side effect of rendering the NPC's reply and lands on whichever machine owns
+  the talk UI. Host→peer already worked (xrr_patch_quests' check_task diff sees
+  stage move and broadcasts); a peer's bump reached nobody.
+
+  The bump cannot be prevented — it is inseparable from the return value the
+  engine wants — so the peer lets it happen, puts it back, and asks the host.
+  The reply text does not depend on the stage, so nothing is lost by undoing it.
+
+  Host-side there is nothing to broadcast by hand: check_task recomputes the
+  target through the mod's own task_target functor and sends stage + target +
+  title + descr on its next tick, and the peer's OnPlayerTask fires the
+  "updated" news pop when the stage it receives differs.
+
+  The money half needs no code here: reward_exact_money is one SUPPRESS_ON_PEER
+  row plus one REWARD_CAPTURE row in xrr_patch_quest_story_effects.
+
+  ⚠ Verified working host-side, but a peer cannot currently reach it: the mod's
+  dialog precondition (is_message_receiver) identifies the NPC by story id, and
+  a mirror loses its story id the first time it respawns while the peer still
+  holds that id's old binding — story_objects.register refuses the second claim
+  and returns without binding, so get_object_story_id() is nil from then on.
+  That is a general mirror-identity gap, not this mod's; when it is closed this
+  file needs no change.
+
+  Diagnosis by Nito (GAMMA compatibility pack).
+  Entry point: on_game_start() (self-applied). No-ops when the mod is absent.
+]]
+
+local TASK_ID = "jup_b19_freedom_yar_task_1"
+local ASHOT   = "jup_a6_freedom_trader_ashot"
+local YAR     = "jup_b19_freedom_yar"
+local VERB    = "aysd:advance"
+
+local _applied = false
+
+local function task_entry()
+    local tm = task_manager.get_task_manager()
+    return tm and tm.task_info and tm.task_info[TASK_ID]
+end
+
+-- The mod's own parity rule (is_message_receiver): Ashot answers even stages,
+-- Yar odd ones. Re-checked host-side so a peer cannot advance out of turn.
+local function receiver_ok(sid, stage)
+    local parity = math.fmod(stage, 2)
+    return (sid == ASHOT and parity == 0) or (sid == YAR and parity == 1)
+end
+
+-- Registered on every machine; xrr_use_intent.dispatch only runs it on the host.
+local function host_advance(npc_id, _, args)
+    local expected = tonumber(args)
+    local tsk      = task_entry()
+    local current  = tsk and tonumber(tsk.stage)
+    if not (expected and current) then return end
+
+    -- Doubles as the replay guard: every request made from one peer snapshot
+    -- carries the same expected stage, so only the first one matches.
+    if current ~= expected then
+        printf("[xrRazom][aysd] advance dropped: stage moved to %s, request wanted %s",
+               tostring(current), tostring(expected))
+        return
+    end
+    if not receiver_ok(get_object_story_id(npc_id), current) then
+        printf("[xrRazom][aysd] advance dropped: npc %s is not the stage-%s receiver",
+               tostring(npc_id), tostring(current))
+        return
+    end
+
+    tsk.stage = current + 1
+    printf("[xrRazom][aysd] stage %s -> %s", tostring(current), tostring(tsk.stage))
+end
+
+function on_game_start()
+    if _applied then return end
+    local orig = dialogs_jupiter and dialogs_jupiter.dm_ashot_and_yar_generate_dialog
+    if type(orig) ~= "function" then return end   -- mod absent
+    _applied = true
+
+    xrr_use_intent.register(VERB, host_advance)
+
+    dialogs_jupiter.dm_ashot_and_yar_generate_dialog = function(a, b)
+        if not XrrIsClient() then return orig(a, b) end
+
+        local tsk    = task_entry()
+        local before = tsk and tonumber(tsk.stage)
+        local npc    = dialogs.who_is_npc(a, b)
+        local npc_id = npc and npc:id()
+
+        local reply = orig(a, b)
+
+        -- Only undo the one bump this call made. Anything else means the mod
+        -- changed shape, and guessing at it would corrupt the stage.
+        if not (before and tsk) or tonumber(tsk.stage) ~= before + 1 then return reply end
+        tsk.stage = before
+
+        -- The talk was opened under an NPC lock, and that lock holds the NPC's
+        -- host id for the whole conversation (it is cleared on release, never
+        -- on grant). Without it there is no id the host would accept.
+        local lock_id = tonumber(xrr_pending_npc_lock_host_id()) or 0
+        if lock_id <= 0 or lock_id ~= npc_id then
+            printf("[xrRazom][aysd] advance not sent: talking to %s under lock %s",
+                   tostring(npc_id), tostring(lock_id))
+            return reply
+        end
+
+        xrr_use_intent.request{ verb = VERB, obj_id = lock_id, state = 1,
+                                args = tostring(before) }
+        return reply
+    end
+end
