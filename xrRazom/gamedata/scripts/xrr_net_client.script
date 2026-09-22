@@ -551,6 +551,15 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
         return nil
     end
     XrrAlife():PinShadow(se.id)
+    -- A shadow is built from the TARGET's real section, so it inherits that
+    -- section's story_id and on_register claims it — at the shadow's own id.
+    -- story_objects.register refuses a second claim outright, so the mirror of
+    -- the actual NPC then never binds, and get_object_story_id() on it is nil
+    -- for the rest of the session: dialog preconditions, the taskboard's
+    -- by-sid entries and task functors all quietly stop matching. Drop the
+    -- claim the moment we make it. No-op when the mirror got there first (the
+    -- id is numeric; the fallback map is keyed by story-id strings).
+    story_objects.unregister(se.id)
     _G.xrr_shadow_dedup[host_id] = se.id
     log("[xrRazom][shadow] created section=" .. tostring(section)
         .. " id=" .. tostring(se.id) .. " host_id=" .. tostring(host_id)
