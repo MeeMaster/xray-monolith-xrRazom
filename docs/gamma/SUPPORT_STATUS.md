@@ -22,9 +22,9 @@ The **In-game** column is written for someone who does not know GAMMA: what the 
 | --- | --- | --- |
 | SUPPORTED | 385 | 409 |
 | LIKELY SUPPORTED | 63 | 63 |
-| NEEDS VERIFICATION | 95 | 95 |
-| PARTIAL | 6 | 6 |
-| UNSUPPORTED | 4 | 4 |
+| NEEDS VERIFICATION | 94 | 94 |
+| PARTIAL | 8 | 8 |
+| UNSUPPORTED | 3 | 3 |
 | **Total** | 553 | 577 |
 
 (Three table rows each cover 9 near-identical asset-only weapon-reanimation mods -- 553 rows = 577 mods.)
@@ -33,12 +33,22 @@ The **In-game** column is written for someone who does not know GAMMA: what the 
 
 These came out of source checks during the pass and matter beyond any single row:
 
-1. **Create-side gap in the host-ownership gate (candidate general gap).** The B4 guard gates peer-side Lua
-   `release`/`destroy`, but there is no equivalent gate on `alife():create` / `alife_create_item` fired from
-   peer-side event contexts. Confirmed instances: dialog reward spawns (`dialogs_mlr.script`, G.A.M.M.A. Lottery
-   Rebalance), companion cloning on a peer dialog (G_FLAT's Recruitable Companions), per-player psy phantom spawns
-   (56- Phantoms), recurring cosmetic drops (453- Items Model Drop After Usage). One create-side gate (or
-   route-to-host) would settle this whole class; several NEEDS VERIFICATION rows collapse if it lands.
+1. **The host-ownership class is two-thirds closed; the *mutate* third is the open one.** Corrected 2026-09-22 —
+   this row previously claimed the create side was ungated, which has been wrong since `d69010e45` (2026-07-12).
+   - **Release / destroy** — closed (B4): `xrr_core.script`, `alife_simulator_script.cpp` (`xrr_gated_release`),
+     `script_game_object3.cpp` (`destroy_object`).
+   - **Create into a host-owned parent** — closed: `alife_simulator_script.cpp`'s `xrr_gated_create`,
+     `xrr_gated_spawn_item` and the `_spawn_item2/3` / `_spawn_ammo` / `_register` family, all gated unless
+     `id_parent == 0` (the peer's own inventory), armed for the peer session by
+     `xrr_patch_client.script`'s `XrrNet():SetClientCreateGate(true)`.
+   - **Mutate a host-owned item in place** — **open.** `set_condition` on a container item is voiced to the host
+     (`net/xrr_item_intent_send.cpp`), but `ammo_set_count`, `force_unload_magazine` and direct
+     `se_load_var(id, nil, "parts")` writes are not: the peer edits a host-authoritative value that the host's
+     next state push silently overwrites, after the peer has already paid the cost (spent kit, consumed rounds).
+
+   Consequence for the rows that cited the old claim: a peer-side mint is already **refused safely** — what such
+   a mod loses is its *effect*, not the world's integrity. A blocking gate can never make one work; only a
+   route-to-host seam (`xrr_use_intent`) can. Rows re-verdicted on this basis are flagged in their Notes.
 2. **Corpse-loot generation chain unconfirmed as a class.** Mods wrapping `death_manager` loot generation
    (417- New Extensible RF Sources, Momopate's Loot Stabilizer, 148- Outfit Drop Chance) hinge on one question:
    is corpse-loot generation host-only, with container sync reconciling the peer? One test covers all of them:
@@ -63,8 +73,16 @@ These came out of source checks during the pass and matter beyond any single row
    on it inherit that caveat.
 10. **Companion orders have no named sync module** — companion-AI rows (450- Useful Idiots, SaloEater's Voiced
     Actor patch) assume orders given by a peer reach the host's real NPC; verify or record as a gap.
+11. **Mirror NPCs carry no squad identity (structural gap, recorded 2026-09-22).** `xrr_mirror_spawn.cpp` spawns
+    a mirror with no `group_id` — the field is assigned nowhere under `mirror/`, `PendingMirrorSpawn` has no
+    squad member, and `xrr_squad_sync` gives the peer a POD `PeerSquad` record plus an inert beacon CSE, never a
+    `CSE_ALifeOnlineOfflineGroup` under the host's squad id. So `get_object_squad(mirror)` is **nil on a peer**,
+    and any mod that asks a mirror about its squad silently takes its nil branch. This cuts both ways: it is why
+    G_FLAT's recruit dialog is never offered on a peer (its precondition runs `utils_obj.get_squad_count`), and
+    also why `tasks_guide.script`'s `ins_mass_onl` already skips mirrors without help. Read any verdict that
+    turns on squad membership through this.
 
-## UNSUPPORTED (4)
+## UNSUPPORTED (3)
 
 Keep these disabled in the synced profile (or expect the described breakage).
 
@@ -73,14 +91,15 @@ Keep these disabled in the synced profile (or expect the described breakage).
 | 338- Soulslike Gamemode - Jabbers | Overhauls death: you drop your gear where you died and must retrieve it under the mod's own death/respawn rules. This directly conflicts with co-op's shared world state and must stay disabled when playing together. | Baseline confirms still fundamentally unsupported: soulslike.script's per-client actor_on_before_death interception + soulslike_scenarios.script mass alife_create form a second, client-local authority over death/respawn that fights host authority. Must remain disabled in the synced profile. |
 | Darkasleif's Cars Fixes | Fixes cars so they persist correctly across level changes instead of being lost. Vehicles have no co-op support at all — a peer's car and its persisted state are never shared with the host or other peers. | Baseline explicitly lists this as a known open gap: 'Vehicles are entirely outside the sync domains — no vehicle state replication exists.' |
 | G.A.M.M.A. Books Pass Time | Reading certain books advances in-game time, similar to sleeping. | Verified in xrr_patch_weather.script: only the sleep dialog's dream_callback path is intercepted (host owns the clock via OnTimeChanged); there is no general hook on level.change_game_time. This mod's Wait.script calls it directly on item use, so a peer reading a book advances only that peer's local clock without informing the host - real time-desync gap, not covered by any shipped mechanism. |
-| 56- Phantoms at low psy health - xcvb | Spawns hallucinatory 'phantom' mutants when your psy/sanity stat gets low, as a horror effect. You'd notice fake monsters appearing and attacking you when your psy health drops. | Spawns a real, fully-simulated alife mutant CLIENT-LOCALLY, triggered by the peer's own psy stat — not host-owned (B4's release/destroy gate doesn't cover creates) and not a static world fixture (world seed doesn't apply). The peer would mint its own alife id and run full independent monster AI/combat — exactly the split-brain simulation the co-op architecture is built to avoid. No shipped mechanism covers dynamic per-player creature spawns. |
 
-## PARTIAL (6)
+## PARTIAL (8)
 
 Usable, but a named piece is a known gap.
 
 | Mod | In-game | Notes |
 | --- | --- | --- |
+| G_FLAT's Individualy Recruitable Companions | Lets you recruit individual squad members as companions through dialog. On a peer the extra dialog option never appears at all; the host's recruiting is unaffected. | Re-verdicted 2026-09-22, moved from NEEDS VERIFICATION — the old rationale rested on the stale create-gate claim (Follow-up #1) and named an in-game test that cannot be run. Both injected dialogs carry `<precondition>individually_recruitable_companions.not_a_one_man_squad</precondition>`, which reads `utils_obj.get_squad_count(npc)` → `get_object_squad(npc)`. That is nil on a mirror (Follow-up #11), so the count is 1, the precondition is false and the option is never offered. Even if reached, `stalker_cloning_utility`'s clone is refused by the create gate. Restoring the feature means a host verb over the `xrr_use_intent` seam plus mirror squad identity — not a gate. |
+| 56- Phantoms at low psy health - xcvb | Spawns hallucinatory 'phantom' mutants when your psy/sanity stat gets low, as a horror effect. On the host it works as designed; a peer whose psy health drops simply gets no phantoms. | Re-verdicted 2026-09-22, promoted from UNSUPPORTED — the old rationale ("B4's release/destroy gate doesn't cover creates") was wrong, see Follow-up #1. `xcv_phantoms.script:64` spawns the squad through `alife_create` → `alife():create(sec,pos,lvid,gvid)`, which binds to the unconditionally-gated 4-arg `xrr_gated_spawn_item`. On a peer it returns nil and the mod's own `if not phantom_sq then return end` takes the early exit — no local mint, no split-brain, nothing to keep disabled. What is lost is the mod's effect for the peer, which only a route-to-host seam could restore. |
 | 11- Preblowout Murder - Ethylia | Warns you an emission is coming: crows call from further and further away over the last minute before it hits. On a peer you get no warning — or one volley at a random time hours off, announcing a blowout that never comes, while the real one arrives silent. | Re-verdicted 2026-08-25, demoted from LIKELY SUPPORTED. The mod is a pure reader of the *countdown* (`_delta` + `last_surge_time`); xrRazom replicates only the emission's start/end edges and `inited_time`, so the peer runs a private randomized schedule. General gap, not a mod patch — the same two fields also drive the PDA emission forecast and psi-storm deconfliction. Diagnosis + design: [xrr_peer_emission_schedule_mirror](../plans/xrr_peer_emission_schedule_mirror.md). |
 | SixSloth's & Veerserif's Hideout Furnitures 2.2.1 GAMMA patch | Adds placeable hideout furniture, including workbenches and artifact harvester devices. Placing furniture as a peer now shows up correctly for the host. However, if you use the harvester furniture as a peer, the artifacts it produces currently go to the HOST player's inventory instead of yours — a known open bug. | Furniture placement (alife():create via ui_furniture_workshop.script) is a direct match to the shipped use-intent seam exemplar 'Hideout Furniture placement (hf:place)', mechanism #4 — SUPPORTED for that part. But this furniture pack likely includes harvester-type devices, and the baseline names a known open bug: peer-initiated harvester pickup hands artifacts to the host player. |
 | G.A.M.M.A. Vehicles in Darkscape | Adds drivable vehicles scattered around the world for the player to find. | Vehicle spawning itself likely lands via the world-seed mechanism (host-authoritative create, peer-side duplicate suppressed), but vehicles are explicitly outside any xrRazom sync domain - no vehicle state (position, driving) replication exists. Known gap: a peer could see a parked vehicle but nothing about actually driving together would sync. |
@@ -88,7 +107,7 @@ Usable, but a named piece is a known gap.
 | 453- Items Model Drop After Usage - Kute | When you finish using certain consumables/tools, a small item model (e.g. an empty wrapper or case) visibly drops on the ground instead of just vanishing. Purely visual — you'll see it drop for you; the other player may not see the same drop appear on their screen. | Recurring per-use alife():create + CreateTimeEvent, not a one-time world-seed fixture, so it isn't covered by the world-seed mechanism (which targets init-time story spawns) nor by B4 (which only gates release/destroy). No shipped mechanism addresses repeated cosmetic per-client spawns; remains a minor, non-blocking visual desync. |
 | 245- Hideout Furniture - Aoldri | Lets you place craftable furniture (tables, shelves, storage, decorations) in your hideout. Peers should see furniture either player places and be able to use shared storage pieces. | Placement + most interactions covered by the WORLD_USE_INTENT seam (hf:place) and dedicated xrr_patch_hideout_furniture/_hf_expansion/_hf_gadgets. KNOWN OPEN GAP: a peer-initiated artifact-harvester pickup hands the artifacts to the HOST player instead of the peer. |
 
-## NEEDS VERIFICATION (95)
+## NEEDS VERIFICATION (94)
 
 Expected to work, but each row names the one in-game check that would settle it.
 
@@ -107,7 +126,6 @@ Expected to work, but each row names the one in-game check that would settle it.
 | Serious Workshop optimization | Reworks the crafting/repair workshop UI for performance. Test: as a peer, craft and repair items at a workbench and confirm results match the host. | Full ui_workshop.script replacement that re-patches Craft/Repair, the same targets xrr_patch_workshop wraps. Per the judgment rule, chain-order questions on ui_workshop functions are explicitly not resolved by the baseline. |
 | Momopate's Loot Stabilizer | Stabilizes/reseeds corpse loot so it doesn't feel random on reload. Test: as a peer, kill an NPC and confirm the loot on the corpse matches what the host sees, with no duplicate or divergent regeneration. | Wraps death_manager.create_release_item/create_item/try_spawn_ammo/spawn_cosmetics/set_weapon_drop_condition — the same Tier-2 corpse-loot-generation chain as 417-RF Sources above. Not an explicitly named-covered exemplar; container sync likely reconciles final loot state but that chain isn't directly confirmed. |
 | ilrathCXV's Meat Spoiling Timer | Makes raw meat spoil over time if not cooked/eaten. Test: as a peer, pick up meat, let it start spoiling, then drop it in a stash shared with the host and confirm both machines agree on how spoiled it is (not two independently-running timers). | Per-item spoilage state via save_state/actor_on_item_take/use is not covered by any named mechanism; the shipped per-item parts ownership (PR #23, mechanism #8) covers disassembly/parts state, not arbitrary custom item timers like this one. |
-| G_FLAT's Individualy Recruitable Companions | Lets you recruit individual squad members as companions through dialog. Test: as a peer, recruit a companion via this mod's dialog option and confirm the resulting companion NPC is created once (by the host) and is visible/consistent for both players, not spawned twice. | stalker_cloning_utility.script's alife NPC cloning on become_actor_companion is a create (not release/destroy), so it isn't covered by the B4 host-ownership gate as documented, nor is it a named world-seed or use-intent exemplar. Genuinely open. |
 | G_FLAT's and Grok's Hunting Kit Rework | Reworks loot gained from harvesting/hunting mutants. Test: as a peer, harvest loot from a mutant using this mod's use-prompt and confirm the loot generated matches the host, with no local-only duplicate loot. | ui_mutant_loot.script overrides monster_on_actor_use_callback/monster_on_loot_init/alife_create_item — related to but distinct from the shipped mutant-looting fix (mechanism #8, commit f65220edd, which covers ground-pickup npc_on_item_take firing). This mod's concern is loot GENERATION on a peer-used mirror monster, which is not the same code path as that fix. |
 | G.A.M.M.A. ZCP 1.4 Balanced Spawns | Overhauls how enemy squads spawn and are balanced across the map, and touches the faction-select and PDA/war screens. | 'Peer runs none of the host's world simulation' (e945c7d69) should stop peer-side duplicate squad spawns from sim_board/smart_terrain, but this mod also fully replaces ui_mm_faction_select.script and pda.script, touching the same faction/warfare display surface flagged PARTIAL for the Warfare mod (state replication is absent there). Test: run a host+peer session with ZCP enabled, confirm no duplicate squads spawn on the peer and faction-select/PDA state matches the host. |
 | G.A.M.M.A. Rostok Mutant Arena Remover | Disables the mutant-fight minigame in the Rostok bar's basement arena. | Confirmed (grep) it re-patches the exact ph_door.try_to_open_door/try_to_close_door functions xrr_patch_activatables also wraps - a chain-order question the judgment rules say is NOT resolved by the baseline. Bar arena co-op itself is user-verified working, but this remover's wrap order with ours is untested. Test: with the Remover enabled, host+join and confirm the arena door doesn't double-fire or crash and stays disabled for both players. |
@@ -211,7 +229,7 @@ A shipped general mechanism covers the flagged behaviour class; no mod-specific 
 | G.A.M.M.A. Starter items are not broken | Fixes starting equipment so a new character doesn't spawn with broken/incomplete gear. | Full-module-replacement rule: itms_manager.script's new_game_equippment is confirmed present and our patch targets it. One-time per-actor event at new-game, low risk. |
 | G.A.M.M.A. Economy | Overhauls loot drops, trader prices, and starting loadouts for a harder economy. | Full-module-replacement rule (death_manager's decide_items_to_keep confirmed present) plus per-item parts ownership sync (PR #23) covers the loadout/drop domain generally; death/achievement callbacks on mirrors are cosmetic-class; the ~10 trader-inject scripts fall under the already-covered trade domain. |
 | 468- Inventory Antifreeze - Demonized | A performance mod that speeds up inventory/container screens when they have lots of items. You'd notice it as smoother scrolling in your backpack or a stash, working the same in co-op as solo. | utils_ui full-module rewrite falls under the baseline's blanket rule for full-module replacements (utils_ui named explicitly) — old inventory already confirmed our targets untouched, so runtime patch lands cleanly on the GAMMA copy. |
-| 451- Ashot and Yar Special Delivery Quest | Adds a new delivery questline with its own dialog and a cash reward at the end. As a peer, accept and complete the quest and confirm the task text is correct and the money reward actually reaches your inventory. | New task_functor.* rides the general xrr_patch_task_guards replication (#6). dialogs.relocate_money is generically wrapped in xrr_patch_common.script:150 and broadcast on the quest-reward channel, so this mod's money payout should ride that existing hook rather than needing dedicated support — untested for this specific quest, hence LIKELY_SUPPORTED not SUPPORTED. |
+| 451- Ashot and Yar Special Delivery Quest | Adds a new delivery questline with its own dialog and a cash reward at the end. As a peer, accept and complete the quest and confirm the task text is correct and the money reward actually reaches your inventory. | Corrected 2026-09-22: the claim that `dialogs.relocate_money` is generically wrapped was **wrong**. `xrr_patch_common.script` wraps `news_manager.relocate_money` (news suppression only); the one money capture, `dialogs.relocate_money_to_actor`, is armed exclusively inside the Bar-arena reward functions. `aysd.script`'s `xr_effects.reward_exact_money` calls `dialogs.relocate_money`, which is wrapped nowhere, and the functor is in neither `SUPPRESS_ON_PEER` nor `REWARD_CAPTURE` — so a peer's cash reward is paid locally and never reaches the host. Separately, `aysd.script:62` advances `tsk.stage` inside a `<text>` functor, so only the machine owning the talk UI moves the quest. The item half *is* covered (`reward_random_item` is in both tables). New task_functor.* rides the general xrr_patch_task_guards replication (#6). Fix is two rows plus a small `xrr_patch_aysd` — no double-pay hazard, since nothing captures this call today. |
 | 399- Tosox Mini Mods Repo - Tosox | A grab-bag of small fixes: companions no longer blow their disguise, and a fix for a delivery-task marker bug. You'd notice companions staying disguised properly and delivery quest markers pointing to the right place, in co-op same as solo. | Old inventory's own assessment already found the disguise patch touches a different function (chain likely OK) and the DRX task-marker fix is DRX-adjacent; baseline confirms DRX surface unchanged and intact (#6). No new risk identified. |
 | 349- Hideout Furniture Expansion - Maid & HarukaSai | Adds a meat-spoiling mechanic and stove-based food storage/furniture to hideouts. Store food in the stove furniture as a peer and check it appears correctly for the host too. | Stove integrated storage is one of the shipped use-intent-seam exemplars ('stove + artifact-harvester integrated storages'). meat_spoiling's item creation into containers rides the same owner-authoritative container sync. rax_icon_layers already confirmed chain-safe by the old inventory. Untested for this specific mod, hence LIKELY_SUPPORTED not SUPPORTED. |
 | 332- QoL Patch to RF Receiver Hidden Packages - Cookbook | A quality-of-life tweak to the RF Receiver hidden-package quest line (finding radio-tagged stashes). As a peer, locate an RF-tagged package/stash and confirm it disappears for the host too once found. | item_radio.add_target / item_radio.add_stash are generically wrapped in xrr_patch_radio.script to broadcast RF_BIND deltas host-authoritatively — this mod's package/target registration should ride that existing hook as long as it calls the standard item_radio API rather than writing RF_targets/RF_stashes directly (unverified). Squad spawns and relation-timer changes fall under B4/world-seed and relations sync (#7) respectively. |
