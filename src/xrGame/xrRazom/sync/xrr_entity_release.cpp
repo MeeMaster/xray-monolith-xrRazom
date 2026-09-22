@@ -116,6 +116,29 @@ bool xrr_is_host_owned_entity(u16 id)
     return host_owns(xrr_server_entity(id));
 }
 
+// The mutate side of the same rule. A box the host owns has its count streamed
+// back on the next state push, so a peer's write is undone — but the aggregation
+// that made it also releases the boxes it merged, and those releases ARE refused
+// above. Half-applied is the worst of the three outcomes: the peer sees rounds
+// that exist nowhere else until the push lands.
+//
+// ⚠ A leaf gate only. Where a caller pairs the write with a create into the
+// peer's own inventory (utils_item.transfer_amount does, though nothing in the
+// live script set calls it), refusing here leaves the create — the peer gains
+// what the host keeps. That shape needs the whole transfer routed to the host,
+// not this.
+bool xrr_script_ammo_write_refused(u16 id)
+{
+    if (!xrr_is_host_owned_entity(id)) return false;
+    static u32 s_last_ms = 0;
+    if (Device.dwTimeGlobal - s_last_ms >= 1000)
+    {
+        s_last_ms = Device.dwTimeGlobal;
+        Msg("[xrRazom] script ammo write on %u refused: its count is streamed from the owner", id);
+    }
+    return true;
+}
+
 bool xrr_peer_release_blocked_se(CSE_Abstract* se, const char* what)
 {
     if (!xrr_is_peer_session()) return false;

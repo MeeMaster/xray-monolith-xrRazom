@@ -1040,6 +1040,13 @@ bool xrr_peer_release_blocked(u16 id, const char* what);
 // any release verb runs). Lua name: xrr_is_host_owned(id).
 bool xrr_is_host_owned_entity(u16 id);
 
+// xrr_is_host_owned_entity as the script ammo setter asks it
+// (CScriptGameObject::AmmoSetCount): same answer, plus a rate-limited log line —
+// a refused write is otherwise indistinguishable from a mod that never ran.
+// The release side of the same rule is already gated; this closes the mutate
+// side for the one field a mod can rewrite in place on someone else's box.
+bool xrr_script_ammo_write_refused(u16 id);
+
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device
 // timer only — see the comment at the definition for why g_pGameLevel must

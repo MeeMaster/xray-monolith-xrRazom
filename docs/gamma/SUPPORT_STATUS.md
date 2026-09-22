@@ -41,10 +41,17 @@ These came out of source checks during the pass and matter beyond any single row
      `xrr_gated_spawn_item` and the `_spawn_item2/3` / `_spawn_ammo` / `_register` family, all gated unless
      `id_parent == 0` (the peer's own inventory), armed for the peer session by
      `xrr_patch_client.script`'s `XrrNet():SetClientCreateGate(true)`.
-   - **Mutate a host-owned item in place** — **open.** `set_condition` on a container item is voiced to the host
-     (`net/xrr_item_intent_send.cpp`), but `ammo_set_count`, `force_unload_magazine` and direct
-     `se_load_var(id, nil, "parts")` writes are not: the peer edits a host-authoritative value that the host's
-     next state push silently overwrites, after the peer has already paid the cost (spent kit, consumed rounds).
+   - **Mutate a host-owned item in place** — **partly closed.** `set_condition` on a container item is *voiced*
+     to the host (`net/xrr_item_intent_send.cpp`). `ammo_set_count` is now *refused* on a peer for a host-owned
+     item (`xrr_script_ammo_write_refused`, 2026-09-22) — not routed, but failing safe beats the half-applied
+     state it replaced, since the paired `alife_release_id` was already refused. Still open:
+     `force_unload_magazine` and direct `se_load_var(id, nil, "parts")` writes, where the peer edits a
+     host-authoritative value the host's next push silently overwrites, after already paying the cost.
+
+     ⚠ A leaf gate is not always enough. Where a caller pairs the mutation with a create into the peer's own
+     inventory — `utils_item.transfer_amount` is the shape, though nothing in the live script set calls it —
+     refusing the write leaves the create, and the peer gains what the host keeps. Those need the whole
+     operation routed, not the leaf blocked.
 
    Consequence for the rows that cited the old claim: a peer-side mint is already **refused safely** — what such
    a mod loses is its *effect*, not the world's integrity. A blocking gate can never make one work; only a
