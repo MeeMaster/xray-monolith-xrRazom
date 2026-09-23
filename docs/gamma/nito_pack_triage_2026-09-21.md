@@ -399,7 +399,7 @@ Best-founded claim in the pack: `z_auto_looter.script:154-165` calls
 `ui_inventory.UIInventory.Action_Unload`, which is the only unload path we wrap
 (`xrr_patch_client.script:452-461`). `ForceUnloadMagazine` has no peer gate.
 
-Its corpse delete (`:411`, raw `sim:release`) is what exposed §3.1.
+Its corpse delete (`:412`, raw `sim:release`) is what exposed §3.1.
 
 Its item delete (`:420-427`) is already refused today; their replacement converts
 a refusal into a host-executed delete, which is feature restoration, not a safety
@@ -430,6 +430,58 @@ delete feature is still wanted, ~40 lines rather than 215.
 Credit where due: their `IsItemIntentPending` wait loop is the one place in the
 three item packages where the architecture is used exactly right — Autolooter's
 `transfer_item` really is marked in flight (`xrr_container_sync.cpp:202` → `:255`).
+
+**Re-verified 2026-09-22 against source before adapting. What held, what did not:**
+
+Held: the unload claim (`ForceUnloadMagazine` at
+`script_game_object_inventory_owner.cpp:409` runs `UnloadMagazine` unconditionally
+and only *then* calls the host-side broadcast hook — no peer arm); the corpse-delete
+no-op (`IsStalker(nil, cls)` at `xrr_net_server.script:176-179` refuses a dead
+stalker too); disassembly and `transfer_item` really are routed — Autolooter reaches
+`item_parts.func_disassembly`, which our wrap replaces *above* WPO's own
+`item_parts.disassembly_weapon` override, so the WPO copy at
+`zzzz_arti_jamming_repairs.script:274` is never reached on a peer; the in-flight
+credit (`xrr_route_transfer_item` marks exactly the into-my-own-actor case that
+`handle_loot`'s `transfer_item` takes).
+
+- ~~It captures 18's wrapper because `zzzzz…` sorts after `zzz…`.~~ **Right effect,
+  wrong mechanism.** `wrapped_strip` reads `zzzz_arti_jamming_repairs.act_fieldstrip`
+  *inside the wrapper*, at call time — load order is irrelevant, it would capture 18's
+  wrapper whichever way the two sorted. The swap is also restored immediately after
+  `original_strip` returns, so the cost is redundancy and the loss of 18's user-facing
+  tip, not a broken guard.
+- The Mags Redux branch is a **latent** gap, not a live one. Neither `wuut_mags` nor
+  `magazines.script` is in the flattened GAMMA merge; the `207-` variants sit in the
+  mod pool disabled. `mag_support.using_mags()` is false in the default profile, so the
+  `force_unload_magazine` arm is the only live one. If a user enables Mags Redux,
+  `magazines.eject_magazine` is a Lua-side mutation no C++ thunk gate reaches.
+- **"Covers WPO's two direct calls" is narrower than it sounds, and 04 is not safe
+  without 18.** The gate covers the *unload sub-step* of `act_fieldstrip`
+  (`zzzz_arti_jamming_repairs.script:870`) and `try_replace_part`
+  (`arti_jamming.script:1124`); the strip itself continues. `remove_part` (`:897`)
+  does `alife_create(part, …, db.actor:id(), …)` + `alife():register` — parent is the
+  peer's OWN actor, so the create gate passes it — while `item_parts.set_parts_con`
+  rewrites the parts blob on a weapon the host owns (the `se_load_var(id,nil,"parts")`
+  write SUPPORT_STATUS still lists as open). On a peer, field-stripping a corpse-held
+  weapon therefore **mints real parts into the peer's inventory while the host keeps
+  the weapon intact** — a straight dupe, untouched by the unload gate. Autolooter with
+  `strip_weapon ~= none` is unsafe on a peer until package 18's ownership guard (or a
+  structural equivalent) is in.
+- `force_unload_magazine` has **17 call sites** in the flattened GAMMA merge and
+  `unload_magazine` another 10+ — the actor-inventory ones exempt by construction,
+  the container ones (Autolooter, WPO field-strip, WPO part replace) not. That count
+  is the argument for the C++ gate over per-mod Lua wrappers: general gap, not
+  mod-specific.
+
+**Rejected 2026-09-23; the unload gate is the salvage.** `xrr_route_weapon_unload`
+routes both script unload thunks on a peer for a host-owned weapon through the
+existing `xrr_send_container_unload`. That covers the inventory UI too, so our own
+Lua `Action_Unload` wrap is deleted. Verified in-game: manual unload from a box and
+a corpse, own-inventory and host unloads unchanged, Autolooter unload and strip.
+Their `wrapped_unload` is subsumed and `wrapped_strip` is §4.18's job. Their
+`wrapped_delete` is not imported: restoring Autolooter's delete-leftovers feature
+first needs its `delete_*` MCM keys host-authored (`xrr_mcm_authority.script`),
+then the delete routed — open.
 
 ### 4.5 GSO Corpse Stash Relay v0.1.0
 
@@ -885,7 +937,64 @@ Their README's claim that we already forward shared-container disassembly to the
 host is **correct** (`xrr_patch_client.script:466-493`), and they were right to
 leave it alone.
 
-## 5. One predicate they should all have called
+**Re-verified 2026-09-22 while pulling 18 forward. The reachability verdict was
+wrong, and it was the load-bearing one:**
+
+- ~~Field Strip and Maintain/Clean register with `override_bags = false`.~~ **Only
+  Maintain does.** The registrations are at `:912-913`, not `:837-838`, and read
+  `add_functor("arti_fieldstrip", …, true)` / `add_functor("arti_maintain", …,
+  false)`. `override_bags = true` swaps the property's `cont_func`/`mode_func` for
+  `Cont_Custom_Functor` / `Mode_Custom_Functor`
+  (`custom_functor_autoinject.script:294-300, 311-312`), which answer from the
+  module's own `bags` / `modes` tables — and `bags` **includes `npc_bag`**, `modes`
+  includes `loot`. **Field Strip appears on a corpse and box panel.** Its own
+  `init_fieldstrip_menu` declares a local `bag` table listing `npc_bag` too
+  (`:825-830`, dead code, but it states the intent). The Maintain arm's claim
+  stands: `override_bags = false` → `Cont_Custom` → actor bags only.
+- The supporting argument was circular. "The one confirmed caller is Autolooter,
+  i.e. the path package 04 already suppresses" assumed we would import 04's
+  suppression — we are rejecting it — and the UI path never went through Autolooter
+  in the first place. **The `act_fieldstrip` arm is the one that must be kept**: it
+  closes both the direct-UI dupe and Autolooter's, which are the same dupe
+  (`remove_part` mints into `db.actor`, parent id 0, so both alife gates pass).
+- **Wrapping it has an ordering constraint the package does not state.**
+  `init_fieldstrip_menu` caches `utils_ui_custom.UICellPropertiesCustom(act_fieldstrip)`
+  in a file-scope `local fs_gui` behind `if not fs_gui`, and `UICellPropertiesCustom`
+  stores the function *value* as `self.functor` (`utils_ui_custom.script:4-6`),
+  invoking it as `pcall(self.functor, unpack(item.params))`. So the menu binds
+  whatever `act_fieldstrip` names at the **first field-strip menu open**, once per
+  game session. A guard installed in `on_game_start` (pass 2, before any menu can
+  open) is captured and works; one installed later never would. `pcall` also means
+  an error inside the guard is swallowed silently.
+- The hand-rolled owner test is worse than "disagrees for parentless items":
+  `connected_peer_owns` returns `parent and parent:id() == db.actor:id()`, so a
+  **ground-dropped** part or weapon (no parent) is refused, where
+  `xrr_is_host_owned` correctly allows it.
+
+**Found in-game 2026-09-23 — and the `fs_gui` bullet above is moot in GAMMA.**
+`tpa_patch_repairs.script` (Trabopap's *Field Strip Shows Parts Health*, byte-identical
+to Lizzardman's *Field Strip Colors*) replaces `init_fieldstrip_menu` wholesale with a
+menu bound to its own copy of `act_fieldstrip`, captured in its `on_game_start`
+(`:18`, `:46`). `tpa_` sorts before `xrr_` in pass 2, so any wrap installed in
+`on_game_start` — theirs or ours — is never on the RMB path: the first build of
+`xrr_patch_wpo` routed Autolooter and the HUD dot-mark action correctly, and the RMB
+menu still stripped locally on the peer (parts minted into the peer, host's weapon
+untouched; the host log shows the thunk's `container_unload` for the weapon arriving
+*before* the routed intent). Neither the pack nor this audit grepped for
+`fieldstrip` itself, only for the unload leaf. The wrap now installs at file scope.
+
+**Adapted 2026-09-23 as `xrr_patch_wpo.script`** — routed, not refused. Field strip
+goes to the owner through `xrr_use_intent` (verb `wpo:fieldstrip`), and the host
+mints the parts into the container. Drag-replace uses verb `wpo:replace_part`: the
+host rewrites the blob, and the peer spends its own part only after the answer
+lands. A dragged part the peer does not own is TAKEn into its inventory first, a
+case neither the pack nor this audit saw: the drop handler fires for any pair of
+bags, so the part can be the host's as easily as the weapon. Maintain/Clean needs
+no arm (unreachable). Their owner test, scaffolding and install flags are all cut.
+Verified in-game: RMB field strip (one part and strip-all), drag-replace in all
+four ownership combinations, Autolooter strip. Known limit, recorded in the file:
+Autolooter's `usable_parts` mode strips one part per activation, because
+`xrr_use_intent`'s in-flight key excludes args.
 
 Three packages hand-roll three different, differently-wrong ownership tests (03
 `:30-34`, 18 `:14-24`, 04 none at all). `xrr_is_host_owned(id)` is a global

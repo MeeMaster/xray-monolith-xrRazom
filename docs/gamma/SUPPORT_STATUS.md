@@ -44,9 +44,14 @@ These came out of source checks during the pass and matter beyond any single row
    - **Mutate a host-owned item in place** — **partly closed.** `set_condition` on a container item is *voiced*
      to the host (`net/xrr_item_intent_send.cpp`). `ammo_set_count` is now *refused* on a peer for a host-owned
      item (`xrr_script_ammo_write_refused`, 2026-09-22) — not routed, but failing safe beats the half-applied
-     state it replaced, since the paired `alife_release_id` was already refused. Still open:
-     `force_unload_magazine` and direct `se_load_var(id, nil, "parts")` writes, where the peer edits a
-     host-authoritative value the host's next push silently overwrites, after already paying the cost.
+     state it replaced, since the paired `alife_release_id` was already refused. `force_unload_magazine` /
+     `unload_magazine` are now *routed* on a peer for a host-owned weapon (`xrr_route_weapon_unload`,
+     2026-09-22): both luabind thunks forward to the host's own `xrr_send_container_unload` instead of
+     unloading locally. That covers the inventory UI too, so the old Lua `Action_Unload` wrap in
+     `xrr_patch_client` is gone. Still open: direct `se_load_var(id, nil, "parts")` writes, where the peer
+     edits a host-authoritative value the host's next push silently overwrites, after already paying the
+     cost. WPO's two such writes (field strip, drag-replace) are routed per-mod in `xrr_patch_wpo.script`;
+     the general gap stands.
 
      ⚠ A leaf gate is not always enough. Where a caller pairs the mutation with a create into the peer's own
      inventory — `utils_item.transfer_amount` is the shape, though nothing in the live script set calls it —
