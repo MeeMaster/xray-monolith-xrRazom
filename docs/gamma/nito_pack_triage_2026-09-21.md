@@ -481,7 +481,16 @@ a corpse, own-inventory and host unloads unchanged, Autolooter unload and strip.
 Their `wrapped_unload` is subsumed and `wrapped_strip` is §4.18's job. Their
 `wrapped_delete` is not imported: restoring Autolooter's delete-leftovers feature
 first needs its `delete_*` MCM keys host-authored (`xrr_mcm_authority.script`),
-then the delete routed — open.
+then the delete routed.
+
+**Delete restored 2026-09-23 as `xrr_patch_autolooter.script`.** The four
+`delete_*` keys are host-authored. The peer sends one `autolooter:delete`
+use-intent per container, with no item list, and the host runs Autolooter's own
+delete with its own config. The mod's corpse branch is re-stated on the host arm
+only so that it closes the host's window just when that window is looting the
+body. No wait loop: the TAKE batch and the request share the reliable channel,
+and the takes flush frames earlier. Verified in-game, including a mid-session
+host MCM change reaching the peer's next autoloot.
 
 ### 4.5 GSO Corpse Stash Relay v0.1.0
 
