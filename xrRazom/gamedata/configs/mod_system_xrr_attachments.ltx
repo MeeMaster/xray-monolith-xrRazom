@@ -49,6 +49,25 @@ xrr_hand_offset_rot = -97.575, -45.436, -114.706
 xrr_hand_offset_pos = 0.110, -0.019, 0.000
 xrr_hand_offset_rot = -97.575, -45.436, -114.706
 
+; ── Hand lights: glowsticks and the hand flashlight ─────────────────────────
+; Both are CFlashlight (D_FLALIT) in slot 8, so a drawn one reaches the proxy
+; through the detector channel, and ensure_detector hangs the item's own
+; light_section on the in-hand model — a glow for a glowstick, a beam for the
+; flashlight. Tuned live via dbg_adjust_attachable_item.
+;
+; The orange/red/blue glowsticks inherit from [device_glowstick] and need no
+; row of their own: EvaluateSection resolves a parent through its own !
+; override and memoizes the result (Xr_ini.cpp). Their light still comes from
+; each variant's own light_section, so colour and range follow the variant.
+
+![device_glowstick]
+xrr_hand_offset_pos = -0.240, 0.541, 0.030
+xrr_hand_offset_rot = -111.889, -45.436, -74.599
+
+![device_flashlight]
+xrr_hand_offset_pos = 0.124, -0.037, 0.020
+xrr_hand_offset_rot = 228.152, -2.979, -133.614
+
 ; ── Binoculars ──────────────────────────────────────────────────────────────
 ; Binoculars are armed as a real CWeapon on the proxy (ensure_weapon), so the
 ; in-hand world-model placement comes from the weapon's position/orientation
