@@ -1560,6 +1560,39 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
     // panel) with the spilled ammo as creation facts.
 }
 
+// The script-thunk twin of xrr_route_transfer_item. The thunk is the one place
+// every unload passes: the inventory UI's Action_Unload, and the mods that call
+// CScriptGameObject::UnloadMagazine directly — seventeen sites in the GAMMA
+// merge, Autolooter and WPO among them.
+//
+// True even when nothing was sent: a weapon in a live NPC's inventory is
+// host-owned but has no container channel, and the peer must not unload it
+// locally either way.
+//
+// ⚠ This routes the unload, not whatever the caller wanted it for. WPO's
+// field-strip unloads and THEN mints the stripped parts into the peer's own
+// actor, which the create gate passes because the parent is id 0 — a dupe this
+// seam cannot see. That operation is routed separately, in xrr_patch_wpo.script.
+// A caller that pairs the unload with any other host-owned mutation needs the
+// same treatment: routing a sub-step never makes the operation around it safe.
+bool xrr_route_weapon_unload(CGameObject* wpn)
+{
+    if (!wpn) return false;
+    const u16 id = u16(wpn->ID());
+    if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
+
+    if (CObject* parent = wpn->H_Parent())
+        xrr_send_container_unload(u16(parent->ID()), id);
+
+    static u32 s_last_ms = 0;
+    if (Device.dwTimeGlobal - s_last_ms >= 1000)
+    {
+        s_last_ms = Device.dwTimeGlobal;
+        Msg("[xrRazom][route] UNLOAD intent: weapon=%u (script thunk)", id);
+    }
+    return true;
+}
+
 // Engine-bridge hook, defined further down with the other container hooks.
 void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 

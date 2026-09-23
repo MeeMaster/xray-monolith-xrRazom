@@ -10,6 +10,7 @@ struct XrrItemSnapshot;
 struct lua_State;
 class  CSE_Abstract;
 class  CALifeSimulator;
+class  CGameObject;
 
 // Called from move_item_from_to BEFORE engine events are sent.
 // If from/to is a container, marks item_id so the OnItemDrop bridge states the
@@ -123,6 +124,13 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
 // a non-actor taker, or a peer-local item class: the actor's own system PDA,
 // a registry-owned mirror torch).
 bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
+
+// The unload twin, called from CScriptGameObject::UnloadMagazine /
+// ForceUnloadMagazine — the seam both the inventory UI and the mods pass
+// through. True = consumed; also true for a host-owned weapon with no container
+// channel (inside a live NPC), where nothing is sent but the peer still must
+// not unload locally.
+bool xrr_route_weapon_unload(CGameObject* wpn);
 
 // Flush of the frame-coalesced TAKE intents — a take-all sends ONE message per
 // container, id + section per item, not one full snapshot per item. Called

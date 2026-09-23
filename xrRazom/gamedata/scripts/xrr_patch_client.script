@@ -446,20 +446,6 @@ function apply()
         return _old_utils_item_detach_addon(wpn, addon, typ, ignore)
     end
 
-    -- Host-authoritative: unloading inside a box/corpse would spawn the ammo
-    -- through a local server spawn the host never sees (dupe). Actor-inventory
-    -- unload stays local.
-    local _old_action_unload = ui_inventory.UIInventory.Action_Unload
-    ui_inventory.UIInventory.Action_Unload = function(self, obj, bag)
-        obj = self:CheckItem(obj, "Action_Unload")
-        local parent = obj and obj:parent()
-        if parent and parent:id() ~= AC_ID then
-            XrrWorld():SendContainerUnload(parent:id(), obj:id())
-            return
-        end
-        return _old_action_unload(self, obj, bag)
-    end
-
     -- Host-authoritative: the parts spawn needs alife the client gate blocks.
     -- Vanilla gives parts to the item's PARENT, so they land in the container.
     -- The local tool wear is optimistic: a refused forward costs one tool-use.

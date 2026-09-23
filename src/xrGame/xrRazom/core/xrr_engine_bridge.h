@@ -943,6 +943,16 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
 // model). Same contract as above.
 bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 
+// The unload twin, called from CScriptGameObject::UnloadMagazine /
+// ForceUnloadMagazine after the CWeaponMagazined cast. Same contract again:
+// true = the host was asked and the caller must not unload locally.
+//
+// The seam sits at the thunk because every unload passes it: the inventory UI's
+// Action_Unload and the mods that call it directly — seventeen sites in the
+// GAMMA merge. A weapon in a live NPC's inventory has no container channel:
+// nothing is sent, and true is still the answer.
+bool xrr_route_weapon_unload(CGameObject* wpn);
+
 // Called from CScriptGameObject::TransferItem before the engine trade events:
 // marks item_id as in-trade (~2 s window) so the DROP intent is suppressed for
 // scripted transfers. No-op outside an active session.
