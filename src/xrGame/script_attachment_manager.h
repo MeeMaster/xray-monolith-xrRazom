@@ -86,7 +86,11 @@ private:
 
 public:
 	script_attachment(LPCSTR name, LPCSTR model_name);
-	~script_attachment()
+	// xrRazom: virtual so an attachment that owns its light (xrr_mirror_detector)
+	// frees it on every delete path, CGameObject's own teardown included. No
+	// behaviour change: the class was already polymorphic and nothing else
+	// derives from it.
+	virtual ~script_attachment()
 	{
 		spatial_unregister();
 		::Render->model_Delete(renderable.visual);
