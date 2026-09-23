@@ -525,6 +525,28 @@ should be stated out loud before coding, per the protocol-generalisation rule.
 Also worth keeping: their callback re-wiring at `:88-90` is the textbook handling
 of the registered-by-value trap.
 
+**Re-verified 2026-09-23.** Every claim above held except provenance:
+~~Mod 62 wins the load-order fight over mod 60.~~ **Neither wins.** Hashing the
+flattened merge against every `mods\*\gamedata\scripts` candidate shows the copy
+that ships is **G.A.M.M.A. Rare Stashes Balance**, for both
+`grok_stashes_on_corpses.script` and `treasure_manager.script`. Mods 60 and 62 each
+hash differently. All three define the same `npc_on_use`, so the target was right
+by luck. The peer NOP now sits at `xrr_patch_client.script:506-508`.
+
+**Adapted 2026-09-23 as `xrr_patch_gso.script`**, an `xrr_use_intent` verb
+rather than a new `PDA_STASH_REVEAL` mode: this is a mod feature, not a class of
+wire traffic. The peer sends the body as `gso:corpse_stash`. The host calls the
+mod's own `npc_on_use` on its copy, so the once-per-corpse table, the chance, the
+stash pick from the host's `caches`, the content and the marker all come from
+host state. The marker and the "coordinates received" news reach everyone
+(accepted). The rare-stash roll reads and resets the host actor's
+`toolkit_reward_count`. It installs at file scope, so the mod's own pass-2
+`RegisterScriptCallback` registers the wrapper and no re-wiring is needed.
+107 → 38 lines. Verified in-game with the host's chance temporarily at 1.0: the
+peer's check reached the host, which sent `STASH_ADD` for the picked box, and the
+peer got the news. A repeat request for the same body 50 ms later produced
+nothing. Not yet seen: a peer following the marker to a filled box.
+
 ### 4.6 Guitar Sync v0.1.1
 
 Bypass claim correct: `mod_system_guitar_anim.ltx` sets
