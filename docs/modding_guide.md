@@ -1082,6 +1082,25 @@ xrr_spawn_actor_item("bandage")   -- global function, returns true on success
 boxes through its own UI path, ask the host for fresh contents first:
 `XrrWorld():RequestContainerContents(box_id, 0)`.
 
+**Your handheld item in another player's hands.** Other players see what you
+hold through your avatar: a drawn detector, PDA, glowstick or hand flashlight
+is shown as its model on the avatar's hand. Vanilla's `attach_position_offset`
+/ `attach_angle_offset` are tuned for NPC poses, so give the avatar its own
+placement with a DLTX override in a `mod_system_*.ltx`:
+
+```ini
+![my_handheld_device]
+xrr_hand_offset_pos = 0.124, -0.037, 0.020     ; meters
+xrr_hand_offset_rot = 228.152, -2.979, -133.614 ; degrees
+```
+
+A section that inherits from one with the keys needs no row of its own. If
+the item's section names a `light_section` (a point or spot light), that
+light rides the in-hand model automatically. To find the numbers, look at a
+player holding the item, run `dbg_adjust_attachable_item` in the console and
+copy what its overlay prints — see [`docs/attachment_tuner.md`](attachment_tuner.md).
+These are config values, so every machine must ship the same ones.
+
 ---
 
 ## 9. A worked catalog: the shipped patches
