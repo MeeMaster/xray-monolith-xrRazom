@@ -640,6 +640,26 @@ not anything is held, and `update()` does two Lua string allocations, two
 handheld. Reject the protocol, the suppression block and the second
 `spawn_glowstick` wrapper.
 
+**Done 2026-09-24, verified in-game.** The claims held. Three things the verdict
+did not see:
+
+- ~~Drop it in `release_detector`.~~ **That would leak.** `~script_attachment`
+  frees no light (a Lua-attached one belongs to Lua), and `CGameObject`'s own
+  teardown deletes attachments without `release_detector` ever running, for
+  example an avatar destroyed on disconnect. The light would stay lit where
+  the hand was. Instead, a `script_attachment` subclass owns its light, with
+  `virtual ~script_attachment()` so every delete path frees it.
+- **We already had a stand-in.** `xrr_actor_torch_on` reported "torch on" for
+  any lit `CFlashlight` in the detector slot, and the avatar showed its head
+  torch. That covered glowsticks and the hand flashlight (`device_flashlight`)
+  alike, since both are `D_FLALIT`. It is removed, and the hand light gained
+  spot support so the hand flashlight keeps a beam, now from the hand, with
+  shadows on the spot only.
+- **The imported offsets were wrong in-game.** The verbatim detector pair
+  misplaced the glowstick. Both items were tuned live instead, which needed
+  the attachment tuner's keys reworked: every one of them was bound by GAMMA.
+  The tuner now lives in the tree.
+
 ### 4.8 Hideout Radio Sync v0.2.0 — best import candidate
 
 Desync correct: `placeable_radio.script:163-213` independently rolls `math.random(3)`
