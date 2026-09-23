@@ -172,6 +172,15 @@ mod that asks a mirror about its squad — and it settles two packages at once
 `G.A.M.M.A. More guitar tracks` ships `guitar_1..38.ogg`. Ours, not theirs, and
 independent of any import. The harmonica twin at `:124-132` needs the same look.
 
+~~Ours.~~ **Corrected 2026-09-23: GAMMA's own, and not a bug to fix here.** More
+guitar tracks ships sound files only. Nothing in the merge plays past 28: vanilla
+`itms_manager.use_guitar` is `math.random(28)`, and so is Guitar Animation's
+`play_guitar`, which is what `guitar_a` actually runs in GAMMA. Tracks 29-38 are
+unreachable in single-player GAMMA too. Harmonica is 5 everywhere, with no extra
+tracks shipped. Raising our cap would make co-op play songs that single-player
+never does, which is a content change and not a sync fix. The adaptation in §4.6
+plays whatever the mod picks.
+
 ### 3.7 Engine facts that decide three of their packages
 
 **Sound gain is clamped to 1.0, after attenuation.**
@@ -581,6 +590,23 @@ it misses the realistic interrupt (movekeys locked, `hud_fov 0.55` stranded);
 `guitar_anim.play_guitar` and `harmonica_anim.play_harmonica`, calling back into
 the mod's own `holster_guitar` instead of re-implementing it. Plus §3.6 in our own
 patch.
+
+**Re-verified 2026-09-23.** The claims above hold, with two additions. First,
+their LTX also redirects `![guitar_b]` (Guitar Position Fix's lootable guitar),
+which GAMMA leaves on `itms_manager.use_guitar`: our wrapper already broadcast
+that one, so their override replaced a working path with an equivalent of their
+own. Second, the §3.6 premise is
+wrong (see there). Current behaviour was confirmed in-game before building:
+`guitar_a` and `harmonica_a` were heard only by their player, and `guitar_b`
+reached the other side.
+
+**Adapted as `xrr_patch_guitar_anim.script`** (30 lines, no DLTX, so no HELLO
+fingerprint change). It wraps the mod's play steps, not the whole chain. For
+that one synchronous call, `sound_object` is swapped to capture the track the mod
+picked. It is restored under `pcall`, and the usual `SendPeerAnimLoopItem`
+follows as the song starts. The mod stays the only source of track choice,
+animation, holster and restore. The draw delay and the stranded-movekeys
+interrupt are the mod's own single-player behaviour and are left alone.
 
 ### 4.7 Held Glowstick Observer v0.3.0
 
