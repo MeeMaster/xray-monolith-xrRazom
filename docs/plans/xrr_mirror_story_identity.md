@@ -244,6 +244,34 @@ more usefully, an **ordering constraint**:
   is still nil and the peer's own surge sweep becomes able to kill or zombify
   story NPCs' mirrors locally — a desync that the host will not agree with.
 
+- **The surge sweep is one instance of a class.** Anything a peer runs that asks
+  a mirror about its squad takes the no-squad branch today, and some of it is
+  safe only because of that. Second known instance (added 2026-09-24): G_FLAT's
+  Individualy Recruitable Companions hides its recruit options behind
+  `not_a_one_man_squad` → `utils_obj.get_squad_count`, which reads 1 for a
+  mirror. Once a mirror has a squad, the options appear on the peer and it runs
+  the mod's local `stalker_cloning_utility.clone_stalker`. The create gate
+  refuses the squad spawn, `alife_create` returns nil, and `create_one_npc`
+  indexes it inside a dialog action: a script error.
+
+  So the squad pass must audit every squad-membership caller before landing,
+  not only the known ones: `get_object_squad(`, `get_squad_count(` and
+  `.group_id` hit ~113 lines in 47 loose scripts of the GAMMA merge and ~156
+  lines in 46 base scripts. For each, decide what the peer should do once the
+  squad resolves.
+
+  For IRC the answer is a host path, not a new verb family. Route the peer's
+  choice through the existing companion delegation (`__companion_add` over
+  `SendQuestAccept` with the dialog's NPC-lock host id). The host clones the
+  NPC, releases the original, then runs the same add path on the clone, so IRC
+  follows whatever companion model vanilla recruiting has by then. The host
+  re-checks the cap itself: the peer's `axr_companions` table is empty, so
+  `is_room_for_one_in_actor_squad` always passes there. The paid variant has
+  already taken the peer's money (`take_guard_money_N` runs before the recruit
+  action), so a refusal needs a refund to that peer — its one host→peer
+  message. Nito's package 09 host handler (checks, busy flag, refund) is the
+  reference; see `docs/gamma/nito_pack_triage_2026-09-21.md` §4.9.
+
 Recommended order: story identity first (one line, above), squad identity as its
 own design pass afterwards. Note also that the squad fix cannot be satisfied by
 pointing `group_id` at the existing beacon: callers do `squad:squad_members()`,

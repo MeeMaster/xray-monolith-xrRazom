@@ -92,7 +92,9 @@ These came out of source checks during the pass and matter beyond any single row
     and any mod that asks a mirror about its squad silently takes its nil branch. This cuts both ways: it is why
     G_FLAT's recruit dialog is never offered on a peer (its precondition runs `utils_obj.get_squad_count`), and
     also why `tasks_guide.script`'s `ins_mass_onl` already skips mirrors without help. Read any verdict that
-    turns on squad membership through this.
+    turns on squad membership through this. Landing squad identity unmasks every such nil branch at once — G_FLAT's
+    recruit dialog would start running its local clone chain on the peer — so the squad pass carries an audit rule
+    over all squad-membership callers: `docs/plans/xrr_mirror_story_identity.md` §4.
 
 ## UNSUPPORTED (3)
 

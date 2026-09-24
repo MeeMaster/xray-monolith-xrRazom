@@ -730,15 +730,19 @@ Premise obsolete. Both injected dialogs carry
 `<precondition>individually_recruitable_companions.not_a_one_man_squad</precondition>`,
 which resolves through `utils_obj.get_squad_count` → `get_object_squad` — nil on a
 mirror (§3.5). The option is never offered on a peer. The paid variant is doubly
-unreachable. Even if reached, `clone_stalker` dies on its first line and the
-create gate refuses the spawn.
+unreachable. Even if reached, `clone_stalker` dies on ~~its first line~~ its
+second statement (`:7`, corrected 2026-09-24: `alife_object(65535)` is nil and
+`:section_name()` indexes it) and the create gate refuses the spawn.
 
-Transport is also wrong: they mint `xrrgamma:irc_request` with a hand-rolled
-`npc_id|kind|amount` codec when `xrr_use_intent.request{verb, obj_id, state, args}`
-is the sanctioned peer→host verb seam and `xrr_story_quest_handlers` already owns
-the companion domain. And the host trusts the peer's claimed refund amount
-(`:45-50`) and performs no NPC-lock validation — our trade RPC does exactly that
-check at `net/xrr_rpc_npc_trade.cpp:460`.
+Transport is also ~~wrong~~ a poor fit (corrected 2026-09-24: `xrr_script_event`
+is a sanctioned peer→host seam too): they mint `xrrgamma:irc_request` with a
+hand-rolled `npc_id|kind|amount` codec when `xrr_use_intent.request{verb, obj_id,
+state, args}` fits an action on one object, and `xrr_story_quest_handlers` already
+owns the companion domain. ~~And the host trusts the peer's claimed refund amount
+(`:45-50`)~~ **Not a trust hole (corrected 2026-09-24):** the host only echoes the
+claimed amount back to the peer that claimed it, which credits its own peer-owned
+money; the host pays nothing. It does perform no NPC-lock validation — our trade
+RPC does exactly that check at `net/xrr_rpc_npc_trade.cpp:460`.
 
 Note that `xrr_patch_companions.script:50-80` already delegates the *vanilla*
 companion recruit/dismiss to the host; G_FLAT's separate entry points are a genuine
@@ -748,6 +752,20 @@ uncovered gap, just not a reachable one today.
 host verb must do. Order: file §3.5; correct §3.3's rows; only then write the mod
 patch over the existing seam. Their cap and refund logic *is* legitimately
 mod-specific business logic that no generic gate could supply.
+
+**Done 2026-09-24: rejected, verified against source.** Only G_FLAT's mod ships
+`individually_recruitable_companions.script` and `stalker_cloning_utility.script`
+(peer hashes match); `txr_paid_companions` is the base copy. A mirror is spawned
+from its section alone (`xrr_mirror_spawn.cpp:155`, `:670`), so its `group_id`
+stays the engine default `0xffff` and no override of `get_object_squad` exists:
+the options stay hidden on a peer and nothing is imported. The patch is not
+written now either — it would be untestable, and its shape depends on the
+companion model the squad pass picks. What was missed: the missing squad is the
+*only* thing keeping this safe. Landing squad identity makes the options appear
+and the peer run the local clone chain into a script error. That is recorded,
+with the audit rule it implies and the host-path shape for IRC, in
+`docs/plans/xrr_mirror_story_identity.md` §4, and pointed to from
+`SUPPORT_STATUS.md` Follow-up #11.
 
 ### 4.10 Item Drop Model Relay v0.1.0
 
