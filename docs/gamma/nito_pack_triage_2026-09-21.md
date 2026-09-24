@@ -793,6 +793,25 @@ Worth keeping from it: the finding that the mod needs the server object back
 handle), so a transparent `alife_create` shim cannot work — any future
 route-to-host seam has to be use-intent-shaped, where the peer gives up the handle.
 
+**Done 2026-09-24 as `xrr_patch_model_dropper.script`, verified in-game — the
+feature, not the null option.** The null option was already live: on a peer
+`_G.alife_create` is the `xrr_patch_client.script:332` stub, which returns nil
+before the C++ gate is ever reached, and the mod's `if not se_obj then return
+true end` makes it silent. Supporting the drop was a product choice made on top
+of that. Beyond the verdict:
+
+- **The mod's load sweep reaches the host's debris on a peer.**
+  `actor_on_first_update` walks ids 1..65534 and releases every `dropper_*`. The
+  peer ownership gate (`xrr_core.script:202-214`) refuses each host-owned one
+  with a log line; nothing is lost.
+- **Use-intent-shaped, as predicted.** The peer sends the sections the mod
+  would drop and the spot its own `getActorPos()` computed as `dropper:spawn`;
+  the host creates only `dropper_*` sections that have a model, and applies
+  the mod's `apply_force`. Nito's avatar lookup and rate limit are not needed.
+- **Cleanup changed owner.** The mod's own rule measures the host's distance
+  alone, which would release a peer's drops within 5 s; a peer's drop now goes
+  once no player is within 65 m.
+
 ### 4.11 Killing Friends Goodwill v0.1.0
 
 Diagnosis correct: `grok_killing_friends_reduces_goodwill.script:6` gates on

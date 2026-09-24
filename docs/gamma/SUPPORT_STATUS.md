@@ -20,10 +20,10 @@ The **In-game** column is written for someone who does not know GAMMA: what the 
 
 | Status | Rows | Mods |
 | --- | --- | --- |
-| SUPPORTED | 387 | 411 |
+| SUPPORTED | 388 | 412 |
 | LIKELY SUPPORTED | 63 | 63 |
 | NEEDS VERIFICATION | 92 | 92 |
-| PARTIAL | 8 | 8 |
+| PARTIAL | 7 | 7 |
 | UNSUPPORTED | 3 | 3 |
 | **Total** | 553 | 577 |
 
@@ -106,7 +106,7 @@ Keep these disabled in the synced profile (or expect the described breakage).
 | Darkasleif's Cars Fixes | Fixes cars so they persist correctly across level changes instead of being lost. Vehicles have no co-op support at all — a peer's car and its persisted state are never shared with the host or other peers. | Baseline explicitly lists this as a known open gap: 'Vehicles are entirely outside the sync domains — no vehicle state replication exists.' |
 | G.A.M.M.A. Books Pass Time | Reading certain books advances in-game time, similar to sleeping. | Verified in xrr_patch_weather.script: only the sleep dialog's dream_callback path is intercepted (host owns the clock via OnTimeChanged); there is no general hook on level.change_game_time. This mod's Wait.script calls it directly on item use, so a peer reading a book advances only that peer's local clock without informing the host - real time-desync gap, not covered by any shipped mechanism. |
 
-## PARTIAL (8)
+## PARTIAL (7)
 
 Usable, but a named piece is a known gap.
 
@@ -118,7 +118,6 @@ Usable, but a named piece is a known gap.
 | SixSloth's & Veerserif's Hideout Furnitures 2.2.1 GAMMA patch | Adds placeable hideout furniture, including workbenches and artifact harvester devices. Placing furniture as a peer now shows up correctly for the host. However, if you use the harvester furniture as a peer, the artifacts it produces currently go to the HOST player's inventory instead of yours — a known open bug. | Furniture placement (alife():create via ui_furniture_workshop.script) is a direct match to the shipped use-intent seam exemplar 'Hideout Furniture placement (hf:place)', mechanism #4 — SUPPORTED for that part. But this furniture pack likely includes harvester-type devices, and the baseline names a known open bug: peer-initiated harvester pickup hands artifacts to the host player. |
 | G.A.M.M.A. Vehicles in Darkscape | Adds drivable vehicles scattered around the world for the player to find. | Vehicle spawning itself likely lands via the world-seed mechanism (host-authoritative create, peer-side duplicate suppressed), but vehicles are explicitly outside any xrRazom sync domain - no vehicle state (position, driving) replication exists. Known gap: a peer could see a parked vehicle but nothing about actually driving together would sync. |
 | 470- Gadgets for Hideout Furniture - DoktorDauerfeuer | Adds interactive gadgets to your hideout: an alarm system, a trading computer, an artifact harvester, and weapon showcase cases. Placing/using the weapon showcase should show correctly for both players; using the artifact harvester as a peer is where it currently breaks. | Dedicated xrr_patch_hf_gadgets confirmed in-repo: weapon_showcase spawn/remove/respawn and bind_artifact_harvester.open_harvester_stash are patched (host-authoritative map publish). BUT the known open bug applies directly: a peer-initiated harvester pickup hands the artifacts to the HOST player. bind_alarm_system is not referenced anywhere in xrRazom scripts — uncovered, unverified. The trading computer needed no patch of its own: its two peer symptoms were general gaps (no replicated trader bit, and an interaction lock only the dialog could take) and are fixed in xrRazom proper — NPC_FLAGS + xrr_trade_acquire_lock. |
-| 453- Items Model Drop After Usage - Kute | When you finish using certain consumables/tools, a small item model (e.g. an empty wrapper or case) visibly drops on the ground instead of just vanishing. Purely visual — you'll see it drop for you; the other player may not see the same drop appear on their screen. | Recurring per-use alife():create + CreateTimeEvent, not a one-time world-seed fixture, so it isn't covered by the world-seed mechanism (which targets init-time story spawns) nor by B4 (which only gates release/destroy). No shipped mechanism addresses repeated cosmetic per-client spawns; remains a minor, non-blocking visual desync. |
 | 245- Hideout Furniture - Aoldri | Lets you place craftable furniture (tables, shelves, storage, decorations) in your hideout. Peers should see furniture either player places and be able to use shared storage pieces. | Placement + most interactions covered by the WORLD_USE_INTENT seam (hf:place) and dedicated xrr_patch_hideout_furniture/_hf_expansion/_hf_gadgets. The placed radio (and decor's radiola) plays one host-chosen programme for everyone via xrr_patch_hf_radio, with power, station and volume controllable from either side — verified in-game. KNOWN OPEN GAP: a peer-initiated artifact-harvester pickup hands the artifacts to the HOST player instead of the peer. |
 
 ## NEEDS VERIFICATION (92)
@@ -290,12 +289,13 @@ A shipped general mechanism covers the flagged behaviour class; no mod-specific 
 | 110- SortingPlus - RavenAscendant | Adds extra inventory sorting and icon-layer options. Each player's own inventory sorts the same way. | Additive rax_dynamic_custom_functor.script/rax_icon_layers.script; trade sync already shipped and verified, so Check_TradeMode interference is unlikely but not individually tested. |
 | 42- Camera Reanimation INERTIA - IENCE | Adds camera sway/inertia when moving or landing. Purely local first-person camera effect. | Doesn't touch xrr_patch_effects' cam-effector replication target; local camera-only effect, not individually re-tested alongside it. |
 
-## SUPPORTED -- co-op-relevant, covered (125)
+## SUPPORTED -- co-op-relevant, covered (126)
 
 These touched a co-op surface in the 2026-07 inventory and are now covered (several user-verified).
 
 | Mod | In-game | Notes |
 | --- | --- | --- |
+| 453- Items Model Drop After Usage - Kute | When you finish using certain consumables/tools, a small item model (e.g. an empty wrapper or case) visibly drops on the ground instead of just vanishing. Both players see every drop, the peer's included. | Host drops replicate on the runtime world-seed delta. A peer's create lands on the client alife_create stub, so xrr_patch_model_dropper routes it as the `dropper:spawn` use-intent verb: the host creates the mod's sections at the peer's spot and releases them once no player is within 65 m. Verified in-game 2026-09-24. |
 | 382- Guitar Animation - Daiviey | Adds a first-person draw/play/holster animation to the guitar and the harmonica. Other players see your avatar play and hear the same song. | Its ltx points `guitar_a` and `harmonica_a` at its own scripts, which bypassed our `itms_manager.use_guitar`/`use_harmonica` broadcast: until 2026-09-23 only the player heard it. `xrr_patch_guitar_anim` wraps its play steps and broadcasts the track the mod picked. Verified in-game both directions, guitar and harmonica. |
 | 294- Autolooter - iTheon | Loots, disassembles, strips and cleans up corpses and boxes for you with one key. Works the same for a peer; whether bodies and leftovers get deleted is the host's setting. | Verified in-game as a peer 2026-09-23: looting and disassembly (routed takes), unload (`xrr_route_weapon_unload`), weapon strip (`xrr_patch_wpo`), delete-leftovers (its four `delete_*` MCM keys are host-authored and the host runs the delete, `xrr_patch_autolooter`). Limit: `strip_weapon = usable_parts` takes one part per activation on a peer. |
 | 109- MCM Mod Configuration Menu - RavenAscendant | Adds an in-game menu (MCM) for configuring mod options. In co-op, opening the Host/Join screen from the main menu still works correctly instead of being overwritten by MCM's copy of the same file. | Old blocker was ui_main_menu.script being Tier-1 file-shadowed under USVFS. Deployment mechanism #1: our override is now a runtime patch (commit aa2a56d50), not a deployed file, so it can no longer be shadowed. Structural fix. |
