@@ -681,9 +681,13 @@ runtime-minted, so it is both `xrr_is_static_world_seed_se` and
 ships the blob (`:107-131`, `:245-258`), and mid-join changes already flush with
 `send_rpc_all_incl_joining` (`:901`) precisely so a peer inside its join window
 hears what the walk missed. Their `RESYNC_VERB` + settle timer + cooldown +
-`revision` is ~45 lines re-solving that — and the `revision` bump is a numbers-only
+`revision` is ~45 lines re-solving that. ~~And the `revision` bump is a numbers-only
 blob change, exactly the shape `XRR_SE_ANALOG_MS` suppresses, so the resend can
-legitimately do nothing for up to 10 s.
+legitimately do nothing for up to 10 s.~~ **Wrong (corrected 2026-09-24):** the
+blob is one string value, and `copy_value_shape` copies a `PSTOR_STRING` whole
+into the shape crc (`xrr_pstor_serialize.cpp`). Any change to it, digits
+included, is a shape change and crosses on the next 500 ms flush. The resend is
+still redundant, for the walk and `incl_joining` reasons above.
 
 Main defect otherwise: `host_update` → `encode(...)` builds a 9-element table, four
 `tostring`s and a `table.concat` **every frame per placed radio**, purely to
@@ -697,6 +701,28 @@ resync/revision/v1 layer, removing the per-frame `encode`, re-heading to house
 convention, and deciding whether it and `xrr_patch_radio_fm.script` should share a
 catalog helper rather than two copies of the same 40 lines. ~300 of 484 lines
 survive.
+
+**Done 2026-09-24 as `xrr_patch_hf_radio.script` + `unlocalizer_xrr_hf_radio.ltx`,
+verified in-game.** Winner is `245- Hideout Furniture - Aoldri` (1.2.0 is
+disabled); decor's `placeable_radiola` binds the same wrapper and is covered.
+Beyond the verdict:
+
+- **No shared catalog helper.** The overlap with `xrr_patch_radio_fm` is one
+  8-line directory listing, and the two name stations differently (fixed
+  `_channel_N` paths vs `base.ltx` path pairs).
+- **Their volume clamp broke the ladder.** Clamping the file-global to [0, 1]
+  after every native call turned vanilla's 1.1 → 0.1 steps into 1.0 → 0.0: a
+  co-op radio could be turned to silence while on. The host now keeps the raw
+  value and only the wire is capped at 1.0.
+- **Restore-on-load dropped.** Theirs brought a radio back on, with its station
+  and volume, at load. Vanilla starts every radio off; only the counter carries
+  over now, so a rebuilt binder never republishes a string a peer already holds.
+- **The peer now hears the switch sounds.** On/off clicks and the channel
+  mixdown play inside the host's action calls; the peer replays them on the
+  transitions it reads, never on its first read.
+- Known limits: the peer trails each track change by the ≤500 ms flush, and a
+  peer joining mid-track hears it from the top until the next one (sound objects
+  cannot seek).
 
 ### 4.9 Individual Recruitable Companions v0.1.0
 
