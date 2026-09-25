@@ -28,6 +28,11 @@ bool xrr_is_player_dummy(u16 id);
 // question is "does xrRazom own this entity's contents", not "is it alive".
 bool xrr_is_mirror_or_corpse(u16 id);
 
+// CStepManager's non-ID-0 branch, for a player-dummy avatar, after the engine's
+// own positional step: raises avatar_on_footstep(avatar, material, power, mstate).
+class CGameObject;
+void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
+
 // xrr_is_mirror_or_corpse as the script health setters ask it (CScriptGameObject::
 // SetHealth / ChangeHealth / SetHealthEx): same answer, plus a rate-limited log
 // line — a refused write is otherwise indistinguishable from a mod that never ran.

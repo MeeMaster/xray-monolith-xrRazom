@@ -272,6 +272,11 @@ private:
     // NET_SavedAccel, the control acceleration, ~10x the speed.)
     float m_xrr_wire_speed{ 0.f };
 
+    // Movement word of the last AI_FLAGS slice, as sent — the jump/land edge
+    // reference. Not mstate_real: local validation and the interpolation copies
+    // rewrite that between packets.
+    u32 m_xrr_wire_mstate{ 0 };
+
     // Holster/draw gesture state (apply_/update_strap_transition). kind: 0 = none,
     // 1 = holstering (→ sling at deadline), 2 = drawing (→ idle at deadline).
     u8  m_strap_anim_kind{ 0 };
