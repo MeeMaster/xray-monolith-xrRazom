@@ -63,9 +63,15 @@ public:
     // unknown. An avatar holds a REAL inventory, so two items of one section
     // in one avatar is an ordinary state and section-keyed activation is
     // genuinely ambiguous — the id disambiguates it.
+    // outfit_item_id / helmet_item_id: the sender's OUTFIT_SLOT / HELMET_SLOT
+    // items, 0xFFFF = slot empty — reconcile_worn_gear puts them in place.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
-                        pcstr torch_sec, u8 torch_on, u16 weapon_item_id = u16(-1));
+                        pcstr torch_sec, u8 torch_on, u16 weapon_item_id,
+                        u16 outfit_item_id, u16 helmet_item_id);
+
+    // An item arriving can complete a pending reconcile_worn_gear.
+    void OnItemTake(CInventoryItem* inventory_item) override;
 
     // Reload puppet — same mechanism as the proxy's apply_weapon_state: raw
     // SetState(eReload) + the sender's substate held so the weapon's own
@@ -235,6 +241,13 @@ private:
     void apply_strap_transition(bool want_strapped);
     void update_strap_transition();
 
+    // Worn gear follows the sender's slots by item id — the equip channel owns
+    // SLOT placement (xrr_item_facts_host.cpp item_state_target). Runs on each
+    // PLAYER_EQUIPPED and each item taken, so an equip whose item has not
+    // arrived yet completes when it does.
+    void reconcile_worn_gear();
+    void reconcile_worn_slot(u16 slot, u16 want_id);
+
     // Detector/PDA torso clip selector + draw/holster phase FSM. Driven by
     // note_detector_section; read every g_SetAnimation pass.
     XrrDeviceTorso m_xrr_device_torso;
@@ -276,6 +289,12 @@ private:
     // reference. Not mstate_real: local validation and the interpolation copies
     // rewrite that between packets.
     u32 m_xrr_wire_mstate{ 0 };
+
+    // The sender's worn outfit / helmet ids (0xFFFF = empty). Unknown until the
+    // first PLAYER_EQUIPPED: until then the spawn-time placement stands.
+    bool m_xrr_gear_known{ false };
+    u16  m_xrr_want_outfit_id{ u16(-1) };
+    u16  m_xrr_want_helmet_id{ u16(-1) };
 
     // Holster/draw gesture state (apply_/update_strap_transition). kind: 0 = none,
     // 1 = holstering (→ sling at deadline), 2 = drawing (→ idle at deadline).

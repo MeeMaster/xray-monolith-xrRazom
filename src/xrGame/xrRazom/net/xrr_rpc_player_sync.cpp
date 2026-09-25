@@ -235,6 +235,16 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     if (rd.good() && rd.end - rd.p >= 2)
         weapon_item_id = rd.r_u16();
 
+    // Worn outfit / helmet ids (0xFFFF = slot empty). Required: a short packet
+    // would read as "naked" and strip the avatar.
+    const u16 outfit_item_id = rd.r_u16();
+    const u16 helmet_item_id = rd.r_u16();
+    if (!rd.good())
+    {
+        Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
+        return;
+    }
+
     xr_string visual  (visual_sv.ptr,    visual_sv.len);
     xr_string armor   (armor_sv.ptr,     armor_sv.len);
     xr_string weapon  (weapon_sv.ptr,    weapon_sv.len);
@@ -266,7 +276,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        fire_mode_index, gl_mode,
                                        detector.c_str(),
                                        torch_sec.c_str(), torch_on,
-                                       weapon_item_id);
+                                       weapon_item_id, outfit_item_id, helmet_item_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
                     client_id, sender_netid, obj->cNameSect().c_str());
@@ -276,7 +286,8 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             mgr->mirrors().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
                 torch_sec.c_str(), torch_on, detector.c_str(),
-                addon_state, fire_mode_index, gl_mode, weapon_item_id);
+                addon_state, fire_mode_index, gl_mode, weapon_item_id,
+                outfit_item_id, helmet_item_id);
         }
     }
     else if (!mgr->is_host())
@@ -284,7 +295,8 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         mgr->mirrors().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
             torch_sec.c_str(), torch_on, detector.c_str(),
-            addon_state, fire_mode_index, gl_mode, weapon_item_id);
+            addon_state, fire_mode_index, gl_mode, weapon_item_id,
+            outfit_item_id, helmet_item_id);
     }
 
     if (mgr->is_host())

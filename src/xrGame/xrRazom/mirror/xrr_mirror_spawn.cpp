@@ -557,7 +557,9 @@ void MirrorRegistry::drain_pending_mirror_setups()
                                        deferred->detector_sec.c_str(),
                                        deferred->torch_sec.c_str(),
                                        deferred->torch_on,
-                                       deferred->weapon_item_id);
+                                       deferred->weapon_item_id,
+                                       deferred->outfit_item_id,
+                                       deferred->helmet_item_id);
                 else
                     Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
                         entry.client_id);
@@ -599,7 +601,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
 void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                            u8 active_slot, pcstr torch_sec, u8 torch_on,
                                            pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                                           u16 weapon_item_id)
+                                           u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id)
 {
     DeferredPlayerEquipped d;
     d.visual       = visual ? visual : "";
@@ -612,6 +614,8 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr
     d.fire_mode    = fire_mode;
     d.gl_mode      = gl_mode;
     d.weapon_item_id = weapon_item_id;
+    d.outfit_item_id = outfit_item_id;
+    d.helmet_item_id = helmet_item_id;
     m_deferred_equipped[sender_netid] = std::move(d);
     Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s(%u)",
         sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",

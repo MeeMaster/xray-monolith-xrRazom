@@ -633,12 +633,20 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id)
+                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id,
+                                    u16 outfit_item_id, u16 helmet_item_id)
 {
     // Visual: full-body swap — the vanilla remote-player way (xrMPE's
     // ApplySkinModel is the same call; it re-kicks g_SetAnimation internally).
+    // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips
+    // avatars, so slotting the outfit below never swaps the model.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
         ChangeVisual(visual);
+
+    m_xrr_gear_known     = true;
+    m_xrr_want_outfit_id = outfit_item_id;
+    m_xrr_want_helmet_id = helmet_item_id;
+    reconcile_worn_gear();
 
     // Weapon: the class-agnostic mirror weapon channel spawns or re-activates
     // the item in this avatar's inventory and applies the addon state.
@@ -691,6 +699,47 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
             glw->SetGrenadeLauncherMode(gl_mode != 0);
         }
     }
+}
+
+void CXrrPeerAvatar::OnItemTake(CInventoryItem* inventory_item)
+{
+    inherited::OnItemTake(inventory_item);
+    reconcile_worn_gear();
+}
+
+void CXrrPeerAvatar::reconcile_worn_gear()
+{
+    if (!m_xrr_gear_known) return;
+    // Outfit first: slotting it rucks a helmet the outfit does not allow.
+    reconcile_worn_slot(OUTFIT_SLOT, m_xrr_want_outfit_id);
+    reconcile_worn_slot(HELMET_SLOT, m_xrr_want_helmet_id);
+}
+
+void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)
+{
+    PIItem current = inventory().ItemFromSlot(slot);
+    if ((current ? current->object().ID() : u16(-1)) == want_id) return;
+
+    PIItem wanted = nullptr;
+    if (want_id != u16(-1))
+    {
+        for (PIItem item : inventory().m_all)
+        {
+            if (item && item->object().ID() == want_id)
+            {
+                wanted = item;
+                break;
+            }
+        }
+        if (!wanted) return;   // not arrived yet — OnItemTake retries when it does
+    }
+
+    // A strict Slot() overwrites m_slots without moving the occupant
+    // (Inventory.cpp:381), which would leave it in no container at all.
+    if (current)
+        inventory().Ruck(current);
+    if (wanted)
+        inventory().Slot(slot, wanted, /*bNotActivate*/true, /*strict_placement*/true);
 }
 
 void CXrrPeerAvatar::note_detector_section(pcstr detector)

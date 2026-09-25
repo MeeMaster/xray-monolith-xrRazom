@@ -3022,6 +3022,12 @@ bool CActor::unlimited_ammo()
 
 void CActor::SwitchNightVision(bool vision_on, bool use_sounds, bool send_event)
 {
+	// xrRazom: CNightVisionEffector acts on CurrentControlEntity, so on a player
+	// avatar (reached from its outfit/helmet slot moves) this would read and stop
+	// the LOCAL player's night vision. An avatar has no screen of its own.
+	if (xrr_is_player_dummy(ID()))
+		return;
+
 	m_bNightVisionOn = vision_on;
 
 	if (!m_night_vision)

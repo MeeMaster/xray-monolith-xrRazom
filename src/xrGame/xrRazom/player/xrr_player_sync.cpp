@@ -829,6 +829,12 @@ static xr_string read_active_detector_section(CActor* actor)
 
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
+static u16 slot_item_id(CActor* actor, u16 slot)
+{
+    PIItem item = actor->inventory().ItemFromSlot(slot);
+    return item ? static_cast<u16>(item->object().ID()) : u16(-1);
+}
+
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr weapon_section, u8 slot,
                                    u16 weapon_item_id)
@@ -888,6 +894,9 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     // The equipped item's own id: the receiver activates BY ID (u16(-1) = none),
     // which a section alone cannot express when two are alike.
     w.w_u16(weapon_item_id);
+    // Worn gear the same way: the receiver slots these items in the avatar.
+    w.w_u16(slot_item_id(actor, OUTFIT_SLOT));
+    w.w_u16(slot_item_id(actor, HELMET_SLOT));
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
@@ -924,13 +933,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     pcstr visual_pc = actor->cNameVisual().c_str();
     xr_string visual = visual_pc ? visual_pc : "";
 
-    xr_string outfit_sec;
-    if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
-        outfit_sec = outfit->object().cNameSect().c_str();
-
-    xr_string helmet_sec;
-    if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
-        helmet_sec = helm->object().cNameSect().c_str();
+    const u16 outfit_id = slot_item_id(actor, OUTFIT_SLOT);
+    const u16 helmet_id = slot_item_id(actor, HELMET_SLOT);
 
     // The weapon channel shows the in-hand weapon/grenade, or — holstered/holding
     // a PDA/detector — the slung weapon (see resolve_avatar_weapon). The PDA's own
@@ -985,8 +989,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     if (!st.equipped_baseline_valid)
     {
         st.last_visual           = visual;
-        st.last_outfit_sec       = outfit_sec;
-        st.last_helmet_sec       = helmet_sec;
+        st.last_outfit_id        = outfit_id;
+        st.last_helmet_id        = helmet_id;
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
@@ -1000,8 +1004,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     }
 
     bool visual_changed     = (st.last_visual           != visual);
-    bool outfit_changed     = (st.last_outfit_sec       != outfit_sec);
-    bool helmet_changed     = (st.last_helmet_sec       != helmet_sec);
+    bool outfit_changed     = (st.last_outfit_id        != outfit_id);
+    bool helmet_changed     = (st.last_helmet_id        != helmet_id);
     bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
     bool slot_changed       = (st.last_slot             != slot);
     bool addon_changed      = (st.last_addon_state      != addon_state);
@@ -1027,8 +1031,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                                   witem ? static_cast<u16>(witem->object().ID()) : u16(-1));
 
     st.last_visual           = visual;
-    st.last_outfit_sec       = outfit_sec;
-    st.last_helmet_sec       = helmet_sec;
+    st.last_outfit_id        = outfit_id;
+    st.last_helmet_id        = helmet_id;
     st.last_weapon_sec       = weapon_sec;
     st.last_slot             = slot;
     st.last_addon_state      = addon_state;
