@@ -227,8 +227,8 @@ body. Nothing in the live profile touches the dispatch.
 | 13 | Remote Exo Servos v0.1.1 | Symptom right, mechanism wrong | **Reject** |
 | 14 | Remote Footsteps v1.6.0 | Probably a non-problem | Keep external, pending A/B |
 | 15 | Remote Player Voices v1.0.1 | **Correct**, relay is right here | Keep external, minus audio |
-| 16 | Scrunkly Guide Job v0.1.0 | **Wrong** | **Reject** |
-| 17 | Stealth Kill Detection v0.1.0 | Partly correct | Reject → 3-row rewrite ltx |
+| 16 | Scrunkly Guide Job v0.1.0 | **Wrong**; fails its own install guard in GAMMA (477 unlocalizer) | **Reject** |
+| 17 | Stealth Kill Detection v0.1.0 | Partly correct | Reject → 3-row rewrite ltx + two patches (peer gate, stat routing) |
 | 18 | WPO Shared-Owner Guard v0.1.0 | Partly correct | Import after small fixes |
 
 ### 4.1 AI-Minimal v1.7.4
@@ -1068,6 +1068,14 @@ rule-conflict detection is single-use code for "play a wav at a position".
 the two voice entry points, `xrr_script_event.send(path)`, play at the avatar —
 with the mono problem solved by policy, not by shipping copies.
 
+**Rejected 2026-09-25 — the relay is right, the result is not wanted.** Each
+listener plays its own installed copy of the line, and a session requires one mod
+set (the HELLO config fingerprint), so every player's character would speak in the
+same actor's voice: a friend's reload bark heard in your own character's voice, from
+their position. That breaks immersion more than silence does. Distinct voices per
+player would be content work (voice banks per player), not sync. The pain-grunt half
+of the deferred hit hook goes with it; issue #74 keeps only the armor-impact sounds.
+
 ### 4.16 Scrunkly Guide Job v0.1.0 — patches a non-bug
 
 Mechanism is real in the abstract: `tasks_guide.script:298-314` (`ins_mass_onl`)
@@ -1087,6 +1095,28 @@ of the same table elsewhere in the live merge.
 
 **Reject.** If the guide job on peers is ever wanted, it is a host-authority
 design, not a filter.
+
+**Verified 2026-09-25, and the patch never installs in GAMMA.**
+
+- The exclusion holds. `m_group_id` is set only by
+  `CALifeOnlineOfflineGroup::register_member` (`alife_online_offline_group.cpp:136`)
+  and is in no `STATE_`/`UPDATE_` packet, so no host blob can carry it onto a
+  mirror. A LuaJIT harness over the real `tasks_guide.script` returns nil from
+  `ins_mass_onl` for 63 squadless mirrors and picks the one given a squad. The
+  peer log agrees but does not prove it: 477's wrapper logged `npc for the latest
+  prepare_follower not found` with `mirrors=63/63` online, a line an uncharged
+  PDA also produces.
+- 477- Tasks Guide Spot unlocalizes `guid`
+  (`tasks_guide_unlocalizer_tasks_guide_spot.ltx`). `activate` then captures only
+  `curr_guid`, so the patch's own upvalue guard prints `INSTALL FAILED` and wraps
+  nothing. The harness emulates the rewrite; the peer log shows the engine
+  registering it. 477 also wraps `ins_mass_onl`/`prepare_follower` in
+  `zzz_tasks_guide.script`.
+- The nil-hole paragraph above overstates it: the holes are refilled before
+  `ins_mass_onl` returns, so only code it calls could see them.
+
+**Done 2026-09-25: rejected.** Peers get no guide offers and hit no error. The
+concern becomes real only if §3.5 is closed, and then the fix is host authority.
 
 ### 4.17 Stealth Kill Detection v0.1.0
 
@@ -1128,6 +1158,42 @@ substitutions. The existing before-hit identity swap then carries the whole 60-l
 body — `db.actor:active_item()`, `anybody_see(db.actor)`, `closest_npc_dist` and
 Catspaw's own callback all resolve to the avatar. ~105 lines become ~10 lines of
 config.
+
+**Corrected 2026-09-25: the ltx is the host half; two effects it leaves were
+missed.**
+
+- **The stat lands on the host.** Catspaw's trigger runs inside the identity
+  window, but `game_statistics` is the host's own table: every peer silent kill
+  gave the *host* +1 `silent_kills` and +5 rank. The kill is dealt by the
+  weapon, so that is the peer's only credit. Nito's routing intent was right.
+- **The peer already runs the whole chain.** `raise_before_hit`
+  (`xrr_rpc_npc_hit.cpp:378`) fires the before-hit functor on the mirror with the
+  peer's own actor, id 0, so every literal passes there, and mirrors run
+  vision and memory before the mirror gate (`ai_stalker.cpp:1365-1375` vs
+  `:1389`). The stand-in kill hit is dropped (seam doc :462), but Catspaw's `pr`
+  wrapper still raises `npc_on_death_callback`/`npc_on_silent_kill_callback` and
+  the stat on the peer, for a mirror the host never killed:
+  `ui_hud_dotmarks` re-registers it as a corpse and `ish_kill_tracker` records
+  the kill. Live before the ltx, whenever the mirror's local vision reports
+  nobody watching — the harness mocks that part. The plan docs analysed vanilla,
+  where `pr` is a no-op.
+
+Fixed as two mod patches beside the ltx: `xrr_patch_silent_kills` switches the
+base feature off on a peer (every NPC it sees is the host's), and
+`xrr_patch_stealth_kill_detection` routes the host's increment to the killing
+peer through `SendStatIncrement` and seeds Catspaw's entry on the peer, since
+`increment_statistic` skips a missing key. A LuaJIT harness over the real base
+and Catspaw files, rewritten from the real ltx, shows the host kill + veto +
+routed stat, a gated peer, and both unpatched controls. Left open: after a
+peer's silent kill, corpse suspicion (`npc_on_update`) still measures only
+against the host player.
+
+**Done 2026-09-25: verified in-game.** A peer's knife and suppressed-pistol
+silent kills land on the host. Each silent verdict sends one `STAT_INC`, and the
+peer's `silent_kills` in the `.xrr_peers` sidecar follows it; the PDA has no
+line for this statistic. Catspaw counts the verdict, not the death, so the Rostok
+zone guard surviving a verdict still counts. It survives the host's own silent
+headshot too, so that is single-player behaviour.
 
 ### 4.18 WPO Shared-Owner Guard v0.1.0
 
