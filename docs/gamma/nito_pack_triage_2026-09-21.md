@@ -873,6 +873,20 @@ changes every `npc_on_death_callback` listener, and `increment_reputation` would
 then target an avatar), or the negative-goodwill clamp, without which no variant
 survives a level change anyway. Left unimported.
 
+**Deferred 2026-09-24 to the peer faction goodwill work**
+(`docs/plans/xrr_peer_faction_goodwill.md`, implemented outside this branch). The
+claims above hold against source (the fighting table is written at `:363` of
+GAMMA's Stealth Overhaul copy, not `:357`). What they missed: the mod already runs
+**on the peer** for the peer's own kills — `NPC_DIED` names the peer's actor as
+killer (`xrr_rpc_alife.cpp:246-247`) and the mirror's motivator raises
+`npc_on_death_callback` for it (`xr_motivator.script:394-396`). So the peer gets
+the −300 reputation and the tip today, while its −140 goodwill stays in its local
+registry only. The negative clamp is not a design constraint but a stopgap over an
+unfound writer, and it also broke goodwill parity in base Anomaly: the plan
+replaces it with a C++ capture at the `RELATION_REGISTRY` setters. Package 11
+becomes that plan's step 4 — a per-player scope around `relation_kill_check` on
+both machines.
+
 Also: their refund/notification text is a hardcoded English literal, against the
 all-three-locales rule.
 
@@ -888,10 +902,15 @@ session back to August:
 
 Mod 410 (3DSS) is active in the default profile and ships a script containing a
 C-style `/* … */` block, which is not Lua. So the bug is real and pre-existing in
-**single-player GAMMA** — nothing to do with co-op. Their fix is also half a fix:
+**single-player GAMMA** — nothing to do with co-op. ~~Their fix is also half a fix:
 the sibling `zzz_mspizza_godis_zoom_control.script:109` fails the same way in the
-same log and is untouched. (Their one deletion, the unused `min_mag` local, is
-harmless — it is dead in the original.)
+same log and is untouched.~~ **Wrong (corrected 2026-09-24):** their guard
+suppresses `Zoom_control` whenever ZoomCalc is present
+(`modxml_xrg_optional_script_guards.script:64-67`), and that is the right
+disposition. `Zoom_control` is an older copy of ZoomCalc (a different syntax
+error — an unclosed `RegisterScriptCallback(` at `:104-109`); repairing it would
+register a second, competing `actor_on_weapon_zoom_in`. (Their one deletion, the
+unused `min_mag` local, is harmless — it is dead in the original.)
 
 The dependency half is partly wrong: `a_faction_prices.script:16` really does
 reference an absent `faction_stocks`, but `bas_adder` is 10 lines, references
@@ -902,15 +921,33 @@ a crash fix.
 collision model #1 in `HOOK_SURFACE.md:15-16`, the highest-severity mode, for a
 mod we do not own, to fix a bug that is not ours. Split the advice instead:
 fix the MO2 profile; report the two syntax errors upstream to the 410- package,
-where a two-line fix helps every GAMMA player; and if a local workaround is wanted
+where a two-line fix helps every GAMMA player~~; and if a local workaround is wanted
 meanwhile, both defects are same-line-count replaceable, i.e. `xrr_rewrites`
-material rather than a file copy.
+material rather than a file copy~~. **Corrected 2026-09-24:** the upstream report
+is "delete `Zoom_control`, fix `ZoomCalc:113`" (see above), and no local
+workaround — an `xrr_rewrites` row repairing a third-party single-player syntax
+bug is scope creep, whatever its size.
 
 One latent hazard worth noting either way: their suppression sentinel is a
 **table**, so `if some_module then` stays truthy everywhere. `rawset(_G, name,
-false)` blocks `auto_load` identically while keeping such tests falsy — and our own
+false)` blocks `auto_load` identically while keeping such tests falsy~~ — and our own
 `xrr_patch_mags_redux.script:210` (`if mags_patches then …`) is exactly the shape
-that would be fooled.
+that would be fooled~~. **Unreachable for us (corrected 2026-09-24):** the guard
+plants the `mags_patches` sentinel only when `magazine_binder` is absent, and then
+our `on_game_start` returns at `:228` before `:210`. The advice stands for other
+`if module then` tests across GAMMA.
+
+**Done 2026-09-24: rejected, verified against source.** All five failures are in
+every GAMMA peer log and pre-date xrRazom. The three nil-index dependents ship in
+GAMMA's own packages with their providers disabled in the default profile:
+`a_faction_prices` (G.A.M.M.A. UI → `faction_stocks`, shipped by no mod),
+`zz_ui_inventory_better_stats_bars` (Keybinds fixes → 179- Better Stats Bar),
+`mags_patches` (433- UDP-9 → every mags mod). The mechanism is sound —
+`axr_main.script:325` loads each module through `_G[file_name]`, so a sentinel
+blocks the compile — but that makes it a profile fix, not an xrRazom one. The
+`bas_adder` guard is a no-op here: `ammo_maker` wins from G.A.M.M.A. Arti Recipes
+Overhaul (not 145), and `workshop_autoinject` comes from the same mod. Nothing
+imported.
 
 ### 4.13 Remote Exo Servos v0.1.1
 
@@ -932,8 +969,34 @@ Plus: the per-footstep work in `on_footstep` happens **before** the `active()`
 gate, so every footstep in single-player pays for it; and the receiver loop is
 unthrottled over up to 48 records with three pcall closures each per frame.
 
-**Reject.** Folded into one listener-local remote-avatar audio module (with 14), it
-is roughly 60 lines.
+**Reject.** ~~Folded into one listener-local remote-avatar audio module (with 14), it
+is roughly 60 lines.~~ **Under-scoped (corrected 2026-09-24):** only the walk servo
+has local inputs. Jump and land have no signal on the listener — the avatar never
+raises jump (local controls only), `Actor_Movement.cpp:95` deliberately gates land
+off for avatars, and a jump arrives only as replicated `mstate` bits — and Lua had
+no way to read an avatar's move state for Oleh's volume multiplier
+(`level.actor_moving_state()` is `g_actor`'s). The outfit comes from
+`avatar:item_in_slot(7)` directly: the avatar carries its real inventory.
+
+**Done 2026-09-24 as a general gap + `xrr_patch_oleh_movement.script`, untested
+in-game.** The gap is the whole class — vanilla's body callbacks are
+local-player-only and avatars had no counterparts — so xrRazom now raises
+`avatar_on_footstep(avatar, material, power, mstate)` (`step_manager.cpp`'s
+non-ID-0 branch), `avatar_on_jump` / `avatar_on_land` (edges on the received
+movement word in `xrr_peer_avatar.cpp`). The patch plays Oleh's walk/jump/land
+servos positionally on the avatar at the listener's own settings, gain clamped to
+1.0; all twelve servo clips are mono. The first in-game test found the servo
+silent after a mid-session exo equip: the avatar kept its join-time slot 7,
+because the equip channel — which owns slot placement — only ever slotted the
+weapon. `PLAYER_EQUIPPED` now carries the worn outfit and helmet ids (proto 106)
+and the avatar slots them by id; `CActor::SwitchNightVision` and
+`CCustomOutfit::ApplySkinModel` skip avatars, since the first would stop the
+local player's night vision and the second would fight the wire visual. The
+same patch plays the jump surface sound via the mod's own raycast under
+`XrrPlayerIdentityCall`. The patch's own sounds cross no wire. The audit behind
+it — which `actor_on_*` have presentation listeners in GAMMA, which ones avatars
+reach — and the deferred hooks and two avatar-specific leaks it found are in
+issue #74.
 
 ### 4.14 Remote Footsteps v1.6.0
 
@@ -965,6 +1028,26 @@ bug, and it is the one residual unknown the static audit could not close
 
 Note for later: `obj:set_callback(callback.on_foot_step, …)` is a **single slot per
 object per event**. Free real estate now; not a shareable resource later.
+
+**Done 2026-09-24: rejected, A/B answered in-game by the user** — the engine does
+play the avatar's footsteps, so their callback is a doubling bug. The missing
+scripted layer goes through the `avatar_on_*` callbacks from §4.13 instead: a
+mod's cloth/gear/surface layer ports to `avatar_on_footstep` the way the servo
+did, one patch per mod. The single-slot concern is moot — `avatar_on_*` are
+multi-subscriber script callbacks.
+
+**Corrected 2026-09-25: in the default GAMMA profile avatars step silently —
+the A/B above was run without the mod that causes it.** 472- Dark Signal
+Amplified Footsteps Extended overwrites the engine's `creatures\actor` step
+samples (`sounds\material\actor\step\n_*`, the names `gamemtl.xr`'s actor pairs
+use) with silence — all 66 peak between −62 and −76 dB, against −5.6 dB for
+the same names under `sounds\footstep\` — so the local player hears only Oleh's
+scripted layer. Every avatar is a `creatures\actor`, so the engine plays that
+silence for it. Stereo samples were a wrong guess: the step clips are mono.
+Bisected in-game (472 alone reproduces it) and measured with ffmpeg. Fixed in
+`xrr_patch_oleh_movement.script`, which now also plays Oleh's step layer on
+the avatar through `avatar_on_footstep`; cloth and gear rattle stay local,
+their clips being stereo.
 
 ### 4.15 Remote Player Voices v1.0.1
 

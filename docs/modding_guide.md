@@ -23,6 +23,7 @@ do everything described here.
    - 4.4 [Peer side: keep your hands off the world](#44-peer-side-keep-your-hands-off-the-world)
    - 4.5 [When the mod compares against a literal `0`: `xrr_rewrites`](#45-when-the-mod-compares-against-a-literal-0-xrr_rewrites)
    - 4.6 [When a peer picks something up: `xrr_on_peer_item_take`](#46-when-a-peer-picks-something-up-xrr_on_peer_item_take)
+   - 4.7 [Another player's body: `avatar_on_*`](#47-another-players-body-avatar_on_)
 5. [Saving mod data](#5-saving-mod-data)
    - 5.1 [Why peers lose your mod's data](#51-why-peers-lose-your-mods-data)
    - 5.2 [Mod data in `m_data`: add it to the manifest](#52-mod-data-in-m_data-add-it-to-the-manifest)
@@ -478,6 +479,67 @@ the peer receives it already rolled. `xrr_patch_drx_da.script` and
 
 A peer's *drop* has the mirror-image gap (litter never gets marked on the
 host). There is no callback for it yet — if your mod needs one, say so.
+
+### 4.7 Another player's body: `avatar_on_*`
+
+Many mods add sound to the player's own body from `actor_on_footstep`,
+`actor_on_jump` or `actor_on_land` — servo whine, gear rattle, jump grunts —
+and play it flat on `db.actor`. Those callbacks mean "the local player", so
+nobody hears the same effect on another player. xrRazom raises a counterpart
+for every other player's avatar on your machine:
+
+| Callback | Arguments |
+| --- | --- |
+| `avatar_on_footstep` | `avatar, material, power, mstate` |
+| `avatar_on_jump` | `avatar` |
+| `avatar_on_land` | `avatar, speed` |
+
+The arguments are the `actor_on_*` ones with the avatar prepended, so porting
+a handler is mostly replacing `db.actor` with `avatar` and playing the sound
+positionally instead of 2D:
+
+```lua
+local function on_footstep(avatar, material, power, mstate)
+    if not IsMoveState("mcSprint", mstate) then return end
+    local snd = sound_object("my_mod\\rattle")
+    snd:play_at_pos(avatar, avatar:position(), 0, sound_object.s3d)
+end
+
+function on_game_start()
+    RegisterScriptCallback("avatar_on_footstep", on_footstep)
+end
+```
+
+- **They never fire for the local player**, and never without a session, so
+  register unconditionally.
+- **Nothing crosses the network.** Every machine raises them for the avatars
+  it sees, from state it already has — so play your sound locally and don't
+  send anything.
+- **The engine has already played the footstep itself.** `avatar_on_footstep`
+  is for *your* extra layer; there is no `flags.ret_value` to suppress it, and
+  no `hud_view`. But if your mod silences the engine's step by overwriting its
+  samples (`sounds\material\actor\step\*`) and plays its own for the local
+  player, that silence applies to every avatar too — port the step itself.
+  GAMMA ships exactly this (see `xrr_patch_oleh_movement.script`).
+- **`mstate` is the avatar's movement word.** `IsMoveState` reads the local
+  player unless you pass it: `IsMoveState("mcCrouch", mstate)`.
+- **`speed` on land is the last airborne body speed**, not the engine's
+  contact speed — good for "hard landing or not", not for exact physics.
+- **The avatar carries its real inventory**, and its worn slots follow the
+  player's equips: `avatar:item_in_slot(7)` is the outfit they wear now,
+  `item_in_slot(12)` the helmet, `avatar:active_item()` the weapon. Belt and
+  backpack slots do not follow yet.
+- **3D playback needs mono clips.** Check the mod's `.ogg` files before
+  porting: a stereo clip that works as the player's own 2D sound does not
+  place correctly on an avatar.
+- **Use this listener's own settings** for volume and on/off, never the other
+  player's: it is your ears.
+
+The worked example is `xrr_patch_oleh_movement.script` (footsteps, jumps and
+exo servos for Oleh's Extended MovementSFX). It also shows reusing a mod's own
+`db.actor`-based helper for an avatar: `XrrPlayerIdentityCall(avatar, fn)`
+runs `fn` with `db.actor` pointed at the avatar. If your mod needs another body event on the avatar,
+say so rather than inferring it from the network.
 
 ---
 
@@ -1119,6 +1181,7 @@ example of these techniques. Some good ones to read, by topic:
 | Gate a mod's world-sweeping lifecycle off on peers | `xrr_patch_drx_da.script` (`PEER_NOP`) |
 | Do host bookkeeping when a *peer* picks an item up (minimal) | `xrr_patch_release_item_manager.script` |
 | Same, baking a parked roll onto the item before the taker gets it | `xrr_patch_game_setup.script` |
+| Play a mod's footsteps and body sounds on another player's avatar | `xrr_patch_oleh_movement.script` (`avatar_on_*`) |
 | Reset a mod's own lethal health state after a co-op revive | `xrr_patch_bhs.script`, `xrr_patch_arszi_psy.script` |
 | Carry a mod's per-item `m_data` table with the item | `xrr_patch_mags_redux.script` (`xrr_item_mdata.declare`) |
 | Full use-intent suite: toggles, refuel, pickup, place, linked stashes | `xrr_patch_hideout_furniture.script` |
