@@ -186,6 +186,7 @@ XRR_MSG( NPC_LOCK_RESULT,         0, "NPC_LOCK_R"    )  // host → peer: grant/
 XRR_MSG( NPC_UNLOCK,              0, "NPC_UNLCK"     )  // peer → host → all: release the NPC dialog lock
 XRR_MSG( NPC_FLAGS,               0, "NPC_FLAGS"     )  // host → peers: talkable + trader bits a mirror cannot derive
 XRR_MSG( RELATION_SYNC,           0, "REL_SYNC"      )  // host → peer: community goodwill + rep/rank after the cascade
+XRR_MSG( PEER_GOODWILL,           0, "PEER_GW"       )  // peer → host: a community-goodwill write toward the peer's actor (delta/set, shared/own)
 XRR_MSG( COMMUNITY_RELATIONS,     0, "COMM_RELS"     )  // host → peer: the c2c matrix, full snapshot or one delta
 XRR_MSG( NPC_COMMUNITY_CHANGE,    0, "NPC_COMM"      )  // host → peers: a live NPC's community changed; mirror + CSE
 

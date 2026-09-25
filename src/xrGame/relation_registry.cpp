@@ -229,18 +229,20 @@ void RELATION_REGISTRY::SetCommunityGoodwill(CHARACTER_COMMUNITY_INDEX from_comm
 	static Ivector2 gw_limits = pSettings->r_ivector2(ACTIONS_POINTS_SECT, "community_goodwill_limits");
 	clamp(goodwill, gw_limits.x, gw_limits.y);
 	RELATION_DATA& relation_data = relation_registry().registry().objects(to_character);
-
-	xrr_debug_community_goodwill_write(from_community, to_character, goodwill,
-	                                   "SetCommunityGoodwill"); // xrRazom: log-only trace
-
 	relation_data.communities[from_community].SetGoodwill(goodwill);
+
+	xrr_on_community_goodwill_written(from_community, to_character, goodwill, false); // xrRazom: share / forward
 }
 
 void RELATION_REGISTRY::ChangeCommunityGoodwill(CHARACTER_COMMUNITY_INDEX from_community, u16 to_character,
                                                 CHARACTER_GOODWILL delta_goodwill)
 {
 	CHARACTER_GOODWILL gw = GetCommunityGoodwill(from_community, to_character) + delta_goodwill;
-	SetCommunityGoodwill(from_community, to_character, gw);
+	{
+		XrrCommunityGoodwillChangeScope xrr_change; // xrRazom: the inner Set reports as this delta
+		SetCommunityGoodwill(from_community, to_character, gw);
+	}
+	xrr_on_community_goodwill_written(from_community, to_character, delta_goodwill, true); // xrRazom: share / forward
 }
 
 //////////////////////////////////////////////////////////////////////////

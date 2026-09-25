@@ -17,7 +17,7 @@
 // handshake cleanly instead of mis-parsing. Only the message SET needs no
 // bump: adding, removing or moving a message is covered by HELLO's
 // message-table fingerprint on its own.
-static constexpr u8 XRR_PROTOCOL_VERSION = 107;  // 107: ITEM_SPAWN may name the receiver's own actor (XRR_PARENT_OWN_ACTOR)
+static constexpr u8 XRR_PROTOCOL_VERSION = 108;  // 108: QUEST_REWARD drops its goodwill field (107: ITEM_SPAWN may name the receiver's own actor)
 
 // Mod release version (semver-ish display string). Independent of
 // XRR_PROTOCOL_VERSION above — this is the human-facing "xrRazom v1.3" tag

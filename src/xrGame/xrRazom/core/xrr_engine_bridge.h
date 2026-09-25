@@ -64,12 +64,44 @@ void xrr_on_level_objects_removed();
 // player dummy with no entry of its own. False outside a session.
 bool xrr_proxy_goodwill_fallback(u16 from, u16 to, int& goodwill);
 
-// Log-only tracers called from the RELATION_REGISTRY setters with the value about
-// to be stored. No-op (and vanilla-silent) unless hosting an active session and
-// `to` is a player-dummy proxy — they exist to attribute every host-side goodwill
-// write that can turn NPCs hostile to a peer. Implemented in xrr_relation_sync.cpp.
+// Log-only tracer called from the RELATION_REGISTRY personal-goodwill setters with
+// the value about to be stored. No-op (and vanilla-silent) unless hosting an active
+// session and `to` is a player-dummy proxy — it exists to attribute every host-side
+// goodwill write that can turn NPCs hostile to a peer. Implemented in xrr_relation_sync.cpp.
 void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src);
-void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill, const char* src);
+
+// Called from RELATION_REGISTRY::SetCommunityGoodwill (absolute, stored value) and
+// ChangeCommunityGoodwill (the requested delta), both AFTER the write. The host
+// shares a write toward its actor with every peer's avatar; a peer forwards a write
+// toward its actor to the host (PEER_GOODWILL). No-op outside a session.
+void xrr_on_community_goodwill_written(int community, u16 to, int value, bool is_delta);
+
+// Held across ChangeCommunityGoodwill's inner Set, so that Set does not report
+// itself as an absolute write. Both reports fire after their scope closes, so a
+// Change applied from inside the hook already runs at depth 0; the depth (not a
+// flag) is only insurance should a report ever move inside a scope.
+void xrr_change_goodwill_enter();
+void xrr_change_goodwill_leave();
+struct XrrCommunityGoodwillChangeScope
+{
+    XrrCommunityGoodwillChangeScope()  { xrr_change_goodwill_enter(); }
+    ~XrrCommunityGoodwillChangeScope() { xrr_change_goodwill_leave(); }
+    XrrCommunityGoodwillChangeScope(const XrrCommunityGoodwillChangeScope&) = delete;
+    XrrCommunityGoodwillChangeScope& operator=(const XrrCommunityGoodwillChangeScope&) = delete;
+};
+
+// Community-goodwill writes toward the actor inside this scope are the acting
+// player's own and are not shared with the other players (the engine hit/kill
+// cascade, RELATION_REGISTRY::Action). Nests.
+void xrr_own_goodwill_enter();
+void xrr_own_goodwill_leave();
+struct XrrOwnGoodwillScope
+{
+    XrrOwnGoodwillScope()  { xrr_own_goodwill_enter(); }
+    ~XrrOwnGoodwillScope() { xrr_own_goodwill_leave(); }
+    XrrOwnGoodwillScope(const XrrOwnGoodwillScope&) = delete;
+    XrrOwnGoodwillScope& operator=(const XrrOwnGoodwillScope&) = delete;
+};
 
 // Called from RELATION_REGISTRY::SetCommunityRelation with the value about to be
 // stored. On the host with peers, broadcasts a COMMUNITY_RELATIONS delta so every

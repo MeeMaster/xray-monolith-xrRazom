@@ -369,18 +369,9 @@ void XrrPeerDb::save(pcstr save_name) const
         // v3: reputation, rank, relation snapshot
         w->w_s32(pd.reputation);
         w->w_s32(pd.rank);
-        // Persist POSITIVE (quest-earned) community goodwill only — the proxy's
-        // per-actor overlay is never negative (enemy hostility comes from
-        // community_to_community, not this overlay). This is the universal write
-        // guard: it also covers peers not connected at save time, whose
-        // relation_community came straight from load() and was never re-snapshotted.
-        u16 comm_count = 0;
-        for (const auto& cg : pd.relation_community)
-            if (cg.goodwill > 0) ++comm_count;
-        w->w_u16(comm_count);
+        w->w_u16(static_cast<u16>(pd.relation_community.size()));
         for (const auto& cg : pd.relation_community)
         {
-            if (cg.goodwill <= 0) continue;
             w->w_u8(cg.community_index);
             w->w_s32(cg.goodwill);
         }
@@ -618,10 +609,6 @@ void XrrPeerDb::load(pcstr save_name)
             pd.relation_community.push_back(cg);
         }
 
-        // Negatives in a legacy sidecar are inert: xrr_restore_proxy_relations skips them
-        // (never applied to the live proxy) and save() persists only >0, so a corrupted
-        // save heals on its next write. The proxy's per-actor overlay is never negative
-        // (enemy hostility is community_to_community's job); see save()/restore.
         u16 pers_count = r->r_u16();
         pd.relation_personal.reserve(pers_count);
         for (u16 pi = 0; pi < pers_count; ++pi)

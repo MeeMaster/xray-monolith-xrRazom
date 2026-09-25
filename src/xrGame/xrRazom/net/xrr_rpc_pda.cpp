@@ -13,7 +13,6 @@
 #include "../sync/xrr_pstor_types.h"    // PSTOR_NIL — the task-pstor rider's empty case
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_join_sync.h"       // task locality / marker anchor / shadow meta
-#include "../sync/xrr_relation_sync.h"   // xrr_proxy_apply_quest_goodwill (reward send)
 #include "ai_space.h"
 #include "script_engine.h"
 
@@ -375,19 +374,13 @@ void xrr_pda_send_quest_skip(XrrNetManager* mgr, u32 npc_host_id)
 }
 
 void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
-                               pcstr items_blob, pcstr gw_blob)
+                               pcstr items_blob)
 {
     XrrWriter w;
     w.w_str(task_id);
     w.w_s32(money);
     w.w_str(items_blob);
-    w.w_str(gw_blob);
     mgr->send_rpc_all(XrrMsgType::QUEST_REWARD, w.buf);
-
-    // Host-authoritative: the reward goodwill the peers just applied to their
-    // local actors must also land on their proxies (the canonical store), so a
-    // later snapshot/restore carries it and RELATION_SYNC doesn't clobber it.
-    xrr_proxy_apply_quest_goodwill(gw_blob);
 }
 
 static void handle_quest_list_request(lua_State* L, XrrReader& rd, HSteamNetConnection sender)
@@ -445,16 +438,14 @@ static void handle_quest_reward(lua_State* L, XrrReader& rd)
     XrrStrView task_id    = rd.r_str();
     s32        money      = rd.r_s32();
     XrrStrView items_blob = rd.r_str();
-    XrrStrView gw_blob    = rd.r_str();
 
     lua_pushlstring(L, task_id.ptr, task_id.len);
     lua_pushnumber(L, money);
     lua_pushlstring(L, items_blob.ptr, items_blob.len);
-    lua_pushlstring(L, gw_blob.ptr, gw_blob.len);
 
-    Msg("[xrRazom][Quest] QUEST_REWARD task=%.*s money=%d items_len=%u gw_len=%u",
-        (int)task_id.len, task_id.ptr, money, items_blob.len, gw_blob.len);
-    xrr_lua_call_safe(L, "OnQuestReward", 4);
+    Msg("[xrRazom][Quest] QUEST_REWARD task=%.*s money=%d items_len=%u",
+        (int)task_id.len, task_id.ptr, money, items_blob.len);
+    xrr_lua_call_safe(L, "OnQuestReward", 3);
 }
 
 // ── PDA statistics / rankings / NPC messages ────────────────────────────────

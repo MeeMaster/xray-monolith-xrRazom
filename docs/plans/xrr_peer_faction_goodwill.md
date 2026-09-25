@@ -1,7 +1,11 @@
 # Peer faction goodwill parity
 
-Status: investigation done, design reviewed (2026-09-24), nothing implemented.
-Implementation happens outside `feature/nito-pack-adaptation`.
+Status: design reviewed (2026-09-24, re-reviewed 2026-09-25); steps 1–4
+implemented 2026-09-25 on `feature/peer-goodwill-parity` (off `develop`, proto
+108). GAMMA-verified the same day, host + 1 peer: a peer's friendly kills reached
+its avatar as own (−140 dolg each, host untouched); a host Duty task reward
+shared +50 dolg and its random −34 csky side effect to both. The rest of §7 is
+untested.
 
 Scope: per-faction goodwill toward a player (engine: *community goodwill*,
 `RELATION_REGISTRY::SetCommunityGoodwill(community, to_id, value)`) — the number
@@ -141,7 +145,7 @@ declares it.
   `change_faction_relations` on NPC deaths — including a peer's own mirror kills,
   which run `online_npc_on_death` on the peer. Only with `war_goodwill_reset`
   (default off, `ui_options.script:432`); the threshold is a random roll, so the
-  machines can disagree.
+  machines can disagree. Per-player; D8 own-scopes it on both machines.
 - **Warfare / Azazel** `set_community_goodwill_for_faction` sets the host faction's
   relations toward id 0; shared to a peer of another faction it is wrong. Those
   modes are unsupported here.
@@ -168,19 +172,34 @@ C++; Lua keeps one scope marker for mod patches.
   today, where condlist and restrictor goodwill is already shared through the Lua
   capture. Own on the host:
   - the engine's hit/kill cascade, `RELATION_REGISTRY::Action` — marked there;
+  - `game_relations.reset_goodwill` (§3.5) — per-player, wrapped in the own-scope
+    on both machines (D8);
   - mod patches that penalise the acting player (package 11 first), which run
     their call inside an own-scope from Lua (D8).
 - A write whose target is an avatar id is own by construction: it names one player.
+- The same rule on both machines: the kind (delta / set) travels as observed, and
+  a write is shared unless it is inside an own-scope. An absolute set is not own
+  by itself — `set_level_faction_community` (`game_relations.script:711-724`) is
+  an absolute set toward the actor from a story effect and stays shared.
 
 ### D2. Engine hook (host and peer)
 
 Two bridge calls, guarded so single-player is byte-for-byte unchanged:
 
-- `ChangeCommunityGoodwill` reports `(community, to, delta)`;
+- `ChangeCommunityGoodwill` reports `(community, to, delta)` **after** its inner
+  `Set` returns;
 - `SetCommunityGoodwill` reports `(community, to, value)` as an absolute set,
-  unless the report came through `Change`. The "came through `Change`" marker lives
-  in xrRazom (the `Change` bridge sets a skip flag the `Set` bridge consumes), so
-  each engine function gets one guarded call.
+  unless it is running inside a `Change`. The "inside `Change`" marker lives in
+  xrRazom as a **depth counter** — incremented before the inner `Set`, decremented
+  after it — so each engine function gets one guarded call.
+
+The marker must be a counter, not a flag: D3 applies inside the hook by calling
+`Change(avatar)`, whose nested `Set(avatar)` would consume a single flag, and the
+outer `Set(actor)` would then report an absolute value and force-set every
+avatar on top of the delta just applied. Both reports sit **after** the write
+(`relation_data.communities[..].SetGoodwill`), so the log and any apply see
+post-state; the registry is an `xr_map`, so the outer reference stays valid
+across the nested inserts.
 
 A relative write travels as its requested delta, so players holding different
 values each gain the same increment, clamped on their own. An absolute write
@@ -197,10 +216,19 @@ immediately (main thread) to:
 
 - every present avatar — `Change` / `Set` toward the avatar id, which does not
   re-report — then `xrr_request_relation_sync` for it (coalesced to 250 ms);
-- the saved `PeerDb` values of every known peer whose avatar is absent
+- the saved `PeerDb` values of every **connected** peer whose avatar is absent
   (`PeerPlayerData.relation_community`, `xrr_peer_db.cpp:622-630`) — so a peer
   mid-transition or mid-join does not miss a reward that lands while its avatar
-  does not exist (`xrr_peer_proxy.cpp:641`, `:660-680`).
+  does not exist (`xrr_peer_proxy.cpp:641`, `:660-680`). Connected only: `PeerDb`
+  also holds every peer that ever joined the save (rows are made at HELLO,
+  `xrr_net_handshake.cpp:585`, and reloaded from the sidecar at each game start,
+  `xrr_net_level_change.cpp:874`), and a player who is not in the session should
+  not come back to a reward for a story they were not part of.
+
+The `PeerDb` path bypasses the engine setter, so it clamps **per write** with
+`community_goodwill_limits`, as `SetCommunityGoodwill` does: `relation_community`
+is a vector of entries (find-or-append), and clamping only at restore would turn
++3500 then −600 into 2900 instead of 2400.
 
 No pending list: nothing is held across a release, save or transition.
 
@@ -216,12 +244,19 @@ A report whose target is the peer's local actor is forwarded to the host, unless
   reads that one Lua global at write time; writes are rare and it is not a call
   back into Lua.
 
-Kind of what is forwarded:
+  One fix to the bracket first. The global is already seeded to `false` in
+  `apply()` (`:259`), so a `lua_getglobal` from C++ never misses into the `_G`
+  auto-loader. But `_orig_pick` runs unprotected: an error inside leaves the flag
+  stuck true, which would silence all forwarding from then on. Run it under
+  `xpcall` with a file-scope handler returning `debug.traceback`, restore the
+  globals, rethrow.
 
-- a **delta** outside a condlist (dialog rewards, `dialogs_marsh.script:55-57`,
-  `dialogs_mlr.script:1274-1286`) → **shared**, unless inside an own-scope;
-- an **absolute set** → **own**. Every peer-side absolute setter found is a
-  replayed story effect or per-player (`reset_goodwill`).
+Kind of what is forwarded (D1's rule, no peer-side special case): the kind as
+observed, **shared** unless inside an own-scope. Dialog rewards
+(`dialogs_marsh.script:55-57`, `dialogs_mlr.script:1274-1286`) are deltas outside
+a condlist and travel shared. The only peer-side absolute setter outside a
+condlist is `reset_goodwill`, which D8 own-scopes on both machines; every other
+one found is a replayed story effect, which the condlist gate already holds.
 
 The host applies **shared** to its own actor, which runs D3 — every avatar once,
 the originator's included — and **own** to that peer's avatar only, then
@@ -243,8 +278,11 @@ reset (`:291`) does not run on a peer — it is keyed on `new_game_faction`
 
 `PEER_GOODWILL` (peer → host): a count, then per entry `u8 community`, `u8 kind`
 (delta or set, shared or own), `s32 value`. One row in `xrr_msg_table.h` under
-*NPC interaction (lock / trade / relations)*, writer in `xrr_relation_sync`,
-reader in the dispatch. It carries every peer-side goodwill write that D4 lets
+*NPC interaction (lock / trade / relations)*; the writer is
+`XrrNetManager::send_peer_goodwill` because the live gate reads the private
+`m_live_sent` (the CLAUDE.md rule: no public accessor just to keep the writer in
+the domain module); the handler lives in `xrr_relation_sync`, the reader in the
+dispatch. It carries every peer-side goodwill write that D4 lets
 through, base game or mod. Nothing existing fits: `RELATION_SYNC` is host → peer,
 and the use-intent registry is Lua — routing a C++ write through it and back
 would be the forbidden DLL → Lua → DLL loop. The table fingerprint covers the new
@@ -254,12 +292,20 @@ row; no protocol bump for it.
 
 - **First**, `RELATION_REGISTRY().ClearRelations(new_proxy_id)` at the top of
   `xrr_restore_proxy_relations`, so an avatar never starts on another avatar's
-  leftovers (§3.3).
-- Remove the positive-only filter at all four boundaries. `RELATION_SYNC` sends
-  every community entry the avatar holds, including 0.
-- The peer's apply clears its actor's community map, then applies — the wire now
-  carries the avatar's full map, and a stale local entry for a faction the avatar
-  lacks must not survive.
+  leftovers (§3.3). `ClearRelations` wipes the id's `personal` map too
+  (`relation_registry.cpp:125-132`); the avatar's own is empty at spawn (NPC →
+  avatar goodwill lives in each NPC's data), so nothing is lost.
+- Remove the positive-only filter at all four boundaries.
+- `RELATION_SYNC` sends the **full community vector**: every index of the
+  communities list with the avatar's value, 0 where the avatar has no entry. The
+  peer sets each one. This replaces a clear-then-apply on the peer — there is no
+  communities-only clear in the engine (`ClearRelations` would take the actor's
+  personal map with it) — and a stale local entry for a faction the avatar lacks
+  is overwritten with 0. The peer's writes run under the `RELATION_SYNC`-apply
+  marker (D4) so they do not re-enter the forwarding hook.
+- Join order is safe: the restore (`xrr_peer_proxy.cpp:508`) precedes the first
+  sync (`:552`) in `restore_peer_session_state`, so the full map a joining peer
+  receives is already restored.
 - `PeerDb` already stores `s32`. Wire shape unchanged.
 
 ### D7. Lua removed
@@ -271,16 +317,25 @@ row; no protocol bump for it.
 - C++: `xrr_proxy_apply_quest_goodwill` and its call in
   `xrr_pda_send_quest_reward`; the `QUEST_REWARD` gw field
   (`lua_alife_send_quest_reward`, `xrr_net_script.cpp:886-888`). A payload
-  change: bump `XRR_PROTOCOL_VERSION` (`xrr_net_handshake.cpp:19`, now 105).
+  change: bump `XRR_PROTOCOL_VERSION` (`xrr_net_handshake.cpp`; read it at the
+  source when implementing — 105 on `develop`, already 107 on
+  `feature/nito-pack-adaptation`).
 
 ### D8. Own-scope API
 
 `XrrWorld():BeginOwnGoodwill()` / `EndOwnGoodwill()` (a depth counter, so
-nesting is safe). Package 11 wraps Grok's `relation_kill_check` in it on both
-machines: a host kill stays on the host actor; a peer kill is written on the peer
-and forwarded as own. The host never double-applies a peer kill:
-`patch_motivator_death_dispatch` gives Grok the avatar as killer, and its
-`killer:id() == db.actor:id()` test (`:18`) is false there.
+nesting is safe). A Lua wrap always has the shape Begin, `pcall(orig, ...)`, End,
+rethrow — a raw Begin / call / End leaves the scope stuck on the first error.
+
+Two users:
+
+- `game_relations.reset_goodwill`, wrapped on both machines (D1). This is what
+  lets the kind rule be the same on host and peer (D4).
+- Package 11 wraps Grok's `relation_kill_check` on both machines: a host kill
+  stays on the host actor; a peer kill is written on the peer and forwarded as
+  own. The host never double-applies a peer kill: `patch_motivator_death_dispatch`
+  gives Grok the avatar as killer, and its `killer:id() == db.actor:id()` test
+  (`:18`) is false there.
 
 ### Not fixed
 
@@ -321,16 +376,19 @@ and forwarded as own. The host never double-applies a peer kill:
 
 ## 6. Steps (one commit each)
 
-1. D6 — clear at restore, signed values at the four boundaries, peer apply clears
-   first. No wire change.
+1. D6 — clear at restore, signed values at the four boundaries, full-vector
+   `RELATION_SYNC`. No wire change.
 2. D1–D3 + D7 — engine hook with its log, host apply at the hook, own-scope on
    `Action`; remove the Lua capture, the peer's gw apply and the `QUEST_REWARD` gw
    field (protocol bump).
-3. D4 + D5 — peer forwarding with the condlist and live gates, `PEER_GOODWILL`.
-4. D8 — own-scope binding; then package 11 as its mod patch.
+3. D4 + D5 — condlist-bracket fixes, peer forwarding with the condlist and live
+   gates, `PEER_GOODWILL`.
+4. D8 — own-scope binding, the `reset_goodwill` wrap; then package 11 as its mod
+   patch.
 
-Steps 2 and 3 land together in one test round: after step 2 alone, a peer's
-dialog reward no longer reaches anyone.
+Steps 1 to 3 land together in one test round: after step 1 alone, the full-map
+sync overwrites a peer's local dialog reward; after step 2 alone, a peer's dialog
+reward no longer reaches anyone.
 
 ## 7. Test plan
 
@@ -343,10 +401,12 @@ dialog reward no longer reaches anyone.
 - A condlist goodwill write outside `SUPPRESS_ON_PEER` firing on both machines →
   applied once.
 - A host reward landing while the peer is mid-transition → the peer has it after.
+- A host reward landing while a peer is fully disconnected → that peer does not
+  have it after rejoining (D3 is connected-only).
 - A peer joins, and one transitions, mid-session → the host's goodwill is
   untouched (live-gate).
-- A peer's mirror kill with `war_goodwill_reset` on → the host's goodwill is
-  untouched.
+- With `war_goodwill_reset` on: a peer's mirror kill → the host's goodwill is
+  untouched; a host kill → the peer's goodwill is untouched.
 - GAMMA, package 11: peer kills a neutral → only the peer loses goodwill, and keeps
   it after a transition; host kills one → only the host.
 - Watch the D2 log for community writes of −3000 toward an avatar.

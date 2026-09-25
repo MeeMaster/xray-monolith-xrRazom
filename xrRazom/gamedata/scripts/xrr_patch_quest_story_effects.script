@@ -57,28 +57,6 @@ local CRATE_FAMILY = {
 }
 
 local function eco_rewards()  return game_difficulties.get_eco_factor("rewards")  or 1 end
-local function eco_goodwill() return game_difficulties.get_eco_factor("goodwill") or 1 end
-
-local function gw_from(delta, communities)
-    local parts = {}
-    for i = 1, #communities do
-        parts[#parts + 1] = tostring(communities[i]) .. ":" .. tostring(delta)
-    end
-    return table.concat(parts, ",")
-end
-
-local function gw_by_tasker_id(p, sign)
-    if not (p[1] and p[2]) then return 0, "", "" end
-    local tm = task_manager.get_task_manager()
-    local tinfo = tm and tm.task_info[p[1]]
-    local giver_id = tinfo and tinfo.task_giver_id
-    local npc = giver_id and db.storage[giver_id] and db.storage[giver_id].object
-    if not npc then return 0, "", "" end
-    local comm = character_community(npc)
-    if comm == "trader" then comm = "stalker" end
-    local amt = math.floor((tonumber(p[2]) or 50) * eco_goodwill() + 0.5)
-    return 0, "", tostring(comm) .. ":" .. tostring(sign * amt)
-end
 
 -- Effects whose outcome can't be serialized: relay the CALL — the items blob carries
 -- "@<effect>:<args>" and the peer's OnQuestReward re-runs the vanilla effect.
@@ -86,22 +64,23 @@ local function relay_call(name)
     return function(p)
         local parts = { "@" .. name }
         for i = 1, #p do parts[#parts + 1] = tostring(p[i]) end
-        return 0, table.concat(parts, ":"), ""
+        return 0, table.concat(parts, ":")
     end
 end
 
--- Per-effect host→peer reward capture → (money, items_blob, gw_blob) for SendQuestReward.
--- RANDOM money/item re-roll independently per player (intentional).
+-- Per-effect host→peer reward capture → (money, items_blob) for SendQuestReward.
+-- RANDOM money/item re-roll independently per player (intentional). Goodwill is not
+-- captured: the engine setter hook shares the host's actual write in C++.
 local REWARD_CAPTURE = {
     reward_money = function(p)
-        return math.floor((tonumber(p[1]) or 500) * eco_rewards()), "", ""
+        return math.floor((tonumber(p[1]) or 500) * eco_rewards()), ""
     end,
     reward_random_money = function(p)
         local m = eco_rewards()
         local mn = math.floor(((tonumber(p[1]) or 500) * m) / 50)
         local mx = math.floor(((tonumber(p[2]) or (tonumber(p[1]) or 500) + 1000) * m) / 50)
         if mx < mn then mx = mn end
-        return math.random(mn, mx) * 50, "", ""
+        return math.random(mn, mx) * 50, ""
     end,
     reward_random_money_by_dist = function(p)
         local var = utils_data.load_var(db.actor, p[1])
@@ -115,64 +94,20 @@ local REWARD_CAPTURE = {
         if mx < mn then mx = mn end
         local money = math.random(mn, mx) * 50
         local sweets = math.ceil(n * money * (tonumber(p[4]) or 0.2))
-        return money + sweets, "", ""
+        return money + sweets, ""
     end,
     -- No eco_rewards() here, unlike reward_money: paying the exact figure is the
     -- whole reason the mod declares its own effect.
-    reward_exact_money = function(p) return tonumber(p[1]) or 1, "", "" end,
-    reward_item        = function(p) return 0, tostring(p[1] or ""), "" end,
+    reward_exact_money = function(p) return tonumber(p[1]) or 1, "" end,
+    reward_item        = function(p) return 0, tostring(p[1] or "") end,
     reward_random_item = function(p)
-        if #p == 0 then return 0, "", "" end
-        return 0, tostring(p[math.random(#p)]), ""
+        if #p == 0 then return 0, "" end
+        return 0, tostring(p[math.random(#p)])
     end,
-    give_actor = function(p) return 0, table.concat(p, ","), "" end,
-    give_item  = function(p) return 0, tostring(p[1] or ""), "" end,
-    give_items = function(p) return 0, table.concat(p, ","), "" end,
-    give_letter = function(p) return 0, tostring(p[1] or ""), "" end,
-    complete_task_inc_goodwill = function(p)
-        local delta = math.floor((tonumber(p[1]) or 50) * eco_goodwill())
-        local comms = {}
-        for i = 2, #p do comms[#comms + 1] = p[i] end
-        return 0, "", gw_from(delta, comms)
-    end,
-    fail_task_dec_goodwill = function(p)
-        local delta = -math.floor((tonumber(p[1]) or 50) * eco_goodwill())
-        local comms = {}
-        for i = 2, #p do comms[#comms + 1] = p[i] end
-        return 0, "", gw_from(delta, comms)
-    end,
-    -- Deltas arrive eco-scaled and fractional; the peer-side gw parse is integer-only.
-    inc_faction_goodwill_to_actor = function(p)
-        if not (p[1] and p[2]) then return 0, "", "" end
-        local amt = math.floor((tonumber(p[2]) or 0) + 0.5)
-        return 0, "", tostring(p[1]) .. ":" .. tostring(amt)
-    end,
-    dec_faction_goodwill_to_actor = function(p)
-        if not (p[1] and p[2]) then return 0, "", "" end
-        local amt = math.floor((tonumber(p[2]) or 0) + 0.5)
-        return 0, "", tostring(p[1]) .. ":" .. tostring(-amt)
-    end,
-    -- The by_tasker pair call inc_faction_goodwill_to_actor internally, and that nested
-    -- call is capture-suppressed (xrr_in_reward_effect) — so mirror its resolution here.
-    inc_goodwill_by_tasker_comm = function(p)
-        if not (p[1] and p[2]) then return 0, "", "" end
-        local var = utils_data.load_var(db.actor, p[1])
-        local comm = var and var.task_giver_comm
-        if not comm and db.actor:is_talking() then
-            local speaker = mob_trade.GetTalkingNpc()
-            comm = speaker and character_community(speaker)
-        end
-        if not comm then return 0, "", "" end
-        if comm == "trader" then comm = "stalker" end
-        local amt = math.floor((tonumber(p[2]) or 50) * eco_goodwill() + 0.5)
-        return 0, "", tostring(comm) .. ":" .. tostring(amt)
-    end,
-    inc_goodwill_by_tasker_id = function(p)
-        return gw_by_tasker_id(p, 1)
-    end,
-    dec_goodwill_by_tasker_id = function(p)
-        return gw_by_tasker_id(p, -1)
-    end,
+    give_actor = function(p) return 0, table.concat(p, ",") end,
+    give_item  = function(p) return 0, tostring(p[1] or "") end,
+    give_items = function(p) return 0, table.concat(p, ",") end,
+    give_letter = function(p) return 0, tostring(p[1] or "") end,
     drx_sl_reward_random_rifle    = relay_call("drx_sl_reward_random_rifle"),
     drx_sl_reward_random_artefact = relay_call("drx_sl_reward_random_artefact"),
     increase_rank                 = relay_call("increase_rank"),
@@ -250,6 +185,11 @@ local function log_effect_err(name, err)
         tostring(name), tostring(err))
 end
 
+-- Runs at the error site, so the rethrown condlist error keeps its original stack.
+local function condlist_error_traceback(e)
+    return debug.traceback(e, 2)
+end
+
 function apply()
     if not _G.xrr_qse_info_hook then
         RegisterScriptCallback("actor_on_info_callback", on_actor_info)
@@ -280,11 +220,14 @@ function apply()
         _G.xrr_current_condlist = condlist
         _G.xrr_condlist_proximity = false
         _G.xrr_suppress_condlist_info_sync = false
-        local section = _orig_pick(obj, npc, condlist)
+        -- Protected so a throw cannot leave the flag stuck true: the goodwill hook
+        -- in C++ reads it, and a stuck flag would silence all peer forwarding.
+        local ok, section = xpcall(_orig_pick, condlist_error_traceback, obj, npc, condlist)
         _G.xrr_in_condlist_effects = prev_in
         _G.xrr_current_condlist = prev_cl
         _G.xrr_condlist_proximity = prev_px
         _G.xrr_suppress_condlist_info_sync = prev_sup
+        if not ok then error(section, 0) end
         return section
     end
 
@@ -378,17 +321,15 @@ function apply()
                     return  -- effect didn't run on host: don't broadcast a reward
                 end
                 if capture and not nested and XrrIsHosted() and _G.xrr_in_condlist_effects then
-                    local cok, money, items, gw = pcall(capture, p or {})
+                    local cok, money, items = pcall(capture, p or {})
                     if not cok then
                         log_effect_err(name .. ":capture", money)
                     elseif _G.xrr_completing_task_id then
                         -- on_complete replay: accumulate; xrr_patch_quests sends ONE
                         -- combined QUEST_REWARD afterwards.
-                        xrr_quest_reward.accum_add(money, items, gw)
-                    elseif (money and money > 0) or (items and items ~= "")
-                       or (gw and gw ~= "") then
-                        XrrAlife():SendQuestReward("restrictor", money or 0,
-                            items or "", gw or "")
+                        xrr_quest_reward.accum_add(money, items)
+                    elseif (money and money > 0) or (items and items ~= "") then
+                        XrrAlife():SendQuestReward("restrictor", money or 0, items or "")
                     end
                 end
             end

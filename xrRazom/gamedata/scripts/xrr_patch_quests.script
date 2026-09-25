@@ -2003,11 +2003,10 @@ end
 -- PEER: host broadcasts reward on quest completion.
 -- items_str: "section1,section2,..."; an "@effect:arg1:arg2" entry is a relayed
 --            xr_effects call to run locally.
--- gw_str:    "community1:delta1,community2:delta2,..."
-function OnQuestReward(task_id, money, items_str, gw_str)
+function OnQuestReward(task_id, money, items_str)
     if XrrIsHost() then return end
-    printf("[xrRazom][quest] OnQuestReward task=%s money=%s items=[%s] gw=[%s]",
-        task_id, tostring(money), tostring(items_str), tostring(gw_str))
+    printf("[xrRazom][quest] OnQuestReward task=%s money=%s items=[%s]",
+        task_id, tostring(money), tostring(items_str))
     if money and money > 0 then
         db.actor:give_money(money)
         news_manager.relocate_money(db.actor, "in", money)
@@ -2028,14 +2027,6 @@ function OnQuestReward(task_id, money, items_str, gw_str)
             elseif section ~= "" then
                 alife_create_item(section, db.actor)
                 news_manager.relocate_item(db.actor, "in", section)
-            end
-        end
-    end
-    if gw_str and gw_str ~= "" then
-        for entry in gw_str:gmatch("[^,]+") do
-            local comm, delta = entry:match("^(.+):([%-]?%d+)$")
-            if comm and delta then
-                relation_registry.change_community_goodwill(comm, 0, tonumber(delta))
             end
         end
     end

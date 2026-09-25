@@ -892,8 +892,8 @@ static void lua_alife_send_faction_set(XrrAlifeFacade*, u32 conn, pcstr communit
 { xrr_send_host_faction_set(M(), conn, community ? community : ""); }
 
 static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
-                                        pcstr items_blob, pcstr gw_blob)
-{ xrr_pda_send_quest_reward(M(), task_id, money, items_blob, gw_blob); }
+                                        pcstr items_blob)
+{ xrr_pda_send_quest_reward(M(), task_id, money, items_blob); }
 
 // HOST: Σ of all CONNECTED peers' holdings of `section` from peer_db (0 off host).
 // UNIT: counts uses for a multiuse section, instances otherwise — vanilla
@@ -940,6 +940,9 @@ static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 { xrr_pda_send_rf_bind(M(), blob ? blob : "", blob_len); }
 
 // ─── XrrWorld wrappers ───────────────────────────────────────────────
+static void lua_world_begin_own_goodwill(XrrWorldFacade*) { xrr_own_goodwill_enter(); }
+static void lua_world_end_own_goodwill(XrrWorldFacade*)   { xrr_own_goodwill_leave(); }
+
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { xrr_world_send_interact(M(), obj_id, type, state); }
 
@@ -1304,6 +1307,8 @@ void xrr_script_register(lua_State* L)
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")
+            .def("BeginOwnGoodwill",         &lua_world_begin_own_goodwill)
+            .def("EndOwnGoodwill",           &lua_world_end_own_goodwill)
             .def("SendInteract",             &lua_world_send_interact)
             .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendDoorState",            &lua_world_send_door_state)

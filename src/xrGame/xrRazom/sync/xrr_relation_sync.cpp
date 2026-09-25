@@ -21,6 +21,29 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "ai/stalker/ai_stalker.h"          // CAI_Stalker (personal-goodwill walk)
 #include "../../xrEngine/xr_object_list.h"  // Level().Objects walk
+#include "script_engine.h"                  // ai().script_engine().lua() — goodwill hook
+
+namespace
+{
+    // PEER_GOODWILL kind bits.
+    enum : u8
+    {
+        GW_KIND_SET = 1 << 0,   // absolute value; clear = a delta
+        GW_KIND_OWN = 1 << 1,   // the acting player's alone; clear = shared
+    };
+
+    int s_change_depth = 0;   // inside ChangeCommunityGoodwill's inner Set
+    int s_own_depth    = 0;   // see XrrOwnGoodwillScope
+    int s_apply_depth  = 0;   // xrRazom's own writes: restore, RELATION_SYNC apply, avatar share
+
+    struct GoodwillApplyScope
+    {
+        GoodwillApplyScope()  { ++s_apply_depth; }
+        ~GoodwillApplyScope() { --s_apply_depth; }
+        GoodwillApplyScope(const GoodwillApplyScope&)            = delete;
+        GoodwillApplyScope& operator=(const GoodwillApplyScope&) = delete;
+    };
+}
 
 // ── Host-side: snapshot / restore a proxy's relations across its lifetime ─────
 // Persisted into PeerPlayerData on release/save and re-applied on the recreated
@@ -38,17 +61,10 @@ void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
     {
         for (auto it = proxy_rel->communities.begin(); it != proxy_rel->communities.end(); ++it)
         {
-            // Capture POSITIVE (quest-earned) goodwill only — the overlay is never
-            // negative (enemy hostility is community_to_community's job, the -2000
-            // base matrix), mirroring the host actor. Persist is also guarded in
-            // XrrPeerDb::save for peers not re-snapshotted.
-            if (it->second.Goodwill() > 0)
-            {
-                PeerCommunityGoodwill cg;
-                cg.community_index = static_cast<u8>(it->first);
-                cg.goodwill        = it->second.Goodwill();
-                pd.relation_community.push_back(cg);
-            }
+            PeerCommunityGoodwill cg;
+            cg.community_index = static_cast<u8>(it->first);
+            cg.goodwill        = it->second.Goodwill();
+            pd.relation_community.push_back(cg);
         }
     }
 
@@ -86,16 +102,15 @@ void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd)
 
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd)
 {
-    // 1. Restore community goodwill toward the new proxy ID. Skip any negative entry
-    //    left in a legacy (pre-clamp) sidecar so a fresh proxy comes up matching the
-    //    host's own state (enemy factions at 0, hostility from community_to_community).
-    //    Combined with the snapshot >0 guard, this self-heals existing corrupted saves.
-    for (const auto& cg : pd.relation_community)
+    // 1. Restore community goodwill toward the new proxy ID.
     {
-        if (cg.goodwill <= 0) continue;
-        RELATION_REGISTRY().SetCommunityGoodwill(
-            static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
-            new_proxy_id, cg.goodwill);
+        GoodwillApplyScope apply;
+        for (const auto& cg : pd.relation_community)
+        {
+            RELATION_REGISTRY().SetCommunityGoodwill(
+                static_cast<CHARACTER_COMMUNITY_INDEX>(cg.community_index),
+                new_proxy_id, cg.goodwill);
+        }
     }
 
     // 2. Restore personal goodwill from NPCs that are still online.
@@ -184,19 +199,209 @@ void xrr_debug_goodwill_write(u16 from, u16 to, int goodwill, const char* src)
         src, from, to_dummy ? "proxy" : "actor", to, goodwill);
 }
 
-void xrr_debug_community_goodwill_write(int from_community, u16 to, int goodwill, const char* src)
-{
-    XrrNetManager* mgr;
-    if (!rel_dbg_active(mgr)) return;
-    if (!mgr->dummies().is_dummy_local(to)) return;
+// ── Community goodwill toward a player: host shares, peer forwards ───────────
+// The avatar holds each peer's value. A write toward the host actor is shared
+// with every peer unless it is own; a write toward a peer's actor goes up to the
+// host as PEER_GOODWILL. See docs/plans/xrr_peer_faction_goodwill.md §4.
 
-    if (const RELATION_DATA* rel =
-            RELATION_REGISTRY::relation_registry().registry().objects_ptr(to))
+void xrr_change_goodwill_enter() { ++s_change_depth; }
+void xrr_change_goodwill_leave() { --s_change_depth; }
+
+void xrr_own_goodwill_enter() { ++s_own_depth; }
+void xrr_own_goodwill_leave() { --s_own_depth; }
+
+static void write_community_goodwill(int community, u16 to, s32 value, bool is_delta)
+{
+    if (is_delta)
+        RELATION_REGISTRY().ChangeCommunityGoodwill(community, to, value);
+    else
+        RELATION_REGISTRY().SetCommunityGoodwill(community, to, value);
+}
+
+// The saved copy bypasses the engine setter, so it clamps per write as the setter
+// does — clamping once at restore would turn +3500 then -600 into 2900, not 2400.
+static void write_saved_community_goodwill(PeerPlayerData& pd, int community, s32 value, bool is_delta)
+{
+    static Ivector2 gw_limits = pSettings->r_ivector2(ACTIONS_POINTS_SECT, "community_goodwill_limits");
+
+    PeerCommunityGoodwill* entry = nullptr;
+    for (PeerCommunityGoodwill& cg : pd.relation_community)
+        if (cg.community_index == community) { entry = &cg; break; }
+    if (!entry)
     {
-        auto it = rel->communities.find(static_cast<CHARACTER_COMMUNITY_INDEX>(from_community));
-        if (it != rel->communities.end() && it->second.Goodwill() == goodwill) return;
+        pd.relation_community.push_back({ static_cast<u8>(community), NEUTRAL_GOODWILL });
+        entry = &pd.relation_community.back();
     }
-    Msg("[xrRazom][rel-dbg] %s: community %d -> proxy %u gw=%d", src, from_community, to, goodwill);
+
+    s32 gw = is_delta ? entry->goodwill + value : value;
+    clamp(gw, gw_limits.x, gw_limits.y);
+    entry->goodwill = gw;
+}
+
+enum class PeerApplied { NONE, AVATAR, SAVED_ROW };
+
+// One connected peer. A present avatar takes the write through the engine setter;
+// otherwise (mid-transition, mid-join) the saved row takes it and the next avatar
+// spawn restores it. Present needs the live object too: a registered id can be
+// stale after a QuickLoad.
+static PeerApplied apply_to_peer(XrrNetManager* mgr, u64 netid, pcstr nickname,
+                                 int community, s32 value, bool is_delta)
+{
+    GoodwillApplyScope apply;
+    const u16 hid = static_cast<u16>(mgr->dummies().host_id(netid));
+    if (hid != 0 && Level().Objects.net_Find(hid))
+    {
+        write_community_goodwill(community, hid, value, is_delta);
+        xrr_request_relation_sync(hid);
+        return PeerApplied::AVATAR;
+    }
+    if (PeerPlayerData* pd = mgr->peer_db().find(nickname))
+    {
+        write_saved_community_goodwill(*pd, community, value, is_delta);
+        return PeerApplied::SAVED_ROW;
+    }
+    return PeerApplied::NONE;
+}
+
+// Connected peers only: a disconnected peer's saved row is left alone.
+static void share_with_peers(XrrNetManager* mgr, int community, s32 value, bool is_delta)
+{
+    u32 avatars = 0, saved = 0;
+    for (const auto& peer : mgr->get_player_manager()->peers())
+    {
+        switch (apply_to_peer(mgr, peer.netid, peer.nickname.c_str(), community, value, is_delta))
+        {
+        case PeerApplied::AVATAR:    ++avatars; break;
+        case PeerApplied::SAVED_ROW: ++saved;   break;
+        case PeerApplied::NONE:                 break;
+        }
+    }
+    if (avatars || saved)
+        Msg("[xrRazom][goodwill] shared: %u avatar(s), %u saved row(s)", avatars, saved);
+}
+
+// Condlist effects run on both machines; the peer's copy is a replay of what the
+// host applies itself. Only a boolean true counts — the script seeds it false.
+static bool in_condlist_replay()
+{
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+    lua_getglobal(L, "xrr_in_condlist_effects");
+    const bool v = lua_type(L, -1) == LUA_TBOOLEAN && lua_toboolean(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+
+static void log_lua_traceback()
+{
+    lua_State* L = ai().script_engine().lua();
+    lua_Debug ar;
+    if (!L || !lua_getstack(L, 0, &ar)) return;
+
+    luaL_traceback(L, L, nullptr, 0);
+    // One Msg per line: Msg formats into a 2 KB buffer, a deep stack overflows it.
+    for (const char* p = lua_tostring(L, -1); p && *p; )
+    {
+        const char* nl = strchr(p, '\n');
+        Msg("[xrRazom][goodwill]   %.*s", nl ? (int)(nl - p) : (int)xr_strlen(p), p);
+        p = nl ? nl + 1 : nullptr;
+    }
+    lua_pop(L, 1);
+}
+
+void xrr_on_community_goodwill_written(int community, u16 to, int value, bool is_delta)
+{
+    if (!is_delta && s_change_depth > 0) return;
+    if (is_delta && value == 0) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !g_pGameLevel) return;
+    if (community < 0 || community > CHARACTER_COMMUNITY::GetMaxIndex()) return;
+
+    CHARACTER_COMMUNITY comm;
+    comm.set(static_cast<CHARACTER_COMMUNITY_INDEX>(community));
+    const char* kind = is_delta ? "delta" : "set";
+    const bool  own  = s_own_depth > 0;
+
+    if (mgr->dummies().is_dummy_local(to))
+    {
+        if (s_apply_depth > 0) return;
+        Msg("[xrRazom][goodwill] %s %d %s -> avatar %u (own-scope=%d)",
+            kind, value, comm.id().c_str(), to, (int)own);
+        log_lua_traceback();
+        return;
+    }
+
+    CActor* actor = Actor();
+    if (!actor || actor->ID() != to) return;
+
+    if (mgr->is_host())
+    {
+        Msg("[xrRazom][goodwill] %s %d %s -> host actor, %s",
+            kind, value, comm.id().c_str(), own ? "own" : "shared");
+        if (!own)
+            share_with_peers(mgr, community, value, is_delta);
+        return;
+    }
+
+    if (s_apply_depth > 0) return;
+    const char* verdict;
+    if (in_condlist_replay())
+        verdict = "condlist replay, not forwarded";
+    else
+    {
+        const u8 kind_bits = (is_delta ? 0 : GW_KIND_SET) | (own ? GW_KIND_OWN : 0);
+        if (!mgr->send_peer_goodwill(static_cast<u8>(community), kind_bits, value))
+            verdict = "world not live, not forwarded";
+        else
+            verdict = own ? "forwarded own" : "forwarded shared";
+    }
+    Msg("[xrRazom][goodwill] %s %d %s -> actor, %s", kind, value, comm.id().c_str(), verdict);
+}
+
+// Host: shared goes onto the host actor, whose hook then shares it with every
+// peer, the sender included; own goes to the sender alone — its avatar, or its
+// saved row while the avatar is absent.
+void xrr_handle_peer_goodwill(XrrReader& rd, HSteamNetConnection sender)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (netid == 0) return;
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    CActor* actor = Actor();
+
+    const u8 count = rd.r_u8();
+    for (u8 i = 0; i < count && rd.good(); ++i)
+    {
+        const u8  community = rd.r_u8();
+        const u8  kind      = rd.r_u8();
+        const s32 value     = rd.r_s32();
+        if (community > CHARACTER_COMMUNITY::GetMaxIndex()) continue;
+
+        const bool is_delta = !(kind & GW_KIND_SET);
+        const char* outcome;
+        if (kind & GW_KIND_OWN)
+        {
+            switch (apply_to_peer(mgr, netid, nick.c_str(), community, value, is_delta))
+            {
+            case PeerApplied::AVATAR:    outcome = "own, avatar";          break;
+            case PeerApplied::SAVED_ROW: outcome = "own, saved row";       break;
+            default:                     outcome = "own, dropped (no row)"; break;
+            }
+        }
+        else if (actor)
+        {
+            write_community_goodwill(community, actor->ID(), value, is_delta);
+            outcome = "shared";
+        }
+        else
+            outcome = "dropped, no actor";
+
+        Msg("[xrRazom][goodwill] PEER_GOODWILL from '%s': %s %d community %u, %s",
+            nick.c_str(), is_delta ? "delta" : "set", value, community, outcome);
+    }
 }
 
 // ── Personal-goodwill fallback: a proxy inherits the actor's quest relations ──
@@ -257,34 +462,17 @@ void xrr_send_relation_sync(u16 proxy_id)
     u64 peer_netid = mgr->dummies().peer_netid(proxy_id);
     if (peer_netid == 0) return;
 
-    // Collect community goodwill entries toward this proxy.
-    const RELATION_DATA* proxy_rel =
-        RELATION_REGISTRY::relation_registry().registry().objects_ptr(proxy_id);
+    // Every community, 0 where the avatar has no entry: the peer sets each one, so
+    // a stale local entry is overwritten. There is no communities-only clear.
+    const int n_comm = CHARACTER_COMMUNITY::GetMaxIndex() + 1;
 
     XrrWriter w;
-
-    u8 comm_count = 0;
-    const size_t count_pos = w.buf.size();
-    w.w_u8(0); // placeholder
-
-    if (proxy_rel)
+    w.w_u8(static_cast<u8>(n_comm));
+    for (int i = 0; i < n_comm; ++i)
     {
-        for (auto it = proxy_rel->communities.begin();
-             it != proxy_rel->communities.end() && comm_count < 255; ++it)
-        {
-            // Positive (quest-earned) goodwill only — never push a negative overlay to
-            // the peer. Enemy hostility comes from community_to_community; a negative
-            // overlay here is corruption that would read a disguised peer as hostile
-            // to a faction the host stays neutral to.
-            if (it->second.Goodwill() > 0)
-            {
-                w.w_u8(static_cast<u8>(it->first));
-                w.w_s32(it->second.Goodwill());
-                ++comm_count;
-            }
-        }
+        w.w_u8(static_cast<u8>(i));
+        w.w_s32(RELATION_REGISTRY().GetCommunityGoodwill(i, proxy_id));
     }
-    w.buf[count_pos] = comm_count;
 
     // Personal goodwill: community goodwill is sympathy-gated to 0 so it never
     // carries per-NPC aggro. Mirror NPCs never run the hit cascade locally
@@ -564,14 +752,17 @@ void xrr_handle_relation_sync(XrrReader& rd)
     CActor* actor = Actor();
     u16 actor_id = actor ? actor->ID() : u16(-1);
 
-    for (u8 i = 0; i < comm_count; ++i)
     {
-        u8  cidx = rd.r_u8();
-        s32 gw   = rd.r_s32();
-        if (actor)
+        GoodwillApplyScope apply;
+        for (u8 i = 0; i < comm_count; ++i)
         {
-            RELATION_REGISTRY().SetCommunityGoodwill(
-                static_cast<CHARACTER_COMMUNITY_INDEX>(cidx), actor_id, gw);
+            u8  cidx = rd.r_u8();
+            s32 gw   = rd.r_s32();
+            if (actor)
+            {
+                RELATION_REGISTRY().SetCommunityGoodwill(
+                    static_cast<CHARACTER_COMMUNITY_INDEX>(cidx), actor_id, gw);
+            }
         }
     }
 
@@ -587,53 +778,4 @@ void xrr_handle_relation_sync(XrrReader& rd)
         s32 gw     = rd.r_s32();
         if (mgr) mgr->mirrors().set_actor_goodwill(npc_id, gw);
     }
-}
-
-// ── Host-authoritative goodwill accumulation ─────────────────────────────────
-
-static void apply_goodwill_blob_to_one_proxy(u16 proxy_id, pcstr gw_blob)
-{
-    // Format mirrors xrr_quest_reward.broadcast: "community:delta,community:delta".
-    const char* p = gw_blob;
-    while (p && *p)
-    {
-        const char* comma = strchr(p, ',');
-        const char* end   = comma ? comma : (p + xr_strlen(p));
-
-        const char* colon = p;
-        while (colon < end && *colon != ':') ++colon;
-        if (colon < end)
-        {
-            string128 comm;
-            const size_t name_len = static_cast<size_t>(colon - p);
-            if (name_len > 0 && name_len < sizeof(comm))
-            {
-                memcpy(comm, p, name_len);
-                comm[name_len] = 0;
-
-                const s32 delta = atoi(colon + 1);
-                if (delta != 0)
-                {
-                    CHARACTER_COMMUNITY c;
-                    c.set(comm);
-                    RELATION_REGISTRY().ChangeCommunityGoodwill(c.index(), proxy_id, delta);
-                }
-            }
-        }
-
-        if (!comma) break;
-        p = comma + 1;
-    }
-
-    xrr_send_relation_sync(proxy_id);
-}
-
-void xrr_proxy_apply_quest_goodwill(pcstr gw_blob)
-{
-    if (!gw_blob || !gw_blob[0]) return;
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-
-    for (u32 proxy_id : mgr->dummies().host_ids())
-        apply_goodwill_blob_to_one_proxy(static_cast<u16>(proxy_id), gw_blob);
 }
