@@ -260,6 +260,10 @@ end
 local function declare_builtins()
 	if item_exo_device then declare("exo_devices") end                -- Powered Exos: power + PSU
 	if z_mark_switch   then declare("mark_switch_current_marks") end  -- Mark Switch / 3DSS: reticle
+	-- 3DSS 5.x: the installed canted sight exists only as its entry (the module
+	-- item is released at install).
+	if scripted_canted_irons then declare("scripted_canted_irons") end
+	if magnifier_switch      then declare("magnifier_switch_bone_states") end  -- 3DSS: magnifier flip
 	if meat_spoiling   then declare("expiration_table") end           -- Meat Spoiling: spoil clock
 	-- GAMMA Mags Reloaded: the pouch / loader item is released at install and
 	-- exists only as the entry. Direct table writes, nothing to hook.
