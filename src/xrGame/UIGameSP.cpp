@@ -55,9 +55,10 @@ void CUIGameSP::SetClGame(game_cl_GameState* g)
 	m_game = smart_cast<game_cl_Single*>(g);
 	R_ASSERT(m_game);
 }
+// xrRazom: attachable-item live tuning available in release builds
+void attach_adjust_mode_keyb(int dik);
+void attach_draw_adjust_mode();
 #ifdef DEBUG
-	void attach_adjust_mode_keyb(int dik);
-	void attach_draw_adjust_mode();
 	void hud_adjust_mode_keyb(int dik);
 	void hud_draw_adjust_mode();
 #endif
@@ -93,9 +94,9 @@ bool CUIGameSP::IR_UIOnKeyboardPress(int dik)
 	if (inherited::IR_UIOnKeyboardPress(dik)) return true;
 	if (Device.Paused()) return false;
 
+	attach_adjust_mode_keyb	(dik);	// xrRazom: available in release builds
 #ifdef DEBUG
 	hud_adjust_mode_keyb	(dik);
-	attach_adjust_mode_keyb	(dik);
 #endif
 
 	CInventoryOwner* pInvOwner = smart_cast<CInventoryOwner*>(Level().CurrentEntity());
@@ -155,14 +156,15 @@ bool CUIGameSP::IR_UIOnKeyboardPress(int dik)
 
 	return false;
 }
-#ifdef DEBUG
+// xrRazom: Render override kept in release builds for attachable-item tuning overlay
 void CUIGameSP::Render()
 {
 	inherited::Render();
+#ifdef DEBUG
 	hud_draw_adjust_mode();
+#endif
 	attach_draw_adjust_mode();
 }
-#endif
 
 
 void CUIGameSP::StartTrade(CInventoryOwner* pActorInv, CInventoryOwner* pOtherOwner)

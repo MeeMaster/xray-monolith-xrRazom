@@ -28,6 +28,11 @@ bool xrr_is_player_dummy(u16 id);
 // question is "does xrRazom own this entity's contents", not "is it alive".
 bool xrr_is_mirror_or_corpse(u16 id);
 
+// CStepManager's non-ID-0 branch, for a player-dummy avatar, after the engine's
+// own positional step: raises avatar_on_footstep(avatar, material, power, mstate).
+class CGameObject;
+void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
+
 // xrr_is_mirror_or_corpse as the script health setters ask it (CScriptGameObject::
 // SetHealth / ChangeHealth / SetHealthEx): same answer, plus a rate-limited log
 // line — a refused write is otherwise indistinguishable from a mod that never ran.
@@ -943,6 +948,16 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id);
 // model). Same contract as above.
 bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 
+// The unload twin, called from CScriptGameObject::UnloadMagazine /
+// ForceUnloadMagazine after the CWeaponMagazined cast. Same contract again:
+// true = the host was asked and the caller must not unload locally.
+//
+// The seam sits at the thunk because every unload passes it: the inventory UI's
+// Action_Unload and the mods that call it directly — seventeen sites in the
+// GAMMA merge. A weapon in a live NPC's inventory has no container channel:
+// nothing is sent, and true is still the answer.
+bool xrr_route_weapon_unload(CGameObject* wpn);
+
 // Called from CScriptGameObject::TransferItem before the engine trade events:
 // marks item_id as in-trade (~2 s window) so the DROP intent is suppressed for
 // scripted transfers. No-op outside an active session.
@@ -1039,6 +1054,13 @@ bool xrr_peer_release_blocked(u16 id, const char* what);
 // safe_release_manager queue, whose offline-switch arm destroys a mirror before
 // any release verb runs). Lua name: xrr_is_host_owned(id).
 bool xrr_is_host_owned_entity(u16 id);
+
+// xrr_is_host_owned_entity as the script ammo setter asks it
+// (CScriptGameObject::AmmoSetCount): same answer, plus a rate-limited log line —
+// a refused write is otherwise indistinguishable from a mod that never ran.
+// The release side of the same rule is already gated; this closes the mutate
+// side for the one field a mod can rewrite in place on someone else's box.
+bool xrr_script_ammo_write_refused(u16 id);
 
 // Defined in MainMenu.cpp; called from XrrNetManager::update when the first
 // peer joins while the host is sitting in the main menu. Un-pauses the device
@@ -1418,4 +1440,8 @@ bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len,
 // CScriptStorage::reinit, after the package library opens: installs the
 // package.loaders searcher that rewrites `require`d packages the same way.
 void xrr_install_lua_rewrite_searcher(lua_State* L);
+// Those files are read here, not by pSettings, so the HELLO config fingerprint
+// folds them in through this: name and bytes of every *.ltx in the folder, in
+// lower-cased name order. Returns `crc` unchanged when the folder is absent.
+u32 xrr_rewrite_files_fingerprint(u32 crc);
 

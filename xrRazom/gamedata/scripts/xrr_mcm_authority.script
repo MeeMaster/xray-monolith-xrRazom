@@ -119,6 +119,14 @@ declare("skill_system/debug",    "local")
 declare("yasc", "host")                 -- where saving is allowed (mod's own id typo)
 declare("yasc/enableNotifications", "local")
 
+-- Autolooter's delete-leftovers releases corpses and their contents: shared
+-- world state, with no manual equivalent, run on the host (xrr_patch_autolooter).
+-- What a looter picks up, strips or disassembles stays each player's own.
+declare("auto_looter/delete_body",   "host")
+declare("auto_looter/delete_armor",  "host")
+declare("auto_looter/delete_weapon", "host")
+declare("auto_looter/delete_misc",   "host")
+
 -- ── Collection (host side) ───────────────────────────────────────────────────
 
 -- A peer must never push: its map is whatever the host sent. Solo fills the map

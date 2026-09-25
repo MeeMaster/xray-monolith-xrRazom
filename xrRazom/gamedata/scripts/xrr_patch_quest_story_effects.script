@@ -14,6 +14,9 @@ local SUPPRESS_ON_PEER = {
     -- money ----------------------------------------------------------------
     "reward_money", "reward_random_money", "reward_random_money_by_dist",
     "reward_item_cost_mult_and_remove", "drx_sl_money_task_payment",
+    -- 451- Ashot and Yar mints this one; every reward tier in its aysd.ltx is a
+    -- condlist firing it beside reward_random_item, which was already covered.
+    "reward_exact_money",
 
     -- faction goodwill / rank ---------------------------------------------
     "inc_faction_goodwill_to_actor", "dec_faction_goodwill_to_actor",
@@ -114,6 +117,9 @@ local REWARD_CAPTURE = {
         local sweets = math.ceil(n * money * (tonumber(p[4]) or 0.2))
         return money + sweets, "", ""
     end,
+    -- No eco_rewards() here, unlike reward_money: paying the exact figure is the
+    -- whole reason the mod declares its own effect.
+    reward_exact_money = function(p) return tonumber(p[1]) or 1, "", "" end,
     reward_item        = function(p) return 0, tostring(p[1] or ""), "" end,
     reward_random_item = function(p)
         if #p == 0 then return 0, "", "" end

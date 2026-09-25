@@ -139,6 +139,8 @@ struct DeferredPlayerEquipped {
     u8        fire_mode{ 0 };
     u8        gl_mode{ 0 };
     u16       weapon_item_id{ u16(-1) };   // stage 5c — 0xFFFF = unknown
+    u16       outfit_item_id{ u16(-1) };   // 0xFFFF = slot empty
+    u16       helmet_item_id{ u16(-1) };
 };
 
 struct PendingPeerGrenade {
@@ -348,7 +350,7 @@ public:
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
                                u8 active_slot, pcstr torch_sec, u8 torch_on,
                                pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                               u16 weapon_item_id = u16(-1));
+                               u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id);
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
     // Drop a stale deferral once a newer PLAYER_EQUIPPED live-applies — without
     // this, the setup drain running later in the same tick replays the OLDER

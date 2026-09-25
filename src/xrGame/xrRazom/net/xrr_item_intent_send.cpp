@@ -326,10 +326,10 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // window, the copy outlives the animation as a phantom in PeerDb.
     if (xrr_section_is_anim_prop(section)) return;
 
-    // xrRazom: PeerDb tracks ONLY the local player's inventory. CXrrPeerAvatar is a
-    // CActor with no OnItemTake override, so this also fires for a peer avatar —
-    // without the owner check its fallback-spawned gear is mis-attributed here,
-    // poisoning PeerDb (duplicated gear on rejoin). Same guard as xrr_actor_owned_item.
+    // xrRazom: PeerDb tracks ONLY the local player's inventory. CActor::OnItemTake
+    // runs for a peer avatar too (its override chains to it), so without the
+    // owner check its fallback-spawned gear is mis-attributed here, poisoning
+    // PeerDb (duplicated gear on rejoin). Same guard as xrr_actor_owned_item.
     CObject* parent = item->object().H_Parent();
     if (!parent || !Actor() || parent->ID() != Actor()->ID()) return;
 
@@ -689,16 +689,17 @@ void xrr_tick_pending_parts_resync()
             s_pending_parts_resync[write++] = e;   // not ready — keep
             continue;
         }
-        // Ownership decides the voice. Host: its own inventory OR box/corpse (same
-        // widening as the ADDON seams). Peer: its own inventory, plus a box/corpse
-        // item written inside the peer-chain window (a stash weapon repaired at the
-        // workbench). The rest drops silently by design — live NPC stock converges
-        // via its own channel, ground items via world-items; a gone pid inside the
-        // defer window would trip drift-recovery.
+        // Ownership decides the voice. Host: its own inventory, a box/corpse, or
+        // a free-standing world item (a ground weapon's parts blob lives nowhere
+        // else). Peer: its own inventory, plus a box/corpse item written inside
+        // the peer-chain window. The rest drops by design — live NPC stock has
+        // its own channel; a gone pid inside the defer window would trip
+        // drift-recovery.
         const u16 id = e.item_id;
         if (mgr->is_host())
         {
-            if (xrr_actor_owned_item(id) || xrr_container_held_item(id))
+            if (xrr_actor_owned_item(id) || xrr_container_held_item(id)
+                || xrr_item_rides_world_channel(xrr_server_entity(id)))
                 xrr_broadcast_item_state(id, INV_F_SE_DATA);
         }
         else if (xrr_actor_owned_item(id))
@@ -866,8 +867,8 @@ void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id)
     const XrrItemSnapshot snap = XrrItemSnapshot::from_item(item);
     if (snap.section.empty()) return;
 
-    // Build wire payload BEFORE destroying the item (the snapshot already
-    // captured everything, but we keep the order obvious).
+    // The payload is built before the host-as-giver transfer below moves the
+    // entity; a peer giver touches nothing locally.
     const u64 sender_netid = mgr->is_host() ? u64(0) : mgr->get_my_snetid();
 
     XrrWriter w;

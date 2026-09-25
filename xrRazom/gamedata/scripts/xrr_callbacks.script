@@ -118,6 +118,11 @@ end
 
 -- Peer proxies are absent from db.storage / db.heli_enemies (the avatar's
 -- script_binding is a no-op), which is where heli combat resolves its targets.
+--
+-- ⚠ A second consumer now depends on the db.storage half: GAMMA's corpse-danger
+-- path resolves a kill's killer as db.storage[death_by_id].object, so the
+-- xrr_rewrites/xrr_gamma_ai.ltx rows for xr_danger go inert without it. If the
+-- heli channel ever stops needing this, the registration still has to stay.
 local _heli_proxy_ids = {}
 local _heli_proxy_t   = 0
 
@@ -212,6 +217,34 @@ if axr_main and not axr_main.__xrr_fu_isolated then
         return orig_unset(name, func_or_userdata)
     end
 end
+
+-- avatar_on_*: the actor_on_* callbacks for a remote player's body, raised by
+-- the engine for every player avatar on this machine (xrr_peer_avatar.cpp), never
+-- for the local player. The actor_on_* arguments with the avatar prepended:
+--   avatar_on_footstep(avatar, material, power, mstate) — no hud_view/flags; the
+--     engine has already played the step. mstate is the avatar's movement word,
+--     for IsMoveState(state, mstate).
+--   avatar_on_jump(avatar)
+--   avatar_on_land(avatar, speed) — the last airborne body speed, not a contact speed.
+AddScriptCallback("avatar_on_footstep")
+AddScriptCallback("avatar_on_jump")
+AddScriptCallback("avatar_on_land")
+
+function xrr_avatar_on_footstep(avatar, material, power, mstate)
+    SendScriptCallback("avatar_on_footstep", avatar, material, power, mstate)
+end
+
+function xrr_avatar_on_jump(avatar)
+    SendScriptCallback("avatar_on_jump", avatar)
+end
+
+function xrr_avatar_on_land(avatar, speed)
+    SendScriptCallback("avatar_on_land", avatar, speed)
+end
+
+_G.xrr_avatar_on_footstep = xrr_avatar_on_footstep
+_G.xrr_avatar_on_jump     = xrr_avatar_on_jump
+_G.xrr_avatar_on_land     = xrr_avatar_on_land
 
 -- Backstop for what the per-registrant isolation above cannot cover: userdata
 -- registrants, and errors in bind_stalker_ext's own body. The gate flip runs

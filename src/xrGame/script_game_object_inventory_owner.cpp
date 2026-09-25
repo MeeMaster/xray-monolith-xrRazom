@@ -402,6 +402,10 @@ void CScriptGameObject::UnloadMagazine(bool bKeepAmmo)
 	if (stalker && stalker->hammer_is_clutched())
 		return;
 
+	// xrRazom: a weapon in someone else's container is the host's to unload.
+	if (xrr_route_weapon_unload(weapon_magazined))
+		return;
+
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
 	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers
 }
@@ -423,6 +427,10 @@ void CScriptGameObject::ForceUnloadMagazine(bool bKeepAmmo)
 		                                "CScriptGameObject::UnloadMagazine non-CWeaponMagazined object !!!");
 		return;
 	}
+
+	// xrRazom: a weapon in someone else's container is the host's to unload.
+	if (xrr_route_weapon_unload(weapon_magazined))
+		return;
 
 	weapon_magazined->UnloadMagazine(bKeepAmmo);
 	xrr_on_weapon_magazine_unloaded(weapon_magazined);  // xrRazom: host box/corpse unload → push to peers

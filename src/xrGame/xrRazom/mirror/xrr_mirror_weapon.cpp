@@ -150,7 +150,11 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 
     // Force it into the active slot and activate. strict_placement writes m_slots[slot]
     // directly, so it wins regardless of BaseSlot — no destructive slot-strip needed
-    // (mirrors carry no default supplies post-0093b546).
+    // (mirrors carry no default supplies post-0093b546). It also never moves the slot's
+    // occupant (Inventory.cpp:381), so ruck that first, as vanilla's own swap does.
+    PIItem occupant = io->inventory().ItemFromSlot(slot);
+    if (occupant && occupant != found)
+        io->inventory().Ruck(occupant);
     io->inventory().Slot(slot, found, /*bNotActivate*/true, /*strict_placement*/true);
     io->inventory().Activate(slot);
 

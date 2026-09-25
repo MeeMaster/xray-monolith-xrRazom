@@ -208,8 +208,10 @@ _G.XrrPlayerIdentityCall = call_with_player_identity
 -- "Is this id one of the players?" — the co-op reading of a script's
 -- `id == 0` test. Vocabulary for per-mod patches and for the load-time
 -- rewrites in configs/xrr_rewrites; no session needed (0 is always the local actor).
+-- The session flag first: this sits on every hit and corpse think, and off
+-- session no id but 0 can be a player.
 function XrrIsPlayerId(id)
-    return id == 0 or (id ~= nil and XrrPlayers():IsPlayerDummy(id))
+    return id == 0 or (id ~= nil and XrrSessionActive and XrrPlayers():IsPlayerDummy(id))
 end
 _G.XrrIsPlayerId = XrrIsPlayerId
 

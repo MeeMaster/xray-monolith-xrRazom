@@ -30,8 +30,9 @@ static CSE_Abstract* fact_entity(u16 item_id)
 }
 
 // A wire parent id and the holder it names here. cls == None means "not a fact
-// destination": nothing resolvable at the id, or our own actor — the peer owns
-// its own inventory, and a gift to us arrives as ITEM_MOVE(DEST_SELF).
+// destination": nothing resolvable at the id, or our own actor by raw id — a
+// gift to us arrives as ITEM_MOVE(DEST_SELF). XRR_PARENT_OWN_ACTOR is the one
+// fact that lands in our actor: an item the host created inside our avatar.
 struct FactHolder
 {
     u16       id { u16(-1) };
@@ -56,6 +57,13 @@ static FactHolder resolve_fact_holder(u16 parent_wire)
     }
 
     CObject* me = Level().CurrentEntity();
+    if (parent_wire == XRR_PARENT_OWN_ACTOR)
+    {
+        if (!me) return f;
+        f.id = static_cast<u16>(me->ID());
+        f.h  = xrr_classify_holder(f.id);
+        return f;
+    }
     if (me && me->ID() == parent_wire) return f;
 
     const XrrHolder h = xrr_classify_holder(parent_wire);
@@ -454,9 +462,25 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     {
         if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) != 0)
         {
-            Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, dropped",
-                item_id, snap.section.c_str(), held->s_name.c_str());
-            return true;
+            // The host minted this id, so whatever sits at it here is nothing
+            // the host knows. Our own inventory is the exception: an item we
+            // carry is not destroyed over a bookkeeping gap, the fact is lost
+            // instead. Anything else is a leftover or a local mint — released,
+            // and the fact retried once it is gone.
+            CObject* actor = Level().CurrentEntity();
+            if (actor && held->ID_Parent == actor->ID())
+            {
+                Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs our own %s — id collision, "
+                    "dropped", item_id, snap.section.c_str(), held->s_name.c_str());
+                return true;
+            }
+            if (!xrr_release_in_flight(item_id))
+            {
+                Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, "
+                    "releasing the local squatter", item_id, snap.section.c_str(), held->s_name.c_str());
+                xrr_release_entity(item_id);
+            }
+            return false;
         }
 
         if (held->ID_Parent == p.id)
@@ -519,8 +543,10 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     xrr_defer_item_props(static_cast<u16>(se->ID), snap, p.id);
 
     // The equip channel may be waiting on exactly this weapon: an avatar mirror
-    // may not fall back to a minted stand-in, so re-run its arm now.
-    if (p.h.cls == XrrHolderClass::Player)
+    // may not fall back to a minted stand-in, so re-run its arm now. Our own
+    // actor has no mirror to arm.
+    CObject* me = Level().CurrentEntity();
+    if (p.h.cls == XrrHolderClass::Player && !(me && me->ID() == p.id))
         if (XrrNetManager* mgr = XrrNetManager::get())
             mgr->mirrors().rearm(p.id);
 
