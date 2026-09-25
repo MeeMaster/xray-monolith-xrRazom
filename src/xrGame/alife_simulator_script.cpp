@@ -650,6 +650,16 @@ static CSE_Abstract* xrr_gated_register(CALifeSimulator* self, CSE_Abstract* obj
 {
 	const bool actor_parented = object && object->ID_Parent == 0;
 	if (!actor_parented && xrr_client_alife_create_blocked("register")) return nullptr;
+	// xrRazom: reprocess_spawn frees the entity without unregistering it; on one
+	// already registered (a parentless "unregistered" create is) that leaves the
+	// registries pointing at freed memory. In-session only.
+	if (object && xrr_session_active() && ai().get_alife()
+	    && ai().alife().objects().object(object->ID, true) == object)
+	{
+		Msg("![xrRazom] alife():register on already-registered %s(%u) — kept as is",
+		    object->s_name.c_str(), object->ID);
+		return object;
+	}
 	return reprocess_spawn(self, object);
 }
 

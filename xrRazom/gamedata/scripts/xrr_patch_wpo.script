@@ -11,8 +11,9 @@
   xrr_patch_client, and the unload sub-step by xrr_route_weapon_unload; neither
   touches this.
 
-  Field strip and drag-replace are routed to the owner through xrr_use_intent:
-  the host performs the part mutation, and what the peer spends for it — the
+  Field strip and drag-replace are routed to the owner through xrr_use_intent
+  (a weapon lying on the ground included): the host performs the part
+  mutation, and what the peer spends for it — the
   dragged part object — is only consumed once the host's answer has landed, so a
   refusal costs nothing. A dragged part the peer does not own is taken into its
   inventory first (the ordinary TAKE route), since only its owner can spend it. Maintain/Clean needs no arm, on reachability alone: it
@@ -20,15 +21,9 @@
   offers itself on a corpse or box panel. Were it reachable it would route the
   same way, against its own verb — it shares no leaf with drag-replace.
 
-  KNOWN LIMIT — Autolooter's strip_weapon = usable_parts, on a peer, on a
-  host-owned weapon: it calls act_fieldstrip once per qualifying part on the same
-  weapon, and xrr_use_intent keys its in-flight guard on (verb, obj_id) with args
-  excluded, so every call after the first is swallowed while the first polls. One
-  part comes off per activation; press again for the next. Not a dupe and not a
-  desync. Widening that key would change dedup for the fourteen other verbs that
-  rely on it as it stands (hf:showcase_mount sends mount and unmount on one id),
-  so it is not this patch's to change. strip_weapon = all sends one request and
-  is unaffected.
+  act_fieldstrip is called once per part in a loop (Autolooter, Dot Marks); a
+  frame's calls go out as one request naming every part, since request() keys
+  its in-flight guard on (verb, obj_id) and would swallow the rest.
 ]]
 
 local VERB         = "wpo:fieldstrip"
@@ -41,6 +36,7 @@ local NOOP = function() end
 local orig_fieldstrip
 local orig_try_replace_part
 local routed_replace        -- our drag-replace; take_then_replace re-enters it
+local pending_strips = {}   -- weapon id → { names = {...}, all = bool }, this frame's calls
 
 local function wpo()      return zzzz_arti_jamming_repairs end
 local function jamming()  return arti_jamming end
@@ -60,60 +56,63 @@ local function strippable(parts, part_name)
     return false
 end
 
--- ── Host: run the strip, but into the container ─────────────────────────────
+-- ── Host: run the strip as the requester ────────────────────────────────────
 
--- remove_part mints into db.actor, which on the host is the HOST's actor — it
--- would pocket the parts a peer asked for. Parts go to the container instead,
--- which is where vanilla disassembly already leaves them: the requester loots
--- them out with an ordinary take.
-local function remove_part_into(cont)
-    return function(part_name, part_con)
-        local con = part_con[part_name]
-        if not con or con == -1 then return end
-
-        -- Same spawn idiom WPO's own container disassembly uses, with the
-        -- container in place of db.actor. The slot is only marked empty once the
-        -- part exists, so a failed create cannot erase a part into nothing.
-        local se = alife_create(part_name, cont:position(), cont:level_vertex_id(),
-                                cont:game_vertex_id(), cont:id(), false)
-        if not se then return end
-
-        local data = utils_stpk.get_item_data(se)
-        data.condition = con / 100
-        utils_stpk.set_item_data(data, se)
-        alife():register(se)
-        part_con[part_name] = -1
-    end
-end
-
+-- remove_part mints into db.actor; under the identity swap that is the
+-- requester's avatar, so the parts are host-authored into it and the creation
+-- fact reaches everyone, the requester addressed to its own actor.
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
-    local wpn = level.object_by_id(obj_id)
-    local cont = wpn and wpn:parent()
-    if not cont then
-        printf("[xrRazom][wpo] fieldstrip %s: weapon or its container is gone", tostring(obj_id))
+    local avatar_id = XrrPlayers():PeerAvatarId(sender)
+    local avatar = avatar_id ~= -1 and level.object_by_id(avatar_id)
+    if not avatar then
+        printf("[xrRazom][wpo] fieldstrip %s: requester %s has no live avatar",
+               tostring(obj_id), tostring(sender))
         return
     end
 
-    -- A named part the host's blob no longer holds is a stale request, not a
-    -- strip-all: act_fieldstrip falls through to every part when the name misses.
-    local part_name = (args ~= "") and args or nil
-    if part_name then
-        local parts = item_parts.get_parts_con(wpn)
-        if not (parts and parts[part_name] and parts[part_name] ~= -1) then return end
+    local wpn = level.object_by_id(obj_id)
+    if not wpn then
+        printf("[xrRazom][wpo] fieldstrip %s: weapon is gone", tostring(obj_id))
+        return
+    end
+    local cont = wpn:parent()   -- nil: a weapon on the ground
+
+    -- The strip's own unload would spawn rounds into a holder a ground weapon
+    -- has not got (CWeapon::SpawnAmmo); a loaded one here is a stale view.
+    if not cont and wpn:get_ammo_in_magazine() > 0 then
+        printf("[xrRazom][wpo] fieldstrip %s: still loaded on the ground — refused", tostring(obj_id))
+        return
     end
 
-    -- Both swaps are restored whatever the strip does: remove_part so the parts
-    -- land in the container, send_tip so the host is not told about a strip it
-    -- did not perform. act_fieldstrip resolves both by name on each call, so
-    -- replacing them for the duration is enough.
-    local orig_remove = wpo().remove_part
-    local orig_tip    = news_manager.send_tip
-    wpo().remove_part      = remove_part_into(cont)
-    news_manager.send_tip  = NOOP
+    -- args names the parts, comma-separated; empty = every part. A name the
+    -- host's blob no longer holds is stale and dropped, never read as a
+    -- strip-all: act_fieldstrip falls through to every part when a name misses.
+    local names = (args ~= "") and str_explode(args, ",") or nil
+    if names then
+        local parts = item_parts.get_parts_con(wpn)
+        local held = {}
+        for _, n in ipairs(names) do
+            if parts and parts[n] and parts[n] ~= -1 then held[#held + 1] = n end
+        end
+        if #held == 0 then return end
+        names = held
+    end
 
-    local ok, err = pcall(orig_fieldstrip, obj_id, part_name)
+    -- Under the swap send_tip would address the avatar; the requester gets its
+    -- own tip on resolve.
+    local orig_tip = news_manager.send_tip
+    news_manager.send_tip = NOOP
 
-    wpo().remove_part     = orig_remove
+    local ok, err = true, nil
+    if names then
+        for _, n in ipairs(names) do
+            ok, err = pcall(XrrPlayerIdentityCall, avatar, orig_fieldstrip, obj_id, n)
+            if not ok then break end
+        end
+    else
+        ok, err = pcall(XrrPlayerIdentityCall, avatar, orig_fieldstrip, obj_id, nil)
+    end
+
     news_manager.send_tip = orig_tip
 
     if not ok then
@@ -121,11 +120,9 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
     end
 end)
 
--- Drag-replace's host half. The peer keeps everything it owns until this lands
--- (see finish_replace), and what it hands itself back is the slot's condition
--- as IT read it — so the host applies the swap only while its own blob still
--- says the same, else someone changed the slot in between and the peer would
--- refund a condition that no longer exists.
+-- Drag-replace's host half. The peer refunds itself the slot condition it read
+-- (finish_replace), so the swap applies only while this blob still says the
+-- same; a slot changed in between would refund a condition that is gone.
 xrr_use_intent.register(VERB_REPLACE, function(obj_id, state, args, sender)
     local field = str_explode(args, "|")
     local sec, pcon, prev = field[1], tonumber(field[2]), tonumber(field[4])
@@ -184,15 +181,21 @@ local function tip(text, suffix)
 end
 
 -- A pure read of replicated state, as request() requires: the host's
--- set_parts_con writes se_data on a container-held item, which the host
--- broadcasts as ITEM_STATE | INV_F_SE_DATA on its own.
-local function strip_landed(part_name)
+-- set_parts_con writes se_data on a container-held or free-standing item,
+-- which the host broadcasts as ITEM_STATE | INV_F_SE_DATA on its own.
+local function strip_landed(names)
     return function(wpn_id)
         local wpn = level.object_by_id(wpn_id)
         if not wpn then return true end   -- gone: nothing left to wait for
         local parts = item_parts.get_parts_con(wpn)
         if not parts then return nil end
-        if strippable(parts, part_name) then return nil end
+        if names then
+            for _, n in ipairs(names) do
+                if strippable(parts, n) then return nil end
+            end
+            return true
+        end
+        if strippable(parts, nil) then return nil end
         return true
     end
 end
@@ -268,20 +271,42 @@ local function install()
         return
     end
 
-    -- Never restored: both wrappers gate on xrr_is_host_owned, which is false
-    -- off-session, so there is nothing to undo.
+    -- Never restored: both wrappers fall through off-session (xrr_is_host_owned
+    -- is false there, and the ground arm asks the session flags), so there is
+    -- nothing to undo.
     orig_fieldstrip = w.act_fieldstrip
-    w.act_fieldstrip = function(id, part_name)
-        if not xrr_is_host_owned(id) then
-            return orig_fieldstrip(id, part_name)
-        end
+
+    -- One request per weapon per frame.
+    local function flush_strip(id)
+        local p = pending_strips[id]
+        pending_strips[id] = nil
+        if not p then return true end
+        local names = (not p.all) and p.names or nil
         xrr_use_intent.request{
             verb     = VERB,
             obj_id   = id,
-            args     = part_name or "",
-            resolve  = strip_landed(part_name),
+            args     = names and table.concat(names, ",") or "",
+            resolve  = strip_landed(names),
             on_ready = function() tip("st_news_fieldstrip") end,
         }
+        return true
+    end
+
+    w.act_fieldstrip = function(id, part_name)
+        -- A weapon on the ground routes too: a peer's parts write on a
+        -- free-standing item never reaches the host.
+        local wpn = level.object_by_id(id)
+        local ground = XrrSessionActive and not XrrHosting and wpn and not wpn:parent()
+        if not (ground or xrr_is_host_owned(id)) then
+            return orig_fieldstrip(id, part_name)
+        end
+        local p = pending_strips[id]
+        if not p then
+            p = { names = {} }
+            pending_strips[id] = p
+            CreateTimeEvent("xrr_wpo", "strip_" .. id, 0, function() return flush_strip(id) end)
+        end
+        if part_name then p.names[#p.names + 1] = part_name else p.all = true end
     end
 
     -- Both sides of the drag are checked: the drop handler fires for an item

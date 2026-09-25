@@ -18,11 +18,9 @@
   scopes it to the fixture being serviced — otherwise an update for one radio
   moves every other one's volume.
 
-  KNOWN LIMIT — a clip is only joined at its start. The host restarts the clip
-  on power-on and channel switch so a listening peer is in step; a peer whose
-  copy of the radio comes online mid-clip (a late join, walking into range)
-  starts that clip from the top and hears the next one cut it off. Lua's
-  sound_object cannot seek, so this stays.
+  KNOWN LIMIT — a clip is joined only at its start: a copy that comes online
+  mid-clip (late join, walking into range) plays it from the top and the next
+  clip cuts it off. sound_object cannot seek.
 
   Adapted from Nito's Hideout Radio Sync 0.2.0.
 

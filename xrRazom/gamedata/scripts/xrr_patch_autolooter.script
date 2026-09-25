@@ -13,10 +13,14 @@
 
   One request, keyed on the container: no item list crosses the wire, and the
   host classifies with its own config. Fire-and-forget — the result arrives as
-  ordinary releases. No wait for the looting that precedes it: the TAKE intents
-  and this request share the reliable channel to the host, and the TAKE batch is
-  flushed frames before continue_looter reaches handle_delete, so the host moves
-  the looted items out before it deletes what is left.
+  ordinary releases.
+
+  It is sent only once the steps before it have landed: the host mints the
+  unload's ammo and the disassembly's parts into the corpse and the strip's
+  parts into the peer's avatar, and the mod's own loot pass runs ~60 ms after
+  it asked, before any of that is back. So the request waits for the container
+  to go quiet and the strips to resolve, loots again, then asks. TAKE intents
+  and the request share one reliable lane, so the loot leaves before the delete.
 ]]
 
 local VERB = "autolooter:delete"
@@ -26,6 +30,20 @@ local orig_handle_delete
 local function looter() return z_auto_looter end
 
 -- ── Host ─────────────────────────────────────────────────────────────────────
+
+-- The host's loot window is on this body, or FDDA's body search is running on
+-- it (its steps would run on a freed object and leave the host's hands busy).
+local function host_is_looting(id)
+    local gui = ui_inventory.GUI
+    if gui and gui:IsShown() and gui.npc_id == id then return true end
+    if lam2 and lam2.is_running and lam2.is_running() then
+        local a = lam2.get_current_action()
+        if a and a.obj_id == id then return true end
+        a = lam2.get_next_action and lam2.get_next_action()
+        if a and a.obj_id == id then return true end
+    end
+    return false
+end
 
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
     local al   = looter()
@@ -41,13 +59,13 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
         return
     end
 
-    if corpse and al.config.delete_body then
-        -- The mod's own corpse branch, bar the window: it closes ui_inventory.GUI
-        -- whatever that shows, and on the host it is the host's own. Close it
-        -- only when it is looting this body.
-        local gui = ui_inventory.GUI
-        if gui and gui:IsShown() and gui.npc_id == obj_id then gui:Close() end
+    if host_is_looting(obj_id) then
+        printf("[xrRazom][autolooter] delete of %s from %s refused: the host is looting it",
+               tostring(obj_id), tostring(sender))
+        return
+    end
 
+    if corpse and al.config.delete_body then
         local sim = alife()
         local se  = sim:object(obj_id)
         if se then sim:release(se) end
@@ -59,6 +77,61 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
 end)
 
 -- ── Peer ─────────────────────────────────────────────────────────────────────
+
+local SETTLE_POLL_S   = 0.25
+local SETTLE_MIN_MS   = 1000   -- the unload has no resolve of its own: a round trip for its rounds
+local SETTLE_QUIET_MS = 500    -- the container unchanged for this long
+local SETTLE_MAX_MS   = 6000
+local pending_delete  = {}     -- container id → true while its wait runs
+
+local function contents_key(items)
+    local ids = {}
+    for id in pairs(items) do ids[#ids + 1] = id end
+    table.sort(ids)
+    return table.concat(ids, ",")
+end
+
+local function strips_inflight(items)
+    for id, item in pairs(items) do
+        if IsWeapon(item) and xrr_use_intent.is_inflight("wpo:fieldstrip", id) then
+            return true
+        end
+    end
+    return false
+end
+
+local function request_delete_when_settled(al, cont)
+    local cont_id = cont:id()
+    if pending_delete[cont_id] then return end
+    pending_delete[cont_id] = true
+
+    local t0, last_key, quiet_since = time_global(), nil, 0
+    CreateTimeEvent("xrr_autolooter", "delete_" .. cont_id, SETTLE_POLL_S, function()
+        local c = level.object_by_id(cont_id)
+        if not c then
+            pending_delete[cont_id] = nil
+            return true
+        end
+        local now   = time_global()
+        local items = al.collect_items(c)
+        local key   = contents_key(items)
+        if key ~= last_key then last_key, quiet_since = key, now end
+
+        local settled = now - t0 >= SETTLE_MIN_MS and now - quiet_since >= SETTLE_QUIET_MS
+                        and not strips_inflight(items)
+        if not settled and now - t0 < SETTLE_MAX_MS then
+            ResetTimeEvent("xrr_autolooter", "delete_" .. cont_id, SETTLE_POLL_S)
+            return false
+        end
+        pending_delete[cont_id] = nil
+
+        -- What the routed steps produced is here now: loot it as the mod's own
+        -- pass would have, then hand the delete over.
+        al.handle_loot(c)
+        xrr_use_intent.request{ verb = VERB, obj_id = cont_id }
+        return true
+    end)
+end
 
 local function install()
     local al = looter()
@@ -84,7 +157,7 @@ local function install()
             ui_inventory.GUI:Close()
         end
 
-        xrr_use_intent.request{ verb = VERB, obj_id = cont:id() }
+        request_delete_when_settled(al, cont)
     end
 end
 

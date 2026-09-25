@@ -109,13 +109,10 @@ void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,
     if (mask & PLAYER_RADIATION) pd->radiation = radiation;
 }
 
-// A worn slot's placement, by item id: whatever else is marked into that slot
-// goes to the ruck and the named item takes it. By id rather than section so
-// two alike suits are told apart — by section, a swap between them marked both
-// worn. An empty slot (0xFFFF) changes nothing, as an empty section never did:
-// the join seed is sent before the peer's inventory is restored, when its slots
-// are bare, and the ITEM_INTENT slot/place mutates already record unequips. An
-// item the sidecar does not hold yet is left to the ITEM_INTENT that adds it.
+// A worn slot's placement by item id: the previous occupant goes to the ruck,
+// the named item takes the slot. By id so two alike suits are told apart. An
+// empty slot (0xFFFF) changes nothing: the join seed is sent before the
+// restore, with bare slots, and unequips arrive as ITEM_INTENT anyway.
 static void patch_worn_slot(std::unordered_map<u32, PeerInventoryItem>& inv,
                             u16 item_id, u8 target_slot)
 {

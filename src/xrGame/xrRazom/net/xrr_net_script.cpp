@@ -243,6 +243,14 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
     return buf;
 }
 
+// The host id of a peer's avatar, -1 when that netid has none. Host side: a
+// handler acting as a peer (XrrPlayerIdentityCall) finds its body this way.
+static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
+{
+    const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
+    return id ? static_cast<int>(id) : -1;
+}
+
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { xrr_proxy_emit_join_sync_to(M(), xrr_str_to_u64(peer_netid_str)); }
 
@@ -1199,6 +1207,7 @@ void xrr_script_register(lua_State* L)
             .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
+            .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)

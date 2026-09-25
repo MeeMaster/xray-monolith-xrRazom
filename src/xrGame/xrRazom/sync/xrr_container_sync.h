@@ -129,7 +129,8 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 // ForceUnloadMagazine — the seam both the inventory UI and the mods pass
 // through. True = consumed; also true for a host-owned weapon with no container
 // channel (inside a live NPC), where nothing is sent but the peer still must
-// not unload locally.
+// not unload locally. A weapon on the ground routes too (the ground kind): the
+// host empties its copy and states the count, spawning nothing.
 bool xrr_route_weapon_unload(CGameObject* wpn);
 
 // Flush of the frame-coalesced TAKE intents — a take-all sends ONE message per

@@ -87,6 +87,12 @@ function request(opts)
     end)
 end
 
+-- A poll is live for this (verb, obj_id): the request went out and its
+-- consequences have not landed yet.
+function is_inflight(verb, obj_id)
+    return inflight[verb .. ":" .. obj_id] == true
+end
+
 -- Open a resolved linked box once this machine's own copy onlines — a peer's
 -- copy arrives on its own clock.
 function open_box_when_online(stash_id, timeout_ms)

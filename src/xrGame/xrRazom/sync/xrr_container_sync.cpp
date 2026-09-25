@@ -41,6 +41,10 @@
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
 
 // The wire `kind` byte: 0 = inv_box, 1 = corpse, 0xFF = not a container.
+// UNLOAD alone also carries 2: the weapon itself, lying on the ground — the
+// "container" id is then the weapon's own.
+static const u8 XRR_KIND_GROUND = 2;
+
 static u8 classify_container(CObject* obj)
 {
     if (smart_cast<CInventoryBox*>(obj))
@@ -1575,16 +1579,45 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
 // seam cannot see. That operation is routed separately, in xrr_patch_wpo.script.
 // A caller that pairs the unload with any other host-owned mutation needs the
 // same treatment: routing a sub-step never makes the operation around it safe.
+// A weapon on the ground: a free-standing item's rounds have no peer voice, so
+// the host empties its copy and states the count. The rounds are the requester's
+// to mint, as Dot Marks' unload-and-take does before the unload.
+static void send_ground_unload(CGameObject* wpn)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    CInventoryItem*   itm = smart_cast<CInventoryItem*>(wpn);
+    CWeaponMagazined* wm  = smart_cast<CWeaponMagazined*>(wpn);
+    if (!mgr || !itm || !wm || wpn->getDestroy() || wm->GetAmmoElapsed() <= 0) return;
+
+    XrrWriter w;
+    w.w_u8(XRR_INTENT_UNLOAD);
+    w.w_u8(XRR_KIND_GROUND);
+    w.w_u32(wpn->ID());
+    XrrItemSnapshot::matcher_of(itm).write(w);
+    mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
+}
+
 bool xrr_route_weapon_unload(CGameObject* wpn)
 {
     if (!wpn) return false;
     const u16 id = u16(wpn->ID());
+
+    CObject* parent = wpn->H_Parent();
+    if (!parent)
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
+        if (!xrr_item_rides_world_channel(xrr_server_entity(id))) return false;
+        send_ground_unload(wpn);
+        Msg("[xrRazom][route] UNLOAD intent: weapon=%u on the ground", id);
+        return true;
+    }
+
     if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
 
     // Only a box or corpse has an unload channel; a live NPC's weapon is
     // refused here, silently, rather than sent for the sender to refuse.
-    CObject* parent = wpn->H_Parent();
-    if (parent && classify_container(parent) != 0xFF)
+    if (classify_container(parent) != 0xFF)
         xrr_send_container_unload(u16(parent->ID()), id);
 
     static u32 s_last_ms = 0;
@@ -1602,6 +1635,24 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
                                const XrrItemSnapshot& snap)
 {
+    if (kind == XRR_KIND_GROUND)
+    {
+        CObject* o = Level().Objects.net_Find(cont_id);
+        CWeaponMagazined* wm = smart_cast<CWeaponMagazined*>(o);
+        if (!wm || wm->H_Parent())
+        {
+            Msg("[xrRazom] ground_unload: id=%u is not a weapon on the ground here", cont_id);
+            return;
+        }
+        Msg("[xrRazom] ground_unload: [%s] id=%u ammo=%d", snap.section.c_str(), cont_id,
+            wm->GetAmmoElapsed());
+        // Discard, never spawn: SpawnAmmo parents the rounds to a holder this
+        // weapon has not got.
+        wm->UnloadMagazine(false);
+        xrr_on_weapon_magazine_unloaded(wm);
+        return;
+    }
+
     CObject* cont_obj = Level().Objects.net_Find(cont_id);
     if (!cont_obj)
     {
@@ -2136,7 +2187,14 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
     if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !wpn) return;
 
     CObject* parent = wpn->H_Parent();
-    if (!parent) return;
+    if (!parent)
+    {
+        // On the ground nothing spills; the count alone keeps every copy in step.
+        if (xrr_item_rides_world_channel(xrr_server_entity(static_cast<u16>(wpn->ID()))))
+            xrr_broadcast_item_state(static_cast<u16>(wpn->ID()),
+                                     INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+        return;
+    }
     const u8 kind = classify_container(parent);
     if (kind == 0xFF) return;   // actor / live NPC / not a container
     const u16 cont_id = static_cast<u16>(parent->ID());

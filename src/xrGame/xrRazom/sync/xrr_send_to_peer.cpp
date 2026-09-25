@@ -13,11 +13,8 @@
 #include "xrServer_Objects_ALife_Items.h"  // CSE_Abstract full type (presence check)
 
 // ── In-flight transfer suppression ──────────────────────────────────────────
-// Mirrors xrr_is_trade_transfer in xrr_trade_sync.cpp.  The actor's
-// OnItemDrop bridge fires during local destruction of the gifted item; the
-// DROP intent must be skipped because the item isn't dropping to the ground.
-// ITEM_INTENT REMOVE still fires from the alife-release bridge so host's
-// PeerDb stays consistent.
+// The drop bridge fires when the gifted item is re-parented out of the actor;
+// it is not a drop to the ground. Same shape as xrr_is_trade_transfer.
 
 static xr_map<u16, u32> s_suppressed_items;  // item_id → timestamp
 static constexpr u32 SEND_TO_SUPPRESS_TTL_MS = 2000;

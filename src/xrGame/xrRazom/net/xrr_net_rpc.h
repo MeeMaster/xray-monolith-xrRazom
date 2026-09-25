@@ -109,6 +109,10 @@ static constexpr u16 XRR_ITEM_DEST_SELF = 0xFFFE;
 // A raw 0 arriving on the wire is now a bug, and readers say so.
 static constexpr u16 XRR_PARENT_HOST_ACTOR = 0xFFFD;
 
+// The receiving peer's own actor, on an ITEM_SPAWN the host created inside that
+// peer's avatar — the avatar's id names nothing on the owner's machine.
+static constexpr u16 XRR_PARENT_OWN_ACTOR = 0xFFFC;
+
 // Op byte for ITEM_INTENT. Ops 0-2 are the peer's reports about its own
 // inventory (PeerDb half); 3+ are action verbs whose entity half the host
 // performs. Payloads per op are documented at the enum entry.
@@ -122,7 +126,7 @@ enum XrrItemIntentOp : u8
     XRR_INTENT_TAKE         = 5,   // out of a container
     XRR_INTENT_PUT          = 6,   // into a container
     XRR_INTENT_DETACH_ADDON = 7,   // off a container-held weapon
-    XRR_INTENT_UNLOAD       = 8,   // a container-held weapon
+    XRR_INTENT_UNLOAD       = 8,   // a container-held weapon, or one on the ground (kind 2)
     XRR_INTENT_BUY          = 9,
     XRR_INTENT_SELL         = 10,
     XRR_INTENT_GIVE         = 11,  // host relays to the recipient
