@@ -105,11 +105,16 @@ local function request_delete_when_settled(al, cont)
     if pending_delete[cont_id] then return end
     pending_delete[cont_id] = true
 
-    local t0, last_key, quiet_since = time_global(), nil, 0
+    local t0, last_key, quiet_since, looted = time_global(), nil, 0, false
     CreateTimeEvent("xrr_autolooter", "delete_" .. cont_id, SETTLE_POLL_S, function()
         local c = level.object_by_id(cont_id)
         if not c then
             pending_delete[cont_id] = nil
+            return true
+        end
+        if looted then
+            pending_delete[cont_id] = nil
+            xrr_use_intent.request{ verb = VERB, obj_id = cont_id }
             return true
         end
         local now   = time_global()
@@ -123,13 +128,16 @@ local function request_delete_when_settled(al, cont)
             ResetTimeEvent("xrr_autolooter", "delete_" .. cont_id, SETTLE_POLL_S)
             return false
         end
-        pending_delete[cont_id] = nil
 
         -- What the routed steps produced is here now: loot it as the mod's own
-        -- pass would have, then hand the delete over.
+        -- pass would have. The delete goes out on the NEXT poll: these takes are
+        -- frame-coalesced and flushed from XrrNetManager::update, while the
+        -- request sends inline, so asked here it would reach the host first and
+        -- the corpse would go with the loot still inside.
         al.handle_loot(c)
-        xrr_use_intent.request{ verb = VERB, obj_id = cont_id }
-        return true
+        looted = true
+        ResetTimeEvent("xrr_autolooter", "delete_" .. cont_id, SETTLE_POLL_S)
+        return false
     end)
 end
 

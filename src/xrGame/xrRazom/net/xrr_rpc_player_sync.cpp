@@ -738,11 +738,15 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         if (item_id != u16(-1) && avatar_id != u16(-1))
         {
             // Held: the peer's blob onto it (the promote arm gets it from its
-            // spawn). Not held: promote, except the machine-local bolt.
+            // spawn). Not held: promote, except the machine-local bolt. The
+            // sender predicted the creation, so the creation fact skips it: the
+            // owner-addressed copy would land on its own item with a snapshot
+            // older than any MUTATE it sent in between.
             if (xrr_avatar_holds_item(avatar_id, item_id))
                 snap.apply_se_data_to_cse(item_id);
-            else if (!xrr_section_is_bolt(snap.section.c_str()))
-                xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap);
+            else if (!xrr_section_is_bolt(snap.section.c_str())
+                     && xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap))
+                xrr_suppress_world_item(item_id, static_cast<u32>(sender));
         }
         break;
     }
