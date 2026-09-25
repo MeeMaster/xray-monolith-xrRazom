@@ -978,8 +978,8 @@ no way to read an avatar's move state for Oleh's volume multiplier
 (`level.actor_moving_state()` is `g_actor`'s). The outfit comes from
 `avatar:item_in_slot(7)` directly: the avatar carries its real inventory.
 
-**Done 2026-09-24 as a general gap + `xrr_patch_oleh_movement.script`, untested
-in-game.** The gap is the whole class — vanilla's body callbacks are
+**Done 2026-09-24 as a general gap + `xrr_patch_oleh_movement.script`, verified
+in-game once the outfit-slot fix below landed.** The gap is the whole class — vanilla's body callbacks are
 local-player-only and avatars had no counterparts — so xrRazom now raises
 `avatar_on_footstep(avatar, material, power, mstate)` (`step_manager.cpp`'s
 non-ID-0 branch), `avatar_on_jump` / `avatar_on_land` (edges on the received

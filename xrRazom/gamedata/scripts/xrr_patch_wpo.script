@@ -94,7 +94,13 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
         return
     end
 
+    -- A named part the host's blob no longer holds is a stale request, not a
+    -- strip-all: act_fieldstrip falls through to every part when the name misses.
     local part_name = (args ~= "") and args or nil
+    if part_name then
+        local parts = item_parts.get_parts_con(wpn)
+        if not (parts and parts[part_name] and parts[part_name] ~= -1) then return end
+    end
 
     -- Both swaps are restored whatever the strip does: remove_part so the parts
     -- land in the container, send_tip so the host is not told about a strip it
@@ -116,13 +122,15 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
 end)
 
 -- Drag-replace's host half. The peer keeps everything it owns until this lands
--- (see finish_replace): the slot's old condition is the host's to state, so the
--- host reads it from its own blob rather than trusting the number sent.
+-- (see finish_replace), and what it hands itself back is the slot's condition
+-- as IT read it — so the host applies the swap only while its own blob still
+-- says the same, else someone changed the slot in between and the peer would
+-- refund a condition that no longer exists.
 xrr_use_intent.register(VERB_REPLACE, function(obj_id, state, args, sender)
     local field = str_explode(args, "|")
-    local sec, pcon = field[1], tonumber(field[2])
+    local sec, pcon, prev = field[1], tonumber(field[2]), tonumber(field[4])
     local wpn = level.object_by_id(obj_id)
-    if not (sec and pcon and wpn) then return end
+    if not (sec and pcon and prev and wpn) then return end
 
     local parts = item_parts.get_parts_con(wpn)
     if not (parts and parts[sec]) then
@@ -130,9 +138,23 @@ xrr_use_intent.register(VERB_REPLACE, function(obj_id, state, args, sender)
                tostring(wpn:section()))
         return
     end
+    if parts[sec] ~= prev then
+        printf("[xrRazom][wpo] replace %s: '%s' is %s here, %s for the requester — refused",
+               tostring(obj_id), tostring(sec), tostring(parts[sec]), tostring(prev))
+        return
+    end
 
     parts[sec] = pcon
     item_parts.set_parts_con(obj_id, parts)
+
+    -- Vanilla unloads after every swap; on the host the unload seam passes it
+    -- through and the emptied magazine reaches the peers as item state.
+    if mag_support and mag_support.using_mags and mag_support.using_mags()
+       and mag_support.is_mag_loaded(wpn) then
+        mag_support.eject_mag(wpn)
+    else
+        wpn:force_unload_magazine(true)
+    end
 
     -- Vanilla's wear for the swap; the tool only narrows the range.
     local wcon = wpn:condition()
@@ -294,7 +316,7 @@ local function install()
         xrr_use_intent.request{
             verb     = VERB_REPLACE,
             obj_id   = wpn:id(),
-            args     = sec .. "|" .. pcon .. "|" .. (using_tool and "1" or "0"),
+            args     = sec .. "|" .. pcon .. "|" .. (using_tool and "1" or "0") .. "|" .. prev,
             resolve  = replace_landed(sec, prev),
             on_ready = function() finish_replace(part_id, prev, sec) end,
         }

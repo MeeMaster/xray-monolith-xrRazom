@@ -2171,6 +2171,7 @@ public:
 			return;
 		};
 
+		if (!g_pGameLevel) return;   // xrRazom: reachable from the main menu now
 		CObject* obj = Level().CurrentViewEntity();	VERIFY(obj);
 		shared_str ssss = args;
 

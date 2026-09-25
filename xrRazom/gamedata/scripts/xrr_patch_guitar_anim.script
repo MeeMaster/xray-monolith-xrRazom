@@ -31,7 +31,7 @@ local function announcing(orig, motion, section)
         _G.sound_object = real
         if not ok then error(err, 0) end
 
-        if snd then
+        if snd and XrrSessionActive then
             XrrPlayers():SendPeerAnimLoopItem(motion, snd:length() / 1000, track, section)
         end
     end

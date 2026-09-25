@@ -326,10 +326,10 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // window, the copy outlives the animation as a phantom in PeerDb.
     if (xrr_section_is_anim_prop(section)) return;
 
-    // xrRazom: PeerDb tracks ONLY the local player's inventory. CXrrPeerAvatar is a
-    // CActor with no OnItemTake override, so this also fires for a peer avatar —
-    // without the owner check its fallback-spawned gear is mis-attributed here,
-    // poisoning PeerDb (duplicated gear on rejoin). Same guard as xrr_actor_owned_item.
+    // xrRazom: PeerDb tracks ONLY the local player's inventory. CActor::OnItemTake
+    // runs for a peer avatar too (its override chains to it), so without the
+    // owner check its fallback-spawned gear is mis-attributed here, poisoning
+    // PeerDb (duplicated gear on rejoin). Same guard as xrr_actor_owned_item.
     CObject* parent = item->object().H_Parent();
     if (!parent || !Actor() || parent->ID() != Actor()->ID()) return;
 

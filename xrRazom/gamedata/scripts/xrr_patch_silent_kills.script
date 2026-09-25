@@ -28,5 +28,5 @@ function on_game_start()
         if XrrSessionActive and not XrrHosting then return false end
         return orig()
     end
-    log("[xrRazom][silentkills] peer defers silent-kill judgment to the host")
+    log("[xrRazom][silentkills] installed: in a session, only the host judges silent kills")
 end

@@ -86,7 +86,9 @@ end
 
 function on_game_start()
     if _applied then return end
-    local orig = dialogs_jupiter and dialogs_jupiter.dm_ashot_and_yar_generate_dialog
+    -- Vanilla dialogs_jupiter defines this function too; the mod's presence is
+    -- its own module, which replaces the function when it loads.
+    local orig = aysd and dialogs_jupiter and dialogs_jupiter.dm_ashot_and_yar_generate_dialog
     if type(orig) ~= "function" then return end   -- mod absent
     _applied = true
 

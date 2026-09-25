@@ -902,8 +902,8 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
 }
 
 // ── Per-tick equipment poll ───────────────────────────────────────────────────
-// The single poller for everything PLAYER_EQUIPPED carries: visual, outfit
-// section, weapon section, active slot, and addon-state bitfield.
+// The single poller for everything PLAYER_EQUIPPED carries: visual, worn
+// outfit/helmet ids, weapon section, active slot, and addon-state bitfield.
 
 void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 {

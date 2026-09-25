@@ -1440,4 +1440,8 @@ bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len,
 // CScriptStorage::reinit, after the package library opens: installs the
 // package.loaders searcher that rewrites `require`d packages the same way.
 void xrr_install_lua_rewrite_searcher(lua_State* L);
+// Those files are read here, not by pSettings, so the HELLO config fingerprint
+// folds them in through this: name and bytes of every *.ltx in the folder, in
+// lower-cased name order. Returns `crc` unchanged when the folder is absent.
+u32 xrr_rewrite_files_fingerprint(u32 crc);
 

@@ -1581,7 +1581,10 @@ bool xrr_route_weapon_unload(CGameObject* wpn)
     const u16 id = u16(wpn->ID());
     if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
 
-    if (CObject* parent = wpn->H_Parent())
+    // Only a box or corpse has an unload channel; a live NPC's weapon is
+    // refused here, silently, rather than sent for the sender to refuse.
+    CObject* parent = wpn->H_Parent();
+    if (parent && classify_container(parent) != 0xFF)
         xrr_send_container_unload(u16(parent->ID()), id);
 
     static u32 s_last_ms = 0;

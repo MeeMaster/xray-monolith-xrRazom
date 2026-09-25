@@ -18,6 +18,12 @@
   scopes it to the fixture being serviced — otherwise an update for one radio
   moves every other one's volume.
 
+  KNOWN LIMIT — a clip is only joined at its start. The host restarts the clip
+  on power-on and channel switch so a listening peer is in step; a peer whose
+  copy of the radio comes online mid-clip (a late join, walking into range)
+  starts that clip from the top and hears the next one cut it off. Lua's
+  sound_object cannot seek, so this stays.
+
   Adapted from Nito's Hideout Radio Sync 0.2.0.
 
   Entry point: on_game_start() (self-applied).
@@ -239,7 +245,9 @@ local function host_update(w, delta)
     end
     m.was_on, m.was_ch, m.kind, m.idx = w.radio_state, ch, kind, idx
 
-    publish(w, m, w.radio_state, ch, w.radio_state and kind or nil, idx)
+    -- Off, the clock still cycles clips: publish nothing that would rebuild
+    -- the blob for a change nobody can hear.
+    publish(w, m, w.radio_state, ch, w.radio_state and kind or nil, w.radio_state and idx or nil)
 end
 
 local function control(w, action, value)
@@ -355,7 +363,7 @@ local function install_ui()
     if type(orig_select) == "function" then
         U.OnSelectChannel = function(dlg)
             if dlg._xrr_ui_refresh then return end
-            if role() then dlg._xrr_shown_key = nil end
+            if role() then dlg._xrr_shown_ch = nil end
             return orig_select(dlg)
         end
     end
@@ -364,13 +372,14 @@ local function install_ui()
         if role() and dlg.obj_id then
             local w = bind_hf_base.get_wrapper(dlg.obj_id)
             local ch = w and w.radio_selected
-            local key = tostring(dlg.obj_id) .. ":" .. tostring(ch)
-            if ch and P.radio_frequencies[ch] and dlg.list_channel and key ~= dlg._xrr_shown_key then
+            -- Two scalars, not a built key: this runs every frame the dialog is up.
+            local shown = dlg._xrr_shown_id == dlg.obj_id and dlg._xrr_shown_ch == ch
+            if ch and P.radio_frequencies[ch] and dlg.list_channel and not shown then
                 dlg._xrr_ui_refresh = true
                 dlg:SwitchChannel(P.radio_frequencies[ch])
                 dlg.list_channel:SetText(game.translate_string(P.radio_ch_names[ch]))
                 dlg._xrr_ui_refresh = false
-                dlg._xrr_shown_key = key
+                dlg._xrr_shown_id, dlg._xrr_shown_ch = dlg.obj_id, ch
             end
         end
         return orig_update(dlg)

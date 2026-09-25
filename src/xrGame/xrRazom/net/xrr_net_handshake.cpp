@@ -5,6 +5,7 @@
 #include "xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"  // xrr_rewrite_files_fingerprint
 #include "../sync/xrr_mcm_sync.h"
 #include "../sync/xrr_pstor_essentials.h"  // XrrPstorEssentials::sections_crc
 #include "xrr_transport.h"  // forwards SteamNetworkingSockets() to active transport
@@ -72,6 +73,9 @@ static u32 xrr_local_config_fingerprint()
             }
         }
     }
+
+    // The load-time script rewrites are config too, read outside pSettings.
+    crc = xrr_rewrite_files_fingerprint(crc);
 
     s_fp   = crc;
     s_done = true;

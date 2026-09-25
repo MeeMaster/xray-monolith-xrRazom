@@ -14,6 +14,7 @@
 #include "pch_script.h"
 #include "xrr_engine_bridge.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <map>
@@ -180,6 +181,34 @@ int searcher(lua_State* L)
     return 1;
 }
 } // namespace
+
+u32 xrr_rewrite_files_fingerprint(u32 crc)
+{
+    auto* files = FS.file_list_open("$game_config$", "xrr_rewrites\\", FS_RootOnly | FS_ListFiles);
+    if (!files) return crc;
+    std::vector<std::string> names;
+    for (auto it = files->begin(); it != files->end(); ++it)
+    {
+        std::string ln = lowered(*it);
+        if (ln.size() >= 4 && ln.compare(ln.size() - 4, 4, ".ltx") == 0)
+            names.push_back(ln);
+    }
+    FS.file_list_close(files);
+    std::sort(names.begin(), names.end());
+
+    for (const std::string& n : names)
+    {
+        string_path path;
+        FS.update_path(path, "$game_config$", (xr_string("xrr_rewrites\\") + n.c_str()).c_str());
+        IReader* r = FS.r_open(path);
+        if (!r) continue;
+        crc = crc32(n.c_str(), (u32)n.size(), crc);
+        crc = crc32(r->pointer(), (u32)r->length(), crc);
+        FS.r_close(r);
+    }
+    Msg("[xrRazom][rewrite] %u file(s) folded into the config fingerprint", (unsigned)names.size());
+    return crc;
+}
 
 bool xrr_rewrite_script_source(const char* ns_name, const char* src, size_t len, std::string& out)
 {

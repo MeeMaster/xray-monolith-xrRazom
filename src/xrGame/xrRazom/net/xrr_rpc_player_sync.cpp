@@ -219,31 +219,20 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     u8         torch_on        = rd.r_u8();
     XrrStrView torch_sv        = rd.r_str();
 
-    u32 peer_money = 0;
-    if (rd.end - rd.p >= 4)
-        peer_money = rd.r_u32();
-
-    xr_string helmet;
-    if (rd.good())
-    {
-        XrrStrView helmet_sv = rd.r_str();
-        helmet.assign(helmet_sv.ptr, helmet_sv.len);
-    }
-
-    // The sender's id for the equipped item; absent → 0xFFFF → section binding.
-    u16 weapon_item_id = u16(-1);
-    if (rd.good() && rd.end - rd.p >= 2)
-        weapon_item_id = rd.r_u16();
-
-    // Worn outfit / helmet ids (0xFFFF = slot empty). Required: a short packet
-    // would read as "naked" and strip the avatar.
-    const u16 outfit_item_id = rd.r_u16();
-    const u16 helmet_item_id = rd.r_u16();
+    // Money, helmet section, the equipped item's id (0xFFFF = none), then the
+    // worn outfit / helmet ids (0xFFFF = slot empty). Every field is required:
+    // a short packet is dropped whole rather than read as "naked".
+    const u32  peer_money     = rd.r_u32();
+    XrrStrView helmet_sv      = rd.r_str();
+    const u16  weapon_item_id = rd.r_u16();
+    const u16  outfit_item_id = rd.r_u16();
+    const u16  helmet_item_id = rd.r_u16();
     if (!rd.good())
     {
         Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
         return;
     }
+    xr_string helmet(helmet_sv.ptr, helmet_sv.len);
 
     xr_string visual  (visual_sv.ptr,    visual_sv.len);
     xr_string armor   (armor_sv.ptr,     armor_sv.len);
@@ -308,7 +297,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             visual.c_str(), armor.c_str(), helmet.c_str(),
             detector.c_str(), torch_sec.c_str(), weapon.c_str(),
             active_slot, addon_state, static_cast<s8>(fire_mode_index),
-            gl_mode, peer_money);
+            gl_mode, peer_money, outfit_item_id, helmet_item_id);
     }
 }
 
