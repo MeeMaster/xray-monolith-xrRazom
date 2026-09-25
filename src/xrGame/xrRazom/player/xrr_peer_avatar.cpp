@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "pch_script.h"
 #include "xrr_peer_avatar.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../net/xrr_net_rpc.h"          // AiStateMask bits
@@ -23,6 +24,9 @@
 #include "Hit.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
+#include "ai_space.h"
+#include "script_engine.h"               // avatar_on_* raises
+#include "script_game_object.h"          // lua_game_object() arguments of those raises
 #include "../../../xrEngine/CameraBase.h"
 #include "../../../xrPhysics/iPHWorld.h"   // physics_world(): CalcNumSteps / StepsNum
 #include "../../../xrPhysics/PhysicsCommon.h"  // fixed_step (interp-window diagnostic)
@@ -65,6 +69,36 @@ void CXrrPeerAvatar::cam_Set(EActorCameras /*style*/)
     cam_active = eacLookAt;
     old_cam->OnDeactivate();
     cam_Active()->OnActivate(old_cam);
+}
+
+// ── avatar_on_* script callbacks ────────────────────────────────────────────
+// The actor_on_* counterparts for a remote player's body, raised through the
+// xrr_avatar_on_* globals in xrr_callbacks.script. The actor_on_* originals
+// stay local-player-only: footstep is gated on ID 0 (step_manager.cpp), jump
+// runs only in the local controls path, land is gated on xrr_is_player_dummy
+// (Actor_Movement.cpp).
+
+void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power)
+{
+    CActor* actor = smart_cast<CActor*>(avatar);
+    if (!actor) return;
+    ::luabind::functor<void> funct;
+    if (ai().script_engine().functor("_G.xrr_avatar_on_footstep", funct))
+        funct(avatar->lua_game_object(), material, power, actor->MovingState());
+}
+
+static void raise_avatar_jump(CXrrPeerAvatar* avatar)
+{
+    ::luabind::functor<void> funct;
+    if (ai().script_engine().functor("_G.xrr_avatar_on_jump", funct))
+        funct(avatar->lua_game_object());
+}
+
+static void raise_avatar_land(CXrrPeerAvatar* avatar, float speed)
+{
+    ::luabind::functor<void> funct;
+    if (ai().script_engine().functor("_G.xrr_avatar_on_land", funct))
+        funct(avatar->lua_game_object(), speed);
 }
 
 // ── Stage 1: PLAYER_STATE → native remote-actor pipeline ────────────────────
@@ -144,6 +178,15 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     {
         mstate_wishful = mstate_real = mstate_bits;
 
+        // Sender-side ground contact clears mcJump|mcFall at once
+        // (Actor_Movement.cpp:97); its mcLanding bits appear only above contact
+        // speed 4 and last 0.1 s, too short for the 60 ms stream to sample.
+        const u32 airborne     = mcJump | mcFall;
+        const u32 prev_mstate  = m_xrr_wire_mstate;
+        m_xrr_wire_mstate      = mstate_bits;
+        const bool jumped      = (mstate_bits & mcJump) && !(prev_mstate & mcJump);
+        const bool landed      = (prev_mstate & airborne) && !(mstate_bits & airborne);
+
         // Weapon-strapped (the actor holstered to fists while the last-held
         // weapon is strappable — resolve_avatar_weapon case 3). Drives both the
         // deactivate carve-out below and the back-sling visual further down.
@@ -198,6 +241,13 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
         // WPN_STATE_EDGE (CMissile::SwitchState relay → apply_weapon_edge),
         // so the avatar's missile machine tracks the sender's in real time
         // instead of reconstructing it from a FLAG_RELOAD repurpose.
+
+        // Landing speed is not on the wire; m_xrr_wire_speed still holds the
+        // previous packet's body speed here, i.e. the last airborne one.
+        if (jumped)
+            raise_avatar_jump(this);
+        if (landed)
+            raise_avatar_land(this, m_xrr_wire_speed);
     }
 
     // Owner-authoritative health; clamp above zero — death arrives exclusively
@@ -583,12 +633,20 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id)
+                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id,
+                                    u16 outfit_item_id, u16 helmet_item_id)
 {
     // Visual: full-body swap — the vanilla remote-player way (xrMPE's
     // ApplySkinModel is the same call; it re-kicks g_SetAnimation internally).
+    // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips
+    // avatars, so slotting the outfit below never swaps the model.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
         ChangeVisual(visual);
+
+    m_xrr_gear_known     = true;
+    m_xrr_want_outfit_id = outfit_item_id;
+    m_xrr_want_helmet_id = helmet_item_id;
+    reconcile_worn_gear();
 
     // Weapon: the class-agnostic mirror weapon channel spawns or re-activates
     // the item in this avatar's inventory and applies the addon state.
@@ -641,6 +699,47 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
             glw->SetGrenadeLauncherMode(gl_mode != 0);
         }
     }
+}
+
+void CXrrPeerAvatar::OnItemTake(CInventoryItem* inventory_item)
+{
+    inherited::OnItemTake(inventory_item);
+    reconcile_worn_gear();
+}
+
+void CXrrPeerAvatar::reconcile_worn_gear()
+{
+    if (!m_xrr_gear_known) return;
+    // Outfit first: slotting it rucks a helmet the outfit does not allow.
+    reconcile_worn_slot(OUTFIT_SLOT, m_xrr_want_outfit_id);
+    reconcile_worn_slot(HELMET_SLOT, m_xrr_want_helmet_id);
+}
+
+void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)
+{
+    PIItem current = inventory().ItemFromSlot(slot);
+    if ((current ? current->object().ID() : u16(-1)) == want_id) return;
+
+    PIItem wanted = nullptr;
+    if (want_id != u16(-1))
+    {
+        for (PIItem item : inventory().m_all)
+        {
+            if (item && item->object().ID() == want_id)
+            {
+                wanted = item;
+                break;
+            }
+        }
+        if (!wanted) return;   // not arrived yet — OnItemTake retries when it does
+    }
+
+    // A strict Slot() overwrites m_slots without moving the occupant
+    // (Inventory.cpp:381), which would leave it in no container at all.
+    if (current)
+        inventory().Ruck(current);
+    if (wanted)
+        inventory().Slot(slot, wanted, /*bNotActivate*/true, /*strict_placement*/true);
 }
 
 void CXrrPeerAvatar::note_detector_section(pcstr detector)

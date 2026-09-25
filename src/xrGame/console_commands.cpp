@@ -2225,28 +2225,40 @@ struct CCC_DbgBullets : public CCC_Integer
 	}
 };
 
+#endif // DEBUG (xrRazom: keep dbg_adjust_attachable_item compiled in release)
 #include "attachable_item.h"
 #include "attachment_owner.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
+#include "script_attachment_manager.h"
+#include "HUDManager.h"
+#include "Weapon.h"
+// xrRazom: script_attachment / weapon tuning targets (defined in attachable_item.cpp)
+extern u16			g_att_tune_obj_id;
+extern shared_str	g_att_tune_att_name;
+extern u16			g_wpn_tune_id;
 class CCC_TuneAttachableItem : public IConsole_Command
 {
 public:
-	CCC_TuneAttachableItem(LPCSTR N) :IConsole_Command(N) {};
+	CCC_TuneAttachableItem(LPCSTR N) :IConsole_Command(N) { bEmptyArgsHandled = true; };
 	virtual void	Execute(LPCSTR args)
 	{
-		if (CAttachableItem::m_dbgItem)
+		if (CAttachableItem::m_dbgItem || g_att_tune_obj_id != u16(-1) || g_wpn_tune_id != u16(-1))
 		{
 			CAttachableItem::m_dbgItem = NULL;
+			g_att_tune_obj_id = u16(-1);
+			g_att_tune_att_name = "";
+			g_wpn_tune_id = u16(-1);
 			Msg("CCC_TuneAttachableItem switched to off");
 			return;
 		};
 
+		if (!g_pGameLevel) return;   // xrRazom: reachable from the main menu now
 		CObject* obj = Level().CurrentViewEntity();	VERIFY(obj);
 		shared_str ssss = args;
 
 		CAttachmentOwner* owner = smart_cast<CAttachmentOwner*>(obj);
-		CAttachableItem* itm = owner->attachedItem(ssss);
+		CAttachableItem* itm = (owner && args && args[0]) ? owner->attachedItem(ssss) : NULL;
 		if (itm)
 		{
 			CAttachableItem::m_dbgItem = itm;
@@ -2254,9 +2266,64 @@ public:
 		else
 		{
 			CInventoryOwner* iowner = smart_cast<CInventoryOwner*>(obj);
-			PIItem active_item = iowner->m_inventory->ActiveItem();
+			PIItem active_item = iowner ? iowner->m_inventory->ActiveItem() : NULL;
 			if (active_item && active_item->object().cNameSect() == ssss)
 				CAttachableItem::m_dbgItem = active_item->cast_attachable_item();
+		}
+
+		// xrRazom: fall back to a script_attachment (pure-visual bone prop, e.g.
+		// xrr_detector / xrr_item_prop / xrr_mirror_prop) on the object under the
+		// crosshair (HUD ray query — unlike ObjectWeLookingAt it has no 2m range
+		// gate).  With no / unmatched arg, auto-pick when there is exactly one.
+		if (!CAttachableItem::m_dbgItem)
+		{
+			collide::rq_result& RQ = HUD().GetRQ();
+			CGameObject* looked = RQ.O ? smart_cast<CGameObject*>(RQ.O) : NULL;
+			if (looked)
+			{
+				script_attachment* att = (args && args[0]) ? looked->get_attachment(args) : NULL;
+				if (!att)
+				{
+					xr_map<shared_str, script_attachment*>* atts = looked->GetAttachments();
+					if (atts->size() == 1)
+						att = atts->begin()->second;
+					else if (!atts->empty())
+					{
+						Msg("CCC_TuneAttachableItem: object [%s] has %u script attachments, pass one (or a weapon section) as argument:", looked->cName().c_str(), (unsigned)atts->size());
+						for (xr_map<shared_str, script_attachment*>::iterator it = atts->begin(); it != atts->end(); ++it)
+							Msg("  %s", it->first.c_str());
+						return;
+					}
+				}
+				if (att)
+				{
+					g_att_tune_obj_id = looked->ID();
+					g_att_tune_att_name = att->GetName();
+					Msg("CCC_TuneAttachableItem switched to ON for script attachment [%s] on [%s]", att->GetName(), looked->cName().c_str());
+					return;
+				}
+
+				// xrRazom: weapon world-model fallback (e.g. avatar binoculars —
+				// armed as a real CWeapon, placed via m_Offset, not attach_*):
+				// the weapon object itself under the crosshair, or the item the
+				// looked-at NPC has armed.  An arg must match the weapon section.
+				CWeapon* w = smart_cast<CWeapon*>(looked);
+				if (!w)
+				{
+					CInventoryOwner* lio = smart_cast<CInventoryOwner*>(looked);
+					PIItem active = (lio && lio->m_inventory) ? lio->m_inventory->ActiveItem() : NULL;
+					if (active)
+						w = smart_cast<CWeapon*>(&active->object());
+				}
+				if (w && args && args[0] && !(w->cNameSect() == ssss))
+					w = NULL;
+				if (w)
+				{
+					g_wpn_tune_id = w->ID();
+					Msg("CCC_TuneAttachableItem switched to ON for weapon world offset [%s] id [%u]", w->cNameSect().c_str(), (unsigned)g_wpn_tune_id);
+					return;
+				}
+			}
 		}
 
 		if (CAttachableItem::m_dbgItem)
@@ -2270,6 +2337,7 @@ public:
 		xr_sprintf(I, "allows to change bind rotation and position offsets for attached item, <section_name> given as arguments");
 	}
 };
+#ifdef DEBUG // xrRazom: resume DEBUG-only command block
 
 class CCC_Crash : public IConsole_Command
 {
@@ -2855,6 +2923,9 @@ void CCC_RegisterCommands()
 	CMD4(CCC_Integer, "lua_use_functor_cache", &lua_use_functor_cache, 0, 1);
 	CMD4(CCC_Integer, "lua_busy_hands_debug", &lua_busy_hands_debug, 0, 1);
 
+	// xrRazom: attachable-item live tuning available in release builds
+	CMD1(CCC_TuneAttachableItem, "dbg_adjust_attachable_item");
+
 #ifdef DEBUG
 	CMD3(CCC_Mask, "ai_debug", &psAI_Flags, aiDebug);
 	CMD3(CCC_Mask, "ai_dbg_brain", &psAI_Flags, aiBrain);
@@ -2934,7 +3005,6 @@ void CCC_RegisterCommands()
 
 	CMD1(CCC_ShowMonsterInfo, "ai_monster_info");
 	CMD1(CCC_DebugFonts, "debug_fonts");
-	CMD1(CCC_TuneAttachableItem, "dbg_adjust_attachable_item");
 
 	CMD1(CCC_ShowAnimationStats, "ai_show_animation_stats");
 #endif // DEBUG

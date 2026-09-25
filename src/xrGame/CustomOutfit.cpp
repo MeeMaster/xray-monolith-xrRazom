@@ -16,6 +16,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "player_hud.h"
 #include "ActorHelmet.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 
 CCustomOutfit::CCustomOutfit()
@@ -299,6 +300,11 @@ void CCustomOutfit::OnMoveToSlot(const SInvItemPlace& prev)
 
 void CCustomOutfit::ApplySkinModel(CActor* pActor, bool bDress, bool bHUDOnly)
 {
+	// xrRazom: a player avatar's model is the sender's own visual, set from
+	// PLAYER_EQUIPPED; slotting its outfit must not swap it a second time.
+	if (xrr_is_player_dummy(pActor->ID()))
+		return;
+
 	if (bDress)
 	{
 		if (!bHUDOnly && m_ActorVisual.size())

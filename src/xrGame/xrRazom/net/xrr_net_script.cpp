@@ -243,6 +243,14 @@ static const char* lua_players_dummy_peer_netid(XrrPlayersFacade*, u32 host_id)
     return buf;
 }
 
+// The host id of a peer's avatar, -1 when that netid has none. Host side: a
+// handler acting as a peer (XrrPlayerIdentityCall) finds its body this way.
+static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
+{
+    const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
+    return id ? static_cast<int>(id) : -1;
+}
+
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { xrr_proxy_emit_join_sync_to(M(), xrr_str_to_u64(peer_netid_str)); }
 
@@ -884,8 +892,8 @@ static void lua_alife_send_faction_set(XrrAlifeFacade*, u32 conn, pcstr communit
 { xrr_send_host_faction_set(M(), conn, community ? community : ""); }
 
 static void lua_alife_send_quest_reward(XrrAlifeFacade*, pcstr task_id, s32 money,
-                                        pcstr items_blob, pcstr gw_blob)
-{ xrr_pda_send_quest_reward(M(), task_id, money, items_blob, gw_blob); }
+                                        pcstr items_blob)
+{ xrr_pda_send_quest_reward(M(), task_id, money, items_blob); }
 
 // HOST: Σ of all CONNECTED peers' holdings of `section` from peer_db (0 off host).
 // UNIT: counts uses for a multiuse section, instances otherwise — vanilla
@@ -932,6 +940,9 @@ static void lua_alife_send_rf_bind(XrrAlifeFacade*, pcstr blob, u32 blob_len)
 { xrr_pda_send_rf_bind(M(), blob ? blob : "", blob_len); }
 
 // ─── XrrWorld wrappers ───────────────────────────────────────────────
+static void lua_world_begin_own_goodwill(XrrWorldFacade*) { xrr_own_goodwill_enter(); }
+static void lua_world_end_own_goodwill(XrrWorldFacade*)   { xrr_own_goodwill_leave(); }
+
 static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool state)
 { xrr_world_send_interact(M(), obj_id, type, state); }
 
@@ -1199,6 +1210,7 @@ void xrr_script_register(lua_State* L)
             .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
+            .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
@@ -1295,6 +1307,8 @@ void xrr_script_register(lua_State* L)
 
         // ── XrrWorld() — world state sync RPCs ───────────────────────
         class_<XrrWorldFacade>("XrrWorldType")
+            .def("BeginOwnGoodwill",         &lua_world_begin_own_goodwill)
+            .def("EndOwnGoodwill",           &lua_world_end_own_goodwill)
             .def("SendInteract",             &lua_world_send_interact)
             .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendDoorState",            &lua_world_send_door_state)

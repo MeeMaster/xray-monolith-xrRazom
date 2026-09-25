@@ -4,26 +4,25 @@
 
   Quest reward extraction + broadcast helpers, driven by xrr_patch_quests from
   its task_callback. One QUEST_REWARD per completed task merges four sources:
-  the reward_money/reward_item/reward_goodwill task fields, the deferred fetch
-  payment, the on_complete effect accumulator below, and rewards a dialog paid
-  inline.
+  the reward_money/reward_item task fields, the deferred fetch payment, the
+  on_complete effect accumulator below, and rewards a dialog paid inline.
+  Goodwill is not part of it: the engine setter hook shares it in C++.
 ]]
 
 -- ═══════════════════════════════════════════════════════════════
 -- CAPTURE ACCUMULATOR (armed during the host's on_complete replay)
 -- ═══════════════════════════════════════════════════════════════
 
-local accum = { money = 0, items = {}, gw = {} }
+local accum = { money = 0, items = {} }
 
 function accum_reset()
-    accum = { money = 0, items = {}, gw = {} }
+    accum = { money = 0, items = {} }
 end
 
--- items_blob / gw_blob are wire fragments ("sec1,sec2" / "comm:delta,...").
-function accum_add(money, items_blob, gw_blob)
+-- items_blob is a wire fragment ("sec1,sec2").
+function accum_add(money, items_blob)
     if money and money > 0 then accum.money = accum.money + money end
     if items_blob and items_blob ~= "" then accum.items[#accum.items + 1] = items_blob end
-    if gw_blob and gw_blob ~= "" then accum.gw[#accum.gw + 1] = gw_blob end
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -79,7 +78,6 @@ end
 function extract(tsk)
     local money = 0
     local items = {}
-    local goodwill = {}
 
     if tsk.reward_money then
         local cond = tsk.reward_money
@@ -106,22 +104,7 @@ function extract(tsk)
         end
     end
 
-    if tsk.reward_goodwill then
-        local cond = tsk.reward_goodwill
-        if type(cond) == "table" then
-            local gw = xr_logic.pick_section_from_condlist(db.actor, db.actor, cond)
-            if gw and gw ~= "" then
-                for entry in gw:gmatch("[^,]+") do
-                    local comm, delta = entry:match("^(.+):([%-]?%d+)$")
-                    if comm then
-                        goodwill[#goodwill + 1] = { community = comm, delta = tonumber(delta) }
-                    end
-                end
-            end
-        end
-    end
-
-    return money, items, goodwill
+    return money, items
 end
 
 -- ═══════════════════════════════════════════════════════════════
@@ -138,18 +121,13 @@ function broadcast(tsk, fetch_money)
         accum_reset()
         return
     end
-    local money, items, goodwill = extract(tsk)
+    local money, items = extract(tsk)
     money = money + (fetch_money or 0)
     local item_parts = {}
     for _, sec in ipairs(items) do item_parts[#item_parts + 1] = sec end
-    local gw_parts = {}
-    for _, entry in ipairs(goodwill) do
-        gw_parts[#gw_parts + 1] = tostring(entry.community) .. ":" .. tostring(entry.delta)
-    end
 
     money = money + accum.money
     for _, blob in ipairs(accum.items) do item_parts[#item_parts + 1] = blob end
-    for _, blob in ipairs(accum.gw) do gw_parts[#gw_parts + 1] = blob end
     accum_reset()
 
     if pend then
@@ -158,22 +136,20 @@ function broadcast(tsk, fetch_money)
     end
 
     local items_blob = table.concat(item_parts, ",")
-    local gw_blob = table.concat(gw_parts, ",")
-    printf("[xrRazom][quest] broadcast_quest_reward id=%s money=%s items=[%s] gw=[%s]",
-        tsk.id, tostring(money), items_blob, gw_blob)
-    XrrAlife():SendQuestReward(tsk.id, money, items_blob, gw_blob)
+    printf("[xrRazom][quest] broadcast_quest_reward id=%s money=%s items=[%s]",
+        tsk.id, tostring(money), items_blob)
+    XrrAlife():SendQuestReward(tsk.id, money, items_blob)
 end
 
 -- On-fail penalties: only the effect captures from the host's on_fail replay —
 -- no reward fields, no fetch.
 function broadcast_fail(task_id)
-    local money, item_parts, gw_parts = accum.money, accum.items, accum.gw
+    local money, item_parts = accum.money, accum.items
     accum_reset()
     if not XrrIsHosted() then return end
-    if money == 0 and #item_parts == 0 and #gw_parts == 0 then return end
+    if money == 0 and #item_parts == 0 then return end
     local items_blob = table.concat(item_parts, ",")
-    local gw_blob = table.concat(gw_parts, ",")
-    printf("[xrRazom][quest] broadcast_quest_fail_penalty id=%s money=%s items=[%s] gw=[%s]",
-        tostring(task_id), tostring(money), items_blob, gw_blob)
-    XrrAlife():SendQuestReward(task_id, money, items_blob, gw_blob)
+    printf("[xrRazom][quest] broadcast_quest_fail_penalty id=%s money=%s items=[%s]",
+        tostring(task_id), tostring(money), items_blob)
+    XrrAlife():SendQuestReward(task_id, money, items_blob)
 end

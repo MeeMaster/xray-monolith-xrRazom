@@ -25,6 +25,12 @@ void xrr_release_entity(u16 id);
 class CSE_Abstract;
 CSE_Abstract* xrr_server_entity(u16 id);
 
+// The peer-side ownership rule, silent: true when `id` belongs to the host
+// rather than to this machine. Also declared in xrr_engine_bridge.h for the
+// engine seams; here for the sync modules that ask it directly. Returns false
+// outside a peer session, so it doubles as the session gate.
+bool xrr_is_host_owned_entity(u16 id);
+
 // True when xrRazom itself initiated a destroy for `id` on this frame or the
 // previous one: the actor seams skip what a dying entity must not do, and the
 // drop bridge must not answer a release with a DROP intent.

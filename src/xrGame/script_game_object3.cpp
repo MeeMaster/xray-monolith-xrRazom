@@ -1597,6 +1597,12 @@ void CScriptGameObject::AmmoSetCount(u16 count)
 	if (!ammo)
 		return;
 
+	// xrRazom: the count of a host-owned box is the host's to set. Inert off-peer
+	// and for the peer's own inventory; the live caller is item_weapon's box
+	// aggregation, which a peer runs over a shared container it does not own.
+	if (xrr_script_ammo_write_refused(object().ID()))
+		return;
+
 	ammo->m_boxCurr = count;
 }
 

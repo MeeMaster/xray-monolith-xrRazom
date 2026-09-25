@@ -10,6 +10,54 @@
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "ai/stalker/ai_stalker.h"
 #include "stalker_animation_manager.h"
+#include "script_light_inline.h"
+
+namespace
+{
+    // A script_attachment frees no light of its own — one attached from Lua
+    // belongs to Lua. This one owns what it is given, so the light dies with
+    // the attachment on every path, CGameObject's teardown included, instead
+    // of staying lit where the hand was.
+    class XrrLitAttachment : public script_attachment
+    {
+    public:
+        XrrLitAttachment(pcstr name, pcstr ogf) : script_attachment(name, ogf) {}
+        ~XrrLitAttachment() override
+        {
+            AttachmentScriptLight* light = DetachLight();
+            xr_delete(light);
+        }
+    };
+
+    // The held item's own light, read the way CFlashlight reads light_section,
+    // r2 values first: a point for a glowstick, a spot beam for the hand
+    // flashlight, aimed along the in-hand model's forward axis. ScriptLight
+    // defaults to a shadowless point. Shadows go on the spot only: a 30 m beam
+    // lighting through walls reads as broken, a glowstick's short glow does not,
+    // and an omni shadow is the expensive kind.
+    AttachmentScriptLight* make_item_light(pcstr sec)
+    {
+        if (!pSettings->line_exist(sec, "light_section")) return nullptr;
+        pcstr ls = pSettings->r_string(sec, "light_section");
+        if (!pSettings->section_exist(ls)) return nullptr;
+
+        const int type = READ_IF_EXISTS(pSettings, r_s32, ls, "type", IRender_Light::POINT);
+        if (type != IRender_Light::POINT && type != IRender_Light::SPOT) return nullptr;
+
+        AttachmentScriptLight* light = xr_new<AttachmentScriptLight>();
+        light->SetColor(pSettings->r_fcolor(ls, pSettings->line_exist(ls, "color_r2") ? "color_r2" : "color"));
+        light->SetRange(pSettings->r_float(ls, pSettings->line_exist(ls, "range_r2") ? "range_r2" : "range"));
+        if (type == IRender_Light::SPOT)
+        {
+            light->SetType(IRender_Light::SPOT);
+            light->SetCone(deg2rad(READ_IF_EXISTS(pSettings, r_float, ls, "spot_angle", 65.f)));
+            if (pSettings->line_exist(ls, "spot_texture"))
+                light->SetTexture(pSettings->r_string(ls, "spot_texture"));
+            light->SetShadow(true);
+        }
+        return light;
+    }
+}
 
 void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
 {
@@ -44,7 +92,7 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
     if (!new_sec.empty() && !is_binoc && proxy_go && pSettings->line_exist(new_sec.c_str(), "visual"))
     {
         pcstr ogf = pSettings->r_string(new_sec.c_str(), "visual");
-        script_attachment* att = xr_new<script_attachment>("xrr_detector", ogf);
+        script_attachment* att = xr_new<XrrLitAttachment>("xrr_detector", ogf);
 
         pcstr sec = new_sec.c_str();
 
@@ -75,6 +123,9 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
             a.mul(180.f / PI);
             att->SetRotation(a);
         }
+
+        if (AttachmentScriptLight* light = make_item_light(sec))
+            att->AttachLight(light);
 
         proxy_go->add_attachment("xrr_detector", att);
     }

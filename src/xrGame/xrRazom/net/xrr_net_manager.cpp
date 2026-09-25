@@ -528,6 +528,22 @@ void XrrNetManager::send_peer_live_if_settled()
         alive ? "settled" : "skipped (actor dead)");
 }
 
+bool XrrNetManager::send_peer_goodwill(u8 community, u8 kind, s32 value)
+{
+    // m_live_sent re-arms only at the next set_game_loaded(true), so on its own it
+    // reads "live" through a load window; m_game_loaded closes that window.
+    if (m_is_host || !is_session_active() || !m_game_loaded || !g_pGameLevel || !m_live_sent)
+        return false;
+
+    XrrWriter w;
+    w.w_u8(1);
+    w.w_u8(community);
+    w.w_u8(kind);
+    w.w_s32(value);
+    send_to_host_reliable(XrrMsgType::PEER_GOODWILL, w.buf);
+    return true;
+}
+
 void XrrNetManager::update(lua_State* L)
 {
     // Called from every CActor::UpdateCL (host actor and each peer avatar) via

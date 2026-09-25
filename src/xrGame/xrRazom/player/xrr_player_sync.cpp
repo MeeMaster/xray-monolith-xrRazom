@@ -27,7 +27,6 @@
 #include "CustomDevice.h"
 #include "PDA.h"
 #include "Torch.h"
-#include "Flashlight.h"
 #include "eatable_item.h"
 #include "Level.h"
 #include "xr_level_controller.h"
@@ -63,24 +62,16 @@ XrrPlayerSyncState& xrr_player_sync_state() { return s_player_sync; }
 
 extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
 
-// Two distinct flashlight classes: head torch (CTorch, TORCH_SLOT — NVG also
-// lives there but isn't CTorch, filtered by smart_cast) and hand torch
-// (CFlashlight, DETECTOR_SLOT — shared with detectors, also filtered by cast).
-// Either or both can be active; mirror torch state is on if either is on.
+// The head torch only (CTorch, TORCH_SLOT; NVG lives there too but isn't a
+// CTorch). A hand-held light — glowstick, hand flashlight — is a CFlashlight on
+// the detector channel, and its own light rides the in-hand model
+// (MirrorRegistry::ensure_detector).
 static bool xrr_actor_torch_on(CActor* actor)
 {
     if (!actor) return false;
-    auto slot_active = [actor](u8 slot) -> bool {
-        if (PIItem item = actor->inventory().ItemFromSlot(slot))
-        {
-            if (CTorch* t = smart_cast<CTorch*>(item))
-                return t->torch_active();
-            if (CFlashlight* fl = smart_cast<CFlashlight*>(item))
-                return fl->torch_active();
-        }
-        return false;
-    };
-    return slot_active(TORCH_SLOT) || slot_active(DETECTOR_SLOT);
+    if (CTorch* t = smart_cast<CTorch*>(actor->inventory().ItemFromSlot(TORCH_SLOT)))
+        return t->torch_active();
+    return false;
 }
 
 // vtier byte layout:
@@ -838,6 +829,12 @@ static xr_string read_active_detector_section(CActor* actor)
 
 // ── PLAYER_EQUIPPED send (visual/armor/weapon/slot + addon state) ──────────────
 
+static u16 slot_item_id(CActor* actor, u16 slot)
+{
+    PIItem item = actor->inventory().ItemFromSlot(slot);
+    return item ? static_cast<u16>(item->object().ID()) : u16(-1);
+}
+
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr weapon_section, u8 slot,
                                    u16 weapon_item_id)
@@ -862,10 +859,8 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     u8 gl_mode = 0;
     u8 torch_on = 0;
     xr_string detector_sec;
-    // Proxy spawns a single canonical CTorch regardless of which actor light
-    // is on — head torch (TORCH_SLOT) and/or hand torch (DETECTOR_SLOT) both
-    // resolve to the same proxy bone-mounted light. Constant section avoids
-    // respawn churn when the actor toggles between the two.
+    // The proxy spawns one canonical head-mounted CTorch; a constant section
+    // means a torch upgrade never respawns it.
     xr_string torch_sec = "device_torch";
     if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
     {
@@ -899,13 +894,16 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     // The equipped item's own id: the receiver activates BY ID (u16(-1) = none),
     // which a section alone cannot express when two are alike.
     w.w_u16(weapon_item_id);
+    // Worn gear the same way: the receiver slots these items in the avatar.
+    w.w_u16(slot_item_id(actor, OUTFIT_SLOT));
+    w.w_u16(slot_item_id(actor, HELMET_SLOT));
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
 
 // ── Per-tick equipment poll ───────────────────────────────────────────────────
-// The single poller for everything PLAYER_EQUIPPED carries: visual, outfit
-// section, weapon section, active slot, and addon-state bitfield.
+// The single poller for everything PLAYER_EQUIPPED carries: visual, worn
+// outfit/helmet ids, weapon section, active slot, and addon-state bitfield.
 
 void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 {
@@ -935,13 +933,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     pcstr visual_pc = actor->cNameVisual().c_str();
     xr_string visual = visual_pc ? visual_pc : "";
 
-    xr_string outfit_sec;
-    if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
-        outfit_sec = outfit->object().cNameSect().c_str();
-
-    xr_string helmet_sec;
-    if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
-        helmet_sec = helm->object().cNameSect().c_str();
+    const u16 outfit_id = slot_item_id(actor, OUTFIT_SLOT);
+    const u16 helmet_id = slot_item_id(actor, HELMET_SLOT);
 
     // The weapon channel shows the in-hand weapon/grenade, or — holstered/holding
     // a PDA/detector — the slung weapon (see resolve_avatar_weapon). The PDA's own
@@ -985,9 +978,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     xr_string detector_sec = read_active_detector_section(actor);
 
-    // Section sent is constant — proxy spawns one canonical device_torch
-    // regardless of which actor light is the source (head torch / hand torch /
-    // both), avoiding respawn churn when the actor toggles between them.
+    // Section sent is constant — the proxy spawns one canonical device_torch.
     bool      torch_on  = xrr_actor_torch_on(actor);
     xr_string torch_sec = "device_torch";
 
@@ -998,8 +989,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     if (!st.equipped_baseline_valid)
     {
         st.last_visual           = visual;
-        st.last_outfit_sec       = outfit_sec;
-        st.last_helmet_sec       = helmet_sec;
+        st.last_outfit_id        = outfit_id;
+        st.last_helmet_id        = helmet_id;
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
@@ -1013,8 +1004,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     }
 
     bool visual_changed     = (st.last_visual           != visual);
-    bool outfit_changed     = (st.last_outfit_sec       != outfit_sec);
-    bool helmet_changed     = (st.last_helmet_sec       != helmet_sec);
+    bool outfit_changed     = (st.last_outfit_id        != outfit_id);
+    bool helmet_changed     = (st.last_helmet_id        != helmet_id);
     bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
     bool slot_changed       = (st.last_slot             != slot);
     bool addon_changed      = (st.last_addon_state      != addon_state);
@@ -1040,8 +1031,8 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
                                   witem ? static_cast<u16>(witem->object().ID()) : u16(-1));
 
     st.last_visual           = visual;
-    st.last_outfit_sec       = outfit_sec;
-    st.last_helmet_sec       = helmet_sec;
+    st.last_outfit_id        = outfit_id;
+    st.last_helmet_id        = helmet_id;
     st.last_weapon_sec       = weapon_sec;
     st.last_slot             = slot;
     st.last_addon_state      = addon_state;

@@ -109,37 +109,31 @@ void XrrPeerDb::capture_player_state(pcstr nickname, u16 mask,
     if (mask & PLAYER_RADIATION) pd->radiation = radiation;
 }
 
-// Patch inventory item's place/slot to match equipment state.
-// If section is non-empty, mark it as slotted; if empty, mark old occupant as rucked.
-static void patch_inv_place(std::unordered_map<u32, PeerInventoryItem>& inv,
-                            pcstr section, u8 target_slot,
-                            pcstr old_section)
+// A worn slot's placement by item id: the previous occupant goes to the ruck,
+// the named item takes the slot. By id so two alike suits are told apart. An
+// empty slot (0xFFFF) changes nothing: the join seed is sent before the
+// restore, with bare slots, and unequips arrive as ITEM_INTENT anyway.
+static void patch_worn_slot(std::unordered_map<u32, PeerInventoryItem>& inv,
+                            u16 item_id, u8 target_slot)
 {
-    if (old_section && old_section[0] && (!section || !section[0] || xr_strcmp(old_section, section) != 0))
+    if (item_id == u16(-1)) return;
+    auto found = inv.find(item_id);
+    if (found == inv.end()) return;
+    for (auto& kv : inv)
     {
-        for (auto& kv : inv)
-        {
-            auto& it = kv.second;
-            if (it.section == old_section && it.place == 1 && it.slot == target_slot)
-            { it.place = 3; it.slot = 0xFF; break; }
-        }
+        auto& it = kv.second;
+        if (it.place == 1 && it.slot == target_slot && kv.first != item_id)
+        { it.place = 3; it.slot = 0xFF; }
     }
-    if (section && section[0])
-    {
-        for (auto& kv : inv)
-        {
-            auto& it = kv.second;
-            if (it.section == section && it.place != 1)
-            { it.place = 1; it.slot = target_slot; break; }
-        }
-    }
+    found->second.place = 1;
+    found->second.slot  = target_slot;
 }
 
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
                                         pcstr detector, pcstr torch, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
-                                        u32 money)
+                                        u32 money, u16 outfit_item_id, u16 helmet_item_id)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
@@ -150,16 +144,10 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     // outfit-wipe bug). Unequips are tracked by ITEM_INTENT slot/place mutates.
     if (visual && visual[0])  pd->visual         = visual;
 
-    if (armor && armor[0])
-    {
-        patch_inv_place(pd->inventory, armor, 7 /*OUTFIT_SLOT*/, pd->armor_section.c_str());
-        pd->armor_section = armor;
-    }
-    if (helmet && helmet[0])
-    {
-        patch_inv_place(pd->inventory, helmet, 12 /*HELMET_SLOT*/, pd->helmet_section.c_str());
-        pd->helmet_section = helmet;
-    }
+    if (armor && armor[0])   pd->armor_section  = armor;
+    if (helmet && helmet[0]) pd->helmet_section = helmet;
+    patch_worn_slot(pd->inventory, outfit_item_id, 7  /*OUTFIT_SLOT*/);
+    patch_worn_slot(pd->inventory, helmet_item_id, 12 /*HELMET_SLOT*/);
     // detector/torch carry POSE state, not placement: the detector field is
     // whichever of detector/binoculars/PDA is in hand (empty when holstered),
     // torch is a constant proxy section. Patching placement from them marked
@@ -175,8 +163,9 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     pd->fire_mode   = fire_mode;
     pd->gl_mode     = gl_mode;
     pd->money       = money;
-    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s helmet=%s weapon=%s slot=%u money=%u",
-        nickname, armor ? armor : "", helmet ? helmet : "", weapon ? weapon : "", slot, money);
+    Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s(%u) helmet=%s(%u) weapon=%s slot=%u money=%u",
+        nickname, armor ? armor : "", outfit_item_id, helmet ? helmet : "", helmet_item_id,
+        weapon ? weapon : "", slot, money);
 }
 
 // ── Quickslots ───────────────────────────────────────────────────────────────
@@ -380,18 +369,9 @@ void XrrPeerDb::save(pcstr save_name) const
         // v3: reputation, rank, relation snapshot
         w->w_s32(pd.reputation);
         w->w_s32(pd.rank);
-        // Persist POSITIVE (quest-earned) community goodwill only — the proxy's
-        // per-actor overlay is never negative (enemy hostility comes from
-        // community_to_community, not this overlay). This is the universal write
-        // guard: it also covers peers not connected at save time, whose
-        // relation_community came straight from load() and was never re-snapshotted.
-        u16 comm_count = 0;
-        for (const auto& cg : pd.relation_community)
-            if (cg.goodwill > 0) ++comm_count;
-        w->w_u16(comm_count);
+        w->w_u16(static_cast<u16>(pd.relation_community.size()));
         for (const auto& cg : pd.relation_community)
         {
-            if (cg.goodwill <= 0) continue;
             w->w_u8(cg.community_index);
             w->w_s32(cg.goodwill);
         }
@@ -629,10 +609,6 @@ void XrrPeerDb::load(pcstr save_name)
             pd.relation_community.push_back(cg);
         }
 
-        // Negatives in a legacy sidecar are inert: xrr_restore_proxy_relations skips them
-        // (never applied to the live proxy) and save() persists only >0, so a corrupted
-        // save heals on its next write. The proxy's per-actor overlay is never negative
-        // (enemy hostility is community_to_community's job); see save()/restore.
         u16 pers_count = r->r_u16();
         pd.relation_personal.reserve(pers_count);
         for (u16 pi = 0; pi < pers_count; ++pi)

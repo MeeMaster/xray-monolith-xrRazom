@@ -117,6 +117,11 @@ public:
     // it, so it must not hold the host either. On the manager because it reads
     // m_pending_restore and owns the m_live_sent latch.
     void send_peer_live_if_settled();
+    // Peer → host PEER_GOODWILL, one entry: a community-goodwill write toward the
+    // local actor (kind bits and apply: sync/xrr_relation_sync.cpp). Sends only in
+    // a live world whose PEER_LIVE went out; false = gated, nothing sent. On the
+    // manager because it reads the m_live_sent latch.
+    bool send_peer_goodwill(u8 community, u8 kind, s32 value);
 
     // Engine hook from CActor::net_Spawn (local actor only). Always re-arms the
     // host auto-start window; then sends CLIENT_READY if peer + no pending join,

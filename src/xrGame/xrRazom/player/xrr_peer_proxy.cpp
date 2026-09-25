@@ -21,6 +21,7 @@
 #include "Inventory.h"
 #include "InventoryOwner.h"
 #include "CustomMonster.h"
+#include "relation_registry.h"            // ClearRelations on a fresh avatar id
 #include "../sync/xrr_relation_sync.h"  // xrr_snapshot/restore_proxy_relations
 #include "../sync/xrr_disguise_sync.h"  // disguise mirror / restore at proxy spawn
 #include "../sync/xrr_peer_report.h"    // progress / stats / condition / var restores
@@ -502,6 +503,10 @@ static void pin_proxy_online(CALifeSimulator* alife, CSE_Abstract* se)
 static void restore_peer_session_state(XrrNetManager* mgr, u64 peer_netid, u16 proxy_id,
                                        PeerPlayerData* pd, pcstr applied_comm)
 {
+    // Nothing unregisters an avatar's RELATION_DATA, so a reused id would otherwise
+    // start on the previous holder's entries — with or without a PeerDb row.
+    RELATION_REGISTRY().ClearRelations(proxy_id);
+
     // Restore persisted community/personal relations for the new proxy ID.
     if (pd)
     {

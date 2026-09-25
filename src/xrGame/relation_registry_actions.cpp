@@ -13,6 +13,8 @@
 #include "memory_manager.h"
 #include "enemy_manager.h"
 
+#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom: own-scope for the cascade's goodwill
+
 struct SAttackGoodwillStorage
 {
 	CHARACTER_GOODWILL friend_attack_goodwill;
@@ -93,6 +95,8 @@ void RELATION_REGISTRY::Action(CEntityAlive* from, CEntityAlive* to, ERelationAc
 	static CHARACTER_REPUTATION_VALUE enemy_fight_help_reputation = pSettings->r_s32(
 		ACTIONS_POINTS_SECT, "enemy_fight_help_reputation");
 
+
+	XrrOwnGoodwillScope xrr_own; // xrRazom: the cascade penalises the attacker alone, never shared
 
 	CActor* actor = smart_cast<CActor*>(from);
 	CInventoryOwner* inv_owner_from = smart_cast<CInventoryOwner*>(from);

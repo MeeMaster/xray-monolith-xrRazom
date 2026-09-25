@@ -208,8 +208,10 @@ _G.XrrPlayerIdentityCall = call_with_player_identity
 -- "Is this id one of the players?" — the co-op reading of a script's
 -- `id == 0` test. Vocabulary for per-mod patches and for the load-time
 -- rewrites in configs/xrr_rewrites; no session needed (0 is always the local actor).
+-- The session flag first: this sits on every hit and corpse think, and off
+-- session no id but 0 can be a player.
 function XrrIsPlayerId(id)
-    return id == 0 or (id ~= nil and XrrPlayers():IsPlayerDummy(id))
+    return id == 0 or (id ~= nil and XrrSessionActive and XrrPlayers():IsPlayerDummy(id))
 end
 _G.XrrIsPlayerId = XrrIsPlayerId
 
@@ -429,7 +431,7 @@ local function patch_arena_reward_all()
             local m = _capture
             _capture = nil
             if m and m > 0 and XrrIsHost() and XrrNet() then
-                XrrAlife():SendQuestReward("__arena_reward", m, "", "")
+                XrrAlife():SendQuestReward("__arena_reward", m, "")
                 printf("[xrRazom] arena: broadcast reward %s money to peers", tostring(m))
             end
         end
@@ -908,6 +910,25 @@ local function patch_game_relations_avatar_killer()
     RegisterScriptCallback("npc_on_death_callback", wrapped)
 end
 
+-- reset_goodwill zeroes the local actor's goodwill toward a faction that has
+-- just turned hostile to theirs. Each machine rolls that for its own actor, so
+-- the write is that player's own, not shared. change_faction_relations calls it
+-- unqualified, so the module field is what it reaches.
+local function patch_reset_goodwill_own()
+    local orig = game_relations and game_relations.reset_goodwill
+    if type(orig) ~= "function" then
+        log("[xrRazom][relations] INSTALL FAILED: game_relations.reset_goodwill missing")
+        return
+    end
+    game_relations.reset_goodwill = function(...)
+        if not (XrrIsClient() or XrrIsHosted()) then return orig(...) end
+        XrrWorld():BeginOwnGoodwill()
+        local ok, err = pcall(orig, ...)
+        XrrWorld():EndOwnGoodwill()
+        if not ok then error(err, 0) end
+    end
+end
+
 -- Dynamic news drops peer kills at its IsStalker gates. Both methods take `who`
 -- second, and the manager registers `self`, so methods resolve at dispatch time
 -- — a class patch covers every instance and the GAMMA override.
@@ -951,6 +972,7 @@ function apply()
     patch_before_hit_identity_swap()
     patch_motivator_death_dispatch()
     patch_game_relations_avatar_killer()
+    patch_reset_goodwill_own()
     patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()

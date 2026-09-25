@@ -9,7 +9,7 @@
 #include "IKLimbsController.h"
 #include "GameObject.h"
 #include "../../xrServerEntities/script_engine.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_nearest_peer_dist_sq — footstep audibility near peers
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef	DEBUG
 BOOL debug_step_info = FALSE;
@@ -230,7 +230,13 @@ void CStepManager::update(bool b_hud_view)
 					{
 						m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view);
 						object->FootStepCallback(m_step_info.params.step[i].power, b_play, is_on_ground(), b_hud_view);
-					}	
+
+						// xrRazom: a remote player's avatar gets avatar_on_footstep —
+						// the actor_on_footstep branch above is the local player's only.
+						if (xrr_is_player_dummy(object->ID()))
+							if (SGameMtl* mt = GMLib.GetMaterialByID(mtl_pair->GetMtl1()))
+								xrr_on_avatar_footstep(object, *mt->m_Name, m_step_info.params.step[i].power);
+					}
 				}
 
 				// Играть партиклы

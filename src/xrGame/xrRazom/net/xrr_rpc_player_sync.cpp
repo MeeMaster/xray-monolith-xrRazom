@@ -219,21 +219,20 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     u8         torch_on        = rd.r_u8();
     XrrStrView torch_sv        = rd.r_str();
 
-    u32 peer_money = 0;
-    if (rd.end - rd.p >= 4)
-        peer_money = rd.r_u32();
-
-    xr_string helmet;
-    if (rd.good())
+    // Money, helmet section, the equipped item's id (0xFFFF = none), then the
+    // worn outfit / helmet ids (0xFFFF = slot empty). Every field is required:
+    // a short packet is dropped whole rather than read as "naked".
+    const u32  peer_money     = rd.r_u32();
+    XrrStrView helmet_sv      = rd.r_str();
+    const u16  weapon_item_id = rd.r_u16();
+    const u16  outfit_item_id = rd.r_u16();
+    const u16  helmet_item_id = rd.r_u16();
+    if (!rd.good())
     {
-        XrrStrView helmet_sv = rd.r_str();
-        helmet.assign(helmet_sv.ptr, helmet_sv.len);
+        Msg("![xrRazom] PLAYER_EQUIPPED from %llu: short packet — dropped", sender_netid);
+        return;
     }
-
-    // The sender's id for the equipped item; absent → 0xFFFF → section binding.
-    u16 weapon_item_id = u16(-1);
-    if (rd.good() && rd.end - rd.p >= 2)
-        weapon_item_id = rd.r_u16();
+    xr_string helmet(helmet_sv.ptr, helmet_sv.len);
 
     xr_string visual  (visual_sv.ptr,    visual_sv.len);
     xr_string armor   (armor_sv.ptr,     armor_sv.len);
@@ -266,7 +265,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        fire_mode_index, gl_mode,
                                        detector.c_str(),
                                        torch_sec.c_str(), torch_on,
-                                       weapon_item_id);
+                                       weapon_item_id, outfit_item_id, helmet_item_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
                     client_id, sender_netid, obj->cNameSect().c_str());
@@ -276,7 +275,8 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             mgr->mirrors().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
                 torch_sec.c_str(), torch_on, detector.c_str(),
-                addon_state, fire_mode_index, gl_mode, weapon_item_id);
+                addon_state, fire_mode_index, gl_mode, weapon_item_id,
+                outfit_item_id, helmet_item_id);
         }
     }
     else if (!mgr->is_host())
@@ -284,7 +284,8 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         mgr->mirrors().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
             torch_sec.c_str(), torch_on, detector.c_str(),
-            addon_state, fire_mode_index, gl_mode, weapon_item_id);
+            addon_state, fire_mode_index, gl_mode, weapon_item_id,
+            outfit_item_id, helmet_item_id);
     }
 
     if (mgr->is_host())
@@ -296,7 +297,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             visual.c_str(), armor.c_str(), helmet.c_str(),
             detector.c_str(), torch_sec.c_str(), weapon.c_str(),
             active_slot, addon_state, static_cast<s8>(fire_mode_index),
-            gl_mode, peer_money);
+            gl_mode, peer_money, outfit_item_id, helmet_item_id);
     }
 }
 
@@ -737,11 +738,15 @@ void xrr_handle_inv_item_op(u8 op, XrrReader& rd, HSteamNetConnection sender)
         if (item_id != u16(-1) && avatar_id != u16(-1))
         {
             // Held: the peer's blob onto it (the promote arm gets it from its
-            // spawn). Not held: promote, except the machine-local bolt.
+            // spawn). Not held: promote, except the machine-local bolt. The
+            // sender predicted the creation, so the creation fact skips it: the
+            // owner-addressed copy would land on its own item with a snapshot
+            // older than any MUTATE it sent in between.
             if (xrr_avatar_holds_item(avatar_id, item_id))
                 snap.apply_se_data_to_cse(item_id);
-            else if (!xrr_section_is_bolt(snap.section.c_str()))
-                xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap);
+            else if (!xrr_section_is_bolt(snap.section.c_str())
+                     && xrr_promote_peer_item_into_avatar(sender_netid, avatar_id, item_id, snap))
+                xrr_suppress_world_item(item_id, static_cast<u32>(sender));
         }
         break;
     }

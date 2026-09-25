@@ -47,10 +47,10 @@ void xrr_pda_send_quest_list_response(XrrNetManager* mgr, HSteamNetConnection co
 void xrr_pda_send_quest_accept(XrrNetManager* mgr, pcstr task_id, u32 npc_host_id,
                                pcstr fetch_sec, u32 fetch_count);
 void xrr_pda_send_quest_skip(XrrNetManager* mgr, u32 npc_host_id);
-// Host-authoritative: also lands the reward goodwill on the peers' proxies, the
-// canonical store, so a later snapshot/restore carries it.
+// Money + items only: reward goodwill reaches peers through the engine setter
+// hook (xrr_on_community_goodwill_written), not this message.
 void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
-                               pcstr items_blob, pcstr gw_blob);
+                               pcstr items_blob);
 
 // ── Statistics, ranking, PDA blobs ───────────────────────────────────────────
 

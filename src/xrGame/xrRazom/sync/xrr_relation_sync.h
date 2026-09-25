@@ -1,5 +1,7 @@
 #pragma once
 
+#include <steam/steamnetworkingtypes.h>
+
 class XrrReader;
 struct PeerPlayerData;
 
@@ -8,8 +10,9 @@ struct PeerPlayerData;
 // peer a matching crosshair, the community-relations matrix and mid-session NPC
 // faction swaps. Disguise overlays the same community field: sync/xrr_disguise_sync.h.
 
-// Host-side: send the proxy's community goodwill to the owning peer (goodwill is
-// host-authoritative — combat cascade + quest rewards land on the proxy).
+// Host-side: send the avatar's goodwill to the owning peer — every community
+// (0 where unset) plus NPCs' personal goodwill. The avatar holds the peer's
+// canonical value; the peer's actor is a display copy.
 void xrr_send_relation_sync(u16 proxy_id);
 
 // Coalesced wrapper for the per-hit path (the send is an O(Level().Objects)
@@ -45,9 +48,12 @@ void xrr_handle_npc_community_change(XrrReader& rd);
 void xrr_snapshot_proxy_relations(u16 proxy_id, PeerPlayerData& pd);
 void xrr_restore_proxy_relations(u16 new_proxy_id, const PeerPlayerData& pd);
 
-// Apply a quest-reward community-goodwill blob ("comm:delta,comm:delta") onto
-// every connected peer's proxy (the canonical goodwill store) and push each down.
-void xrr_proxy_apply_quest_goodwill(pcstr gw_blob);
+// ── PEER_GOODWILL (host-side) ────────────────────────────────────────────────
+// A peer's community-goodwill write toward its own actor, sent up by the
+// xrr_on_community_goodwill_written hook through XrrNetManager::send_peer_goodwill.
+// Shared goes onto the host actor (and from there to every peer); own goes to the
+// sender alone — its avatar, or its saved row while the avatar is absent.
+void xrr_handle_peer_goodwill(XrrReader& rd, HSteamNetConnection sender);
 
 // ── [rel-dbg] host-side relation diagnostics ─────────────────────────────────
 // The peer's crosshair colour is computed on the PEER from mirror→actor data,

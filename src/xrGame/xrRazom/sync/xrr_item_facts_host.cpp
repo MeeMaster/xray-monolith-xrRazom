@@ -164,6 +164,16 @@ static bool holder_takes_item_facts(const XrrHolder& h)
     return h.cls == XrrHolderClass::Player || h.is_container();
 }
 
+// Removals reach one more holder: a live NPC's creations stay the snapshot's
+// (churn), but a freed id is a number the host mints again, so the copy a
+// peer's mirror still holds must go. A restock is wholesale; its snapshot
+// replaces everything.
+static bool holder_takes_removals(const XrrHolder& h, u16 holder_id)
+{
+    if (holder_takes_item_facts(h)) return true;
+    return h.cls == XrrHolderClass::LiveNpc && !xrr_host_restock_pending(holder_id);
+}
+
 // A holder being torn down takes its children with it on every machine, so
 // per-child REMOVEs race the cascade ENTITY_RELEASED already mirrors.
 static bool parent_dying(u16 parent_id)
@@ -173,8 +183,8 @@ static bool parent_dying(u16 parent_id)
 }
 
 // The owner of an avatar parent, as a connection; 0 when the parent is not an
-// avatar. A fact about a peer's OWN avatar must never reach it — with no
-// self-mirror it would park in that peer's retry queue for its full TTL.
+// avatar. Its own avatar's id names nothing on its machine, so a fact for it
+// is addressed to its actor instead (send_item_spawn_to_owner).
 static u32 avatar_owner_conn(u16 parent_id)
 {
     XrrNetManager* mgr = host_session();
@@ -271,6 +281,20 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
 static void broadcast_item_spawn(CSE_Abstract* se)
 {
     broadcast_item_spawn_to(se, u16(-1), pop_world_item_exclude(static_cast<u16>(se->ID)));
+}
+
+// The owner's copy of a creation inside its avatar, addressed to its actor.
+static void send_item_spawn_to_owner(CSE_Abstract* se, u16 avatar_id)
+{
+    XrrNetManager* mgr = host_session();
+    if (!mgr) return;
+    if (xrr_section_is_anim_prop(se->s_name.c_str())) return;
+    const u64 netid = mgr->dummies().peer_netid(avatar_id);
+    if (!netid) return;
+
+    XrrWriter w;
+    xrr_write_item_spawn(w, se, XRR_PARENT_OWN_ACTOR);
+    mgr->send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, w.buf);
 }
 
 static void broadcast_item_move(u16 item_id, u16 new_parent)
@@ -578,11 +602,10 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
         else if (is_thrown_bolt_expiring(item_id))
             broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
     }
-    // An item destroyed inside a player or a box/corpse: peers hold live copies
-    // of both and nothing else reports those destroys. A live NPC stays out —
-    // the snapshot channel owns that inventory.
+    // An item destroyed inside a holder peers keep copies of: nothing else
+    // reports the destroy.
     else if (se && smart_cast<CSE_ALifeItem*>(se)
-             && holder_takes_item_facts(xrr_classify_holder(parent_at_destroy)))
+             && holder_takes_removals(xrr_classify_holder(parent_at_destroy), parent_at_destroy))
         state_held_item_removal(item_id, parent_at_destroy);
 }
 
@@ -619,7 +642,7 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
 
-    if (!holder_takes_item_facts(xrr_classify_holder(parent_id))) return;
+    if (!holder_takes_removals(xrr_classify_holder(parent_id), parent_id)) return;
 
     state_held_item_removal(item_id, parent_id);
 }
@@ -720,12 +743,14 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     }
 
     ++s_create_emitted;
-    // The avatar's owner must never get its own gear's fact; failing that, skip
-    // the sender that already predicted this creation. Every emitter pops, or the
-    // entry lives its full TTL and swallows a later MOVE or REMOVE for the id.
+    // The owner's copy is addressed to its actor; a sender that predicted the
+    // creation is skipped. Every emitter pops, or the entry lives its full TTL
+    // and swallows a later MOVE or REMOVE for the id.
     const u32 popped = pop_world_item_exclude(c.id);
     const u32 owner  = avatar_owner_conn(c.parent_id);
     broadcast_item_spawn_to(se, c.parent_id, owner ? owner : popped);
+    if (owner && owner != popped)
+        send_item_spawn_to_owner(se, c.parent_id);
     return true;
 }
 

@@ -46,9 +46,9 @@ struct XrrPlayerSyncState
     // attach/detach (scope/silencer/GL).
     u8        last_addon_state { 0 };
     xr_string last_weapon_sec;
-    xr_string last_outfit_sec;
+    u16       last_outfit_id { u16(-1) };   // by id: swapping two alike still sends
     xr_string last_visual;
-    xr_string last_helmet_sec;
+    u16       last_helmet_id { u16(-1) };
     xr_string last_detector_sec;  // "" = no detector showing
     u8        last_slot { 0xFF };  // 0xFF = uninitialized; first valid poll forces a send
     bool      equipped_baseline_valid { false };
