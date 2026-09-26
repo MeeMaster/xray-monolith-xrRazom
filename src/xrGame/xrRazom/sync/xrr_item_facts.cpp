@@ -97,6 +97,7 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
         s.ammo_elapsed = wpn->a_elapsed;
         s.ammo_type    = wpn->ammo_type;
         s.addon_state  = static_cast<u8>(wpn->m_addon_flags.get());
+        s.scope_index  = wpn->m_cur_scope;
         s.gl_grenades  = wpn->a_elapsed_grenades.pack_to_byte();
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))

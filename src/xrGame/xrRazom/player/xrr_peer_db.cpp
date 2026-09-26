@@ -232,7 +232,11 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
     if (field_mask & INV_F_AMMO_ELAPSED)   dst.ammo_elapsed   = diff.ammo_elapsed;
     if (field_mask & INV_F_AMMO_TYPE)      dst.ammo_type      = diff.ammo_type;
     if (field_mask & INV_F_GL_GRENADES)    dst.gl_grenades    = diff.gl_grenades;
-    if (field_mask & INV_F_ADDON_STATE)    dst.addon_state    = diff.addon_state;
+    if (field_mask & INV_F_ADDON_STATE)
+    {
+        dst.addon_state = diff.addon_state;
+        dst.scope_index = diff.scope_index;
+    }
     if (field_mask & INV_F_SLOT)           dst.slot           = diff.slot;
     if (field_mask & INV_F_PLACE)          dst.place          = diff.place;
     if (field_mask & INV_F_REMAINING_USES) dst.remaining_uses = diff.remaining_uses;
@@ -257,7 +261,9 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // with a per-key map plus the u64 game time of its newest store, so the load
 // branches on the version there instead of reading a prefix — a v12/v13 blob splits
 // into the map, its assembly-time stamp dropped and the time left unknown.
-static const u32 XRR_PEERS_VERSION        = 14;
+// v15 appends scope_index to the per-ITEM record, which has no length prefix,
+// so that read is version-gated rather than prefix-tolerant.
+static const u32 XRR_PEERS_VERSION        = 15;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;   // oldest load()-migratable sidecar
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -364,6 +370,7 @@ void XrrPeerDb::save(pcstr save_name) const
             // v8: underbarrel GL packed byte (type<<6 | count) — appended last so a
             // v7 reader stops cleanly before it.
             w->w_u8(item.gl_grenades);
+            w->w_u8(item.scope_index);   // v15
         }
 
         // v3: reputation, rank, relation snapshot
@@ -580,6 +587,8 @@ void XrrPeerDb::load(pcstr save_name)
                     r->r(item.se_data_blob.data(), se_len);
             }
             item.gl_grenades = r->r_u8();
+            if (version >= 15)
+                item.scope_index = r->r_u8();
             // Read in full, THEN decide: the stream has no per-item length, so a
             // skipped record would desync every field after it.
             //

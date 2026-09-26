@@ -17,6 +17,9 @@
 #include "game_cl_base.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "ai_object_location.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
 #include "../xrphysics/mathutils.h"
 #include "object_broker.h"
 #include "player_hud.h"
@@ -981,6 +984,27 @@ void NewGetZoomData(const float scope_factor, const float zoom_step_count, float
 	//Msg("min zoom factor %f, min zoom %f, loc min zoom factor %f, g_ironsights_factor %f, scope_radius %f, scope_scrollpower %f, zoom_step_count %f, n_zoom_step_count %f, steps %f, delta %f", min_zoom_factor, min_zoom, loc_min_zoom_factor, g_ironsights_factor, scope_radius, scope_scrollpower, zoom_step_count, n_zoom_step_count, steps, delta);
 }
 
+void CWeapon::sync_cur_scope_to_server()
+{
+	const CALifeSimulator* alife = ai().get_alife();
+	if (!alife) return;
+	CSE_Abstract* se = alife->objects().object(ID(), true);
+	CSE_ALifeItemWeapon* wpn_se = se ? se->cast_item_weapon() : nullptr;
+	if (wpn_se)
+		wpn_se->m_cur_scope = m_cur_scope;
+}
+
+void CWeapon::set_cur_scope(u8 index)
+{
+	m_cur_scope = index;
+	if (m_scopeItem)
+	{
+		g_player_hud->detach_item(m_scopeItem);
+		xr_delete(m_scopeItem);
+	}
+	sync_cur_scope_to_server();
+}
+
 BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 {
 	if (m_zoom_params.m_bUseDynamicZoom)
@@ -1006,7 +1030,11 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 	
 	if (m_modular_attachments && m_cur_scope == 0 && (m_flagsAddOnState & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0 && m_scopes.size() > 1)
 	{
-		m_cur_scope = ::Random.randI(1, m_scopes.size());
+		// The server entity remembers the optic (a pre-129 save or an all.spawn
+		// weapon has 0 there); the roll is only for a weapon that never had one.
+		m_cur_scope = (E->m_cur_scope > 0 && E->m_cur_scope < m_scopes.size())
+			? E->m_cur_scope
+			: u8(::Random.randI(1, m_scopes.size()));
 		CWeaponMagazined* wm = smart_cast<CWeaponMagazined*>(this);
 		if (wm)
 		{
@@ -1015,6 +1043,8 @@ BOOL CWeapon::net_Spawn(CSE_Abstract* DC)
 			m_scopeItem->Load(m_scopes[m_cur_scope].c_str());
 		}
 	}
+	if (m_modular_attachments)
+		sync_cur_scope_to_server();
 
 	m_ammoType = E->ammo_type;
 	SetState(E->wpn_state);

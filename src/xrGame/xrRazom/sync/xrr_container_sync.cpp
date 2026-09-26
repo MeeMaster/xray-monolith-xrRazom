@@ -636,6 +636,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
+            wpn->m_cur_scope = snap.scope_index;
             // The GL round (snap.gl_grenades) is deliberately not baked: net_Spawn
             // sets iAmmoElapsed2 but never fills m_magazine2, which is what the
             // capture reads. The deferred apply_to reconciles the live GL instead.
