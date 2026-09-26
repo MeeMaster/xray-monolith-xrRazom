@@ -11,15 +11,7 @@ You are a static-analysis reviewer for **xrRazom** — a co-op multiplayer mod f
 
 **How C++ calls Lua:** `xrr_lua_call_safe(L, "FunctionName", N)` — used from `net/xrr_net_rpc.cpp`, the `net/xrr_rpc_*.cpp` handler groups, `net/xrr_net_manager*.cpp`, and many `sync/xrr_*_sync.cpp` modules. Only `_G`-exposed functions are reachable. The target list changes constantly — **grep `xrr_lua_call_safe` under `src/xrGame/xrRazom/` at the start of every audit** to get the live set of C++-entered Lua functions.
 
-**How Lua calls C++:** the accessor objects registered in `xrr_net_script.cpp` (see CLAUDE.md table):
-
-- `XrrNet()` — session / connection / config
-- `XrrPlayers()` — peer proxy, animation, save/load
-- `XrrMirrors()` — mirror NPC ID lookup
-- `XrrAlife()` — entity lifecycle, ID mapping, tasks
-- `XrrWorld()` — weather, anomalies, interactables, containers
-
-Any `XrrX():method(...)` call crosses into the DLL. There is **no** `_G.GameManager` / `SteamGameManager` / `RPC(...)` string-eval layer any more — if you see one referenced, it's dead code or a stale doc, and worth flagging on its own.
+**How Lua calls C++:** the accessor objects registered in `xrr_net_script.cpp` — the full current set is the table in CLAUDE.md "Lua accessor objects"; do not work from a memorized list. Any `XrrX():method(...)` call crosses into the DLL. There is **no** `_G.GameManager` / `SteamGameManager` / `RPC(...)` string-eval layer any more — if you see one referenced, it's dead code or a stale doc, and worth flagging on its own.
 
 Engine-side entries also count as C++→Lua surfaces:
 
