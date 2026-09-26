@@ -505,15 +505,14 @@ void CXrrPeerAvatar::note_detector_section(pcstr detector)
     IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(Visual());
     if (!ka) { m_xrr_device_torso.reset(); return; }
 
+    XrrDeviceTorso::EType t = new_sec.empty() ? XrrDeviceTorso::eNone
+                                              : XrrDeviceTorso::classify(new_sec.c_str());
     // Binoculars arrive as a real CWeapon with the native binocular pose.
-    if (new_sec.empty() || new_sec.find("binoc") != xr_string::npos)
+    if (t == XrrDeviceTorso::eNone || t == XrrDeviceTorso::eBinoculars)
     {
         m_xrr_device_torso.deactivate(ka);
         return;
     }
-
-    XrrDeviceTorso::EType t = (new_sec.find("pda") != xr_string::npos)
-        ? XrrDeviceTorso::ePDA : XrrDeviceTorso::eDetector;
     m_xrr_device_torso.activate(t, ka);
 }
 

@@ -125,16 +125,7 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
         if (!new_sec.empty())
         {
             if (KA)
-            {
-                XrrDeviceTorso::EType dtype;
-                if (is_binoc)
-                    dtype = XrrDeviceTorso::eBinoculars;
-                else if (new_sec.find("pda") != xr_string::npos)
-                    dtype = XrrDeviceTorso::ePDA;
-                else
-                    dtype = XrrDeviceTorso::eDetector;
-                stalker->animation().device_torso().activate(dtype, KA);
-            }
+                stalker->animation().device_torso().activate(XrrDeviceTorso::classify(new_sec.c_str()), KA);
         }
         else
         {
