@@ -122,9 +122,7 @@ void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire);
 bool xrr_item_is_fixed(u16 id);
 
 // ── Eager box loot (host-side) ──────────────────────────────────────────────
-// Queue a treasure box for loot generation when it comes online; drained on the
-// next tick (never spawn children inside net_Spawn). Generates via the idempotent
-// Lua xrr_ensure_box_loot so contents exist before any peer requests them.
+// Queue a box coming online for loot generation, so its contents exist before a peer asks.
 void xrr_mark_box_pending_loot(u16 box_id);
 void xrr_tick_pending_box_loot();
 

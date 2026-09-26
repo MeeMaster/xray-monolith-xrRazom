@@ -250,12 +250,10 @@ void xrr_destroy_client_object(u16 id)
     CObject* obj = Level().Objects.net_Find(id);
     if (!obj) return;
 
-    // An object already flagged for destruction has GE_DESTROY queued; re-tearing
-    // it down operates on a half-freed object and crashes when the stale events
-    // are processed.
+    // GE_DESTROY is already queued; a second teardown of the half-freed object
+    // crashes when the stale events are processed.
     if (obj->getDestroy()) return;
 
-    // If a server entity exists, the normal event pipeline works.
     CSE_Abstract* se = (ai().get_alife())
         ? ai().alife().objects().object(id, true)
         : nullptr;
@@ -282,13 +280,12 @@ void xrr_destroy_client_object(u16 id)
         return;
     }
 
-    // Orphan: a game_object with no server entity — the event pipeline can't
-    // process GE_DESTROY, so detach and queue for deferred destruction.
+    // Orphan: GE_DESTROY needs a server entity, so tear the object down locally.
     Msg("[xrRazom] force_destroy_object: orphan path id=%u", id);
 
     if (obj->H_Parent())
     {
-        // Remove from the parent's CInventory to prevent dangling pointers;
+        // Out of the parent's inventory first, or it keeps a dangling pointer.
         // just_before_destroy skips gameplay fx, dont_create_shell skips physics.
         CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj->H_Parent());
         CInventoryItem*  ii = smart_cast<CInventoryItem*>(obj);

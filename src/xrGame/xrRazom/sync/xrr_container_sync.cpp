@@ -28,11 +28,7 @@
 #include "xrServer_Objects_ALife_Items.h"
 
 // ── Deferred UI refresh ─────────────────────────────────────────────────────
-// Spawned/released items go through the server pipeline asynchronously — wait
-// for the alife_release/create events to drain before refreshing the UI. The
-// default delay lives on the declaration; callers with slower content pass more.
-// One entry per id: a fact about another holder inside the delay (the host
-// re-equipping after a put) must not steal the open panel's refresh.
+// One entry per id: another holder's fact must not steal the open panel's refresh.
 
 struct PendingRefresh { u16 id; u32 deadline; };
 static xr_vector<PendingRefresh> s_pending_refresh;
@@ -67,8 +63,6 @@ void xrr_tick_container_refresh()
 }
 
 // ── Deferred box send (host-side) ───────────────────────────────────────────
-// Freshly generated loot needs a server update tick before it shows up in
-// CInventoryBox::m_items.
 static constexpr u32 BOX_SPAWN_DELAY_MS  = 100;
 static constexpr u32 CORPSE_SEND_DELAY_MS = 250;
 static constexpr u32 BOX_POLL_DEADLINE_MS = 1000;  // poll-send hard cap for treasure boxes
@@ -90,17 +84,13 @@ static xr_vector<DeferredBoxSend> s_deferred_box_sends;
 void xrr_schedule_deferred_box_send(HSteamNetConnection peer_conn, u16 box_id, bool solicited, u8 kind, bool poll,
                                     u32 pending_new)
 {
-    // Treasure boxes poll until their freshly-generated loot materializes (capped
-    // by BOX_POLL_DEADLINE_MS); corpses / empty boxes use the short fixed delay.
-    // A poll send also respects the fixed delay as a floor: listeners that defer
-    // their box work by a frame (CreateTimeEvent) land inside that window.
+    // The fixed delay is also a poll's floor: listeners that defer their box work
+    // by a frame (CreateTimeEvent) land inside it.
     const u32 fixed = (kind == 1) ? CORPSE_SEND_DELAY_MS : BOX_SPAWN_DELAY_MS;
     const u32 delay = poll ? BOX_POLL_DEADLINE_MS : fixed;
 
-    // "Non-empty" only means "generated" for a box that started empty. When
-    // pending_new items were just created into an already-stocked box, the poll
-    // must wait for the count to grow past the pre-creation baseline, or the
-    // snapshot ships exactly the set that omits them.
+    // For an already-stocked box, non-empty proves nothing: wait for the count to
+    // grow past the pre-creation baseline.
     u32 min_items = 1;
     if (poll && pending_new && g_pGameLevel)
     {
@@ -141,8 +131,6 @@ void xrr_tick_deferred_box_send()
 }
 
 // ── Deferred item property queue ────────────────────────────────────────────
-// The game_object doesn't exist yet when alife().create() returns — retry until
-// it comes online, then apply the captured snapshot.
 
 struct PendingItemProps
 {
@@ -157,9 +145,8 @@ static xr_vector<PendingItemProps> s_pending_props;
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
                           u32 deadline_ms)
 {
-    // The Lua se_object blob (parts/PDA-info/disguise/…) must land on the CSE
-    // before the online object materialises and its binder runs. The deferred
-    // apply_to below is post-online and touches engine state only.
+    // The se_object blob must reach the CSE before the object comes online and its
+    // binder runs; the deferred apply_to touches engine state only.
     snap.apply_se_data_to_cse(item_id);
 
     PendingItemProps p;
@@ -178,10 +165,8 @@ void xrr_tick_pending_item_props()
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
-        // A destroy-flagged occupant is a doomed leftover awaiting removal (an
-        // online release frees the id but the CObject lingers through join
-        // stalls), not the wearer of this id — treat it as absent and keep
-        // waiting for the real object.
+        // A destroy-flagged occupant is a leftover whose CObject outlived an online
+        // release (join stalls), not this id's wearer.
         CObject* obj = Level().Objects.net_Find(read->item_id);
         if (obj && obj->getDestroy())
             obj = nullptr;
@@ -199,9 +184,7 @@ void xrr_tick_pending_item_props()
             continue;
         }
 
-        // Recycled-id guard: this queue is id-keyed and an entry can wait ~120 s,
-        // long enough for an id to be freed and re-minted. Fingerprint by section
-        // and drop rather than write onto a stranger; sectionless captures pass.
+        // An entry can wait ~120 s, long enough for its id to be freed and re-minted.
         if (!read->snap.section.empty()
             && xr_strcmp(obj->cNameSect().c_str(), read->snap.section.c_str()) != 0)
         {
@@ -218,18 +201,14 @@ void xrr_tick_pending_item_props()
 }
 
 // ── Container item release ──────────────────────────────────────────────────
-// xrr_release_entity picks the online-safe path; named wrapper so the container
-// call sites read clearly.
 
 static void container_release_item(u16 item_id)
 {
     xrr_release_entity(item_id);
 }
 
-// True when `item_id`'s SERVER entity is still parented to `cont_id`.
-// A taken container item is transferred, not destroyed, so getDestroy() is not
-// the "already gone" signal — and CInventoryBox::m_items lags a frame behind the
-// CSE's ID_Parent rewrite. The CSE is the only honest answer here.
+// The CSE, not getDestroy() or m_items: a taken item is transferred, not
+// destroyed, and m_items lags a frame behind the ID_Parent rewrite.
 static bool cse_child_of(u16 item_id, u16 cont_id)
 {
     // The engine NPC bolt has no alife-registry entry but a real, parented CSE.
@@ -238,12 +217,9 @@ static bool cse_child_of(u16 item_id, u16 cont_id)
 }
 
 // ── CONTAINER_SNAPSHOT reassembly + dispatch (peer-side) ────────────────────
-// The host emits snapshots in XRR_BULK_CHUNK_BYTES-bounded chunks; reconcile is
-// destructive (it releases surplus in-scope peer items), so it must only run
-// over the COMPLETE set — accumulate here until the FINAL flag arrives.
+// The reconcile is destructive, so chunks accumulate until the FINAL flag.
 
 namespace {
-    // (kind << 32 | cont_id) → accumulating snapshot set
     xr_map<u64, xr_vector<XrrItemSnapshot>> s_snapshot_chunks;
 }
 
@@ -274,7 +250,6 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
     items.swap(pending);
     s_snapshot_chunks.erase(key);
 
-    // Final-chunk owner tail.
     u32 money = 0;
     if (kind_b != static_cast<u8>(XrrSnapKind::Box) && rd.good() && (rd.end - rd.p) >= 4)
         money = rd.r_u32();
@@ -314,7 +289,6 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
         break;
     }
     case XrrSnapKind::Npc:
-        // Handled trade-side: cooldown gate, trader resolve, trade-UI pending.
         xrr_npc_snapshot_arrived(cont_id, std::move(items), money,
                                  cfg.ptr, cfg.len,
                                  (flags & XRR_SNAP_CORRECTIVE) != 0,
@@ -323,25 +297,16 @@ void xrr_receive_container_snapshot(lua_State* L, XrrReader& rd)
     }
 }
 
-// ── The unified set reconcile (C++ fast-path) ───────────────────────────────
-// Called with the reassembled snapshot set. Keyed by the SHARED id the snapshot
-// carries, so twenty identical ammo boxes pair exactly; the section pass
-// survives only as the fallback for a snapshot the host could not name (0xFFFF).
-//   - matched pairs → snap.apply_to (covers condition/ammo/uses/addon/upgrades)
-//   - surplus host items → spawn adopting the host id + defer apply
-//   - surplus in-scope peer items → release
-// Kind fixes census / release scope / owner tail — see xrr_container_sync.h.
+// ── The unified set reconcile ───────────────────────────────────────────────
 
 namespace {
 
-// Volume cap for the surplus/unmatched diagnostics: a join sweep reconciles a
-// stash from empty and must not print one line per item.
+// A join sweep reconciles a stash from empty and must not log a line per item.
 constexpr u32 XRR_DIAG_MAX_LINES = 24;
 
-// The container's live in-census item ids: the entry must BE an item, and its
-// server entity must still name this container as parent (the client-side list
-// keeps an entry for a frame after a transfer moved it). Npc kind censuses m_all
-// — matching must see slotted items — and ruck_out collects the release scope.
+// The census trusts the item's CSE parent: the client list keeps an entry for a
+// frame after a transfer. Npc takes m_all, so matching sees slotted items;
+// ruck_out collects its release scope.
 void collect_peer_item_ids(CObject* cont_obj, XrrSnapKind kind, u16 cont_id,
                            xr_vector<u16>& out, xr_set<u16>& ruck_out)
 {
@@ -350,9 +315,7 @@ void collect_peer_item_ids(CObject* cont_obj, XrrSnapKind kind, u16 cont_id,
         CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
         if (!itm)
             return false;
-        // xrr_server_entity, not the alife registry: an NPC-bolt copy is a real
-        // CSE child with no registry entry, and a registry-only census made it
-        // invisible — every contents delivery re-spawned the host's bolt beside it.
+        // Not the registry: an NPC-bolt copy is a CSE child with no registry entry.
         CSE_Abstract* se = xrr_server_entity(id);
         return se && se->ID_Parent == cont_id;
     };
@@ -393,13 +356,11 @@ pcstr section_of(u16 id)
 
 } // namespace
 
-// A snapshot for a box that is offline on THIS machine. The CSE owns an offline
-// box's contents, so apply there instead of parking the set: a parked seed races
-// the fact channel and leaves the box reading empty until someone walks up to it.
+// A box offline on this machine keeps its contents on the CSE, so apply there: a
+// parked set would race the fact channel.
 static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items)
 {
-    // The non-const objects() overload is protected; only the spawn below wants
-    // a mutable simulator.
+    // The non-const objects() overload is protected.
     const CALifeSimulator* alife = ai().get_alife();
     CSE_ALifeInventoryBox* box = alife
         ? smart_cast<CSE_ALifeInventoryBox*>(alife->objects().object(local_id, true))
@@ -412,9 +373,8 @@ static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& ho
     }
     if (box->m_bOnline)
     {
-        // Online but not yet in Level().Objects: add_online is mid-flight and its
-        // children are already spawning — releasing one would GE_DESTROY an id
-        // whose CObject does not exist yet. The open backstop re-seeds it.
+        // add_online is mid-flight: releasing a child would GE_DESTROY an id whose
+        // CObject does not exist yet. The open backstop re-seeds the box.
         Msg("![xrRazom] reconcile_set: id=%u box materialising — set dropped", local_id);
         return;
     }
@@ -478,14 +438,12 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         return;
     }
 
-    // --- Build the peer index, keyed by local item id ---
     xr_vector<u16>  peer_ids;
     xr_set<u16>     ruck_ids;     // Npc only: the subset the release scope owns
     collect_peer_item_ids(cont_obj, kind, local_id, peer_ids, ruck_ids);
 
-    // In-flight spawns for this container count as present: two snapshots for the
-    // same box drained back-to-back would otherwise double-spawn every item, the
-    // second reconcile seeing an empty box and spawning the whole list again.
+    // In-flight spawns count as present, or two snapshots drained back-to-back
+    // double-spawn every item.
     xr_set<u16> pending_ids;
     {
         xr_set<u16> live_ids;
@@ -520,8 +478,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     u32 kept = 0, spawned = 0, released = 0, fuzzy = 0, adopt_fail = 0;
     u32 slotted = 0, spawn_fail = 0;
 
-    // The local ids the host's set NAMES, captured before the matchers mutate
-    // host_items. Lets the surplus loop tell surplus from a pairing failure.
+    // Captured before the matchers mutate host_items; the surplus diag reads it.
     xr_set<u16> host_named_local;
     for (const XrrItemSnapshot& s : host_items)
     {
@@ -529,8 +486,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         host_named_local.insert(s.item_id);
     }
 
-    // Pair by shared id: the id the host names IS the local id, so pairing is a
-    // direct lookup.
+    // The id the host names IS the local id.
     xr_set<u16>  matched_peer;
     xr_vector<XrrItemSnapshot*> unmatched_host;
     unmatched_host.reserve(host_items.size());
@@ -551,17 +507,15 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++kept;
         if (pending_ids.count(want))
         {
-            // Not attached yet — refresh the queued snapshot so the deferred
-            // apply lands the newest host values.
+            // Not online yet: refresh the queued snapshot instead.
             for (PendingItemProps& p : s_pending_props)
                 if (p.item_id == want) { p.snap = s; break; }
             continue;
         }
         if (kind == XrrSnapKind::Npc && !ruck_ids.count(want))
         {
-            // Matched outside the release scope: keep the entity but leave it
-            // alone — touching it would fight the mirror-weapon stream, which
-            // owns the mirror's slots. Cosmetic cost: not listed for sale.
+            // Outside the release scope the mirror-weapon stream owns the slots;
+            // leave the item alone (it is not listed for sale).
             ++slotted;
             continue;
         }
@@ -570,8 +524,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
             s.apply_to(itm);
     }
 
-    // The entries the id match could not pair. Suppressed when everything is
-    // unmatched (a from-empty join sweep, where it says nothing).
+    // Silent when nothing matched: a from-empty join sweep, where it says nothing.
     if (!unmatched_host.empty() && unmatched_host.size() < host_items.size())
     {
         Msg("[xrRazom][diag] unmatched-by-id id=%u: %u of %u host entries",
@@ -595,11 +548,9 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         }
     }
 
-    // Section fallback, ONLY for a snapshot the host could not name. A named id
-    // that failed to pair is a NEW host entity, not a cue to find something
-    // similar: mis-pairing it onto a stale local ghost is permanent. Named ids
-    // go to the spawn arm, which runs BEFORE the surplus release below — the
-    // adopt-over-released ordering constraint.
+    // Section fallback only for a snapshot the host could not name: a named id
+    // that failed to pair is a new host entity, and mis-pairing it onto a stale
+    // local ghost is permanent.
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->item_id != u16(-1)) continue;   // named → pass 3, never fuzzy
@@ -634,18 +585,13 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
             if (CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr)
                 s->apply_to(itm);
         }
-        // Consumed either way — the spawn arm skips an empty section. Clearing only on
-        // the live branch would have let a pending match spawn a second copy.
+        // Consumed either way: the spawn arm skips an empty section.
         s->section.clear();
     }
 
-    // Surplus host items: spawn, adopting the host id so the mirror shares
-    // identity from birth. A failed probe keeps the fresh mint, identity-less —
-    // lootable, but a take of it is refused rather than guessed.
-    // Deferred-props deadline: join frames stall for seconds, so the 2 s default
-    // expires before the objects exist — but it cannot go entirely, since a
-    // pending entry counts as "present" in later reconciles and a deadline-less
-    // dead one would suppress that item's respawn forever.
+    // Must run before the surplus release. A failed adopt keeps the fresh mint:
+    // lootable, but a take of it is refused. The deadline outlasts join stalls
+    // yet must exist — a pending entry counts as present and would block a respawn.
     constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
     for (XrrItemSnapshot* s : unmatched_host)
     {
@@ -664,13 +610,11 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++spawned;
         if (out_spawned)
             out_spawned->push_back(se->ID);
-        // Host-authoritative content — never into the peer's save: a saved copy
-        // comes back squatting the very ids the host's next snapshot adopts. The
-        // save walk tests can_save() per CHILD, so the box itself still persists.
+        // Never into the peer's save: a saved copy would squat the ids the host's
+        // next snapshot adopts. can_save() is per child; the box still persists.
         if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // The probe said this id was free and the spawn took another: the item is
-        // in the container but nameless to the host, and no counter records it.
+        // In the container but nameless to the host, and no counter records it.
         if (adopt != u16(-1) && se->ID != adopt)
             Msg("![xrRazom] reconcile_set: adopt %u granted but spawn took %u (sec=%s into=%u)",
                 adopt, static_cast<u32>(se->ID), s->section.c_str(), local_id);
@@ -678,23 +622,15 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                              RECONCILE_ITEM_PROPS_DEADLINE_MS);
     }
 
-    // Surplus in-scope peer items — release. Never release a pending id: its
-    // client spawn is still in flight (async-destroy-reselection CTD class); it
-    // self-heals on the next reconcile once it has materialized.
-    // Npc: only RUCK ids are releasable, and the release is the same one Box and
-    // Corpse use — no hand-rolled detach. With the CSE parentage intact,
-    // Process_event_destroy rejects the item from its holder ahead of the
-    // destroy (see xrr_release_entity and xrServer_process_event_destroy.cpp),
-    // so the next census cannot re-select it and the engine's own DropItem runs
-    // before the object is freed. A failed reject packs GE_DESTROY alone and the
-    // client refuses it on H_Parent (GameObject.cpp), leaking the item.
+    // Never release a pending id: its client spawn is in flight (async-destroy
+    // re-selection CTD); the next reconcile heals it. Npc releases only ruck ids,
+    // through the same release: its reject runs DropItem ahead of the destroy.
     for (u16 id : peer_ids)
     {
         if (matched_peer.count(id)) continue;
         if (pending_ids.count(id)) continue;
         if (kind == XrrSnapKind::Npc && !ruck_ids.count(id)) continue;
 
-        // Name the item, not just the count; capped like the spawn-side diag.
         if (released < XRR_DIAG_MAX_LINES)
         {
             auto sec_it = peer_sec.find(id);
@@ -704,8 +640,8 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                 sec_it != peer_sec.end() && !sec_it->second.empty()
                     ? sec_it->second.c_str() : "<none>",
                 se ? se->ID_Parent : u16(-1),
-                // "named-not-paired": the host's set DOES carry this id, so the id match
-                // refused it on the section check and the spawn arm duplicated it.
+                // named-not-paired: the section check refused a named id, so the
+                // spawn arm duplicated it.
                 host_named_local.count(id) ? "named-not-paired" : "not-in-host-set",
                 local_id);
         }
@@ -716,7 +652,6 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++released;
     }
 
-    // --- Owner tails ---
     if (kind == XrrSnapKind::Corpse)
     {
         if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(cont_obj))
@@ -747,8 +682,6 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
 }
 
 // ── Deferred corpse broadcast (host-side) ───────────────────────────────────
-// Freshly created loot needs a server update tick to materialize before the
-// broadcast goes out.
 
 struct DeferredCorpseBroadcast
 {
@@ -783,10 +716,8 @@ void xrr_tick_deferred_corpse_broadcast()
 }
 
 // ── Deferred runtime-NPC inventory broadcast (host-side) ────────────────────
-// Readiness is a SETTLE window, not a children count: a fresh sim mint grows its
-// loadout over the first seconds of life, so any count-based test serializes a
-// 3-item snapshot of a 15-item NPC. Send once the count has held still; the
-// deadline caps a loadout that trickles forever (partial, never destructive).
+// A settle window, not a count: a fresh sim mint grows its loadout over its first
+// seconds. The deadline caps a loadout that keeps trickling.
 static constexpr u32 NPC_SNAPSHOT_SETTLE_MS   = 600;
 static constexpr u32 NPC_SNAPSHOT_DEADLINE_MS = 3000;
 
@@ -835,10 +766,7 @@ void xrr_tick_deferred_npc_snapshots()
 }
 
 // ── Synced-container tracking (peer-side) ───────────────────────────────────
-// TTL debounce, not a permanent latch: "synced" only suppresses re-requests
-// briefly after a solicited reply (rapid reopen spam). A permanent flag turned
-// any missed update into permanent divergence, since the open-time re-request
-// is the only self-heal.
+// A TTL, not a latch: the open-time re-request is a missed update's only self-heal.
 static constexpr u32 CONTAINER_SYNC_TTL_MS = 5000;
 static xr_map<u16, u32> s_synced_containers;   // wire id → solicited-reply time
 
@@ -855,8 +783,7 @@ void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_d
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
-// Engine-bridge (CUIGameSP::StartCarBody): self-gating peer-side wrapper so the
-// UI file carries no session logic.
+// From CUIGameSP::StartCarBody; self-gating, so the UI file carries no session logic.
 void xrr_request_container_open(u16 container_local_id, bool is_corpse)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -893,9 +820,8 @@ void xrr_request_container_contents(u16 id, u8 kind)
     w.w_u32(id);
     mgr->send_to_host_reliable(XrrMsgType::CONTAINER_OPEN, w.buf);
 
-    // Start the TTL at request time, not only on the reply: a single open can
-    // reach this through both the StartCarBody hook and the Lua
-    // physic_object_on_use seam, and the second must not send a duplicate.
+    // At request time too: one open can arrive through both StartCarBody and the
+    // Lua physic_object_on_use seam.
     xrr_mark_container_synced(id);
 }
 
@@ -914,16 +840,14 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         return;
     }
 
-    // Per-kind cast + header extras, resolved before any chunk is written.
     CInventoryBox*   box    = nullptr;
     CSE_ALifeInventoryBox* box_se = nullptr;   // set instead of `box` when offline here
     CInventoryOwner* owner  = nullptr;
     if (kind == XrrSnapKind::Box)
     {
         box = obj ? smart_cast<CInventoryBox*>(obj) : nullptr;
-        // A box the a-life sweep has offlined on THIS machine still holds its
-        // contents on the CSE. The two machines sweep independently, so "the peer
-        // opens a box the host has offline" is routine.
+        // Offline here, the box keeps its contents on the CSE; the machines sweep
+        // independently, so a peer opening it is routine.
         if (!box && !obj)
             if (const CALifeSimulator* alife = ai().get_alife())
                 box_se = smart_cast<CSE_ALifeInventoryBox*>(alife->objects().object(id, true));
@@ -932,8 +856,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
             Msg("![xrRazom] send_container_snapshot: not a box id=%u", id);
             return;
         }
-        // Derived here, not caller-passed, so every send path carries it — a
-        // sweep that drops the bit loses the peer's "Stash found" on the host.
+        // Derived here, not passed in, so no send path can drop it.
         if (xrr_lua_call_bool(ai().script_engine().lua(), "xrr_is_treasure_box", id))
             flags |= XRR_SNAP_TREASURE;
     }
@@ -950,13 +873,10 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     xr_string cfg;
     if (kind == XrrSnapKind::Npc)
     {
-        // Ruck scope IS the trade-stock channel — stamp it on the wire so the
-        // peer applies the stock receive semantics (see XRR_SNAP_STOCK).
         if (!npc_full_list)
             flags |= XRR_SNAP_STOCK;
 
-        // The trader's live trade cfg path (items\trade\*.ltx), for the
-        // trade-stock scope only; full-list mirrors keep their local fallback.
+        // The trader's trade cfg path; full-list mirrors keep their local fallback.
         if (!npc_full_list)
             if (lua_State* L = mgr->lua_state())
             {
@@ -1012,13 +932,9 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
 
     begin_chunk();
 
-    // A SOLICITED snapshot serves the peer's LOOK — the moment the game itself
-    // evaluates parts, and the only one where condition is settled: a corpse's
-    // loot is created on that first LOOK (xrr_ensure_corpse_loot) and served a
-    // tick later, once death_manager's condition writes have landed. The
-    // unsolicited sends are post-mutation settles (a corpse detach swap, a
-    // magazine eject) where nothing has looked yet; a parts roll taken there is
-    // ahead of vanilla and (WPO-class mods) permanent.
+    // Parts are minted only for the peer's LOOK (a solicited send), when condition
+    // has settled. Unsolicited sends are post-mutation settles; a roll there runs
+    // ahead of vanilla, and with WPO-class mods it is permanent.
     const bool serving_a_look = (flags & XRR_SNAP_SOLICITED) != 0;
 
     if (kind == XrrSnapKind::Box && box_se)
@@ -1039,8 +955,7 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
             if (serving_a_look) xrr_mint_parts_on_look(item_id);
             CObject* itm_obj = Level().Objects.net_Find(item_id);
             CInventoryItem* itm = itm_obj ? smart_cast<CInventoryItem*>(itm_obj) : nullptr;
-            // from_item(nullptr) writes a default snapshot (empty section);
-            // peer's chunk parse skips empty-section slots.
+            // A null item writes an empty section, which the peer's parse skips.
             emit_snapshot(XrrItemSnapshot::from_item(itm));
         }
         flush_chunk(true);
@@ -1058,9 +973,8 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
     }
     else // Npc
     {
-        // RUCK for trade stock — the trade UI lists exactly the trader's ruck,
-        // and the mirror's equipped weapon belongs to the mirror-weapon stream.
-        // m_all only for the join sweep, where the mirror spawns empty.
+        // Trade stock is the ruck: the equipped weapon belongs to the mirror-weapon
+        // stream. m_all only for the join sweep, where the mirror spawns empty.
         const TIItemContainer& list = npc_full_list ? owner->inventory().m_all
                                                     : owner->inventory().m_ruck;
         for (PIItem item : list)
@@ -1073,9 +987,8 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         w.w_str(cfg.c_str());
         flush_chunk(true);
 
-        // Remember who holds a copy of this NPC's inventory: a restock replaces
-        // it wholesale and must reach exactly these peers. Full-list sends
-        // register too — most traders reach a peer only through those sweeps.
+        // A restock must reach exactly the peers holding a copy — full-list sends
+        // too, the only way most traders reach a peer.
         xrr_trade_note_stock_recipient(id, peer_conn);
     }
 
@@ -1090,11 +1003,8 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_li
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
 
-    // is_ready gate: a peer that has not booted yet has not swept its ghost
-    // statics (the world-create sweep needs LOAD_LEVEL's bitset + net_start2),
-    // so they still occupy the ids these contents name and every adopt refuses
-    // — tripping WORLD-BUILD DIVERGENT on an identical world. Skipping is free:
-    // the join bundle re-sends this snapshot after the sweep has run.
+    // A peer not yet ready still has its ghost statics on the ids these contents
+    // name, so every adopt would refuse. The join bundle re-sends this later.
     u32 sent = 0, skipped = 0;
     for (const auto& p : pm->peers())
     {

@@ -36,8 +36,7 @@ struct XrrHolder
 XrrHolder xrr_classify_holder(u16 id);
 
 // The container ITEM_INTENT kind of a live object. Unlike xrr_classify_holder it
-// answers Corpse for a dead peer avatar: a dead dummy is lootable like a corpse,
-// while the holder classifier answers Player before it looks at liveness.
+// answers Corpse for a dead peer avatar, which is lootable like any corpse.
 XrrIntentContKind xrr_container_kind(CObject* obj);
 
 // ── Placement ───────────────────────────────────────────────────────────────

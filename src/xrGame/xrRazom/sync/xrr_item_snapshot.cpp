@@ -334,10 +334,9 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
 }
 
 // ── Condition-baked container spawn ─────────────────────────────────────────
-// Bake condition/ammo/addon into the spawn packet: a brief section-default (full)
-// condition is read by anything deriving state from it (item_parts rolls, which
-// parts mods then freeze), and the engine's set_condition-on-fresh-online quirk
-// makes the post-online correction unreliable. The deferred apply_to still runs.
+// Baked, because a post-online correction is too late: item_parts rolls read the
+// brief full-condition default (parts mods then freeze it), and set_condition on
+// a freshly onlined object is unreliable.
 CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const XrrItemSnapshot& snap,
                                            const Fvector& pos, u32 lvid, u16 gvid,
@@ -351,9 +350,8 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
         if (!se) return;
         if (snap.section_defaults)
         {
-            // No captured item behind this snapshot — keep the CSE ctor's section
-            // defaults, exactly what the host's vanilla alife_create produces.
-            // Pre-filling a magazine here would mint rounds the host never had.
+            // No captured item: keep the ctor's defaults, as the host's alife_create
+            // does — pre-filling a magazine would mint rounds the host never had.
             return;
         }
         if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
@@ -373,9 +371,8 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
-            // The GL round (snap.gl_grenades) is deliberately not baked: net_Spawn
-            // sets iAmmoElapsed2 but never fills m_magazine2, which is what the
-            // capture reads. The deferred apply_to reconciles the live GL instead.
+            // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
+            // m_magazine2, which the capture reads. The deferred apply_to sets it.
         }
     };
 
@@ -383,8 +380,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
         ? ai().alife().objects().object(parent_id, true)
         : nullptr;
 
-    // No / offline parent: the object isn't materialising right now — set the
-    // fields on the CSE directly; net_Spawn reads them when it later comes online.
+    // Nothing is materialising now: net_Spawn reads the CSE fields when it does.
     if (parent_id == ALife::_OBJECT_ID(-1) || !parent || !parent->m_bOnline)
     {
         CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
@@ -393,16 +389,14 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
         return se;
     }
 
-    // Online parent: build the spawn packet from a temp CSE with fields baked in,
-    // then Process_spawn — the online object reads them in net_Spawn.
+    // Online parent: its net_Spawn runs now, so the fields must ride the packet.
     NET_Packet packet;
     packet.w_begin(M_SPAWN);
     packet.w_stringZ(snap.section.c_str());
 
-    // Shared ID space: build the temp AT the requested id (Process_spawn then
-    // reserves it), never fresh-then-overwrite — that leaks one leased id per
-    // adopted item and bakes a mismatched id into the entity name via
-    // set_name_replace. registration=false, so the FreeID below is enough.
+    // The temp is built AT the requested id, never fresh-then-overwritten: that
+    // leaks a leased id per item and bakes the wrong id into the name
+    // (set_name_replace). Unregistered, so FreeID alone releases it.
     CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
                                           false, xrr_requested_id);
     if (!tmp) return nullptr;

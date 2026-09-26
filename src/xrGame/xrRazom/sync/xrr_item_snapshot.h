@@ -102,12 +102,9 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
                                               XrrItemSnapshot snap,
                                               u8 slot, u8 place);
 
-// Spawn an item with its snapshot state baked into the spawn packet, so the
-// online object materialises fully-formed — before any OnItemTake→from_item
-// capture reads it. Online parent → Process_spawn; no/offline parent → fields on
-// the CSE for a later net_Spawn. xrr_defer_item_props still runs on top as the
-// post-online safety net. xrr_requested_id reserves exactly that id — the caller
-// must guarantee it is free, since a taken id asserts in the generator.
+// Spawn an item with the snapshot's state baked in, so it comes online fully
+// formed; callers still queue xrr_defer_item_props. xrr_requested_id must be
+// free — a taken id asserts in the generator.
 CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const XrrItemSnapshot& snap,
                                            const Fvector& pos, u32 lvid, u16 gvid,

@@ -15,7 +15,8 @@
 // unrelated code (e.g. physics collision on the MT thread).
 void xrr_release_entity(u16 id);
 
-// Force-destroy a game_object via GE_DESTROY when its alife entity is gone.
+// Destroy a client object: through GE_DESTROY while its server entity exists,
+// locally (detach, hide, setDestroy) for an orphan without one.
 void xrr_destroy_client_object(u16 id);
 
 // Authoritative id → server-entity resolve: the alife registry first (the

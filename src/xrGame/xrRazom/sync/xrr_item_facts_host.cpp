@@ -757,10 +757,9 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     return true;
 }
 
-// Engine hook: the host unloaded a weapon via the UI, or ran a peer's unload
-// request. Rounds spilled into a box/corpse either become a NEW ammo box (the
-// creation seam announces it) or MERGE into an existing one, which fires no
-// engine event at all — hence ITEM_STATE(COUNT) over every ammo item there.
+// Rounds spilled into a box/corpse either become a new ammo box (the creation
+// seam states it) or MERGE into an existing one, which fires no engine event at
+// all — hence COUNT over every ammo item there.
 void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -794,9 +793,7 @@ void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
 }
 
 // ── Eager box loot (host-side) ──────────────────────────────────────────────
-// Loot generation must run on the main tick — spawning children while the box
-// is mid-net_Spawn is unsafe. Queue on box-online, drain here, so contents exist
-// before a peer's first request.
+// Drained on the tick because spawning children while the box is mid-net_Spawn is unsafe.
 static constexpr u32 EAGER_BOX_LOOT_PER_TICK = 6;
 
 static xr_set<u16> s_pending_box_loot;   // boxes queued for eager loot gen
