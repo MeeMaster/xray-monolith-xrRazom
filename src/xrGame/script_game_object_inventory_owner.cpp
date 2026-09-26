@@ -2242,6 +2242,9 @@ void CScriptGameObject::Weapon_AddonDetach(LPCSTR item_section, bool b_spawn_ite
 		return;
 	}
 
+	if (xrr_route_container_addon_detach(weapon, item_section))   // xrRazom
+		return;
+
 	if (weapon->CanDetach(item_section))
 	{
 		weapon->Detach(item_section, b_spawn_item);

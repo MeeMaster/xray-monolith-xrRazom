@@ -990,6 +990,15 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id);
 // nothing is sent, and true is still the answer.
 bool xrr_route_weapon_unload(CGameObject* wpn);
 
+// The addon-detach twin, called from CScriptGameObject::Weapon_AddonDetach
+// before CanDetach. Same contract: true = the host was asked (DETACH_ADDON)
+// and the caller must not detach locally. Only a weapon inside a box or corpse
+// is routed — the Lua wrap of utils_item.detach_addon covers the UI's own
+// path, but a script calling the engine method directly (MAS's loot-mode
+// auto-strip) reaches this thunk without ever passing the wrap.
+class CWeaponMagazined;
+bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section);
+
 // Called from CScriptGameObject::TransferItem before the engine trade events:
 // marks item_id as in-trade (~2 s window) so the DROP intent is suppressed for
 // scripted transfers. No-op outside an active session.

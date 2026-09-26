@@ -104,6 +104,7 @@ static void bake_bundle_entry(CSE_Abstract* se, const PeerInventoryItem& item)
         wpn_se->a_elapsed = item.ammo_elapsed;
         wpn_se->ammo_type = item.ammo_type;   // loaded ammo index — engine reads E->ammo_type in net_Spawn
         wpn_se->m_addon_flags.assign(item.addon_state);
+        wpn_se->m_cur_scope = item.scope_index;
         // Underbarrel GL grenade — net_Spawn reads a_elapsed_grenades into
         // iAmmoElapsed2/m_ammoType2 (WeaponMagazinedWGrenade.cpp). Packed byte
         // is type<<6 | count, matching grenade_count_t::pack_to_byte.
@@ -128,6 +129,7 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item)
     snap.ammo_type      = item.ammo_type;
     snap.remaining_uses = item.remaining_uses;
     snap.addon_state    = item.addon_state;
+    snap.scope_index    = item.scope_index;
     snap.gl_grenades    = item.gl_grenades;
     snap.upgrades.reserve(item.upgrades.size());
     for (const auto& upg : item.upgrades)

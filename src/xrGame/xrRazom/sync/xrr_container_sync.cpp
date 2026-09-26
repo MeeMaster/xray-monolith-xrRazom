@@ -636,6 +636,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
+            wpn->m_cur_scope = snap.scope_index;
             // The GL round (snap.gl_grenades) is deliberately not baked: net_Spawn
             // sets iAmmoElapsed2 but never fills m_magazine2, which is what the
             // capture reads. The deferred apply_to reconciles the live GL instead.
@@ -1626,6 +1627,38 @@ bool xrr_route_weapon_unload(CGameObject* wpn)
         s_last_ms = Device.dwTimeGlobal;
         Msg("[xrRazom][route] UNLOAD intent: weapon=%u (script thunk)", id);
     }
+    return true;
+}
+
+bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section)
+{
+    if (!wpn || !addon_section) return false;
+    CObject* parent = wpn->H_Parent();
+    if (!parent || classify_container(parent) == 0xFF) return false;
+    const u16 id = u16(wpn->ID());
+    if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
+
+    // The DETACH_ADDON verb names the addon by kind, the way the Lua wrap does.
+    // Only an addon that is actually on the weapon: the same tests CanDetach
+    // makes, so a refused detach is refused here too instead of sent. The
+    // Is*Attached predicates also say yes to a permanent addon; CanDetach
+    // does not, hence the status check beside each.
+    const auto attachable = [](ALife::EWeaponAddonStatus s) { return s == ALife::eAddonAttachable; };
+    u8 typ = 0xFF;
+    if (attachable(wpn->get_SilencerStatus()) && wpn->IsSilencerAttached()
+        && !xr_strcmp(wpn->GetSilencerName().c_str(), addon_section))
+        typ = 1;
+    else if (attachable(wpn->get_GrenadeLauncherStatus()) && wpn->IsGrenadeLauncherAttached()
+        && !xr_strcmp(wpn->GetGrenadeLauncherName().c_str(), addon_section))
+        typ = 2;
+    else if (attachable(wpn->get_ScopeStatus()) && wpn->IsScopeAttached()
+        && !xr_strcmp(wpn->GetScopeName().c_str(), addon_section))
+        typ = 0;
+    if (typ == 0xFF) return false;   // not this weapon's addon: let CanDetach say no
+
+    xrr_send_container_detach_addon(u16(parent->ID()), id, typ);
+    Msg("[xrRazom][route] DETACH_ADDON intent: weapon=%u addon=%s (script thunk)",
+        id, addon_section);
     return true;
 }
 

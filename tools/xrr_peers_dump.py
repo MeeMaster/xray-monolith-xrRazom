@@ -10,7 +10,7 @@ Usage:
     python xrr_peers_dump.py save.xrr_peers -o out.json
     python xrr_peers_dump.py save.xrr_peers --raw-blobs          # keep pstor/mdata as hex
 
-Supports sidecar versions 9..14 (the same range the game loads).
+Supports sidecar versions 9..15 (the same range the game loads).
 Format source: src/xrGame/xrRazom/player/xrr_peer_db.cpp, XrrPeerDb::save/load.
 """
 import argparse
@@ -19,7 +19,7 @@ import struct
 import sys
 
 MAGIC = 0x52525058
-VERSION_MIN, VERSION_MAX = 9, 14
+VERSION_MIN, VERSION_MAX = 9, 15
 
 ITEM_PLACE = {0: "undefined", 1: "slot", 2: "belt", 3: "ruck"}
 
@@ -120,7 +120,7 @@ def read_bucket(r, raw):
     return out
 
 
-def read_item(r):
+def read_item(r, version):
     item = {
         "peer_item_id": r.u32(),
         "section": r.stringZ(),
@@ -139,6 +139,9 @@ def read_item(r):
     gl = r.u8()
     # underbarrel grenade launcher, packed (type << 6 | count)
     item["gl_grenades"] = {"type": gl >> 6, "count": gl & 0x3F}
+    if version >= 15:
+        # which optic the scope bit means (CWeapon::m_cur_scope)
+        item["scope_index"] = r.u8()
     return item
 
 
@@ -168,7 +171,7 @@ def read_peer(r, version, raw):
         "quick_slots": [r.stringZ() for _ in range(4)],
         "has_character": r.u8() != 0,
     }
-    p["inventory"] = [read_item(r) for _ in range(r.u16())]
+    p["inventory"] = [read_item(r, version) for _ in range(r.u16())]
     p["reputation"] = r.s32()
     p["rank"] = r.s32()
     # community_index is the game's community id (order of the communities list)

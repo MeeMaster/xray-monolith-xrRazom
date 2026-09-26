@@ -33,6 +33,9 @@ struct XrrItemSnapshot
     u8                   ammo_type      { 0 };
     u8                   remaining_uses { 0 };
     u8                   addon_state    { 0 };
+    // Which optic the scope bit means: CWeapon::m_cur_scope, an index into the
+    // weapon's scope list. Travels beside addon_state everywhere; 0 = none.
+    u8                   scope_index    { 0 };
     // Underbarrel GL state, packed (type<<6 | count) like the engine's
     // a_elapsed_grenades byte. 0 = empty/no GL. Captured mode-aware in from_item
     // (the GL/primary magazines swap in grenade mode — see GetCanonicalMagazines).
@@ -59,7 +62,8 @@ struct XrrItemSnapshot
     // Wire layout:
     //   w_u16(item_id)
     //   w_str(section) w_f32(condition) w_u16(ammo_count) w_u16(ammo_elapsed)
-    //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state) w_u8(gl_grenades)
+    //   w_u8(ammo_type) w_u8(remaining_uses) w_u8(addon_state) w_u8(scope_index)
+    //   w_u8(gl_grenades)
     //   w_u8(upg_count) [w_str(upgrade)]*
     //   w_u8(has_se_data) [w_u16(len) bytes]?
     void write(XrrWriter& w) const;
