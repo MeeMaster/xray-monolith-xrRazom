@@ -30,7 +30,7 @@ public:
     // The weapon id disambiguates two same-section items in the avatar's real inventory.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
-                        pcstr torch_sec, u8 torch_on, u16 weapon_item_id,
+                        pcstr torch_sec, u8 lights, u16 weapon_item_id,
                         u16 outfit_item_id, u16 helmet_item_id);
 
     // An item arriving can complete a pending reconcile_worn_gear.

@@ -52,13 +52,14 @@ XrrPlayerSyncState& xrr_player_sync_state() { return s_player_sync; }
 // isActorAccelerated() resolves the inverted mcAccel (clear = run).
 extern bool isActorAccelerated(u32 mstate, bool ZoomMode);
 
-// The head torch only: a hand-held light is a CFlashlight on the detector channel.
-static bool xrr_actor_torch_on(CActor* actor)
+static u8 xrr_actor_lights(CActor* actor)
 {
-    if (!actor) return false;
+    u8 lights = 0;
     if (CTorch* t = smart_cast<CTorch*>(actor->inventory().ItemFromSlot(TORCH_SLOT)))
-        return t->torch_active();
-    return false;
+        if (t->torch_active()) lights |= XRR_LIGHT_HEAD_TORCH;
+    if (CCustomDevice* d = smart_cast<CCustomDevice*>(actor->inventory().ItemFromSlot(DETECTOR_SLOT)))
+        if (d->IsWorking()) lights |= XRR_LIGHT_HAND_DEVICE;
+    return lights;
 }
 
 // vtier bits 0-1: 0 Stand, 1 Walk, 2 Run, 3 Sprint.
@@ -714,7 +715,6 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     u8 addon_state = 0;
     u8 fire_mode_index = 0;
     u8 gl_mode = 0;
-    u8 torch_on = 0;
     xr_string detector_sec;
     // Constant, so a torch upgrade never respawns the avatar's torch.
     xr_string torch_sec = "device_torch";
@@ -726,8 +726,6 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
             gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
     }
     detector_sec = read_active_detector_section(actor);
-    if (xrr_actor_torch_on(actor))
-        torch_on = 1;
 
     xr_string helmet_sec;
     if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
@@ -743,7 +741,7 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(detector_sec.c_str());
     w.w_u8(fire_mode_index);
     w.w_u8(gl_mode);
-    w.w_u8(torch_on);
+    w.w_u8(xrr_actor_lights(actor));
     w.w_str(torch_sec.c_str());
     w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
@@ -816,7 +814,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     xr_string detector_sec = read_active_detector_section(actor);
 
-    bool      torch_on  = xrr_actor_torch_on(actor);
+    u8        lights    = xrr_actor_lights(actor);
     xr_string torch_sec = "device_torch";
 
     // Seeds silently: send_full already shipped the initial state.
@@ -830,7 +828,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
-        st.last_torch_on         = torch_on;
+        st.last_lights           = lights;
         st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
         if (!st.equipped_force_send)
@@ -845,14 +843,14 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool addon_changed      = (st.last_addon_state      != addon_state);
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
-    bool torch_changed      = (st.last_torch_on         != torch_on)
+    bool lights_changed     = (st.last_lights           != lights)
                            || (st.last_torch_sec        != torch_sec);
 
     // gl_mode is not a trigger: a GL toggle rides WPN_STATE_EDGE.
     if (!st.equipped_force_send
         && !visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
         && !slot_changed && !addon_changed && !detector_changed
-        && !fire_mode_changed && !torch_changed)
+        && !fire_mode_changed && !lights_changed)
         return;
     st.equipped_force_send = false;
 
@@ -867,7 +865,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_addon_state      = addon_state;
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
-    st.last_torch_on         = torch_on;
+    st.last_lights           = lights;
     st.last_torch_sec        = torch_sec;
 }
 

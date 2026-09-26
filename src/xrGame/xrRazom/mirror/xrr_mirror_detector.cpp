@@ -53,7 +53,7 @@ namespace
     }
 }
 
-void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
+void MirrorRegistry::ensure_detector(u16 client_id, pcstr section, bool lit)
 {
     if (!g_pGameLevel) return;
 
@@ -62,11 +62,18 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
     auto it = m_detector_sections.find(client_id);
     xr_string cur_sec = (it != m_detector_sections.end()) ? it->second : "";
 
-    if (new_sec == cur_sec) return;
-    m_detector_sections[client_id] = new_sec;
-
     CObject* obj = Level().Objects.net_Find(client_id);
     CGameObject* proxy_go = smart_cast<CGameObject*>(obj);
+
+    if (new_sec == cur_sec)
+    {
+        if (script_attachment* att = proxy_go ? proxy_go->get_attachment("xrr_detector") : nullptr)
+            if (AttachmentScriptLight* light = att->GetLight())
+                light->Enable(lit);
+        return;
+    }
+    m_detector_sections[client_id] = new_sec;
+
     CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj);
 
     Msg("[xrRazom][detector] client=%u '%s' -> '%s' obj=%d",
@@ -114,7 +121,10 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
         }
 
         if (AttachmentScriptLight* light = make_item_light(sec))
+        {
+            light->Enable(lit);
             att->AttachLight(light);
+        }
 
         proxy_go->add_attachment("xrr_detector", att);
     }

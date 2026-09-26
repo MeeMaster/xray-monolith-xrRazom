@@ -104,7 +104,7 @@ struct DeferredPlayerEquipped {
     xr_string weapon_sec;
     u8        active_slot{ 0 };
     xr_string torch_sec;
-    u8        torch_on{ 0 };
+    u8        lights{ 0 };
     xr_string detector_sec;
     u8        addon_state{ 0 };
     u8        fire_mode{ 0 };
@@ -181,7 +181,7 @@ public:
     void apply_weapon_change(u16 id, u8 slot, pcstr section);
 
     // Mirror detector
-    void ensure_detector(u16 client_id, pcstr section);
+    void ensure_detector(u16 client_id, pcstr section, bool lit);
     void release_detector(u16 client_id);
 
     // Mirror torch
@@ -232,7 +232,7 @@ public:
     void drop_pending_setup     (u16 client_id);
 
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                               u8 active_slot, pcstr torch_sec, u8 torch_on,
+                               u8 active_slot, pcstr torch_sec, u8 lights,
                                pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
                                u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id);
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);

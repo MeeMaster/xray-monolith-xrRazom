@@ -191,7 +191,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     XrrStrView detector_sv     = rd.r_str();
     u8         fire_mode_index = rd.r_u8();
     u8         gl_mode         = rd.r_u8();
-    u8         torch_on        = rd.r_u8();
+    u8         lights          = rd.r_u8();
     XrrStrView torch_sv        = rd.r_str();
 
     // Item ids: 0xFFFF = slot empty. A short packet is dropped whole rather than
@@ -233,7 +233,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
                                        active_slot, addon_state,
                                        fire_mode_index, gl_mode,
                                        detector.c_str(),
-                                       torch_sec.c_str(), torch_on,
+                                       torch_sec.c_str(), lights,
                                        weapon_item_id, outfit_item_id, helmet_item_id);
             else
                 Msg("![xrRazom] PLAYER_EQUIPPED: id %u (peer %llu) resolved to non-avatar '%s' — dropped",
@@ -243,7 +243,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         {
             mgr->mirrors().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
-                torch_sec.c_str(), torch_on, detector.c_str(),
+                torch_sec.c_str(), lights, detector.c_str(),
                 addon_state, fire_mode_index, gl_mode, weapon_item_id,
                 outfit_item_id, helmet_item_id);
         }
@@ -252,7 +252,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     {
         mgr->mirrors().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
-            torch_sec.c_str(), torch_on, detector.c_str(),
+            torch_sec.c_str(), lights, detector.c_str(),
             addon_state, fire_mode_index, gl_mode, weapon_item_id,
             outfit_item_id, helmet_item_id);
     }
