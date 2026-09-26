@@ -349,6 +349,9 @@
     <ClCompile Include="sync\xrr_item_snapshot.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_container_intent.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_entity_release.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -452,6 +455,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_item_snapshot.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_container_intent.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_entity_release.h">

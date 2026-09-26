@@ -4,6 +4,7 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
+#include "xrr_container_intent.h"   // xrr_held_item_by_id + XrrItemResolve
 #include "../ai/xrr_ai_broadcast.h"   // XRR_BULK_CHUNK_BYTES
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -169,49 +170,6 @@ static bool cse_child_of(u16 item_id, u16 owner_id)
     // xrr_server_entity: same widening as the container twin — see there.
     CSE_Abstract* se = xrr_server_entity(item_id);
     return se && se->ID_Parent == owner_id;
-}
-
-// Resolves the item the sender NAMED, inside the trader it named — answered
-// by that id alone, never chained into the section matcher (a named id the
-// host cannot honour means "not my entity", not "find something similar").
-// Reports the contention when the entity exists but already moved. Mirrors
-// container_item_by_id (xrr_container_sync.cpp) exactly, including the
-// section-before-parent order: an unrelated entity wearing this id is an id
-// collision, not contention — miscounting it as contention would poison the
-// divergence metric.
-static u16 npc_item_by_id(u16 npc_id, u16 item_id, const char* section,
-                          const char* channel, bool report_contention,
-                          XrrItemResolve* out_cause = nullptr)
-{
-    auto fail = [&](XrrItemResolve c) { if (out_cause) *out_cause = c; return u16(-1); };
-    if (out_cause) *out_cause = XrrItemResolve::Resolved;
-
-    if (item_id == u16(-1)) return fail(XrrItemResolve::NoEntity);
-
-    // Same lookup widening as container_item_by_id: the alife registry is a
-    // subset of the server entity table (the engine NPC bolt lives only in the
-    // latter). See the container twin for the trace.
-    CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se) return fail(XrrItemResolve::NoEntity);   // never had this id
-
-    if (section && *section && xr_strcmp(se->s_name.c_str(), section) != 0)
-    {
-        Msg("![xrRazom][possess] %s: id %u is %s here, sender says %s — id collision, ignored",
-            channel, item_id, se->s_name.c_str(), section);
-        return fail(XrrItemResolve::Collision);
-    }
-
-    if (se->ID_Parent != npc_id)
-    {
-        if (report_contention)
-            xrr_note_possession_contended(channel, item_id, se->s_name.c_str(),
-                                          npc_id, se->ID_Parent);
-        return fail(XrrItemResolve::Contended);
-    }
-
-    CObject* obj = Level().Objects.net_Find(item_id);
-    if (!obj || obj->getDestroy()) return fail(XrrItemResolve::Dead);
-    return item_id;
 }
 
 // ── Peer: Npc-kind snapshot application ─────────────────────────────────────
@@ -383,8 +341,8 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
     const bool can_move = buyer_avatar_id != u16(-1);
 
     XrrItemResolve cause = XrrItemResolve::Resolved;
-    const u16 id = npc_item_by_id(npc_id, snap.item_id, snap.section.c_str(),
-                                  "trade-buy", /*report_contention=*/true, &cause);
+    const u16 id = xrr_held_item_by_id(npc_id, snap.item_id, snap.section.c_str(),
+                                       "trade-buy", /*report_contention=*/true, &cause);
     if (id != u16(-1))
     {
         // Possession change: the trader's own entity moves into the buyer's

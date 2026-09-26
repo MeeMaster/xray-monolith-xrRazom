@@ -14,6 +14,7 @@
 #include "InventoryOwner.h"
 #include "../sync/xrr_teleport_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_possession.h"       // xrr_intent_inflight (Cond_Move veto)
 #include "../sync/xrr_mcm_sync.h"        // host-authored MCM overlay (Set*/Overlay* bindings)
 #include "../sync/xrr_pda_sync.h"
@@ -1108,7 +1109,7 @@ static void lua_net_set_client_create_gate(XrrNetManager*, bool armed)
 static void lua_gated_force_destroy_object(u16 id)
 {
     if (xrr_peer_release_blocked(id, "xrr_force_destroy_object")) return;
-    xrr_force_destroy_object(id);
+    xrr_destroy_client_object(id);
 }
 
 static void lua_gated_release_entity(u16 id)

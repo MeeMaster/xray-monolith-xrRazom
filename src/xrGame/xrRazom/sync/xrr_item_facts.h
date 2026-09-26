@@ -11,8 +11,10 @@ struct XrrWriter;
 struct XrrReader;
 class  CSE_Abstract;
 class  CSE_ALifeDynamicObject;
+class  CObject;
 class  CGameObject;
 class  CPhysicsShell;
+enum XrrIntentContKind : u8;
 
 // ── Holder classification ───────────────────────────────────────────────────
 // What a parent id names, decided the same way on both machines: the live
@@ -32,6 +34,11 @@ struct XrrHolder
     { return cls == XrrHolderClass::Box || cls == XrrHolderClass::Corpse; }
 };
 XrrHolder xrr_classify_holder(u16 id);
+
+// The container ITEM_INTENT kind of a live object. Unlike xrr_classify_holder it
+// answers Corpse for a dead peer avatar: a dead dummy is lootable like a corpse,
+// while the holder classifier answers Player before it looks at liveness.
+XrrIntentContKind xrr_container_kind(CObject* obj);
 
 // ── Placement ───────────────────────────────────────────────────────────────
 // The placement tail every ITEM_SPAWN / ITEM_MOVE / JOIN_WORLD_ITEMS entry

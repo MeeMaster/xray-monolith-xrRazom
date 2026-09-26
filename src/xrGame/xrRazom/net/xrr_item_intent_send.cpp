@@ -3,11 +3,12 @@
 #include "xrr_net_manager.h"
 #include "xrr_item_intent_send.h"
 #include "../core/xrr_buf.h"
-#include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_send_to_peer.h"
 #include "../sync/xrr_possession.h"   // xrr_transfer_item (host-as-giver gift)
+#include "../sync/xrr_item_facts.h"        // xrr_container_kind
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
@@ -27,8 +28,6 @@
 #include "eatable_item.h"
 #include "WeaponAmmo.h"
 #include "WeaponMagazinedWGrenade.h"
-#include "InventoryBox.h"     // xrr_container_held_item (in-container addon facts)
-#include "entity_alive.h"     // xrr_container_held_item (corpse check)
 
 static void send_item_drop(XrrNetManager* mgr, const XrrItemSnapshot& snap, float x, float y,
                            float z, u32 lvid, u16 gvid, u32 shared_id)
@@ -412,9 +411,7 @@ static CInventoryItem* xrr_container_held_item(u16 item_id)
     if (!itm) return nullptr;
     CObject* parent = itm->object().H_Parent();
     if (!parent) return nullptr;
-    if (smart_cast<CInventoryBox*>(parent)) return itm;
-    CEntityAlive* ea = smart_cast<CEntityAlive*>(parent);
-    return (ea && !ea->g_Alive()) ? itm : nullptr;
+    return xrr_container_kind(parent) != XRR_CONT_NONE ? itm : nullptr;
 }
 
 // Scoped to the peer-chain window: outside it the peer's own binder restores a
@@ -834,7 +831,7 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)
 
 // ── Peer-to-peer item gift (ITEM_INTENT GIVE) ───────────────────────────────
 // Inventory RMB "Send To" submenu calls this on the source side.  Mirrors
-// container_release_item's destruction path (xrr_container_sync.cpp:362-385).
+// container_release_item's destruction path (xrr_container_sync.cpp).
 
 void xrr_item_intent_give(XrrNetManager* mgr, u64 target_netid, u16 item_id)
 {

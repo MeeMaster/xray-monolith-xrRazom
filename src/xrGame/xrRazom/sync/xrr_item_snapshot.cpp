@@ -14,6 +14,8 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "inventory_upgrade_manager.h"
+#include "xrServer.h"
+#include "xrMessages.h"
 #include "xrServer_Objects_ALife_Items.h"
 
 // Fetch the server CSE for an item id as a CSE_ALifeInventoryItem, or nullptr.
@@ -329,4 +331,91 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     }
     xrr_read_se_blob_field(rd, se_data_blob);
     return rd.good();
+}
+
+// ── Condition-baked container spawn ─────────────────────────────────────────
+// Bake condition/ammo/addon into the spawn packet: a brief section-default (full)
+// condition is read by anything deriving state from it (item_parts rolls, which
+// parts mods then freeze), and the engine's set_condition-on-fresh-online quirk
+// makes the post-online correction unreliable. The deferred apply_to still runs.
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id,
+                                           u16 xrr_requested_id)
+{
+    if (!alife) return nullptr;
+
+    auto bake = [&](CSE_Abstract* se)
+    {
+        if (!se) return;
+        if (snap.section_defaults)
+        {
+            // No captured item behind this snapshot — keep the CSE ctor's section
+            // defaults, exactly what the host's vanilla alife_create produces.
+            // Pre-filling a magazine here would mint rounds the host never had.
+            return;
+        }
+        if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+        {
+            ii->m_fCondition = snap.condition;
+            // Upgrades persist only via the CSE (STATE_Write): bake them in so
+            // net_Spawn_install_upgrades and an early save both keep them.
+            ii->m_upgrades.clear();
+            ii->m_upgrades.reserve(snap.upgrades.size());
+            for (const xr_string& u : snap.upgrades)
+                ii->m_upgrades.push_back(shared_str(u.c_str()));
+        }
+        if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
+            ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
+        else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
+        {
+            wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
+            wpn->ammo_type = snap.ammo_type;
+            wpn->m_addon_flags.assign(snap.addon_state);
+            // The GL round (snap.gl_grenades) is deliberately not baked: net_Spawn
+            // sets iAmmoElapsed2 but never fills m_magazine2, which is what the
+            // capture reads. The deferred apply_to reconciles the live GL instead.
+        }
+    };
+
+    CSE_ALifeDynamicObject* parent = (parent_id != ALife::_OBJECT_ID(-1))
+        ? ai().alife().objects().object(parent_id, true)
+        : nullptr;
+
+    // No / offline parent: the object isn't materialising right now — set the
+    // fields on the CSE directly; net_Spawn reads them when it later comes online.
+    if (parent_id == ALife::_OBJECT_ID(-1) || !parent || !parent->m_bOnline)
+    {
+        CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                             true, xrr_requested_id);
+        bake(se);
+        return se;
+    }
+
+    // Online parent: build the spawn packet from a temp CSE with fields baked in,
+    // then Process_spawn — the online object reads them in net_Spawn.
+    NET_Packet packet;
+    packet.w_begin(M_SPAWN);
+    packet.w_stringZ(snap.section.c_str());
+
+    // Shared ID space: build the temp AT the requested id (Process_spawn then
+    // reserves it), never fresh-then-overwrite — that leaks one leased id per
+    // adopted item and bakes a mismatched id into the entity name via
+    // set_name_replace. registration=false, so the FreeID below is enough.
+    CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                          false, xrr_requested_id);
+    if (!tmp) return nullptr;
+    bake(tmp);
+    const u16 tmp_id = tmp->ID;
+    tmp->Spawn_Write(packet, FALSE);
+    alife->server().FreeID(tmp_id, 0);
+    F_entity_Destroy(tmp);
+
+    ClientID clientID;
+    clientID.set(0xffff);
+    u16 dummy;
+    packet.r_begin(dummy);
+    VERIFY(dummy == M_SPAWN);
+    return alife->server().Process_spawn(packet, clientID);
 }

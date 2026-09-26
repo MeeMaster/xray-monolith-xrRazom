@@ -38,6 +38,11 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 // both callers bake the entity's fields only after the mint returns.
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
+// CScriptGameObject::UnloadMagazine / ForceUnloadMagazine, after the host
+// unloaded a weapon. ITEM_STATE for the weapon, plus COUNT for every ammo item
+// in the box / corpse it sits in.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
+
 // ── Module seams ────────────────────────────────────────────────────────────
 
 // From xrr_on_object_net_spawn: an independent item came online (alife():create,
@@ -115,6 +120,13 @@ void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire);
 // The placement's `fixed` byte: every physics element of the live object is
 // Fix()-ed here. False without a live shell.
 bool xrr_item_is_fixed(u16 id);
+
+// ── Eager box loot (host-side) ──────────────────────────────────────────────
+// Queue a treasure box for loot generation when it comes online; drained on the
+// next tick (never spawn children inside net_Spawn). Generates via the idempotent
+// Lua xrr_ensure_box_loot so contents exist before any peer requests them.
+void xrr_mark_box_pending_loot(u16 box_id);
+void xrr_tick_pending_box_loot();
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────
 void xrr_item_facts_host_tick();

@@ -257,7 +257,7 @@ namespace
                     Level().MapManager().RemoveMapLocation(spot_ss, anchor_id);
                 }
                 const bool is_deployed = peer_owned_anchor(anchor_id);
-                // xrr_release_entity, not xrr_force_destroy_object: deployed
+                // xrr_release_entity, not xrr_destroy_client_object: deployed
                 // stash boxes spawn OFFLINE, and force_destroy no-ops without a
                 // live CObject — leaking the CSE, which onlines a ghost box later.
                 if (is_deployed)

@@ -137,6 +137,12 @@ enum XrrItemIntentOp : u8
     XRR_INTENT_CONTAINER_MUTATE = 13,
 };
 
+// The `kind` byte every container ITEM_INTENT op carries after the op byte.
+// 0/1 match XrrSnapKind Box/Corpse; GROUND is UNLOAD-only (the "container" id
+// is then the weapon's own). On CONTAINER_OPEN/SNAPSHOT 2 means Npc — the two
+// enums are deliberately separate.
+enum XrrIntentContKind : u8 { XRR_CONT_BOX = 0, XRR_CONT_CORPSE = 1, XRR_CONT_GROUND = 2, XRR_CONT_NONE = 0xFF };
+
 // Kind byte for MONEY_TRANSFER.
 enum XrrMoneyTransferKind : u8
 {

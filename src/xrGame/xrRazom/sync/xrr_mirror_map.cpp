@@ -7,8 +7,7 @@
 #include "xrServer_Objects_ALife.h"
 #include "Level.h"
 #include "xrServer.h"                    // xrr_id_is_free probe
-#include "xrr_entity_release.h"          // xrr_server_entity (occupant diagnosis)
-#include "xrr_container_sync.h"          // xrr_force_destroy_object (stale-CObject guard)
+#include "xrr_entity_release.h"          // xrr_server_entity (occupant diagnosis), xrr_destroy_client_object (stale-CObject guard)
 #include "../core/xrr_id_space.h"        // peer_pool_holds (occupant diagnosis)
 #include "../core/xrr_engine_bridge.h"  // xrr_is_peer_session
 #include "../../xrEngine/xr_object_list.h"
@@ -148,7 +147,7 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     // from the creator" size-mismatch fatal. Tearing it down here makes the id
     // free on the client half too, at the one place every adopt passes through.
     // No-ops on an absent or already-doomed object.
-    xrr_force_destroy_object(static_cast<u16>(host_id));
+    xrr_destroy_client_object(static_cast<u16>(host_id));
 
     return static_cast<u16>(host_id);
 }
