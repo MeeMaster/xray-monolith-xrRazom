@@ -250,7 +250,7 @@ function New-Bundle([string]$name, [string]$tier) {
 
     # Slim carries the Bundle='Slim' archives only; Full carries them all plus
     # MCM loose. Both come from the mod table, not from a list restated here.
-    $db0  = @($archives | Where-Object { $tier -eq 'Full' -or $_.Bundle -eq 'Slim' })
+    $db0  = @($archives | Where-Object { ($tier -eq 'Full' -and $_.Bundle -ne 'None') -or $_.Bundle -eq 'Slim' })
     $dirs = @($baseXrr.XrrGamedata)
     if ($tier -eq 'Full') {
         if (-not (Test-Path $mcm)) { throw "MCM not found: $mcm" }

@@ -155,7 +155,7 @@ function Get-XrrReleaseDb0 {
 
     # Only what the requested tier ships: packing a Full-only mod for a Slim-only
     # release is the same waste this cache exists to remove.
-    foreach ($row in ($XrrMods | Where-Object { $Tier -eq 'Full' -or $_.Bundle -eq 'Slim' })) {
+    foreach ($row in ($XrrMods | Where-Object { ($Tier -eq 'Full' -and $_.Bundle -ne 'None') -or $_.Bundle -eq 'Slim' })) {
         $mod = Get-XrrMod -Key $row.Key -Xrr $Xrr
         $out += [pscustomobject]@{
             Key    = $mod.Key

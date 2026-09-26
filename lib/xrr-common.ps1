@@ -23,7 +23,8 @@
 #   Dir     folder under "3rd party mods\"
 #   Db      db/mods archive name; the NN_ prefix is load order (LocatorAPI sorts
 #           alphabetically and last-registered wins)
-#   Bundle  Slim = in every release bundle, Full = only in Full-Bundle
+#   Bundle  Slim = in every release bundle, Full = only in Full-Bundle,
+#           None = never released; a test-environment mod that only -Mod deploys
 #   Fingerprint  $true when the mod ships mod_system_*.ltx, which reaches the
 #           merged pSettings the co-op config fingerprint hashes. Two bundles
 #           that disagree on such a mod cannot connect - that is why xrMPE is
@@ -34,6 +35,7 @@ $XrrMods = @(
     [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '' }
     [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization' }
     [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations' }
+    [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';                                     Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS' }
 )
 
 # The one MO2 entry an end user has to manage, and the pre-2026-07-19 entry that

@@ -1015,4 +1015,3 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_li
     Msg("[xrRazom] broadcast_container_snapshot: id=%u kind=%u peers=%u skipped_joining=%u",
         id, static_cast<u8>(kind), sent, skipped);
 }
-

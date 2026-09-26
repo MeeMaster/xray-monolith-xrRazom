@@ -85,3 +85,7 @@ xrRazom/tools/_*.png
 !3rd party mods/UA localization/gamedata/scripts/
 3rd party mods/UA localization/gamedata/scripts/*
 !3rd party mods/UA localization/gamedata/scripts/ui_options.script
+#
+# MAS (Modular Attachment System) — test-environment mod, keep only the README.
+3rd party mods/MAS/*
+!3rd party mods/MAS/README.md

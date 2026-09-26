@@ -1052,6 +1052,13 @@ public:
 	DEFINE_VECTOR(shared_str, SCOPES_VECTOR, SCOPES_VECTOR_IT);
 	SCOPES_VECTOR m_scopes;
 	u8 m_cur_scope;
+	// Copies m_cur_scope onto this weapon's own server entity, the way the
+	// addon bitfield reaches it through UPDATE: the client save blob is the
+	// index's only other home, and it is dropped on every offline switch.
+	void sync_cur_scope_to_server();
+	// Re-points the optic and drops the per-optic HUD model so the next hud
+	// attach rebuilds it for the new one; the caller re-inits addons.
+	void set_cur_scope(u8 index);
 
 	bool m_altAimPos;
 	u8 m_zoomtype;

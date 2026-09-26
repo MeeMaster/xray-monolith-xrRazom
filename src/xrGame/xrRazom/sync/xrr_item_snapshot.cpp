@@ -39,6 +39,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_u8(ammo_type);
     w.w_u8(remaining_uses);
     w.w_u8(addon_state);
+    w.w_u8(scope_index);
     w.w_u8(gl_grenades);
     const u8 upg_count = upgrades.size() < 255
         ? static_cast<u8>(upgrades.size())
@@ -64,6 +65,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
     ammo_type      = r.r_u8();
     remaining_uses = r.r_u8();
     addon_state    = r.r_u8();
+    scope_index    = r.r_u8();
     gl_grenades    = r.r_u8();
     const u8 upg_count = r.r_u8();
     if (!r.good()) return false;
@@ -120,7 +122,10 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
         s.remaining_uses = eat->GetRemainingUses();
 
     if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
+    {
         s.addon_state = wpn->GetAddonsState();
+        s.scope_index = wpn->m_cur_scope;
+    }
 
     const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
     s.upgrades.reserve(upgs.size());
@@ -214,9 +219,27 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
     // InitAddons() outside of Weapon::Load + actual addon changes.
     if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
     {
-        if (wpn->GetAddonsState() != addon_state)
+        // A wire byte never subscripts m_scopes: an index past the list (a
+        // scope pack this side does not have) keeps the local one. On a modular
+        // weapon 0 under a set scope bit is "unknown" (a pre-129 CSE, a v14
+        // sidecar entry) — the roll net_Spawn made stands; m_scopes[0] is the
+        // placeholder there, never an optic.
+        const bool scope_bit = (addon_state & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0;
+        const bool unknown   = wpn->m_modular_attachments && scope_bit && scope_index == 0;
+        const bool index_changed = !unknown
+                                && scope_index < wpn->m_scopes.size()
+                                && wpn->m_cur_scope != scope_index;
+        if (wpn->GetAddonsState() != addon_state || index_changed)
         {
+            // Index, then bits, then koeffs, then InitAddons — vanilla Attach's
+            // order: LoadScopeKoeffs is a no-op on a modular weapon until the
+            // scope bit is set, and InitAddons reads the optic by index.
+            if (index_changed)
+                wpn->set_cur_scope(scope_index);
             wpn->SetAddonsState(addon_state);
+            if (index_changed)
+                if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(wpn))
+                    mag->LoadScopeKoeffs();
             wpn->InitAddons();
         }
     }
@@ -270,6 +293,7 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
     it.ammo_type      = snap.ammo_type;        // loaded ammo index
     it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
     it.addon_state    = snap.addon_state;
+    it.scope_index    = snap.scope_index;
     it.remaining_uses = snap.remaining_uses;
     it.upgrades       = std::move(snap.upgrades);
     it.se_data_blob   = std::move(snap.se_data_blob);   // per-item Lua se_object data
@@ -293,6 +317,7 @@ void PeerInventoryItem::write_entry(XrrWriter& w) const
     w.w_u8(ammo_type);
     w.w_u8(gl_grenades);
     w.w_u8(addon_state);
+    w.w_u8(scope_index);
     w.w_u8(slot);
     w.w_u8(place);
     w.w_u8(remaining_uses);
@@ -313,6 +338,7 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     ammo_type      = rd.r_u8();
     gl_grenades    = rd.r_u8();
     addon_state    = rd.r_u8();
+    scope_index    = rd.r_u8();
     slot           = rd.r_u8();
     place          = rd.r_u8();
     remaining_uses = rd.r_u8();
@@ -371,6 +397,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
             wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
             wpn->ammo_type = snap.ammo_type;
             wpn->m_addon_flags.assign(snap.addon_state);
+            wpn->m_cur_scope = snap.scope_index;
             // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
             // m_magazine2, which the capture reads. The deferred apply_to sets it.
         }

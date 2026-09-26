@@ -661,6 +661,35 @@ bool xrr_route_weapon_unload(CGameObject* wpn)
     return true;
 }
 
+bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section)
+{
+    if (!wpn || !addon_section) return false;
+    CObject* parent = wpn->H_Parent();
+    if (!parent || xrr_container_kind(parent) == XRR_CONT_NONE) return false;
+    const u16 id = u16(wpn->ID());
+    if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
+
+    // The same tests CanDetach makes, so a refused detach is refused here, not
+    // sent. Is*Attached also says yes to a permanent addon; the status check does not.
+    const auto attachable = [](ALife::EWeaponAddonStatus s) { return s == ALife::eAddonAttachable; };
+    u8 typ = 0xFF;
+    if (attachable(wpn->get_SilencerStatus()) && wpn->IsSilencerAttached()
+        && !xr_strcmp(wpn->GetSilencerName().c_str(), addon_section))
+        typ = 1;
+    else if (attachable(wpn->get_GrenadeLauncherStatus()) && wpn->IsGrenadeLauncherAttached()
+        && !xr_strcmp(wpn->GetGrenadeLauncherName().c_str(), addon_section))
+        typ = 2;
+    else if (attachable(wpn->get_ScopeStatus()) && wpn->IsScopeAttached()
+        && !xr_strcmp(wpn->GetScopeName().c_str(), addon_section))
+        typ = 0;
+    if (typ == 0xFF) return false;   // not this weapon's addon: let CanDetach say no
+
+    xrr_send_container_detach_addon(u16(parent->ID()), id, typ);
+    Msg("[xrRazom][route] DETACH_ADDON intent: weapon=%u addon=%s (script thunk)",
+        id, addon_section);
+    return true;
+}
+
 void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
                                const XrrItemSnapshot& snap)
 {

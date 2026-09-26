@@ -67,6 +67,7 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
         wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
         wpn->ammo_type = snap.ammo_type;
         wpn->m_addon_flags.assign(snap.addon_state);
+        wpn->m_cur_scope = snap.scope_index;
     }
     snap.apply_se_data_to_cse(se->ID);
     if (itm)
@@ -1009,6 +1010,7 @@ namespace
         snap.ammo_type      = it.ammo_type;
         snap.remaining_uses = it.remaining_uses;
         snap.addon_state    = it.addon_state;
+        snap.scope_index    = it.scope_index;
         snap.gl_grenades    = it.gl_grenades;
         snap.upgrades.reserve(it.upgrades.size());
         for (const auto& upg : it.upgrades)
@@ -1794,7 +1796,11 @@ void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
     if (field_mask & INV_F_AMMO_ELAPSED)   snap.ammo_elapsed   = diff.ammo_elapsed;
     if (field_mask & INV_F_AMMO_TYPE)      snap.ammo_type      = diff.ammo_type;
     if (field_mask & INV_F_GL_GRENADES)    snap.gl_grenades    = diff.gl_grenades;
-    if (field_mask & INV_F_ADDON_STATE)    snap.addon_state    = diff.addon_state;
+    if (field_mask & INV_F_ADDON_STATE)
+    {
+        snap.addon_state = diff.addon_state;
+        snap.scope_index = diff.scope_index;
+    }
     if (field_mask & INV_F_REMAINING_USES) snap.remaining_uses = diff.remaining_uses;
     if (field_mask & INV_F_UPGRADES)
     {
@@ -1811,7 +1817,11 @@ bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out)
     if (field_mask & INV_F_CONDITION)      out.condition      = rd.r_f32();
     if (field_mask & INV_F_COUNT)          out.count          = rd.r_u16();
     if (field_mask & INV_F_AMMO_ELAPSED)   out.ammo_elapsed   = rd.r_u16();
-    if (field_mask & INV_F_ADDON_STATE)    out.addon_state    = rd.r_u8();
+    if (field_mask & INV_F_ADDON_STATE)
+    {
+        out.addon_state = rd.r_u8();
+        out.scope_index = rd.r_u8();
+    }
     if (field_mask & INV_F_SLOT)           out.slot           = rd.r_u8();
     if (field_mask & INV_F_PLACE)          out.place          = rd.r_u8();
     if (field_mask & INV_F_REMAINING_USES) out.remaining_uses = rd.r_u8();
@@ -1850,7 +1860,11 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
     if (field_mask & INV_F_CONDITION)      w.w_f32(src.condition);
     if (field_mask & INV_F_COUNT)          w.w_u16(static_cast<u16>(src.ammo_count));
     if (field_mask & INV_F_AMMO_ELAPSED)   w.w_u16(static_cast<u16>(src.ammo_elapsed));
-    if (field_mask & INV_F_ADDON_STATE)    w.w_u8(src.addon_state);
+    if (field_mask & INV_F_ADDON_STATE)
+    {
+        w.w_u8(src.addon_state);
+        w.w_u8(src.scope_index);
+    }
     // SLOT / PLACE are never written by ITEM_STATE, but the reader still knows
     // them because ITEM_INTENT sends them.
     if (field_mask & INV_F_REMAINING_USES) w.w_u8(src.remaining_uses);
@@ -1889,7 +1903,8 @@ u16 xrr_inv_fields_diff(const XrrItemSnapshot& before, const XrrItemSnapshot& af
     if (before.condition      != after.condition)      mask |= INV_F_CONDITION;
     if (before.ammo_count     != after.ammo_count)     mask |= INV_F_COUNT;
     if (before.ammo_elapsed   != after.ammo_elapsed)   mask |= INV_F_AMMO_ELAPSED;
-    if (before.addon_state    != after.addon_state)    mask |= INV_F_ADDON_STATE;
+    if (before.addon_state    != after.addon_state
+        || before.scope_index != after.scope_index)    mask |= INV_F_ADDON_STATE;
     if (before.remaining_uses != after.remaining_uses) mask |= INV_F_REMAINING_USES;
     if (before.upgrades       != after.upgrades)       mask |= INV_F_UPGRADES;
     if (before.ammo_type      != after.ammo_type)      mask |= INV_F_AMMO_TYPE;

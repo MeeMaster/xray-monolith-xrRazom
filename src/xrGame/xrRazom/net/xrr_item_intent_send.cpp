@@ -142,6 +142,12 @@ static void send_inv_item_mutate_addon_state(XrrNetManager* mgr, u32 peer_item_i
     XrrWriter w;
     if (!xrr_begin_inv_mutate(mgr, w, peer_item_id, INV_F_ADDON_STATE)) return;
     w.w_u8(addon_state);
+    // The bitfield says "a scope"; the index says which one. Read off the live
+    // weapon here rather than threaded through every engine seam that reports
+    // the bitfield.
+    CObject* o = Level().Objects.net_Find(static_cast<u16>(peer_item_id));
+    CWeapon* wpn = smart_cast<CWeapon*>(o);
+    w.w_u8(wpn ? wpn->m_cur_scope : u8(0));
     mgr->send_to_host_reliable(XrrMsgType::ITEM_INTENT, w.buf);
 }
 
