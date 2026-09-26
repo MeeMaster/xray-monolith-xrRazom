@@ -1640,13 +1640,19 @@ bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section
 
     // The DETACH_ADDON verb names the addon by kind, the way the Lua wrap does.
     // Only an addon that is actually on the weapon: the same tests CanDetach
-    // makes, so a refused detach is refused here too instead of sent.
+    // makes, so a refused detach is refused here too instead of sent. The
+    // Is*Attached predicates also say yes to a permanent addon; CanDetach
+    // does not, hence the status check beside each.
+    const auto attachable = [](ALife::EWeaponAddonStatus s) { return s == ALife::eAddonAttachable; };
     u8 typ = 0xFF;
-    if (wpn->IsSilencerAttached() && wpn->GetSilencerName() == addon_section)
+    if (attachable(wpn->get_SilencerStatus()) && wpn->IsSilencerAttached()
+        && !xr_strcmp(wpn->GetSilencerName().c_str(), addon_section))
         typ = 1;
-    else if (wpn->IsGrenadeLauncherAttached() && wpn->GetGrenadeLauncherName() == addon_section)
+    else if (attachable(wpn->get_GrenadeLauncherStatus()) && wpn->IsGrenadeLauncherAttached()
+        && !xr_strcmp(wpn->GetGrenadeLauncherName().c_str(), addon_section))
         typ = 2;
-    else if (wpn->IsScopeAttached() && !xr_strcmp(wpn->GetScopeName().c_str(), addon_section))
+    else if (attachable(wpn->get_ScopeStatus()) && wpn->IsScopeAttached()
+        && !xr_strcmp(wpn->GetScopeName().c_str(), addon_section))
         typ = 0;
     if (typ == 0xFF) return false;   // not this weapon's addon: let CanDetach say no
 
