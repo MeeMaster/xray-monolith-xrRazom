@@ -4,7 +4,6 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"            // InvFieldMask codec: SE blob field
 #include "xrr_container_sync.h"          // xrr_defer_item_props
-#include "xrr_container_intent.h"        // xrr_suppress_if_container
 #include "../core/xrr_buf.h"             // InvFieldMask codec: XrrReader / XrrWriter
 #include "xrr_entity_release.h"          // xrr_release_entity (online-safe GE_DESTROY)
 #include "xrr_item_facts.h"               // xrr_log_budget

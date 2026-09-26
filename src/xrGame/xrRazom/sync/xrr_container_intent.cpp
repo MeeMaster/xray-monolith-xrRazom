@@ -88,10 +88,10 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     if (!from_obj || !to_obj)
         return;
 
-    const u8 from_kind = static_cast<u8>(xrr_container_kind(from_obj));
-    const u8 to_kind   = static_cast<u8>(xrr_container_kind(to_obj));
+    const XrrIntentContKind from_kind = xrr_container_kind(from_obj);
+    const XrrIntentContKind to_kind   = xrr_container_kind(to_obj);
 
-    u8  kind          = XRR_CONT_NONE;
+    XrrIntentContKind kind = XRR_CONT_NONE;
     u32 container_id  = 0;
     u8  action        = 0;   // 0 = TAKE, 1 = PUT
 
@@ -102,8 +102,6 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 
     if (kind == XRR_CONT_NONE)
         return;
-
-    const u32 host_id = container_id;   // every container class wears the host's id
 
     CObject* item_obj = Level().Objects.net_Find(item_id);
     if (!item_obj) return;
@@ -117,7 +115,7 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
     XrrWriter w;
     w.w_u8(XRR_INTENT_PUT);
     w.w_u8(kind);
-    w.w_u32(host_id);
+    w.w_u32(container_id);   // every container class wears the host's id
     XrrItemSnapshot::from_item(itm).write(w);
 
     mgr->send_up_or_fanout(XrrMsgType::ITEM_INTENT, w.buf);
@@ -130,13 +128,13 @@ void xrr_notify_container_move(u16 from_id, u16 to_id, u16 item_id)
 // one message per container.
 struct PendingTakeBatch
 {
-    u8  kind;
+    XrrIntentContKind kind;
     u32 cont_host_id;
     xr_vector<std::pair<u16, xr_string>> items;
 };
 static xr_vector<PendingTakeBatch> s_pending_take_batches;
 
-static void queue_container_take(u8 kind, u32 cont_host_id, u16 item_id, pcstr section)
+static void queue_container_take(XrrIntentContKind kind, u32 cont_host_id, u16 item_id, pcstr section)
 {
     for (auto& b : s_pending_take_batches)
         if (b.kind == kind && b.cont_host_id == cont_host_id)
@@ -196,7 +194,7 @@ bool xrr_route_transfer_item(u16 from_id, u16 to_id, u16 item_id)
     CInventoryItem* itm = item_obj ? smart_cast<CInventoryItem*>(item_obj) : nullptr;
     if (!from_obj || !itm) return false;
 
-    const u8 kind = static_cast<u8>(xrr_container_kind(from_obj));
+    const XrrIntentContKind kind = xrr_container_kind(from_obj);
     CEntityAlive*    ea = smart_cast<CEntityAlive*>(from_obj);
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(from_obj);
     const bool live_npc = (kind == XRR_CONT_NONE) && ea && io && ea->g_Alive();
@@ -307,7 +305,7 @@ u16 xrr_held_item_by_id(u16 cont_id, u16 item_id, const char* section,
     return item_id;
 }
 
-void xrr_apply_container_take(u8 kind, u16 local_cont_id,
+void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
                               const xr_vector<std::pair<u16, xr_string>>& items,
                               u16 taker_avatar_id, u32 sender_conn)
 {
@@ -369,7 +367,7 @@ void xrr_apply_container_take(u8 kind, u16 local_cont_id,
     xrr_schedule_container_refresh(local_cont_id);
 }
 
-void xrr_apply_container_put(u8 kind, u16 local_cont_id,
+void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
                              const XrrItemSnapshot& snap,
                              u16 taker_avatar_id, u32 sender_conn)
 {
@@ -461,7 +459,7 @@ void xrr_send_container_detach_addon(u16 cont_local_id, u16 wpn_local_id, u8 typ
         return;
 
     CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
-    const u8 kind = cont_obj ? static_cast<u8>(xrr_container_kind(cont_obj)) : u8(XRR_CONT_NONE);
+    const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
         Msg("[xrRazom] container_detach: id=%u is not a container", cont_local_id);
@@ -498,7 +496,7 @@ void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask)
         return;
 
     CObject* cont_obj = Level().Objects.net_Find(cont_id);
-    const u8 kind = cont_obj ? static_cast<u8>(xrr_container_kind(cont_obj)) : u8(XRR_CONT_NONE);
+    const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
         Msg("[xrRazom] container_mutate: id=%u is not a container", cont_id);
@@ -523,7 +521,7 @@ void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask)
 }
 
 void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
-                                     u8 kind, u16 cont_id,
+                                     XrrIntentContKind kind, u16 cont_id,
                                      u8 typ, const XrrItemSnapshot& snap)
 {
     CObject* cont_obj = Level().Objects.net_Find(cont_id);
@@ -568,7 +566,7 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     xrr_broadcast_item_state(wpn_id, INV_F_ADDON_STATE | INV_F_CONDITION);
 
     // Covers the swap's destroy on a corpse, which emits no ITEM_REMOVE.
-    if (kind != 0)
+    if (kind != XRR_CONT_BOX)
         xrr_schedule_corpse_broadcast(cont_id);
 
     // The host's own open panel never saw this mutation.
@@ -584,7 +582,7 @@ void xrr_send_container_unload(u16 cont_local_id, u16 wpn_local_id)
         return;
 
     CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
-    const u8 kind = cont_obj ? static_cast<u8>(xrr_container_kind(cont_obj)) : u8(XRR_CONT_NONE);
+    const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
         Msg("[xrRazom] container_unload: id=%u is not a container", cont_local_id);
@@ -690,8 +688,8 @@ bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section
     return true;
 }
 
-void xrr_host_container_unload(HSteamNetConnection sender, u8 kind, u16 cont_id,
-                               const XrrItemSnapshot& snap)
+void xrr_host_container_unload(HSteamNetConnection sender, XrrIntentContKind kind,
+                               u16 cont_id, const XrrItemSnapshot& snap)
 {
     if (kind == XRR_CONT_GROUND)
     {
@@ -759,7 +757,7 @@ void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
         return;
 
     CObject* cont_obj = Level().Objects.net_Find(cont_local_id);
-    const u8 kind = cont_obj ? static_cast<u8>(xrr_container_kind(cont_obj)) : u8(XRR_CONT_NONE);
+    const XrrIntentContKind kind = cont_obj ? xrr_container_kind(cont_obj) : XRR_CONT_NONE;
     if (kind == XRR_CONT_NONE)
     {
         Msg("[xrRazom] container_disassemble: id=%u is not a container", cont_local_id);
@@ -789,7 +787,7 @@ void xrr_send_container_disassemble(u16 cont_local_id, u16 item_local_id,
 }
 
 void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
-                                    u8 kind, u16 cont_id, u16 item_id,
+                                    XrrIntentContKind kind, u16 cont_id, u16 item_id,
                                     pcstr section, pcstr tool_section,
                                     u16 avatar_id)
 {

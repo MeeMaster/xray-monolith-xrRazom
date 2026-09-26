@@ -125,7 +125,7 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
 // CONTAINER_MUTATE.
 void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender)
 {
-    const u8  kind    = rd.r_u8();
+    const auto kind   = static_cast<XrrIntentContKind>(rd.r_u8());
     const u32 cont_id = rd.r_u32();
 
     // DETACH_ADDON: peer → host request, never relayed. The host runs the

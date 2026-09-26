@@ -38,11 +38,6 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 // both callers bake the entity's fields only after the mint returns.
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
-// CScriptGameObject::UnloadMagazine / ForceUnloadMagazine, after the host
-// unloaded a weapon. ITEM_STATE for the weapon, plus COUNT for every ammo item
-// in the box / corpse it sits in.
-void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
-
 // ── Module seams ────────────────────────────────────────────────────────────
 
 // From xrr_on_object_net_spawn: an independent item came online (alife():create,
