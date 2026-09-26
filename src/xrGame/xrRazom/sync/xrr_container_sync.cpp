@@ -1630,6 +1630,32 @@ bool xrr_route_weapon_unload(CGameObject* wpn)
     return true;
 }
 
+bool xrr_route_container_addon_detach(CWeaponMagazined* wpn, pcstr addon_section)
+{
+    if (!wpn || !addon_section) return false;
+    CObject* parent = wpn->H_Parent();
+    if (!parent || classify_container(parent) == 0xFF) return false;
+    const u16 id = u16(wpn->ID());
+    if (!xrr_is_host_owned_entity(id)) return false;   // host, solo, own inventory
+
+    // The DETACH_ADDON verb names the addon by kind, the way the Lua wrap does.
+    // Only an addon that is actually on the weapon: the same tests CanDetach
+    // makes, so a refused detach is refused here too instead of sent.
+    u8 typ = 0xFF;
+    if (wpn->IsSilencerAttached() && wpn->GetSilencerName() == addon_section)
+        typ = 1;
+    else if (wpn->IsGrenadeLauncherAttached() && wpn->GetGrenadeLauncherName() == addon_section)
+        typ = 2;
+    else if (wpn->IsScopeAttached() && !xr_strcmp(wpn->GetScopeName().c_str(), addon_section))
+        typ = 0;
+    if (typ == 0xFF) return false;   // not this weapon's addon: let CanDetach say no
+
+    xrr_send_container_detach_addon(u16(parent->ID()), id, typ);
+    Msg("[xrRazom][route] DETACH_ADDON intent: weapon=%u addon=%s (script thunk)",
+        id, addon_section);
+    return true;
+}
+
 // Engine-bridge hook, defined further down with the other container hooks.
 void xrr_on_weapon_magazine_unloaded(CGameObject* wpn);
 
