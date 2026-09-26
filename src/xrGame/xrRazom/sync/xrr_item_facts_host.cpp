@@ -6,7 +6,9 @@
 #include "xrr_trade_sync.h"       // xrr_host_restock_pending
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"   // xrr_lua_call_bool (eager box loot)
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"     // XRR_CONT_NONE, INV_F_*
 #include "Level.h"
 #include "GameObject.h"
 #include "Missile.h"              // the non-alife fake missile a thrown bolt flies as
@@ -14,6 +16,7 @@
 #include "../../xrphysics/PhysicsShell.h"   // item_is_fixed: per-element isFixed()
 #include "../../xrphysics/IPhysicsShellHolder.h"   // the frozen shell's owner
 #include "ai_space.h"
+#include "script_engine.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
@@ -754,6 +757,68 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     return true;
 }
 
+// Rounds spilled into a box/corpse either become a new ammo box (the creation
+// seam states it) or MERGE into an existing one, which fires no engine event at
+// all — hence COUNT over every ammo item there.
+void xrr_on_weapon_magazine_unloaded(CGameObject* wpn)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || !wpn) return;
+
+    CObject* parent = wpn->H_Parent();
+    if (!parent)
+    {
+        // On the ground nothing spills; the count alone keeps every copy in step.
+        if (xrr_item_rides_world_channel(xrr_server_entity(static_cast<u16>(wpn->ID()))))
+            xrr_broadcast_item_state(static_cast<u16>(wpn->ID()),
+                                     INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+        return;
+    }
+    const u8 kind = static_cast<u8>(xrr_container_kind(parent));
+    if (kind == XRR_CONT_NONE) return;   // actor / live NPC / not a container
+    const u16 cont_id = static_cast<u16>(parent->ID());
+
+    xrr_broadcast_item_state(static_cast<u16>(wpn->ID()),
+                             INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* cse = alife ? alife->objects().object(cont_id, true) : nullptr;
+    if (!cse) return;
+    for (u16 child_id : cse->children)
+    {
+        CSE_Abstract* c = alife->objects().object(child_id, true);
+        if (c && smart_cast<CSE_ALifeItemAmmo*>(c))
+            xrr_broadcast_item_state(child_id, INV_F_COUNT);
+    }
+}
+
+// ── Eager box loot (host-side) ──────────────────────────────────────────────
+// Drained on the tick because spawning children while the box is mid-net_Spawn is unsafe.
+static constexpr u32 EAGER_BOX_LOOT_PER_TICK = 6;
+
+static xr_set<u16> s_pending_box_loot;   // boxes queued for eager loot gen
+
+void xrr_mark_box_pending_loot(u16 box_id)
+{
+    s_pending_box_loot.insert(box_id);
+}
+
+void xrr_tick_pending_box_loot()
+{
+    if (s_pending_box_loot.empty()) return;
+    if (!g_pGameLevel) return;
+
+    u32  done = 0;
+    auto it   = s_pending_box_loot.begin();
+    while (it != s_pending_box_loot.end() && done < EAGER_BOX_LOOT_PER_TICK)
+    {
+        // spawns if a content treasure; idempotent (no-op) otherwise
+        xrr_lua_call_bool(ai().script_engine().lua(), "xrr_ensure_box_loot", *it);
+        it = s_pending_box_loot.erase(it);
+        ++done;
+    }
+}
+
 void xrr_item_facts_host_tick()
 {
     xrr_drain_deferred(s_pending_creations, "ItemSpawn(creation)", apply_pending_creation);
@@ -776,6 +841,7 @@ void xrr_item_facts_host_clear(const char* reason)
     s_pending_creations.clear();
     s_pending_rejects.clear();
     s_planted_explosives.clear();
+    s_pending_box_loot.clear();
     s_taken_parented_lines = 0;
     reset_creation_diag(reason);
 }

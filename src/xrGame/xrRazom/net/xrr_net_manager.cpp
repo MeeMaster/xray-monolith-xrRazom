@@ -21,6 +21,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_container_sync.h"
+#include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_possession.h"   // gear reservations + death settlement
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_item_facts.h"
@@ -856,8 +857,9 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_player_quickslots_poll(this);
     xrr_peer_progress_poll(this);
     xrr_tick_gravi_waves();
+    xrr_tick_container_suppression();
     xrr_tick_container_refresh();
-    xrr_tick_intent_takes();       // flush the frame-coalesced TAKE batches
+    xrr_tick_intent_takes();      // flush the frame-coalesced TAKE batches
     xrr_tick_deferred_box_send();
     xrr_tick_pending_box_loot();
     xrr_tick_deferred_corpse_broadcast();

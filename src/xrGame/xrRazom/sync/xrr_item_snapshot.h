@@ -6,6 +6,8 @@
 struct XrrWriter;
 struct XrrReader;
 class CInventoryItem;
+class CSE_Abstract;
+class CALifeSimulator;
 
 // Serializable snapshot of a single inventory item — wire format used by
 // CONTAINER_SNAPSHOT (all kinds) and the ITEM_INTENT ops that carry an item
@@ -103,3 +105,12 @@ struct XrrItemSnapshot
 PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
                                               XrrItemSnapshot snap,
                                               u8 slot, u8 place);
+
+// Spawn an item with the snapshot's state baked in, so it comes online fully
+// formed; callers still queue xrr_defer_item_props. xrr_requested_id must be
+// free — a taken id asserts in the generator.
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id,
+                                           u16 xrr_requested_id = u16(-1));

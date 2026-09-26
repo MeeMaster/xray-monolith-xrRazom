@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_entity_release.h"
-#include "xrr_container_sync.h"   // xrr_force_destroy_object (no-CSE orphan fallback)
 #include "xrr_mirror_map.h"       // xrr_diag_note_released_id (XRR_DIAG tap)
 #include "xrr_world_seed.h"       // xrr_is_static_world_seed_se (host-owned test)
 #include "../core/xrr_engine_bridge.h"  // xrr_on_alife_actor_item_release
@@ -12,6 +11,11 @@
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"   // Level().Objects.net_Find (was_online probe)
 #include "xrServer.h"
+#include "xrMessages.h"
+#include "GameObject.h"
+#include "InventoryOwner.h"
+#include "Inventory.h"
+#include "Inventory_item.h"
 
 CSE_Abstract* xrr_server_entity(u16 id)
 {
@@ -237,5 +241,62 @@ void xrr_release_entity(u16 id)
         return;
     }
     // Orphan: a client CObject with no server entity (e.g. id already freed).
-    xrr_force_destroy_object(id);
+    xrr_destroy_client_object(id);
+}
+
+void xrr_destroy_client_object(u16 id)
+{
+    if (!g_pGameLevel) return;
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj) return;
+
+    // GE_DESTROY is already queued; a second teardown of the half-freed object
+    // crashes when the stale events are processed.
+    if (obj->getDestroy()) return;
+
+    CSE_Abstract* se = (ai().get_alife())
+        ? ai().alife().objects().object(id, true)
+        : nullptr;
+
+    if (se)
+    {
+        CObject* parent = obj->H_Parent();
+        if (parent)
+        {
+            NET_Packet R;
+            R.w_begin(M_EVENT);
+            R.w_u32(Level().timeServer());
+            R.w_u16(GE_OWNERSHIP_REJECT);
+            R.w_u16(parent->ID());
+            R.w_u16(id);
+            Level().Send(R, net_flags(TRUE, TRUE));
+        }
+        NET_Packet P;
+        P.w_begin(M_EVENT);
+        P.w_u32(Level().timeServer());
+        P.w_u16(GE_DESTROY);
+        P.w_u16(id);
+        Level().Send(P, net_flags(TRUE, TRUE));
+        return;
+    }
+
+    // Orphan: GE_DESTROY needs a server entity, so tear the object down locally.
+    Msg("[xrRazom] force_destroy_object: orphan path id=%u", id);
+
+    if (obj->H_Parent())
+    {
+        // Out of the parent's inventory first, or it keeps a dangling pointer.
+        // just_before_destroy skips gameplay fx, dont_create_shell skips physics.
+        CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj->H_Parent());
+        CInventoryItem*  ii = smart_cast<CInventoryItem*>(obj);
+        CGameObject*     go = smart_cast<CGameObject*>(obj);
+        if (io && ii && go && ii->m_pInventory)
+            io->inventory().DropItem(go, true, true);
+
+        obj->H_SetParent(NULL, true);
+    }
+
+    obj->setVisible(FALSE);
+    obj->setEnabled(FALSE);
+    obj->setDestroy(TRUE);
 }

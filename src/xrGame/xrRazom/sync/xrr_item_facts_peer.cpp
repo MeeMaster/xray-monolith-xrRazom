@@ -1,7 +1,8 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_item_facts_peer.h"
-#include "xrr_container_sync.h"   // xrr_defer_item_props, xrr_spawn_item_with_snapshot, refresh
+#include "xrr_container_sync.h"   // xrr_defer_item_props, refresh
+#include "xrr_item_snapshot.h"    // xrr_spawn_item_with_snapshot
 #include "xrr_entity_release.h"   // xrr_server_entity, xrr_release_entity
 #include "xrr_mirror_map.h"       // xrr_adopt_host_id
 #include "xrr_possession.h"       // the move verb, the InvFieldMask codec, the intent guard
