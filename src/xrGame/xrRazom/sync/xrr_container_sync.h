@@ -13,7 +13,7 @@ struct lua_State;
 // after a few frames (gives the engine time to process spawn/destroy events).
 // delay_ms overrides the 400 ms default when the content change itself is
 // deferred — the disassembly parts spawn on vanilla's 0–3 s timer, so their
-// refresh must land after it (single pending slot: the latest schedule wins).
+// refresh must land after it (one slot per id: the latest schedule wins).
 void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms = 400);
 
 // Called every frame from XrrNetManager::update.

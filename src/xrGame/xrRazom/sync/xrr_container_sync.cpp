@@ -31,28 +31,38 @@
 // Spawned/released items go through the server pipeline asynchronously — wait
 // for the alife_release/create events to drain before refreshing the UI. The
 // default delay lives on the declaration; callers with slower content pass more.
+// One entry per id: a fact about another holder inside the delay (the host
+// re-equipping after a put) must not steal the open panel's refresh.
 
-static u16 s_pending_refresh    = u16(-1);
-static u32 s_pending_deadline   = 0;
+struct PendingRefresh { u16 id; u32 deadline; };
+static xr_vector<PendingRefresh> s_pending_refresh;
 
 void xrr_schedule_container_refresh(u16 box_id, u32 delay_ms)
 {
-    s_pending_refresh  = box_id;
-    s_pending_deadline = Device.dwTimeGlobal + delay_ms;
+    const u32 deadline = Device.dwTimeGlobal + delay_ms;
+    for (PendingRefresh& p : s_pending_refresh)
+        if (p.id == box_id) { p.deadline = deadline; return; }
+    s_pending_refresh.push_back({box_id, deadline});
 }
 
 void xrr_tick_container_refresh()
 {
-    if (s_pending_refresh == u16(-1)) return;
-    if (Device.dwTimeGlobal < s_pending_deadline) return;
+    if (s_pending_refresh.empty()) return;
+    const u32 now = Device.dwTimeGlobal;
 
-    u16 box_id = s_pending_refresh;
-    s_pending_refresh = u16(-1);
-
-    if (!g_pGameLevel) return;
+    // Collect first: the Lua refresh may schedule again through a fact apply.
+    xr_vector<u16> due;
+    for (auto it = s_pending_refresh.begin(); it != s_pending_refresh.end(); )
+    {
+        if (now < it->deadline) { ++it; continue; }
+        due.push_back(it->id);
+        it = s_pending_refresh.erase(it);
+    }
+    if (due.empty() || !g_pGameLevel) return;
 
     luabind::functor<void> fn;
-    if (ai().script_engine().functor("xrr_net_client.on_container_ui_refresh", fn))
+    if (!ai().script_engine().functor("xrr_net_client.on_container_ui_refresh", fn)) return;
+    for (u16 box_id : due)
         fn(box_id);
 }
 
@@ -841,7 +851,7 @@ bool xrr_is_container_synced(u16 box_id)
     s_synced_containers.erase(it);
     return false;
 }
-void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_deferred_npc_snapshots.clear(); s_snapshot_chunks.clear(); }
+void xrr_clear_synced_containers()            { s_synced_containers.clear(); s_deferred_box_sends.clear(); s_deferred_corpse_broadcasts.clear(); s_deferred_npc_snapshots.clear(); s_snapshot_chunks.clear(); s_pending_refresh.clear(); }
 
 // ── Outbound sends ──────────────────────────────────────────────────────────
 
