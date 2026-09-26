@@ -925,7 +925,7 @@ void CInventory::UpdateDropItem(PIItem pIItem)
 		pIItem->DenyTrade();
 
 		// xrRazom: a DropManual item normally still has its owner as H_Parent.
-		// xrRazom's orphan destroy (xrr_force_destroy_object, an item with no
+		// xrRazom's orphan destroy (xrr_destroy_client_object, an item with no
 		// server entity) NULLs the parent before setDestroy; if such an item is
 		// still referenced from a slot when UpdateDropTasks runs, H_Parent() is
 		// NULL and the original code derefs it. Skip the now-meaningless

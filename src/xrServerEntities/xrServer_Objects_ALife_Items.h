@@ -182,6 +182,10 @@ SERVER_ENTITY_DECLARE_BEGIN(CSE_ALifeItemWeapon, CSE_ALifeItem)
 	LPCSTR m_caAmmoSections;
 	u32 m_dwAmmoAvailable;
 	Flags8 m_addon_flags;
+	// Index into the client's scope list (CWeapon::m_cur_scope) — which optic the
+	// scope bit means. Written by the client seams (attach / detach / net_Spawn),
+	// persisted in STATE; 0 = none / unknown, and net_Spawn rolls one then.
+	u8 m_cur_scope;
 	u8 m_bZoom;
 	u32 m_ef_main_weapon_type;
 	u32 m_ef_weapon_type;

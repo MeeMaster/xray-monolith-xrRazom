@@ -28,19 +28,7 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 **Never run `build.ps1` or MSBuild unprompted — the user triggers builds. Run one only when the user explicitly asks for a build.**
 
-```powershell
-# Default: build DX11-AVX, stage, deploy to every target marked Default
-.\build.ps1
-
-# Script-only change (no C++ touched):
-.\build.ps1 -SkipBuild
-
-# Other configs / named targets / third-party mods:
-.\build.ps1 -Config DX11
-.\build.ps1 -All                # all DX8..DX11-AVX
-.\build.ps1 -To peer2,remote    # named targets, Default or not
-.\build.ps1 -Mod fdda,ua,xrmpe -MCM
-```
+`.\build.ps1` builds DX11-AVX, stages and deploys to every Default target; `-SkipBuild` for a script-only change. The other switches (`-Config`, `-All`, `-To`, `-Mod`, `-MCM`) are documented in the script header.
 
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
 Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.  
@@ -69,8 +57,8 @@ receive what a run names them in**, so before trusting a multi-peer log compare
 
 ## Logs
 
-**Sandboxie was removed 2026-07-21.** There is no `C:\Sandbox\...` path any more;
-every install writes its log in place, at `<install root>\appdata\logs\xray_<windows user>.log`.
+Every install writes its log in place, at `<install root>\appdata\logs\xray_<windows user>.log`
+(no sandbox redirect exists).
 Resolve the roots from `build.local.ps1` — never from memory: vanilla installs =
 the `Root` of the matching `$XrrDeployTargets` row; GAMMA host = the
 environment's `Game` in `$XrrGammaEnvs`; GAMMA peer = `$XrrGammaPeerRoot`. A log
@@ -231,7 +219,7 @@ There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other a
 
 - `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only).
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
-- The GNS poll thread calls `enqueue()` on the inbound queue. `dispatch_pending()` drains it on the main game tick (`XrrNetManager::update`).
+- `pull_inbound_messages()` reads the GNS sockets and calls `enqueue()` on the inbound queue from the main thread (`XrrNetManager::update` / `pump_join_flow`); `dispatch_pending()` drains it on the same tick. The GNS poll thread only runs callbacks; it never enqueues.
 - Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
 - Peer avatars: host spawns a `CXrrPeerAvatar` per peer — `CActorMP` → `CActor`, section `[xrr_avatar]`, clsid `XRRAVATR`. Actor-derived, **not** a stalker: it rides the engine's own remote-player machinery, and the spawn force-strips `M_SPAWN_OBJECT_ASPLAYER` so it is an actor-shaped entity that is never THE player. Its script clsid is distinct from `clsid.actor`, so vanilla `IsStalker` / `character_community` don't recognise it — `xrr_patch_common` handles that per site. Peer sees a local copy. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
 - Mirror NPCs: peer spawns local `CAI_Stalker` clones of host's online entities. `MirrorRegistry` tracks them. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
@@ -240,13 +228,7 @@ There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other a
 
 ## Configs & assets
 
-```
-xrRazom/gamedata/
-  configs/mod_system_xrr_attachments.ltx  ← weapon attachment overrides
-  configs/mod_system_xrr_proxy.ltx        ← peer avatar profile [xrr_avatar] + squad beacon
-  configs/text/eng|rus/ui_xrrazom.xml     ← UI strings
-  meshes/actors/modded_stalker_animations/ ← OMF animation assets for peer proxy
-```
+xrRazom's own configs, UI strings and the peer-proxy OMF animations live under `xrRazom/gamedata/` (`ls` it). The peer avatar profile is `configs/mod_system_xrr_proxy.ltx`.
 
 An unpacked copy of the vanilla configs + scripts exists locally for reference — the path is in the `unpacked-anomaly-configs` memory (**base game only**, none of the overlays below).
 

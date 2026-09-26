@@ -2,13 +2,11 @@
 description: Extract the game-session lifecycle (load → new game → intro → level transition → disconnect) from the Anomaly log with line numbers
 ---
 
-Run against the **host** install's `appdata/logs/xray_<windows user>.log` (use
-the `.bkp` sibling when the user mentions "previous run"). The host root is the
-`Root` of the `host` row in `$XrrDeployTargets` — check `build.local.ps1` in the
-repo root before trusting the default below:
+Run against the **host** log, resolved as CLAUDE.md "Logs" says (`.bkp`
+sibling when the user means the previous run):
 
 ```bash
-LOG="D:/Games/Anomaly xrRazom Host/appdata/logs/xray_riabkov.log"
+LOG="<host root>/appdata/logs/xray_<windows user>.log"
 grep -nE '\[xrRazom\]|\[Modded Exes\]|DRX SL|Default community setup|Creating new game|New game is successfully created|Loading spawn registry|\[LSS\] Spawning object|intro_start|intro_delete|Register UI|Unregister UI|^- Disconnect|^- Destroying level|ChangeLevel|OCS \||Time continual is:|phase cmem' "$LOG" | head -100
 ```
 

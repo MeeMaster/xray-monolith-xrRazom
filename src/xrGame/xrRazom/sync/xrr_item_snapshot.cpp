@@ -14,11 +14,10 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "inventory_upgrade_manager.h"
+#include "xrServer.h"
+#include "xrMessages.h"
 #include "xrServer_Objects_ALife_Items.h"
 
-// Fetch the server CSE for an item id as a CSE_ALifeInventoryItem, or nullptr.
-// The CSE — not the online client object — is what STATE_Write serializes on
-// save and what carries across a transition, so it owns upgrade persistence.
 static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
 {
     const CALifeSimulator* alife = ai().get_alife();
@@ -37,6 +36,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_u8(ammo_type);
     w.w_u8(remaining_uses);
     w.w_u8(addon_state);
+    w.w_u8(scope_index);
     w.w_u8(gl_grenades);
     const u8 upg_count = upgrades.size() < 255
         ? static_cast<u8>(upgrades.size())
@@ -45,7 +45,6 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     for (u8 i = 0; i < upg_count; ++i)
         w.w_str(upgrades[i].c_str());
 
-    // Opaque per-item se_object blob — flag-gated so non-Lua items cost 1 byte.
     xrr_write_se_blob_field(w, se_data_blob);
 }
 
@@ -62,6 +61,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
     ammo_type      = r.r_u8();
     remaining_uses = r.r_u8();
     addon_state    = r.r_u8();
+    scope_index    = r.r_u8();
     gl_grenades    = r.r_u8();
     const u8 upg_count = r.r_u8();
     if (!r.good()) return false;
@@ -88,8 +88,6 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
     s.section   = go.cNameSect().c_str();
     s.condition = itm->GetCondition();
 
-    // Shared id (§2): our own object id IS the shared id, on host and peer
-    // alike (peer mirrors/host-minted items adopt the host's id at spawn).
     s.item_id = static_cast<u16>(go.ID());
 
     if (CWeaponAmmo* ammo = smart_cast<CWeaponAmmo*>(&go))
@@ -98,13 +96,11 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
     if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
     {
         s.ammo_elapsed = static_cast<u16>(mag->GetAmmoElapsed());
-        s.ammo_type    = mag->GetAmmoType();   // selected/loaded ammo index
+        s.ammo_type    = mag->GetAmmoType();
     }
 
-    // Underbarrel GL weapons: PerformSwitchGL swaps the primary and GL magazines
-    // in grenade mode, so the GetAmmoElapsed/GetAmmoType read above is the GL
-    // magazine (not the primary) while in GL mode. Re-read both magazines
-    // mode-independently — fixes the primary capture AND records the GL grenade.
+    // PerformSwitchGL swaps the primary and GL magazines in grenade mode, so the read
+    // above may be the GL's; re-read both mode-independently.
     if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go))
     {
         u16 prim_count; u8 prim_type, gl_count, gl_type;
@@ -118,15 +114,16 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
         s.remaining_uses = eat->GetRemainingUses();
 
     if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
+    {
         s.addon_state = wpn->GetAddonsState();
+        s.scope_index = wpn->m_cur_scope;
+    }
 
     const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
     s.upgrades.reserve(upgs.size());
     for (size_t i = 0; i < upgs.size(); ++i)
         s.upgrades.emplace_back(upgs[i].c_str());
 
-    // Capture the per-item Lua se_object blob (parts/PDA-info/disguise/…) now —
-    // serialization needs a lua_State, which write() doesn't have.
     if (with_se_data)
         s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(go.ID()));
 
@@ -153,15 +150,9 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
 
     if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
     {
-        // Set the loaded ammo type before (re)filling the magazine — SetAmmoElapsed
-        // fills m_magazine with m_ammoTypes[m_ammoType] (Weapon.cpp:2961), so the
-        // type must be current first. On a type change with an unchanged round
-        // count, SetAmmoElapsed alone would keep the old-type cartridges (it only
-        // rebuilds on a size mismatch), so drop the magazine to force a refill.
-        // Guard the index — SetAmmoElapsed dereferences m_ammoTypes[m_ammoType]
-        // unchecked (Weapon.cpp:2961), and SetAmmoType bypasses the validation the
-        // engine's own net_Import does. A same-build host never sends an OOB index,
-        // but never trust the wire with an array subscript.
+        // SetAmmoElapsed fills from m_ammoTypes[m_ammoType] unchecked and rebuilds only
+        // on a size change, so a type change empties the magazine first and the wire
+        // index is bounds-checked.
         const bool type_valid   = (ammo_type < mag->m_ammoTypes.size());
         const bool type_changed = type_valid && (mag->GetAmmoType() != ammo_type);
         if (type_changed)
@@ -173,15 +164,9 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
             mag->SetAmmoElapsed(static_cast<int>(ammo_elapsed));
     }
 
-    // Underbarrel GL grenade. The CSE carries it via a_elapsed_grenades, but
-    // net_Spawn's single-player branch sets iAmmoElapsed2 from it WITHOUT filling
-    // m_magazine2 (only the non-SP branch pushes a cartridge), leaving a half-loaded
-    // GL that can't fire and reads as empty. Reconcile here via SetAmmoElapsed2,
-    // which rebuilds m_magazine2 to match. Gate on the cartridge VECTOR (not the
-    // count — net_Spawn already set the count) and on NORMAL mode: PerformSwitchGL's
-    // swap makes m_magazine2 the PRIMARY magazine in grenade mode, so SetAmmoElapsed2
-    // would corrupt it (a freshly-restored weapon is always in normal mode). gl_count
-    // == 0 (no GL / empty) is left alone so we never clear a GL we didn't capture.
+    // net_Spawn's single-player branch sets iAmmoElapsed2 without filling m_magazine2,
+    // so the GL can't fire; gate on the vector, not the count. Normal mode only: in
+    // grenade mode m_magazine2 is the primary.
     if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go))
     {
         const u8 gl_count = gl_grenades & 0x3F;
@@ -204,17 +189,27 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
         }
     }
 
-    // Only re-init addons when the bitfield actually changes. Calling
-    // InitAddons() unconditionally races the physics worker thread — geoms
-    // for the kept item can be re-registered while ODE is iterating, leaving
-    // dxGeomUserData::ph_ref_object pointing at freed memory and crashing
-    // the next contact-mark callback. The vanilla engine never re-calls
-    // InitAddons() outside of Weapon::Load + actual addon changes.
+    // InitAddons only on a real change: it re-registers geoms while the physics
+    // worker iterates, leaving a dangling ph_ref_object.
     if (CWeapon* wpn = smart_cast<CWeapon*>(&go))
     {
-        if (wpn->GetAddonsState() != addon_state)
+        // An index past m_scopes keeps the local one. On a modular weapon, 0 under a
+        // set scope bit is unknown and net_Spawn's roll stands.
+        const bool scope_bit = (addon_state & CSE_ALifeItemWeapon::eWeaponAddonScope) != 0;
+        const bool unknown   = wpn->m_modular_attachments && scope_bit && scope_index == 0;
+        const bool index_changed = !unknown
+                                && scope_index < wpn->m_scopes.size()
+                                && wpn->m_cur_scope != scope_index;
+        if (wpn->GetAddonsState() != addon_state || index_changed)
         {
+            // Vanilla Attach's order: LoadScopeKoeffs no-ops on a modular weapon until
+            // the scope bit is set, and InitAddons reads the optic by index.
+            if (index_changed)
+                wpn->set_cur_scope(scope_index);
             wpn->SetAddonsState(addon_state);
+            if (index_changed)
+                if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(wpn))
+                    mag->LoadScopeKoeffs();
             wpn->InitAddons();
         }
     }
@@ -229,14 +224,8 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
                 umgr.upgrade_install(*itm, upg, true);
         }
 
-        // upgrade_install(loading=true) only touches the CLIENT CInventoryItem —
-        // it skips the GE_INSTALL_UPGRADE event that normally also records the
-        // upgrade on the server CSE (CSE_ALifeInventoryItem::m_upgrades). But the
-        // CSE is the only thing serialized on save / carried across a transition
-        // (STATE_Write), so without this the item visibly keeps its upgrades at
-        // runtime yet loses them on the next save-load / level change. Mirror the
-        // client's final upgrade list onto the CSE so persistence matches what
-        // the player sees.
+        // upgrade_install(loading=true) skips GE_INSTALL_UPGRADE, so the CSE, the only
+        // thing save and transitions serialize, would never learn the upgrades.
         if (CSE_ALifeInventoryItem* ii = xrr_cse_inventory_item(static_cast<u16>(go.ID())))
         {
             const CInventoryItem::Upgrades_type& cur = itm->upgardes();
@@ -263,23 +252,21 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
     it.peer_item_id   = peer_item_id;
     it.section        = std::move(snap.section);
     it.condition      = snap.condition;
-    it.count          = snap.ammo_count;       // CWeaponAmmo box stack
-    it.ammo_elapsed   = snap.ammo_elapsed;     // CWeaponMagazined mag
-    it.ammo_type      = snap.ammo_type;        // loaded ammo index
-    it.gl_grenades    = snap.gl_grenades;      // underbarrel GL packed byte
+    it.count          = snap.ammo_count;
+    it.ammo_elapsed   = snap.ammo_elapsed;
+    it.ammo_type      = snap.ammo_type;
+    it.gl_grenades    = snap.gl_grenades;
     it.addon_state    = snap.addon_state;
+    it.scope_index    = snap.scope_index;
     it.remaining_uses = snap.remaining_uses;
     it.upgrades       = std::move(snap.upgrades);
-    it.se_data_blob   = std::move(snap.se_data_blob);   // per-item Lua se_object data
+    it.se_data_blob   = std::move(snap.se_data_blob);
     it.slot           = slot;
     it.place          = place;
     return it;
 }
 
-// ── PeerInventoryItem wire form ─────────────────────────────────────────────
-// PLAYER_INVENTORY (peer → host) and the WORLD_CREATE inventory block
-// (host → peer) carry the same entry. Adjacent on purpose — read them as a
-// diff. See the note on the declaration for what is deliberately absent.
+// PeerInventoryItem wire form: writer and reader adjacent, to be read as a diff.
 
 void PeerInventoryItem::write_entry(XrrWriter& w) const
 {
@@ -291,6 +278,7 @@ void PeerInventoryItem::write_entry(XrrWriter& w) const
     w.w_u8(ammo_type);
     w.w_u8(gl_grenades);
     w.w_u8(addon_state);
+    w.w_u8(scope_index);
     w.w_u8(slot);
     w.w_u8(place);
     w.w_u8(remaining_uses);
@@ -311,22 +299,98 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     ammo_type      = rd.r_u8();
     gl_grenades    = rd.r_u8();
     addon_state    = rd.r_u8();
+    scope_index    = rd.r_u8();
     slot           = rd.r_u8();
     place          = rd.r_u8();
     remaining_uses = rd.r_u8();
-    // The count byte is read only when the reader is still good: a truncated
-    // entry must not spin a 255-iteration loop over an exhausted reader.
+    // A truncated entry must not spin a 255-iteration loop over an exhausted reader.
     const u8 upg_count = rd.good() ? rd.r_u8() : u8(0);
-    upgrades.clear();          // as XrrItemSnapshot::read does — reserve alone
-    upgrades.reserve(upg_count);   // would append onto a reused item
+    upgrades.clear();
+    upgrades.reserve(upg_count);
     for (u8 i = 0; i < upg_count; ++i)
     {
         XrrStrView sv = rd.r_str();
-        // Stop rather than record: an overrun r_str yields {"",0}, and an empty
-        // upgrade name reaches upgrade_install as shared_str("").
+        // An overrun r_str yields an empty name, which would reach upgrade_install.
         if (!rd.good()) break;
         upgrades.emplace_back(sv.ptr, sv.len);
     }
     xrr_read_se_blob_field(rd, se_data_blob);
     return rd.good();
+}
+
+// Baked, because a post-online correction is too late: item_parts rolls read the
+// brief full-condition default, and set_condition on a fresh object is unreliable.
+CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
+                                           const XrrItemSnapshot& snap,
+                                           const Fvector& pos, u32 lvid, u16 gvid,
+                                           u16 parent_id,
+                                           u16 xrr_requested_id)
+{
+    if (!alife) return nullptr;
+
+    auto bake = [&](CSE_Abstract* se)
+    {
+        if (!se) return;
+        if (snap.section_defaults)
+        {
+            // Pre-filling a magazine would mint rounds the host's alife_create never had.
+            return;
+        }
+        if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+        {
+            ii->m_fCondition = snap.condition;
+            // Baked so net_Spawn_install_upgrades and an early save both keep them.
+            ii->m_upgrades.clear();
+            ii->m_upgrades.reserve(snap.upgrades.size());
+            for (const xr_string& u : snap.upgrades)
+                ii->m_upgrades.push_back(shared_str(u.c_str()));
+        }
+        if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
+            ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
+        else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
+        {
+            wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
+            wpn->ammo_type = snap.ammo_type;
+            wpn->m_addon_flags.assign(snap.addon_state);
+            wpn->m_cur_scope = snap.scope_index;
+            // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
+            // m_magazine2, which the capture reads. The deferred apply_to sets it.
+        }
+    };
+
+    CSE_ALifeDynamicObject* parent = (parent_id != ALife::_OBJECT_ID(-1))
+        ? ai().alife().objects().object(parent_id, true)
+        : nullptr;
+
+    // Nothing is materialising now: net_Spawn reads the CSE fields when it does.
+    if (parent_id == ALife::_OBJECT_ID(-1) || !parent || !parent->m_bOnline)
+    {
+        CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                             true, xrr_requested_id);
+        bake(se);
+        return se;
+    }
+
+    // Online parent: its net_Spawn runs now, so the fields must ride the packet.
+    NET_Packet packet;
+    packet.w_begin(M_SPAWN);
+    packet.w_stringZ(snap.section.c_str());
+
+    // Built at the requested id, never fresh-then-overwritten: that leaks an id and
+    // bakes the wrong one into the name. Unregistered, so FreeID alone releases it.
+    CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
+                                          false, xrr_requested_id);
+    if (!tmp) return nullptr;
+    bake(tmp);
+    const u16 tmp_id = tmp->ID;
+    tmp->Spawn_Write(packet, FALSE);
+    alife->server().FreeID(tmp_id, 0);
+    F_entity_Destroy(tmp);
+
+    ClientID clientID;
+    clientID.set(0xffff);
+    u16 dummy;
+    packet.r_begin(dummy);
+    VERIFY(dummy == M_SPAWN);
+    return alife->server().Process_spawn(packet, clientID);
 }

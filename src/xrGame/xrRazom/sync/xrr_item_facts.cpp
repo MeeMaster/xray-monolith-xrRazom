@@ -9,6 +9,7 @@
 #include "xrr_possession.h"         // xrr_intent_clear_all_inflight
 #include "../core/xrr_engine_bridge.h"  // xrr_is_player_dummy
 #include "../core/xrr_buf.h"
+#include "../net/xrr_net_rpc.h"         // XrrIntentContKind
 #include "Level.h"
 #include "InventoryBox.h"
 #include "Inventory_item.h"
@@ -49,6 +50,16 @@ XrrHolder xrr_classify_holder(u16 id)
             h.cls = ca->get_health() <= 0.f ? XrrHolderClass::Corpse : XrrHolderClass::LiveNpc;
     }
     return h;
+}
+
+XrrIntentContKind xrr_container_kind(CObject* obj)
+{
+    if (smart_cast<CInventoryBox*>(obj))
+        return XRR_CONT_BOX;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+    if (ea && !ea->g_Alive())
+        return XRR_CONT_CORPSE;
+    return XRR_CONT_NONE;
 }
 
 CPhysicsShell* xrr_item_shell(CGameObject* go)
@@ -97,6 +108,7 @@ XrrItemSnapshot xrr_item_snapshot_of_se(CSE_Abstract* se, bool with_se_data)
         s.ammo_elapsed = wpn->a_elapsed;
         s.ammo_type    = wpn->ammo_type;
         s.addon_state  = static_cast<u8>(wpn->m_addon_flags.get());
+        s.scope_index  = wpn->m_cur_scope;
         s.gl_grenades  = wpn->a_elapsed_grenades.pack_to_byte();
     }
     else if (CSE_ALifeItemAmmo* am = smart_cast<CSE_ALifeItemAmmo*>(se))

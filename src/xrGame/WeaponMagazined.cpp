@@ -1438,6 +1438,7 @@ bool CWeaponMagazined::Attach(PIItem pIItem, bool b_send_event)
 					m_cur_scope = u8(it - m_scopes.begin());
 			}
 		}
+		sync_cur_scope_to_server();
 		m_flagsAddOnState |= CSE_ALifeItemWeapon::eWeaponAddonScope;
 		if (m_modular_attachments) {
 			LoadScopeKoeffs();
@@ -1513,6 +1514,8 @@ bool CWeaponMagazined::DetachScope(const char* item_section_name, bool b_spawn_i
 			}
 		}
 	}
+	if (detached)
+		sync_cur_scope_to_server();
 	return detached;
 }
 

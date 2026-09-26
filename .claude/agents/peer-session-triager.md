@@ -8,7 +8,7 @@ You are a two-peer log triage specialist. You read the host log and the peer log
 
 ## Log locations
 
-Log paths (host + two peer installs) and the reading rules — machine identification via `steam init context`, truncate-on-launch, Peer 2 build drift — are in the project CLAUDE.md "Logs" and "Build & deploy" sections. Follow them exactly; they exist because each one has produced a wrong triage before.
+Log paths and the reading rules — machine identification via `steam init context`, truncate-on-launch, per-install build drift — are in the project CLAUDE.md "Logs" and "Build & deploy" sections. Follow them exactly; they exist because each one has produced a wrong triage before.
 
 If the user doesn't specify which files, take the most recent from each install. Confirm your choice in the opening line of your report.
 
@@ -31,23 +31,21 @@ If the user doesn't specify which files, take the most recent from each install.
 ```
 ## Session triage — <date/time>
 
-Host log:  D:\Games\Anomaly xrRazom\...\xray_2026-04-21_12-34-56.log
-Peer log:  D:\Games\Anomaly xrRazom Peer\...\xray_2026-04-21_12-34-58.log
+Host log:  <host root>\appdata\logs\xray_<user>.log
+Peer log:  <peer root>\appdata\logs\xray_<user>.log
 Clock skew: peer +1.8s (negligible | significant — adjust below)
 
 ### Timeline (merged)
-12:34:59.100  HOST  xray_12-34-56.log:142  "listen socket opened on port 27015"
-12:35:02.430  PEER  xray_12-34-58.log:88   "connecting to host 127.0.0.1:27015"
-12:35:02.610  HOST  xray_12-34-56.log:177  "peer connected (conn=12345)"
-12:35:02.612  HOST  xray_12-34-56.log:178  "sent HELLO to 12345"
-12:35:02.809  PEER  xray_12-34-58.log:102  "received HELLO"
-12:35:02.840  PEER  xray_12-34-58.log:119  "loading level: zaton"
+12:34:59.100  HOST  host.log:142  "listen socket opened on port 27015"
+12:35:02.430  PEER  peer.log:88   "connecting to host 127.0.0.1:27015"
+12:35:02.610  HOST  host.log:177  "peer connected (conn=12345)"
+12:35:02.809  PEER  peer.log:102  "received HELLO"
 ...
 
 ### First divergence
-At **12:35:47.220**, host sent `XrrMsgType::TASK_UPDATE` (xray_12-34-56.log:412).
+At **12:35:47.220**, host sent `XrrMsgType::TASK_UPDATE` (host.log:412).
 Peer log shows no corresponding dispatch — next peer entry at 12:35:47.910 is a
-Lua error in `on_task_update` (xray_12-34-58.log:510). Peer handler crashed; host
+Lua error in `on_task_update` (peer.log:510). Peer handler crashed; host
 is unaware and kept broadcasting.
 
 ### Root cause candidate

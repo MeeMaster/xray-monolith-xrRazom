@@ -1,11 +1,9 @@
 #pragma once
-#include "xrCore/_stl_extensions.h"  // xr_string
+#include "xrCore/_stl_extensions.h"
 
 struct XrrPendingJoin
 {
-    // The destination, and only that (LOAD_LEVEL). The join's health rides
-    // WORLD_CREATE, lands after this is already consumed, and lives in
-    // XrrWorldEntry — see its join_health().
+    // From LOAD_LEVEL; health arrives later, with WORLD_CREATE, in XrrWorldEntry.
     void set(pcstr lvl, u32 lvid, u32 gvid, float x, float y, float z)
     {
         level = lvl ? lvl : "";
