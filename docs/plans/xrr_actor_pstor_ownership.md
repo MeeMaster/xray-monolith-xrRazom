@@ -736,8 +736,9 @@ Four more were read and excluded as §7a id-bearing, each with the shape named s
 a later remap annotation has somewhere to start: `lastHelmetId` (a bare
 `lastHelmet:id()`), `item_uses_data` (keyed by item id), `carried_mags` (keyed
 by magazine item id), and `zoomed_out_scope_draw_saved_magnifications` (keyed by
-`obj:name()`, which embeds the id). `haru_qaw` is excluded pending a look at its
-nested `tabs[i].__ids`.
+`obj:name()`, which embeds the id). `haru_qaw` travels whole through
+`xrr_patch_haru_quick_action_wheel`, which drops each id-bound wheel entry at
+load_state unless its id still names an actor-held item of the recorded section.
 
 ## 7c. Reliable m_data sync — the fire-free periodic
 
