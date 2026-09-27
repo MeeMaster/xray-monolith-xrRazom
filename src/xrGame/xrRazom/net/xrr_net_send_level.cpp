@@ -28,7 +28,7 @@
 
 void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
-                               float x, float y, float z, pcstr faction,
+                               float x, float y, float z, float yaw, pcstr faction,
                                bool with_seed,
                                PeerPlayerData* pd,
                                u8 kind,
@@ -45,6 +45,7 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
         dest.w_f32(y);
         dest.w_f32(z);
         dest.w_u8(kind);
+        dest.w_f32(yaw);
         mgr->send_rpc_to(peer_netid, XrrMsgType::LOAD_LEVEL, dest.buf);
     }
     if (kind == XRR_LOAD_SAVE_LOAD_DETACH)

@@ -377,7 +377,7 @@ static void try_start_game(lua_State* L)
 
 // Vanilla ChangeLevel, so the peer's transition is the vanilla one. True only
 // when the call returned: a throw inside it leaves the peer where it is.
-static bool lua_change_level(lua_State* L, float x, float y, float z, u32 lvid, u32 gvid)
+static bool lua_change_level(lua_State* L, float x, float y, float z, float yaw, u32 lvid, u32 gvid)
 {
     lua_getglobal(L, "xrr_change_level");
     if (!lua_isfunction(L, -1))
@@ -391,7 +391,8 @@ static bool lua_change_level(lua_State* L, float x, float y, float z, u32 lvid, 
     lua_pushnumber(L, z);
     lua_pushnumber(L, static_cast<lua_Number>(lvid));
     lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    if (!xrr_lua_pcall(L, 5, 1, "xrr_change_level")) return false;
+    lua_pushnumber(L, yaw);
+    if (!xrr_lua_pcall(L, 6, 1, "xrr_change_level")) return false;
     const bool issued = lua_toboolean(L, -1) != 0;
     lua_pop(L, 1);
     return issued;
@@ -549,17 +550,18 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
     float      z          = rd.r_f32();
     // A DETACH is the host's save load starting: rebuild and wait in the boot
     // hold for the WORLD_CREATE minted against the loaded save.
-    const u8 load_kind = rd.good() ? rd.r_u8() : u8(XRR_LOAD_TRANSITION);
+    const u8 load_kind = rd.r_u8();
+    const float yaw    = rd.r_f32();
     const bool is_save_load = (load_kind == XRR_LOAD_SAVE_LOAD_DETACH);
 
-    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u kind=%u",
-        (int)level_name.len, level_name.ptr, lvid, gvid, (u32)load_kind);
+    Msg("[xrRazom] LOAD_LEVEL | target=%.*s lvid=%u gvid=%u kind=%u yaw=%.2f",
+        (int)level_name.len, level_name.ptr, lvid, gvid, (u32)load_kind, yaw);
 
     // Kept in C++: it must survive the Lua VM restart.
     xr_string level_str(level_name.ptr, level_name.len);
     if (auto* mgr = XrrNetManager::get())
     {
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
         mgr->set_host_directed_level_change(true);
 
         // The host's PEER_LIVE barrier should make this impossible. A dead actor
@@ -600,7 +602,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             // crashes on reload. Execute only defers the disconnect to the event pump.
             Console->Execute("disconnect");
             mgr->set_game_loaded(false);
-            mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
+            mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, yaw);
             mgr->set_host_directed_level_change(true);
             xrr_world_entry().set_pending_auto_rejoin(true);
             xrr_world_entry().arm_boot_in_flight();
@@ -636,7 +638,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !fresh_rejoin)
         {
-            if (lua_change_level(L, x, y, z, lvid, gvid))
+            if (lua_change_level(L, x, y, z, yaw, lvid, gvid))
             {
                 // Only after the call returned: a refused one leaves the peer
                 // playing this world.
@@ -715,7 +717,7 @@ static void handle_show_start(lua_State* L, XrrReader& rd)
     xr_string level_str(level_name.ptr, level_name.len);
     if (auto* mgr = XrrNetManager::get())
     {
-        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z);
+        mgr->pending_join().set(level_str.c_str(), lvid, gvid, x, y, z, 0.f);
         mgr->pending_join().set_health(1.f);
         // Before try_show_faction_ui: the loadout dialog reads it while constructing.
         xrr_world_entry().set_host_eco_tier(eco_tier);
@@ -813,7 +815,8 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
 
     xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
-                              pos.x, pos.y, pos.z, pd.faction.c_str(),
+                              pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
+                              pd.faction.c_str(),
                               /*with_seed=*/true, &pd,
                               XRR_LOAD_TRANSITION);
 
@@ -994,7 +997,8 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 xrr_note_peer_frontier(snetid, frontier);
                 // No bundle, no seed: a cross-level ChangeLevel carries both across.
                 xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
-                                          hpos.x, hpos.y, hpos.z, rpd->faction.c_str(),
+                                          hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
+                                          rpd->faction.c_str(),
                                           /*with_seed=*/false, nullptr,
                                           XRR_LOAD_TRANSITION, rpd->health);
                 return;

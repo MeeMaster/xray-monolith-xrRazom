@@ -238,6 +238,11 @@ void xrr_override_actor_level()
     actor->m_tGraphID = new_gvid;
     actor->m_tNodeID  = lvid;
     actor->o_Position.set(x, y, z);
+    // As CALifeUpdateManager::change_level stamps a changer's angles.
+    actor->o_Angle.set(0.f, pj.yaw(), 0.f);
+    actor->o_torso.yaw   = pj.yaw();
+    actor->o_torso.pitch = 0.f;
+    actor->o_torso.roll  = 0.f;
     // Seeded on the CSE because net_Spawn's reinit() runs before SetfHealth. Floored
     // alive: a <=0 spawn stamps m_level_death_time and breaks AlreadyDie/KillEntity.
     const float join_hp = pj.health();
@@ -444,7 +449,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
         // Health rides even without a bundle, or the peer heals to full.
         xrr_level_send_load_level(this, peer.netid, level_name, target_lvid, target_gvid,
-                                  peer_pos.x, peer_pos.y, peer_pos.z,
+                                  peer_pos.x, peer_pos.y, peer_pos.z, target_angles.y,
                                   faction, /*with_seed=*/same_level,
                                   same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
                                   pd ? pd->health : 1.f);
@@ -584,7 +589,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
 
             // No bundle yet: ids minted now would collide with ones the save reclaims.
             xrr_level_send_load_level(mgr, peer.netid, level_name, best_lvid, best_gvid,
-                                      spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                                      spawn_pos.x, spawn_pos.y, spawn_pos.z, /*yaw=*/0.f,
                                       faction, /*with_seed=*/false,
                                       /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
                                       pd->health);
