@@ -833,7 +833,7 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     }
 }
 
-// A peer never runs vanilla's new-game equipment step (itms_manager suppresses
+// A peer never runs vanilla's new-game equipment step (xrr_patch_client stubs
 // it), so starter items a mod adds there are granted to the avatar from here.
 static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
 {
