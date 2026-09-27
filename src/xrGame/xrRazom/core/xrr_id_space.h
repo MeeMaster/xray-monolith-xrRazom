@@ -43,11 +43,15 @@ namespace idspace
     void host_free_lease(u64 netid);
     void host_free_all_leases();
 
-    // After a world load. An id the loaded world already owns is dropped from the record.
+    // Before the loaded world's first fresh mint. An id a saved entity already
+    // owns is dropped from the record.
     void host_reserve_lease_records_after_load();
 
+    // Silent while every leased id is still reserved in the generator.
+    void host_audit_lease_records(pcstr when);
+
     // The generator can mint up to 65534, i.e. onto the wire's per-receiver
-    // sentinels. Call at session start and after each load (new generator).
+    // sentinels. Call at session start and for each rebuilt generator.
     void host_reserve_wire_sentinels(pcstr when);
 
     // Call on every save load: the watermark describes one world.

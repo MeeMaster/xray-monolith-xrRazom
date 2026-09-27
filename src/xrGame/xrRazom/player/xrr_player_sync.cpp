@@ -12,6 +12,8 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_possession.h"
 #include "../sync/xrr_wounded.h"
 #include "Actor.h"
 #include "actor_defs.h"
@@ -104,15 +106,29 @@ static void remember_inhand_slot(u8 slot)
     s_player_sync.last_inhand_slot = slot;
 }
 
+// A PDA's pose rides the detector channel, and an anim-prop section (Wearable
+// Devices' empty hands) never reaches the avatar's inventory: Activate on a slot
+// the avatar holds nothing in is a no-op that strands the previous weapon.
+static bool avatar_can_hold(PIItem item)
+{
+    return item && !smart_cast<CPda*>(item)
+        && (smart_cast<CWeapon*>(item) || smart_cast<CMissile*>(item))
+        && !xrr_section_is_anim_prop(item->object().cNameSect().c_str());
+}
+
+u8 xrr_avatar_hand_slot(CActor* actor)
+{
+    CInventory& inv = actor->inventory();
+    return avatar_can_hold(inv.ActiveItem()) ? static_cast<u8>(inv.GetActiveSlot()) : NO_ACTIVE_SLOT;
+}
+
 static AvatarWeaponView resolve_avatar_weapon(CActor* actor)
 {
     AvatarWeaponView v;
     CInventory& inv = actor->inventory();
 
     PIItem active = inv.ActiveItem();
-    const bool in_hand = active && !smart_cast<CPda*>(active)
-        && (smart_cast<CWeapon*>(active) || smart_cast<CMissile*>(active));
-    if (in_hand)
+    if (avatar_can_hold(active))
     {
         v.item = active;
         v.slot = static_cast<u8>(inv.GetActiveSlot());
@@ -127,7 +143,7 @@ static AvatarWeaponView resolve_avatar_weapon(CActor* actor)
     if (next != NO_ACTIVE_SLOT)
     {
         PIItem ni = inv.ItemFromSlot(next);
-        if (ni && (smart_cast<CWeapon*>(ni) || smart_cast<CMissile*>(ni)))
+        if (avatar_can_hold(ni))
         {
             v.item = ni;
             v.slot = next;
@@ -488,10 +504,7 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     float health = actor->GetfHealth();
     float radiation = actor->g_Radiation();
     u8 flags = derive_player_flags(actor);
-    u8 slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-    // A held PDA's pose rides the detector channel.
-    if (smart_cast<CPda*>(actor->inventory().ActiveItem()))
-        slot = NO_ACTIVE_SLOT;
+    u8 slot = xrr_avatar_hand_slot(actor);
     u8 vtier = derive_player_vtier_from_intent(actor);
 
     u32 mstate = derive_player_mstate(actor);
@@ -575,7 +588,7 @@ void xrr_player_sync_send_full(XrrNetManager* mgr, u64 to_netid)
     ws.health    = actor->GetfHealth();
     ws.radiation = actor->g_Radiation();
     ws.flags     = derive_player_flags(actor);
-    ws.slot      = static_cast<u8>(actor->inventory().GetActiveSlot());
+    ws.slot      = xrr_avatar_hand_slot(actor);
     ws.vtier  = s_player_sync.vtier;
     ws.mstate = derive_player_mstate(actor);
 
@@ -907,6 +920,9 @@ void xrr_player_inventory_tick(XrrNetManager* mgr)
 
     XrrPlayerSyncState& st = s_player_sync;
     if (!st.inv_force_send) return;
+    // The host replaces its whole record with this snapshot; before the rider
+    // prime every item would reach it without its m_data riders.
+    if (!xrr_item_mdata_ready()) return;
 
     send_inventory_snapshot(mgr);
     st.inv_force_send = false;

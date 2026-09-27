@@ -1,6 +1,7 @@
 # Nearest-player actor gates in `xr_logic` switch conditions
 
-**Status:** plan, not started. Written 2026-07-28.
+**Status:** superseded by `xrr_host_authoritative_restrictors.md` (host drives
+restrictor sections; the §2 predicate table is reused there). Written 2026-07-28.
 **Branch context:** observed on `refactor/shared-id-space-refactor` during the
 2026-07-27 3-machine session (host + 2 peers).
 

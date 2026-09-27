@@ -78,6 +78,10 @@ u8 derive_player_flags(CActor* actor);
 // ActiveItem() diverges (mid-switch, holstered sling, PDA).
 bool xrr_resolve_avatar_weapon_view(CActor* actor, xr_string& weapon_sec, u8& slot);
 
+// The active slot as an avatar can mirror it; NO_ACTIVE_SLOT when the active
+// item is one the avatar never holds.
+u8 xrr_avatar_hand_slot(CActor* actor);
+
 void xrr_player_sync_tick(XrrNetManager* mgr);
 
 void xrr_player_sync_on_local_death(XrrNetManager* mgr);

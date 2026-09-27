@@ -30,6 +30,12 @@ function dispatch(verb, obj_id, state, args, sender_netid)
     handler(obj_id, state, args, sender_netid)
 end
 
+-- nil when the requester has no live avatar to run a mod body under.
+function requester_avatar(sender_netid)
+    local avatar_id = XrrPlayers():PeerAvatarId(sender_netid)
+    return avatar_id ~= -1 and level.object_by_id(avatar_id) or nil
+end
+
 -- Write half of a se_object bridge key; an unchanged value is not re-sent.
 function host_bridge(owner_id, key, value)
     if not XrrIsHosted() then return end

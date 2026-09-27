@@ -283,6 +283,9 @@ void CALifeUpdateManager::new_game(LPCSTR save_name)
 	spawn_new_objects();
 	can_register_objects(true);
 
+	// xrRazom: after the all.spawn statics, whose lowest-free order both worlds share.
+	xrr_on_alife_ids_restored(save_name, false);
+
 	CALifeObjectRegistry::OBJECT_REGISTRY::iterator I = objects().objects().begin();
 	CALifeObjectRegistry::OBJECT_REGISTRY::iterator E = objects().objects().end();
 	for (; I != E; ++I)
@@ -317,8 +320,7 @@ void CALifeUpdateManager::load(LPCSTR game_name, bool no_assert, bool new_only)
 		new_game(game_name);
 	}
 
-	// xrRazom: PeerDb follows the world — clear + re-read the .xrr_peers sidecar
-	// (single source of truth; covers save loads AND new games). No-op when inactive.
+	// xrRazom: the world exists (save loads AND new games). No-op when inactive.
 	xrr_on_alife_load(game_name, xrr_loaded_from_save);
 
 	if (g_pGameLevel)

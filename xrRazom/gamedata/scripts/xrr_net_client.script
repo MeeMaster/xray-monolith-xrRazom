@@ -377,10 +377,10 @@ function OnHudTimer(action, timer_id, string_id, type, value_ms)
 end
 
 -- No new_game_faction here: it would re-run vanilla character setup, which is host-synced.
-function xrr_change_level(x, y, z, lvid, gvid)
+function xrr_change_level(x, y, z, lvid, gvid, yaw)
     -- Everyone's already reloading — suppress the TRANSITION_PENDING notice.
     _G.XrrSuppressTransitionNotice = true
-    ChangeLevel(vector():set(x, y, z), lvid, gvid, VEC_ZERO)
+    ChangeLevel(vector():set(x, y, z), lvid, gvid, vector():set(0, yaw, 0))
     -- Reached only if ChangeLevel returned: the join gates stay armed on true alone.
     return true
 end

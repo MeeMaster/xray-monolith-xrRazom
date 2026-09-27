@@ -221,9 +221,14 @@ bool xrr_relocate_join_actor(CSE_ALifeCreatureActor* actor)
     actor->m_tGraphID = static_cast<GameGraph::_GRAPH_ID>(pj.gvid());
     actor->m_tNodeID  = pj.lvid();
     actor->o_Position.set(pj.x(), pj.y(), pj.z());
+    // As CALifeUpdateManager::change_level stamps a changer's angles.
+    actor->o_Angle.set(0.f, pj.yaw(), 0.f);
+    actor->o_torso.yaw   = pj.yaw();
+    actor->o_torso.pitch = 0.f;
+    actor->o_torso.roll  = 0.f;
 
-    Msg("[xrRazom] Actor start level seeded to join target: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f)",
-        pj.gvid(), pj.lvid(), pj.x(), pj.y(), pj.z());
+    Msg("[xrRazom] Actor start level seeded to join target: gvid=%u lvid=%u pos=(%.1f,%.1f,%.1f) yaw=%.2f",
+        pj.gvid(), pj.lvid(), pj.x(), pj.y(), pj.z(), pj.yaw());
 
     xrr_world_entry().arm_join_relocated();
     mgr->pending_join().clear();
@@ -446,7 +451,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
 
         // Health rides even without a bundle, or the peer heals to full.
         xrr_level_send_load_level(this, peer.netid, level_name, target_lvid, target_gvid,
-                                  peer_pos.x, peer_pos.y, peer_pos.z,
+                                  peer_pos.x, peer_pos.y, peer_pos.z, target_angles.y,
                                   faction, /*with_seed=*/same_level,
                                   same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
                                   pd ? pd->health : 1.f);
@@ -586,7 +591,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
 
             // No bundle yet: ids minted now would collide with ones the save reclaims.
             xrr_level_send_load_level(mgr, peer.netid, level_name, best_lvid, best_gvid,
-                                      spawn_pos.x, spawn_pos.y, spawn_pos.z,
+                                      spawn_pos.x, spawn_pos.y, spawn_pos.z, /*yaw=*/0.f,
                                       faction, /*with_seed=*/false,
                                       /*pd=*/nullptr, XRR_LOAD_SAVE_LOAD_DETACH,
                                       pd->health);
@@ -646,7 +651,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
     xrr_host_transition().clear_settle_deadline();
     mgr->set_game_loaded(true);
 
-    // Rerun by the alife-load seam once the engine finishes; idempotent.
+    // Rerun once the load has restored its ids; idempotent.
     xrr_level_on_alife_load(mgr, save_name, /*loaded_from_save=*/true);
 
     Msg("[xrRazom] on_host_save_load: state reset complete for save '%s'.", save_name);

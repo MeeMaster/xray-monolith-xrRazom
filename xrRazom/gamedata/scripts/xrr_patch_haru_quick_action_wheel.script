@@ -4,8 +4,8 @@
 
   Quick Action Wheel: the layout (m_data.haru_qaw) rides the peer m_data blob
   whole. Magazine and equip entries name an item by id, which a rejoin keeps
-  only when the gear restore re-adopts it; the gear is already spawned when
-  load_state fires, so an entry whose id lost its item is dropped there.
+  only when the gear restore re-adopts it; an entry whose id lost its item is
+  dropped at the first update.
 ]]
 
 local function held_by_actor(id, sec)
@@ -14,10 +14,11 @@ local function held_by_actor(id, sec)
 end
 
 -- Edits the table m_data.haru_qaw.tabs points at, which the wheel's own
--- load_state aliases — so it holds whichever of the two fires first.
-local function load_state(m_data)
+-- load_state aliases. Not at load_state: a transition's fires before the engine
+-- has loaded any object, so every id would read as lost.
+local function drop_lost_entries()
 	if not XrrIsConnected() then return end
-	local qaw = m_data.haru_qaw
+	local qaw = alife_storage_manager.get_state().haru_qaw
 	local tm = haru_quick_action_wheel_mcm.TAB_MANAGER
 	if type(qaw) ~= "table" or type(qaw.tabs) ~= "table" or not (tm and tm.classes) then return end
 
@@ -43,5 +44,5 @@ end
 function on_game_start()
 	if not haru_quick_action_wheel_mcm then return end
 	xrr_peer_mdata.register("haru_qaw")
-	RegisterScriptCallback("load_state", load_state)
+	RegisterScriptCallback("actor_on_first_update", drop_lost_entries)
 end

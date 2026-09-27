@@ -4,6 +4,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_world_seed.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../net/xrr_net_manager.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -140,6 +141,10 @@ void xrr_release_entity(u16 id)
     // id after would be too late for that very reject to see it.
     rel_roll();
     s_rel_now.insert(id);
+
+    // A torch record outliving its item gets the dying object slotted again.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        mgr->mirrors().forget_torch_item(id);
 
     // was_online: an online release frees the id a frame before its CObject dies.
     xrr_diag_note_released_id(id, g_pGameLevel && Level().Objects.net_Find(id) != nullptr);

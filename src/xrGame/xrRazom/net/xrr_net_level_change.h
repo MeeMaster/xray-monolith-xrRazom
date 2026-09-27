@@ -10,9 +10,10 @@ class  XrrNetManager;
 
 // Unless kind is the save-load DETACH, WORLD_CREATE and the actor-state group
 // follow. pd is re-keyed onto fresh ids as written; with_seed only on a fresh world build.
+// yaw is the arrival heading in o_torso.yaw convention (a level changer's angles.y).
 void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
-                               float x, float y, float z, pcstr faction,
+                               float x, float y, float z, float yaw, pcstr faction,
                                bool with_seed,
                                PeerPlayerData* pd = nullptr,
                                u8 kind = XRR_LOAD_TRANSITION,

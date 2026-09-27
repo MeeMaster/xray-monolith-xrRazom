@@ -74,6 +74,9 @@ void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr secti
 // Logs, then resets, every counter.
 void xrr_dump_possession_telemetry(const char* tag);
 
+// Log text for a taken id: the alife entity wearing it, or a bare reservation.
+void xrr_describe_id_occupant(u16 id, char* out, size_t cap);
+
 // Avatar real inventory
 
 void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
@@ -97,11 +100,11 @@ void xrr_drop_all_gear_reservations();
 // Session end: pending entries hold session ids that the next session recycles.
 void xrr_possession_clear_pending();
 
-// First at every alife load: forget the marks, never free them — they belong to
-// the replaced generator, and vfFreeID does not bounds-check in Release.
+// At every alife load, before the re-take: forget the marks, never free them —
+// they belong to the replaced generator, and vfFreeID does not bounds-check in Release.
 void xrr_forget_gear_reservations();
 
-// After every alife load, solo included: departed characters keep their ids on purpose.
+// At every alife load, solo included: departed characters keep their ids on purpose.
 void xrr_reserve_gear_ids_after_load();
 
 // After the avatar's destroy and lease free, while the nick still resolves.

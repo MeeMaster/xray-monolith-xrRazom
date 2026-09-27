@@ -38,16 +38,25 @@ bool xrr_is_mirror_torch_item(u16 id)
 // False while the torch has not come online yet; the caller defers.
 static bool xrr_apply_mirror_torch(CObject* parent_obj, u16 item_id, bool on)
 {
-    CObject* torch_obj = Level().Objects.net_Find(item_id);
-    if (!torch_obj) return false;
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(parent_obj);
+    if (!io) return true;
 
-    CTorch* torch = smart_cast<CTorch*>(torch_obj);
+    // Through the owner's own list, not net_Find: a torch being destroyed is
+    // still findable by id after it has left the inventory.
+    CInventoryItem* held = nullptr;
+    for (CInventoryItem* item : io->inventory().m_all)
+    {
+        if (!item || item->object().ID() != item_id) continue;
+        held = item;
+        break;
+    }
+    if (!held) return false;
+
+    CTorch* torch = smart_cast<CTorch*>(held);
     if (!torch) return true;  // wrong class: a retry can't help
 
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(parent_obj);
-
     // A torch spawned after its owner is online skips vanilla's slot auto-routing.
-    if (io && !io->inventory().InSlot(torch))
+    if (!io->inventory().InSlot(torch))
         io->inventory().Slot(TORCH_SLOT, torch, /*bNotActivate*/true, /*strict_placement*/true);
 
     // Without enable(true) attach silently no-ops and the torch renders at its
@@ -202,26 +211,26 @@ void MirrorRegistry::detach_torch_attachment(u16 client_id)
                 attachable->enable(false);
 }
 
+// Undoes enable(true) too, or the parent keeps a dangling attached-object
+// pointer and CAttachmentOwner::net_Destroy asserts on unload.
+void MirrorRegistry::forget_torch_item(u16 item_id)
+{
+    for (auto it = m_torches.begin(); it != m_torches.end(); ++it)
+    {
+        if (it->second.item_id != item_id) continue;
+        detach_torch_attachment(it->first);
+        m_torches.erase(it);
+        return;
+    }
+}
+
 void MirrorRegistry::release_torch(u16 client_id)
 {
     auto it = m_torches.find(client_id);
     if (it == m_torches.end()) return;
 
-    u16 item_id = it->second.item_id;
+    const u16 item_id = it->second.item_id;
+    forget_torch_item(item_id);
     if (g_pGameLevel && Level().Server)
-    {
-        // Undo enable(true) before the release, or the parent keeps a dangling
-        // attached-object pointer and CAttachmentOwner::net_Destroy asserts on unload.
-        if (CObject* item_obj = Level().Objects.net_Find(item_id))
-        {
-            if (auto* attachable = smart_cast<CAttachableItem*>(item_obj))
-            {
-                if (attachable->enabled())
-                    attachable->enable(false);
-            }
-        }
-
         xrr_release_entity(item_id);
-    }
-    m_torches.erase(it);
 }

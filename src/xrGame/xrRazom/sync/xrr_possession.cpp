@@ -829,21 +829,21 @@ namespace
     u32 s_promote_bundle   { 0 };   // a join-bundle reservation not yet spawned
     u32 s_promote_id_taken { 0 };   // neither leased nor free: identity lost
     u32 s_promote_failed   { 0 };
+}
 
-    void describe_id_occupant(u16 id, char* out, size_t cap)
+void xrr_describe_id_occupant(u16 id, char* out, size_t cap)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* occ = alife ? alife->objects().object(id, true) : nullptr;
+    if (!occ)
     {
-        const CALifeSimulator* alife = ai().get_alife();
-        CSE_Abstract* occ = alife ? alife->objects().object(id, true) : nullptr;
-        if (!occ)
-        {
-            xr_strcpy(out, cap, "reserved, NO entity (runtime mint or lease pool)");
-            return;
-        }
-        xr_sprintf(out, cap, "%s spawn_id=%d parent=%u",
-                   occ->s_name.c_str(),
-                   occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
-                   occ->ID_Parent);
+        xr_strcpy(out, cap, "reserved, NO entity (runtime mint or lease pool)");
+        return;
     }
+    xr_sprintf(out, cap, "%s spawn_id=%d parent=%u",
+               occ->s_name.c_str(),
+               occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
+               occ->ID_Parent);
 }
 
 void xrr_note_possession_contended(const char* channel, u16 item_id, pcstr section,
@@ -1006,7 +1006,7 @@ namespace
                 if (++n.taken <= 8)
                 {
                     char who[192];
-                    describe_id_occupant(id, who, sizeof(who));
+                    xrr_describe_id_occupant(id, who, sizeof(who));
                     Msg("![xrRazom][possess] gear id %u (%s) already taken %s — occupant %s",
                         id, kv.second.section.c_str(), seam, who);
                 }
@@ -1153,6 +1153,10 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     const u32      lvid = av_go->ai_location().level_vertex_id();
     const u16      gvid = av_go->ai_location().game_vertex_id();
 
+    // The owner already holds every item here, with state newer than this record.
+    const HSteamNetConnection owner_conn =
+        netid ? mgr->get_player_manager()->conn_by_netid(netid) : k_HSteamNetConnection_Invalid;
+
     u32 made = 0, fallback = 0, from_lease = 0;
     std::unordered_map<u32, PeerInventoryItem> next;
     next.reserve(pd.inventory.size());
@@ -1178,7 +1182,7 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
             // No fresh mint: the peer is never told a new key, so the pair would
             // stay desynced.
             char who[192];
-            describe_id_occupant(want, who, sizeof(who));
+            xrr_describe_id_occupant(want, who, sizeof(who));
             Msg("![xrRazom][possess] materialize: id %u (%s) is owned by the loaded world "
                 "(occupant %s) — NOT materialised; the peer keeps it, the avatar does not",
                 want, snap.section.c_str(), who);
@@ -1202,6 +1206,8 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
         xrr_defer_item_props(se->ID, snap);
+        if (owner_conn != k_HSteamNetConnection_Invalid)
+            xrr_suppress_world_item(se->ID, static_cast<u32>(owner_conn));
 
         kv.second.peer_item_id = se->ID;
         next.emplace(static_cast<u32>(se->ID), std::move(kv.second));

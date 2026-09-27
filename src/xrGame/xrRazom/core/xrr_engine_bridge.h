@@ -604,6 +604,10 @@ void xrr_broadcast_game_saved(const char* save_name);
 // Call after the save file is written.
 void xrr_on_alife_save(const char* save_name);
 
+// Call once the rebuilt id generator holds every entity the world starts with
+// (saved ids restored / all.spawn statics minted) and before any on_register().
+void xrr_on_alife_ids_restored(const char* save_name, bool loaded_from_save);
+
 // Call after the world exists, on both the save-load and new_game branches.
 void xrr_on_alife_load(const char* game_name, bool loaded_from_save);
 
