@@ -12,6 +12,7 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_perf_stats.h"
 #include "../sync/xrr_item_snapshot.h"
+#include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_wounded.h"
 #include "Actor.h"
@@ -919,6 +920,9 @@ void xrr_player_inventory_tick(XrrNetManager* mgr)
 
     XrrPlayerSyncState& st = s_player_sync;
     if (!st.inv_force_send) return;
+    // The host replaces its whole record with this snapshot; before the rider
+    // prime every item would reach it without its m_data riders.
+    if (!xrr_item_mdata_ready()) return;
 
     send_inventory_snapshot(mgr);
     st.inv_force_send = false;

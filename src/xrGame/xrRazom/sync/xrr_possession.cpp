@@ -1153,6 +1153,10 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     const u32      lvid = av_go->ai_location().level_vertex_id();
     const u16      gvid = av_go->ai_location().game_vertex_id();
 
+    // The owner already holds every item here, with state newer than this record.
+    const HSteamNetConnection owner_conn =
+        netid ? mgr->get_player_manager()->conn_by_netid(netid) : k_HSteamNetConnection_Invalid;
+
     u32 made = 0, fallback = 0, from_lease = 0;
     std::unordered_map<u32, PeerInventoryItem> next;
     next.reserve(pd.inventory.size());
@@ -1202,6 +1206,8 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 
         xrr_defer_item_props(se->ID, snap);
+        if (owner_conn != k_HSteamNetConnection_Invalid)
+            xrr_suppress_world_item(se->ID, static_cast<u32>(owner_conn));
 
         kv.second.peer_item_id = se->ID;
         next.emplace(static_cast<u32>(se->ID), std::move(kv.second));

@@ -131,6 +131,8 @@ struct PeerPlayerData
     // Lifecycle
     bool       connected{ false };
     bool       has_character{ false };
+    // Created at character select, not yet live in the world; never saved.
+    bool       fresh_character{ false };
     u32        proxy_host_id{ 0 };
     u64        last_seen{ 0 };   // host game time (ms) last connected; orders the gear re-take
 };

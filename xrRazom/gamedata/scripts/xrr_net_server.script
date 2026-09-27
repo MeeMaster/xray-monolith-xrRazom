@@ -617,6 +617,14 @@ function xrr_host_on_peer_item_take(avatar_id, item_id)
     SendScriptCallback("xrr_on_peer_item_take", avatar_id, item_id)
 end
 
+-- Once per character, when a peer that just made it first goes live; its gear
+-- is already in the avatar. The peer's stand-in for new_game_equippment.
+AddScriptCallback("xrr_on_peer_new_character")
+
+function xrr_host_on_peer_new_character(avatar_id)
+    SendScriptCallback("xrr_on_peer_new_character", avatar_id)
+end
+
 function OnRankingRequest(conn, actor_rank)
     if xrr_patch_pda and xrr_patch_pda.on_ranking_request then
         xrr_patch_pda.on_ranking_request(conn, actor_rank)
@@ -648,5 +656,6 @@ _G.OnPdaStashReveal          = OnPdaStashReveal
 _G.OnMutantLootRequest       = OnMutantLootRequest
 _G.OnMutantLootClose         = OnMutantLootClose
 _G.xrr_host_on_peer_item_take        = xrr_host_on_peer_item_take
+_G.xrr_host_on_peer_new_character    = xrr_host_on_peer_new_character
 _G.xrr_host_on_container_detach      = xrr_host_on_container_detach
 _G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble
