@@ -28,9 +28,9 @@ void xrr_world_request_entity_despawn(XrrNetManager* mgr, u16 se_id);
 
 void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u16 obj_id, u8 state, pcstr args);
 
-// Carries the xr_logic section, not a bool: the receiver re-runs switch_to_section
-// so the door physics never welds shut out-of-band.
-void xrr_world_send_door_state(XrrNetManager* mgr, u16 obj_id, pcstr section);
+// An object's active xr_logic section (doors, restrictors), not a bool: the
+// receiver re-runs switch_to_section so door physics never welds shut out-of-band.
+void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section);
 
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name);
 
@@ -54,10 +54,8 @@ void xrr_world_send_weather_changed(XrrNetManager* mgr, bool changed);
 // reason = XrrTimeAdvanceReason. Self-gating.
 void xrr_world_send_time_advance_request(XrrNetManager* mgr, u16 minutes, u8 reason);
 
-// HUD, effectors, mines, screen messages
+// Effectors, mines, screen messages
 
-void xrr_world_send_hud_timer(XrrNetManager* mgr, u8 action, pcstr timer_id,
-                              pcstr string_id, u8 type, u32 value_ms);
 void xrr_world_send_effector(XrrNetManager* mgr, u8 kind, pcstr name, u16 id,
                              u8 loop, float param);
 

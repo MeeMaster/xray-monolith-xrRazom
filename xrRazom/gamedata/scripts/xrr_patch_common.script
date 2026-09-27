@@ -484,16 +484,6 @@ function player_holding(id)
     return level.object_by_id(p)
 end
 
-local function any_proxy_in_named_zone(name)
-    local zone = name and db.zone_by_name[name]
-    if not zone then return false end
-    local proxies = alive_proxies()
-    for i = 1, #proxies do
-        if zone:inside(proxies[i]:position()) then return true end
-    end
-    return false
-end
-
 -- Vanilla tests db.actor only; while hosting, any alive peer avatar counts too.
 local function patch_actor_in_zone_team()
     if not xr_conditions then
@@ -510,7 +500,8 @@ local function patch_actor_in_zone_team()
             if orig(actor, npc, p) then return true end
             if XrrIsHosted() and p then
                 for i = 1, #p do
-                    if any_proxy_in_named_zone(p[i]) then return true end
+                    local zone = db.zone_by_name[p[i]]
+                    if zone and XrrPlayers():AnyPlayerInside(zone:id()) then return true end
                 end
             end
             return false
@@ -520,9 +511,9 @@ local function patch_actor_in_zone_team()
     team_wrap("actor_inside_zone")
 end
 
--- The arena doors gate on db.actor_inside_zones, which the restrictor binder writes for
--- db.actor alone. While hosting, these entries mean "host AND every alive avatar inside".
-local ARENA_GATE_ZONES = {
+-- Arena door zones: while hosting, "the actor is inside" means "every alive player is",
+-- both in db.actor_inside_zones and in xrr_patch_restrictor_logic's on_actor_in_zone.
+ALL_PLAYERS_ZONES = {
     bar_arena_waiter     = true,  -- @start: buffer entry closes door 1
     bar_arena_sr         = true,  -- @wait_actor: pit entry closes door 3
     bar_arena_waiter_out = true,  -- @outside: exit closes door 1 + pause
@@ -547,7 +538,7 @@ local function patch_arena_start_gate()
     -- vanilla's enter edge must not pre-empt the team computation below
     local orig_enter = cls.on_enter
     cls.on_enter = function(self, zone, obj)
-        if XrrIsHosted() and zone and ARENA_GATE_ZONES[zone:name()] then return end
+        if XrrIsHosted() and zone and ALL_PLAYERS_ZONES[zone:name()] then return end
         return orig_enter(self, zone, obj)
     end
 
@@ -567,7 +558,7 @@ local function patch_arena_start_gate()
     CreateTimeEvent("xrr_arena", "start_gate", 0.5, function()
         if XrrIsHosted() then
             owned = true
-            for name in pairs(ARENA_GATE_ZONES) do
+            for name in pairs(ALL_PLAYERS_ZONES) do
                 local zone = db.zone_by_name[name]
                 if zone then
                     db.actor_inside_zones[name] = all_players_in_zone(zone) and zone or nil
@@ -576,7 +567,7 @@ local function patch_arena_start_gate()
         elseif owned then
             -- session over: one vanilla-semantics write, then hands off
             owned = false
-            for name in pairs(ARENA_GATE_ZONES) do
+            for name in pairs(ALL_PLAYERS_ZONES) do
                 local zone = db.zone_by_name[name]
                 if zone then
                     db.actor_inside_zones[name] =
@@ -675,38 +666,6 @@ local function patch_arena_gear_ownership()
             XrrPlayers():SetPeerVar("arena_deposit", "")
         else
             save_var(db.actor, "xrr_local_arena_deposit", nil)
-        end
-    end
-end
-
--- The HUD static renders only on the machine whose restrictor enters the section.
-local function patch_sr_timer_broadcast()
-    if not sr_timer then
-        log("[xrRazom][zone] INSTALL WARNING: sr_timer module missing — peers won't see HUD timers")
-        return
-    end
-    local orig_set = sr_timer.set_scheme
-    if type(orig_set) == "function" then
-        sr_timer.set_scheme = function(obj, ini, scheme, section, gulag_name)
-            orig_set(obj, ini, scheme, section, gulag_name)
-            if XrrIsHosted() and ini and ini:section_exist(section) then
-                local ttype       = ini:r_string_ex(section, "type") or "inc"
-                local start_value = ini:r_float_ex(section, "start_value") or 0
-                local timer_id    = ini:r_string_ex(section, "timer_id") or "hud_timer"
-                local str         = ini:r_string_ex(section, "string") or ""
-                XrrWorld():SendHudTimer(1, timer_id, str,
-                    ttype == "dec" and 1 or 0, math.floor(start_value))
-            end
-        end
-    end
-    local cls = sr_timer.action_timer
-    if cls and type(cls.deactivate) == "function" then
-        local orig_deact = cls.deactivate
-        function cls:deactivate(delta)
-            if XrrIsHosted() and self.st then
-                XrrWorld():SendHudTimer(0, self.st.timer_id or "hud_timer", "", 0, 0)
-            end
-            return orig_deact(self, delta)
         end
     end
 end
@@ -908,7 +867,6 @@ function apply()
     patch_actor_in_zone_team()
     patch_arena_start_gate()
     patch_arena_gear_ownership()
-    patch_sr_timer_broadcast()
     patch_sleepbag_packup()
 end
 

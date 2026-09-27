@@ -1,6 +1,8 @@
 # Host-authoritative restrictor logic
 
-**Status:** design, reviewed 2026-09-26, not started. Written 2026-09-26.
+**Status:** Phase 1 implemented 2026-09-27 on `feat/host-authoritative-restrictors`,
+untested in-game. Phases 2–3 not started. Written 2026-09-26. Where the
+implementation departed from this design, §10 says how.
 **Supersedes:** `xrr_nearest_player_actor_gates.md` (its Stage 1 predicate table is
 reused here; its "every machine derives" model is replaced). The join-replay
 story-news fix already recorded "sync the host's restrictor active_section" as the
@@ -280,7 +282,7 @@ Counts are effect calls in the 317 base restrictor files.
 | **P** presentation | `run_cam_effector`, `run_postprocess`, `play_sound_on_actor` | Already broadcast (`WORLD_EFFECTOR`, `xrr_patch_effects.script`). |
 | | news, `send_tip` | Already broadcast (`GAME_NEWS`). |
 | | **`play_sound` 180, `stop_sound` 53, `play_sound_looped`/`stop_sound_looped` 23+22 on the restrictor id** | **Gap.** Relay `(id, theme, faction, point)`; the peer runs the same `xr_sound` call on its copy of the restrictor (shared ids). |
-| **T** players inside the restrictor | `disable_ui` 18, `enable_ui` 16, `run_tutorial` 10, `teleport_actor` 5, `kill_actor` 2, `hit_actor`, `save/restore_actor_position` | **Gap.** Phase 1 runs these on the host only when the host actor qualifies (§4.1 positional rule); Phase 2 relays `(effect, args)` to every qualifying peer. `relay_call`'s `@effect:args` is the precedent; give it a proper row (or a sub-action on an existing one), not `SCRIPT_EVENT` (mod-only opaque traffic). |
+| **T** players inside the restrictor | `disable_ui` 18, `enable_ui` 16, `run_tutorial` 10, `stop_tutorial`, `teleport_actor` 5, `kill_actor` 2, `hit_actor`, `save/restore_actor_position`, `bar_arena_teleport`, `bar_arena_teleport_2`, `bar_arena_weapon_slot` | **Gap.** Phase 1 runs these on the host only when the host actor qualifies (§4.1 positional rule); Phase 2 relays `(effect, args)` to every qualifying peer. `relay_call`'s `@effect:args` is the precedent; give it a proper row (or a sub-action on an existing one), not `SCRIPT_EVENT` (mod-only opaque traffic). |
 
 The T table is the one hand-maintained list. It lists vanilla `xr_effects` that
 act on `db.actor`; it is not per-mod.
@@ -356,19 +358,73 @@ Phase 1:
 - A peer dialog `+info` still reaches the host.
 - War Within: a peer alone within 50 m of `pri_a25_smart_terrain` gives the party
   `lttz_oa_rogue` (the `actor_near_smart` wrap replaces the deleted forward).
-- A peer alone entering the Agroprom underground restrictor does **not** teleport
-  or UI-lock the host (positional T rule).
+- A peer alone entering a base's sleep zone (`sr_sleep`) does **not** pop the
+  sleep tutorial on the host, also after the host has used that zone itself
+  (positional T rule).
 - A peer alone picks up an X8 document room's papers: the host's `lx8_documents`
   counter advances (`actor_has_item` ANY-player wrap).
 - A helmeted peer alone in a psy zone gets the helmet section; the helmetless
   host outside it is unaffected (local restrictor).
 - An `actor_see_npc`-gated restrictor fires when only the peer has line of
   sight to the NPC (avatar visual memory, verified by reading only).
-- The arena works end to end, including door 1 staying open until every player
-  is in the waiter zone.
+- The arena works for the host, including door 1 staying open until every player
+  is in the waiter zone. The peer's half is a Phase 2 gate (§10).
 - Solo session byte-identical.
 
 Phase 2:
 - A peer-fired `play_sound` restrictor is audible on the peer.
-- A peer inside the Agroprom restrictor gets the `disable_ui` → teleport →
-  `enable_ui` chain; the host outside it gets none of it.
+- A peer in the warlab `mon_monolith_proektor_restr` chain gets the teleport →
+  `disable_ui` → `enable_ui` sequence.
+- The arena works end to end for a peer: gear deposit, loadout, exit teleport.
+- A helmetless peer inside `x16_timer_restrictor` dies; a helmeted one does not,
+  including right after a rejoin.
+
+## 10. Phase 1 as built
+
+Departures from the design above, each because the code disagreed with it.
+
+- **The arena is not covered by section replication** (§4.4, last row). Sections
+  replicate; effects do not. `bar_arena_triger` fires `=bar_arena_teleport` and
+  `bar_arena_comment_fight_*` fire `=bar_arena_teleport_2`, and a peer that never
+  evaluates those condlists gets no gear deposit, no loadout and no exit teleport.
+  The arena is a Phase 2 gate. The peer-side loadout capture and the peer
+  branches of `patch_arena_gear_ownership` stay in place for that relay to drive.
+- **The `x16_timer_restrictor` peer kill is deferred to Phase 2** (§4.1, §8). The
+  helmet clause is true only when every player inside holds the helmet, and the
+  host's actor is killed per its own helmet. A helmetless peer survives until the
+  `kill_actor` relay exists: killing it through the avatar hit relay downs it
+  first, and can kill a helmeted peer whose gear has not reached its avatar
+  after a rejoin.
+- **`actor_has_item` / `actor_has_item_count` were already party-wide** for every
+  caller (`xrr_patch_quests`), so no restrictor-scoped wrap was built. The new
+  wrap gives local restrictors the host's own inventory back.
+- **`actor_on_level` is not wrapped**: every player is on the host's level.
+- **Distance functors are team-wide only when `actor` is the host's actor**;
+  combat-ignore condlists pass the enemy in that argument.
+- **`sr_timer`'s `on_value` pick** runs its effects before any switch can be
+  refused, so the peer runs the scheme's `update` with an empty `on_value`.
+- **Audience** (§4.1): an arrival predicate (`on_actor_inside`, `on_actor_in_zone`,
+  `on_actor_dist_le*`) starts a new audience; every other condition addresses the
+  recorded one. With nobody inside and nothing recorded, the audience is every
+  player — most T effects fire from `on_info`/`on_timer` with the actor outside
+  the restrictor's own shape. A zone tested by a condlist functor
+  (`red_bridge_control_logic`: `{=actor_in_zone(…)} … %=run_tutorial%`) is not
+  seen as an arrival, so that tutorial still reaches the host.
+- **The host always runs `enable_ui`, `stop_tutorial` and the `bar_arena_*`
+  effects**, whatever the audience. `sr_cutscene` locks the UI outside any
+  condlist and `bar_arena_triger` releases it with a condlist `enable_ui`; a
+  positional miss there would leave the host locked. The arena's entry gate
+  already requires every player. Phase 2 still relays all of them to peers.
+- **The host draws every replicated `sr_timer` countdown**, including the x10 and
+  x16 ones while only a peer is in the field.
+- **`on_actor_in_zone`** tests the player's position against the zone; vanilla
+  reads the touch contact, which fires on the bounding sphere slightly earlier.
+- **T-effect wraps install from `on_game_load`**, to sit above
+  `xrr_patch_teleport`'s wrapper, which never calls the original. A host in the
+  audience still teleports everyone within that wrapper's radius.
+- **`WORLD_HUD_TIMER` is deleted**: the peer runs the replicated `sr_timer`
+  section, which draws the countdown itself.
+- **The host refuses a peer-sent restrictor section in C++**, before the relay.
+- **The Agroprom chain in §4.1 and §9 is dead content**
+  (`level_prefix_space_restrictor_0000` starts in `sr_idle@nil`); the warlab
+  projector chain is the live example.

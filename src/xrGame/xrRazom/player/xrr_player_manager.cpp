@@ -9,6 +9,10 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "xrr_peer_data.h"
+#include "Level.h"
+#include "Actor.h"
+#include "space_restrictor.h"
+#include "../../xrEngine/xr_object_list.h"
 #include <algorithm>
 
 // Peer registry
@@ -185,4 +189,81 @@ PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id)
     if (netid == 0) return nullptr;
     const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
     return mgr->peer_db().find(nick.c_str());
+}
+
+// Player positions
+
+static const XrrNetManager* hosting_in_level()
+{
+    const XrrNetManager* mgr = XrrNetManager::get();
+    return (mgr && mgr->is_host() && g_pGameLevel) ? mgr : nullptr;
+}
+
+// visit(pos) returns false to stop; the result is false when it stopped.
+template <class Visit>
+static bool visit_alive_players(const XrrNetManager* mgr, Visit visit)
+{
+    CActor* actor = Actor();
+    if (actor && actor->g_Alive() && !visit(actor->Position()))
+        return false;
+
+    for (u32 host_id : mgr->dummies().host_ids())
+    {
+        CEntityAlive* ea = smart_cast<CEntityAlive*>(Level().Objects.net_Find(static_cast<u16>(host_id)));
+        if (ea && ea->g_Alive() && !visit(ea->Position()))
+            return false;
+    }
+    return true;
+}
+
+static const CSpaceRestrictor* find_zone(u16 zone_id)
+{
+    return smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(zone_id));
+}
+
+static bool zone_contains(const CSpaceRestrictor* zone, const Fvector& pos)
+{
+    Fsphere s;
+    s.P = pos;
+    s.R = EPS_L;
+    return zone->inside(s);
+}
+
+bool xrr_players_any_inside(u16 zone_id)
+{
+    const XrrNetManager* mgr = hosting_in_level();
+    if (!mgr) return false;
+    const CSpaceRestrictor* zone = find_zone(zone_id);
+    if (!zone) return false;
+
+    return !visit_alive_players(mgr, [zone](const Fvector& p) { return !zone_contains(zone, p); });
+}
+
+bool xrr_players_all_inside(u16 zone_id)
+{
+    const XrrNetManager* mgr = hosting_in_level();
+    if (!mgr) return false;
+    const CSpaceRestrictor* zone = find_zone(zone_id);
+    if (!zone) return false;
+
+    u32 alive = 0;
+    const bool none_outside = visit_alive_players(mgr, [zone, &alive](const Fvector& p) {
+        ++alive;
+        return zone_contains(zone, p);
+    });
+    return none_outside && alive > 0;
+}
+
+float xrr_players_nearest_dist_sq(const Fvector& pos)
+{
+    float best = flt_max;
+    const XrrNetManager* mgr = hosting_in_level();
+    if (!mgr) return best;
+
+    visit_alive_players(mgr, [&pos, &best](const Fvector& p) {
+        const float d = pos.distance_to_sqr(p);
+        if (d < best) best = d;
+        return true;
+    });
+    return best;
 }
