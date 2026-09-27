@@ -776,9 +776,10 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     else                                faction_str = "stalker";
 
     PeerPlayerData& pd = mgr->peer_db().ensure(nick.c_str(), snetid);
-    pd.faction       = faction_str;
-    pd.money         = money;
-    pd.has_character  = true;
+    pd.faction         = faction_str;
+    pd.money           = money;
+    pd.has_character   = true;
+    pd.fresh_character = true;
     pd.inventory.clear();
 
     u32 synth_id = 0x10000;   // above every u16 id: the serve mints them all
@@ -830,6 +831,23 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
         lua_pushstring(L, pd.faction.c_str());
         xrr_lua_call_safe(L, "OnJoinNotice", 3);
     }
+}
+
+// A peer never runs vanilla's new-game equipment step (itms_manager suppresses
+// it), so starter items a mod adds there are granted to the avatar from here.
+static void fire_peer_new_character(lua_State* L, XrrNetManager* mgr, u64 netid)
+{
+    const xr_string nick = mgr->get_player_manager()->peer_nickname(netid);
+    PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+    if (!pd || !pd->fresh_character) return;
+
+    const u32 avatar_id = mgr->dummies().host_id(netid);
+    if (!avatar_id) return;   // the flag waits for a PEER_LIVE with an avatar
+    pd->fresh_character = false;
+
+    lua_pushnumber(L, avatar_id);
+    if (!xrr_lua_call_safe(L, "xrr_host_on_peer_new_character", 1))
+        Msg("![xrRazom] xrr_host_on_peer_new_character missing/failed for '%s'", nick.c_str());
 }
 
 static void handle_join_task_bulk(lua_State* L, XrrReader& rd)
@@ -1246,6 +1264,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
                 mgr->get_player_manager()->mark_live(netid);
                 Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
                     netid);
+                fire_peer_new_character(L, mgr, netid);
             }
         }
         return true;
