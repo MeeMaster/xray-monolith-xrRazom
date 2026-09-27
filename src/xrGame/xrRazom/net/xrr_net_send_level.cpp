@@ -12,6 +12,7 @@
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../player/xrr_player_manager.h"
+#include "../player/xrr_player_sync.h"
 #include "Actor.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -186,10 +187,9 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
 
     if (actor)
     {
-        active_slot = static_cast<u8>(actor->inventory().GetActiveSlot());
-        CInventoryItem* active_item = actor->inventory().ActiveItem();
-        if (active_item)
-            weapon_section = active_item->object().cNameSect().c_str();
+        active_slot = xrr_avatar_hand_slot(actor);
+        if (active_slot != NO_ACTIVE_SLOT)
+            weapon_section = actor->inventory().ActiveItem()->object().cNameSect().c_str();
     }
 
     CInventoryOwner* inv_owner = smart_cast<CInventoryOwner*>(actor);
