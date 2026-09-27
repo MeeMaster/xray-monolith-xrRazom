@@ -422,35 +422,50 @@ void xrr_on_alife_save(const char* save_name)
     mgr->peer_db().save(save_name);
 }
 
-void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
+// Every reservation the replaced generator held is re-taken here: a fresh mint
+// from on_register() onwards takes the lowest free id, leased or not.
+void xrr_on_alife_ids_restored(const char* save_name, bool loaded_from_save)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    const bool hosting = mgr->is_host() && mgr->is_session_active();
 
-    // First and unconditional: the marks belong to the generator this load
-    // replaced, and a keep-live transition carries PeerDb across it.
+    xrr_level_on_alife_load(mgr, save_name, loaded_from_save);
+
+    // The marks belong to the replaced generator, and a keep-live transition
+    // carries PeerDb across it.
     xrr_forget_gear_reservations();
-    // A bare reservation too; the next join mints a fresh one.
-    if (hosting)
-        xrr_proxy_drop_host_actor_wire_id("alife load");
 
-    // Only a fresh new game resets the peer's frontier capture.
-    xrr::idspace::peer_on_world_created(loaded_from_save);
-    xrr_level_on_alife_load(mgr, game_name, loaded_from_save);
+    R_ASSERT2(!g_pGameLevel || !Level().Server || Level().Server == &ai().alife().server(),
+              "xrRazom: the alife restored its ids into another server's generator");
 
-    // Before anything mints from the new generator. Gated on world history: the
-    // load that starts a hosting session runs before the session does.
+    // Gated on world history: the load that starts a hosting session runs
+    // before the session does.
     if (!xrr_is_peer_session() && mgr->peer_db().has_any_character())
         xrr_reserve_gear_ids_after_load();
 
     // After the gear: losing a lease id is cheap, losing a gear id re-keys an item.
-    if (hosting)
+    if (mgr->is_host() && mgr->is_session_active())
     {
         xrr::idspace::host_reserve_wire_sentinels("after load");
         xrr::idspace::host_reserve_lease_records_after_load();
+    }
+}
+
+void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    if (mgr->is_host() && mgr->is_session_active())
+    {
+        // A bare reservation of the replaced generator; the next join mints a fresh one.
+        xrr_proxy_drop_host_actor_wire_id("alife load");
+        xrr::idspace::host_audit_lease_records("alife load");
         xrr::idspace::host_reset_static_watermark();   // describes the world that just died
     }
+
+    // Only a fresh new game resets the peer's frontier capture.
+    xrr::idspace::peer_on_world_created(loaded_from_save);
 
     // Only now: the bundle is served from this world's generator and sidecar.
     if (mgr->is_host())

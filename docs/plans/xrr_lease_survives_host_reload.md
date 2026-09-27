@@ -1,6 +1,7 @@
 # Host id reservations must survive the host's world reload
 
-Status: design, not implemented. Branch: `develop` (cherry-pick to `develop-mt`).
+Status: §1, §2 and §6 implemented on `fix/lease-survives-host-reload`, not yet
+tested in-game. Target: `develop` (cherry-pick to `develop-mt`).
 
 ## Problem
 
@@ -117,9 +118,10 @@ is a mod's `on_register`, a restock, or something else, the fix is the same.
   The implementation asserts once that the two pointers match.
 - **The seam takes the save name and the load kind**, the same pair
   `xrr_on_alife_load` takes: `xrr_on_alife_ids_restored(pcstr save_name, bool
-  loaded_from_save)`. `CALifeStorageManager::m_save_name` is set before
-  `load(void*)` runs, and `XrrPeerDb::load` wants the name, not the path;
-  `new_game` passes its spawn name and `false`.
+  loaded_from_save)`. `XrrPeerDb::load` wants the bare save name: not the
+  path, and not `m_save_name`, which already carries `SAVE_EXTENSION`. The
+  load passes `g_last_saved_game`, which `load(LPCSTR)` sets to exactly that
+  name before `load(void*)` runs; `new_game` passes its spawn name and `false`.
 - **What moves to the seam, in this order** (each keeps the gate it has today
   in `xrr_on_alife_load`, `xrr_mirror_registry.cpp:425-457`):
   1. The PeerDb refresh, `xrr_level_on_alife_load`. It already re-runs
