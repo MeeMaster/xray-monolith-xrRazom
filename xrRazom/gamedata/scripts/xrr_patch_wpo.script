@@ -48,9 +48,10 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
     end
     local cont = wpn:parent()   -- nil: a weapon on the ground
 
-    -- The strip's own unload would spawn rounds into a holder a ground weapon
-    -- has not got (CWeapon::SpawnAmmo); a loaded one here is a stale view.
-    if not cont and wpn:get_ammo_in_magazine() > 0 then
+    -- The strip's own unload would spawn rounds, or a magazines mod's magazine,
+    -- into a holder a ground weapon has not got; a loaded one here is a stale view.
+    if not cont and (wpn:get_ammo_in_magazine() > 0
+                     or (mag_support and mag_support.using_mags() and mag_support.is_mag_loaded(wpn))) then
         printf("[xrRazom][wpo] fieldstrip %s: still loaded on the ground — refused", tostring(obj_id))
         return
     end
