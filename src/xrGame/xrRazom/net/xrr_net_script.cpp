@@ -189,6 +189,9 @@ static void   lua_pda_send_encyclopedia_unlocked(XrrPdaFacade*, pcstr section)
 static void   lua_pda_block_info_portion(XrrPdaFacade*, pcstr name)
                                                   { xrr::infofilter::block(name); }
 
+static bool   lua_pda_is_local_info_portion(XrrPdaFacade*, pcstr name)
+                                                  { return xrr::infofilter::is_local(name); }
+
 static void lua_pda_send_stat_increment(XrrPdaFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
 { xrr_pda_send_stat_increment(M(), xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
@@ -1220,6 +1223,7 @@ void xrr_script_register(lua_State* L)
             .def("SendRouteOpened",             &lua_pda_send_route_opened)
             .def("SendEncyclopediaUnlocked",    &lua_pda_send_encyclopedia_unlocked)
             .def("BlockInfoPortion",            &lua_pda_block_info_portion)
+            .def("IsLocalInfoPortion",          &lua_pda_is_local_info_portion)
             .def("SendStatIncrement",           &lua_pda_send_stat_increment)
             .def("SendStatIncrementAll",        &lua_pda_send_stat_increment_all)
             .def("SendRankingRequest",          &lua_pda_send_ranking_request)

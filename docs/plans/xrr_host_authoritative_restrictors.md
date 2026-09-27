@@ -358,9 +358,8 @@ Phase 1:
 - A peer dialog `+info` still reaches the host.
 - War Within: a peer alone within 50 m of `pri_a25_smart_terrain` gives the party
   `lttz_oa_rogue` (the `actor_near_smart` wrap replaces the deleted forward).
-- A peer alone entering a base's sleep zone (`sr_sleep`) does **not** pop the
-  sleep tutorial on the host, also after the host has used that zone itself
-  (positional T rule).
+- A peer in a base's sleep zone (`sr_sleep`) gets its own "press Use to sleep"
+  prompt and can sleep; the host outside it gets no prompt (local restrictor).
 - A peer alone picks up an X8 document room's papers: the host's `lx8_documents`
   counter advances (`actor_has_item` ANY-player wrap).
 - A helmeted peer alone in a psy zone gets the helmet section; the helmetless
@@ -407,9 +406,16 @@ Departures from the design above, each because the code disagreed with it.
   `on_actor_dist_le*`) starts a new audience; every other condition addresses the
   recorded one. With nobody inside and nothing recorded, the audience is every
   player — most T effects fire from `on_info`/`on_timer` with the actor outside
-  the restrictor's own shape. A zone tested by a condlist functor
-  (`red_bridge_control_logic`: `{=actor_in_zone(…)} … %=run_tutorial%`) is not
-  seen as an arrival, so that tutorial still reaches the host.
+  the restrictor's own shape.
+- **"Local" means no effect leaves the machine, not "no `%` block"** (§4.2). An
+  effect block is shared unless every entry is an info write the co-op info
+  filter keeps local (`IsLocalInfoPortion`) or a UI-only effect with no relay
+  (`run_tutorial`, `stop_tutorial`, `disable_ui`, `disable_ui_only`,
+  `enable_ui`). In the base game this makes exactly three configs local:
+  `sr_sleep.ltx` and `pri_a16_sr_sleep.ltx` — the peer's own "press Use to
+  sleep" prompt, which the `%`-only rule took away — and
+  `red_bridge_control_logic.ltx`, whose tutorial now follows each player's own
+  position.
 - **The host always runs `enable_ui`, `stop_tutorial` and the `bar_arena_*`
   effects**, whatever the audience. `sr_cutscene` locks the UI outside any
   condlist and `bar_arena_triger` releases it with a condlist `enable_ui`; a

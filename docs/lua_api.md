@@ -528,6 +528,7 @@ original, never the wrapper that calls these.
 | `SendRouteOpened(map1, map2)` | `string, string` | Route discovery — call after the route was applied locally. |
 | `SendEncyclopediaUnlocked(section)` | `string` | Call after the vanilla `unlock_note`/`unlock_article` original returned true. |
 | `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
+| `IsLocalInfoPortion(name)` | `string` → `bool` | True when `name` never leaves this machine: the built-in list, the `ui_` prefix, or a `BlockInfoPortion` entry. |
 
 ### Stats & ranking
 
