@@ -514,14 +514,36 @@ void xrr::idspace::host_reserve_lease_records_after_load()
             }
             else
             {
+                if (++lost <= 8)
+                {
+                    char who[192];
+                    xrr_describe_id_occupant(ids[i], who, sizeof(who));
+                    Msg("![xrRazom][idspace] lease id %u of peer %llu already taken AT ALIFE LOAD "
+                        "— occupant %s", u32(ids[i]), kv.first, who);
+                }
                 s_host_lease_owner.erase(ids[i]);
                 ids.erase(ids.begin() + i);
-                ++lost;
             }
         }
     }
     Msg("[xrRazom][idspace] lease: re-reserved %u leased id(s) after alife load "
         "(%u lost to the loaded world)", kept, lost);
+}
+
+void xrr::idspace::host_audit_lease_records(pcstr when)
+{
+    xrServer* srv = xrr_server();
+    if (!srv) return;
+
+    u32 unreserved = 0;
+    for (const auto& kv : s_host_leases)
+        for (u16 id : kv.second.ids)
+            if (srv->xrr_id_is_free(id) && ++unreserved <= 8)
+                Msg("![xrRazom][idspace] lease id %u of peer %llu is NOT reserved (%s)",
+                    u32(id), kv.first, when);
+    if (unreserved)
+        Msg("![xrRazom][idspace] lease audit (%s): %u leased id(s) not reserved in the generator",
+            when, unreserved);
 }
 
 void xrr::idspace::host_reserve_wire_sentinels(pcstr when)

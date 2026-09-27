@@ -187,6 +187,8 @@ public:
     // Mirror torch
     void ensure_torch(u16 client_id, pcstr section, bool on);
     void release_torch(u16 client_id);
+    // Tracking only, no destroy: for a torch some other path is releasing.
+    void forget_torch_item(u16 item_id);
     bool is_torch_item(u16 id) const;
     // Detach without GE_DESTROY: CAttachmentOwner::net_Destroy R_ASSERTs an empty
     // attachment list, and the destroy belongs to the level teardown.

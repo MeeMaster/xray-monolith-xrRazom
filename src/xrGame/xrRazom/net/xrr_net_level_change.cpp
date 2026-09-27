@@ -649,7 +649,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
     xrr_host_transition().clear_settle_deadline();
     mgr->set_game_loaded(true);
 
-    // Rerun by the alife-load seam once the engine finishes; idempotent.
+    // Rerun once the load has restored its ids; idempotent.
     xrr_level_on_alife_load(mgr, save_name, /*loaded_from_save=*/true);
 
     Msg("[xrRazom] on_host_save_load: state reset complete for save '%s'.", save_name);

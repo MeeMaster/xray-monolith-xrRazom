@@ -159,6 +159,9 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 		register_object((*I).second, false);
 	}
 
+	// xrRazom: the generator holds exactly the saved ids here; nothing has minted yet.
+	xrr_on_alife_ids_restored(g_last_saved_game, true);
+
 	registry().load(source);
 
 	can_register_objects(true);
