@@ -129,8 +129,7 @@ end
 -- Dot Marks mints the magazine into db.actor, which under the identity swap is
 -- the requester's avatar; the weapon's unload and its no_mag entry stay the host's.
 local function host_ground_eject(obj_id, state, args, sender)
-	local avatar_id = XrrPlayers():PeerAvatarId(sender)
-	local avatar = avatar_id ~= -1 and level.object_by_id(avatar_id)
+	local avatar = xrr_use_intent.requester_avatar(sender)
 	if not avatar then
 		host_refuse(VERB_EJECT_GROUND, "requester has no live avatar", obj_id)
 		return

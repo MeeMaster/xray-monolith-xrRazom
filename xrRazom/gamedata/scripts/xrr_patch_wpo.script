@@ -33,8 +33,7 @@ end
 -- remove_part mints into db.actor, which under the identity swap is the
 -- requester's avatar: the parts are host-authored straight into it.
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
-    local avatar_id = XrrPlayers():PeerAvatarId(sender)
-    local avatar = avatar_id ~= -1 and level.object_by_id(avatar_id)
+    local avatar = xrr_use_intent.requester_avatar(sender)
     if not avatar then
         printf("[xrRazom][wpo] fieldstrip %s: requester %s has no live avatar",
                tostring(obj_id), tostring(sender))
