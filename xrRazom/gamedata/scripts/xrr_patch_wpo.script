@@ -30,6 +30,15 @@ local function strippable(parts, part_name)
     return false
 end
 
+-- Not mag_support.is_mag_loaded for Mags Redux: it reads the empty "no_mag"
+-- entry an eject leaves as loaded. The precedence is mag_support's own.
+local function holds_magazine(wpn)
+    if magazines and not wuut_mags then
+        return magazine_binder.get_mag_loaded(wpn:id()) ~= nil
+    end
+    return mag_support and mag_support.is_mag_loaded(wpn)
+end
+
 -- remove_part mints into db.actor, which under the identity swap is the
 -- requester's avatar: the parts are host-authored straight into it.
 xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
@@ -49,8 +58,7 @@ xrr_use_intent.register(VERB, function(obj_id, state, args, sender)
 
     -- The strip's own unload would spawn rounds, or a magazines mod's magazine,
     -- into a holder a ground weapon has not got; a loaded one here is a stale view.
-    if not cont and (wpn:get_ammo_in_magazine() > 0
-                     or (mag_support and mag_support.using_mags() and mag_support.is_mag_loaded(wpn))) then
+    if not cont and (wpn:get_ammo_in_magazine() > 0 or holds_magazine(wpn)) then
         printf("[xrRazom][wpo] fieldstrip %s: still loaded on the ground — refused", tostring(obj_id))
         return
     end
