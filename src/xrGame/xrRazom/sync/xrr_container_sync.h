@@ -33,8 +33,8 @@ constexpr u8 XRR_SNAP_FINAL      = 0x01;  // last chunk — reconcile runs now
 constexpr u8 XRR_SNAP_SOLICITED  = 0x02;  // answer to CONTAINER_OPEN (peer latches synced TTL)
 constexpr u8 XRR_SNAP_CORRECTIVE = 0x04;  // bypasses the peer's Npc reconcile cooldown
 constexpr u8 XRR_SNAP_TREASURE   = 0x08;  // Box only: fires "Stash found" on first take
-// Npc only, on ruck-scope (trade stock) sends: applied at once, whereas a full-list
-// set always queues for the settle window the weapon arm waits on.
+// Npc only, on ruck-scope (trade stock) sends: applied at once. A full-list set
+// queues until its holder is up, unless the holder is offline here.
 constexpr u8 XRR_SNAP_STOCK      = 0x10;
 
 // Destructive: releases every in-scope id absent from host_items — never call

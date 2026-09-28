@@ -196,8 +196,8 @@ void xrr_npc_snapshot_arrived(u32 host_id,
 
     const u16 total = static_cast<u16>(items.size());
 
-    // Never inline: the drain stamps the settle window the mirror weapon arm
-    // waits on; skipping it mints a duplicate weapon.
+    // A holder offline here takes the set on its CSE. Otherwise it queues: the
+    // drain throttles applies per frame and waits for a mirror not up yet.
     if (!stock)
     {
         if (xrr_reconcile_offline_npc(static_cast<u16>(host_id), items, money))

@@ -1,7 +1,8 @@
 # Live-NPC inventories ride the item-fact channel
 
-Issue #85. Branch `feat/live-npc-item-facts`, based on `develop-mt` `06cfd55a0`.
-Status: **committed as `5a14712ee` (C1), `135a03054` (C2) and `55d995565` (a
+Issue #85, PR #86. Branch `feat/live-npc-item-facts`, based on `develop-mt`
+`17fa5c1f9`.
+Status: **committed as `3cc2f235e` (C1), `0604a19b0` (C2) and `31774e0cd` (a
 container refresh fix); verified on vanilla host + 1 peer, GAMMA gates open.**
 No baseline run was made on `develop-mt`; older logs stood in for it.
 
@@ -35,8 +36,30 @@ Deviations from the text below:
   fields (uses, upgrades) are not carried by that path; the next trade or corpse
   open re-applies them. Verified for Sidorovich; no offline-seeded stalker came
   back online in the test run.
+- Proto 112 lands in C1, but the torch reaches peers as a fact only from C2 (the
+  `anim_item` exemption). A C1 peer under a C2 host mints a second torch at the
+  same proto; this matters only when bisecting.
 
 Open, not fixed:
+
+- **Stale weapon binding after an offline seed.** `respawn_cse_items` releases a
+  peer-offline mirror's bound weapon without `forget_weapon_item`. If the host list
+  no longer holds it, `m_weapons` keeps the freed id until the mirror is back
+  online, and a teardown in that window makes `release_weapon` GE_DESTROY whatever
+  now wears the id. Fix: forget the binding for each released id absent from the
+  host list.
+- **Other `anim_item` stock.** The ITEM_SPAWN exemption covers `device_torch`
+  only. `guitar_a` and `harmonica_a` sit in `[supplies_generic]`, so their restock
+  creations still drop; the on-open stock reply carries them, but between opens
+  the peer lacks them.
+- **Seed queue vs. same-frame REMOVE.** A full-list set is queued and drained
+  after dispatch in the same frame, so a REMOVE in that batch is applied first and
+  the older set respawns the item. Predates this change; static traders now take
+  seeds and their restocks stream REMOVEs. Narrow: a seed fires only after 600 ms
+  of stable count.
+- Gate 5 is confounded: `respawn_cse_items` releases and re-adopts the same ids in
+  one frame, one ADOPT-OVER-RELEASED line each, for offline traders and mirrors as
+  it already did for boxes.
 
 - **Peer-side creation into a host-owned parent.** On a peer the five-argument
   `alife_create(sec, pos, lvid, gvid, id)` is ungated for any parent.
