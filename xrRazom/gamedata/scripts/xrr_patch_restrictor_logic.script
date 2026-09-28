@@ -70,10 +70,12 @@ local orig_try_switch, orig_determine, orig_initialize, orig_switch
 local function on_peer()       return XrrSessionActive and not XrrHosting end
 local function hosting_peers() return XrrHosting and XrrPeerCount > 0 end
 
--- Effects that touch only this machine's UI.
+-- Effects that touch only this machine's UI or player. sr_teleport is the
+-- transition prompt: each player answers their own.
 local MACHINE_EFFECTS = {
     run_tutorial = true, stop_tutorial = true,
     disable_ui = true, disable_ui_only = true, enable_ui = true,
+    sr_teleport = true,
 }
 
 -- Effects that take the player out of play: a restrictor firing one on a player's
