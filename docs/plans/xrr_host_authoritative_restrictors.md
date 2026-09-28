@@ -578,10 +578,59 @@ fits as is.
 
 | Effect | Mod | Acts on `db.actor` | Verdict |
 | --- | --- | --- | --- |
-| `ht_ds_domik_st_prestart_cut_scene` | 197- New Storylines | teleport | per-mod patch, not built |
-| `ht_pri_b35_teleport_actor` | 197- New Storylines | teleport, position stashed in a Lua local | per-mod patch, not built |
-| `ht_pri_a17_play_sound` | 197- New Storylines | in-head sound through `xr_sound` directly | per-mod patch, not built |
-| `ht_run_postprocess`, `ht_run_cam_effector_global`, `ht_stop_postprocess` | 197- New Storylines | screen effectors, never mirrored | per-mod patch, not built |
-| `enable_imput` | base game, used by New Storylines | input + weapon slot | fits the T list (always), not added |
+| `ht_ds_domik_st_prestart_cut_scene` | 197- New Storylines | teleport, plus a spirit spawn | `xrr_patch_new_storylines`, moves |
+| `ht_pri_b35_teleport_actor` | 197- New Storylines | teleport, position stashed in a Lua local | `xrr_patch_new_storylines`, gated |
+| `ht_pri_a17_play_sound` | 197- New Storylines | in-head sound through `xr_sound` directly | `xrr_patch_new_storylines`, gated |
+| `ht_run_postprocess`, `ht_run_cam_effector_global` | 197- New Storylines | screen effectors, never mirrored | `xrr_patch_new_storylines`, gated |
+| `ht_stop_postprocess` | 197- New Storylines | removes one | `xrr_patch_new_storylines`, always |
+| `ht_add_mine` | 197- New Storylines | reads the actor's position for a world spawn | `xrr_patch_new_storylines`, one mine per player inside |
+| `enable_imput` | base game, used by New Storylines | input + weapon slot | base T list, always |
 
 Everything else in those files is world state or already relayed.
+
+### 11.2 Mod effects
+
+A mod's actor effects join the relay through the mod's own patch, which calls
+`register_effect(name, mode)` at file scope. `apply()` sorts the rows by name
+before numbering them, so a sub-action code does not depend on which patch
+registered first, and a row is kept whether or not the mod is installed.
+
+- **moves** is for an effect that teleports the actor and does world work in
+  the same call. The host always runs it, for the world work; it records where
+  it landed, steps back unless it is in the audience, and sends the audience's
+  peers that point (`move_actor`). Nothing of the mod's body is copied.
+- **`stop_cam_effector` is relayed to the audience as well as broadcast.** The
+  broadcast removes an effector under its relayed id; a peer that ran
+  `ht_run_cam_effector_global` holds it under the id the condlist names.
+- **Built 2026-09-28, not run in-game**: no save reaches the quest yet. An
+  offline harness over stubs covers the host, peer and solo paths.
+
+### 11.3 Scenes
+
+A restrictor fires on the first tick a player is inside it, so a teammate two
+metres behind was left out of the cutscene, could walk into it, and then got
+only its tail: the exit teleport and `enable_ui`.
+
+A restrictor is a **scene** when it waits for a player to arrive and some
+condlist of it takes the player out of play (`disable_ui`, `disable_ui_only`,
+`teleport_actor`, any `moves` effect). Both are read from its ini.
+
+- **The arrival gathers the nearby players**: whoever is inside, plus whoever
+  stands within `xrr_teleport_radius` (30 m, 0 = the whole level) of a player
+  inside. Distance is measured from the players that walked in, not from one
+  another, so it does not chain across the map.
+- **The audience is then fixed** until the restrictor returns to `nil`. A
+  latecomer gets none of the scene.
+- **This narrows rule 6 of the Phase 2 brief**: a scene's teleport does take a
+  teammate within the radius. Every other restrictor teleport still goes to
+  the players inside only.
+- **One base-game restrictor is a scene**: `zat_b5_check_for_start_stalker_quest`
+  (`on_actor_inside` → `disable_ui`, then `sr_cutscene@cam1`). Its cutscene is
+  scheme-internal and already runs on every machine, so the wider audience
+  changes only who gets the condlist's `disable_ui`. The kill fields have
+  neither effect and stay strictly inside.
+- **A restrictor whose only effects are UI ones is still local** (§10) and
+  never reaches this rule: each machine evaluates it for its own actor.
+- **Not covered:** the quest's NPC logic and task functors, which still act on
+  the host's actor (`ht_npc_set_visual` copies the host's look), and the
+  vanilla effectors in these chains, which stay broadcast to every peer.
