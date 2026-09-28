@@ -32,6 +32,12 @@ void xrr_world_send_use_intent(XrrNetManager* mgr, pcstr verb, u16 obj_id, u8 st
 // receiver re-runs switch_to_section so door physics never welds shut out-of-band.
 void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section);
 
+// effect is xrr_patch_restrictor_logic's code, opaque here. target_avatar is the
+// host-side id of one peer's avatar, or XRR_EVERY_PEER.
+constexpr u16 XRR_EVERY_PEER = u16(-1);
+void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
+                                      u8 effect, pcstr args);
+
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name);
 
 // Emissions, anomalies, the pulse

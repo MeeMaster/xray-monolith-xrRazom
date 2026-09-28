@@ -875,6 +875,10 @@ static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u
 static void lua_world_send_logic_section(XrrWorldFacade*, u16 obj_id, pcstr section)
 { xrr_world_send_logic_section(M(), obj_id, section ? section : ""); }
 
+static void lua_world_send_restrictor_effect(XrrWorldFacade*, u16 target_avatar, u16 restrictor_id,
+                                             u8 effect, pcstr args)
+{ xrr_world_send_restrictor_effect(M(), target_avatar, restrictor_id, effect, args ? args : ""); }
+
 static void lua_world_send_radio_channel_state(XrrWorldFacade*, u32 channel, u32 kind, pcstr name)
 { xrr_world_send_radio_channel_state(M(), static_cast<u8>(channel), static_cast<u8>(kind), name ? name : ""); }
 
@@ -1189,6 +1193,7 @@ void xrr_script_register(lua_State* L)
             .def("SendInteract",             &lua_world_send_interact)
             .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendLogicSection",         &lua_world_send_logic_section)
+            .def("SendRestrictorEffect",     &lua_world_send_restrictor_effect)
             .def("SendRadioChannelState",    &lua_world_send_radio_channel_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)

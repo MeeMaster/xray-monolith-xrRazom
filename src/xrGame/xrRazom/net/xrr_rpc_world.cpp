@@ -238,6 +238,37 @@ static bool handle_logic_section(lua_State* L, XrrReader& rd)
     return true;
 }
 
+void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
+                                      u8 effect, pcstr args)
+{
+    if (!mgr->is_host()) return;
+    XrrWriter w;
+    w.w_u8(effect);
+    w.w_u16(restrictor_id);
+    w.w_str(args ? args : "");
+    if (target_avatar == XRR_EVERY_PEER)
+        mgr->send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+    else if (const u64 netid = mgr->dummies().peer_netid(target_avatar))
+        mgr->send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+}
+
+// The host is the only author: one arriving there is dropped.
+static void handle_restrictor_effect(lua_State* L, XrrReader& rd)
+{
+    const u8   effect = rd.r_u8();
+    const u16  id     = rd.r_u16();
+    XrrStrView args   = rd.r_str();
+    if (!rd.good()) return;
+
+    const XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    lua_pushnumber(L, id);
+    lua_pushnumber(L, effect);
+    lua_pushlstring(L, args.ptr, args.len);
+    xrr_lua_call_safe(L, "OnRestrictorEffect", 3);
+}
+
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name)
 {
     if (!name || !*name) return;
@@ -835,6 +866,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
+    case XrrMsgType::RESTRICTOR_EFFECT: handle_restrictor_effect(L, rd); return true;
     case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
     case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
