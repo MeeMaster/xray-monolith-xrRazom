@@ -614,6 +614,9 @@ static void lua_players_send_peer_anim_item(XrrPlayersFacade*, pcstr motion, flo
 static void lua_players_send_peer_anim_loop_item(XrrPlayersFacade*, pcstr motion, float duration, pcstr sound, pcstr item)
 { xrr_player_send_anim_loop_item(M(), motion, duration, sound, item); }
 
+static void lua_players_note_vetoed_use(XrrPlayersFacade*, pcstr section)
+{ xrr_player_note_vetoed_use(section); }
+
 // items_str is "section:count,..."; section names carry no ':' or ','.
 static void lua_players_send_character_select(XrrPlayersFacade*, pcstr faction,
                                               u32 money, pcstr items_str)
@@ -1144,6 +1147,7 @@ void xrr_script_register(lua_State* L)
             .def("SendPeerAnim",                 &lua_players_send_peer_anim)
             .def("SendPeerAnimItem",             &lua_players_send_peer_anim_item)
             .def("SendPeerAnimLoopItem",         &lua_players_send_peer_anim_loop_item)
+            .def("NoteVetoedUse",                &lua_players_note_vetoed_use)
             .def("SendCharacterSelect",          &lua_players_send_character_select)
             .def("SendPeerLoadLastSaveRequest",  &lua_players_send_load_last_save_req)
             .def("SendTransitionPending",        &lua_players_send_transition_pending)

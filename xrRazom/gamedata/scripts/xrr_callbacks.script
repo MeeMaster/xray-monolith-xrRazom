@@ -66,6 +66,20 @@ local function actor_on_interaction(temp, _, section)
     end
 end
 
+-- Every use path asks this gate first. A use-animation mod (FDDA) vetoes here and
+-- eats the item mid-clip; C++ holds the section until the clip starts.
+local function wrap_item_use_gate()
+    local orig = _G.CInventory__eat
+    if not orig then return end
+    _G.CInventory__eat = function(item)
+        local ok = orig(item)
+        if ok == false and item and (XrrIsHosted() or XrrIsConnected()) then
+            XrrPlayers():NoteVetoedUse(item:section())
+        end
+        return ok
+    end
+end
+
 -- ui_inventory opens boxes straight from this callback, so CUIGameSP::StartCarBody
 -- and its engine-side contents request never run for them.
 local function physic_object_on_use(obj, who)
@@ -292,6 +306,8 @@ function on_game_start()
     elseif not bind_stalker_ext or not bind_stalker_ext.actor_on_first_update then
         printe("![xrRazom] actor_on_first_update chain guard FAILED — bind_stalker_ext.actor_on_first_update missing")
     end
+
+    wrap_item_use_gate()
 
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     RegisterScriptCallback("on_game_load",          on_game_load)

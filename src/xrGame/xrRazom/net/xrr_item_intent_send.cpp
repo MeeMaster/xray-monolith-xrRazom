@@ -270,6 +270,8 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
+    xrr_use_gesture_on_item_take(item);
+
     if (mgr->is_host()) return;
 
     CObject* actor = Level().CurrentEntity();

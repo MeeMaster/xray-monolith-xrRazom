@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 class XrrNetManager;
+class CInventoryItem;
 
 // PLAYER_EQUIPPED `lights` byte.
 enum : u8
@@ -76,6 +77,13 @@ struct XrrPlayerSyncState
     // a received push is re-applied every tick for push_residual_ms.
     Fvector push_residual_dir { 0, 0, 0 };
     u32     push_residual_ms { 0 };
+
+    // An animated use (FDDA): the section the use gate vetoed, then the one whose
+    // gesture already went out at the clip's start and must not repeat on Eat.
+    xr_string vetoed_use_sec;
+    u32       vetoed_use_ms { 0 };
+    xr_string gestured_use_sec;
+    u32       gestured_use_ms { 0 };
 };
 
 class CActor;
@@ -113,6 +121,13 @@ void xrr_enqueue_parts_resync(u16 item_id);
 void xrr_player_inventory_send_now(XrrNetManager* mgr);
 
 void xrr_player_quickslots_poll(XrrNetManager* mgr);
+
+// The use gate (_G.CInventory__eat) refused `section`; a use-animation mod may
+// consume it later, once its first-person clip is under way.
+void xrr_player_note_vetoed_use(pcstr section);
+
+// Local actor only; the use-animation prop marks the clip's start.
+void xrr_use_gesture_on_item_take(CInventoryItem* item);
 
 XrrPlayerSyncState& xrr_player_sync_state();
 

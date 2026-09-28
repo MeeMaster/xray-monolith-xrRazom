@@ -969,17 +969,18 @@ void xrr_player_quickslots_poll(XrrNetManager* mgr)
     mgr->send_to_host_reliable(XrrMsgType::PLAYER_QUICKSLOTS, w.buf);
 }
 
-// The local actor ate an item: mirror it as an avatar gesture. Branch order is
-// load-bearing: tablets first among i_medical, cigars before drinks.
-void xrr_on_actor_item_use(pcstr section)
+// FDDA (and FDDA Redone) spawn this hidden dummy into the actor as the use clip
+// starts, and eat it right after the real item to swallow the vanilla use sound.
+static constexpr pcstr XRR_USE_ANIM_DUMMY = "items_anm_dummy";
+
+// A use-animation mod's own wait for the hands to free up precedes its dummy.
+static constexpr u32 XRR_VETOED_USE_TTL_MS   = 5000;
+// Outlives the longest clip, in case the dummy's eat never comes.
+static constexpr u32 XRR_GESTURED_USE_TTL_MS = 20000;
+
+// Branch order is load-bearing: tablets first among i_medical, cigars before drinks.
+static void send_use_gesture(XrrNetManager* mgr, pcstr section)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return;
-    if (!section || !section[0]) return;
-
-    // FDDA eats this hidden dummy after every real item to swallow the use sound.
-    if (0 == xr_strcmp(section, "items_anm_dummy")) return;
-
     if (!pSettings->line_exist(section, "kind")) return;
     pcstr kind = pSettings->r_string(section, "kind");
     if (!kind) return;
@@ -1035,4 +1036,59 @@ void xrr_on_actor_item_use(pcstr section)
         xrr_player_send_anim_torso_item(mgr, motion, dur, "", section);
     else
         xrr_player_send_anim_item(mgr, motion, dur, "", section);
+}
+
+void xrr_player_note_vetoed_use(pcstr section)
+{
+    auto& st = s_player_sync;
+    st.vetoed_use_sec = section ? section : "";
+    st.vetoed_use_ms  = Device.dwTimeGlobal;
+}
+
+void xrr_use_gesture_on_item_take(CInventoryItem* item)
+{
+    auto& st = s_player_sync;
+    if (st.vetoed_use_sec.empty()) return;
+    if (xr_strcmp(item->object().cNameSect().c_str(), XRR_USE_ANIM_DUMMY) != 0) return;
+
+    CObject* parent = item->object().H_Parent();
+    if (!parent || !Actor() || parent->ID() != Actor()->ID()) return;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    if (now - st.vetoed_use_ms <= XRR_VETOED_USE_TTL_MS)
+    {
+        send_use_gesture(mgr, st.vetoed_use_sec.c_str());
+        st.gestured_use_sec = st.vetoed_use_sec;
+        st.gestured_use_ms  = now;
+    }
+    st.vetoed_use_sec.clear();
+}
+
+// The local actor ate an item: mirror it as an avatar gesture, unless its
+// use-animation clip already sent one.
+void xrr_on_actor_item_use(pcstr section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+    if (!section || !section[0]) return;
+
+    auto& st = s_player_sync;
+    if (0 == xr_strcmp(section, XRR_USE_ANIM_DUMMY))
+    {
+        st.gestured_use_sec.clear();
+        return;
+    }
+
+    if (!st.gestured_use_sec.empty()
+        && Device.dwTimeGlobal - st.gestured_use_ms <= XRR_GESTURED_USE_TTL_MS
+        && st.gestured_use_sec == section)
+    {
+        st.gestured_use_sec.clear();
+        return;
+    }
+
+    send_use_gesture(mgr, section);
 }
