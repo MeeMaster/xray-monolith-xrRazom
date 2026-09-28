@@ -181,24 +181,41 @@ function apply()
     end
 
     -- Seeded false, never nil: a nil global read is an auto_load file probe.
-    _G.xrr_in_condlist_effects = _G.xrr_in_condlist_effects or false
-    _G.xrr_current_condlist    = _G.xrr_current_condlist or false
+    _G.xrr_in_condlist_effects         = _G.xrr_in_condlist_effects or false
+    _G.xrr_current_condlist            = _G.xrr_current_condlist or false
+    _G.xrr_suppress_condlist_info_sync = _G.xrr_suppress_condlist_info_sync or false
 
     local _orig_pick = xr_logic.pick_section_from_condlist
     xr_logic.pick_section_from_condlist = function(obj, npc, condlist)
         if not XrrSessionActive then
             return _orig_pick(obj, npc, condlist)
         end
-        local prev_in, prev_cl = _G.xrr_in_condlist_effects, _G.xrr_current_condlist
+        local prev_in, prev_cl, prev_sup = _G.xrr_in_condlist_effects, _G.xrr_current_condlist,
+            _G.xrr_suppress_condlist_info_sync
         _G.xrr_in_condlist_effects = true
         _G.xrr_current_condlist = condlist
+        _G.xrr_suppress_condlist_info_sync = false
         -- Protected so a throw cannot leave the flag stuck true: the goodwill hook
         -- in C++ reads it, and a stuck flag would silence all peer forwarding.
         local ok, section = xpcall(_orig_pick, condlist_error_traceback, obj, npc, condlist)
         _G.xrr_in_condlist_effects = prev_in
         _G.xrr_current_condlist = prev_cl
+        _G.xrr_suppress_condlist_info_sync = prev_sup
         if not ok then error(section, 0) end
         return section
+    end
+
+    -- Physics-object logic still runs on the peer: its create_squad section's
+    -- self-latch +info, synced up, would close the host's `-info` gate before the
+    -- host spawns. C++ reads the flag.
+    local _of_create_squad = xr_effects.create_squad
+    if _of_create_squad then
+        xr_effects.create_squad = function(actor, npc, p)
+            if XrrIsClient() and _G.xrr_in_condlist_effects then
+                _G.xrr_suppress_condlist_info_sync = true
+            end
+            return _of_create_squad(actor, npc, p)
+        end
     end
 
     local wrapped, with_broadcast = 0, 0

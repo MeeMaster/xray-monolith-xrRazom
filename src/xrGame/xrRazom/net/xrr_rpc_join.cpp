@@ -110,6 +110,18 @@ namespace
 
 // Info-portion deltas
 
+// Set while the peer applies a condlist section whose host-only spawn effect
+// also self-latches +info; the host re-derives that info itself.
+static bool xrr_peer_suppress_condlist_info()
+{
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+    lua_getglobal(L, "xrr_suppress_condlist_info_sync");
+    const bool v = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return v;
+}
+
 // Permanent tracing: a give/disable applied with the talk window open rebuilds
 // the dialog question list and breaks in-flight option clicks.
 namespace
@@ -183,6 +195,7 @@ static void send_info_portion(XrrNetManager* mgr, pcstr name,
     if (s_applying_remote_info_portion) return;
     if (!name || !*name) return;
     if (xrr::infofilter::is_local(name)) return;
+    if (!mgr->is_host() && xrr_peer_suppress_condlist_info()) return;
     if (originator == k_HSteamNetConnection_Invalid)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/false);
     XrrWriter w;
@@ -198,6 +211,7 @@ static void send_info_portion_disabled(XrrNetManager* mgr, pcstr name,
     if (s_applying_remote_info_portion) return;
     if (!name || !*name) return;
     if (xrr::infofilter::is_local(name)) return;
+    if (!mgr->is_host() && xrr_peer_suppress_condlist_info()) return;
     if (originator == k_HSteamNetConnection_Invalid)
         xrr_infoportion_diag_event(name, /*inbound=*/false, /*is_disable=*/true);
     XrrWriter w;
