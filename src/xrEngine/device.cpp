@@ -19,6 +19,7 @@
 #include "x_ray.h"
 #include "discord\discord.h"
 #include "xrRazom/net/xrr_steam.h"  // xrRazom: decl-only boot header (deliberate non-bridge include)
+bool xrr_session_active();          // xrRazom: defined in xrGame, declared in xrr_engine_bridge.h
 #include "render.h"
 #include <chrono>
 
@@ -100,6 +101,13 @@ void CRenderDevice::Clear()
 }
 
 extern void CheckPrivilegySlowdown();
+extern u32 g_screenmode;
+
+// Focus changes raise no OnAppActivate/OnAppDeactivate in this mode.
+static bool always_active()
+{
+	return psDeviceFlags2.test(rsAlwaysActive) && g_screenmode != 2;
+}
 
 
 void CRenderDevice::End(void)
@@ -145,7 +153,9 @@ void CRenderDevice::End(void)
 
 			CheckPrivilegySlowdown();
 
-			if (g_pGamePersistent->GameType() == 1) //haCk
+			// Released only by OnAppActivate: always-active never raises it, and an
+			// xrRazom session skips its unpause.
+			if (g_pGamePersistent->GameType() == 1 && !always_active() && !xrr_session_active()) //haCk
 			{
 				WINDOWINFO wi;
 				GetWindowInfo(m_hWnd, &wi);
@@ -368,7 +378,6 @@ float GetMonitorRefresh()
 }
 
 extern int ps_framelimiter;
-extern u32 g_screenmode;
 
 CTimer FreezeTimer;
 void mt_FreezeThread(void *ptr) {
@@ -850,7 +859,7 @@ void CRenderDevice::OnWM_Activate(WPARAM wParam, LPARAM lParam)
 	BOOL fMinimized = (BOOL)HIWORD(wParam);
 	BOOL bActive = ((fActive != WA_INACTIVE) && (!fMinimized)) ? TRUE : FALSE;
 
-	if (psDeviceFlags2.test(rsAlwaysActive) && g_screenmode != 2)
+	if (always_active())
 	{
 		Device.b_is_Active = TRUE;
 
