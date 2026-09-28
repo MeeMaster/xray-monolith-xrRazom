@@ -14,6 +14,7 @@
 #include "HudItem.h"
 #include "actor_anim_defs.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "xrr_player_sync.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
 #include "ai_object_location.h"
@@ -417,7 +418,7 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 torch_on, u16 weapon_item_id,
+                                    pcstr torch_sec, u8 lights, u16 weapon_item_id,
                                     u16 outfit_item_id, u16 helmet_item_id)
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
@@ -434,12 +435,14 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
                                      weapon_item_id);
 
     if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_detector(ID(), detector ? detector : "");
+        mgr->mirrors().ensure_detector(ID(), detector ? detector : "",
+                                       (lights & XRR_LIGHT_HAND_LIGHT) != 0);
 
     note_detector_section(detector);
 
     if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_torch(ID(), torch_sec ? torch_sec : "", torch_on != 0);
+        mgr->mirrors().ensure_torch(ID(), torch_sec ? torch_sec : "",
+                                    (lights & XRR_LIGHT_HEAD_TORCH) != 0);
 
     // Mid slot-switch this may hit the outgoing weapon; the sender re-ships
     // PLAYER_EQUIPPED on any mode change, so it converges.
@@ -505,15 +508,14 @@ void CXrrPeerAvatar::note_detector_section(pcstr detector)
     IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(Visual());
     if (!ka) { m_xrr_device_torso.reset(); return; }
 
+    XrrDeviceTorso::EType t = new_sec.empty() ? XrrDeviceTorso::eNone
+                                              : XrrDeviceTorso::classify(new_sec.c_str());
     // Binoculars arrive as a real CWeapon with the native binocular pose.
-    if (new_sec.empty() || new_sec.find("binoc") != xr_string::npos)
+    if (t == XrrDeviceTorso::eNone || t == XrrDeviceTorso::eBinoculars)
     {
         m_xrr_device_torso.deactivate(ka);
         return;
     }
-
-    XrrDeviceTorso::EType t = (new_sec.find("pda") != xr_string::npos)
-        ? XrrDeviceTorso::ePDA : XrrDeviceTorso::eDetector;
     m_xrr_device_torso.activate(t, ka);
 }
 

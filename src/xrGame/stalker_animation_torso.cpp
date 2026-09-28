@@ -378,29 +378,6 @@ MotionID CStalkerAnimationManager::missile_animation(u32 slot, const EBodyState&
 
 MotionID CStalkerAnimationManager::assign_torso_animation()
 {
-	if (m_device_torso.is_active())
-	{
-		if (object().inventory().ActiveItem())
-			fill_object_info();
-		else
-		{
-			m_weapon  = nullptr;
-			m_missile = nullptr;
-		}
-		bool is_zoomed = (mirror_planner_state() == ObjectHandlerSpace::eWorldOperatorAim1);
-		MotionID m = m_device_torso.select(
-			m_skeleton_animated,
-			body_state(),
-			object().movement().movement_type(),
-			object().movement().mental_state(),
-			m_weapon,
-			m_missile,
-			is_zoomed,
-			object_slot());
-		if (m) return m;
-		// holster phase just finished — fall through to normal torso
-	}
-
 	if (m_torso_override.valid())
 		return m_torso_override;
 

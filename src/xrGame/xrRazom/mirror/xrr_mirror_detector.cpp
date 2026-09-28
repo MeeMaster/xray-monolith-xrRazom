@@ -7,9 +7,6 @@
 #include "GameObject.h"
 #include "script_attachment_manager.h"
 #include "../Include/xrRender/Kinematics.h"
-#include "../Include/xrRender/KinematicsAnimated.h"
-#include "ai/stalker/ai_stalker.h"
-#include "stalker_animation_manager.h"
 #include "script_light_inline.h"
 
 namespace
@@ -53,7 +50,7 @@ namespace
     }
 }
 
-void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
+void MirrorRegistry::ensure_detector(u16 client_id, pcstr section, bool lit)
 {
     if (!g_pGameLevel) return;
 
@@ -62,23 +59,27 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
     auto it = m_detector_sections.find(client_id);
     xr_string cur_sec = (it != m_detector_sections.end()) ? it->second : "";
 
-    if (new_sec == cur_sec) return;
-    m_detector_sections[client_id] = new_sec;
-
     CObject* obj = Level().Objects.net_Find(client_id);
     CGameObject* proxy_go = smart_cast<CGameObject*>(obj);
-    CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj);
+
+    if (new_sec == cur_sec)
+    {
+        if (script_attachment* att = proxy_go ? proxy_go->get_attachment("xrr_detector") : nullptr)
+            if (AttachmentScriptLight* light = att->GetLight())
+                light->Enable(lit);
+        return;
+    }
+    m_detector_sections[client_id] = new_sec;
 
     Msg("[xrRazom][detector] client=%u '%s' -> '%s' obj=%d",
         (unsigned)client_id, cur_sec.c_str(), new_sec.c_str(), obj ? 1 : 0);
 
-    // Binoculars' model comes through the weapon channel; only their torso anims are driven here.
-    const bool is_binoc = (new_sec.find("binoc") != xr_string::npos);
-
     if (!cur_sec.empty() && proxy_go)
         proxy_go->remove_child("xrr_detector", true);
 
-    if (!new_sec.empty() && !is_binoc && proxy_go && pSettings->line_exist(new_sec.c_str(), "visual"))
+    // Binoculars' model comes through the weapon channel.
+    if (!new_sec.empty() && XrrDeviceTorso::classify(new_sec.c_str()) != XrrDeviceTorso::eBinoculars
+        && proxy_go && pSettings->line_exist(new_sec.c_str(), "visual"))
     {
         pcstr ogf = pSettings->r_string(new_sec.c_str(), "visual");
         script_attachment* att = xr_new<XrrLitAttachment>("xrr_detector", ogf);
@@ -114,35 +115,12 @@ void MirrorRegistry::ensure_detector(u16 client_id, pcstr section)
         }
 
         if (AttachmentScriptLight* light = make_item_light(sec))
+        {
+            light->Enable(lit);
             att->AttachLight(light);
+        }
 
         proxy_go->add_attachment("xrr_detector", att);
-    }
-
-    if (stalker)
-    {
-        IKinematicsAnimated* KA = smart_cast<IKinematicsAnimated*>(obj->Visual());
-        if (!new_sec.empty())
-        {
-            if (KA)
-            {
-                XrrDeviceTorso::EType dtype;
-                if (is_binoc)
-                    dtype = XrrDeviceTorso::eBinoculars;
-                else if (new_sec.find("pda") != xr_string::npos)
-                    dtype = XrrDeviceTorso::ePDA;
-                else
-                    dtype = XrrDeviceTorso::eDetector;
-                stalker->animation().device_torso().activate(dtype, KA);
-            }
-        }
-        else
-        {
-            if (KA)
-                stalker->animation().device_torso().deactivate(KA);
-            else
-                stalker->animation().device_torso().reset();
-        }
     }
 }
 
@@ -154,19 +132,8 @@ void MirrorRegistry::release_detector(u16 client_id)
 
     if (!it->second.empty() && g_pGameLevel)
     {
-        if (CObject* obj = Level().Objects.net_Find(client_id))
-        {
-            if (CGameObject* go = smart_cast<CGameObject*>(obj))
-                go->remove_child("xrr_detector", true);
-            if (CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(obj))
-            {
-                IKinematicsAnimated* KA = smart_cast<IKinematicsAnimated*>(obj->Visual());
-                if (KA)
-                    stalker->animation().device_torso().deactivate(KA);
-                else
-                    stalker->animation().device_torso().reset();
-            }
-        }
+        if (CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id)))
+            go->remove_child("xrr_detector", true);
     }
 
     m_detector_sections.erase(it);

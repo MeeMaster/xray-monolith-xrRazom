@@ -425,7 +425,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
                                        deferred->gl_mode,
                                        deferred->detector_sec.c_str(),
                                        deferred->torch_sec.c_str(),
-                                       deferred->torch_on,
+                                       deferred->lights,
                                        deferred->weapon_item_id,
                                        deferred->outfit_item_id,
                                        deferred->helmet_item_id);
@@ -456,7 +456,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
 }
 
 void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                                           u8 active_slot, pcstr torch_sec, u8 torch_on,
+                                           u8 active_slot, pcstr torch_sec, u8 lights,
                                            pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
                                            u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id)
 {
@@ -465,7 +465,7 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr
     d.weapon_sec   = weapon_sec ? weapon_sec : "";
     d.active_slot  = active_slot;
     d.torch_sec    = torch_sec ? torch_sec : "";
-    d.torch_on     = torch_on;
+    d.lights       = lights;
     d.detector_sec = detector ? detector : "";
     d.addon_state  = addon_state;
     d.fire_mode    = fire_mode;
@@ -474,9 +474,9 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr
     d.outfit_item_id = outfit_item_id;
     d.helmet_item_id = helmet_item_id;
     m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s(%u)",
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s lights=%u",
         sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
-        torch_sec ? torch_sec : "", (unsigned)torch_on);
+        torch_sec ? torch_sec : "", (unsigned)lights);
 }
 
 const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)

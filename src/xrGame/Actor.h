@@ -302,11 +302,8 @@ protected:
 	BOOL m_bAnimTorsoPlayed;
 	static void AnimTorsoPlayCallBack(CBlend* B);
 
-	// xrRazom: peer-avatar override — torso motion while the observed player
-	// holds a detector/PDA in hands (device-overlay clips à la
-	// norm_torso_<slot>+detector_* / norm_torso_pda_*; XrrDeviceTorso is the
-	// selector). Invalid MotionID = no device / clip absent → g_SetAnimation
-	// keeps its vanilla selection. Always invalid for the real player.
+	// xrRazom: peer-avatar torso clip while a device is in hand (XrrDeviceTorso
+	// selects it). Invalid keeps the vanilla selection; always invalid for the real player.
 	virtual MotionID xrr_device_torso_motion(u32 /*mstate_rl*/, u32 /*moving_idx*/) { return MotionID(); }
 
 	// xrRazom: peer-avatar full-body scripted gesture override (guitar/

@@ -12,7 +12,6 @@
 #include "stalker_animation_script.h"
 #include "ai_monster_space.h"
 #include "graph_engine_space.h"
-#include "xrRazom/mirror/xrr_device_torso.h"  // xrRazom: self-contained value-member struct (deliberate non-bridge include)
 
 class CMotionDef;
 class CBlend;
@@ -245,11 +244,8 @@ public:
 	void     clear_torso_override()         { m_torso_override = MotionID(); }
 	bool     has_torso_override() const     { return m_torso_override.valid(); }
 
-	XrrDeviceTorso& device_torso() { return m_device_torso; }
-
 private:
 	MotionID       m_torso_override;
-	XrrDeviceTorso m_device_torso;
 
 public:
 	IC AnimationSelector const& global_selector() const;

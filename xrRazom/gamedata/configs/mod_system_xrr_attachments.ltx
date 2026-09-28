@@ -2,8 +2,8 @@
 ;
 ; xrr_hand_offset_pos / xrr_hand_offset_rot override vanilla attach_position_offset
 ; / attach_angle_offset when attaching items to the player proxy. Vanilla values are
-; tuned for NPC idle pose; these are tuned for the XRMPE torso-override animations
-; (norm_torso_pda_idle_1, norm_torso_0+detector_idle_1, etc.).
+; tuned for NPC idle pose; these are tuned for the proxy's device torso clips
+; (norm_torso_pda_idle_1, xrr_norm_torso_0_detector_idle_1, xrr_norm_torso_0_torchelo_idle_1, etc.).
 
 ![device_pda_1]
 xrr_hand_offset_pos = 0.150, -0.019, 0.090
@@ -61,12 +61,12 @@ xrr_hand_offset_rot = -97.575, -45.436, -114.706
 ; each variant's own light_section, so colour and range follow the variant.
 
 ![device_glowstick]
-xrr_hand_offset_pos = -0.240, 0.541, 0.030
-xrr_hand_offset_rot = -111.889, -45.436, -74.599
+xrr_hand_offset_pos = -0.310, 0.451, -0.120
+xrr_hand_offset_rot = -54.593, -33.977, -154.813
 
 ![device_flashlight]
-xrr_hand_offset_pos = 0.124, -0.037, 0.020
-xrr_hand_offset_rot = 228.152, -2.979, -133.614
+xrr_hand_offset_pos = 0.104, -0.027, 0.030
+xrr_hand_offset_rot = 205.234, 111.613, -133.614
 
 ; ── Binoculars ──────────────────────────────────────────────────────────────
 ; Binoculars are armed as a real CWeapon on the proxy (ensure_weapon), so the

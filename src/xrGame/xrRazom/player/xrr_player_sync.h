@@ -6,6 +6,13 @@
 
 class XrrNetManager;
 
+// PLAYER_EQUIPPED `lights` byte.
+enum : u8
+{
+    XRR_LIGHT_HEAD_TORCH  = 1 << 0,
+    XRR_LIGHT_HAND_LIGHT  = 1 << 1,   // slot-8 CFlashlight working: on, charged, not spent
+};
+
 // Local actor's last-broadcast snapshot.
 struct XrrPlayerSyncState
 {
@@ -48,7 +55,7 @@ struct XrrPlayerSyncState
 
     s8        last_fire_mode_index { -1 };  // -1 = uninitialized
 
-    bool      last_torch_on { false };
+    u8        last_lights { 0 };
     xr_string last_torch_sec;
 
     xr_string last_quick_slots[4];

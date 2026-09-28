@@ -8,12 +8,14 @@ struct MotionID;
 
 struct XrrDeviceTorso
 {
-    enum EType  { eNone, eDetector, ePDA, eBinoculars };
+    enum EType  { eNone, eDetector, eHandLight, ePDA, eBinoculars };
     enum EPhase { eDrawing, eActive, eHolstering };
 
     EType  type         = eNone;
     EPhase phase        = eActive;
     u32    phase_end_ms = 0;
+
+    static EType classify(pcstr section);
 
     bool is_active() const { return type != eNone; }
 
@@ -32,7 +34,10 @@ struct XrrDeviceTorso
         u32                               anim_slot);
 
 private:
-    MotionID resolve_detector   (IKinematicsAnimated* KA, pcstr action, int variant, u32 anim_slot, bool crouched = false, bool cr_strict = false) const;
+    bool     is_handheld() const { return type == eDetector || type == eHandLight; }
+    pcstr    handheld_token() const { return type == eHandLight ? "torchelo" : "detector"; }
+    MotionID handheld_motion    (IKinematicsAnimated* KA, pcstr action) const;
+    MotionID resolve_handheld   (IKinematicsAnimated* KA, pcstr action, int variant, u32 anim_slot, bool crouched = false, bool cr_strict = false) const;
     MotionID select_active      (IKinematicsAnimated* KA,
                                  MonsterSpace::EBodyState body, MonsterSpace::EMovementType move,
                                  MonsterSpace::EMentalState mental,
