@@ -22,7 +22,10 @@ R.register_effect("ht_stop_postprocess",               R.ALWAYS)
 R.register_effect("ht_ds_domik_st_prestart_cut_scene", R.MOVES)
 -- Vanilla, and already broadcast under a relayed id: the mod pairs it with its own
 -- ht_run_cam_effector_global, which a peer runs under the id the condlist names.
-R.register_effect("stop_cam_effector",                 R.ALWAYS)
+-- Only with the mod installed, so base-game routing stays untouched without it.
+if getFS():exist("$game_scripts$", "utils_slht.script") then
+    R.register_effect("stop_cam_effector",             R.ALWAYS)
+end
 
 -- Vanilla drops one mine beside db.actor, which here is the host wherever it stands.
 local function patch_add_mine()
