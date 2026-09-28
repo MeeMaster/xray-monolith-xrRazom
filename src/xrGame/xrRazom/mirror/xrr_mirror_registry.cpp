@@ -105,8 +105,9 @@ CObject* MirrorRegistry::resolve_obj(u16 id) const
 
 void MirrorRegistry::remove_client(u16 client_id)
 {
-    // GE_DESTROY is async, so se->children still lists the weapon/torch after
-    // their release; a second GE_DESTROY would free the id twice under a live CObject.
+    // GE_DESTROY is async, so se->children still lists the weapon and an avatar's
+    // registry torch after their release; a second GE_DESTROY would free the id
+    // twice under a live CObject.
     const auto wit = m_weapons.find(client_id);
     const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
     const auto tit = m_torches.find(client_id);
@@ -139,6 +140,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);
     m_actor_goodwill.erase(client_id);
+    m_npc_torches.erase(client_id);
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
     m_last_mental_state.erase(client_id);
@@ -153,9 +155,10 @@ void MirrorRegistry::remove(u16 id)
 
 void MirrorRegistry::forget_attachments(u16 client_id)
 {
-    // The torch survives offline and returns at the same id, so it stays tracked;
-    // only the attachment link goes, or CAttachmentOwner::net_Destroy R_ASSERTs.
+    // An avatar's registry torch survives offline and returns at the same id, so it
+    // stays tracked; only the attachment link goes, or CAttachmentOwner::net_Destroy R_ASSERTs.
     detach_torch_attachment(client_id);
+    m_npc_torches.erase(client_id);
     m_props.erase(client_id);
     m_detector_sections.erase(client_id);
 }
@@ -180,8 +183,8 @@ void MirrorRegistry::move_to_dead(u16 client_id)
         return;
 
     // The inventory stays: the host's corpse CONTAINER_SNAPSHOT reconcile owns
-    // corpse loot. Torch/prop are visuals, not loot.
-    release_torch(client_id);
+    // corpse loot, the torch included; only its light goes. The prop is a visual.
+    put_out_npc_torch(client_id);
     release_prop(client_id);
 
     // Tracking only, no destroy: the weapon stays on the corpse for reconcile.
@@ -244,6 +247,7 @@ void MirrorRegistry::clear()
     m_weapons.clear();
     m_detector_sections.clear();
     m_torches.clear();
+    m_npc_torches.clear();
     m_props.clear();
     m_actor_goodwill.clear();
 }

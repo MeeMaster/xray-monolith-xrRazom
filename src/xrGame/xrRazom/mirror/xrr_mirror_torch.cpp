@@ -18,6 +18,7 @@
 #include "xrMessages.h"
 #include "xrServer_Objects_Abstract.h"
 #include "ai_monster_space.h"
+#include "ai/stalker/ai_stalker.h"
 #include <algorithm>
 
 static constexpr u32 ACTIVATE_TIMEOUT_MS = 6000u;
@@ -33,6 +34,46 @@ bool xrr_is_mirror_torch_item(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->mirrors().is_torch_item(id);
+}
+
+static void seat_and_switch_torch(CInventoryOwner* io, CTorch* torch, bool on)
+{
+    // A torch spawned after its owner is online skips vanilla's slot auto-routing.
+    if (!io->inventory().InSlot(torch))
+        io->inventory().Slot(TORCH_SLOT, torch, /*bNotActivate*/true, /*strict_placement*/true);
+
+    // Without enable(true) attach silently no-ops and the torch renders at its
+    // spawn point instead of the head bone.
+    if (CAttachableItem* attachable = smart_cast<CAttachableItem*>(torch))
+    {
+        if (!attachable->enabled())
+            attachable->enable(true);
+    }
+
+    torch->Switch(on);
+}
+
+static void put_out_torch(CTorch* torch)
+{
+    torch->Switch(false);
+    if (CAttachableItem* attachable = smart_cast<CAttachableItem*>(torch))
+    {
+        if (attachable->enabled())
+            attachable->enable(false);
+    }
+}
+
+// By section, as sr_light picks it: a headlamp in an NPC's stock or loot is a
+// CTorch too, and the host's scan must agree with this one.
+static CTorch* head_torch(CInventoryOwner* io)
+{
+    for (CInventoryItem* item : io->inventory().m_all)
+    {
+        CTorch* torch = item ? item->cast_torch() : nullptr;
+        if (torch && 0 == xr_strcmp(torch->cNameSect().c_str(), "device_torch"))
+            return torch;
+    }
+    return nullptr;
 }
 
 // False while the torch has not come online yet; the caller defers.
@@ -55,20 +96,50 @@ static bool xrr_apply_mirror_torch(CObject* parent_obj, u16 item_id, bool on)
     CTorch* torch = smart_cast<CTorch*>(held);
     if (!torch) return true;  // wrong class: a retry can't help
 
-    // A torch spawned after its owner is online skips vanilla's slot auto-routing.
-    if (!io->inventory().InSlot(torch))
-        io->inventory().Slot(TORCH_SLOT, torch, /*bNotActivate*/true, /*strict_placement*/true);
+    seat_and_switch_torch(io, torch, on);
+    return true;
+}
 
-    // Without enable(true) attach silently no-ops and the torch renders at its
-    // spawn point instead of the head bone.
-    if (CAttachableItem* attachable = smart_cast<CAttachableItem*>(torch))
+// The torch is re-checked, not trusted: it can be replaced while this mirror
+// receives no entry, or come back unattached from a peer-side offline.
+static bool npc_torch_state_holds(CAI_Stalker* st, const NpcTorchState& state, bool on)
+{
+    if (state.on != on) return false;
+    if (state.item_id == u16(-1)) return !on;
+
+    CObject*         obj        = Level().Objects.net_Find(state.item_id);
+    CTorch*          torch      = obj ? smart_cast<CTorch*>(obj) : nullptr;
+    CAttachableItem* attachable = torch ? torch->cast_attachable_item() : nullptr;
+    return attachable && torch->H_Parent() == st
+        && torch->torch_active() == on && attachable->enabled() == on;
+}
+
+void MirrorRegistry::apply_npc_torch(CAI_Stalker* st, bool on)
+{
+    const u16 client_id = static_cast<u16>(st->ID());
+    const auto it = m_npc_torches.find(client_id);
+    if (it != m_npc_torches.end() && npc_torch_state_holds(st, it->second, on))
+        return;
+
+    CTorch* torch = head_torch(st);
+    if (!torch)
     {
-        if (!attachable->enabled())
-            attachable->enable(true);
+        if (!on) m_npc_torches[client_id] = NpcTorchState{};
+        return;
     }
 
-    torch->Switch(on);
-    return true;
+    if (on) seat_and_switch_torch(st, torch, true);
+    else    put_out_torch(torch);
+    m_npc_torches[client_id] = NpcTorchState{ static_cast<u16>(torch->ID()), on };
+}
+
+void MirrorRegistry::put_out_npc_torch(u16 client_id)
+{
+    m_npc_torches.erase(client_id);
+    if (!g_pGameLevel) return;
+    if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(Level().Objects.net_Find(client_id)))
+        if (CTorch* torch = head_torch(st))
+            put_out_torch(torch);
 }
 
 void MirrorRegistry::ensure_torch(u16 client_id, pcstr section, bool on)

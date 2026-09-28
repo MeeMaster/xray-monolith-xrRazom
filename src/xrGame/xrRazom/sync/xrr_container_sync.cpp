@@ -7,6 +7,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_trade_sync.h"
 #include "xrr_item_facts.h"
+#include "xrr_item_facts_host.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -26,6 +27,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 
 // Deferred UI refresh
 // One entry per id: another holder's fact must not steal the open panel's refresh.
@@ -196,6 +198,10 @@ void xrr_tick_pending_item_props()
 
         if (CInventoryItem* itm = smart_cast<CInventoryItem*>(obj))
             read->snap.apply_to(itm);
+
+        // The refresh scheduled at spawn time can fire before the item is online.
+        if (read->container_id != u16(-1))
+            xrr_schedule_container_refresh(read->container_id);
     }
     s_pending_props.erase(write, s_pending_props.end());
 }
@@ -350,11 +356,50 @@ pcstr section_of(u16 id)
 
 } // namespace
 
-// A box offline on this machine keeps its contents on the CSE, so apply there: a
-// parked set would race the fact channel.
+// A holder offline on this machine keeps its contents on the CSE, so apply there:
+// a parked set would race the fact channel.
+static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
+                              const xr_vector<XrrItemSnapshot>& host_items)
+{
+    // Releasing a child detaches it from this very vector — iterate a copy.
+    const xr_vector<ALife::_OBJECT_ID> existing = holder->children;
+    u32 released = 0;
+    for (u16 child_id : existing)
+    {
+        if (!smart_cast<CSE_ALifeItem*>(xrr_server_entity(child_id))) continue;
+        xrr_release_entity(child_id);
+        ++released;
+    }
+
+    // The non-const objects() overload is protected.
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    u32 spawned = 0;
+    for (const XrrItemSnapshot& s : host_items)
+    {
+        if (s.section.empty()) continue;
+        const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
+        CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, s, holder->o_Position,
+                                                        holder->m_tNodeID, holder->m_tGraphID,
+                                                        local_id, adopt);
+        if (!se)
+        {
+            Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
+            continue;
+        }
+        // Host-authoritative content — never into the peer's save.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        // No xrr_defer_item_props: no client object is coming for an offline child.
+        s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        ++spawned;
+    }
+
+    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u released=%u spawned=%u",
+        local_id, released, spawned);
+}
+
 static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items)
 {
-    // The non-const objects() overload is protected.
     const CALifeSimulator* alife = ai().get_alife();
     CSE_ALifeInventoryBox* box = alife
         ? smart_cast<CSE_ALifeInventoryBox*>(alife->objects().object(local_id, true))
@@ -373,34 +418,29 @@ static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& ho
         return;
     }
 
-    // Releasing a child detaches it from this very vector — iterate a copy.
-    const xr_vector<ALife::_OBJECT_ID> existing = box->children;
-    for (u16 child_id : existing)
-        xrr_release_entity(child_id);
+    respawn_cse_items(box, local_id, host_items);
+}
 
-    u32 spawned = 0;
-    for (const XrrItemSnapshot& s : host_items)
-    {
-        if (s.section.empty()) continue;
-        const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
-        CSE_Abstract* se = xrr_spawn_item_with_snapshot(const_cast<CALifeSimulator*>(alife), s,
-                                                        box->o_Position, box->m_tNodeID,
-                                                        box->m_tGraphID, local_id, adopt);
-        if (!se)
-        {
-            Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
-            continue;
-        }
-        // Host-authoritative content — never into the peer's save.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // No xrr_defer_item_props: no client object is coming for an offline child.
-        s.apply_se_data_to_cse(static_cast<u16>(se->ID));
-        ++spawned;
-    }
+bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items,
+                               u32 money)
+{
+    if (!g_pGameLevel || !ai().get_alife()) return false;
+    if (Level().Objects.net_Find(local_id)) return false;
 
-    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u released=%u spawned=%u",
-        local_id, static_cast<u32>(existing.size()), spawned);
+    CSE_Abstract* se = xrr_server_entity(local_id);
+    CSE_ALifeDynamicObject*  holder = smart_cast<CSE_ALifeDynamicObject*>(se);
+    CSE_ALifeTraderAbstract* trader = smart_cast<CSE_ALifeTraderAbstract*>(se);
+    // Online with no object yet is mid-spawn: the queue applies it to the object.
+    if (!holder || !trader || holder->m_bOnline) return false;
+
+    // Before its mirror is registered the id may still name another entity here.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!smart_cast<CSE_ALifeTrader*>(se) && !(mgr && mgr->mirrors().is_mirror(local_id)))
+        return false;
+
+    respawn_cse_items(holder, local_id, host_items);
+    trader->m_dwMoney = money;
+    return true;
 }
 
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
@@ -705,33 +745,121 @@ void xrr_tick_deferred_corpse_broadcast()
     }
 }
 
-// Deferred runtime-NPC inventory broadcast (host-side)
+// Deferred runtime-NPC inventory snapshot (host-side)
 // A settle window, not a count: a fresh sim mint grows its loadout over its
-// first seconds. The deadline caps a loadout that keeps trickling.
+// first seconds. The deadline caps a loadout that keeps trickling. It must stay
+// under the peer's stock re-request interval.
 static constexpr u32 NPC_SNAPSHOT_SETTLE_MS   = 600;
 static constexpr u32 NPC_SNAPSHOT_DEADLINE_MS = 3000;
 
-struct DeferredNpcSnapshot { u16 npc_id; u32 deadline; u32 last_count; u32 last_change; };
+struct DeferredNpcSnapshot
+{
+    u16                 npc_id;
+    HSteamNetConnection requester;   // invalid = the seed broadcast
+    u8                  flags;
+    u32                 deadline;
+    u32                 last_count;
+    u32                 last_change;
+};
 static xr_vector<DeferredNpcSnapshot> s_deferred_npc_snapshots;
 
-void xrr_schedule_npc_snapshot(u16 npc_id)
+void xrr_schedule_npc_snapshot(u16 npc_id, HSteamNetConnection requester, u8 flags)
 {
     for (const auto& e : s_deferred_npc_snapshots)
-        if (e.npc_id == npc_id) return;
+        if (e.npc_id == npc_id && e.requester == requester) return;
     const u32 now = Device.dwTimeGlobal;
-    s_deferred_npc_snapshots.push_back({npc_id, now + NPC_SNAPSHOT_DEADLINE_MS, 0, now});
+    s_deferred_npc_snapshots.push_back(
+        {npc_id, requester, flags, now + NPC_SNAPSHOT_DEADLINE_MS, 0, now});
+}
+
+bool xrr_npc_snapshot_pending(u16 npc_id)
+{
+    for (const auto& e : s_deferred_npc_snapshots)
+        if (e.npc_id == npc_id && e.requester == k_HSteamNetConnection_Invalid) return true;
+    return false;
+}
+
+// A destroyed item stays in m_all until the client drains its event, and a
+// created one reaches it frames after its fact, so both directions are checked.
+bool xrr_npc_inventory_converged(u16 npc_id, u16* offender)
+{
+    if (offender) *offender = u16(-1);
+    if (xrr_has_pending_creations(npc_id)) return false;
+
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(npc_id) : nullptr;
+    CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+    CSE_Abstract* npc_se = xrr_server_entity(npc_id);
+    if (!owner || !npc_se) return true;
+
+    const auto differs = [offender](u16 item_id)
+    {
+        if (offender) *offender = item_id;
+        return false;
+    };
+
+    const TIItemContainer& all = owner->inventory().m_all;
+    for (PIItem item : all)
+        if (item && !cse_child_of(item->object().ID(), npc_id))
+            return differs(item->object().ID());
+
+    for (u16 child_id : npc_se->children)
+    {
+        if (!smart_cast<CSE_ALifeItem*>(xrr_server_entity(child_id))) continue;
+        CObject* child = Level().Objects.net_Find(child_id);
+        CInventoryItem* itm = child ? smart_cast<CInventoryItem*>(child) : nullptr;
+        if (!itm || std::find(all.begin(), all.end(), itm) == all.end())
+            return differs(child_id);
+    }
+    return true;
+}
+
+// The reply then goes out over an inventory that still disagrees, so the line
+// names what disagrees.
+static void log_unconverged_at_deadline(u16 npc_id, u16 offender)
+{
+    CSE_Abstract* se = offender != u16(-1) ? xrr_server_entity(offender) : nullptr;
+    const bool in_children = se && se->ID_Parent == npc_id;
+    Msg("![xrRazom] container_open: npc=%u not converged at the deadline — item=%d sec=%s (%s)",
+        npc_id, offender == u16(-1) ? -1 : int(offender),
+        se ? se->s_name.c_str() : "<no-cse>",
+        offender == u16(-1) ? "creation still queued"
+            : in_children   ? "server child missing from the client inventory"
+                            : "client item that is no server child");
 }
 
 void xrr_tick_deferred_npc_snapshots()
 {
     if (s_deferred_npc_snapshots.empty()) return;
     if (!g_pGameLevel) return;
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
     const u32 now = Device.dwTimeGlobal;
 
     for (auto it = s_deferred_npc_snapshots.begin(); it != s_deferred_npc_snapshots.end(); )
     {
         CObject* obj = Level().Objects.net_Find(it->npc_id);
         CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+
+        // A requester's trade UI waits on this reply, so only a vanished NPC or a
+        // gone peer drops it; an empty or dead NPC still answers.
+        if (it->requester != k_HSteamNetConnection_Invalid)
+        {
+            if (!owner || !mgr->get_player_manager()->netid_by_conn(it->requester))
+            {
+                it = s_deferred_npc_snapshots.erase(it);
+                continue;
+            }
+            u16 offender = u16(-1);
+            if (!xrr_npc_inventory_converged(it->npc_id, &offender))
+            {
+                if (now < it->deadline) { ++it; continue; }
+                log_unconverged_at_deadline(it->npc_id, offender);
+            }
+            xrr_send_container_snapshot(it->requester, XrrSnapKind::Npc, it->npc_id, it->flags);
+            it = s_deferred_npc_snapshots.erase(it);
+            continue;
+        }
+
         if (!owner || obj->getDestroy())
         {
             // Died or went offline; the corpse / re-online paths own it now.
@@ -974,10 +1102,6 @@ void xrr_send_container_snapshot(HSteamNetConnection peer_conn, XrrSnapKind kind
         w.w_u32(static_cast<u32>(owner->get_money()));   // owner tail, final chunk only
         w.w_str(cfg.c_str());
         flush_chunk(true);
-
-        // A restock must reach exactly the peers holding a copy — full-list sends
-        // too, the only way most traders reach a peer.
-        xrr_trade_note_stock_recipient(id, peer_conn);
     }
 
     Msg("[xrRazom] send_container_snapshot: id=%u kind=%u flags=0x%02X items=%u chunks=%u",

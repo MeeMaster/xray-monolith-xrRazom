@@ -63,7 +63,7 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
 
 // Container-held field report (ITEM_INTENT CONTAINER_MUTATE)
 // Peer → host: report fields the peer already wrote on a box/corpse item. Does
-// nothing for a live NPC's item — that inventory is the snapshot channel's.
+// nothing for a live NPC's item: only the host writes those.
 void xrr_send_container_mutate(u16 cont_id, u16 item_id, u16 mask);
 
 // Container weapon unload (ITEM_INTENT UNLOAD)

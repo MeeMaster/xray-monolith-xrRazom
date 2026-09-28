@@ -300,8 +300,8 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
         out.velocity = vel;
     }
 
-    // NVG shares TORCH_SLOT, so the torch is found by type, not slot. NPCs carry
-    // none by default: sr_light attaches and lights one at night.
+    // Found by section, as sr_light picks it: NVG shares TORCH_SLOT, and stock or
+    // looted headlamps are CTorch too.
     bool torch_scan = false;
     if (sent.torch_item_id != 0)
     {
@@ -323,7 +323,8 @@ static void extract_stalker_state(CAI_Stalker* s, AiEntityState& out, u32 host_i
         sent.torch_next_rescan = tick + HEARTBEAT_TICKS;
         for (CInventoryItem* it : s->inventory().m_all)
         {
-            if (CTorch* t = smart_cast<CTorch*>(it))
+            CTorch* t = smart_cast<CTorch*>(it);
+            if (t && 0 == xr_strcmp(t->cNameSect().c_str(), "device_torch"))
             {
                 sent.torch_item_id = static_cast<u16>(t->ID());
                 out.torch_on = t->torch_active();
@@ -998,8 +999,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                     continue;                                    // per-peer heartbeat
                 }
                 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
-                if (e.is_stalker) mask |= AI_TORCH;  // self-heal a dropped torch on/off edge
             }
+            // The bulk is unreliable: an edge-only torch bit is lost with its packet.
+            if (e.is_stalker) mask |= AI_TORCH;
 
             // Unreachable per the header's static_assert; a release-build stop.
             if (t.w.buf.size() + XRR_MAX_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES)

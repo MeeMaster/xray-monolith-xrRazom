@@ -644,9 +644,6 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);
 void xrr_send_npc_script_anim_clear(u16 npc_id);
 
-// Call after buy_supplies.
-void xrr_host_restock_schedule(u16 npc_id);
-
 // XRR_AIM_TARGET_SELF maps to Actor(); nullptr when nothing wears the id.
 class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);

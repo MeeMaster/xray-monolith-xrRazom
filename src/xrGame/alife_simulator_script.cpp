@@ -297,9 +297,7 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	CSE_ALifeObject* alife_object = smart_cast<CSE_ALifeObject*>(object);
 	THROW(alife_object);
 	if (!alife_object) return;
-	// xrRazom: protect network-owned mirror torches from sr_light's per-tick
-	// strip (it iterates all stalkers and alife_releases their device_torch
-	// when not "needed"). Our proxy torches are driven by PLAYER_EQUIPPED.
+	// xrRazom: a player avatar's torch is driven by PLAYER_EQUIPPED; a Lua release must not strip it.
 	if (xrr_is_mirror_torch_item(static_cast<u16>(object->ID))) return;
 
 	// xrRazom: emit ITEM_INTENT REMOVE here, BEFORE the offline release or

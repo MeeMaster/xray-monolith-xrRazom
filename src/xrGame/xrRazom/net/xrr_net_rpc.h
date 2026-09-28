@@ -217,8 +217,8 @@ enum AiStateMask : u16
     AI_FLAGS        = 0x0010,  // body_state_flags / active_slot / velocity_tier changed.
                                // PLAYER_STATE appends a u32 mstate (actor Moving() bitfield);
                                // the NPC bulk slice stays 3 bytes.
-    AI_TORCH         = 0x0020, // stalker-only: head-torch on/off (u8 0/1). sr_light creates the
-                               // torch at night, so the join inventory snapshot can't carry it.
+    AI_TORCH         = 0x0020, // stalker-only: head-torch lit (u8 0/1), in every stalker entry.
+                               // The peer lights the mirror's own torch, the host's item.
     AI_PLANNER_STATE = 0x0080, // unused: never set
     AI_WEAPON_STATE  = 0x0100, // weapon state machine (eReload, eFire, etc.) + reload substate
     PLAYER_RADIATION = 0x0200, // player-specific: radiation level (f32)

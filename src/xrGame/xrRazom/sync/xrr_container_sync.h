@@ -33,8 +33,8 @@ constexpr u8 XRR_SNAP_FINAL      = 0x01;  // last chunk — reconcile runs now
 constexpr u8 XRR_SNAP_SOLICITED  = 0x02;  // answer to CONTAINER_OPEN (peer latches synced TTL)
 constexpr u8 XRR_SNAP_CORRECTIVE = 0x04;  // bypasses the peer's Npc reconcile cooldown
 constexpr u8 XRR_SNAP_TREASURE   = 0x08;  // Box only: fires "Stash found" on first take
-// Npc only, on ruck-scope (trade stock) sends: applied at once, whereas a full-list
-// set always queues for the settle window the weapon arm waits on.
+// Npc only, on ruck-scope (trade stock) sends: applied at once. A full-list set
+// queues until its holder is up, unless the holder is offline here.
 constexpr u8 XRR_SNAP_STOCK      = 0x10;
 
 // Destructive: releases every in-scope id absent from host_items — never call
@@ -42,6 +42,11 @@ constexpr u8 XRR_SNAP_STOCK      = 0x10;
 void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                        xr_vector<XrrItemSnapshot>& host_items, u32 money,
                        xr_vector<u16>* out_spawned = nullptr);
+
+// A full-list set for an NPC or trader this machine holds offline, applied to its
+// CSE. False when the holder is not offline here; the caller queues the set.
+bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items,
+                               u32 money);
 
 // Outbound sends
 
@@ -69,10 +74,22 @@ void xrr_tick_deferred_box_send();
 void xrr_schedule_corpse_broadcast(u16 npc_id);
 void xrr_tick_deferred_corpse_broadcast();
 
-// Deferred runtime-NPC inventory broadcast (host-side)
-// Broadcasts once the NPC's loadout has materialised.
-void xrr_schedule_npc_snapshot(u16 npc_id);
+// Deferred runtime-NPC inventory snapshot (host-side)
+// No requester: the full-list seed, broadcast once the loadout has materialised.
+// A requester: the stock reply to that peer, sent once the inventory converges.
+// One entry per (npc, requester); the first schedule wins.
+void xrr_schedule_npc_snapshot(u16 npc_id,
+                               HSteamNetConnection requester = k_HSteamNetConnection_Invalid,
+                               u8 flags = 0);
 void xrr_tick_deferred_npc_snapshots();
+
+// A seed broadcast is still waiting; a requester entry does not count.
+bool xrr_npc_snapshot_pending(u16 npc_id);
+
+// No creation still queued for the NPC, and its client inventory lists exactly
+// its server-side item children. offender: the first item that disagrees,
+// 0xFFFF when a queued creation is the reason.
+bool xrr_npc_inventory_converged(u16 npc_id, u16* offender = nullptr);
 
 // Synced-container tracking (peer-side)
 

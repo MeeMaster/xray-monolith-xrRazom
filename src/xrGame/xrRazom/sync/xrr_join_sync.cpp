@@ -579,7 +579,6 @@ void traders(HSteamNetConnection conn, u64 netid)
             CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
             if (owner && !owner->inventory().m_all.empty())
             {
-                // Registers the peer as a stock recipient for restock resyncs.
                 xrr_send_container_snapshot(conn, XrrSnapKind::Npc, trader->ID());
                 ++count;
             }

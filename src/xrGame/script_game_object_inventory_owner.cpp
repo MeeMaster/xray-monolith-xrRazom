@@ -1386,10 +1386,8 @@ void CScriptGameObject::enable_attachable_item(bool value)
 		                                make_string("CAttachableItem [%s]: cannot access class member enable_attachable_item!", object().cNameSect().c_str()).c_str());
 		return;
 	}
-	// xrRazom: detaching is the first thing sr_light does before alife_release
-	// on a stalker's torch. Block it for our network-owned mirror torches —
-	// without this guard the head torch pops off the proxy's bone every ~2 s
-	// even though the alife release itself is blocked downstream.
+	// xrRazom: a player avatar's torch is driven by PLAYER_EQUIPPED; a script detach
+	// would pop it off the bone while the release itself is refused downstream.
 	if (!value && xrr_is_mirror_torch_item(static_cast<u16>(object().ID()))) return;
 	attachable_item->enable(value);
 

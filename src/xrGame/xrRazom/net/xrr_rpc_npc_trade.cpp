@@ -57,11 +57,13 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         lua_pushnumber(L, id32);
         xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
 
-        // Items buy_supplies just spawned reach CInventory a few frames later.
-        if (xrr_host_restock_pending(id))
+        // The reply must follow a restock's own facts on the wire, or the peer's
+        // reconcile respawns ids whose REMOVE is already out.
+        if (!xrr_npc_inventory_converged(id))
         {
-            xrr_host_defer_stock_send(id, sender);
-            Msg("[xrRazom] container_open: npc=%u restocking, response deferred", id32);
+            xrr_schedule_npc_snapshot(id, sender, XRR_SNAP_SOLICITED);
+            Msg("[xrRazom] container_open: npc=%u inventory not converged, response deferred",
+                id32);
             return;
         }
 

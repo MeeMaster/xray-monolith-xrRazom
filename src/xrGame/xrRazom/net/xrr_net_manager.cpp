@@ -311,7 +311,6 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         xrr::idspace::host_free_lease(netid);
         // After the avatar destroy and the lease free, before remove_peer drops the nick.
         xrr_reserve_gear_ids_at_disconnect(netid);
-        xrr_trade_forget_peer(conn);            // connection handles recycle
         m_players.remove_peer(netid);
 
         // After remove_peer, so the unlock notice skips the leaver.
@@ -765,7 +764,6 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_npc_lock_tick();
     xrr_trade_lock_tick();
     xrr_tick_trade_open();
-    xrr_tick_restock_diffs();
     xrr_wounded_frame(L);
     xrr_peer_pstor_tick(this, L);
     xrr_peer_mdata_tick(this, L);
