@@ -1,13 +1,61 @@
 # Live-NPC inventories ride the item-fact channel
 
 Issue #85. Branch `feat/live-npc-item-facts`, based on `develop-mt` `06cfd55a0`.
-Status: **planned, not started.** Reviewed 2026-09-28.
+Status: **committed as `5a14712ee` (C1), `135a03054` (C2) and `55d995565` (a
+container refresh fix); verified on vanilla host + 1 peer, GAMMA gates open.**
+No baseline run was made on `develop-mt`; older logs stood in for it.
+
+Deviations from the text below:
+
+- `apply_pending_creation` keeps a drop arm for a live parent that is no item
+  holder (`non_holder_parent` in the census).
+- `xrr_classify_holder` answers `LiveNpc` for an offline `CSE_ALifeTrader`. It
+  answered `None`, which dropped a restock's spawns on a peer holding the trader
+  offline. Host side, a release under a host-offline static trader now emits a
+  REMOVE.
+- A requester snapshot entry is dropped when `netid_by_conn` no longer knows its
+  connection; `xrr_trade_forget_peer` is gone.
+- The peer's `AI_TORCH` arm runs only on a living mirror, caches "no torch, off",
+  and re-checks the cached torch (online, parented, lit and attached as stated).
+- `move_to_dead` puts the mirror's torch out. No engine path does it, and the
+  Lua death callback can be overridden.
+- The NPC torch is picked by section `device_torch` on both machines, as
+  `sr_light` picks it. Headlamps (`device_torch_dummy`, `device_torch_nv_*`) are
+  `CTorch` too and reach live NPCs through trader stock, corpse loot and
+  companion inventories.
+- `[device_torch]` has `anim_item = true`, so the fact channel's use-animation
+  filter dropped its ITEM_SPAWN. The host emit exempts it under a live NPC.
+- A deferred trade reply that reaches its deadline unconverged logs the first
+  item that disagrees.
+- A full-list set for an NPC or trader the peer holds offline is applied to its
+  CSE on arrival, as an offline box's already was. Parked until the holder came
+  online there, it reconciled against a CSE the facts had since changed: four
+  weapons the host bought from Sidorovich were refused and respawned into his
+  stock, and a stalker mirror lost a fact-delivered item as surplus. Client-only
+  fields (uses, upgrades) are not carried by that path; the next trade or corpse
+  open re-applies them. Verified for Sidorovich; no offline-seeded stalker came
+  back online in the test run.
+
+Open, not fixed:
+
+- **Peer-side creation into a host-owned parent.** On a peer the five-argument
+  `alife_create(sec, pos, lvid, gvid, id)` is ungated for any parent.
+  Streamlined Upgrades' `kit_binder` runs on the peer (item binders are not
+  mirror-gated) and mints a kit into a mirror or a host-owned box. General gap,
+  its own commit: refuse the `id` branch when the parent is host-owned.
+- **Script animation props.** `state_mgr_animation` creates and releases a real
+  item per eat / drink cycle. Food and drink sections are not `anim_item`, so
+  each cycle is now an ITEM_SPAWN and an ITEM_REMOVE to every peer, beside the
+  visual prop channel. Count it in gate 2 before deciding on a filter.
+- A corpse already dead when the peer joins can show a floating light if the
+  host's torch is lit. Predates this change.
 
 ## Problem
 
 A mirror NPC's inventory is only correct at the moment of a snapshot:
 
-- the join sweep (`EmitJoinSync` phase 2, `kind=Npc`, full `m_all`);
+- the join sweep (`EmitJoinSync` phase 2, `kind=Npc`, full `m_all`; static traders
+  through `XrrJoinSync::traders`, ruck only);
 - the deferred runtime-spawn snapshot (`xrr_schedule_npc_snapshot`, settle 600 ms / cap 3 s);
 - the on-open trade snapshot (ruck only) and the restock corrective resync.
 
@@ -95,6 +143,17 @@ peers for as long as the two are apart.
   `holder_takes_item_facts`, the `XrrHolderClass` header in `xrr_item_facts.h`,
   `xrr_on_npc_item_added` in `xrr_container_intent.cpp`, and the hook call in
   `ai_stalker_events.cpp`.
+- **Every live holder is seeded when it comes online.** A fact only lands on an
+  item the peer already has: `apply_item_move` refuses a MOVE for an unknown id
+  without a log line, so an item the host buys from an unseeded trader never
+  reaches the host avatar's inventory on the peer. Stalkers are seeded by
+  `xrr_schedule_npc_snapshot`. A static `CAI_Trader` (`m_trader`, `m_lesnik`) is
+  not a `CCustomMonster`, takes the world-object branch of the online hook, and
+  is seeded only by the join sweep (`XrrJoinSync::traders`), which re-runs on a
+  level change. Schedule the same snapshot for `CAI_Trader` in that branch. The
+  peer already applies it: `XrrNpcInventoryQueue::drain` resolves a static trader
+  by id. Log the refused MOVE when its destination resolves locally, since that
+  is a divergence and not the routine case.
 - Bump `XRR_PROTOCOL_VERSION` once, in this commit. The wire is unchanged, but
   host and peer behaviour are coupled: an old peer under a new host mints a torch
   beside the host's, and a new peer under an old host gets no NPC torch at all.
@@ -245,7 +304,9 @@ After C1–C2:
    holds an item the host has removed.
 3. NPC given an item by script (dialog/gift) and NPC picking loot from a box: it
    appears in the mirror at the host id, with no `surplus release` on the next trade
-   snapshot, and one ITEM_MOVE per arrival.
+   snapshot, and one ITEM_MOVE per arrival. The host buys from Sidorovich before
+   the peer has opened him: the item is in the host avatar's inventory on the
+   peer, and no refused-MOVE line names it.
 4. Trader restock (walk away, return, re-open): the peer's stock matches the host's
    by id, and the trade window opens on the new stock. No `restock_resync` lines.
    An open with no restock in flight replies in the same tick. Burst, from the RPC
