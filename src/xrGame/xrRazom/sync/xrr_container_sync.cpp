@@ -198,6 +198,10 @@ void xrr_tick_pending_item_props()
 
         if (CInventoryItem* itm = smart_cast<CInventoryItem*>(obj))
             read->snap.apply_to(itm);
+
+        // The refresh scheduled at spawn time can fire before the item is online.
+        if (read->container_id != u16(-1))
+            xrr_schedule_container_refresh(read->container_id);
     }
     s_pending_props.erase(write, s_pending_props.end());
 }
