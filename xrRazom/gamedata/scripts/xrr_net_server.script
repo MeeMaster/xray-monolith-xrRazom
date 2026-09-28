@@ -76,7 +76,7 @@ function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapo
     end
 
     XrrPlayers():EmitJoinSyncTo(player_netid)
-    xrr_patch_restrictor_logic.replay_sounds()
+    xrr_patch_restrictor_logic.replay_sounds(player_netid)
 
     if lvid and gvid then
         XrrPlayers():SpawnPeerProxy(

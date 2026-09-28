@@ -238,18 +238,35 @@ static bool handle_logic_section(lua_State* L, XrrReader& rd)
     return true;
 }
 
+static void write_restrictor_effect(XrrWriter& w, u16 restrictor_id, u8 effect, pcstr args)
+{
+    w.w_u8(effect);
+    w.w_u16(restrictor_id);
+    w.w_str(args ? args : "");
+}
+
 void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
                                       u8 effect, pcstr args)
 {
     if (!mgr->is_host()) return;
+    if (target_avatar != XRR_EVERY_PEER)
+    {
+        xrr_world_send_restrictor_effect_to(mgr, mgr->dummies().peer_netid(target_avatar),
+                                            restrictor_id, effect, args);
+        return;
+    }
     XrrWriter w;
-    w.w_u8(effect);
-    w.w_u16(restrictor_id);
-    w.w_str(args ? args : "");
-    if (target_avatar == XRR_EVERY_PEER)
-        mgr->send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, w.buf);
-    else if (const u64 netid = mgr->dummies().peer_netid(target_avatar))
-        mgr->send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+    write_restrictor_effect(w, restrictor_id, effect, args);
+    mgr->send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+}
+
+void xrr_world_send_restrictor_effect_to(XrrNetManager* mgr, u64 netid, u16 restrictor_id,
+                                         u8 effect, pcstr args)
+{
+    if (!mgr->is_host() || !netid) return;
+    XrrWriter w;
+    write_restrictor_effect(w, restrictor_id, effect, args);
+    mgr->send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, w.buf);
 }
 
 // The host is the only author: one arriving there is dropped.

@@ -424,14 +424,7 @@ function alive_proxies()
 end
 
 function nearest_player_dist_sqr(pos)
-    local best = db.actor and db.actor:alive()
-        and db.actor:position():distance_to_sqr(pos) or math.huge
-    local proxies = alive_proxies()
-    for i = 1, #proxies do
-        local d = proxies[i]:position():distance_to_sqr(pos)
-        if d < best then best = d end
-    end
-    return best
+    return XrrPlayers():NearestPlayerDistSqr(pos.x, pos.y, pos.z)
 end
 
 -- The co-op reading of `x:position():distance_to(db.actor:position()) < range`.
@@ -520,12 +513,7 @@ ALL_PLAYERS_ZONES = {
 }
 
 local function all_players_in_zone(zone)
-    if not (db.actor and zone:inside(db.actor:position())) then return false end
-    local proxies = alive_proxies()
-    for i = 1, #proxies do
-        if not zone:inside(proxies[i]:position()) then return false end
-    end
-    return true
+    return XrrPlayers():AllPlayersInside(zone:id())
 end
 
 local function patch_arena_start_gate()

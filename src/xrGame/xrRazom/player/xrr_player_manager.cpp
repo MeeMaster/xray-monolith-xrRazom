@@ -257,8 +257,8 @@ bool xrr_players_all_inside(u16 zone_id)
 float xrr_players_nearest_dist_sq(const Fvector& pos)
 {
     float best = flt_max;
-    const XrrNetManager* mgr = hosting_in_level();
-    if (!mgr) return best;
+    if (!g_pGameLevel) return best;
+    const XrrNetManager* mgr = XrrNetManager::instance();
 
     visit_alive_players(mgr, [&pos, &best](const Fvector& p) {
         const float d = pos.distance_to_sqr(p);

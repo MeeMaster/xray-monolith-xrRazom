@@ -879,6 +879,10 @@ static void lua_world_send_restrictor_effect(XrrWorldFacade*, u16 target_avatar,
                                              u8 effect, pcstr args)
 { xrr_world_send_restrictor_effect(M(), target_avatar, restrictor_id, effect, args ? args : ""); }
 
+static void lua_world_send_restrictor_effect_to(XrrWorldFacade*, pcstr netid_str, u16 restrictor_id,
+                                                u8 effect, pcstr args)
+{ xrr_world_send_restrictor_effect_to(M(), xrr_str_to_u64(netid_str), restrictor_id, effect, args ? args : ""); }
+
 static void lua_world_send_radio_channel_state(XrrWorldFacade*, u32 channel, u32 kind, pcstr name)
 { xrr_world_send_radio_channel_state(M(), static_cast<u8>(channel), static_cast<u8>(kind), name ? name : ""); }
 
@@ -1147,7 +1151,7 @@ void xrr_script_register(lua_State* L)
             .def("AnyPlayerInside",              &lua_players_any_inside)
             .def("AllPlayersInside",             &lua_players_all_inside)
             .def("NearestPlayerDistSqr",         &lua_players_nearest_dist_sqr)
-            .def("SendScriptEvent",             &lua_players_send_script_event)
+            .def("SendScriptEvent",              &lua_players_send_script_event)
             .def("SetLocalStatsBlob",            &lua_players_set_local_stats_blob)
             .def("SetLocalConditionBlob",        &lua_players_set_local_condition_blob)
             // All is the host's fan-out, Request the peer's ask.
@@ -1194,6 +1198,7 @@ void xrr_script_register(lua_State* L)
             .def("SendUseIntent",            &lua_world_send_use_intent)
             .def("SendLogicSection",         &lua_world_send_logic_section)
             .def("SendRestrictorEffect",     &lua_world_send_restrictor_effect)
+            .def("SendRestrictorEffectTo",   &lua_world_send_restrictor_effect_to)
             .def("SendRadioChannelState",    &lua_world_send_radio_channel_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)

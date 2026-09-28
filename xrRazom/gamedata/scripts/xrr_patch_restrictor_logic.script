@@ -126,7 +126,7 @@ end
 
 -- The whole ini, not the active section: switch conditions are parsed lazily per section.
 local function classify(obj, st, ini)
-    if st.xrr_local ~= nil then return end
+    if st.xrr_local ~= nil or not (XrrSessionActive or XrrWillHost()) then return end
     local shared, positional, gathers = scan(ini)
     st.xrr_local      = not shared
     st.xrr_positional = positional
@@ -152,7 +152,7 @@ function is_replicated(obj_id)
 end
 
 local function nearest_sqr(pos)
-    return XrrPlayers():NearestPlayerDistSqr(pos.x, pos.y, pos.z)
+    return xrr_patch_common.nearest_player_dist_sqr(pos)
 end
 
 -- range_sqr nil = at any distance.
@@ -186,6 +186,16 @@ local function add_inside(zone, aud)
     for i = 1, #list do
         local p = list[i]
         if zone:inside(p:position()) then aud[p:id()] = true end
+    end
+end
+
+local function add_within(pos, range_sqr, aud)
+    local a = db.actor
+    if a:alive() and a:position():distance_to_sqr(pos) <= range_sqr then aud[a:id()] = true end
+    local list = xrr_patch_common.alive_proxies()
+    for i = 1, #list do
+        local p = list[i]
+        if p:position():distance_to_sqr(pos) <= range_sqr then aud[p:id()] = true end
     end
 end
 
@@ -228,8 +238,8 @@ local function add_nearby(npc, aud)
     end
 end
 
--- Emptied in place: an arrival that switches nothing fires again every tick.
-local function restart_audience(npc, st, zone)
+-- c = the arrival condition that fired: the players it matched start the audience.
+local function restart_audience(npc, st, c)
     local aud = st.xrr_audience
     if aud then
         for id in pairs(aud) do aud[id] = nil end
@@ -237,8 +247,13 @@ local function restart_audience(npc, st, zone)
         aud = {}
         st.xrr_audience = aud
     end
+    local zone = c.name == "on_actor_in_zone" and db.zone_by_name[c.v1] or nil
     st.xrr_trigger_zone = zone
-    add_inside(zone or npc, aud)
+    if c.name == "on_actor_dist_le" or c.name == "on_actor_dist_le_nvis" then
+        add_within(npc:position(), c.v1 * c.v1, aud)
+    else
+        add_inside(zone or npc, aud)
+    end
     if st.xrr_scene then add_nearby(zone or npc, aud) end
 end
 
@@ -300,15 +315,16 @@ local function team_try_switch(npc, st, actor, l)
             printf("WARNING: object '%s': try_switch_to_another_section: unknown condition '%s' encountered", npc:name(), name)
         end
         if fire then
-            if ARRIVAL_CONDS[name] then
-                local ost = db.storage[npc_id]
-                if ost.xrr_local == false then
-                    restart_audience(npc, ost,
-                        name == "on_actor_in_zone" and db.zone_by_name[c.v1] or nil)
-                end
-            end
+            -- Restarted only once the arrival delivers an effect or switches: one whose
+            -- condlist picks nothing fires every tick and must keep the recorded audience.
+            local ost = ARRIVAL_CONDS[name] and db.storage[npc_id]
+            if ost and ost.xrr_local == false then ost.xrr_arrival = c else ost = nil end
             switched = xr_logic.switch_to_section(npc, st.ini,
                 xr_logic.pick_section_from_condlist(actor, npc, c.condlist))
+            if ost and ost.xrr_arrival then
+                if switched == true and ost.active_section then restart_audience(npc, ost, c) end
+                ost.xrr_arrival = nil
+            end
         end
         if switched == true then break end
     end
@@ -475,6 +491,10 @@ end
 -- Grows across the chain so an enable_ui still reaches whoever the disable_ui hit.
 -- Ids, so a relay can address each one.
 local function audience(zone, st)
+    if st.xrr_arrival then
+        restart_audience(zone, st, st.xrr_arrival)
+        st.xrr_arrival = nil
+    end
     local aud = st.xrr_audience
     if not aud then
         aud = {}
@@ -654,19 +674,21 @@ end
 
 -- A loop or a track still playing is state: one started before a peer was ready
 -- never reached it. Personal sounds are not replayed.
-function replay_sounds()
+function replay_sounds(netid)
     if not XrrHosting then return end
+    local world = XrrWorld()
     for id, themes in pairs(xr_sound.looped_sound) do
         if is_replicated(id) then
             for name in pairs(themes) do
-                relay_all(id, CODE.play_sound_looped, name)
+                world:SendRestrictorEffectTo(netid, id, CODE.play_sound_looped, name)
             end
         end
     end
     for id, theme in pairs(xr_sound.sound_table) do
         if is_replicated(id) and type(theme) ~= "string" and theme.class_id == "object_sound"
            and theme.played_id and theme:is_playing(id) then
-            relay_all(id, CODE.resume_sound, theme.played_id .. ":" .. theme.section)
+            world:SendRestrictorEffectTo(netid, id, CODE.resume_sound,
+                theme.played_id .. ":" .. theme.section)
         end
     end
 end

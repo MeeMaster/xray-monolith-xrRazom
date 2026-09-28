@@ -37,6 +37,9 @@ void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section)
 constexpr u16 XRR_EVERY_PEER = u16(-1);
 void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
                                       u8 effect, pcstr args);
+// One peer by netid: a joiner has no avatar yet.
+void xrr_world_send_restrictor_effect_to(XrrNetManager* mgr, u64 netid, u16 restrictor_id,
+                                         u8 effect, pcstr args);
 
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name);
 
