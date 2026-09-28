@@ -181,9 +181,8 @@ function apply()
     end
 
     -- Seeded false, never nil: a nil global read is an auto_load file probe.
-    _G.xrr_in_condlist_effects        = _G.xrr_in_condlist_effects or false
-    _G.xrr_current_condlist           = _G.xrr_current_condlist or false
-    _G.xrr_condlist_proximity         = _G.xrr_condlist_proximity or false
+    _G.xrr_in_condlist_effects         = _G.xrr_in_condlist_effects or false
+    _G.xrr_current_condlist            = _G.xrr_current_condlist or false
     _G.xrr_suppress_condlist_info_sync = _G.xrr_suppress_condlist_info_sync or false
 
     local _orig_pick = xr_logic.pick_section_from_condlist
@@ -191,26 +190,24 @@ function apply()
         if not XrrSessionActive then
             return _orig_pick(obj, npc, condlist)
         end
-        local prev_in, prev_cl, prev_px, prev_sup =
-            _G.xrr_in_condlist_effects, _G.xrr_current_condlist,
-            _G.xrr_condlist_proximity, _G.xrr_suppress_condlist_info_sync
+        local prev_in, prev_cl, prev_sup = _G.xrr_in_condlist_effects, _G.xrr_current_condlist,
+            _G.xrr_suppress_condlist_info_sync
         _G.xrr_in_condlist_effects = true
         _G.xrr_current_condlist = condlist
-        _G.xrr_condlist_proximity = false
         _G.xrr_suppress_condlist_info_sync = false
         -- Protected so a throw cannot leave the flag stuck true: the goodwill hook
         -- in C++ reads it, and a stuck flag would silence all peer forwarding.
         local ok, section = xpcall(_orig_pick, condlist_error_traceback, obj, npc, condlist)
         _G.xrr_in_condlist_effects = prev_in
         _G.xrr_current_condlist = prev_cl
-        _G.xrr_condlist_proximity = prev_px
         _G.xrr_suppress_condlist_info_sync = prev_sup
         if not ok then error(section, 0) end
         return section
     end
 
-    -- The peer's create_squad section still sets its self-latch +info; syncing that
-    -- peer→host would close the host's `-info` gate before the host spawns. C++ reads the flag.
+    -- Physics-object logic still runs on the peer: its create_squad section's
+    -- self-latch +info, synced up, would close the host's `-info` gate before the
+    -- host spawns. C++ reads the flag.
     local _of_create_squad = xr_effects.create_squad
     if _of_create_squad then
         xr_effects.create_squad = function(actor, npc, p)
@@ -218,40 +215,6 @@ function apply()
                 _G.xrr_suppress_condlist_info_sync = true
             end
             return _of_create_squad(actor, npc, p)
-        end
-    end
-
-    -- A joining peer's restrictors replay the story chain (join = new_game); drop
-    -- replayed news unless a spatial trigger was reached.
-    local STORY_NEWS = {
-        "intercepted_transmission", "yanov_invitation", "yanov_invitation2",
-        "gen_stitch_message",
-        "pripyat_strelok_message", "pripyat_strelok_message2", "pripyat_rogue_message",
-        "pripyat_stitch_message", "pripyat_degtyarev_message", "pripyat_unisg_message",
-    }
-    for _, ename in ipairs(STORY_NEWS) do
-        local of_news = xr_effects[ename]
-        if of_news then
-            xr_effects[ename] = function(actor, npc, p)
-                if XrrIsClient() and _G.xrr_in_condlist_effects
-                   and not _G.xrr_condlist_proximity then
-                    return
-                end
-                return of_news(actor, npc, p)
-            end
-        end
-    end
-
-    -- A passing position gate is the only sign a stage was reached, not replayed. Set on
-    -- the FINAL result so it composes with patch_actor_in_zone_team in either wrap order.
-    for _, fname in ipairs({ "actor_near_smart", "actor_in_zone", "actor_inside_zone" }) do
-        local of = xr_conditions[fname]
-        if of then
-            xr_conditions[fname] = function(actor, npc, p)
-                local r = of(actor, npc, p)
-                if r and _G.xrr_in_condlist_effects then _G.xrr_condlist_proximity = true end
-                return r
-            end
         end
     end
 
@@ -265,13 +228,6 @@ function apply()
                     return orig(actor, npc, p)  -- solo: vanilla verbatim (incl. throw semantics)
                 end
                 if XrrIsClient() and _G.xrr_in_condlist_effects then
-                    -- The peer's restrictor fires first and its +info closes the host's
-                    -- gate, so a proximity-reached give is forwarded. 65535 = no giver NPC.
-                    if name == "give_task" and p and p[1] and _G.xrr_condlist_proximity then
-                        printf("[xrRazom][quest] give_task(proximity) PEER -> forward SendQuestAccept task=%s",
-                            tostring(p[1]))
-                        XrrAlife():SendQuestAccept(p[1], 65535)
-                    end
                     return
                 end
                 -- A condlist-fired reward is a real one and never consumes the mute.

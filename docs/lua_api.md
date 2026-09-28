@@ -528,6 +528,7 @@ original, never the wrapper that calls these.
 | `SendRouteOpened(map1, map2)` | `string, string` | Route discovery — call after the route was applied locally. |
 | `SendEncyclopediaUnlocked(section)` | `string` | Call after the vanilla `unlock_note`/`unlock_article` original returned true. |
 | `BlockInfoPortion(name)` | `string` | **Mod extension point.** Adds `name` to the info-portion send filter, so giving/disabling it locally is *not* replicated to other players. Use for infos that are per-player state masquerading as world state (personal UI flags, per-actor gates). xrRazom ships its own built-in blocked list — this API exists for mods to extend it. |
+| `IsLocalInfoPortion(name)` | `string` → `bool` | True when `name` never leaves this machine: the built-in list, the `ui_` prefix, or a `BlockInfoPortion` entry. |
 
 ### Stats & ranking
 
@@ -555,7 +556,7 @@ original, never the wrapper that calls these.
 | --- | --- | --- |
 | `SendInteract(obj_id, type, state)` | `number(u16), number(u8), bool` | Toggle a shared interactable. `type`: `0` = campfire, `2` = button. |
 | `SendUseIntent(verb, obj_id, state, args)` | `string, number(u16), number(u8), string` | Peer → host: the use-intent envelope. Don't call it raw — go through `xrr_use_intent.request` / `.register`, which add resolve-or-request, in-flight dedup and timeouts on top. |
-| `SendDoorState(obj_id, section)` | `number(u16), string` | Door open/closed state. |
+| `SendLogicSection(obj_id, section)` | `number(u16), string` | An object's active `xr_logic` section. Doors: any machine. Restrictors: host only — the host refuses one sent by a peer. |
 | `SendRadioChannelState(channel, kind, name)` | `2×number(u8), string` | Host → party: what a radio channel is playing. `xrr_patch_radio_fm.script` owns the channel/kind vocabulary. |
 
 ### Weather, time, anomalies
@@ -572,7 +573,6 @@ original, never the wrapper that calls these.
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SendHudTimer(action, timer_id, string_id, type, value_ms)` | `number(u8), string, string, number(u8), number` | Shared countdown widget. `action`: `0` = remove, `1` = add/update. |
 | `SendWorldEffector(kind, name, id, loop, param)` | `number(u8), string, number(u16), number(u8), float` | Post-process / camera / sound / particle effects. `kind`: `0` stop-cam, `1` cam, `2` add pp, `3` remove pp, `4` add complex, `5` remove complex, `6` sound, `7` particle, `8` set pp factor. `loop` is `0`/`1`. The C++ relay is kind-agnostic — it forwards the tuple to the `OnWorldEffector` Lua handler, which owns the meaning. Peers apply relayed effectors in a separate id space so they cannot collide with peer-local handles. |
 
 ### Containers (boxes / corpses)

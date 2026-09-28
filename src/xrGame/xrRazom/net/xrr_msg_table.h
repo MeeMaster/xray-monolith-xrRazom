@@ -37,7 +37,7 @@ XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )  // drains into the peer'
 XRR_MSG( JOIN_MAP_SPOTS,          0, "JOIN_MAP_SP"   )
 XRR_MSG( JOIN_STASH_SPOTS,        0, "JOIN_STASH"    )  // hints ride as parts, rebuilt in the peer's locale
 XRR_MSG( JOIN_INFO_PORTIONS,      1, "JOIN_INFOP"    )  // drains into the peer's actor-state hold
-XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire/door state
+XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire state, door/restrictor logic sections
 XRR_MSG( JOIN_WORLD_ITEMS,        0, "JOIN_W_ITM"    )  // free-standing ground items; links or spawns, never releases
 XRR_MSG( JOIN_DESTROYED_OBJECTS,  0, "JOIN_DESTR"    )
 XRR_MSG( JOIN_PHYS_OBJECTS,       0, "JOIN_PHYS"     )  // displaced physics objects only
@@ -66,7 +66,6 @@ XRR_MSG( EMISSION_SYNC_WITH,      0, "EMISSION_SW"   )
 XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // zone layers; per-zone state is ZONE_STATE
 XRR_MSG( ZONE_STATE,              0, "ZONE_STATE"    )  // the whole EZoneState per zone, via GE_ZONE_STATE_CHANGE
 XRR_MSG( PULSE_ANOMALY,           0, "PULSE_ANOM"    )  // any↔any: a Pulse strike position, replayed locally by every machine
-XRR_MSG( WORLD_HUD_TIMER,         0, "HUD_TIMER"     )  // cosmetic: an sr_timer countdown on the HUD
 XRR_MSG( WORLD_EFFECTOR,          0, "W_EFFECTR"     )  // cosmetic: a scripted camera/pp/sound effector
 
 // jf=0: the first-update gate lands the apply on the m_data the level load rebuilt.
@@ -173,7 +172,8 @@ XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock tra
 
 // Containers / world items / world objects / interactables / shared ids
 XRR_MSG( INTERACT,                0, "INTERACT"      )  // door/campfire/button activate
-XRR_MSG( DOOR_STATE,              0, "DOOR_STATE"    )  // the door's active xr_logic section, not a bool
+XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
+XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
 XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps)
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks

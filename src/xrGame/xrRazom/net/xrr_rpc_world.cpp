@@ -12,6 +12,9 @@
 #include "alife_time_manager.h"
 #include "Actor.h"
 #include "ActorCondition.h"
+#include "Level.h"
+#include "space_restrictor.h"
+#include "../../xrEngine/xr_object_list.h"
 #include "game_news.h"
 #include "script_engine.h"
 #include "../sync/xrr_news_i18n.h"
@@ -208,23 +211,79 @@ static void handle_use_intent(lua_State* L, XrrReader& rd, HSteamNetConnection s
     xrr_lua_call_safe(L, "OnWorldUseIntent", 5);
 }
 
-void xrr_world_send_door_state(XrrNetManager* mgr, u16 obj_id, pcstr section)
+void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section)
 {
     XrrWriter w;
     w.w_u32(obj_id);
     w.w_str(section ? section : "");
-    mgr->send_up_or_fanout(XrrMsgType::DOOR_STATE, w.buf);
+    mgr->send_up_or_fanout(XrrMsgType::LOGIC_SECTION, w.buf);
 }
 
-static void handle_door_state(lua_State* L, XrrReader& rd)
+// false = refused: a restrictor's section is the host's alone to write, so one
+// arriving at the host is neither applied nor relayed.
+static bool handle_logic_section(lua_State* L, XrrReader& rd)
 {
     u32        obj_id  = rd.r_u32();
     XrrStrView section = rd.r_str();
-    if (!rd.good()) return;
+    if (!rd.good()) return false;
+
+    const XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_host() && g_pGameLevel
+        && smart_cast<CSpaceRestrictor*>(Level().Objects.net_Find(static_cast<u16>(obj_id))))
+        return false;
 
     lua_pushnumber(L, obj_id);
     lua_pushlstring(L, section.ptr, section.len);
-    xrr_lua_call_safe(L, "OnPlayerOpenDoorSection", 2);
+    xrr_lua_call_safe(L, "OnLogicSection", 2);
+    return true;
+}
+
+static void write_restrictor_effect(XrrWriter& w, u16 restrictor_id, u8 effect, pcstr args)
+{
+    w.w_u8(effect);
+    w.w_u16(restrictor_id);
+    w.w_str(args ? args : "");
+}
+
+void xrr_world_send_restrictor_effect(XrrNetManager* mgr, u16 target_avatar, u16 restrictor_id,
+                                      u8 effect, pcstr args)
+{
+    if (!mgr->is_host()) return;
+    if (target_avatar != XRR_EVERY_PEER)
+    {
+        xrr_world_send_restrictor_effect_to(mgr, mgr->dummies().peer_netid(target_avatar),
+                                            restrictor_id, effect, args);
+        return;
+    }
+    XrrWriter w;
+    write_restrictor_effect(w, restrictor_id, effect, args);
+    mgr->send_rpc_all(XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+}
+
+void xrr_world_send_restrictor_effect_to(XrrNetManager* mgr, u64 netid, u16 restrictor_id,
+                                         u8 effect, pcstr args)
+{
+    if (!mgr->is_host() || !netid) return;
+    XrrWriter w;
+    write_restrictor_effect(w, restrictor_id, effect, args);
+    mgr->send_rpc_to(netid, XrrMsgType::RESTRICTOR_EFFECT, w.buf);
+}
+
+// The host is the only author: one arriving there is dropped.
+static void handle_restrictor_effect(lua_State* L, XrrReader& rd)
+{
+    const u8   effect = rd.r_u8();
+    const u16  id     = rd.r_u16();
+    XrrStrView args   = rd.r_str();
+    if (!rd.good()) return;
+
+    const XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    lua_pushnumber(L, id);
+    lua_pushnumber(L, effect);
+    lua_pushlstring(L, args.ptr, args.len);
+    xrr_lua_call_safe(L, "OnRestrictorEffect", 3);
 }
 
 void xrr_world_send_radio_channel_state(XrrNetManager* mgr, u8 channel, u8 kind, pcstr name)
@@ -461,36 +520,6 @@ static void handle_game_news(XrrReader& rd)
     xrr_receive_game_news(s_caption.c_str(), s_text.c_str(), s_texture.c_str(),
                           static_cast<int>(delay), static_cast<int>(show_time),
                           static_cast<int>(type), s_sound.c_str());
-}
-
-void xrr_world_send_hud_timer(XrrNetManager* mgr, u8 action, pcstr timer_id,
-                              pcstr string_id, u8 type, u32 value_ms)
-{
-    if (!mgr->is_host()) return;
-    XrrWriter w;
-    w.w_u8(action);
-    w.w_str(timer_id ? timer_id : "");
-    w.w_str(string_id ? string_id : "");
-    w.w_u8(type);
-    w.w_u32(value_ms);
-    mgr->send_rpc_all(XrrMsgType::WORLD_HUD_TIMER, w.buf);
-}
-
-static void handle_hud_timer(lua_State* L, XrrReader& rd)
-{
-    u8         action    = rd.r_u8();
-    XrrStrView timer_id  = rd.r_str();
-    XrrStrView string_id = rd.r_str();
-    u8         type      = rd.r_u8();
-    u32        value_ms  = rd.r_u32();
-    if (!rd.good()) return;
-
-    lua_pushnumber(L, action);
-    lua_pushlstring(L, timer_id.ptr, timer_id.len);
-    lua_pushlstring(L, string_id.ptr, string_id.len);
-    lua_pushnumber(L, type);
-    lua_pushnumber(L, value_ms);
-    xrr_lua_call_safe(L, "OnHudTimer", 5);
 }
 
 void xrr_world_send_effector(XrrNetManager* mgr, u8 kind, pcstr name, u16 id,
@@ -846,14 +875,15 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                 mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
-    case XrrMsgType::DOOR_STATE:
-        handle_door_state(L, rd);
+    case XrrMsgType::LOGIC_SECTION:
+        if (handle_logic_section(L, rd))
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
                 mgr->relay_raw_reliable_except(sender, raw);
         }
         return true;
+    case XrrMsgType::RESTRICTOR_EFFECT: handle_restrictor_effect(L, rd); return true;
     case XrrMsgType::WORLD_USE_INTENT:  handle_use_intent(L, rd, sender); return true;
     case XrrMsgType::SOUND:             handle_sound(L, rd); return true;
     case XrrMsgType::RADIO_CHANNEL_STATE: handle_radio_channel_state(L, rd); return true;
@@ -864,7 +894,6 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::WEATHER_SYNC:      handle_weather_sync(L, rd); return true;
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
-    case XrrMsgType::WORLD_HUD_TIMER:   handle_hud_timer(L, rd); return true;
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
     case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
     case XrrMsgType::SCRIPT_EVENT:      handle_script_event(L, rd, sender); return true;

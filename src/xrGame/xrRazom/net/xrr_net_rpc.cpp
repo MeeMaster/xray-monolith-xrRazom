@@ -659,9 +659,11 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     // Peer: the actor snapshot lands before db.actor exists. Hold it in arrival order;
     // the binder's first update replays it. The host applies these types at once.
+    // g_pGameLevel too: a late first update can leave m_game_loaded raised at the menu.
     {
         auto* mgr = XrrNetManager::get();
-        if (mgr && !mgr->is_host() && !mgr->is_game_loaded() && is_actor_state_msg(type))
+        if (mgr && !mgr->is_host() && !(mgr->is_game_loaded() && g_pGameLevel)
+            && is_actor_state_msg(type))
         {
             // Behind a held LOAD_LEVEL it belongs to that next world, not the one
             // being finished.

@@ -5,33 +5,6 @@
   Activatables: replicates campfire, instrument, button and door use across players.
 ]]
 
--- Join-time door sections that arrived before the door's binder bound (doors stream in).
-local pending_door_states = {}
-
-local function try_apply_door_state(obj_id, section)
-    if not section or section == "" then return true end
-    local to = db.storage[obj_id]
-    if not to or not to.ph_door or not to.ini then return false end
-    if to.active_section == section then return true end
-    -- Never pass switch_to_section "nil" (a save bakes it in as deactivation) or a
-    -- section our ini lacks (activate_by_section would store it with default schemes).
-    if section == "nil" or not to.ini:section_exist(section) then
-        printf("![xrRazom] door_state REJECTED: id=%s section=%s (deactivation or unknown section)",
-            obj_id, section)
-        return true
-    end
-    local npc = level.object_by_id(obj_id)
-    if not npc then return false end
-    xr_logic.switch_to_section(npc, to.ini, section)
-    return true
-end
-
-function _G.xrr_apply_join_door_state(obj_id, section)
-    if not try_apply_door_state(obj_id, section) then
-        pending_door_states[obj_id] = section
-    end
-end
-
 local _applied = false
 
 function apply()
@@ -90,20 +63,6 @@ function apply()
         end
     end
 
-    -- Door join-state replay
-    local function door_replay_poll()
-        for id, state in pairs(pending_door_states) do
-            if try_apply_door_state(id, state) then
-                pending_door_states[id] = nil
-            end
-        end
-    end
-    RegisterScriptCallback("actor_on_update", door_replay_poll)
-
-    xrr_register_cleanup(function()
-        pending_door_states = {}
-    end)
-
     -- Instruments
     itms_manager.use_guitar = function(obj)
         local n   = math.random(28)
@@ -147,7 +106,7 @@ function apply()
         end
         self:try_switch()
         local to = db.storage[self.object:id()]
-        XrrWorld():SendDoorState(self.object:id(), (to and to.active_section) or "")
+        XrrWorld():SendLogicSection(self.object:id(), (to and to.active_section) or "")
     end
 
     ph_door.try_to_open_door = function(npc, opened_doors)
@@ -206,6 +165,18 @@ function xrr_collect_interactable_states()
                 n = n + 1; result[n] = id
                 n = n + 1; result[n] = 1
                 n = n + 1; result[n] = section
+            end
+        end
+    end
+
+    if xrr_patch_restrictor_logic and xrr_patch_restrictor_logic.is_replicated and db.zone_by_name then
+        for _, zone in pairs(db.zone_by_name) do
+            local id = zone:id()
+            if xrr_patch_restrictor_logic.is_replicated(id) then
+                local to = db.storage[id]
+                n = n + 1; result[n] = id
+                n = n + 1; result[n] = 1
+                n = n + 1; result[n] = (to and to.active_section) or "nil"
             end
         end
     end

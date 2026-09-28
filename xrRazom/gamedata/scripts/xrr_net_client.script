@@ -285,9 +285,9 @@ function OnPlayerInteracted(player_netid, typea, obj_id, state)
 end
 
 -- Not a raw open_door/close_door: that leaves active_section stale and can weld the door.
-function OnPlayerOpenDoorSection(door_id, section)
-    if xrr_apply_join_door_state then
-        xrr_apply_join_door_state(door_id, section)
+function OnLogicSection(obj_id, section)
+    if xrr_apply_logic_section then
+        xrr_apply_logic_section(obj_id, section)
     end
 end
 
@@ -316,64 +316,6 @@ function OnPlaySound(sound_name, position, np_id)
     end
     local pos = vector():set(position.x, position.y, position.z)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
-end
-
--- Cosmetic sr_timer mirror; completion arrives via the synced info portion.
--- action: 1 start, 0 stop. type: 0 counts up, 1 counts down.
-local _hud_timers = {}
-
-local function _hud_timer_fmt(value_ms)
-    if value_ms < 0 then value_ms = 0 end
-    local hours   = math.floor(value_ms / 3600000)
-    local minutes = math.floor(value_ms / 60000 - hours * 60)
-    local seconds = math.floor(value_ms / 1000 - hours * 3600 - minutes * 60)
-    return tostring(hours) .. ":" .. sr_timer.time2str(minutes) .. ":" .. sr_timer.time2str(seconds)
-end
-
-local function _hud_timer_remove(timer_id)
-    local t = _hud_timers[timer_id]
-    if not t then return end
-    _hud_timers[timer_id] = nil
-    local hud = get_hud()
-    if hud then
-        hud:RemoveCustomStatic(timer_id)
-        if t.has_text then hud:RemoveCustomStatic("hud_timer_text") end
-    end
-end
-
-function OnHudTimer(action, timer_id, string_id, type, value_ms)
-    if not timer_id or timer_id == "" then return end
-    local hud = get_hud()
-    if not hud then return end
-
-    if action == 0 then
-        _hud_timer_remove(timer_id)
-        return
-    end
-
-    _hud_timer_remove(timer_id)
-    hud:AddCustomStatic(timer_id, true)
-    local wnd = hud:GetCustomStatic(timer_id):wnd()
-    local has_text = string_id ~= nil and string_id ~= ""
-    if has_text then
-        hud:AddCustomStatic("hud_timer_text", true)
-        hud:GetCustomStatic("hud_timer_text"):wnd():TextControl():SetTextST(string_id)
-    end
-
-    local t = { type = type, value_ms = value_ms, start_tg = time_global(), has_text = has_text }
-    _hud_timers[timer_id] = t
-    wnd:TextControl():SetTextST(_hud_timer_fmt(value_ms))
-
-    CreateTimeEvent("xrr_hud_timer", timer_id, 0, function()
-        local cur = _hud_timers[timer_id]
-        if cur ~= t then return true end  -- removed or superseded → stop
-        local nn = time_global() - cur.start_tg
-        local v = (cur.type == 1) and (cur.value_ms - nn) or (cur.value_ms + nn)
-        local s = hud:GetCustomStatic(timer_id)
-        if not s then _hud_timers[timer_id] = nil; return true end
-        s:wnd():TextControl():SetTextST(_hud_timer_fmt(v))
-        return false
-    end)
 end
 
 -- No new_game_faction here: it would re-run vanilla character setup, which is host-synced.
@@ -804,8 +746,8 @@ function OnJoinInteractable(obj_id, typea, state)
             elseif not state and cf:is_on() then cf:turn_off() end
         end
     elseif typea == 1 then
-        if xrr_apply_join_door_state then
-            xrr_apply_join_door_state(obj_id, state)
+        if xrr_apply_logic_section then
+            xrr_apply_logic_section(obj_id, state)
         end
     end
 end
@@ -1002,10 +944,9 @@ _G.OnPlayerTask             = OnPlayerTask
 _G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
-_G.OnPlayerOpenDoorSection  = OnPlayerOpenDoorSection
+_G.OnLogicSection           = OnLogicSection
 _G.OnPlayerSwitchButton     = OnPlayerSwitchButton
 _G.OnPlaySound              = OnPlaySound
-_G.OnHudTimer               = OnHudTimer
 _G.OnJoinTask               = OnJoinTask
 _G.OnTaskEnemySpot          = OnTaskEnemySpot
 _G.OnJoinPreComplete        = OnJoinPreComplete

@@ -20,16 +20,25 @@ local function is_unlocked(section)
     return enc.is_unlocked_article(section) == true
 end
 
+local mutes = {}
+local function noop() end
+
+-- A mod that announces unlocks by its own route registers that function here too.
+function mute_during_apply(tbl, key)
+    mutes[#mutes + 1] = { tbl = tbl, key = key }
+end
+
 -- The unlock fns have no silent flag; unstubbed, set_article re-inits the PDA UI per entry.
 local function silently(fn)
-    local enc                = ui_pda_encyclopedia_tab
-    local saved_notify       = actor_menu.set_notification
-    local saved_set_article  = enc.set_article
-    actor_menu.set_notification = function() end
-    enc.set_article             = function() end
+    for i = 1, #mutes do
+        local m = mutes[i]
+        m.saved, m.tbl[m.key] = m.tbl[m.key], noop
+    end
     local ok, err = pcall(fn)
-    actor_menu.set_notification = saved_notify
-    enc.set_article             = saved_set_article
+    for i = #mutes, 1, -1 do
+        local m = mutes[i]
+        m.tbl[m.key], m.saved = m.saved, nil
+    end
     return ok, err
 end
 
@@ -148,6 +157,8 @@ function on_game_start()
         log("[xrRazom] encyclopedia sync: unlock/predicate fns missing — skipped")
         return
     end
+    mute_during_apply(actor_menu, "set_notification")
+    mute_during_apply(enc, "set_article")
     _orig_unlock_note    = enc.unlock_note
     _orig_unlock_article = enc.unlock_article
     -- The module env is this table, so the tab's own internal calls hit the wrappers too.
