@@ -25,8 +25,6 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
                             u32 money, const char* cfg, size_t cfg_len,
                             bool stock);
 
-void xrr_trade_note_stock_recipient(u16 npc_id, HSteamNetConnection peer);
-
 // Deferred trade UI open
 
 void xrr_schedule_trade_open(u16 local_npc_id);
@@ -64,20 +62,6 @@ u16  xrr_trade_stock_pending_npc();
 void xrr_trade_clear_stock_pending();
 
 u16  xrr_trade_deferred_open_npc();
-
-// Host: restock resync
-
-void xrr_host_restock_schedule(u16 npc_id);
-
-void xrr_tick_restock_diffs();
-
-bool xrr_host_restock_pending(u16 npc_id);
-
-void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester);
-
-// Connection handles are recycled; a stale entry would send a new peer the stock
-// of a trader it never opened.
-void xrr_trade_forget_peer(HSteamNetConnection conn);
 
 // Cleanup
 void xrr_trade_sync_clear();

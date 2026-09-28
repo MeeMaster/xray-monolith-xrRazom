@@ -1414,21 +1414,10 @@ void CScriptGameObject::buy_supplies(CScriptIniFile* ini_file, LPCSTR section)
 		return;
 	}
 
-	// xrRazom: trader restock is host-authoritative. Peer-wide rather than
-	// mirror-only — static CAI_Trader traders are never mirror-registered, so a
-	// mirror test left the peer free to wipe its host-adopted stock
-	// (sell_useless_items) and mint a local replacement the host is never told
-	// about.
+	// xrRazom: trader restock is host-authoritative. Peer-wide, not mirror-only:
+	// static CAI_Trader traders are never mirror-registered.
 	if (xrr_is_peer_session())
 		return;
-
-	// xrRazom: scheduled BEFORE the call, not after. buy_supplies spawns the new
-	// stock synchronously, and those spawns hit the item-creation seam — which
-	// must see "a restock is in progress" to stay out of it (a fact stream over a
-	// wholesale replacement reopens ADOPT-OVER-RELEASED; TRADER_STOCK_RESP's set
-	// reconcile owns restocks). The deferred resync deadline is unaffected:
-	// Device.dwTimeGlobal does not advance inside the call.
-	xrr_host_restock_schedule(object().ID());
 
 	inventory_owner->buy_supplies(
 		*ini_file,

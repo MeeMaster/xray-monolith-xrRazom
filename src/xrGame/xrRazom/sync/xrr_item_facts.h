@@ -15,7 +15,7 @@ class  CPhysicsShell;
 enum XrrIntentContKind : u8;
 
 // What a parent id names, decided alike on both machines (live object, else CSE).
-// Held-item facts cover only Player/Box/Corpse; a live NPC's inventory rides snapshots.
+// Held-item facts cover every class but None; snapshots only seed a live NPC.
 enum class XrrHolderClass : u8 { None, Player, Box, Corpse, LiveNpc };
 
 struct XrrHolder

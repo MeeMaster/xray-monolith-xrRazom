@@ -21,6 +21,7 @@
 #include "xrr_zone_state_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/trader/ai_trader.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
 #include "Actor.h"
@@ -325,6 +326,10 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     {
         xrr_on_world_item_online(obj->ID());
         xrr_on_world_object_online(obj->ID());
+        // A static trader is seeded like a stalker: its item facts land only on
+        // items the peer already has.
+        if (smart_cast<CAI_Trader*>(obj))
+            xrr_schedule_npc_snapshot(obj->ID());
         return;
     }
     CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);

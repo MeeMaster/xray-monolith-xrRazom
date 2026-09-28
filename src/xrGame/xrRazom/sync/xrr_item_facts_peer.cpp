@@ -506,6 +506,7 @@ struct PendingMove : XrrDeferred
 static xr_vector<PendingMove> s_pending_moves;
 static constexpr u32 MOVE_WAIT_FRAMES = 120;
 static u32 s_move_defer_lines = 0;
+static u32 s_move_unknown_lines = 0;
 
 static void forget_parked_move(u16 id)
 {
@@ -529,9 +530,18 @@ static void park_world_move(u16 id, const XrrItemPlacement& pl)
 // the no-op verdict.
 static XrrMoveResult apply_item_move(const PendingMove& m)
 {
-    // Routine: the host also announces moves of items this peer never held.
+    // Routine: the host also announces moves of items this peer never held. Into a
+    // holder this peer has, though, the item should have been here too.
     CSE_Abstract* cur = fact_entity(m.id);
-    if (!cur) return XrrMoveResult::Refused;
+    if (!cur)
+    {
+        const bool dest_here = m.dest == XRR_ITEM_DEST_SELF
+            || (m.dest != u16(-1) && resolve_fact_holder(m.dest).ok());
+        if (dest_here && xrr_log_budget(s_move_unknown_lines))
+            Msg("![xrRazom] ItemMove %u -> %u: no local copy, though the destination "
+                "exists here — divergence, fact dropped", m.id, m.dest);
+        return XrrMoveResult::Refused;
+    }
 
     const u16  from     = cur->ID_Parent;
     const bool to_world = (m.dest == u16(-1));
@@ -701,6 +711,13 @@ void xrr_handle_item_remove(XrrReader& rd)
         return;
     }
 
+    // A parked spawn would land later as a ghost at the freed id.
+    for (auto it = s_pending_parented.begin(); it != s_pending_parented.end(); )
+    {
+        if (it->id == item_id) it = s_pending_parented.erase(it);
+        else                   ++it;
+    }
+
     CSE_Abstract* se = fact_entity(item_id);
     if (!se) return;
 
@@ -851,6 +868,7 @@ void xrr_item_facts_peer_clear(const char* reason)
     s_pending_parented.clear();
     s_pending_moves.clear();
     s_move_defer_lines = 0;
+    s_move_unknown_lines = 0;
     s_spawn_fixed.clear();
     s_deferred_online.clear();
     s_postload_frames = 0;

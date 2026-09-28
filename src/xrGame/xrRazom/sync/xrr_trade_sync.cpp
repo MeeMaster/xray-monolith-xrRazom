@@ -180,7 +180,7 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
         mgr->mirrors().rearm(local_id);
 
     // A join apply must not latch: it would suppress the first-open solicit that
-    // makes this peer a restock recipient.
+    // runs the host's restock check.
     if (stock)
         s_synced_traders[host_id] = Device.dwTimeGlobal;
 }
@@ -200,6 +200,11 @@ void xrr_npc_snapshot_arrived(u32 host_id,
     // waits on; skipping it mints a duplicate weapon.
     if (!stock)
     {
+        if (xrr_reconcile_offline_npc(static_cast<u16>(host_id), items, money))
+        {
+            mgr->drop_npc_inventory(static_cast<u16>(host_id));   // an older parked set
+            return;
+        }
         mgr->queue_npc_inventory(host_id, std::move(items), money,
                                  cfg ? xr_string(cfg, cfg_len) : xr_string(),
                                  /*stock=*/false);
@@ -294,7 +299,7 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         return;
     }
 
-    // The mover's facts or the restock resync converge the buyer.
+    // The mover's facts converge the buyer.
     if (cause == XrrItemResolve::Contended)
     {
         Msg("[xrRazom][possess] trade-buy: id %u (%s) already moved out of npc %u — "
@@ -437,41 +442,7 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id)
     }
 }
 
-// Host: restock resync
-
-// CPurchaseList::process destroys the trader's ruck before spawning the new
-// stock, so peers get a full corrective resync rather than add-deltas.
-static xr_map<u16, xr_set<u32>> s_stock_recipients;   // npc_id → connections
-
-struct PendingRestock
-{
-    u16 npc_id;
-    u32 deadline;
-};
-
-static xr_vector<PendingRestock> s_pending_restocks;
-// buy_supplies' spawns and DestroyObject()s both reach CInventory frames later.
-static constexpr u32 RESTOCK_RESYNC_DELAY_MS = 800;
-
-static xr_map<u16, HSteamNetConnection> s_deferred_stock_requests;
-
-void xrr_trade_note_stock_recipient(u16 npc_id, HSteamNetConnection peer)
-{
-    if (peer == k_HSteamNetConnection_Invalid) return;
-    s_stock_recipients[npc_id].insert(static_cast<u32>(peer));
-}
-
-bool xrr_host_restock_pending(u16 npc_id)
-{
-    for (size_t i = 0; i < s_pending_restocks.size(); ++i)
-        if (s_pending_restocks[i].npc_id == npc_id) return true;
-    return false;
-}
-
-void xrr_host_defer_stock_send(u16 npc_id, HSteamNetConnection requester)
-{
-    s_deferred_stock_requests[npc_id] = requester;
-}
+// Peer: stock request
 
 // True when a request is in flight; the caller defers the trade UI, and the stock
 // response reopens it.
@@ -501,74 +472,6 @@ void xrr_trade_open_after_lock(u16 npc_local_id)
     if (xrr_trade_request_stock_if_needed(npc_local_id))
         return;                              // the stock response opens the window
     xrr_schedule_trade_open(npc_local_id);
-}
-
-void xrr_host_restock_schedule(u16 npc_id)
-{
-    if (!g_pGameLevel) return;
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
-
-    for (size_t i = 0; i < s_pending_restocks.size(); ++i)
-        if (s_pending_restocks[i].npc_id == npc_id) return;
-
-    PendingRestock pr;
-    pr.npc_id   = npc_id;
-    pr.deadline = Device.dwTimeGlobal + RESTOCK_RESYNC_DELAY_MS;
-    s_pending_restocks.push_back(pr);
-}
-
-void xrr_tick_restock_diffs()
-{
-    if (s_pending_restocks.empty()) return;
-    if (!g_pGameLevel) return;
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host()) return;
-
-    u32 now = Device.dwTimeGlobal;
-
-    for (size_t i = 0; i < s_pending_restocks.size(); )
-    {
-        if (now < s_pending_restocks[i].deadline) { ++i; continue; }
-
-        u16 npc_id = s_pending_restocks[i].npc_id;
-        s_pending_restocks.erase(s_pending_restocks.begin() + i);
-
-        // A parked requester is flushed unconditionally so its trade UI never hangs.
-        xr_set<u32> targets;
-        auto rec = s_stock_recipients.find(npc_id);
-        if (rec != s_stock_recipients.end())
-            targets = rec->second;
-
-        auto rq = s_deferred_stock_requests.find(npc_id);
-        if (rq != s_deferred_stock_requests.end())
-        {
-            targets.insert(static_cast<u32>(rq->second));
-            s_deferred_stock_requests.erase(rq);
-        }
-
-        if (targets.empty()) continue;
-
-        // Corrective: must reconcile even inside the peer's reconcile cooldown.
-        for (u32 conn : targets)
-            xrr_send_container_snapshot(static_cast<HSteamNetConnection>(conn),
-                                        XrrSnapKind::Npc, npc_id, XRR_SNAP_CORRECTIVE);
-
-        Msg("[xrRazom] restock_resync: npc=%u -> %u peer(s)", npc_id,
-            static_cast<u32>(targets.size()));
-    }
-}
-
-void xrr_trade_forget_peer(HSteamNetConnection conn)
-{
-    const u32 c = static_cast<u32>(conn);
-    for (auto it = s_stock_recipients.begin(); it != s_stock_recipients.end(); )
-    {
-        it->second.erase(c);
-        it = it->second.empty() ? s_stock_recipients.erase(it) : std::next(it);
-    }
-    for (auto it = s_deferred_stock_requests.begin(); it != s_deferred_stock_requests.end(); )
-        it = (it->second == conn) ? s_deferred_stock_requests.erase(it) : std::next(it);
 }
 
 // Outbound sends (peer → host)
@@ -624,7 +527,4 @@ void xrr_trade_sync_clear()
     s_stock_request_sent_ms = 0;
     s_synced_traders.clear();
     s_last_stock_reconcile.clear();
-    s_stock_recipients.clear();
-    s_pending_restocks.clear();
-    s_deferred_stock_requests.clear();
 }

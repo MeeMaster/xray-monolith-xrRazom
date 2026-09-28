@@ -27,6 +27,9 @@ void xrr_on_world_item_online(u16 item_id);
 // Creation-seam entries this parent gained THIS frame; accurate before the items' CObjects exist.
 u32 xrr_creations_pending_for_parent(u16 parent_id);
 
+// Any frame's: true until every creation into this parent has been stated or dropped.
+bool xrr_has_pending_creations(u16 parent_id);
+
 // `parent_id` is the ORIGINAL parent: the Lua binding fires before the unparenting.
 void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id);
 

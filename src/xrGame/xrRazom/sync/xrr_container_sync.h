@@ -43,6 +43,11 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
                        xr_vector<XrrItemSnapshot>& host_items, u32 money,
                        xr_vector<u16>* out_spawned = nullptr);
 
+// A full-list set for an NPC or trader this machine holds offline, applied to its
+// CSE. False when the holder is not offline here; the caller queues the set.
+bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items,
+                               u32 money);
+
 // Outbound sends
 
 // kind: 0 = box, 1 = corpse.
@@ -69,10 +74,22 @@ void xrr_tick_deferred_box_send();
 void xrr_schedule_corpse_broadcast(u16 npc_id);
 void xrr_tick_deferred_corpse_broadcast();
 
-// Deferred runtime-NPC inventory broadcast (host-side)
-// Broadcasts once the NPC's loadout has materialised.
-void xrr_schedule_npc_snapshot(u16 npc_id);
+// Deferred runtime-NPC inventory snapshot (host-side)
+// No requester: the full-list seed, broadcast once the loadout has materialised.
+// A requester: the stock reply to that peer, sent once the inventory converges.
+// One entry per (npc, requester); the first schedule wins.
+void xrr_schedule_npc_snapshot(u16 npc_id,
+                               HSteamNetConnection requester = k_HSteamNetConnection_Invalid,
+                               u8 flags = 0);
 void xrr_tick_deferred_npc_snapshots();
+
+// A seed broadcast is still waiting; a requester entry does not count.
+bool xrr_npc_snapshot_pending(u16 npc_id);
+
+// No creation still queued for the NPC, and its client inventory lists exactly
+// its server-side item children. offender: the first item that disagrees,
+// 0xFFFF when a queued creation is the reason.
+bool xrr_npc_inventory_converged(u16 npc_id, u16* offender = nullptr);
 
 // Synced-container tracking (peer-side)
 

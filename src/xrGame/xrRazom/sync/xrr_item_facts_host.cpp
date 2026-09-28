@@ -3,7 +3,7 @@
 #include "xrr_item_facts_host.h"
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"
-#include "xrr_trade_sync.h"
+#include "xrr_container_sync.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -11,6 +11,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "Level.h"
 #include "GameObject.h"
+#include "Inventory_item.h"
 #include "Missile.h"
 #include "Explosive.h"
 #include "../../xrphysics/PhysicsShell.h"
@@ -136,18 +137,10 @@ static bool is_thrown_grenade_detonating(CSE_Abstract* se)
 
 // Holder classification
 
-// A live NPC's inventory is the snapshot channel's.
+// Snapshots only seed a live NPC's inventory; every change after that is a fact.
 static bool holder_takes_item_facts(const XrrHolder& h)
 {
-    return h.cls == XrrHolderClass::Player || h.is_container();
-}
-
-// A live NPC's removals still go out: the host mints the freed id again, so the
-// copy a peer's mirror holds must go.
-static bool holder_takes_removals(const XrrHolder& h, u16 holder_id)
-{
-    if (holder_takes_item_facts(h)) return true;
-    return h.cls == XrrHolderClass::LiveNpc && !xrr_host_restock_pending(holder_id);
+    return h.cls != XrrHolderClass::None;
 }
 
 // A holder being torn down takes its children with it on every machine; per-child
@@ -533,7 +526,7 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
             broadcast_item_remove(item_id, XRR_ITEM_REMOVE_DESTROY);
     }
     else if (se && smart_cast<CSE_ALifeItem*>(se)
-             && holder_takes_removals(xrr_classify_holder(parent_at_destroy), parent_at_destroy))
+             && holder_takes_item_facts(xrr_classify_holder(parent_at_destroy)))
         state_held_item_removal(item_id, parent_at_destroy);
 }
 
@@ -555,6 +548,13 @@ u32 xrr_creations_pending_for_parent(u16 parent_id)
     return n;
 }
 
+bool xrr_has_pending_creations(u16 parent_id)
+{
+    for (const auto& c : s_pending_creations)
+        if (c.parent_id == parent_id) return true;
+    return false;
+}
+
 void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
 {
     if (!host_session()) return;
@@ -565,7 +565,7 @@ void xrr_on_host_alife_item_release(u16 item_id, u16 parent_id)
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
 
-    if (!holder_takes_removals(xrr_classify_holder(parent_id), parent_id)) return;
+    if (!holder_takes_item_facts(xrr_classify_holder(parent_id))) return;
 
     state_held_item_removal(item_id, parent_id);
 }
@@ -587,9 +587,9 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
 
 // Creation census, per world entry.
 static u32 s_create_emitted        = 0;
-static u32 s_create_restock        = 0;
 static u32 s_create_offline_parent = 0;
-static u32 s_create_npc_parent     = 0;
+static u32 s_create_non_holder     = 0;
+static u32 s_create_in_snapshot    = 0;
 static u32 s_create_gone           = 0;
 static u32 s_create_drop_lines     = 0;
 
@@ -603,14 +603,14 @@ static void log_creation_drop(const PendingCreation& c, CSE_Abstract* se, const 
 
 static void reset_creation_diag(const char* reason)
 {
-    if (s_create_emitted || s_create_restock || s_create_offline_parent
-        || s_create_npc_parent || s_create_gone)
-        Msg("[xrRazom][diag] item-creation census (%s): emitted=%u restock_excluded=%u "
-            "offline_parent=%u live_npc_parent=%u gone_before_emit=%u",
-            reason, s_create_emitted, s_create_restock, s_create_offline_parent,
-            s_create_npc_parent, s_create_gone);
-    s_create_emitted = s_create_restock = s_create_offline_parent = 0;
-    s_create_npc_parent = s_create_gone = s_create_drop_lines = 0;
+    if (s_create_emitted || s_create_offline_parent || s_create_non_holder
+        || s_create_in_snapshot || s_create_gone)
+        Msg("[xrRazom][diag] item-creation census (%s): emitted=%u offline_parent=%u "
+            "non_holder_parent=%u carried_by_snapshot=%u gone_before_emit=%u",
+            reason, s_create_emitted, s_create_offline_parent, s_create_non_holder,
+            s_create_in_snapshot, s_create_gone);
+    s_create_emitted = s_create_offline_parent = s_create_non_holder = 0;
+    s_create_in_snapshot = s_create_gone = s_create_drop_lines = 0;
 }
 
 static bool apply_pending_creation(PendingCreation& c, bool last)
@@ -627,30 +627,37 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
         return true;
     }
 
-    // A restock destroys and respawns the ruck; only the stock snapshot can pair that.
-    if (xrr_host_restock_pending(c.parent_id))
-    {
-        ++s_create_restock;
-        log_creation_drop(c, se, "trader restock in progress");
-        return true;
-    }
-
     // "Not online YET" is not "offline".
     const XrrHolder h = xrr_classify_holder(c.parent_id);
     if (!h.live && !last) return false;
 
-    if (h.live && !holder_takes_item_facts(h))
-    {
-        ++s_create_npc_parent;
-        log_creation_drop(c, se, "parent is a live NPC (snapshot channel owns it)");
-        return true;
-    }
     // Offline, only a box CSE is a parent the peer's spawn arm can seat.
     if (!h.live && h.cls != XrrHolderClass::Box)
     {
         ++s_create_offline_parent;
         log_creation_drop(c, se, "parent never came online");
         return true;
+    }
+    if (!holder_takes_item_facts(h))
+    {
+        ++s_create_non_holder;
+        log_creation_drop(c, se, "parent is not an item holder");
+        return true;
+    }
+
+    // A pending seed snapshot only dedupes: it enumerates the inventory when it
+    // fires, so an item not seated yet is waited for, never skipped.
+    if (h.cls == XrrHolderClass::LiveNpc && xrr_npc_snapshot_pending(c.parent_id))
+    {
+        CObject* obj = Level().Objects.net_Find(c.id);
+        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+        if (itm && !itm->IsInvalid() && obj->H_Parent() == h.live)
+        {
+            ++s_create_in_snapshot;
+            pop_world_item_exclude(c.id);   // unpopped, it would swallow a later fact
+            return true;
+        }
+        if (!last) return false;
     }
 
     ++s_create_emitted;

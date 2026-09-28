@@ -48,6 +48,9 @@ XrrHolder xrr_classify_holder(u16 id)
             h.cls = XrrHolderClass::Box;
         else if (CSE_ALifeCreatureAbstract* ca = smart_cast<CSE_ALifeCreatureAbstract*>(h.se))
             h.cls = ca->get_health() <= 0.f ? XrrHolderClass::Corpse : XrrHolderClass::LiveNpc;
+        // A static trader is no creature on the server side.
+        else if (smart_cast<CSE_ALifeTrader*>(h.se))
+            h.cls = XrrHolderClass::LiveNpc;
     }
     return h;
 }

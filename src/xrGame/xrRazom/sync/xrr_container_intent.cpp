@@ -840,7 +840,8 @@ void xrr_on_box_item_added(u16 box_id, u16 item_id)
     xrr_on_container_item_arrived(box_id, item_id);
 }
 
-// Corpses only: a live stalker's inventory is CONTAINER_SNAPSHOT(kind=Npc)'s.
+// Corpses only: an arrival into a live NPC already goes out through
+// xrr_on_world_item_taken, so opening this would send every MOVE twice.
 void xrr_on_npc_item_added(u16 npc_id, u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
