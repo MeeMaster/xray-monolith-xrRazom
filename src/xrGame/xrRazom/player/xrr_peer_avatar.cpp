@@ -436,7 +436,7 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
 
     if (auto* mgr = XrrNetManager::get())
         mgr->mirrors().ensure_detector(ID(), detector ? detector : "",
-                                       (lights & XRR_LIGHT_HAND_DEVICE) != 0);
+                                       (lights & XRR_LIGHT_HAND_LIGHT) != 0);
 
     note_detector_section(detector);
 

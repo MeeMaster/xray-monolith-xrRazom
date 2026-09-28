@@ -27,6 +27,7 @@
 #include "Missile.h"
 #include "WeaponAmmo.h"
 #include "CustomDevice.h"
+#include "Flashlight.h"
 #include "PDA.h"
 #include "Torch.h"
 #include "eatable_item.h"
@@ -57,8 +58,8 @@ static u8 xrr_actor_lights(CActor* actor)
     u8 lights = 0;
     if (CTorch* t = smart_cast<CTorch*>(actor->inventory().ItemFromSlot(TORCH_SLOT)))
         if (t->torch_active()) lights |= XRR_LIGHT_HEAD_TORCH;
-    if (CCustomDevice* d = smart_cast<CCustomDevice*>(actor->inventory().ItemFromSlot(DETECTOR_SLOT)))
-        if (d->IsWorking()) lights |= XRR_LIGHT_HAND_DEVICE;
+    if (CFlashlight* f = smart_cast<CFlashlight*>(actor->inventory().ItemFromSlot(DETECTOR_SLOT)))
+        if (f->IsWorking()) lights |= XRR_LIGHT_HAND_LIGHT;
     return lights;
 }
 

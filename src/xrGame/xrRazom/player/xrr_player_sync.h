@@ -10,7 +10,7 @@ class XrrNetManager;
 enum : u8
 {
     XRR_LIGHT_HEAD_TORCH  = 1 << 0,
-    XRR_LIGHT_HAND_DEVICE = 1 << 1,   // slot-8 device working: on, charged, not spent
+    XRR_LIGHT_HAND_LIGHT  = 1 << 1,   // slot-8 CFlashlight working: on, charged, not spent
 };
 
 // Local actor's last-broadcast snapshot.
