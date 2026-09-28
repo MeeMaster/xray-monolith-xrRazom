@@ -321,10 +321,6 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 (entry.planner_state == 254 && entry.netid != 0)
                     ? take_deferred_equipped(entry.netid) : nullptr;
 
-            // A dummy's torch comes from PLAYER_EQUIPPED only.
-            if (entry.planner_state != 254)
-                release_torch(entry.client_id);
-
             if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 

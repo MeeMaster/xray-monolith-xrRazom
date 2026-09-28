@@ -25,6 +25,12 @@ struct MirrorTorch {
     bool      on{ false };
 };
 
+// Last AI_TORCH state applied to a mirror NPC's own torch.
+struct NpcTorchState {
+    u16  item_id{ u16(-1) };   // 0xFFFF = none held (cached only for off)
+    bool on{ false };
+};
+
 // A state_mgr_animation {a="<section>"} prop: a pure-visual script_attachment,
 // no alife entity. One slot per mirror; a different section replaces it.
 struct MirrorProp {
@@ -161,7 +167,8 @@ public:
     // Drops tracking, destroys nothing; 0xFFFF when no bound entry matched.
     u16 forget_weapon_item(u16 item_id);
 
-    // A-life OFFLINE edge: drops tracking, destroys nothing; the torch is detached but kept.
+    // A-life OFFLINE edge: drops tracking, destroys nothing; an avatar's registry
+    // torch is detached but kept.
     void forget_attachments(u16 client_id);
 
     // Walks every registered mirror — call only on a tick that will log.
@@ -184,7 +191,7 @@ public:
     void ensure_detector(u16 client_id, pcstr section, bool lit);
     void release_detector(u16 client_id);
 
-    // Mirror torch
+    // Avatar torch: a peer-minted item, avatars only.
     void ensure_torch(u16 client_id, pcstr section, bool on);
     void release_torch(u16 client_id);
     // Tracking only, no destroy: for a torch some other path is releasing.
@@ -193,6 +200,10 @@ public:
     // Detach without GE_DESTROY: CAttachmentOwner::net_Destroy R_ASSERTs an empty
     // attachment list, and the destroy belongs to the level teardown.
     void detach_torch_attachment(u16 client_id);
+
+    // Mirror NPC torch: the host's item in the mirror's inventory. No torch held
+    // yet is a no-op; the next entry retries.
+    void apply_npc_torch(CAI_Stalker* st, bool on);
 
     // Mirror prop
     void ensure_prop(u16 client_id, pcstr section, bool attached);
@@ -242,6 +253,7 @@ public:
 
 private:
     void remove_client(u16 client_id);
+    void put_out_npc_torch(u16 client_id);
 
     void push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid);
 
@@ -269,6 +281,7 @@ private:
     std::unordered_map<u16, MirrorWeapon> m_weapons;
     std::unordered_map<u16, xr_string>    m_detector_sections;
     std::unordered_map<u16, MirrorTorch>  m_torches;
+    std::unordered_map<u16, NpcTorchState> m_npc_torches;
     std::unordered_map<u16, MirrorProp>   m_props;
     std::unordered_map<u16, s32>          m_actor_goodwill;
 

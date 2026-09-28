@@ -212,6 +212,14 @@ void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire)
     pl.write(w);
 }
 
+// An NPC's head torch carries vanilla's anim_item, yet it lasts the night and the
+// mirror lights this very item.
+static bool is_npc_head_torch(CSE_Abstract* se, u16 parent)
+{
+    return 0 == xr_strcmp(se->s_name.c_str(), "device_torch")
+        && xrr_classify_holder(parent).cls == XrrHolderClass::LiveNpc;
+}
+
 // parent 0xFFFF = free-standing in the world.
 static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_conn)
 {
@@ -220,7 +228,7 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
 
     // Use-animation props live under a second. The REMOVE arm stays unguarded: a
     // peer already carrying one must still be told to drop it.
-    if (xrr_section_is_anim_prop(se->s_name.c_str())) return;
+    if (xrr_section_is_anim_prop(se->s_name.c_str()) && !is_npc_head_torch(se, parent)) return;
 
     XrrWriter w;
     // 0 is a RELATIVE id ("this machine's actor"); readers reject a raw 0.
