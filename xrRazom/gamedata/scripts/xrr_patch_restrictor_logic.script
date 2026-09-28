@@ -4,6 +4,7 @@
 
   Host-authoritative restrictor logic: the host switches restrictors against every
   player and replicates the section; a peer never evaluates a replicated restrictor.
+  The condlist effects a peer lost that way reach it over RESTRICTOR_EFFECT.
   One whose effects never leave the machine is local and runs vanilla on every machine.
 ]]
 
@@ -20,13 +21,37 @@ local ARRIVAL_CONDS = {
     on_actor_in_zone = true, on_actor_inside       = true,
 }
 
--- Effects that act on db.actor itself: fired from a restrictor condlist, they
--- belong to the players inside that restrictor. enable_ui is absent so the host is
--- always released: sr_cutscene locks the UI outside any condlist.
-local T_EFFECTS = {
-    "disable_ui", "disable_ui_only", "run_tutorial", "teleport_actor",
-    "kill_actor", "hit_actor", "save_actor_position", "restore_actor_position",
+-- GATED and ALWAYS act on db.actor itself and belong to the restrictor's audience;
+-- ALWAYS also runs on the host whatever the audience, as sr_cutscene locks its UI
+-- outside any condlist. ROUTED is wrapped by its own module, which asks deliver().
+local GATED, ALWAYS, ROUTED, SOUND = 1, 2, 3, 4
+
+-- RESTRICTOR_EFFECT's sub-action is the row index.
+local FX = {
+    { "disable_ui",             GATED  },
+    { "disable_ui_only",        GATED  },
+    { "run_tutorial",           GATED  },
+    { "kill_actor",             GATED  },
+    { "hit_actor",              GATED  },
+    { "save_actor_position",    GATED  },
+    { "restore_actor_position", GATED  },
+    { "enable_ui",              ALWAYS },
+    { "stop_tutorial",          ALWAYS },
+    { "bar_arena_teleport",     ALWAYS },
+    { "bar_arena_teleport_2",   ALWAYS },
+    { "bar_arena_weapon_slot",  ALWAYS },
+    { "teleport_actor",         ROUTED },
+    { "play_sound",             SOUND  },
+    { "stop_sound",             SOUND  },
+    { "play_sound_looped",      SOUND  },
+    { "stop_sound_looped",      SOUND  },
+    { "resume_sound",           SOUND  },  -- no such xr_effect: play_sound for a peer joining mid-track
 }
+local CODE = {}
+for code = 1, #FX do CODE[FX[code][1]] = code end
+
+local EVERY_PEER = 65535
+local KILL_RELAY_MS = 500
 
 -- The item spares only its holder, so the gate is judged per player inside.
 local KILL_GATES = { x16_timer_restrictor = "good_psy_helmet" }
@@ -34,14 +59,14 @@ local KILL_GATES = { x16_timer_restrictor = "good_psy_helmet" }
 local EMPTY = {}
 local STYPE_RESTRICTOR
 local ALL_PLAYERS_ZONES = EMPTY
-local applied, effects_installed = false, false
+local applied = false
 
 local orig_try_switch, orig_determine, orig_initialize, orig_switch
 
 local function on_peer()       return XrrSessionActive and not XrrHosting end
 local function hosting_peers() return XrrHosting and XrrPeerCount > 0 end
 
--- Effects that touch only this machine's UI, with no co-op relay of their own.
+-- Effects that touch only this machine's UI.
 local MACHINE_EFFECTS = {
     run_tutorial = true, stop_tutorial = true,
     disable_ui = true, disable_ui_only = true, enable_ui = true,
@@ -58,32 +83,36 @@ local function block_is_shared(block)
     return false
 end
 
-local function has_shared_effect(ini)
-    local found = false
+-- shared: some effect leaves the machine. positional: some switch waits for a
+-- player to arrive, so its effects never fall back on the whole party.
+local function scan(ini)
+    local shared, positional = false, false
     if ini then
         ini:section_for_each(function(sec)
             for i = 0, ini:line_count(sec) - 1 do
-                local _, _, value = ini:r_line(sec, i, "", "")
-                if value then
+                local _, key, value = ini:r_line(sec, i, "", "")
+                if key and ARRIVAL_CONDS[(string.gsub(key, "%d+$", ""))] then
+                    positional = true
+                end
+                if value and not shared then
                     for block in string.gmatch(value, "%%([^%%]*)%%") do
-                        if block_is_shared(block) then
-                            found = true
-                            return true
-                        end
+                        if block_is_shared(block) then shared = true break end
                     end
                 end
             end
-            return false
+            return shared and positional
         end)
     end
-    return found
+    return shared, positional
 end
 
 -- The whole ini, not the active section: switch conditions are parsed lazily per section.
 local function classify(obj, st, ini)
     if st.xrr_local ~= nil then return end
-    st.xrr_local     = not has_shared_effect(ini)
-    st.xrr_kill_gate = KILL_GATES[obj:name()] or false
+    local shared, positional = scan(ini)
+    st.xrr_local      = not shared
+    st.xrr_positional = positional
+    st.xrr_kill_gate  = KILL_GATES[obj:name()] or false
 end
 
 local function storage_of(npc)
@@ -129,6 +158,29 @@ local function players_in_zone(name)
     if not zone then return false end
     if ALL_PLAYERS_ZONES[name] then return XrrPlayers():AllPlayersInside(zone:id()) end
     return XrrPlayers():AnyPlayerInside(zone:id())
+end
+
+local function add_inside(zone, aud)
+    local a = db.actor
+    if a:alive() and zone:inside(a:position()) then aud[a:id()] = true end
+    local list = xrr_patch_common.alive_proxies()
+    for i = 1, #list do
+        local p = list[i]
+        if zone:inside(p:position()) then aud[p:id()] = true end
+    end
+end
+
+-- Emptied in place: an arrival that switches nothing fires again every tick.
+local function restart_audience(npc, st, zone)
+    local aud = st.xrr_audience
+    if aud then
+        for id in pairs(aud) do aud[id] = nil end
+    else
+        aud = {}
+        st.xrr_audience = aud
+    end
+    st.xrr_trigger_zone = zone
+    add_inside(zone or npc, aud)
 end
 
 -- st.logic is rebuilt on every set_scheme, so the verdict keys on its identity.
@@ -192,8 +244,8 @@ local function team_try_switch(npc, st, actor, l)
             if ARRIVAL_CONDS[name] then
                 local ost = db.storage[npc_id]
                 if ost.xrr_local == false then
-                    ost.xrr_audience = nil
-                    ost.xrr_trigger_zone = name == "on_actor_in_zone" and db.zone_by_name[c.v1] or nil
+                    restart_audience(npc, ost,
+                        name == "on_actor_in_zone" and db.zone_by_name[c.v1] or nil)
                 end
             end
             switched = xr_logic.switch_to_section(npc, st.ini,
@@ -361,69 +413,214 @@ local function patch_functors()
     end
 end
 
-local function add_inside(zone, aud)
-    local a = db.actor
-    if a:alive() and zone:inside(a:position()) then
-        aud = aud or {}
-        aud[a:id()] = true
-    end
-    local list = xrr_patch_common.alive_proxies()
-    for i = 1, #list do
-        local p = list[i]
-        if zone:inside(p:position()) then
-            aud = aud or {}
-            aud[p:id()] = true
-        end
-    end
-    return aud
-end
-
 -- Grows across the chain so an enable_ui still reaches whoever the disable_ui hit.
 -- Ids, so a relay can address each one.
 local function audience(zone, st)
-    local aud = add_inside(st.xrr_trigger_zone or zone, st.xrr_audience)
+    local aud = st.xrr_audience
     if not aud then
-        -- Nobody inside and nothing recorded: a story trigger, not a positional one.
-        aud = { [db.actor:id()] = true }
+        aud = {}
+        st.xrr_audience = aud
+    end
+    add_inside(st.xrr_trigger_zone or zone, aud)
+    -- Nobody inside and nothing recorded, in a restrictor no player walks into: a story trigger.
+    if not st.xrr_positional and next(aud) == nil then
+        aud[db.actor:id()] = true
         local list = xrr_patch_common.alive_proxies()
         for i = 1, #list do aud[list[i]:id()] = true end
     end
-    st.xrr_audience = aud
     return aud
 end
 
-local function gated_kill(zone, st, orig, actor, npc, p)
-    local a = db.actor
-    if a:alive() and zone:inside(a:position()) and not a:object(st.xrr_kill_gate) then
-        orig(actor, npc, p)
+local function args_of(p)
+    return p and table.concat(p, ":") or ""
+end
+
+local function relay_audience(aud, npc_id, code, args)
+    local host = db.actor:id()
+    for id in pairs(aud) do
+        if id ~= host then XrrWorld():SendRestrictorEffect(id, npc_id, code, args) end
     end
 end
 
--- Scheme-internal calls (sr_cutscene) are outside condlist context and stay vanilla.
-local function wrap_positional(name)
+local function relay_all(npc_id, code, args)
+    XrrWorld():SendRestrictorEffect(EVERY_PEER, npc_id, code, args)
+end
+
+-- The restrictor's storage while the host runs its condlist for peers. Scheme-internal
+-- calls (sr_cutscene) are outside condlist context: every machine runs its own.
+local function relayed_restrictor(npc)
+    if not (_G.xrr_in_condlist_effects and hosting_peers()) then return nil end
+    local st = storage_of(npc)
+    return st and st.xrr_local == false and st or nil
+end
+
+-- Raised while a peer runs a relayed effect: its copy of the restrictor may not be
+-- classified yet, and the effect must still stay on this machine.
+local replaying = false
+
+-- true = run the effect on this machine, false = skip it, nil = not a replicated
+-- restrictor's effect. A peer gets here from the relay or a scheme's own call.
+function deliver(name, npc, p)
+    if replaying then return true end
+    local st = XrrSessionActive and storage_of(npc)
+    if not (st and st.xrr_local == false) then return nil end
+    if not relayed_restrictor(npc) then return true end
+
+    local code = CODE[name]
+    local aud  = audience(npc, st)
+    local mine = aud[db.actor:id()] == true
+    if name ~= "kill_actor" then
+        relay_audience(aud, npc:id(), code, args_of(p))
+        return mine or FX[code][2] == ALWAYS
+    end
+
+    -- A gated kill re-fires every tick until the unspared one is dead.
+    local now = time_global()
+    if now >= (st.xrr_kill_relay_at or 0) then
+        st.xrr_kill_relay_at = now + KILL_RELAY_MS
+        relay_audience(aud, npc:id(), code, "")
+    end
+    local gate = st.xrr_kill_gate
+    return mine and not (gate and db.actor:object(gate))
+end
+
+local function wrap_effect(name)
     local orig = xr_effects[name]
     if type(orig) ~= "function" then return end
-    local is_kill = name == "kill_actor"
     xr_effects[name] = function(actor, npc, p)
-        if _G.xrr_in_condlist_effects and hosting_peers() then
-            local st = storage_of(npc)
-            if st and st.xrr_local == false then
-                if is_kill and st.xrr_kill_gate then
-                    return gated_kill(npc, st, orig, actor, npc, p)
-                end
-                if not audience(npc, st)[db.actor:id()] then return end
-            end
-        end
+        if deliver(name, npc, p) == false then return end
         return orig(actor, npc, p)
     end
 end
 
--- Outermost by installing after every on_game_start: xrr_patch_teleport's wrapper
--- broadcasts from the host and never reaches a gate beneath it.
-local function install_positional_effects()
-    if effects_installed then return end
-    effects_installed = true
-    for i = 1, #T_EFFECTS do wrap_positional(T_EFFECTS[i]) end
+-- Relayed on the start vanilla's own guards let through, never per call: a
+-- section-less condlist calls these every tick.
+local function patch_sounds()
+    local play = xr_effects.play_sound
+    xr_effects.play_sound = function(actor, npc, p)
+        local st    = relayed_restrictor(npc)
+        local theme = st and p and sound_theme.theme[p[1]]
+        if not theme then return play(actor, npc, p) end
+
+        local was = theme.snd_obj
+        play(actor, npc, p)
+        local snd = theme.snd_obj
+        -- rawequal: luabind raises on == between two sound objects.
+        if not snd or rawequal(snd, was) then return end
+
+        -- The sample leads the args, so a peer plays the host's line of a sequence.
+        local args = theme.played_id .. ":" .. args_of(p)
+        printf("[xrRazom][restr] %s started %s", npc:name(), args)
+        if theme.class_id ~= "actor_sound" then
+            return relay_all(npc:id(), CODE.play_sound, args)
+        end
+        local aud = audience(npc, st)
+        relay_audience(aud, npc:id(), CODE.play_sound, args)
+        -- Played muted rather than skipped: sound_end reaches the chain from here alone.
+        if not aud[db.actor:id()] then snd.volume = 0 end
+    end
+
+    local stop = xr_effects.stop_sound
+    xr_effects.stop_sound = function(actor, npc, p)
+        local id   = relayed_restrictor(npc) and npc:id()
+        local busy = id and (xr_sound.sound_table[id] or xr_sound.looped_sound[id])
+        stop(actor, npc, p)
+        if busy then relay_all(id, CODE.stop_sound, "") end
+    end
+
+    local loop = xr_effects.play_sound_looped
+    xr_effects.play_sound_looped = function(actor, npc, p)
+        if not (relayed_restrictor(npc) and p and p[1]) then return loop(actor, npc, p) end
+        local id, name = npc:id(), p[1]
+        local t   = xr_sound.looped_sound[id]
+        local was = t and t[name] and t[name]:is_playing(id)
+        loop(actor, npc, p)
+        t = xr_sound.looped_sound[id]
+        if not was and t and t[name] then relay_all(id, CODE.play_sound_looped, name) end
+    end
+
+    local unloop = xr_effects.stop_sound_looped
+    xr_effects.stop_sound_looped = function(actor, npc, p)
+        local id   = relayed_restrictor(npc) and npc:id()
+        local busy = id and xr_sound.looped_sound[id]
+        unloop(actor, npc, p)
+        if busy then relay_all(id, CODE.stop_sound_looped, "") end
+    end
+end
+
+-- A loop or a track still playing is state: one started before a peer was ready
+-- never reached it. Personal sounds are not replayed.
+function replay_sounds()
+    if not XrrHosting then return end
+    for id, themes in pairs(xr_sound.looped_sound) do
+        if is_replicated(id) then
+            for name in pairs(themes) do
+                relay_all(id, CODE.play_sound_looped, name)
+            end
+        end
+    end
+    for id, theme in pairs(xr_sound.sound_table) do
+        if is_replicated(id) and type(theme) ~= "string" and theme.class_id == "object_sound"
+           and theme.played_id and theme:is_playing(id) then
+            relay_all(id, CODE.resume_sound, theme.played_id .. ":" .. theme.section)
+        end
+    end
+end
+
+-- The host's guards let this start through; the peer's own, rolled apart, must not
+-- veto it. resume = a track the host is already in, which never cuts one playing here.
+local function replay_play_sound(actor, npc, p, resume)
+    local sample = table.remove(p, 1)
+    local theme  = sound_theme.theme[p[1]]
+    local path   = theme and theme.sound[sample]
+    if not path then return end
+
+    local id   = npc:id()
+    local prev = xr_sound.sound_table[id]
+    if prev then
+        if resume then return end
+        prev:stop(id)
+        xr_sound.sound_table[id] = nil
+    end
+    sound_theme.can_play_sound[theme.class_id == "actor_sound" and AC_ID or id] = true
+    if theme.cooldown then theme.cooldown[id] = nil end
+    theme.played_time = nil
+
+    -- One sample to choose from, so every shuffle mode lands on the host's.
+    local all = theme.sound
+    theme.sound, theme.played_id = { path }, nil
+    local ok, err = pcall(xr_effects.play_sound, actor, npc, p)
+    theme.sound, theme.played_id = all, sample
+    if not ok then error(err, 0) end
+end
+
+local REPLAY = {
+    play_sound   = replay_play_sound,
+    resume_sound = function(actor, npc, p) return replay_play_sound(actor, npc, p, true) end,
+}
+
+function _G.OnRestrictorEffect(id, code, args)
+    local fx  = FX[code]
+    local st  = fx and db.actor and db.storage[id]
+    local npc = st and st.object
+    if not npc then
+        printf("![xrRazom] restrictor effect dropped: id=%s code=%s", id, code)
+        return
+    end
+    local name = fx[1]
+    if name == "kill_actor" then
+        local gate = KILL_GATES[npc:name()]
+        if gate and db.actor:object(gate) then return end
+    end
+
+    local run = REPLAY[name] or xr_effects[name]
+    local p   = args ~= "" and xr_logic.parse_func_params(args) or nil
+    replaying = true
+    local ok, err = pcall(run, db.actor, npc, p)
+    replaying = false
+    if not ok then
+        printf("![xrRazom] restrictor effect %s threw: id=%s err=%s", name, id, tostring(err))
+    end
 end
 
 function apply()
@@ -447,5 +644,9 @@ function apply()
 
     patch_sr_timer_peer_gate()
     patch_functors()
-    RegisterScriptCallback("on_game_load", install_positional_effects)
+    patch_sounds()
+    for code = 1, #FX do
+        local mode = FX[code][2]
+        if mode == GATED or mode == ALWAYS then wrap_effect(FX[code][1]) end
+    end
 end

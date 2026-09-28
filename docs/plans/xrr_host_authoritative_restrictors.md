@@ -1,8 +1,14 @@
 # Host-authoritative restrictor logic
 
-**Status:** Phase 1 implemented 2026-09-27 on `feat/host-authoritative-restrictors`,
-untested in-game. Phases 2–3 not started. Written 2026-09-26. Where the
-implementation departed from this design, §10 says how.
+**Status:** Phase 1 committed on `feat/host-authoritative-restrictors`
+(`25c0bcaed`, `2d183e1cf`) and verified in-game on GAMMA. Phase 2 implemented
+2026-09-27, uncommitted. Verified in-game on GAMMA 2026-09-28, host + 1 peer:
+arena, x16 in full, megaphones (join replay, matching tracks), Yantar airlock
+hiss, the x10 countdown starting. Not run: the x10 kill at zero (a 650 s wait
+in GAMMA) and the solo regression pass. The Warlab chains are left untested:
+the level is cut content and too broken to reach them. Phase 3 not started. Written
+2026-09-26. Where the implementation departed from this design, §10 and §11
+say how.
 **Supersedes:** `xrr_nearest_player_actor_gates.md` (its Stage 1 predicate table is
 reused here; its "every machine derives" model is replaced). The join-replay
 story-news fix already recorded "sync the host's restrictor active_section" as the
@@ -281,11 +287,61 @@ Counts are effect calls in the 317 base restrictor files.
 | **W** world state | `spawn_object` 302, `create_squad` 104, `remove_npc` 66, `teleport_squad` 45, `give_task` 40, smart-terrain ops | Runs on host; existing world/task/info sync. Nothing to build. |
 | **P** presentation | `run_cam_effector`, `run_postprocess`, `play_sound_on_actor` | Already broadcast (`WORLD_EFFECTOR`, `xrr_patch_effects.script`). |
 | | news, `send_tip` | Already broadcast (`GAME_NEWS`). |
-| | **`play_sound` 180, `stop_sound` 53, `play_sound_looped`/`stop_sound_looped` 23+22 on the restrictor id** | **Gap.** Relay `(id, theme, faction, point)`; the peer runs the same `xr_sound` call on its copy of the restrictor (shared ids). |
-| **T** players inside the restrictor | `disable_ui` 18, `enable_ui` 16, `run_tutorial` 10, `stop_tutorial`, `teleport_actor` 5, `kill_actor` 2, `hit_actor`, `save/restore_actor_position`, `bar_arena_teleport`, `bar_arena_teleport_2`, `bar_arena_weapon_slot` | **Gap.** Phase 1 runs these on the host only when the host actor qualifies (§4.1 positional rule); Phase 2 relays `(effect, args)` to every qualifying peer. `relay_call`'s `@effect:args` is the precedent; give it a proper row (or a sub-action on an existing one), not `SCRIPT_EVENT` (mod-only opaque traffic). |
+| | **World sounds:** `play_sound` / `stop_sound` / `play_sound_looped` / `stop_sound_looped` on the restrictor id, theme `type = 3d` (56 themes) or `looped` (14) | **Gap.** Relay `(id, theme, faction, point)` to every peer; the peer runs the same `xr_sound` call on its copy of the restrictor (shared ids). Distance decides who hears it. |
+| | **In-head sounds:** `play_sound` with a `type = actor` theme (8: `agru_snorks`, `psy_blackout`, `bun_monolith_call_1`, `rad_hat_1`, `rad_hat_2`, `esc_nimble_order_ready`, `sar_monolith_call`, `sar2_monolith_call`) | **Gap.** `actor_sound` plays 2D on `db.actor` whatever id it was given, so it is personal: relayed to the audience only, like a T effect. |
+| **T** players inside the restrictor | `disable_ui` 18, `enable_ui` 16, `run_tutorial` 10, `stop_tutorial`, `teleport_actor` 5, `kill_actor` 2, `hit_actor`, `save/restore_actor_position`, `bar_arena_teleport`, `bar_arena_teleport_2`, `bar_arena_weapon_slot` | **Gap.** Phase 1 runs these on the host only when the host actor qualifies (§4.1 positional rule); Phase 2 relays them to every peer in the audience, never to everyone. |
 
 The T table is the one hand-maintained list. It lists vanilla `xr_effects` that
 act on `db.actor`; it is not per-mod.
+
+### 5.1 The relay
+
+One row, `RESTRICTOR_EFFECT`, host → peer, reliable:
+
+```
+u8 effect, u16 restrictor_id, str args      // args = the condlist's p, joined by ':'
+```
+
+`play_sound` alone leads its args with the sample index the host's theme
+picked.
+
+`effect` is the sub-action: the row index of the `FX` table in
+`xrr_patch_restrictor_logic.script`, which both machines ship. The engine
+carries it without reading it, so a new effect is a table row. The peer runs
+`xr_effects[name](db.actor, <its copy of the restrictor>, p)`. Addressing is
+the host's choice and not part of the payload: one send per audience member
+for a T effect or an in-head sound, a broadcast for a world sound. A
+`RESTRICTOR_EFFECT` arriving at the host is dropped.
+
+It shares the reliable lane with `LOGIC_SECTION`, so an effect lands ahead of
+the section switch that follows it in the same condlist.
+
+Not reused, and why: `WORLD_EFFECTOR` is broadcast-only and cosmetic;
+`TELEPORT_ALL` applies through the radius sync's own handler and covers one
+effect of thirteen; the avatar hit relay downs a peer before it kills it.
+
+| Mode | Effects | Host runs it | Relayed to |
+| --- | --- | --- | --- |
+| gated | `disable_ui`, `disable_ui_only`, `run_tutorial`, `kill_actor`, `hit_actor`, `save/restore_actor_position`, `teleport_actor` | if in the audience | audience peers |
+| always | `enable_ui`, `stop_tutorial`, `bar_arena_*` | always | audience peers |
+| world sound | `3d` / `looped` themes, `stop_sound`, `stop_sound_looped` | always | every peer |
+| in-head sound | `actor` themes | always, muted outside the audience | audience peers |
+
+- **Sounds relay on the start, not on the call.** `bun_deactivate_radar` and
+  `gen_play_sound` call the effect from a section-less `on_info`, every tick;
+  `xr_sound`'s own guards swallow the repeats, and the relay follows what they
+  let through.
+- **Loops and running tracks are state.** Most start while the host loads a
+  level, before any peer is ready, so every client-ready replays the active
+  ones.
+- **`teleport_actor`** is decided inside `xrr_patch_teleport`'s wrapper: a
+  replicated restrictor's condlist teleport goes to the audience, whatever
+  `xrr_sync_teleport` says; every other teleport keeps the radius rule. A
+  scheme's own teleport (`sr_cutscene`) runs locally on each machine that
+  applied the section.
+- **Kill gate.** The x16 kill is relayed to every peer in the audience and the
+  peer tests its own inventory for the helmet. The condlist re-fires every
+  tick, so the relay is throttled to one per 500 ms per restrictor.
 
 ## 6. Phase 3 — physics-object logic
 
@@ -370,13 +426,23 @@ Phase 1:
   is in the waiter zone. The peer's half is a Phase 2 gate (§10).
 - Solo session byte-identical.
 
-Phase 2:
-- A peer-fired `play_sound` restrictor is audible on the peer.
-- A peer in the warlab `mon_monolith_proektor_restr` chain gets the teleport →
-  `disable_ui` → `enable_ui` sequence.
-- The arena works end to end for a peer: gear deposit, loadout, exit teleport.
-- A helmetless peer inside `x16_timer_restrictor` dies; a helmeted one does not,
-  including right after a rejoin.
+Phase 2 (host + 1 peer):
+- A peer-triggered world `play_sound` restrictor is audible on the peer; a
+  distant player does not hear it.
+- A peer joining a level with a running restrictor loop hears it.
+- A helmetless peer walking into `x16_timer_restrictor` dies; a helmeted one
+  does not, including right after a rejoin.
+- The x10 radiation timer kills the recorded audience: whoever started the
+  countdown, plus the players inside at 5 s and at zero. A player who never
+  entered survives, including when the countdown resumes from a save.
+- The Warlab projector chain takes the whole party: teleport → `disable_ui` →
+  `enable_ui`. Not testable in practice; it stands as the rule for any
+  info-fired chain.
+- A peer in the arena gets gear deposit, loadout, and exit teleport with its
+  own gear back. The ownership filter keeps the host's gear off the peer and
+  the peer's off the host.
+- A restrictor teleport does not drag a bystander along via the 30 m radius.
+- Solo is unchanged.
 
 ## 10. Phase 1 as built
 
@@ -427,10 +493,95 @@ Departures from the design above, each because the code disagreed with it.
   reads the touch contact, which fires on the bounding sphere slightly earlier.
 - **T-effect wraps install from `on_game_load`**, to sit above
   `xrr_patch_teleport`'s wrapper, which never calls the original. A host in the
-  audience still teleports everyone within that wrapper's radius.
+  audience still teleports everyone within that wrapper's radius. *Both undone
+  in Phase 2, §11.*
 - **`WORLD_HUD_TIMER` is deleted**: the peer runs the replicated `sr_timer`
   section, which draws the countdown itself.
 - **The host refuses a peer-sent restrictor section in C++**, before the relay.
 - **The Agroprom chain in §4.1 and §9 is dead content**
   (`level_prefix_space_restrictor_0000` starts in `sr_idle@nil`); the warlab
   projector chain is the live example.
+
+## 11. Phase 2 as built
+
+Decisions taken at the design step, and departures from §5.
+
+- **Info-fired chains take the whole party.** `mon_monolith_proektor_restr`
+  fires on `+warlab_door_opened`, which a door sets, and
+  `warlab_deactivate_generators` on `+end_final_peace`, which the tutorial's
+  `function_on_stop` sets. Neither carries a position, so "players near the
+  trigger" would need an invented anchor and radius. Known wart:
+  `end_final_peace` arrives when the first player's video ends or is skipped,
+  so the others are teleported mid-video.
+- **Effectors stay broadcast** (`WORLD_EFFECTOR`). In the base game every
+  restrictor that pairs `run_postprocess` / `run_cam_effector` with a T effect
+  is info- or timer-fired, so its audience is everyone and the two coincide.
+  GAMMA breaks that: New Storylines' hidden-threat restrictors fade to black
+  from `on_actor_inside` (§11.1).
+- **`kill_actor` uses the recorded audience**, like every other T effect. A
+  player who entered the x10 field and left still dies at zero, as in vanilla.
+- **The whole-party fallback is for story restrictors only.** A restrictor
+  whose ini has an arrival condition anywhere (`on_actor_inside`,
+  `on_actor_in_zone`, `on_actor_dist_le*`) is positional: its audience is the
+  recorded one plus whoever is inside, and may be empty. The verdict comes
+  from the ini, so it survives a load; the recorded audience does not
+  (`db.storage` is rebuilt), and without this rule an x10 countdown resumed
+  after a load killed every player.
+- **An arrival seeds the audience** with the players inside, in the same table
+  emptied in place. The x10 audience no longer depends on `rad_hat_1` having
+  started, and the x16 arrival, which re-fires every tick, allocates nothing.
+- **In-head sounds always play on the host, muted when it is outside the
+  audience.** Decided as "play only when a signal waits"; built as muted
+  because the section-less condlists call `play_sound` every tick and only
+  `xr_sound`'s own state, which playing keeps, tells a start from a repeat.
+  `sound_end` therefore always advances the chain (`bun_deactivate_radar`,
+  `sar2_space_restrictor`). The host still gets the subtitle.
+- **The sub-action's codes live in Lua**, not in a C++ enum: the engine never
+  branches on the effect.
+- **T-effect wraps install in `apply()`.** The one-shot `on_game_load` install
+  of §10 existed only to sit above `xrr_patch_teleport`'s wrapper, which now
+  asks `deliver()` itself.
+- **A relayed `play_sound` overrides the peer's own sound guards.** The host's
+  guards already passed the start; the peer's cooldown and busy flags are
+  rolled independently and would drop it. The relay carries the host's sample
+  index ahead of the args, and the peer offers its theme that one sample, so
+  every shuffle mode plays the host's line. GAMMA's megaphone themes are
+  `rnd`; leaving those to each machine gave host and peer different tracks.
+- **A track still playing is replayed at client-ready** (`resume_sound`, world
+  sounds only), beside the loops. The peer starts it from the beginning, so it
+  runs offset from the host until the next track, and it never cuts a track
+  already playing on that peer. Without it a peer heard nothing for up to a
+  whole megaphone track after every level load.
+- **A relayed effect stays on the peer even before its restrictor is
+  classified**: `deliver()` answers "run it here" for the whole replay, so a
+  relayed teleport can never fall through to `PEER_TELEPORT_REQUEST`.
+- **An audience teleport lands every player on the same point**: the peer runs
+  vanilla `teleport_actor`, without the radius sync's ±0.5 m spread.
+- **A `dist_le` arrival seeds by the restrictor's shape**, not by the distance,
+  so a player who triggered it from outside is not recorded. No base
+  restrictor with a T effect or an in-head sound arrives that way.
+- **Arena loadout arrives once.** Vanilla `bar_arena_teleport` creates it with
+  `alife_create(…, AC_ID)`, which on a peer goes through `xrr_create_direct`
+  before the capture wrap in `xrr_patch_client` spawns each section again.
+  The in-game gate showed one copy of each item, so the first create yields
+  nothing a player keeps.
+- **An audience id with no connected peer is dropped at the send.** A dead
+  peer still in a recorded audience is relayed to; a respawned peer's new
+  avatar is not in an audience recorded before it.
+
+### 11.1 GAMMA audit
+
+24 restrictor files from 8 enabled mods. No mod overrides `x16_timer_restrictor`,
+the Warlab chains or the arena restrictors. `x10_timer_restrictor` resolves to
+"G.A.M.M.A. X10 spawn rebalance" (one timer, `start_value = 650000`), which
+fits as is.
+
+| Effect | Mod | Acts on `db.actor` | Verdict |
+| --- | --- | --- | --- |
+| `ht_ds_domik_st_prestart_cut_scene` | 197- New Storylines | teleport | per-mod patch, not built |
+| `ht_pri_b35_teleport_actor` | 197- New Storylines | teleport, position stashed in a Lua local | per-mod patch, not built |
+| `ht_pri_a17_play_sound` | 197- New Storylines | in-head sound through `xr_sound` directly | per-mod patch, not built |
+| `ht_run_postprocess`, `ht_run_cam_effector_global`, `ht_stop_postprocess` | 197- New Storylines | screen effectors, never mirrored | per-mod patch, not built |
+| `enable_imput` | base game, used by New Storylines | input + weapon slot | fits the T list (always), not added |
+
+Everything else in those files is world state or already relayed.
