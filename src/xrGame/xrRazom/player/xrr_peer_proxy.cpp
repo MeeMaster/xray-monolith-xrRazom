@@ -94,18 +94,29 @@ bool has_any_inventory_item(CInventoryOwner* owner)
 
 static constexpr float OVERLAP_DIST  = 1.5f;
 static constexpr float OFFSET_DIST   = 2.0f;
+// vertex_id takes the highest node at or below the probe, so a probe at the feet can
+// resolve to the floor below; the engine probes at body centre (new_level_vertex_id).
+static constexpr float PROBE_LIFT    = 1.0f;
 
-static Fvector find_free_spawn_pos(const Fvector& wanted)
+static u32 node_under(const CLevelGraph& lg, float x, float feet_y, float z)
 {
+    return lg.vertex_id(Fvector().set(x, feet_y + PROBE_LIFT, z));
+}
+
+// lvid out: the node under the returned position.
+static Fvector find_free_spawn_pos(const Fvector& wanted, u32& lvid)
+{
+    const CLevelGraph& lg = ai().level_graph();
+    lvid = node_under(lg, wanted.x, wanted.y, wanted.z);
+
     CObject* actor = Level().CurrentEntity();
-    if (!actor) return wanted;
+    if (!actor || !lg.valid_vertex_id(lvid)) return wanted;
 
     const Fvector& actor_pos = actor->Position();
     if (wanted.distance_to_sqr(actor_pos) > OVERLAP_DIST * OVERLAP_DIST)
         return wanted;
 
-    const CLevelGraph& lg = ai().level_graph();
-
+    const u32 start = lvid;
     Fvector best = wanted;
     float   best_dist_sq = 0.f;
 
@@ -117,20 +128,29 @@ static Fvector find_free_spawn_pos(const Fvector& wanted)
         candidate.y = wanted.y;
         candidate.z = wanted.z + OFFSET_DIST * std::sinf(angle);
 
-        u32 v = lg.vertex_id(candidate);
-        if (!lg.valid_vertex_id(v)) continue;
+        // A cell with no node on this floor resolves to the floor below; the walk along
+        // linked cells rejects that, and walls.
+        u32 v = node_under(lg, candidate.x, candidate.y, candidate.z);
+        if (!lg.valid_vertex_id(v) || !lg.check_vertex_in_direction(start, wanted, v)) continue;
 
         float d = candidate.distance_to_sqr(actor_pos);
         if (d > best_dist_sq)
         {
             best = candidate;
-            best.y = lg.vertex_position(v).y;
+            best.y = EPS_L + lg.vertex_plane_y(v, candidate.x, candidate.z);
             best_dist_sq = d;
+            lvid = v;
         }
     }
 
+    if (best_dist_sq == 0.f)
+    {
+        Msg("[xrRazom] Proxy spawn: no walkable spot beside the host, keeping (%.1f,%.1f,%.1f)",
+            wanted.x, wanted.y, wanted.z);
+        return wanted;
+    }
     Msg("[xrRazom] Proxy spawn adjusted: (%.1f,%.1f,%.1f) -> (%.1f,%.1f,%.1f) dist_to_actor=%.1f",
-        wanted.x, wanted.y, wanted.z, best.x, best.y, best.z, std::sqrtf(best_dist_sq));
+        wanted.x, wanted.y, wanted.z, best.x, best.y, best.z, best.distance_to(actor_pos));
     return best;
 }
 
@@ -488,8 +508,7 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     pcstr proxy_section = proxy_section_for_faction(faction);
 
     Fvector pos; pos.set(x, y, z);
-    pos = find_free_spawn_pos(pos);
-    lvid = ai().level_graph().vertex_id(pos);
+    pos = find_free_spawn_pos(pos, lvid);
 
     // A minted id lets other peers adopt the avatar. The mint returns a reservation
     // and spawning onto a taken id asserts, hence the free. Failure is u16(-1).
