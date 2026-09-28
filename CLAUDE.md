@@ -95,7 +95,7 @@ Reading them:
 
 ## GAMMA mod-issue triage
 
-GAMMA co-op work happens here on `develop`, on the single-threaded engine — deliberately: it is the most stable test environment. GAMMA is a mod set, not an engine variant, so it gets no branch of its own. Multithreading is the one branch-worthy difference: a nice-to-have that lives on `develop-mt` (formerly `develop-gamma`); MT-origin failures (races, tick-ordering, MT-only crashes) are investigated and fixed on that branch only and never mix into mod-compat work here. The flow is `develop` → `develop-mt`; an MT-side fix worth having on both is cherry-picked back individually.
+All work — GAMMA co-op included — happens on `develop-mt`, the multi-threaded engine and the only maintained line; its upstream is `themrdemonized/all-in-one-vs2022-wpo-mt`. The single-threaded `develop` is frozen: no commits, no cherry-picks in either direction. GAMMA is a mod set, not an engine variant, so it gets no branch of its own. MT-origin failures (races, tick ordering, MT-only crashes) are ordinary work now, but they land in their own commits — never mixed with mod patches or gap fixes. `release.ps1` still packages both engines until its pre-release update.
 
 GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **The end goal of GAMMA support is not support for individual mods — that is the inevitable by-product — but a flexible, robust mod-support architecture: adding support for the next mod should reuse what already exists, not add to it.** Every mod-related problem goes through explicit triage — never jump straight to a fix:
 
