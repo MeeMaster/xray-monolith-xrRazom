@@ -251,6 +251,8 @@ function on_game_start()
 
     xrr_patch_activatables.apply()
 
+    xrr_patch_logic_section.apply()
+
     -- Runs after the world patches so its NOPs (door/campfire AI) take precedence.
     if XrrIsClient() then
         xrr_patch_client.apply()
@@ -268,6 +270,9 @@ function on_game_start()
     xrr_patch_quest_spawns.apply()
 
     xrr_patch_quest_story_effects.apply()
+
+    -- After xrr_patch_quests: its actor_has_item replacement sits beneath this wrap.
+    xrr_patch_restrictor_logic.apply()
 
     xrr_patch_quest_drx.apply()
 

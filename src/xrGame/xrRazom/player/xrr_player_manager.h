@@ -58,3 +58,10 @@ PeerPlayerData* xrr_peer_data_for_conn(XrrNetManager* mgr, HSteamNetConnection c
 
 // Host-only; nullptr elsewhere.
 PeerPlayerData* xrr_peer_data_for_proxy(u32 proxy_id);
+
+// Over the alive players: the local actor and every avatar. The inside test is
+// the one Lua's zone:inside(pos) runs. Host-only; false elsewhere.
+bool  xrr_players_any_inside(u16 zone_id);
+bool  xrr_players_all_inside(u16 zone_id);
+// Either side (the host is an avatar on a peer); flt_max with no level.
+float xrr_players_nearest_dist_sq(const Fvector& pos);

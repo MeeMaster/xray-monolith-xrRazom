@@ -945,18 +945,16 @@ static void handle_join_interactables(lua_State* L, XrrReader& rd)
     {
         u16 obj_id = rd.r_u16();
         u8  t      = rd.r_u8();
+        XrrStrView sv{};
+        bool       on = false;
+        if (t == 1) sv = rd.r_str();
+        else        on = rd.r_bool();
+        if (!rd.good()) break;
 
         lua_pushnumber(L, obj_id);
         lua_pushnumber(L, t);
-        if (t == 1)
-        {
-            XrrStrView sv = rd.r_str();
-            lua_pushlstring(L, sv.ptr, sv.len);
-        }
-        else
-        {
-            lua_pushboolean(L, rd.r_bool() ? 1 : 0);
-        }
+        if (t == 1) lua_pushlstring(L, sv.ptr, sv.len);
+        else        lua_pushboolean(L, on ? 1 : 0);
         xrr_lua_call_safe(L, "OnJoinInteractable", 3);
     }
 }

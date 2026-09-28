@@ -13,6 +13,7 @@
 #include "../xrEngine/xr_collide_form.h"
 #include "script_callback_ex.h"
 #include "game_object_space.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 #	include "level.h"
@@ -55,6 +56,16 @@ void CScriptZone::shedule_Update(u32 dt)
 	Fvector P;
 	XFORM().transform_tiny(P, s.P);
 	feel_touch_update(P, s.R);
+}
+
+float CScriptZone::shedule_Scale()
+{
+	// xrRazom: a restrictor near a peer ticks as if the host camera were there, so a
+	// peer standing in it is not left to the far ~1 Hz rate. -1 = not hosting peers.
+	const float peer_sq = xrr_nearest_peer_dist_sq(Position());
+	if (peer_sq < 0.f)
+		return inherited::shedule_Scale();
+	return _sqrt(_min(peer_sq, Device.vCameraPosition.distance_to_sqr(Position()))) / 200.f;
 }
 
 void CScriptZone::feel_touch_new(CObject* tpObject)

@@ -441,8 +441,8 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         lua_rawgeti(L, -1, i + 2);
         if (type == 1)
         {
-            // Doors carry their active xr_logic section (e.g. "ph_door@open") so the
-            // peer's scheme reset leaves st.closed matching the host.
+            // Doors and restrictors carry their active xr_logic section (e.g.
+            // "ph_door@open") so the peer's scheme reset matches the host.
             size_t sect_len = 0;
             const char* sect = lua_tolstring(L, -1, &sect_len);
             const u16 wire_len = sect_len > 65535 ? 65535 : static_cast<u16>(sect_len);

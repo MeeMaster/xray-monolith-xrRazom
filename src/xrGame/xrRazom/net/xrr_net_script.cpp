@@ -189,6 +189,9 @@ static void   lua_pda_send_encyclopedia_unlocked(XrrPdaFacade*, pcstr section)
 static void   lua_pda_block_info_portion(XrrPdaFacade*, pcstr name)
                                                   { xrr::infofilter::block(name); }
 
+static bool   lua_pda_is_local_info_portion(XrrPdaFacade*, pcstr name)
+                                                  { return xrr::infofilter::is_local(name); }
+
 static void lua_pda_send_stat_increment(XrrPdaFacade*, pcstr netid_str, pcstr key, u8 count, s16 rank, s16 rep)
 { xrr_pda_send_stat_increment(M(), xrr_str_to_u64(netid_str), key, count, rank, rep); }
 
@@ -441,6 +444,15 @@ static const char* lua_players_nearest_in_range_xz(XrrPlayersFacade*, float x, f
     snprintf(buf, sizeof(buf), "%llu", static_cast<unsigned long long>(best_netid));
     return buf;
 }
+
+static bool lua_players_any_inside(XrrPlayersFacade*, u32 zone_id)
+{ return xrr_players_any_inside(static_cast<u16>(zone_id)); }
+
+static bool lua_players_all_inside(XrrPlayersFacade*, u32 zone_id)
+{ return xrr_players_all_inside(static_cast<u16>(zone_id)); }
+
+static float lua_players_nearest_dist_sqr(XrrPlayersFacade*, float x, float y, float z)
+{ return xrr_players_nearest_dist_sq(Fvector().set(x, y, z)); }
 
 // target: null/"" = every other player, "host" = the host, otherwise a netid string.
 static bool lua_players_send_script_event(XrrPlayersFacade*, pcstr target, pcstr name, pcstr args)
@@ -860,8 +872,16 @@ static void lua_world_send_interact(XrrWorldFacade*, u16 obj_id, u8 type, bool s
 static void lua_world_send_use_intent(XrrWorldFacade*, pcstr verb, u16 obj_id, u8 state, pcstr args)
 { xrr_world_send_use_intent(M(), verb ? verb : "", obj_id, state, args ? args : ""); }
 
-static void lua_world_send_door_state(XrrWorldFacade*, u16 obj_id, pcstr section)
-{ xrr_world_send_door_state(M(), obj_id, section ? section : ""); }
+static void lua_world_send_logic_section(XrrWorldFacade*, u16 obj_id, pcstr section)
+{ xrr_world_send_logic_section(M(), obj_id, section ? section : ""); }
+
+static void lua_world_send_restrictor_effect(XrrWorldFacade*, u16 target_avatar, u16 restrictor_id,
+                                             u8 effect, pcstr args)
+{ xrr_world_send_restrictor_effect(M(), target_avatar, restrictor_id, effect, args ? args : ""); }
+
+static void lua_world_send_restrictor_effect_to(XrrWorldFacade*, pcstr netid_str, u16 restrictor_id,
+                                                u8 effect, pcstr args)
+{ xrr_world_send_restrictor_effect_to(M(), xrr_str_to_u64(netid_str), restrictor_id, effect, args ? args : ""); }
 
 static void lua_world_send_radio_channel_state(XrrWorldFacade*, u32 channel, u32 kind, pcstr name)
 { xrr_world_send_radio_channel_state(M(), static_cast<u8>(channel), static_cast<u8>(kind), name ? name : ""); }
@@ -885,11 +905,6 @@ static bool lua_world_item_intent_pending(XrrWorldFacade*, u32 local_id)
 
 static void lua_world_send_weather_changed(XrrWorldFacade*, bool changed)
 { xrr_world_send_weather_changed(M(), changed); }
-
-static void lua_world_send_hud_timer(XrrWorldFacade*, u8 action, pcstr timer_id,
-                                     pcstr string_id, u8 type, u32 value_ms)
-{ xrr_world_send_hud_timer(M(), action, timer_id ? timer_id : "", string_id ? string_id : "",
-                           type, value_ms); }
 
 static void lua_world_send_world_effector(XrrWorldFacade*, u8 kind, pcstr name,
                                           u16 id, u8 loop, float param)
@@ -1133,6 +1148,9 @@ void xrr_script_register(lua_State* L)
             .def("IsProxySafemode",              &lua_players_proxy_safemode)
             .def("IsProxyWeaponStrapped",        &lua_players_proxy_strapped)
             .def("NearestPlayerInRangeXZ",       &lua_players_nearest_in_range_xz)
+            .def("AnyPlayerInside",              &lua_players_any_inside)
+            .def("AllPlayersInside",             &lua_players_all_inside)
+            .def("NearestPlayerDistSqr",         &lua_players_nearest_dist_sqr)
             .def("SendScriptEvent",              &lua_players_send_script_event)
             .def("SetLocalStatsBlob",            &lua_players_set_local_stats_blob)
             .def("SetLocalConditionBlob",        &lua_players_set_local_condition_blob)
@@ -1178,14 +1196,15 @@ void xrr_script_register(lua_State* L)
             .def("EndOwnGoodwill",           &lua_world_end_own_goodwill)
             .def("SendInteract",             &lua_world_send_interact)
             .def("SendUseIntent",            &lua_world_send_use_intent)
-            .def("SendDoorState",            &lua_world_send_door_state)
+            .def("SendLogicSection",         &lua_world_send_logic_section)
+            .def("SendRestrictorEffect",     &lua_world_send_restrictor_effect)
+            .def("SendRestrictorEffectTo",   &lua_world_send_restrictor_effect_to)
             .def("SendRadioChannelState",    &lua_world_send_radio_channel_state)
             .def("SendEmissionPsy",          &lua_world_send_emission_psy)
             .def("SendAnomalyZonesSync",     &lua_world_send_anomaly_zones)
             .def("SendArtifactPathsSync",    &lua_world_send_artifact_paths)
             .def("SendPulseAnomaly",         &lua_world_send_pulse_anomaly)
             .def("SendWeatherChanged",       &lua_world_send_weather_changed)
-            .def("SendHudTimer",             &lua_world_send_hud_timer)
             .def("SendWorldEffector",        &lua_world_send_world_effector)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
@@ -1214,6 +1233,7 @@ void xrr_script_register(lua_State* L)
             .def("SendRouteOpened",             &lua_pda_send_route_opened)
             .def("SendEncyclopediaUnlocked",    &lua_pda_send_encyclopedia_unlocked)
             .def("BlockInfoPortion",            &lua_pda_block_info_portion)
+            .def("IsLocalInfoPortion",          &lua_pda_is_local_info_portion)
             .def("SendStatIncrement",           &lua_pda_send_stat_increment)
             .def("SendStatIncrementAll",        &lua_pda_send_stat_increment_all)
             .def("SendRankingRequest",          &lua_pda_send_ranking_request)

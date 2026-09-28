@@ -27,6 +27,7 @@ public:
 	virtual void net_Destroy();
 	virtual void net_Relcase(CObject* O);
 	virtual void shedule_Update(u32 dt);
+	virtual float shedule_Scale();
 	virtual void feel_touch_new(CObject* O);
 	virtual void feel_touch_delete(CObject* O);
 	virtual bool feel_touch_contact(CObject* O);
