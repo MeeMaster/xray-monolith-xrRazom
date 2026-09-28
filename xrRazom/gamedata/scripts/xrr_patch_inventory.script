@@ -69,9 +69,8 @@ local function refresh_money_slots()
     end
 end
 
--- Tip without the GAME_NEWS auto-broadcast: the counterpart shows its own copy.
 local function money_tip(text)
-    xrr_without_news_broadcast(news_manager.send_tip, db.actor, text, nil, "nano", 8000)
+    news_manager.send_tip(db.actor, text, nil, "nano", 8000)
 end
 
 function on_game_start()

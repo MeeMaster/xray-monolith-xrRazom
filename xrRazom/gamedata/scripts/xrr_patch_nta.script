@@ -176,7 +176,7 @@ local function install_defense(s)
                 printf("[xrRazom][nta] %s: party trigger, stage 0 -> 1", s.fname)
                 mod.spawn(s.spawn_idx[1], spawn_points[s.spawn_idx[1]])
                 mod.spawn(s.spawn_idx[2], spawn_points[s.spawn_idx[2]])
-                dynamic_news_helper.send_tip(game.translate_string(s.tip_start),
+                xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(s.tip_start),
                     game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
                 tsk.stage = 1
             end
@@ -187,7 +187,7 @@ local function install_defense(s)
                 or near(middle) > s.hold_r * s.hold_r then return 'fail' end
             if st and st.killed_squads == 10 then
                 CreateTimeEvent(0, s.tip_done, 2, function()
-                    dynamic_news_helper.send_tip(game.translate_string(s.tip_done),
+                    xrr_with_news_broadcast(dynamic_news_helper.send_tip, game.translate_string(s.tip_done),
                         game.translate_string(s.tip_name), nil, nil, s.tip_icon, nil, 'npc')
                     return true
                 end)

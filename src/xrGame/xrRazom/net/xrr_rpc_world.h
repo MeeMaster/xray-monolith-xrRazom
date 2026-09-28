@@ -11,13 +11,25 @@ class  XrrNetManager;
 bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
                             HSteamNetConnection sender, const xr_vector<u8>& raw);
 
-// Suppresses the host's GAME_NEWS broadcast for news the other side already
-// shows for itself. Nests.
+// Host news stays on the host unless raised under a share scope or from a declared
+// shared origin; a suppress scope keeps it local regardless. Both nest.
 struct XrrNewsBroadcastSuppress
 {
     XrrNewsBroadcastSuppress();
     ~XrrNewsBroadcastSuppress();
 };
+
+struct XrrNewsBroadcastShare
+{
+    XrrNewsBroadcastShare();
+    ~XrrNewsBroadcastShare();
+};
+
+// A shared origin: any Lua frame of the script (namespace name), or of the one
+// function defined at source:linedefined. Cleared with the script VM.
+void xrr_news_share_script(pcstr name);
+void xrr_news_share_function(pcstr source, int linedefined);
+void xrr_news_origins_clear();
 
 // Interactables, doors, radio
 

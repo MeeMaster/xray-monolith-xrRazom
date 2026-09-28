@@ -155,6 +155,12 @@ end
 
 local function apply_host()
     RegisterScriptCallback("xrr_on_peer_item_take", host_on_peer_item_take)
+    -- The peer NOPs these, so their news is the party's.
+    local tb = TB()
+    for _, name in ipairs({ "tb_radio_thing", "failsafepackagespawn",
+                            "checkrelationchange", "remindaboutpackage" }) do
+        xrr_share_news_from(tb[name])
+    end
 end
 
 function on_game_start()

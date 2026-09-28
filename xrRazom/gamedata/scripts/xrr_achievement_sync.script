@@ -53,8 +53,7 @@ local function apply_local_rewards(name)
 
     local msg = unlock_msg[name]
     if msg then
-        -- The originator's vanilla functor already broadcast this news line.
-        xrr_without_news_broadcast(news_manager.send_tip, db.actor, msg, nil, name, nil, nil)
+        news_manager.send_tip(db.actor, msg, nil, name, nil, nil)
     end
 
     local entry = game_statistics.actor_achievements[name]

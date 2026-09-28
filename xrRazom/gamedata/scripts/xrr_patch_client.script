@@ -486,6 +486,8 @@ function apply()
     function dynamic_news_manager.DynamicNewsManager:monster_on_death_callback() end
     function dynamic_news_manager.DynamicNewsManager:npc_on_get_all_from_corpse() end
     function dynamic_news_manager.DynamicNewsManager:WelcomeToNetwork() end
+    function dynamic_news_manager.DynamicNewsManager:GossipTaskDRX() end
+    function dynamic_news_manager.DynamicNewsManager:RadioInHeli() return false end
 
     function release_body_manager.Crelease_body:clear() end
 

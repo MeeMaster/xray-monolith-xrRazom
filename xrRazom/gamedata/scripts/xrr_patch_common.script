@@ -114,6 +114,21 @@ local function patch_news_sound_broadcast()
     end
 end
 
+-- Host news reaches the peers only from logic no peer runs itself.
+local function declare_shared_news_origins()
+    for _, name in ipairs({
+        "dynamic_news_manager", "xr_remark", "mob_remark", "sim_offline_combat",
+        "tasks_defense", "z_barrier_defense_emission_fix",
+    }) do
+        xrr_share_news_from(name)
+    end
+    -- actor_sound and object_sound themes play for this machine's own actor.
+    xrr_share_news_from(sound_theme.npc_sound.play)
+    if dialogs_agr_u then
+        xrr_share_news_from(dialogs_agr_u.send_news_agr_u_bandit_boss_on_going)
+    end
+end
+
 -- Relocate popups are personal: every process already shows its own copy.
 local function patch_relocate_news_local_only()
     local function wrap(name)
@@ -842,6 +857,7 @@ function apply()
     patch_change_level_guard()
     patch_sr_teleport_transition_notice()
     patch_news_sound_broadcast()
+    declare_shared_news_origins()
     patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
     patch_before_hit_identity_swap()

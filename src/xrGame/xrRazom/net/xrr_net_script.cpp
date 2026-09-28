@@ -1039,16 +1039,18 @@ static int news_scope_traceback(lua_State* L)
     return 1;
 }
 
-// xrr_without_news_broadcast(fn, ...) -> fn's results, with the host's GAME_NEWS
-// auto-broadcast suppressed. A raw lua_CFunction: it forwards varargs and multret.
-static int lua_without_news_broadcast(lua_State* L)
+// xrr_without_news_broadcast / xrr_with_news_broadcast(fn, ...) -> fn's results, run
+// inside the news scope. Raw lua_CFunctions: they forward varargs and multret. The
+// traceback is upvalue 1, so a call allocates nothing.
+template <class Scope>
+static int lua_news_scope(lua_State* L)
 {
     luaL_checkany(L, 1);                                  // raises before any scope exists
 
     // Relies on LuaJIT's lua_pushvalue growing the stack; stock Lua 5.1 would
     // need lua_checkstack here.
     const int nargs = lua_gettop(L) - 1;
-    lua_pushcfunction(L, &news_scope_traceback);
+    lua_pushvalue(L, lua_upvalueindex(1));
     const int errfunc = lua_gettop(L);
     lua_pushvalue(L, 1);
     for (int i = 0; i < nargs; ++i)
@@ -1058,13 +1060,43 @@ static int lua_without_news_broadcast(lua_State* L)
     // SEH exception that skips destructors, pinning news off for the process.
     int status;
     {
-        XrrNewsBroadcastSuppress scope;
+        Scope scope;
         status = lua_pcall(L, nargs, LUA_MULTRET, errfunc);
     }
     if (status != 0)
         return lua_error(L);
 
     return lua_gettop(L) - errfunc;
+}
+
+static void register_news_scope(lua_State* L, pcstr name, lua_CFunction fn)
+{
+    lua_pushcfunction(L, &news_scope_traceback);
+    lua_pushcclosure(L, fn, 1);
+    lua_setglobal(L, name);
+}
+
+// xrr_share_news_from(script_name | fn): the host broadcasts news raised with any
+// frame of that script, or of that function, on the Lua stack.
+static int lua_share_news_from(lua_State* L)
+{
+    if (lua_type(L, 1) == LUA_TSTRING)
+    {
+        xrr_news_share_script(lua_tostring(L, 1));
+        return 0;
+    }
+    if (lua_type(L, 1) == LUA_TFUNCTION)
+    {
+        lua_Debug ar;
+        lua_pushvalue(L, 1);
+        if (lua_getinfo(L, ">S", &ar) && ar.source && xr_strcmp(ar.what, "C"))
+        {
+            xrr_news_share_function(ar.source, ar.linedefined);
+            return 0;
+        }
+    }
+    Msg("![xrRazom][news] shared origin refused: %s", luaL_typename(L, 1));
+    return 0;
 }
 
 void xrr_script_register(lua_State* L)
@@ -1269,5 +1301,8 @@ void xrr_script_register(lua_State* L)
         def("xrr_spawn_actor_item",           &xrr_spawn_section_into_actor)
     ];
 
-    lua_register(L, "xrr_without_news_broadcast", &lua_without_news_broadcast);
+    register_news_scope(L, "xrr_without_news_broadcast", &lua_news_scope<XrrNewsBroadcastSuppress>);
+    register_news_scope(L, "xrr_with_news_broadcast",    &lua_news_scope<XrrNewsBroadcastShare>);
+    lua_register(L, "xrr_share_news_from", &lua_share_news_from);
+    xrr_news_origins_clear();
 }

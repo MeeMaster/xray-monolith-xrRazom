@@ -13,7 +13,7 @@ local function deferred_tip(key_suffix, text, duration)
     tip_seq = tip_seq + 1
     CreateTimeEvent(0, "xrr_join_tip_" .. tostring(key_suffix) .. "_" .. tip_seq, 0, function()
         if db.actor then
-            news_manager.send_tip(db.actor, text, nil, "nano", duration or 6000)
+            xrr_with_news_broadcast(news_manager.send_tip, db.actor, text, nil, "nano", duration or 6000)
         end
         return true
     end)
@@ -299,10 +299,9 @@ function xrr_on_stash_cleaned(host_id)
         was_treasure = treasure_manager.caches[host_id] == true
         treasure_manager.caches[host_id] = nil
     end
-    -- Shown here; the news hook broadcasts it to the peers.
     if section == "" and was_treasure then
         game_statistics.increment_statistic("stashes_found")
-        news_manager.send_treasure(1)
+        xrr_with_news_broadcast(news_manager.send_treasure, 1)
     end
     return section
 end

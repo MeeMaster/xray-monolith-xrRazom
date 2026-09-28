@@ -672,6 +672,20 @@ local function patch_sounds()
     end
 end
 
+-- A peer never runs a replicated restrictor's condlist, so the news it raises is
+-- the party's. relayed_restrictor() cannot hold yet: this wrap sits outside the one
+-- that sets xrr_in_condlist_effects.
+local function patch_pick_news()
+    local pick = xr_logic.pick_section_from_condlist
+    xr_logic.pick_section_from_condlist = function(actor, npc, condlist)
+        local st = hosting_peers() and storage_of(npc)
+        if st and st.xrr_local == false then
+            return xrr_with_news_broadcast(pick, actor, npc, condlist)
+        end
+        return pick(actor, npc, condlist)
+    end
+end
+
 -- A loop or a track still playing is state: one started before a peer was ready
 -- never reached it. Personal sounds are not replayed.
 function replay_sounds(netid)
@@ -774,6 +788,7 @@ function apply()
     patch_sr_timer_peer_gate()
     patch_functors()
     patch_sounds()
+    patch_pick_news()
     table.sort(FX, function(a, b) return a[1] < b[1] end)
     for code = 1, #FX do
         local name, mode = FX[code][1], FX[code][2]

@@ -25,10 +25,18 @@
 
 // Deferred GAME_NEWS broadcast
 // Vanilla Lua calls set_sound_play and give_game_news in either order, so the
-// broadcast is flushed once per tick with whichever sound arrived.
+// broadcast is flushed once per tick with whichever sound arrived. A sound is
+// classified like a line, so one set by a local line never pairs with a shared one.
+
+static bool hosting_peers();
+static bool news_is_shared();
 
 static xr_string s_pending_news_sound;
-void xrr_set_news_sound(LPCSTR sound) { s_pending_news_sound = sound ? sound : ""; }
+void xrr_set_news_sound(LPCSTR sound)
+{
+    if (!hosting_peers() || !news_is_shared()) return;
+    s_pending_news_sound = sound ? sound : "";
+}
 
 struct PendingNewsBroadcast {
     // Decompiled at queue time, while the translation journal is fresh.
@@ -86,18 +94,93 @@ void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on)
     xrr_world_send_interact(mgr, campfire_id, /*type=*/0, turned_on);
 }
 
-// A depth count, not a bool: the scope wraps arbitrary Lua that may re-enter a
+// Depth counts, not bools: a scope wraps arbitrary Lua that may re-enter a
 // wrapped news_manager function.
 static int s_news_suppress_depth = 0;
+static int s_news_share_depth    = 0;
 
 XrrNewsBroadcastSuppress::XrrNewsBroadcastSuppress()  { ++s_news_suppress_depth; }
 XrrNewsBroadcastSuppress::~XrrNewsBroadcastSuppress() { --s_news_suppress_depth; }
+XrrNewsBroadcastShare::XrrNewsBroadcastShare()        { ++s_news_share_depth; }
+XrrNewsBroadcastShare::~XrrNewsBroadcastShare()       { --s_news_share_depth; }
+
+struct NewsOriginFunction
+{
+    xr_string source;
+    int       linedefined;
+};
+static xr_vector<xr_string>          s_origin_scripts;
+static xr_vector<NewsOriginFunction> s_origin_functions;
+
+void xrr_news_share_script(pcstr name)
+{
+    xr_string s = name;
+    for (char& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    if (std::find(s_origin_scripts.begin(), s_origin_scripts.end(), s) == s_origin_scripts.end())
+        s_origin_scripts.push_back(std::move(s));
+}
+
+void xrr_news_share_function(pcstr source, int linedefined)
+{
+    for (const auto& f : s_origin_functions)
+        if (f.linedefined == linedefined && f.source == source) return;
+    s_origin_functions.push_back({ source, linedefined });
+}
+
+void xrr_news_origins_clear()
+{
+    s_origin_scripts.clear();
+    s_origin_functions.clear();
+}
+
+// A chunk is named "@" + the loaded file's path; its script is the basename
+// without the extension, matched case-insensitively as namespaces are lowercased.
+static bool frame_is_origin(const lua_Debug& ar)
+{
+    if (!ar.source) return false;
+    for (const auto& f : s_origin_functions)
+        if (f.linedefined == ar.linedefined && f.source == ar.source) return true;
+
+    if (s_origin_scripts.empty() || ar.source[0] != '@') return false;
+    pcstr base = ar.source + 1;
+    for (pcstr p = base; *p; ++p)
+        if (*p == '\\' || *p == '/') base = p + 1;
+    pcstr dot = strchr(base, '.');
+    const size_t len = dot ? static_cast<size_t>(dot - base) : xr_strlen(base);
+    for (const auto& s : s_origin_scripts)
+        if (s.size() == len && !_strnicmp(base, s.c_str(), len)) return true;
+    return false;
+}
+
+// Frames of a coroutine are not on the main state's stack: its lines stay local.
+static bool origin_on_stack()
+{
+    if (s_origin_scripts.empty() && s_origin_functions.empty()) return false;
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return false;
+    lua_Debug ar;
+    for (int level = 0; lua_getstack(L, level, &ar); ++level)
+        if (lua_getinfo(L, "S", &ar) && frame_is_origin(ar)) return true;
+    return false;
+}
+
+static bool news_is_shared()
+{
+    if (s_news_suppress_depth) return false;
+    if (s_news_share_depth)    return true;
+    return origin_on_stack();
+}
+
+static bool hosting_peers()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return mgr && mgr->is_host() && mgr->has_active_peers();
+}
 
 void xrr_queue_game_news(LPCSTR caption, LPCSTR text, LPCSTR texture_name,
                          int delay, int show_time, int type)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !mgr->is_session_active() || s_news_suppress_depth)
+    if (!hosting_peers() || !news_is_shared())
         return;
 
     PendingNewsBroadcast nb;

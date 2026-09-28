@@ -653,10 +653,12 @@ Registered in the Lua global namespace, not on an accessor object.
 | `xrr_force_destroy_object(id)` | `number` (u16) | — | Low-level `GE_DESTROY` on a local object. Prefer `xrr_release_entity`; this is the orphan fallback it delegates to. Ownership-gated like `xrr_release_entity`. |
 | `xrr_is_host_owned(id)` | `number` (u16) | `bool` | The gate's rule as a silent predicate: `true` when releasing this id on this machine would be refused. For code that must decide *before* touching its local bookkeeping. |
 | `xrr_release_direct(id)` | `number` (u16) | — | The ungated release — bypasses the ownership gate. Only for peer-local entities the gate cannot classify (shadow anchors); on a host-owned id it desyncs. |
-| `xrr_set_news_sound(sound)` | `string` | — | Override the sound played for the next news item. |
+| `xrr_set_news_sound(sound)` | `string` | — | The actor sound sent with the next shared news line this tick; ignored when the caller's line stays local. |
 | `xrr_pending_npc_lock_host_id()` | — | `number` | Host id of the NPC currently held by a pending interaction lock (`0` if none). Used to route a dialog/trade action to the right NPC when several peers reach for one at once. |
 | `xrr_spawn_actor_item(section)` | `string` | `bool` | Spawn a section directly into the local actor's inventory. Returns success. |
-| `xrr_without_news_broadcast(fn, ...)` | `function, ...` | fn's own return values | Calls `fn(...)` with the host's GAME_NEWS auto-broadcast suppressed for the call's duration, forwarding every argument and returning every result. An error raised inside `fn` is re-raised to the caller after the suppression is lifted. Use where a Lua path fires a news line the other side already shows for itself. |
+| `xrr_with_news_broadcast(fn, ...)` | `function, ...` | fn's own return values | Calls `fn(...)` with every news line it raises on the host sent to the peers as `GAME_NEWS`, forwarding every argument and returning every result; an error inside `fn` is re-raised after the scope closes. Host news is local by default — use this where host-only logic raises a line meant for the party. |
+| `xrr_without_news_broadcast(fn, ...)` | `function, ...` | fn's own return values | The same call with the news kept local, overriding a share scope or a shared origin. For funnels every machine runs from synced state (`send_task`, `relocate_*`) that a shared origin can reach. |
+| `xrr_share_news_from(x)` | `string` or `function` | — | Declares a shared origin: a news line the host raises with any frame of script `x` (namespace name), or of function `x`, on the Lua stack goes to the peers. Declare the host-only system, never a funnel it calls. A function declaration misses lines from a `CreateTimeEvent` closure created inside it and from a `return funnel(...)` tail call; a coroutine's lines stay local. Cleared per game start. |
 
 ---
 
