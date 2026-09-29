@@ -1,6 +1,6 @@
 # Loot gesture: a phased full-body gesture for searching and skinning
 
-Status: **design, not implemented.** Clips come from `xrr_leer_anims (3).omf`
+Status: **implemented, tested in-game.** Clips come from `xrr_leer_anims (3).omf`
 (the modder's export). Only the search clips this design plays are extracted
 from it, into a new OMF of their own in `modded_stalker_animations/`, so the
 ledge-grab branch's `xrr_leer_anims.omf` is left untouched.
@@ -18,9 +18,18 @@ serves all three mechanics. The player's own first-person view is not changed.
 | --- | --- | --- | --- | --- |
 | `xrr_leer_search_in` | 73 | 2.43 | stop-at-end | stand → kneel |
 | `xrr_leer_search_idle` | 321 | 10.70 | `esmIdle` (0x40), **looped** | kneeling search |
-| `xrr_leer_search_action` | 161 | 5.37 | stop-at-end | find and take; unused (§4.1), not extracted |
+| `xrr_leer_search_action` | 161 | 5.37 | stop-at-end | find and take, ends kneeling; a crouched confirm (§4.1) |
 | `xrr_leer_search_out` | 81 | 2.70 | stop-at-end | kneel → stand |
 | `xrr_leer_search_action_out` | 242 | 8.07 | stop-at-end | action + out, authored as one clip |
+
+**Root fix applied at extraction.** The export stores `root_stalker` rotated
+180° about the vertical axis and counter-rotates `bip01_pelvis`. The pose is
+correct, but the engine blends each bone's local rotation separately, so the
+avatar spun on every blend in and out. The shipped OMF moves that turn into the
+pelvis keys, which leaves `root_stalker` at identity as in every vanilla clip.
+The model-space pose is unchanged: the pelvis rotation is a permutation of its
+int16 key components, and its translation flips sign on `x` and `z`. A
+re-export must keep the armature unrotated, or be rebaked the same way.
 
 All five are full-skeleton (`bone_or_part = BI_NONE`). The phased path plays
 them through the full-body override unconditionally; it never reads
@@ -145,6 +154,7 @@ avatar owns every transition.
 | EXIT | from `IDLE`: → `OUT` with `_out`. From `IN`: pending exit = `_out`, unless `_action_out` is already pending. |
 | `IN` ends | pending exit → `OUT` with that clip. Else → `IDLE`. |
 | `OUT` ends | → `NONE` (full-body override released). |
+| any exit while crouched | The movement word at the moment `OUT` would start has `mcCrouch`. The player stays low: CONFIRM plays `_action`, which ends kneeling, then releases into the crouch; EXIT releases at once. This mirrors the crouched ENTER that skips `_in`. |
 
 Transitions are resolved in one place, `xrr_full_body_motion()`, at the top of
 `g_SetAnimation`. Edges only set state.
@@ -157,7 +167,8 @@ Which path plays which clip:
   and Redone open the UI at once: the exit waits for `in` to finish, keeping
   the authored pose continuity.
 
-`_action` on its own is unused: confirm always leaves through `_action_out`.
+`_action` on its own serves only a crouched confirm; a standing confirm leaves
+through `_action_out`.
 
 Release rules, all local to the receiver. Each one drops straight to
 `NONE`, with no out clip:
@@ -234,9 +245,13 @@ No new `XrrMsgType` row and no LTX gesture set; nobody asked for either.
 A new `xrr_loot_gesture.script`, or rows in `xrr_callbacks`. It sends through
 one new binding, `XrrPlayers():SendPeerGesture(base, edge)`, which maps to
 `xrr_player_send_phased(mgr, base, edge)` beside the other PEER_ANIM writers
-in `xrr_rpc_player_sync.cpp`. The sender keeps a single `active` flag. It never
-sends a stray EXIT, and it never sends a duplicate ENTER, such as the host's
-own mutant loot re-raising ENTER through `GUI_on_show`.
+in `xrr_rpc_player_sync.cpp`. The sender keeps a single `active` flag, and
+sends CONFIRM / EXIT only while it is set. ENTER is never gated on it: the
+no-UI mutant cases (§2.2) send no terminal edge, so `active` can be left set
+and would block the next corpse's ENTER. ENTER is deduplicated only within one
+frame, which drops the host's own mutant loot re-raising it through
+`GUI_on_show` in the same call chain. A later repeat ENTER is harmless under
+§4.1.
 
 - **Corpse / stash:**
   - `GUI_on_show("UIInventory")` → ENTER. This fires after `LMode_Init`, so
@@ -258,6 +273,11 @@ own mutant loot re-raising ENTER through `GUI_on_show`.
   - The edge is decided when the UI closes: CONFIRM if anything was looted
     during this UI session, else EXIT.
   - Wrap `ui_mutant_loot.UIMutantLoot.Loot`:
+    - If the UI is not shown, send ENTER first. Under Redone `auto_loot_all`
+      on a synchronous open, `Loot` runs inside `ui_mutant_loot`'s use
+      callback, which is registered ahead of this module's; without this the
+      terminal edge is dropped and the later ENTER is never closed. The test
+      is `IsShown`, not `active`, which a no-UI use can leave set.
     - Before calling the original, set `in_loot = true` and snapshot the
       summed counts of `self.loot`.
     - After it returns, a smaller sum sets `looted = true`. Vanilla `Loot`
@@ -326,8 +346,28 @@ MotionID CXrrPeerAvatar::xrr_full_body_motion()
 3. Arm movement on the first still frame, or at `IN` end.
 4. Return the phase motion, or invalid on release.
 
-`apply_death` and the visual-swap path call `m_phased.reset()`. Estimate:
-~100 lines C++ receiver, ~15 sender, ~50 Lua.
+`apply_death` calls `m_phased.reset()`. A visual swap is caught inside
+`resolve()`, which releases when the owner's visual is no longer the one the
+clips were resolved against.
+
+**Local actor.** The same class plays the player's own third-person body.
+`SendPeerGesture` sends the edge and also applies it to an instance in
+`XrrPlayerSyncState`, which the session reset clears. `CActor::xrr_full_body_motion()`
+reaches that instance through the bridge function `xrr_local_full_body_motion`,
+fed with the same movement word the wire carries (`derive_player_mstate`). The
+bridge returns invalid for any other actor, outside a session and after death,
+so solo play is untouched.
+
+**Torso.** While any full-body gesture plays (`m_xrr_gesture_playing`, set in
+`g_SetAnimation`), `xrr_torso_pitch_active()` is false, so the aim pitch stays
+off the spine and shoulders, as it does with empty hands. Without this, a
+drawn weapon bent the kneeling arms back by the camera pitch.
+
+**Held item.** The same flag makes `CHudItem::renderable_Render` skip the
+owner's in-hand world model (weapon, detector, binoculars, grenade), including
+the local body's shadow pass. A slung weapon stays on the back. This is a
+render-only change: `SetWeaponHideState` would holster for real, change the
+looter's gameplay, and make every avatar play holster and draw clips.
 
 ## 6. Test gates
 
@@ -337,30 +377,36 @@ install and on GAMMA (Redone). Watch the gesture from the *other* machine.
 - Corpse and stash: open, idle held, close → out. Walk up and press use
   without stopping (arming). Close and walk off at once (release). Close and
   open the next one immediately (kneel kept). Open a companion's inventory
-  (no kneel). On GAMMA, a low corpse with Redone's crouch (straight to idle).
+  (no kneel). A stash on a shelf or at waist height (no kneel). Close while
+  still crouched: no stand-up, straight into the crouch. A crouched mutant
+  confirm: the action plays, then the crouch, with no stand-up. On GAMMA, a low corpse with Redone's crouch (straight to idle).
 - Mutant, vanilla: confirm → `_action_out`. Cancel → out. No knife → nothing.
   Empty roll, decayed body, and a peer's "busy" denial → kneel until the
   player moves, including when they keep walking (arm at `IN` end).
 - Mutant, GAMMA Redone: confirm with the skin queue. `auto_loot_all` on.
 - Downed while kneeling: the crawl must win.
+- Loot with a weapon drawn: the avatar's arms stay with the clip, not bent
+  back by the camera pitch. The weapon is not drawn while kneeling and
+  reappears in hand after the out clip. A slung weapon stays on the back.
+- Local third person (F1) or the body shadow: the looting player's own body
+  kneels and stands the same way the other machine shows it.
 - Peer-originated mutant loot: ENTER at use, UI after the host round-trip.
 
 ## 7. Settled, not bugs
 
 - **Eating mid-loot:** not possible, and slight overlaps between a loot
   gesture and another gesture are accepted.
-- **Local third-person (F1) body:** not included, because the loot UI covers
-  the screen.
 - **`xrr_leer_loot_creature`** and the ledge-branch clips are not part of this
   design's OMF.
 
 ## 8. Open items
 
-1. **Waist-high and higher stashes: undecided.** Kneeling at a locker or a
-   shelf looks wrong. A sender-side height gate (box origin more than ~0.6 m
-   above the actor's feet → no gesture) is cheap. Redone's 0.9 m
-   camera-to-target delta is a ready reference. The first implementation
-   ships without it.
+1. **Waist-high and higher stashes: gated.** Kneeling at a locker or a shelf
+   looks wrong, so the sender skips ENTER when the box origin is more than
+   0.6 m above the actor's feet. The measure is `obj:position()`, the same one
+   Redone uses for containers; `obj:center()` is unusable, because a box with
+   no visual leaves it uninitialised. A tall box whose origin is at floor level
+   still kneels.
 2. **Clip speeds** (§1): authored speed first, then judge in-game.
 3. **Knife prop during `_action_out`** on mutants. The `item` field can carry the
    knife section, but `ensure_prop` is deadline-based today. Leave it out

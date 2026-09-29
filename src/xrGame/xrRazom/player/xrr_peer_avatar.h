@@ -1,6 +1,7 @@
 #pragma once
 #include "../../actor_mp_client.h"
 #include "../mirror/xrr_device_torso.h"
+#include "xrr_phased_gesture.h"
 
 struct SHit;
 
@@ -49,7 +50,8 @@ public:
     // Fallback swing only: no-ops when the WPN_STATE_EDGE relay already runs the throw.
     void drive_throw_pose(pcstr section);
 
-    // flags: 0x08 = cancel, 0x10 = play a full-body-authored clip as a torso overlay.
+    // flags: 0x08 = cancel, 0x10 = play a full-body-authored clip as a torso overlay,
+    // 0x40 = an edge of a phased set (XrrPhasedGesture).
     void play_use_anim(pcstr motion, u8 flags, float duration_sec, pcstr item_section);
 
     void note_detector_section(pcstr detector);
@@ -115,6 +117,8 @@ private:
     // Full-body gesture routed to xrr_full_body_motion(); end 0 = none.
     MotionID m_xrr_full_body_motion;
     u32      m_xrr_full_body_end_ms{ 0 };
+
+    XrrPhasedGesture m_phased;
 
     bool m_xrr_strapped{ false };
 

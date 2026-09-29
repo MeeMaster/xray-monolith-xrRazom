@@ -34,6 +34,7 @@
 #include "Level.h"
 #include "xr_level_controller.h"
 #include "../xrEngine/CameraBase.h"
+#include "../Include/xrRender/KinematicsAnimated.h"
 #include "../net/xrr_transport.h"
 
 // Sender-local PLAYER_STATE period, ms (cvar xrr_player_sync_ms). Paired with the
@@ -659,6 +660,28 @@ void xrr_player_sync_reset()
 {
     s_player_sync = XrrPlayerSyncState{};
     Msg("[xrRazom][player-sync] reset");
+}
+
+void xrr_player_local_gesture_edge(pcstr base, u8 flags)
+{
+    CActor* actor = Actor();
+    if (!actor || !actor->g_Alive()) return;
+    s_player_sync.local_gesture.on_edge(smart_cast<IKinematicsAnimated*>(actor->Visual()),
+                                        actor->ID(), base, flags, derive_player_mstate(actor));
+}
+
+MotionID xrr_local_full_body_motion(CActor* actor, const MotionID& current_legs)
+{
+    XrrPhasedGesture& gesture = s_player_sync.local_gesture;
+    if (!gesture.active() || actor != Actor())
+        return MotionID();
+    if (!xrr_session_active() || !actor->g_Alive())
+    {
+        gesture.reset();
+        return MotionID();
+    }
+    return gesture.resolve(smart_cast<IKinematicsAnimated*>(actor->Visual()), current_legs,
+                           derive_player_mstate(actor));
 }
 
 bool xrr_player_sync_is_afk()

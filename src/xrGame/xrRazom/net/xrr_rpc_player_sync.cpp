@@ -793,6 +793,11 @@ void xrr_player_send_anim_cancel(XrrNetManager* mgr)
     send_peer_anim(mgr, "", 0x08u, 0.f, "", "");
 }
 
+void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge)
+{
+    send_peer_anim(mgr, base, xrr_phased_flags(edge), 0.f, "", "");
+}
+
 static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection sender,
                              const xr_vector<u8>& raw)
 {

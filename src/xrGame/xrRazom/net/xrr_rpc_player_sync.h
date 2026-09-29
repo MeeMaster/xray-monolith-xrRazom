@@ -4,6 +4,7 @@
 struct lua_State;
 struct XrrReader;
 class  XrrNetManager;
+enum class XrrGestureEdge : u8;
 
 // The local player's own replication: PLAYER_STATE / EQUIPPED / INVENTORY, the
 // gesture and push channels, and the peer-to-peer money transfer.
@@ -18,6 +19,9 @@ void xrr_player_send_anim_item(XrrNetManager* mgr, pcstr motion, float duration,
 void xrr_player_send_anim_torso_item(XrrNetManager* mgr, pcstr motion, float duration, pcstr sound, pcstr item);
 void xrr_player_send_anim_loop_item(XrrNetManager* mgr, pcstr motion, float duration, pcstr sound, pcstr item);
 void xrr_player_send_anim_cancel(XrrNetManager* mgr);
+
+// An edge of the phased clip set <base>_in / _idle / _out / _action / _action_out.
+void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge);
 
 // Clamps to the local balance and deducts it; returns the amount sent, 0 = none.
 u32 xrr_player_send_money_transfer(XrrNetManager* mgr, u64 target_netid, u32 amount);

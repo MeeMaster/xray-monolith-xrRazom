@@ -306,21 +306,14 @@ protected:
 	// selects it). Invalid keeps the vanilla selection; always invalid for the real player.
 	virtual MotionID xrr_device_torso_motion(u32 /*mstate_rl*/, u32 /*moving_idx*/) { return MotionID(); }
 
-	// xrRazom: peer-avatar full-body scripted gesture override (guitar/
-	// harmonica/eat/sleep/... — motions authored for the WHOLE skeleton, not
-	// just the torso). When valid, g_SetAnimation plays it on all three parts
-	// (legs/torso/head) — the exact mechanism vanilla already uses for
-	// missile-throw states (M_torso = M_legs = M_head = TW->all_attack_X).
-	// Invalid = no override -> vanilla per-part selection runs untouched.
-	// Always invalid for the real player.
-	virtual MotionID xrr_full_body_motion() { return MotionID(); }
+	// xrRazom: full-body scripted gesture, played on legs, torso and head alike as
+	// vanilla does for all_attack_X. Invalid keeps the vanilla per-part selection;
+	// for the real player it is invalid outside a co-op session.
+	virtual MotionID xrr_full_body_motion();
 
-	// xrRazom: peer-avatar spine/shoulder pitch-bend gate. CActor's native
-	// Spin1Callback/ShoulderCallback (ActorAnimation.cpp) bend unconditionally;
-	// the avatar bends only in the "danger" mental state, so relaxed/unarmed
-	// peers keep a neutral spine regardless of camera pitch. Always true
-	// for the real player — vanilla third-person pitch-bend untouched.
-	virtual bool xrr_torso_pitch_active() { return true; }
+	// xrRazom: spine/shoulder pitch-bend gate for Spin1Callback/ShoulderCallback.
+	// A full-body gesture keeps the aim off the torso; the avatar narrows it further.
+	virtual bool xrr_torso_pitch_active() { return !m_xrr_gesture_playing; }
 
 	// Rotation
 	SRotation r_torso;
@@ -340,6 +333,10 @@ public:
 	// g_SetAnimation crawl override, the movement clamp and the sprint/jump
 	// gates. Always false solo, so every branch on it is vanilla-inert.
 	bool m_xrr_wounded{ false };
+
+	// xrRazom: g_SetAnimation's last pick came from xrr_full_body_motion(). Keeps
+	// the aim off the torso and the held item unrendered.
+	bool m_xrr_gesture_playing{ false };
 
 	// xrRazom: the model's own yaw, WITHOUT g_Orientate's r_model_yaw_delta
 	// strafe lean. The peer-state sender needs the un-offset value: the
