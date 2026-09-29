@@ -44,6 +44,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [mt/upstream/04_2026.7.31.md](mt/upstream/04_2026.7.31.md) | reference † | Batch B4: 2026.7.31, dynamic PDA tabs, upgrade-driven scopes, texture reload defects |
 | [mt/upstream/05_2026.8.9.md](mt/upstream/05_2026.8.9.md) | reference † | Batch B5: 2026.8.9, move_to_slot activation byte, AI binds, Lua mouse hooks |
 | [mt/upstream/06_2026.8.16-8.17.md](mt/upstream/06_2026.8.16-8.17.md) | reference † | Batch B6: 2026.8.16 + 8.17, actor visibility move, dxml/font/frameline UI, enemy-manager and actor.cpp-include fixes |
+| [mt/upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 9.12 merges, re-verified at the merged tip: 32 hold, 7 fixed, 6 withdrawn |
 | [mt/upstream/07_2026.9.12.md](mt/upstream/07_2026.9.12.md) | reference † | Batch B7: 2026.9.12, sound hooks, destroy queue under the before-render lock, jit.profile, stagger helper |
 
 ## designs/architecture/
