@@ -173,6 +173,14 @@ for events vanilla has no contract for. The one mod patches most often need:
   player's avatar: the `actor_on_*` counterparts a mod's body-presentation layer (servo,
   rattle, jump sounds) ports to, playing positionally on the avatar. Modding guide §4.7.
 
+Upstream NPC callbacks and where they reach mirrors (mirrors skip the stalker brain):
+
+- `npc_on_combat_action_switch`, `npc_on_best_cover_repick`, `npc_on_weapon_reload_start` —
+  host only; never fire for a mirror or an avatar.
+- `npc_on_weapon_reload_stop` — host, **plus unpaired on the peer**: mirror apply enters
+  `eReload` with a raw `SetState`, so the later state switch out of it fires a stop with no
+  start. No GAMMA mod subscribes yet.
+
 ## Tier 6 — C++ sync-domain assumptions (what "custom mechanics" can violate)
 
 Each `src/xrGame/xrRazom/sync/xrr_<domain>_sync.*` replicates one vanilla subsystem: container,

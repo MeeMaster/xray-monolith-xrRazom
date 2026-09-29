@@ -37,9 +37,10 @@ When a doc's state changes, update its row here. The document's own header is no
 | [guides/modding_guide.md](guides/modding_guide.md) | in-progress | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [mt/60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
 | [mt/99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
-| [mt/upstream/00_plan.md](mt/upstream/00_plan.md) | in-progress † | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches; B1–B2 merged on `upstream/modded-exes-2026.9.12`, B2 untested |
+| [mt/upstream/00_plan.md](mt/upstream/00_plan.md) | in-progress † | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches; B1–B3 merged on `upstream/modded-exes-2026.9.12`, B2–B3 untested |
 | [mt/upstream/01_2026.7.6.md](mt/upstream/01_2026.7.6.md) | reference | Batch B1: what upstream 2026.7.6 brought, overlap checks, defects noted |
 | [mt/upstream/02_2026.7.13.md](mt/upstream/02_2026.7.13.md) | reference † | Batch B2: 2026.7.13, pseudogiant stomp-dodge conflict, car rework notes |
+| [mt/upstream/03_2026.7.22.md](mt/upstream/03_2026.7.22.md) | reference † | Batch B3: 2026.7.22, FS_Path publish-then-leak conflict, loading callback, reload callbacks |
 
 ## designs/architecture/
 
