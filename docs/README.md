@@ -38,7 +38,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [mt/60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
 | [mt/99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
 | [mt/upstream/00_plan.md](mt/upstream/00_plan.md) | proposed | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches |
-| [plans/xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | proposed | Phased kneeling loot/skin gesture for the peer avatar using new OMF clips |
+| [plans/xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | in-progress | Phased kneeling loot/skin gesture for the peer avatar using new OMF clips |
 
 ## designs/architecture/
 
@@ -285,7 +285,7 @@ Holding area for docs still being written; file each into its folder once it set
 
 | Doc | Status | What it is |
 |---|---|---|
-| [xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | proposed | Phased kneeling loot/skin gesture for the peer avatar using new OMF clips |
+| [xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | in-progress | Phased kneeling loot/skin gesture for the peer avatar using new OMF clips |
 
 ## archive/perf-legacy/
 

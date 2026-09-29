@@ -422,8 +422,12 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
                                     u16 outfit_item_id, u16 helmet_item_id)
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
+    // A phased set's MotionIDs belong to the old skeleton.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
+    {
+        m_phased.reset();
         ChangeVisual(visual);
+    }
 
     m_xrr_gear_known     = true;
     m_xrr_want_outfit_id = outfit_item_id;
@@ -758,6 +762,26 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
 {
     auto* mgr = XrrNetManager::get();
 
+    // Ahead of the cancel branch: 0x08 on a phased set is its EXIT edge.
+    if (flags & XRR_PEER_ANIM_PHASED)
+    {
+        Msg("[xrRazom][peer-anim] apply phased '%s' flags=0x%02X on avatar %u", motion,
+            (u32)flags, ID());
+        m_phased.on_edge(smart_cast<IKinematicsAnimated*>(Visual()), ID(), motion, flags,
+                         m_xrr_wire_mstate);
+        if (m_phased.active())
+        {
+            // The phased override writes m_current_torso, which would strand a torso overlay's latch.
+            m_bAnimTorsoPlayed = FALSE;
+            m_xrr_use_end_ms = 0;
+            m_xrr_use_motion = MotionID();
+            m_xrr_full_body_end_ms = 0;
+            m_xrr_full_body_motion = MotionID();
+        }
+        return;
+    }
+    m_phased.reset();
+
     if (flags & 0x08)
     {
         if (mgr && m_xrr_prop_end_ms)
@@ -848,6 +872,8 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
 
 MotionID CXrrPeerAvatar::xrr_full_body_motion()
 {
+    if (m_phased.active())
+        return m_phased.resolve(m_current_legs, m_xrr_wire_mstate);
     return m_xrr_full_body_end_ms ? m_xrr_full_body_motion : MotionID();
 }
 
@@ -860,6 +886,7 @@ void CXrrPeerAvatar::Hit(SHit* pHDS)
 void CXrrPeerAvatar::apply_death()
 {
     if (!g_Alive()) return;
+    m_phased.reset();
     Die(this);
 }
 

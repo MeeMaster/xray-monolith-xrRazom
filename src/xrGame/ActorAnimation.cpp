@@ -453,6 +453,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// skipped and the PlayCycle diff/callback bookkeeping runs unchanged —
 	// the identical mechanism vanilla uses for all_attack_X triples.
 	MotionID M_full = xrr_full_body_motion();
+	const bool xrr_gesture = M_full.valid();
 
 	// xrRazom: wounded co-op crawl / rescuer gesture — the same full-body preset
 	// mechanism, for the local player's third-person body and peer avatars alike
@@ -857,6 +858,10 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 		{
 			pos = 0.5f; //0.5f*Random.randI(2);
 		}
+		// xrRazom: a scripted gesture starts at its first frame. The walk-phase
+		// carry-over above would start a one-shot clip part-way through.
+		if (xrr_gesture)
+			pos = 0.f;
 		if (m_current_legs_blend)
 			m_current_legs_blend->timeCurrent = m_current_legs_blend->timeTotal * pos;
 

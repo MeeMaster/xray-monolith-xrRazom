@@ -59,13 +59,6 @@ local function actor_on_sleep(hour)
     XrrPlayers():SendPeerAnim("sleep_idle_0", 1.6, "")
 end
 
-local function actor_on_interaction(temp, _, section)
-    if not (XrrIsHosted() or XrrIsConnected()) then return end
-    if temp == "mutants" then
-        XrrPlayers():SendPeerAnim("dinamit_0", 2.0, "")
-    end
-end
-
 -- Every use path asks this gate first. A use-animation mod (FDDA) vetoes here and
 -- eats the item mid-clip; C++ holds the section until the clip starts.
 local function wrap_item_use_gate()
@@ -311,7 +304,6 @@ function on_game_start()
 
     RegisterScriptCallback("actor_on_first_update", actor_on_first_update)
     RegisterScriptCallback("on_game_load",          on_game_load)
-    RegisterScriptCallback("actor_on_interaction",  actor_on_interaction)
     RegisterScriptCallback("actor_on_sleep",        actor_on_sleep)
     RegisterScriptCallback("physic_object_on_use_callback", physic_object_on_use)
     RegisterScriptCallback("npc_on_use",                    npc_on_use)

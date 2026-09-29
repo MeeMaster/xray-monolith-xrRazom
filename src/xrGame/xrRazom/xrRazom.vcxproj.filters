@@ -210,6 +210,12 @@
     <ClInclude Include="player\xrr_peer_avatar.h">
       <Filter>player</Filter>
     </ClInclude>
+    <ClCompile Include="player\xrr_phased_gesture.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
+    <ClInclude Include="player\xrr_phased_gesture.h">
+      <Filter>player</Filter>
+    </ClInclude>
     <!-- ai/ -->
     <ClCompile Include="ai\xrr_ai_broadcast.cpp">
       <Filter>ai</Filter>
