@@ -650,7 +650,7 @@ void CEntityCondition::UpdateHealth()
 	// value so the indicator still reads true.
 	xrr_wounded_clamp_bleed(m_object, m_fDeltaTime, bleeding_speed);
 	m_fDeltaHealth -= CanBeHarmed() ? bleeding_speed : 0;
-	m_fDeltaHealth += m_fDeltaTime * change_v().m_fV_HealthRestore;
+	m_fDeltaHealth += m_fDeltaTime * (change_v().m_fV_HealthRestore + m_health_restore_boost);
 
 	VERIFY(_valid(m_fDeltaHealth));
 	ChangeBleeding(change_v().m_fV_WoundIncarnation * m_fDeltaTime);
