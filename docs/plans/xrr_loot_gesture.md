@@ -273,6 +273,11 @@ frame, which drops the host's own mutant loot re-raising it through
   - The edge is decided when the UI closes: CONFIRM if anything was looted
     during this UI session, else EXIT.
   - Wrap `ui_mutant_loot.UIMutantLoot.Loot`:
+    - If the UI is not shown, send ENTER first. Under Redone `auto_loot_all`
+      on a synchronous open, `Loot` runs inside `ui_mutant_loot`'s use
+      callback, which is registered ahead of this module's; without this the
+      terminal edge is dropped and the later ENTER is never closed. The test
+      is `IsShown`, not `active`, which a no-UI use can leave set.
     - Before calling the original, set `in_loot = true` and snapshot the
       summed counts of `self.loot`.
     - After it returns, a smaller sum sets `looted = true`. Vanilla `Loot`

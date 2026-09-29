@@ -17,10 +17,9 @@ inline u8 xrr_phased_flags(XrrGestureEdge edge)
     return XRR_PEER_ANIM_PHASED;
 }
 
-// A full-body clip family <base>_in / _idle / _out / _action_out, plus _action for a
-// crouched exit, played by a peer's avatar and by the local actor alike. The sender sends only edges; every phase
-// handoff runs here, on the clip-end signal, because a sender-timed handoff that
-// lands after a stop-at-end clip ends replays it from frame 0.
+// A full-body clip family <base>_in / _idle / _out / _action / _action_out. The sender
+// sends only edges; phases hand off here, on the clip-end signal, because a handoff
+// that lands after a stop-at-end clip ends replays it from frame 0.
 class XrrPhasedGesture
 {
 public:

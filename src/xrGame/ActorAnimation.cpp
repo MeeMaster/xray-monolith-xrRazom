@@ -452,11 +452,9 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	MotionID M_torso;
 	MotionID M_head;
 
-	// xrRazom: full-body scripted gesture override (peer avatars only — the
-	// base hook returns invalid everywhere else). Presets all three parts so
-	// every per-part selection below (guarded on !M_legs / !M_torso) is
-	// skipped and the PlayCycle diff/callback bookkeeping runs unchanged —
-	// the identical mechanism vanilla uses for all_attack_X triples.
+	// xrRazom: full-body scripted gesture, invalid outside a co-op session. Presets
+	// all three parts, as vanilla does for all_attack_X, so the per-part selection
+	// below is skipped and the PlayCycle bookkeeping runs unchanged.
 	MotionID M_full = xrr_full_body_motion();
 	const bool xrr_gesture = M_full.valid();
 	m_xrr_gesture_playing = xrr_gesture;

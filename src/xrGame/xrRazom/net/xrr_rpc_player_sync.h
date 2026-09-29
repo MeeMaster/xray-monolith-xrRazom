@@ -20,7 +20,7 @@ void xrr_player_send_anim_torso_item(XrrNetManager* mgr, pcstr motion, float dur
 void xrr_player_send_anim_loop_item(XrrNetManager* mgr, pcstr motion, float duration, pcstr sound, pcstr item);
 void xrr_player_send_anim_cancel(XrrNetManager* mgr);
 
-// An edge of the phased clip set <base>_in / _idle / _out / _action_out.
+// An edge of the phased clip set <base>_in / _idle / _out / _action / _action_out.
 void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge);
 
 // Clamps to the local balance and deducts it; returns the amount sent, 0 = none.

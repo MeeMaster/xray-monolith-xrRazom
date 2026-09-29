@@ -98,11 +98,13 @@ local function loot_count(loot)
 end
 
 -- Redone's auto_loot_all calls Loot on a UI it never registers, so no GUI_on_hide
--- fires; the UI's state is read from IsShown after the call.
+-- fires; the UI's state is read from IsShown after the call. That Loot can run inside
+-- ui_mutant_loot's use callback, ahead of this module's, so it raises its own ENTER.
 local function wrap_mutant_loot()
     local orig = ui_mutant_loot.UIMutantLoot.Loot
     ui_mutant_loot.UIMutantLoot.Loot = function(self, ...)
         if not in_session() then return orig(self, ...) end
+        if not self:IsShown() then send_enter() end
         in_loot = true
         local before = loot_count(self.loot)
         orig(self, ...)
