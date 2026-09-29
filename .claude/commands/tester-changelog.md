@@ -38,7 +38,7 @@ ls "<mo2>/mods" | grep -i <keyword>
 ls -d "<mo2>/mods"/*/gamedata/scripts/<script_name>.script | sed 's|/gamedata/.*||'
 ```
 
-Plan docs under `docs/plans/` and `docs/gamma/` often already carry a mod ↔ section-family table — check there before grepping. If a mod is inferred rather than stated in a commit, say so in one line above the changelog so the user can correct it.
+Design docs under `docs/designs/` and `docs/gamma/` often already carry a mod ↔ section-family table — check there before grepping. If a mod is inferred rather than stated in a commit, say so in one line above the changelog so the user can correct it.
 
 **Detect required tester action** — anything the tester must do beyond installing the build: a script or config file deleted or renamed (a stale loose file keeps loading), a save-format change that needs a wipe, a file to delete by hand. A protocol bump alone is **not** one of these: everyone updating together is common sense and does not get a line.
 

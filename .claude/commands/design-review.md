@@ -8,7 +8,7 @@ Critically review the design/plan document identified by $ARGUMENTS. Report only
 
 $ARGUMENTS names a file path, a partial name, or a topic. Resolve it:
 - If it's a path, read it directly.
-- If it's a partial name/topic, search `docs/plans/`, `docs/gamma/`, and any path the user mentioned for the best match.
+- If it's a partial name/topic, search `docs/designs/`, `docs/mt/`, `docs/perf/`, `docs/gamma/`, and any path the user mentioned for the best match.
 - If $ARGUMENTS is empty or ambiguous between multiple candidates, list the candidates and ask which one — do not guess on a multi-way ambiguity.
 
 Read the full doc before judging anything in it — not just the summary/TL;DR section if it has one.

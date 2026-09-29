@@ -96,7 +96,7 @@ to hit target drift:
   `se_save_var` wrap below, which every `set_parts_con` call goes through.)
 - `xrr_patch_se_store.script` → **`_G.se_save_var`** — both roles, the runtime voice for the
   Lua per-object store; C++ classifies each write into the channel owning the entity class
-  (`docs/plans/xrr_parts_ownership.md`). Wraps the global, so a mod that *replaces*
+  (`docs/designs/peer-authority/xrr_parts_ownership.md`). Wraps the global, so a mod that *replaces*
   `se_save_var` after us silently removes the voice.
 - `xrr_patch_client.script` → `item_parts.evaluate_parts` (peer-side ownership gate: evaluate only
   actor-parented items; host-owned tables arrive over the wire — mods that *replace*
@@ -167,7 +167,7 @@ for events vanilla has no contract for. The one mod patches most often need:
   item synchronously (`set_condition` / `set_remaining_uses` / `ammo_set_count`) and the
   change reaches the taker ahead of its take. Never replay `actor_on_item_take` from it:
   the taker's own machine already ran everything actor-local. Design and the handler
-  survey: `docs/plans/xrr_peer_item_take_seam.md`.
+  survey: `docs/designs/peer-authority/xrr_peer_item_take_seam.md`.
 - `avatar_on_footstep(avatar, material, power, mstate)`, `avatar_on_jump(avatar)`,
   `avatar_on_land(avatar, speed)` (`xrr_callbacks.script`) — every machine, for each other
   player's avatar: the `actor_on_*` counterparts a mod's body-presentation layer (servo,

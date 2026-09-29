@@ -1,7 +1,7 @@
 # GAMMA mods needing peer data persistence on the host
 
 > **STALE MECHANISM NOTE (2026-08-21).** This survey predates the actor-pstor
-> ownership work it motivated (`docs/plans/xrr_actor_pstor_ownership.md`,
+> ownership work it motivated (`docs/designs/session/xrr_actor_pstor_ownership.md`,
 > commits d5665fec2…c73330653). Since then: host→peer pstor sync is
 > allowlist-only (ESSENTIALS), a peer's own pstor writes persist
 > automatically in PeerDb, and per-player `m_data` keys ride the

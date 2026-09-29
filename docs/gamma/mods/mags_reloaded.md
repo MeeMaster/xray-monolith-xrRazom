@@ -61,7 +61,7 @@ So the patch installs unchanged. Two things it does *not* cover in this build:
   `set_data` wraps and are never marked dirty. Inert today — `zzzz_arti_jamming_repairs`
   is not installed in this profile, and the file returns early without it — but it is the
   first concrete instance of the failure mode the setter-wrap design has and the polled
-  design in `docs/plans/xrr_item_mdata.md` §4.4 does not.
+  design in `docs/designs/peer-authority/xrr_item_mdata.md` §4.4 does not.
 - `mags_patches.script:400` calls `set_data` (the file-scope alias) rather than
   `set_mag_data` for the clone-weapon hand-off; the alias is one the patch wraps, so no
   change.

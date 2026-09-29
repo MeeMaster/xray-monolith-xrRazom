@@ -45,8 +45,8 @@ Verified independently, not taken from their `VALIDATION.md`:
 
 **They audited our documentation, not our C++.** Four of the six redesign verdicts
 below trace to a Lua workaround built on top of a mechanism we already ship one
-layer down. Their bundled copies of `docs/modding_guide.md` (33 923 B) and
-`docs/lua_api.md` (46 746 B) are older and shorter than the repo's (54 868 /
+layer down. Their bundled copies of `docs/guides/modding_guide.md` (33 923 B) and
+`docs/guides/lua_api.md` (46 746 B) are older and shorter than the repo's (54 868 /
 50 548 B).
 
 **Their mocked tests are actively misleading**, and the pattern is worth naming
@@ -763,7 +763,7 @@ companion model the squad pass picks. What was missed: the missing squad is the
 *only* thing keeping this safe. Landing squad identity makes the options appear
 and the peer run the local clone chain into a script error. That is recorded,
 with the audit rule it implies and the host-path shape for IRC, in
-`docs/plans/xrr_mirror_story_identity.md` §4, and pointed to from
+`docs/journeys/xrr_mirror_story_identity.md` §4, and pointed to from
 `SUPPORT_STATUS.md` Follow-up #11.
 
 ### 4.10 Item Drop Model Relay v0.1.0
@@ -873,7 +873,7 @@ then target an avatar), or the negative-goodwill clamp, without which no variant
 survives a level change anyway. Left unimported.
 
 **Deferred 2026-09-24 to the peer faction goodwill work**
-(`docs/plans/xrr_peer_faction_goodwill.md`, implemented outside this branch). The
+(`docs/designs/features/xrr_peer_faction_goodwill.md`, implemented outside this branch). The
 claims above hold against source (the fighting table is written at `:363` of
 GAMMA's Stealth Overhaul copy, not `:357`). What they missed: the mod already runs
 **on the peer** for the peer's own kills — `NPC_DIED` names the peer's actor as
@@ -1147,9 +1147,9 @@ has to be rewritten too, not just the evaluator's two literals.
 They also swap `game_statistics.increment_statistic` globally for the duration of
 each hit, building a fresh closure per hit on the host.
 
-Our own docs already hold the analysis: `docs/plans/xrr_literal_zero_player_test.md:376-379`
+Our own docs already hold the analysis: `docs/designs/avatar/xrr_literal_zero_player_test.md:376-379`
 names this exact trio as "first candidate for the §4.6 escalation", and
-`docs/plans/xrr_peer_hit_callback_seam.md:462` records `gameplay_silent_kills` as
+`docs/designs/peer-authority/xrr_peer_hit_callback_seam.md:462` records `gameplay_silent_kills` as
 "defeated: tests literal `id() == 0`".
 
 **Aligned shape:** one `xrr_rewrites/xrr_silent_kills.ltx` with three same-line

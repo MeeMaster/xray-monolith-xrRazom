@@ -119,7 +119,7 @@ def build_dltx(has_coins):
         "; config file (system.ltx); items_money.ltx is #included, so a mod_items_money_* override",
         "; is never processed. system.ltx is the root, so ![money_*] here patches the (include-",
         "; defined) money sections. Repoints money items at textures/ui/xrr_money_uah.dds via the",
-        "; engine per-item icons_texture field (UICellCustomItems, 50px/grid-cell). See docs/money_icons.md.",
+        "; engine per-item icons_texture field (UICellCustomItems, 50px/grid-cell).",
         "",
     ]
     out = list(head)

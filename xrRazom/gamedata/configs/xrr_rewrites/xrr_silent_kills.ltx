@@ -12,7 +12,6 @@
 ; can rebind. Each file applies all-or-nothing: a miss logs INSTALL FAILED and
 ; that file runs untouched, which leaves the fix inert. The peer does not judge
 ; (xrr_patch_silent_kills); the credit goes to it (xrr_patch_stealth_kill_detection).
-; docs/plans/xrr_literal_zero_player_test.md §3e.
 
 ; Catspaw registers its wrapper as the module-table value, and axr_main's pass 1
 ; runs every module body before pass 2 calls any on_game_start — so the base

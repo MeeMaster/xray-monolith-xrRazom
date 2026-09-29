@@ -2860,7 +2860,7 @@ void CCC_RegisterCommands()
 	// g_xrr_rpc_stats in xrr_net_rpc.cpp.
 	CMD4(CCC_Integer, "xrr_rpc_stats", &g_xrr_rpc_stats, 0, 1);
 
-	// xrRazom: perf probe (docs/plans/perf/70) — frame-stutter detection +
+	// xrRazom: perf probe — frame-stutter detection +
 	// windowed engine-timer capture (the latter needs rs_stats 1). 0 = off.
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
 	CMD4(CCC_Integer, "xrr_perf_probe", &g_xrr_perf_probe, 0, 1);
@@ -2907,7 +2907,7 @@ void CCC_RegisterCommands()
 	// log line and no work outside a peer session), so this is inert in vanilla.
 	CMD1(CCC_XrrSpikeMove, "xrr_spike_move");
 
-	// xrRazom: wounded/rescue solo debug (docs/plans/xrr_wounded_rescue.md).
+	// xrRazom: wounded/rescue solo debug.
 	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
