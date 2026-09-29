@@ -15,6 +15,7 @@ void XrrPhasedGesture::reset()
     m_in.invalidate();
     m_idle.invalidate();
     m_out.invalidate();
+    m_action.invalidate();
     m_action_out.invalidate();
     m_motion.invalidate();
     m_phase   = eNone;
@@ -34,8 +35,18 @@ void XrrPhasedGesture::start(EPhase phase, const MotionID& motion)
         phase_name(phase));
 }
 
-void XrrPhasedGesture::start_out(EExit exit)
+void XrrPhasedGesture::start_out(EExit exit, u32 mstate)
 {
+    // A player still crouched stays low: no stand-up, only the action if there is one.
+    if (mstate & mcCrouch)
+    {
+        if (exit == eExitAction && m_action.valid())
+            start(eOut, m_action);
+        else
+            release("crouched");
+        return;
+    }
+
     const MotionID& m = (exit == eExitAction && m_action_out.valid()) ? m_action_out : m_out;
     if (m.valid())
         start(eOut, m);
@@ -60,7 +71,7 @@ void XrrPhasedGesture::on_edge(IKinematicsAnimated* ka, u16 owner_id, pcstr base
     {
         const EExit want = confirm ? eExitAction : eExitOut;
         if (m_phase == eIdle)
-            start_out(want);
+            start_out(want, mstate);
         else if (m_phase == eIn && (want == eExitAction || m_pending == eExitNone))
             m_pending = want;
         return;
@@ -92,12 +103,15 @@ void XrrPhasedGesture::on_edge(IKinematicsAnimated* ka, u16 owner_id, pcstr base
     }
     xr_sprintf(name, "%s_out", base);
     const MotionID out = ka->ID_Cycle_Safe(name);
+    xr_sprintf(name, "%s_action", base);
+    const MotionID action = ka->ID_Cycle_Safe(name);
     xr_sprintf(name, "%s_action_out", base);
     const MotionID action_out = ka->ID_Cycle_Safe(name);
 
     m_in         = in;
     m_idle       = idle;
     m_out        = out;
+    m_action     = action;
     m_action_out = action_out;
     m_ka         = ka;
     m_base       = base;
@@ -144,7 +158,7 @@ MotionID XrrPhasedGesture::resolve(IKinematicsAnimated* ka, const MotionID& curr
             }
             m_armed = true;
             if (m_pending != eExitNone)
-                start_out(m_pending);
+                start_out(m_pending, mstate);
             else
                 start(eIdle, m_idle);
             if (m_phase == eNone)

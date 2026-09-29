@@ -1,6 +1,6 @@
 # Loot gesture: a phased full-body gesture for searching and skinning
 
-Status: **implemented, not yet tested in-game.** Clips come from `xrr_leer_anims (3).omf`
+Status: **implemented, tested in-game.** Clips come from `xrr_leer_anims (3).omf`
 (the modder's export). Only the search clips this design plays are extracted
 from it, into a new OMF of their own in `modded_stalker_animations/`, so the
 ledge-grab branch's `xrr_leer_anims.omf` is left untouched.
@@ -18,7 +18,7 @@ serves all three mechanics. The player's own first-person view is not changed.
 | --- | --- | --- | --- | --- |
 | `xrr_leer_search_in` | 73 | 2.43 | stop-at-end | stand → kneel |
 | `xrr_leer_search_idle` | 321 | 10.70 | `esmIdle` (0x40), **looped** | kneeling search |
-| `xrr_leer_search_action` | 161 | 5.37 | stop-at-end | find and take; unused (§4.1), not extracted |
+| `xrr_leer_search_action` | 161 | 5.37 | stop-at-end | find and take, ends kneeling; a crouched confirm (§4.1) |
 | `xrr_leer_search_out` | 81 | 2.70 | stop-at-end | kneel → stand |
 | `xrr_leer_search_action_out` | 242 | 8.07 | stop-at-end | action + out, authored as one clip |
 
@@ -154,6 +154,7 @@ avatar owns every transition.
 | EXIT | from `IDLE`: → `OUT` with `_out`. From `IN`: pending exit = `_out`, unless `_action_out` is already pending. |
 | `IN` ends | pending exit → `OUT` with that clip. Else → `IDLE`. |
 | `OUT` ends | → `NONE` (full-body override released). |
+| any exit while crouched | The movement word at the moment `OUT` would start has `mcCrouch`. The player stays low: CONFIRM plays `_action`, which ends kneeling, then releases into the crouch; EXIT releases at once. This mirrors the crouched ENTER that skips `_in`. |
 
 Transitions are resolved in one place, `xrr_full_body_motion()`, at the top of
 `g_SetAnimation`. Edges only set state.
@@ -166,7 +167,8 @@ Which path plays which clip:
   and Redone open the UI at once: the exit waits for `in` to finish, keeping
   the authored pose continuity.
 
-`_action` on its own is unused: confirm always leaves through `_action_out`.
+`_action` on its own serves only a crouched confirm; a standing confirm leaves
+through `_action_out`.
 
 Release rules, all local to the receiver. Each one drops straight to
 `NONE`, with no out clip:
@@ -370,7 +372,9 @@ install and on GAMMA (Redone). Watch the gesture from the *other* machine.
 - Corpse and stash: open, idle held, close → out. Walk up and press use
   without stopping (arming). Close and walk off at once (release). Close and
   open the next one immediately (kneel kept). Open a companion's inventory
-  (no kneel). A stash on a shelf or at waist height (no kneel). On GAMMA, a low corpse with Redone's crouch (straight to idle).
+  (no kneel). A stash on a shelf or at waist height (no kneel). Close while
+  still crouched: no stand-up, straight into the crouch. A crouched mutant
+  confirm: the action plays, then the crouch, with no stand-up. On GAMMA, a low corpse with Redone's crouch (straight to idle).
 - Mutant, vanilla: confirm → `_action_out`. Cancel → out. No knife → nothing.
   Empty roll, decayed body, and a peer's "busy" denial → kneel until the
   player moves, including when they keep walking (arm at `IN` end).
