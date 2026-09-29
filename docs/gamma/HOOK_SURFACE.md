@@ -180,6 +180,11 @@ Upstream NPC callbacks and where they reach mirrors (mirrors skip the stalker br
 - `npc_on_weapon_reload_stop` — host, **plus unpaired on the peer**: mirror apply enters
   `eReload` with a raw `SetState`, so the later state switch out of it fires a stop with no
   start. No GAMMA mod subscribes yet.
+- `on_before_play_script_sound` (9.12) — fires on the **peer** for relayed NPC speech, with
+  `obj` = the mirror (the SOUND relay replays through `sound_object`); the host's own NPC
+  speech goes through `CSoundPlayer` and never raises it. A subscriber that mutes or
+  attenuates speech therefore acts on peers only. The weather-effect, thunderbolt, rain,
+  ambient-bed and level-music hooks are unrelayed: each machine vetoes its own plays.
 
 ## Tier 6 — C++ sync-domain assumptions (what "custom mechanics" can violate)
 
