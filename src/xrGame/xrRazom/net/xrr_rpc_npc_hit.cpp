@@ -17,6 +17,7 @@
 #include "CustomMonster.h"
 #include "CustomZone.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/monsters/basemonster/base_monster.h"
 #include "memory_manager.h"
 #include "hit_memory_manager.h"
 #include "script_callback_ex.h"
@@ -229,8 +230,10 @@ void xrr_handle_npc_hit_peer(lua_State* /*L*/, XrrReader& rd)
     SHit hit = wire.to_shit(attacker);
     ea->Hit(&hit);
 
+    // Vanilla raises these only from a monster's melee (CBaseMonster::HitEntity).
     const ALife::EHitType ht = static_cast<ALife::EHitType>(wire.hit_type);
-    if (ht == ALife::eHitTypeWound || ht == ALife::eHitTypeStrike)
+    if ((ht == ALife::eHitTypeWound || ht == ALife::eHitTypeStrike)
+        && smart_cast<CBaseMonster*>(attacker))
     {
         CActor* a = smart_cast<CActor*>(ea);
         if (a) xrr_apply_monster_hit_fx(a, wire.power, wire.dir);
