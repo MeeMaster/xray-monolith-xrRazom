@@ -422,12 +422,8 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
                                     u16 outfit_item_id, u16 helmet_item_id)
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
-    // A phased set's MotionIDs belong to the old skeleton.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
-    {
-        m_phased.reset();
         ChangeVisual(visual);
-    }
 
     m_xrr_gear_known     = true;
     m_xrr_want_outfit_id = outfit_item_id;
@@ -553,6 +549,8 @@ MotionID CXrrPeerAvatar::xrr_device_torso_motion(u32 mstate_rl, u32 moving_idx)
 
 bool CXrrPeerAvatar::xrr_torso_pitch_active()
 {
+    if (!inherited::xrr_torso_pitch_active())
+        return false;
     // A slung weapon stays the ActiveItem but isn't aimed.
     CInventoryItem* active = inventory().ActiveItem();
     CWeapon*        w      = smart_cast<CWeapon*>(active);
@@ -873,7 +871,8 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
 MotionID CXrrPeerAvatar::xrr_full_body_motion()
 {
     if (m_phased.active())
-        return m_phased.resolve(m_current_legs, m_xrr_wire_mstate);
+        return m_phased.resolve(smart_cast<IKinematicsAnimated*>(Visual()), m_current_legs,
+                                m_xrr_wire_mstate);
     return m_xrr_full_body_end_ms ? m_xrr_full_body_motion : MotionID();
 }
 

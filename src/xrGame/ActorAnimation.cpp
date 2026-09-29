@@ -23,7 +23,7 @@
 #include "WeaponKnife.h"
 #include "WeaponBinoculars.h"
 #include "Pda.h"
-#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl override
+#include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: wounded crawl and local gesture overrides
 
 // xrRazom: relaxed/lowered stance motions — the _1 siblings of the ready _0
 // set (norm_idle_1, norm_torso_0_idle_1, ...). Adopted from the retired proxy
@@ -334,6 +334,11 @@ void CActor::steer_Vehicle(float angle)
 	//-Alundaio
 }
 
+MotionID CActor::xrr_full_body_motion()
+{
+	return xrr_local_full_body_motion(this, m_current_legs);
+}
+
 void legs_play_callback(CBlend* blend)
 {
 	CActor* object = (CActor*)blend->CallbackParam;
@@ -454,6 +459,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// the identical mechanism vanilla uses for all_attack_X triples.
 	MotionID M_full = xrr_full_body_motion();
 	const bool xrr_gesture = M_full.valid();
+	m_xrr_gesture_playing = xrr_gesture;
 
 	// xrRazom: wounded co-op crawl / rescuer gesture — the same full-body preset
 	// mechanism, for the local player's third-person body and peer avatars alike

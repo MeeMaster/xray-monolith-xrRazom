@@ -623,6 +623,7 @@ static void lua_players_send_peer_gesture(XrrPlayersFacade*, pcstr base, u32 edg
         return;
     }
     xrr_player_send_phased(M(), base, XrrGestureEdge(edge));
+    xrr_player_local_gesture_edge(base, xrr_phased_flags(XrrGestureEdge(edge)));
 }
 
 static void lua_players_note_vetoed_use(XrrPlayersFacade*, pcstr section)

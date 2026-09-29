@@ -10,20 +10,29 @@ static const u8 XRR_PEER_ANIM_EXIT    = 0x08;
 
 enum class XrrGestureEdge : u8 { Enter, Confirm, Exit };
 
-// A full-body clip family <base>_in / _idle / _out / _action_out. The sender sends
-// only edges; every phase handoff runs here, on the clip-end signal, because a
-// sender-timed handoff that lands after a stop-at-end clip ends replays it from frame 0.
+inline u8 xrr_phased_flags(XrrGestureEdge edge)
+{
+    if (edge == XrrGestureEdge::Confirm) return XRR_PEER_ANIM_PHASED | XRR_PEER_ANIM_CONFIRM;
+    if (edge == XrrGestureEdge::Exit)    return XRR_PEER_ANIM_PHASED | XRR_PEER_ANIM_EXIT;
+    return XRR_PEER_ANIM_PHASED;
+}
+
+// A full-body clip family <base>_in / _idle / _out / _action_out, played by a peer's
+// avatar and by the local actor alike. The sender sends only edges; every phase
+// handoff runs here, on the clip-end signal, because a sender-timed handoff that
+// lands after a stop-at-end clip ends replays it from frame 0.
 class XrrPhasedGesture
 {
 public:
     bool active() const { return m_phase != eNone; }
     void reset();
 
-    void on_edge(IKinematicsAnimated* ka, u16 owner_id, pcstr base, u8 flags, u32 wire_mstate);
+    void on_edge(IKinematicsAnimated* ka, u16 owner_id, pcstr base, u8 flags, u32 mstate);
 
     // Once per g_SetAnimation, before the legs are chosen: advances the phase and
-    // applies the release rules. Invalid = no override.
-    MotionID resolve(const MotionID& current_legs, u32 wire_mstate);
+    // applies the release rules. mstate is the owner's movement word as sent on the
+    // wire. Invalid = no override.
+    MotionID resolve(IKinematicsAnimated* ka, const MotionID& current_legs, u32 mstate);
 
 private:
     enum EPhase : u8 { eNone, eIn, eIdle, eOut };
@@ -43,6 +52,8 @@ private:
     // The ENTER can land while the player still walks in; movement releases only once armed.
     bool m_armed{ false };
 
-    shared_str m_base;
-    u16        m_owner_id{ u16(-1) };
+    // The MotionIDs belong to this visual; a swap releases the gesture.
+    IKinematicsAnimated* m_ka{ nullptr };
+    shared_str           m_base;
+    u16                  m_owner_id{ u16(-1) };
 };

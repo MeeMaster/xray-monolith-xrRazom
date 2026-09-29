@@ -339,8 +339,28 @@ MotionID CXrrPeerAvatar::xrr_full_body_motion()
 3. Arm movement on the first still frame, or at `IN` end.
 4. Return the phase motion, or invalid on release.
 
-`apply_death` and the visual-swap path call `m_phased.reset()`. Estimate:
-~100 lines C++ receiver, ~15 sender, ~50 Lua.
+`apply_death` calls `m_phased.reset()`. A visual swap is caught inside
+`resolve()`, which releases when the owner's visual is no longer the one the
+clips were resolved against.
+
+**Local actor.** The same class plays the player's own third-person body.
+`SendPeerGesture` sends the edge and also applies it to an instance in
+`XrrPlayerSyncState`, which the session reset clears. `CActor::xrr_full_body_motion()`
+reaches that instance through the bridge function `xrr_local_full_body_motion`,
+fed with the same movement word the wire carries (`derive_player_mstate`). The
+bridge returns invalid for any other actor, outside a session and after death,
+so solo play is untouched.
+
+**Torso.** While any full-body gesture plays (`m_xrr_gesture_playing`, set in
+`g_SetAnimation`), `xrr_torso_pitch_active()` is false, so the aim pitch stays
+off the spine and shoulders, as it does with empty hands. Without this, a
+drawn weapon bent the kneeling arms back by the camera pitch.
+
+**Held item.** The same flag makes `CHudItem::renderable_Render` skip the
+owner's in-hand world model (weapon, detector, binoculars, grenade), including
+the local body's shadow pass. A slung weapon stays on the back. This is a
+render-only change: `SetWeaponHideState` would holster for real, change the
+looter's gameplay, and make every avatar play holster and draw clips.
 
 ## 6. Test gates
 
@@ -356,14 +376,17 @@ install and on GAMMA (Redone). Watch the gesture from the *other* machine.
   player moves, including when they keep walking (arm at `IN` end).
 - Mutant, GAMMA Redone: confirm with the skin queue. `auto_loot_all` on.
 - Downed while kneeling: the crawl must win.
+- Loot with a weapon drawn: the avatar's arms stay with the clip, not bent
+  back by the camera pitch. The weapon is not drawn while kneeling and
+  reappears in hand after the out clip. A slung weapon stays on the back.
+- Local third person (F1) or the body shadow: the looting player's own body
+  kneels and stands the same way the other machine shows it.
 - Peer-originated mutant loot: ENTER at use, UI after the host round-trip.
 
 ## 7. Settled, not bugs
 
 - **Eating mid-loot:** not possible, and slight overlaps between a loot
   gesture and another gesture are accepted.
-- **Local third-person (F1) body:** not included, because the loot UI covers
-  the screen.
 - **`xrr_leer_loot_creature`** and the ledge-branch clips are not part of this
   design's OMF.
 

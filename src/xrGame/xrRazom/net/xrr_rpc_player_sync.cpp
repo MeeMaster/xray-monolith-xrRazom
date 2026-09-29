@@ -795,12 +795,7 @@ void xrr_player_send_anim_cancel(XrrNetManager* mgr)
 
 void xrr_player_send_phased(XrrNetManager* mgr, pcstr base, XrrGestureEdge edge)
 {
-    u8 flags = XRR_PEER_ANIM_PHASED;
-    if (edge == XrrGestureEdge::Confirm)
-        flags |= XRR_PEER_ANIM_CONFIRM;
-    else if (edge == XrrGestureEdge::Exit)
-        flags |= XRR_PEER_ANIM_EXIT;
-    send_peer_anim(mgr, base, flags, 0.f, "", "");
+    send_peer_anim(mgr, base, xrr_phased_flags(edge), 0.f, "", "");
 }
 
 static void handle_peer_anim(lua_State* L, XrrReader& rd, HSteamNetConnection sender,

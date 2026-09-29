@@ -2,6 +2,7 @@
 
 #include "xrCore/_vector3d.h"
 #include "xrCore/_stl_extensions.h"
+#include "xrr_phased_gesture.h"
 #include <unordered_map>
 
 class XrrNetManager;
@@ -84,6 +85,9 @@ struct XrrPlayerSyncState
     u32       vetoed_use_ms { 0 };
     xr_string gestured_use_sec;
     u32       gestured_use_ms { 0 };
+
+    // The edges this player sends, played on their own third-person body.
+    XrrPhasedGesture local_gesture;
 };
 
 class CActor;
@@ -128,6 +132,9 @@ void xrr_player_note_vetoed_use(pcstr section);
 
 // Local actor only; the use-animation prop marks the clip's start.
 void xrr_use_gesture_on_item_take(CInventoryItem* item);
+
+// Applies a phased-gesture edge to the local actor; flags as on PEER_ANIM.
+void xrr_player_local_gesture_edge(pcstr base, u8 flags);
 
 XrrPlayerSyncState& xrr_player_sync_state();
 

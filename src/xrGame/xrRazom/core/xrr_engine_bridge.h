@@ -702,6 +702,12 @@ void xrr_wounded_clamp_bleed(CObject* obj, float dt, float& bleeding_speed);
 // nullptr = vanilla per-part selection runs untouched.
 pcstr xrr_wounded_full_body_clip(CActor* actor, u32 mstate);
 
+struct MotionID;
+
+// The local player's own phased gesture, so their third-person body plays what
+// the other machines see. Invalid for any other actor and outside a session.
+MotionID xrr_local_full_body_motion(CActor* actor, const MotionID& current_legs);
+
 // Call only when m_xrr_wounded is set.
 float xrr_wounded_move_scale();
 

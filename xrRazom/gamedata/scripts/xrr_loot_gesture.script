@@ -1,7 +1,8 @@
 --[[
-  Loot gesture: other machines see this player's avatar kneel while they loot a
-  corpse, a stash or a mutant. Only edges are sent; the avatar (XrrPhasedGesture)
-  plays in / idle / out itself and releases the kneel on movement.
+  Loot gesture: this player's body kneels while they loot a corpse, a stash or a
+  mutant, as their avatar on the other machines and in their own third person.
+  Only edges are sent; XrrPhasedGesture plays in / idle / out on each body and
+  releases the kneel on movement.
 ]]
 
 local BASE = "xrr_leer_search"

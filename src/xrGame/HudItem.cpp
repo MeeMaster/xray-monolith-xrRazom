@@ -126,6 +126,15 @@ void CHudItem::renderable_Render(IDSGraphManager* DM)
 	{
 		if (!object().H_Parent() || (!_hud_render && !IsHidden()))
 		{
+			// xrRazom: a full-body gesture has its owner's hands busy; a slung weapon stays.
+			CGameObject* xrr_parent = object().H_Parent() ? object().H_Parent()->cast_game_object() : nullptr;
+			CActor* xrr_owner = xrr_parent ? xrr_parent->cast_actor() : nullptr;
+			if (xrr_owner && xrr_owner->m_xrr_gesture_playing)
+			{
+				CWeapon* xrr_weapon = smart_cast<CWeapon*>(this);
+				if (!xrr_weapon || !xrr_weapon->strapped_mode())
+					return;
+			}
 			on_renderable_Render(DM);
 			debug_draw_firedeps();
 		}
