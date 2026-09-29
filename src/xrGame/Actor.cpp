@@ -2118,6 +2118,96 @@ void CActor::shedule_Update(u32 DT)
 	Check_for_AutoPickUp();
 };
 
+void SetActorVisibility(u16 who_id, float value)
+{
+    if (!IsGameTypeSingle())
+        return;
+
+    CActor* pActor = smart_cast<CActor*>(Level().CurrentViewEntity());
+
+    if (!pActor)
+        return;
+
+    pActor->SetVisibilityFromObject(who_id, value);
+}
+
+float GetActorVisibility()
+{
+    if (!IsGameTypeSingle())
+        return 0.f;
+
+    CActor* pActor = smart_cast<CActor*>(Level().CurrentViewEntity());
+
+    if (!pActor)
+        return 0.f;
+
+    float lum = pActor->GetVisibility();
+    clamp(lum, 0.f, 1.f);
+    return lum;
+}
+
+float CActor::GetVisibility()
+{
+    if (m_visibility_changed)
+    {
+        m_visibility_changed = false;
+        if (m_npc_visibility.size())
+        {
+            std::sort(m_npc_visibility.begin(), m_npc_visibility.end());
+            m_visibility_tgt = m_npc_visibility.back().value;
+        }
+        else
+        {
+            m_visibility_tgt = 0.f;
+        }
+    }
+
+    float _diff = _abs(m_visibility_tgt - m_visibility_cur);
+    if (m_visibility_tgt > m_visibility_cur)
+    {
+        m_visibility_cur += _diff * Device.fTimeDelta;
+    }
+    else
+    {
+        m_visibility_cur -= _diff * Device.fTimeDelta;
+    }
+
+    return m_visibility_cur;
+}
+
+void CActor::SetVisibilityValue(float value)
+{
+    m_visibility_tgt = value;
+}
+
+void CActor::SetVisibilityFromObject(u16 who_id, float value)
+{
+    clamp(value, 0.f, 1.f);
+
+    xr_vector<npc_visibility>::iterator it = std::find(m_npc_visibility.begin(),
+        m_npc_visibility.end(),
+        who_id);
+
+    if (it == m_npc_visibility.end() && value != 0)
+    {
+        m_npc_visibility.resize(m_npc_visibility.size() + 1);
+        npc_visibility& v = m_npc_visibility.back();
+        v.id = who_id;
+        v.value = value;
+    }
+    else if (fis_zero(value))
+    {
+        if (it != m_npc_visibility.end())
+            m_npc_visibility.erase(it);
+    }
+    else
+    {
+        (*it).value = value;
+    }
+
+    m_visibility_changed = true;
+}
+
 void CActor::RenderCamAttached(IDSGraphManager* DM)
 {
 	if (cam_active == eacFirstEye && ::Render->active_phase() == 0)
@@ -2220,7 +2310,7 @@ void CActor::renderable_Render(IDSGraphManager* DM)
                     renderFrame = Device.dwFrame;
                     needAdjust = true;
                 }
-                
+
                 if (canRenderLegs(this, m_holder))
                 {
                     Fvector diff(XFORMShadow.c);
@@ -2278,7 +2368,7 @@ void CActor::renderable_Render(IDSGraphManager* DM)
             {
                 inherited::renderable_Render(DM);
                 CInventoryOwner::renderable_Render(DM);
-            }			
+            }
 		}
 	}
 
@@ -2766,37 +2856,6 @@ void CActor::AnimTorsoPlayCallBack(CBlend* B)
 	actor->m_bAnimTorsoPlayed = FALSE;
 }
 
-
-/*
-void CActor::UpdateMotionIcon(u32 mstate_rl)
-{
-CUIMotionIcon*	motion_icon=CurrentGameUI()->UIMainIngameWnd->MotionIcon();
-if(mstate_rl&mcClimb)
-{
-motion_icon->ShowState(CUIMotionIcon::stClimb);
-}
-else
-{
-if(mstate_rl&mcCrouch)
-{
-if (!isActorAccelerated(mstate_rl, IsZoomAimingMode()))
-motion_icon->ShowState(CUIMotionIcon::stCreep);
-else
-motion_icon->ShowState(CUIMotionIcon::stCrouch);
-}
-else
-if(mstate_rl&mcSprint)
-motion_icon->ShowState(CUIMotionIcon::stSprint);
-else
-if(mstate_rl&mcAnyMove && isActorAccelerated(mstate_rl, IsZoomAimingMode()))
-motion_icon->ShowState(CUIMotionIcon::stRun);
-else
-motion_icon->ShowState(CUIMotionIcon::stNormal);
-}
-}
-*/
-
-
 CPHDestroyable* CActor::ph_destroyable()
 {
 	return smart_cast<CPHDestroyable*>(character_physics_support());
@@ -3105,9 +3164,3 @@ void CActor::removeFPCam()
 	}
 }
 
-float GetActorLuminosity();
-float CActor::GetUILuminosity()
-{
-
-	return GetActorLuminosity();
-}
