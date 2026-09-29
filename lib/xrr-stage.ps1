@@ -1,5 +1,6 @@
 <#
-    Assembling a deployable tree: bin\ + gamedata\ + db\mods\.
+    Assembling a deployable tree: bin\ + gamedata\ + db\mods\, or with a loose
+    companion the split Anomaly\bin + Anomaly\gamedata + gamedata\ + db\mods\.
 
     One function, no notion of who is asking. A dev zip is stage-then-zip; a
     release bundle is stage; a deploy is stage-then-copy-into-an-install. The
@@ -16,6 +17,10 @@ function New-XrrStage {
         @($xrr.XrrGamedata, $mcm) for one with it. That ordering is the whole of
         the Slim/Full difference on the loose side.
 
+        With -CompanionDir the modded-exes companion ships loose and the tree
+        splits: Anomaly\ (bin\ + the companion's gamedata\) merges into the game
+        folder, while gamedata\ and db\ install like any other mod.
+
         Everything missing is an error rather than a warning. A deployable that is
         silently short an exe or a db0 is the failure that looks valid and answers
         a different question.
@@ -25,14 +30,17 @@ function New-XrrStage {
         [Parameter(Mandatory = $true)][string]   $Dest,
         [Parameter(Mandatory = $true)][string[]] $Configs,
         [Parameter(Mandatory = $true)][string[]] $GamedataDirs,
-        [string[]] $Db0Paths = @()
+        [string[]] $Db0Paths = @(),
+        [string]   $CompanionDir = ''
     )
 
     if (Test-Path $Dest) { Remove-Item $Dest -Recurse -Force }
-    $bin  = Join-Path $Dest 'bin'
+    $game = if ($CompanionDir) { Join-Path $Dest 'Anomaly' } else { $Dest }
+    $bin  = Join-Path $game 'bin'
     $gd   = Join-Path $Dest 'gamedata'
     $mods = Join-Path $Dest 'db\mods'
-    foreach ($d in @($bin, $gd, $mods)) { New-Item -Path $d -ItemType Directory -Force | Out-Null }
+    foreach ($d in @($bin, $gd)) { New-Item -Path $d -ItemType Directory -Force | Out-Null }
+    if ($Db0Paths.Count) { New-Item -Path $mods -ItemType Directory -Force | Out-Null }
 
     foreach ($cfg in $Configs) {
         if (-not $XrrExeMap.Contains($cfg)) {
@@ -47,6 +55,13 @@ function New-XrrStage {
         $src = Join-Path $Xrr.XrrBinDir $f
         if (-not (Test-Path -LiteralPath $src)) { throw "Networking runtime missing from $($Xrr.XrrBinDir): $f" }
         Copy-Item $src $bin -Force
+    }
+
+    if ($CompanionDir) {
+        if (-not (Test-Path -LiteralPath $CompanionDir)) { throw "Companion gamedata not found: $CompanionDir" }
+        $companion = Join-Path $game 'gamedata'
+        New-Item -Path $companion -ItemType Directory -Force | Out-Null
+        Copy-Item (Join-Path $CompanionDir '*') $companion -Recurse -Force
     }
 
     foreach ($dir in $GamedataDirs) {

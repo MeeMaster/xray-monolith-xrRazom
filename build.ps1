@@ -6,11 +6,18 @@
     Compile -> pack -> stage -> deploy. Each step lives in lib\, so this script
     is the sequence and the switches, nothing else.
 
-    The staged tree is the single deployable: installs receive exactly what a
-    release zip would contain, so a test run and a shipped bundle cannot drift.
+    The staged tree is the single deployable - installs receive exactly what
+    -Zip contains:
+      Anomaly\bin\       exes + networking runtime
+      Anomaly\gamedata\  the modded-exes companion (repo-root gamedata\), loose
+      gamedata\          xrRazom's gamedata (+ MCM)
+      db\mods\           -Mod archives, only when any are requested
+    Anomaly\ merges into the game folder; gamedata\ and db\ install like any mod.
+    A deploy lays both gamedata halves into the install's gamedata\, companion
+    first, and removes the companion archive older builds packed.
 
-    Packed db0 archives are cached in $Db0Cache and reused until their sources
-    change, so a build that touches no gamedata skips xrCompress entirely.
+    Only -Mod archives are packed. They are cached in $Db0Cache and reused until
+    their sources change.
 
 .PARAMETER Config
     Solution configuration to build. Default: DX11-AVX.
@@ -23,7 +30,8 @@
 
 .PARAMETER Compile
     Compile and stop: no packing, staging, deploying or zipping. This is what
-    release.ps1 runs in each worktree, since it stages the bundles itself.
+    release.ps1 runs in each worktree, since it stages the bundles itself (still
+    with the companion packed as a db0).
 
 .PARAMETER SkipBuild
     Skip MSBuild and use whatever is already in _build\_game\bin_dbg.
@@ -44,8 +52,8 @@
     if something needed was never packed.
 
 .PARAMETER Force
-    Drop xrGame/xrRazom object files before compiling, and repack every archive
-    regardless of the cache.
+    Drop xrGame/xrRazom object files before compiling, and repack every -Mod
+    archive regardless of the cache.
 
 .PARAMETER To
     Deploy targets by name, from $XrrDeployTargets in build.local.ps1. Omit to
@@ -62,7 +70,8 @@
     Write the staged tree to this path instead of deploying. Implies -NoDeploy.
 
 .PARAMETER Zip
-    Also zip the staged tree to xrRazom-<Config>-<ZipLabel>.zip beside the repo.
+    Also zip the staged tree (layout above) to xrRazom-<Config>-<ZipLabel>.zip
+    beside the repo.
 
 .PARAMETER ZipLabel
     Label for the zip name. Defaults to the short HEAD hash.
@@ -132,18 +141,17 @@ if ($Compile) { Write-Host "`nCompiled." -ForegroundColor Green; return }
 
 Write-Host "`nArchives ..." -ForegroundColor Cyan
 $db0 = @()
-if ($SkipPack) {
+if (-not $Mod.Count) {
+    Write-Host '  none requested' -ForegroundColor DarkGray
+} elseif ($SkipPack) {
     # Named archives must still exist, or the stage would ship silently short.
-    $wanted = @($XrrEngineDbName) + @($Mod | ForEach-Object { (Get-XrrMod -Key $_ -Xrr $xrr).Db })
-    foreach ($name in $wanted) {
+    foreach ($name in @($Mod | ForEach-Object { (Get-XrrMod -Key $_ -Xrr $xrr).Db })) {
         $p = Join-Path $xrr.Db0Cache $name
         if (-not (Test-Path -LiteralPath $p)) { throw "-SkipPack, but $name was never packed: $p" }
         $db0 += $p
     }
     Write-Host "  reusing $($db0.Count) cached archive(s) (-SkipPack)" -ForegroundColor DarkYellow
 } else {
-    $db0 += Get-XrrDb0 -Xrr $xrr -Source $xrr.EngineGamedata -Name $XrrEngineDbName `
-                       -Label 'engine gamedata' -Ltx 'build_patch.ltx' -Force:$Force
     foreach ($k in $Mod) {
         $m = Get-XrrMod -Key $k -Xrr $xrr
         $db0 += Get-XrrDb0 -Xrr $xrr -Source $m.Gamedata -Name $m.Db -Label $m.Key -Force:$Force
@@ -161,7 +169,8 @@ if ($MCM) {
 
 $stagePath = if ($Stage) { $Stage } else { Join-Path $xrr.Root '_build\_stage' }
 Write-Host "`nStaging -> $stagePath" -ForegroundColor Cyan
-$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0
+$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0 `
+                     -CompanionDir $xrr.EngineGamedata
 Write-Host "  $(@(Get-ChildItem $stagePath -Recurse -File).Count) files" -ForegroundColor Gray
 
 # ── Deploy ───────────────────────────────────────────────────────────────────

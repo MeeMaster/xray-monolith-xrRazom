@@ -232,12 +232,12 @@ xrRazom's own configs, UI strings and the peer-proxy OMF animations live under `
 
 An unpacked copy of the vanilla configs + scripts exists locally for reference — the path is in the `unpacked-anomaly-configs` memory (**base game only**, none of the overlays below).
 
-**Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). `build.ps1` packs it into `db/mods/00_modded_exes_gamedata.db0` in the installs. Don't forget it exists: it overrides base scripts at runtime.
+**Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). `build.ps1` deploys it **loose** into the install's `gamedata\` (no longer packed; `release.ps1` and `build_gamma.ps1` are unchanged). Don't forget it exists: it overrides base scripts at runtime.
 
 Runtime script override chain (highest wins):
 1. base `db/configs/*.db0` (≈ the unpacked reference above)
-2. `db/mods/*.db0` — `00_modded_exes` = **repo-root `gamedata/`**, `10_fdda` / `11_ua` / `12_xrmpe` = `3rd party mods\*\gamedata`
-3. loose install `gamedata\` = deployed `xrRazom/gamedata/` + MCM
+2. `db/mods/*.db0` — `10_fdda` / `11_ua` / `12_xrmpe` = `3rd party mods\*\gamedata`
+3. loose install `gamedata\` = **repo-root `gamedata/`**, then deployed `xrRazom/gamedata/` + MCM over it (no file paths overlap today)
 
 When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything. To unpack a `.db0`: `<install root>\tools\converter.exe -unpack -xdb -dir <out> <file.db0>` (any deploy target's root).
 

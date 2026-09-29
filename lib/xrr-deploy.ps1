@@ -82,6 +82,10 @@ function Copy-XrrStageToInstall {
         install and a shipped bundle cannot drift apart if neither is assembled
         separately.
 
+        Expects the split stage (Anomaly\bin, Anomaly\gamedata, gamedata\, db\).
+        Both gamedata halves land in the install's one gamedata\, the companion
+        first, so xrRazom's files win a name clash.
+
         Scripts are pruned rather than merged. Whatever the stage does not carry
         is removed from the install, so dropping a mod - or renaming a script -
         cannot leave a stale copy behind that the Lua VM keeps loading. Only
@@ -99,7 +103,7 @@ function Copy-XrrStageToInstall {
         if (-not (Test-Path $d)) { New-Item -Path $d -ItemType Directory -Force | Out-Null }
     }
 
-    $stageBin = Join-Path $Stage 'bin'
+    $stageBin = Join-Path $Stage 'Anomaly\bin'
     foreach ($f in Get-ChildItem -LiteralPath $stageBin -File) {
         # The runtime DLLs are the ones a running game holds open, so they get
         # their own opt-out; the exes are replaced whatever happens.
@@ -108,12 +112,11 @@ function Copy-XrrStageToInstall {
     }
     Write-Host "  [$label] bin updated" -ForegroundColor Gray
 
-    $stageGd = Join-Path $Stage 'gamedata'
-    Copy-Item (Join-Path $stageGd '*') $Target.Gamedata -Recurse -Force
-
-    $stageScripts = Join-Path $stageGd 'scripts'
     $keep = @{}
-    foreach ($f in Get-ChildItem (Join-Path $stageScripts '*.script') -ErrorAction SilentlyContinue) { $keep[$f.Name] = $true }
+    foreach ($stageGd in @((Join-Path $Stage 'Anomaly\gamedata'), (Join-Path $Stage 'gamedata'))) {
+        Copy-Item (Join-Path $stageGd '*') $Target.Gamedata -Recurse -Force
+        foreach ($f in Get-ChildItem (Join-Path $stageGd 'scripts\*.script') -ErrorAction SilentlyContinue) { $keep[$f.Name] = $true }
+    }
     $pruned = 0
     foreach ($f in Get-ChildItem (Join-Path $Target.Gamedata 'scripts\*.script') -ErrorAction SilentlyContinue) {
         if (-not $keep.ContainsKey($f.Name)) {
@@ -128,4 +131,12 @@ function Copy-XrrStageToInstall {
     $db0 = @(Get-ChildItem (Join-Path $stageMods '*.db0') -ErrorAction SilentlyContinue)
     foreach ($f in $db0) { Copy-Item $f.FullName (Join-Path $Target.Mods $f.Name) -Force }
     Write-Host "  [$label] db\mods updated ($($db0.Count) archives)" -ForegroundColor Gray
+
+    # The companion used to ship packed; a leftover archive would keep serving
+    # companion files the loose copy no longer carries.
+    $legacy = Join-Path $Target.Mods $XrrEngineDbName
+    if (Test-Path -LiteralPath $legacy) {
+        Remove-Item -LiteralPath $legacy -Force
+        Write-Host "    - removed $XrrEngineDbName (companion is loose now)" -ForegroundColor DarkYellow
+    }
 }
