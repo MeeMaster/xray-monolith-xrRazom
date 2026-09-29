@@ -77,19 +77,21 @@ One release per batch, with one forced pairing.
 
 ## 3. Mechanics per batch
 
-Each batch is merged and committed on a short-lived `upstream/<release>`
-branch; the user builds and tests that commit; `develop-mt` is then
-fast-forwarded to **exactly the tested commit**. `develop-mt` is frozen while a
-gate is open. If it moved anyway, `--ff-only` fails — stop and ask the user;
-never redo the merge on `develop-mt` and land an untested commit.
+All batches land on one branch, `upstream/modded-exes-2026.9.12`, cut from
+`develop-mt`: one merge commit per batch, in order, each built and tested by
+the user before the next batch starts. After the last batch `develop-mt` is
+fast-forwarded to **exactly the tested tip**. `develop-mt` is frozen while the
+branch is open. If it moved anyway, `--ff-only` fails — stop and ask the user;
+never redo the merges on `develop-mt` and land an untested commit.
 
 ```
 git fetch themrdemonized --tags
-git switch -c upstream/<release> develop-mt
+git switch upstream/modded-exes-2026.9.12
 git merge --no-ff <MT target> -m "merge(upstream): all-in-one-vs2022-wpo-mt <sha> = release <release>"
 # resolve (§4), check (§5), commit; user builds + tests
 git merge-base --is-ancestor <tag> HEAD && git merge-base --is-ancestor <MT target> HEAD
-git switch develop-mt && git merge --ff-only upstream/<release> && git branch -d upstream/<release>
+# after B7 only:
+git switch develop-mt && git merge --ff-only upstream/modded-exes-2026.9.12
 ```
 
 Both ancestry checks must pass: that is the literal meaning of "based on".
@@ -160,7 +162,7 @@ dropped, and the old one is leaked because a concurrent reader may still hold it
 6. User builds (`build.ps1`, then `build_gamma.ps1`) — never unprompted.
 7. In-game gate: solo (vanilla behaviour unchanged), host + 1 peer vanilla,
    host + 1 peer GAMMA. Smoke items per batch in §6.
-8. Write `NN_<release>.md` (§7) before the ff into `develop-mt`.
+8. Write `NN_<release>.md` (§7) before the next batch starts.
 
 ## 6. Per-batch attention list
 
