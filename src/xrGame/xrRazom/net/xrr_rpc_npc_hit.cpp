@@ -203,9 +203,7 @@ static void xrr_apply_monster_hit_fx(CActor* actor, float power, const Fvector& 
         AddEffector(actor, effBigMonsterHit, sect_name, power);
     }
 
-    float time_to_lock = power * 2.f;
-    clamp(time_to_lock, 0.f, 2.f);
-    actor->lock_accel_for(u32(time_to_lock * 1000.f));
+    actor->lock_accel_from_monster_hit(power);
 }
 
 // NPC_HIT_PEER: a hit on this peer's proxy, applied to the local actor. Power is

@@ -727,6 +727,14 @@ public:
 	bool input_external_handler_installed() const { return (m_input_external_handler != 0); }
 
 	IC void lock_accel_for(u32 time) { m_time_lock_accel = Device.dwTimeGlobal + time; }
+	// Up to 2 s by damage, scaled by this machine's DamageStaggerTimeFactor.
+	IC void lock_accel_from_monster_hit(float damage)
+	{
+		float time = damage * 2.f;
+		clamp(time, 0.f, 2.f);
+		time *= DamageStaggerTimeFactor;
+		lock_accel_for(u32(_max(time, 0.f) * 1000.f));
+	}
 
 private:
 	CActorInputHandler* m_input_external_handler;

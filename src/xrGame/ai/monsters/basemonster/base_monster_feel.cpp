@@ -74,8 +74,6 @@ void CBaseMonster::feel_sound_new(CObject* who, int eType, CSound_UserDataPtr us
 	}
 }
 
-#define MAX_LOCK_TIME 2.f
-
 void CBaseMonster::HitEntity(const CEntity* pEntity, float fDamage, float impulse, Fvector& dir,
                              ALife::EHitType hit_type, bool draw_hit_marks)
 {
@@ -134,11 +132,7 @@ void CBaseMonster::HitEntity(const CEntity* pEntity, float fDamage, float impuls
 
 			//SetAttackEffector			();
 
-			float time_to_lock = fDamage * MAX_LOCK_TIME;
-			clamp(time_to_lock, 0.f, MAX_LOCK_TIME);
-            // verdatim: damage stagger time factor
-            time_to_lock *= Actor()->DamageStaggerTimeFactor;
-			Actor()->lock_accel_for(int(time_to_lock * 1000));
+			Actor()->lock_accel_from_monster_hit(fDamage);
 
 			//////////////////////////////////////////////////////////////////////////
 			//
