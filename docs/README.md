@@ -24,7 +24,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [audits/deferred_state_timer_audit_2026-08-29.md](audits/deferred_state_timer_audit_2026-08-29.md) ⚠ | in-progress | Audit of wall-clock deadlines that drop wire state in deferred queues, with fixes for the worst ones |
-| [audits/upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | proposed | Verdict on which upstream modded-exes fixes to cherry-pick into our fork |
 | [designs/architecture/xrr_architecture_direction.md](designs/architecture/xrr_architecture_direction.md) | in-progress | ADR-001: lifecycle contract, NetManager shrink, test seam, message-slot table |
 | [designs/architecture/xrr_gns_lane_separation.md](designs/architecture/xrr_gns_lane_separation.md) | proposed | Split the single reliable FIFO into GNS lanes for QoS tiering, gated on a trigger condition |
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
@@ -38,6 +37,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [guides/modding_guide.md](guides/modding_guide.md) | in-progress | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [mt/60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
 | [mt/99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
+| [mt/upstream/00_plan.md](mt/upstream/00_plan.md) | proposed | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches |
 | [plans/xrr_loot_gesture.md](plans/xrr_loot_gesture.md) | proposed | Phased kneeling loot/skin gesture for the peer avatar using new OMF clips |
 
 ## designs/architecture/
@@ -153,7 +153,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [item_fact_authority_triage_2026-09-14.md](audits/item_fact_authority_triage_2026-09-14.md) | reference | Triage of a tester session where a looted item showed a placeholder icon: a death-strip race |
 | [modded_exes_gamedata_audit.md](audits/modded_exes_gamedata_audit.md) ⚠ | reference | Audit of the modded-exes gamedata bundle: hidden dependencies and unused tools |
 | [peer_local_minting_audit_2026-09-13.md](audits/peer_local_minting_audit_2026-09-13.md) | reference | Inventory of every place a peer creates an entity without a host-issued identity |
-| [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | proposed | Verdict on which upstream modded-exes fixes to cherry-pick into our fork |
+| [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
 | [vanilla_substitution_audit_2026-09-05.md](audits/vanilla_substitution_audit_2026-09-05.md) | reference | Audit of places xrRazom replaces a vanilla function with its own answer |
 | [xrr_actor_pstor_stage0_results.md](audits/xrr_actor_pstor_stage0_results.md) | reference | Stage 0 measurement results for actor pstor/m_data sizes and save_state cost |
 | [xrr_isstalker_avatar_sweep.md](audits/xrr_isstalker_avatar_sweep.md) | reference | Per-site audit of IsStalker calls that misclassify the peer avatar clsid |
@@ -226,6 +226,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [97_scheduler_cadence_rebaseline.md](mt/97_scheduler_cadence_rebaseline.md) | reference | Post-MT scheduler cadence model and re-baseline measurement plan |
 | [98_runtime_cvar_divergence.md](mt/98_runtime_cvar_divergence.md) | reference † | Classification of runtime cvars the HELLO fingerprint does not cover, for co-op |
 | [99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
+| [upstream/00_plan.md](mt/upstream/00_plan.md) | proposed | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches, one merge per release |
 | [luajit_blocker_solutions.md](mt/luajit_blocker_solutions.md) | reference | Study of options for the single-LuaJIT-state blocker to multicore AI, ranked by feasibility |
 
 ## perf/
