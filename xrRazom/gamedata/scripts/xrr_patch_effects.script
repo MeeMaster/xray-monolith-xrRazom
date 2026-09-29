@@ -215,7 +215,7 @@ end
 local function apply_level_hooks()
     local _add_cam = level.add_cam_effector
     level.add_cam_effector = function(...)
-        _add_cam(...)
+        local length = _add_cam(...)
         if XrrIsHosted() and not _in_wrap and relay_window() then
             local anm, id, looped, cb, fov = ...
             if cam_whitelisted(anm) and not _relayed_cam[id] then
@@ -223,6 +223,7 @@ local function apply_level_hooks()
                 send_fx(K_CAM, anm, id, looped, fov or 0)
             end
         end
+        return length
     end
 
     local _rem_cam = level.remove_cam_effector
