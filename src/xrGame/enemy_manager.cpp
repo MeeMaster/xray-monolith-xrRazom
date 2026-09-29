@@ -52,14 +52,14 @@ CEnemyManager::CEnemyManager(CCustomMonster* object)
 	m_smart_cover_enemy = 0;
 	m_visible_enemy_bias_actor = -1.f;
 	m_visible_enemy_bias_npc = -1.f;
+	m_hit_redirect_max = -1.f;
+	m_hit_redirect_falloff = 60.f;
 }
 
 void CEnemyManager::set_visible_enemy_bias(float actor_bias, float npc_bias)
 {
 	m_visible_enemy_bias_actor = actor_bias;
 	m_visible_enemy_bias_npc = npc_bias;
-	m_hit_redirect_max = -1.f;
-	m_hit_redirect_falloff = 60.f;
 }
 
 void CEnemyManager::set_hit_redirect(float max, float falloff)
@@ -141,7 +141,6 @@ float CEnemyManager::evaluate(const CEntityAlive* object) const
 	//	Msg						("[%6d] enemy manager %s evaluates %s",Device.dwTimeGlobal,*m_object->cName(),*object->cName());
 
 	const CActor* actor = smart_cast<const CActor*>(object);
-	bool is_player = actor || xrr_is_player_dummy(object->ID());
 	if (actor)
 		m_ready_to_save = false;
 
@@ -186,14 +185,10 @@ float CEnemyManager::evaluate(const CEntityAlive* object) const
 	if (m_object->memory().visual().visible_now(object))
 		penalty -= 1000.f;
 
-	// if object is actor/proxy and he/she sees us
+	// if object is actor and he/she sees us; a peer avatar is a CActor too
 	if (actor) {
 		if (actor->memory().visual().visible_now(m_object))
 			penalty -= (m_visible_enemy_bias_actor >= 0.f) ? m_visible_enemy_bias_actor : 900.f;
-	}
-	else if (is_player) {
-		if (m_object->memory().visual().visible_now(object))
-			penalty -= 900.f;
 	}
 	else {
 		const CCustomMonster	*monster = smart_cast<const CCustomMonster*>(object);
