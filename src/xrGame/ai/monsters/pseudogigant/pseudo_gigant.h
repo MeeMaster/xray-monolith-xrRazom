@@ -49,6 +49,8 @@ public:
 	// distance; xrRazom runs the same block on a peer's machine against this
 	// monster's mirror, with the value the host computed (ME_STOMP_HIT).
 	void stomp_player(CActor* pA, float hit_value);
+	// Jump, or fall when pseudogiant_dodge_stomp_while_falling is on; read per machine.
+	static bool actor_dodges_stomp(const CActor* pA);
 	// xrRazom: the impact sound plays for everyone, player or not, so it sits
 	// outside stomp_player; the peer plays it off its mirror.
 	ref_sound& xrr_threaten_hit_sound() { return m_sound_threaten_hit; }

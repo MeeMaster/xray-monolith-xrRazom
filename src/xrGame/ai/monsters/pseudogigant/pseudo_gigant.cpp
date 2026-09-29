@@ -25,6 +25,8 @@
 // demonized: Flag for damaging NPCs and other objects by the stomp attack
 BOOL pseudogiantCanDamageObjects = 1;
 
+// Verdatim: Flag for allowing falling state to count for dodging Earthquake ability 
+BOOL pseudogiantDodgeWhileFalling = 0;
 
 CPseudoGigant::CPseudoGigant()
 {
@@ -398,9 +400,16 @@ void CPseudoGigant::on_threaten_execute()
 	stomp_player(pA, hit_value);
 }
 
+bool CPseudoGigant::actor_dodges_stomp(const CActor* pA)
+{
+	const u32 state = pA->MovingState();
+	return (state & ACTOR_DEFS::mcJump) != 0
+		|| (pseudogiantDodgeWhileFalling && (state & ACTOR_DEFS::mcFall) != 0);
+}
+
 void CPseudoGigant::stomp_player(CActor* pA, float hit_value)
 {
-	if ((pA->MovingState() & ACTOR_DEFS::mcJump) != 0) return;
+	if (actor_dodges_stomp(pA)) return;
 
 	// запустить эффектор
 	Actor()->Cameras().AddCamEffector(xr_new<CMonsterEffectorHit>(m_threaten_effector.ce_time,

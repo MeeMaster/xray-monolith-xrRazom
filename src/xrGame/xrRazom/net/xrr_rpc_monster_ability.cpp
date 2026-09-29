@@ -462,7 +462,7 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         }
 
         // No mirror here, but the host applied nothing: land the bare hit.
-        if ((actor->MovingState() & ACTOR_DEFS::mcJump) != 0) break;
+        if (CPseudoGigant::actor_dodges_stomp(actor)) break;
         Fvector dir;      dir.set(0.f, 1.f, 0.f);
         Fvector bone_pos; bone_pos.set(0.f, 0.f, 0.f);
         SHit hit(hv, dir, actor,
