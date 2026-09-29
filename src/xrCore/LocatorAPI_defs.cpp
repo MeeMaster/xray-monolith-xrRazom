@@ -33,18 +33,42 @@ void FS_File::set(const xr_string& nm, long sz, time_t modif, unsigned attr)
 //////////////////////////////////////////////////////////////////////
 // FS_Path
 //////////////////////////////////////////////////////////////////////
+namespace
+{
+LPSTR xr_strdup_lwr(LPCSTR value)
+{
+	return value ? xr_strlwr(xr_strdup(value)) : 0;
+}
+
+void append_path_separator(LPSTR path, size_t path_size)
+{
+	if (path[0] && path[xr_strlen(path) - 1] != '\\')
+		xr_strcat(path, path_size, "\\");
+}
+}
+
 FS_Path::FS_Path(LPCSTR _Root, LPCSTR _Add, LPCSTR _DefExt, LPCSTR _FilterCaption, u32 flags)
 {
 	// VERIFY (_Root&&_Root[0]);
+	m_Path = 0;
+	m_Root = 0;
+	m_Add = 0;
+	m_DefExt = 0;
+	m_FilterCaption = 0;
+
+	LPCSTR root = _Root ? _Root : "";
+	LPCSTR add = _Add ? _Add : "";
+
 	string_path temp;
-	xr_strcpy(temp, sizeof(temp), _Root);
-	if (_Add) xr_strcat(temp, _Add);
-	if (temp[0] && temp[xr_strlen(temp) - 1] != '\\') xr_strcat(temp, "\\");
-	m_Path = xr_strlwr(xr_strdup(temp));
-	m_DefExt = _DefExt ? xr_strlwr(xr_strdup(_DefExt)) : 0;
-	m_FilterCaption = _FilterCaption ? xr_strlwr(xr_strdup(_FilterCaption)) : 0;
-	m_Add = _Add ? xr_strlwr(xr_strdup(_Add)) : 0;
-	m_Root = _Root ? xr_strlwr(xr_strdup(_Root)) : 0;
+	xr_strcpy(temp, sizeof(temp), root);
+	xr_strcat(temp, sizeof(temp), add);
+	append_path_separator(temp, sizeof(temp));
+
+	m_Path = xr_strdup_lwr(temp);
+	m_DefExt = xr_strdup_lwr(_DefExt);
+	m_FilterCaption = xr_strdup_lwr(_FilterCaption);
+	m_Add = xr_strdup_lwr(_Add);
+	m_Root = xr_strdup_lwr(_Root);
 	m_Flags.assign(flags);
 #ifdef _EDITOR
     // Editor(s)/User(s) wants pathes already created in "real" file system :)
@@ -63,40 +87,42 @@ FS_Path::~FS_Path()
 
 void FS_Path::_set(LPCSTR add)
 {
-	// xrRazom MT hardening (doc 102): $level$ is rebound here during level load while
-	// parallel texture/level tasks concurrently read m_Path via _update. xr_free NULLs
-	// the member before the new string is published, so a concurrent reader crashes in
-	// strconcat (host CTD 2026-07-07 15:25). Publish the new string first and
-	// intentionally leak the old one (~bytes per level change) - freeing it under a
-	// live reader would just turn the NULL deref into a use-after-free.
 	// m_Add
-	R_ASSERT(add);
-	LPSTR add_old = m_Add;
-	m_Add = xr_strlwr(xr_strdup(add));
-	(void)add_old;
+	LPCSTR new_add = add ? add : "";
+	LPSTR duplicated_add = xr_strdup_lwr(new_add);
 
 	// m_Path
 	string_path temp;
-	strconcat(sizeof(temp), temp, m_Root, m_Add);
-	if (temp[xr_strlen(temp) - 1] != '\\') xr_strcat(temp, "\\");
-	LPSTR path_old = m_Path;
-	m_Path = xr_strlwr(xr_strdup(temp));
-	(void)path_old;
+	strconcat(sizeof(temp), temp, m_Root ? m_Root : "", new_add);
+	append_path_separator(temp, sizeof(temp));
+	LPSTR duplicated_path = xr_strdup_lwr(temp);
+
+	// xrRazom: $level$ is rebound while level-load tasks read m_Path through _update.
+	// The new strings are published without freeing the old ones, which a concurrent
+	// reader may still hold - a few bytes leaked per level change.
+	m_Add = duplicated_add;
+	m_Path = duplicated_path;
 }
 
 void FS_Path::_set_root(LPCSTR root)
 {
+	LPCSTR new_root = root ? root : "";
+
 	string_path temp;
-	xr_strcpy(temp, root);
-	if (m_Root[0] && m_Root[xr_strlen(m_Root) - 1] != '\\') xr_strcat(temp, "\\");
-	xr_free(m_Root);
-	m_Root = xr_strlwr(xr_strdup(temp));
+	xr_strcpy(temp, sizeof(temp), new_root);
+	append_path_separator(temp, sizeof(temp));
+	LPSTR duplicated_root = xr_strdup_lwr(temp);
 
 	// m_Path
-	strconcat(sizeof(temp), temp, m_Root, m_Add ? m_Add : "");
-	if (*temp && temp[xr_strlen(temp) - 1] != '\\') xr_strcat(temp, "\\");
+	strconcat(sizeof(temp), temp, duplicated_root ? duplicated_root : "", m_Add ? m_Add : "");
+	append_path_separator(temp, sizeof(temp));
+	LPSTR duplicated_path = xr_strdup_lwr(temp);
+
+	xr_free(m_Root);
+	m_Root = duplicated_root;
+
 	xr_free(m_Path);
-	m_Path = xr_strlwr(xr_strdup(temp));
+	m_Path = duplicated_path;
 }
 
 LPCSTR FS_Path::_update(string_path& dest, LPCSTR src) const
