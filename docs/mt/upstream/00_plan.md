@@ -30,6 +30,10 @@ recorded in that batch's doc; what to do with them is the user's call.
   upstream commits are new to us). The fixes the 08-27 review called "already
   present via earlier routes" (`6acffef76`, `49ef19d25`, `25c89953c`) all predate
   the merge base, so none of them re-enters.
+- "No GAMMA mod uses X" in the batch docs means the local GAMMA install
+  (`D:\GAMMA`), which predates these releases. A current GAMMA may already
+  call the new callbacks and binds — rely on each doc's "fires on mirrors /
+  host-only" note, not on the absence of users.
 - Repo-root companion `gamedata/` has no local edits since the merge base —
   upstream's script/config changes flow in untouched. No active GAMMA MO2 mod
   shadows an upstream-changed companion file.
