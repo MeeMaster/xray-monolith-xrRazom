@@ -1,3 +1,6 @@
+> xrRazom note: this is upstream's README as of Modded Exes MT release 2026.9.12,
+> the release xrRazom's engine is based on.
+
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/themrdemonized/xray-monolith)
 
 # STALKER-Anomaly-modded-exes

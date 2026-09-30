@@ -1,5 +1,9 @@
 # Upstream Modded Exes MT — release-by-release merge plan
 
+**Implemented 2026-09-30:** B1–B7 merged on `upstream/modded-exes-2026.9.12`,
+`develop-mt` fast-forwarded to the tested tip `576a9cec3`. Defects still open:
+[`known_defects.md`](known_defects.md).
+
 Goal: bring `develop-mt` from upstream release **2026.6.28** to **2026.9.12** by
 merging, not cherry-picking, so "based on 2026.x.y" means every commit of that
 release is an ancestor of our tree. One batch = one merge commit, ascending,

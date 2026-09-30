@@ -5,8 +5,10 @@ xrRazom adds a Steam SDK / standalone GameNetworkingSockets transport, peer
 mirror entities, and the sync subsystems needed to keep two players' worlds in
 agreement during co-op play.
 
-The upstream xray-monolith engine README — vanilla Modded Exes documentation,
-patch list, full changelog — is preserved at [README-modded-exes.md](README-modded-exes.md).
+The engine is based on upstream Modded Exes MT release **2026.9.12**
+(`themrdemonized/xray-monolith`, branch `all-in-one-vs2022-wpo-mt`). Its README —
+vanilla Modded Exes documentation, patch list, full changelog — is preserved at
+[README-modded-exes.md](README-modded-exes.md).
 
 ## Repo layout
 
