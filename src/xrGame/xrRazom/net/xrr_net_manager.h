@@ -250,6 +250,8 @@ private:
     XrrCorpseBroadcast  m_corpse_broadcast;
 
     u32                 m_pending_actor_shots{ 0 };  // shells since the last flush
+    Fvector             m_actor_shot_pos{ 0, 0, 0 }; // the last shell's g_fireParams ray
+    Fvector             m_actor_shot_dir{ 0, 0, 1 };
 
     OnlineBulkAccumulator         m_online_bulk{ *this };
 
@@ -264,7 +266,12 @@ public:
 
     XrrAiBroadcast&         ai_broadcast()         { return m_ai_broadcast; }
 
-    void note_actor_shot() { ++m_pending_actor_shots; }
+    void note_actor_shot(const Fvector& fire_pos, const Fvector& fire_dir)
+    {
+        ++m_pending_actor_shots;
+        m_actor_shot_pos = fire_pos;
+        m_actor_shot_dir = fire_dir;
+    }
     void flush_actor_shots();
 private:
     void refresh_sched_peer_views();

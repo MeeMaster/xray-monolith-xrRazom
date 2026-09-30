@@ -1061,6 +1061,8 @@ static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
 {
     u64 sender_netid = rd.r_u64();
     u8  shells       = rd.r_u8();
+    const Fvector fire_pos = rd.r_vec3();
+    const Fvector fire_dir = rd.r_vec3();
     if (!rd.good()) return;
 
     auto* mgr = XrrNetManager::get();
@@ -1074,6 +1076,9 @@ static void handle_actor_shots(XrrReader& rd, HSteamNetConnection sender,
     if (!ea || !ea->g_Alive()) return;
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(dummy_obj);
     if (!io) return;
+
+    if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(dummy_obj))
+        avatar->set_shot_ray(fire_pos, fire_dir);
 
     fire_mirror_shells(mgr, io, shells);
 }

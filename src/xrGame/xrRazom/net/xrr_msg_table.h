@@ -86,7 +86,7 @@ XRR_MSG( TASK_ENEMY_SPOT,         0, "TASK_ENEMY_SP" )  // the assault "Unknown 
 XRR_MSG( PLAYER_STATE,            0, "PLAYER_ST"     )  // position/state delta stream
 XRR_MSG( PLAYER_EQUIPPED,         0, "PLAYER_EQ"     )  // armor/weapon change
 XRR_MSG( WPN_STATE_EDGE,          0, "WPN_EDGE"      )  // any↔any: one SwitchState edge of the local player's held item
-XRR_MSG( ACTOR_SHOTS,             0, "ACTOR_SHOTS"   )  // any↔any: exact shell count for the local actor, per tick
+XRR_MSG( ACTOR_SHOTS,             0, "ACTOR_SHOTS"   )  // any↔any: exact shell count for the local actor, per tick, + its fire ray
 XRR_MSG( PLAYER_DIED,             0, "PLAYER_DIE"    )  // the receiver calls Die() on the proxy
 XRR_MSG( WOUNDED_STATE,           0, "WOUNDED"       )  // ENTER/EXIT edges + directed RESCUE_REQUEST/RESULT
 XRR_MSG( PEER_ACTOR_HIT,          0, "PEER_ACT_H"    )  // peer → host (→ victim peer): PvP/FF

@@ -47,6 +47,14 @@ public:
     void apply_grenade_throw(pcstr section, u32 host_grenade_id,
                              const Fvector& origin, const Fvector& velocity);
 
+    // The sender's own g_fireParams ray, from ACTOR_SHOTS.
+    void set_shot_ray(const Fvector& fire_pos, const Fvector& fire_dir)
+    {
+        m_xrr_shot_pos = fire_pos;
+        m_xrr_shot_dir = fire_dir;
+        m_xrr_has_shot_ray = true;
+    }
+
     // Fallback swing only: no-ops when the WPN_STATE_EDGE relay already runs the throw.
     void drive_throw_pose(pcstr section);
 
@@ -121,6 +129,10 @@ private:
     XrrPhasedGesture m_phased;
 
     bool m_xrr_strapped{ false };
+
+    Fvector m_xrr_shot_pos{ 0, 0, 0 };
+    Fvector m_xrr_shot_dir{ 0, 0, 1 };
+    bool    m_xrr_has_shot_ray{ false };
 
     // |phys_lin_vel| of the last PLAYER_PHYS slice. Not the wire "vel" field:
     // that is NET_SavedAccel, ~10x the speed.

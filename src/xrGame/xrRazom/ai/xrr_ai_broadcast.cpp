@@ -525,7 +525,13 @@ void xrr_on_weapon_shot(CGameObject* parent)
     if (CActor* pA = smart_cast<CActor*>(parent))
     {
         if (pA == Actor())
-            mgr->note_actor_shot();
+        {
+            // Carries the HUD-pose and user-setting (g_aimpos/g_firepos) inputs
+            // no receiver can rebuild.
+            Fvector fire_pos, fire_dir;
+            pA->g_fireParams(nullptr, fire_pos, fire_dir);
+            mgr->note_actor_shot(fire_pos, fire_dir);
+        }
         return;
     }
 

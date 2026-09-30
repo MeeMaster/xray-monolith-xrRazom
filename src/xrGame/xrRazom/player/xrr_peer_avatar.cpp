@@ -127,6 +127,9 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     unaffected_r_torso.roll  = N.o_torso.roll;
     cam_Active()->yaw   = -N.o_torso.yaw;
     cam_Active()->pitch =  N.o_torso.pitch;
+    // cam_Active is the look-at camera (cam_Set); g_fireParams reads the eye camera.
+    cam_FirstEye()->yaw   = -N.o_torso.yaw;
+    cam_FirstEye()->pitch =  N.o_torso.pitch;
 
     process_packet(N);
 
@@ -593,20 +596,23 @@ void CXrrPeerAvatar::g_WeaponBones(int& L, int& R1, int& R2)
     inherited::g_WeaponBones(L, R1, R2);
 }
 
-void CXrrPeerAvatar::g_fireParams(const CHudItem* /*pHudItem*/, Fvector& P, Fvector& D)
+void CXrrPeerAvatar::g_fireParams(const CHudItem* pHudItem, Fvector& P, Fvector& D)
 {
-    // CActor's version reads the local player's HUD pick, which fires replayed shells
-    // along the observer's camera ray; use the weapon's fire bone, as CAI_Stalker does.
-    if (CWeapon* w = smart_cast<CWeapon*>(inventory().ActiveItem()))
+    // CActor's version reads the local player's HUD pick. Every avatar gun shot is an
+    // ACTOR_SHOTS replay, so it takes the ray that message carried.
+    const CWeapon* gun = smart_cast<const CWeapon*>(pHudItem);
+    if (m_xrr_has_shot_ray && gun && !smart_cast<const CWeaponKnife*>(gun))
     {
-        P = w->get_LastFP();
-        D = w->get_LastFD();
-        if (!fis_zero(D.square_magnitude()))
-            return;
+        P = m_xrr_shot_pos;
+        D = m_xrr_shot_dir;
+        return;
     }
-    // Replay raced a slot switch.
-    P = Position();
-    D = Direction();
+
+    // Knife swings ride WPN_STATE_EDGE, not ACTOR_SHOTS: CActor's pre-HUD-pick form,
+    // the sender's eye ray rebuilt by cam_Update from the synced camera angles.
+    const CCameraBase* eye = cam_FirstEye();
+    P = eye->Position();
+    D = eye->Direction();
 }
 
 // Strapped-weapon holster/draw gesture: animate, then sling, like vanilla

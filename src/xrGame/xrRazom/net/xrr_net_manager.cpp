@@ -1136,6 +1136,8 @@ void XrrNetManager::flush_actor_shots()
     XrrWriter w;
     w.w_u64(get_my_snetid());
     w.w_u8(shells);
+    w.w_vec3(m_actor_shot_pos);
+    w.w_vec3(m_actor_shot_dir);
     send_up_or_fanout(XrrMsgType::ACTOR_SHOTS, w.buf);
 }
 
