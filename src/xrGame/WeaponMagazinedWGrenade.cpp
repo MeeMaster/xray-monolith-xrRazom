@@ -12,8 +12,7 @@
 #include "../xrphysics/MathUtils.h"
 #include "player_hud.h"
 #include "../build_config_defines.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc — bone-based GL launch dir for proxies
-#include "CustomMonster.h"                    // eye_matrix accessor for mirror-NPC GL launch dir
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 #	include "phdebug.h"
@@ -412,7 +411,7 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 
 		const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
 
-		if (E && !firer_is_mirror)
+		if (E)
 		{
 			CInventoryOwner* io = smart_cast<CInventoryOwner*>(H_Parent());
 			if (NULL == io->inventory().ActiveItem())
@@ -423,31 +422,6 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 				Log("H_Parent", H_Parent()->cNameSect().c_str());
 			}
 			E->g_fireParams(this, p1, d);
-		}
-		else if (firer_is_mirror)
-		{
-			// Bypass g_fireParams: on mirrors, the script-animation branch
-			// returns weapon->get_LastFD() = 0. eye_matrix.k is also unusable —
-			// mirrors skip Exec_Visibility, so eye_pp_s0 never runs and
-			// eye_matrix stays at identity (.k = world +Z). Reproduce
-			// eye_pp_s0's HPB formula from NET_Last.o_torso, the same source
-			// it uses on live NPCs.
-			if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
-			{
-				Fmatrix aim;
-				aim.setHPB(-m->NET_Last.o_torso.yaw, -m->NET_Last.o_torso.pitch, 0);
-				d = aim.k;
-				if (fis_zero(d.square_magnitude()))
-					d = E->XFORM().k;
-			}
-			else
-			{
-				// Actor-class peer avatar: unlike script-animated stalker
-				// mirrors, its hand bones drive the weapon XFORM natively, so
-				// d (get_LastFD above) is the live barrel direction — keep it.
-				if (fis_zero(d.square_magnitude()))
-					d = E->XFORM().k;
-			}
 		}
 		if (IsGameTypeSingle())
 			p1.set(get_LastFP2());

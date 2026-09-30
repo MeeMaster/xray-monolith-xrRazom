@@ -6,8 +6,6 @@
 #include "level.h"
 #include "player_hud.h"
 #include "hudmanager.h"
-#include "CustomMonster.h"
-#include "xrRazom/core/xrr_engine_bridge.h"
 
 CWeaponRPG7::CWeaponRPG7()
 {
@@ -130,8 +128,7 @@ void CWeaponRPG7::switch2_Fire()
 		p = p1;
 		d = d1;
 		CEntity* E = smart_cast<CEntity*>(H_Parent());
-		const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
-		if (E && !firer_is_mirror)
+		if (E)
 		{
 			E->g_fireParams(this, p2, d2);
 			p = p2;
@@ -146,29 +143,6 @@ void CWeaponRPG7::switch2_Fire()
 				p = p1;
 				d.sub(p0, p1);
 				d.normalize_safe();
-			}
-		}
-		else if (firer_is_mirror)
-		{
-			// Same as the underbarrel fix in WeaponMagazinedWGrenade::LaunchGrenade:
-			// g_fireParams returns 0 on mirrors (script-anim branch), and eye_matrix
-			// is stale because mirrors skip Exec_Visibility. Reproduce eye_pp_s0's
-			// HPB formula from NET_Last.o_torso — same source live NPCs use.
-			if (CCustomMonster* m = smart_cast<CCustomMonster*>(E))
-			{
-				Fmatrix aim;
-				aim.setHPB(-m->NET_Last.o_torso.yaw, -m->NET_Last.o_torso.pitch, 0);
-				d = aim.k;
-				if (fis_zero(d.square_magnitude()))
-					d = E->XFORM().k;
-			}
-			else
-			{
-				// Actor-class peer avatar: unlike script-animated stalker
-				// mirrors, its hand bones drive the weapon XFORM natively, so
-				// d (get_LastFD above) is the live barrel direction — keep it.
-				if (fis_zero(d.square_magnitude()))
-					d = E->XFORM().k;
 			}
 		}
 

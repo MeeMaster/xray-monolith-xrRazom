@@ -1174,6 +1174,10 @@ void CAI_Stalker::UpdateCL()
 				// block above, so this is unconditional for every mirror.)
 				XFORM().translate_over(NET_Last.p_pos);
 
+				// The only eye_matrix writer, UpdatePositionAnimation, is skipped for
+				// mirrors; g_fireParams fires from eye_matrix.
+				eye_pp_s0();
+
 				if (character_physics_support() && character_physics_support()->movement()->CharacterExist())
 				{
 					// Feed real linear XZ velocity to the mirror's ODE body so
