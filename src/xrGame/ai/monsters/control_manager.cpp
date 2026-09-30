@@ -255,6 +255,21 @@ void CControl_Manager::capture(CControl_Com* com, ControlCom::EControlType type)
 	// 1. Check if can capture
 	CControl_Com* capturer = target->ced()->capturer();
 
+	// xrRazom: a host-driven control skips check_start_conditions on a mirror, so it can
+	// land on a com the mirror started itself (a transition sequence). End that com through
+	// its owner, as its own end event would, or it stays subscribed without the channel.
+	if (capturer && capturer != com && !is_base(capturer) && m_object->xrr_mirror_anim)
+	{
+		CControl_Com* owner = capturer->ced()->capturer();
+		if (owner && owner != capturer)
+		{
+			Msg("[xrRazom][monster-ctl] id=%u preempt com %d for %d on channel %d", m_object->ID(),
+			    (int)com_type(capturer), (int)com_type(com), (int)type);
+			release(owner, com_type(capturer));
+			capturer = target->ced()->capturer();
+		}
+	}
+
 #ifdef DEBUG
 		if ( capturer && !is_base(capturer) )
 		{
