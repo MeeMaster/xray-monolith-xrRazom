@@ -48,7 +48,7 @@ Hard rules:
 
 - **No internals.** No file names, function names, message-slot hex, class names, or commit hashes in the body. Translate every change into what a player sees or does. ("Peers were seeing generic trader prices — bread sold for 45 on the peer vs 157 on the host", not "trade cfg now rides TRADER_STOCK_RESP".)
 - **Symptom first, fix second.** Each item: what was broken as the tester would have experienced it → what's different now.
-- **Compact above all.** This is a Discord post that has to survive a scroll. One bold lead plus **one sentence**, two only when the second earns it. If a commit body has three interesting details, keep the one a tester would notice and drop the rest. Merge related commits into a single bullet rather than listing each.
+- **Compact above all.** This is a Discord post that has to survive a scroll. Every description is **one sentence**: a bold lead that states the symptom in a few words, then one sentence saying what is different now — never a second. The same cap holds for a mod-list clause, a `Known limitation` line and a `Before you test` action. If a commit body has three interesting details, keep the one a tester would notice and drop the rest. Merge related commits into a single bullet rather than listing each.
 - **No test scenarios.** Do not write step-by-step "do X, expect Y" instructions. The symptom description already tells a tester where to look.
 - **No log-collection boilerplate.** Testers know how to send logs; it does not go in every post.
 - **Deferred/known limitations** from commit bodies become a `> **Known limitation:**` blockquote line under the relevant item — testers must know what NOT to file as a bug.
@@ -75,12 +75,27 @@ The output is pasted straight into Discord. Use only what Discord renders:
 > **Known limitation:** …    ← under the entry it belongs to
 
 ## <Area> — e.g. Anomalies / Items & inventory / Quests & saving
-- **Bold one-line summary.** Symptom → fix, one sentence.
-> **Known limitation:** …
+- **Bold symptom, a few words.** What is different now, one sentence.
+> **Known limitation:** … one sentence.
 
 ## Misc / under the hood
 - One bullet per internal change a tester could notice (log contents, zip names,
   removed crash surface); silently drop pure refactors. Omit if empty.
+```
+
+The target length, from a real post:
+
+```
+## Mods now working
+1) **Artefact perks & skills:** Perk-Based Artefacts (Demonized), Skill System (Haruka) — a peer's own belt perks and melee skill now work, and the host's belt no longer fires on a peer's kills.
+> **Known limitation:** the host's own Dragon's Eye explosion is still invisible to peers.
+
+## Combat
+- **Mounted guns looked idle on peers.** The peer now sees the turret turn, flash and fire with the host's.
+- **Turrets aimed at a peer's feet.** They now aim at chest height, and the host log spam (347 errors in five seconds) is gone.
+
+## Stability
+- **Peer crash when a mutant jumped or psy-hit.** Fixed, not yet confirmed in-game.
 ```
 
 **Mod list shape:** numbered, one line per category, mods comma-separated with authors in parentheses, then a single shared clause covering what was broken for all of them. Categories come from the range (World fixtures / Hideout / Weapon parts / Audio & effects / Anomalies / Saving / Map…), ordered by how visible the breakage was. A mod that got its own dedicated fix can carry its own short clause; do not give each mod a paragraph.
