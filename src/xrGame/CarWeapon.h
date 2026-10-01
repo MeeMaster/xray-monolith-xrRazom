@@ -49,6 +49,7 @@ public:
 	float FireDirDiff();
 	IC bool IsActive() { return m_bActive; }
 	float _height() const { return m_weapon_h; };
+	const Fvector& DestEnemyDir() const { return m_destEnemyDir; }
 	const Fvector& ViewCameraPos();
 	const Fvector& ViewCameraDir();
 	const Fvector& ViewCameraNorm();

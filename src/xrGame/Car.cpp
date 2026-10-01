@@ -28,6 +28,7 @@
 #include "CharacterPhysicsSupport.h"
 #include "car_memory.h"
 #include "../xrphysics/IPHWorld.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 BONE_P_MAP CCar::bone_map = BONE_P_MAP();
 
 //extern CPHWorld*	ph_world;
@@ -237,7 +238,10 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
 	if (pUserData->section_exist("destroyed"))
 		CPHDestroyable::Load(pUserData, "destroyed");
 	if (pUserData->section_exist("mounted_weapon_definition"))
+	{
 		m_car_weapon = xr_new<CCarWeapon>(this);
+		xrr_on_car_weapon_spawn(ID()); // xrRazom
+	}
 
 	if (pUserData->section_exist("visual_memory_definition"))
 	{
@@ -336,6 +340,8 @@ void CCar::net_Destroy()
 #ifdef DEBUG
 	DBgClearPlots();
 #endif
+
+	if (m_car_weapon) xrr_on_car_weapon_destroy(ID()); // xrRazom
 
 #ifdef CAR_NEW
 	StopEngine();

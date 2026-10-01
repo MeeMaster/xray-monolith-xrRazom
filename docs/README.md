@@ -29,7 +29,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
-| [designs/features/xrr_mounted_gun_sync.md](designs/features/xrr_mounted_gun_sync.md) | proposed | Replay the host's scripted mounted gun on peers: one unreliable state message, visual-only peer bullets |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
@@ -68,7 +67,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
-| [xrr_mounted_gun_sync.md](designs/features/xrr_mounted_gun_sync.md) | proposed | Replay the host's scripted mounted gun on peers: one unreliable state message, visual-only peer bullets |
+| [xrr_mounted_gun_sync.md](designs/features/xrr_mounted_gun_sync.md) | implemented † | Replay the host's scripted mounted gun on peers: one unreliable state message, visual-only peer bullets |
 | [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
 | [xrr_news_broadcast_policy.md](designs/features/xrr_news_broadcast_policy.md) | implemented | Host PDA news stays local by default; share by declared origin with a stack-walk classifier |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |

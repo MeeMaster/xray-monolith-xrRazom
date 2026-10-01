@@ -1,7 +1,10 @@
 # Mounted gun sync — replaying the host's car weapon on a peer
 
-Status: **plan, rev 3 — nothing implemented.** 2026-10-01. Rev 3 takes the reviewer's
-unconditional stream and drops everything that existed only for scripted BTRs.
+Status: **rev 3 implemented 2026-10-01, verified in-game on a GAMMA pair 2026-10-02
+(Cordon): G1, G5 and the level-change half of G6 pass; G2 looks right by eye but was not
+measured; G3, G4, G7, G8 and the session-end half of G6 not run.** Rev 3 takes
+the reviewer's unconditional stream and drops everything that existed only for scripted
+BTRs.
 Origin: defect X13 in `docs/mt/upstream/known_defects.md`.
 
 Observed in-game: the host's gun at `esc_smart_terrain_3_16_minigun` fires at a peer's
@@ -91,7 +94,9 @@ two per level. Accepted for the single listing criterion.
   `xrr_msg_queue_wait_ms() > 1000`: non-join messages queue through a level load and drain
   on the first live frame, and a seconds-old "firing" must not start a phantom burst. Per
   entry: `net_Find` → `CCar`; skip a missing car and one the local actor is manning
-  (§4.2); else `Action(eWpnActivate, 1)`, `SetParam(eWpnDesiredDir, {heading, pitch})`,
+  (§4.2) — a manned car that the replay had firing gets one `Action(eWpnFire, 0)` and
+  loses its `s_firing` stamp, so the trigger is the player's from then on; else
+  `Action(eWpnActivate, 1)`, `SetParam(eWpnDesiredDir, {heading, pitch})`,
   `Action(eWpnFire, firing)`. A firing entry is stamped into `s_firing[id] = now`; a
   non-firing one erases it.
 - `xrr_mounted_gun_peer_tick()` — for each `s_firing` entry older than 1000 ms:
@@ -114,9 +119,11 @@ calls `StopFlameParticles`.
 | `Car.h` / `CarInput.cpp` | `bool xrr_weapon_state(bool& firing, float& h, float& p) const` — false when there is no active weapon. `m_car_weapon` is private in `CCar`, so the read lives on `CCar`. |
 | `CarWeapon.cpp` `OnShot` | `send_hit` is false on a peer session unless the local actor mans the car. `SendHitAllowed` returns true on a peer for a car, so without this the peer is hit twice and its bullets hit mirrors. Gated here rather than inside `SendHitAllowed` because the holder is in scope and the rule is car-specific. |
 
-"The local actor mans the car" is `OwnerActor() && OwnerActor() == Level().CurrentEntity()`
-in both places (the `OnShot` gate and the handler's skip), not `Engaged()`: that is true
-for any owner, and vehicle sync will seat avatars, which are actors too.
+"The local actor mans the car" is the bridge function `xrr_local_actor_mans(holder)` in
+both places (the `OnShot` gate and the handler's skip): the local actor's
+`CActor::Holder()` is that holder. `CHolderCustom::OwnerActor()` is protected, so
+`CCarWeapon` cannot ask the holder directly. Not `Engaged()`: that is true for any owner,
+and vehicle sync will seat avatars, which are actors too.
 
 A visual-only bullet still leaves its decal and tracer, and each replayed shot still
 raises `_G.CCar__OnWeaponFired` on the peer. Nothing in the repo or the GAMMA mod set

@@ -10,6 +10,7 @@
 #include "game_object_space.h"
 #include "holder_custom.h"
 #include "script_game_object.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CCarWeapon::BoneCallbackX(CBoneInstance* B)
 {
@@ -238,7 +239,9 @@ void CCarWeapon::FireEnd()
 void CCarWeapon::OnShot()
 {
 	CHolderCustom* holder = smart_cast<CHolderCustom*>(m_object);
-	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, holder->Engaged() ? 0 : m_object->ID(), m_object->ID(), SendHitAllowed(m_object), ::Random.randI(0, 30));
+	// xrRazom: a peer replays the host's shots; their damage arrives from the host.
+	const bool send_hit = SendHitAllowed(m_object) && !(xrr_is_peer_session() && !xrr_local_actor_mans(holder));
+	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, holder->Engaged() ? 0 : m_object->ID(), m_object->ID(), send_hit, ::Random.randI(0, 30));
 
 	StartShotParticles();
 

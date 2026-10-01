@@ -371,6 +371,14 @@ bool CCar::HasWeapon()
 	return (m_car_weapon != NULL);
 }
 
+bool CCar::xrr_weapon_state(bool& firing, float& heading, float& pitch) const
+{
+	if (!m_car_weapon || !m_car_weapon->IsActive()) return false;
+	firing = !!m_car_weapon->IsWorking();
+	m_car_weapon->DestEnemyDir().getHP(heading, pitch);
+	return true;
+}
+
 Fvector CCar::CurrentVel()
 {
 	Fvector lin_vel;

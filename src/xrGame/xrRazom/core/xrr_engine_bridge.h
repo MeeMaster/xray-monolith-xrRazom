@@ -349,6 +349,13 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
 void xrr_on_heli_explode(CHelicopter* heli);
 
+// Mounted gun sync: every online car that has a weapon, in every role.
+void xrr_on_car_weapon_spawn(u16 id);
+void xrr_on_car_weapon_destroy(u16 id);
+
+class CHolderCustom;
+bool xrr_local_actor_mans(CHolderCustom* holder);
+
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
 

@@ -22,6 +22,7 @@
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
+#include "../sync/xrr_mounted_gun_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_zone_state_sync.h"
@@ -150,6 +151,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
+    xrr_mounted_gun_sync_reset();
     xrr_tags_clear();
 }
 

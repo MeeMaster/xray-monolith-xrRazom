@@ -648,6 +648,8 @@ public:
 	virtual void SetParam(int id, Fvector2 val);
 	virtual void SetParam(int id, Fvector val);
 	bool HasWeapon();
+	// xrRazom
+	bool xrr_weapon_state(bool& firing, float& heading, float& pitch) const;
 	bool WpnCanHit();
 	float FireDirDiff();
 	bool isObjectVisible(CScriptGameObject* O);

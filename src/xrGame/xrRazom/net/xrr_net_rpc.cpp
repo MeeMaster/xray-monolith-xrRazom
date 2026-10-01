@@ -15,6 +15,7 @@
 #include "../sync/xrr_corpse_sync.h"
 #include "../sync/xrr_npc_use.h"
 #include "../sync/xrr_heli_sync.h"
+#include "../sync/xrr_mounted_gun_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_disguise_sync.h"
@@ -806,6 +807,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
     case XrrMsgType::HELI_SPAWN:                  xrr_handle_heli_spawn(rd); break;
     case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
+    case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd); break;
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
     case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;

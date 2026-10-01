@@ -32,6 +32,7 @@
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
+#include "../sync/xrr_mounted_gun_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
@@ -813,6 +814,7 @@ void XrrNetManager::run_host_broadcasts(bool game_live)
     m_corpse_broadcast.on_host_tick(Device.dwTimeDelta, this);
     xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
     xrr_heli_host_tick(Device.dwTimeDelta, this);
+    xrr_mounted_gun_host_tick(Device.dwTimeDelta, this);
     xrr_probe_zone_end(XPZ_BROADCAST);
 }
 
@@ -838,6 +840,7 @@ void XrrNetManager::run_peer_physics(bool game_live)
     PROF_EVENT("xrr::peer_physics");
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
     m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
+    xrr_mounted_gun_peer_tick();
     xrr_probe_zone_end(XPZ_PLAYER_SYNC);
 }
 
@@ -1476,6 +1479,7 @@ void XrrNetManager::reset_session_modules()
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
+    xrr_mounted_gun_sync_reset();
     XrrPdaSync::on_session_end();
     XrrSquadSync::clear();
     xrr_nameplates_reset();
