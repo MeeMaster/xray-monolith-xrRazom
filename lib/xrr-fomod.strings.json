@@ -1,0 +1,79 @@
+{
+  "engine": {
+    "step":  { "en": "Engine files", "uk": "Файли рушія" },
+    "group": { "en": "Copy both from the archive's Anomaly folder, then tick them", "uk": "Скопіюйте обидві з папки Anomaly в архіві й позначте" },
+    "text": {
+      "en": "Copy bin and gamedata from the archive's Anomaly folder into your game folder.",
+      "uk": "Скопіюйте bin і gamedata з папки Anomaly в архіві у папку гри."
+    },
+    "bin":      { "en": "I've copied the bin folder", "uk": "Я скопіював папку bin" },
+    "gamedata": { "en": "I've copied the gamedata folder", "uk": "Я скопіював папку gamedata" }
+  },
+  "missing": {
+    "step":  { "en": "Engine files not copied", "uk": "Файли рушія не скопійовано" },
+    "group": { "en": "xrRazom will not work without them", "uk": "Без них xrRazom не працюватиме" },
+    "item": {
+      "name": { "en": "Go back and copy them first", "uk": "Спершу поверніться та скопіюйте їх" },
+      "text": {
+        "en": "Press Back, copy both folders and tick both checkboxes.",
+        "uk": "Натисніть Back, скопіюйте обидві папки й активуйте обидва прапорці."
+      }
+    }
+  },
+  "install": {
+    "step":  { "en": "Your install", "uk": "Ваша збірка" },
+    "group": { "en": "What is this MO2 managing?", "uk": "Чим керує цей MO2?" },
+    "anomaly": {
+      "name": { "en": "Anomaly", "uk": "" },
+      "text": {
+        "en": "Anomaly with your own mods.",
+        "uk": "Anomaly з вашими модами."
+      }
+    },
+    "gamma": {
+      "name": { "en": "G.A.M.M.A.", "uk": "" },
+      "text": {
+        "en": "Add-ons are switched off for GAMMA.",
+        "uk": "Для GAMMA доповнення вимкнені."
+      }
+    }
+  },
+  "addons": {
+    "step":  { "en": "Add-ons", "uk": "Доповнення" },
+    "group": { "en": "Optional, bundled for convenience", "uk": "Необов'язкові, додані для зручності" },
+    "options": {
+      "MCM": {
+        "name": { "en": "Mod Configuration Menu (MCM)", "uk": "" },
+        "text": {
+          "en": "Untick if you already have MCM.",
+          "uk": "Зніміть позначку, якщо MCM у вас уже є."
+        }
+      },
+      "FDDA": {
+        "name": { "en": "Food, Drug and Drinks Animations (FDDA)", "uk": "" },
+        "text": {
+          "en": "Animations for eating, drinking and medicine.",
+          "uk": "Анімації їжі, напоїв і ліків."
+        }
+      },
+      "UA localization": {
+        "name": { "en": "Ukrainian translation and voices", "uk": "Український переклад та голоси" },
+        "text": {
+          "en": "Ukrainian text and voices.",
+          "uk": "Український текст і голоси."
+        }
+      }
+    }
+  },
+  "finish": {
+    "step":  { "en": "Last step", "uk": "Останній крок" },
+    "group": { "en": "After this installer closes", "uk": "Коли інсталятор закриється" },
+    "item": {
+      "name": { "en": "Enable xrRazom Co-op and move it to the bottom", "uk": "Увімкніть xrRazom Co-op і перетягніть у самий низ" },
+      "text": {
+        "en": "Tick xrRazom Co-op in MO2's left-hand list and drag it to the very bottom.",
+        "uk": "Увімкніть xrRazom Co-op у лівому списку MO2 й перетягніть у самий низ."
+      }
+    }
+  }
+}

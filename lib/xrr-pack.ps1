@@ -54,17 +54,12 @@ function Get-XrrDb0 {
     <#
         Return the path to a packed db0, running xrCompress only if the sources
         changed since the cached one was made.
-
-        Ltx picks the compressor profile: build_patch.ltx for the engine gamedata,
-        build_mod.ltx for third-party mods (it keeps every asset type, including
-        the .tga that build_patch drops).
     #>
     param(
         [Parameter(Mandatory = $true)][object] $Xrr,
         [Parameter(Mandatory = $true)][string] $Source,
         [Parameter(Mandatory = $true)][string] $Name,
         [string] $Label = '',
-        [ValidateSet('build_mod.ltx', 'build_patch.ltx')][string] $Ltx = 'build_mod.ltx',
         [switch] $Force
     )
 
@@ -104,7 +99,8 @@ function Get-XrrDb0 {
             # Out-Host, not bare: inside a function a native command's stdout joins
             # the return value, so the caller would get the compressor's chatter
             # concatenated with the path.
-            & .\xrCompress.exe gamedata -ltx $Ltx -pack -strong -1024 -db | Out-Host
+            # build_mod.ltx keeps every asset type, .tga included.
+            & .\xrCompress.exe gamedata -ltx build_mod.ltx -pack -strong -1024 -db | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "xrCompress failed for $Label (exit $LASTEXITCODE)" }
         } finally { Pop-Location }
 
@@ -134,10 +130,10 @@ function Get-XrrDb0 {
 
 function Get-XrrReleaseDb0 {
     <#
-        Every archive a release bundle can draw on: the engine gamedata plus each
-        third-party mod, packed or reused as needed. Returns rows carrying the
-        mod's Bundle tier, so the caller filters by tier instead of restating
-        which mod belongs where.
+        Every archive a release bundle can draw on: each bundled third-party
+        mod, packed or reused as needed. Returns rows carrying the mod's Bundle
+        tier, so the caller filters by tier instead of restating which mod
+        belongs where.
     #>
     param(
         [Parameter(Mandatory = $true)][object] $Xrr,
@@ -145,23 +141,19 @@ function Get-XrrReleaseDb0 {
         [switch] $Force
     )
 
-    $out = @([pscustomobject]@{
-        Key    = 'engine'
-        Bundle = 'Slim'
-        Db     = $XrrEngineDbName
-        Path   = (Get-XrrDb0 -Xrr $Xrr -Source $Xrr.EngineGamedata -Name $XrrEngineDbName `
-                             -Label 'engine gamedata' -Ltx 'build_patch.ltx' -Force:$Force)
-    })
+    $out = @()
 
     # Only what the requested tier ships: packing a Full-only mod for a Slim-only
     # release is the same waste this cache exists to remove.
     foreach ($row in ($XrrMods | Where-Object { ($Tier -eq 'Full' -and $_.Bundle -ne 'None') -or $_.Bundle -eq 'Slim' })) {
         $mod = Get-XrrMod -Key $row.Key -Xrr $Xrr
         $out += [pscustomobject]@{
-            Key    = $mod.Key
-            Bundle = $mod.Bundle
-            Db     = $mod.Db
-            Path   = (Get-XrrDb0 -Xrr $Xrr -Source $mod.Gamedata -Name $mod.Db -Label $mod.Key -Force:$Force)
+            Key      = $mod.Key
+            Bundle   = $mod.Bundle
+            Db       = $mod.Db
+            Dir      = $mod.Dir
+            NoGamma  = $mod.NoGamma
+            Path     = (Get-XrrDb0 -Xrr $Xrr -Source $mod.Gamedata -Name $mod.Db -Label $mod.Key -Force:$Force)
         }
     }
     return $out

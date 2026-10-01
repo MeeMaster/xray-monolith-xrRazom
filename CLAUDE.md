@@ -32,7 +32,7 @@ When a sync does markedly **more** than vanilla does for the same visible effect
 
 Toolchain: MSVC v143, Win10 SDK 10.0.22621.0, `/std:c++17`.  
 Solution: `src/engine.sln`, project: `src/xrGame/xrRazom/xrRazom.vcxproj`.  
-The steps live in `lib/` (`xrr-common`, `-compile`, `-pack`, `-stage`, `-deploy`, `-gamma`); `build.ps1` / `build_gamma.ps1` / `release.ps1` are sequence and switches only.
+The steps live in `lib/` (`xrr-common`, `-compile`, `-pack`, `-stage`, `-deploy`, `-gamma`, `-fomod`); `build.ps1` / `build_gamma.ps1` / `release.ps1` are sequence and switches only.
 
 ⚠ **Install roots are per-machine and the repo guesses none.** They exist solely
 in **`build.local.ps1`** (repo root, gitignored, dot-sourced by
@@ -95,7 +95,7 @@ Reading them:
 
 ## GAMMA mod-issue triage
 
-All work — GAMMA co-op included — happens on `develop-mt`, the multi-threaded engine and the only maintained line; its upstream is `themrdemonized/all-in-one-vs2022-wpo-mt`. The single-threaded `develop` is frozen: no commits, no cherry-picks in either direction. GAMMA is a mod set, not an engine variant, so it gets no branch of its own. MT-origin failures (races, tick ordering, MT-only crashes) are ordinary work now, but they land in their own commits — never mixed with mod patches or gap fixes. `release.ps1` still packages both engines until its pre-release update.
+All work — GAMMA co-op included — happens on `develop-mt`, the multi-threaded engine and the only maintained line; its upstream is `themrdemonized/all-in-one-vs2022-wpo-mt`. The single-threaded `develop` is frozen: no commits, no cherry-picks in either direction. GAMMA is a mod set, not an engine variant, so it gets no branch of its own. MT-origin failures (races, tick ordering, MT-only crashes) are ordinary work now, but they land in their own commits — never mixed with mod patches or gap fixes. `release.ps1` cuts the release from this checkout alone — one engine, no ST build.
 
 GAMMA co-op runs against ~577 active mods; we have no full map of what can break where. **The end goal of GAMMA support is not support for individual mods — that is the inevitable by-product — but a flexible, robust mod-support architecture: adding support for the next mod should reuse what already exists, not add to it.** Every mod-related problem goes through explicit triage — never jump straight to a fix:
 
@@ -232,7 +232,7 @@ xrRazom's own configs, UI strings and the peer-proxy OMF animations live under `
 
 An unpacked copy of the vanilla configs + scripts exists locally for reference — the path is in the `unpacked-anomaly-configs` memory (**base game only**, none of the overlays below).
 
-**Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). `build.ps1` deploys it **loose** into the install's `gamedata\` (no longer packed; `release.ps1` and `build_gamma.ps1` are unchanged). Don't forget it exists: it overrides base scripts at runtime.
+**Repo-root `gamedata/`** is the engine's own companion gamedata — upstream "modded exes" script/config side (`axr_main` override, `callbacks_gameobject` engine→Lua callbacks, dxml, options UI). It ships **loose** everywhere, never packed: `build.ps1` deploys it into the install's `gamedata\`, and every zip (`build.ps1 -Zip`, `release.ps1`, `build_gamma.ps1 -Zip`) carries it as `Anomaly\gamedata\` beside `Anomaly\bin\`. Don't forget it exists: it overrides base scripts at runtime.
 
 Runtime script override chain (highest wins):
 1. base `db/configs/*.db0` (≈ the unpacked reference above)

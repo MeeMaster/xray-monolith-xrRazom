@@ -55,7 +55,7 @@
 # ── Bulk build inputs ────────────────────────────────────────────────────────
 # Default to the checkout. Both are gitignored and large (~1 GB together), so a
 # second worktree points them back at the main checkout rather than duplicating
-# them - release.ps1 generates exactly that when it creates the MT worktree.
+# them.
 
 # $ThirdPartyMods = 'D:\xray-monolith-xrRazom\3rd party mods'
 # $XrrBinDir      = 'D:\xray-monolith-xrRazom\xrRazom\bin'
@@ -63,13 +63,6 @@
 # Packed db0s are cached here and reused until their sources change. Shared by
 # every worktree; point several checkouts at one path to share the cache.
 # $Db0Cache = 'D:\xray-monolith-xrRazom\_build\_db'
-
-# ── Other checkouts ──────────────────────────────────────────────────────────
-# The multi-threaded worktree release.ps1 builds the MT exes from. Created on
-# demand if absent; defaults to a sibling of this checkout.
-
-# $MtRoot   = 'D:\xray-monolith-xrRazom-mt'
-# $MtBranch = 'develop-mt'
 
 # ── Toolchain ────────────────────────────────────────────────────────────────
 # Empty means auto-discover via vswhere, then the usual VS 2022 install paths.

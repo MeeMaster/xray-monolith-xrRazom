@@ -29,9 +29,7 @@
     renderer project - not eight.
 
 .PARAMETER Compile
-    Compile and stop: no packing, staging, deploying or zipping. This is what
-    release.ps1 runs in each worktree, since it stages the bundles itself (still
-    with the companion packed as a db0).
+    Compile and stop: no packing, staging, deploying or zipping.
 
 .PARAMETER SkipBuild
     Skip MSBuild and use whatever is already in _build\_game\bin_dbg.
@@ -169,8 +167,7 @@ if ($MCM) {
 
 $stagePath = if ($Stage) { $Stage } else { Join-Path $xrr.Root '_build\_stage' }
 Write-Host "`nStaging -> $stagePath" -ForegroundColor Cyan
-$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0 `
-                     -CompanionDir $xrr.EngineGamedata
+$null = New-XrrStage -Xrr $xrr -Dest $stagePath -Configs $configs -GamedataDirs $gamedataDirs -Db0Paths $db0
 Write-Host "  $(@(Get-ChildItem $stagePath -Recurse -File).Count) files" -ForegroundColor Gray
 
 # ── Deploy ───────────────────────────────────────────────────────────────────

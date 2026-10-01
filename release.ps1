@@ -1,37 +1,31 @@
 <#
 .SYNOPSIS
-    Assemble the public xrRazom release: Slim and/or Full-Bundle zips, for the
-    single-threaded engine, the multi-threaded one, or both together.
+    Assemble the public xrRazom release: the Slim and/or Full-Bundle zip.
 
 .DESCRIPTION
-    Orchestrator only. It prepares the MT worktree, gates the two checkouts
-    against each other, compiles them in parallel, packs the archives once, and
-    composes the results into zips. Compiling, packing and staging all live in
-    lib\ and are shared with build.ps1, so a bundle and a test install are built
-    from the same code.
-
-    Three lanes run at once: each worktree compiles as a child process logging to
-    <tree>\_build\_release_build.log, while this process packs the db0 archives.
-    Packing is cached, so it is usually instant and the compiles dominate.
+    Orchestrator only: gate the version, pack, compile, stage, zip. Every step
+    lives in lib\ and is shared with build.ps1, so a bundle and a test install
+    are built from the same code and carry the same tree:
+      Anomaly\bin\       exes + networking runtime
+      Anomaly\gamedata\  the modded-exes companion (repo-root gamedata\), loose
+      gamedata\          xrRazom's gamedata
+      db\mods\           the required third-party mods
+      options\<name>\    Full-Bundle only: one optional mod each
+      fomod\             the Mod Organizer 2 installer for the above
+    Anomaly\ merges into the game folder; gamedata\ and db\ install like any mod,
+    and so does whichever options\<name>\ the player wants.
 
     Bundle composition comes from the mod table in lib\xrr-common.ps1 - a mod's
     Bundle field decides which zips carry it. Both bundles are the same build:
     identical binaries and co-op gamedata, differing only in which optional mods
     ride along. xrMPE is tagged Slim because its animations are what players see
-    on each other; MCM, FDDA and the UA translation are conveniences and ship in
-    Full only.
+    on each other; MCM, FDDA and the UA translation are conveniences and ship as
+    options in Full only.
 
 .PARAMETER Version
-    Release version, matching XRR_MOD_VERSION in xrr_net_handshake.cpp. Every
-    worktree in play is checked against it, so a release cannot be cut from a tree
-    that was never version-bumped.
-
-.PARAMETER Variant
-    Which engine ships. Default: All.
-      All - ST exes in bin\, MT exes alongside in MT\bin\. Compiles both trees.
-      ST  - ST exes in bin\, no MT\ folder. The MT worktree is never touched.
-      MT  - MT exes in bin\, no MT\ folder; the ST engine is not compiled.
-    ST and MT are name-suffixed (xrRazom-1.3-Slim-MT.zip); All is not.
+    Release version, matching XRR_MOD_VERSION in xrr_net_handshake.cpp. The
+    checkout is checked against it, so a release cannot be cut from a tree that
+    was never version-bumped.
 
 .PARAMETER Bundle
     Which bundles to produce: All (default), Slim or Full.
@@ -42,33 +36,25 @@
     config lands in the file name.
 
 .PARAMETER SkipBuild
-    Do not compile; use whatever each worktree already has in _build\_game\bin_dbg.
+    Do not compile; use whatever is already in _build\_game\bin_dbg.
 
 .PARAMETER Force
     Repack every archive regardless of the cache.
 
 .PARAMETER OutDir
-    Where the zips land. Default: _build\_release_out\ in this worktree.
+    Where the zips land. Default: _build\_release_out\.
 
 .EXAMPLE
-    .\release.ps1 -Version 1.3
-    .\release.ps1 -Version 1.3 -Variant ST
-    .\release.ps1 -Version 1.3 -Variant MT -Bundle Full
-    .\release.ps1 -Version 1.3 -Config DX11-AVX      # fast end-to-end test
+    .\release.ps1 -Version 1.4
+    .\release.ps1 -Version 1.4 -Bundle Full
+    .\release.ps1 -Version 1.4 -Config DX11-AVX      # fast end-to-end test
 
 .NOTES
-    The MT worktree is created on demand at $MtRoot from $MtBranch, with
-    submodules initialised and a generated build.local.ps1 that inherits this
-    worktree's machine config and redirects the bulk inputs back here - none of
-    that comes with a worktree, and those directories are ~1 GB not worth a
-    second copy.
-
-    Nothing here fetches, pulls or merges. A release is cut from the commits the
-    worktrees are already on; the gates only refuse to ship an inconsistent pair.
+    Nothing here fetches, pulls or merges. A release is cut from the commit this
+    checkout is already on.
 #>
 param(
     [Parameter(Mandatory = $true)][string] $Version,
-    [ValidateSet('All', 'ST', 'MT')][string]   $Variant = 'All',
     [ValidateSet('All', 'Slim', 'Full')][string] $Bundle = 'All',
     [string] $Config = '',
     [switch] $SkipBuild,
@@ -80,206 +66,85 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\lib\xrr-common.ps1"
+. "$PSScriptRoot\lib\xrr-compile.ps1"
 . "$PSScriptRoot\lib\xrr-pack.ps1"
 . "$PSScriptRoot\lib\xrr-stage.ps1"
+. "$PSScriptRoot\lib\xrr-fomod.ps1"
 
 $xrr = Initialize-XrrBuild -Root $PSScriptRoot
 if (-not $OutDir) { $OutDir = Join-Path $xrr.Root '_build\_release_out' }
 
-$HandshakeCpp = 'src\xrGame\xrRazom\net\xrr_net_handshake.cpp'
-$UseSt = $Variant -ne 'MT'
-$UseMt = $Variant -ne 'ST'
 # @() around the whole if: its output goes through the pipeline, which unrolls a
 # single-element array back to a scalar - and a scalar has no .Count.
 $configs = @(if ($Config) { @($Config) } else { $XrrAllConfigs })
 
-# ── Worktree + identity ──────────────────────────────────────────────────────
+# ── Identity ─────────────────────────────────────────────────────────────────
 
-function Initialize-MtWorktree {
-    <#
-        Created on demand, never updated: what ships is whatever $MtBranch already
-        points at, checked by the gates below. A fetch or merge here would change
-        the release under itself.
-    #>
-    if (-not (Test-Path -LiteralPath $xrr.MtRoot)) {
-        Write-Host "MT worktree missing - creating $($xrr.MtRoot) on $($xrr.MtBranch) ..." -ForegroundColor Yellow
-        & git -C $xrr.Root worktree add $xrr.MtRoot $xrr.MtBranch | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "git worktree add failed: $($xrr.MtRoot) ($($xrr.MtBranch))" }
-    }
-    # build.local.ps1 is gitignored and git does not populate submodules in a new
-    # worktree, so neither arrives on its own. optick is not optional -
-    # PROFILER_OPTICK is defined in every xrCore configuration.
-    # Rewritten every run, not written once: a config generated by an older
-    # release.ps1 would silently keep whatever that version knew about - and a
-    # missing $Db0Cache here means the MT tree packs its own copy of every
-    # archive, which is precisely what the shared cache exists to prevent.
-    # Override things in the MAIN worktree's build.local.ps1; this one inherits it.
-    $lines = @(
-        '# Generated by release.ps1 - rewritten on every run, so do not edit it.',
-        '# Inherits the main worktree''s machine config, then shares its gitignored',
-        '# bulk build inputs and the packed-archive cache instead of duplicating them.')
-    if (Test-Path -LiteralPath $xrr.LocalConfig) { $lines += ". `"$($xrr.LocalConfig)`"" }
-    $lines += "`$ThirdPartyMods = `"$($xrr.ThirdPartyMods)`""
-    $lines += "`$XrrBinDir      = `"$($xrr.XrrBinDir)`""
-    $lines += "`$Db0Cache       = `"$($xrr.Db0Cache)`""
-    Set-Content -LiteralPath (Join-Path $xrr.MtRoot 'build.local.ps1') -Encoding utf8 -Value $lines
-    $optick = Join-Path $xrr.MtRoot 'src\3rd party\optick-git'
-    if (-not (Get-ChildItem -LiteralPath $optick -Force -ErrorAction SilentlyContinue)) {
-        Write-Host '  initialising submodules (optick) ...' -ForegroundColor Gray
-        & git -C $xrr.MtRoot submodule update --init | Out-Host
-        if ($LASTEXITCODE -ne 0) { throw "git submodule update --init failed in $($xrr.MtRoot) - the MT build needs optick." }
-    }
-}
+$handshakeCpp = Join-Path $xrr.Root 'src\xrGame\xrRazom\net\xrr_net_handshake.cpp'
+$text = Get-Content -Raw -LiteralPath $handshakeCpp
 
-function Get-TreeIdentity([string]$tree, [string]$label) {
-    $cpp = Join-Path $tree $HandshakeCpp
-    if (-not (Test-Path -LiteralPath $cpp)) { throw "$label worktree has no $HandshakeCpp - is $tree an xrRazom checkout?" }
-    $text = Get-Content -Raw -LiteralPath $cpp
+$m = [regex]::Match($text, 'XRR_MOD_VERSION\s*=\s*"([^"]+)"')
+if (-not $m.Success) { throw "Cannot read XRR_MOD_VERSION from $handshakeCpp" }
+$modVersion = $m.Groups[1].Value
+$m = [regex]::Match($text, 'XRR_PROTOCOL_VERSION\s*=\s*(\d+)')
+if (-not $m.Success) { throw "Cannot read XRR_PROTOCOL_VERSION from $handshakeCpp" }
+$protocol = [int]$m.Groups[1].Value
 
-    $m = [regex]::Match($text, 'XRR_MOD_VERSION\s*=\s*"([^"]+)"')
-    if (-not $m.Success) { throw "$label - cannot read XRR_MOD_VERSION from $cpp" }
-    $modVersion = $m.Groups[1].Value
-    $m = [regex]::Match($text, 'XRR_PROTOCOL_VERSION\s*=\s*(\d+)')
-    if (-not $m.Success) { throw "$label - cannot read XRR_PROTOCOL_VERSION from $cpp" }
+$commit = (& git -C $xrr.Root rev-parse --short HEAD)
+if ($LASTEXITCODE -ne 0) { throw "Not a git checkout: $($xrr.Root)" }
+$branch = (& git -C $xrr.Root rev-parse --abbrev-ref HEAD)
+$dirty  = [bool](& git -C $xrr.Root status --porcelain)
+$engine = "$branch @ $commit$(if ($dirty) { ' (dirty)' })"
 
-    $commit = (& git -C $tree rev-parse --short HEAD)
-    if ($LASTEXITCODE -ne 0) { throw "$label - not a git checkout: $tree" }
-    return [pscustomobject]@{
-        Label = $label; Tree = $tree; ModVersion = $modVersion
-        Protocol = [int]$m.Groups[1].Value
-        Commit = $commit
-        Branch = (& git -C $tree rev-parse --abbrev-ref HEAD)
-        Dirty  = [bool](& git -C $tree status --porcelain)
-    }
-}
-
-$st = Get-TreeIdentity $xrr.Root 'ST'      # always read: the reference MT is checked against
-$mt = $null
-if ($UseMt) { Initialize-MtWorktree; $mt = Get-TreeIdentity $xrr.MtRoot 'MT' }
-
-Write-Host "Variant $Variant, bundle $Bundle, version $Version" -ForegroundColor Cyan
+Write-Host "Bundle $Bundle, version $Version" -ForegroundColor Cyan
 if ($Config) { Write-Host "  PARTIAL BUILD: $Config only - test artifact, not a release." -ForegroundColor Yellow }
-foreach ($t in @($st, $mt)) {
-    if (-not $t) { continue }
-    Write-Host ("  {0}: {1} @ {2}  mod v{3}, protocol {4}{5}" -f $t.Label, $t.Branch, $t.Commit,
-                $t.ModVersion, $t.Protocol, $(if ($t.Dirty) { '  [DIRTY]' } else { '' })) -ForegroundColor Cyan
-    if ($t.ModVersion -ne $Version) {
-        throw "$($t.Label) is at XRR_MOD_VERSION $($t.ModVersion), not $Version. Bump it in $HandshakeCpp, or pass the version it really is."
-    }
-    if ($t.Dirty) { Write-Host "      WARNING: uncommitted changes - not reproducible from $($t.Commit)." -ForegroundColor Yellow }
+Write-Host "  $engine  mod v$modVersion, protocol $protocol" -ForegroundColor Cyan
+if ($modVersion -ne $Version) {
+    throw "The checkout is at XRR_MOD_VERSION $modVersion, not $Version. Bump it in $handshakeCpp, or pass the version it really is."
 }
+if ($dirty) { Write-Host "      WARNING: uncommitted changes - not reproducible from $commit." -ForegroundColor Yellow }
 
-if ($UseMt) {
-    if ($st.Protocol -ne $mt.Protocol) {
-        throw "Protocol mismatch: ST is $($st.Protocol), MT is $($mt.Protocol). Merge $($st.Branch) into $($xrr.MtBranch) - ST and MT players must share one protocol."
-    }
-    # Agreeing on version and gamedata is not enough: a worktree behind on src\
-    # ships exes missing the other's fixes, under the same version and protocol.
-    & git -C $xrr.Root merge-base --is-ancestor $st.Commit $mt.Commit
-    if ($LASTEXITCODE -ne 0) {
-        $behind = (& git -C $xrr.Root rev-list --count "$($mt.Commit)..$($st.Commit)")
-        throw "MT is missing $behind commit(s) from $($st.Branch) @ $($st.Commit). Merge and retest before releasing:`n    git -C $($xrr.MtRoot) merge $($st.Branch)"
-    }
-    # One gamedata ships for both exes, so the trees must agree on it.
-    & git -C $xrr.Root diff --quiet $st.Commit $mt.Commit -- gamedata xrRazom/gamedata
-    if ($LASTEXITCODE -ne 0) {
-        & git -C $xrr.Root diff --stat $st.Commit $mt.Commit -- gamedata xrRazom/gamedata | Out-Host
-        throw "ST and MT gamedata differ (diff above). One gamedata ships for both exes - reconcile them first."
-    }
-    Write-Host '  MT contains the ST release commit; gamedata identical.' -ForegroundColor DarkGray
-}
+# ── Pack, then compile ───────────────────────────────────────────────────────
+# Packing goes first: it is cached and usually instant, and a missing mod source
+# should not cost a compile before it is reported.
 
-# ── Compile (children) while packing (here) ──────────────────────────────────
-
-$trees = @()
-if ($UseSt) { $trees += $st }
-if ($UseMt) { $trees += $mt }
-
-$running = @()
-if (-not $SkipBuild) {
-    foreach ($t in $trees) {
-        $log = Join-Path $t.Tree '_build\_release_build.log'
-        $dir = Split-Path $log -Parent
-        if (-not (Test-Path $dir)) { New-Item -Path $dir -ItemType Directory -Force | Out-Null }
-        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $t.Tree 'build.ps1'), '-Compile')
-        $a += if ($Config) { @('-Config', $Config) } else { '-All' }
-        $p = Start-Process powershell.exe -ArgumentList $a -PassThru -NoNewWindow `
-                 -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-        # Touching .Handle caches it; without that ExitCode reads back empty once
-        # the process is gone and every compile looks like a failure.
-        $null = $p.Handle
-        $running += [pscustomobject]@{ Label = $t.Label; Log = $log; Proc = $p }
-        Write-Host "`n=== Compiling $($t.Label) ($($t.Branch)) -> $log" -ForegroundColor Cyan
-    }
-    Write-Host '  follow one with: Get-Content -Wait <log>' -ForegroundColor DarkGray
-}
-
-# Packing runs here, in the gap the compiles leave. Cached, so it is usually
-# instant; on a cold cache it overlaps the compiles instead of following them.
 Write-Host "`nArchives ..." -ForegroundColor Cyan
-try {
-    $archives = @(Get-XrrReleaseDb0 -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force)
-} catch {
-    foreach ($r in $running) { if (-not $r.Proc.HasExited) { $r.Proc.Kill() } }
-    throw
-}
+$archives = @(Get-XrrReleaseDb0 -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force)
 
-foreach ($r in $running) {
-    $r.Proc.WaitForExit()
-    if ($r.Proc.ExitCode -ne 0) {
-        Write-Host "`n--- tail of $($r.Log) ---" -ForegroundColor Yellow
-        Get-Content -LiteralPath $r.Log -Tail 40 -ErrorAction SilentlyContinue
-        throw "$($r.Label) compile failed (exit $($r.Proc.ExitCode)). Full log: $($r.Log)"
-    }
-    Write-Host "  $($r.Label) compiled" -ForegroundColor Green
+if ($SkipBuild) {
+    Write-Host "`nSkipping MSBuild (-SkipBuild)" -ForegroundColor DarkYellow
+} else {
+    $null = Invoke-XrrCompile -Xrr $xrr -Configs $configs
 }
 
 # ── Assemble ─────────────────────────────────────────────────────────────────
 
-# Under -Variant MT everything comes from that tree; otherwise the MT worktree
-# contributes exes and nothing else.
-$mtXrr   = if ($UseMt) { Initialize-XrrBuild -Root $xrr.MtRoot -Quiet } else { $null }
-$baseXrr = if ($Variant -eq 'MT') { $mtXrr } else { $xrr }
-$mcm     = Join-Path $xrr.ThirdPartyMods "$XrrMcmDir\gamedata"
-$work    = Join-Path $xrr.Root '_build\_release_work'
+$mcm  = Join-Path $xrr.ThirdPartyMods "$XrrMcmDir\gamedata"
+$work = Join-Path $xrr.Root '_build\_release_work'
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 if (-not (Test-Path $OutDir)) { New-Item -Path $OutDir -ItemType Directory -Force | Out-Null }
 
 function New-Bundle([string]$name, [string]$tier) {
     Write-Host "`n=== $name ===" -ForegroundColor Cyan
 
-    # Slim carries the Bundle='Slim' archives only; Full carries them all plus
-    # MCM loose. Both come from the mod table, not from a list restated here.
-    $db0  = @($archives | Where-Object { ($tier -eq 'Full' -and $_.Bundle -ne 'None') -or $_.Bundle -eq 'Slim' })
-    $dirs = @($baseXrr.XrrGamedata)
+    # The root is the Slim tree in both bundles; Full adds MCM and its own
+    # archives as options, one folder each, for the installer to offer.
+    $db0     = @($archives | Where-Object { $_.Bundle -eq 'Slim' })
+    $options = @()
     if ($tier -eq 'Full') {
-        if (-not (Test-Path $mcm)) { throw "MCM not found: $mcm" }
-        $dirs += $mcm
-    }
-
-    $dest = New-XrrStage -Xrr $baseXrr -Dest (Join-Path $work $name) -Configs $configs `
-                         -GamedataDirs $dirs -Db0Paths @($db0 | ForEach-Object { $_.Path })
-    Write-Host "  $(($db0 | ForEach-Object { $_.Key }) -join ', ')$(if ($tier -eq 'Full') { ', MCM' })" -ForegroundColor Gray
-
-    if ($Variant -eq 'All') {
-        # MT exes carry the SAME filenames as the ST ones, so they cannot share
-        # bin\ - they ship beside it and the player swaps them in.
-        $mtBin = Join-Path $dest 'MT\bin'
-        New-Item -Path $mtBin -ItemType Directory -Force | Out-Null
-        foreach ($cfg in $configs) {
-            $src = Join-Path $mtXrr.BuildOut $XrrExeMap[$cfg]
-            if (-not (Test-Path -LiteralPath $src)) { throw "MT $cfg was not built: $src" }
-            Copy-Item $src $mtBin -Force
+        $options += [pscustomobject]@{ Name = $XrrMcmDir; NoGamma = $true; Gamedata = $mcm; Db0 = '' }
+        foreach ($a in @($archives | Where-Object { $_.Bundle -eq 'Full' })) {
+            $options += [pscustomobject]@{ Name = $a.Dir; NoGamma = $a.NoGamma; Gamedata = ''; Db0 = $a.Path }
         }
-        Set-Content -LiteralPath (Join-Path $dest 'MT\HOW-TO-INSTALL.txt') -Encoding utf8 -Value @(
-            'Multi-threaded engine build (experimental).',
-            '',
-            'To use it:  copy MT\bin\*.exe over bin\, replacing the single-threaded exes.',
-            'To go back: restore bin\ from this archive.',
-            '',
-            'gamedata\ and db\mods\ are shared by both engines - leave them as they are.')
-        Write-Host "  + MT\bin ($($configs.Count) exes)" -ForegroundColor Gray
     }
+
+    $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs -GamedataDirs @($xrr.XrrGamedata) `
+                         -Db0Paths @($db0 | ForEach-Object { $_.Path }) -Options $options
+    New-XrrFomod -Stage $dest -Version $Version -Options $options
+
+    $included = ($db0 | ForEach-Object { $_.Db }) -join ', '
+    if ($options.Count) { $included += "; options: $(($options | ForEach-Object { $_.Name }) -join ', ')" }
+    Write-Host "  $included" -ForegroundColor Gray
 
     # Describe the bundle, not the request: a reused build tree can hold fewer
     # exes than the flags imply, and it is the tree that ships.
@@ -287,19 +152,16 @@ function New-Bundle([string]$name, [string]$tier) {
     # scalar has no .Count under StrictMode.
     $staged = @(Get-XrrStagedConfigs -Stage $dest)
     Set-Content -LiteralPath (Join-Path $dest 'xrRazom-release.txt') -Encoding utf8 -Value @(
-        "xrRazom $Version - $name ($Variant)",
+        "xrRazom $Version - $name",
         '',
-        "protocol      $($st.Protocol)",
-        $(if ($UseSt) { "ST engine     $($st.Branch) @ $($st.Commit)$(if ($st.Dirty) { ' (dirty)' })" } else { 'ST engine     not included' }),
-        $(if ($UseMt) { "MT engine     $($mt.Branch) @ $($mt.Commit)$(if ($mt.Dirty) { ' (dirty)' })" } else { 'MT engine     not included' }),
+        "protocol      $protocol",
+        "engine        $engine",
         "configs       $(if ($staged.Count -eq $XrrAllConfigs.Count) { "all $($staged.Count)" } else { "PARTIAL - $($staged -join ', ')" })",
-        "included      $(($db0 | ForEach-Object { $_.Db }) -join ', ')$(if ($tier -eq 'Full') { ', MCM' })")
+        "included      $included")
 
-    # "All" is the complete artifact and stays unsuffixed; every narrowed cut says
-    # so in the name, so a test zip can never be mistaken for a release one.
-    $suffix = ''
-    if ($Variant -ne 'All') { $suffix += "-$Variant" }
-    if ($Config)            { $suffix += "-$Config" }
+    # A partial cut says so in the name, so a test zip can never be mistaken for
+    # a release one.
+    $suffix = if ($Config) { "-$Config" } else { '' }
     $zip = Join-Path $OutDir "xrRazom-$Version-$name$suffix.zip"
     New-XrrZip -SourceDir $dest -ZipPath $zip
     Write-Host "  -> $zip  ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)" -ForegroundColor Green

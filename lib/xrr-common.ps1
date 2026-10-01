@@ -31,11 +31,17 @@
 #           Slim rather than Full.
 #   Mo2Name MO2 mod folder for the GAMMA environment; empty means the mod is not
 #           offered there, because GAMMA already ships its own equivalent.
+#   NoGamma $true = the release installer switches the option off for a player
+#           who says they are on GAMMA: GAMMA ships its own (FDDA), or the mod is
+#           not safe there yet (UA).
+#
+# A Bundle = 'Full' mod is a release-installer option, so it also needs its name
+# and description in lib\xrr-fomod.strings.json, keyed by Dir.
 $XrrMods = @(
-    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '' }
-    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization' }
-    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations' }
-    [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';                                     Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS' }
+    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '';                         NoGamma = $true  }
+    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization';  NoGamma = $true  }
+    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
+    [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';                                     Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS';              NoGamma = $false }
 )
 
 # The one MO2 entry an end user has to manage, and the pre-2026-07-19 entry that
@@ -46,6 +52,8 @@ $XrrObsoleteModName = 'xrRazom Modded Exes Gamedata'
 # MCM is not in the table: it deploys loose into gamedata\ rather than as a db0,
 # and it decides which ui_main_menu.script the xrRazom menu patch attaches to.
 $XrrMcmDir       = 'MCM'
+
+# The archive older builds packed the companion into; a deploy deletes it.
 $XrrEngineDbName = '00_modded_exes_gamedata.db0'
 
 # ── Build configurations ─────────────────────────────────────────────────────
@@ -90,10 +98,6 @@ function Initialize-XrrBuild {
 
     $MSBuildPath = ''            # pin an MSBuild.exe; empty = auto-discover
 
-    # The MT worktree, for release.ps1.
-    $MtRoot   = Join-Path (Split-Path $Root -Parent) 'xray-monolith-xrRazom-mt'
-    $MtBranch = 'develop-mt'
-
     # Bulk gitignored build inputs. A second worktree points these back at the
     # main checkout instead of duplicating ~1 GB, so they must stay overridable.
     $ThirdPartyMods = Join-Path $Root '3rd party mods'
@@ -129,8 +133,6 @@ function Initialize-XrrBuild {
         ThirdPartyMods = $ThirdPartyMods
         XrrBinDir      = $XrrBinDir
         Db0Cache       = $Db0Cache
-        MtRoot         = $MtRoot
-        MtBranch       = $MtBranch
         DeployTargets  = @($XrrDeployTargets)
         GammaEnvs      = @($XrrGammaEnvs)
         GammaPeerRoot  = $XrrGammaPeerRoot
@@ -149,10 +151,12 @@ function Get-XrrMod {
     if (-not $mod) { throw "Unknown mod '$Key'. Known: $(($XrrMods.Key) -join ', ')" }
     return [pscustomobject]@{
         Key         = $mod.Key
+        Dir         = $mod.Dir
         Db          = $mod.Db
         Bundle      = $mod.Bundle
         Fingerprint = $mod.Fingerprint
         Mo2Name     = $mod.Mo2Name
+        NoGamma     = $mod.NoGamma
         Gamedata    = (Join-Path $Xrr.ThirdPartyMods "$($mod.Dir)\gamedata")
     }
 }

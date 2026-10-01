@@ -2,8 +2,7 @@
     Driving MSBuild over the solution.
 
     Kept apart from packing and staging because it is the one step that depends
-    on nothing else: a release can pack archives while the compiles run, and a
-    worktree that only contributes exes never needs to touch gamedata at all.
+    on nothing else.
 #>
 
 function Invoke-XrrCompile {
