@@ -337,6 +337,15 @@ static bool xrr_peer_msg_handled_inline(const u8* data, u32 size)
     return true;
 }
 
+// On the GetTickCount() clock. A load screen pulls nothing, so the pull time can
+// trail the arrival by seconds.
+static u32 transport_recv_ms(const SteamNetworkingMessage_t* msg)
+{
+    const SteamNetworkingMicroseconds held_us =
+        SteamNetworkingUtils()->GetLocalTimestamp() - msg->m_usecTimeReceived;
+    return GetTickCount() - (held_us > 0 ? static_cast<u32>(held_us / 1000) : 0u);
+}
+
 void XrrNetManager::pull_inbound_messages()
 {
     {
@@ -356,7 +365,8 @@ void XrrNetManager::pull_inbound_messages()
                     xrr_on_hello_received(lua_state(), msg->m_conn, raw, *this);
                 }
                 else
-                    m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize));
+                    m_rpc.enqueue(msg->m_conn, msg->m_pData, static_cast<u32>(msg->m_cbSize),
+                                  transport_recv_ms(msg));
             }
             msg->Release();
         }
@@ -373,7 +383,8 @@ void XrrNetManager::pull_inbound_messages()
             if (!xrr_peer_msg_handled_inline(p, static_cast<u32>(msgs[i]->m_cbSize)))
                 m_rpc.enqueue(msgs[i]->m_conn,
                               msgs[i]->m_pData,
-                              static_cast<u32>(msgs[i]->m_cbSize));
+                              static_cast<u32>(msgs[i]->m_cbSize),
+                              transport_recv_ms(msgs[i]));
             msgs[i]->Release();
         }
         if (n < 64) break;

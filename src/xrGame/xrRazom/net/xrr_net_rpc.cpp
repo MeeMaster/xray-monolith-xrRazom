@@ -258,11 +258,11 @@ static bool is_dropped_by_watermark(const XrrRawMessage& m)
     return m.seq != 0 && m.seq <= s_drop_before_seq;
 }
 
-void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size)
+void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms)
 {
     XrrRawMessage msg;
     msg.sender = sender;
-    msg.recv_ms = GetTickCount();
+    msg.recv_ms = recv_ms;
     msg.data.assign(static_cast<const u8*>(data),
                     static_cast<const u8*>(data) + size);
     std::lock_guard<std::mutex> lk(m_mutex);

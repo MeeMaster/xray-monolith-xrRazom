@@ -241,12 +241,13 @@ struct XrrRawMessage
 {
     HSteamNetConnection     sender;
     xr_vector<u8>           data;
-    u32                     recv_ms = 0;    // GetTickCount() at enqueue (main thread)
+    u32                     recv_ms = 0;    // GetTickCount() clock, when the transport received it
     u32                     seq     = 0;    // arrival order, 1-based; 0 = never queued
 };
 
-// Ms the message being dispatched waited in the inbound queue; 0 for a synthesised
-// dispatch (HELLO). Main-thread only, meaningful inside a handler.
+// Ms since the transport received the message being dispatched, socket buffer and
+// inbound queue alike; 0 for a synthesised dispatch (HELLO). Main-thread only,
+// meaningful inside a handler.
 u32 xrr_msg_queue_wait_ms();
 
 // Drop every queued message that preceded the one being dispatched: the queue has no
@@ -257,7 +258,7 @@ void xrr_msg_queue_drop_preceding();
 class XrrRpcDispatcher
 {
 public:
-    void enqueue(HSteamNetConnection sender, const void* data, u32 size);
+    void enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms);
     void dispatch_pending(lua_State* L);
     // Runs before the game-loaded gate so the peer can join from the main menu.
     void dispatch_pending_join(lua_State* L);
