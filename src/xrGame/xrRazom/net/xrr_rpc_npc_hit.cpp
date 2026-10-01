@@ -24,6 +24,90 @@
 #include "script_game_object.h"
 #include "script_hit.h"
 #include "../../xrphysics/PhysicsShell.h"
+#include <cmath>
+
+// PEER_NPC_HIT's trailer: the damage factor each before-hit consumer applied on
+// the peer, keyed per consumer so the host re-applies it at that consumer alone.
+namespace
+{
+    constexpr u8 MAX_HIT_SCALES = 4;
+
+    struct HitScales
+    {
+        u32   key[MAX_HIT_SCALES];
+        float factor[MAX_HIT_SCALES];
+        u8    n = 0;
+
+        void write(XrrWriter& w) const
+        {
+            w.w_u8(n);
+            for (u8 i = 0; i < n; ++i)
+            {
+                w.w_u32(key[i]);
+                w.w_f32(factor[i]);
+            }
+        }
+
+        // A factor of 0 is a consumer zeroing the hit and is kept.
+        static HitScales read(XrrReader& rd)
+        {
+            HitScales s;
+            const u8 count = rd.r_u8();
+            for (u8 i = 0; i < count && rd.good(); ++i)
+            {
+                const u32   key    = rd.r_u32();
+                const float factor = rd.r_f32();
+                if (s.n == MAX_HIT_SCALES || !std::isfinite(factor) || factor < 0.f) continue;
+                s.key[s.n]    = key;
+                s.factor[s.n] = factor;
+                ++s.n;
+            }
+            return s;
+        }
+
+        int find(u32 k) const
+        {
+            for (u8 i = 0; i < n; ++i)
+                if (key[i] == k) return i;
+            return -1;
+        }
+    };
+
+    HitScales*       s_declared = nullptr;   // peer: current across raise_before_hit
+    const HitScales* s_relayed  = nullptr;   // host: current across the relayed Hit()
+
+    u32 scale_key(pcstr key) { return crc32(key, static_cast<u32>(xr_strlen(key))); }
+}
+
+void xrr_hit_scale_declare(pcstr key, float factor)
+{
+    HitScales* s = s_declared;
+    if (!s || !key) return;
+
+    const u32 k = scale_key(key);
+    const int at = s->find(k);
+    if (at >= 0)
+    {
+        s->factor[at] *= factor;
+        return;
+    }
+    if (s->n == MAX_HIT_SCALES)
+    {
+        Msg("![xrRazom] hit scale '%s' dropped: %u consumers already declared", key, MAX_HIT_SCALES);
+        return;
+    }
+    s->key[s->n]    = k;
+    s->factor[s->n] = factor;
+    ++s->n;
+}
+
+float xrr_hit_scale_relayed(pcstr key)
+{
+    const HitScales* s = s_relayed;
+    if (!s || !key) return 1.f;
+    const int at = s->find(scale_key(key));
+    return at >= 0 ? s->factor[at] : 1.f;
+}
 
 // PEER_NPC_HIT, host side: the peer's proxy is the attacker, so damage and the
 // goodwill cascade run on the host.
@@ -34,6 +118,7 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     const u64 sender_netid   = rd.r_u64();
     const u16 target_id      = rd.r_u16();
     const XrrHitWire wire    = XrrHitWire::read(rd);
+    const HitScales scales   = HitScales::read(rd);
     if (!rd.good()) return;   // a short read hands back a zero direction
 
     XrrNetManager* mgr = XrrNetManager::get();
@@ -89,7 +174,10 @@ void xrr_handle_peer_npc_hit(XrrReader& rd)
     const float hp_before       = target->GetfHealth();
     const u32   hit_time_before = stalker_target ? stalker_target->memory().hit().last_hit_time() : 0u;
 
+    const HitScales* const outer_scales = s_relayed;
+    s_relayed = &scales;
     target->Hit(&hit);
+    s_relayed = outer_scales;
 
     if (bypass_gate && mon_target && target->g_Alive())
         mon_target->set_invulnerable_direct(true);
@@ -320,12 +408,18 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     CObject* local_actor = Level().CurrentEntity();
     if (!local_actor || hit.who != local_actor) return;
 
+    // The outer buffer is restored so a hit issued from inside the chain cannot clobber it.
+    HitScales scales;
+    HitScales* const outer_scales = s_declared;
+    s_declared = &scales;
     raise_before_hit(victim, hit);
+    s_declared = outer_scales;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
     w.w_u16(target_client_id);
     XrrHitWire::from(hit).write(w);
+    scales.write(w);
 
     mgr->send_to_host_reliable(XrrMsgType::PEER_NPC_HIT, w.buf);
 }

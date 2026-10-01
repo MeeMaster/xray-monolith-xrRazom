@@ -237,6 +237,17 @@ static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
     return id ? static_cast<int>(id) : -1;
 }
 
+void  xrr_hit_scale_declare(pcstr key, float factor);
+float xrr_hit_scale_relayed(pcstr key);
+
+// No-op outside a peer's own mirror hit.
+static void lua_players_declare_hit_scale(XrrPlayersFacade*, pcstr key, float factor)
+{ xrr_hit_scale_declare(key, factor); }
+
+// 1.0 outside a relayed peer hit, and for a consumer that declared nothing.
+static float lua_players_relayed_hit_scale(XrrPlayersFacade*, pcstr key)
+{ return xrr_hit_scale_relayed(key); }
+
 static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
 { xrr_proxy_emit_join_sync_to(M(), xrr_str_to_u64(peer_netid_str)); }
 
@@ -1149,6 +1160,8 @@ void xrr_script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
+            .def("DeclareHitScale",              &lua_players_declare_hit_scale)
+            .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
