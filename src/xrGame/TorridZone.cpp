@@ -6,6 +6,7 @@
 CTorridZone::CTorridZone()
 {
 	m_animator = xr_new<CObjectAnimator>();
+	m_animator_time = 0;
 }
 
 CTorridZone::~CTorridZone()
@@ -41,6 +42,7 @@ void CTorridZone::UpdateWorkload(u32 dt)
 {
 	inherited::UpdateWorkload(dt);
 	m_animator->Update(float(dt) / 1000.f);
+	m_animator_time = Device.dwTimeGlobal;
 	XFORM().set(m_animator->XFORM());
 	OnMove();
 }

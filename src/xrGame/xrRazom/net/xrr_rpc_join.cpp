@@ -1142,6 +1142,11 @@ static void handle_join_torrid_zones(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
+    // The host's phases are as of its send; this is the arrival on the
+    // Device.dwTimeGlobal clock.
+    const u32 queue_wait_ms = xrr_msg_queue_wait_ms();
+    const u32 recv_time     = Device.TimerAsync() - queue_wait_ms;
+
     const u16 count = rd.r_u16();
     u16 applied = 0;
 
@@ -1163,13 +1168,24 @@ static void handle_join_torrid_zones(XrrReader& rd)
         CObjectAnimator* anim = tz->animator();
         if (!anim || !anim->IsPlaying()) continue;
 
-        anim->Seek(t);
+        // The local animator stands at its last update, whichever side of this
+        // dispatch that fell on.
+        const u32 anim_time = tz->animator_time() ? tz->animator_time() : Device.dwTimeGlobal;
+        const s32 shift_ms  = s32(anim_time - recv_time);
+        const float local_t = XrrJoinSync::torrid_phase_shifted(anim, t, shift_ms);
+
+        anim->Seek(local_t);
         anim->Update(0.f);
         tz->XFORM().set(anim->XFORM());
         ++applied;
+
+        const SAnimParams& p = anim->anim_param();
+        Msg("[xrRazom] JOIN_TORRID_ZONES: id=%u host %.2fs %+d ms -> %.2fs of a %.2fs loop",
+            u32(object_id), t, shift_ms, local_t, p.max_t - p.min_t);
     }
 
-    Msg("[xrRazom] JOIN_TORRID_ZONES: %u/%u applied", applied, count);
+    Msg("[xrRazom] JOIN_TORRID_ZONES: %u/%u applied (%u ms since arrival)",
+        applied, count, queue_wait_ms);
 }
 
 void xrr_join_notify_transition_pending(XrrNetManager* mgr, HSteamNetConnection originator)

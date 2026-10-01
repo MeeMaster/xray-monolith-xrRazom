@@ -649,12 +649,24 @@ void artifact_paths(HSteamNetConnection conn, u64 netid, lua_State* L)
     c.finish();
 }
 
+float torrid_phase_shifted(CObjectAnimator* anim, float t, s32 shift_ms)
+{
+    const SAnimParams& p = anim->anim_param();
+    const float len = p.max_t - p.min_t;
+    if (len <= EPS) return p.min_t;
+
+    float r = fmodf(t + float(shift_ms) / 1000.f - p.min_t, len);
+    if (r < 0.f) r += len;
+    return p.min_t + r;
+}
+
 void torrid_zones(HSteamNetConnection conn, u64 netid)
 {
     if (!g_pGameLevel) return;
 
     CObjectList& list = Level().Objects;
     const u32 n = list.o_count();
+    const u32 now_ms = Device.TimerAsync();
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_TORRID_ZONES);
     for (u32 i = 0; i < n; ++i)
@@ -665,15 +677,20 @@ void torrid_zones(HSteamNetConnection conn, u64 netid)
         CTorridZone* tz = smart_cast<CTorridZone*>(obj);
         if (!tz) continue;
 
+        // A disabled zone's animator is frozen, and enabling it restarts the loop
+        // on every machine.
+        if (!tz->IsEnabled()) continue;
+
         CObjectAnimator* anim = tz->animator();
         if (!anim) continue;
 
-        const SAnimParams& p = anim->anim_param();
+        // The animator stands at its last update, which is not now.
+        const s32 since_update_ms = tz->animator_time() ? s32(now_ms - tz->animator_time()) : 0;
         const u8 flags = anim->IsPlaying() ? 1u : 0u;
 
         c.next_entry();
         c.w.w_u16(static_cast<u16>(obj->ID()));
-        c.w.w_f32(p.t_current);
+        c.w.w_f32(torrid_phase_shifted(anim, anim->anim_param().t_current, since_update_ms));
         c.w.w_u8(flags);
     }
 

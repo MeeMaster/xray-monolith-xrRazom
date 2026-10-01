@@ -4,6 +4,7 @@
 #include "../core/xrr_section_placement.h"
 
 struct lua_State;
+class CObjectAnimator;
 
 // Host-side join-time bulk sync: each function sends current host state to conn.
 namespace XrrJoinSync
@@ -36,6 +37,8 @@ namespace XrrJoinSync
     void physics_objects    (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
     void torrid_zones       (HSteamNetConnection conn, u64 netid);
+    // Loop phase t moved by shift_ms of real time, either sign, wrapped into the loop.
+    float torrid_phase_shifted(CObjectAnimator* anim, float t, s32 shift_ms);
     void zone_states        (HSteamNetConnection conn, u64 netid);
     void achievements       (HSteamNetConnection conn, u64 netid, lua_State* L);
     void routes             (HSteamNetConnection conn, u64 netid, lua_State* L);

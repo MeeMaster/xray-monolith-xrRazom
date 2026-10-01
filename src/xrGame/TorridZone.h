@@ -8,6 +8,8 @@ class CTorridZone : public CMosquitoBald
 private:
 	typedef CCustomZone inherited;
 	CObjectAnimator* m_animator;
+	// xrRazom: Device.dwTimeGlobal the animator was last advanced to; 0 before its first update.
+	u32 m_animator_time;
 public:
 	CTorridZone();
 	virtual ~CTorridZone();
@@ -18,6 +20,7 @@ public:
 
 	virtual bool IsVisibleForZones() { return true; }
 	CObjectAnimator* animator() const { return m_animator; }
+	u32 animator_time() const { return m_animator_time; }
 	virtual bool Enable();
 	virtual bool Disable();
 	virtual bool register_schedule() const { return false; }
