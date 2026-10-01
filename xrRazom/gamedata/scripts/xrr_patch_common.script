@@ -228,6 +228,30 @@ local function patch_before_hit_identity_swap()
     log("[xrRazom][common] before-hit dispatch: peer hits judged as player hits")
 end
 
+-- A mounted gun aims at chest height only for `target:id() == AC_ID`; an avatar falls
+-- to the stalker branch and its stalker-only target_body_state().
+local function patch_minigun_avatar_target()
+    local cls = ph_minigun and ph_minigun.action_mgun
+    if not (cls and cls.fast_update) then
+        log("[xrRazom][common] INSTALL FAILED: ph_minigun.action_mgun.fast_update missing")
+        return
+    end
+    local orig = cls.fast_update
+    function cls:fast_update()
+        local tid = XrrPeerCount > 0 and self.st.target_id
+        if not (tid and tid ~= 0 and XrrPlayers():IsPlayerDummy(tid)) then
+            return orig(self)
+        end
+        -- AC_ID alone: the on_target_vis condlists keep reading the host's db.actor.
+        local saved = _G.AC_ID
+        _G.AC_ID = tid
+        local ok, result = pcall(orig, self)
+        _G.AC_ID = saved
+        if not ok then error(result) end
+        return result
+    end
+end
+
 local function patch_combat_ignore_proxy_bypass()
     if not xr_combat_ignore then
         log("[xrRazom][combat] INSTALL FAILED: xr_combat_ignore module missing")
@@ -861,6 +885,7 @@ function apply()
     patch_relocate_news_local_only()
     patch_combat_ignore_proxy_bypass()
     patch_before_hit_identity_swap()
+    patch_minigun_avatar_target()
     patch_motivator_death_dispatch()
     patch_game_relations_avatar_killer()
     patch_reset_goodwill_own()
