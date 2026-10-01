@@ -32,6 +32,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
+| [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [guides/modding_guide.md](guides/modding_guide.md) | in-progress | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
@@ -138,6 +139,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_dao_coop_support.md](designs/world/xrr_dao_coop_support.md) | implemented | Co-op support for Dynamic Anomalies Overhaul: release guard, take callback, host-only lifecycle |
 | [xrr_dyn_anomaly_seed_migration.md](designs/world/xrr_dyn_anomaly_seed_migration.md) | implemented | Dynamic anomalies become world-seed cargo, then host-authoritative ZONE_STATE channel |
 | [xrr_host_authoritative_restrictors.md](designs/world/xrr_host_authoritative_restrictors.md) | implemented | Restrictor logic runs host-authoritatively so a peer cannot burn spawn triggers |
+| [xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [xrr_peer_emission_schedule_mirror.md](designs/world/xrr_peer_emission_schedule_mirror.md) | implemented | Replicate the host's pre-blowout emission schedule so peers hear the crow countdown |
 | [xrr_runtime_world_seed.md](designs/world/xrr_runtime_world_seed.md) | implemented | Runtime world seed voice plus se_object rider for script-created world fixtures |
 | [xrr_se_object_mutation.md](designs/world/xrr_se_object_mutation.md) | implemented | Runtime se_object mutation voice: host broadcasts se_save_var changes to peers |
