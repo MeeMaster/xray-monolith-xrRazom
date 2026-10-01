@@ -528,8 +528,9 @@ Every script create sets −1 (`alife_simulator_base.cpp:139`); the id round-tri
 saves (`xrServer_Object_Base.cpp:235`, `:341`). Planted mines are script creates, so
 `s_planted_explosives` with its erases and clear (`xrr_item_facts_host.cpp:106`, `:462`,
 `:522`, `:570`, `:763`), `xrr_mark_planted_explosive`, the `MarkPlantedExplosive` binding
-(`xrr_net_script.cpp:936-938`, `:1267`), its call (`xrr_patch_mines.script:39-40`) and
-its `docs/guides/lua_api.md:622` row are deleted.
+(`xrr_net_script.cpp:936-938`, `:1267`), its calls (`xrr_patch_mines.script:39-40`, and
+`explode_corpse` in `xrr_patch_pba.script`) and its `docs/guides/lua_api.md:622` row are
+deleted.
 
 This is wider than scripted explosions. Any runtime-minted explosive item becomes a
 world-item member, including a lootable one a player drops (`explo_metalcan_powder`,
@@ -652,6 +653,7 @@ separate follow-up.
 | G12 | all | Solo, no session | unchanged behaviour in the same quest beats |
 | G13 | 3 | Each player drops and picks up a lootable explosive (powder can, jerrycan); a peer joins with one on the ground | the other machine sees it appear, move owner and vanish; the joiner has it and keeps it past `JoinExplosivesAuth`; no duplicate |
 | G14 | 2 | Host at stage 23/24 leaves the level and returns with the peer | peer logs `[worldseed] delta applied` for the re-spawned ring |
+| G15 | 3 | Host wears Dragon's Eye (Perk-Based Artefacts) and gets an explosive kill near the peer; then the peer does | the peer sees both explosions. Before Fix 3 the host's own was invisible to the peer, which only took the blast (observed 2026-10-02, `xrr_peer_hit_scale.md` §13) |
 
 Archive both logs before relaunching after any gate run.
 
