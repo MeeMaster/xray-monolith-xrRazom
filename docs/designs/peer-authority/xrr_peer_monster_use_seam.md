@@ -143,8 +143,12 @@ vanilla either).
 
 ### Mods in the class — GAMMA evidence
 
-`perk_based_artefacts.script` (mod `52- Perk-Based Artefacts - Demonized`,
-active; the copy in `G.A.M.M.A. Artefacts Reinvention` is commented out) wraps
+> ⚠ The paragraphs below describe mod 52's copy. In the `G.A.M.M.A` profile the
+> `G.A.M.M.A. Artefacts Reinvention` copy wins, and there these two wrappers are
+> commented out — `af_ball` is an `on_key_press` handler instead. See
+> `docs/gamma/mods/perk_based_artefacts.md` §1 and §6.
+
+`perk_based_artefacts.script` (mod `52- Perk-Based Artefacts - Demonized`) wraps
 **both** halves of the vanilla feature: `generic_object_binder.update` to
 register the kick on every monster kind the `af_ball` artefact covers, and
 `generic_object_binder.use_kick` to replace the hit with a stronger one plus a

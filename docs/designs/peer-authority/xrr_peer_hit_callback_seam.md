@@ -439,14 +439,14 @@ peer raises the callback on a *copy* of the hit and relays the original.
 
 | Consumer (winning copy) | Class | Peer copy, with the health guard in place | Host today (identity swap) |
 | --- | --- | --- | --- |
-| `grok_bo` stalker | F: scaling + `set_health_ex` + PBA hooks + FX + armour table | health write refused; FX and `PBA_ohc` run for the peer (gain); armour table peer-local, unused | applies the damage; `PBA_obh` declined by `xrr_patch_pba` |
+| `grok_bo` stalker | F: scaling + `set_health_ex` + PBA hooks + FX + armour table | health write refused; FX and `PBA_ohc` run for the peer (gain); armour table peer-local, unused | applies the damage; `PBA_obh` / `PBA_ohc` / `PBA_odc` declined by `xrr_patch_pba` at `process_artefacts` (`docs/gamma/mods/perk_based_artefacts.md` §4b) |
 | `grok_bo` monster | M | discarded | applies |
 | `grok_additional_storyline_npc_invincible` | M | discarded | applies |
 | `hxf_tough_important_npcs` | M | discarded | applies |
 | `half_damage` (Axes) | M, reads local active item | discarded | applies with the avatar's active item |
 | `grok_no_npc_friendly_fire` | M, NPC-vs-NPC only | returns (draftsman is the player) | returns |
 | `haru_skills` | F: strength XP + melee multiplier | XP lands on the peer (gain); multiplier discarded | declined by `xrr_patch_skills` |
-| `perk_based_artefacts` before-hit | F: perk procs + power mutation | procs for the peer's own artefacts (gain); mutation discarded | declined by `xrr_patch_pba` |
+| `perk_based_artefacts` before-hit | F: perk procs + power mutation | procs for the peer's own artefacts (gain); mutation discarded | declined by `xrr_patch_pba` at `process_artefacts`; for stalkers GBO stubs this callback and dispatches the perks itself (row above) |
 | `perk_based_artefacts` `enable_enemy_on_hit` | O-player | breaks the peer's own invisibility (correct) | declined by the `xrr_patch_pba` rebuild |
 | `npe_gamma_tutorial_ammo_mcm` | O-player | arms the peer's tutorial (correct) | declined by `xrr_patch_npe_tutorial` |
 | `wepl_hit_effect` | O-player, cosmetic | hit sound for the peer (gain) | plays at the avatar — cosmetic double, acceptable |
@@ -493,7 +493,8 @@ identity-swap wrapper.
    the host, so it is not an option. Making those perks count needs the host to
    evaluate them with the peer's skill and artefact state — a per-peer-state
    problem (see the peer progress-credit design), not a hit-seam one. Record it
-   as a known gap; do not solve it here.
+   as a known gap; do not solve it here. (A design that carries the peer's
+   *result* instead of its state: `xrr_peer_hit_scale.md`.)
 3. **One seam for both raises.** Yes. `xrr_on_mirror_hit` copies the hit,
    raises the before-hit functor on the copy exactly as the engine does
    (`_G.CAI_Stalker__BeforeHitCallback` / `_G.CBaseMonster__BeforeHitCallback`

@@ -103,6 +103,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_parts_ownership.md](designs/peer-authority/xrr_parts_ownership.md) ⚠ | implemented | Per-item parts (item_parts) evaluation follows ownership to stop peer CTD and double-mint |
 | [xrr_peer_container_content_authority.md](designs/peer-authority/xrr_peer_container_content_authority.md) | implemented | Seed every container's contents to peers at join and keep them across the a-life offline cycle |
 | [xrr_peer_hit_callback_seam.md](designs/peer-authority/xrr_peer_hit_callback_seam.md) | implemented | Raise the victim's hit callback on a peer's shot via a host echo (PEER_NPC_HIT_ECHO) |
+| [xrr_peer_hit_scale.md](designs/peer-authority/xrr_peer_hit_scale.md) | proposed | Land a peer's own hit perks on the host: damage factors on PEER_NPC_HIT, death loot/explosions and bleed as use-intent verbs |
 | [xrr_peer_item_fact_authority.md](designs/peer-authority/xrr_peer_item_fact_authority.md) | implemented | Make the peer follow every host item fact (remove, move, corpse online) so ids are perfect |
 | [xrr_peer_item_take_seam.md](designs/peer-authority/xrr_peer_item_take_seam.md) | implemented † | Fire the host's actor_on_item_take for a peer's ground pickup (issue 64) |
 | [xrr_peer_mdata_sweep.md](designs/peer-authority/xrr_peer_mdata_sweep.md) | implemented | Persist a peer's m_data as per-key deltas swept every 5 s instead of key rotation |
@@ -267,6 +268,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [dynamic_reload_speeds.md](gamma/mods/dynamic_reload_speeds.md) | reference | Investigation of Dynamic Reload Speeds mod: verdict no patch needed |
 | [hideout_furniture.md](gamma/mods/hideout_furniture.md) | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op |
 | [mags_redux.md](gamma/mods/mags_redux.md) | implemented | Investigation of Anomaly Magazines Redux peer crash and the patch design |
+| [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | reference | Investigation of Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the undeclined GBO path |
 | [mags_reloaded.md](gamma/mods/mags_reloaded.md) | implemented | Investigation of GAMMA Mags Reloaded 1.05 as a fork of Mags Redux |
 
 ## release/
