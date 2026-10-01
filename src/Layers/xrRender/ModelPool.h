@@ -53,10 +53,12 @@ private:
 	REGISTRY Registry; // Just pairing of pointer / Name
 	POOL Pool; // Unused / Inactive
 	BOOL bLogging;
-	BOOL bForceDiscard;
-	BOOL bAllowChildrenDuplicate;
 	xrCriticalSection deffered_del_lock;
 	xrSRWLock ModelsLock;
+	// Guards Pool, Registry and ModelsToDelete: threads other than the main one create and delete visuals.
+	// Held for the container operation only: never together with ModelsLock, and
+	// never across a load or a visual's destruction.
+	xrCriticalSection PoolLock;
 
 	void Destroy();
 public:

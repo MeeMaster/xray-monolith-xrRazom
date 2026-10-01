@@ -27,6 +27,11 @@
 	#include "IGame_Persistent.h"
 #endif
 
+// Both describe the call stack of the thread that set them, and a visual's children
+// load and destruct on that same thread.
+static thread_local BOOL bForceDiscard = FALSE;
+static thread_local BOOL bAllowChildrenDuplicate = TRUE;
+
 dxRender_Visual* CModelPool::Instance_Create(u32 type)
 {
 	dxRender_Visual* V = NULL;
@@ -85,11 +90,12 @@ dxRender_Visual* CModelPool::Instance_Duplicate(dxRender_Visual* V)
 {
 	R_ASSERT(V);
 	dxRender_Visual* N = Instance_Create(V->Type);
+	// Copy re-enters this function per child, and ModelsLock is not recursive: keep it above the guard.
 	N->Copy(V);
 	N->Spawn();
 	{
 		// inc ref counter
-		xrSRWLockGuard g(ModelsLock, true);
+		xrSRWLockGuard g(ModelsLock);
 		auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
 		if (it != Models.end() && it->model == V)
 		{
@@ -170,50 +176,66 @@ dxRender_Visual* CModelPool::Instance_Register(LPCSTR N, dxRender_Visual* V)
 {
 	// Registration
 	shared_str S(N);
-	xrSRWLockGuard g(ModelsLock);
-
-	// Double-check for duplicate model
-	for (auto& M : Models)
+	dxRender_Visual* existing = nullptr;
 	{
-		if (M.name == S)
+		xrSRWLockGuard g(ModelsLock);
+
+		// Double-check for duplicate model
+		for (auto& M : Models)
 		{
-			// Increment the reference count
-			M.refs++;
+			if (M.name == S)
+			{
+				// Increment the reference count
+				M.refs++;
+				existing = M.model;
+				break;
+			}
+		}
 
-			// Destroy the redundant one we just loaded
-			V->Release();
-			xr_delete(V);
+		if (!existing)
+		{
+			ModelDef M;
+			M.name = S;
+			M.model = V;
 
-			// Return the existing model
-			return M.model;
+			auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
+			Models.insert(it, std::move(M));
+
+			return V;
 		}
 	}
 
-	ModelDef M;
-	M.name = S;
-	M.model = V;
+	// Destroy the redundant one we just loaded
+	V->Release();
+	xr_delete(V);
 
-	auto it = std::lower_bound(Models.begin(), Models.end(), V, std::less<>{});
-	Models.insert(it, std::move(M));
-
-	return V;
+	return existing;
 }
 
 
 void CModelPool::Destroy()
 {
 	// Pool
-	Pool.clear();
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		Pool.clear();
+	}
 
 	// Registry
-	while (!Registry.empty())
+	for (;;)
 	{
-		REGISTRY_IT it = Registry.begin();
-		dxRender_Visual* V = (dxRender_Visual*)it->first;
-		if (!V)
+		dxRender_Visual* V;
 		{
-			Registry.erase(it);
-			continue;
+			xrCriticalSectionGuard g(PoolLock);
+			if (Registry.empty())
+				break;
+			REGISTRY_IT it = Registry.begin();
+			V = (dxRender_Visual*)it->first;
+			if (!V)
+			{
+				Registry.erase(it);
+				continue;
+			}
 		}
 #ifdef _DEBUG
 		Msg				("ModelPool: Destroy object: '%s'",*V->dbg_name);
@@ -222,14 +244,15 @@ void CModelPool::Destroy()
 	}
 
 	// Base/Reference
+	xr_vector<ModelDef> models;
 	{
 		xrSRWLockGuard g(ModelsLock);
-		for (auto& M : Models)
-		{
-			M.model->Release();
-			xr_delete(M.model);
-		}
-		Models.clear();
+		models.swap(Models);
+	}
+	for (auto& M : models)
+	{
+		M.model->Release();
+		xr_delete(M.model);
 	}
 
 	// cleanup motions container
@@ -239,8 +262,6 @@ void CModelPool::Destroy()
 CModelPool::CModelPool()
 {
 	bLogging = TRUE;
-	bForceDiscard = FALSE;
-	bAllowChildrenDuplicate = TRUE;
 	g_pMotionsContainer = xr_new<motions_container>();
 }
 
@@ -279,41 +300,46 @@ dxRender_Visual* CModelPool::Create(const char* name, IReader* data, bool assert
 	if (strext(low_name)) *strext(low_name) = 0;
 	
 	// 0. Search POOL
-	POOL_IT it = Pool.find(low_name);
-	if (it != Pool.end())
+	dxRender_Visual* Model = nullptr;
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		POOL_IT it = Pool.find(low_name);
+		if (it != Pool.end())
+		{
+			Model = it->second;
+			Pool.erase(it);
+		}
+	}
+	if (Model)
 	{
 		// 1. Instance found
-		dxRender_Visual* Model = it->second;
 		Model->Spawn();
-		Pool.erase(it);
 		return Model;
 	}
-	else
-	{
-		// 1. Search for already loaded model (reference, base model)
-		dxRender_Visual* Base = Instance_Find(low_name);
 
-		if (0 == Base)
+	// 1. Search for already loaded model (reference, base model)
+	dxRender_Visual* Base = Instance_Find(low_name);
+
+	if (0 == Base)
+	{
+		// 2. If not found
+		bAllowChildrenDuplicate = FALSE;
+		if (data) Base = Instance_Load(low_name, data, TRUE);
+		else Base = Instance_Load(low_name, TRUE, assert);
+		bAllowChildrenDuplicate = TRUE;
+		if (!Base)
 		{
-			// 2. If not found
-			bAllowChildrenDuplicate = FALSE;
-			if (data) Base = Instance_Load(low_name, data, TRUE);
-			else Base = Instance_Load(low_name, TRUE, assert);
-			if (!Base)
-			{
-				// If not found and assert is false, return nullptr
-				return nullptr;
-			}
-			bAllowChildrenDuplicate = TRUE;
-#ifdef _EDITOR
-			if (!Base)		return 0;
-#endif
+			// If not found and assert is false, return nullptr
+			return nullptr;
 		}
-		// 3. If found - return (cloned) reference
-		dxRender_Visual* Model = Instance_Duplicate(Base);
-		Registry.insert(mk_pair(Model, low_name));
-		return Model;
 	}
+	// 3. If found - return (cloned) reference
+	Model = Instance_Duplicate(Base);
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		Registry.insert(mk_pair(Model, low_name));
+	}
+	return Model;
 }
 
 dxRender_Visual* CModelPool::CreateChild(LPCSTR name, IReader* data)
@@ -350,9 +376,16 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 	}
 	else
 	{
-		//
-		REGISTRY_IT it = Registry.find(V);
-		if (it != Registry.end())
+		shared_str name;
+		bool registered;
+		{
+			xrCriticalSectionGuard g(PoolLock);
+			REGISTRY_IT it = Registry.find(V);
+			registered = it != Registry.end();
+			if (registered)
+				name = it->second;
+		}
+		if (registered)
 		{
 			// Registry entry found - move it to pool and reset changed shader/texture if necessary
 			xr_vector<IRenderVisual*>* children = V->get_children();
@@ -362,7 +395,8 @@ void CModelPool::DeleteInternal(dxRender_Visual* & V, BOOL bDiscard)
 			else
 				V->ResetShaderTexture();
 
-			Pool.insert(mk_pair(it->second, V));
+			xrCriticalSectionGuard g(PoolLock);
+			Pool.insert(mk_pair(name, V));
 		}
 		else
 		{
@@ -392,6 +426,7 @@ void CModelPool::Delete(dxRender_Visual* &V, BOOL bDiscard)
 	if (g_bRendering)
 	{
 		VERIFY(!bDiscard);
+		xrCriticalSectionGuard g(PoolLock);
 		ModelsToDelete.push_back(V);
 	}
 	else
@@ -403,9 +438,13 @@ void CModelPool::Delete(dxRender_Visual* &V, BOOL bDiscard)
 
 void CModelPool::DeleteQueue()
 {
-	for (u32 it = 0; it < ModelsToDelete.size(); it++)
-		DeleteInternal(ModelsToDelete[it]);
-	ModelsToDelete.clear();
+	xr_vector<dxRender_Visual*> queue;
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		queue.swap(ModelsToDelete);
+	}
+	for (dxRender_Visual* V : queue)
+		DeleteInternal(V);
 }
 
 void CModelPool::DeleteQueuedDeffer()
@@ -423,50 +462,61 @@ void CModelPool::DeleteQueuedDeffer()
 
 void CModelPool::Discard(dxRender_Visual* & V, BOOL b_complete)
 {
-	//
-	REGISTRY_IT it = Registry.find(V);
-	if (it != Registry.end())
+	shared_str name;
+	bool registered;
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		REGISTRY_IT it = Registry.find(V);
+		registered = it != Registry.end();
+		if (registered)
+		{
+			name = it->second;
+			Registry.erase(it);
+		}
+	}
+
+	if (registered)
 	{
 		// Base
-		const shared_str& name = it->second;
-		xrSRWLockGuard g(ModelsLock);
-
-		for (u32 i = 0; i < Models.size(); i++)
+		dxRender_Visual* base = nullptr;
 		{
-			auto I = Models.begin() + i;
-			if (I->name == name)
+			xrSRWLockGuard g(ModelsLock);
+
+			for (u32 i = 0; i < Models.size(); i++)
 			{
-				if (b_complete || strchr(*name, '#'))
+				auto I = Models.begin() + i;
+				if (I->name == name)
 				{
-					VERIFY(I->refs>0);
-					I->refs--;
-					if (0 == I->refs)
+					if (b_complete || strchr(*name, '#'))
 					{
-						bForceDiscard = TRUE;
-						I->model->Release();
-						xr_delete(I->model);
-						Models.erase(I);
-						bForceDiscard = FALSE;
-					}
-					break;
-				}
-				else
-				{
-					if (I->refs > 0)
+						VERIFY(I->refs>0);
 						I->refs--;
-					break;
+						if (0 == I->refs)
+						{
+							base = I->model;
+							Models.erase(I);
+						}
+						break;
+					}
+					else
+					{
+						if (I->refs > 0)
+							I->refs--;
+						break;
+					}
 				}
 			}
 		}
-		// Registry
-		xr_delete(V);
-		Registry.erase(it);
+		if (base)
+		{
+			bForceDiscard = TRUE;
+			base->Release();
+			xr_delete(base);
+			bForceDiscard = FALSE;
+		}
 	}
-	else
-	{
-		// Registry entry not-found - just special type of visual / particles / etc.
-		xr_delete(V);
-	}
+	// Registered or not (special type of visual / particles / etc.), the instance goes
+	xr_delete(V);
 	V = NULL;
 }
 
@@ -502,9 +552,11 @@ bool CModelPool::Exists(LPCSTR N)
 	if (strext(low_name)) *strext(low_name) = 0;
 
 	// Search pool and return early if exists
-	POOL_IT it = Pool.find(low_name);
-	if (it != Pool.end())
-		return true;
+	{
+		xrCriticalSectionGuard g(PoolLock);
+		if (Pool.find(low_name) != Pool.end())
+			return true;
+	}
 
 	// Search for already loaded model (reference, base model) and return early if exists
 	dxRender_Visual* Base = Instance_Find(low_name);
@@ -538,13 +590,13 @@ dxRender_Visual* CModelPool::CreatePG(PS::CPGDef* source)
 
 void CModelPool::ClearPool(BOOL b_complete)
 {
-	POOL_IT _I = Pool.begin();
-	POOL_IT _E = Pool.end();
-	for (; _I != _E; _I++)
+	POOL pool;
 	{
-		Discard(_I->second, b_complete);
+		xrCriticalSectionGuard g(PoolLock);
+		pool.swap(Pool);
 	}
-	Pool.clear();
+	for (auto& entry : pool)
+		Discard(entry.second, b_complete);
 }
 
 void CModelPool::dump()
@@ -552,21 +604,24 @@ void CModelPool::dump()
 	Log("--- model pool --- begin:");
 	u32 sz = 0;
 	u32 k = 0;
-	xrSRWLockGuard g(ModelsLock, true);
-	for (xr_vector<ModelDef>::iterator I = Models.begin(); I != Models.end(); I++)
 	{
-		CKinematics* K = PCKinematics(I->model);
-		if (K)
+		xrSRWLockGuard g(ModelsLock, true);
+		for (xr_vector<ModelDef>::iterator I = Models.begin(); I != Models.end(); I++)
 		{
-			u32 cur = K->mem_usage(false);
-			sz += cur;
-			Msg("#%3d: [%3d/%5d Kb] - %s", k++, I->refs, cur / 1024, I->name.c_str());
+			CKinematics* K = PCKinematics(I->model);
+			if (K)
+			{
+				u32 cur = K->mem_usage(false);
+				sz += cur;
+				Msg("#%3d: [%3d/%5d Kb] - %s", k++, I->refs, cur / 1024, I->name.c_str());
+			}
 		}
 	}
 	Msg("--- models: %d, mem usage: %d Kb ", k, sz / 1024);
 	sz = 0;
 	k = 0;
 	int free_cnt = 0;
+	xrCriticalSectionGuard g(PoolLock);
 	for (REGISTRY_IT it = Registry.begin(); it != Registry.end(); it++)
 	{
 		CKinematics* K = PCKinematics((dxRender_Visual*)it->first);
@@ -591,9 +646,9 @@ void CModelPool::memory_stats(u32& vb_mem_video, u32& vb_mem_system, u32& ib_mem
 	ib_mem_video = 0;
 	ib_mem_system = 0;
 
+	xrSRWLockGuard g(ModelsLock, true);
 	xr_vector<ModelDef>::iterator it = Models.begin();
 	xr_vector<ModelDef>::const_iterator en = Models.end();
-	xrSRWLockGuard g(ModelsLock, true);
 
 	for (; it != en; ++it)
 	{
