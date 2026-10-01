@@ -245,7 +245,7 @@ crashing machines' `.log` + `.bkp` + `.mdmp`.
 | Item | Class | Action |
 | --- | --- | --- |
 | Scar kills | mod-intended; co-op revive interaction | none until the tester answers "once or repeatedly" |
-| Peer's own Dragon's Eye / Miser's Skull / stalker death perks | general gap (per-peer state on the host), already recorded | designed, both halves: `xrr_peer_hit_scale.md` |
+| Peer's own Dragon's Eye / Miser's Skull / stalker death perks | general gap (per-peer state on the host), already recorded | implemented, both halves, untested in-game: `xrr_peer_hit_scale.md` |
 | Host's stalker perks firing for peer hits | mod patch — `xrr_patch_pba` missed the GBO path | fixed at `process_artefacts`; untested in-game |
-| Dragon's Eye monster-kill nil deref on a peer | mod patch | closes with the death half of `xrr_peer_hit_scale.md` (§6b); still predicted until then |
+| Dragon's Eye monster-kill nil deref on a peer | mod patch | that body is replaced on a peer by the death half of `xrr_peer_hit_scale.md` (§6b); untested in-game |
 | Cell crash | unreproducible from source | tester details + dumps |

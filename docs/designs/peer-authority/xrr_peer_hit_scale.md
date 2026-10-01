@@ -1,6 +1,9 @@
 # Peer-owned hit perks — damage factors and the death half
 
-Status: **design, rev 3, reviewed — review folded in (§12). Nothing implemented.** 2026-10-01.
+Status: **implemented, both halves; first GAMMA run 2026-10-02 (host + 1 peer).** Seen working:
+§11 checks 1–5 and 9, a peer's Dragon's Eye one-shots and corpse explosions, `pba:bleed`
+accepted by the host. Not shown: 6, 7, 11, 12. Two faults from that run are fixed in §13 and
+not yet re-run. Where the code departs from the text below: §13. The design was rev 3, reviewed, review folded in (§12).
 Rev 1 covered the damage half only. Rev 2 added the death half (§6) and forwards Thistle's bleed
 instead of excluding it (§5); both ride the existing use-intent seam. Rev 3 folds in an independent
 review: the lethal hit is identified from the hit echo, rolls are recorded as values, the corpse
@@ -8,7 +11,7 @@ verb checks the killer.
 Origin: GAMMA triage of Perk-Based Artefacts (`docs/gamma/mods/perk_based_artefacts.md` §4a). It
 closes the gap `xrr_peer_hit_callback_seam.md` Answers §2 recorded as "do not solve here".
 
-Everything below is code reading. **Nothing observed in-game.**
+§1–§12 are code reading; what was observed in-game is in the status line and §13.
 
 ## 1. The gap
 
@@ -339,4 +342,47 @@ refusal; the trailer leaves the echo unchanged; `ied_new_blow` replicates throug
 | R10 | NOTE | `xrr_patch_skills` re-registers haru at a later index than vanilla. | No effect — every consumer involved is multiplicative; noted here only. |
 | R11 | NOTE | The verbs are generic primitives under a mod prefix. | Kept: follows the seam's per-mod naming; rename if a second mod wants them. |
 | R12 | NOTE | The bleed closure must re-resolve the NPC each cycle. | Added (§5). |
-| R13 | NOTE | Unverified: a peer receiving `EXPLOSIVE_EXPLODE` before the IED's spawn has onlined drops it; `xrr_destroyed_add` consumers not traced. | **Open.** §11's host-side check covers it empirically; trace before step 1 ships. |
+| R13 | NOTE | Unverified: a peer receiving `EXPLOSIVE_EXPLODE` before the IED's spawn has onlined drops it; `xrr_destroyed_add` consumers not traced. | **Open.** §11's host-side check covers it empirically; trace before step 1 ships. Traced at implementation — §13. |
+
+## 13. Implementation notes — where the code departs from the text above
+
+Code: `xrr_patch_pba.script`, `xrr_patch_skills.script`, `net/xrr_rpc_npc_hit.cpp`
+(`HitScales`), `net/xrr_net_script.cpp`, proto 115. Syntax-checked only.
+
+- **The IED is tagged `MarkPlantedExplosive` (6b).** "The send gate accepts it" was true of
+  `EXPLOSIVE_EXPLODE` only: `xrr_item_rides_world_channel` excludes every untagged
+  `CSE_ALifeItemExplosive`, so the spawn itself would never have reached a peer and the explode
+  would have been dropped unresolved. Same precedent as `xrr_patch_mines`. The **host's own**
+  Dragon's Eye kill runs the mod's body, whose IED is untagged: observed 2026-10-02, the peer
+  took the blast's hit and saw no explosion. Not patched here — it is the general gap Fix 3 of
+  `docs/designs/world/xrr_living_fire_fixes.md` closes (membership by `m_tSpawnID`, explode held
+  until the object exists, which is also R13). When Fix 3 lands, the `MarkPlantedExplosive`
+  call in `explode_corpse` goes with the binding.
+- **Thistle's health-bar refresh is re-resolved by id in a session.** The mod's `on_hit` effect
+  holds the victim's game object for 3.5 s and calls `npc:alive()` on it; when the object is
+  destroyed first it raises a Lua error (observed on a peer 2026-10-02, a `mirage_stalker`
+  released at death). The mod has the same fault in single player; a mirror just goes more often.
+- **R13, traced.** `xrr_handle_explosive_explode` returns silently when the id does not resolve,
+  and the host detonates on the frame its IED onlines. A peer whose copy has not onlined by then
+  sees no blast; the killer still gets the gib particles and sound. Not padded with a fuse. Open,
+  observational.
+- **No `FOUNTAIN` flag.** The host fountains whatever section is a money item; `state` carries
+  `EXPLODE = 1`, `RELEASE = 2`.
+- **`pba:corpse` is served once per corpse** (`db.storage[id].xrr_pba_served`): the killer check
+  alone stays true for the corpse's lifetime and would let a replay farm the whitelist.
+- **`pba:bleed` applies the relayed hit's invulnerability rule** — refused when the target is
+  invulnerable and not the requester's enemy. `change_health` bypasses the gate at which the host
+  drops that same peer's hit, and the peer's proc fires before the host's verdict. That rule is
+  the only gate: a bleed is taken on the requester's word, not matched to a relayed hit, so a
+  peer can bleed any NPC it could also have shot. Accepted.
+- **The kill-bone listener ignores a non-numeric bone.** The motivator's death callback raises a
+  synthetic hit callback (`"from_death_callback"`) just before `npc_on_death_callback`.
+- **Base PBA's Sandstone is kept out of the `"pba"` factor.** Its before-hit scales the shot by
+  0.7 and adds an elemental hit drafted by the victim, which never leaves a peer. Under GAMMA
+  momopate replaces that body with a no-op, so this only matters without it.
+- **Claw's Lucifer proc plays PBA's gib particles and sound on a peer**, not momopate's set.
+- A poltergeist is released inside its own death callback with no `death_by_id`, so `pba:corpse`
+  refuses it. Nothing to place loot around anyway.
+- Found in review, not fixed here: `WORLD_USE_INTENT` carries `obj_id` as a `u32` and
+  `level.object_by_id` truncates it, so `65536` aliases the host's actor for any verb handler.
+  These two handlers bound the id themselves; the seam should.
