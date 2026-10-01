@@ -2,8 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Perk-Based Artefacts (GAMMA): a peer's hit would proc the host's equipped
-  perks and break the host's af_moh invisibility; both paths ignore peer hits.
+  Perk-Based Artefacts (GAMMA): a peer's hit, judged under that peer's identity,
+  would proc the host's equipped perks on the avatar and break the host's af_moh
+  invisibility; both are declined.
 ]]
 
 local function is_peer_hit(shit)
@@ -53,20 +54,19 @@ local function moh_invisibility(effect)
     end
 end
 
-local function decline_peer_hits(name)
-    local orig = perk_based_artefacts[name]
+-- Every perk dispatch, the mod's own and the ones GBO and the damage balancer
+-- make for it, resolves this field at call time and runs the local belt on db.actor.
+local function decline_under_peer_identity()
+    local orig = perk_based_artefacts.process_artefacts
     if type(orig) ~= "function" then
-        log("[xrRazom][pba] perk_based_artefacts." .. name .. " missing — not opted out")
-        return
+        log("[xrRazom][pba] perk_based_artefacts.process_artefacts missing — not opted out")
+        return false
     end
-    local function wrapped(victim, s_hit, bone_id, flags)
-        if is_peer_hit(s_hit) then return end
-        return orig(victim, s_hit, bone_id, flags)
+    perk_based_artefacts.process_artefacts = function(artefacts_table, ...)
+        if XrrPeerCount > 0 and XrrPlayers():IsPlayerDummy(db.actor:id()) then return end
+        return orig(artefacts_table, ...)
     end
-    -- The registry keys on the function VALUE; the module-field write is inert.
-    perk_based_artefacts[name] = wrapped
-    UnregisterScriptCallback(name, orig)
-    RegisterScriptCallback(name, wrapped)
+    return true
 end
 
 local function guard_moh_invisibility()
@@ -86,8 +86,8 @@ end
 
 function on_game_start()
     if not perk_based_artefacts then return end
-    decline_peer_hits("npc_on_before_hit")
-    decline_peer_hits("monster_on_before_hit")
     guard_moh_invisibility()
-    log("[xrRazom][pba] perk procs: peer hits declined")
+    if decline_under_peer_identity() then
+        log("[xrRazom][pba] perk procs: declined under a peer's identity")
+    end
 end
