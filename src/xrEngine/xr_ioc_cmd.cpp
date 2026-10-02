@@ -456,6 +456,10 @@ public:
 		 return;
 		 }
 		 */
+		// A level started behind a queued quit is never torn down before OnAppEnd.
+		if (Engine.Event.Peek("KERNEL:quit"))
+			return;
+
 		string4096 op_server, op_client, op_demo;
 		op_server[0] = 0;
 		op_client[0] = 0;
