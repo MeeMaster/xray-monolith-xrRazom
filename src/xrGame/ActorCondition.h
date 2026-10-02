@@ -129,6 +129,9 @@ public:
 	float HitSlowmo(SHit* pHDS);
 	virtual bool ApplyInfluence(const SMedicineInfluenceValues& V, const shared_str& sect);
 	virtual bool ApplyBooster(const SBooster& B, const shared_str& sect);
+	// xrRazom: CEatableItem::UseBy without the item. False when the section is
+	// not a complete eatable one, or a timed influence is still running.
+	bool ApplyItemEffects(LPCSTR sect);
 	float GetMaxPowerRestoreSpeed() { return m_max_power_restore_speed; };
 	float GetMaxWoundProtection() { return m_max_wound_protection; };
 	float GetMaxFireWoundProtection() { return m_max_fire_wound_protection; };

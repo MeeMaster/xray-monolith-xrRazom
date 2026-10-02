@@ -120,6 +120,7 @@ void CActorCondition::script_register(lua_State *L)
 			//.def(constructor<>())
 			.def("ClearAllBoosters", &ClearAllBoosters)
 			.def("ApplyBooster", &ApplyBooster_script)
+			.def("ApplyItemEffects", &CActorCondition::ApplyItemEffects) // xrRazom
 			.def("BoosterForEach", &BoosterForEach)
 			.def("WoundForEach", &WoundForEach)
 			.def("V_Satiety", &CActorCondition::V_Satiety)

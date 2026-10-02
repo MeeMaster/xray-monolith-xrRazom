@@ -1075,6 +1075,42 @@ bool CActorCondition::ApplyBooster(const SBooster& B, const shared_str& sect)
 	return true;
 }
 
+bool CActorCondition::ApplyItemEffects(LPCSTR sect)
+{
+	// SMedicineInfluenceValues::Load and SBooster::Load are fatal on a missing key.
+	static const LPCSTR required[] = {
+		"eat_health", "eat_power", "eat_satiety", "eat_radiation", "wounds_heal_perc"
+	};
+	bool complete = sect && sect[0] && pSettings->section_exist(sect);
+	for (u32 i = 0; complete && i < _countof(required); ++i)
+		complete = !!pSettings->line_exist(sect, required[i]);
+	bool has_booster = false;
+	for (u8 i = 0; complete && !has_booster && i < (u8)eBoostMaxCount; ++i)
+		has_booster = !!pSettings->line_exist(sect, ef_boosters_section_names[i]);
+	if (complete && has_booster)
+		complete = !!pSettings->line_exist(sect, "boost_time");
+	if (!complete)
+	{
+		Msg("![xrRazom] ApplyItemEffects: [%s] is not a complete eatable section", sect ? sect : "");
+		return false;
+	}
+
+	SMedicineInfluenceValues V;
+	V.Load(sect);
+	const bool applied = ApplyInfluence(V, sect);
+	if (!has_booster) return applied;
+	for (u8 i = 0; i < (u8)eBoostMaxCount; ++i)
+	{
+		if (pSettings->line_exist(sect, ef_boosters_section_names[i]))
+		{
+			SBooster B;
+			B.Load(sect, (EBoostParams)i);
+			ApplyBooster(B, sect);
+		}
+	}
+	return applied;
+}
+
 void disable_input();
 void enable_input();
 void hide_indicators();
