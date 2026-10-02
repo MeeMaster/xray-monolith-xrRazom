@@ -1,6 +1,6 @@
 # Rescue session options + a Lua seam for item effects
 
-Status: implemented, not yet built or run in-game.
+Status: implemented and verified in-game.
 
 Three changes to the wounded / rescue feature (`sync/xrr_wounded.cpp`,
 design in [xrr_wounded_rescue.md](xrr_wounded_rescue.md)):
