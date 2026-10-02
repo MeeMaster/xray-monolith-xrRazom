@@ -40,6 +40,8 @@ static MotionID xrr_relaxed_torso_motion(IKinematicsAnimated* ka, u32 slot, STor
 	return ka->ID_Cycle_Safe(nm);
 }
 
+static const u32 xrr_binoc_anim_slot = 13;
+
 static MotionID xrr_relaxed_legs_motion(IKinematicsAnimated* ka, u32 mstate, bool accelerated)
 {
 	pcstr dir = (mstate & mcFwd)     ? "fwd_1"
@@ -415,11 +417,12 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	CWeapon* xrr_active_wpn = smart_cast<CWeapon*>(inventory().ActiveItem());
 	const bool xrr_strapped = xrr_active_wpn && xrr_active_wpn->strapped_mode();
 
+	const bool xrr_binoc = xrr_active_wpn && smart_cast<CWeaponBinoculars*>(xrr_active_wpn);
+
 	// xrRazom: binoculars held but not raised are a non-combat hold — the torso
 	// plays the lowered slot-13 clip, so the legs must match (PDA-like), not the
 	// feet-apart ready stance. Zoomed (glassing) keeps the ready stance.
-	const bool xrr_binoc_lowered = xrr_active_wpn && !xrr_active_wpn->IsZoomed() &&
-		smart_cast<CWeaponBinoculars*>(xrr_active_wpn);
+	const bool xrr_binoc_lowered = xrr_binoc && !xrr_active_wpn->IsZoomed();
 
 	// xrRazom: relaxed posture (lowered arms / feet-together idle) for any
 	// actor with empty hands OR a lowered weapon (safemode) OR a slung weapon
@@ -562,8 +565,11 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 
 		if (H)
 		{
-			VERIFY(H->animation_slot() <= _total_anim_slots_);
-			STorsoWpn* TW = &ST->m_torso[H->animation_slot() - 1];
+			// xrRazom: binoculars take their torso set from the class, in and out of
+			// session — weapon mods re-slot [wpn_binoc_inv] onto the rifle set.
+			const u32 xrr_torso_slot = xrr_binoc ? xrr_binoc_anim_slot : H->animation_slot();
+			VERIFY(xrr_torso_slot <= _total_anim_slots_);
+			STorsoWpn* TW = &ST->m_torso[xrr_torso_slot - 1];
 			if (!b_DropActivated && !fis_zero(f_DropPower))
 			{
 				M_torso = TW->drop;
@@ -634,7 +640,7 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 								{
 									MotionID m = xrr_relaxed_torso_motion(
 										smart_cast<IKinematicsAnimated*>(Visual()),
-										W->animation_slot(), moving_idx);
+										xrr_torso_slot, moving_idx);
 									if (m.valid())
 										M_torso = m;
 								}
