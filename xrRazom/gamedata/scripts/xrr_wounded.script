@@ -52,7 +52,8 @@ local function on_before_key_release(dik, bind, dis, flags)
 end
 
 -- Fired when the local player is back up: (reason, medkit_section) — 0 = rescued
--- (medkit_section names what was spent), 1 = self-recovery (section ""). Mods
+-- (medkit_section names what was spent, "" for a rescue without one), 1 =
+-- self-recovery (section ""). Mods
 -- with their own lethal-health state should hook here: a rescue never dies.
 AddScriptCallback("xrr_on_actor_revived")
 

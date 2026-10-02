@@ -206,6 +206,18 @@
 	<string id="ui_mm_xrrazom_xrr_session_friendly_fire_desc">
 		<text>Разрешить игрокам наносить урон друг другу. Если выключено, попадания между игроками игнорируются.</text>
 	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue">
+		<text>Ранение и спасение</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_desc">
+		<text>Смертельное попадание не убивает игрока, а оставляет его раненым: он ползает, и напарник может его спасти. Если выключено, игроки погибают, как в одиночной игре.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit">
+		<text>Для спасения нужна аптечка</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit_desc">
+		<text>Спасение тратит одну аптечку спасателя, а спасённый игрок получает её эффекты. Если выключено, аптечка для спасения не нужна: она не тратится и её эффекты не применяются, даже если у спасателя она есть.</text>
+	</string>
 	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load">
 		<text>Разрешить игрокам сохранять/загружать</text>
 	</string>

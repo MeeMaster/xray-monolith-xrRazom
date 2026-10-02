@@ -24,6 +24,10 @@ enum XrrSettingsFlag : u32
     XRR_SET_PARTY_FAST_TRAVEL    = 1u << 11,  // xrr_party_fast_travel
     // Unsupported: admits a peer whose merged-config fingerprint differs.
     XRR_SET_SKIP_MOD_CHECK       = 1u << 12,  // xrr_skip_mod_check
+    // Off: no wounded state at all, a lethal hit kills.
+    XRR_SET_RESCUE               = 1u << 13,  // xrr_rescue
+    // Off: a rescue spends no medkit and applies none, even if one is carried.
+    XRR_SET_RESCUE_MEDKIT        = 1u << 14,  // xrr_rescue_medkit
 };
 
 extern Flags32  g_xrr_flags;

@@ -7,6 +7,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_rpc_player_sync.h"
 #include "../ai/xrr_ai_flags.h"
+#include "xrr_mcm_sync.h"
 
 #include "Actor.h"
 #include "ActorCondition.h"
@@ -72,11 +73,24 @@ pcstr s_gesture_clip        = nullptr;
 bool  s_entry_check_pending = false;
 XrrRescueHud s_hud;
 
+// xrr_rescue as this machine sees it. Cached per frame: an overlay read builds
+// a string, and armed() runs every condition tick.
+bool s_rule_rescue = true;
+
+bool session_rule(pcstr overlay_key, u32 mask)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->is_session_active() && !mgr->is_host()
+        && XrrMcmSync::overlay_tag(overlay_key) >= 0)
+        return XrrMcmSync::overlay_bool(overlay_key);
+    return xrr_setting(mask);
+}
+
 bool armed()
 {
     if (s_debug) return true;
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return false;
+    if (!mgr || !mgr->is_session_active() || !s_rule_rescue) return false;
     if (mgr->is_host()) return xrr_has_active_peers();
     return true;   // connected peer: host + me >= 2
 }
@@ -202,25 +216,6 @@ void exit_wounded(CActor* actor, u8 reason, u64 rescuer, pcstr medkit_sect = "")
     Msg("[xrRazom][wounded] EXIT reason=%u", reason);
 }
 
-// Remotely "eats" the rescuer's medkit: CEatableItem::UseBy minus the item.
-void apply_medkit_profile(pcstr sect)
-{
-    if (!sect || !sect[0] || !pSettings->section_exist(sect) || !g_actor) return;
-    CActorCondition& cond = g_actor->conditions();
-    SMedicineInfluenceValues V;
-    V.Load(sect);
-    cond.ApplyInfluence(V, sect);
-    for (u8 i = 0; i < (u8)eBoostMaxCount; ++i)
-    {
-        if (pSettings->line_exist(sect, ef_boosters_section_names[i]))
-        {
-            SBooster B;
-            B.Load(sect, (EBoostParams)i);
-            cond.ApplyBooster(B, sect);
-        }
-    }
-}
-
 // First request wins: the grant exits wounded, so !s_wounded denies the rest.
 void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_sect)
 {
@@ -246,7 +241,7 @@ void owner_handle_rescue_request(XrrNetManager* mgr, u64 rescuer, pcstr medkit_s
     cond.ClearWounds();
     if (cond.GetRadiation() > XRR_WND_REVIVE_RAD)
         cond.SetRadiation(XRR_WND_REVIVE_RAD);
-    apply_medkit_profile(medkit_sect);
+    if (medkit_sect[0]) cond.ApplyItemEffects(medkit_sect);
     Msg("[xrRazom][wounded] REVIVE hp=%.3f rad %.3f -> %.3f", cond.GetHealth(), rad_before,
         cond.GetRadiation());
     exit_wounded(g_actor, XRR_WREASON_RESCUED, rescuer, medkit_sect);
@@ -257,7 +252,8 @@ void rescuer_handle_result(u8 granted, pcstr medkit_sect)
 {
     s_request_pending = false;
     Msg("[xrRazom][wounded] RESCUE_RESULT %s (%s)", granted ? "granted" : "denied", medkit_sect);
-    if (!granted) return;
+    // No section = a medkit-less rescue: nothing was promised, nothing is consumed.
+    if (!granted || !medkit_sect[0]) return;
     lua_notify("xrr_wounded.on_rescue_granted", medkit_sect);
 }
 
@@ -341,6 +337,16 @@ bool xrr_wounded_local() { return s_wounded; }
 
 bool xrr_wounded_is_netid(u64 netid) { return s_wounded_netids.count(netid) != 0; }
 
+bool xrr_wounded_rule_rescue()
+{
+    return session_rule("options/xrrazom/xrr_session/rescue", XRR_SET_RESCUE);
+}
+
+bool xrr_wounded_rule_medkit()
+{
+    return session_rule("options/xrrazom/xrr_session/rescue_medkit", XRR_SET_RESCUE_MEDKIT);
+}
+
 void xrr_wounded_notify_death(CGameObject* victim)
 {
     if (!s_wounded || !victim || victim != static_cast<CGameObject*>(g_actor)) return;
@@ -403,6 +409,8 @@ void xrr_wounded_frame(lua_State* /*L*/)
         return;
     }
 
+    s_rule_rescue = xrr_wounded_rule_rescue();
+
     if (s_request_pending && Device.dwTimeGlobal > s_request_deadline_ms)
         s_request_pending = false;   // owner never answered — allow a new hold
 
@@ -419,7 +427,9 @@ void xrr_wounded_frame(lua_State* /*L*/)
     else
         s_pick_target = 0;
 
-    pcstr medkit = target ? cheapest_medkit() : nullptr;
+    // "" = the rule waives the medkit: none is spent or applied, even if carried.
+    pcstr medkit = nullptr;
+    if (target) medkit = xrr_wounded_rule_medkit() ? cheapest_medkit() : "";
     s_hud.valid_target = target != 0;
     s_hud.has_medkit   = medkit != nullptr;
 

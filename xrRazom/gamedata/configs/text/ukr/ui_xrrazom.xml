@@ -206,6 +206,18 @@
 	<string id="ui_mm_xrrazom_xrr_session_friendly_fire_desc">
 		<text>Дозволити гравцям завдавати шкоди одне одному. Якщо вимкнено, влучання між гравцями ігноруються.</text>
 	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue">
+		<text>Поранення та порятунок</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_desc">
+		<text>Смертельне влучання не вбиває гравця, а залишає його пораненим: він повзає, і напарник може його врятувати. Якщо вимкнено, гравці гинуть, як в одиночній грі.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit">
+		<text>Для порятунку потрібна аптечка</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit_desc">
+		<text>Порятунок витрачає одну аптечку рятівника, а врятований гравець отримує її ефекти. Якщо вимкнено, аптечка для порятунку не потрібна: вона не витрачається і її ефекти не застосовуються, навіть якщо рятівник її має.</text>
+	</string>
 	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load">
 		<text>Дозволити гравцям зберігати/завантажувати</text>
 	</string>

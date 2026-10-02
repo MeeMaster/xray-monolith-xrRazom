@@ -27,6 +27,14 @@ local function curr_gather_radius()
     return xrr_group_action.gather_radius()
 end
 
+local function curr_rescue()
+    return XrrPlayers():RescueEnabled()
+end
+
+local function curr_rescue_medkit()
+    return XrrPlayers():RescueNeedsMedkit()
+end
+
 local function slide(page_id)
     return { id = "slide_" .. page_id, type = "slide",
              link = "ui_options_slider_other", text = "ui_mm_menu_" .. page_id,
@@ -68,6 +76,8 @@ local function build_page()
             { id = "xrr_session", sh = true, gr = {
                 slide("xrr_session"),
                 chk("friendly_fire",        "xrr_friendly_fire"),
+                chk("rescue",               "xrr_rescue",        { curr_rescue }),
+                chk("rescue_medkit",        "xrr_rescue_medkit", { curr_rescue_medkit }),
                 chk("allow_peer_save_load", "xrr_allow_peer_save_load"),
                 chk("sync_teleport",        "xrr_sync_teleport"),
                 ob.track { id = "teleport_radius", cmd = "xrr_teleport_radius", step = 5,
@@ -81,11 +91,38 @@ local function build_page()
     }
 end
 
+local SESSION_PATH = "xrrazom/xrr_session"
+
 -- Session rules are the host's: visible on a peer, not editable.
 local function lock_session_panel(_, path)
-    if path ~= "xrrazom/xrr_session" then return false end
+    if path ~= SESSION_PATH then return false end
     local gm = XrrNet and XrrNet()
     return (gm and gm:IsConnected()) and true or false
+end
+
+-- The medkit rule means nothing while rescue is off. Reads the checkbox, not the
+-- variable, so it follows an unapplied click.
+local function sync_medkit_row(dlg)
+    local rescue = dlg._Check[SESSION_PATH .. "/rescue"]
+    local medkit = dlg._Check[SESSION_PATH .. "/rescue_medkit"]
+    if rescue and medkit then medkit:Enable(rescue:GetCheck()) end
+end
+
+-- Must run after the lock installs: a locked panel stays fully disabled.
+local function install_medkit_row_dependency(cls)
+    local reset, clicked = cls.Reset_opt, cls.Callback_Check
+
+    cls.Reset_opt = function(self, curr_tree, path, flags)
+        reset(self, curr_tree, path, flags)
+        if path == SESSION_PATH and not lock_session_panel(nil, path) then
+            sync_medkit_row(self)
+        end
+    end
+
+    cls.Callback_Check = function(self, ctrl, path, opt, v)
+        clicked(self, ctrl, path, opt, v)
+        if path == SESSION_PATH and opt == "rescue" then sync_medkit_row(self) end
+    end
 end
 
 -- Carries no strings: the captions live in the additive ui_xrrazom.xml table in
@@ -198,5 +235,6 @@ function on_xml_read()
 
     xrr_ui_option_lock.install(ui_options, "UIOptions", lock_session_panel,
                                "ui_xrr_session_host_owned")
+    install_medkit_row_dependency(ui_options.UIOptions)
     inject_keybinds()
 end

@@ -528,6 +528,8 @@ static bool lua_players_is_peer_wounded_at(XrrPlayersFacade* f, u32 idx_1based)
 static bool lua_players_is_local_wounded(XrrPlayersFacade*) { return xrr_wounded_local(); }
 static bool lua_players_rescue_key_down(XrrPlayersFacade*)  { return xrr_wounded_rescue_key_down(); }
 static void lua_players_rescue_key_up(XrrPlayersFacade*)    { xrr_wounded_rescue_key_up(); }
+static bool lua_players_rescue_enabled(XrrPlayersFacade*)   { return xrr_wounded_rule_rescue(); }
+static bool lua_players_rescue_needs_medkit(XrrPlayersFacade*) { return xrr_wounded_rule_medkit(); }
 
 static const char* lua_players_get_peer_outfit_at(XrrPlayersFacade* f, u32 idx_1based)
 {
@@ -1201,6 +1203,8 @@ void xrr_script_register(lua_State* L)
             .def("IsLocalWounded",               &lua_players_is_local_wounded)
             .def("RescueKeyDown",                &lua_players_rescue_key_down)
             .def("RescueKeyUp",                  &lua_players_rescue_key_up)
+            .def("RescueEnabled",                &lua_players_rescue_enabled)
+            .def("RescueNeedsMedkit",            &lua_players_rescue_needs_medkit)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
             .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
             .def("SetPeerVar",                   &lua_players_set_peer_var)

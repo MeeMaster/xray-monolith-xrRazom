@@ -1115,7 +1115,8 @@ on the next tick — forever, and across a save. Reset it on the revive
 callback instead:
 
 ```lua
--- reason 0 = rescued by a teammate (section = the medkit they spent),
+-- reason 0 = rescued by a teammate (section = the medkit they spent, "" if
+--            the host's rules waive the medkit),
 --        1 = self-recovery (section "")
 local function on_revived(reason, section)
     if my_mod.psy_health() <= 0 then my_mod.set_psy_health(0.3) end
@@ -1133,6 +1134,27 @@ already applied when you get the callback; if your mod has a per-part heal for
 that medkit, apply that too. Shipped examples: `xrr_patch_bhs.script` (Body
 Health System: floors head/torso, applies the kit's part heal) and
 `xrr_patch_arszi_psy.script` (lifts psy out of the lethal band).
+
+**Apply an item's effects without the item.** `db.actor:eat(obj)` needs a real
+item in the inventory, and `ApplyBooster` takes one hand-built booster. The
+xrRazom executables add the whole of "eat this section" as one call — instant
+`eat_*` values, the timed `apply_time_sec` heal, and every `boost_*` line:
+
+```lua
+local cond = db.actor:cast_Actor():conditions()
+if cond.ApplyItemEffects then               -- absent on other executables
+    local ok = cond:ApplyItemEffects("medkit_army")
+end
+```
+
+It works solo as well as in a session and acts on the local player only. The
+section must be a complete eatable one (`eat_health`, `eat_power`,
+`eat_satiety`, `eat_radiation`, `wounds_heal_perc`, plus `boost_time` if it has
+any booster line) — inherit from an existing item for a custom effect; anything
+else logs and returns `false`. It also returns `false` while an earlier timed
+heal is still running: the engine drops the new one, though the boosters still
+land. It plays the section's `use_sound` and raises no `actor_on_item_use`, so
+effects another mod implements in Lua for that item do not run.
 
 **Give the local player an item** (respecting all the co-op plumbing):
 

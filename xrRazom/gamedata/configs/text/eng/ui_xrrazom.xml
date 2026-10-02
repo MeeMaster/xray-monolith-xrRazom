@@ -207,6 +207,18 @@
 	<string id="ui_mm_xrrazom_xrr_session_friendly_fire_desc">
 		<text>Allow players to damage each other. When disabled, player-on-player hits are suppressed.</text>
 	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue">
+		<text>Wounded state and rescue</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_desc">
+		<text>A lethal hit leaves a player wounded and crawling instead of dead, and a teammate can rescue them. When disabled, players die as in single player.</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit">
+		<text>Rescue requires a medkit</text>
+	</string>
+	<string id="ui_mm_xrrazom_xrr_session_rescue_medkit_desc">
+		<text>A rescue spends one of the rescuer's medkits and gives its effects to the rescued player. When disabled, a rescue needs no medkit: none is spent and no medkit effects are applied, even if the rescuer carries one.</text>
+	</string>
 	<string id="ui_mm_xrrazom_xrr_session_allow_peer_save_load">
 		<text>Allow player save/load</text>
 	</string>

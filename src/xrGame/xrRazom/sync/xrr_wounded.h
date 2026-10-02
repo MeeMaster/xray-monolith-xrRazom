@@ -31,6 +31,11 @@ bool xrr_wounded_local();
 // Any player, self included.
 bool xrr_wounded_is_netid(u64 netid);
 
+// Session rules xrr_rescue / xrr_rescue_medkit: the host's value on a connected
+// peer, the local setting otherwise.
+bool xrr_wounded_rule_rescue();
+bool xrr_wounded_rule_medkit();
+
 // Local-actor death: clears wounded state, leaving camera and weapons to the death flow.
 void xrr_wounded_notify_death(CGameObject* victim);
 

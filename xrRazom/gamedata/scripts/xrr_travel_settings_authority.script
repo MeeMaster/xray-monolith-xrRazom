@@ -46,6 +46,10 @@ local function push_session_rules()
     if r then mcm:AuthoritySetNumber(PREFIX .. "xrrazom/xrr_session/gather_radius", r) end
     mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/party_fast_travel",
                          get_console_cmd(1, "xrr_party_fast_travel") and true or false)
+    mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/rescue",
+                         get_console_cmd(1, "xrr_rescue") and true or false)
+    mcm:AuthoritySetBool(PREFIX .. "xrrazom/xrr_session/rescue_medkit",
+                         get_console_cmd(1, "xrr_rescue_medkit") and true or false)
 end
 
 -- C++ drops unchanged values, so the flush carries only the delta.

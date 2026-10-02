@@ -30,6 +30,36 @@ local function lock_panel_controls(dlg)
     end
 end
 
+local _checks_captured = {}
+
+-- Register_Check keeps no handle on its control and never fills _Check; the
+-- control is reachable only as the argument of the Register call it makes.
+-- Keyed "<path>/<option id>".
+local function set_register(dlg, fn) dlg.Register = fn end
+
+local function capture_checks(cls)
+    local orig = cls.Register_Check
+    if not orig or _checks_captured[cls] then return end
+    _checks_captured[cls] = true
+
+    cls.Register_Check = function(self, xml, handler, path, opt, ...)
+        local register = self.Register
+        local function capture(wnd, ctrl, id)
+            self._Check[tostring(path) .. "/" .. tostring(opt)] = ctrl
+            return register(wnd, ctrl, id)
+        end
+        -- A dialog that refuses the instance shadow renders as before, uncaptured.
+        if not pcall(set_register, self, capture) then
+            return orig(self, xml, handler, path, opt, ...)
+        end
+        local ok, h = pcall(orig, self, xml, handler, path, opt, ...)
+        -- Not nil: the instance slot must keep answering if a nil does not unshadow.
+        set_register(self, register)
+        if not ok then error(h, 0) end
+        return h
+    end
+end
+
 -- Chaining several installs is safe only while the panels they claim are disjoint.
 function install(ui_module, class_name, should_lock, note_key)
     local cls = ui_module and ui_module[class_name]
@@ -37,6 +67,7 @@ function install(ui_module, class_name, should_lock, note_key)
         log("[xrRazom] option lock: " .. tostring(class_name) .. ".Reset_opt missing — skipped")
         return
     end
+    capture_checks(cls)
 
     local note = { id = "xrr_locked_note", type = "desc",
                    text = note_key, clr = { 255, 200, 75, 75 } }
