@@ -69,10 +69,10 @@
     "step":  { "en": "Last step", "uk": "Останній крок" },
     "group": { "en": "After this installer closes", "uk": "Коли інсталятор закриється" },
     "item": {
-      "name": { "en": "Enable xrRazom Co-op and move it to the bottom", "uk": "Увімкніть xrRazom Co-op і перетягніть у самий низ" },
+      "name": { "en": "Enable xrRazom Co-op and give it the highest priority", "uk": "Увімкніть xrRazom Co-op і дайте йому найвищий пріоритет" },
       "text": {
-        "en": "Tick xrRazom Co-op in MO2's left-hand list and drag it to the very bottom.",
-        "uk": "Увімкніть xrRazom Co-op у лівому списку MO2 й перетягніть у самий низ."
+        "en": "Tick xrRazom Co-op in MO2's left-hand list, then right-click it -> Send to... -> Highest priority.",
+        "uk": "Увімкніть xrRazom Co-op у лівому списку MO2, потім клацніть по ньому правою кнопкою -> Send to... -> Highest priority."
       }
     }
   }

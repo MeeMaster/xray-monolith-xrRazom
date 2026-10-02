@@ -128,12 +128,13 @@ function Get-XrrDb0 {
     }
 }
 
-function Get-XrrReleaseDb0 {
+function Get-XrrReleaseMods {
     <#
-        Every archive a release bundle can draw on: each bundled third-party
-        mod, packed or reused as needed. Returns rows carrying the mod's Bundle
-        tier, so the caller filters by tier instead of restating which mod
-        belongs where.
+        Every third-party mod a release bundle can draw on, its archive packed
+        or reused as needed. Returns rows carrying the mod's Bundle tier, so the
+        caller filters by tier instead of restating which mod belongs where.
+        A mod with no Db ships loose: its row has an empty Path and the caller
+        stages Gamedata instead.
     #>
     param(
         [Parameter(Mandatory = $true)][object] $Xrr,
@@ -153,7 +154,8 @@ function Get-XrrReleaseDb0 {
             Db       = $mod.Db
             Dir      = $mod.Dir
             NoGamma  = $mod.NoGamma
-            Path     = (Get-XrrDb0 -Xrr $Xrr -Source $mod.Gamedata -Name $mod.Db -Label $mod.Key -Force:$Force)
+            Gamedata = $mod.Gamedata
+            Path     = $(if ($mod.Db) { Get-XrrDb0 -Xrr $Xrr -Source $mod.Gamedata -Name $mod.Db -Label $mod.Key -Force:$Force } else { '' })
         }
     }
     return $out

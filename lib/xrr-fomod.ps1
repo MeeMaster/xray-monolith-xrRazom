@@ -1,8 +1,8 @@
 <#
     The FOMOD installer a release zip carries for Mod Organizer 2.
 
-    MO2 builds exactly one mod from it: the root gamedata\ and db\ always, plus
-    whichever options\<Name>\ trees the user ticks. It cannot write to the game
+    MO2 builds exactly one mod from it: the root gamedata\ (and db\, when the
+    bundle has one) always, plus whichever options\<Name>\ trees the user ticks. It cannot write to the game
     folder or set mod order, so the wizard asks the user to confirm the first
     and tells them the second. Requires lib\xrr-common.ps1.
 
@@ -134,13 +134,17 @@ function New-XrrFomod {
     $steps += Get-XrrFomodStep -Page $s.finish -GroupType 'SelectAll' -Plugins @(
         Get-XrrFomodPlugin -Item $s.finish.item -Inner @((& $flag 'finish' 'On'), (& $type 'Required')))
 
+    # Read off the tree: the root has no db\ unless a required mod is packed,
+    # and MO2 reports a named folder that is missing.
+    $required = @('gamedata', 'db') | Where-Object { Test-Path -LiteralPath (Join-Path $Stage $_) } |
+        ForEach-Object { "    <folder source=`"$_`" destination=`"$_`"/>" }
+
     $config = @(
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">'
         "  <moduleName>$name</moduleName>"
         '  <requiredInstallFiles>'
-        '    <folder source="gamedata" destination="gamedata"/>'
-        '    <folder source="db" destination="db"/>'
+        $required
         '  </requiredInstallFiles>'
         '  <installSteps order="Explicit">'
         $steps

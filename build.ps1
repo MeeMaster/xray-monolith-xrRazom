@@ -10,14 +10,15 @@
     -Zip contains:
       Anomaly\bin\       exes + networking runtime
       Anomaly\gamedata\  the modded-exes companion (repo-root gamedata\), loose
-      gamedata\          xrRazom's gamedata (+ MCM)
-      db\mods\           -Mod archives, only when any are requested
+      gamedata\          xrRazom's gamedata (+ MCM, + xrMPE under -Mod xrmpe)
+      db\mods\           packed -Mod archives, only when any are requested
     Anomaly\ merges into the game folder; gamedata\ and db\ install like any mod.
     A deploy lays both gamedata halves into the install's gamedata\, companion
-    first, and removes the companion archive older builds packed.
+    first, and removes the archives older builds packed and that are loose now.
 
-    Only -Mod archives are packed. They are cached in $Db0Cache and reused until
-    their sources change.
+    Only -Mod fdda and ua are packed. They are cached in $Db0Cache and reused
+    until their sources change. xrMPE is never packed: an archive loses to every
+    loose file, so under MO2 any other mod would override its animations.
 
 .PARAMETER Config
     Solution configuration to build. Default: DX11-AVX.
@@ -35,8 +36,9 @@
     Skip MSBuild and use whatever is already in _build\_game\bin_dbg.
 
 .PARAMETER Mod
-    Third-party mods to include, by key: fdda, ua, xrmpe. Each is packed into its
-    db\mods archive and staged. Off by default.
+    Third-party mods to include, by key: fdda, ua, xrmpe. fdda and ua are packed
+    into their db\mods archives; xrmpe is staged loose into gamedata\, where its
+    configs and animations stay in an install until removed by hand. Off by default.
 
 .PARAMETER MCM
     Also stage the third-party Mod Configuration Menu loose into gamedata\.
@@ -138,27 +140,29 @@ if ($Compile) { Write-Host "`nCompiled." -ForegroundColor Green; return }
 # ── Pack ─────────────────────────────────────────────────────────────────────
 
 Write-Host "`nArchives ..." -ForegroundColor Cyan
+$mods   = @($Mod | ForEach-Object { Get-XrrMod -Key $_ -Xrr $xrr })
+$packed = @($mods | Where-Object { $_.Db })
 $db0 = @()
-if (-not $Mod.Count) {
+if (-not $packed.Count) {
     Write-Host '  none requested' -ForegroundColor DarkGray
 } elseif ($SkipPack) {
     # Named archives must still exist, or the stage would ship silently short.
-    foreach ($name in @($Mod | ForEach-Object { (Get-XrrMod -Key $_ -Xrr $xrr).Db })) {
-        $p = Join-Path $xrr.Db0Cache $name
-        if (-not (Test-Path -LiteralPath $p)) { throw "-SkipPack, but $name was never packed: $p" }
+    foreach ($m in $packed) {
+        $p = Join-Path $xrr.Db0Cache $m.Db
+        if (-not (Test-Path -LiteralPath $p)) { throw "-SkipPack, but $($m.Db) was never packed: $p" }
         $db0 += $p
     }
     Write-Host "  reusing $($db0.Count) cached archive(s) (-SkipPack)" -ForegroundColor DarkYellow
 } else {
-    foreach ($k in $Mod) {
-        $m = Get-XrrMod -Key $k -Xrr $xrr
+    foreach ($m in $packed) {
         $db0 += Get-XrrDb0 -Xrr $xrr -Source $m.Gamedata -Name $m.Db -Label $m.Key -Force:$Force
     }
 }
 
 # ── Stage ────────────────────────────────────────────────────────────────────
 
-$gamedataDirs = @($xrr.XrrGamedata)
+# Loose mods go under xrRazom's gamedata, so its files win a name clash.
+$gamedataDirs = @($mods | Where-Object { -not $_.Db } | ForEach-Object { $_.Gamedata }) + $xrr.XrrGamedata
 if ($MCM) {
     $mcm = Join-Path $xrr.ThirdPartyMods "$XrrMcmDir\gamedata"
     if (-not (Test-Path $mcm)) { throw "MCM requested but not found: $mcm" }

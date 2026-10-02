@@ -8,12 +8,11 @@
     are built from the same code and carry the same tree:
       Anomaly\bin\       exes + networking runtime
       Anomaly\gamedata\  the modded-exes companion (repo-root gamedata\), loose
-      gamedata\          xrRazom's gamedata
-      db\mods\           the required third-party mods
+      gamedata\          xrRazom's gamedata over the required xrMPE animations
       options\<name>\    Full-Bundle only: one optional mod each
       fomod\             the Mod Organizer 2 installer for the above
-    Anomaly\ merges into the game folder; gamedata\ and db\ install like any mod,
-    and so does whichever options\<name>\ the player wants.
+    Anomaly\ merges into the game folder; gamedata\ installs like any mod, and so
+    does whichever options\<name>\ the player wants.
 
     Bundle composition comes from the mod table in lib\xrr-common.ps1 - a mod's
     Bundle field decides which zips carry it. Both bundles are the same build:
@@ -109,7 +108,7 @@ if ($dirty) { Write-Host "      WARNING: uncommitted changes - not reproducible 
 # should not cost a compile before it is reported.
 
 Write-Host "`nArchives ..." -ForegroundColor Cyan
-$archives = @(Get-XrrReleaseDb0 -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force)
+$mods = @(Get-XrrReleaseMods -Xrr $xrr -Tier $(if ($Bundle -eq 'Slim') { 'Slim' } else { 'Full' }) -Force:$Force)
 
 if ($SkipBuild) {
     Write-Host "`nSkipping MSBuild (-SkipBuild)" -ForegroundColor DarkYellow
@@ -127,22 +126,26 @@ if (-not (Test-Path $OutDir)) { New-Item -Path $OutDir -ItemType Directory -Forc
 function New-Bundle([string]$name, [string]$tier) {
     Write-Host "`n=== $name ===" -ForegroundColor Cyan
 
-    # The root is the Slim tree in both bundles; Full adds MCM and its own
-    # archives as options, one folder each, for the installer to offer.
-    $db0     = @($archives | Where-Object { $_.Bundle -eq 'Slim' })
+    # The root is the Slim tree in both bundles: loose mods merge under
+    # xrRazom's gamedata, packed ones go to db\mods. Full adds MCM and its own
+    # mods as options, one folder each, for the installer to offer.
+    $slim    = @($mods | Where-Object { $_.Bundle -eq 'Slim' })
+    $loose   = @($slim | Where-Object { -not $_.Path } | ForEach-Object { $_.Gamedata })
+    $db0     = @($slim | Where-Object { $_.Path } | ForEach-Object { $_.Path })
     $options = @()
     if ($tier -eq 'Full') {
         $options += [pscustomobject]@{ Name = $XrrMcmDir; NoGamma = $true; Gamedata = $mcm; Db0 = '' }
-        foreach ($a in @($archives | Where-Object { $_.Bundle -eq 'Full' })) {
-            $options += [pscustomobject]@{ Name = $a.Dir; NoGamma = $a.NoGamma; Gamedata = ''; Db0 = $a.Path }
+        foreach ($m in @($mods | Where-Object { $_.Bundle -eq 'Full' })) {
+            $options += [pscustomobject]@{ Name = $m.Dir; NoGamma = $m.NoGamma; Db0 = $m.Path
+                                           Gamedata = $(if ($m.Path) { '' } else { $m.Gamedata }) }
         }
     }
 
-    $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs -GamedataDirs @($xrr.XrrGamedata) `
-                         -Db0Paths @($db0 | ForEach-Object { $_.Path }) -Options $options
+    $dest = New-XrrStage -Xrr $xrr -Dest (Join-Path $work $name) -Configs $configs `
+                         -GamedataDirs ($loose + $xrr.XrrGamedata) -Db0Paths $db0 -Options $options
     New-XrrFomod -Stage $dest -Version $Version -Options $options
 
-    $included = ($db0 | ForEach-Object { $_.Db }) -join ', '
+    $included = ($slim | ForEach-Object { $_.Key }) -join ', '
     if ($options.Count) { $included += "; options: $(($options | ForEach-Object { $_.Name }) -join ', ')" }
     Write-Host "  $included" -ForegroundColor Gray
 

@@ -22,7 +22,10 @@
 #   Key     -Mod <key> on the command line, and the switch name in orchestrators
 #   Dir     folder under "3rd party mods\"
 #   Db      db/mods archive name; the NN_ prefix is load order (LocatorAPI sorts
-#           alphabetically and last-registered wins)
+#           alphabetically and last-registered wins). Empty = never packed: the
+#           mod ships loose, merged into gamedata\ under xrRazom's own files. An
+#           archive loses to every loose file, so under MO2 any other mod would
+#           override it whatever its priority.
 #   Bundle  Slim = in every release bundle, Full = only in Full-Bundle,
 #           None = never released; a test-environment mod that only -Mod deploys
 #   Fingerprint  $true when the mod ships mod_system_*.ltx, which reaches the
@@ -40,7 +43,7 @@
 $XrrMods = @(
     [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '';                         NoGamma = $true  }
     [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization';  NoGamma = $true  }
-    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '12_xrmpe_anims_gamedata.db0';     Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
+    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '';                                Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
     [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';                                     Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS';              NoGamma = $false }
 )
 
@@ -53,8 +56,9 @@ $XrrObsoleteModName = 'xrRazom Modded Exes Gamedata'
 # and it decides which ui_main_menu.script the xrRazom menu patch attaches to.
 $XrrMcmDir       = 'MCM'
 
-# The archive older builds packed the companion into; a deploy deletes it.
-$XrrEngineDbName = '00_modded_exes_gamedata.db0'
+# Archives older builds packed and that now ship loose (the companion, xrMPE);
+# a deploy deletes them.
+$XrrLegacyDb0 = @('00_modded_exes_gamedata.db0', '12_xrmpe_anims_gamedata.db0')
 
 # ── Build configurations ─────────────────────────────────────────────────────
 # DX8/DX9/DX10/DX11 all map to the same project configuration (Release|x64) and

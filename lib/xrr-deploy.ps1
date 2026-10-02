@@ -132,11 +132,13 @@ function Copy-XrrStageToInstall {
     foreach ($f in $db0) { Copy-Item $f.FullName (Join-Path $Target.Mods $f.Name) -Force }
     Write-Host "  [$label] db\mods updated ($($db0.Count) archives)" -ForegroundColor Gray
 
-    # The companion used to ship packed; a leftover archive would keep serving
-    # companion files the loose copy no longer carries.
-    $legacy = Join-Path $Target.Mods $XrrEngineDbName
-    if (Test-Path -LiteralPath $legacy) {
-        Remove-Item -LiteralPath $legacy -Force
-        Write-Host "    - removed $XrrEngineDbName (companion is loose now)" -ForegroundColor DarkYellow
+    # A leftover archive would keep serving files its loose successor no longer
+    # carries.
+    foreach ($name in $XrrLegacyDb0) {
+        $legacy = Join-Path $Target.Mods $name
+        if (Test-Path -LiteralPath $legacy) {
+            Remove-Item -LiteralPath $legacy -Force
+            Write-Host "    - removed $name (ships loose now)" -ForegroundColor DarkYellow
+        }
     }
 }

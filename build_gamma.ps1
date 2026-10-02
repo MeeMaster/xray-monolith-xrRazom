@@ -207,8 +207,8 @@ Install (2 steps):
 
 2. Copy the folder(s) inside "GAMMA mods" into your GAMMA "mods" folder
    (e.g. C:\GAMMA\mods). Then in Mod Organizer 2: press F5 to refresh, tick
-   "$XrrCoopModName" to enable it, and drag it to the very BOTTOM of the
-   left-hand list (highest priority, so its files win).
+   "$XrrCoopModName" to enable it, then right-click it -> Send to... ->
+   Highest priority (so its files win).
    Optional add-ons, enable only if you want them:
      - "xrRazom UA Localization"  (Ukrainian text)
      - "xrRazom xrMPE Animations" (third-person animation overhaul; all

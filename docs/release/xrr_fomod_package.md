@@ -38,8 +38,8 @@ packaged with a `fomod\ModuleConfig.xml`.
   The exes and the companion gamedata still go into the real game folder by
   hand: the companion has to sit below every MO2 mod while the co-op gamedata
   sits above them all, and one mod cannot be in both places.
-- **Enable the mod or set its priority.** "Tick it and drag it to the bottom"
-  stays a manual step.
+- **Enable the mod or set its priority.** "Tick it, then right-click -> Send
+  to... -> Highest priority" stays a manual step.
 - **Detect the install.** File conditions (`fileDependency`) only work for
   non-plugin files when MO2's `use_any_file` setting is on, and it defaults to
   off. So the wizard cannot see whether GAMMA or MCM is present; it asks.
@@ -49,7 +49,7 @@ packaged with a `fomod\ModuleConfig.xml`.
 
 Net effect on the MO2 flow: the "create a folder and move two folders into it"
 step became a wizard and the F5 refresh went away. Copying `Anomaly\` and
-dragging the mod to the bottom remain.
+giving the mod the highest priority remain.
 
 ## Archive layout
 
@@ -60,8 +60,7 @@ MCM is no longer merged into `gamedata\`.
 ```
 Anomaly\bin\                    exes + networking runtime        (manual, game folder)
 Anomaly\gamedata\               modded-exes companion            (manual, game folder)
-gamedata\                       xrRazom                          (required)
-db\mods\12_xrmpe_anims_gamedata.db0                              (required)
+gamedata\                       xrRazom over the xrMPE animations (required)
 options\MCM\gamedata\                                            Full only
 options\FDDA\db\mods\10_fdda_gamedata.db0                        Full only
 options\UA localization\db\mods\11_ua_localization_gamedata.db0  Full only
@@ -69,8 +68,12 @@ fomod\info.xml
 fomod\ModuleConfig.xml
 ```
 
-A direct install copies `Anomaly\`'s contents, then `gamedata` and `db`, then
-the contents of whichever `options\<name>\` it wants.
+xrMPE is loose inside `gamedata\`, not an archive: under MO2 an archive in
+`db\mods` loses to every loose file whatever the mod's priority, so any other
+mod's animations would override it. Loose in the highest-priority mod, it wins.
+
+A direct install copies `Anomaly\`'s contents, then `gamedata`, then the
+contents of whichever `options\<name>\` it wants.
 
 ## Wizard
 
@@ -83,8 +86,8 @@ the contents of whichever `options\<name>\` it wants.
 4. **Add-ons** - checkboxes, ticked by default. On G.A.M.M.A. all three are
    not usable today: GAMMA ships its own MCM and FDDA, and the UA translation
    is not safe there yet.
-5. **Last step** - after the installer closes, enable the mod and drag it to the
-   bottom of the list; repeat after a GAMMA launcher update.
+5. **Last step** - after the installer closes, enable the mod and send it to
+   the highest priority (right-click -> Send to... -> Highest priority).
 
 A Slim zip has no options, so it skips pages 3 and 4.
 
@@ -105,19 +108,21 @@ the mod table in `lib\xrr-common.ps1`.
 
 ## Decisions taken (2026-10-01)
 
-1. xrMPE stays required, in the root `db\`. It changes the config fingerprint,
-   so as a checkbox a mismatched pair could not connect.
+1. xrMPE stays required. It changes the config fingerprint, so as a checkbox a
+   mismatched pair could not connect. (2026-10-03: moved from a root `db\`
+   archive to loose files in `gamedata\`.)
 2. Slim stays. Both zips carry a FOMOD.
 3. `build_gamma.ps1 -Zip` is a local-build artifact only and is unchanged;
    GAMMA players install from the release zip.
-4. Add-ons ship as db0 even under MO2, where an archive in `db\mods` loses to
-   every loose file regardless of mod order. Acceptable for the current three.
+4. The optional add-ons ship as db0 even under MO2, where an archive in
+   `db\mods` loses to every loose file regardless of mod order. Acceptable for
+   FDDA and UA; not for xrMPE, hence the above.
 
 ## Not verified
 
 - That the warning page disappears after going back and ticking both boxes.
 - What the installed mod folder holds after the wizard (expected: `gamedata`
-  and `db` only, plus the ticked options' files).
+  only, plus the ticked options' files).
 - MO2's merge / replace prompt on reinstalling over an existing mod, and that
   replace removes files the new version no longer carries. From memory of the
   UI, not from source.
