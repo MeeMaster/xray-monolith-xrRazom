@@ -1,0 +1,218 @@
+<!--
+  Release notes v1.4 - ModDB news article, same layout as the v1.3 article
+  (h2 title, centered ATTENTION block + download button, h3 sections with
+  <p><strong>Area</strong><br>- bullet lines). Source text: release_notes_v1.4.md.
+-->
+
+<h2>xrRazom Anomaly Co-Op: v1.4 Release!</h2>
+
+<hr>
+<div class="center" style="text-align: center;">
+<p><strong>Everyone in a co-op session must update to this version - an older client can't join a v1.4 host.</strong></p>
+<p>
+<strong>ATTENTION!</strong> Two archives from the previous install now ship as loose files and must not be left behind.
+Before installing, delete these from <strong>db\mods</strong> - in the game folder on a direct install, or inside your xrRazom Co-op mod folder on MO2:
+</p>
+<p>
+<strong>00_modded_exes_gamedata.db0</strong><br>
+<strong>12_xrmpe_anims_gamedata.db0</strong>
+</p>
+<p>New in this release: the archive includes an installer for Mod Organizer 2 (English and Ukrainian) - in MO2 use File -&gt; Install Mod and pick the zip.</p>
+<!-- SLOT: download button for the v1.4 file -->
+<p><br></p>
+<hr>
+</div>
+
+<h3>Highlights</h3>
+
+<p>
+<strong>Joining and rejoining, rebuilt</strong><br>
+When you join or rejoin, your character now arrives complete before the world starts.
+That covers your gear, your mod data (skills, XP, magazine contents etc) and the host's clock, so mods that check things on your first frame see the real you instead of a blank new-game character.
+On GAMMA this fixes several bugs: joiners going down from psy about 20 seconds after entering a northern level, meat rotting on the first transition after a join, and skill points vanishing after the host saved and reloaded.
+Your items also keep the same identity across rejoins, save loads and level changes, so quest targets that point at an item you carry keep working.
+</p>
+
+<p>
+<strong>Story triggers run on the host, for everyone</strong><br>
+Scripted zones like ambushes, spawns, arena teleports and cutscene triggers are now decided by the host for all players.
+A friend who reaches a trigger first no longer quietly cancels it for everyone.
+The Yantar tunnel giant and the X-16 ambushes now happen again.
+Effects from those zones (teleports, gear, sounds, screen fades) reach the player they belong to.
+</p>
+
+<p>
+<strong>New player animations</strong><br>
+Other players are more readable now.
+A player looting a body, a stash or a mutant kneels down while they loot, with a separate action when skinning.
+You see this on their avatar and on your own body in third person.
+Glowsticks and hand flashlights have their own hold animations and light up in the other player's hand.
+The light goes out when the device is switched off or dead.
+</p>
+
+<p>
+<strong>New session options</strong><br>
+Two new host rules sit on the Session rules tab, and both are on by default.
+<strong>Rescue</strong> can be switched off, so there is no wounded state and a lethal hit kills, as in single player.
+<strong>Rescue needs a medkit</strong> can be switched off to make picking up a teammate free.
+Under Hosting there is also <strong>Skip mod check</strong> in the danger zone.
+It lets in a friend with a different mod set, at your own risk: such sessions are marked unsupported in both logs.
+</p>
+
+<p>
+<strong>Tags fade while you aim</strong><br>
+A ping tag sits on the target's head, which used to hide the very thing you were aiming at.
+While you aim through a scope, iron sights or binoculars, a tag near the centre of the screen now fades almost out and comes back as your aim moves away.
+</p>
+
+<!-- SLOT: screenshot, e.g. the loot kneel or a glowstick in another player's hand -->
+
+<h3>Mod support</h3>
+
+<p>
+<strong>Mods</strong><br>
+- Zone Customization Project (Diphenhydramine-HCl) - a friend opening a box no longer crashes, and the bonus loot is rolled on the host so everyone finds the same thing.<br>
+- Autolooter (iTheon) - now works for a friend, including "delete leftovers", which follows the host's settings.<br>
+- Weapon Parts Overhaul (arti) - field stripping and swapping parts on a corpse's or a box's weapon no longer duplicates parts. A strip is refused while a magazine is loaded, and no longer refused after the magazine was ejected.<br>
+- Mags Redux (RavenAscendant) / Mags Reloaded - magazine contents survive rejoins and hand-overs. Ground ejects, starter magazines and the loadout now work for a friend.<br>
+- Guitar Animation (Daiviey) - everyone hears the guitar and the harmonica, not just the player holding it.<br>
+- Dark Signal Amplified Footsteps Extended (Shrike &amp; oleh5230) - other players' footsteps, jumps and exo servos are audible again instead of silent.<br>
+- Stealth Kill Detection Fix (Catspaw) - a friend can silent-kill. The kill and its rank go to them, not the host, and a friend's screen no longer counts silent kills that never happened.<br>
+- Body Health System (Grokitach) / G.A.M.M.A. Psy rework - a rescued player is no longer knocked down again a second later. Bullets fired by a friend now reach your limbs, not just main health.<br>
+- G.A.M.M.A. AI Rework / Useful Idiots (bellyillish) - NPCs now count more than one player. They react to a friend's gunfire, take cover and camp against them, investigate corpses they left, and one player's shots no longer give away the other.<br>
+- Night Mutants (xcvb) - night squads no longer spawn right on top of a friend.<br>
+- Squad Filler (xcvb) - no longer crashes a joined player about a day into every session.<br>
+- Military not attacked by Duty at Rostok (GhenTuong) - only the player who shot someone loses the Bar's protection, not the host.<br>
+- G.A.M.M.A. Killing Friends Reduces Goodwill - the goodwill penalty goes to the player who did the killing.<br>
+- Items Model Drop After Usage (Kute) - everyone sees the debris a friend's used consumables leave behind.<br>
+- New Tasks (iTheon) - accepting a stash task no longer crashes a friend (reported on 1.3-fixed). Stash tasks also advance when any player holds the documents.<br>
+- New Tasks: The Living Fire - fixed a friend's crash on the first swamp mutant and after shooting Prometheus. The fire ring, the earthquake and the quest's explosions now show for everyone, and a friend's shots can no longer kill the quest NPC by accident.<br>
+- New Storylines (Demonized) - Hidden Threat cutscenes (teleport, fade, camera) now play for the players in the scene.<br>
+- Ashot and Yar Special Delivery Quest (FreeStalkerLhan) - a friend's cash reward is paid, and the quest stage stays in step.<br>
+- Perk-Based Artefacts (Demonized) - your own belt perks and melee skill apply to your hits. The host's Dragon's Eye or Miser's Skull no longer fires on a friend's shots.<br>
+- Hideout Furniture (Aoldri) - a placed radio plays the same programme for everyone, and a weapon on a showcase rack stays on the rack for a friend.<br>
+- Stash Overhaul (Grokitach) - a friend checking a body can now find a stash, rolled on the host.<br>
+- Encyclopedia Messages Restored (RavenAscendant) - joining no longer floods you with one news line per unlocked note.<br>
+- Experience Framework (Orleon) / Quick Action Wheel (HarukaSai) / Wearable Devices - a friend's XP, wheel layout and worn devices survive rejoins and level changes.<br>
+- Skill System (Haruka) - a friend skinning a mutant now gets their own survival XP.<br>
+- Craft From Stashes (tetrider) - crafting, repair, upgrades and the artefact melter respect the co-op workbench rules again.<br>
+- 3DSS - an installed canted sight and magnifier state stay with the weapon.<br>
+- MAS - a weapon's chosen optic no longer changes at random on a friend's copy.<br>
+- GAMMA traders - a friend standing at the counter now triggers the restock, without the host having to walk over.<br>
+- FDDA - the eating and drinking gesture starts when the animation does, not seconds later.<br>
+- GAMMA weapon packs - other players hold binoculars like binoculars, not like a rifle.<br>
+- And probably some others I forgot about.
+</p>
+
+<!-- SLOT: screenshot -->
+
+<h3>Everything else</h3>
+
+<p>
+<strong>Combat &amp; survival</strong><br>
+- When a friend shoots an NPC, the enemy health bar now shows up on their screen and hit effects, perks and XP fire for them, as they do for the host.<br>
+- NPCs react to a friend's gunfire, and a kill is credited to whoever made it.<br>
+- An NPC killed by a friend is no longer recorded as a suicide, which affected revenge and loot rules.<br>
+- Kills and rank are no longer counted twice for a friend.<br>
+- Belt artefacts, outfit and helmet restore health and stamina again while another player is online. Before, it silently stopped working.<br>
+- NPC health on a friend's screen updates right away instead of lagging up to several seconds.<br>
+- NPCs replayed on a friend's screen fire from where they stand. Before, shots could come from one fixed spot on the map.<br>
+- Grenade launcher rounds fired from a zoomed sight fly where the shooter aimed, not flat.<br>
+- Pseudogiant stomp: jumping dodges it for everyone, friends 15-20 m away are hit, a standing-by host takes it too, and modded giant settings apply to all.<br>
+- Everyone sees the burer's gravity wave, not just its target.<br>
+- Mounted guns aim at a friend's body properly instead of their feet.<br>
+- New: friends see and hear mounted guns turn and fire.<br>
+- Claw overlay and stagger now come only from monsters, not from a knife or an anomaly.<br>
+- The rat and tushkano kick (F) works for joined players.<br>
+- A rescue now also caps radiation, so a radiation down doesn't put you straight back down.<br>
+- A host who goes down no longer shows as dead on a friend's screen while still alive.
+</p>
+
+<p>
+<strong>Joining, saves &amp; your character</strong><br>
+- When the host loads a save, a friend now waits for their gear instead of loading in empty-handed. If the host takes too long, the friend returns to the menu with a message.<br>
+- The host waits until a joining friend is fully in before changing level. Before, the friend's autosave could end up with 1 money and nothing equipped.<br>
+- Friends arrive facing the way the level changer points instead of back toward the exit.<br>
+- A joining avatar that gets moved aside no longer lands on the floor below.<br>
+- Faction goodwill stays in step between host and friends, including losses and the random side effects of quest rewards.<br>
+- Loading a save on the same level no longer leaves stale leftovers that broke some objects' scripts afterwards.<br>
+- Fixed a message storm after level transitions that could block everything else sent to a friend.<br>
+- A mod mismatch now names the actual file that differs.
+</p>
+
+<p>
+<strong>Looting, trading &amp; items</strong><br>
+- Trader stock has one owner, the host. A friend no longer sees stock that differs from what the host sees.<br>
+- Items lying in the world show the same condition for everyone before anyone picks them up.<br>
+- Changes a friend makes to items in a box or stash (a used toolkit, swapped parts) now reach the host.<br>
+- A friend's open stash window refreshes properly. Clicking a stale entry no longer gets stuck.<br>
+- Mods that unload weapons or merge ammo boxes on bodies and stashes no longer create rounds that exist only for one player.<br>
+- NPCs killed out of a friend's range now leave their body where they fell instead of vanishing.<br>
+- Fixed duplicated weapons and lost loot when an NPC died just as a friend came into range.<br>
+- Fixed several cases of items duplicating or going missing between host and friends.<br>
+- Swapping a weapon into an occupied slot no longer leaves the old one in a broken state.
+</p>
+
+<p>
+<strong>World &amp; quests</strong><br>
+- The host's personal tips stay on the host's screen, and news both of you raise no longer shows twice. Shared radio, gossip and task news still reach everyone.<br>
+- Weather effects started by a script on the host now reach friends.<br>
+- Moving anomalies line up with the host's instead of trailing behind.<br>
+- Explosives spawned by scripts now explode for everyone.<br>
+- NPCs sitting or posing in a looped animation show that pose to a friend who arrives later.<br>
+- Rain, radio and other looping sounds no longer go silent when a level finishes loading while the game window is unfocused. This affected single player too.
+</p>
+
+<p>
+<strong>Players &amp; interface</strong><br>
+- New: other players show on the PDA map and minimap as an orange arrow that shows which way they face.<br>
+- Typing a value in the settings and clicking Apply keeps it.<br>
+- Typing in a settings box and then switching tab no longer crashes. This affected single player too.<br>
+- Setting hints point at the real menu names.
+</p>
+
+<p>
+<strong>Performance</strong><br>
+- Hosting costs less per frame: the co-op layer creates far less script garbage, and the quest checks only look at your inventory when a friend actually holds something needed.<br>
+- Less network traffic when mods keep making small changes to item data.
+</p>
+
+<p>
+<strong>For modders</strong><br>
+- New callbacks and tools: a named event channel between players, footstep/jump/land callbacks for other players' avatars, a new-character callback to grant starter items, and applying an item's effects from Lua without the item.<br>
+- Script rewrites at load time, set up in config.<br>
+- Sound and camera relays for patches, and the in-game attachment tuner, are built in.
+</p>
+
+<p>
+<strong>Engine &amp; install</strong><br>
+- The engine is updated to the Anomaly modded exes 2026.9.12.<br>
+- New: the archive now includes an installer for Mod Organizer 2, in English and Ukrainian. The Full Bundle add-ons sit in their own <strong>options</strong> folder.<br>
+- Updating from v1.3 or older: first delete <strong>00_modded_exes_gamedata.db0</strong> and <strong>12_xrmpe_anims_gamedata.db0</strong> from <strong>db\mods</strong>. Those files now ship as loose files.
+</p>
+
+<p>
+<strong>Crashes fixed</strong><br>
+- A joined player crashing on a same-level reload by the host. This was a hard crash.<br>
+- The host crashing on a save load to another level with a friend connected.<br>
+- Quitting the game sometimes crashing on the way out.<br>
+- A friend crashing on certain monster animations.<br>
+- A rare crash while loading models during a trader restock.<br>
+- A crash around a mirrored NPC's torch.
+</p>
+
+<h3>Special thanks</h3>
+<p>
+- Arc - for an immense amount of testing, bug reports and crash logs.<br>
+- Nito - for auditing GAMMA mods and help with patches.<br>
+- leer - for new third person animations.<br>
+</p>
+
+<h3>Support the developer</h3>
+<p>
+Monobank Base: <a href="https://base.monobank.ua/7Z6w3fWWU4gfUk">Base.monobank.ua</a><br>
+Donatello: <a href="https://donatello.to/xrRazom">Donatello.to</a>
+</p>
+
+<h3>Socials</h3>
+<p>Discord: <a href="https://discord.gg/mpXUXjTQu8">Discord.gg</a></p>

@@ -12,7 +12,7 @@ Design records, audits, guides and mod-support notes for xrRazom. Folders say wh
 | `mt/` | The multithreading track: stage plans, merge notes, diagnoses |
 | `perf/` | Performance plans, audits and captures |
 | `gamma/` | GAMMA mod-pack support: status matrix, hook surface, per-mod notes |
-| `release/`, `moddb/` | Release notes, release-packaging designs and the ModDB page sources |
+| `release/`, `moddb/` | Release notes (one `release/v<version>/` folder per release), release-packaging designs and the ModDB page sources |
 | `archive/` | Superseded or abandoned designs and old history; do not edit |
 
 Status: `proposed` (designed, not built), `in-progress` (partly built), `implemented` (in the tree), `superseded`, `abandoned`, `reference` (living or finished-record doc, no lifecycle).
@@ -279,8 +279,10 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [release_notes_v1.3.html](release/release_notes_v1.3.html) | reference | ModDB article version of the v1.3 release notes |
-| [release_notes_v1.3.md](release/release_notes_v1.3.md) | reference | Player-facing release notes for xrRazom v1.3 |
+| [release_notes_v1.3.html](release/v1.3/release_notes_v1.3.html) | reference | ModDB article version of the v1.3 release notes |
+| [release_notes_v1.3.md](release/v1.3/release_notes_v1.3.md) | reference | Player-facing release notes for xrRazom v1.3 |
+| [release_notes_v1.4.html](release/v1.4/release_notes_v1.4.html) | in-progress | ModDB article version of the v1.4 release notes |
+| [release_notes_v1.4.md](release/v1.4/release_notes_v1.4.md) | in-progress | Player-facing release notes for the release after v1.3-mt-fixed (version number not yet set in the tree) |
 | [xrr_fomod_package.md](release/xrr_fomod_package.md) | implemented † | FOMOD installer in the release zip: what MO2 does with it, the options layer in the archive, the wizard pages |
 
 ## archive/
