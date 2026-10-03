@@ -30,6 +30,7 @@
 #include "ai_object_location.h"
 #include "Inventory.h"
 #include "ai_space.h"
+#include "script_engine.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "level_graph.h"
@@ -411,6 +412,17 @@ static void handle_player_died(XrrReader& rd, HSteamNetConnection sender,
         mgr->relay_player_state_to_all_except(sender, raw);
 }
 
+// A peer's drop raises no engine drop callback on the host.
+static void raise_peer_item_drop(u16 avatar_id, u16 item_id)
+{
+    lua_State* L = ai().script_engine().lua();
+    lua_pushnumber(L, avatar_id);
+    lua_pushnumber(L, item_id);
+    if (!xrr_lua_call_safe(L, "xrr_host_on_peer_item_drop", 2))
+        Msg("![xrRazom][possess] drop: xrr_host_on_peer_item_drop missing — "
+            "item %u dropped with no drop callback", item_id);
+}
+
 // ITEM_INTENT DROP: a possession change, not a spawn. The dropper already holds
 // the entity, so each arm suppresses its spawn echo.
 void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
@@ -438,7 +450,10 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     {
         xrr_suppress_world_item(item_id, static_cast<u32>(sender));
         if (xrr_transfer_item(item_id, u16(-1), &pos, &snap, lvid, gvid))
+        {
+            raise_peer_item_drop(avatar_id, item_id);
             return;
+        }
         Msg("![xrRazom][possess] drop: %s(%u) is held by avatar %u but the transfer failed — "
             "the paired REMOVE will destroy it and the dropper keeps an untracked copy",
             snap.section.c_str(), item_id, avatar_id);
@@ -457,6 +472,7 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     xrr_defer_item_props(se->ID, snap);
 
     xrr_suppress_world_item(static_cast<u16>(se->ID), static_cast<u32>(sender));
+    raise_peer_item_drop(avatar_id, static_cast<u16>(se->ID));
 }
 
 // ITEM_INTENT TAKE_GROUND arrives before any local take: the ITEM_MOVE this

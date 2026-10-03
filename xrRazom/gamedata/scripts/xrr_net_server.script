@@ -617,6 +617,14 @@ function xrr_host_on_peer_item_take(avatar_id, item_id)
     SendScriptCallback("xrr_on_peer_item_take", avatar_id, item_id)
 end
 
+-- Fires AFTER the transfer, with the item already on the ground. avatar_id is
+-- 65535 when the dropper has no avatar here.
+AddScriptCallback("xrr_on_peer_item_drop")
+
+function xrr_host_on_peer_item_drop(avatar_id, item_id)
+    SendScriptCallback("xrr_on_peer_item_drop", avatar_id, item_id)
+end
+
 -- Once per character, when a peer that just made it first goes live; its gear
 -- is already in the avatar. The peer's stand-in for new_game_equippment.
 AddScriptCallback("xrr_on_peer_new_character")
