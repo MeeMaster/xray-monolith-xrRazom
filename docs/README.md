@@ -29,13 +29,13 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
+| [designs/features/xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | proposed | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
-| [guides/modding_guide.md](guides/modding_guide.md) | in-progress | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [mt/60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
 | [mt/99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
 
@@ -72,6 +72,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
 | [xrr_news_broadcast_policy.md](designs/features/xrr_news_broadcast_policy.md) | implemented | Host PDA news stays local by default; share by declared origin with a stack-walk classifier |
 | [xrr_pda_taskboard_coop.md](designs/features/xrr_pda_taskboard_coop.md) | implemented | Make iTheon's PDA Taskboard list tasks on a peer via host-answered availability requests |
+| [xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | proposed | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [xrr_peer_faction_goodwill.md](designs/features/xrr_peer_faction_goodwill.md) | implemented | Keep a peer's faction goodwill in step with the host, including side effects and negatives |
 | [xrr_player_rename.md](designs/features/xrr_player_rename.md) ⚠ | implemented † | Mid-session player rename validated by the host, re-keying the peer identity |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
@@ -191,7 +192,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [attachment_tuner.md](guides/attachment_tuner.md) | reference | How to use the in-game console tool that live-tunes attachment, prop and weapon offsets |
 | [hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
 | [lua_api.md](guides/lua_api.md) | reference | Reference for every Lua-callable accessor and function xrRazom exports |
-| [modding_guide.md](guides/modding_guide.md) | in-progress | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
+| [modding_guide.md](guides/modding_guide.md) | reference | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [money_icons.md](guides/money_icons.md) | reference | How money items show as hryvnia icons and how to regenerate the atlas |
 | [xrr_sync_reference.md](guides/xrr_sync_reference.md) | reference | Wire tables and layouts moved out of header comments: transfers, reconcile scopes, item intents |
 
