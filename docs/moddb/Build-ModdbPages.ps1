@@ -13,8 +13,8 @@
       - an output has unbalanced block tags                          (error)
       - a placeholder token escaped its SLOT comment into live text  (error)
 
-    Outputs carry a DO-NOT-EDIT banner and are committed, so a release diff shows
-    what actually changed on each page.
+    Outputs carry a DO-NOT-EDIT banner and are gitignored; the sources are what
+    gets reviewed.
 
 .PARAMETER Page
     Build only these pages instead of every entry in pages.psd1.
