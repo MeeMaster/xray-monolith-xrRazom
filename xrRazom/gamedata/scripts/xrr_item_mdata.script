@@ -139,7 +139,7 @@ function xrr_item_mdata_capture(id)
 	for _, d in ipairs(manifest) do
 		local tbl = primed_for[d.key]
 		local v = tbl and tbl[id]
-		if v ~= nil then out[d.key] = xrr_mdata_encode(v, MAX_DEPTH) end
+		if v ~= nil then out[d.key] = v end
 	end
 	return out
 end

@@ -14,6 +14,18 @@
 #include <cstring>
 #include <set>
 
+bool xrr_mdata_push_state(lua_State* L)
+{
+    lua_getglobal(L, "alife_storage_manager");
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    lua_getfield(L, -1, "get_state");
+    lua_remove(L, -2);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
+    if (!xrr_lua_pcall(L, 0, 1, "MData: get_state")) return false;
+    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
+    return true;
+}
+
 namespace
 {
 
@@ -58,20 +70,6 @@ void read_flags(lua_State* L)
     lua_getfield(L, -2, "dump_sends");
     s_sends = lua_toboolean(L, -1) != 0;
     lua_pop(L, 3);
-}
-
-// Push the live m_data table. Its identity is replaced by a load, so it is
-// re-read every sweep rather than cached.
-bool push_mdata_state(lua_State* L)
-{
-    lua_getglobal(L, "alife_storage_manager");
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
-    lua_getfield(L, -1, "get_state");
-    lua_remove(L, -2);
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return false; }
-    if (!xrr_lua_pcall(L, 0, 1, "PeerMData: get_state")) return false;
-    if (!lua_istable(L, -1)) { lua_pop(L, 1); return false; }
-    return true;
 }
 
 // A sub-filtered key travels as a table of only the listed sub-keys. False
@@ -144,7 +142,7 @@ void sweep(XrrNetManager* mgr, lua_State* L, pcstr reason)
         Msg("![xrRazom][PeerMData] sweep(%s): manifest empty — nothing swept", reason);
         return;
     }
-    if (!push_mdata_state(L))
+    if (!xrr_mdata_push_state(L))
     {
         Msg("![xrRazom][PeerMData] sweep(%s): m_data unavailable", reason);
         return;

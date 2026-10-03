@@ -75,39 +75,9 @@ dump_sends = false
 -- passes the same 8. Deeper sub-tables serialise as nil, so the walk stops too.
 local MAX_DEPTH = 8
 
--- CTime is the one userdata class vanilla supports inside m_data, and it rides
--- marshal's __persist (_G.script). The PSTOR codec drops userdata silently, so
--- encode it to the same seven components marshal does and rebuild on apply.
+-- CTime is the one userdata class vanilla supports inside m_data. The engine
+-- encodes it as { __xrr_ctime = <CTime_to_table> }; rebuild it here.
 local CTIME_TAG = "__xrr_ctime"
-local ctime_mt
-
--- Known defect: luabind shares one instance metatable, so this matches any engine userdata.
-local function is_ctime(v)
-	if type(v) ~= "userdata" then
-		return false
-	end
-	if not ctime_mt then
-		ctime_mt = getmetatable(game.CTime())
-	end
-	return getmetatable(v) == ctime_mt
-end
-
-local function encode_value(v, depth)
-	if is_ctime(v) then
-		return { [CTIME_TAG] = utils_data.CTime_to_table(v) }
-	end
-	if type(v) ~= "table" or depth <= 0 then
-		return v
-	end
-	local out = {}
-	for k, sub in pairs(v) do
-		local kt = type(k)
-		if kt == "string" or kt == "number" then
-			out[k] = encode_value(sub, depth - 1)
-		end
-	end
-	return out
-end
 
 local function decode_value(v, depth)
 	if type(v) ~= "table" then
@@ -179,6 +149,5 @@ _G.xrr_peer_mdata_apply    = xrr_peer_mdata_apply
 _G.xrr_peer_mdata_manifest = xrr_peer_mdata_manifest
 _G.xrr_peer_mdata_prime    = xrr_peer_mdata_prime
 
--- The one m_data codec: every channel must encode identically.
-_G.xrr_mdata_encode = encode_value
+-- Every m_data channel decodes here; all of them encode engine-side.
 _G.xrr_mdata_decode = decode_value

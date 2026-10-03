@@ -80,10 +80,9 @@ static u16 write_item_mdata_pair(XrrWriter& w, lua_State* L, u16 item_id)
         return 0;
     }
 
-    // The set sits one level above values Lua encoded to depth 8, and the writer
-    // spends a level per table: plain 8 would nil out the deepest values.
+    // The set table spends a level, so its values keep the full depth 8.
     pstor_write_lua_str(w, MDATA_KEY, MDATA_KEYLEN);
-    pstor_write_value(w, L, -1, 8 + 1);
+    pstor_write_mdata_value(w, L, -1, 8 + 1);
     lua_settop(L, base);
     return 1;
 }

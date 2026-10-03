@@ -2,7 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_mdata.h"
 #include "xrr_pstor_serialize.h"
-#include "xrr_peer_pstor.h"
+#include "xrr_peer_mdata.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_lua_call.h"
@@ -27,25 +27,24 @@ size_t s_rot = 0;
 xr_vector<xr_string> s_keys;
 std::map<xr_string, xr_vector<u8>> s_cache;
 
-// Absent ships as a delete, so a Lua error must not fold into it.
+// Absent ships as a delete, so an unreadable m_data must not fold into it.
 enum class KeyRead { Value, Absent, Failed };
 
 // Reads m_data directly, without firing save_state.
 KeyRead encode_live_key(lua_State* L, const xr_string& key, xr_vector<u8>& out)
 {
-    lua_getglobal(L, "xrr_world_mdata_live_key");
-    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return KeyRead::Failed; }
+    if (!xrr_mdata_push_state(L)) return KeyRead::Failed;
     lua_pushlstring(L, key.c_str(), key.size());
-    if (!xrr_lua_pcall(L, 1, 1, "WorldMData: live key")) return KeyRead::Failed;
+    lua_rawget(L, -2);
 
     const bool live = !lua_isnil(L, -1);
     if (live)
     {
         XrrWriter w;
-        pstor_write_value(w, L, -1, VALUE_DEPTH);
+        pstor_write_mdata_value(w, L, -1, VALUE_DEPTH);
         out = std::move(w.buf);
     }
-    lua_pop(L, 1);
+    lua_pop(L, 2);
     return live ? KeyRead::Value : KeyRead::Absent;
 }
 

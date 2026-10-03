@@ -21,6 +21,10 @@ constexpr u32 XRR_PEER_MDATA_VALUE_MAX = 32 * 1024;
 constexpr u32 XRR_PEER_MDATA_BLOB_MAX =
     XRR_PEER_PSTOR_TOTAL_MAX + XRR_PEER_PSTOR_COUNT_MAX * (XRR_PEER_PSTOR_KEY_MAX + 8) + 256;
 
+// Push the live m_data table, or nothing on false. A load replaces its identity,
+// so callers re-read it rather than cache it.
+bool xrr_mdata_push_state(lua_State* L);
+
 // Peer: diffs every manifest key against what the host holds. Never fires
 // save_state, which scales with online-NPC count. No-op until the channel arms.
 void xrr_peer_mdata_tick(XrrNetManager* mgr, lua_State* L);

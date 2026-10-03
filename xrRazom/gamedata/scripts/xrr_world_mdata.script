@@ -24,16 +24,6 @@ function xrr_world_mdata_manifest()
 	return manifest
 end
 
--- Host: a direct m_data read, so save_state never fires. nil for an absent key,
--- which the mirror ships as a delete.
-function xrr_world_mdata_live_key(key)
-	local v = alife_storage_manager.get_state()[key]
-	if v == nil then
-		return nil
-	end
-	return xrr_mdata_encode(v, MAX_DEPTH)
-end
-
 -- Peer: replaced wholesale with no callback or merge; a peer-local edit is
 -- meant to be overwritten on the next rotation.
 function xrr_world_mdata_apply(key, value)
@@ -46,5 +36,4 @@ function xrr_world_mdata_apply(key, value)
 end
 
 _G.xrr_world_mdata_manifest = xrr_world_mdata_manifest
-_G.xrr_world_mdata_live_key = xrr_world_mdata_live_key
 _G.xrr_world_mdata_apply    = xrr_world_mdata_apply
