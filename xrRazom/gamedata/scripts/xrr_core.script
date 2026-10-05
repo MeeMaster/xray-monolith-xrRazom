@@ -45,8 +45,13 @@ for _, name in ipairs({ "XrrNet", "XrrPlayers", "XrrMirrors", "XrrAlife",
 end
 _G.XrrIsConnected = function() return XrrNet():IsConnected() end
 _G.XrrIsHosted    = function() return XrrNet():IsListening() end
+-- A peer whose host dropped stays a client until the host's world unloads: until
+-- the disconnect lands, that world keeps ticking under the peer-side guards.
+_G.XrrPeerWorldOrphaned = false
 _G.XrrIsHost      = function()
-    if not (XrrIsHosted() or XrrIsConnected()) then return true end
+    if not (XrrIsHosted() or XrrIsConnected()) then
+        return not (XrrPeerWorldOrphaned and level.present())
+    end
     return XrrNet():IsHost()
 end
 _G.XrrIsClient    = function() return not XrrIsHost() end
