@@ -664,6 +664,7 @@ _G.OnPdaStashReveal          = OnPdaStashReveal
 _G.OnMutantLootRequest       = OnMutantLootRequest
 _G.OnMutantLootClose         = OnMutantLootClose
 _G.xrr_host_on_peer_item_take        = xrr_host_on_peer_item_take
+_G.xrr_host_on_peer_item_drop        = xrr_host_on_peer_item_drop
 _G.xrr_host_on_peer_new_character    = xrr_host_on_peer_new_character
 _G.xrr_host_on_container_detach      = xrr_host_on_container_detach
 _G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble
