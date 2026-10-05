@@ -1858,17 +1858,17 @@ void xrr_tick_possession()
 
     if (s_pending_settles.empty()) return;
 
-    const CALifeSimulator* alife = ai().get_alife();
+    xrServer* server = g_pGameLevel ? Level().Server : nullptr;
 
     auto dead = std::remove_if(s_pending_settles.begin(), s_pending_settles.end(),
         [&](const PendingSettle& p)
         {
             if (p.frame >= Device.dwFrame) return false;   // decide next frame
-            if (!mgr || !alife) return true;
+            if (!mgr || !server) return true;
 
-            // Gone after a frame = the rejoin GE_DESTROY cascade, and the record
-            // stays; survived = looted off the corpse.
-            if (!alife->objects().object(p.item_id, true))
+            // A destroy (rejoin release, level teardown) drops the server entity while
+            // ALife may keep the CSE; only a looted item is still served. Not looted: kept.
+            if (!server->ID_to_entity(p.item_id))
                 return true;
 
             xr_string nick = mgr->get_player_manager()->peer_nickname(p.netid);
@@ -1884,6 +1884,11 @@ void xrr_tick_possession()
             return true;
         });
     s_pending_settles.erase(dead, s_pending_settles.end());
+}
+
+void xrr_possession_drop_settles()
+{
+    s_pending_settles.clear();
 }
 
 void xrr_possession_clear_pending()

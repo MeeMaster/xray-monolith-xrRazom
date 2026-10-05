@@ -163,6 +163,11 @@ void xrr_apply_item_refresh(CSE_Abstract* se, CInventoryItem* itm,
 bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& diff);
 
 // Host: an item leaving a DEAD avatar may be corpse loot, so its PeerDb entry
-// goes — decided a frame later, since rejoin's GE_DESTROY raises the same reject.
+// goes — decided a frame later, since every destroy (rejoin, level teardown)
+// raises the same reject.
 void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 void xrr_tick_possession();
+
+// World teardown: a level change arms settles it never decides, and their ids
+// may name other objects in the next world.
+void xrr_possession_drop_settles();
