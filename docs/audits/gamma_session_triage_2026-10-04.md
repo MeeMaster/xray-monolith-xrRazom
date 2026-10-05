@@ -82,7 +82,22 @@ The mods are "265- NPCs Die in Emissions for Real" (`surge_manager_tb_covers.scr
 - **After that:** those 7 ids recurred as `STATIC_RELEASED … section mismatch — skipped` at 05:51, 05:54, 06:17 and 06:33.
 - **Run 1:** 183 `[sestore] mutation gave up: sec=tb_tiny_cube`.
 
-**Class: general gap**, a mod that mutates statics at emission time. The in-game effect is unverified; the likely result is that the peer lacks the emission cover cubes.
+**Investigated.** The cubes are New Safe Zones' PDA map-icon anchors, which Demonized's `surge_manager_tb_covers` also uses as surge-cover points. At emission or psi-storm start, `actor_on_update` calls `alife_create_item` at about 36 hard-coded positions across many levels, and releases the cubes when the event ends. On the host they are saveable, parentless, runtime fixtures (`xrr_is_static_world_seed_se`). They reach a peer through a world-seed delta when they online on the host's level, or in the join seed at LOAD_LEVEL. Two separate problems:
+
+- **04:36 (noise).** Military has no cubes, so none onlined and no delta went out. `flush_se_mutations`, however, sends se-store mutations for every eligible fixture, offline ones included. The peer queued 36 mutations for fixtures it never had and gave up after `XRR_SEED_RETRY_FRAMES`. Nothing was lost: a fixture's blob rides its own delta or seed entry. **Fix:** skip a saveable seed fixture that is not in `s_host_seeded`.
+- **05:48 (real, general gap).** 7 cube ids collided with `physic_destroyable_object` entities the peer still held. These were **host** break debris, received at 05:35:02 just before the military → deadcity transition. A peer never runs `GenSpawnReplace` (`PHDestroyable.cpp:160`). The host released those ids during or after the transition with no message to the peer, then re-minted them for the cubes. The removal broadcast is suppressed while `!g_pGameLevel`, and a non-saved object vanishes at a world rebuild with no release hook. The peer's copies outlived the transition, and every later STATIC_RELEASED replay for those ids was skipped as a section mismatch. **Class:** any host runtime world object released across a level transition leaves an orphan copy on the peer that can collide with the next tenant of its id. Debris and mod fixtures are both in this class. The run-2 host log was lost, so the exact host release path is unconfirmed. Finding 7's harmonica collision (id 32262) may be the same family.
+
+**Fixed (repair on collision, not the root cause):**
+- `xrr_release_squatter` (`xrr_entity_release`) now holds the rule the parented-spawn path already used: the host just minted the id, so a different local entity at it is stale and gets released, and the fact retries. It keeps our actor, our inventory, mirrors and avatars.
+- The world seed calls it instead of waiting 3000 frames for the id to free itself.
+- `spawn_item_into_parent` calls it instead of its own copy of the rule.
+- `flush_se_mutations` skips saveable seed fixtures that are not in `s_host_seeded` (problem 1).
+
+**Not covered yet:**
+- The host still releases runtime objects silently across a level transition. The peer's a-life survives a cross-level transition, so an orphan that never collides stays on the peer as a ghost prop. Pinning this needs an archived host log.
+- Two more sites could use the same helper: the world-object spawn (`try_link_existing_world_object` mismatch, which mints identity-less) and the ground-item link (`LinkOutcome::Blocked`). The harmonica collision goes through the ground-item path and is under separate investigation.
+
+**Gameplay impact:** small. Without the cubes the peer's PDA shows no safe-zone icons. The safety itself is coordinate-based, so the peer is still protected inside a safe zone.
 
 ### 5. Death settlement against a freshly loaded PeerDb
 
