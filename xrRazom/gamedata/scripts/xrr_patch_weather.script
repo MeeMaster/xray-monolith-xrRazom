@@ -428,7 +428,24 @@ local function _xrr_host_sleep_now(hours)
     _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
+local _orig_surge_kill, _orig_psi_kill
+
+-- NPC deaths are the host's and replicate: a peer sweep would judge mirrors by its own wave.
+local function hold_npc_sweep(class, orig)
+    function class:kill_objects_at_pos(...)
+        if XrrIsConnected() then return end
+        return orig(self, ...)
+    end
+end
+
 local function apply_peer()
+    _orig_surge_kill = _orig_surge_kill or surge_manager.CSurgeManager.kill_objects_at_pos
+    hold_npc_sweep(surge_manager.CSurgeManager, _orig_surge_kill)
+    if PSI_CLASS and PSI_CLASS.kill_objects_at_pos then
+        _orig_psi_kill = _orig_psi_kill or PSI_CLASS.kill_objects_at_pos
+        hold_npc_sweep(PSI_CLASS, _orig_psi_kill)
+    end
+
     -- Only a forced start (the host's EMISSION) runs; the end is the peer's own timer.
     function surge_manager.CSurgeManager:start(manual, force)
         if not force then return true end
