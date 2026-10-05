@@ -55,6 +55,11 @@ local function _xrr_psleep_arm()
     end)
 end
 
+-- Every machine runs its own emission, so the hide task tracks its own actor's cover.
+_G.xrr_local_tasks = _G.xrr_local_tasks or {}
+_G.xrr_local_tasks["hide_from_surge"]     = true
+_G.xrr_local_tasks["hide_from_psi_storm"] = true
+
 local _orig_surge_start  = surge_manager.CSurgeManager.start
 local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
 local _orig_surge_update = surge_manager.CSurgeManager.update
