@@ -207,8 +207,8 @@ void XrrNetManager::set_game_loaded(bool loaded)
     }
 }
 
-// Host delegated-load menu block: CMainMenu::Activate(true) during a peer-delegated
-// load_last_save frees the scripted page under a live input-stack pointer.
+// Host save-load menu block: a menu page created mid-load is freed by the VM reset
+// while the menu stays registered and flagged active.
 static bool s_host_menu_block       = false;
 static u32  s_host_menu_block_until = 0;   // Device.dwTimeGlobal ms
 

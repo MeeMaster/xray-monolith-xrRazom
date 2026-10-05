@@ -571,11 +571,7 @@ void CGamePersistent::game_loaded()
 	if (xrr_should_hold_load())
 		return;
 
-	// xrRazom: the loaded game is up (new Lua VM live) — release the host
-	// delegated-load menu block armed for a peer's load_last_save. A menu opened
-	// from here on is backed by the current VM and is safe; keeping the block
-	// past this point would just leave the host unable to open its menu. No-op
-	// when the flag was never armed.
+	// xrRazom: the new Lua VM is live, so a menu opened from here on is safe.
 	xrr_clear_host_menu_block();
 
 	if (Device.dwPrecacheFrame <= 2)

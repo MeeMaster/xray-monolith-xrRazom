@@ -499,6 +499,10 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
     if (!mgr->is_host())
         return;
 
+    // The load's g_tutorial->Stop() runs the game_over screen's `main_menu on`; a menu
+    // opened now loses its dialog to the ALife rebuild but stays flagged active.
+    xrr_arm_host_menu_block();
+
     if (!save_name || !save_name[0])
         return;
 
