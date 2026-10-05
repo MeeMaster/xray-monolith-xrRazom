@@ -526,35 +526,66 @@ static void park_world_move(u16 id, const XrrItemPlacement& pl)
                                 u16(-1), pl });
 }
 
+// The join bundle's host-actor items wait in s_pending_parented for the avatar's
+// mirror, so a move of one lands on the parked spawn instead of a missing entity.
+static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement& pl)
+{
+    auto it = std::find_if(s_pending_parented.begin(), s_pending_parented.end(),
+                           [item_id](const PendingParentedSpawn& p) { return p.id == item_id; });
+    if (it == s_pending_parented.end()) return false;
+
+    if (dest != u16(-1))
+    {
+        it->parent_wire = (dest == XRR_ITEM_DEST_SELF) ? XRR_PARENT_OWN_ACTOR : dest;
+        return true;
+    }
+
+    const XrrItemSnapshot snap = std::move(it->snap);
+    s_pending_parented.erase(it);
+    const u16 local_id = xrr_place_ground_item(snap, pl, /*join_bulk=*/false);
+    if (local_id != u16(-1))
+        xrr_defer_item_props(local_id, snap);
+    return true;
+}
+
 // No `dest == ID_Parent` shortcut: DEST_SELF resolves inside the verb, which owns
 // the no-op verdict.
 static XrrMoveResult apply_item_move(const PendingMove& m)
 {
+    u16 dest = m.dest;
+    if (dest == XRR_PARENT_HOST_ACTOR)
+    {
+        // The avatar's mirror spawn waits out precache; facts don't.
+        const FactHolder h = resolve_fact_holder(dest);
+        if (!h.ok()) return XrrMoveResult::InFlight;
+        dest = h.id;
+    }
+
     // Routine: the host also announces moves of items this peer never held. Into a
     // holder this peer has, though, the item should have been here too.
     CSE_Abstract* cur = fact_entity(m.id);
     if (!cur)
     {
-        const bool dest_here = m.dest == XRR_ITEM_DEST_SELF
-            || (m.dest != u16(-1) && resolve_fact_holder(m.dest).ok());
+        const bool dest_here = dest == XRR_ITEM_DEST_SELF
+            || (dest != u16(-1) && resolve_fact_holder(dest).ok());
         if (dest_here && xrr_log_budget(s_move_unknown_lines))
             Msg("![xrRazom] ItemMove %u -> %u: no local copy, though the destination "
-                "exists here — divergence, fact dropped", m.id, m.dest);
+                "exists here — divergence, fact dropped", m.id, dest);
         return XrrMoveResult::Refused;
     }
 
     const u16  from     = cur->ID_Parent;
-    const bool to_world = (m.dest == u16(-1));
+    const bool to_world = (dest == u16(-1));
 
     const XrrMoveResult res = to_world
         ? xrr_move_item(m.id, 0xFFFFu, &m.pl.pos, m.pl.lvid, m.pl.gvid, /*host_stated=*/true)
-        : xrr_move_item(m.id, m.dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
+        : xrr_move_item(m.id, dest, nullptr, u32(-1), u16(-1), /*host_stated=*/true);
 
     if (res == XrrMoveResult::Refused)
     {
         // Nothing is released: the host's next fact about this id lands on the copy we keep.
         Msg("![xrRazom] ItemMove %u -> %u: refused by the verb — local copy kept (parent %u)",
-            m.id, m.dest, from);
+            m.id, dest, from);
         return res;
     }
     if (res == XrrMoveResult::InFlight) return res;
@@ -664,20 +695,7 @@ void xrr_handle_item_move(XrrReader& rd)
 
     xrr_intent_clear_inflight(item_id);
 
-    // No retry for an unresolvable host avatar: a move presupposes a session past
-    // Phase A.
-    if (dest == XRR_PARENT_HOST_ACTOR)
-    {
-        const FactHolder h = resolve_fact_holder(dest);
-        if (!h.ok())
-        {
-            Msg("![xrRazom] ItemMove %u: the host actor's avatar mirror is not registered "
-                "— fact dropped", item_id);
-            return;
-        }
-        dest = h.id;
-    }
-    else if (dest == 0)
+    if (dest == 0)
     {
         Msg("![xrRazom] ItemMove %u: raw 0 dest on the wire — retired encoding, dropped",
             item_id);
@@ -685,9 +703,10 @@ void xrr_handle_item_move(XrrReader& rd)
     }
 
     forget_parked_move(item_id);
+    if (retarget_parked_spawn(item_id, dest, pl)) return;
 
-    const PendingMove mv{ { item_id, Device.dwFrame, Device.dwFrame + MOVE_WAIT_FRAMES },
-                          dest, pl };
+    const u32 wait = (dest == XRR_PARENT_HOST_ACTOR) ? PARENTED_WAIT_FRAMES : MOVE_WAIT_FRAMES;
+    const PendingMove mv{ { item_id, Device.dwFrame, Device.dwFrame + wait }, dest, pl };
     if (apply_item_move(mv) != XrrMoveResult::InFlight) return;
 
     if (xrr_log_budget(s_move_defer_lines, 32))
@@ -710,6 +729,8 @@ void xrr_handle_item_remove(XrrReader& rd)
             item_id);
         return;
     }
+
+    forget_parked_move(item_id);
 
     // A parked spawn would land later as a ghost at the freed id.
     for (auto it = s_pending_parented.begin(); it != s_pending_parented.end(); )
@@ -841,6 +862,12 @@ void xrr_item_facts_peer_tick()
     {
         if (apply_item_move(m) != XrrMoveResult::InFlight) return true;
         if (!last) return false;
+        if (m.dest == XRR_PARENT_HOST_ACTOR && !resolve_fact_holder(m.dest).ok())
+        {
+            Msg("![xrRazom] ItemMove %u: the host actor's avatar mirror never registered — "
+                "fact dropped", m.id);
+            return true;
+        }
         CSE_Abstract* se = xrr_server_entity(m.id);
         Msg("![xrRazom][possess] ItemMove %u -> %u: online with no client object after %u "
             "frames (CSE parent %u) — fact dropped, this is a divergence",
