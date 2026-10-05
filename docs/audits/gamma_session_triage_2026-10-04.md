@@ -62,7 +62,16 @@ Run 2, initial join. The host actor used stash 29212 while the peer was joining.
 - 7× `ItemMove 36119: the host actor's avatar mirror is not registered — fact dropped`
 - `ItemMove 8772 -> 29212: no local copy … divergence, fact dropped`, and the same line for 56595
 
-Items 8772 (stalker_salamander_outfit) and 56595 (helm_ach7ex) stayed under local 52171 on the peer. Every later open of 29212 logged `taken locally … minting identity-less` and `reconcile_set … adopt_fail=1–2` (eight opens, 04:27 to 04:55). The mismatch partly healed after host transfers at 04:37 and 04:49. Moves that target the host avatar need to be parked until its mirror registers, not dropped. Run 1 shows the same family: 347 `ItemSpawn(parent) … never landed — fact dropped` (a burst at 02:53:25) and 16 `ItemMove: avatar mirror not registered`.
+Items 8772 (stalker_salamander_outfit) and 56595 (helm_ach7ex) stayed under local 52171 on the peer. Every later open of 29212 logged `taken locally … minting identity-less` and `reconcile_set … adopt_fail=1–2` (eight opens, 04:27 to 04:55). The mismatch partly healed after host transfers at 04:37 and 04:49. **Cause.** The host actor's inventory comes in the join bundle as `ITEM_SPAWN parent=HOST_ACTOR`. Those spawns sit in `s_pending_parented` until the avatar's mirror registers, because the mirror spawn queue waits out precache. In this run that was 04:23:32.5, after `PEER_LIVE`.
+- A move of one of those items found no entity, so it was dropped (8772, 56595). The parked spawn then landed the item under the avatar, which was the stale position.
+- A move whose destination was the host actor was dropped outright (the 7 moves).
+
+**Fixed in `xrr_item_facts_peer.cpp`:**
+- A move of an item whose spawn is parked retargets that spawn. If the destination is the world, the item is placed on the ground.
+- A move to the host actor parks with the sentinel left undecoded until the avatar resolves, for up to `PARENTED_WAIT_FRAMES`.
+- `ITEM_REMOVE` forgets parked moves.
+
+There is no wire change. Run 1 shows the same family: 347 `ItemSpawn(parent) … never landed — fact dropped` (a burst at 02:53:25) and 16 `ItemMove: avatar mirror not registered`.
 
 ### 4. Emission `tb_tiny_cube` mutations
 
