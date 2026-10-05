@@ -20,3 +20,8 @@ bool xrr_is_host_owned_entity(u16 id);
 // True when xrRazom initiated a destroy for `id` this frame or the previous one:
 // a deferred broadcast can land a frame after the inline reject.
 bool xrr_release_in_flight(u16 id);
+
+// Peer: the host just minted `id` for a `wire_section` entity, so a different local
+// entity at it is stale and released. true = released or already in flight, retry
+// the fact; false = kept (our actor, our inventory, a mirror or an avatar).
+bool xrr_release_squatter(u16 id, const char* wire_section, const char* site);

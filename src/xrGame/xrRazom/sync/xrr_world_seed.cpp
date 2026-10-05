@@ -4,6 +4,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_join_chunk.h"
 #include "xrr_item_se_data.h"
+#include "xrr_entity_release.h"
 #include "../player/xrr_player_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
@@ -419,11 +420,9 @@ namespace
                     store_seed_blob(id, std::move(blob), defer_blobs, st);
                     continue;
                 }
-                Msg("![xrRazom][worldseed] id=%u wears %s locally (wire %s) — %s",
-                    u32(id), existing->s_name.c_str(), section,
-                    allow_retry ? "queued for retry" : "skipped");
                 ++st.taken;
-                queue_retry();
+                if (xrr_release_squatter(id, section, "worldseed"))
+                    queue_retry();
                 continue;   // deliberately no blob: that id is a different entity
             }
 
@@ -788,6 +787,12 @@ namespace
             CSE_Abstract* se = alife->objects().object(id, true);
             if (!se) continue;                          // gone — the release voice already spoke
             if (!is_se_mutation_eligible(se)) continue;
+
+            // A saveable fixture peers don't hold yet carries its blob in the creation
+            // delta or seed entry; a mutation now would only wait for it and expire.
+            if (xrr_is_static_world_seed_se(se) && !s_host_seeded.count(id)
+                && smart_cast<CSE_ALifeObject*>(se)->m_flags.test(CSE_ALifeObject::flCanSave))
+                continue;
 
             xr_vector<u8> blob = xrr_capture_item_se_blob(id);
             const u32 crc = blob.empty() ? 0 : crc32(blob.data(), u32(blob.size()));

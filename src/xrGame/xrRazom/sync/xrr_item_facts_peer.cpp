@@ -414,24 +414,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     if (CSE_Abstract* held = fact_entity(item_id))
     {
         if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) != 0)
-        {
-            // The host minted this id, so a local entity at it is released and the
-            // fact retried; an item we carry is kept and the fact lost instead.
-            CObject* actor = Level().CurrentEntity();
-            if (actor && held->ID_Parent == actor->ID())
-            {
-                Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs our own %s — id collision, "
-                    "dropped", item_id, snap.section.c_str(), held->s_name.c_str());
-                return true;
-            }
-            if (!xrr_release_in_flight(item_id))
-            {
-                Msg("![xrRazom] ItemSpawn(parent): id=%u wire=%s vs local %s — id collision, "
-                    "releasing the local squatter", item_id, snap.section.c_str(), held->s_name.c_str());
-                xrr_release_entity(item_id);
-            }
-            return false;
-        }
+            return !xrr_release_squatter(item_id, snap.section.c_str(), "ItemSpawn(parent)");
 
         if (held->ID_Parent == p.id)
         {
