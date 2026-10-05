@@ -362,6 +362,10 @@ from `xrr_net_manager_send.cpp`, so no new file. It reads `_G.xrr_local_tasks` w
 | `FORCED_TASK` (0x25) | `XrrNetManager::rpc_forced_task_state` — early return | all **six** call sites: the five in `xrr_patch_quests.script` (`:829`, `:846`, `:976`, `:995`, `:1011`) **and** the host relay of a peer-forced state at [xrr_net_client.script:305](../../../xrRazom/gamedata/scripts/xrr_net_client.script:305) |
 | `JOIN_TASK_BULK` (0x0C) | [`tasks()`](../../../src/xrGame/xrRazom/sync/xrr_join_sync.cpp:121) — per-entry, next to the existing `HasGameTask` check at `:175` | join snapshot |
 | `QUEST_ACCEPT` — peer → host | the C++ sender behind `XrrAlife():SendQuestAccept` / `SendQuestAcceptFetch` — early return | a peer placing its **own** waypoint. Today this is safe only by accident: the give wrap needs `xrr_pending_npc_lock_host_id() > 0`, which is 0 outside a dialog. "Local" must mean local in both directions, by design rather than by luck. Pseudo-ids (`__barrier_*`, `__companion_*`) are never in the registry and are unaffected. |
+| `QUEST_REWARD` | `xrr_pda_send_quest_reward` — early return | the host's own completion of a local task (`task_callback` → `xrr_quest_reward.broadcast`) |
+
+The peer's `task_functor` wrap in `xrr_patch_task_guards.script` (synced target/text over
+the local functor) passes local tasks straight through: their functors are the authority.
 
 Guarding the senders rather than their callers is the whole point: rev 1's seven Lua
 call sites were the reason §10 had to warn that "leaving an unguarded task egress in the

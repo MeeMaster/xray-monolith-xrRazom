@@ -75,7 +75,9 @@ local function wrap_task_functors()
     end
     for k, orig in pairs(originals) do
         task_functor[k] = function(task_id, field, p, tsk, ...)
-            if not XrrIsHost() then
+            -- A local task was given here, so this machine's functors are the authority.
+            local local_tasks = _G.xrr_local_tasks
+            if not XrrIsHost() and not (local_tasks and local_tasks[task_id]) then
                 if field == "target" then
                     -- Re-resolved every call, so a level transition swaps the
                     -- shadow id for the mirror id on its own.

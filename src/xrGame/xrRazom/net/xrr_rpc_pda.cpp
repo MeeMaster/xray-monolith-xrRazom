@@ -344,6 +344,7 @@ void xrr_pda_send_quest_skip(XrrNetManager* mgr, u32 npc_host_id)
 void xrr_pda_send_quest_reward(XrrNetManager* mgr, pcstr task_id, s32 money,
                                pcstr items_blob)
 {
+    if (XrrJoinSync::xrr_task_is_local(task_id)) return;
     XrrWriter w;
     w.w_str(task_id);
     w.w_s32(money);
