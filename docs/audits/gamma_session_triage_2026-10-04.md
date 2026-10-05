@@ -20,7 +20,7 @@ The host CTD is fixed separately. A save load while the game-over screen is up o
 | 3 | Visible desync | xrRazom | Join Phase-B item moves were dropped before the host avatar's mirror existed, so a stash diverged |
 | 4 | Visible desync | gap | Emission-time `tb_tiny_cube` mutations never land on the peer |
 | 5 | Latent | xrRazom | The death-settlement heuristic erased the freshly loaded PeerDb after a save load |
-| 6 | Noise | gap | The peer runs vanilla surge and offline-combat sweeps against ids it has no alife object for |
+| 6 | Noise | gap | Peer-side surge and offline-combat sweeps look up the 65535 "no object" id |
 | 7 | Minor | xrRazom | Join-time mirror weapon timeouts and one id collision |
 | 8 | Noise | GAMMA | Four GAMMA script load errors repeat on every Lua VM boot |
 
@@ -97,7 +97,12 @@ A second `PeerDb Loaded` at 06:39:06 masked it here, and the peer got 205 of 205
 - **Run 2, peer, 4580 total:** 3547 from `surge_manager_kill_objects_at_pos`, entered via `xrr_patch_weather.script:151 sched_peer_tick`, which runs `orig(mgr)` on the peer; 1033 from `sim_offline_combat.script:303`, a steady 4 per minute.
 - **Run 1:** 1890 + 299 + 6 (psi storm).
 
-They return nil and are non-fatal; it is mostly log volume. Whether the peer-local surge sweep kills anything locally is unverified.
+The engine logs this only for id 65535 (`alife_simulator_script.cpp:44`). An id the peer lacks returns nil silently. So neither caller is looking up host-only objects: both pass the "no object" value.
+
+- **Surge and psi-storm kill sweep (general gap).** Peer mirrors are spawned without a squad, so their `group_id` is 65535, and `kill_objects_at_pos` looks that up for every mirror on every sweep (`surge_manager.script:1337`, `psi_storm_manager.script:509`). The squad check after it skipped the kill, so nothing died on the peer, but only by accident. "NPCs Die in Emissions for Real" drops that check: with it enabled, the peer would kill mirrors by its own, actor-relative wave. The base Anomaly loop is identical; Preblowout Murder's `surge_manager` only adds sounds. **Fixed:** while connected, the peer skips `kill_objects_at_pos` on both managers. NPC deaths come from the host and replicate. The peer's own actor damage and death, the hide task and the effects stay local. Crows still die from the peer's sweep; a crow's death reaches the host through `xrr_on_crow_die`.
+- **`sim_offline_combat.script:303` (xrRazom).** The wire carries a missing task giver as 65535. `apply_remote_task` turned it back into nil, but `OnPlayerTask`, `OnTaskSyncWith` and `OnJoinTask` then wrote the raw 65535 into `task_giver_id`, so the offline-combat cycle looked it up for every giverless story task. Offline combat is otherwise inert on the peer: its only triggers, the squad and smart-terrain `update()`s, are stubbed there. **Fixed:** all four sites normalise 65535 to nil.
+
+Verified in-game: a full surge on the GAMMA test pair logged no `invalid id specified` on either side.
 
 ### 7. Minor
 
