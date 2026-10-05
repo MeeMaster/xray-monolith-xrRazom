@@ -1,0 +1,116 @@
+# GAMMA co-op session triage — 2026-10-04
+
+Two runs from one evening on the v1.4 build (protocol 116, exe built 2026-10-03 17:39). Host: Harbinger, GAMMA host install. Peer: pes, a remote install.
+
+| Run | Time | Host log | Peer log | Ended |
+|---|---|---|---|---|
+| 1 | 00:41–04:21 | **lost.** Only the minidump `xray_player_10-04-26_04-20-43.mdmp` remains. | `xray_epilepsy (9).log` | Host CTD on disconnect; the peer then hit a FATAL |
+| 2 | 04:21–08:13 | `xray_riabk.log` | `xray_epilepsy (10).log` | Clean exit on both sides |
+
+The host `.bkp` dates from 2026-09-28 (v1.3), so run 1's host log did not survive the relaunch. The `.bkp` is not rotated on every launch. Archive the host log before relaunching whenever a run is worth keeping.
+
+The host CTD is fixed separately. A save load while the game-over screen is up opened the main menu mid-load. The ALife rebuild then deleted the menu's dialog while the menu stayed flagged active, and disconnecting dereferenced the NULL dialog. The fix arms the host menu block in `xrr_level_on_host_save_load` for every host load. This document lists everything else.
+
+## Findings
+
+| # | Severity | Class | Finding |
+|---|---|---|---|
+| 1 | Bug | xrRazom | Peer item drops never reach the litter cleaner: `xrr_host_on_peer_item_drop` is not exported to `_G` |
+| 2 | Crash (peer) | gap | Peer-side role predicates flip to "host" when the session drops under a live level |
+| 3 | Visible desync | xrRazom | Join Phase-B item moves were dropped before the host avatar's mirror existed, so a stash diverged |
+| 4 | Visible desync | gap | Emission-time `tb_tiny_cube` mutations never land on the peer |
+| 5 | Latent | xrRazom | The death-settlement heuristic erased the freshly loaded PeerDb after a save load |
+| 6 | Noise | gap | The peer runs vanilla surge and offline-combat sweeps against ids it has no alife object for |
+| 7 | Minor | xrRazom | Join-time mirror weapon timeouts and one id collision |
+| 8 | Noise | GAMMA | Four GAMMA script load errors repeat on every Lua VM boot |
+
+### 1. Missing `_G` export for the peer-drop callback
+
+`xrr_net_server.script:624` defines `xrr_host_on_peer_item_drop`. The `_G.` export block below it (lines 666–669) leaves it out. C++ (`raise_peer_item_drop`, `xrr_rpc_player_sync.cpp:421`) resolves the name by global lookup, so every drop logs:
+
+```
+! [05:46:08.372] [xrRazom][possess] drop: xrr_host_on_peer_item_drop missing — item 15154 dropped with no drop callback
+```
+
+That line appeared 34 times in run 2. The consumer is `xrr_patch_release_item_manager.script:30` (the `xrr_on_peer_item_drop` callback added in 6f2782223), so a peer's dropped items are never marked for the litter cleaner. **Fixed:** the export was added to that block.
+
+### 2. Peer FATAL after losing the host: role predicates flip
+
+Run 1, peer, 04:21:08. This was 0.3 s after `end_session` ran for "Connection dropped":
+
+```
+tasks_recover_mutant_data.script:115: attempt to index a nil value
+  ← tasks_recover_mutant_data(134) ← task_objects(243) check_task ← task_manager(108) update ← bind_stalker(249)
+```
+
+- **What is nil:** the vanilla module-local `M[task_id]`. Only the host's quest state fills it, so on a peer it is always empty.
+- **What normally prevents the crash:** three guards keep the functor off a peer. They are the `check_task` override in `xrr_patch_quests.script` (it clears `status_functor` when `XrrIsClient()`), the `HOST_ONLY` table in `xrr_patch_task_guards.script`, and the status wrapper in `xrr_patch_quests.script`.
+- **Why they stopped working:** `XrrIsHost()` returns true when neither hosting nor connected (`xrr_core.script:48`). Once the connection drops, every guard takes the solo/host branch while the level is still ticking. The first actor tick ran the vanilla functor.
+
+**Class: general gap.** Any peer-side state keyed on `XrrIsHost()` / `XrrIsClient()` goes solo the moment a session ends under a live level. The other `HOST_ONLY` status functors (assault, smart_control, top_10, veh_destroy, gd, RIOC) are exposed the same way. Two directions are possible:
+- latch the role until the level unloads;
+- or have a lost session leave the level synchronously.
+
+Same-level reloads and a menu-initiated disconnect never hit it, because the actor stops ticking first.
+
+**Fixed (Lua role latch):** `OnSessionLost` sets `XrrPeerWorldOrphaned` before scheduling its disconnect kick. While that flag is set and `level.present()` is true, `XrrIsHost()` returns false. The VM rebuild on the next game start resets the flag, and in the main menu `level.present()` is false. **Not covered:** the C++ `xrr_is_peer_session()` keys on the live link, so engine-side peer gates still go solo for those last frames.
+
+### 3. Join Phase-B item moves dropped (container 29212)
+
+Run 2, initial join. The host actor used stash 29212 while the peer was joining. Facts that arrived between `JOIN_PRE_COMPLETE` (peer 04:23:27) and `PEER_LIVE` (04:23:32) were dropped:
+
+- 7× `ItemMove 36119: the host actor's avatar mirror is not registered — fact dropped`
+- `ItemMove 8772 -> 29212: no local copy … divergence, fact dropped`, and the same line for 56595
+
+Items 8772 (stalker_salamander_outfit) and 56595 (helm_ach7ex) stayed under local 52171 on the peer. Every later open of 29212 logged `taken locally … minting identity-less` and `reconcile_set … adopt_fail=1–2` (eight opens, 04:27 to 04:55). The mismatch partly healed after host transfers at 04:37 and 04:49. Moves that target the host avatar need to be parked until its mirror registers, not dropped. Run 1 shows the same family: 347 `ItemSpawn(parent) … never landed — fact dropped` (a burst at 02:53:25) and 16 `ItemMove: avatar mirror not registered`.
+
+### 4. Emission `tb_tiny_cube` mutations
+
+The mods are "265- NPCs Die in Emissions for Real" (`surge_manager_tb_covers.script`) and "125- New Safe Zones" (`TB_Coordinate_Based_Safe_Zones.script`). At emission they mutate or spawn `tb_tiny_cube` statics.
+
+- **Host 04:36:41:** `sestore mutate -> peers: 36 ids`, with no worldseed delta. The peer gave up on all 36 (04:37:10).
+- **Host 05:48:00:** 36 ids again. The peer reported 29 `gave up` and 7 `wears physic_destroyable_object locally (wire tb_tiny_cube)` followed by `retry gave up`.
+- **After that:** those 7 ids recurred as `STATIC_RELEASED … section mismatch — skipped` at 05:51, 05:54, 06:17 and 06:33.
+- **Run 1:** 183 `[sestore] mutation gave up: sec=tb_tiny_cube`.
+
+**Class: general gap**, a mod that mutates statics at emission time. The in-game effect is unverified; the likely result is that the peer lacks the emission cover cubes.
+
+### 5. Death settlement against a freshly loaded PeerDb
+
+Run 2, host. The peer died at 06:38:55 and the host loaded quicksave_10 at 06:38:59.061. At 06:38:59.202 the host logged 200× `settlement: <item> looted off 'pes' corpse — PeerDb entry erased`. The source is the "survived a frame = looted" heuristic in `xrr_possession.cpp` (around lines 1868–1885). It ran after the PeerDb reload from the sidecar but before `level objects removed`, so items still in the old world counted as looted.
+
+A second `PeerDb Loaded` at 06:39:06 masked it here, and the peer got 205 of 205 items. A save landing between the erase and the reload would persist the loss. The settlement pass should not run once a host save load has started.
+
+### 6. Peer-side sweeps over ids it doesn't have
+
+`alife():object(id) ! invalid id specified` with a Lua stack:
+
+- **Run 2, peer, 4580 total:** 3547 from `surge_manager_kill_objects_at_pos`, entered via `xrr_patch_weather.script:151 sched_peer_tick`, which runs `orig(mgr)` on the peer; 1033 from `sim_offline_combat.script:303`, a steady 4 per minute.
+- **Run 1:** 1890 + 299 + 6 (psi storm).
+
+They return nil and are non-fatal; it is mostly log volume. Whether the peer-local surge sweep kills anything locally is unverified.
+
+### 7. Minor
+
+- **Run 2 join only:** 30 `mirror weapon arm timeout` / `NOT minted … waiting for the host's inventory snapshot` (peer 04:23:41–44). They did not recur on the 9 later entries. Run 1 had 34.
+- **Id collision, run 2 (06:37:02):** host id 32262 was reused for a disassembled `prt_w_bolt_9` while the peer still held `harmonica_a` under that id, so the peer released its copy. Why the host's harmonica vanished without a release line is unverified.
+- **Run 1, 75 `pending item props EXPIRED`:** the known X10 queue issue.
+- **Run 2, host:** `lease id … already taken AT ALIFE LOAD … NO entity`, with 2–3 ids lost on 5 of 10 loads. No collision followed.
+
+### 8. GAMMA script load errors (every VM boot, both sides)
+
+| Script:line | Cause |
+|---|---|
+| `a_faction_prices.script:16` | `faction_stocks` nil; no mod in the list provides it |
+| `mags_patches.script:4` | `magazine_binder` nil; its provider mod is disabled |
+| `zz_ui_inventory_better_stats_bars.script:41` | `better_stats_bars_mcm` nil; its provider mod is disabled |
+| `zzz_mspizza_godis_zoomcalc.script:113` | Syntax error: a C-style `/*` comment in Lua |
+
+These are not co-op related. Causes were checked against this machine's `D:\GAMMA` modlist only.
+
+## Healthy
+
+- **Every world entry completed.** Run 2 had 10: 8 level changes and 2 save loads, each running LOAD_LEVEL → loaded → PEER_LIVE → `JOIN_PRE_COMPLETE` → shroud off. `spawn_fail` was never non-zero.
+- **Host load time:** cross-level loads take 17–23 s from level change to `JOIN_PRE_COMPLETE`, including a 14–16 s main-thread freeze at `set_game_loaded`.
+- **Double `set_game_loaded(true)` on host save loads is expected.** The first comes from `xrr_net_level_change.cpp`, the second from `actor_on_first_update` after the VM rebuild. Both are idempotent.
+- **Wounded/rescue worked.** There were 4 down/rescue cycles. After the peer died, the reload restored 205 of 205 gear items, the money and the quickslots.
