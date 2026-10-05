@@ -25,6 +25,11 @@ local function clear_task_restore_silence(task_id)
     end
 end
 
+-- The wire's 65535 is the host's nil: vanilla tests `task_giver_id and alife():object(...)`.
+local function giver_or_nil(giver_id)
+    return giver_id < 65535 and giver_id or nil
+end
+
 -- pcall: the engine swallows a throw out of give_task, which would latch both flags.
 local function apply_remote_task(tm, task_id, giver_id, silent)
     if silent then
@@ -32,7 +37,7 @@ local function apply_remote_task(tm, task_id, giver_id, silent)
         arm_task_restore_silence(task_id)
     end
     _G.xrr_applying_remote_task = true
-    local ok, err = pcall(tm.give_task, tm, task_id, giver_id < 65535 and giver_id or nil)
+    local ok, err = pcall(tm.give_task, tm, task_id, giver_or_nil(giver_id))
     _G.xrr_applying_remote_task = false
     if silent then _G.xrr_restoring_tasks = false end
     if not ok then
@@ -213,7 +218,7 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = task_stage
-        tsk.task_giver_id = task_giver
+        tsk.task_giver_id = giver_or_nil(task_giver)
         -- Re-arm the mute so check_task's functor diff doesn't pop this same news twice.
         if stage_advanced and tsk.t then
             news_manager.send_task(db.actor, "updated", tsk.t)
@@ -229,7 +234,7 @@ function OnTaskSyncWith(netid, task_id, giver_id, stage)
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = stage
-        tsk.task_giver_id = giver_id
+        tsk.task_giver_id = giver_or_nil(giver_id)
     else
         apply_remote_task(tm, task_id, giver_id, true)
     end
@@ -529,7 +534,7 @@ function OnJoinTask(task_id, giver_id, stage, target_id,
     local tsk = tm.task_info[task_id]
     if tsk then
         tsk.stage         = stage
-        tsk.task_giver_id = giver_id
+        tsk.task_giver_id = giver_or_nil(giver_id)
     end
 
     if _G.XrrDebugTasks then
