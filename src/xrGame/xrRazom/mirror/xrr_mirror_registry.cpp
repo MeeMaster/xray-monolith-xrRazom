@@ -188,9 +188,8 @@ void MirrorRegistry::move_to_dead(u16 client_id)
         return;
 
     // The inventory stays: the host's corpse CONTAINER_SNAPSHOT reconcile owns
-    // corpse loot, the torch included; only its light goes. The prop is a visual.
+    // corpse loot, the torch included; only its light goes.
     put_out_npc_torch(client_id);
-    release_prop(client_id);
 
     // Tracking only, no destroy: the weapon stays on the corpse for reconcile.
     m_weapons.erase(client_id);

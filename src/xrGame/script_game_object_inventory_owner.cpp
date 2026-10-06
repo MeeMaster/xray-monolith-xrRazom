@@ -1393,13 +1393,9 @@ void CScriptGameObject::enable_attachable_item(bool value)
 	if (!value && xrr_is_mirror_torch_item(static_cast<u16>(object().ID()))) return;
 	attachable_item->enable(value);
 
-	// xrRazom: replicate the attach/detach to peers for stalker-owned props
-	// (campfire guitar, harmonica, vodka bottle, raised binoculars, hand_radio).
-	// state_mgr_animation.script:process_special_action triggers this via
-	// Lua's :enable_attachable_item; bridge filters to host + stalker owner.
+	// xrRazom: peers' mirrors take the attach state from the host.
 	if (CObject* parent = object().H_Parent())
-		xrr_on_npc_prop_attach(static_cast<u16>(parent->ID()),
-		                        object().cNameSect().c_str(), value);
+		xrr_on_npc_item_attach(static_cast<u16>(parent->ID()), static_cast<u16>(object().ID()));
 }
 
 bool CScriptGameObject::attachable_item_enabled() const

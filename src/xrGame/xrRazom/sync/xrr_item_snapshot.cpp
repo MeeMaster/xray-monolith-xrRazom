@@ -3,7 +3,9 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
 #include "Inventory_item.h"
+#include "attachment_owner.h"
 #include "WeaponAmmo.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -26,6 +28,26 @@ static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
     return abs ? abs->cast_inventory_item() : nullptr;
 }
 
+// Tested against the owner's list, not enabled(): enable(true) latches even when the
+// owner refuses the attach. A latched item is attached directly, since a CTorch's
+// enable(false) would also switch its light off.
+static void apply_mirror_item_attached(CInventoryItem* itm, bool attached)
+{
+    if (!xrr_is_peer_session()) return;
+
+    CObject* parent = itm->object().H_Parent();
+    CAttachmentOwner* owner = parent ? smart_cast<CAttachmentOwner*>(parent) : nullptr;
+    if (!owner || !xrr_is_mirror_npc(static_cast<u16>(parent->ID()))) return;
+    if (owner->attached(itm) == attached) return;
+
+    if (attached && itm->enabled())
+        owner->attach(itm);
+    else if (attached || itm->enabled())
+        itm->enable(attached);
+    else
+        owner->detach(itm);
+}
+
 void XrrItemSnapshot::write(XrrWriter& w) const
 {
     w.w_u16(item_id);
@@ -38,6 +60,7 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_u8(addon_state);
     w.w_u8(scope_index);
     w.w_u8(gl_grenades);
+    w.w_u8(attached ? 1u : 0u);
     const u8 upg_count = upgrades.size() < 255
         ? static_cast<u8>(upgrades.size())
         : u8(255);
@@ -63,6 +86,7 @@ bool XrrItemSnapshot::read(XrrReader& r)
     addon_state    = r.r_u8();
     scope_index    = r.r_u8();
     gl_grenades    = r.r_u8();
+    attached       = r.r_u8() != 0;
     const u8 upg_count = r.r_u8();
     if (!r.good()) return false;
 
@@ -123,6 +147,9 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
     s.upgrades.reserve(upgs.size());
     for (size_t i = 0; i < upgs.size(); ++i)
         s.upgrades.emplace_back(upgs[i].c_str());
+
+    if (const CAttachmentOwner* owner = smart_cast<const CAttachmentOwner*>(go.H_Parent()))
+        s.attached = owner->attached(itm);
 
     if (with_se_data)
         s.se_data_blob = xrr_capture_item_se_blob(static_cast<u16>(go.ID()));
@@ -235,6 +262,8 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
                 ii->m_upgrades.push_back(u);
         }
     }
+
+    apply_mirror_item_attached(itm, attached);
 }
 
 void XrrItemSnapshot::apply_se_data_to_cse(u16 item_id) const

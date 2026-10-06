@@ -187,6 +187,9 @@ enum InvFieldMask : u16
     INV_F_FIXED          = 0x0800,  // u8  — physics shell pinned; when set, the host's pose
                                     // follows (pos + euler, 6 f32). Host → all only, alone
                                     // in its mask. Read after GL_GRENADES, before SE_DATA.
+    INV_F_ATTACHED       = 0x1000,  // u8  — bone-attached to its owner (CAttachableItem).
+                                    // Host → peer only, applied to a mirror NPC's item.
+                                    // Read after FIXED, before SE_DATA.
 };
 
 // Action codes for MONSTER_CONTROL_EDGE (the `action` byte).  Only JUMP_BEGIN,

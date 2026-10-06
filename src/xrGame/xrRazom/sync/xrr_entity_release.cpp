@@ -17,6 +17,7 @@
 #include "InventoryOwner.h"
 #include "Inventory.h"
 #include "Inventory_item.h"
+#include "attachable_item.h"
 
 CSE_Abstract* xrr_server_entity(u16 id)
 {
@@ -261,6 +262,15 @@ void xrr_destroy_client_object(u16 id)
             io->inventory().DropItem(go, true, true);
 
         obj->H_SetParent(NULL, true);
+    }
+
+    // setDestroy takes the children down first, and a plain item's net_Destroy does
+    // not detach it: the owner's net_Destroy would assert on a still-attached prop.
+    if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj))
+    {
+        const xr_vector<CAttachableItem*> attached = owner->attached_objects();
+        for (CAttachableItem* a : attached)
+            owner->detach(&a->item());
     }
 
     obj->setVisible(FALSE);

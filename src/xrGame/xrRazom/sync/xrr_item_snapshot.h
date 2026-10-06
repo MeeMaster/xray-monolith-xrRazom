@@ -29,6 +29,9 @@ struct XrrItemSnapshot
     // Packed (type<<6 | count) like a_elapsed_grenades; 0 = empty or no GL.
     u8                   gl_grenades    { 0 };
     xr_vector<xr_string> upgrades;
+    // Bone-attached to its owner. Applied only on a peer, to a mirror NPC's item;
+    // never diffed or persisted.
+    bool                 attached       { false };
 
     // Lua se_object blob, captured in from_item (serialization needs a lua_State).
     // Only the item's holder may state it: the m_data half is a complete set, so a

@@ -112,8 +112,8 @@ void MirrorRegistry::set_script_anim(u16 id, pcstr name, u8 flags)
 void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
 {
     const bool clear = (flags == 0xFFu);
-    // 0xFE/0xFD are prop sentinels; a play_cycle carries no 0x01.
-    if (!clear && (flags == 0xFEu || flags == 0xFDu || !(flags & 0x01u) || !name || !name[0]))
+    // A play_cycle carries no 0x01.
+    if (!clear && (!(flags & 0x01u) || !name || !name[0]))
         return;
 
     const char* anim  = clear ? "" : name;

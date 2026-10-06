@@ -644,10 +644,11 @@ class CBaseMonster;
 // overrides rely on: call only when no ability override is active.
 void xrr_force_clear_override_animation(CBaseMonster* bm);
 
-void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached);
+// After CAttachableItem::enable: the item's attach state as it now stands.
+void xrr_on_npc_item_attach(u16 owner_id, u16 item_id);
 
 // flags: 0x01 = add-to-queue (vs play_cycle), 0x02 = hand_usage/mix_in,
-// 0x04 = use_movement_controller; 0xFF/0xFE/0xFD are reserved sentinels.
+// 0x04 = use_movement_controller; 0xFF is the clear-all sentinel.
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);
 void xrr_send_npc_script_anim_clear(u16 npc_id);
 

@@ -156,7 +156,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 
 **Reuse before minting a slot:**
 
-- *Sentinel flags* when the wire shape + logical domain match exactly — e.g. `ALIFE_NPC_SCRIPT_ANIM` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach (name field carries the prop section).
+- *Sentinel flags* when the wire shape + logical domain match exactly — e.g. `ALIFE_NPC_SCRIPT_ANIM` uses `flags=0xFF` for "clear all".
 - *Leading sub-action byte* to group same-domain variants under one message — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT` (`effect_type`), `MONSTER_CONTROL_EDGE` (jump/rotation/psy/threaten edges).
 
 **Adding a message — four symmetric changes:**

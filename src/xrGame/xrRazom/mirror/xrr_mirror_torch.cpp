@@ -53,16 +53,6 @@ static void seat_and_switch_torch(CInventoryOwner* io, CTorch* torch, bool on)
     torch->Switch(on);
 }
 
-static void put_out_torch(CTorch* torch)
-{
-    torch->Switch(false);
-    if (CAttachableItem* attachable = smart_cast<CAttachableItem*>(torch))
-    {
-        if (attachable->enabled())
-            attachable->enable(false);
-    }
-}
-
 // By section, as sr_light picks it: a headlamp in an NPC's stock or loot is a
 // CTorch too, and the host's scan must agree with this one.
 static CTorch* head_torch(CInventoryOwner* io)
@@ -101,19 +91,18 @@ static bool xrr_apply_mirror_torch(CObject* parent_obj, u16 item_id, bool on)
 }
 
 // The torch is re-checked, not trusted: it can be replaced while this mirror
-// receives no entry, or come back unattached from a peer-side offline.
+// receives no entry, or come back from a peer-side offline.
 static bool npc_torch_state_holds(CAI_Stalker* st, const NpcTorchState& state, bool on)
 {
     if (state.on != on) return false;
     if (state.item_id == u16(-1)) return !on;
 
-    CObject*         obj        = Level().Objects.net_Find(state.item_id);
-    CTorch*          torch      = obj ? smart_cast<CTorch*>(obj) : nullptr;
-    CAttachableItem* attachable = torch ? torch->cast_attachable_item() : nullptr;
-    return attachable && torch->H_Parent() == st
-        && torch->torch_active() == on && attachable->enabled() == on;
+    CObject* obj   = Level().Objects.net_Find(state.item_id);
+    CTorch*  torch = obj ? smart_cast<CTorch*>(obj) : nullptr;
+    return torch && torch->H_Parent() == st && torch->torch_active() == on;
 }
 
+// The light only: ITEM_STATE's INV_F_ATTACHED owns the attach, as for any item.
 void MirrorRegistry::apply_npc_torch(CAI_Stalker* st, bool on)
 {
     const u16 client_id = static_cast<u16>(st->ID());
@@ -128,8 +117,7 @@ void MirrorRegistry::apply_npc_torch(CAI_Stalker* st, bool on)
         return;
     }
 
-    if (on) seat_and_switch_torch(st, torch, true);
-    else    put_out_torch(torch);
+    torch->Switch(on);
     m_npc_torches[client_id] = NpcTorchState{ static_cast<u16>(torch->ID()), on };
 }
 
@@ -139,7 +127,7 @@ void MirrorRegistry::put_out_npc_torch(u16 client_id)
     if (!g_pGameLevel) return;
     if (CAI_Stalker* st = smart_cast<CAI_Stalker*>(Level().Objects.net_Find(client_id)))
         if (CTorch* torch = head_torch(st))
-            put_out_torch(torch);
+            torch->Switch(false);
 }
 
 void MirrorRegistry::ensure_torch(u16 client_id, pcstr section, bool on)

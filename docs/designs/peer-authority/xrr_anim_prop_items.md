@@ -1,6 +1,6 @@
 # Animation props are ordinary items
 
-Status: **in-progress.** Step A implemented and tested in-game (GAMMA); steps B and C open.
+Status: **in-progress.** Step A implemented and tested in-game (GAMMA); step B implemented and tested in-game (GAMMA); step C open.
 
 Scope: the items vanilla `state_mgr_animation` puts in a stalker's hand (guitar,
 harmonica, cigarette, bread, vodka, radio, …), the other host callers of the same
@@ -273,6 +273,14 @@ Checks before writing:
   the host; the detach state and the remove can land in either order) must leave
   nothing in `m_attached_objects`.
 
+Check result: every path rejects children before the parent, except the orphan
+branch, which is reachable (adopt-over-released, the `xrr_release_entity`
+fallthrough, Lua force-destroy); it now detaches the owner's attached items
+before `setDestroy`. In `remove_client` and corpse teardown the detach runs
+through the non-mirror arm of `CAI_Stalker::OnItemDrop`, not the mirror arm. A
+prop left attached at death is released by vanilla `death_manager` (anim items)
+and reaches the peer as ITEM_REMOVE.
+
 ### Step C — the avatar's torch is its real item
 
 The avatar is the NPC case: it holds real items, and the mirror NPC already lights
@@ -315,7 +323,8 @@ Host + 1 peer.
   after `d=` (D1). Under GAMMA, a beer / mineral-water stalker shows nothing in
   hand, as on the host.
 - A lit NPC head torch at night: one torch on the mirror, attached and lit, out
-  when the NPC dies.
+  when the NPC dies. Also walk away until the NPC goes offline and back: the
+  torch returns attached, not lit at a stale spot.
 - Peer loots a `harmonica_a`, a `guitar_b` and a `hand_radio` from a corpse, saves
   on the host, reloads → all still in the peer's inventory (D2).
 - Peer eats with FDDA enabled; quit mid-animation; rejoin → no `items_anm_dummy`

@@ -773,24 +773,12 @@ void xrr_apply_npc_script_anim(XrrReader& rd)
     const char* npc_name = io ? io->Name() : "";
     const bool trace = npc_name && std::strstr(npc_name, "Fanatic");
 
-    // flags sentinels: 0xFF clear all, 0xFE prop attach, 0xFD prop detach.
+    // flags sentinel: 0xFF clears all.
     if (flags == 0xFFu)
     {
         st->animation().clear_script_animations();
         if (trace)
             Msg("[xrRazom][AI-trace][PEER SCRIPT_ANIM clear %s id=%u]", npc_name, client_id);
-        return;
-    }
-
-    // For the prop sentinels anim_name carries the prop's ltx section.
-    if (flags == 0xFEu || flags == 0xFDu)
-    {
-        const bool attached = (flags == 0xFEu);
-        extern bool g_xrr_trace_prop_sync;
-        if (g_xrr_trace_prop_sync)
-            Msg("[xrRazom][prop] PEER recv id=%u sec=%s %s",
-                (unsigned)client_id, anim_name, attached ? "ATTACH" : "DETACH");
-        mgr->mirrors().ensure_prop(client_id, anim_name, attached);
         return;
     }
 

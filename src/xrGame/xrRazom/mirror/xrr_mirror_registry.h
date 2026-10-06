@@ -31,8 +31,8 @@ struct NpcTorchState {
     bool on{ false };
 };
 
-// A state_mgr_animation {a="<section>"} prop: a pure-visual script_attachment,
-// no alife entity. One slot per mirror; a different section replaces it.
+// An avatar's use-animation prop: a pure-visual script_attachment, no alife
+// entity. One slot per avatar; a different section replaces it.
 struct MirrorProp {
     xr_string section;
 };
@@ -224,7 +224,7 @@ public:
     // yet is a no-op; the next entry retries.
     void apply_npc_torch(CAI_Stalker* st, bool on);
 
-    // Mirror prop
+    // Avatar prop
     void ensure_prop(u16 client_id, pcstr section, bool attached);
     void release_prop(u16 client_id);
 

@@ -30,8 +30,10 @@ struct PeerInventoryItem
     bool      fixed{ false };
     Fvector   fixed_pos  { 0.f, 0.f, 0.f };
     Fvector   fixed_angle{ 0.f, 0.f, 0.f };
+    // Field-mask form only (INV_F_ATTACHED, host → peer): never persisted.
+    bool      attached{ false };
 
-    // Entry form (PLAYER_INVENTORY, WORLD_CREATE): every field except fixed*.
+    // Entry form (PLAYER_INVENTORY, WORLD_CREATE): every field except fixed* and attached.
     void write_entry(XrrWriter& w) const;
     bool read_entry(XrrReader& rd);   // false when the reader ran dry mid-entry
 };
