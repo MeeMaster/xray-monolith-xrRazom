@@ -228,6 +228,17 @@ _G.xrr_avatar_on_footstep = xrr_avatar_on_footstep
 _G.xrr_avatar_on_jump     = xrr_avatar_on_jump
 _G.xrr_avatar_on_land     = xrr_avatar_on_land
 
+-- Peer gear restore: the torch was lit when the host saved. Through the torch key's
+-- own toggle, so item_device's binder keeps it on.
+function xrr_restore_head_torch()
+    local torch = db.actor and db.actor:item_in_slot(10)
+    if torch and item_device.is_torch_active() ~= torch:id() then
+        item_device.toggle_torch()
+    end
+end
+
+_G.xrr_restore_head_torch = xrr_restore_head_torch
+
 -- Backstop for userdata registrants and bind_stalker_ext's own body. The gate flip
 -- runs FIRST: a third-party callback can abort the chain in a way pcall cannot catch.
 local _orig_first_update = nil

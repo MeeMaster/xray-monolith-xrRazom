@@ -12,7 +12,8 @@ struct PendingSlotAssignment { xr_string section; u8 slot; u8 place; };
 class XrrPendingRestore
 {
 public:
-    void set(xr_vector<PeerInventoryItem>&& inv, u32 money, u8 slot = 0);
+    // lights: PLAYER_EQUIPPED bits; a lit head torch is relit once it is slotted.
+    void set(xr_vector<PeerInventoryItem>&& inv, u32 money, u8 slot, u8 lights);
     void set_quickslots(const xr_string slots[4]);
     // An empty blob is still a delivery (first session). `at`: host game time of
     // the newest store, 0 when unknown.
@@ -41,6 +42,7 @@ private:
     bool      m_mdata_pending{ false };
 
     u8        m_equip_slot{ 0 };
+    u8        m_lights{ 0 };
     int       m_equip_frames{ 0 };
     int       m_settle_frames{ 0 };   // frames spent waiting for the engine's auto-activation to clear
     int       m_holster_frames{ 0 };

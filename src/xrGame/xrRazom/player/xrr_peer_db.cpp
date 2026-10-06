@@ -124,9 +124,10 @@ static void patch_worn_slot(std::unordered_map<u32, PeerInventoryItem>& inv,
 
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
-                                        pcstr detector, pcstr torch, pcstr weapon,
+                                        pcstr detector, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
-                                        u32 money, u16 outfit_item_id, u16 helmet_item_id)
+                                        u32 money, u16 outfit_item_id, u16 helmet_item_id,
+                                        u8 lights)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
@@ -138,10 +139,9 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     if (helmet && helmet[0]) pd->helmet_section = helmet;
     patch_worn_slot(pd->inventory, outfit_item_id, 7  /*OUTFIT_SLOT*/);
     patch_worn_slot(pd->inventory, helmet_item_id, 12 /*HELMET_SLOT*/);
-    // detector/torch are pose state (whatever is in hand), not placement: never
-    // patch the inventory from them.
+    // The detector is pose state (whatever is in hand), not placement: never
+    // patch the inventory from it.
     if (detector && detector[0]) pd->detector_section = detector;
-    if (torch && torch[0])       pd->torch_section    = torch;
     if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
@@ -149,6 +149,7 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     pd->fire_mode   = fire_mode;
     pd->gl_mode     = gl_mode;
     pd->money       = money;
+    pd->lights      = lights;
     Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s(%u) helmet=%s(%u) weapon=%s slot=%u money=%u",
         nickname, armor ? armor : "", outfit_item_id, helmet ? helmet : "", helmet_item_id,
         weapon ? weapon : "", slot, money);
@@ -171,8 +172,9 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        // A use-animation prop lives only as long as its animation.
-        if (xrr_section_is_anim_prop(it.section.c_str())) continue;
+        // The take / drop seams' key; a kept transient item is a phantom every
+        // later join restores.
+        if (xrr_section_is_untracked(it.section.c_str())) continue;
         pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
@@ -185,7 +187,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
-    if (xrr_section_is_anim_prop(item.section.c_str())) return;
+    if (xrr_section_is_untracked(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
     pd->inventory[peer_item_id] = std::move(stored);
@@ -232,8 +234,9 @@ void XrrPeerDb::clear()
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v9 are appended to the per-peer record, so an older record reads
-// as a prefix. Exception: v14 replaced v12's single mdata blob with a per-key map.
-static const u32 XRR_PEERS_VERSION        = 15;
+// as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
+// map; v16 dropped the torch section.
+static const u32 XRR_PEERS_VERSION        = 17;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -289,7 +292,6 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_stringZ(pd.armor_section.c_str());
         w->w_stringZ(pd.helmet_section.c_str());
         w->w_stringZ(pd.detector_section.c_str());
-        w->w_stringZ(pd.torch_section.c_str());
         w->w_stringZ(pd.weapon_section.c_str());
         w->w_u8(pd.active_slot);
         w->w_u8(pd.addon_state);
@@ -389,6 +391,7 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_u64(pd.mdata_at);
 
         w->w_u64(pd.last_seen);  // v13
+        w->w_u8(pd.lights);  // v17
     }
 
     FS.w_close(w);
@@ -475,7 +478,7 @@ void XrrPeerDb::load(pcstr save_name)
         return;
     }
 
-    u32 dropped_anim_props = 0;
+    u32 dropped_untracked = 0;
 
     for (u32 i = 0; i < count; ++i)
     {
@@ -494,7 +497,8 @@ void XrrPeerDb::load(pcstr save_name)
         r->r_stringZ(pd.armor_section);
         r->r_stringZ(pd.helmet_section);
         r->r_stringZ(pd.detector_section);
-        r->r_stringZ(pd.torch_section);
+        if (version < 16)
+            r->skip_stringZ();
         r->r_stringZ(pd.weapon_section);
         pd.active_slot = r->r_u8();
         pd.addon_state = r->r_u8();
@@ -546,9 +550,9 @@ void XrrPeerDb::load(pcstr save_name)
             if (version >= 15)
                 item.scope_index = r->r_u8();
             // Filtered only after the full read: records carry no length prefix.
-            if (xrr_section_is_anim_prop(item.section.c_str()))
+            if (xrr_section_is_untracked(item.section.c_str()))
             {
-                ++dropped_anim_props;
+                ++dropped_untracked;
                 continue;
             }
             u32 key = item.peer_item_id;
@@ -690,6 +694,8 @@ void XrrPeerDb::load(pcstr save_name)
         // An older record keeps last_seen 0, which sorts it oldest.
         if (version >= 13)
             pd.last_seen = r->r_u64();
+        if (version >= 17)
+            pd.lights = r->r_u8();
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);
@@ -697,7 +703,7 @@ void XrrPeerDb::load(pcstr save_name)
 
     FS.r_close(r);
     Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
-    if (dropped_anim_props)
-        Msg("[xrRazom][PeerDb] dropped %u use-animation prop record(s) on load — "
-            "stale phantoms, gone from the next save", dropped_anim_props);
+    if (dropped_untracked)
+        Msg("[xrRazom][PeerDb] dropped %u untracked (transient or no cform) record(s) on load — "
+            "stale phantoms, gone from the next save", dropped_untracked);
 }

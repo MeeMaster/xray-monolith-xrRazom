@@ -109,16 +109,12 @@ CObject* MirrorRegistry::resolve_obj(u16 id) const
 
 void MirrorRegistry::remove_client(u16 client_id)
 {
-    // GE_DESTROY is async, so se->children still lists the weapon and an avatar's
-    // registry torch after their release; a second GE_DESTROY would free the id
-    // twice under a live CObject.
+    // GE_DESTROY is async, so se->children still lists the weapon after its
+    // release; a second GE_DESTROY would free the id twice under a live CObject.
     const auto wit = m_weapons.find(client_id);
     const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
-    const auto tit = m_torches.find(client_id);
-    const u16  torch_item  = (tit != m_torches.end()) ? tit->second.item_id : u16(-1);
 
     release_weapon(client_id);
-    release_torch(client_id);
     release_prop(client_id);
 
     const CALifeSimulator* ca = ai().get_alife();
@@ -131,7 +127,7 @@ void MirrorRegistry::remove_client(u16 client_id)
             const xr_vector<u16> children_copy = se->children;
             for (u16 child_id : children_copy)
             {
-                if (child_id == weapon_item || child_id == torch_item)
+                if (child_id == weapon_item)
                     continue;
                 xrr_release_entity(child_id);
             }
@@ -160,9 +156,6 @@ void MirrorRegistry::remove(u16 id)
 
 void MirrorRegistry::forget_attachments(u16 client_id)
 {
-    // An avatar's registry torch survives offline and returns at the same id, so it
-    // stays tracked; only the attachment link goes, or CAttachmentOwner::net_Destroy R_ASSERTs.
-    detach_torch_attachment(client_id);
     m_npc_torches.erase(client_id);
     m_props.erase(client_id);
     m_detector_sections.erase(client_id);
@@ -188,9 +181,8 @@ void MirrorRegistry::move_to_dead(u16 client_id)
         return;
 
     // The inventory stays: the host's corpse CONTAINER_SNAPSHOT reconcile owns
-    // corpse loot, the torch included; only its light goes. The prop is a visual.
+    // corpse loot, the torch included; only its light goes.
     put_out_npc_torch(client_id);
-    release_prop(client_id);
 
     // Tracking only, no destroy: the weapon stays on the corpse for reconcile.
     m_weapons.erase(client_id);
@@ -213,10 +205,6 @@ void MirrorRegistry::begin_level_teardown()
     // Tracking only: the engine's unload destroys the weapons parent-last.
     m_weapons.clear();
 
-    for (const auto& kv : m_torches)
-        detach_torch_attachment(kv.first);
-    m_torches.clear();
-
     {
         xr_vector<u16> clients;
         clients.reserve(m_props.size());
@@ -230,7 +218,6 @@ void MirrorRegistry::begin_level_teardown()
     // spawn flCanSave=FALSE, so net_Stop's unload is all the cleanup they need.
     m_pending_slot_activations.clear();
     m_pending_weapon_changes.clear();
-    m_pending_torch_switches.clear();
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();
@@ -253,7 +240,6 @@ void MirrorRegistry::clear()
     xrr_clear_monster_ability_state();
     m_weapons.clear();
     m_detector_sections.clear();
-    m_torches.clear();
     m_npc_torches.clear();
     m_props.clear();
     m_actor_goodwill.clear();

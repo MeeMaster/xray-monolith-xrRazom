@@ -394,13 +394,6 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         return XrrMoveResult::NoOp;
     }
 
-    if (mgr->mirrors().is_torch_item(local_id))
-    {
-        Msg("![xrRazom][possess] move: local %u is a registry-owned mirror torch — refused",
-            local_id);
-        return XrrMoveResult::Refused;
-    }
-
     // Online-ness from m_bOnline, never from whether a CObject exists. Every item
     // is a dynamic object and an inventory item, so these casts cannot fail.
     CSE_ALifeDynamicObject* dyn   = smart_cast<CSE_ALifeDynamicObject*>(se_abs);
@@ -637,22 +630,17 @@ namespace
         return pos;
     }
 
-    u16 spike_pick_item(XrrNetManager* mgr, CObject* mirror)
+    u16 spike_pick_item(CObject* mirror)
     {
         CInventoryOwner* io = smart_cast<CInventoryOwner*>(mirror);
         if (!io) return u16(-1);
 
         if (CInventoryItem* active = io->inventory().ActiveItem())
-        {
-            const u16 id = static_cast<u16>(active->object().ID());
-            if (!mgr->mirrors().is_torch_item(id)) return id;
-        }
+            return static_cast<u16>(active->object().ID());
         for (CInventoryItem* it : io->inventory().m_all)
         {
-            if (!it) continue;
-            const u16 id = static_cast<u16>(it->object().ID());
-            if (mgr->mirrors().is_torch_item(id)) continue;
-            return id;
+            if (it)
+                return static_cast<u16>(it->object().ID());
         }
         return u16(-1);
     }
@@ -719,7 +707,7 @@ void xrr_spike_move(const char* args)
         if (!m || m->getDestroy()) continue;
         const float d2 = m->Position().distance_to_sqr(actor->Position());
         if (d2 > best_d2) continue;
-        const u16 item = spike_pick_item(mgr, m);
+        const u16 item = spike_pick_item(m);
         if (item == u16(-1)) continue;
         best_d2     = d2;
         best_mirror = cid;
@@ -1325,14 +1313,15 @@ void xrr_reserve_gear_ids_at_disconnect(u64 netid)
         n.reserved, n.taken, n.held);
 }
 
-static u32 s_anim_prop_lines = 0;
-static constexpr u32 XRR_ANIM_PROP_MAX_LINES = 8;
+static u32 s_untracked_lines = 0;
+static constexpr u32 XRR_UNTRACKED_MAX_LINES = 8;
 
-static void note_anim_prop(pcstr seam, pcstr section, u16 id)
+static void note_untracked(pcstr seam, pcstr section, u16 id)
 {
-    if (s_anim_prop_lines >= XRR_ANIM_PROP_MAX_LINES) return;
-    ++s_anim_prop_lines;
-    Msg("[xrRazom][possess] %s: %s(%u) is a use-animation prop — not tracked", seam, section, id);
+    if (s_untracked_lines >= XRR_UNTRACKED_MAX_LINES) return;
+    ++s_untracked_lines;
+    Msg("[xrRazom][possess] %s: %s(%u) is transient or has no cform — not tracked",
+        seam, section, id);
 }
 
 // ITEM_SPAWN to the other peers comes from the spawn itself, not from here.
@@ -1344,9 +1333,9 @@ bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
     if (avatar_id == u16(-1) || item_id == u16(-1) || snap.section.empty()) return false;
     if (!ai().get_alife()) return false;
 
-    if (xrr_section_is_anim_prop(snap.section.c_str()))
+    if (xrr_section_is_untracked(snap.section.c_str()))
     {
-        note_anim_prop("avatar-promote", snap.section.c_str(), item_id);
+        note_untracked("avatar-promote", snap.section.c_str(), item_id);
         return false;
     }
 
@@ -1442,32 +1431,64 @@ bool xrr_destroy_avatar_item(u16 avatar_id, u16 item_id, u8 reason)
     return true;
 }
 
-static bool section_is_anim_prop_uncached(pcstr section)
+struct SectionTraits
 {
-    if (!pSettings->section_exist(section)) return false;
-    // The bolt carries vanilla's anim_item yet is persistent gear, kept only in
-    // PeerDb since its can_save() is false.
-    if (xrr_section_is_bolt(section)) return false;
-    return pSettings->line_exist(section, "anim_item")
+    bool has_cform = true;
+    bool transient = false;
+    bool anim_item = false;
+};
+
+static SectionTraits section_traits_uncached(pcstr section)
+{
+    SectionTraits t;
+    // line_exist reads false for a missing section, which would refuse it.
+    if (!pSettings->section_exist(section)) return t;
+    t.has_cform = !!pSettings->line_exist(section, "cform");
+    // r_bool, not line_exist: device_pda_1/2/3 carry an explicit false.
+    t.transient = pSettings->line_exist(section, "release_on_first_update")
+        && pSettings->r_bool(section, "release_on_first_update");
+    t.anim_item = pSettings->line_exist(section, "anim_item")
         && pSettings->r_bool(section, "anim_item");
+    return t;
 }
 
-bool xrr_section_is_anim_prop(pcstr section)
+static SectionTraits section_traits(pcstr section)
 {
-    if (!section || !section[0]) return false;
+    if (!section || !section[0]) return SectionTraits();
     // Keyed to the pSettings instance: reload_system_ini() rebuilds it mid-level
     // (GAMMA does, on a language change).
-    static std::unordered_map<xr_string, bool> s_verdict;
+    static std::unordered_map<xr_string, SectionTraits> s_traits;
     static const CInifile* s_parsed_from = nullptr;
     if (s_parsed_from != pSettings)
     {
-        s_verdict.clear();
+        s_traits.clear();
         s_parsed_from = pSettings;
     }
-    auto it = s_verdict.find(section);
-    if (it == s_verdict.end())
-        it = s_verdict.emplace(section, section_is_anim_prop_uncached(section)).first;
+    auto it = s_traits.find(section);
+    if (it == s_traits.end())
+        it = s_traits.emplace(section, section_traits_uncached(section)).first;
     return it->second;
+}
+
+bool xrr_section_has_cform(pcstr section)
+{
+    return section_traits(section).has_cform;
+}
+
+bool xrr_section_is_transient(pcstr section)
+{
+    return section_traits(section).transient;
+}
+
+bool xrr_section_is_untracked(pcstr section)
+{
+    const SectionTraits t = section_traits(section);
+    return t.transient || !t.has_cform;
+}
+
+bool xrr_section_is_anim_item(pcstr section)
+{
+    return section_traits(section).anim_item;
 }
 
 bool xrr_section_is_bolt(pcstr section)
@@ -1658,6 +1679,7 @@ void xrr_merge_inv_fields(u16 field_mask, const PeerInventoryItem& diff,
         for (const auto& upg : diff.upgrades)
             snap.upgrades.emplace_back(upg);
     }
+    if (field_mask & INV_F_ATTACHED)       snap.attached       = diff.attached;
     if (field_mask & INV_F_SE_DATA)        snap.se_data_blob   = diff.se_data_blob;
 }
 
@@ -1696,6 +1718,7 @@ bool xrr_read_inv_fields(XrrReader& rd, u16 field_mask, PeerInventoryItem& out)
             out.fixed_angle = rd.r_vec3();
         }
     }
+    if (field_mask & INV_F_ATTACHED)       out.attached       = rd.r_u8() != 0;
     if (field_mask & INV_F_SE_DATA)
     {
         if (!xrr_read_se_blob_field(rd, out.se_data_blob)) return false;
@@ -1739,6 +1762,7 @@ void xrr_write_inv_fields(XrrWriter& w, u16 field_mask, const XrrItemSnapshot& s
             w.w_vec3(ang);
         }
     }
+    if (field_mask & INV_F_ATTACHED)       w.w_u8(src.attached ? 1u : 0u);
     if (field_mask & INV_F_SE_DATA)        xrr_write_se_blob_field(w, src.se_data_blob);
 }
 
@@ -1757,6 +1781,8 @@ u16 xrr_inv_fields_diff(const XrrItemSnapshot& before, const XrrItemSnapshot& af
     if (!before.se_data_blob.empty() && !after.se_data_blob.empty()
         && before.se_data_blob != after.se_data_blob)
         mask |= INV_F_SE_DATA;
+    // No ATTACHED: a peer's own torch toggle would become a MUTATE fighting
+    // PLAYER_EQUIPPED on its avatar.
     return mask;
 }
 
@@ -1782,6 +1808,9 @@ bool xrr_apply_item_state(u16 item_id, u16 field_mask, const PeerInventoryItem& 
                                : xrr_item_snapshot_of_se(se, /*with_se_data=*/false);
     xrr_merge_inv_fields(field_mask, diff, snap);
     xrr_apply_item_refresh(se, itm, snap);
+    // A queued props entry drains later and would undo this state; the CSE holds no
+    // client-only field (attached among them).
+    xrr_merge_pending_item_props(item_id, field_mask, diff);
     return true;
 }
 

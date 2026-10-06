@@ -109,14 +109,15 @@ static void remember_inhand_slot(u8 slot)
     s_player_sync.last_inhand_slot = slot;
 }
 
-// A PDA's pose rides the detector channel, and an anim-prop section (Wearable
-// Devices' empty hands) never reaches the avatar's inventory: Activate on a slot
-// the avatar holds nothing in is a no-op that strands the previous weapon.
+// A PDA's pose rides the detector channel. Wearable Devices' empty hands (an
+// anim_item WP_BINOC) reach the avatar's inventory, so only anim_item keeps them
+// undrawn; the bolt is anim_item too, which is why missiles skip the check.
 static bool avatar_can_hold(PIItem item)
 {
-    return item && !smart_cast<CPda*>(item)
-        && (smart_cast<CWeapon*>(item) || smart_cast<CMissile*>(item))
-        && !xrr_section_is_anim_prop(item->object().cNameSect().c_str());
+    if (!item || smart_cast<CPda*>(item)) return false;
+    if (smart_cast<CMissile*>(item)) return true;
+    if (!smart_cast<CWeapon*>(item)) return false;
+    return !xrr_section_is_anim_item(item->object().cNameSect().c_str());
 }
 
 u8 xrr_avatar_hand_slot(CActor* actor)
@@ -740,8 +741,6 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     u8 fire_mode_index = 0;
     u8 gl_mode = 0;
     xr_string detector_sec;
-    // Constant, so a torch upgrade never respawns the avatar's torch.
-    xr_string torch_sec = "device_torch";
     if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
     {
         addon_state     = wpn->GetAddonsState();
@@ -766,13 +765,13 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(fire_mode_index);
     w.w_u8(gl_mode);
     w.w_u8(xrr_actor_lights(actor));
-    w.w_str(torch_sec.c_str());
     w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
     // Ids, because a section cannot tell two alike items apart.
     w.w_u16(weapon_item_id);
     w.w_u16(slot_item_id(actor, OUTFIT_SLOT));
     w.w_u16(slot_item_id(actor, HELMET_SLOT));
+    w.w_u16(slot_item_id(actor, TORCH_SLOT));
 
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
@@ -804,6 +803,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 
     const u16 outfit_id = slot_item_id(actor, OUTFIT_SLOT);
     const u16 helmet_id = slot_item_id(actor, HELMET_SLOT);
+    const u16 torch_id  = slot_item_id(actor, TORCH_SLOT);
 
     AvatarWeaponView wv = resolve_avatar_weapon(actor);
     CInventoryItem* witem = wv.item;
@@ -839,7 +839,6 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     xr_string detector_sec = read_active_detector_section(actor);
 
     u8        lights    = xrr_actor_lights(actor);
-    xr_string torch_sec = "device_torch";
 
     // Seeds silently: send_full already shipped the initial state.
     if (!st.equipped_baseline_valid)
@@ -847,13 +846,13 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_visual           = visual;
         st.last_outfit_id        = outfit_id;
         st.last_helmet_id        = helmet_id;
+        st.last_torch_id         = torch_id;
         st.last_weapon_sec       = weapon_sec;
         st.last_slot             = slot;
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
         st.last_lights           = lights;
-        st.last_torch_sec        = torch_sec;
         st.equipped_baseline_valid = true;
         if (!st.equipped_force_send)
             return;
@@ -862,18 +861,18 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool visual_changed     = (st.last_visual           != visual);
     bool outfit_changed     = (st.last_outfit_id        != outfit_id);
     bool helmet_changed     = (st.last_helmet_id        != helmet_id);
+    bool torch_changed      = (st.last_torch_id         != torch_id);
     bool weapon_changed     = (st.last_weapon_sec       != weapon_sec);
     bool slot_changed       = (st.last_slot             != slot);
     bool addon_changed      = (st.last_addon_state      != addon_state);
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
-    bool lights_changed     = (st.last_lights           != lights)
-                           || (st.last_torch_sec        != torch_sec);
+    bool lights_changed     = (st.last_lights           != lights);
 
     // gl_mode is not a trigger: a GL toggle rides WPN_STATE_EDGE.
     if (!st.equipped_force_send
-        && !visual_changed && !outfit_changed && !helmet_changed && !weapon_changed
-        && !slot_changed && !addon_changed && !detector_changed
+        && !visual_changed && !outfit_changed && !helmet_changed && !torch_changed
+        && !weapon_changed && !slot_changed && !addon_changed && !detector_changed
         && !fire_mode_changed && !lights_changed)
         return;
     st.equipped_force_send = false;
@@ -884,13 +883,13 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_visual           = visual;
     st.last_outfit_id        = outfit_id;
     st.last_helmet_id        = helmet_id;
+    st.last_torch_id         = torch_id;
     st.last_weapon_sec       = weapon_sec;
     st.last_slot             = slot;
     st.last_addon_state      = addon_state;
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
     st.last_lights           = lights;
-    st.last_torch_sec        = torch_sec;
 }
 
 // Recovery only: ITEM_INTENT carries live changes.

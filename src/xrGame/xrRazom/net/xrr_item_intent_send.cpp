@@ -199,8 +199,9 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
 
-    // Grounding a cform-less prop section crashes the host in Feel::Vision::o_new.
-    if (xrr_section_is_anim_prop(section)) return;
+    // Grounding a cform-less section crashes the host in Feel::Vision::o_new, and a
+    // transient one is gone before the host could track it.
+    if (xrr_section_is_untracked(section)) return;
 
     // The engine ejects an emptied eatable or ammo box via SetDropManual:
     // inventory churn, not a ground drop.
@@ -280,8 +281,9 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     pcstr section = item->object().cNameSect().c_str();
     if (!section || !section[0]) return;
 
-    // Consumed locally by its own animation; the host tracks no copy.
-    if (xrr_section_is_anim_prop(section)) return;
+    // The same key as the drop: a transient item is consumed by the script that made
+    // it, and a cform-less one could never be dropped back to the host.
+    if (xrr_section_is_untracked(section)) return;
 
     // CActor::OnItemTake also runs for a peer avatar.
     CObject* parent = item->object().H_Parent();
@@ -333,7 +335,12 @@ static CInventoryItem* xrr_own_item_to_voice(u16 item_id)
     if (xrr_verb_applying()) return nullptr;
     CInventoryItem* itm = xrr_actor_owned_item(item_id);
     if (!itm) itm = xrr_host_free_standing_item(item_id);
-    if (itm && xrr_section_is_anim_prop(itm->object().cNameSect().c_str())) return nullptr;
+    if (!itm) return nullptr;
+    // A peer's untracked item has no host copy. On the host, ITEM_STATE's own
+    // target check applies the spawn rule, so the two cannot disagree.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && !mgr->is_host() && xrr_section_is_untracked(itm->object().cNameSect().c_str()))
+        return nullptr;
     return itm;
 }
 
@@ -355,7 +362,7 @@ static u16 xrr_peer_container_mutate_parent(XrrNetManager* mgr, u16 item_id)
     if (!mgr->peer_chain_window() || xrr_verb_applying()) return 0;
     CInventoryItem* itm = xrr_container_held_item(item_id);
     if (!itm) return 0;
-    if (xrr_section_is_anim_prop(itm->object().cNameSect().c_str())) return 0;
+    if (xrr_section_is_untracked(itm->object().cNameSect().c_str())) return 0;
     return itm->object().H_Parent()->ID();
 }
 

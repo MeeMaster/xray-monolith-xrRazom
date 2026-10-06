@@ -99,6 +99,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
+| [xrr_anim_prop_items.md](designs/peer-authority/xrr_anim_prop_items.md) | implemented | Animation props as ordinary items: replace the anim_item guard with cform + transient rules, attach state as an item field, avatar torch as its real item |
 | [xrr_container_item_mutate_forward.md](designs/peer-authority/xrr_container_item_mutate_forward.md) | implemented † | Peer writes to container-held items reach the host; workshop gate window re-anchored |
 | [xrr_corpse_open_signal.md](designs/peer-authority/xrr_corpse_open_signal.md) ⚠ | implemented | Return corpse loot generation to first-open so mod hooks (Haruka scavenging) fire |
 | [xrr_item_mdata.md](designs/peer-authority/xrr_item_mdata.md) | implemented † | Per-item mod state rides declared top-level m_data keys on the se_object carrier |

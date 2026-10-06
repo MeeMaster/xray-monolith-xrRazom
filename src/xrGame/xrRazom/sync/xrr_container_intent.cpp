@@ -239,12 +239,11 @@ bool xrr_route_ground_pickup(u16 who_id, u16 what_id)
     CObject* me = Level().CurrentEntity();
     if (!me || who_id != me->ID()) return false;
 
-    // Peer-local classes stay local: the actor's engine-spawned system PDA (the
-    // host never had it, so it would be unpickable) and an avatar's minted torch.
+    // Peer-local stays local: the actor's engine-spawned system PDA (the host
+    // never had it, so it would be unpickable).
     CSE_Abstract* se = xrr_server_entity(what_id);
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (!smart_cast<CSE_ALifeItem*>(se)) return false;
-    if (mgr->mirrors().is_torch_item(what_id)) return false;
     if (CSE_ALifeItemPDA* pda = smart_cast<CSE_ALifeItemPDA*>(se))
         if (pda->m_original_owner == me->ID()) return false;
 

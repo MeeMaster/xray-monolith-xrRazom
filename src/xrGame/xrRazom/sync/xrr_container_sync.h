@@ -7,6 +7,7 @@
 
 struct XrrReader;
 struct XrrItemSnapshot;
+struct PeerInventoryItem;
 struct lua_State;
 
 // One slot per id: the latest schedule wins.
@@ -19,6 +20,8 @@ void xrr_tick_container_refresh();
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1),
                           u32 deadline_ms = 2000);
+// A state fact for an item not online yet: the queued snapshot would undo it.
+void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff);
 
 // The kind fixes the census scope, the release scope and the owner tail at once.
 enum class XrrSnapKind : u8

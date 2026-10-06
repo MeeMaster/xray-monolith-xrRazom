@@ -30,8 +30,10 @@ struct PeerInventoryItem
     bool      fixed{ false };
     Fvector   fixed_pos  { 0.f, 0.f, 0.f };
     Fvector   fixed_angle{ 0.f, 0.f, 0.f };
+    // Field-mask form only (INV_F_ATTACHED, host → peer): never persisted.
+    bool      attached{ false };
 
-    // Entry form (PLAYER_INVENTORY, WORLD_CREATE): every field except fixed*.
+    // Entry form (PLAYER_INVENTORY, WORLD_CREATE): every field except fixed* and attached.
     void write_entry(XrrWriter& w) const;
     bool read_entry(XrrReader& rd);   // false when the reader ran dry mid-entry
 };
@@ -77,12 +79,14 @@ struct PeerPlayerData
     xr_string  armor_section;
     xr_string  helmet_section;
     xr_string  detector_section;
-    xr_string  torch_section;
     xr_string  weapon_section;
     u8         active_slot{ 0 };
     u8         addon_state{ 0 };
     s8         fire_mode{ 0 };
     u8         gl_mode{ 0 };
+    // PLAYER_EQUIPPED lights bits. A torch's light lives in its CSE update state,
+    // which a restored item record does not carry.
+    u8         lights{ 0 };
 
     // Position (from PLAYER_STATE)
     xr_string  last_level;

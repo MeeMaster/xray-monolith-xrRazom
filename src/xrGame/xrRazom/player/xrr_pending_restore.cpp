@@ -6,6 +6,7 @@
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_lua_call.h"
 #include "../sync/xrr_mirror_map.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "Actor.h"
@@ -19,11 +20,12 @@
 #include "actor_defs.h"
 #include "script_engine.h"
 
-void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money, u8 slot)
+void XrrPendingRestore::set(xr_vector<PeerInventoryItem>&& inv, u32 money, u8 slot, u8 lights)
 {
     m_inventory  = std::move(inv);
     m_money      = money;
     m_equip_slot = slot;
+    m_lights     = lights;
 }
 
 void XrrPendingRestore::set_quickslots(const xr_string slots[4])
@@ -48,6 +50,7 @@ void XrrPendingRestore::clear()
     m_mdata_at      = 0;
     m_mdata_pending = false;
     m_equip_slot       = 0;
+    m_lights           = 0;
     m_equip_frames     = 0;
     m_settle_frames    = 0;
     m_holster_frames   = 0;
@@ -247,6 +250,11 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
         }
         if (m_holster_frames == 0)
         {
+            // item_device read the torch slot at the first update, before this pass
+            // filled it, so its torch state is set the way the torch key sets it.
+            if ((m_lights & XRR_LIGHT_HEAD_TORCH) && actor)
+                xrr_lua_call_safe(ai().script_engine().lua(), "xrr_restore_head_torch", 0);
+            m_lights = 0;
             m_slot_assignments.clear();
             m_equip_slot = 0;
             // The host rekeys its PeerDb with this world's peer-side ids.

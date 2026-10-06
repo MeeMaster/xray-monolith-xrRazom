@@ -128,7 +128,7 @@ XRR_MSG( ALIFE_ENTITY_ONLINE,     0, "AL_ENT_ONL"    )
 XRR_MSG( ENTITY_OFFLINE,          0, "ENT_OFFLINE"   )  // ungated: the mirror goes offline and pins there
 XRR_MSG( ENTITY_RELEASED,         0, "ENT_RELEASE"   )  // truly released: not death, not offline
 XRR_MSG( ALIFE_NPC_STATE_BULK,    0, "AI_STATE_B"    )  // per-tick delta state
-XRR_MSG( ALIFE_NPC_SCRIPT_ANIM,   0, "AI_ANIM"       )  // flags 0xFF/0xFE/0xFD are sentinels
+XRR_MSG( ALIFE_NPC_SCRIPT_ANIM,   0, "AI_ANIM"       )  // flags 0xFF is the clear-all sentinel
 XRR_MSG( ALIFE_NPC_WEAPON_CHANGE, 0, "AI_WEAP_CH"    )
 XRR_MSG( GRENADE_THROW,           0, "GRENADE"       )  // NPC throws
 XRR_MSG( NPC_DIED,                0, "NPC_DIED"      )  // + killer id, resting spot

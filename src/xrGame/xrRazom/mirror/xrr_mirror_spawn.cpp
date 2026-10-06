@@ -112,8 +112,8 @@ void MirrorRegistry::set_script_anim(u16 id, pcstr name, u8 flags)
 void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
 {
     const bool clear = (flags == 0xFFu);
-    // 0xFE/0xFD are prop sentinels; a play_cycle carries no 0x01.
-    if (!clear && (flags == 0xFEu || flags == 0xFDu || !(flags & 0x01u) || !name || !name[0]))
+    // A play_cycle carries no 0x01.
+    if (!clear && (!(flags & 0x01u) || !name || !name[0]))
         return;
 
     const char* anim  = clear ? "" : name;
@@ -493,11 +493,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
                                        deferred->fire_mode,
                                        deferred->gl_mode,
                                        deferred->detector_sec.c_str(),
-                                       deferred->torch_sec.c_str(),
                                        deferred->lights,
                                        deferred->weapon_item_id,
                                        deferred->outfit_item_id,
-                                       deferred->helmet_item_id);
+                                       deferred->helmet_item_id,
+                                       deferred->torch_item_id);
                 else
                     Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
                         entry.client_id);
@@ -525,15 +525,15 @@ void MirrorRegistry::drain_pending_mirror_setups()
 }
 
 void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                                           u8 active_slot, pcstr torch_sec, u8 lights,
+                                           u8 active_slot, u8 lights,
                                            pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                                           u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id)
+                                           u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id,
+                                           u16 torch_item_id)
 {
     DeferredPlayerEquipped d;
     d.visual       = visual ? visual : "";
     d.weapon_sec   = weapon_sec ? weapon_sec : "";
     d.active_slot  = active_slot;
-    d.torch_sec    = torch_sec ? torch_sec : "";
     d.lights       = lights;
     d.detector_sec = detector ? detector : "";
     d.addon_state  = addon_state;
@@ -542,10 +542,11 @@ void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr
     d.weapon_item_id = weapon_item_id;
     d.outfit_item_id = outfit_item_id;
     d.helmet_item_id = helmet_item_id;
+    d.torch_item_id  = torch_item_id;
     m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%s lights=%u",
+    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%u lights=%u",
         sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
-        torch_sec ? torch_sec : "", (unsigned)lights);
+        (unsigned)torch_item_id, (unsigned)lights);
 }
 
 const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)

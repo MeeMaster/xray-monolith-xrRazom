@@ -515,13 +515,14 @@ static void handle_world_create(XrrReader& rd)
             XrrStrView sv = rd.r_str();
             pending_qs[i].assign(sv.ptr, sv.len);
         }
+        const u8 lights = (rd.good() && rd.p < rd.end) ? rd.r_u8() : u8(0);
 
         Msg("[xrRazom] WORLD_CREATE carries inventory: %u items, %u money, armor=%s weapon=%s helmet=%s slot=%u",
             item_count, money, armor_sec.c_str(), weapon_sec.c_str(), helmet_sec.c_str(), equip_slot);
         Msg("[xrRazom] WORLD_CREATE quickslots: [%s] [%s] [%s] [%s]",
             pending_qs[0].c_str(), pending_qs[1].c_str(),
             pending_qs[2].c_str(), pending_qs[3].c_str());
-        mgr->pending_restore().set(std::move(inv), money, equip_slot);
+        mgr->pending_restore().set(std::move(inv), money, equip_slot, lights);
         // A fresh character carries all-empty quickslots, which would wipe the
         // new-game defaults from actor.ltx.
         const bool any_qs = !pending_qs[0].empty() || !pending_qs[1].empty()

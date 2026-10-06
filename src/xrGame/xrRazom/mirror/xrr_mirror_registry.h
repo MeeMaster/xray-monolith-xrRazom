@@ -19,20 +19,14 @@ struct MirrorWeapon {
     u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
 };
 
-struct MirrorTorch {
-    xr_string section;
-    u16       item_id{ u16(-1) };
-    bool      on{ false };
-};
-
 // Last AI_TORCH state applied to a mirror NPC's own torch.
 struct NpcTorchState {
     u16  item_id{ u16(-1) };   // 0xFFFF = none held (cached only for off)
     bool on{ false };
 };
 
-// A state_mgr_animation {a="<section>"} prop: a pure-visual script_attachment,
-// no alife entity. One slot per mirror; a different section replaces it.
+// An avatar's use-animation prop: a pure-visual script_attachment, no alife
+// entity. One slot per avatar; a different section replaces it.
 struct MirrorProp {
     xr_string section;
 };
@@ -49,12 +43,6 @@ struct PendingWeaponChange {
     u16       id{ 0 };
     u8        slot{ 0 };
     xr_string section;
-};
-
-struct PendingTorchSwitch {
-    u16  client_id{ 0 };
-    bool on{ false };
-    u32  deadline_ms{ 0 };
 };
 
 // Wire record of ALIFE_ENTITY_ONLINE / each ALIFE_ONLINE_BULK entry, and the
@@ -128,7 +116,6 @@ struct DeferredPlayerEquipped {
     xr_string visual;
     xr_string weapon_sec;
     u8        active_slot{ 0 };
-    xr_string torch_sec;
     u8        lights{ 0 };
     xr_string detector_sec;
     u8        addon_state{ 0 };
@@ -137,6 +124,7 @@ struct DeferredPlayerEquipped {
     u16       weapon_item_id{ u16(-1) };   // 0xFFFF = unknown
     u16       outfit_item_id{ u16(-1) };   // 0xFFFF = slot empty
     u16       helmet_item_id{ u16(-1) };
+    u16       torch_item_id{ u16(-1) };
 };
 
 struct PendingPeerGrenade {
@@ -186,8 +174,7 @@ public:
     // Drops tracking, destroys nothing; 0xFFFF when no bound entry matched.
     u16 forget_weapon_item(u16 item_id);
 
-    // A-life OFFLINE edge: drops tracking, destroys nothing; an avatar's registry
-    // torch is detached but kept.
+    // A-life OFFLINE edge: drops tracking, destroys nothing.
     void forget_attachments(u16 client_id);
 
     // Walks every registered mirror — call only on a tick that will log.
@@ -210,21 +197,11 @@ public:
     void ensure_detector(u16 client_id, pcstr section, bool lit);
     void release_detector(u16 client_id);
 
-    // Avatar torch: a peer-minted item, avatars only.
-    void ensure_torch(u16 client_id, pcstr section, bool on);
-    void release_torch(u16 client_id);
-    // Tracking only, no destroy: for a torch some other path is releasing.
-    void forget_torch_item(u16 item_id);
-    bool is_torch_item(u16 id) const;
-    // Detach without GE_DESTROY: CAttachmentOwner::net_Destroy R_ASSERTs an empty
-    // attachment list, and the destroy belongs to the level teardown.
-    void detach_torch_attachment(u16 client_id);
-
     // Mirror NPC torch: the host's item in the mirror's inventory. No torch held
     // yet is a no-op; the next entry retries.
     void apply_npc_torch(CAI_Stalker* st, bool on);
 
-    // Mirror prop
+    // Avatar prop
     void ensure_prop(u16 client_id, pcstr section, bool attached);
     void release_prop(u16 client_id);
 
@@ -236,7 +213,6 @@ public:
     // Per-tick drains
     void drain_pending_slot_activations();
     void drain_pending_weapon_changes();
-    void drain_pending_torch_switches();
     void drain_pending_grenades();
     using PlayerDummyCallback = std::function<void(u64 netid, u32 host_id, u16 client_id)>;
     void drain_pending_mirror_spawns(u64 inbound_source_netid, const PlayerDummyCallback& on_player_dummy);
@@ -268,9 +244,10 @@ public:
     void drain_spawned_script_anims();
 
     void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                               u8 active_slot, pcstr torch_sec, u8 lights,
+                               u8 active_slot, u8 lights,
                                pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                               u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id);
+                               u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id,
+                               u16 torch_item_id);
     const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
     // A newer live-applied PLAYER_EQUIPPED must drop the deferral, or the setup
     // drain later in the same tick replays the older snapshot over it.
@@ -306,7 +283,6 @@ private:
 
     std::unordered_map<u16, MirrorWeapon> m_weapons;
     std::unordered_map<u16, xr_string>    m_detector_sections;
-    std::unordered_map<u16, MirrorTorch>  m_torches;
     std::unordered_map<u16, NpcTorchState> m_npc_torches;
     std::unordered_map<u16, MirrorProp>   m_props;
     std::unordered_map<u16, s32>          m_actor_goodwill;
@@ -315,7 +291,6 @@ private:
 
     xr_vector<PendingSlotActivate>  m_pending_slot_activations;
     xr_vector<PendingWeaponChange>  m_pending_weapon_changes;
-    xr_vector<PendingTorchSwitch>   m_pending_torch_switches;
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;

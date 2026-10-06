@@ -6,11 +6,8 @@
 #include "script_attachment_manager.h"
 #include "../Include/xrRender/Kinematics.h"
 
-// Peer-side cosmetic prop for the host's state_mgr_animation a=/d= directive
-// (guitar, bottle, radio) on a mirror's hand bone; one slot per mirror.
-// A pure-visual script_attachment, never a real item: the teardown reject pass
-// never detaches a slotless bone-attached ruck item, which trips
-// CAttachmentOwner::net_Destroy's attached_objects().empty() assert.
+// Cosmetic hand prop for a player avatar's use animation (the guitar): a
+// script_attachment, never a real item; one slot per avatar.
 
 bool g_xrr_trace_prop_sync = false;
 

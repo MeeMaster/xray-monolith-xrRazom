@@ -11,6 +11,7 @@
 #include "WeaponKnife.h"
 #include "WeaponBinoculars.h"
 #include "Missile.h"
+#include "Torch.h"
 #include "HudItem.h"
 #include "actor_anim_defs.h"
 #include "../mirror/xrr_mirror_registry.h"
@@ -421,8 +422,8 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
-                                    pcstr torch_sec, u8 lights, u16 weapon_item_id,
-                                    u16 outfit_item_id, u16 helmet_item_id)
+                                    u8 lights, u16 weapon_item_id,
+                                    u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id)
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
@@ -431,6 +432,8 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
     m_xrr_gear_known     = true;
     m_xrr_want_outfit_id = outfit_item_id;
     m_xrr_want_helmet_id = helmet_item_id;
+    m_xrr_want_torch_id  = torch_item_id;
+    m_xrr_want_torch_lit = (lights & XRR_LIGHT_HEAD_TORCH) != 0;
     reconcile_worn_gear();
 
     if (auto* mgr = XrrNetManager::get())
@@ -442,10 +445,6 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
                                        (lights & XRR_LIGHT_HAND_LIGHT) != 0);
 
     note_detector_section(detector);
-
-    if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_torch(ID(), torch_sec ? torch_sec : "",
-                                    (lights & XRR_LIGHT_HEAD_TORCH) != 0);
 
     // Mid slot-switch this may hit the outgoing weapon; the sender re-ships
     // PLAYER_EQUIPPED on any mode change, so it converges.
@@ -469,10 +468,26 @@ void CXrrPeerAvatar::OnItemTake(CInventoryItem* inventory_item)
 
 void CXrrPeerAvatar::reconcile_worn_gear()
 {
-    if (!m_xrr_gear_known) return;
-    // Outfit first: slotting it rucks a helmet the outfit does not allow.
-    reconcile_worn_slot(OUTFIT_SLOT, m_xrr_want_outfit_id);
-    reconcile_worn_slot(HELMET_SLOT, m_xrr_want_helmet_id);
+    if (m_xrr_gear_known)
+    {
+        // Outfit first: slotting it rucks a helmet the outfit does not allow.
+        reconcile_worn_slot(OUTFIT_SLOT, m_xrr_want_outfit_id);
+        reconcile_worn_slot(HELMET_SLOT, m_xrr_want_helmet_id);
+        // Vanilla attaches a torch entering the slot and puts it out leaving it.
+        reconcile_worn_slot(TORCH_SLOT, m_xrr_want_torch_id);
+    }
+
+    CTorch* torch = smart_cast<CTorch*>(inventory().ItemFromSlot(TORCH_SLOT));
+    if (!torch) return;
+    // A torch spawns, and re-parents, with enabled() false, which skips the detach
+    // in CTorch::net_Destroy. Only an attached one: enable(true) also shows it.
+    if (!torch->enabled() && attached(torch))
+        torch->enable(true);
+    // An occupant still waiting on the wanted torch to arrive stays dark.
+    const bool lit = m_xrr_gear_known && m_xrr_want_torch_lit
+                  && torch->ID() == m_xrr_want_torch_id;
+    if (torch->torch_active() != lit)
+        torch->Switch(lit);
 }
 
 void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)

@@ -297,8 +297,6 @@ void CALifeSimulator__release(CALifeSimulator* self, CSE_Abstract* object, bool)
 	CSE_ALifeObject* alife_object = smart_cast<CSE_ALifeObject*>(object);
 	THROW(alife_object);
 	if (!alife_object) return;
-	// xrRazom: a player avatar's torch is driven by PLAYER_EQUIPPED; a Lua release must not strip it.
-	if (xrr_is_mirror_torch_item(static_cast<u16>(object->ID))) return;
 
 	// xrRazom: emit ITEM_INTENT REMOVE here, BEFORE the offline release or
 	// the GE_DESTROY dispatch.  For online items the dispatch unparents

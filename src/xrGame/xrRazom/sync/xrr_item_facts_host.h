@@ -56,6 +56,11 @@ void xrr_arm_quest_consume_window();
 
 bool xrr_item_rides_world_channel(CSE_Abstract* se);
 
+// One rule for spawn and state, so the two never disagree. A transient item is
+// withheld anywhere (the host's own would churn through every peer's copy of its
+// avatar); a cform-less one only on the ground, where AI vision crashes on it.
+bool xrr_item_withheld_from_peers(pcstr section, u16 parent);
+
 // The caller has already encoded a parent of 0 as XRR_PARENT_HOST_ACTOR.
 void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire);
 

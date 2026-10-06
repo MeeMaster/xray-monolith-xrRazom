@@ -8,6 +8,7 @@
 #include "xrr_trade_sync.h"
 #include "xrr_item_facts.h"
 #include "xrr_item_facts_host.h"
+#include "xrr_possession.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -157,6 +158,14 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
     p.deadline     = Device.dwTimeGlobal + deadline_ms;
     p.snap         = std::move(snap);
     s_pending_props.push_back(std::move(p));
+}
+
+void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
+{
+    // Every entry: the drain applies them in order, so an unmerged later one would win.
+    for (PendingItemProps& p : s_pending_props)
+        if (p.item_id == item_id)
+            xrr_merge_inv_fields(field_mask, diff, p.snap);
 }
 
 void xrr_tick_pending_item_props()

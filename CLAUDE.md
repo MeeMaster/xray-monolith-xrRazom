@@ -134,7 +134,6 @@ Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **onl
 bool xrr_is_host();
 bool xrr_is_mirror_npc(u16 id);
 bool xrr_is_player_dummy(u16 id);
-bool xrr_is_mirror_torch_item(u16 id);
 void xrr_on_object_net_spawn(CGameObject*);
 void xrr_on_entity_die(CGameObject*);
 void xrr_on_mirror_hit(CGameObject* victim, const SHit&);
@@ -156,7 +155,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 
 **Reuse before minting a slot:**
 
-- *Sentinel flags* when the wire shape + logical domain match exactly — e.g. `ALIFE_NPC_SCRIPT_ANIM` uses `flags=0xFF` for "clear all", `0xFE`/`0xFD` for prop attach/detach (name field carries the prop section).
+- *Sentinel flags* when the wire shape + logical domain match exactly — e.g. `ALIFE_NPC_SCRIPT_ANIM` uses `flags=0xFF` for "clear all".
 - *Leading sub-action byte* to group same-domain variants under one message — e.g. `MAP_SPOT_DELTA` (role/faction/sterrain/stash add+remove), `MONSTER_ABILITY_EFFECT` (`effect_type`), `MONSTER_CONTROL_EDGE` (jump/rotation/psy/threaten edges).
 
 **Adding a message — four symmetric changes:**

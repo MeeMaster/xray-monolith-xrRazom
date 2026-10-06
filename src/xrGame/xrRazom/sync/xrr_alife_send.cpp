@@ -198,10 +198,10 @@ void xrr_send_npc_script_anim_clear(u16 npc_id)
     nm->send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
 }
 
-// Fires from state_mgr_animation's {a=...}/{d=...} prop directives.
-void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
+// Every enable_attachable_item caller lands here: state_mgr props, sr_light's head
+// torch, xr_effects detectors.
+void xrr_on_npc_item_attach(u16 owner_id, u16 item_id)
 {
-    if (!section || !section[0]) return;
     XrrNetManager* nm = XrrNetManager::get();
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
     if (xrr_is_mirror_npc(owner_id) || xrr_is_player_dummy(owner_id)) return;
@@ -211,18 +211,15 @@ void xrr_on_npc_prop_attach(u16 owner_id, pcstr section, bool attached)
     if (!obj) return;
     if (!smart_cast<CAI_Stalker*>(obj)) return;
 
-    // ALIFE_NPC_SCRIPT_ANIM sentinels: flags 0xFE = attach prop, 0xFD = detach;
-    // `name` carries the prop section.
-    u8 name_len = static_cast<u8>(std::min(std::strlen(section), size_t(255)));
-    XrrWriter w;
-    w.w_u16(owner_id);
-    w.w_u8(attached ? 0xFEu : 0xFDu);
-    w.w_u8(name_len);
-    w.w_raw(section, name_len);
     if (g_xrr_trace_prop_sync)
-        Msg("[xrRazom][prop] HOST send npc=%u sec=%s %s", owner_id, section,
-            attached ? "ATTACH" : "DETACH");
-    nm->send_rpc_all(XrrMsgType::ALIFE_NPC_SCRIPT_ANIM, w.buf);
+    {
+        CAttachmentOwner* owner = smart_cast<CAttachmentOwner*>(obj);
+        CInventoryItem*   itm   = smart_cast<CInventoryItem*>(Level().Objects.net_Find(item_id));
+        Msg("[xrRazom][prop] HOST state npc=%u item=%u sec=%s %s", owner_id, item_id,
+            itm ? itm->object().cNameSect().c_str() : "<none>",
+            (owner && itm && owner->attached(itm)) ? "ATTACHED" : "DETACHED");
+    }
+    xrr_broadcast_item_state(item_id, INV_F_ATTACHED);
 }
 
 void xrr_on_object_net_spawn(CGameObject* obj)

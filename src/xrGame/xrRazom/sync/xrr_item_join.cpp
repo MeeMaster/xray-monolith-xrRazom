@@ -5,7 +5,6 @@
 #include "xrr_item_facts_peer.h"
 #include "xrr_container_sync.h"
 #include "xrr_join_chunk.h"
-#include "xrr_possession.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -37,9 +36,8 @@ void xrr_send_join_world_items(HSteamNetConnection conn, u64 netid)
         if (!obj || !obj->m_bOnline) continue;
         if (!xrr_item_rides_world_channel(obj)) continue;
 
-        // A use-animation prop on the ground is an old-save leftover; items_anm_dummy
-        // has no cform and would crash the peer.
-        if (xrr_section_is_anim_prop(obj->s_name.c_str())) continue;
+        // A grounded cform-less item would crash the peer; a transient one is a leftover.
+        if (xrr_item_withheld_from_peers(obj->s_name.c_str(), u16(-1))) continue;
 
         c.next_entry();
         const XrrItemSnapshot snap = xrr_item_snapshot_of_se(obj);
@@ -81,8 +79,7 @@ static u32 send_player_item_facts(HSteamNetConnection conn, const CALifeSimulato
     {
         CSE_Abstract* cse = alife->objects().object(child_id, true);
         if (!cse || !smart_cast<CSE_ALifeItem*>(cse)) continue;
-        // The mirror torch registry seats the peer's own local torch.
-        if (xr_strcmp(cse->s_name.c_str(), "device_torch") == 0) continue;
+        if (xrr_item_withheld_from_peers(cse->s_name.c_str(), player_id)) continue;
 
         XrrWriter w;
         xrr_write_item_spawn(w, cse, parent_wire);

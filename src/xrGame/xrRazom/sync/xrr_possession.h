@@ -127,9 +127,20 @@ void xrr_forget_avatar_item_by_avatar(u16 avatar_id, u16 item_id);
 // Mirrors Lua IsItem("multiuse", sec): sections vanilla counts in uses.
 bool xrr_section_is_multiuse(pcstr section);
 
-// A mod's use-animation prop (FDDA's items_anm_dummy): a copy outliving its
-// animation has no cform, and the first AI to see it crashes in Feel::Vision::o_new.
-bool xrr_section_is_anim_prop(pcstr section);
+// No cform line means no collision model: the first AI to see one grounded
+// null-derefs it in Feel::Vision::o_new. An unknown section reads true.
+bool xrr_section_has_cform(pcstr section);
+
+// Vanilla's release_on_first_update: consumed by the script that made it, so a
+// copy outliving that script is a phantom.
+bool xrr_section_is_transient(pcstr section);
+
+// The one key every peer -> host seam and PeerDb refuse on, so a take and its
+// drop always agree.
+bool xrr_section_is_untracked(pcstr section);
+
+// Vanilla's anim_item (NPC-only, never on corpses); cached for per-tick callers.
+bool xrr_section_is_anim_item(pcstr section);
 
 // Machine-local everywhere: vanilla persists the player's bolt via m_data, so a
 // peer's bolt id names an unrelated entity on the host.
