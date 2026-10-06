@@ -228,7 +228,9 @@ misplaced light at worst.
    the state. This fixes D3 with no separate prop cache. Not persisted, as in
    vanilla (`CAttachableItem::reload` calls `enable(false)`).
 3. **Scope:** `attached` is applied only on a peer, to an item whose parent passes
-   `xrr_is_mirror_npc`, and is kept out of `xrr_inv_fields_diff`. The snapshot and
+   `xrr_is_mirror_npc` but not `xrr_is_player_dummy` (an avatar is a mirror too;
+   its attachments follow its slots, step C), and is kept out of
+   `xrr_inv_fields_diff`. The snapshot and
    codec are shared with peer → host messages (ITEM_INTENT, container intent,
    trade); without this every torch toggle on a peer's own actor would become a
    MUTATE that fights PLAYER_EQUIPPED on the avatar.
@@ -253,7 +255,7 @@ misplaced light at worst.
    the host. The `xrr_hand_offset_*` tuning in `mod_system_xrr_attachments.ltx` is
    avatar-only and unaffected.
 
-Wire → **proto bump** (116 today, `xrr_net_handshake.cpp:17`). What changes:
+Wire → **proto bump** (read the current value at `xrr_net_handshake.cpp`). What changes:
 
 - the shared `InvFieldMask` codec (`xrr_write_inv_fields` / `xrr_read_inv_fields`),
   so ITEM_INTENT MUTATE and CONTAINER_MUTATE as well as ITEM_STATE;

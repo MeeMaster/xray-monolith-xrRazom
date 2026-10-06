@@ -19,4 +19,4 @@ hides the defect it was written for.
 
 | script | repairs |
 | --- | --- |
-| `xrr_fix_anim_props.script` | Releases world-parented use-animation props (`anim_item` sections, e.g. FDDA's `items_anm_dummy`). Those sections have no `cform`, so an AI that sees one crashes the process in `Feel::Vision::o_new`. Needed only for saves written before the possession/sidecar rule that stopped persisting them. |
+| `xrr_fix_anim_props.script` | Releases world-parented items whose section has no `cform` (FDDA's `items_anm_dummy`) or is `release_on_first_update`. An AI that sees a cform-less one crashes the process in `Feel::Vision::o_new`. Needed only for saves written before the possession/sidecar rule that stopped persisting them. |

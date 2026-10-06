@@ -5,12 +5,12 @@
 -- <install>\gamedata\scripts\ by hand, load the save once, then delete it again
 -- (a `build.ps1 -SkipBuild` prunes it for you).
 --
--- What it repairs: a section with anim_item (FDDA's items_anm_dummy and its kin)
--- exists only for the length of the animation that spawned it. One that ends up
--- world-parented is a leftover no script will ever consume, and those sections
--- carry no cform — the first AI that sees one dereferences a null CFORM() inside
--- Feel::Vision::o_new and the process dies. xrRazom no longer persists these
--- props, but a save written before that fix can still hold one in the world.
+-- What it repairs: a world-parented item whose section has no cform (FDDA's
+-- items_anm_dummy) or is release_on_first_update. The first AI that sees a
+-- cform-less one dereferences a null CFORM() inside Feel::Vision::o_new and the
+-- process dies. xrRazom no longer persists these, but a save written before that
+-- fix can still hold one in the world. Grounded anim_item loot (guitar_a,
+-- hand_radio) has a cform and is left alone.
 --
 -- Run it on the HOST (or in single-player). On a peer the world belongs to the
 -- host, so the sweep refuses.
@@ -29,7 +29,8 @@ local function sweep()
 		local se = sim:object(id)
 		if se and se.parent_id == 65535 then
 			local sec = se:section_name()
-			if ini_sys:r_bool_ex(sec, "anim_item") then
+			if ini_sys:section_exist(sec)
+				and (not ini_sys:line_exist(sec, "cform") or ini_sys:r_bool_ex(sec, "release_on_first_update")) then
 				local p = se.position
 				printf("[xrr_fix] releasing world-parented anim prop %s [%s] at %s,%s,%s on %s",
 					sec, id, p.x, p.y, p.z, alife():level_name(game_graph():vertex(se.m_game_vertex_id):level_id()))

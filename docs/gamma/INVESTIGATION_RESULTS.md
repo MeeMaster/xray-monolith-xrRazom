@@ -191,7 +191,7 @@ Authoritative cut: `CGameObject::shedule_Update` (`GameObject.cpp:1101`) skips `
 | 135- Undercover Communications - Banjaji | Disguise | REVIEW | full `gameplay_disguise.script` (our `hud_update` target exists) | Full override of a module we patch; wins same-file conflict vs 123 |
 | 134- Weapons Drop on bodies - Jabbers | Loot/death | REVIEW | `keep_guns_on_bodies.script` → patches `death_manager.keep_item` | Same loot pipeline as our patch; verify chain and host-only execution |
 | 128- Guide Tasks Fix - RavenAscendant | Quests | REVIEW | full `tasks_guide.script` (save_state, squad death) | Confirm guide tasks flow through the functors we patch and quest_serialize covers its state |
-| 126- Companions no headlamps in Stealth - Tweaki_Breeki | NPC scheme | REVIEW | full `sr_light.script` (toggles NPC `device_torch`) | Torch state is a synced xrRazom domain (`xrr_is_mirror_torch_item`) — does peer-side scheme fight mirror torch sync? |
+| 126- Companions no headlamps in Stealth - Tweaki_Breeki | NPC scheme | REVIEW | full `sr_light.script` (toggles NPC `device_torch`) | Torch state is a synced xrRazom domain (ITEM_STATE attach + NPC state bulk light) — does peer-side scheme fight mirror torch sync? |
 | 124- Nitpickers Modpack - Ishmaeel | QoL bundle | REVIEW | `ish_item_stats.script` → `utils_ui.prepare_stats_table`; `monke_patch_ui.script`, `ish_xr_effects_neu.script`, `ish_fast_transfer.script` | Tier 2 module patched (different fn — chain check) plus many small UI patches |
 | 123- Modular Tweaks - Vintar0 | Tweaks bundle | REVIEW | full `gameplay_disguise.script` (shadowed by 135), `xr_meet.script`, `xr_wounded.script` | `xr_meet` full override vs xrr_patch_meet targets — verify names survive |
 | 119- HD Glowsticks - r3zy | Item + trader inject | REVIEW | `trader_autoinject.script` → `trade_manager.update` (winning copy; also shipped by 86/87) | Direct collision with xrr_patch_client's wrap — chain-order test |
@@ -316,7 +316,7 @@ Authoritative cut: `CGameObject::shedule_Update` (`GameObject.cpp:1101`) skips `
 | 344- Lesser Camera Sway When Hit | Animations | VERIFY | — | Actor-local camera anims |
 | 337- QoL Bundle - Utjan | UI/QoL | VERIFY | wraps `itms_manager.actor_on_item_before_use`, `utils_ui.UICellItem` layers | Different functions than ours — chain-safe; confirm load-order chaining |
 | 336- Item UI Improvements - Utjan | UI | VERIFY | `rax_icon_layers.script` etc. | Visual icon-layer wraps, not our patched method |
-| 328- Higher Rank NPCs Headlight Disabled - KraizerX | AI/QoL | VERIFY | `tmp9.script` patches `sr_light.check_light`, toggles NPC torches | Peer-side torch toggling may fight `xrr_is_mirror_torch_item` sync — confirm torch authority |
+| 328- Higher Rank NPCs Headlight Disabled - KraizerX | AI/QoL | VERIFY | `tmp9.script` patches `sr_light.check_light`, toggles NPC torches | Peer-side torch toggling may fight the mirror torch sync (ITEM_STATE attach + NPC state bulk light) — confirm torch authority |
 | 322- Tactical Torch Reanimation - Skywhyz | Animations | VERIFY | — | Confirm mirror torch item renders fine with new torch assets |
 | 321- 9a91 Reanimation - SeDzhiMol | Animations | VERIFY | — | Shared anim framework, actor-local |
 | 320- PP2000 Remodel & Reanimation | Animations | VERIFY | — | Same |
