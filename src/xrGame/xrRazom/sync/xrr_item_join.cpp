@@ -79,8 +79,6 @@ static u32 send_player_item_facts(HSteamNetConnection conn, const CALifeSimulato
     {
         CSE_Abstract* cse = alife->objects().object(child_id, true);
         if (!cse || !smart_cast<CSE_ALifeItem*>(cse)) continue;
-        // The mirror torch registry seats the peer's own local torch.
-        if (xr_strcmp(cse->s_name.c_str(), "device_torch") == 0) continue;
         if (xrr_item_withheld_from_peers(cse->s_name.c_str(), player_id)) continue;
 
         XrrWriter w;

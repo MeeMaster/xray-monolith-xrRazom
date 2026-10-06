@@ -1388,9 +1388,6 @@ void CScriptGameObject::enable_attachable_item(bool value)
 		                                make_string("CAttachableItem [%s]: cannot access class member enable_attachable_item!", object().cNameSect().c_str()).c_str());
 		return;
 	}
-	// xrRazom: a player avatar's torch is driven by PLAYER_EQUIPPED; a script detach
-	// would pop it off the bone while the release itself is refused downstream.
-	if (!value && xrr_is_mirror_torch_item(static_cast<u16>(object().ID()))) return;
 	attachable_item->enable(value);
 
 	// xrRazom: peers' mirrors take the attach state from the host.

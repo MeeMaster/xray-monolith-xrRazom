@@ -58,7 +58,7 @@ struct XrrPlayerSyncState
     s8        last_fire_mode_index { -1 };  // -1 = uninitialized
 
     u8        last_lights { 0 };
-    xr_string last_torch_sec;
+    u16       last_torch_id { u16(-1) };
 
     xr_string last_quick_slots[4];
     bool      quick_slots_baseline_valid { false };

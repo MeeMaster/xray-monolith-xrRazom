@@ -31,8 +31,8 @@ public:
     // The weapon id disambiguates two same-section items in the avatar's real inventory.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                         u8 fire_mode, u8 gl_mode, pcstr detector,
-                        pcstr torch_sec, u8 lights, u16 weapon_item_id,
-                        u16 outfit_item_id, u16 helmet_item_id);
+                        u8 lights, u16 weapon_item_id,
+                        u16 outfit_item_id, u16 helmet_item_id, u16 torch_item_id);
 
     // An item arriving can complete a pending reconcile_worn_gear.
     void OnItemTake(CInventoryItem* inventory_item) override;
@@ -151,6 +151,9 @@ private:
     bool m_xrr_gear_known{ false };
     u16  m_xrr_want_outfit_id{ u16(-1) };
     u16  m_xrr_want_helmet_id{ u16(-1) };
+    u16  m_xrr_want_torch_id{ u16(-1) };
+    // Kept apart from the seat so a torch arriving after its PLAYER_EQUIPPED lights.
+    bool m_xrr_want_torch_lit{ false };
 
     // 0 = none, 1 = holstering (slings at the deadline), 2 = drawing.
     u8  m_strap_anim_kind{ 0 };

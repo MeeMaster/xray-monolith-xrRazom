@@ -608,9 +608,6 @@ static void reset_creation_diag(const char* reason)
 
 static bool apply_pending_creation(PendingCreation& c, bool last)
 {
-    // An avatar's registry torch is cosmetic: every peer seats its own.
-    if (xrr_is_mirror_torch_item(c.id)) return true;
-
     // Not the registry: an item created client-side into a container (unload
     // spill, detached addon) has a server entity but no registry row.
     CSE_Abstract* se = xrr_server_entity(c.id);

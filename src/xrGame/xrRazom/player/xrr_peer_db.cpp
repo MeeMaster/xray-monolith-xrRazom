@@ -124,7 +124,7 @@ static void patch_worn_slot(std::unordered_map<u32, PeerInventoryItem>& inv,
 
 void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
-                                        pcstr detector, pcstr torch, pcstr weapon,
+                                        pcstr detector, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
                                         u32 money, u16 outfit_item_id, u16 helmet_item_id)
 {
@@ -138,10 +138,9 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     if (helmet && helmet[0]) pd->helmet_section = helmet;
     patch_worn_slot(pd->inventory, outfit_item_id, 7  /*OUTFIT_SLOT*/);
     patch_worn_slot(pd->inventory, helmet_item_id, 12 /*HELMET_SLOT*/);
-    // detector/torch are pose state (whatever is in hand), not placement: never
-    // patch the inventory from them.
+    // The detector is pose state (whatever is in hand), not placement: never
+    // patch the inventory from it.
     if (detector && detector[0]) pd->detector_section = detector;
-    if (torch && torch[0])       pd->torch_section    = torch;
     if (weapon && weapon[0])  pd->weapon_section  = weapon;
 
     pd->active_slot = slot;
@@ -233,8 +232,9 @@ void XrrPeerDb::clear()
 
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v9 are appended to the per-peer record, so an older record reads
-// as a prefix. Exception: v14 replaced v12's single mdata blob with a per-key map.
-static const u32 XRR_PEERS_VERSION        = 15;
+// as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
+// map; v16 dropped the torch section.
+static const u32 XRR_PEERS_VERSION        = 16;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -290,7 +290,6 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_stringZ(pd.armor_section.c_str());
         w->w_stringZ(pd.helmet_section.c_str());
         w->w_stringZ(pd.detector_section.c_str());
-        w->w_stringZ(pd.torch_section.c_str());
         w->w_stringZ(pd.weapon_section.c_str());
         w->w_u8(pd.active_slot);
         w->w_u8(pd.addon_state);
@@ -495,7 +494,8 @@ void XrrPeerDb::load(pcstr save_name)
         r->r_stringZ(pd.armor_section);
         r->r_stringZ(pd.helmet_section);
         r->r_stringZ(pd.detector_section);
-        r->r_stringZ(pd.torch_section);
+        if (version < 16)
+            r->skip_stringZ();
         r->r_stringZ(pd.weapon_section);
         pd.active_slot = r->r_u8();
         pd.addon_state = r->r_u8();

@@ -742,7 +742,6 @@ void XrrNetManager::drain_mirror_queues()
     // Before slot activations: a weapon change resolved here queues one.
     m_mirrors.drain_pending_weapon_changes();
     m_mirrors.drain_pending_slot_activations();
-    m_mirrors.drain_pending_torch_switches();
     m_mirrors.drain_pending_grenades();
     m_npc_inv_queue.drain(m_mirrors);
     xrr_probe_zone_end(XPZ_DRAINS);

@@ -394,13 +394,6 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         return XrrMoveResult::NoOp;
     }
 
-    if (mgr->mirrors().is_torch_item(local_id))
-    {
-        Msg("![xrRazom][possess] move: local %u is a registry-owned mirror torch — refused",
-            local_id);
-        return XrrMoveResult::Refused;
-    }
-
     // Online-ness from m_bOnline, never from whether a CObject exists. Every item
     // is a dynamic object and an inventory item, so these casts cannot fail.
     CSE_ALifeDynamicObject* dyn   = smart_cast<CSE_ALifeDynamicObject*>(se_abs);
@@ -637,22 +630,17 @@ namespace
         return pos;
     }
 
-    u16 spike_pick_item(XrrNetManager* mgr, CObject* mirror)
+    u16 spike_pick_item(CObject* mirror)
     {
         CInventoryOwner* io = smart_cast<CInventoryOwner*>(mirror);
         if (!io) return u16(-1);
 
         if (CInventoryItem* active = io->inventory().ActiveItem())
-        {
-            const u16 id = static_cast<u16>(active->object().ID());
-            if (!mgr->mirrors().is_torch_item(id)) return id;
-        }
+            return static_cast<u16>(active->object().ID());
         for (CInventoryItem* it : io->inventory().m_all)
         {
-            if (!it) continue;
-            const u16 id = static_cast<u16>(it->object().ID());
-            if (mgr->mirrors().is_torch_item(id)) continue;
-            return id;
+            if (it)
+                return static_cast<u16>(it->object().ID());
         }
         return u16(-1);
     }
@@ -719,7 +707,7 @@ void xrr_spike_move(const char* args)
         if (!m || m->getDestroy()) continue;
         const float d2 = m->Position().distance_to_sqr(actor->Position());
         if (d2 > best_d2) continue;
-        const u16 item = spike_pick_item(mgr, m);
+        const u16 item = spike_pick_item(m);
         if (item == u16(-1)) continue;
         best_d2     = d2;
         best_mirror = cid;

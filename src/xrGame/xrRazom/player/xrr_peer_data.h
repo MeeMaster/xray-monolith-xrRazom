@@ -79,7 +79,6 @@ struct PeerPlayerData
     xr_string  armor_section;
     xr_string  helmet_section;
     xr_string  detector_section;
-    xr_string  torch_section;
     xr_string  weapon_section;
     u8         active_slot{ 0 };
     u8         addon_state{ 0 };

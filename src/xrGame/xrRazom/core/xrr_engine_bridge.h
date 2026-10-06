@@ -92,9 +92,6 @@ bool xrr_arena_walkin_active();
 // Read on the host only: the host's value alone decides whether PvP damage lands.
 bool xrr_friendly_fire();
 
-// A torch xrRazom attached to a player proxy; Lua strip/release paths must spare it.
-bool xrr_is_mirror_torch_item(u16 id);
-
 // grenade_id is the host's m_fake_missile id (the flying CGrenade), which peers adopt.
 void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section);
 

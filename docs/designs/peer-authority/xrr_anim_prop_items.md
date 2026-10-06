@@ -1,6 +1,8 @@
 # Animation props are ordinary items
 
-Status: **in-progress.** Step A implemented and tested in-game (GAMMA); step B implemented and tested in-game (GAMMA); step C open.
+Status: **implemented.** Steps A, B and C tested in-game (GAMMA). Open: the
+known gaps at the end of step B, and a peer's head-torch light coming back off
+after a host save load (the host's stays on).
 
 Scope: the items vanilla `state_mgr_animation` puts in a stalker's hand (guitar,
 harmonica, cigarette, bread, vodka, radio, …), the other host callers of the same
@@ -259,6 +261,14 @@ Known gap, not fixed here: `respawn_cse_items` reconciles an offline mirror on
 its CSE, which has no attached state, so a mirror reconciled offline and then
 onlined shows no prop until the next edge. No separate cache for it.
 
+Known gap, not fixed here: a joining peer parks an NPC's inventory set until the
+mirror exists and applies it seconds later, after item facts it predates. A prop
+the host already detached and released comes back attached and stays (seen in-game:
+a bread); an item created after the capture is released as surplus. Folding facts
+into the parked set was tried and rejected as a consistency layer on a stale copy;
+the fix is ordering — the mirror spawns with its inventory, an extension of
+`designs/ids/xrr_mirror_spawn_cse_blob.md`.
+
 Checks before writing:
 
 - **Teardown.** With a prop attached, every mirror teardown path must reach
@@ -308,10 +318,16 @@ machines which item sits in the avatar's `TORCH_SLOT`.
 4. Teardown needs nothing new: `CTorch::net_Destroy` already detaches before the
    parent is destroyed.
 
-Wire → **proto bump**, or folded into step B's if they ship together.
+Wire → **proto bump**. PeerDb's sidecar format bumps too (the dropped
+`torch_section`; older files skip it on read).
 
-Open check before writing: whether torch sections differ in world visual or light
-(the constant section shows every player the same torch today).
+Checked in-game: every torch section shares one world model, so the real item
+looks as the constant section did.
+
+Not in scope: the avatar's detector-slot devices (detector, hand flashlight,
+glowstick) are still a cosmetic `script_attachment` beside the real item. Whether
+vanilla renders a `CCustomDevice` / `CFlashlight` world model in a third-person
+owner's hand is unchecked.
 
 ## 4. Test gates
 
@@ -336,4 +352,5 @@ Host + 1 peer.
   → no `net_Destroy` assert.
 - Step C: peer and host each toggle their head torch at night → one torch on each
   avatar copy, on every machine, lit and out with the toggle; it survives a save
-  load and a rejoin, with no second torch in the inventory.
+  load and a rejoin, with no second torch in the inventory, still in the torch
+  slot. With a lit torch on an avatar: change level, quit → no `net_Destroy` assert.

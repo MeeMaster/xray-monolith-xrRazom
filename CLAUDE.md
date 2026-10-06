@@ -134,7 +134,6 @@ Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **onl
 bool xrr_is_host();
 bool xrr_is_mirror_npc(u16 id);
 bool xrr_is_player_dummy(u16 id);
-bool xrr_is_mirror_torch_item(u16 id);
 void xrr_on_object_net_spawn(CGameObject*);
 void xrr_on_entity_die(CGameObject*);
 void xrr_on_mirror_hit(CGameObject* victim, const SHit&);
