@@ -139,6 +139,9 @@ bool xrr_section_is_transient(pcstr section);
 // drop always agree.
 bool xrr_section_is_untracked(pcstr section);
 
+// Vanilla's anim_item (NPC-only, never on corpses); cached for per-tick callers.
+bool xrr_section_is_anim_item(pcstr section);
+
 // Machine-local everywhere: vanilla persists the player's bolt via m_data, so a
 // peer's bolt id names an unrelated entity on the host.
 bool xrr_section_is_bolt(pcstr section);

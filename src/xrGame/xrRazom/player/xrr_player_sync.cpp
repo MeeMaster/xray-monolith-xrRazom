@@ -13,6 +13,7 @@
 #include "../core/xrr_perf_stats.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_possession.h"
 #include "../sync/xrr_wounded.h"
 #include "Actor.h"
 #include "actor_defs.h"
@@ -116,8 +117,7 @@ static bool avatar_can_hold(PIItem item)
     if (!item || smart_cast<CPda*>(item)) return false;
     if (smart_cast<CMissile*>(item)) return true;
     if (!smart_cast<CWeapon*>(item)) return false;
-    pcstr sec = item->object().cNameSect().c_str();
-    return !READ_IF_EXISTS(pSettings, r_bool, sec, "anim_item", false);
+    return !xrr_section_is_anim_item(item->object().cNameSect().c_str());
 }
 
 u8 xrr_avatar_hand_slot(CActor* actor)

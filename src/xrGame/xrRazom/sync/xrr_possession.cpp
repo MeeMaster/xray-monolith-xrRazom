@@ -1435,6 +1435,7 @@ struct SectionTraits
 {
     bool has_cform = true;
     bool transient = false;
+    bool anim_item = false;
 };
 
 static SectionTraits section_traits_uncached(pcstr section)
@@ -1446,6 +1447,8 @@ static SectionTraits section_traits_uncached(pcstr section)
     // r_bool, not line_exist: device_pda_1/2/3 carry an explicit false.
     t.transient = pSettings->line_exist(section, "release_on_first_update")
         && pSettings->r_bool(section, "release_on_first_update");
+    t.anim_item = pSettings->line_exist(section, "anim_item")
+        && pSettings->r_bool(section, "anim_item");
     return t;
 }
 
@@ -1481,6 +1484,11 @@ bool xrr_section_is_untracked(pcstr section)
 {
     const SectionTraits t = section_traits(section);
     return t.transient || !t.has_cform;
+}
+
+bool xrr_section_is_anim_item(pcstr section)
+{
+    return section_traits(section).anim_item;
 }
 
 bool xrr_section_is_bolt(pcstr section)
