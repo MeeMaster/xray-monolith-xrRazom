@@ -136,6 +136,7 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
 
         for (int i = 0; i < 4; ++i)
             w.w_str(pd->quick_slots[i].c_str());
+        w.w_u8(pd->lights);
     }
 
     mgr->send_rpc_to(peer_netid, XrrMsgType::WORLD_CREATE, w.buf);

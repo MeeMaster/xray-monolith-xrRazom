@@ -84,6 +84,9 @@ struct PeerPlayerData
     u8         addon_state{ 0 };
     s8         fire_mode{ 0 };
     u8         gl_mode{ 0 };
+    // PLAYER_EQUIPPED lights bits. A torch's light lives in its CSE update state,
+    // which a restored item record does not carry.
+    u8         lights{ 0 };
 
     // Position (from PLAYER_STATE)
     xr_string  last_level;

@@ -126,7 +126,8 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
                                         pcstr detector, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
-                                        u32 money, u16 outfit_item_id, u16 helmet_item_id)
+                                        u32 money, u16 outfit_item_id, u16 helmet_item_id,
+                                        u8 lights)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
@@ -148,6 +149,7 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
     pd->fire_mode   = fire_mode;
     pd->gl_mode     = gl_mode;
     pd->money       = money;
+    pd->lights      = lights;
     Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s(%u) helmet=%s(%u) weapon=%s slot=%u money=%u",
         nickname, armor ? armor : "", outfit_item_id, helmet ? helmet : "", helmet_item_id,
         weapon ? weapon : "", slot, money);
@@ -234,7 +236,7 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v9 are appended to the per-peer record, so an older record reads
 // as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
 // map; v16 dropped the torch section.
-static const u32 XRR_PEERS_VERSION        = 16;
+static const u32 XRR_PEERS_VERSION        = 17;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -389,6 +391,7 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_u64(pd.mdata_at);
 
         w->w_u64(pd.last_seen);  // v13
+        w->w_u8(pd.lights);  // v17
     }
 
     FS.w_close(w);
@@ -691,6 +694,8 @@ void XrrPeerDb::load(pcstr save_name)
         // An older record keeps last_seen 0, which sorts it oldest.
         if (version >= 13)
             pd.last_seen = r->r_u64();
+        if (version >= 17)
+            pd.lights = r->r_u8();
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);

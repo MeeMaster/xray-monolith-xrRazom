@@ -29,7 +29,8 @@ public:
                                  pcstr visual, pcstr armor, pcstr helmet,
                                  pcstr detector, pcstr weapon,
                                  u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
-                                 u32 money, u16 outfit_item_id, u16 helmet_item_id);
+                                 u32 money, u16 outfit_item_id, u16 helmet_item_id,
+                                 u8 lights);
 
     void capture_quickslots(pcstr nickname, const xr_string slots[4]);
 

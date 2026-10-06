@@ -1,8 +1,14 @@
 # Animation props are ordinary items
 
 Status: **implemented.** Steps A, B and C tested in-game (GAMMA). Open: the
-known gaps at the end of step B, and a peer's head-torch light coming back off
-after a host save load (the host's stays on).
+known gaps at the end of step B. A peer's head-torch light now survives a host
+save load: PeerDb keeps PLAYER_EQUIPPED's lights byte, and once the restore has
+slotted the torch the peer calls `item_device.toggle_torch()`, as the torch key
+does. `item_device` owns the light (its binder switches off any torch that is not
+`torch_active`) and reads the slot only at the first update, before the restore
+fills it. Night vision is not restored: under GAMMA it is
+Beef's NVG `item_device.nv_state`, which no save keeps, so the host loses it too.
+Tested in-game on vanilla Anomaly and GAMMA.
 
 Scope: the items vanilla `state_mgr_animation` puts in a stalker's hand (guitar,
 harmonica, cigarette, bread, vodka, radio, …), the other host callers of the same

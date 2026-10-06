@@ -10,7 +10,7 @@ Usage:
     python xrr_peers_dump.py save.xrr_peers -o out.json
     python xrr_peers_dump.py save.xrr_peers --raw-blobs          # keep pstor/mdata as hex
 
-Supports sidecar versions 9..16 (the same range the game loads).
+Supports sidecar versions 9..17 (the same range the game loads).
 Format source: src/xrGame/xrRazom/player/xrr_peer_db.cpp, XrrPeerDb::save/load.
 """
 import argparse
@@ -19,7 +19,7 @@ import struct
 import sys
 
 MAGIC = 0x52525058
-VERSION_MIN, VERSION_MAX = 9, 16
+VERSION_MIN, VERSION_MAX = 9, 17
 
 ITEM_PLACE = {0: "undefined", 1: "slot", 2: "belt", 3: "ruck"}
 
@@ -198,6 +198,8 @@ def read_peer(r, version, raw):
             p["mdata_blob_hex"] = r.raw(r.u32()).hex()
     if version >= 13:
         p["last_seen"] = r.u64()  # host game time in ms, 0 = unknown
+    if version >= 17:
+        p["lights"] = r.u8()  # bit 0 head torch, bit 1 hand light
     return p
 
 
