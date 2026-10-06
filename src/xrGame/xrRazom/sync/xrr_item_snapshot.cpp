@@ -37,7 +37,10 @@ static void apply_mirror_item_attached(CInventoryItem* itm, bool attached)
 
     CObject* parent = itm->object().H_Parent();
     CAttachmentOwner* owner = parent ? smart_cast<CAttachmentOwner*>(parent) : nullptr;
-    if (!owner || !xrr_is_mirror_npc(static_cast<u16>(parent->ID()))) return;
+    if (!owner) return;
+    // An avatar is a mirror too, but its attachments follow its slots (reconcile_worn_gear).
+    const u16 parent_id = static_cast<u16>(parent->ID());
+    if (!xrr_is_mirror_npc(parent_id) || xrr_is_player_dummy(parent_id)) return;
     if (owner->attached(itm) == attached) return;
 
     if (attached && itm->enabled())
