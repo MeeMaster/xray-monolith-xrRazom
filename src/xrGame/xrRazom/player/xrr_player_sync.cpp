@@ -13,7 +13,6 @@
 #include "../core/xrr_perf_stats.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
-#include "../sync/xrr_possession.h"
 #include "../sync/xrr_wounded.h"
 #include "Actor.h"
 #include "actor_defs.h"
@@ -109,14 +108,16 @@ static void remember_inhand_slot(u8 slot)
     s_player_sync.last_inhand_slot = slot;
 }
 
-// A PDA's pose rides the detector channel, and an anim-prop section (Wearable
-// Devices' empty hands) never reaches the avatar's inventory: Activate on a slot
-// the avatar holds nothing in is a no-op that strands the previous weapon.
+// A PDA's pose rides the detector channel. Wearable Devices' empty hands (an
+// anim_item WP_BINOC) reach the avatar's inventory, so only anim_item keeps them
+// undrawn; the bolt is anim_item too, which is why missiles skip the check.
 static bool avatar_can_hold(PIItem item)
 {
-    return item && !smart_cast<CPda*>(item)
-        && (smart_cast<CWeapon*>(item) || smart_cast<CMissile*>(item))
-        && !xrr_section_is_anim_prop(item->object().cNameSect().c_str());
+    if (!item || smart_cast<CPda*>(item)) return false;
+    if (smart_cast<CMissile*>(item)) return true;
+    if (!smart_cast<CWeapon*>(item)) return false;
+    pcstr sec = item->object().cNameSect().c_str();
+    return !READ_IF_EXISTS(pSettings, r_bool, sec, "anim_item", false);
 }
 
 u8 xrr_avatar_hand_slot(CActor* actor)

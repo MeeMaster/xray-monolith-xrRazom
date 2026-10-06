@@ -33,6 +33,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
 | [designs/features/xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
+| [designs/peer-authority/xrr_anim_prop_items.md](designs/peer-authority/xrr_anim_prop_items.md) | in-progress | Animation props as ordinary items: replace the anim_item guard with cform + transient rules, attach state as an item field, avatar torch as its real item |
 | [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
@@ -99,6 +100,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
+| [xrr_anim_prop_items.md](designs/peer-authority/xrr_anim_prop_items.md) | in-progress | Animation props as ordinary items: replace the anim_item guard with cform + transient rules, attach state as an item field, avatar torch as its real item |
 | [xrr_container_item_mutate_forward.md](designs/peer-authority/xrr_container_item_mutate_forward.md) | implemented † | Peer writes to container-held items reach the host; workshop gate window re-anchored |
 | [xrr_corpse_open_signal.md](designs/peer-authority/xrr_corpse_open_signal.md) ⚠ | implemented | Return corpse loot generation to first-open so mod hooks (Haruka scavenging) fire |
 | [xrr_item_mdata.md](designs/peer-authority/xrr_item_mdata.md) | implemented † | Per-item mod state rides declared top-level m_data keys on the se_object carrier |

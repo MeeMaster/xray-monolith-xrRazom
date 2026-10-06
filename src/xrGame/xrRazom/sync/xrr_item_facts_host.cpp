@@ -208,12 +208,10 @@ void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire)
     pl.write(w);
 }
 
-// An NPC's head torch carries vanilla's anim_item, yet it lasts the night and the
-// mirror lights this very item.
-static bool is_npc_head_torch(CSE_Abstract* se, u16 parent)
+bool xrr_item_withheld_from_peers(pcstr section, u16 parent)
 {
-    return 0 == xr_strcmp(se->s_name.c_str(), "device_torch")
-        && xrr_classify_holder(parent).cls == XrrHolderClass::LiveNpc;
+    return xrr_section_is_transient(section)
+        || (parent == u16(-1) && !xrr_section_has_cform(section));
 }
 
 // parent 0xFFFF = free-standing in the world.
@@ -222,9 +220,8 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
     XrrNetManager* mgr = host_session();
     if (!mgr) return;
 
-    // Use-animation props live under a second. The REMOVE arm stays unguarded: a
-    // peer already carrying one must still be told to drop it.
-    if (xrr_section_is_anim_prop(se->s_name.c_str()) && !is_npc_head_torch(se, parent)) return;
+    // The REMOVE arm stays unguarded: a peer already carrying one must still drop it.
+    if (xrr_item_withheld_from_peers(se->s_name.c_str(), parent)) return;
 
     XrrWriter w;
     // 0 is a RELATIVE id ("this machine's actor"); readers reject a raw 0.
@@ -246,7 +243,7 @@ static void send_item_spawn_to_owner(CSE_Abstract* se, u16 avatar_id)
 {
     XrrNetManager* mgr = host_session();
     if (!mgr) return;
-    if (xrr_section_is_anim_prop(se->s_name.c_str())) return;
+    if (xrr_item_withheld_from_peers(se->s_name.c_str(), avatar_id)) return;
     const u64 netid = mgr->dummies().peer_netid(avatar_id);
     if (!netid) return;
 
@@ -345,7 +342,7 @@ static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return nullptr;
 
-    if (xrr_section_is_anim_prop(se->s_name.c_str())) return nullptr;
+    if (xrr_item_withheld_from_peers(se->s_name.c_str(), se->ID_Parent)) return nullptr;
     return se;
 }
 
@@ -611,6 +608,9 @@ static void reset_creation_diag(const char* reason)
 
 static bool apply_pending_creation(PendingCreation& c, bool last)
 {
+    // An avatar's registry torch is cosmetic: every peer seats its own.
+    if (xrr_is_mirror_torch_item(c.id)) return true;
+
     // Not the registry: an item created client-side into a container (unload
     // spill, detached addon) has a server entity but no registry row.
     CSE_Abstract* se = xrr_server_entity(c.id);

@@ -171,8 +171,9 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
     pd->inventory.reserve(items.size());
     for (const auto& it : items)
     {
-        // A use-animation prop lives only as long as its animation.
-        if (xrr_section_is_anim_prop(it.section.c_str())) continue;
+        // The take / drop seams' key; a kept transient item is a phantom every
+        // later join restores.
+        if (xrr_section_is_untracked(it.section.c_str())) continue;
         pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
@@ -185,7 +186,7 @@ void XrrPeerDb::on_item_add(pcstr nickname, u32 peer_item_id,
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
-    if (xrr_section_is_anim_prop(item.section.c_str())) return;
+    if (xrr_section_is_untracked(item.section.c_str())) return;
     PeerInventoryItem stored = item;
     stored.peer_item_id = peer_item_id;
     pd->inventory[peer_item_id] = std::move(stored);
@@ -475,7 +476,7 @@ void XrrPeerDb::load(pcstr save_name)
         return;
     }
 
-    u32 dropped_anim_props = 0;
+    u32 dropped_untracked = 0;
 
     for (u32 i = 0; i < count; ++i)
     {
@@ -546,9 +547,9 @@ void XrrPeerDb::load(pcstr save_name)
             if (version >= 15)
                 item.scope_index = r->r_u8();
             // Filtered only after the full read: records carry no length prefix.
-            if (xrr_section_is_anim_prop(item.section.c_str()))
+            if (xrr_section_is_untracked(item.section.c_str()))
             {
-                ++dropped_anim_props;
+                ++dropped_untracked;
                 continue;
             }
             u32 key = item.peer_item_id;
@@ -697,7 +698,7 @@ void XrrPeerDb::load(pcstr save_name)
 
     FS.r_close(r);
     Msg("[xrRazom][PeerDb] Loaded %u peers from '%s'", static_cast<u32>(m_db.size()), full_path);
-    if (dropped_anim_props)
-        Msg("[xrRazom][PeerDb] dropped %u use-animation prop record(s) on load — "
-            "stale phantoms, gone from the next save", dropped_anim_props);
+    if (dropped_untracked)
+        Msg("[xrRazom][PeerDb] dropped %u untracked (transient or no cform) record(s) on load — "
+            "stale phantoms, gone from the next save", dropped_untracked);
 }
