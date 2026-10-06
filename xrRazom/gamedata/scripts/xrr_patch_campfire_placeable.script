@@ -1,0 +1,75 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Placeable Campfires (xcvb, overridden by GAMMA Cooking Overhaul): a peer's
+  alife_create returns nil, so the host spawns a peer's campfire at the spot the
+  peer chose. The item itself is already gone through the peer's alife_release.
+]]
+
+local VERB      = "campfire:place"
+local SETTLE_MS = 5000
+
+local _applied = false
+local _orig_place
+
+-- Peer
+
+-- Fire-and-forget: both entities replicate back like any host world spawn.
+local function peer_place()
+    local pos = db.actor:position():add(db.actor:direction():mul(2))
+    xrr_use_intent.request{
+        verb = VERB, obj_id = 0, state = 0,
+        args = table.concat({ pos.x, pos.y, pos.z,
+                              db.actor:level_vertex_id(), db.actor:game_vertex_id() }, "|"),
+    }
+    return true
+end
+
+-- Host
+
+-- place_campfire's body, minus the actor read: the force nudge, then the mod's own
+-- anomaly spawn, which keeps se_anoms in the host's save.
+local function host_place(_, _, args, sender_netid)
+    local f = str_explode(args or "", "|", true)
+    local x, y, z = tonumber(f[1]), tonumber(f[2]), tonumber(f[3])
+    local lvid, gvid = tonumber(f[4]), tonumber(f[5])
+    if not (x and y and z and lvid and gvid) then
+        printe("![xrRazom][campfire] from %s: unparsable args '%s' — refused",
+            tostring(sender_netid), tostring(args))
+        return
+    end
+
+    local ph_sec = ini_sys:r_string_ex("itm_campfire", "placeable_section") or "ph_campfiremod"
+    local se_obj = alife_create(ph_sec, vector():set(x, y, z), lvid, gvid)
+    if not se_obj then return end
+
+    local deadline = time_global() + SETTLE_MS
+    CreateTimeEvent("xrr_campfire", "force_" .. se_obj.id, 0.5, function(id)
+        local obj = level.object_by_id(id)
+        if obj then
+            obj:get_physics_shell():apply_force(0, 1, 0)
+            CreateTimeEvent("xrr_campfire", "anomaly_" .. id, 1,
+                campfire_placeable.spawn_anomaly_campfire, obj)
+            return true
+        end
+        return time_global() > deadline
+    end, se_obj.id)
+end
+
+-- Wiring
+
+-- prepare_campfire schedules place_campfire through its module env, so the wrap sees every call.
+function on_game_start()
+    if _applied then return end
+    local M = campfire_placeable
+    if not (M and M.place_campfire and M.spawn_anomaly_campfire) then return end
+    _applied = true
+
+    xrr_use_intent.register(VERB, host_place)
+
+    _orig_place = M.place_campfire
+    function M.place_campfire()
+        if XrrSessionActive and not XrrHosting then return peer_place() end
+        return _orig_place()
+    end
+end
