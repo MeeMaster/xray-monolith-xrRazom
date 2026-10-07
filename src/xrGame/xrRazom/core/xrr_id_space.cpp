@@ -664,6 +664,22 @@ bool xrr::idspace::peer_pool_holds(u16 id)
     return std::find(s_peer_pool.begin(), s_peer_pool.end(), id) != s_peer_pool.end();
 }
 
+void xrr::idspace::peer_pool_withdraw(u16 id)
+{
+    const auto it = std::find(s_peer_pool.begin(), s_peer_pool.end(), id);
+    if (it == s_peer_pool.end()) return;
+    s_peer_pool.erase(it);
+
+    if (s_pool_world_gen != s_world_gen)
+    {
+        Msg("![xrRazom][idspace] lease pool withdraw: id %u belongs to a PREVIOUS world "
+            "(gen %u != %u) — forgotten, not freed", u32(id), s_pool_world_gen, s_world_gen);
+        return;
+    }
+    if (xrServer* srv = xrr_server())
+        srv->FreeID(id, 0);
+}
+
 u32 xrr::idspace::peer_virgin_frontier_block()
 {
     if (s_frontier_valid)

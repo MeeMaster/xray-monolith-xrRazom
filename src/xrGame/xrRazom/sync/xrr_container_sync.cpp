@@ -14,6 +14,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryBox.h"
@@ -152,6 +153,14 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
     // binder runs; the deferred apply_to touches engine state only.
     snap.apply_se_data_to_cse(item_id);
 
+    // A second offline set re-adopts the same ids before their holder is online;
+    // the older entry would take reconcile updates the newer one then overwrites.
+    if (xrr_is_peer_session())
+        s_pending_props.erase(
+            std::remove_if(s_pending_props.begin(), s_pending_props.end(),
+                           [item_id](const PendingItemProps& e) { return e.item_id == item_id; }),
+            s_pending_props.end());
+
     PendingItemProps p;
     p.item_id      = item_id;
     p.container_id = container_id;
@@ -172,6 +181,7 @@ void xrr_tick_pending_item_props()
 {
     if (s_pending_props.empty()) return;
     const u32 now = Device.dwTimeGlobal;
+    const bool peer = xrr_is_peer_session();
 
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
@@ -183,6 +193,10 @@ void xrr_tick_pending_item_props()
             obj = nullptr;
         if (!obj)
         {
+            // Every defer follows its CSE, so a missing one is a release: nothing
+            // will come online, and a kept entry would count as present to a reconcile.
+            if (peer && !xrr_server_entity(read->item_id))
+                continue;
             if (now <= read->deadline)
             {
                 if (write != read) *write = std::move(*read);
@@ -382,6 +396,8 @@ static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
 
     // The non-const objects() overload is protected.
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
+    XrrNetManager* mgr = XrrNetManager::get();
+    const bool client_coming = mgr && mgr->mirrors().awaiting_online(local_id);
     u32 spawned = 0;
     for (const XrrItemSnapshot& s : host_items)
     {
@@ -398,8 +414,13 @@ static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
         // Host-authoritative content — never into the peer's save.
         if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // No xrr_defer_item_props: no client object is coming for an offline child.
-        s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        // Client-only fields (attached) have no CSE home: they wait for a queued
+        // online, and are lost to a plain distance-offline holder.
+        if (client_coming)
+            xrr_defer_item_props(static_cast<u16>(se->ID), s, local_id,
+                                 RECONCILE_ITEM_PROPS_DEADLINE_MS);
+        else
+            s.apply_se_data_to_cse(static_cast<u16>(se->ID));
         ++spawned;
     }
 
@@ -434,7 +455,10 @@ bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& h
                                u32 money)
 {
     if (!g_pGameLevel || !ai().get_alife()) return false;
-    if (Level().Objects.net_Find(local_id)) return false;
+    // An evicted occupant's CObject outlives its release by a frame or two; the
+    // offline CSE now at this id is the holder.
+    const CObject* obj = Level().Objects.net_Find(local_id);
+    if (obj && !obj->getDestroy() && !xrr_release_in_flight(local_id)) return false;
 
     CSE_Abstract* se = xrr_server_entity(local_id);
     CSE_ALifeDynamicObject*  holder = smart_cast<CSE_ALifeDynamicObject*>(se);
@@ -629,9 +653,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     }
 
     // Must run before the surplus release. A failed adopt keeps the fresh mint:
-    // lootable, but a take of it is refused. The deadline outlasts join stalls
-    // yet must exist — a pending entry counts as present and would block a respawn.
-    constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
+    // lootable, but a take of it is refused.
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->section.empty()) continue;                    // consumed by the fuzzy pass

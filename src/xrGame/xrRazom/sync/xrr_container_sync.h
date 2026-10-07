@@ -20,6 +20,9 @@ void xrr_tick_container_refresh();
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1),
                           u32 deadline_ms = 2000);
+// For an item whose holder comes up later. Outlasts join stalls yet must exist: a
+// pending entry counts as present and would block a respawn.
+constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
 // A state fact for an item not online yet: the queued snapshot would undo it.
 void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff);
 

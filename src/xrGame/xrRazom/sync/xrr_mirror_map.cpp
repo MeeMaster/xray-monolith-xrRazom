@@ -47,6 +47,13 @@ namespace
     u32  s_fallbacks_this_entry = 0;
     bool s_divergence_warned    = false;
     constexpr u32 FALLBACK_ALARM_AT = 32;
+
+    XrrMirrorClaimCensus s_claims;
+}
+
+XrrMirrorClaimCensus& xrr_mirror_claim_census()
+{
+    return s_claims;
 }
 
 void xrr_adopt_fallback_new_entry()
@@ -56,6 +63,12 @@ void xrr_adopt_fallback_new_entry()
             s_fallbacks_this_entry);
     s_fallbacks_this_entry = 0;
     s_divergence_warned    = false;
+
+    if (s_claims.squatters || s_claims.stale || s_claims.withdrawn || s_claims.dropped)
+        Msg("[xrRazom][idspace] mirror claims last world entry: %u squatter evictions, "
+            "%u stale teardowns, %u pool withdrawals, %u dropped entries",
+            s_claims.squatters, s_claims.stale, s_claims.withdrawn, s_claims.dropped);
+    s_claims = {};
 }
 
 static void note_adopt_fallback()

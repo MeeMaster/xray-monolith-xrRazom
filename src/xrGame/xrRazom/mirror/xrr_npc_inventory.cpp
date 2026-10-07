@@ -80,6 +80,9 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
             if (o && smart_cast<CInventoryOwner*>(o))
                 obj = o;
         }
+        // An evicted occupant still dying at this id is not the set's holder.
+        if (obj && obj->getDestroy())
+            obj = nullptr;
 
         if (obj)
         {
