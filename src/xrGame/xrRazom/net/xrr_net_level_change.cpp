@@ -521,6 +521,7 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
         mgr->reset_level_state();
         XrrPdaSync::on_world_reload();
         xrr_released_statics_clear();
+        xrr_world_seed_clear();
         xrr_level_on_alife_load(mgr, save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
             save_name, mgr->peer_db().empty() ? "no sidecar/empty" : "entries loaded");
@@ -642,10 +643,11 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
 
     mgr->reset_level_state();
 
-    // Spots and released-statics tombstones outlive a transition but not a save
-    // load: they are keyed on the discarded world's ids and timeline.
+    // Spots, released-statics tombstones and the seeded-id set outlive a transition
+    // but not a save load: they are keyed on the discarded world's ids and timeline.
     XrrPdaSync::on_world_reload();
     xrr_released_statics_clear();
+    xrr_world_seed_clear();
 
     for (const auto& peer : mgr->get_player_manager()->peers())
         mgr->get_player_manager()->clear_ready(peer.netid);
