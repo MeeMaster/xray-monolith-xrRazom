@@ -16,6 +16,7 @@
 #include "../core/xrr_perf_stats.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
+#include "ai/crow/ai_crow.h"
 #include "ai_object_location.h"
 #include "entity_alive.h"
 #include "CustomMonster.h"
@@ -305,8 +306,11 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!g_pGameLevel || npc_id == 0) return true;
 
         CObject* obj = Level().Objects.net_Find(npc_id);
-        CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
-        if (!ea || !ea->g_Alive()) return true;
+        // A crow mirrors like an NPC but is a CEntity, not a CEntityAlive.
+        CEntity* victim = smart_cast<CEntity*>(obj);
+        if (!victim || (!smart_cast<CEntityAlive*>(obj) && !smart_cast<CAI_Crow*>(obj)))
+            return true;
+        if (!victim->g_Alive()) return true;
 
         if (CCustomMonster* npc = smart_cast<CCustomMonster*>(obj))
             if (npc->invulnerable()) return true;
@@ -322,7 +326,7 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!killer_obj)
             killer_obj = Level().CurrentControlEntity();
 
-        ea->Die(killer_obj ? killer_obj : ea);
+        victim->Die(killer_obj ? killer_obj : victim);
         return true;
     }
     case XrrMsgType::PEER_NPC_HIT:
