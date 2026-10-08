@@ -121,6 +121,8 @@ Precedence, checked in `xrr_queue_game_news` behind a new `has_active_peers()` g
 | `xr_remark`, `mob_remark`, `sim_offline_combat` (scripts) | NPC scheme / offline sim | 3 |
 | `sound_theme.npc_sound:play` (function; `actor_sound`/`object_sound` stay local) | NPC scheme voice lines; `closecaption` radio rides under it | 2 + captions |
 | `tasks_defense`, `z_barrier_defense_emission_fix` (scripts) | peer seeds empty state and NOPs `actor_on_first_update`, `xrr_patch_client.script:363` | 11 |
+| `tasks_guide` (script) | the offer needs a squad commander, which a mirror never is; the peer also NOPs its `actor_on_first_update` (`xrr_patch_client`). Only the offer reaches the peer — taking the job from a peer is not supported | 4 (offer, escort death, two late-fail tips) |
+| `dialogs_mlr.show_goodwill_change_message` (function) | called only from `xr_effects.inc_faction_goodwill_to_actor`, which the peer suppresses inside condlists (`xrr_patch_quest_story_effects`); the goodwill itself reaches the peer through the C++ share hook (`xrr_relation_sync.cpp`), the line must follow it | quest/dialog goodwill rewards |
 | `dialogs_agr_u.send_news_agr_u_bandit_boss_on_going` (function) | NPC-to-NPC radio over `db.OnlineStalkers` | 2 |
 | RF packages `tb_radio_thing`, `failsafepackagespawn`, `checkrelationchange`, `remindaboutpackage` (functions; time-event callbacks or called by name, so on the stack) | the peer NOPs all four and relies on the broadcast, `xrr_patch_rf_packages.script:105-116` | 4 |
 | Task status functors, share scope: the host runs `check_task` under `xrr_with_news_broadcast` (`xrr_patch_quests.script`); the functor's timers inherit it (§3), which covers `nta_utils.delayed_message*`. `send_task` stays local by its suppress scope; `on_complete`/`on_fail` run from `task_callback`, outside the scope, on each machine | the peer runs `check_task` with `status_functor` nil | New Tasks narration (`tasks_the_living_fire`, `tasks_skyfall`, `tasks_no_step_back`, `tasks_hold_the_ground`, …), `tasks_pump_station_defense` radio |
@@ -154,8 +156,8 @@ disassembly handlers run under the identity swap and must stay local.
 1. `game_relations.send_news` (ceasefire on task `on_complete`) — are faction
    relations one world state here? If yes, shared.
 2. `xr_eat_medkit.broadcast` — NPC action scheme; likely shared like `xr_remark`.
-3. `sound_theme` actor/object sounds (`:495`, `:701`), `tasks_guide` escort squad
-   death, `tasks_mystery_of_the_swamps` — trigger authority unclear.
+3. `sound_theme` actor/object sounds (`:495`, `:701`), `tasks_mystery_of_the_swamps`
+   — trigger authority unclear.
 4. Generic wrappers (`_g_patches.print_tip`, `utils_catspaw_common.dotip`,
    `dph_debug_log`) — verdict belongs to their callers; the stack walk handles them.
 

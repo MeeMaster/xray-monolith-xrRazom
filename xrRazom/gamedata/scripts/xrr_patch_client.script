@@ -366,6 +366,10 @@ function apply()
     UnregisterScriptCallback("actor_on_first_update", tasks_defense.actor_on_first_update)
     tasks_defense.actor_on_first_update = NOP
 
+    -- Guide-job offers are host-owned (their tips are a shared news origin).
+    UnregisterScriptCallback("actor_on_first_update", tasks_guide.actor_on_first_update)
+    tasks_guide.actor_on_first_update = NOP
+
     game_setup.try_spawn_world_item = NOP
     ph_door.try_to_open_door        = NOP
     ph_door.try_to_close_door       = NOP

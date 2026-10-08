@@ -118,12 +118,14 @@ end
 local function declare_shared_news_origins()
     for _, name in ipairs({
         "dynamic_news_manager", "xr_remark", "mob_remark", "sim_offline_combat",
-        "tasks_defense", "z_barrier_defense_emission_fix",
+        "tasks_defense", "z_barrier_defense_emission_fix", "tasks_guide",
     }) do
         xrr_share_news_from(name)
     end
     -- actor_sound and object_sound themes play for this machine's own actor.
     xrr_share_news_from(sound_theme.npc_sound.play)
+    -- Accompanies a goodwill write on the host actor, which is shared unless own.
+    xrr_share_news_from(dialogs_mlr.show_goodwill_change_message)
     if dialogs_agr_u then
         xrr_share_news_from(dialogs_agr_u.send_news_agr_u_bandit_boss_on_going)
     end
