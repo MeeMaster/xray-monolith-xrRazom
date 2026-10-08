@@ -99,15 +99,6 @@ static void xrr_offline_mirror(u32 host_id)
     Msg("[xrRazom] EntityOffline: host=%u (mirror kept)", host_id);
 }
 
-// The entity's inventory set and item facts follow on the same stream, and only
-// an existing CSE takes them in order. False: the claim dropped the entry.
-static bool xrr_register_mirror_at_dispatch(XrrNetManager* mgr, const PendingMirrorSpawn& entry)
-{
-    if (entry.planner_state == 254 || !g_pGameLevel || !Level().Server || !ai().get_alife())
-        return true;
-    return mgr->mirrors().register_mirror(entry) != MirrorClaim::Drop;
-}
-
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 {
     switch (type)
@@ -131,8 +122,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
             // 254 = player dummy; this peer's own is its actor.
             if (entry.planner_state == 254 && entry.owner_netid == my_netid)
                 continue;
-            if (!xrr_register_mirror_at_dispatch(mgr, entry))
-                continue;
             mgr->mirrors().enqueue_spawn(std::move(entry));
         }
         return true;
@@ -146,8 +135,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!entry.read(rd)) return true;
         xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
         if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
-            return true;
-        if (!xrr_register_mirror_at_dispatch(mgr, entry))
             return true;
         mgr->mirrors().enqueue_spawn(std::move(entry));
         return true;

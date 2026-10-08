@@ -245,8 +245,9 @@ public:
     // Holds the join/transition load screen until queued mirrors are live.
     bool has_pending_spawns() const { return !m_pending_spawns.empty() || !m_pending_setups.empty(); }
 
-    // Newest wins for a non-avatar id: two stale entries for one id would tear
-    // each other down every drain.
+    // Dispatch only. Newest wins for the id, avatar or not: the host releases an id
+    // before re-minting it, and two stale entries would tear each other down every
+    // drain. Registers a non-avatar entry's mirror; a Drop is not queued.
     void enqueue_spawn  (PendingMirrorSpawn  e);
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 

@@ -21,6 +21,11 @@ bool xrr_is_host_owned_entity(u16 id);
 // a deferred broadcast can land a frame after the inline reject.
 bool xrr_release_in_flight(u16 id);
 
+// net_Find, minus a released occupant still in Level().Objects: a peer re-registers
+// its id at once, and getDestroy is set only when the GE_DESTROY echo is processed.
+class CObject;
+CObject* xrr_live_object(u16 id);
+
 // This peer's actor (id 0 included) or an item directly in its inventory. Never a
 // squatter: own items are peer-authoritative and sit on leased ids.
 bool xrr_is_own_actor_or_item(u16 id, const CSE_Abstract* se);

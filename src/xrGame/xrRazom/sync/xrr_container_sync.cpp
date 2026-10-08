@@ -146,6 +146,10 @@ struct PendingItemProps
 
 static xr_vector<PendingItemProps> s_pending_props;
 
+// For an item whose holder comes up later. Outlasts join stalls yet must exist: a
+// pending entry counts as present and would block a respawn.
+static constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
+
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
                           u32 deadline_ms)
 {
@@ -153,20 +157,52 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
     // binder runs; the deferred apply_to touches engine state only.
     snap.apply_se_data_to_cse(item_id);
 
-    // A second offline set re-adopts the same ids before their holder is online;
-    // the older entry would take reconcile updates the newer one then overwrites.
-    if (xrr_is_peer_session())
-        s_pending_props.erase(
-            std::remove_if(s_pending_props.begin(), s_pending_props.end(),
-                           [item_id](const PendingItemProps& e) { return e.item_id == item_id; }),
-            s_pending_props.end());
-
     PendingItemProps p;
     p.item_id      = item_id;
     p.container_id = container_id;
     p.deadline     = Device.dwTimeGlobal + deadline_ms;
     p.snap         = std::move(snap);
+
+    // Peer: one entry per id, or a reconcile update lands on an older copy that the
+    // newer one then overwrites. The later deadline stays: a holder still awaiting
+    // its online needs the long one.
+    if (xrr_is_peer_session())
+    {
+        const auto it = std::find_if(s_pending_props.begin(), s_pending_props.end(),
+                                     [item_id](const PendingItemProps& e) { return e.item_id == item_id; });
+        if (it != s_pending_props.end())
+        {
+            p.deadline = std::max(p.deadline, it->deadline);
+            *it = std::move(p);
+            return;
+        }
+    }
     s_pending_props.push_back(std::move(p));
+}
+
+bool xrr_defer_child_props(u16 item_id, const XrrItemSnapshot& snap, u16 holder, bool holder_live)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->mirrors().awaiting_online(holder))
+        xrr_defer_item_props(item_id, snap, holder, RECONCILE_ITEM_PROPS_DEADLINE_MS);
+    else if (holder_live)
+        xrr_defer_item_props(item_id, snap);
+    else
+    {
+        // The item may predate this fact. An older deferral would replay pre-fact
+        // state if the holder came back online.
+        CSE_Abstract* se = xrr_server_entity(item_id);
+        const CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+        if (se && !(ao && ao->m_bOnline))
+            snap.bake_into_cse(se);
+        snap.apply_se_data_to_cse(item_id);
+        s_pending_props.erase(
+            std::remove_if(s_pending_props.begin(), s_pending_props.end(),
+                           [item_id](const PendingItemProps& e) { return e.item_id == item_id; }),
+            s_pending_props.end());
+        return false;
+    }
+    return true;
 }
 
 void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
@@ -186,11 +222,7 @@ void xrr_tick_pending_item_props()
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
-        // A destroy-flagged occupant is a leftover whose CObject outlived an online
-        // release (join stalls), not this id's wearer.
-        CObject* obj = Level().Objects.net_Find(read->item_id);
-        if (obj && obj->getDestroy())
-            obj = nullptr;
+        CObject* obj = xrr_live_object(read->item_id);
         if (!obj)
         {
             // Every defer follows its CSE, so a missing one is a release: nothing
@@ -390,20 +422,12 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
         if (!s.section.empty() && s.item_id != u16(-1))
             host_by_id.emplace(s.item_id, &s);
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    const bool client_coming = mgr && mgr->mirrors().awaiting_online(local_id);
-    // Client-only fields (attached) have no CSE home: they wait for a queued
-    // online, and are lost to a plain distance-offline holder.
-    auto finish = [&](CSE_Abstract* se, const XrrItemSnapshot& s)
+    auto finish = [local_id](CSE_Abstract* se, const XrrItemSnapshot& s)
     {
         // Host-authoritative content — never into the peer's save.
         if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
             ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        if (client_coming)
-            xrr_defer_item_props(static_cast<u16>(se->ID), s, local_id,
-                                 RECONCILE_ITEM_PROPS_DEADLINE_MS);
-        else
-            s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        xrr_defer_child_props(static_cast<u16>(se->ID), s, local_id, /*holder_live=*/false);
     };
 
     // Releasing a child detaches it from this very vector — iterate a copy.
@@ -476,10 +500,7 @@ bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& h
                                u32 money)
 {
     if (!g_pGameLevel || !ai().get_alife()) return false;
-    // An evicted occupant's CObject outlives its release by a frame or two; the
-    // offline CSE now at this id is the holder.
-    const CObject* obj = Level().Objects.net_Find(local_id);
-    if (obj && !obj->getDestroy() && !xrr_release_in_flight(local_id)) return false;
+    if (xrr_live_object(local_id)) return false;
 
     CSE_Abstract* se = xrr_server_entity(local_id);
     CSE_ALifeDynamicObject*  holder = smart_cast<CSE_ALifeDynamicObject*>(se);

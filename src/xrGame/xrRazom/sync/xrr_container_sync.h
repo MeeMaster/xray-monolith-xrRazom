@@ -20,9 +20,11 @@ void xrr_tick_container_refresh();
 void xrr_tick_pending_item_props();
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id = u16(-1),
                           u32 deadline_ms = 2000);
-// For an item whose holder comes up later. Outlasts join stalls yet must exist: a
-// pending entry counts as present and would block a respawn.
-constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
+// An item just placed under `holder`. Client-only fields (attached) need a client
+// object: one is coming for a live holder or one queued to come online. A plain
+// distance-offline holder has none, so the snapshot is baked into the item's CSE and
+// the client-only fields are dropped. True = deferred.
+bool xrr_defer_child_props(u16 item_id, const XrrItemSnapshot& snap, u16 holder, bool holder_live);
 // A state fact for an item not online yet: the queued snapshot would undo it.
 void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff);
 

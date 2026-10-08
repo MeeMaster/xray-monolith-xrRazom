@@ -90,12 +90,15 @@ void MirrorRegistry::queued_spawn_released(u32 host_id, bool drop_avatars)
 
 void MirrorRegistry::enqueue_spawn(PendingMirrorSpawn e)
 {
-    if (e.planner_state != 254)
-        m_pending_spawns.erase(
-            std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
-                [&e](const PendingMirrorSpawn& q)
-                { return q.host_id == e.host_id && q.planner_state != 254; }),
-            m_pending_spawns.end());
+    m_pending_spawns.erase(
+        std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
+            [&e](const PendingMirrorSpawn& q) { return q.host_id == e.host_id; }),
+        m_pending_spawns.end());
+
+    // The entity's inventory set and item facts follow on the same stream, and only
+    // an existing CSE takes them in order.
+    if (e.planner_state != 254 && register_mirror(e) == MirrorClaim::Drop)
+        return;
     m_pending_spawns.push_back(std::move(e));
 }
 

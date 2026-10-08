@@ -60,6 +60,18 @@ bool xrr_release_in_flight(u16 id)
     return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
 }
 
+CObject* xrr_live_object(u16 id)
+{
+    if (!g_pGameLevel) return nullptr;
+    CObject* o = Level().Objects.net_Find(id);
+    if (!o || o->getDestroy() || xrr_release_in_flight(id)) return nullptr;
+
+    // Outlasts the in-flight window when the echo lags behind a join stall.
+    const CSE_Abstract* se = xrr_server_entity(id);
+    if (se && xr_strcmp(se->s_name.c_str(), o->cNameSect().c_str()) != 0) return nullptr;
+    return o;
+}
+
 // Peer-side release/destroy ownership gate
 // A mod sweep names ids by the hundred: log the first few per frame, count the rest.
 namespace

@@ -397,21 +397,6 @@ struct PendingParentedSpawn : XrrDeferred
 static xr_vector<PendingParentedSpawn> s_pending_parented;
 static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
 
-static bool awaits_online(u16 holder)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->mirrors().awaiting_online(holder);
-}
-
-// A holder queued to come online brings its children's client objects only then.
-static void defer_props_into(u16 item_id, const XrrItemSnapshot& snap, u16 holder)
-{
-    if (awaits_online(holder))
-        xrr_defer_item_props(item_id, snap, holder, RECONCILE_ITEM_PROPS_DEADLINE_MS);
-    else
-        xrr_defer_item_props(item_id, snap);
-}
-
 // true = consumed (landed or refused for good); false = park and re-ask.
 static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_wire)
 {
@@ -433,7 +418,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
         if (held->ID_Parent == p.id)
         {
-            defer_props_into(item_id, snap, p.id);
+            xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
             refresh_if_container(p.id);
             return true;
         }
@@ -449,7 +434,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
             return true;
         }
 
-        defer_props_into(item_id, snap, p.id);
+        xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
         refresh_if_container(from);
         refresh_if_container(p.id);
         return true;
@@ -465,14 +450,8 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
                 p.id, snap.section.c_str());
             return true;
         }
-        // A plain distance-offline holder has no client object coming, so client-only
-        // fields (attached) are lost to it.
-        const bool deferred = awaits_online(p.id);
-        if (deferred)
-            xrr_defer_item_props(static_cast<u16>(se->ID), snap, p.id,
-                                 RECONCILE_ITEM_PROPS_DEADLINE_MS);
-        else
-            snap.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        const bool deferred = xrr_defer_child_props(static_cast<u16>(se->ID), snap, p.id,
+                                                    /*holder_live=*/false);
         Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (%s)",
             item_id, snap.section.c_str(), p.id, deferred ? "deferred to its online" : "CSE apply");
         return true;

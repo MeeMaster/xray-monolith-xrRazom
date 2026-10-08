@@ -157,8 +157,8 @@ writes are the single-player fix D1 asks for.
   header). `from_item` reads `wpn->m_cur_scope`; the CSE-side capture
   (`sync/xrr_item_facts.cpp:99`) reads `wpn->m_cur_scope` off the CSE.
 - CSE bakes, next to every `m_addon_flags.assign(snap.addon_state)`:
-  `player/xrr_pending_restore.cpp:106` (`bake_bundle_entry`),
-  `sync/xrr_container_sync.cpp:638` (`xrr_spawn_item_with_snapshot`),
+  `XrrItemSnapshot::bake_into_cse` (`sync/xrr_item_snapshot.cpp`; the bundle
+  restore and `xrr_spawn_item_with_snapshot` both go through it),
   `sync/xrr_possession.cpp:68` (`xrr_apply_item_refresh`),
   `sync/xrr_item_facts_peer.cpp:370` (the link bake) → `wpn->m_cur_scope = snap.scope_index`.
 - Live apply, `XrrItemSnapshot::apply_to` (`:217`): widen the guard to
@@ -177,7 +177,7 @@ writes are the single-player fix D1 asks for.
   modular-only.
 - `PeerInventoryItem`: `u8 scope_index{0}`; `xrr_peer_item_from_snapshot`,
   `write_entry` / `read_entry` (the PLAYER_INVENTORY + WORLD_CREATE entry form),
-  `defer_bundle_props` (`xrr_pending_restore.cpp:130`), `snapshot_of`
+  `bundle_snapshot` (`xrr_pending_restore.cpp`), `snapshot_of`
   (`xrr_possession.cpp:1010`) each gain the byte after `addon_state`.
 - `INV_F_ADDON_STATE`: payload `u8 addon_state, u8 scope_index`. `xrr_merge_inv_fields`,
   `xrr_read_inv_fields`, `xrr_write_inv_fields`, `xrr_inv_fields_diff`
@@ -199,7 +199,7 @@ writes are the single-player fix D1 asks for.
   `xrr_apply_item_refresh`, which bakes the avatar copy's CSE and live-applies the copy.
 - Host saves → sidecar v15 carries it; the avatar copy's CSE carries it in the alife
   save.
-- Peer rejoins → `bake_bundle_entry` bakes the CSE → host spawn reads it → snapshot
+- Peer rejoins → `bake_into_cse` bakes the CSE → host spawn reads it → snapshot
   from the live copy → peer bakes its CSE → peer `net_Spawn` reads it. No roll anywhere.
 - Peer drops the weapon → destroy-and-respawn under host authority from the host's
   live copy → creation fact carries the snapshot → same index on every machine.

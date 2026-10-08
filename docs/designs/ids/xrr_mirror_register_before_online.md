@@ -1,9 +1,10 @@
 # Register the mirror before it goes online
 
-Status: **rev 5, implemented, uncommitted, not yet tested in-game.** 2026-10-07.
+Status: **rev 6, implemented.** Rev 5 was tested in-game in two GAMMA runs; rev 6
+is not yet tested. 2026-10-08.
 Rev 2–4 were reviewed (sound with fixes each time). Rev 5 folds in what the
-implementation reviews forced; each such point is marked *(rev 5)*. What remains
-is the §8 in-game gates.
+implementation reviews forced, and rev 6 what the PR review found; each such point
+is marked *(rev 5)* / *(rev 6)*. What remains is the §8 in-game gates.
 Issue: [Riabkov/xray-monolith-xrRazom#89](https://github.com/Riabkov/xray-monolith-xrRazom/issues/89).
 Grounded by code reading only; §8 lists what to verify in-game.
 
@@ -163,11 +164,30 @@ As built *(rev 5)*:
 eviction. `xrr_reconcile_offline_npc` refused any id with a `net_Find` hit, so
 the set went to the inventory queue. The queue then resolved the lingering
 object through `resolve_obj` (now a mirror id) and consumed the set against it,
-so the set was lost. Both now treat a destroy-flagged occupant as absent:
+so the set was lost.
 
-- `xrr_reconcile_offline_npc` also treats an occupant whose id is
-  `xrr_release_in_flight` as absent;
-- `XrrNpcInventoryQueue::drain` skips a destroy-flagged object.
+One lookup now treats such an occupant as absent *(rev 6)*: `xrr_live_object(id)`
+is `net_Find` minus an object that is destroy-flagged, whose id is
+`xrr_release_in_flight`, or whose section differs from the server entity now at
+the id. The section test covers an echo that lags past the two-frame window.
+`getDestroy` alone misses the eviction frame, because it is set only when the
+GE_DESTROY echo is processed. Users:
+
+- `xrr_reconcile_offline_npc` and `XrrNpcInventoryQueue::drain`;
+- `xrr_classify_holder`, so an `ITEM_SPAWN` for the new mirror in the eviction
+  batch takes the offline branch, not the dying squatter's live one with its
+  2 s defer;
+- `xrr_tick_pending_item_props`.
+
+`resolve_obj` and `xrr_resolve_host_id` are unchanged. The lookup is not
+peer-gated. On the host, too, an object stops counting as live for the two frames
+after a host-initiated release:
+- `xrr_classify_holder` falls through to the server entity, which still exists while
+  its children are destroyed;
+- a host pending-props entry for an item the host releases in that window logs
+  `EXPIRED` instead of applying to the dying object.
+
+Single-player is unaffected: releases are tracked only in a session.
 
 ### 5.1b One id, one mirror
 
@@ -200,9 +220,11 @@ which under §5.1a would read as a retry rather than a fault.
 An entry not registered at dispatch falls through to §5.3, which registers it
 itself. A `Drop` at dispatch is not enqueued *(rev 5)*.
 
-**Newest entry wins** *(rev 5)*. `enqueue_spawn` first erases any queued
-non-avatar entry with the same host id. Without this, a stale pair loops
-forever:
+**Newest entry wins** *(rev 5, widened in rev 6)*. `enqueue_spawn` first erases
+any queued entry with the same host id, avatar or not, and only then registers.
+So a `Drop` still clears the older entry, and an older NPC entry cannot tear down
+a newer avatar for the same id. The registration moved into `enqueue_spawn`. Without
+the erase, a stale pair loops forever:
 
 1. Entry A (sA) registers at dispatch.
 2. Entry B (sB) for the same id dispatches and tears A down.
@@ -342,18 +364,26 @@ the peer's own distance switch has no entry and is unchanged.
 
 As built *(rev 5)*:
 
-- **The ITEM_SPAWN same-parent and after-move branches** of
-  `spawn_item_into_parent` take the 120 s holder deadline too when the holder is
-  awaiting (`defer_props_into`), as the offline branch does. They used to defer
-  with the 2 s default, which loses `attached` for a holder that is still
-  offline.
-- **`RECONCILE_ITEM_PROPS_DEADLINE_MS` has one definition**, in
-  [`xrr_container_sync.h`](../../../src/xrGame/xrRazom/sync/xrr_container_sync.h).
-- **Pending props stay clean** (peer only, so host behaviour is unchanged).
+- **One policy for a child's props**, `xrr_defer_child_props(item, snap, holder,
+  holder_live)` *(rev 6)*:
+  - awaiting holder → 120 s defer;
+  - live holder → default defer;
+  - otherwise → the snapshot is baked into the item's offline CSE and any older
+    pending entry for the item is dropped; client-only fields are lost.
+
+  Callers: `reconcile_cse_items`, and the ITEM_SPAWN offline, same-parent and
+  after-move branches. The same-parent and after-move branches used to defer with
+  the 2 s default, which loses `attached` for a holder that is still offline. For
+  a plain distance-offline holder they now bake the CSE instead of a 2 s defer
+  that only expired. Dropping the older entry stops it from replaying pre-fact
+  state if the holder comes back online within its 120 s.
+- **Pending props stay clean** (the dedupe is peer only).
   Every defer site follows its CSE.
-  - A new defer replaces an older entry for the same item id. Otherwise a
-    second set leaves two entries, and a reconcile update lands on the older one
-    while the tick applies the newer one last.
+  - A new defer updates the existing entry for the same item id in place and keeps
+    the later deadline *(rev 6)*. Otherwise a second set leaves two entries, and a
+    reconcile update lands on the older one while the tick applies the newer one
+    last. A short defer must not cut a 120 s one for a holder that is still
+    awaiting.
   - The tick drops an entry whose server entity is gone (the item was released,
     so nothing will come online). Otherwise every prop removed during the hold
     logged `pending item props EXPIRED` 120 s later, and counted as present to its

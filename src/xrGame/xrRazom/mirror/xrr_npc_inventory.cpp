@@ -4,6 +4,7 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_trade_sync.h"
+#include "../sync/xrr_entity_release.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryOwner.h"
@@ -71,17 +72,10 @@ void XrrNpcInventoryQueue::drain(const MirrorRegistry& mirrors)
     while (it != m_entries.end())
     {
         const u16 local_id = static_cast<u16>(it->host_id);
-        CObject*  obj      = mirrors.resolve_obj(local_id);
         // Static all.spawn traders are never mirror-registered. Id 0 is this
         // peer's own actor, never a snapshot target.
-        if (!obj && local_id != 0)
-        {
-            CObject* o = Level().Objects.net_Find(local_id);
-            if (o && smart_cast<CInventoryOwner*>(o))
-                obj = o;
-        }
-        // An evicted occupant still dying at this id is not the set's holder.
-        if (obj && obj->getDestroy())
+        CObject* obj = local_id != 0 ? xrr_live_object(local_id) : nullptr;
+        if (obj && !mirrors.is_mirror_or_corpse(local_id) && !smart_cast<CInventoryOwner*>(obj))
             obj = nullptr;
 
         if (obj)

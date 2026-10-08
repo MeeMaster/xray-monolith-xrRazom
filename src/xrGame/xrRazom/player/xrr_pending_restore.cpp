@@ -89,33 +89,10 @@ void XrrPendingRestore::apply_quickslots()
         ACTOR_DEFS::g_quick_use_slots[2], ACTOR_DEFS::g_quick_use_slots[3]);
 }
 
-static void bake_bundle_entry(CSE_Abstract* se, const PeerInventoryItem& item)
+// The se blob is not carried: a second apply from the deferred props would land
+// after the mods' first tick.
+static XrrItemSnapshot bundle_snapshot(const PeerInventoryItem& item)
 {
-    if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
-    {
-        ii->m_fCondition = item.condition;
-        for (const auto& upg : item.upgrades)
-            ii->add_upgrade(upg.c_str());
-    }
-
-    if (CSE_ALifeItemAmmo* ammo_se = se->cast_item_ammo())
-        ammo_se->a_elapsed = item.count;
-    else if (CSE_ALifeItemWeapon* wpn_se = se->cast_item_weapon())
-    {
-        wpn_se->a_elapsed = item.ammo_elapsed;
-        wpn_se->ammo_type = item.ammo_type;
-        wpn_se->m_addon_flags.assign(item.addon_state);
-        wpn_se->m_cur_scope = item.scope_index;
-        wpn_se->a_elapsed_grenades.unpack_from_byte(item.gl_grenades);
-    }
-}
-
-// Client-only fields the spawn packet can't carry. 120 s because the drain is
-// gated on game_live, a whole level load away. The se blob is not carried: a
-// second apply here would land after the mods' first tick.
-static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item)
-{
-    constexpr u32 deadline_ms = 120000;
     XrrItemSnapshot snap;
     snap.section        = item.section;
     snap.condition      = item.condition;
@@ -129,7 +106,7 @@ static void defer_bundle_props(u16 item_id, const PeerInventoryItem& item)
     snap.upgrades.reserve(item.upgrades.size());
     for (const auto& upg : item.upgrades)
         snap.upgrades.emplace_back(upg);
-    xrr_defer_item_props(item_id, std::move(snap), u16(-1), deadline_ms);
+    return snap;
 }
 
 void XrrPendingRestore::apply_mdata()
@@ -179,14 +156,17 @@ void XrrPendingRestore::inject_at_world_create()
         // peer's item set equal to the host's.
         CSE_Abstract* se = alife->spawn_item(item.section.c_str(), pos, lvid, gvid,
                                              actor_se->ID, true, want);
-        bake_bundle_entry(se, item);
+        XrrItemSnapshot snap = bundle_snapshot(item);
+        snap.bake_into_cse(se);
         if (!item.se_data_blob.empty())
         {
             XrrReader rd(item.se_data_blob.data(), item.se_data_blob.size());
             xrr_read_item_se_data(rd, se->ID);
             ++riders;
         }
-        defer_bundle_props(se->ID, item);
+        // Client-only fields; 120 s because the drain is gated on game_live, a whole
+        // level load away.
+        xrr_defer_item_props(se->ID, std::move(snap), u16(-1), 120000);
         ++adopted;
 
         if (item.place == 1 || item.place == 2) // eItemPlaceSlot / eItemPlaceBelt
