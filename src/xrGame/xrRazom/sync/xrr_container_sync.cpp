@@ -14,6 +14,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "InventoryBox.h"
@@ -145,6 +146,10 @@ struct PendingItemProps
 
 static xr_vector<PendingItemProps> s_pending_props;
 
+// For an item whose holder comes up later. Outlasts join stalls yet must exist: a
+// pending entry counts as present and would block a respawn.
+static constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
+
 void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
                           u32 deadline_ms)
 {
@@ -157,7 +162,47 @@ void xrr_defer_item_props(u16 item_id, XrrItemSnapshot snap, u16 container_id,
     p.container_id = container_id;
     p.deadline     = Device.dwTimeGlobal + deadline_ms;
     p.snap         = std::move(snap);
+
+    // Peer: one entry per id, or a reconcile update lands on an older copy that the
+    // newer one then overwrites. The later deadline stays: a holder still awaiting
+    // its online needs the long one.
+    if (xrr_is_peer_session())
+    {
+        const auto it = std::find_if(s_pending_props.begin(), s_pending_props.end(),
+                                     [item_id](const PendingItemProps& e) { return e.item_id == item_id; });
+        if (it != s_pending_props.end())
+        {
+            p.deadline = std::max(p.deadline, it->deadline);
+            *it = std::move(p);
+            return;
+        }
+    }
     s_pending_props.push_back(std::move(p));
+}
+
+bool xrr_defer_child_props(u16 item_id, const XrrItemSnapshot& snap, u16 holder, bool holder_live)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (mgr && mgr->mirrors().awaiting_online(holder))
+        xrr_defer_item_props(item_id, snap, holder, RECONCILE_ITEM_PROPS_DEADLINE_MS);
+    else if (holder_live)
+        xrr_defer_item_props(item_id, snap);
+    else
+    {
+        // The item may predate this fact. An older deferral would replay pre-fact
+        // state if the holder came back online.
+        CSE_Abstract* se = xrr_server_entity(item_id);
+        const CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
+        if (se && !(ao && ao->m_bOnline))
+            snap.bake_into_cse(se);
+        snap.apply_se_data_to_cse(item_id);
+        s_pending_props.erase(
+            std::remove_if(s_pending_props.begin(), s_pending_props.end(),
+                           [item_id](const PendingItemProps& e) { return e.item_id == item_id; }),
+            s_pending_props.end());
+        return false;
+    }
+    return true;
 }
 
 void xrr_merge_pending_item_props(u16 item_id, u16 field_mask, const PeerInventoryItem& diff)
@@ -172,17 +217,18 @@ void xrr_tick_pending_item_props()
 {
     if (s_pending_props.empty()) return;
     const u32 now = Device.dwTimeGlobal;
+    const bool peer = xrr_is_peer_session();
 
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
     {
-        // A destroy-flagged occupant is a leftover whose CObject outlived an online
-        // release (join stalls), not this id's wearer.
-        CObject* obj = Level().Objects.net_Find(read->item_id);
-        if (obj && obj->getDestroy())
-            obj = nullptr;
+        CObject* obj = xrr_live_object(read->item_id);
         if (!obj)
         {
+            // Every defer follows its CSE, so a missing one is a release: nothing
+            // will come online, and a kept entry would count as present to a reconcile.
+            if (peer && !xrr_server_entity(read->item_id))
+                continue;
             if (now <= read->deadline)
             {
                 if (write != read) *write = std::move(*read);
@@ -366,16 +412,40 @@ pcstr section_of(u16 id)
 } // namespace
 
 // A holder offline on this machine keeps its contents on the CSE, so apply there:
-// a parked set would race the fact channel.
-static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
-                              const xr_vector<XrrItemSnapshot>& host_items)
+// a parked set would race the fact channel. A child the host names by id and
+// section is kept and re-baked, as the live reconcile keeps it.
+static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
+                                const xr_vector<XrrItemSnapshot>& host_items)
 {
+    xr_map<u16, const XrrItemSnapshot*> host_by_id;
+    for (const XrrItemSnapshot& s : host_items)
+        if (!s.section.empty() && s.item_id != u16(-1))
+            host_by_id.emplace(s.item_id, &s);
+
+    auto finish = [local_id](CSE_Abstract* se, const XrrItemSnapshot& s)
+    {
+        // Host-authoritative content — never into the peer's save.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        xrr_defer_child_props(static_cast<u16>(se->ID), s, local_id, /*holder_live=*/false);
+    };
+
     // Releasing a child detaches it from this very vector — iterate a copy.
     const xr_vector<ALife::_OBJECT_ID> existing = holder->children;
+    xr_set<u16> kept_ids;
     u32 released = 0;
     for (u16 child_id : existing)
     {
-        if (!smart_cast<CSE_ALifeItem*>(xrr_server_entity(child_id))) continue;
+        CSE_Abstract* se = xrr_server_entity(child_id);
+        if (!smart_cast<CSE_ALifeItem*>(se)) continue;
+        auto it = host_by_id.find(child_id);
+        if (it != host_by_id.end() && xr_strcmp(se->s_name.c_str(), it->second->section.c_str()) == 0)
+        {
+            it->second->bake_into_cse(se);
+            finish(se, *it->second);
+            kept_ids.insert(child_id);
+            continue;
+        }
         xrr_release_entity(child_id);
         ++released;
     }
@@ -385,7 +455,7 @@ static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
     u32 spawned = 0;
     for (const XrrItemSnapshot& s : host_items)
     {
-        if (s.section.empty()) continue;
+        if (s.section.empty() || kept_ids.count(s.item_id)) continue;
         const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, s, holder->o_Position,
                                                         holder->m_tNodeID, holder->m_tGraphID,
@@ -395,16 +465,12 @@ static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
             Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
             continue;
         }
-        // Host-authoritative content — never into the peer's save.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // No xrr_defer_item_props: no client object is coming for an offline child.
-        s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        finish(se, s);
         ++spawned;
     }
 
-    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u released=%u spawned=%u",
-        local_id, released, spawned);
+    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u kept=%u released=%u spawned=%u",
+        local_id, static_cast<u32>(kept_ids.size()), released, spawned);
 }
 
 static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items)
@@ -427,14 +493,14 @@ static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& ho
         return;
     }
 
-    respawn_cse_items(box, local_id, host_items);
+    reconcile_cse_items(box, local_id, host_items);
 }
 
 bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items,
                                u32 money)
 {
     if (!g_pGameLevel || !ai().get_alife()) return false;
-    if (Level().Objects.net_Find(local_id)) return false;
+    if (xrr_live_object(local_id)) return false;
 
     CSE_Abstract* se = xrr_server_entity(local_id);
     CSE_ALifeDynamicObject*  holder = smart_cast<CSE_ALifeDynamicObject*>(se);
@@ -447,7 +513,7 @@ bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& h
     if (!smart_cast<CSE_ALifeTrader*>(se) && !(mgr && mgr->mirrors().is_mirror(local_id)))
         return false;
 
-    respawn_cse_items(holder, local_id, host_items);
+    reconcile_cse_items(holder, local_id, host_items);
     trader->m_dwMoney = money;
     return true;
 }
@@ -629,9 +695,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
     }
 
     // Must run before the surplus release. A failed adopt keeps the fresh mint:
-    // lootable, but a take of it is refused. The deadline outlasts join stalls
-    // yet must exist — a pending entry counts as present and would block a respawn.
-    constexpr u32 RECONCILE_ITEM_PROPS_DEADLINE_MS = 120000;
+    // lootable, but a take of it is refused.
     for (XrrItemSnapshot* s : unmatched_host)
     {
         if (s->section.empty()) continue;                    // consumed by the fuzzy pass

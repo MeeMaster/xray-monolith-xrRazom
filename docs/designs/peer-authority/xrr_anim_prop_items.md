@@ -274,8 +274,9 @@ mirror exists and applies it seconds later, after item facts it predates. A prop
 the host already detached and released comes back attached and stays (seen in-game:
 a bread); an item created after the capture is released as surplus. Folding facts
 into the parked set was tried and rejected as a consistency layer on a stale copy;
-the fix is ordering — the mirror spawns with its inventory, an extension of
-`designs/ids/xrr_mirror_spawn_cse_blob.md`.
+the fix is ordering — the peer registers the mirror's CSE when it hears of it, so
+the set and the facts land on it in stream order:
+`designs/ids/xrr_mirror_register_before_online.md`.
 
 Checks before writing:
 

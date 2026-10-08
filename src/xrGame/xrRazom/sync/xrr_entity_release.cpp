@@ -60,6 +60,18 @@ bool xrr_release_in_flight(u16 id)
     return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
 }
 
+CObject* xrr_live_object(u16 id)
+{
+    if (!g_pGameLevel) return nullptr;
+    CObject* o = Level().Objects.net_Find(id);
+    if (!o || o->getDestroy() || xrr_release_in_flight(id)) return nullptr;
+
+    // Outlasts the in-flight window when the echo lags behind a join stall.
+    const CSE_Abstract* se = xrr_server_entity(id);
+    if (se && xr_strcmp(se->s_name.c_str(), o->cNameSect().c_str()) != 0) return nullptr;
+    return o;
+}
+
 // Peer-side release/destroy ownership gate
 // A mod sweep names ids by the hundred: log the first few per frame, count the rest.
 namespace
@@ -185,6 +197,12 @@ void xrr_release_entity(u16 id)
     xrr_destroy_client_object(id);
 }
 
+bool xrr_is_own_actor_or_item(u16 id, const CSE_Abstract* se)
+{
+    CObject* me = g_pGameLevel ? Level().CurrentEntity() : nullptr;
+    return id == 0 || (me && (id == me->ID() || (se && se->ID_Parent == me->ID())));
+}
+
 bool xrr_release_squatter(u16 id, const char* wire_section, const char* site)
 {
     CSE_Abstract* se = xrr_server_entity(id);
@@ -192,9 +210,7 @@ bool xrr_release_squatter(u16 id, const char* wire_section, const char* site)
     if (xrr_release_in_flight(id)) return true;
 
     // Mirrors and avatars have their own teardown; a raw release skips the registry.
-    CObject* me = g_pGameLevel ? Level().CurrentEntity() : nullptr;
-    const bool ours = id == 0 || (me && (id == me->ID() || se->ID_Parent == me->ID()));
-    if (ours || xrr_is_mirror_or_corpse(id) || xrr_is_player_dummy(id))
+    if (xrr_is_own_actor_or_item(id, se) || xrr_is_mirror_or_corpse(id) || xrr_is_player_dummy(id))
     {
         Msg("![xrRazom] %s: id=%u wire=%s vs local %s (parent %u) — id collision, kept",
             site, u32(id), wire_section, se->s_name.c_str(), u32(se->ID_Parent));

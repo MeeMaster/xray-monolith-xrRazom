@@ -37,33 +37,21 @@ static void xrr_teardown_mirror(u32 host_id)
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
 
     const u16 id = u16(host_id);
-    mgr->drop_npc_inventory(id);
-    // Unconditional: a weapon change can be queued for an id whose mirror is
-    // still only queued — the branch below then never runs for it.
-    mgr->mirrors().cancel_pending_arm(id);
+    const bool registered = mgr->mirrors().is_mirror_or_corpse(id);
 
-    if (mgr->mirrors().is_mirror_or_corpse(id))
-    {
-        mgr->mirrors().remove(id);
-        mgr->mirrors().drop_pending_setup(id);
-        xrr_release_entity(id);
-        Msg("[xrRazom] EntityReleased: host=%u", host_id);
-    }
-    else
-    {
-        // Despawn beat the queued spawn. Avatars too: one draining after this
-        // comes up pinned, with nothing left to release it.
-        mgr->mirrors().queued_spawn_released(host_id, true);
-    }
+    // A mirror is registered before its queued entry drains, so the entry goes
+    // whether or not the mirror exists. Avatars too: one draining after this
+    // comes up pinned, with nothing left to release it.
+    mgr->mirrors().queued_spawn_released(host_id, true);
 
-    // After the branch above: release_player_dummy drops the mirror entry, so
-    // going first would leave the object alive.
     if (const u64 netid = mgr->dummies().peer_netid(host_id))
-    {
         Msg("[xrRazom] EntityReleased: avatar host=%u peer=%llu — dropping registration",
             host_id, netid);
-        mgr->release_player_dummy(netid);
-    }
+
+    mgr->mirrors().teardown_registered(id);
+
+    if (registered)
+        Msg("[xrRazom] EntityReleased: host=%u", host_id);
 }
 
 // Not a teardown: the host keeps the entity, so only the CObject goes.
@@ -84,13 +72,12 @@ static void xrr_offline_mirror(u32 host_id)
     mgr->drop_npc_inventory(id);
     mgr->mirrors().cancel_pending_arm(id);
     mgr->mirrors().drop_pending_setup(id);
+    // Left queued, the entry would online a mirror the host just offlined.
+    // Avatars stay queued: the host keeps the entity.
+    mgr->mirrors().queued_spawn_released(host_id, false);
 
     if (!mgr->mirrors().is_mirror(id))
-    {
-        // Avatars stay queued: the host keeps the entity.
-        mgr->mirrors().queued_spawn_released(host_id, false);
         return;
-    }
 
     mgr->mirrors().forget_attachments(id);
 

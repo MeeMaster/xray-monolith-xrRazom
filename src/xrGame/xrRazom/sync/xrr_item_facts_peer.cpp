@@ -418,7 +418,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
         if (held->ID_Parent == p.id)
         {
-            xrr_defer_item_props(item_id, snap);
+            xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
             refresh_if_container(p.id);
             return true;
         }
@@ -434,7 +434,7 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
             return true;
         }
 
-        xrr_defer_item_props(item_id, snap);
+        xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
         refresh_if_container(from);
         refresh_if_container(p.id);
         return true;
@@ -450,10 +450,10 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
                 p.id, snap.section.c_str());
             return true;
         }
-        // No deferred props: an offline child has no client object coming.
-        snap.apply_se_data_to_cse(static_cast<u16>(se->ID));
-        Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (CSE apply)",
-            item_id, snap.section.c_str(), p.id);
+        const bool deferred = xrr_defer_child_props(static_cast<u16>(se->ID), snap, p.id,
+                                                    /*holder_live=*/false);
+        Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (%s)",
+            item_id, snap.section.c_str(), p.id, deferred ? "deferred to its online" : "CSE apply");
         return true;
     }
 

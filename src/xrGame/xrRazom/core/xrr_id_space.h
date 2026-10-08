@@ -85,8 +85,11 @@ namespace idspace
     // Call once per rebuilt world (CLevel::net_start2); a kept-alive world must not bump it.
     void peer_note_world_built();
 
-    // Diagnostic only.
     bool peer_pool_holds(u16 id);
+
+    // The host minted an id it had leased to us: drop it from the pool so the
+    // unload's pool FreeID cannot free it a second time under its new owner.
+    void peer_pool_withdraw(u16 id);
 
     // The bootstrap frontier captured once per world lineage, not the live
     // used_block_top, which ratchets upward as leased ids enter the peer's saves.

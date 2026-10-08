@@ -58,6 +58,9 @@ struct XrrItemSnapshot
 
     // Call right after spawn: the CSE must exist, and the object not be online yet.
     void apply_se_data_to_cse(u16 item_id) const;
+
+    // The engine fields net_Spawn reads; for a CSE that is not online.
+    void bake_into_cse(CSE_Abstract* se) const;
 };
 
 // The only snapshot-to-ledger mapping; both ledger writers go through it. By value

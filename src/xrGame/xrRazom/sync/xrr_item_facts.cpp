@@ -24,8 +24,7 @@ XrrHolder xrr_classify_holder(u16 id)
     XrrHolder h;
     if (id == u16(-1) || !g_pGameLevel) return h;
 
-    CObject* o = Level().Objects.net_Find(id);
-    h.live = (o && !o->getDestroy()) ? smart_cast<CGameObject*>(o) : nullptr;
+    h.live = smart_cast<CGameObject*>(xrr_live_object(id));
     h.se   = smart_cast<CSE_ALifeDynamicObject*>(xrr_server_entity(id));
 
     CObject* me = Level().CurrentEntity();

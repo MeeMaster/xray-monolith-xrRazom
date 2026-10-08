@@ -93,9 +93,6 @@ bool MirrorRegistry::is_corpse(u16 id) const
     return m_corpse_ids.count(id) != 0;
 }
 
-// `id` is the id the entity came up at, which differs from the host's when the
-// adopt fell back: registering it keeps the live CObject gated; host-keyed
-// channels then miss it.
 void MirrorRegistry::add(u16 id)
 {
     m_client_ids.insert(id);
@@ -139,6 +136,7 @@ void MirrorRegistry::remove_client(u16 client_id)
 
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);
+    m_never_onlined.erase(client_id);
     m_actor_goodwill.erase(client_id);
     m_script_anims.erase(client_id);
     m_npc_torches.erase(client_id);
@@ -152,6 +150,29 @@ void MirrorRegistry::remove(u16 id)
 {
     if (is_mirror_or_corpse(id))
         remove_client(id);
+}
+
+void MirrorRegistry::teardown_registered(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    mgr->drop_npc_inventory(id);
+    // Unconditional: a weapon change can be queued for an id whose mirror is
+    // still only queued.
+    cancel_pending_arm(id);
+
+    if (is_mirror_or_corpse(id))
+    {
+        remove(id);
+        drop_pending_setup(id);
+        xrr_release_entity(id);
+    }
+
+    // After the release: release_player_dummy drops the mirror entry, so going
+    // first would leave the object alive.
+    if (const u64 netid = mgr->dummies().peer_netid(id))
+        mgr->release_player_dummy(netid);
 }
 
 void MirrorRegistry::forget_attachments(u16 client_id)
@@ -191,6 +212,7 @@ void MirrorRegistry::move_to_dead(u16 client_id)
     // the peer as the killer.
     xrr_invalidate_mirror_lean(client_id);
     m_client_ids.erase(client_id);
+    m_never_onlined.erase(client_id);
     m_script_anims.erase(client_id);
     m_last_flags.erase(client_id);
     m_last_body_state.erase(client_id);
@@ -234,6 +256,7 @@ void MirrorRegistry::clear()
 
     m_client_ids.clear();
     m_corpse_ids.clear();
+    m_never_onlined.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();

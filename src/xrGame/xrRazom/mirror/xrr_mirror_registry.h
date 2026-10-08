@@ -9,6 +9,7 @@ class CAI_Stalker;
 class CInventoryOwner;
 class CObject;
 class CALifeSimulator;
+class CSE_Abstract;
 struct XrrWriter;
 struct XrrReader;
 
@@ -74,6 +75,9 @@ struct PendingMirrorSpawn {
     xr_string script_anim;
     u8        script_anim_flags{ 0 };
 
+    // Queue-only, never on the wire: when the drain first found the host id unclaimable.
+    u32       claim_retry_since_ms{ 0 };
+
     // write() derives npc_flags from host_id and ignores the member.
     void write(XrrWriter& w) const;
     bool read(XrrReader& rd);       // false when the reader ran dry mid-record
@@ -103,6 +107,15 @@ constexpr u8 XRR_SCRIPT_ANIM_LOOPED = 0x08u;
 struct MirrorScriptAnim {
     xr_string name;
     u8        flags{ 0 };
+};
+
+// A mirror only ever takes the host's id; it is never minted locally.
+enum class MirrorClaim : u8
+{
+    Adopted,    // the id was free and is now this mirror's (register_mirror: created)
+    Present,    // this entity already holds the id
+    Retry,      // not free yet; keep the queued entry
+    Drop,       // can never be this entity's; drop the queued entry
 };
 
 struct SpawnedMirror {
@@ -153,6 +166,12 @@ public:
     void add(u16 id);
     void remove(u16 id);
     void move_to_dead(u16 id);
+    // Releases a registered mirror, corpse or avatar and every deferral keyed on it.
+    // Never touches the spawn queue, so the spawn drain may call it.
+    void teardown_registered(u16 id);
+    // Non-dummy entries only: creates the CSE at the host id and registers it,
+    // held offline. Never touches the spawn queue.
+    MirrorClaim register_mirror(const PendingMirrorSpawn& entry);
     // Keeps every id registered: un-gating a still-live mirror during teardown
     // CTDs. clear() is phase 2, after remove_objects.
     void begin_level_teardown();
@@ -226,13 +245,18 @@ public:
     // Holds the join/transition load screen until queued mirrors are live.
     bool has_pending_spawns() const { return !m_pending_spawns.empty() || !m_pending_setups.empty(); }
 
-    void enqueue_spawn  (PendingMirrorSpawn  e) { m_pending_spawns.push_back(std::move(e)); }
+    // Dispatch only. Newest wins for the id, avatar or not: the host releases an id
+    // before re-minting it, and two stale entries would tear each other down every
+    // drain. Registers a non-avatar entry's mirror; a Drop is not queued.
+    void enqueue_spawn  (PendingMirrorSpawn  e);
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
     // Act on the queued entry only. Player dummies are exempt: their lifecycle is
     // PLAYER_DIED / proxy teardown.
     void queued_spawn_died    (u32 host_id);
     void queued_spawn_released(u32 host_id, bool drop_avatars);
+    // A non-avatar spawn entry is still queued for this id.
+    bool awaiting_online(u16 id) const;
 
     void mark_pending_setup_dead(u16 client_id);
     void drop_pending_setup     (u16 client_id);
@@ -260,9 +284,15 @@ private:
     void push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid);
     void set_script_anim(u16 id, pcstr name, u8 flags);
 
-    // Not a fresh spawn: the kept CSE owns this id, so the adopt probe would
-    // refuse it and mint an identity-less mirror the host can never name again.
-    void reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a, u64 inbound_netid);
+    // True when it switched the mirror online.
+    bool reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a, u64 inbound_netid);
+
+    // Same section on a registered id, and for an avatar the same owner. Liveness
+    // is no part of it: a host kill during the join turns this entity into a
+    // corpse under an alive entry.
+    bool holds_entity(const PendingMirrorSpawn& entry) const;
+    MirrorClaim claim_host_id(const PendingMirrorSpawn& entry);
+    CSE_Abstract* create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a);
 
     void defer_weapon_change(u16 id, u8 slot, pcstr section);
 
@@ -276,6 +306,7 @@ private:
 
     std::unordered_set<u16>              m_client_ids;
     std::unordered_set<u16>              m_corpse_ids;
+    std::unordered_set<u16>              m_never_onlined;   // registered by register_mirror, not yet onlined
 
     std::unordered_map<u16, u8>          m_last_flags;
     std::unordered_map<u16, u8>          m_last_body_state;

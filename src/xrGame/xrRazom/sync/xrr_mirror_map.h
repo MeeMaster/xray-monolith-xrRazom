@@ -13,7 +13,18 @@ void xrr_diag_note_released_id(u16 id, bool was_online);
 // Per-world-entry teardown: print the ADOPT-OVER-RELEASED census and re-arm.
 void xrr_diag_clear_released_ids();
 
+// Also prints and resets the mirror claim census.
 void xrr_adopt_fallback_new_entry();
+
+// Per world entry: how often a mirror's host id had to be taken back, or could not be.
+struct XrrMirrorClaimCensus
+{
+    u32 squatters = 0;
+    u32 stale     = 0;
+    u32 withdrawn = 0;
+    u32 dropped   = 0;
+};
+XrrMirrorClaimCensus& xrr_mirror_claim_census();
 
 // A direct net_Find: adoption means the wire id IS the local id.
 class CObject;
