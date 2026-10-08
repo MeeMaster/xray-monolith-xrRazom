@@ -380,28 +380,58 @@ pcstr section_of(u16 id)
 } // namespace
 
 // A holder offline on this machine keeps its contents on the CSE, so apply there:
-// a parked set would race the fact channel.
-static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
-                              const xr_vector<XrrItemSnapshot>& host_items)
+// a parked set would race the fact channel. A child the host names by id and
+// section is kept and re-baked, as the live reconcile keeps it.
+static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
+                                const xr_vector<XrrItemSnapshot>& host_items)
 {
+    xr_map<u16, const XrrItemSnapshot*> host_by_id;
+    for (const XrrItemSnapshot& s : host_items)
+        if (!s.section.empty() && s.item_id != u16(-1))
+            host_by_id.emplace(s.item_id, &s);
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    const bool client_coming = mgr && mgr->mirrors().awaiting_online(local_id);
+    // Client-only fields (attached) have no CSE home: they wait for a queued
+    // online, and are lost to a plain distance-offline holder.
+    auto finish = [&](CSE_Abstract* se, const XrrItemSnapshot& s)
+    {
+        // Host-authoritative content — never into the peer's save.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        if (client_coming)
+            xrr_defer_item_props(static_cast<u16>(se->ID), s, local_id,
+                                 RECONCILE_ITEM_PROPS_DEADLINE_MS);
+        else
+            s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+    };
+
     // Releasing a child detaches it from this very vector — iterate a copy.
     const xr_vector<ALife::_OBJECT_ID> existing = holder->children;
+    xr_set<u16> kept_ids;
     u32 released = 0;
     for (u16 child_id : existing)
     {
-        if (!smart_cast<CSE_ALifeItem*>(xrr_server_entity(child_id))) continue;
+        CSE_Abstract* se = xrr_server_entity(child_id);
+        if (!smart_cast<CSE_ALifeItem*>(se)) continue;
+        auto it = host_by_id.find(child_id);
+        if (it != host_by_id.end() && xr_strcmp(se->s_name.c_str(), it->second->section.c_str()) == 0)
+        {
+            it->second->bake_into_cse(se);
+            finish(se, *it->second);
+            kept_ids.insert(child_id);
+            continue;
+        }
         xrr_release_entity(child_id);
         ++released;
     }
 
     // The non-const objects() overload is protected.
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    XrrNetManager* mgr = XrrNetManager::get();
-    const bool client_coming = mgr && mgr->mirrors().awaiting_online(local_id);
     u32 spawned = 0;
     for (const XrrItemSnapshot& s : host_items)
     {
-        if (s.section.empty()) continue;
+        if (s.section.empty() || kept_ids.count(s.item_id)) continue;
         const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, s, holder->o_Position,
                                                         holder->m_tNodeID, holder->m_tGraphID,
@@ -411,21 +441,12 @@ static void respawn_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
             Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
             continue;
         }
-        // Host-authoritative content — never into the peer's save.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-        // Client-only fields (attached) have no CSE home: they wait for a queued
-        // online, and are lost to a plain distance-offline holder.
-        if (client_coming)
-            xrr_defer_item_props(static_cast<u16>(se->ID), s, local_id,
-                                 RECONCILE_ITEM_PROPS_DEADLINE_MS);
-        else
-            s.apply_se_data_to_cse(static_cast<u16>(se->ID));
+        finish(se, s);
         ++spawned;
     }
 
-    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u released=%u spawned=%u",
-        local_id, released, spawned);
+    Msg("[xrRazom] reconcile_set: OFFLINE CSE apply id=%u kept=%u released=%u spawned=%u",
+        local_id, static_cast<u32>(kept_ids.size()), released, spawned);
 }
 
 static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items)
@@ -448,7 +469,7 @@ static void reconcile_box_cse(u16 local_id, const xr_vector<XrrItemSnapshot>& ho
         return;
     }
 
-    respawn_cse_items(box, local_id, host_items);
+    reconcile_cse_items(box, local_id, host_items);
 }
 
 bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& host_items,
@@ -471,7 +492,7 @@ bool xrr_reconcile_offline_npc(u16 local_id, const xr_vector<XrrItemSnapshot>& h
     if (!smart_cast<CSE_ALifeTrader*>(se) && !(mgr && mgr->mirrors().is_mirror(local_id)))
         return false;
 
-    respawn_cse_items(holder, local_id, host_items);
+    reconcile_cse_items(holder, local_id, host_items);
     trader->m_dwMoney = money;
     return true;
 }

@@ -62,7 +62,7 @@ distance, and every downstream path handles it:
 
 | Arrives while the mirror's CSE is offline | Path |
 | --- | --- |
-| Inventory set | `xrr_reconcile_offline_npc` → `respawn_cse_items`, children adopt host ids ([`xrr_container_sync.cpp:368-453`](../../../src/xrGame/xrRazom/sync/xrr_container_sync.cpp:368)); needs `!m_bOnline` and `is_mirror(id)` |
+| Inventory set | `xrr_reconcile_offline_npc` → `reconcile_cse_items`: a child matching a host entry by id and section is kept and re-baked, the rest released, missing ones adopt host ids ([`xrr_container_sync.cpp:368-453`](../../../src/xrGame/xrRazom/sync/xrr_container_sync.cpp:368)); needs `!m_bOnline` and `is_mirror(id)` |
 | `ITEM_SPAWN` into it | offline-holder branch, CSE child ([`xrr_item_facts_peer.cpp:443-458`](../../../src/xrGame/xrRazom/sync/xrr_item_facts_peer.cpp:443)); holder class from the CSE ([`xrr_item_facts.cpp:45-54`](../../../src/xrGame/xrRazom/sync/xrr_item_facts.cpp:45)) |
 | `ITEM_REMOVE` | `fact_entity` finds the CSE child, `xrr_release_entity` |
 | `ITEM_STATE` | `xrr_apply_item_state` refreshes the CSE ([`xrr_possession.cpp:1789-1815`](../../../src/xrGame/xrRazom/sync/xrr_possession.cpp:1789)) |
@@ -319,7 +319,7 @@ As built (`MIRROR_ONLINES_PER_DRAIN`):
 
 ### 5.6 Keep `attached` for a mirror awaiting its first online
 
-`respawn_cse_items` and the offline-holder `ITEM_SPAWN` branch skip
+`reconcile_cse_items` and the offline-holder `ITEM_SPAWN` branch skip
 `xrr_defer_item_props` because "no client object is coming". For a mirror
 registered at dispatch one is coming, and `attached` is client-only — a CSE
 cannot hold it. Without this, join sets lose the attach state they carry today
@@ -358,6 +358,13 @@ As built *(rev 5)*:
     so nothing will come online). Otherwise every prop removed during the hold
     logged `pending item props EXPIRED` 120 s later, and counted as present to its
     holder's reconcile meanwhile.
+- **The offline set id-matches** (`reconcile_cse_items`), as the live reconcile
+  does. The host sends each NPC's join set twice, and both now reach the offline
+  CSE; a release-all apply released and recreated every child on the second one
+  (up to 774 per join in a long GAMMA run). A child named by id and section is kept
+  and re-baked; only unnamed children are released and only missing entries
+  spawned. The log reads `OFFLINE CSE apply id= kept= released= spawned=`. Offline
+  boxes share the path.
 
 ### 5.7 Unchanged
 
@@ -379,7 +386,7 @@ re-online already exercises children arriving with the NPC.
   §5.1a evicts whatever holds the id then, instead of whatever is left after
   precache. Under the host-wins rule that is the intended result; the gates count
   evictions so a systematic collision source shows up.
-- **Item adopts still mint.** `reconcile_set`, `respawn_cse_items` and
+- **Item adopts still mint.** `reconcile_set`, `reconcile_cse_items` and
   `ITEM_SPAWN` keep a fresh mint on adopt refusal
   ([`xrr_container_sync.cpp:631-633`](../../../src/xrGame/xrRazom/sync/xrr_container_sync.cpp:631)).
   The same rule applies there; it is a separate change.

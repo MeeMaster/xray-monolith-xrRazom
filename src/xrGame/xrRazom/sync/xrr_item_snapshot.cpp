@@ -350,6 +350,33 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     return rd.good();
 }
 
+void XrrItemSnapshot::bake_into_cse(CSE_Abstract* se) const
+{
+    if (!se) return;
+    // Pre-filling a magazine would mint rounds the host's alife_create never had.
+    if (section_defaults) return;
+    if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
+    {
+        ii->m_fCondition = condition;
+        // Baked so net_Spawn_install_upgrades and an early save both keep them.
+        ii->m_upgrades.clear();
+        ii->m_upgrades.reserve(upgrades.size());
+        for (const xr_string& u : upgrades)
+            ii->m_upgrades.push_back(shared_str(u.c_str()));
+    }
+    if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
+        ammo->a_elapsed = static_cast<u16>(ammo_count);
+    else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
+    {
+        wpn->a_elapsed = static_cast<u16>(ammo_elapsed);
+        wpn->ammo_type = ammo_type;
+        wpn->m_addon_flags.assign(addon_state);
+        wpn->m_cur_scope = scope_index;
+        // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
+        // m_magazine2, which the capture reads. The deferred apply_to sets it.
+    }
+}
+
 // Baked, because a post-online correction is too late: item_parts rolls read the
 // brief full-condition default, and set_condition on a fresh object is unreliable.
 CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
@@ -360,36 +387,6 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
 {
     if (!alife) return nullptr;
 
-    auto bake = [&](CSE_Abstract* se)
-    {
-        if (!se) return;
-        if (snap.section_defaults)
-        {
-            // Pre-filling a magazine would mint rounds the host's alife_create never had.
-            return;
-        }
-        if (CSE_ALifeInventoryItem* ii = se->cast_inventory_item())
-        {
-            ii->m_fCondition = snap.condition;
-            // Baked so net_Spawn_install_upgrades and an early save both keep them.
-            ii->m_upgrades.clear();
-            ii->m_upgrades.reserve(snap.upgrades.size());
-            for (const xr_string& u : snap.upgrades)
-                ii->m_upgrades.push_back(shared_str(u.c_str()));
-        }
-        if (CSE_ALifeItemAmmo* ammo = se->cast_item_ammo())
-            ammo->a_elapsed = static_cast<u16>(snap.ammo_count);
-        else if (CSE_ALifeItemWeapon* wpn = se->cast_item_weapon())
-        {
-            wpn->a_elapsed = static_cast<u16>(snap.ammo_elapsed);
-            wpn->ammo_type = snap.ammo_type;
-            wpn->m_addon_flags.assign(snap.addon_state);
-            wpn->m_cur_scope = snap.scope_index;
-            // gl_grenades is not baked: net_Spawn sets iAmmoElapsed2 but never fills
-            // m_magazine2, which the capture reads. The deferred apply_to sets it.
-        }
-    };
-
     CSE_ALifeDynamicObject* parent = (parent_id != ALife::_OBJECT_ID(-1))
         ? ai().alife().objects().object(parent_id, true)
         : nullptr;
@@ -399,7 +396,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     {
         CSE_Abstract* se = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
                                              true, xrr_requested_id);
-        bake(se);
+        snap.bake_into_cse(se);
         return se;
     }
 
@@ -413,7 +410,7 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
     CSE_Abstract* tmp = alife->spawn_item(snap.section.c_str(), pos, lvid, gvid, parent_id,
                                           false, xrr_requested_id);
     if (!tmp) return nullptr;
-    bake(tmp);
+    snap.bake_into_cse(tmp);
     const u16 tmp_id = tmp->ID;
     tmp->Spawn_Write(packet, FALSE);
     alife->server().FreeID(tmp_id, 0);
