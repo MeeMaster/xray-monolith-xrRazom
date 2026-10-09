@@ -333,6 +333,8 @@ public:
 	virtual void stop(BOOL bDeffered) = 0;
 	virtual const CSound_params* get_params() = 0;
 	virtual u32 play_time() = 0;
+	// Call right after play: the next start begins this far into the sound.
+	virtual void set_start_offset(float sec) = 0;
 };
 
 /// definition (Sound Stream Interface)

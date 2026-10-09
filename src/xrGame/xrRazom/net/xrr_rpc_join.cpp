@@ -14,6 +14,7 @@
 #include "../player/xrr_peer_data.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
+#include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_peer_mdata.h"
@@ -1282,6 +1283,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
                 Msg("[xrRazom] HOST: peer %llu is live — transitions and save loads no longer wait on it",
                     netid);
                 fire_peer_new_character(L, mgr, netid);
+                xrr_level_music_send_current(mgr, sender);
             }
         }
         return true;

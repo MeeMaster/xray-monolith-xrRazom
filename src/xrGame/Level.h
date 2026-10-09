@@ -311,6 +311,7 @@ public:
 	IC CSpaceRestrictionManager& space_restriction_manager();
 	IC CSeniorityHierarchyHolder& seniority_holder();
 	IC CClientSpawnManager& client_spawn_manager();
+	CLevelSoundManager* level_sound_manager() const { return m_level_sound_manager; }
 	IC CAutosaveManager& autosave_manager();
     IC CDebugRenderer& debug_renderer();
 	void __stdcall script_gc(); // GC-cycle

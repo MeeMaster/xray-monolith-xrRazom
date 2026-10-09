@@ -92,6 +92,7 @@ public:
     // the host's transition barrier waits on it. On the manager: reads
     // m_pending_restore and owns m_live_sent.
     void send_peer_live_if_settled();
+    bool peer_live_sent() const { return m_live_sent; }
     // false = gated (no live world, or PEER_LIVE not sent yet), nothing sent.
     // On the manager: reads m_live_sent.
     bool send_peer_goodwill(u8 community, u8 kind, s32 value);

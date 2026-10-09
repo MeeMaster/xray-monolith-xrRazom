@@ -9,6 +9,7 @@
 class CSoundRender_Emitter : public CSound_emitter
 {
 	float starting_delay;
+	float start_offset;
 public:
 	enum State
 	{
@@ -126,6 +127,7 @@ public:
 	void pause(BOOL bVal, int id);
 
 	virtual u32 play_time();
+	virtual void set_start_offset(float sec) { start_offset = sec; }
 
 	CSoundRender_Emitter();
 	~CSoundRender_Emitter();

@@ -20,6 +20,7 @@
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_zone_state_sync.h"
 #include "../sync/xrr_mcm_sync.h"
+#include "../sync/xrr_level_music_sync.h"
 #include "../player/xrr_player_manager.h"
 #include <steam/isteamnetworkingsockets.h>
 
@@ -1014,6 +1015,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::EMISSION_SYNC_WITH: handle_emission_sync_with(L, rd); return true;
     case XrrMsgType::GAME_NEWS:         handle_game_news(rd); return true;
     case XrrMsgType::WORLD_EFFECTOR:    handle_world_effector(L, rd); return true;
+    case XrrMsgType::LEVEL_MUSIC:       xrr_handle_level_music(rd); return true;
     case XrrMsgType::PEER_SCREEN_MSG:   handle_peer_screen_msg(L, rd); return true;
     case XrrMsgType::SCRIPT_EVENT:      handle_script_event(L, rd, sender); return true;
     case XrrMsgType::ANOMALY_ZONES_SYNC: handle_anomaly_zones_sync(L, rd); return true;

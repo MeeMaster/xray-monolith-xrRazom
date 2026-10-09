@@ -7,6 +7,7 @@
 #include "level_sounds.h"
 #include "ai_space.h"
 #include "../xrServerEntities/script_engine.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 // { volume_mult = number } from a sound hook's return; 1.0 (vanilla) when nil, not a table, or not a number
 static float ambient_hook_volume_mult(const ::luabind::object& output)
@@ -140,9 +141,11 @@ BOOL SMusicTrack::in(u32 game_time)
 	return res;
 }
 
-void SMusicTrack::Play()
+void SMusicTrack::Play(u32 start_offset_ms)
 {
 	m_SourceStereo.play_at_pos(0, Fvector().set(0.0f, 0.0f, 0.0f), sm_Intro);
+	if (start_offset_ms && m_SourceStereo._feedback())
+		m_SourceStereo._feedback()->set_start_offset(start_offset_ms / 1000.f);
 
 	// Level-music hook: volume-only (a skip would make the manager re-select every frame); absent global = vanilla
 	float music_volume_mult = 1.0f;
@@ -171,13 +174,101 @@ void SMusicTrack::Stop()
 	m_SourceStereo.stop_deffered();
 }
 
+LPCSTR SMusicTrack::FileName()
+{
+	return m_SourceStereo._handle() ? m_SourceStereo._handle()->file_name() : "";
+}
+
+u32 SMusicTrack::LengthMs()
+{
+	return iFloor(m_SourceStereo.get_length_sec() * 1000.f);
+}
+
+u32 SMusicTrack::PlayTimeMs()
+{
+	CSound_emitter* E = m_SourceStereo._feedback();
+	return E ? E->play_time() : 0;
+}
+
 //-----------------------------------------------------------------------------
 // level sound manager
 //-----------------------------------------------------------------------------
+// Process-wide, so a fresh level's first track never repeats the last serial seen.
+static u32 s_MusicPlaySerial = 0;
+
 CLevelSoundManager::CLevelSoundManager()
 {
 	m_CurrentTrack = 0;
 	m_NextTrackTime = 0;
+	m_PlayingFile[0] = 0;
+	m_PlayingElapsedMs = 0;
+	m_PlayingSerial = 0;
+	m_QueuedFile[0] = 0;
+	m_QueuedOffsetMs = 0;
+	m_HasQueued = false;
+}
+
+void CLevelSoundManager::PublishPlaying(SMusicTrack* T)
+{
+	xrCriticalSectionGuard guard(&m_HostMusicLock);
+	if (T)
+	{
+		xr_strcpy(m_PlayingFile, T->FileName());
+		m_PlayingElapsedMs = 0;
+		m_PlayingSerial = ++s_MusicPlaySerial;
+	}
+	else
+		m_PlayingFile[0] = 0;
+}
+
+bool CLevelSoundManager::PlayingTrack(string_path& file, u32& elapsed_ms, u32& serial)
+{
+	xrCriticalSectionGuard guard(&m_HostMusicLock);
+	if (!m_PlayingFile[0])
+		return false;
+	xr_strcpy(file, m_PlayingFile);
+	elapsed_ms = m_PlayingElapsedMs;
+	serial = m_PlayingSerial;
+	return true;
+}
+
+void CLevelSoundManager::QueueHostTrack(LPCSTR file, u32 offset_ms)
+{
+	xrCriticalSectionGuard guard(&m_HostMusicLock);
+	xr_strcpy(m_QueuedFile, file);
+	m_QueuedOffsetMs = offset_ms;
+	m_HasQueued = true;
+}
+
+void CLevelSoundManager::PlayHostTrack(LPCSTR file, u32 offset_ms)
+{
+	int idx = -1;
+	for (u32 k = 0; k < m_MusicTracks.size(); ++k)
+	{
+		if (!xr_strcmp(m_MusicTracks[k].FileName(), file))
+		{
+			idx = int(k);
+			break;
+		}
+	}
+	if (idx < 0)
+	{
+		Msg("! [xrRazom][music] host track '%s' is not in this level's music", file);
+		return;
+	}
+
+	SMusicTrack& T = m_MusicTracks[idx];
+	// A late resend of the track already started from its beginning: keep it.
+	if (offset_ms && idx == m_CurrentTrack && T.IsPlaying())
+		return;
+	if (offset_ms >= T.LengthMs())
+		return;
+
+	if (m_CurrentTrack >= 0 && m_CurrentTrack != idx)
+		m_MusicTracks[m_CurrentTrack].Stop();
+	m_CurrentTrack = idx;
+	T.Play(offset_ms);
+	Msg("[xrRazom][music] peer: following '%s' +%ums", file, offset_ms);
 }
 
 void CLevelSoundManager::Load()
@@ -238,6 +329,9 @@ void CLevelSoundManager::Unload()
 	// music
 	m_MusicTracks.clear();
 	m_PlayedMusicIndices.clear();
+	xrCriticalSectionGuard guard(&m_HostMusicLock);
+	m_PlayingFile[0] = 0;
+	m_HasQueued = false;
 }
 
 void CLevelSoundManager::Update()
@@ -258,7 +352,22 @@ void CLevelSoundManager::Update()
 	// music track
 	if (!m_MusicTracks.empty())
 	{
-		if (m_CurrentTrack < 0 && engine_time > m_NextTrackTime)
+		if (xrr_is_peer_session())
+		{
+			string_path file;
+			u32 offset_ms = 0;
+			bool queued;
+			{
+				xrCriticalSectionGuard guard(&m_HostMusicLock);
+				queued = m_HasQueued;
+				m_HasQueued = false;
+				xr_strcpy(file, m_QueuedFile);
+				offset_ms = m_QueuedOffsetMs;
+			}
+			if (queued)
+				PlayHostTrack(file, offset_ms);
+		}
+		else if (m_CurrentTrack < 0 && engine_time > m_NextTrackTime)
 		{
 			U32Vec indices;
 			for (u32 k = 0; k < m_MusicTracks.size(); k++)
@@ -287,6 +396,7 @@ void CLevelSoundManager::Update()
 				m_CurrentTrack = indices[idx];
 				SMusicTrack& T = m_MusicTracks[m_CurrentTrack];
 				T.Play();
+				PublishPlaying(&T);
 				m_PlayedMusicIndices.push_back(indices[idx]);
 				// Msg("Starting track %d", indices[idx]);
 #ifdef DEBUG
@@ -309,12 +419,18 @@ void CLevelSoundManager::Update()
 		{
 			SMusicTrack& T = m_MusicTracks[m_CurrentTrack];
 			if (!T.IsPlaying())
-			{	
+			{
 				m_CurrentTrack = -1;
 				m_NextTrackTime = engine_time;
+				PublishPlaying(nullptr);
 
 				if (!((0 == T.m_PauseTime.x) && (0 == T.m_PauseTime.y)))
 					m_NextTrackTime += Random.randI(T.m_PauseTime.x, T.m_PauseTime.y);
+			}
+			else if (xrr_is_host() && xrr_session_active())
+			{
+				xrCriticalSectionGuard guard(&m_HostMusicLock);
+				m_PlayingElapsedMs = T.PlayTimeMs();
 			}
 		}
 	}

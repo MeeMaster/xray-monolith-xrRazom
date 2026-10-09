@@ -33,6 +33,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
+#include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
@@ -816,6 +817,7 @@ void XrrNetManager::run_host_broadcasts(bool game_live)
     xrr_artifact_pos_host_tick(Device.dwTimeDelta, this);
     xrr_heli_host_tick(Device.dwTimeDelta, this);
     xrr_mounted_gun_host_tick(Device.dwTimeDelta, this);
+    xrr_level_music_host_tick(this);
     xrr_probe_zone_end(XPZ_BROADCAST);
 }
 

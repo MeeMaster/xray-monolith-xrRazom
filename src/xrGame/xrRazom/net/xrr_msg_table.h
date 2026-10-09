@@ -67,6 +67,7 @@ XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // zone layers; per-zone
 XRR_MSG( ZONE_STATE,              0, "ZONE_STATE"    )  // the whole EZoneState per zone, via GE_ZONE_STATE_CHANGE
 XRR_MSG( PULSE_ANOMALY,           0, "PULSE_ANOM"    )  // any↔any: a Pulse strike position, replayed locally by every machine
 XRR_MSG( WORLD_EFFECTOR,          0, "W_EFFECTR"     )  // cosmetic: a scripted camera/pp/sound effector
+XRR_MSG( LEVEL_MUSIC,             0, "LEVEL_MUSIC"   )  // host → peer: the level music track and how far in it is
 
 // jf=0: the first-update gate lands the apply on the m_data the level load rebuilt.
 XRR_MSG( WORLD_MDATA,             0, "WORLD_MDATA"   )  // one manifest key of the world m_data a peer never saves
