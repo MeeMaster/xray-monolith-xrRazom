@@ -765,7 +765,6 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_u8(fire_mode_index);
     w.w_u8(gl_mode);
     w.w_u8(xrr_actor_lights(actor));
-    w.w_u32(actor->get_money());
     w.w_str(helmet_sec.c_str());
     // Ids, because a section cannot tell two alike items apart.
     w.w_u16(weapon_item_id);

@@ -40,17 +40,22 @@ live value; the host only **persists** it.
 
 ## Rank & Reputation — `PEER_PROGRESS` (0x80)
 
-Wire: `s32 rank, s32 rep`. Direction disambiguates intent.
+Wire: `s32 rank, s32 rep, u32 money`. Direction disambiguates intent.
 
 ```
-peer → host  (report)   xrr_peer_progress_poll(), ~0.5s, change-gated
+peer → host  (report)   xrr_peer_progress_poll(), ~0.5s, change-gated, held
+                        while the gear restore is pending
                         → host stores in PeerDb (save sidecar / rejoin seed)
-                        + mirrors onto the proxy (client AND server-entity rank)
+                        + mirrors rank/rep onto the proxy (client AND server-entity rank)
 
 host → peer  (restore)  rpc_peer_progress_restore from spawn_peer_proxy
-                        → writes persisted rank/rep onto the recreated actor,
-                          seeds the report baseline
+                        → writes persisted rank/rep/money onto the recreated
+                          actor, drops the gear bundle's older money, seeds
+                          the report baseline
 ```
+
+Money rides here because otherwise PeerDb only caught it on an equipment change,
+so a host save between two such changes stored a stale amount.
 
 - Cascade rank/rep is **host-forwarded**, not peer-self-credited. This model
   originally assumed the peer's own bullets run the vanilla `rank_kill_points`

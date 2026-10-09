@@ -19,6 +19,8 @@ public:
     // the newest store, 0 when unknown.
     void set_mdata(xr_vector<u8>&& blob, u64 at);
     void clear();
+    // PEER_PROGRESS's restore carries a newer money value than this bundle.
+    void drop_money() { m_money = 0; }
 
     bool has_pending() const;
 

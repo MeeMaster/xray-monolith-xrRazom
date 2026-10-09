@@ -477,7 +477,7 @@ static void restore_peer_session_state(XrrNetManager* mgr, u64 peer_netid, u16 p
 
     // Rank/rep are peer-authored; RELATION_SYNC would clobber the live value.
     if (pd)
-        xrr_send_peer_progress_restore(mgr, peer_netid, pd->rank, pd->reputation);
+        xrr_send_peer_progress_restore(mgr, peer_netid, pd->rank, pd->reputation, pd->money);
 
     if (pd)
         xrr_send_peer_stats_restore(mgr, peer_netid, pd->stats_blob.c_str());

@@ -13,11 +13,12 @@ struct PeerPlayerData;
 // Peer: mirrors the actor's rank/rep onto its SE, which the PDA leaderboard reads.
 void xrr_sync_actor_se_progress(s32 rank, s32 rep);
 
-// PEER_PROGRESS: peer-authored rank/rep
+// PEER_PROGRESS: peer-authored rank/rep and money
 
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L);
 
-void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep);
+void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep,
+                                    u32 money);
 
 // ~0.5 s poll, no-op on host.
 void xrr_peer_progress_poll(XrrNetManager* mgr);

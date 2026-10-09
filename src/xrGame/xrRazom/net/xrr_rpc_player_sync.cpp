@@ -196,7 +196,6 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
 
     // Item ids: 0xFFFF = slot empty. A short packet is dropped whole rather than
     // read as "naked".
-    const u32  peer_money     = rd.r_u32();
     XrrStrView helmet_sv      = rd.r_str();
     const u16  weapon_item_id = rd.r_u16();
     const u16  outfit_item_id = rd.r_u16();
@@ -266,7 +265,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             visual.c_str(), armor.c_str(), helmet.c_str(),
             detector.c_str(), weapon.c_str(),
             active_slot, addon_state, static_cast<s8>(fire_mode_index),
-            gl_mode, peer_money, outfit_item_id, helmet_item_id, lights);
+            gl_mode, outfit_item_id, helmet_item_id, lights);
     }
 }
 

@@ -106,7 +106,7 @@ XRR_MSG( PEER_TELEPORT_REQUEST,   0, "TP_REQ"        )  // peer reached a telepo
 XRR_MSG( TELEPORT_ALL,            0, "TP_ALL"        )  // radius-gated, so teammates follow
 XRR_MSG( PLAYER_TAG,              0, "PLAYER_TAG"    )  // PLACE/REMOVE a ping marker on an entity or a spot
 XRR_MSG( PLAYER_CHAT,             0, "PLAYER_CHAT"   )  // global: survives level transitions
-XRR_MSG( PEER_PROGRESS,           0, "PEER_PROG"     )  // rank + reputation: the peer owns the live value, the host persists it
+XRR_MSG( PEER_PROGRESS,           0, "PEER_PROG"     )  // rank, reputation, money: the peer owns the live value, the host persists it
 XRR_MSG( PEER_PROGRESS_DELTA,     0, "PROG_DELTA"    )  // rank/rep the engine cascade granted the peer's proxy
 XRR_MSG( PEER_STATS,              0, "PEER_STAT"     )  // game_statistics: peer-authored, host-persisted, SET on restore
 XRR_MSG( PEER_CONDITION,          0, "PEER_COND"     )  // hunger/thirst/sleep: peer-authored, host-persisted

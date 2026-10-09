@@ -65,6 +65,7 @@ struct PeerReportState
     PeerReporter progress;
     s32          last_sent_rank{ 0 };
     s32          last_sent_rep{ 0 };
+    u32          last_sent_money{ 0 };
     u32          progress_ctr{ 0 };
 
     PeerReporter stats;
@@ -75,19 +76,22 @@ struct PeerReportState
 };
 static PeerReportState s_pr;
 
-static void send_peer_progress_report(XrrNetManager* mgr, s32 rank, s32 rep)
+static void send_peer_progress_report(XrrNetManager* mgr, s32 rank, s32 rep, u32 money)
 {
     XrrWriter w;
     w.w_s32(rank);
     w.w_s32(rep);
+    w.w_u32(money);
     mgr->send_to_host_reliable(XrrMsgType::PEER_PROGRESS, w.buf);
 }
 
-void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep)
+void xrr_send_peer_progress_restore(XrrNetManager* mgr, u64 peer_netid, s32 rank, s32 rep,
+                                    u32 money)
 {
     XrrWriter w;
     w.w_s32(rank);
     w.w_s32(rep);
+    w.w_u32(money);
     mgr->send_rpc_to(peer_netid, XrrMsgType::PEER_PROGRESS, w.buf);
 }
 
@@ -124,29 +128,36 @@ void xrr_peer_progress_poll(XrrNetManager* mgr)
 {
     if (mgr->is_host() || !mgr->is_session_active()) return;
     if (!s_pr.progress.armed()) return;
+    // The gear restore sets the money; before it the actor holds a fresh default.
+    if (mgr->pending_restore().has_pending()) return;
     if (++s_pr.progress_ctr < 30) return;   // ~0.5 s at 60 fps
     s_pr.progress_ctr = 0;
 
     CInventoryOwner* iown = smart_cast<CInventoryOwner*>(Actor());
     if (!iown) return;
 
-    const s32 rank = iown->Rank();
-    const s32 rep  = iown->Reputation();
+    const s32 rank  = iown->Rank();
+    const s32 rep   = iown->Reputation();
+    const u32 money = iown->get_money();
 
     // Ahead of the change gate: the local kill cascade climbs the client between reports.
     xrr_sync_actor_se_progress(rank, rep);
 
-    if (rank == s_pr.last_sent_rank && rep == s_pr.last_sent_rep) return;
+    if (rank == s_pr.last_sent_rank && rep == s_pr.last_sent_rep
+        && money == s_pr.last_sent_money)
+        return;
 
-    s_pr.last_sent_rank = rank;
-    s_pr.last_sent_rep  = rep;
-    send_peer_progress_report(mgr, rank, rep);
+    s_pr.last_sent_rank  = rank;
+    s_pr.last_sent_rep   = rep;
+    s_pr.last_sent_money = money;
+    send_peer_progress_report(mgr, rank, rep, money);
 }
 
-static void xrr_seed_peer_progress_baseline(s32 rank, s32 rep)
+static void xrr_seed_peer_progress_baseline(s32 rank, s32 rep, u32 money)
 {
-    s_pr.last_sent_rank = rank;
-    s_pr.last_sent_rep  = rep;
+    s_pr.last_sent_rank  = rank;
+    s_pr.last_sent_rep   = rep;
+    s_pr.last_sent_money = money;
     s_pr.progress.seed();
 }
 
@@ -303,8 +314,10 @@ void xrr_handle_peer_progress_delta(XrrReader& rd, lua_State* L)
 
 void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_State* L)
 {
-    const s32 rank = rd.r_s32();
-    const s32 rep  = rd.r_s32();
+    const s32 rank  = rd.r_s32();
+    const s32 rep   = rd.r_s32();
+    const u32 money = rd.r_u32();
+    if (!rd.good()) return;
 
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -319,6 +332,7 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
         {
             pd->rank       = rank;
             pd->reputation = rep;
+            pd->money      = money;
         }
         if (netid == 0) return;
 
@@ -360,11 +374,14 @@ void xrr_handle_peer_progress(XrrReader& rd, HSteamNetConnection sender, lua_Sta
     CInventoryOwner* iown = smart_cast<CInventoryOwner*>(Actor());
     if (!iown) return;
 
-    Msg("[xrRazom][progress] restore rank=%d rep=%d", rank, rep);
+    Msg("[xrRazom][progress] restore rank=%d rep=%d money=%u", rank, rep, money);
     iown->SetRank(rank);
     iown->SetReputation(rep);
     xrr_sync_actor_se_progress(rank, rep);
-    xrr_seed_peer_progress_baseline(rank, rep);
+    // The gear bundle carries money only with a non-empty inventory, and is older.
+    iown->set_money(money, false);
+    mgr->pending_restore().drop_money();
+    xrr_seed_peer_progress_baseline(rank, rep, money);
 
     // The peer never loads a save, so game_statistics' notification baseline sits
     // at new-game defaults and the first increment would pop a spurious PDA news.
