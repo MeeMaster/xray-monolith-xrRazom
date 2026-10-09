@@ -361,13 +361,29 @@ void xrr_set_client_alife_create_gate(bool armed)
     s_client_create_gate = armed;
 }
 
+// A mod's new-game initializer creates by the hundred in one frame: name the
+// first few, count the rest.
+static constexpr u32 CREATE_BLK_NAMED = 3;
+static u32 s_create_blk_frame = 0;
+static u32 s_create_blk_count = 0;
+
 bool xrr_client_alife_create_blocked(const char* what)
 {
     if (!s_client_create_gate)  return false;
     if (!xrr_is_peer_session()) return false;
     XrrNetManager* mgr = XrrNetManager::get();
     if (mgr && mgr->peer_chain_window()) return false;
-    Msg("!XRR: alife():%s blocked on client", what ? what : "create");
+
+    if (s_create_blk_frame != Device.dwFrame)
+    {
+        if (s_create_blk_count > CREATE_BLK_NAMED)
+            Msg("!XRR: ... %u further alife() creates blocked that frame",
+                s_create_blk_count - CREATE_BLK_NAMED);
+        s_create_blk_frame = Device.dwFrame;
+        s_create_blk_count = 0;
+    }
+    if (++s_create_blk_count <= CREATE_BLK_NAMED)
+        Msg("!XRR: alife():%s blocked on client", what ? what : "create");
     return true;
 }
 
