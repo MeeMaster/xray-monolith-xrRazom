@@ -292,6 +292,10 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     const u16 obj_id       = item->object().ID();
     const u32 peer_item_id = static_cast<u32>(obj_id);
 
+    // A Lua take callback (ammo aggregation) can release the item before this
+    // hook runs; its REMOVE is already on the wire, so an ADD would resurrect it.
+    if (xrr_release_in_flight(obj_id)) return;
+
     // Undoes the ground drop's save exclusion.
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(obj_id, true))
