@@ -442,6 +442,9 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
     if (offline)
     {
+        // Never registered on the host, so it does not outlive the holder's online.
+        if (xrr_section_is_bolt(snap.section.c_str())) return true;
+
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
                                       offline->m_tGraphID, p.id);
         if (!se)

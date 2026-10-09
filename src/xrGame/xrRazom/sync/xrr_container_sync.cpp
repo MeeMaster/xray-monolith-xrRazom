@@ -456,6 +456,9 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
     for (const XrrItemSnapshot& s : host_items)
     {
         if (s.section.empty() || kept_ids.count(s.item_id)) continue;
+        // Vanilla never registers a bolt, so the host frees its id when the NPC goes
+        // offline; one registered here would outlive that and squat the id.
+        if (xrr_section_is_bolt(s.section.c_str())) continue;
         const u16 adopt = xrr_adopt_host_id(s.item_id, s.section.c_str());
         CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, s, holder->o_Position,
                                                         holder->m_tNodeID, holder->m_tGraphID,
