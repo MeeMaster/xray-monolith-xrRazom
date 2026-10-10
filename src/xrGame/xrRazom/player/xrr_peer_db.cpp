@@ -126,7 +126,8 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
                                         pcstr visual, pcstr armor, pcstr helmet,
                                         pcstr detector, pcstr weapon,
                                         u8 slot, u8 addon, s8 fire_mode, u8 gl_mode,
-                                        u16 outfit_item_id, u16 helmet_item_id, u8 lights)
+                                        u16 weapon_item_id, u16 outfit_item_id,
+                                        u16 helmet_item_id, u8 lights)
 {
     PeerPlayerData* pd = find(nickname);
     if (!pd) return;
@@ -145,9 +146,17 @@ void XrrPeerDb::capture_player_equipped(pcstr nickname,
 
     pd->active_slot = slot;
     pd->addon_state = addon;
-    pd->fire_mode   = fire_mode;
-    pd->gl_mode     = gl_mode;
     pd->lights      = lights;
+
+    // Each weapon's record holds its modes as of its last time in hand. A fire_modes
+    // upgrade or a GL detach out of hand is caught only on the next draw.
+    auto wpn = pd->inventory.find(weapon_item_id);
+    if (wpn != pd->inventory.end())
+    {
+        if (static_cast<u8>(fire_mode) != XRR_WPN_MODE_UNSTATED)
+            wpn->second.fire_mode = static_cast<u8>(fire_mode);
+        wpn->second.gl_mode = gl_mode;
+    }
     Msg("[xrRazom][PeerDb] capture_equipped nick=%s armor=%s(%u) helmet=%s(%u) weapon=%s slot=%u",
         nickname, armor ? armor : "", outfit_item_id, helmet ? helmet : "", helmet_item_id,
         weapon ? weapon : "", slot);
@@ -233,8 +242,8 @@ void XrrPeerDb::clear()
 static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v9 are appended to the per-peer record, so an older record reads
 // as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
-// map; v16 dropped the torch section.
-static const u32 XRR_PEERS_VERSION        = 17;
+// map; v16 dropped the torch section; v18 moved the fire and GL mode into the items.
+static const u32 XRR_PEERS_VERSION        = 18;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 
@@ -293,8 +302,6 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_stringZ(pd.weapon_section.c_str());
         w->w_u8(pd.active_slot);
         w->w_u8(pd.addon_state);
-        w->w_s8(pd.fire_mode);
-        w->w_u8(pd.gl_mode);
         w->w_stringZ(pd.last_level.c_str());
         w->w_fvector3(pd.last_pos);
         w->w_float(pd.last_yaw);
@@ -335,6 +342,8 @@ void XrrPeerDb::save(pcstr save_name) const
             }
             w->w_u8(item.gl_grenades);
             w->w_u8(item.scope_index);   // v15
+            w->w_u8(item.fire_mode);     // v18
+            w->w_u8(item.gl_mode);
         }
 
         w->w_s32(pd.reputation);
@@ -500,8 +509,8 @@ void XrrPeerDb::load(pcstr save_name)
         r->r_stringZ(pd.weapon_section);
         pd.active_slot = r->r_u8();
         pd.addon_state = r->r_u8();
-        pd.fire_mode   = r->r_s8();
-        pd.gl_mode     = r->r_u8();
+        if (version < 18)
+            r->advance(2);     // the active weapon's fire and GL mode, now per item
         r->r_stringZ(pd.last_level);
         r->r_fvector3(pd.last_pos);
         pd.last_yaw     = r->r_float();
@@ -547,6 +556,11 @@ void XrrPeerDb::load(pcstr save_name)
             item.gl_grenades = r->r_u8();
             if (version >= 15)
                 item.scope_index = r->r_u8();
+            if (version >= 18)
+            {
+                item.fire_mode = r->r_u8();
+                item.gl_mode   = r->r_u8();
+            }
             // Filtered only after the full read: records carry no length prefix.
             if (xrr_section_is_untracked(item.section.c_str()))
             {

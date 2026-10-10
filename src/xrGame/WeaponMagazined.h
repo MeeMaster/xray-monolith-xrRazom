@@ -136,6 +136,7 @@ public:
 	virtual void RefillMagazineForMirror();
 	void ForceReadyToFire()    { fShotTimeCounter = -0.001f; }
 	int  GetFireModeIndex()  const { return m_iCurFireMode; }
+	u32  GetFireModesCount() const { return static_cast<u32>(m_aFireModes.size()); }	// xrRazom
 
 	virtual bool GetBriefInfo(II_BriefInfo& info);
 

@@ -265,7 +265,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
             visual.c_str(), armor.c_str(), helmet.c_str(),
             detector.c_str(), weapon.c_str(),
             active_slot, addon_state, static_cast<s8>(fire_mode_index),
-            gl_mode, outfit_item_id, helmet_item_id, lights);
+            gl_mode, weapon_item_id, outfit_item_id, helmet_item_id, lights);
     }
 }
 

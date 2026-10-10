@@ -721,6 +721,28 @@ static u16 slot_item_id(CActor* actor, u16 slot)
     return item ? static_cast<u16>(item->object().ID()) : u16(-1);
 }
 
+struct WeaponModes
+{
+    u8 addon_state{ 0 };
+    u8 fire_mode{ XRR_WPN_MODE_UNSTATED };
+    u8 gl_mode{ 0 };
+};
+
+// m_iCurFireMode is never initialised on a weapon without fire_modes.
+static WeaponModes read_weapon_modes(CObject* obj)
+{
+    WeaponModes m;
+    CWeapon* wpn = smart_cast<CWeapon*>(obj);
+    if (!wpn) return m;
+    m.addon_state = wpn->GetAddonsState();
+    if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(wpn))
+        if (mag->HasFireModes())
+            m.fire_mode = static_cast<u8>(mag->GetFireModeIndex());
+    if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
+        m.gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
+    return m;
+}
+
 void xrr_player_sync_send_equipped(XrrNetManager* mgr,
                                    pcstr weapon_section, u8 slot,
                                    u16 weapon_item_id)
@@ -737,18 +759,11 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     if (PIItem outfit = actor->inventory().ItemFromSlot(OUTFIT_SLOT))
         armor_sec = outfit->object().cNameSect().c_str();
 
-    u8 addon_state = 0;
-    u8 fire_mode_index = 0;
-    u8 gl_mode = 0;
-    xr_string detector_sec;
-    if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(actor->inventory().ActiveItem()))
-    {
-        addon_state     = wpn->GetAddonsState();
-        fire_mode_index = static_cast<u8>(wpn->GetFireModeIndex());
-        if (CWeaponMagazinedWGrenade* gl = smart_cast<CWeaponMagazinedWGrenade*>(wpn))
-            gl_mode = gl->GetGrenadeLauncherMode() ? 1 : 0;
-    }
-    detector_sec = read_active_detector_section(actor);
+    // From the weapon the message names, not ActiveItem(): the host files the modes
+    // under that id, and a device in hand is not the avatar's weapon.
+    const WeaponModes modes = read_weapon_modes(
+        weapon_item_id != u16(-1) ? Level().Objects.net_Find(weapon_item_id) : nullptr);
+    xr_string detector_sec = read_active_detector_section(actor);
 
     xr_string helmet_sec;
     if (PIItem helm = actor->inventory().ItemFromSlot(HELMET_SLOT))
@@ -760,10 +775,10 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     w.w_str(armor_sec.c_str());
     w.w_str(weapon_section ? weapon_section : "");
     w.w_u8(slot);
-    w.w_u8(addon_state);
+    w.w_u8(modes.addon_state);
     w.w_str(detector_sec.c_str());
-    w.w_u8(fire_mode_index);
-    w.w_u8(gl_mode);
+    w.w_u8(modes.fire_mode);
+    w.w_u8(modes.gl_mode);
     w.w_u8(xrr_actor_lights(actor));
     w.w_str(helmet_sec.c_str());
     // Ids, because a section cannot tell two alike items apart.
@@ -809,8 +824,6 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     u8              slot  = wv.slot;
 
     xr_string weapon_sec;
-    u8        addon_state = 0;
-    s8        fire_mode_index = 0;
     if (witem)
     {
         weapon_sec = witem->object().cNameSect().c_str();
@@ -823,17 +836,11 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
             if (!slot_item || slot_item->object_id() != witem->object_id())
                 return;
         }
-
-        if (CWeaponMagazined* wpn = smart_cast<CWeaponMagazined*>(witem))
-        {
-            addon_state = wpn->GetAddonsState();
-            fire_mode_index = static_cast<s8>(wpn->GetFireModeIndex());
-        }
-        else if (CWeapon* wpn = smart_cast<CWeapon*>(witem))
-        {
-            addon_state = wpn->GetAddonsState();
-        }
     }
+    const WeaponModes modes       = read_weapon_modes(witem ? &witem->object() : nullptr);
+    const u8          addon_state = modes.addon_state;
+    const s8          fire_mode_index = static_cast<s8>(modes.fire_mode);
+    const u8          gl_mode     = modes.gl_mode;
 
     xr_string detector_sec = read_active_detector_section(actor);
 
@@ -851,6 +858,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         st.last_addon_state      = addon_state;
         st.last_detector_sec     = detector_sec;
         st.last_fire_mode_index  = fire_mode_index;
+        st.last_gl_mode          = gl_mode;
         st.last_lights           = lights;
         st.equipped_baseline_valid = true;
         if (!st.equipped_force_send)
@@ -866,13 +874,15 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     bool addon_changed      = (st.last_addon_state      != addon_state);
     bool detector_changed   = (st.last_detector_sec     != detector_sec);
     bool fire_mode_changed  = (st.last_fire_mode_index  != fire_mode_index);
+    bool gl_mode_changed    = (st.last_gl_mode          != gl_mode);
     bool lights_changed     = (st.last_lights           != lights);
 
-    // gl_mode is not a trigger: a GL toggle rides WPN_STATE_EDGE.
+    // The avatar's GL toggle rides WPN_STATE_EDGE; gl_mode is a trigger for the
+    // host's per-weapon record.
     if (!st.equipped_force_send
         && !visual_changed && !outfit_changed && !helmet_changed && !torch_changed
         && !weapon_changed && !slot_changed && !addon_changed && !detector_changed
-        && !fire_mode_changed && !lights_changed)
+        && !fire_mode_changed && !gl_mode_changed && !lights_changed)
         return;
     st.equipped_force_send = false;
 
@@ -888,6 +898,7 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
     st.last_addon_state      = addon_state;
     st.last_detector_sec     = detector_sec;
     st.last_fire_mode_index  = fire_mode_index;
+    st.last_gl_mode          = gl_mode;
     st.last_lights           = lights;
 }
 

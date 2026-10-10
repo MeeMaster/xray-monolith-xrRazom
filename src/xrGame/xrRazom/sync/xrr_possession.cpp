@@ -896,6 +896,8 @@ namespace
         snap.addon_state    = it.addon_state;
         snap.scope_index    = it.scope_index;
         snap.gl_grenades    = it.gl_grenades;
+        snap.fire_mode      = it.fire_mode;
+        snap.gl_mode        = it.gl_mode;
         snap.upgrades.reserve(it.upgrades.size());
         for (const auto& upg : it.upgrades)
             snap.upgrades.emplace_back(upg);

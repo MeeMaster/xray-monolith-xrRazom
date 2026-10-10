@@ -63,6 +63,8 @@ void XrrItemSnapshot::write(XrrWriter& w) const
     w.w_u8(addon_state);
     w.w_u8(scope_index);
     w.w_u8(gl_grenades);
+    w.w_u8(fire_mode);
+    w.w_u8(gl_mode);
     w.w_u8(attached ? 1u : 0u);
     const u8 upg_count = upgrades.size() < 255
         ? static_cast<u8>(upgrades.size())
@@ -89,6 +91,8 @@ bool XrrItemSnapshot::read(XrrReader& r)
     addon_state    = r.r_u8();
     scope_index    = r.r_u8();
     gl_grenades    = r.r_u8();
+    fire_mode      = r.r_u8();
+    gl_mode        = r.r_u8();
     attached       = r.r_u8() != 0;
     const u8 upg_count = r.r_u8();
     if (!r.good()) return false;
@@ -124,6 +128,9 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
     {
         s.ammo_elapsed = static_cast<u16>(mag->GetAmmoElapsed());
         s.ammo_type    = mag->GetAmmoType();
+        // Never initialised on a weapon without fire_modes.
+        if (mag->HasFireModes())
+            s.fire_mode = static_cast<u8>(mag->GetFireModeIndex());
     }
 
     // PerformSwitchGL swaps the primary and GL magazines in grenade mode, so the read
@@ -135,6 +142,7 @@ XrrItemSnapshot XrrItemSnapshot::from_item(CInventoryItem* itm, bool with_se_dat
         s.ammo_elapsed = prim_count;
         s.ammo_type    = prim_type;
         s.gl_grenades  = static_cast<u8>(((gl_type & 0x3) << 6) | (gl_count & 0x3F));
+        s.gl_mode      = glw->GetGrenadeLauncherMode() ? 1 : 0;
     }
 
     if (CEatableItem* eat = itm->cast_eatable_item())
@@ -178,7 +186,26 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
         }
     }
 
-    if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
+    // The fills below are normal-mode values, so a weapon in grenade mode leaves it
+    // for them and is set back last. Only when something changes: each switch fires
+    // the zoom-type callback.
+    CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go);
+    const bool was_gl = glw && glw->GetGrenadeLauncherMode();
+    if (was_gl)
+    {
+        u16 prim_count; u8 prim_type, gl_count, gl_type;
+        glw->GetCanonicalMagazines(prim_count, prim_type, gl_count, gl_type);
+        const u8 want_gl_count = gl_grenades & 0x3F;
+        if (prim_count != ammo_elapsed || prim_type != ammo_type
+            || (want_gl_count > 0 && gl_count != want_gl_count)
+            || glw->GetAddonsState() != addon_state)
+            glw->SetGrenadeLauncherMode(false);
+    }
+    // Still in grenade mode means the canonical magazines already match, and the
+    // live fields below are the swapped ones.
+    const bool fill = !(glw && glw->GetGrenadeLauncherMode());
+
+    if (CWeaponMagazined* mag = fill ? smart_cast<CWeaponMagazined*>(&go) : nullptr)
     {
         // SetAmmoElapsed fills from m_ammoTypes[m_ammoType] unchecked and rebuilds only
         // on a size change, so a type change empties the magazine first and the wire
@@ -195,13 +222,12 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
     }
 
     // net_Spawn's single-player branch sets iAmmoElapsed2 without filling m_magazine2,
-    // so the GL can't fire; gate on the vector, not the count. Normal mode only: in
-    // grenade mode m_magazine2 is the primary.
-    if (CWeaponMagazinedWGrenade* glw = smart_cast<CWeaponMagazinedWGrenade*>(&go))
+    // so the GL can't fire; gate on the vector, not the count.
+    if (glw && fill)
     {
         const u8 gl_count = gl_grenades & 0x3F;
         const u8 gl_type  = gl_grenades >> 6;
-        if (gl_count > 0 && !glw->GetGrenadeLauncherMode()
+        if (gl_count > 0
             && gl_type < glw->m_ammoTypes2.size()
             && static_cast<u8>(glw->m_magazine2.size()) != gl_count)
         {
@@ -266,6 +292,16 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
         }
     }
 
+    // After the upgrades: a fire_modes upgrade resets the mode. SetFireMode clamps
+    // an unknown index to 0, a mode the weapon may not have been in.
+    if (fire_mode != XRR_WPN_MODE_UNSTATED)
+        if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(&go))
+            if (mag->HasFireModes() && fire_mode < mag->GetFireModesCount()
+                && mag->GetFireModeIndex() != fire_mode)
+                mag->SetFireMode(fire_mode);
+    if (glw)
+        glw->SetGrenadeLauncherMode(gl_mode != XRR_WPN_MODE_UNSTATED ? gl_mode != 0 : was_gl);
+
     apply_mirror_item_attached(itm, attached);
 }
 
@@ -288,6 +324,8 @@ PeerInventoryItem xrr_peer_item_from_snapshot(u32 peer_item_id,
     it.ammo_elapsed   = snap.ammo_elapsed;
     it.ammo_type      = snap.ammo_type;
     it.gl_grenades    = snap.gl_grenades;
+    it.fire_mode      = snap.fire_mode;
+    it.gl_mode        = snap.gl_mode;
     it.addon_state    = snap.addon_state;
     it.scope_index    = snap.scope_index;
     it.remaining_uses = snap.remaining_uses;
@@ -309,6 +347,8 @@ void PeerInventoryItem::write_entry(XrrWriter& w) const
     w.w_u16(ammo_elapsed);
     w.w_u8(ammo_type);
     w.w_u8(gl_grenades);
+    w.w_u8(fire_mode);
+    w.w_u8(gl_mode);
     w.w_u8(addon_state);
     w.w_u8(scope_index);
     w.w_u8(slot);
@@ -330,6 +370,8 @@ bool PeerInventoryItem::read_entry(XrrReader& rd)
     ammo_elapsed   = rd.r_u16();
     ammo_type      = rd.r_u8();
     gl_grenades    = rd.r_u8();
+    fire_mode      = rd.r_u8();
+    gl_mode        = rd.r_u8();
     addon_state    = rd.r_u8();
     scope_index    = rd.r_u8();
     slot           = rd.r_u8();

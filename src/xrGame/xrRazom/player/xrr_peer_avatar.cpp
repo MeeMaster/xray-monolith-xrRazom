@@ -450,7 +450,9 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
     // PLAYER_EQUIPPED on any mode change, so it converges.
     if (CWeaponMagazined* w = smart_cast<CWeaponMagazined*>(inventory().ActiveItem()))
     {
-        w->SetFireMode(static_cast<int>(fire_mode));
+        // SetFireMode would clamp an unstated mode to 0.
+        if (fire_mode != XRR_WPN_MODE_UNSTATED)
+            w->SetFireMode(static_cast<int>(fire_mode));
         if (auto* glw = smart_cast<CWeaponMagazinedWGrenade*>(w))
         {
             // Silent: the join seed, and a backstop for an eSwitch edge dropped on a

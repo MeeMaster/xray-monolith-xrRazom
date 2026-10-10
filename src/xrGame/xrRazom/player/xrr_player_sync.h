@@ -55,7 +55,8 @@ struct XrrPlayerSyncState
 
     bool inv_force_send{ true };  // initial join: fires the first snapshot
 
-    s8        last_fire_mode_index { -1 };  // -1 = uninitialized
+    s8        last_fire_mode_index { -1 };
+    u8        last_gl_mode { 0 };
 
     u8        last_lights { 0 };
     u16       last_torch_id { u16(-1) };

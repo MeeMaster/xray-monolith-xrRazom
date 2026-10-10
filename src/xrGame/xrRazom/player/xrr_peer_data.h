@@ -9,6 +9,9 @@
 struct XrrWriter;
 struct XrrReader;
 
+// A fire_mode / gl_mode no one stated; the weapon keeps the mode it has.
+constexpr u8 XRR_WPN_MODE_UNSTATED = 0xFF;
+
 struct PeerInventoryItem
 {
     u32       peer_item_id{ 0 }; // the item's entity id, shared by host and peer
@@ -20,6 +23,8 @@ struct PeerInventoryItem
     u8        gl_grenades{ 0 };  // underbarrel GL: packed (type<<6 | count), 0 = empty/none
     u8        addon_state{ 0 };  // scope/silencer/GL bitfield
     u8        scope_index{ 0 };  // which optic the scope bit means (CWeapon::m_cur_scope)
+    u8        fire_mode{ XRR_WPN_MODE_UNSTATED }; // CWeaponMagazined::m_iCurFireMode
+    u8        gl_mode{ XRR_WPN_MODE_UNSTATED };   // 1 = underbarrel GL selected
     u8        slot{ 0xFF };      // inventory slot (0xFF = ruck/unslotted)
     u8        place{ 0 };        // eItemPlace: 0=undefined, 1=slot, 2=belt, 3=ruck
     u8        remaining_uses{ 0 }; // CEatableItem::m_iRemainingUses (food/toolkits)
@@ -82,8 +87,6 @@ struct PeerPlayerData
     xr_string  weapon_section;
     u8         active_slot{ 0 };
     u8         addon_state{ 0 };
-    s8         fire_mode{ 0 };
-    u8         gl_mode{ 0 };
     // PLAYER_EQUIPPED lights bits. A torch's light lives in its CSE update state,
     // which a restored item record does not carry.
     u8         lights{ 0 };

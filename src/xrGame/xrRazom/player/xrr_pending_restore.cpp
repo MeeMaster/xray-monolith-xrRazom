@@ -103,6 +103,8 @@ static XrrItemSnapshot bundle_snapshot(const PeerInventoryItem& item)
     snap.addon_state    = item.addon_state;
     snap.scope_index    = item.scope_index;
     snap.gl_grenades    = item.gl_grenades;
+    snap.fire_mode      = item.fire_mode;
+    snap.gl_mode        = item.gl_mode;
     snap.upgrades.reserve(item.upgrades.size());
     for (const auto& upg : item.upgrades)
         snap.upgrades.emplace_back(upg);

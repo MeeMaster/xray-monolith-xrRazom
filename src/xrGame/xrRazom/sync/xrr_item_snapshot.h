@@ -28,6 +28,8 @@ struct XrrItemSnapshot
     u8                   scope_index    { 0 };
     // Packed (type<<6 | count) like a_elapsed_grenades; 0 = empty or no GL.
     u8                   gl_grenades    { 0 };
+    u8                   fire_mode      { XRR_WPN_MODE_UNSTATED };
+    u8                   gl_mode        { XRR_WPN_MODE_UNSTATED };
     xr_vector<xr_string> upgrades;
     // Bone-attached to its owner. Applied only on a peer, to a mirror NPC's item;
     // never diffed or persisted.
