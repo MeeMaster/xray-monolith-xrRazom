@@ -234,6 +234,8 @@ local function declare_builtins()
 	-- GAMMA Mags Reloaded: an installed pouch / loader exists only as its entry.
 	if mag_pouches     then declare("pouches") end
 	if speed_loaders   then declare("speed_loaders") end
+	-- BaS / GAMMA Laser Settings: the per-weapon laser toggle.
+	if zzz_bas_laser_control then declare("saved_lasers_id") end
 end
 
 function on_game_start()
