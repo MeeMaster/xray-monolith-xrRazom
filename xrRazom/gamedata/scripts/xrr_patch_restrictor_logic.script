@@ -35,6 +35,7 @@ local FX = {
     { "hit_actor",              GATED  },
     { "save_actor_position",    GATED  },
     { "restore_actor_position", GATED  },
+    { "jup_teleport_actor",     GATED  },  -- an offset from the actor: each runs its own
     { "enable_ui",              ALWAYS },
     { "enable_imput",           ALWAYS },
     { "stop_tutorial",          ALWAYS },
