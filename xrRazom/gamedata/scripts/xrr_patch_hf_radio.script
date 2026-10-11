@@ -75,7 +75,10 @@ local function file_names(path)
         local name = files:GetAt(i - 1):sub(1, -5)   -- drop ".ogg", as the mod does
         names[i], index[normalized(name)] = name, i
     end
-    if #names == 0 then names[1], index["@no_sound"] = "@no_sound", 1 end
+    if #names == 0 then
+        printf("![xrRazom][hf-radio] no sounds under %s — that station plays the mod's silence", path)
+        names[1], index["@no_sound"] = "@no_sound", 1
+    end
     return { names = names, index = index }
 end
 
