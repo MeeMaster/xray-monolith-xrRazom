@@ -650,6 +650,7 @@ public:
 	bool HasWeapon();
 	// xrRazom
 	bool xrr_weapon_state(bool& firing, float& heading, float& pitch) const;
+	void xrr_explode() { CarExplode(); }
 	bool WpnCanHit();
 	float FireDirDiff();
 	bool isObjectVisible(CScriptGameObject* O);

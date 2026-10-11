@@ -10,6 +10,7 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "Hit.h"
 #include "GameObject.h"
+#include "Car.h"
 #include "xrr_physics_sync.h"
 #include "xrr_mirror_map.h"
 #include "xrr_item_facts.h"
@@ -47,6 +48,10 @@ static void replay_explosion(CObject* obj, u16 initiator_id, const Fvector& pos,
                              const Fvector& normal)
 {
     s_peer_explosion_in_progress = true;
+    // CarExplode's own explode event is only queued; the synchronous replay below sets
+    // flExploding first, so that event lands on OnEvent's guard, not as an unflagged blast.
+    if (CCar* car = smart_cast<CCar*>(obj))
+        car->xrr_explode();
     const bool ok = xrr_force_explode_object(obj, initiator_id, pos, normal);
     s_peer_explosion_in_progress = false;
 
@@ -97,7 +102,7 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     if (!mgr || !mgr->is_host()) return;
 
     CObject* obj = g_pGameLevel ? Level().Objects.net_Find(object_id) : nullptr;
-    if (!obj || !xrr_is_explosive_item(obj)) return;
+    if (!obj || !(xrr_is_explosive_item(obj) || smart_cast<CCar*>(obj))) return;
 
     // Recorded even with no peers: late joiners replay it.
     xrr_destroyed_add(object_id);
@@ -243,6 +248,14 @@ void xrr_handle_join_destroyed_objects(XrrReader& rd)
         if (!obj) continue;
 
         Fvector up; up.set(0.f, 1.f, 0.f);
+        // The host keeps a car until its explosion ends; replaying it hides and later
+        // removes the joiner's hull the same way.
+        if (smart_cast<CCar*>(obj))
+        {
+            replay_explosion(obj, obj->ID(), obj->Position(), up);
+            ++applied;
+            continue;
+        }
         if (xrr_force_destroy_object(obj, up) ||
             xrr_force_break_object(obj) ||
             xrr_hide_explosive_object(obj) ||

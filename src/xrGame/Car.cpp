@@ -661,6 +661,10 @@ void CCar::OnHUDDraw(CCustomHUD* hud, IDSGraphManager* DM)
 //void CCar::Hit(float P,Fvector &dir,CObject * who,s16 element,Fvector p_in_object_space, float impulse, ALife::EHitType hit_type)
 void CCar::Hit(SHit* pHDS)
 {
+	// xrRazom: the host owns car health; a peer forwards its own hits and drops the rest.
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+		return;
+
 	SHit HDS = *pHDS;
 	//if(CDelayedActionFuse::isActive()||Initiator()==u16(-1)&&HDS.hit_type==ALife::eHitTypeStrike)
 	//{

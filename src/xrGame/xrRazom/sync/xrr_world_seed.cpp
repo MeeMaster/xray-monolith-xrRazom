@@ -11,6 +11,8 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
 #include "xrServer.h"
 #include "xrMessages.h"
 #include "ai_space.h"
@@ -98,6 +100,26 @@ static u32 write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
     return bytes;
 }
 
+// A saved car spawns from the CSE's saved bone states, which only a save refreshes,
+// so a car moved since then would reach the joiner at its saved pose. This is the
+// vanilla save step (Objects_net_Save + Process_save) for that one object.
+static void refresh_car_se(CSE_ALifeDynamicObject* dyn)
+{
+    if (!g_pGameLevel || !smart_cast<CSE_ALifeCar*>(dyn)) return;
+
+    CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(dyn->ID)));
+    if (!go || go->getDestroy() || !go->net_SaveRelevant()) return;
+    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
+    if (!psh || !psh->PPhysicsShell()) return;
+
+    NET_Packet pkt;
+    pkt.write_start();
+    pkt.read_start();
+    go->net_Save(pkt);
+    CSE_Abstract* se = dyn;
+    se->load(pkt);
+}
+
 // Host-side: ids peers already hold, via the join walk or an earlier delta.
 // Saveable fixtures only: a non-saved one vanishes at the next world rebuild
 // with no release hook, and its stale id would suppress the next tenant's delta.
@@ -179,6 +201,8 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
         if (xrr_is_static_world_seed_se(se))
         {
+            // Join walk only: the delta path runs inside net_Spawn, before the shell exists.
+            refresh_car_se(se);
             c.next_entry();
             bytes += write_seed_entry(c.w, se);
             if (se->m_flags.test(CSE_ALifeObject::flCanSave))
