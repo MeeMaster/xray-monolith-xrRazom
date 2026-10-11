@@ -27,6 +27,25 @@ static constexpr float SCAN_RANGE_SQ   = 60.f  * 60.f;
 
 static constexpr u16   MAX_ELEMS       = 64;
 
+// About two emit periods: an interval stretched by host-frame quantization or a
+// late packet still has its far end buffered.
+static constexpr u32   PLAYBACK_DELAY_MS = 70;
+static constexpr u32   CLOCK_WINDOW_MS   = 1000;
+// An unfed stream is dropped: resting under the dead band, settled frame lost,
+// or its id recycled.
+static constexpr u32   STREAM_STALE_MS   = 1000;
+
+static s32 ms_diff(u32 a, u32 b) { return static_cast<s32>(a - b); }
+
+static bool pose_moved(const CorpseElemPose& last, const SPHNetState& st)
+{
+    if (last.pos.distance_to_sqr(st.position) > POS_DELTA_SQ) return true;
+    float qdot = last.quat.x * st.quaternion.x + last.quat.y * st.quaternion.y
+               + last.quat.z * st.quaternion.z + last.quat.w * st.quaternion.w;
+    if (qdot < 0.f) qdot = -qdot;
+    return qdot < QUAT_DOT_THR;
+}
+
 static bool gather_players(XrrNetManager* mgr, xr_vector<Fvector>& out)
 {
     CObject* actor = Level().CurrentEntity();
@@ -96,6 +115,11 @@ void XrrCorpseBroadcast::reset()
     m_scan_cursor = 0;
     m_peer_drag_id = 0;
     m_first_tick_ms = 0;
+    m_streams.clear();
+    m_host_clock_offset = 0;
+    m_clock_cur_min = m_clock_prev_min = 0;
+    m_clock_window_ms = 0;
+    m_has_host_clock = false;
     s_tick_players.clear();
     s_tick_to_erase.clear();
     s_tick_states.clear();
@@ -218,21 +242,19 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
         if (awake)
         {
-            const SPHNetState& root = states[0];
-            float dpos = e.last_root_pos.distance_to_sqr(root.position);
-            float qdot = e.last_root_quat.x * root.quaternion.x
-                       + e.last_root_quat.y * root.quaternion.y
-                       + e.last_root_quat.z * root.quaternion.z
-                       + e.last_root_quat.w * root.quaternion.w;
-            if (qdot < 0.f) qdot = -qdot;
-
             e.awake_prev   = true;
             e.settled_sent = false;
-            if (e.last_emit_ms == 0 || dpos > POS_DELTA_SQ || qdot < QUAT_DOT_THR)
+            emit = e.last_emit_ms == 0 || e.last_sent.size() != ne;
+            for (u16 i = 0; i < ne && !emit; ++i)
+                emit = pose_moved(e.last_sent[i], states[i]);
+            if (emit)
             {
-                emit = true;
-                e.last_root_pos  = root.position;
-                e.last_root_quat = root.quaternion;
+                e.last_sent.resize(ne);
+                for (u16 i = 0; i < ne; ++i)
+                {
+                    e.last_sent[i].pos  = states[i].position;
+                    e.last_sent[i].quat = states[i].quaternion;
+                }
             }
         }
         else
@@ -283,19 +305,187 @@ void XrrCorpseBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     }
 }
 
+// Peer: the mirror corpse a stream plays onto, when its ragdoll can take an
+// ne-element pose.  out_gone says the id no longer names a mirror at all.
+static CEntityAlive* mirror_corpse_at(XrrNetManager* mgr, u16 id, u16 ne, CPhysicsShell** out_shell,
+                                      CPhysicsShellHolder** out_psh, bool* out_gone = nullptr)
+{
+    // resolve_obj also covers the corpse set a dead mirror moves into.
+    CObject* obj = mgr->mirrors().resolve_obj(id);
+    if (out_gone) *out_gone = obj == nullptr;
+    CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
+    if (!ea) return nullptr;
+    CPhysicsShellHolder* psh = ea->cast_physics_shell_holder();
+    CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
+    if (!shell || !shell->isActive()) return nullptr;
+
+    // Also covers a CORPSE_POSE outrunning NPC_DIED: the still-live mirror
+    // has a single sync item.
+    if (psh->PHGetSyncItemsNumber() != ne) return nullptr;
+    *out_shell = shell;
+    *out_psh   = psh;
+    return ea;
+}
+
+static void apply_corpse_pose(CPhysicsShellHolder* psh, CPhysicsShell* shell,
+                              const CorpseSnap& a, const CorpseSnap& b, float t)
+{
+    const u16 ne = static_cast<u16>(a.elems.size());
+    for (u16 i = 0; i < ne; ++i)
+    {
+        CPHSynchronize* s = psh->PHGetSyncItem(i);
+        if (!s) continue;
+        SPHNetState st;
+        st.position.lerp(a.elems[i].pos, b.elems[i].pos, t);
+        st.quaternion.slerp(a.elems[i].quat, b.elems[i].quat, t);
+        st.previous_position   = st.position;
+        st.previous_quaternion = st.quaternion;
+        st.linear_vel.set(0.f, 0.f, 0.f);
+        st.angular_vel.set(0.f, 0.f, 0.f);
+        st.force.set(0.f, 0.f, 0.f);
+        st.torque.set(0.f, 0.f, 0.f);
+        st.enabled = false;   // disables the body: no local ODE fights the playback
+        s->set_State(st);
+    }
+
+    if (shell->isFullActive())
+        shell->GetGlobalTransformDynamic(&psh->XFORM());
+}
+
+void XrrCorpseBroadcast::observe_host_clock(u32 host_ms)
+{
+    // The least-delayed packet bounds the true offset.  A min over the last two
+    // windows forgets a sample within 2 windows, so a latency rise or a host
+    // pause re-anchors instead of pinning playback ahead of the data.
+    const u32 now = Device.dwTimeGlobal;
+    const s32 sample = ms_diff(now, host_ms);
+    const u32 since = now - m_clock_window_ms;
+    if (!m_has_host_clock || since > 2 * CLOCK_WINDOW_MS)
+    {
+        m_clock_prev_min = m_clock_cur_min = sample;
+        m_clock_window_ms = now;
+    }
+    else if (since > CLOCK_WINDOW_MS)
+    {
+        m_clock_prev_min = m_clock_cur_min;
+        m_clock_cur_min = sample;
+        m_clock_window_ms = now;
+    }
+    else
+        m_clock_cur_min = std::min(m_clock_cur_min, sample);
+
+    m_host_clock_offset = std::min(m_clock_prev_min, m_clock_cur_min);
+    m_has_host_clock = true;
+}
+
+void XrrCorpseBroadcast::push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
+                                   const Fvector* pos, const Fquaternion* quat)
+{
+    CorpseStream& s = m_streams[id];
+    if (s.count > 0)
+    {
+        if (s.snaps[0].elems.size() != ne)
+            s = CorpseStream{};
+        else if (ms_diff(host_ms, s.snaps[s.count - 1].host_ms) <= 0)
+            return;   // duplicate or reordered
+    }
+
+    if (s.count == CorpseStream::RING)
+        std::rotate(s.snaps, s.snaps + 1, s.snaps + CorpseStream::RING);
+    else
+        ++s.count;
+
+    CorpseSnap& snap = s.snaps[s.count - 1];
+    snap.host_ms = host_ms;
+    snap.settled = settled;
+    snap.elems.resize(ne);
+    for (u16 i = 0; i < ne; ++i)
+    {
+        snap.elems[i].pos  = pos[i];
+        snap.elems[i].quat = quat[i];
+    }
+    s.last_arrival_ms = Device.dwTimeGlobal;
+}
+
+void XrrCorpseBroadcast::on_peer_tick(XrrNetManager* mgr)
+{
+    if (m_streams.empty() || !m_has_host_clock || !g_pGameLevel) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    const u32 render_ms = now - static_cast<u32>(m_host_clock_offset) - PLAYBACK_DELAY_MS;
+
+    for (auto it = m_streams.begin(); it != m_streams.end(); )
+    {
+        CorpseStream& s = it->second;
+        const CorpseSnap& newest = s.snaps[s.count - 1];
+
+        // Before the resolve: an unapplicable id may be a recycled live mirror,
+        // whose later corpse must not blend out of this one's pose.
+        if (now - s.last_arrival_ms > STREAM_STALE_MS)
+        {
+            it = m_streams.erase(it);
+            continue;
+        }
+
+        CPhysicsShell* shell = nullptr;
+        CPhysicsShellHolder* psh = nullptr;
+        bool gone = false;
+        if (!mirror_corpse_at(mgr, it->first, static_cast<u16>(newest.elems.size()),
+                              &shell, &psh, &gone))
+        {
+            if (gone) it = m_streams.erase(it);
+            else      ++it;
+            continue;
+        }
+
+        const CorpseSnap* a = &s.snaps[0];
+        const CorpseSnap* b = nullptr;
+        float t = 0.f;
+        if (ms_diff(render_ms, newest.host_ms) >= 0)
+            a = &newest;
+        else if (ms_diff(render_ms, a->host_ms) > 0)
+        {
+            u8 i = 0;
+            while (ms_diff(render_ms, s.snaps[i + 1].host_ms) >= 0) ++i;
+            a = &s.snaps[i];
+            b = &s.snaps[i + 1];
+            t = float(ms_diff(render_ms, a->host_ms)) / float(ms_diff(b->host_ms, a->host_ms));
+        }
+
+        if (b)
+        {
+            apply_corpse_pose(psh, shell, *a, *b, t);
+            s.holding = false;
+        }
+        else if (!s.holding || s.hold_ms != a->host_ms)
+        {
+            apply_corpse_pose(psh, shell, *a, *a, 0.f);
+            s.holding = true;
+            s.hold_ms = a->host_ms;
+        }
+
+        if (a == &newest && newest.settled) it = m_streams.erase(it);
+        else            ++it;
+    }
+}
+
 void xrr_handle_corpse_pose(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const u32 server_ms = rd.r_u32(); (void)server_ms;
+    const u32 server_ms = rd.r_u32();
     const u16 count = rd.r_u16();
+    if (!rd.good()) return;
+
+    XrrCorpseBroadcast& cb = mgr->corpse_broadcast();
+    cb.observe_host_clock(server_ms);
 
     for (u16 c = 0; c < count; ++c)
     {
         const u16 corpse_id = rd.r_u16();
-        const u8  flags     = rd.r_u8();  (void)flags;
+        const u8  flags     = rd.r_u8();
         const u16 ne        = rd.r_u8();
 
         // Read the whole entry FIRST so the reader stays aligned even when the
@@ -310,36 +500,11 @@ void xrr_handle_corpse_pose(XrrReader& rd)
         }
         if (!rd.good()) return;
 
-        // resolve_obj also covers the corpse set a dead mirror moves into.
-        CEntityAlive* ea = smart_cast<CEntityAlive*>(mgr->mirrors().resolve_obj(corpse_id));
-        if (!ea) continue;
-        CPhysicsShellHolder* psh = ea->cast_physics_shell_holder();
-        CPhysicsShell* shell = psh ? psh->PPhysicsShell() : nullptr;
-        if (!shell || !shell->isActive()) continue;
+        CPhysicsShell* shell = nullptr;
+        CPhysicsShellHolder* psh = nullptr;
+        if (!mirror_corpse_at(mgr, corpse_id, ne, &shell, &psh)) continue;
 
-        // Also covers a CORPSE_POSE outrunning NPC_DIED: the still-live mirror
-        // has a single sync item.
-        if (psh->PHGetSyncItemsNumber() != ne) continue;
-
-        for (u16 i = 0; i < ne; ++i)
-        {
-            CPHSynchronize* s = psh->PHGetSyncItem(i);
-            if (!s) continue;
-            SPHNetState st;
-            st.position            = epos[i];
-            st.previous_position   = epos[i];
-            st.quaternion          = equat[i];
-            st.previous_quaternion = equat[i];
-            st.linear_vel.set(0.f, 0.f, 0.f);
-            st.angular_vel.set(0.f, 0.f, 0.f);
-            st.force.set(0.f, 0.f, 0.f);
-            st.torque.set(0.f, 0.f, 0.f);
-            st.enabled = false;   // disables the body: no local ODE fights the playback
-            s->set_State(st);
-        }
-
-        if (shell->isFullActive())
-            shell->GetGlobalTransformDynamic(&psh->XFORM());
+        cb.push_pose(corpse_id, server_ms, (flags & CORPSE_FLAG_SETTLED) != 0, ne, epos, equat);
     }
 }
 

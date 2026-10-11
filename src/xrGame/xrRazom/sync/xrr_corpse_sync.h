@@ -8,17 +8,41 @@ class  XrrNetManager;
 
 // Corpse pose sync: host streams a dead NPC's per-element ragdoll pose while
 // it is awake (ODE body enabled) and stops once it settles, so an undisturbed
-// corpse costs no bandwidth; peers play the stream onto a disabled (kinematic)
-// mirror shell. Not routed through PHYS_STATE_BULK: that channel excludes
-// CEntity and assumes a single PHGetSyncItem(0).
+// corpse costs no bandwidth; peers buffer the stream on the host's clock and
+// play it, interpolated, onto a disabled (kinematic) mirror shell. Not routed
+// through PHYS_STATE_BULK: that channel excludes CEntity and assumes a single
+// PHGetSyncItem(0).
+
+struct CorpseElemPose
+{
+    Fvector     pos{ 0.f, 0.f, 0.f };
+    Fquaternion quat{ 0.f, 0.f, 0.f, 1.f };
+};
 
 struct CorpseEntry
 {
     bool        awake_prev{ false };   // ragdoll was enabled last poll
     bool        settled_sent{ false }; // final settled frame already emitted
     u32         last_emit_ms{ 0 };
-    Fvector     last_root_pos{ 0.f, 0.f, 0.f };
-    Fquaternion last_root_quat{ 0.f, 0.f, 0.f, 1.f };
+    xr_vector<CorpseElemPose> last_sent;
+};
+
+struct CorpseSnap
+{
+    u32  host_ms{ 0 };
+    bool settled{ false };
+    xr_vector<CorpseElemPose> elems;
+};
+
+// Peer: the newest few snapshots, enough to span the playback delay.
+struct CorpseStream
+{
+    static constexpr u8 RING = 5;
+    CorpseSnap snaps[RING];        // ascending host_ms
+    u8   count{ 0 };
+    u32  last_arrival_ms{ 0 };
+    bool holding{ false };         // a held pose is applied once, not every frame
+    u32  hold_ms{ 0 };
 };
 
 class XrrCorpseBroadcast
@@ -33,6 +57,12 @@ public:
     void on_host_tick(u32 dt_ms, XrrNetManager* mgr);
 
     bool is_tracked(u16 host_id) const { return m_corpses.count(host_id) != 0; }
+
+    // Peer: once per CORPSE_POSE packet, before its entries are pushed.
+    void observe_host_clock(u32 host_ms);
+    void push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
+                   const Fvector* pos, const Fquaternion* quat);
+    void on_peer_tick(XrrNetManager* mgr);
 
     // Peer: the corpse being drag-relayed (0 = none), so the next use-press
     // relays a release; the peer has no local PHCapture to toggle.
@@ -50,6 +80,14 @@ private:
     u32 m_first_tick_ms{ 0 };   // MISSED logs only 60 s past this
     // Distance-culled ids: their scan re-add is expected, not a MISSED.
     std::unordered_set<u16> m_culled;
+
+    std::unordered_map<u16, CorpseStream> m_streams;
+    // Peer clock minus host clock at the least-delayed recent packet.
+    s32  m_host_clock_offset{ 0 };
+    s32  m_clock_cur_min{ 0 };
+    s32  m_clock_prev_min{ 0 };
+    u32  m_clock_window_ms{ 0 };
+    bool m_has_host_clock{ false };
 
     void scan_for_corpses(XrrNetManager* mgr);
 };
