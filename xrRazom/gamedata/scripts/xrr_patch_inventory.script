@@ -222,6 +222,17 @@ function on_game_start()
         end
     end
 
+    -- Another player can destroy the partner under an open panel (stash picked up,
+    -- corpse released, mirror despawned); vanilla's own CheckDistance shape.
+    local _orig_Update = UIInv.Update
+    function UIInv:Update()
+        if self.npc_id and not self:GetPartner() and (XrrIsConnected() or XrrIsHost()) then
+            self:Close()
+            return
+        end
+        return _orig_Update(self)
+    end
+
     -- Reset runs on every open in every mode.
     local _orig_Reset = UIInv.Reset
     function UIInv:Reset(obj)
