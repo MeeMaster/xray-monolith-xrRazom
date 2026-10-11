@@ -2,7 +2,9 @@
   xrRazom — STALKER Anomaly Co-op
 
   Anomaly Magazines Redux: container verbs the peer's alife gate refuses run on the host,
-  and so does Interaction Dot Marks' eject from a weapon on the ground.
+  and so does Interaction Dot Marks' eject from a weapon on the ground. Also carries new-game
+  starter mags to a fresh peer character, and keeps a peer's "carried" (vest/rig) loadout
+  synced across rejoins.
 ]]
 
 local VERB_EJECT        = "mags:eject"
@@ -203,23 +205,65 @@ local function host_starter_mags(avatar_id)
 	end
 end
 
--- The loadout names magazines by id, which a rejoin keeps only when the gear
--- restore re-adopts the item. Not at load_state: a transition's fires before the
--- engine has loaded any object. The mod aliases these very tables.
-local function peer_check_loadout()
-	if not XrrIsConnected() then return end
-	local m_data = alife_storage_manager.get_state()
-	local carried = m_data.carried_mags
-	if type(carried) ~= "table" then return end
-	local storage = m_data.mags_storage
-	for id in pairs(carried) do
-		local se = alife_object(id)
-		if not (se and se.parent_id == 0 and magazine_binder.is_magazine(se:section_name())) then
-			carried[id] = nil
-		elseif type(storage) == "table" and storage[id] then
-			-- The rider's entry is current; the blob's copy is as old as its last send.
-			carried[id] = storage[id]
+
+local CARRIED_RETRY_MS = 10000
+local RECONCILE_MS     = 500
+
+local carried_target = {}
+local carried_warned = {}
+local next_reconcile = 0
+
+-- Retries a target until magazine_binder.is_carried_mag(id) actually matches.
+-- carried_warned logs a still-stuck id once instead of every tick.
+local function reconcile_carried_targets()
+	local tg = time_global()
+	for id, target in pairs(carried_target) do
+		if not target.expires then target.expires = tg + CARRIED_RETRY_MS end
+
+		local matches = magazine_binder.is_carried_mag(id) == target.want
+		if not matches then
+			if target.achieved then
+				printf("[xrRazom][mags] carried target for id %s regressed after landing (want=%s) — reasserting",
+					id, tostring(target.want))
+				target.achieved = false
+			end
+			magazine_binder.toggle_carried_mag(id)
+			matches = magazine_binder.is_carried_mag(id) == target.want
 		end
+
+		if matches then
+			target.achieved = true
+			carried_warned[id] = nil
+			if tg > target.expires then carried_target[id] = nil end
+		elseif not carried_warned[id] then
+			carried_warned[id] = true
+			local totals = magazine_binder.get_total_carried()
+			local slots  = magazine_binder.get_loadout_size()
+			printf("[xrRazom][mags] carried target stuck — id=%s size=%s want=%s carried s=%s/%s m=%s/%s l=%s/%s",
+				id, tostring(magazine_binder.get_size(id)), tostring(target.want),
+				totals.small,  slots.small,
+				totals.medium, slots.medium,
+				totals.large,  slots.large)
+		end
+	end
+end
+
+local function peer_on_update()
+	local tg = time_global()
+	if tg < next_reconcile then return end
+	next_reconcile = tg + RECONCILE_MS
+
+	if not (XrrIsConnected() and XrrNet():JoinSettling()) then
+		reconcile_carried_targets()
+	end
+end
+
+-- Ids recycle.
+local function mags_server_entity_on_unregister(se_obj)
+	local id = se_obj and se_obj.id
+	if type(id) == "number" then
+		carried_target[id] = nil
+		carried_warned[id] = nil
 	end
 end
 
@@ -266,7 +310,11 @@ local function install()
 	xrr_item_mdata.declare("mags_storage", {
 		apply = function(id, v) magazine_binder.set_data(id, v) end,
 	})
-	xrr_peer_mdata.register("carried_mags")
+
+	-- carried_mags: id-keyed, so it travels per item, not as a one-shot
+	xrr_item_mdata.declare("carried_mags", {
+		apply = function(id, v) carried_target[id] = { want = v ~= nil } end,
+	})
 end
 
 function on_game_start()
@@ -285,5 +333,6 @@ function on_game_start()
 		RegisterScriptCallback("ActorMenu_on_item_drag_drop", peer_drag_drop)
 	end
 	RegisterScriptCallback("xrr_on_peer_new_character", host_starter_mags)
-	RegisterScriptCallback("actor_on_first_update", peer_check_loadout)
+	RegisterScriptCallback("actor_on_update", peer_on_update)
+	RegisterScriptCallback("server_entity_on_unregister", mags_server_entity_on_unregister)
 end
