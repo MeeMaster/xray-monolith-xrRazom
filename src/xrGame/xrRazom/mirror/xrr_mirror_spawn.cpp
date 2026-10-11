@@ -859,16 +859,7 @@ void MirrorRegistry::drain_pending_grenades()
                     CPhysicsShellHolder* psh =
                         smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
                     if (psh && psh->PPhysicsShell() && psh->PPhysicsShell()->isActive())
-                    {
-                        if (CPHSynchronize* sync = psh->PHGetSyncItem(0))
-                        {
-                            SPHNetState st;
-                            sync->get_State(st);
-                            mgr->phys_broadcast().push_kinematic_snapshot(
-                                e.entity_id, st.position, st.quaternion,
-                                psh->PPhysicsShell());
-                        }
-                    }
+                        mgr->phys_broadcast().seed_kinematic(e.entity_id, psh->PPhysicsShell());
                 }
                 else if (mgr && mgr->is_host())
                 {

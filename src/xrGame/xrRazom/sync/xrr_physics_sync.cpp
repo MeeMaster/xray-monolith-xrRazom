@@ -6,6 +6,7 @@
 #include "../core/xrr_perf_stats.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
@@ -39,7 +40,7 @@
 static constexpr u8  FLAG_ENABLED     = 0x01;
 static constexpr u8  FLAG_HAS_LINVEL  = 0x02;
 static constexpr u8  FLAG_HAS_ANGVEL  = 0x04;
-static constexpr u8  FLAG_SETTLED     = 0x08;  // written by the host, ignored by the peer
+static constexpr u8  FLAG_SETTLED     = 0x08;  // a keep-alive: never a send-interval sample
 
 static constexpr float VEL_Q16_MIN    = -32.f;
 static constexpr float VEL_Q16_MAX    =  32.f;
@@ -227,10 +228,12 @@ static void write_phys_entry(XrrWriter& w, u16 object_id, const SPHNetState& st,
     }
 }
 
-static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st)
+static bool read_phys_entry(XrrReader& rd, u16& out_id, SPHNetState& st,
+                            bool* out_settled = nullptr)
 {
     out_id = rd.r_u16();
     u8 flags = rd.r_u8();
+    if (out_settled) *out_settled = (flags & FLAG_SETTLED) != 0;
     st.position   = rd.r_vec3();
     st.quaternion = rd.r_quat_q8();
     st.previous_position = st.position;
@@ -280,8 +283,15 @@ void XrrPhysBroadcast::mark_interesting(u16 object_id)
 
 // Peer-side snapshot interpolation
 
-// The peer renders props this far behind the host, smoothing host ODE jitter.
-static constexpr u32 INTERP_DELAY_MS = 100;
+// Playback delay = the prop's own send interval + this margin for transit jitter
+// and host-frame quantization, so a near prop at 60 Hz plays ~37 ms behind.
+static constexpr float DELAY_MARGIN_MS = 20.f;
+static constexpr float DELAY_MIN_MS    = 30.f;
+static constexpr float DELAY_MAX_MS    = 250.f;
+// Delay change per ms elapsed: a band change re-times playback at <=10% speed skew.
+static constexpr float DELAY_SLEW      = 0.1f;
+// A longer gap is a prop resting under the dead band, not its send cadence.
+static constexpr u32   INTERVAL_SAMPLE_MAX_MS = 150;
 
 // Props whose ODE auto-disable the proxy contact callback already cleared.
 // Erase wherever an id's identity can change, or a reused id skips the clear.
@@ -292,19 +302,9 @@ static xr_set<u16> g_proxy_autodisable_off;
 static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
 static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
 
-void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
-                                                const Fquaternion& quat,
-                                                CPhysicsShell* shell)
+KinObjectState& XrrPhysBroadcast::seed_kinematic(u16 id, CPhysicsShell* shell)
 {
-    auto& s = m_kin_snapshots[id];
-    s.prev_ms   = s.curr_ms;
-    s.prev_pos  = s.curr_pos;
-    s.prev_quat = s.curr_quat;
-    s.curr_ms   = Device.dwTimeGlobal;
-    s.curr_pos  = pos;
-    s.curr_quat = quat;
-    if (!s.has_prev && s.prev_ms != 0)
-        s.has_prev = true;
+    KinObjectState& s = m_kin_snapshots[id];
 
     // Never override the body's mass or gravity: an artificial mass collapses the
     // contact-clamped velocity and the host body ramps into fracture damage.
@@ -312,14 +312,48 @@ void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, const Fvector& pos,
     {
         shell->Disable();  // no-op in this engine's ODE, kept to signal intent
     }
+    return s;
 }
 
-void XrrPhysBroadcast::apply_kinematic_interp()
+void XrrPhysBroadcast::push_kinematic_snapshot(u16 id, u32 host_ms, bool settled,
+                                                const Fvector& pos, const Fquaternion& quat,
+                                                CPhysicsShell* shell)
+{
+    KinObjectState& s = seed_kinematic(id, shell);
+
+    if (s.count > 0)
+    {
+        const KinSnap& newest = s.snaps[s.count - 1];
+        const s32 gap = xrr_ms_diff(host_ms, newest.host_ms);
+        if (gap <= 0) return;   // duplicate or reordered
+
+        if (!settled && !newest.settled && static_cast<u32>(gap) <= INTERVAL_SAMPLE_MAX_MS)
+        {
+            // Rises fast so a stretched cadence stops causing holds at once; falls slowly.
+            const float g = float(gap);
+            if (s.interval_ms == 0.f)    s.interval_ms = g;
+            else if (g > s.interval_ms)  s.interval_ms += (g - s.interval_ms) * 0.5f;
+            else                         s.interval_ms += (g - s.interval_ms) * 0.1f;
+        }
+    }
+
+    if (s.count == KinObjectState::RING)
+        std::rotate(s.snaps, s.snaps + 1, s.snaps + KinObjectState::RING);
+    else
+        ++s.count;
+
+    KinSnap& snap = s.snaps[s.count - 1];
+    snap.host_ms = host_ms;
+    snap.pos     = pos;
+    snap.quat    = quat;
+    snap.settled = settled;
+}
+
+void XrrPhysBroadcast::apply_kinematic_interp(u32 dt_ms)
 {
     if (!g_pGameLevel) return;
-    const u32 now_ms = Device.dwTimeGlobal;
-    if (now_ms <= INTERP_DELAY_MS) return;
-    const u32 render_ms = now_ms - INTERP_DELAY_MS;
+    const bool clock_valid = xrr_host_clock().valid();
+    const u32  host_now    = xrr_host_clock().host_now(Device.dwTimeGlobal);
 
     for (auto it = m_kin_snapshots.begin(); it != m_kin_snapshots.end(); )
     {
@@ -338,22 +372,31 @@ void XrrPhysBroadcast::apply_kinematic_interp()
         }
         ++it;
 
-        if (!s.has_prev) continue;  // need 2 snapshots to interpolate
+        if (s.count == 0 || !clock_valid) continue;
 
-        float t;
-        if (s.curr_ms <= s.prev_ms)
-            t = 1.f;
-        else if (render_ms <= s.prev_ms)
-            t = 0.f;
-        else if (render_ms >= s.curr_ms)
-            t = 1.f;  // extrapolation cap — hold at latest
-        else
-            t = float(render_ms - s.prev_ms) / float(s.curr_ms - s.prev_ms);
+        if (s.interval_ms > 0.f)
+        {
+            const float target = std::clamp(s.interval_ms + DELAY_MARGIN_MS, DELAY_MIN_MS, DELAY_MAX_MS);
+            if (s.delay_ms == 0.f)
+                s.delay_ms = target;
+            else
+            {
+                const float step = float(dt_ms) * DELAY_SLEW;
+                s.delay_ms += std::clamp(target - s.delay_ms, -step, step);
+            }
+        }
+        const float delay = s.delay_ms > 0.f ? s.delay_ms : DELAY_MIN_MS;
+        const u32 render_ms = host_now - static_cast<u32>(delay);
+
+        const XrrBracket br = xrr_bracket_playback(render_ms, s.count,
+            [&s](u8 i) { return s.snaps[i].host_ms; });
+        const KinSnap& a = s.snaps[br.a];
+        const KinSnap& b = s.snaps[br.b];
 
         Fvector pos;
-        pos.lerp(s.prev_pos, s.curr_pos, t);
+        pos.lerp(a.pos, b.pos, br.t);
         Fquaternion quat;
-        quat.slerp(s.prev_quat, s.curr_quat, t);
+        quat.slerp(a.quat, b.quat, br.t);
 
         // Before the shell resolution below, so a settled prop costs only this compare.
         float dpos_sq = 0.f;
@@ -383,12 +426,15 @@ void XrrPhysBroadcast::apply_kinematic_interp()
 
         // Never zero lin_vel: the actor's contact constraint must see the prop's real
         // rate, or the host body ramps into fracture damage.
+        // A held pose carries the rate of the segment that led into it.
         Fvector lin_vel{ 0, 0, 0 };
-        if (s.curr_ms > s.prev_ms)
+        const u8 seg_end = br.hold() ? br.a : br.b;
+        if (seg_end > 0)
         {
-            const float dt_s = float(s.curr_ms - s.prev_ms) / 1000.f;
-            lin_vel.sub(s.curr_pos, s.prev_pos);
-            lin_vel.div(dt_s);
+            const KinSnap& s0 = s.snaps[seg_end - 1];
+            const KinSnap& s1 = s.snaps[seg_end];
+            lin_vel.sub(s1.pos, s0.pos);
+            lin_vel.div(float(xrr_ms_diff(s1.host_ms, s0.host_ms)) / 1000.f);
         }
 
         SPHNetState state;
@@ -466,6 +512,7 @@ void XrrPhysBroadcast::reset()
     m_kin_snapshots.clear();
     m_body_disabled.clear();
     m_pending_explosions.clear();
+    xrr_host_clock().reset();
     g_proxy_autodisable_off.clear();
     s_tick_eligible.clear();
     s_tick_to_erase.clear();
@@ -822,22 +869,24 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
 
 void XrrPhysBroadcast::on_peer_tick(u32 dt_ms, XrrNetManager* mgr)
 {
-    apply_kinematic_interp();
+    apply_kinematic_interp(dt_ms);
 }
 
 void xrr_handle_phys_state_bulk(XrrReader& rd)
 {
     if (!g_pGameLevel) return;
 
-    const u32 server_tick = rd.r_u32();
-    (void)server_tick;
+    const u32 server_ms = rd.r_u32();
     const u16 count = rd.r_u16();
+    if (!rd.good()) return;
+    xrr_host_clock().observe(server_ms);
 
     for (u16 i = 0; i < count; ++i)
     {
         u16 object_id;
         SPHNetState host_st;
-        if (!read_phys_entry(rd, object_id, host_st)) break;
+        bool settled = false;
+        if (!read_phys_entry(rd, object_id, host_st, &settled)) break;
 
         CObject* obj = resolve_object(object_id);
         if (!obj || !is_physics_prop(obj)) continue;
@@ -855,7 +904,7 @@ void xrr_handle_phys_state_bulk(XrrReader& rd)
         // key, so a host id that differs locally would freeze the prop.
         const u16 local_id = static_cast<u16>(obj->ID());
         mgr->phys_broadcast().push_kinematic_snapshot(
-            local_id, host_st.position, host_st.quaternion, shell);
+            local_id, server_ms, settled, host_st.position, host_st.quaternion, shell);
     }
 }
 
@@ -1042,9 +1091,7 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
 
         // Keyed by peer-local id, as in the bulk handler.
         if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->phys_broadcast().push_kinematic_snapshot(
-                static_cast<u16>(obj->ID()), st.position, st.quaternion,
-                psh->PPhysicsShell());
+            mgr->phys_broadcast().seed_kinematic(static_cast<u16>(obj->ID()), psh->PPhysicsShell());
 
         ++applied;
     }

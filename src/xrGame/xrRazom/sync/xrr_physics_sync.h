@@ -23,21 +23,28 @@ struct PhysSyncEntry
     bool                       generic { false };  // is_generic_world_item verdict, cached with obj
 };
 
-// Peer-side: the two latest broadcasts for one prop, lerped at now - INTERP_DELAY_MS.
+struct KinSnap
+{
+    u32         host_ms{ 0 };
+    Fvector     pos{ 0.f, 0.f, 0.f };
+    Fquaternion quat{ 0.f, 0.f, 0.f, 1.f };
+    bool        settled{ false };
+};
+
+// Peer-side: the newest broadcasts for one prop, played back on the host clock
+// a per-prop delay behind it.
 struct KinObjectState
 {
-    u32         prev_ms;     // arrival time of the older snapshot
-    Fvector     prev_pos;
-    Fquaternion prev_quat;
-    u32         curr_ms;     // arrival time of the newer snapshot
-    Fvector     curr_pos;
-    Fquaternion curr_quat;
-    bool        has_prev;    // true once two broadcasts have arrived
+    static constexpr u8 RING = 6;
+    KinSnap snaps[RING];           // ascending host_ms
+    u8      count{ 0 };            // 0 = seeded only: kinematic, nothing to play yet
+    float   interval_ms{ 0.f };    // host send interval estimate; 0 = no sample yet
+    float   delay_ms{ 0.f };       // slewed toward the interval-derived target
 
     // Last transform written via set_State, for the KIN_NOOP_* re-apply skip.
-    Fvector     applied_pos;
-    Fquaternion applied_quat;
-    bool        has_applied;
+    Fvector     applied_pos{ 0.f, 0.f, 0.f };
+    Fquaternion applied_quat{ 0.f, 0.f, 0.f, 1.f };
+    bool        has_applied{ false };
 };
 
 class XrrPhysBroadcast
@@ -52,21 +59,23 @@ public:
     void on_object_destroyed(u16 id);
     bool is_body_disabled(u16 id) const { return m_body_disabled.count(id) != 0; }
 
-    // Peer-side. Also records the id as peer-kinematic (is_body_disabled).
-    void push_kinematic_snapshot(u16 id, const Fvector& pos, const Fquaternion& quat,
-                                 class CPhysicsShell* shell);
+    // Peer-side. Both record the id as peer-kinematic (is_body_disabled); a seed
+    // carries no host stamp, so it plays nothing until a broadcast arrives.
+    KinObjectState& seed_kinematic(u16 id, class CPhysicsShell* shell);
+    void push_kinematic_snapshot(u16 id, u32 host_ms, bool settled, const Fvector& pos,
+                                 const Fquaternion& quat, class CPhysicsShell* shell);
 
     void reset();
 
 private:
-    void apply_kinematic_interp();     // peer-side per-frame interpolation
+    void apply_kinematic_interp(u32 dt_ms);   // peer-side per-frame playback
     void drain_pending_explosions();   // host-side: one Objects walk per tick for all queued mark_explosion_area() calls
 
     struct PendingExplosion { Fvector center; float radius_sq; };
 
     xr_hash_map<u16, PhysSyncEntry>  m_tracked;
     xr_hash_map<u16, Fvector>        m_settled;   // id → position when settled
-    xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: last 2 broadcasts per object
+    xr_hash_map<u16, KinObjectState> m_kin_snapshots;   // peer-side: playback buffer per object
     xr_set<u16>                      m_body_disabled;   // peer-side: peer-kinematic ids
     xr_vector<PendingExplosion>      m_pending_explosions;  // host-side: queued explosion marks, drained once per emit tick
     u32 m_tick{ 0 };               // 60 Hz tick counter (drives distance-band skip)
