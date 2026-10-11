@@ -150,19 +150,16 @@ void CPHDestroyable::Destroy(u16 source_id/*=u16(-1)*/, LPCSTR section/*="ph_ske
 	}
 	xr_vector<shared_str>::iterator i = m_destroyed_obj_visual_names.begin(), e = m_destroyed_obj_visual_names.end();
 
-	// xrRazom: peer must not run GenSpawnReplace.  Host's debris is replicated
-	// via WORLD_OBJECT_SPAWN (the new entity goes through net_Spawn →
-	// xrr_on_object_net_spawn → xrr_on_world_object_online), so peer receives
-	// matching debris with mapped IDs.  Running locally on peer would spawn a
-	// parallel set with conflicting IDs and random impulses — exactly what
-	// breaks telekinesis / physics sync today.  Solo (no session) keeps
-	// vanilla behaviour.
+	// xrRazom: the peer gets the host's debris over the wire, so no local piece ever
+	// notifies this hull; it drops its own collision, and the host's release frees it.
 	const bool peer_skip_debris = xrr_session_active() && !xrr_is_host();
 	if (IsGameTypeSingle() && !peer_skip_debris)
 	{
 		for (; e != i; i++)
 			GenSpawnReplace(source_id, section, *i);
 	};
+	if (peer_skip_debris && !m_destroyed_obj_visual_names.empty() && obj->PPhysicsShell())
+		PhysicallyRemoveSelf();
 	///////////////////////////////////////////////////////////////////////////
 	m_flags.set(fl_destroyed,TRUE);
 	return;
