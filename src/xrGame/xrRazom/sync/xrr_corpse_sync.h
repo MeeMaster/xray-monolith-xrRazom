@@ -58,8 +58,6 @@ public:
 
     bool is_tracked(u16 host_id) const { return m_corpses.count(host_id) != 0; }
 
-    // Peer: once per CORPSE_POSE packet, before its entries are pushed.
-    void observe_host_clock(u32 host_ms);
     void push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
                    const Fvector* pos, const Fquaternion* quat);
     void on_peer_tick(XrrNetManager* mgr);
@@ -82,12 +80,6 @@ private:
     std::unordered_set<u16> m_culled;
 
     std::unordered_map<u16, CorpseStream> m_streams;
-    // Peer clock minus host clock at the least-delayed recent packet.
-    s32  m_host_clock_offset{ 0 };
-    s32  m_clock_cur_min{ 0 };
-    s32  m_clock_prev_min{ 0 };
-    u32  m_clock_window_ms{ 0 };
-    bool m_has_host_clock{ false };
 
     void scan_for_corpses(XrrNetManager* mgr);
 };

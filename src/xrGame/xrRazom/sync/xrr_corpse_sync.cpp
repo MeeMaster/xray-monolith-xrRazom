@@ -4,6 +4,7 @@
 #include "../core/xrr_perf_stats.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_host_clock.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../ai/xrr_ai_broadcast.h"
@@ -30,12 +31,9 @@ static constexpr u16   MAX_ELEMS       = 64;
 // About two emit periods: an interval stretched by host-frame quantization or a
 // late packet still has its far end buffered.
 static constexpr u32   PLAYBACK_DELAY_MS = 70;
-static constexpr u32   CLOCK_WINDOW_MS   = 1000;
 // An unfed stream is dropped: resting under the dead band, settled frame lost,
 // or its id recycled.
 static constexpr u32   STREAM_STALE_MS   = 1000;
-
-static s32 ms_diff(u32 a, u32 b) { return static_cast<s32>(a - b); }
 
 static bool pose_moved(const CorpseElemPose& last, const SPHNetState& st)
 {
@@ -116,10 +114,7 @@ void XrrCorpseBroadcast::reset()
     m_peer_drag_id = 0;
     m_first_tick_ms = 0;
     m_streams.clear();
-    m_host_clock_offset = 0;
-    m_clock_cur_min = m_clock_prev_min = 0;
-    m_clock_window_ms = 0;
-    m_has_host_clock = false;
+    xrr_host_clock().reset();
     s_tick_players.clear();
     s_tick_to_erase.clear();
     s_tick_states.clear();
@@ -352,32 +347,6 @@ static void apply_corpse_pose(CPhysicsShellHolder* psh, CPhysicsShell* shell,
         shell->GetGlobalTransformDynamic(&psh->XFORM());
 }
 
-void XrrCorpseBroadcast::observe_host_clock(u32 host_ms)
-{
-    // The least-delayed packet bounds the true offset.  A min over the last two
-    // windows forgets a sample within 2 windows, so a latency rise or a host
-    // pause re-anchors instead of pinning playback ahead of the data.
-    const u32 now = Device.dwTimeGlobal;
-    const s32 sample = ms_diff(now, host_ms);
-    const u32 since = now - m_clock_window_ms;
-    if (!m_has_host_clock || since > 2 * CLOCK_WINDOW_MS)
-    {
-        m_clock_prev_min = m_clock_cur_min = sample;
-        m_clock_window_ms = now;
-    }
-    else if (since > CLOCK_WINDOW_MS)
-    {
-        m_clock_prev_min = m_clock_cur_min;
-        m_clock_cur_min = sample;
-        m_clock_window_ms = now;
-    }
-    else
-        m_clock_cur_min = std::min(m_clock_cur_min, sample);
-
-    m_host_clock_offset = std::min(m_clock_prev_min, m_clock_cur_min);
-    m_has_host_clock = true;
-}
-
 void XrrCorpseBroadcast::push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
                                    const Fvector* pos, const Fquaternion* quat)
 {
@@ -386,7 +355,7 @@ void XrrCorpseBroadcast::push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
     {
         if (s.snaps[0].elems.size() != ne)
             s = CorpseStream{};
-        else if (ms_diff(host_ms, s.snaps[s.count - 1].host_ms) <= 0)
+        else if (xrr_ms_diff(host_ms, s.snaps[s.count - 1].host_ms) <= 0)
             return;   // duplicate or reordered
     }
 
@@ -409,10 +378,10 @@ void XrrCorpseBroadcast::push_pose(u16 id, u32 host_ms, bool settled, u16 ne,
 
 void XrrCorpseBroadcast::on_peer_tick(XrrNetManager* mgr)
 {
-    if (m_streams.empty() || !m_has_host_clock || !g_pGameLevel) return;
+    if (m_streams.empty() || !xrr_host_clock().valid() || !g_pGameLevel) return;
 
     const u32 now = Device.dwTimeGlobal;
-    const u32 render_ms = now - static_cast<u32>(m_host_clock_offset) - PLAYBACK_DELAY_MS;
+    const u32 render_ms = xrr_host_clock().host_now(now) - PLAYBACK_DELAY_MS;
 
     for (auto it = m_streams.begin(); it != m_streams.end(); )
     {
@@ -438,34 +407,24 @@ void XrrCorpseBroadcast::on_peer_tick(XrrNetManager* mgr)
             continue;
         }
 
-        const CorpseSnap* a = &s.snaps[0];
-        const CorpseSnap* b = nullptr;
-        float t = 0.f;
-        if (ms_diff(render_ms, newest.host_ms) >= 0)
-            a = &newest;
-        else if (ms_diff(render_ms, a->host_ms) > 0)
-        {
-            u8 i = 0;
-            while (ms_diff(render_ms, s.snaps[i + 1].host_ms) >= 0) ++i;
-            a = &s.snaps[i];
-            b = &s.snaps[i + 1];
-            t = float(ms_diff(render_ms, a->host_ms)) / float(ms_diff(b->host_ms, a->host_ms));
-        }
+        const XrrBracket br = xrr_bracket_playback(render_ms, s.count,
+            [&s](u8 i) { return s.snaps[i].host_ms; });
+        const CorpseSnap& a = s.snaps[br.a];
 
-        if (b)
+        if (!br.hold())
         {
-            apply_corpse_pose(psh, shell, *a, *b, t);
+            apply_corpse_pose(psh, shell, a, s.snaps[br.b], br.t);
             s.holding = false;
         }
-        else if (!s.holding || s.hold_ms != a->host_ms)
+        else if (!s.holding || s.hold_ms != a.host_ms)
         {
-            apply_corpse_pose(psh, shell, *a, *a, 0.f);
+            apply_corpse_pose(psh, shell, a, a, 0.f);
             s.holding = true;
-            s.hold_ms = a->host_ms;
+            s.hold_ms = a.host_ms;
         }
 
-        if (a == &newest && newest.settled) it = m_streams.erase(it);
-        else            ++it;
+        if (&a == &newest && newest.settled) it = m_streams.erase(it);
+        else                                 ++it;
     }
 }
 
@@ -480,7 +439,7 @@ void xrr_handle_corpse_pose(XrrReader& rd)
     if (!rd.good()) return;
 
     XrrCorpseBroadcast& cb = mgr->corpse_broadcast();
-    cb.observe_host_clock(server_ms);
+    xrr_host_clock().observe(server_ms);
 
     for (u16 c = 0; c < count; ++c)
     {

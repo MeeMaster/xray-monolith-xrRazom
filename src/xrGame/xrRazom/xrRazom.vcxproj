@@ -296,6 +296,7 @@
     <ClCompile Include="core\xrr_settings.cpp" />
     <ClInclude Include="core\xrr_settings.h" />
     <!-- net/ -->
+    <ClCompile Include="net\xrr_host_clock.cpp" />
     <ClCompile Include="net\xrr_info_filter.cpp" />
     <ClCompile Include="net\xrr_net_handshake.cpp" />
     <ClCompile Include="net\xrr_net_health.cpp" />
@@ -327,6 +328,7 @@
     <ClInclude Include="net\xrr_rpc_pda.h" />
     <ClInclude Include="net\xrr_rpc_player_sync.h" />
     <ClInclude Include="net\xrr_rpc_world.h" />
+    <ClInclude Include="net\xrr_host_clock.h" />
     <ClInclude Include="net\xrr_host_transition.h" />
     <ClInclude Include="net\xrr_net_level_change.h" />
     <ClInclude Include="net\xrr_world_entry.h" />

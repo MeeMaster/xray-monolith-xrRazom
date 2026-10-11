@@ -62,6 +62,12 @@
       <Filter>core</Filter>
     </ClInclude>
     <!-- net/ -->
+    <ClCompile Include="net\xrr_host_clock.cpp">
+      <Filter>net</Filter>
+    </ClCompile>
+    <ClInclude Include="net\xrr_host_clock.h">
+      <Filter>net</Filter>
+    </ClInclude>
     <ClCompile Include="net\xrr_net_handshake.cpp">
       <Filter>net</Filter>
     </ClCompile>
