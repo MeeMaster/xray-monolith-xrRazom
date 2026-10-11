@@ -1,9 +1,14 @@
 # Vehicle sync — investigation + design
 
-Status: **design, rev 2 (2026-10-12)** — not reviewed, not implemented. Rev 2
-re-checks every claim against the upstream car rework (GhenTuong series,
-`docs/mt/upstream/02_2026.7.13.md`) and the xrRazom car code that has landed since
-(mounted-gun sync, world-object car removal, peer hull removal).
+Status: **rev 3 (2026-10-12)** — Phase 0 and Phase 1 implemented on
+`feat/vehicle-sync` and run on a GAMMA host + 1 peer: G0 destruction (peer and host
+kills, one wreck, no duplicate) and G1–G3 seating (both directions visible and
+exclusive, clean exits, peer disconnect while seated frees the car) pass. Not yet run:
+multiple peers, the entry race, death while seated, late join while seated or
+mid-explosion, the join-time car pose, level change while seated. Phase 2 next. Rev 2 re-checked every claim against
+the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
+xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
+rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
 Scope rule (user): **single driver only** — no passenger seats; other players are
 refused entry while a car is occupied.
 
@@ -84,18 +89,27 @@ No vanilla or GAMMA config in this repo uses `drone_definition`, `remote_control
   cars define `[destroyed]` debris.
 - `is_physics_prop()` still **excludes** anything that casts to `CEntity`
   (`sync/xrr_physics_sync.cpp:97`) — a car never enters the prop stream.
-- Cars reach a joining peer as byte-accurate `Spawn_Write`/`UPDATE_Write` clones —
-  `JOIN_WORLD_SEED` for all.spawn fixtures (`xrr_world_seed.cpp:78-99`), the
-  world-object channel for script spawns (GAMMA's Vehicles in Darkscape cars come from
-  `grok_vehicles_spawner`, muted on the peer by `xrr_patch_peer_world_init.script:19`).
-  A car already wrecked at join time therefore looks right.
+- How a car reaches a joining peer depends on where it came from:
+  - **all.spawn cars** are never sent — the peer builds its own from its all.spawn.
+    When the host's copy comes online, `WORLD_OBJECT_SPAWN` links to the peer's
+    existing copy (`try_link_existing_world_object`) and drops the pose. A host-moved
+    all.spawn car therefore joins at its all.spawn/save pose.
+  - **runtime-created saveable cars** (`alife():create`, e.g. GAMMA's Vehicles in
+    Darkscape via `grok_vehicles_spawner`, muted on the peer by
+    `xrr_patch_peer_world_init.script:19`) ride `JOIN_WORLD_SEED` as byte-accurate
+    `Spawn_Write`/`UPDATE_Write` clones (`xrr_is_static_world_seed_se` requires
+    `m_tSpawnID == -1`, `xrr_world_seed.cpp:37-49`).
+  - `WORLD_OBJECT_SPAWN` itself is a `spawn_item` from section, visual and live pose,
+    sent when the host's copy comes online; it has no join walk.
+  - Wreck debris is excluded from the seed (`xrr_is_break_spawn_debris`) and the
+    world-object channel has no join walk, so **a joiner never receives host-spawned
+    debris** — a gap older than cars.
 - `PEER_PUSH` is ignored while the local actor is in a vehicle
   (`net/xrr_rpc_player_sync.cpp:888`).
-- Still **not** replicated: the car's explosion, its health (`CCar::Hit` is ungated —
-  each machine damages its own copy), occupancy, motion, engine/lights/doors.
-  `xrr_on_destroyable_destroyed` and `xrr_send_peer_destroyable_hit` are not called
-  from `CCar`; `EXPLOSIVE_EXPLODE` fires from `CExplosive::OnEvent` but is filtered to
-  `CExplosiveItem` (`xrr_destroyable_sync.cpp:99`, `ExplosiveItem.cpp:130-133`).
+- Before Phase 0, **not** replicated: the car's explosion, its health (`CCar::Hit`
+  ungated — each machine damaged its own copy), occupancy, motion,
+  engine/lights/doors. `EXPLOSIVE_EXPLODE` fires from `CExplosive::OnEvent` but was
+  filtered to `CExplosiveItem` (`ExplosiveItem.cpp:130-133`).
 - `docs/gamma/SUPPORT_STATUS.md:109,122` record vehicles as outside the sync domains.
 
 ### 1.3 The observed symptoms, explained
@@ -105,7 +119,7 @@ No vanilla or GAMMA config in this repo uses `drone_definition`, `remote_control
 | Quest-prop cars appear correctly | Seed/world-object clone of the SE; a non-enterable prop needs nothing further. |
 | Player enters, others see them floating above the car | Enter is a purely local edge (`GEG_PLAYER_ATTACH_HOLDER` → `use_Holder`, `Actor_Events.cpp:317-330`). Observers never learn of it; the avatar keeps riding `PLAYER_STATE` position (the seat position the driver's machine reports) with a standing animation. |
 | Driving not replicated | No live transform channel exists for cars (§1.1, §1.2). |
-| Destroyed car "lingers" | Code now removes the peer's car once the host's explosion sound ends (§1.2, untested in-game). Still missing: the peer sees no explosion (only the car vanishing and the host-minted wreck appearing), and a peer can kill its own copy independently because `CCar::Hit` is ungated. |
+| Destroyed car "lingers" | Removal code exists (§1.2) but the peer saw no explosion — only the car vanishing and the host-minted wreck appearing — and could kill its own copy independently through the ungated `CCar::Hit`. Phase 0 (§3.5). |
 
 ---
 
@@ -134,7 +148,7 @@ Key facts:
     (`Actor.cpp:1827-1831`), and `net_Import_Base_proceed` runs only at spawn.
     `renderable_ShadowGenerate` returns FALSE while holding (`Actor.cpp:2385-2386`).
     Switching the car's camera away from first-person re-shows the owner
-    (`CarCameras.cpp:108-110`).
+    (`CarCameras.cpp:108-110`), but `OnCameraChange` is private (`Car.h:582`).
   - **The glue needs an enabled shell** (`if (m_pPhysicsShell->isEnabled())`,
     `Car.cpp:597`), and `attach_Actor` itself enables the shell, activates processing
     and releases the handbrake (`Car.cpp:814-819`).
@@ -146,9 +160,18 @@ Key facts:
   avatar without door-state agreement.
 - **Exit and teardown.** `detach_Vehicle` returns silently, leaving the actor seated,
   if `ActivateBoxDynamic(0)` fails (`Actor.cpp:1586-1590`). A car destroyed under its
-  owner force-detaches (`CCar::net_Destroy`, `Car.cpp:346-350`); `CActor::net_Relcase`
-  on its holder does a raw `detach_Actor()` without `CreateCharacter`
-  (`Actor_Network.cpp:805-809`).
+  owner looks force-detached in `CCar::net_Destroy` (`Car.cpp:346-350`), but a queued
+  destroy runs every object's `net_Relcase(car)` first
+  (`xr_object_list.cpp:ProcessDestroyQueueImpl`), and `CActor::net_Relcase` does a raw
+  `detach_Actor()` without `CreateCharacter` (`Actor_Network.cpp:805-809`) — so the
+  owner is left with a destroyed character and no detach edge. In a session,
+  `net_Relcase` runs the full `use_HolderEx(nullptr, true)` first. The reverse is
+  unguarded: `CActor::net_Destroy` nulls
+  `m_holder` without detaching (`Actor_Network.cpp:771-772`) and `CCar::net_Relcase`
+  never clears `m_owner`, so a seated actor destroyed first leaves the car with a
+  dangling `Owner()` (written by `VisualUpdate`, used by `net_Destroy`/`CarExplode`).
+- **Unoccupied cars hold on the handbrake** (set at load, re-applied on detach,
+  `Car.cpp:1167,781`); `attach_Actor` releases it (`:818`).
 - **Input is a pass-through.** While `m_holder` is set the actor forwards input to the
   holder (`ActorInput.cpp:87-92`); `CCar` maps WASD / `kJUMP` brake / `kACCEL`-
   `kCROUCH` gears / `kDETECTOR` engine toggle / `kTORCH` headlights / `kCAM_1-3` /
@@ -161,6 +184,11 @@ Key facts:
   finished, `Car.cpp:2314-2317`; `PHDestroyable.cpp:215-217`).
 - **Persistence**: the actor saves `m_holderID` and reattaches on load
   (`Actor_Network.cpp:579-581,689-692`) — a host who saved in a car loads seated.
+- **Vanilla MP's own shape** is broadcast-then-apply with `Engaged()` as the only
+  arbiter: `GEG_PLAYER_ATTACH_HOLDER` is broadcast (`xrServer_process_event.cpp:52-56`)
+  and every client runs `if (!holder->Engaged()) use_Holder(holder)`. We cannot ride
+  that event itself — it is not on our transport, and on a remote actor it runs `Use`
+  with the observer's camera, failing the door check.
 
 On our side: `CXrrPeerAvatar` **is a real `CActor`** (`CActorMP`-derived), its camera
 is pinned to `eacLookAt` (`xrr_peer_avatar.cpp:58-66`) and it has the
@@ -211,35 +239,35 @@ occupied by a peer. The parked `OnShot` question from the mounted-gun doc (§7) 
 here: a seated owner makes `OnShot` pass parent id 0, so the hit's `who` becomes the
 host actor and `xrr_relay_npc_hit_to_peer` drops it with friendly fire off.
 
-### 3.2 Occupancy: host-arbitrated seat registry
+### 3.2 Occupancy: optimistic attach, host echo
 
-Host keeps `car_id → occupant` (empty = vacant). Flow:
+Vanilla MP's shape (§2): the local attach happens at once, untouched, and the host
+echoes it. There is no request round trip and no separate registry — on the host,
+each actor's `Holder()` is the truth. Players are named by `u64 netid`, as in every
+player message.
 
-1. A peer's attach reaches `use_HolderEx`/`attach_Vehicle` — hooked there, not in the
-   F-use event path, so Lua `attach_vehicle` is covered too. In-session we **defer the
-   local attach** and send `VEHICLE_SEAT(enter_request, car_id)` to the host. (Host's
-   own attach consults the registry directly.)
-2. Host: if vacant → record occupant, broadcast
-   `VEHICLE_SEAT(occupancy, car_id, occupant)` to everyone (including the
-   requester — the grant *is* the occupancy edge naming you). If occupied →
-   unicast the same occupancy payload naming the current occupant back to the
-   requester (= deny).
-3. On the occupancy edge:
-   - the named driver's machine runs the vanilla local attach
-     (`use_HolderEx(car, false)`), untouched feel;
-   - every other machine calls `avatar->use_HolderEx(car, /*bForce*/ true)` on
-     that player's avatar, then re-shows it (§3.3). `attach_Actor` sets `Owner()` —
-     from this moment the **vanilla `Engaged()` guard refuses local F-use on every
-     machine**, which is the user's "no second entry" rule with zero new gating
-     code. The host registry only arbitrates the request race window.
-4. Exit: driver detaches locally (vanilla), sends `VEHICLE_SEAT(exit, car_id)`;
-   host clears the registry and broadcasts vacancy; observers call
-   `use_HolderEx(nullptr, true)` on the avatar, which resumes normal
-   `PLAYER_STATE`-driven placement. `detach_Vehicle` can fail silently (§2) — the
-   observer must check `Holder()` afterwards and retry or log, not assume.
+1. Hooks at the end of the successful `attach_Vehicle` / `detach_Vehicle`
+   (`HOLDERCUSTOM_NEW` branch of `Actor.cpp`), filtered to `cast_car()` so mounted
+   guns are untouched. They cover F-use, Lua `attach_vehicle`/detach, death, eject on
+   explode and `CCar::net_Destroy` alike.
+2. A peer's local attach/detach sends `VEHICLE_SEAT(car, my_netid | 0)` to the host.
+   Any attach/detach on the host — its own actor or an avatar it seated — broadcasts
+   `VEHICLE_SEAT(car, netid | 0)`.
+3. Host on a claim: car held by someone else → unicast `(car, holder)` back (the
+   deny); otherwise seat the claimer's avatar with `use_HolderEx(car, true)`, whose
+   hook broadcasts the edge.
+4. Peer on an edge naming another player: if the local actor sits in that car, it
+   ejects itself (the race loser); then that player's avatar is marked to sit there.
+   A vacancy never ejects the local actor, so a stale teardown vacancy is harmless.
+5. Each machine keeps `wanted[netid] = car` for remote players and reconciles every
+   live frame: seat with `use_HolderEx(car, true)` + `setVisible(TRUE)` once avatar
+   and car exist, unseat when the want clears. This absorbs the avatar spawning after
+   the edge (join, `ALIFE_ONLINE_BULK` is asynchronous) and `detach_Vehicle`'s silent
+   failure (retried next frame).
 
-A host that loads seated (§2, persistence) seeds the registry from its actor's
-`Holder()` at session start.
+Once `Owner()` is set, the **vanilla `Engaged()` guard refuses a second entry on every
+machine** — the user's single-driver rule with no new gating code. A host that loads
+seated needs nothing: join replay reads `Actor()->Holder()`.
 
 NPC/mirror interaction: nothing seats NPCs — stalker `attach_Holder` accepts only
 `CWeaponStatMgun` (`ai_stalker.cpp:1911-1938`), which Lua `attach_vehicle` on a
@@ -251,19 +279,27 @@ Seating the avatar via `use_HolderEx` buys the seat-bone glue and the steering-i
 animation (§2). The deltas:
 
 - **Re-show the avatar.** After the forced attach, observers call
-  `car->OnCameraChange(ectChase)`, which re-shows the owner through vanilla
-  (`CarCameras.cpp:108-110`); the car's camera is unused on an observer machine. Not
-  needed for `remote_control` cars, which keep the owner visible. The seated avatar
-  casts no shadow (`renderable_ShadowGenerate`), same as the local driver.
-- **Suppress the avatar's position feed while seated, on both ends.** Receiver:
-  `apply_player_state`'s `PLAYER_PHYS` branch and join-seed hard-place
-  (`xrr_peer_avatar.cpp:184-237`) and `UpdateCL`'s physics-body re-anchor (`:249-254`)
-  touch `character_physics_support()->movement()` unguarded and must be skipped while
-  the avatar has `m_holder` — `attach_Vehicle` destroyed the character, and the car
-  transform is now the sole position source. Sender: the driver's `PLAYER_PHYS` reads
-  `PHGetSyncItem(0)` of the destroyed character (`xrr_player_sync.cpp:539-548`) and
-  must be dropped while in a holder. This is the one genuinely delicate integration
-  point (§6 Q1).
+  `avatar->setVisible(TRUE)` — what `OnCameraChange(ectChase)` does, without the
+  private call. `CActorMP::process_packet` re-asserts it on every packet while alive.
+  The seated avatar casts no shadow (`renderable_ShadowGenerate`), same as the local
+  driver.
+- **Suppress the avatar's position feed while seated, on both ends.** The destroyed
+  character is null-safe (`CPHSimpleCharacter` bails on `!b_exist`), so the risk is a
+  position fight, not a crash. Receiver, skipped while `Holder()`:
+  - `UpdateCL`'s `make_Interpolation` and physics-body re-anchor
+    (`xrr_peer_avatar.cpp:244-254`) — they run after `CActor::UpdateCL` →
+    `m_holder->UpdateEx` glued the avatar to the seat and would snap it back to
+    where it entered, every frame;
+  - `apply_player_state`'s whole position block (`:184-237`);
+  - `PH_B_CrPr` (override), so a correction armed by a `PLAYER_PHYS` packet in the
+    seating frame does not step the destroyed character.
+
+  Sender: strip `PLAYER_PHYS` while in a holder, and skip push detection — the seated
+  driver's `mstate_real` freezes at its pre-entry value and could read as moving.
+  `AI_POS` stays: the seat position is truthful.
+- **Teardown.** The avatar overrides `net_Destroy` to detach its holder first (closing
+  the dangling-`Owner()` path, §2), and its `Die` ejects first, as `CActor::Die` does —
+  `CXrrPeerAvatar::Die` bypasses it.
 - **Steering pose**: `VEHICLE_STATE` carries the steer state; observers call
   `steer_Vehicle(±1/0)` on the seated avatar so the steer-left/right clips
   match the driver.
@@ -304,14 +340,25 @@ under §6 Q5.
   handler is type-agnostic `CGameObject::Hit` (`xrr_destroyable_sync.cpp:117-148`).
   Host applies it through the vanilla `CCar::Hit` chain; damage tiers reach peers as
   `VEHICLE_EVENT` edges.
+  On a peer this also drops the hit impulse, the before-hit callbacks and the car's
+  own collision-damage strikes; the host computes its own.
 - Death: host runs `CarExplode()`, whose `GenExplodeEvent` reaches
-  `xrr_on_explosive_exploded`. Widen that hook's filter from `CExplosiveItem` to
-  `CCar` and route a car id on the peer to `CarExplode()` (not the generic
-  force-explode): that gives the local explosion, driver eject, lights/gun off, and —
-  through `CPHDestroyable::Destroy` — the debris skip plus hull removal (§1.2). The
-  wreck debris is host-minted and arrives via the world-object channel; the original
-  car's removal already arrives as `WORLD_OBJECT_REMOVE`/`STATIC_RELEASED` (§1.2). The
-  seat registry is cleared with a vacancy broadcast.
+  `xrr_on_explosive_exploded`, now accepting `CCar` beside `CExplosiveItem`. The peer
+  replays it inside the existing peer-explosion flag: `CarExplode()` (gun and lights
+  off, driver eject, `CPHDestroyable::Destroy` → debris skip + hull removal), then
+  the synchronous force-explode. The order matters: `CarExplode`'s own explode event
+  is only queued, so without the synchronous explode it would land after the flag
+  clears as an unflagged blast dealing the peer's own frag hits; with it, the queued
+  event meets `flExploding` and does nothing. The peer's copy then removes itself when
+  its explosion ends (vanilla `OnAfterExplosion`), so the host's later
+  `WORLD_OBJECT_REMOVE`/`STATIC_RELEASED` finds nothing — expected, not a bug. The
+  wreck debris is host-minted and arrives via the world-object channel; the eject
+  clears occupancy through the detach hook.
+- A joiner arriving during the host's 50–60 s `explode_duration` gets the car through
+  `JOIN_DESTROYED_OBJECTS`, which replays the explosion rather than hiding the hull
+  (`CCar::shedule_Update` would re-enable a merely hidden one). The replay needs the car
+  online on the joiner when the message lands — the same gap every type in that set
+  has.
 - `DESTROYABLE_DESTROY` is not reusable: its handler accepts only destroyable
   physics objects, breakables and lamps (`xrr_destroyable_sync.cpp:160-166`).
 - The destruction part is a standalone bug fix and ships first (Phase 0, §5) — it
@@ -319,30 +366,42 @@ under §6 Q5.
 
 ### 3.6 Join & persistence
 
-- Join snapshot: the car SE's `o_Position` only refreshes at save/offline time — a car
-  driven across the map mid-session would arrive at its stale position. Fix at the
-  source: before `Spawn_Write`, on whichever channel carries the car (seed or
-  world-object), stamp the live object's `XFORM` position/angles into the SE. No new
-  message.
-- A joiner also receives current occupancy (seat registry replay → the same
-  `VEHICLE_SEAT(occupancy)` edges after avatar spawn) and current
-  engine/lights/door state (one `VEHICLE_EVENT` snapshot per non-default car).
+- Join snapshot: a car's SE only refreshes at save/offline time, so a car moved since
+  would arrive at its stale pose. Stamping `o_Position` alone does nothing once a save
+  or load has set `flSavedData`: `CPHSkeleton::RestoreNetState` then places every body
+  from the saved bone states. The seed join walk therefore runs vanilla's save step
+  for each car — `net_Save` into a packet, `CSE::load` from it, exactly what
+  `Process_save` does — refreshing bones, pose, doors, wheels, health and binder data
+  together. Not in the seed delta (it fires inside `net_Spawn`, before the shell
+  exists). The world-object channel already sends the live pose. all.spawn cars are
+  not covered (§1.2). Side effect: on the host, a car that later goes offline and back
+  online respawns at the join-time pose.
+- A joiner also receives current occupancy (one `VEHICLE_SEAT` per seated player,
+  reconciled once the avatar exists) and current engine/lights/door state (one
+  `VEHICLE_EVENT` snapshot per non-default car).
 - Saves: host-side `data_save` persists car pose/doors/wheels/health; peers don't
-  save world state. A host saved in a car reattaches on load (§2) and seeds the
-  registry (§3.2).
+  save world state. A host saved in a car reattaches on load (§2).
 
 ### 3.7 Edge cases
 
 - **Driver disconnects while driving**: host peer-departure cleanup
-  (`XrrNetManager::drain_pending_disconnects`) clears the seat registry and broadcasts
-  vacancy **before** `xrr_proxy_release` releases the avatar, so observers detach it
-  through `use_HolderEx(nullptr, true)` rather than the raw `net_Relcase` detach (§2).
-  The car freezes at the last streamed pose under host authority.
+  (`XrrNetManager::drain_pending_disconnects`) unseats the avatar and broadcasts
+  vacancy **before** `xrr_proxy_release` releases it; the avatar's `net_Destroy`
+  override covers any machine where the release still wins. The car freezes at the
+  last streamed pose under host authority.
 - **Car destroyed under a remote driver**: host's `CarExplode` ejects; the explode
   edge + vacancy broadcast do the same on every other machine. The driver's own
   machine runs its local explosion from the edge; their avatar's detach is the
-  vanilla force-eject. A car *released* under an owner force-detaches in
-  `CCar::net_Destroy`.
+  vanilla force-eject. A car *released* under an owner detaches it through the
+  session-gated `net_Relcase` eject (§2), and its destroy clears any pending seat for
+  that car id.
+- **Refusals.** The host answers a claim it cannot grant with the owner's netid, or
+  with a refusal sentinel when there is no owner to name (car absent or destroyed on
+  the host, owner unresolvable); the peer ejects itself and retries the eject each
+  frame until it succeeds.
+- **Observers ahead of the seat edge.** While seated, the sender's `PLAYER_STATE`
+  carries `XRR_MSTATE_SEATED`, so a machine that has not seated the avatar yet skips
+  the position block instead of hard-placing the walking body inside the car.
 - **Host-side contact damage from a kinematic car** (peer driving through NPCs
   / props): velocities are streamed so `E_NL`-style contact damage is honest;
   if runaway contact damage shows up in testing, suppress contact-*damage* from
@@ -361,9 +420,12 @@ Three new rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 
 | Message | Reliability | Direction | Payload sketch |
 | --- | --- | --- | --- |
-| `VEHICLE_SEAT` | reliable | sub-action: `enter_request` / `exit` (peer→host), `occupancy` (host→all / unicast deny) | car id (u16), occupant identity (existing peer-id convention; 0 = vacant) |
+| `VEHICLE_SEAT` | reliable | peer→host claim/exit; host→all edge or unicast deny | car id u16, occupant netid u64 (0 = vacant, `u64(-1)` = refused). One shape both ways; the host drops a claim naming anyone but the sender. |
 | `VEHICLE_STATE` | unreliable | authority→host, host relays | car id, host-clock stamp, pos, quat q8, linvel+angvel q16, speed u8, steer s8, flags u8 |
 | `VEHICLE_EVENT` | reliable | driver→host→relay or host→all | sub-action u8: engine / lights / door / damage-tier + per-action fields |
+
+`PLAYER_STATE` gains `XRR_MSTATE_SEATED` (bit 30 of `mstate`, beside
+`XRR_MSTATE_WOUNDED`) — a payload meaning change, so it bumps `XRR_PROTOCOL_VERSION`.
 
 Reused, payload unchanged: `PEER_DESTROYABLE_HIT` (car hits), `EXPLOSIVE_EXPLODE`
 (car death; handler widened), `MOUNTED_GUN_STATE` (gaining the driver → host → relay
@@ -373,25 +435,32 @@ direction), `WORLD_OBJECT_REMOVE`/`STATIC_RELEASED` (removal).
 
 ## 5. Phasing & gates (host + 1 peer unless noted)
 
-**Phase 0 — destruction correctness (standalone bug fix).** First verify the
-existing removal path in-game. Then: `CCar::Hit` peer gate → `PEER_DESTROYABLE_HIT`;
-`EXPLOSIVE_EXPLODE` widened to cars → peer `CarExplode`; join-time pose stamp.
-*Gate G0: host blows up a car while the peer watches — exactly one explosion and one
-wreck on each side, no lingering intact car; a peer shooting the car only damages it
-through the host; a fresh joiner sees only the wreck at the right place.*
+**Phase 0 — destruction correctness (standalone bug fix).** `CCar::Hit` peer gate →
+`PEER_DESTROYABLE_HIT`; `EXPLOSIVE_EXPLODE` widened to cars → peer `CarExplode` +
+synchronous explode; seed join-walk car refresh. *Gate G0: host blows up a car while
+the peer watches — exactly one explosion and one wreck on each side, no lingering
+intact car, no damage from the peer's replay; a peer shooting the car only damages it
+through the host; a host-moved runtime-spawned car reaches a fresh joiner at its live
+pose. A joiner arriving after release sees no wreck (the debris gap, §1.2).*
 
-**Phase 1 — occupancy + seating (no movement yet).** `VEHICLE_SEAT`, avatar
-seating/unseating + re-show, position-feed suppression on both ends, registry +
-departure cleanup. *Gate G1: peer enters a parked car — host sees the avatar visible
-and seated, not floating; host's F-use on the same car is refused. G2: exit — avatar
-steps out and resumes normal movement. G3: driver disconnect while seated — car
-vacated cleanly.*
+**Phase 1 — occupancy + seating.** `VEHICLE_SEAT`, avatar seating/unseating +
+re-show, position-feed suppression on both ends, avatar teardown fixes, departure
+cleanup. **Phase 1 does not ship without Phase 2**: a seated driver can still start
+the engine and drive locally, diverging the car for good. Its gates are a parked-car
+checkpoint on flat ground — on a slope every copy rolls independently once
+`attach_Actor` releases the handbrake. *Gate G1: peer enters a parked car — host sees
+the avatar visible and seated with the steering idle, not floating; host's F-use on
+the same car is refused; roles swapped; a second peer joining sees the seated avatar.
+G2: exit — avatar steps out and resumes normal movement; two near-simultaneous claims
+end with exactly one driver on both screens. G3: driver disconnect or death while
+seated — no crash, car vacated cleanly; host saved seated, loaded, peer joins and sees
+the host seated.*
 
 **Phase 2 — driving.** `VEHICLE_STATE` stream + kinematic playback, steer pose,
 engine/lights edges of `VEHICLE_EVENT`, driver-authoritative car gun. *Gate G4: peer
 drives a loop — host sees smooth motion with the seated avatar steering, engine sound
 on/off edges land. G5: host drives — peer sees the same. G6: fresh joiner sees a
-mid-session relocated car at its live position.*
+car the peer drove mid-session at its live position.*
 
 **Phase 3 — damage cosmetics.** Damage-tier `VEHICLE_EVENT` edges. *Gate G7: peer
 shoots a car until it burns and explodes — identical smoke/fire progression both
@@ -401,13 +470,11 @@ sides, driver ejected if occupied.*
 
 ## 6. Open implementation questions
 
-1. **`attach_Vehicle` on `CXrrPeerAvatar`** destroys the character physics box
-   and resets spine callbacks — interaction with the avatar's `CrPr`/
-   `make_Interpolation` machinery and its overridden `UpdateCL` (which must
-   still reach `m_holder->UpdateEx`, via `inherited::UpdateCL()` at
-   `xrr_peer_avatar.cpp:240-242`) needs a focused test before Phase 1 is trusted.
-   The position-feed suppression must land *before* any packet path touches the
-   destroyed character.
+1. **`attach_Vehicle` on `CXrrPeerAvatar`** — answered on paper (§3.3): the
+   destroyed character is null-safe, the avatar's `UpdateCL` reaches
+   `m_holder->UpdateEx` every frame (`CActor::AlwaysTheCrow`), and the gates listed
+   there keep every position path off the seat. Unconfirmed until G1, including that
+   the avatar has its steering-idle clips (no T-pose).
 2. **Kinematic playback vs. seat glue.** The glue runs only while the car shell
    `isEnabled()` (`Car.cpp:597`), `CPHShell::Disable()` deactivates the shell's
    `CPHObject` (`xrPhysics/PHShell.cpp:86-114`), and an observer's forced attach
@@ -452,6 +519,10 @@ sides, driver ejected if occupied.*
   position without `CHolderCustom`) — duplicates the engine's holder machinery
   and forfeits the seat bone, steering anims, eject-on-explode, and the
   `Engaged()` lock; textbook architecture-mismatch smell.
+- **Deferred attach behind a host grant** (rev 2's seat registry) — a hook inside
+  `attach_Vehicle`'s condition, a re-entry flag, a pending-request timeout, a
+  "granted but local attach failed" path and an RTT before sitting, all to close a
+  race window the optimistic attach closes with one self-eject.
 - **Passenger seats** — out of scope by rule; also unsupported by the engine's
   single `Owner()`/`m_sits_transforms[0]` slot, so it would be a real engine
   feature, not a sync feature.

@@ -23,6 +23,7 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
+#include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_possession.h"
@@ -153,6 +154,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
     xrr_mounted_gun_sync_reset();
+    xrr_vehicle_sync_reset();
     xrr_tags_clear();
 }
 

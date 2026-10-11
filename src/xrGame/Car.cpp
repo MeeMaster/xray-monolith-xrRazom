@@ -342,6 +342,7 @@ void CCar::net_Destroy()
 #endif
 
 	if (m_car_weapon) xrr_on_car_weapon_destroy(ID()); // xrRazom
+	xrr_vehicle_on_car_destroyed(ID()); // xrRazom
 
 #ifdef CAR_NEW
 	StopEngine();

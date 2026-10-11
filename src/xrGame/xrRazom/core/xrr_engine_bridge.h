@@ -353,6 +353,13 @@ void xrr_on_car_weapon_destroy(u16 id);
 class CHolderCustom;
 bool xrr_local_actor_mans(CHolderCustom* holder);
 
+// Vehicle seat sync: every CActor attach/detach edge; non-car holders are ignored.
+class CActor;
+void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder);
+void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder);
+// Every car's net_Destroy: no avatar may wait for that id any longer.
+void xrr_vehicle_on_car_destroyed(u16 id);
+
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();
 

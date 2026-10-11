@@ -217,6 +217,9 @@ XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 // Mounted guns
 XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: every active car weapon's firing flag + desired direction
 
+// Vehicles
+XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant); peer→host claim/exit, host→all edges
+
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.
 XRR_MSG( INFO_PORTION_DISABLE,    1, "INFOP_DIS"     )  // any↔any; re-broadcast to the others

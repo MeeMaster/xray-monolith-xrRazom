@@ -26,6 +26,7 @@
 #include "Hit.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
+#include "holder_custom.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "script_game_object.h"
@@ -181,6 +182,11 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     if ((mask & AI_HEALTH) && g_Alive())
         SetfHealth(_max(health, EPS));
 
+    // Seated, the car glues the body to its seat and the character is destroyed. Seated
+    // only on the sender, the seat would hard-place the live body inside the hull.
+    if (Holder() || (mstate_bits & XRR_MSTATE_SEATED))
+        return;
+
     if (have_phys && (mask & AI_POS))
     {
         net_update_A N_A;
@@ -240,17 +246,22 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 void CXrrPeerAvatar::UpdateCL()
 {
     inherited::UpdateCL();
-    // shedule_Update alone samples the spline at scheduler cadence: stepped motion.
-    make_Interpolation();
 
-    // PH_B_CrPr captures IStart from Position(), which vanilla refreshes only at
-    // scheduler cadence; a stale one inflates make_Interpolation's velocity enough
-    // to break props on contact.
-    if (g_Alive())
+    // Seated, inherited::UpdateCL has just glued XFORM to the car seat.
+    if (!Holder())
     {
-        Fvector body_pos;
-        character_physics_support()->movement()->GetPosition(body_pos);
-        Position().set(body_pos);
+        // shedule_Update alone samples the spline at scheduler cadence: stepped motion.
+        make_Interpolation();
+
+        // PH_B_CrPr captures IStart from Position(), which vanilla refreshes only at
+        // scheduler cadence; a stale one inflates make_Interpolation's velocity enough
+        // to break props on contact.
+        if (g_Alive())
+        {
+            Fvector body_pos;
+            character_physics_support()->movement()->GetPosition(body_pos);
+            Position().set(body_pos);
+        }
     }
 
     update_strap_transition();
@@ -277,6 +288,16 @@ void CXrrPeerAvatar::UpdateCL()
         m_xrr_full_body_end_ms = 0;
         m_xrr_full_body_motion = MotionID();
     }
+}
+
+void CXrrPeerAvatar::net_Destroy()
+{
+    if (m_holder)
+    {
+        m_holder->detach_Actor();
+        m_holder = nullptr;
+    }
+    inherited::net_Destroy();
 }
 
 void CXrrPeerAvatar::make_Interpolation()
@@ -926,6 +947,9 @@ void CXrrPeerAvatar::apply_death()
 
 void CXrrPeerAvatar::Die(CObject* who)
 {
+    // CActor::Die's vehicle eject is bypassed with the rest of it.
+    if (Holder()) use_HolderEx(nullptr, true);
+
     // CEntityAlive::Die still runs the death callback, GE_ASSIGN_KILLER and the ragdoll.
     conditions().SetHealth(0.f);
     CEntityAlive::Die(who);
