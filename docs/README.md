@@ -107,7 +107,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_item_mdata.md](designs/peer-authority/xrr_item_mdata.md) | implemented † | Per-item mod state rides declared top-level m_data keys on the se_object carrier |
 | [xrr_live_npc_item_facts.md](designs/peer-authority/xrr_live_npc_item_facts.md) | implemented | Live-NPC inventories ride the item-fact channel instead of snapshots |
 | [xrr_modular_scope_index.md](designs/peer-authority/xrr_modular_scope_index.md) | implemented † | Carry a modular weapon's m_cur_scope on the server object and wire, plus peer addon-detach routing |
-| [xrr_parts_ownership.md](designs/peer-authority/xrr_parts_ownership.md) ⚠ | implemented | Per-item parts (item_parts) evaluation follows ownership to stop peer CTD and double-mint |
+| [xrr_parts_ownership.md](designs/peer-authority/xrr_parts_ownership.md) | implemented † | Per-item parts (item_parts) evaluation follows ownership to stop peer CTD and double-mint |
 | [xrr_peer_container_content_authority.md](designs/peer-authority/xrr_peer_container_content_authority.md) | implemented | Seed every container's contents to peers at join and keep them across the a-life offline cycle |
 | [xrr_peer_hit_callback_seam.md](designs/peer-authority/xrr_peer_hit_callback_seam.md) | implemented | Raise the victim's hit callback on a peer's shot via a host echo (PEER_NPC_HIT_ECHO) |
 | [xrr_peer_hit_scale.md](designs/peer-authority/xrr_peer_hit_scale.md) | implemented † | Land a peer's own hit perks on the host: damage factors on PEER_NPC_HIT, death loot/explosions and bleed as use-intent verbs |

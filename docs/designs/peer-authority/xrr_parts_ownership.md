@@ -1,6 +1,7 @@
 # Per-item parts state: evaluation follows ownership
 
-Design doc. Status: **DESIGNED, not implemented.** Companion impl prompt:
+Design doc. Status: **implemented**; the kept-item delivery fix (§3, change 1,
+second correction) is not yet verified in-game. Companion impl prompt:
 `.tasks/impl_parts_ownership.md`.
 
 Trigger: GAMMA peers CTD on hovering a weapon in a corpse (Weapon Parts
@@ -52,8 +53,9 @@ and is a band-aid: it makes the peer improvise state the host owns. Rejected.
     world items, PLAYER_INVENTORY, PeerDb, world seed);
   - runtime: `ITEM_STATE` with `INV_F_SE_DATA` (host→peers) and the inventory
     MUTATE with `INV_F_SE_DATA` (peer→host) — both proven (wave 5 gate).
-- The blob is **never empty for a parts-bearing item the owner captured**:
-  capture itself mints (once — capture never re-rolls).
+- The host mints a parts-bearing item's table when a peer **looks** at it (the
+  solicited snapshot, §3 change 1), and that snapshot delivers the table for
+  every item it names — spawned or already held.
 - The D3 `se_save_var` wrap stops being host-only and becomes the one trigger
   for *all* roles; C++ classifies each write into the channel that owns the
   entity class. This honors `owned_by_another_channel`: items ride item
@@ -105,6 +107,24 @@ and is a band-aid: it makes the peer improvise state the host owns. Rejected.
    > has open carries no table for a newly arrived item. Narrow (host edits a
    > container the peer is watching), and deliberately not minted — that is the
    > same broadcast path defect 2 came from.
+
+   > **Correction (delivery).** Minting was right; delivery was not. The live
+   > `xrr_reconcile_set` applied a snapshot's `se_data_blob` only to items it
+   > *spawned*: an item the peer already held (join sweep, spawn facts) was
+   > matched and refreshed by `XrrItemSnapshot::apply_to`, which carries no
+   > se_object state, so the minted table was dropped. The offline reconcile and
+   > possession always applied it. Corpses only looked fixed because the mint's
+   > own `se_save_var` re-broadcast the table as `ITEM_STATE(SE_DATA)` through
+   > the drain's container-held arm; a live trader's stock is outside that arm,
+   > so a GAMMA peer CTD'd hovering Black Market weapons on a trader the host
+   > never touched (`kept=457 spawned=0`, then `spairs(nil)` in WPO's
+   > `build_desc_header`).
+   >
+   > Fix: both kept arms of `xrr_reconcile_set` (id match and section fallback)
+   > apply the blob to every matched item, before the pending / slotted /
+   > `apply_to` branching. The snapshot is now the delivery channel for every
+   > container kind. This is a general gap, not a parts one: m_data riders ride
+   > the same blob and were dropped the same way.
 2. **Echo suppression** — a module flag in `xrr_item_se_data.cpp` set around
    the `se_save_var` pcall loop of `xrr_read_item_se_data`, queried by the
    classifier. Applying remote state must not re-voice it. Kills every echo
@@ -139,18 +159,22 @@ never only the nil table; part spawning needs host alife authority.
 - **ITEM_STATE refusals for un-materialized contents.** Host minting on its own
   hover of a corpse no peer has opened broadcasts a state fact peers refuse
   (named `[diag] ItemState … refused` line). Bounded: one mint per item ever.
-- **One redundant ITEM_STATE** ~100 ms after a container snapshot that already
-  carried a freshly-minted blob (mint fires inside the snapshot capture →
-  wrap → enqueue). One per item, accepted.
+- **One ITEM_STATE per mint** ~100 ms after a box/corpse snapshot (mint fires
+  inside the snapshot capture → wrap → enqueue). The requester already has the
+  table from the snapshot; this reaches the other peers holding the contents.
+  Live-NPC stock gets none (next bullet). One per item, accepted.
 - **ITEM_STATE se apply is additive** (`apply_se_data_to_cse` →
   `xrr_read_item_se_data`), not replace: a host-side key *deletion* does not
   propagate on this channel. Parts are never deleted while an item lives
   (disassembly destroys the item). The replace-semantics channels (peer→host
   MUTATE, D3 queue) keep their semantics.
 - **Live-NPC (trader) stock re-rolls don't propagate** (drain drops live-NPC
-  parents, same exclusion as the ADDON widening). Mint-at-capture covers the
-  CTD for trade UI; runtime drift on unsold stock is cosmetic and converges on
-  restock. Revisit only if players notice.
+  parents, same exclusion as the ADDON widening). Every trade open past the
+  5 s stock TTL re-solicits, which mints and ships the tables, so this is not
+  a CTD path; runtime drift on unsold stock is cosmetic and converges on the
+  next open. Revisit only if players notice.
+- **No peer-side fallback mint.** A host-owned item without a table stays a
+  delivery bug to fix at the channel, not a nil for the peer to fill.
 - **Host MCM is authoritative for WPO rolls** (`newdropschance` etc.) — rolls
   happen host-side for host items; MCM sync stays the deferred general seam.
 - Solo: wrap gate keeps solo at two predicate calls per `se_save_var`.
@@ -160,6 +184,9 @@ never only the nil table; part spawning needs host alife authority.
 1. **The CTD, cold:** GAMMA peer hovers a weapon in a corpse the host never
    touched → no CTD, tooltip shows parts. Host log: mint line + `ItemState …
    mask=0x200`; peer log: `→ applied`.
+1b. **The CTD, trader:** GAMMA + Black Market, peer opens a trader the host
+   never touched and hovers every weapon → no CTD. Peer log shows the snapshot
+   reconcile with `kept>0`; parts read equal on both sides.
 2. **Same numbers both sides:** host and peer read one named part % on the
    same corpse weapon — equal.
 3. **Take preserves:** peer takes it → same table after transfer (existing

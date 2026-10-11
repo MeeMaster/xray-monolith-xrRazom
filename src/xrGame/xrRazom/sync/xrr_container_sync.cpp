@@ -615,6 +615,8 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
 
         matched_peer.insert(want);
         ++kept;
+        // apply_to carries no se_object state; a kept item gets it only here.
+        s.apply_se_data_to_cse(want);
         if (pending_ids.count(want))
         {
             for (PendingItemProps& p : s_pending_props)
@@ -682,6 +684,7 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++kept; ++fuzzy;
         Msg("![xrRazom][possess] reconcile FUZZY: [%s] host id %u matched local %u in container %u",
             s->section.c_str(), s->item_id, want, local_id);
+        s->apply_se_data_to_cse(want);
         if (pending_ids.count(want))
         {
             for (PendingItemProps& p : s_pending_props)
