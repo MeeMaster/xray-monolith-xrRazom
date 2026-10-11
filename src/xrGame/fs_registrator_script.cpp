@@ -42,7 +42,9 @@ public :
 	{
 	}
 
-	u32 Size() { return m_p->size(); }
+	// file_list_open returns null for a folder absent from the index; the wrapper is
+	// still a non-nil userdata, so Lua's `list and list:Size()` cannot catch it.
+	u32 Size() { return m_p ? m_p->size() : 0; }
 	LPCSTR GetAt(u32 idx) { return m_p->at(idx); }
 
 	void Free()
