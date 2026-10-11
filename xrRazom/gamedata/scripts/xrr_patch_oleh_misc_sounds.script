@@ -1,0 +1,20 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Oleh's Miscellaneous Sound Improvements plays its disassembly sounds 2D on
+  db.actor, so the host heard every disassembly it runs for a peer.
+]]
+
+local function muted_for_peer(fn)
+    return function(...)
+        if xrr_host_disassembling_for_peer() then return end
+        return fn(...)
+    end
+end
+
+function on_game_start()
+    if not (item_parts.play_disassembly_snd and xrr_host_disassembling_for_peer) then return end
+    item_parts.play_disassembly_snd = muted_for_peer(item_parts.play_disassembly_snd)
+    -- Its disassembly_item plays non-device parts through this one.
+    itms_manager.play_item_sound = muted_for_peer(itms_manager.play_item_sound)
+end

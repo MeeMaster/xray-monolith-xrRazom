@@ -404,6 +404,12 @@ local function install_disassembly_suppression()
     end
 end
 
+-- Mod patches read this to mute their own disassembly feedback; set only for the synchronous call.
+local _disassembling_for_peer = false
+function xrr_host_disassembling_for_peer()
+    return _disassembling_for_peer
+end
+
 function xrr_host_on_container_disassemble(item_id, tool_section, avatar_id)
     local obj = level.object_by_id(item_id)
     if not obj then
@@ -423,14 +429,18 @@ function xrr_host_on_container_disassemble(item_id, tool_section, avatar_id)
     install_disassembly_suppression()
     dis_suppress_until = time_global() + 5000
 
-    if IsWeapon(obj) then
-        item_parts.disassembly_weapon(obj, tool)
-    elseif IsOutfit(obj) or IsHeadgear(obj) then
-        item_parts.disassembly_outfit(obj, tool)
-    else
-        item_parts.disassembly_item(obj, tool)
+    local section = obj:section()
+    local disassemble = IsWeapon(obj) and item_parts.disassembly_weapon
+        or (IsOutfit(obj) or IsHeadgear(obj)) and item_parts.disassembly_outfit
+        or item_parts.disassembly_item
+    _disassembling_for_peer = true
+    local ok, err = pcall(disassemble, obj, tool)
+    _disassembling_for_peer = false
+    if not ok then
+        printe("![xrRazom] host_disassemble: [%s](%s) threw: %s", section, tostring(item_id), tostring(err))
+        return
     end
-    log("[xrRazom] host_disassemble: [" .. obj:section() .. "](" .. tostring(item_id)
+    log("[xrRazom] host_disassemble: [" .. section .. "](" .. tostring(item_id)
         .. ") with [" .. tool_section .. "] for avatar " .. tostring(avatar_id))
 end
 
@@ -668,3 +678,4 @@ _G.xrr_host_on_peer_item_drop        = xrr_host_on_peer_item_drop
 _G.xrr_host_on_peer_new_character    = xrr_host_on_peer_new_character
 _G.xrr_host_on_container_detach      = xrr_host_on_container_detach
 _G.xrr_host_on_container_disassemble = xrr_host_on_container_disassemble
+_G.xrr_host_disassembling_for_peer   = xrr_host_disassembling_for_peer
