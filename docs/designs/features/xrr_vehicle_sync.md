@@ -441,9 +441,14 @@ under §6 Q5.
   `on_before_change_level` hook `TeleportObject`s it and the engine's holder block
   stamps it at the destination. In a session the host's hook move rides the general
   `ALIFE_TELEPORT` fixture channel (`sync/xrr_alife_teleport.cpp`), so every peer's copy
-  follows. Before the first `LOAD_LEVEL`, `on_host_level_change` also moves each car an
-  avatar sits in to that peer's landing point (`xrr_vehicle_carry`); a peer in a car lands
-  a car's width out from the host's slot, a peer on foot in the usual close fan. A peer's
+  follows. Before the first `LOAD_LEVEL`, `on_host_level_change` lays out the landing:
+  cars take the side slots (±4.5 m, then ±9 m, … abreast of the changer exit), walkers
+  keep the usual close fan in the middle, whoever drives. The host's own car takes the
+  first slot, each seated peer's car the next (`xrr_vehicle_carry`), and a seated peer's
+  `LOAD_LEVEL` names its car's slot, so its own hook moves the car to the same spot. The
+  host still lands at the exit, as in vanilla; the engine's holder stamp, which would put
+  its car there too, keeps it at the slot instead, and the holder reattach (`bForce`, no
+  distance test) reseats the host wherever the car spawns. A peer's
   own hook drops its fixture moves, except the held car of a host-directed transition,
   which it moves itself; an incoming move never touches the car the local actor sits in.
   A moved car keeps its saved bones, shifted with it, so doors and wheels restore with

@@ -21,3 +21,7 @@ void xrr_handle_alife_teleport(XrrReader& rd);
 
 // Host: id is inside xrr_alife_teleport_host's engine call.
 bool xrr_alife_teleport_moving(u16 id);
+
+// Host, this transition: the local actor's car was carried to its own slot, so the
+// engine's holder stamp leaves it there instead of at the actor's destination.
+void xrr_alife_teleport_keep_holder();

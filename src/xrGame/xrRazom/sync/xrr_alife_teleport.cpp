@@ -22,6 +22,7 @@ static constexpr u16 NO_ID = u16(-1);
 
 static u16  s_moving         = NO_ID;
 static bool s_in_change_hook = false;
+static bool s_keep_holder    = false;
 
 static CSE_ALifeDynamicObject* fixture_se(u16 id)
 {
@@ -142,8 +143,20 @@ void xrr_set_level_change_hook_active(bool active)
     s_in_change_hook = active;
 }
 
+void xrr_alife_teleport_keep_holder()
+{
+    s_keep_holder = true;
+}
+
 void xrr_on_level_change_holder(CSE_ALifeObject* holder, const Fvector& stood_at)
 {
+    // The carry already moved it and its bones; the stamp would put it under the walkers.
+    if (s_keep_holder)
+    {
+        s_keep_holder = false;
+        holder->o_Position = stood_at;
+        return;
+    }
     if (xrr_session_active()) shift_saved_pose(holder, stood_at, holder->o_Position);
 }
 
