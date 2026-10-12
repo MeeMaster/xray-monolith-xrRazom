@@ -177,6 +177,10 @@ XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
 XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
+
+// jf=1: a transition's relocations precede LOAD_LEVEL on the wire; held behind it they
+// would be dropped with the old world.
+XRR_MSG( ALIFE_TELEPORT,          1, "AL_TELEPORT"   )  // a world fixture's teleport_object: peer→host request, host→all apply; id, section, gvid, lvid, pos
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb

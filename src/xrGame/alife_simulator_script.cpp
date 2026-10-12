@@ -679,6 +679,14 @@ static void xrr_gated_release(CALifeSimulator* self, CSE_Abstract* object, bool 
 	CALifeSimulator__release(self, object, flag);
 }
 
+// xrRazom: a world fixture's move replicates; outside a session this is the vanilla call.
+static void xrr_gated_teleport(CALifeSimulator* self, ALife::_OBJECT_ID id, GameGraph::_GRAPH_ID game_vertex_id,
+                               u32 level_vertex_id, const Fvector& position)
+{
+	if (xrr_alife_teleport_routed(id, game_vertex_id, level_vertex_id, position)) return;
+	teleport_object(self, id, game_vertex_id, level_vertex_id, position);
+}
+
 #pragma optimize("s",on)
 void CALifeSimulator::script_register(lua_State* L)
 {
@@ -732,7 +740,7 @@ void CALifeSimulator::script_register(lua_State* L)
 		.def("set_switch_distance", &CALifeSimulator::set_switch_distance)
 		//Alundaio: renamed to set_switch_distance from switch_distance
 		//Alundaio: extend alife simulator exports
-		.def("teleport_object", &::teleport_object)
+		.def("teleport_object", &xrr_gated_teleport) // xrRazom: replicated world-fixture move
 		.def("iterate_info", &IterateInfo)
 		.def("clone_weapon", &try_to_clone_object)
 		.def("register", &xrr_gated_register) // xrRazom: peer-session gate

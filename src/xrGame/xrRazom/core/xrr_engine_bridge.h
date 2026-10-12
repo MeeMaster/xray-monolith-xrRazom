@@ -392,10 +392,23 @@ void xrr_on_local_actor_net_spawned();
 
 void xrr_script_register(lua_State* L);
 
+// Host in a session: true = abort the transition, a peer is still loading. Ahead of the
+// on_before_change_level hook, which would already have moved and broadcast fixtures.
+bool xrr_level_change_refused();
+
 // Call before the vanilla transition; true = the caller must abort it (the host
 // answers with LOAD_LEVEL).
 bool xrr_intercept_level_change(u16 gvid, u32 lvid,
                                 const Fvector& pos, const Fvector& angles);
+
+// Brackets the Lua on_before_change_level hook, whose fixture teleports a peer must not
+// turn into requests that move the host's copies.
+void xrr_set_level_change_hook_active(bool active);
+
+class CSE_ALifeObject;
+// The car a level change carries, just stamped at the destination from stood_at. In a
+// session its saved bones move with it, so it spawns there with its parts' state.
+void xrr_on_level_change_holder(CSE_ALifeObject* holder, const Fvector& stood_at);
 
 class CSE_ALifeCreatureActor;
 // Call from CALifeGraphRegistry::update() as the actor CSE first registers, before
@@ -595,6 +608,10 @@ bool xrr_is_host_owned_entity(u16 id);
 
 // xrr_is_host_owned_entity plus a rate-limited log line for the refused write.
 bool xrr_script_ammo_write_refused(u16 id);
+
+// alife():teleport_object's luabind thunk; true = handled, skip the engine call. A world
+// fixture's move: the host makes it and tells the peers, a peer asks the host.
+bool xrr_alife_teleport_routed(u16 id, u16 gvid, u32 lvid, const Fvector& pos);
 
 // Un-pauses the device timer only.
 void xrr_net_unpause_for_multiplayer();

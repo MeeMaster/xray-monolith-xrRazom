@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"
+#include "xrr_alife_teleport.h"
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
@@ -313,6 +314,10 @@ void xrr_on_world_object_offline(u16 object_id)
     if (!g_pGameLevel) return;
 
     mgr->phys_broadcast().on_object_destroyed(object_id);
+
+    // ALIFE_TELEPORT moves the peers' copy. Released, it would come back as an unsaved
+    // WORLD_OBJECT_SPAWN copy that the peer's next transition autosave drops.
+    if (xrr_alife_teleport_moving(object_id)) return;
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;

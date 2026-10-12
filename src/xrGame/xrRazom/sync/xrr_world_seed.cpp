@@ -50,7 +50,7 @@ bool xrr_is_static_world_seed_se(CSE_Abstract* se)
 
 // Unlike the seed, all.spawn statics are in scope: a mod can hang se_object
 // state on them. Actor and avatars are out: their store is per-machine.
-static bool is_se_mutation_eligible(CSE_Abstract* se)
+bool xrr_is_world_fixture_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (se->ID == 0 || xrr_is_player_dummy(u16(se->ID))) return false;
@@ -176,7 +176,7 @@ void xrr_mark_se_object_dirty(u16 id)
         xrr_enqueue_parts_resync(id);
         return;
     }
-    if (mgr->is_host() && is_se_mutation_eligible(se))
+    if (mgr->is_host() && xrr_is_world_fixture_se(se))
         s_se_dirty.insert(id);
 }
 
@@ -215,7 +215,7 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
         // Blob-only entry (spawn_len 0) for se_object state on a non-seed static.
         // Not added to s_host_seeded, which gates creation deltas only.
-        if (!is_se_mutation_eligible(se)) continue;
+        if (!xrr_is_world_fixture_se(se)) continue;
         xr_vector<u8> blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
         if (blob.empty()) continue;
 
@@ -811,7 +811,7 @@ namespace
         {
             CSE_Abstract* se = alife->objects().object(id, true);
             if (!se) continue;                          // gone — the release voice already spoke
-            if (!is_se_mutation_eligible(se)) continue;
+            if (!xrr_is_world_fixture_se(se)) continue;
 
             // A saveable fixture peers don't hold yet carries its blob in the creation
             // delta or seed entry; a mutation now would only wait for it and expire.

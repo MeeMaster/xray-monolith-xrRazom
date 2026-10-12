@@ -9,6 +9,7 @@
 #include "xrr_host_transition.h"
 #include "xrr_world_entry.h"
 #include "../sync/xrr_teleport_sync.h"
+#include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
 #include "../sync/xrr_physics_sync.h"
@@ -797,6 +798,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
+    case XrrMsgType::ALIFE_TELEPORT:              xrr_handle_alife_teleport(rd); break;
     case XrrMsgType::MUTANT_LOOT:                 xrr_handle_mutant_loot(L, rd, sender); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
     case XrrMsgType::ROUTE_OPENED:                XrrRouteSync::handle_opened(rd, L, sender); break;

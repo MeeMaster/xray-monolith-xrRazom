@@ -158,6 +158,26 @@ void XrrNetManager::clear_level_sync_state()
     xrr_tags_clear();
 }
 
+// Refused, not queued: a scripted change_level_now refused here is lost.
+bool xrr_level_change_refused()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    xr_string waiting_nick;
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()
+        || !xrr_level_any_peer_in_flight(mgr, waiting_nick))
+        return false;
+
+    Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
+        waiting_nick.c_str());
+    mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+    // A Lua-accept notice already faded the peers; retract it before the
+    // abort clears the latch that records it.
+    if (xrr_host_transition().consume_notice_sent())
+        xrr_join_notify_transition_cancel(mgr);
+    xrr_host_transition().abort();
+    return true;
+}
+
 // True = the caller must abort the local transition.
 bool xrr_intercept_level_change(u16 gvid, u32 lvid,
                                 const Fvector& pos, const Fvector& angles)
@@ -179,21 +199,6 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
         return true;
     }
     mgr->set_host_directed_level_change(false);
-
-    // Refused, not queued: a scripted change_level_now refused here is lost.
-    xr_string waiting_nick;
-    if (mgr->is_host() && mgr->is_session_active() && xrr_level_any_peer_in_flight(mgr, waiting_nick))
-    {
-        Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
-            waiting_nick.c_str());
-        mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
-        // A Lua-accept notice already faded the peers; retract it before the
-        // abort clears the latch that records it.
-        if (xrr_host_transition().consume_notice_sent())
-            xrr_join_notify_transition_cancel(mgr);
-        xrr_host_transition().abort();
-        return true;
-    }
 
     // A remote-initiated transition can land with a dialog open, and teardown
     // skips StopMenu, leaking the cursor's shown state into the next level.
