@@ -175,7 +175,7 @@ XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock tra
 XRR_MSG( INTERACT,                0, "INTERACT"      )  // door/campfire/button activate
 XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
-XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps)
+XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )

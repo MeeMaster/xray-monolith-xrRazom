@@ -364,6 +364,8 @@ public:
 	virtual void BlockBreaking() = 0;
 	virtual void UnblockBreaking() = 0;
 	virtual bool IsBreakingBlocked() = 0;
+	// The next SplitProcess splits at bone_id, even while breaking is blocked.
+	virtual bool ForceBreak(u16 bone_id) = 0;
 	virtual void applyImpulseTrace(const Fvector& pos, const Fvector& dir, float val) = 0;
 	virtual void applyImpulseTrace(const Fvector& pos, const Fvector& dir, float val, const u16 id) = 0;
 	virtual void applyHit(const Fvector& pos, const Fvector& dir, float val, const u16 id,

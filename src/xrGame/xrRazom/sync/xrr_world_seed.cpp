@@ -57,7 +57,8 @@ static bool is_se_mutation_eligible(CSE_Abstract* se)
     return !owned_by_another_channel(se);
 }
 
-// Broken-prop debris: GenSpawnReplace stamps source_id, nothing else sets it.
+// Destroy debris (GenSpawnReplace) and live split copies (SpawnCopy) carry a
+// source_id; a save load clears it, so only unsaved pieces match.
 bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 {
     CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se);

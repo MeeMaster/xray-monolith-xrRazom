@@ -11,6 +11,7 @@
 #include "Level.h"
 #include "GameObject.h"
 #include "PhysicsShellHolder.h"
+#include "PHSkeleton.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
@@ -106,6 +107,20 @@ static void write_object_fields(XrrWriter& w, CSE_Abstract* se)
     w.w_quat(quat);
     w.w_u32(lvid);
     w.w_u16(gvid);
+
+    // A live split copy: this seam runs before its UnsplitSingle, so the source's
+    // front parked shell is still this copy's part.
+    u16 source_id  = u16(-1);
+    u16 split_bone = u16(-1);
+    CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se);
+    if (phs && phs->_flags.test(CSE_PHSkeleton::flSpawnCopy) && phs->source_id != u16(-1))
+    {
+        source_id = phs->source_id;
+        CPHSkeleton* src = g_pGameLevel ? smart_cast<CPHSkeleton*>(Level().Objects.net_Find(source_id)) : nullptr;
+        if (src) split_bone = src->xrr_pending_split_bone();
+    }
+    w.w_u16(source_id);
+    w.w_u16(split_bone);
 }
 
 static void broadcast_world_object_spawn(CSE_Abstract* se)
@@ -171,10 +186,24 @@ static void release_local_object(u16 local_id)
 // physic object, whose visual comes from its section.
 static void spawn_world_object(u32 host_id, const char* section, const char* visual,
                                 const Fvector& pos, const Fquaternion& quat,
-                                u32 lvid, u16 gvid)
+                                u32 lvid, u16 gvid, u16 source_id, u16 split_bone)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
+
+    // A split copy claims the part its source parks here, exactly as the host's did;
+    // spawned without one it would come up as the whole source.
+    const bool split_copy = source_id != u16(-1);
+    if (split_copy)
+    {
+        CPHSkeleton* src = g_pGameLevel ? smart_cast<CPHSkeleton*>(Level().Objects.net_Find(source_id)) : nullptr;
+        if (!src || split_bone == u16(-1) || !src->xrr_split_at(split_bone))
+        {
+            Msg("![xrRazom] WorldObject split copy %u skipped: source %u has no part at bone %u",
+                host_id, source_id, split_bone);
+            return;
+        }
+    }
 
     const u16 adopt = xrr_adopt_host_id(host_id, section);
     CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
@@ -186,6 +215,15 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
             v->set_visual(visual);
     }
 
+    if (split_copy)
+    {
+        if (CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se))
+        {
+            phs->_flags.set(CSE_PHSkeleton::flSpawnCopy, TRUE);
+            phs->source_id = source_id;
+        }
+    }
+
     // Never saved on the peer: WORLD_OBJECT_SPAWN re-sends it whenever the host's
     // copy comes online, and a saved copy resurrects as an untracked ghost prop.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
@@ -195,7 +233,9 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     if (dyn && !dyn->m_bOnline)
     {
         alife->add_online(dyn, true);
-        s_pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
+        // The wire pose is the source's pivot; a split part already stands where it broke off.
+        if (!split_copy)
+            s_pending_fixups.push_back({ se->ID, pos, quat, Device.dwFrame });
     }
 }
 
@@ -334,6 +374,8 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     const Fquaternion quat = rd.r_quat();
     const u32 lvid = rd.r_u32();
     const u16 gvid = rd.r_u16();
+    const u16 source_id  = rd.r_u16();
+    const u16 split_bone = rd.r_u16();
     if (!rd.good()) return;
 
     char sec_buf[128], vis_buf[256];
@@ -342,7 +384,7 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
 
     if (try_link_existing_world_object(host_id, sec_buf)) return;
 
-    spawn_world_object(host_id, sec_buf, vis_buf, pos, quat, lvid, gvid);
+    spawn_world_object(host_id, sec_buf, vis_buf, pos, quat, lvid, gvid, source_id, split_bone);
 }
 
 void xrr_handle_world_object_remove(XrrReader& rd)
