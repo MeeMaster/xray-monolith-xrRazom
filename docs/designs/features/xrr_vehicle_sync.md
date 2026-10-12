@@ -220,12 +220,15 @@ the catches above are the integration cost.
 - **How a copy replays.** The engine's own scripted freeze — `Fix()` on every active
   element (mass 1e8, gravity off) plus the no-static-collision bit, exactly
   `cphysics_shell_scripted::freeze` — then each frame a whole-shell
-  `SetGlTransformDynamic` to the sampled pose (elements keep their relative pose), the
-  ring's segment speed written onto the frozen bodies (clamped), and
-  `InterpolateGlobalTransform` into `XFORM`. Wheels get the rolling spin of that speed
-  about their axles, and the front wheels turn toward the stop vanilla's steer motor
-  would reach for the streamed steer bits — the replay turns them because a fixed wheel
-  outweighs its joint motors. A frozen copy blocks joint breaking: with the pinned mass
+  `SetGlTransformDynamic` to the sampled pose, every other frozen part put back at the
+  pose relative to the chassis that the freeze recorded (a fixed body outweighs every
+  joint row, so its joint would never pull a drifted part back), the ring's segment speed
+  written onto the frozen bodies (clamped), and `InterpolateGlobalTransform` into
+  `XFORM`. Wheels keep their own rotation: the replay turns their pose — the front wheels
+  toward the stop vanilla's steer motor would reach for the streamed steer bits, then
+  every wheel rolls by that speed about its axle. Steer comes before roll because a
+  single integrated steer+roll rate tilts the axle off the steer axis, and nothing
+  straightens it again. A frozen copy blocks joint breaking: with the pinned mass
   its joint feedback would shed parts the driver's car keeps. Bodies stay enabled, so the seat glue
   keeps running; contacts cannot push the car; the local actor still collides with
   it. A parked copy with nobody in it stops re-applying so its shell can sleep.

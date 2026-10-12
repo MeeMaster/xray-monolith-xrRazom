@@ -48,6 +48,15 @@ static constexpr u32 CB_NC_STATIC = 1 << 1;  // CPHCollideValidator::cbNCStatic
 // Remote player netid → the car its avatar should sit in.
 static xr_hash_map<u64, u16> s_wanted;
 
+// A frozen part's bone transform in the chassis frame, as freeze found it.
+struct PartRef
+{
+    CPhysicsElement* el{ nullptr };    // compared, never dereferenced: a split may have freed it
+    dBodyID          body{ nullptr };
+    Fmatrix          in_root;
+    bool             wheel{ false };
+};
+
 // The last tick left an avatar seated: with s_wanted empty too, a tick has nothing to do.
 static bool s_any_seated = false;
 
@@ -74,6 +83,7 @@ struct VehicleNet
     s8             applied_steer{ 0 };    // as the seated avatar plays it
     s8             wheel_steer{ 0 };      // as the copy's steer joints are set
     bool           wheels_turning{ false };
+    xr_vector<PartRef> parts;             // by store order
 
     // Authority: this machine simulates the car and streams it.
     bool        has_sent{ false };
@@ -193,10 +203,90 @@ static void set_fixed_shell_vel(CPhysicsShell* shell, const Fvector& vel)
     }
 }
 
-static dBodyID fixed_wheel_body(CPhysicsJoint* joint)
+static CPhysicsElement* fixed_wheel(CPhysicsJoint* joint)
 {
     CPhysicsElement* el = joint ? joint->PSecond_element() : nullptr;
-    return el && el->isActive() && el->isFixed() ? body_of(el) : nullptr;
+    return el && el->isFixed() && body_of(el) ? el : nullptr;
+}
+
+static bool is_wheel(CCar* car, const CPhysicsElement* el)
+{
+    for (const auto& kv : car->xrr_wheels())
+        if (kv.second.joint && kv.second.joint->PSecond_element() == el) return true;
+    return false;
+}
+
+static void take_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
+{
+    const u16 count = shell->get_ElementsNumber();
+    CPhysicsElement* root = count ? shell->get_ElementByStoreOrder(0) : nullptr;
+    if (!body_of(root))
+    {
+        n.parts.clear();
+        return;
+    }
+    n.parts.resize(count);
+    Fmatrix root_xf, root_inv;
+    root->GetGlobalTransformDynamic(&root_xf);
+    root_inv.invert(root_xf);
+    for (u16 i = 0; i < count; ++i)
+    {
+        CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+        PartRef& p = n.parts[i];
+        p.el    = el;
+        p.body  = body_of(el);
+        p.wheel = p.body && is_wheel(car, el);
+        if (!p.body) continue;
+        Fmatrix bone;
+        el->GetGlobalTransformDynamic(&bone);
+        p.in_root.mul_43(root_inv, bone);
+    }
+}
+
+// A fixed body outweighs every joint row, so nothing holds a part to the chassis: put each one
+// back where freeze found it. A wheel keeps its own steer and spin; turn_wheels sets those.
+static void hold_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
+{
+    const u16 count = shell->get_ElementsNumber();
+    // A split dropped elements since freeze: what is left rests as it stands now.
+    if (count != n.parts.size()) take_parts(car, shell, n);
+    if (count < 2 || n.parts.size() != count) return;
+    CPhysicsElement* root_el = shell->get_ElementByStoreOrder(0);
+    if (root_el != n.parts[0].el || !body_of(root_el)) return;
+
+    Fmatrix root;
+    root_el->GetGlobalTransformDynamic(&root);
+    for (u16 i = 1; i < count; ++i)
+    {
+        CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+        const PartRef& p = n.parts[i];
+        // A door closed or reopened since freeze has lost or replaced its body.
+        if (p.el != el || !p.body || body_of(el) != p.body || !el->isFixed()) continue;
+        Fmatrix cur, want, form;
+        el->GetGlobalTransformDynamic(&cur);
+        want.mul_43(root, p.in_root);
+        if (p.wheel)
+            form.translate(Fvector().sub(want.c, cur.c));
+        else
+        {
+            Fmatrix inv;
+            inv.invert(cur);
+            form.mul_43(want, inv);
+        }
+        el->TransformPosition(form, mh_clear);
+    }
+}
+
+// TransformPosition turns about the world origin; this turns el about its own.
+static void rotate_part(CPhysicsElement* el, const Fvector& axis, float angle)
+{
+    Fmatrix bone, form;
+    el->GetGlobalTransformDynamic(&bone);
+    form.rotation(axis, angle);
+    Fvector turned;
+    form.transform_dir(turned, bone.c);
+    form.c.sub(bone.c, turned);
+    el->TransformPosition(form, mh_clear);
 }
 
 // Where vanilla's steer motor would come to rest: SteerLeft/Right open one limit, SteerIdle centres.
@@ -206,43 +296,43 @@ static float steer_target(const CCar::SWheelSteer& s, CCar::eStateSteer state)
     return (state == CCar::left) == (s.pos_right < 0.f) ? s.hi_limit : s.lo_limit;
 }
 
-// A fixed wheel outweighs its joint motors, so the replay turns it: ODE integrates these rates
-// between frames and SetGlTransformDynamic carries the result along. Runs after the shell's
-// spin was zeroed.
+// A fixed wheel is beyond its joint's motors and stops, so the replay turns its pose. Steer
+// before roll: one integrated steer+roll rate tilts the axle off the steer axis for good.
 static bool turn_wheels(CCar* car, const Fvector& up, const Fvector& vel)
 {
+    const float dt = Device.fTimeDelta;
+    // Nothing turned: a pending steer must not let a parked copy fall asleep.
+    if (dt <= EPS) return true;
     bool turning = false;
+
+    const float max_step = car->xrr_steering_speed() * dt;
+    for (const CCar::SWheelSteer& s : car->xrr_steering_wheels())
+    {
+        CPhysicsJoint* joint = s.pwheel->joint;
+        CPhysicsElement* el = max_step > EPS ? fixed_wheel(joint) : nullptr;
+        if (!el) continue;
+        const float err = steer_target(s, car->e_state_steer) - joint->GetAxisAngle(0);
+        if (_abs(err) < STEER_EPS) continue;
+        // The hinge2 steer angle grows as the wheel turns the other way from the car body.
+        Fvector axis;
+        joint->GetAxisDirDynamic(0, axis);
+        rotate_part(el, axis, -clampr(err, -max_step, max_step));
+        turning = true;
+    }
+
     // Rolling without slip, projected on the axle: w = (up x v) / r.
     Fvector roll;
     roll.crossproduct(up, vel);
     for (const auto& kv : car->xrr_wheels())
     {
         const CCar::SWheel& w = kv.second;
-        dBodyID body = w.radius > EPS_L ? fixed_wheel_body(w.joint) : nullptr;
-        if (!body) continue;
-        Fvector axle, rate;
+        CPhysicsElement* el = w.radius > EPS_L ? fixed_wheel(w.joint) : nullptr;
+        if (!el) continue;
+        Fvector axle;
         w.joint->GetAxisDirDynamic(1, axle);
-        rate.mul(axle, axle.dotproduct(roll) / w.radius);
-        dBodySetAngularVel(body, rate.x, rate.y, rate.z);
-        turning = turning || !fis_zero(rate.square_magnitude());
-    }
-
-    const float dt       = Device.fTimeDelta;
-    const float max_rate = car->xrr_steering_speed();
-    if (dt <= EPS || max_rate <= EPS) return turning;
-    for (const CCar::SWheelSteer& s : car->xrr_steering_wheels())
-    {
-        CPhysicsJoint* joint = s.pwheel->joint;
-        dBodyID body = fixed_wheel_body(joint);
-        if (!body) continue;
-        const float err = steer_target(s, car->e_state_steer) - joint->GetAxisAngle(0);
-        if (_abs(err) < STEER_EPS) continue;
-        // The hinge2 steer rate is the car body's spin minus the wheel's, about the steer axis.
-        const float rate = clampr(err / dt, -max_rate, max_rate);
-        Fvector axis;
-        joint->GetAxisDirDynamic(0, axis);
-        const dReal* spin = dBodyGetAngularVel(body);
-        dBodySetAngularVel(body, spin[0] - axis.x * rate, spin[1] - axis.y * rate, spin[2] - axis.z * rate);
+        const float rate = axle.dotproduct(roll) / w.radius;
+        if (fis_zero(rate)) continue;
+        rotate_part(el, axle, rate * dt);
         turning = true;
     }
     return turning;
@@ -273,6 +363,7 @@ static void freeze(CCar* car, VehicleNet& n)
         // Joint feedback scales with the pinned mass: a copy would shed parts the driver's car keeps.
         shell->BlockBreaking();
     }
+    take_parts(car, shell, n);
     n.kinematic     = true;
     n.applied_vel.set(0.f, 0.f, 0.f);
     n.applied_flags = car->xrr_lights_on() ? VF_LIGHTS : 0;
@@ -294,6 +385,7 @@ static void clear_replay(VehicleNet& n)
     n.has_wire_flags = false;
     n.applied_flags  = 0;
     n.applied_steer  = 0;
+    n.parts.clear();
 }
 
 // This machine simulates the car from here on; vel carries the replayed motion over.
@@ -397,6 +489,7 @@ static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
     Fmatrix xf;
     xf.mk_xform(q, pos);
     shell->SetGlTransformDynamic(xf);
+    hold_parts(car, shell, n);
     set_fixed_shell_vel(shell, vel);
     n.wheels_turning = turn_wheels(car, xf.j, vel);
     // The car may have run its own visual update earlier this frame.
