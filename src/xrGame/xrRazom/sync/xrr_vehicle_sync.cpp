@@ -873,6 +873,13 @@ bool xrr_vehicle_is_kinematic(u16 id)
     return it != s_cars.end() && it->second.kinematic;
 }
 
+bool xrr_vehicle_sender_holds(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car)
+{
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    CActor* avatar = netid ? avatar_of(mgr, netid) : nullptr;
+    return avatar && held_car(avatar) == car;
+}
+
 // Seats
 
 // Either use_HolderEx can fail (exit blocked, car destroyed); the next tick retries.

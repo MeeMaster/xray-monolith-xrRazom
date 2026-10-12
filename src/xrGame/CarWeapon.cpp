@@ -239,9 +239,11 @@ void CCarWeapon::FireEnd()
 void CCarWeapon::OnShot()
 {
 	CHolderCustom* holder = smart_cast<CHolderCustom*>(m_object);
-	// xrRazom: a peer replays the host's shots; their damage arrives from the host.
-	const bool send_hit = SendHitAllowed(m_object) && !(xrr_is_peer_session() && !xrr_local_actor_mans(holder));
-	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, holder->Engaged() ? 0 : m_object->ID(), m_object->ID(), send_hit, ::Random.randI(0, 30));
+	// xrRazom: a replayed gun's damage is dealt on the machine whose player fires it. Every
+	// machine's own actor is id 0, so in a session only a seated avatar changes the shooter.
+	const bool send_hit = SendHitAllowed(m_object) && xrr_car_gun_authority(holder);
+	const u16 shooter = xrr_session_active() ? xrr_car_gun_shooter(m_object) : holder->Engaged() ? 0 : m_object->ID();
+	FireBullet(m_fire_pos, m_fire_dir, fireDispersionBase, *m_Ammo, shooter, m_object->ID(), send_hit, ::Random.randI(0, 30));
 
 	StartShotParticles();
 

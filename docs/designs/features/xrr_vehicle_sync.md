@@ -6,9 +6,9 @@ kills, one wreck, no duplicate) and G1–G3 seating (both directions visible and
 exclusive, clean exits, peer disconnect while seated frees the car) pass. Not yet run:
 multiple peers, the entry race, death while seated, late join while seated or
 mid-explosion, the join-time car pose, level change while seated. Phase 2 steps 2a–2d
-(driving) run on the same pair: driving mirrors both ways; wheels did not turn on
-copies (fixed since, untested) and a breaking part showed as a second car on the peer
-(§6 Q3); 2e (car gun) deferred. Rev 2 re-checked every claim against
+(driving) run on the same pair: driving mirrors both ways; the follow-ups — wheels
+turning on copies, wheels held on their axles, breaking parts (§6 Q3) — fixed and
+passed. 2e (car gun) implemented, protocol 124, not yet run. Rev 2 re-checked every claim against
 the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
 xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
 rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
@@ -250,14 +250,18 @@ already peer-simulation-authoritative — a driven car is an extension of the
 driver's body. This is also vanilla MP's shape (client simulates own actor,
 server distributes).
 
-**The car's gun follows the car (step 2e, deferred).** `MOUNTED_GUN_STATE` today
-streams the host's copy of every active `CCarWeapon`; on a peer-driven armed car that
-copy is idle, so observers see an idle turret while damage stays correct. The driver's
-machine becomes the gun's authority: its bullets already deal damage through the
-normal peer-hit path; the same payload goes driver → host → relay and the host skips
-cars a remote player holds. `CarWeapon.cpp`'s `send_hit` must then be true only where
-the gun's authority is, and `OnShot`'s parent id should be `CCar::Initiator()` in a
-session, which closes the mounted-gun doc's friendly-fire item (§7 there).
+**The car's gun follows the car (step 2e).** The machine whose local actor mans the
+car is the gun's authority; on the host that also covers an unmanned (scripted) gun.
+The driver's machine sends its `MOUNTED_GUN_STATE` record to the host at 10 Hz; the
+host applies it only if the sender's avatar holds that car and relays it raw to the
+others, and its own stream skips cars it has no authority over. `CCarWeapon::OnShot`
+deals damage only on the authority (`xrr_car_gun_authority`), so a replayed gun's
+bullets are visual and damage lands once, through the driver's normal peer-hit path.
+In a session `OnShot`'s shooter is `CCar::Initiator()`, the seated actor or avatar,
+which closes the mounted-gun doc's friendly-fire item (§7 there). When a peer driver
+leaves, the host switches its replayed copy off, so it never streams the driver's last
+word as its own. Protocol 124: the message's shape is unchanged, but a mixed build
+would deal the damage twice.
 
 ### 3.2 Occupancy: optimistic attach, host echo
 
@@ -477,7 +481,10 @@ the host seated.*
 
 **Phase 2 — driving.** 2a prop ring extracted for reuse; 2b `VEHICLE_STATE` stream,
 frozen-copy playback, hand-over, join poses; 2c engine/lights/steer flags; 2d a
-peer-driven car's crash damage; 2e car gun (deferred). *Gate G4: peer drives a loop —
+peer-driven car's crash damage; 2e car gun (driver-authoritative, *gate: a peer
+drives `veh_btr` and fires — the others see the turret and tracers, damage lands once
+and is credited to the peer; switching off or exiting leaves the turret idle
+everywhere*). *Gate G4: peer drives a loop —
 host sees smooth motion with the seated avatar steering, engine sound and lights edges
 land; ramming an NPC pushes it plausibly; a wall crash lowers health on the host. G5:
 host drives — peer sees the same and is blocked by the moving car. G6: a fresh joiner

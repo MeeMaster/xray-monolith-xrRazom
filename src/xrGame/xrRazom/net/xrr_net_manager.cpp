@@ -539,6 +539,7 @@ void XrrNetManager::update(lua_State* L)
         xrr_probe_zone_end(XPZ_DISPATCH);
         drain_mirror_queues();
         xrr_vehicle_tick(this);
+        xrr_mounted_gun_replay_tick();
         run_frame_polls(L);
     }
 
@@ -848,7 +849,7 @@ void XrrNetManager::run_peer_physics(bool game_live)
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
     m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
     m_corpse_broadcast.on_peer_tick(this);
-    xrr_mounted_gun_peer_tick();
+    xrr_mounted_gun_peer_tick(Device.dwTimeDelta, this);
     xrr_probe_zone_end(XPZ_PLAYER_SYNC);
 }
 

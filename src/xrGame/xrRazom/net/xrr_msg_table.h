@@ -215,7 +215,7 @@ XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // a host-only heli abse
 XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 
 // Mounted guns
-XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: every active car weapon's firing flag + desired direction
+XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay
 
 // Vehicles
 XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant); peer→host claim/exit, host→all edges

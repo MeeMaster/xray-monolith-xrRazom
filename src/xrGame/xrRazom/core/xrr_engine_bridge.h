@@ -352,6 +352,11 @@ void xrr_on_car_weapon_destroy(u16 id);
 
 class CHolderCustom;
 bool xrr_local_actor_mans(CHolderCustom* holder);
+// This machine's shots from the car's gun deal damage: its own actor mans it, or on the
+// host nobody does. True with no session.
+bool xrr_car_gun_authority(CHolderCustom* holder);
+// CCar::Initiator(): the seated player, else the car.
+u16 xrr_car_gun_shooter(CGameObject* car);
 
 // Vehicle seat sync: every CActor attach/detach edge; non-car holders are ignored.
 class CActor;

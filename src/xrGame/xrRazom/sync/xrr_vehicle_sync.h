@@ -30,4 +30,8 @@ void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid);
 // This machine replays the car: its contacts are not its own crash.
 bool xrr_vehicle_is_kinematic(u16 id);
 
+// Host: the player on that connection has its avatar seated in the car.
+class CCar;
+bool xrr_vehicle_sender_holds(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car);
+
 void xrr_vehicle_sync_reset();
