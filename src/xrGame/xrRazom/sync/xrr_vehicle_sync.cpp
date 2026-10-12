@@ -41,6 +41,7 @@ static constexpr float POS_DELTA_SQ   = 0.03f * 0.03f;
 static constexpr float QUAT_DOT_MIN   = 0.9998f;
 static constexpr float CREEP_SQ       = 0.10f * 0.10f;
 static constexpr float MAX_SPEED      = 60.f;
+static constexpr float STEER_EPS      = 0.005f;  // rad
 
 static constexpr u32 CB_NC_STATIC = 1 << 1;  // CPHCollideValidator::cbNCStatic
 
@@ -71,6 +72,8 @@ struct VehicleNet
     bool           has_wire_flags{ false };
     u8             applied_flags{ 0 };    // engine/lights as this copy shows them
     s8             applied_steer{ 0 };    // as the seated avatar plays it
+    s8             wheel_steer{ 0 };      // as the copy's steer joints are set
+    bool           wheels_turning{ false };
 
     // Authority: this machine simulates the car and streams it.
     bool        has_sent{ false };
@@ -167,18 +170,82 @@ static void clamp_speed(Fvector& vel)
     if (sq > MAX_SPEED * MAX_SPEED) vel.mul(MAX_SPEED / _sqrt(sq));
 }
 
-// set_LinearVel refuses a fixed element; the transform geom is the one bound to the body.
-// A closed door's element is inactive: its body and geoms are destroyed.
+// set_LinearVel/set_AngularVel refuse a fixed element; the transform geom is the one bound
+// to the body. A closed door's element is inactive: its body and geoms are destroyed.
+static dBodyID body_of(CPhysicsElement* el)
+{
+    if (!el || !el->isActive() || !el->has_geoms()) return nullptr;
+    return dGeomGetBody(el->geometry(0)->geometry_transform());
+}
+
+// Zeroing the spin drops what a wheel joint's reaction gave the car body since the last frame.
 static void set_fixed_shell_vel(CPhysicsShell* shell, const Fvector& vel)
 {
     const u16 count = shell->get_ElementsNumber();
     for (u16 i = 0; i < count; ++i)
     {
         CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
-        if (!el->isActive() || !el->has_geoms()) continue;
-        if (dBodyID body = dGeomGetBody(el->geometry(0)->geometry_transform()))
+        if (dBodyID body = body_of(el))
+        {
             dBodySetLinearVel(body, vel.x, vel.y, vel.z);
+            if (el->isFixed()) dBodySetAngularVel(body, 0.f, 0.f, 0.f);
+        }
     }
+}
+
+static dBodyID fixed_wheel_body(CPhysicsJoint* joint)
+{
+    CPhysicsElement* el = joint ? joint->PSecond_element() : nullptr;
+    return el && el->isActive() && el->isFixed() ? body_of(el) : nullptr;
+}
+
+// Where vanilla's steer motor would come to rest: SteerLeft/Right open one limit, SteerIdle centres.
+static float steer_target(const CCar::SWheelSteer& s, CCar::eStateSteer state)
+{
+    if (state == CCar::idle) return 0.f;
+    return (state == CCar::left) == (s.pos_right < 0.f) ? s.hi_limit : s.lo_limit;
+}
+
+// A fixed wheel outweighs its joint motors, so the replay turns it: ODE integrates these rates
+// between frames and SetGlTransformDynamic carries the result along. Runs after the shell's
+// spin was zeroed.
+static bool turn_wheels(CCar* car, const Fvector& up, const Fvector& vel)
+{
+    bool turning = false;
+    // Rolling without slip, projected on the axle: w = (up x v) / r.
+    Fvector roll;
+    roll.crossproduct(up, vel);
+    for (const auto& kv : car->xrr_wheels())
+    {
+        const CCar::SWheel& w = kv.second;
+        dBodyID body = w.radius > EPS_L ? fixed_wheel_body(w.joint) : nullptr;
+        if (!body) continue;
+        Fvector axle, rate;
+        w.joint->GetAxisDirDynamic(1, axle);
+        rate.mul(axle, axle.dotproduct(roll) / w.radius);
+        dBodySetAngularVel(body, rate.x, rate.y, rate.z);
+        turning = turning || !fis_zero(rate.square_magnitude());
+    }
+
+    const float dt       = Device.fTimeDelta;
+    const float max_rate = car->xrr_steering_speed();
+    if (dt <= EPS || max_rate <= EPS) return turning;
+    for (const CCar::SWheelSteer& s : car->xrr_steering_wheels())
+    {
+        CPhysicsJoint* joint = s.pwheel->joint;
+        dBodyID body = fixed_wheel_body(joint);
+        if (!body) continue;
+        const float err = steer_target(s, car->e_state_steer) - joint->GetAxisAngle(0);
+        if (_abs(err) < STEER_EPS) continue;
+        // The hinge2 steer rate is the car body's spin minus the wheel's, about the steer axis.
+        const float rate = clampr(err / dt, -max_rate, max_rate);
+        Fvector axis;
+        joint->GetAxisDirDynamic(0, axis);
+        const dReal* spin = dBodyGetAngularVel(body);
+        dBodySetAngularVel(body, spin[0] - axis.x * rate, spin[1] - axis.y * rate, spin[2] - axis.z * rate);
+        turning = true;
+    }
+    return turning;
 }
 
 // The scripted freeze: pinned by mass, no gravity, through level geometry, so only the
@@ -203,12 +270,16 @@ static void freeze(CCar* car, VehicleNet& n)
             if (el->isActive()) el->Fix();
         }
         shell->collide_class_bits().set(CB_NC_STATIC, TRUE);
+        // Joint feedback scales with the pinned mass: a copy would shed parts the driver's car keeps.
+        shell->BlockBreaking();
     }
     n.kinematic     = true;
     n.applied_vel.set(0.f, 0.f, 0.f);
     n.applied_flags = car->xrr_lights_on() ? VF_LIGHTS : 0;
     if (engine_on) n.applied_flags |= VF_ENGINE;
     n.applied_steer = 0;
+    n.wheel_steer   = car->e_state_steer == CCar::right ? 1 : car->e_state_steer == CCar::left ? -1 : 0;
+    n.wheels_turning = false;
     if (!n.has_wire_flags) n.wire_flags = n.applied_flags;
     n.driver_clock.reset();
 }
@@ -237,6 +308,8 @@ static void release(CCar* car, VehicleNet& n, const Fvector& vel)
             for (u16 i = 0; i < count; ++i)
                 shell->get_ElementByStoreOrder(i)->ReleaseFixed();
             shell->collide_class_bits().set(CB_NC_STATIC, FALSE);
+            // Peers never split on their own: the host's split arrives with the copy's spawn.
+            if (xrr_is_host()) shell->UnblockBreaking();
         }
         shell->Enable();
         shell->set_LinearVel(vel);
@@ -314,7 +387,7 @@ static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
 
     // Re-applying a resting pose keeps the whole car awake, which only a seated avatar's
     // glue needs. The last apply must have zeroed the rate, or the still-awake body drifts.
-    if (r.has_applied && n.applied_vel.square_magnitude() == 0.f && !car->Engaged()
+    if (r.has_applied && n.applied_vel.square_magnitude() == 0.f && !car->Engaged() && !n.wheels_turning
         && r.applied_pos.distance_to_sqr(pos) < KIN_NOOP_POS_EPS_SQ
         && _abs(r.applied_quat.x * q.x + r.applied_quat.y * q.y
               + r.applied_quat.z * q.z + r.applied_quat.w * q.w) > KIN_NOOP_QUAT_DOT)
@@ -325,6 +398,7 @@ static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
     xf.mk_xform(q, pos);
     shell->SetGlTransformDynamic(xf);
     set_fixed_shell_vel(shell, vel);
+    n.wheels_turning = turn_wheels(car, xf.j, vel);
     // The car may have run its own visual update earlier this frame.
     shell->InterpolateGlobalTransform(&car->XFORM());
     n.applied_vel  = vel;
@@ -346,6 +420,13 @@ static void apply_flags(XrrNetManager* mgr, CCar* car, VehicleNet& n)
     n.applied_flags = n.wire_flags & VF_EDGE_BITS;
 
     const s8 steer = (n.wire_flags & VF_STEER_R) ? 1 : (n.wire_flags & VF_STEER_L) ? -1 : 0;
+    if (steer != n.wheel_steer && active_shell(car))
+    {
+        car->xrr_steer(steer);
+        n.wheel_steer = steer;
+        // A parked copy's play_back skips the wheel pass unless a wheel is still turning.
+        n.wheels_turning = true;
+    }
     if (steer == n.applied_steer) return;
     // steer_Vehicle restarts its cycle on every call.
     if (CActor* avatar = seated_avatar(mgr, car))

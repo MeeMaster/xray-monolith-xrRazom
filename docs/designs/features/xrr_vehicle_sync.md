@@ -6,7 +6,9 @@ kills, one wreck, no duplicate) and G1–G3 seating (both directions visible and
 exclusive, clean exits, peer disconnect while seated frees the car) pass. Not yet run:
 multiple peers, the entry race, death while seated, late join while seated or
 mid-explosion, the join-time car pose, level change while seated. Phase 2 steps 2a–2d
-(driving) implemented and reviewed, built, not yet run; 2e (car gun) deferred. Rev 2 re-checked every claim against
+(driving) run on the same pair: driving mirrors both ways; wheels did not turn on
+copies (fixed since, untested) and a breaking part showed as a second car on the peer
+(§6 Q3); 2e (car gun) deferred. Rev 2 re-checked every claim against
 the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
 xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
 rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
@@ -218,9 +220,13 @@ the catches above are the integration cost.
 - **How a copy replays.** The engine's own scripted freeze — `Fix()` on every active
   element (mass 1e8, gravity off) plus the no-static-collision bit, exactly
   `cphysics_shell_scripted::freeze` — then each frame a whole-shell
-  `SetGlTransformDynamic` to the sampled pose (wheels and doors keep their relative
-  pose), the ring's segment speed written onto the frozen bodies (clamped), and
-  `InterpolateGlobalTransform` into `XFORM`. Bodies stay enabled, so the seat glue
+  `SetGlTransformDynamic` to the sampled pose (elements keep their relative pose), the
+  ring's segment speed written onto the frozen bodies (clamped), and
+  `InterpolateGlobalTransform` into `XFORM`. Wheels get the rolling spin of that speed
+  about their axles, and the front wheels turn toward the stop vanilla's steer motor
+  would reach for the streamed steer bits — the replay turns them because a fixed wheel
+  outweighs its joint motors. A frozen copy blocks joint breaking: with the pinned mass
+  its joint feedback would shed parts the driver's car keeps. Bodies stay enabled, so the seat glue
   keeps running; contacts cannot push the car; the local actor still collides with
   it. A parked copy with nobody in it stops re-applying so its shell can sleep.
   Closed doors have no body and are skipped. The sampling is the prop ring
@@ -498,8 +504,17 @@ sides, driver ejected if occupied.*
    speed may shove a host NPC harder than a real car; an avatar exiting beside an
    immovable copy may fail `ActivateBoxDynamic` repeatedly — a persistent failure
    would leave the car occupied (fix then: drop avatar–car collision during the exit).
-3. **Wheel spin** is not replicated on copies; writing a wheel angular velocity on the
-   frozen wheel bodies is possible polish.
+3. **Breaking parts** (a general gap, not vehicle-specific): a `CPHSkeleton` split on
+   the host reaches peers through `WORLD_OBJECT_SPAWN` as a plain `ph_skeleton_object`
+   with the source's full visual — a whole second car — and peers split their own
+   copies locally. Fixed as its own gap change (protocol 123, untested): peers never
+   `SpawnCopy` and block breaking (a frozen car copy stays blocked even while a peer
+   drives it, so no part breaks off a peer-driven car); `WORLD_OBJECT_SPAWN` carries
+   `source_id` + the split bone, the peer forces the same joint break
+   (`CPhysicsShell::ForceBreak`, `CPHSkeleton::xrr_split_at`) and spawns the host's
+   copy as a real `flSpawnCopy` that takes the shell through `UnsplitSingle`. Still
+   open: a joiner never receives an unsaved split copy, and an all.spawn source reaches
+   it with the part attached.
 4. **`remote_control` and drone cars** are untested and unused by any config in this
    repo; the rules in §3.3/§3.4 are paper until a mod brings one.
 5. **GAMMA layer triage** (separate, per mod-triage rules): what Darkasleif's

@@ -655,6 +655,10 @@ public:
 	void xrr_engine_from_replay();
 	bool xrr_lights_on() { return m_lights.xrr_is_on(); }
 	void xrr_set_lights(bool on) { if (on) m_lights.TurnOnHeadLights(); else m_lights.TurnOffHeadLights(); }
+	const xr_map<u16, SWheel>& xrr_wheels() const { return m_wheels_map; }
+	const xr_vector<SWheelSteer>& xrr_steering_wheels() const { return m_steering_wheels; }
+	float xrr_steering_speed() const { return m_steering_speed; }
+	void xrr_steer(s8 dir) { if (dir > 0) SteerRight(); else if (dir < 0) SteerLeft(); else SteerIdle(); }
 	bool WpnCanHit();
 	float FireDirDiff();
 	bool isObjectVisible(CScriptGameObject* O);
