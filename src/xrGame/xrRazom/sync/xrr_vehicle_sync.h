@@ -14,14 +14,21 @@ class  XrrNetManager;
 // conn Invalid: a peer sends to the host, the host to every peer.
 void xrr_vehicle_seat_send(XrrNetManager* mgr, HSteamNetConnection conn, u16 car_id, u64 occupant);
 
+// Health lives on the host: it sends a car's healths on every damage level reached, and
+// each copy applies the levels they reach.
+class CCar;
+// conn Invalid: to every peer.
+void xrr_vehicle_damage_send(XrrNetManager* mgr, HSteamNetConnection conn, CCar* car);
+
 void xrr_handle_vehicle_seat(XrrReader& rd, HSteamNetConnection sender);
 void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw);
+void xrr_handle_vehicle_damage(XrrReader& rd);
 
 // Both sides, every live frame: seats and unseats avatars to match the last edges,
 // keeps each car's authority, plays the frozen copies back and streams the rest.
 void xrr_vehicle_tick(XrrNetManager* mgr);
 
-// Each car's pose, then who sits where.
+// Each car's pose and damage, then who sits where.
 void xrr_vehicle_send_join(HSteamNetConnection conn);
 
 // Host: before the avatar is released.
@@ -31,7 +38,6 @@ void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid);
 bool xrr_vehicle_is_kinematic(u16 id);
 
 // Host: the player on that connection has its avatar seated in the car.
-class CCar;
 bool xrr_vehicle_sender_holds(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car);
 
 void xrr_vehicle_sync_reset();

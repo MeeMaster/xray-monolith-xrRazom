@@ -754,13 +754,15 @@ void CCar::PHHit(SHit& H)
 void CCar::ApplyDamage(u16 level)
 {
 	CDamagableItem::ApplyDamage(level);
+	xrr_vehicle_on_car_damage(ID()); // xrRazom
 	switch (level)
 	{
 	case 1: m_damage_particles.Play1(this);
 		break;
 	case 2:
 		{
-			if (!CDelayedActionFuse::isActive())
+			// xrRazom: a peer's copy would drain to a death of its own; the host's explode edge kills it.
+			if (!CDelayedActionFuse::isActive() && !xrr_is_peer_session())
 			{
 				CDelayedActionFuse::CheckCondition(GetfHealth());
 			}
@@ -1256,6 +1258,36 @@ void CCar::xrr_engine_from_replay()
 	b_engine_on = true;
 	m_current_rpm = 0.f;
 	b_starting = true;
+}
+
+// xrRazom: another machine's damage on this copy. HitEffect applies only the levels newly
+// reached, so a repeat or a rise plays nothing; vanilla never un-applies a level either.
+bool CCar::xrr_damage_apply(float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
+{
+	SetfHealth(health);
+	CDamagableItem::HitEffect();
+
+	const bool wheels_match = wheels.size() == m_wheels_map.size();
+	if (wheels_match)
+	{
+		u32 i = 0;
+		for (auto& kv : m_wheels_map)
+		{
+			kv.second.SetHealth(wheels[i++]);
+			kv.second.HitEffect();
+		}
+	}
+	const bool doors_match = doors.size() == m_doors.size();
+	if (doors_match)
+	{
+		u32 i = 0;
+		for (auto& kv : m_doors)
+		{
+			kv.second.SetHealth(doors[i++]);
+			kv.second.HitEffect();
+		}
+	}
+	return wheels_match && doors_match;
 }
 
 void CCar::Stall()

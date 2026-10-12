@@ -220,6 +220,7 @@ XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: act
 // Vehicles
 XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant); peer→host claim/exit, host→all edges
 XRR_MSG( VEHICLE_STATE,           0, "VEH_ST"        )  // unreliable ≤30 Hz, reliable on an engine/lights edge: one car's pose + flags; driver→host→relay or host→all
+XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→all on a damage level edge, host→joiner per car: car, wheel and door healths
 
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.

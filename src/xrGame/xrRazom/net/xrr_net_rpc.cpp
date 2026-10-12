@@ -811,6 +811,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd, sender, raw); break;
     case XrrMsgType::VEHICLE_SEAT:                xrr_handle_vehicle_seat(rd, sender); break;
     case XrrMsgType::VEHICLE_STATE:               xrr_handle_vehicle_state(rd, sender, raw); break;
+    case XrrMsgType::VEHICLE_DAMAGE:              xrr_handle_vehicle_damage(rd); break;
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
     case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;

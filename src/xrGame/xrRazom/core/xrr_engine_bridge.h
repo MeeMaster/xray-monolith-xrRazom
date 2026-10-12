@@ -367,6 +367,8 @@ class CCar;
 void xrr_vehicle_on_car_spawned(CCar* car);
 // Every car's net_Destroy: no avatar may wait for that id any longer.
 void xrr_vehicle_on_car_destroyed(u16 id);
+// Every damage level a car, wheel or door reaches. Host only; the peers get the healths.
+void xrr_vehicle_on_car_damage(u16 car_id);
 
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();

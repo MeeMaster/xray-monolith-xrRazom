@@ -96,10 +96,19 @@ struct VehicleNet
     Fquaternion last_hk_q{ 0.f, 0.f, 0.f, 1.f };
     u32         last_moved_ms{ 0 };
     u8          final_emits{ FINAL_EMITS };
+
+    // Damage. Host: a level reached since the last send. Peer: healths that came before the car.
+    bool             damage_dirty{ false };
+    bool             has_damage{ false };
+    float            damage_health{ 1.f };
+    xr_vector<float> damage_wheels;
+    xr_vector<float> damage_doors;
 };
 
 static xr_hash_map<u16, VehicleNet> s_cars;
 static XrrWriter     s_state_writer;
+static XrrWriter     s_damage_writer;
+static bool          s_damage_mismatch_logged = false;
 static xr_vector<u8> s_relay;
 static u32           s_housekeep_accum = 0;
 
@@ -711,6 +720,75 @@ void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const x
     take_state(it->second, stamp, flags, pos, q);
 }
 
+// Damage
+
+void xrr_vehicle_damage_send(XrrNetManager* mgr, HSteamNetConnection conn, CCar* car)
+{
+    XrrWriter& w = s_damage_writer;
+    w.buf.clear();
+    w.w_u16(car->ID());
+    w.w_f32(car->GetfHealth());
+    w.w_u8(u8(car->xrr_wheels().size()));
+    for (const auto& kv : car->xrr_wheels())
+        w.w_f32(kv.second.GetHealth());
+    w.w_u8(u8(car->xrr_doors().size()));
+    for (const auto& kv : car->xrr_doors())
+        w.w_f32(kv.second.GetHealth());
+
+    if (conn == k_HSteamNetConnection_Invalid)
+        mgr->send_rpc_all(XrrMsgType::VEHICLE_DAMAGE, w.buf);
+    else
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_DAMAGE, w.buf);
+}
+
+static void apply_damage(CCar* car, float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
+{
+    // Death is EXPLOSIVE_EXPLODE's; a zero here would also run scripts' destroyed-car paths.
+    if (health <= 0.f || !car->g_Alive() || car->CPHDestroyable::Destroyed()) return;
+    if (car->xrr_damage_apply(health, wheels, doors) || s_damage_mismatch_logged) return;
+    s_damage_mismatch_logged = true;
+    Msg("![xrRazom][vehicle] car %u: host has %u wheels / %u doors, this copy %u / %u; parts left undamaged",
+        car->ID(), u32(wheels.size()), u32(doors.size()),
+        u32(car->xrr_wheels().size()), u32(car->xrr_doors().size()));
+}
+
+static void read_healths(XrrReader& rd, xr_vector<float>& out)
+{
+    const u8 count = rd.r_u8();
+    out.resize(rd.good() ? count : 0);
+    for (float& h : out)
+        h = rd.r_f32();
+}
+
+void xrr_handle_vehicle_damage(XrrReader& rd)
+{
+    static xr_vector<float> wheels, doors;
+    const u16   car_id = rd.r_u16();
+    const float health = rd.r_f32();
+    read_healths(rd, wheels);
+    read_healths(rd, doors);
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!rd.good() || !mgr || mgr->is_host() || !g_pGameLevel) return;
+
+    if (CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(car_id)))
+    {
+        apply_damage(car, health, wheels, doors);
+        return;
+    }
+
+    // Kept for the car's spawn, as an edge VEHICLE_STATE is.
+    auto it = s_cars.find(car_id);
+    if (it == s_cars.end())
+        it = s_cars.emplace(car_id, VehicleNet{}).first;
+    VehicleNet& n = it->second;
+    if (n.spawned) return;
+    n.heard_ms      = Device.dwTimeGlobal;
+    n.has_damage    = true;
+    n.damage_health = health;
+    n.damage_wheels = wheels;
+    n.damage_doors  = doors;
+}
+
 // Peers replay every car but their own; the host replays only those an avatar holds.
 static void motion_tick(XrrNetManager* mgr)
 {
@@ -748,6 +826,19 @@ static void motion_tick(XrrNetManager* mgr)
             continue;
         }
 
+        // Host only sets it. Before the replay branch: a peer driver's crash damages the host's copy.
+        if (n.damage_dirty)
+        {
+            // Death goes out as the explode edge; a joiner gets the healths in its join state.
+            if (!car->g_Alive() || car->b_exploded || !mgr->has_active_peers())
+                n.damage_dirty = false;
+            else if (may_send)
+            {
+                xrr_vehicle_damage_send(mgr, k_HSteamNetConnection_Invalid, car);
+                n.damage_dirty = false;
+            }
+        }
+
         if (car != mine && (!host || car->Engaged()))
         {
             if (!n.kinematic) freeze(car, n);
@@ -779,7 +870,8 @@ void xrr_vehicle_on_car_spawned(CCar* car)
     VehicleNet& n = s_cars[car->ID()];
     // A joiner keeps recent state that named this car before it spawned; anything else
     // belonged to a former holder of the id.
-    const bool pending = !n.spawned && n.has_wire_flags && Device.dwTimeGlobal - n.heard_ms <= PENDING_MS;
+    const bool pending = !n.spawned && (n.has_wire_flags || n.has_damage)
+                         && Device.dwTimeGlobal - n.heard_ms <= PENDING_MS;
     if (!pending) n = VehicleNet{};
     n.spawned = true;
 
@@ -787,12 +879,23 @@ void xrr_vehicle_on_car_spawned(CCar* car)
     if (!mgr || !mgr->is_session_active()) return;
     if (mgr->is_host())
     {
-        // A car brought online here may stand elsewhere on a peer that already had it.
+        // A car brought online here may stand elsewhere, or less damaged, on a peer that
+        // already had it. Its RestoreEffect ran before this, so no level marked it.
         n.last_moved_ms = Device.dwTimeGlobal;
         n.final_emits   = 0;
+        n.damage_dirty  = true;
     }
     else
+    {
         freeze(car, n);
+        if (n.has_damage)
+        {
+            apply_damage(car, n.damage_health, n.damage_wheels, n.damage_doors);
+            n.has_damage = false;
+            n.damage_wheels.clear();
+            n.damage_doors.clear();
+        }
+    }
 }
 
 void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder)
@@ -865,6 +968,15 @@ void xrr_vehicle_on_car_destroyed(u16 id)
 {
     forget_car(id);
     s_cars.erase(id);
+}
+
+// A spawn's own RestoreEffect finds no spawned entry yet; xrr_vehicle_on_car_spawned marks it.
+void xrr_vehicle_on_car_damage(u16 car_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    if (VehicleNet* n = spawned_net(car_id))
+        n->damage_dirty = true;
 }
 
 bool xrr_vehicle_is_kinematic(u16 id)
@@ -1057,6 +1169,8 @@ static void send_join_states(XrrNetManager* mgr, HSteamNetConnection conn)
         write_state(s_state_writer, kv.first, Device.dwTimeGlobal,
                     state | VF_SETTLED | VF_EDGE, xf.c, q);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_STATE, s_state_writer.buf);
+        // An all.spawn or world-object copy starts undamaged on the joiner; a seeded one repeats no level.
+        if (car->g_Alive()) xrr_vehicle_damage_send(mgr, conn, car);
     }
 }
 
@@ -1119,4 +1233,5 @@ void xrr_vehicle_sync_reset()
         ++it;
     }
     s_housekeep_accum = 0;
+    s_damage_mismatch_logged = false;
 }

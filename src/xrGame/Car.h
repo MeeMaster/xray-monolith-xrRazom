@@ -659,6 +659,9 @@ public:
 	const xr_vector<SWheelSteer>& xrr_steering_wheels() const { return m_steering_wheels; }
 	float xrr_steering_speed() const { return m_steering_speed; }
 	void xrr_steer(s8 dir) { if (dir > 0) SteerRight(); else if (dir < 0) SteerLeft(); else SteerIdle(); }
+	const xr_map<u16, SDoor>& xrr_doors() const { return m_doors; }
+	// False: a part count differs from this car's, and those parts were left as they are.
+	bool xrr_damage_apply(float health, const xr_vector<float>& wheels, const xr_vector<float>& doors);
 	bool WpnCanHit();
 	float FireDirDiff();
 	bool isObjectVisible(CScriptGameObject* O);

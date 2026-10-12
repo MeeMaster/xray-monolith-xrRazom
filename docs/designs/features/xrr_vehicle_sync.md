@@ -8,7 +8,8 @@ multiple peers, the entry race, death while seated, late join while seated or
 mid-explosion, the join-time car pose, level change while seated. Phase 2 steps 2a–2d
 (driving) run on the same pair: driving mirrors both ways; the follow-ups — wheels
 turning on copies, wheels held on their axles, breaking parts (§6 Q3) — fixed and
-passed. 2e (car gun) implemented, protocol 124, not yet run. Rev 2 re-checked every claim against
+passed. 2e (car gun) implemented, protocol 124, not yet run. Phase 3 (damage levels,
+`VEHICLE_DAMAGE`, §3.5) implemented, not yet run. Rev 2 re-checked every claim against
 the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
 xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
 rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
@@ -361,10 +362,40 @@ under §6 Q5.
   `WheelHit`/`DoorHit` (`:673-674`) and the `ChangeCondition` → `KillEntity` path
   (`:716-717`) — and forwards through **`PEER_DESTROYABLE_HIT`** unchanged: its
   handler is type-agnostic `CGameObject::Hit` (`xrr_destroyable_sync.cpp:117-148`).
-  Host applies it through the vanilla `CCar::Hit` chain; damage tiers reach peers as
-  `VEHICLE_EVENT` edges.
+  Host applies it through the vanilla `CCar::Hit` chain.
   On a peer this also drops the hit impulse, the before-hit callbacks and the car's
   own collision-damage strikes; the host computes its own.
+- **Damage levels reach peers as `VEHICLE_DAMAGE`** (Phase 3). Vanilla damage is
+  `CDamagableItem` levels from health thresholds: the car has three (≤2/3 small smoke,
+  ≤1/3 big smoke + the explosion fuse, 0 no fuel), each wheel two (softer suspension,
+  then a tilted axle, each with particles), each door one (it breaks open). `HitEffect`
+  applies only levels newly reached and nothing ever un-applies one. The host's
+  `CCar`/`SWheel`/`SDoor::ApplyDamage` each mark the car (`xrr_vehicle_on_car_damage`,
+  host-only, never creates an entry); the vehicle tick sends one message per marked car
+  with the car's health and every wheel's and door's (`m_wheels_map`/`m_doors` order,
+  as `SaveNetState`). A car coming online on the host is marked too — its own
+  `RestoreEffect` runs before the sync knows it, and a peer may hold a less damaged
+  copy. Peers set the healths and run `HitEffect` on each; never `RestoreEffect`,
+  which replays every level's particles. A zero health is skipped: death is
+  `EXPLOSIVE_EXPLODE`'s, and zero would run scripts' destroyed-car paths
+  (`ph_car.script`). A part count that differs from the host's applies the car's
+  health only, logged once. A message for a car not spawned yet waits in its pending
+  entry, as an edge `VEHICLE_STATE` does. The edge reaches the driver of a peer-driven
+  car too: its copy smokes, and wheel damage changes how it handles.
+- **The fuse is host-only.** Level 2 arms `CDelayedActionFuse`, which drains health to
+  0 and kills the car through `GE_DIE` — on a peer a real `CarExplode` on its own
+  timer, outside the replay flag. `CCar::ApplyDamage` arms it only outside a peer
+  session (`!xrr_is_peer_session()`), which also covers a peer spawning a damaged
+  seeded car. Not `xrr_is_host()`: that is false in single-player once the manager
+  exists. The host's drain needs no message — the drop between levels changes nothing
+  visible, and the death edge follows. A peer that plays on solo after the session
+  holds level-2 copies with no fuse until the next hit arms it (`CCar::Hit`).
+- A broken door on a frozen copy is a free body on its hinge, as on the host: it had no
+  body at freeze, so `hold_parts` leaves it alone.
+- Not covered: repair. A script raising health on the host fires no `ApplyDamage`;
+  the next level edge carries the new value, but no copy un-applies a level (neither
+  does vanilla). Explosive barrels show no pre-blast burn on peers — a separate gap of
+  the explosive domain.
 - Death: host runs `CarExplode()`, whose `GenExplodeEvent` reaches
   `xrr_on_explosive_exploded`, now accepting `CCar` beside `CExplosiveItem`. The peer
   replays it inside the existing peer-explosion flag: `CarExplode()` (gun and lights
@@ -399,9 +430,10 @@ under §6 Q5.
   exists). The world-object channel already sends the live pose. all.spawn cars are
   not covered (§1.2). Side effect: on the host, a car that later goes offline and back
   online respawns at the join-time pose.
-- A joiner also receives current occupancy (one `VEHICLE_SEAT` per seated player,
-  reconciled once the avatar exists) and current engine/lights/door state (one
-  `VEHICLE_EVENT` snapshot per non-default car).
+- A joiner also receives, per spawned car, an edge `VEHICLE_STATE` (pose,
+  engine/lights) and a `VEHICLE_DAMAGE` (idempotent, so a seeded copy repeats no
+  level), then current occupancy (one `VEHICLE_SEAT` per seated player, reconciled once
+  the avatar exists).
 - Saves: host-side `data_save` persists car pose/doors/wheels/health; peers don't
   save world state. A host saved in a car reattaches on load (§2).
 
@@ -445,7 +477,7 @@ New rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 | --- | --- | --- | --- |
 | `VEHICLE_SEAT` | reliable | peer→host claim/exit; host→all edge or unicast deny | car id u16, occupant netid u64 (0 = vacant, `u64(-1)` = refused). One shape both ways; the host drops a claim naming anyone but the sender. |
 | `VEHICLE_STATE` | unreliable; reliable when flagged edge | driver→host, host relays raw; host→all for its own and unoccupied cars | car id u16, stamp u32, flags u8, pos f32×3, quat q16×4 |
-| `VEHICLE_EVENT` | reliable | host→all | Phase 3 only: damage tier for smoke/fire particles |
+| `VEHICLE_DAMAGE` | reliable | host→all on a damage level edge; host→joiner per car | car id u16, health f32, wheel count u8 + health f32 each (`m_wheels_map` order), door count u8 + health f32 each (`m_doors` order) |
 
 `PLAYER_STATE` gains `XRR_MSTATE_SEATED` (bit 30 of `mstate`, beside
 `XRR_MSTATE_WOUNDED`) — a payload meaning change, so it bumps `XRR_PROTOCOL_VERSION`.
@@ -496,9 +528,14 @@ it seated; level change while a peer drives — no crash, no stale pose after lo
 Logs: no new errors; `VEHICLE_STATE` ~30 Hz while driving, zero with every car
 parked.*
 
-**Phase 3 — damage cosmetics.** Damage-tier `VEHICLE_EVENT` edges. *Gate G7: peer
-shoots a car until it burns and explodes — identical smoke/fire progression both
-sides, driver ejected if occupied.*
+**Phase 3 — damage levels.** `VEHICLE_DAMAGE` (§3.5), the host-only fuse, the join
+send. *Gate G7: the host shoots a parked car — small then big smoke on both sides, one
+explosion, from the host's edge; the same with the peer shooting. Shooting a wheel
+shows its particles on both sides, and the car pulls when the peer drives it. A peer
+crashing until the car smokes sees the smoke on its own screen. A peer joining while a
+car smokes (all.spawn and runtime-created) sees the same level, no doubled particles,
+and no explosion of its own. A damaged car saved and loaded keeps its level; solo play
+is unchanged.*
 
 ---
 
