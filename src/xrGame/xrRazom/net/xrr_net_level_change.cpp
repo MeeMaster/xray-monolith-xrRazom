@@ -438,7 +438,33 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     const Fvector right{ fwd.z, 0.f, -fwd.x };
     const float kForward = 0.6f;   // push past the doorway, clear of the changer
     const float kLateral = 0.7f;   // abreast spacing (~capsule width, no overlap)
+    // A carried car lands with its driver, a car's width out on alternating sides of the
+    // host's slot. Only drivers: the y is the changer's, unsnapped that far out.
+    const float kCarLateral = 4.5f;
     const int   peer_n   = static_cast<int>(m_players.peers().size());
+    auto landing = [&](float lateral) {
+        const float ox = fwd.x * kForward + right.x * lateral;
+        const float oz = fwd.z * kForward + right.z * lateral;
+        return Fvector{ target_pos.x + ox, target_pos.y, target_pos.z + oz };
+    };
+
+    // All before the first LOAD_LEVEL: behind one, a move lands in the world that peer
+    // has already saved.
+    xrr_vehicle_carry(this, get_my_snetid(), target_gvid, target_lvid, target_pos);
+    xr_vector<Fvector> landings;
+    landings.reserve(peer_n);
+    int car_slot = 0;
+    for (const auto& peer : m_players.peers())
+    {
+        const Fvector car_pos = landing(float(car_slot / 2 + 1) * kCarLateral * ((car_slot & 1) ? -1.f : 1.f));
+        if (xrr_vehicle_carry(this, peer.netid, target_gvid, target_lvid, car_pos))
+        {
+            landings.push_back(car_pos);
+            ++car_slot;
+        }
+        else
+            landings.push_back(landing((int(landings.size()) - (peer_n - 1) * 0.5f) * kLateral));
+    }
 
     int peer_idx = 0;
     for (const auto& peer : m_players.peers())
@@ -447,10 +473,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         PeerPlayerData* pd = m_peer_db.find(nick.c_str());
         pcstr faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 
-        const float lateral = (peer_idx - (peer_n - 1) * 0.5f) * kLateral;
-        const float ox = fwd.x * kForward + right.x * lateral;
-        const float oz = fwd.z * kForward + right.z * lateral;
-        Fvector peer_pos{ target_pos.x + ox, target_pos.y, target_pos.z + oz };
+        const Fvector& peer_pos = landings[peer_idx];
 
         if (pd)
         {

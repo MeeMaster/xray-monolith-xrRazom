@@ -9,7 +9,8 @@ mid-explosion, the join-time car pose, level change while seated. Phase 2 steps 
 (driving) run on the same pair: driving mirrors both ways; the follow-ups — wheels
 turning on copies, wheels held on their axles, breaking parts (§6 Q3) — fixed and
 passed. 2e (car gun) implemented, protocol 124, not yet run. Phase 3 (damage levels,
-`VEHICLE_DAMAGE`, §3.5) implemented, not yet run. Rev 2 re-checked every claim against
+`VEHICLE_DAMAGE`, §3.5) implemented, not yet run. Level change while seated (§3.6)
+implemented, not yet run. Rev 2 re-checked every claim against
 the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
 xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
 rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
@@ -436,6 +437,20 @@ under §6 Q5.
   the avatar exists).
 - Saves: host-side `data_save` persists car pose/doors/wheels/health; peers don't
   save world state. A host saved in a car reattaches on load (§2).
+- **Level change while seated.** Vanilla carries only the actor's own car: `_g`'s
+  `on_before_change_level` hook `TeleportObject`s it and the engine's holder block
+  stamps it at the destination. In a session the host's hook move rides the general
+  `ALIFE_TELEPORT` fixture channel (`sync/xrr_alife_teleport.cpp`), so every peer's copy
+  follows. Before the first `LOAD_LEVEL`, `on_host_level_change` also moves each car an
+  avatar sits in to that peer's landing point (`xrr_vehicle_carry`); a peer in a car lands
+  a car's width out from the host's slot, a peer on foot in the usual close fan. A peer's
+  own hook drops its fixture moves, except the held car of a host-directed transition,
+  which it moves itself; an incoming move never touches the car the local actor sits in.
+  A moved car keeps its saved bones, shifted with it, so doors and wheels restore with
+  their damage. A host waiting on a loading peer refuses the transition before the hook
+  runs. After the load each driver reattaches through the actor's saved `m_holderID`; the
+  host parks a claim on a car still offline on its level instead of refusing it, and
+  seats the avatar once the car spawns.
 
 ### 3.7 Edge cases
 
@@ -451,8 +466,8 @@ under §6 Q5.
   session-gated `net_Relcase` eject (§2), and its destroy clears any pending seat for
   that car id.
 - **Refusals.** The host answers a claim it cannot grant with the owner's netid, or
-  with a refusal sentinel when there is no owner to name (car absent or destroyed on
-  the host, owner unresolvable); the peer ejects itself and retries the eject each
+  with a refusal sentinel when there is no owner to name (car gone from the host's level
+  or destroyed, owner unresolvable); the peer ejects itself and retries the eject each
   frame until it succeeds.
 - **Observers ahead of the seat edge.** While seated, the sender's `PLAYER_STATE`
   carries `XRR_MSTATE_SEATED`, so a machine that has not seated the avatar yet skips
@@ -484,7 +499,8 @@ New rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 
 Reused, payload unchanged: `PEER_DESTROYABLE_HIT` (car hits), `EXPLOSIVE_EXPLODE`
 (car death; handler widened), `MOUNTED_GUN_STATE` (gaining the driver → host → relay
-direction), `WORLD_OBJECT_REMOVE`/`STATIC_RELEASED` (removal).
+direction), `WORLD_OBJECT_REMOVE`/`STATIC_RELEASED` (removal), `ALIFE_TELEPORT`
+(the general world-fixture move; carries cars across a level change, §3.6).
 
 ---
 

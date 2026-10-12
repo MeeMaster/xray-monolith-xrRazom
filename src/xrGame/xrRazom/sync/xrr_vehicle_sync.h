@@ -34,6 +34,10 @@ void xrr_vehicle_send_join(HSteamNetConnection conn);
 // Host: before the avatar is released.
 void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid);
 
+// Host, ahead of a transition's LOAD_LEVELs: moves the car that player sits in to where the
+// player lands, and every peer's copy with it. False = the player sits in no car.
+bool xrr_vehicle_carry(XrrNetManager* mgr, u64 netid, u16 gvid, u32 lvid, const Fvector& pos);
+
 // This machine replays the car: its contacts are not its own crash.
 bool xrr_vehicle_is_kinematic(u16 id);
 

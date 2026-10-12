@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "xrr_vehicle_sync.h"
 #include "xrr_physics_sync.h"
+#include "xrr_alife_teleport.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_host_clock.h"
@@ -9,6 +10,12 @@
 #include "Level.h"
 #include "Actor.h"
 #include "Car.h"
+#include "ai_space.h"
+#include "game_graph.h"
+#include "level_graph.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrphysics/geometry.h"
 #include "../../3rd party/ode/include/ode/objects.h"
@@ -1031,6 +1038,15 @@ void xrr_vehicle_seat_send(XrrNetManager* mgr, HSteamNetConnection conn, u16 car
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_SEAT, w.buf);
 }
 
+static bool car_on_this_level(u16 car_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    const CLevelGraph* lg = ai().get_level_graph();
+    CSE_ALifeDynamicObject* se = alife ? alife->objects().object(car_id, true) : nullptr;
+    return se && lg && smart_cast<CSE_ALifeCar*>(se)
+        && ai().game_graph().vertex(se->m_tGraphID)->level_id() == lg->level_id();
+}
+
 // The tick then unseats the claimant's avatar if it already sat there.
 static void refuse_seat(XrrNetManager* mgr, HSteamNetConnection sender, u64 netid, u16 car_id)
 {
@@ -1046,8 +1062,15 @@ static void host_on_seat(XrrNetManager* mgr, HSteamNetConnection sender, u16 car
 
     if (occupant)
     {
-        // Absent here means offline or being destroyed: the host owns the switch.
         CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(car_id));
+        // A peer that loads seated claims before the host's copy is online; the seat waits
+        // for the car to spawn near the avatar.
+        if (!car && car_on_this_level(car_id))
+        {
+            s_wanted[netid] = car_id;
+            return;
+        }
+        // Gone or being destroyed: the host owns the switch.
         if (!car || car->CPHDestroyable::Destroyed())
         {
             Msg("![xrRazom][vehicle] peer=%llu claims car %u, %s on the host", netid, car_id,
@@ -1208,6 +1231,16 @@ void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid)
     // frees the car on its own, so only a failed exit needs the edge here.
     if (avatar->Holder())
         xrr_vehicle_seat_send(mgr, k_HSteamNetConnection_Invalid, car_id, 0);
+}
+
+bool xrr_vehicle_carry(XrrNetManager* mgr, u64 netid, u16 gvid, u32 lvid, const Fvector& pos)
+{
+    if (!g_pGameLevel || !ai().get_alife()) return false;
+    CActor* actor = netid == mgr->get_my_snetid() ? Actor() : avatar_of(mgr, netid);
+    CCar* car = actor ? held_car(actor) : nullptr;
+    if (!car) return false;
+    xrr_alife_teleport_host(car->ID(), gvid, lvid, pos);
+    return true;
 }
 
 void xrr_vehicle_sync_reset()
