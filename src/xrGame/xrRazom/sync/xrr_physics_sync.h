@@ -41,11 +41,27 @@ struct KinObjectState
     float   interval_ms{ 0.f };    // host send interval estimate; 0 = no sample yet
     float   delay_ms{ 0.f };       // slewed toward the interval-derived target
 
-    // Last transform written via set_State, for the KIN_NOOP_* re-apply skip.
+    // Last transform applied, for the KIN_NOOP_* re-apply skip.
     Fvector     applied_pos{ 0.f, 0.f, 0.f };
     Fquaternion applied_quat{ 0.f, 0.f, 0.f, 1.f };
     bool        has_applied{ false };
 };
+
+// Below this, skip the re-apply: re-teleporting a settled prop to the same pose
+// every frame slides a rider standing on it.
+static constexpr float KIN_NOOP_POS_EPS_SQ = 0.002f * 0.002f;  // 2 mm
+static constexpr float KIN_NOOP_QUAT_DOT   = 0.99998f;         // ~0.7 deg
+
+// Drops a duplicate or reordered stamp. A settled snapshot is a keep-alive, never
+// a send-interval sample.
+void xrr_kin_push(KinObjectState& s, u32 stamp, bool settled,
+                  const Fvector& pos, const Fquaternion& quat);
+
+// Needs s.count >= 1. Samples the ring a slewed delay behind clock_now, in the
+// stamps' clock. lin_vel is the rate of the segment under the sample, or of the
+// one that led into a held end; returns true while holding an end.
+bool xrr_kin_sample(KinObjectState& s, u32 clock_now, u32 dt_ms,
+                    Fvector& pos, Fquaternion& quat, Fvector& lin_vel);
 
 class XrrPhysBroadcast
 {
@@ -97,8 +113,8 @@ void xrr_physics_sync_reset();
 // post-sleep contacts integrate.
 void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
 
-// Host-authoritative prop on a peer: local collision damage on it would desync
-// fracture state against the host's copy.
+// A copy moved by replayed transforms (a host prop on a peer, a car another machine
+// drives): its contacts are not a crash, and its damage is the authority's to deal.
 bool xrr_is_peer_kinematic_prop(u16 id);
 
 void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid);

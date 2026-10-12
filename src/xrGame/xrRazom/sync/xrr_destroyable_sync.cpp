@@ -68,7 +68,10 @@ bool xrr_send_peer_destroyable_hit(u16 target_id, const SHit& hit)
     // path in a peer session even when the forward below is dropped.
     if (!g_pGameLevel) return true;
     CObject* local_actor = Level().CurrentEntity();
-    if (!local_actor || hit.who != local_actor) return true;
+    if (!local_actor) return true;
+    // A car's collision strike names the car as hitter; only its driver's machine simulated the crash.
+    CCar* crashed = hit.who && hit.who->ID() == target_id ? smart_cast<CCar*>(hit.who) : nullptr;
+    if (hit.who != local_actor && !(crashed && xrr_local_actor_mans(crashed))) return true;
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());

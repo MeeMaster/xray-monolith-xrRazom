@@ -357,6 +357,9 @@ bool xrr_local_actor_mans(CHolderCustom* holder);
 class CActor;
 void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder);
 void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder);
+// Every car's net_Spawn, once its shell exists; session or not, so a later host finds it.
+class CCar;
+void xrr_vehicle_on_car_spawned(CCar* car);
 // Every car's net_Destroy: no avatar may wait for that id any longer.
 void xrr_vehicle_on_car_destroyed(u16 id);
 
@@ -490,7 +493,7 @@ void xrr_on_phys_impulse(u16 target_id, const Fvector& hit_pos,
                          const Fvector& dir, float impulse, u16 bone_id);
 void xrr_mark_phys_explosion(const Fvector& center, float radius);
 
-// Host-driven kinematic prop on a peer: skip local collision damage.
+// A host prop on a peer or a car another machine drives: skip local collision damage.
 bool xrr_is_peer_kinematic_prop(u16 id);
 
 // Another player is talking/trading with this NPC.

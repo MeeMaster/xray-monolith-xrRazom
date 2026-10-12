@@ -651,6 +651,10 @@ public:
 	// xrRazom
 	bool xrr_weapon_state(bool& firing, float& heading, float& pitch) const;
 	void xrr_explode() { CarExplode(); }
+	void xrr_engine_to_replay();
+	void xrr_engine_from_replay();
+	bool xrr_lights_on() { return m_lights.xrr_is_on(); }
+	void xrr_set_lights(bool on) { if (on) m_lights.TurnOnHeadLights(); else m_lights.TurnOffHeadLights(); }
 	bool WpnCanHit();
 	float FireDirDiff();
 	bool isObjectVisible(CScriptGameObject* O);

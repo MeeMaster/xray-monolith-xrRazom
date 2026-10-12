@@ -1,11 +1,12 @@
 # Vehicle sync — investigation + design
 
-Status: **rev 3 (2026-10-12)** — Phase 0 and Phase 1 implemented on
+Status: **rev 4 (2026-10-12)** — Phase 0 and Phase 1 implemented on
 `feat/vehicle-sync` and run on a GAMMA host + 1 peer: G0 destruction (peer and host
 kills, one wreck, no duplicate) and G1–G3 seating (both directions visible and
 exclusive, clean exits, peer disconnect while seated frees the car) pass. Not yet run:
 multiple peers, the entry race, death while seated, late join while seated or
-mid-explosion, the join-time car pose, level change while seated. Phase 2 next. Rev 2 re-checked every claim against
+mid-explosion, the join-time car pose, level change while seated. Phase 2 steps 2a–2d
+(driving) implemented and reviewed, built, not yet run; 2e (car gun) deferred. Rev 2 re-checked every claim against
 the upstream car rework (GhenTuong series, `docs/mt/upstream/02_2026.7.13.md`) and the
 xrRazom car code since (mounted-gun sync, world-object car removal, peer hull removal);
 rev 3 folds in what the Phase 0 implementation and the Phase 1 code review found.
@@ -205,25 +206,34 @@ the catches above are the integration cost.
 ### 3.1 Authority model: the driver's machine simulates the car
 
 - **Occupied car** → simulated by the occupant's machine (vanilla local ODE +
-  vanilla input = vanilla driving feel). The driver streams the car's root
-  transform + velocities; the host applies it kinematically and relays to other
-  peers. A host driver is simply the degenerate case (host streams to all).
-- **Unoccupied car** → host-authoritative, and normally *silent* on the wire (parked
-  cars don't stream; every car still ticks locally, §1.1). If the host's copy moves
-  (explosion shove, physics settle), the host streams until it settles again, same
-  activity model as `PHYS_STATE_BULK`.
-- Receivers play the stream back **kinematically** on the shared host clock — the
-  prop-sync machinery: `XrrHostClock` + `xrr_bracket_playback`
-  (`net/xrr_host_clock.h`), playback delay = measured send interval + 20 ms clamped
-  to 30–250 ms, a 6-snapshot ring, lerp/slerp, applied via `set_State` +
-  `InterpolateGlobalTransform` (`xrr_physics_sync.cpp:286-303,352-463`). This is the
-  architecture the prop-sync journey proved
-  (`docs/journeys/physics_push_sync_journey.md`, Phase 2: "one authoritative
-  simulator; the peer just plays it back"). Linear velocity is **written, not
-  ignored**, so host-side collision damage against the kinematic car reads honest
-  velocities (the `make_Interpolation` `SetPosition`+`SetVelocity` lesson from the
-  same doc). How a car shell stays kinematic without stopping the seat glue is open
-  (§6 Q2).
+  vanilla input = vanilla driving feel). The driver streams the car's object
+  transform; the host plays it back and relays it to the other peers. A host driver
+  is the degenerate case (host streams to all).
+- **Unoccupied car** → host-authoritative, and *silent* on the wire while parked. If
+  the host's copy moves (explosion shove, physics settle, a driver just left), the
+  host streams until it settles again, with the prop path's activity rules.
+- **Who replays.** On a peer every car is a replay copy except the one its local
+  actor drives; on the host only a car a remote player's avatar holds is. Peers never
+  simulate car physics except the car they drive, so the Phase 1 slope roll is gone.
+- **How a copy replays.** The engine's own scripted freeze — `Fix()` on every active
+  element (mass 1e8, gravity off) plus the no-static-collision bit, exactly
+  `cphysics_shell_scripted::freeze` — then each frame a whole-shell
+  `SetGlTransformDynamic` to the sampled pose (wheels and doors keep their relative
+  pose), the ring's segment speed written onto the frozen bodies (clamped), and
+  `InterpolateGlobalTransform` into `XFORM`. Bodies stay enabled, so the seat glue
+  keeps running; contacts cannot push the car; the local actor still collides with
+  it. A parked copy with nobody in it stops re-applying so its shell can sleep.
+  Closed doors have no body and are skipped. The sampling is the prop ring
+  (`xrr_kin_push`/`xrr_kin_sample`, extracted from `xrr_physics_sync.cpp`) on the
+  shared host clock. Rejected: the prop path's `set_State(enabled=false)` (deactivates
+  the shell, so the glue stops) and `CPHShell::SetTransform` (collapses every element
+  onto one matrix).
+- **Hand-over.** A peer leaving a car sends its final pose reliably before the
+  vacancy, then freezes its copy; the host releases its frozen copy at the newest
+  pose with the last segment speed and streams the settle. Whoever takes a car over
+  inherits a running engine without a stall or a starter crank.
+- A replay copy takes no contact damage (`xrr_is_peer_kinematic_prop` now also covers
+  cars); a peer-driven car's own crash hits are forwarded to the host as the driver's.
 
 Why driver-authority and not host-simulation-with-input-forwarding: steering a
 vehicle through a ≥100 ms round trip is unplayable, and the peer's own avatar is
@@ -231,13 +241,14 @@ already peer-simulation-authoritative — a driven car is an extension of the
 driver's body. This is also vanilla MP's shape (client simulates own actor,
 server distributes).
 
-**The car's gun follows the car.** `MOUNTED_GUN_STATE` today streams the host's copy
-of every active `CCarWeapon`; on a peer-driven armed car that copy is idle. Under this
-design the driver's machine is the gun's authority too: the same payload goes
-driver → host → relay, and the host stops streaming that car's gun while it is
-occupied by a peer. The parked `OnShot` question from the mounted-gun doc (§7) lands
-here: a seated owner makes `OnShot` pass parent id 0, so the hit's `who` becomes the
-host actor and `xrr_relay_npc_hit_to_peer` drops it with friendly fire off.
+**The car's gun follows the car (step 2e, deferred).** `MOUNTED_GUN_STATE` today
+streams the host's copy of every active `CCarWeapon`; on a peer-driven armed car that
+copy is idle, so observers see an idle turret while damage stays correct. The driver's
+machine becomes the gun's authority: its bullets already deal damage through the
+normal peer-hit path; the same payload goes driver → host → relay and the host skips
+cars a remote player holds. `CarWeapon.cpp`'s `send_hit` must then be true only where
+the gun's authority is, and `OnShot`'s parent id should be `CCar::Initiator()` in a
+session, which closes the mounted-gun doc's friendly-fire item (§7 there).
 
 ### 3.2 Occupancy: optimistic attach, host echo
 
@@ -309,22 +320,21 @@ animation (§2). The deltas:
 
 ### 3.4 Live state
 
-Two channels, mirroring the heli precedent (`HELI_STATE`/`HELI_LIFECYCLE`):
+One channel, **`VEHICLE_STATE`** (authority → host → relay): car id, the sender's
+clock stamp (the host maps a driver's stamps onto its own clock per car and patches
+the relayed copy in place), a flags byte, f32 position and a q16 quaternion — 27 B.
+Flags: engine on, headlights, steer left/right, settled (a keep-alive or final pose,
+never an interval sample), edge. ~30 Hz while moving, a settled keep-alive every
+500 ms while occupied and still, silent when parked. An engine or lights change goes
+out reliably as an edge, so the separate `VEHICLE_EVENT` of rev 3 is cut. Observers
+drive `SCarSound` directly from the engine flag (`b_engine_on` stays off on a copy, so
+fuel, stalls and drone forces stay inert), switch headlights, and call
+`steer_Vehicle` on the seated avatar on a steer change. No velocities on the wire:
+playback derives speed from the ring, as props do. A drone rides the same stream as
+a pose only.
 
-- **`VEHICLE_STATE`** (unreliable, authority → host → relay): car id, host-clock
-  stamp, root pos, quat (q8), linear + angular velocity (q16), steer state, speed
-  byte (wheel spin / audio pitch), flags byte (engine on, lights, braking). Sent
-  ~20-30 Hz while occupied or unsettled, silent otherwise. Applied kinematically per
-  §3.1. A drone car rides the same stream; its rotor visuals follow the engine flag.
-- **`VEHICLE_EVENT`** (reliable, leading sub-action byte): engine start/stop
-  (sound edge), lights on/off, door open/close/broken (idx + state), damage
-  tier (`ApplyDamage` level for smoke/fire particles). Driver-originated events
-  route driver → host → relay; host-originated (damage tiers) broadcast directly.
-  The explosion is not an event here — it reuses `EXPLOSIVE_EXPLODE` (§3.5).
-
-Doors: driver-side door logic stays fully local (open door → enter, vanilla
-two-press flow). Door edges are replicated for looks and for wreck states; they
-are *not* required for remote seating (forced attach bypasses `Use`).
+Doors are not replicated: the forced attach bypasses `Use`, and they are cosmetic.
+Exhaust particles and engine pitch do not follow on copies.
 
 Out of scope: `SVisualCamera` turret bones, scope/zoom and `viewport_near` — all
 driver-local view state (§1.1). Fuel: the engine does not save it (§1.1), so a peer
@@ -413,7 +423,7 @@ under §6 Q5.
 
 ## 4. Message plan
 
-Three new rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
+New rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 `// Mounted guns` section). Rows carry no wire value and the table fingerprint in
 `HELLO` covers the set, so new rows need no `XRR_PROTOCOL_VERSION` bump. Writers are
 `xrr_vehicle_*` free functions in the vehicle sync module.
@@ -421,8 +431,8 @@ Three new rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 | Message | Reliability | Direction | Payload sketch |
 | --- | --- | --- | --- |
 | `VEHICLE_SEAT` | reliable | peer→host claim/exit; host→all edge or unicast deny | car id u16, occupant netid u64 (0 = vacant, `u64(-1)` = refused). One shape both ways; the host drops a claim naming anyone but the sender. |
-| `VEHICLE_STATE` | unreliable | authority→host, host relays | car id, host-clock stamp, pos, quat q8, linvel+angvel q16, speed u8, steer s8, flags u8 |
-| `VEHICLE_EVENT` | reliable | driver→host→relay or host→all | sub-action u8: engine / lights / door / damage-tier + per-action fields |
+| `VEHICLE_STATE` | unreliable; reliable when flagged edge | driver→host, host relays raw; host→all for its own and unoccupied cars | car id u16, stamp u32, flags u8, pos f32×3, quat q16×4 |
+| `VEHICLE_EVENT` | reliable | host→all | Phase 3 only: damage tier for smoke/fire particles |
 
 `PLAYER_STATE` gains `XRR_MSTATE_SEATED` (bit 30 of `mstate`, beside
 `XRR_MSTATE_WOUNDED`) — a payload meaning change, so it bumps `XRR_PROTOCOL_VERSION`.
@@ -456,11 +466,19 @@ end with exactly one driver on both screens. G3: driver disconnect or death whil
 seated — no crash, car vacated cleanly; host saved seated, loaded, peer joins and sees
 the host seated.*
 
-**Phase 2 — driving.** `VEHICLE_STATE` stream + kinematic playback, steer pose,
-engine/lights edges of `VEHICLE_EVENT`, driver-authoritative car gun. *Gate G4: peer
-drives a loop — host sees smooth motion with the seated avatar steering, engine sound
-on/off edges land. G5: host drives — peer sees the same. G6: fresh joiner sees a
-car the peer drove mid-session at its live position.*
+**Phase 2 — driving.** 2a prop ring extracted for reuse; 2b `VEHICLE_STATE` stream,
+frozen-copy playback, hand-over, join poses; 2c engine/lights/steer flags; 2d a
+peer-driven car's crash damage; 2e car gun (deferred). *Gate G4: peer drives a loop —
+host sees smooth motion with the seated avatar steering, engine sound and lights edges
+land; ramming an NPC pushes it plausibly; a wall crash lowers health on the host. G5:
+host drives — peer sees the same and is blocked by the moving car. G6: a fresh joiner
+sees a car the peer drove at its live position. G-slope: park on a slope and exit —
+every copy rests within centimetres. G-handoff: peer exits a running car, host drives
+off in it — no snap, engine keeps running. G-exit: getting out next to a frozen copy
+still succeeds on observers. G-LC: host saves seated and loads, peer rejoins and sees
+it seated; level change while a peer drives — no crash, no stale pose after load.
+Logs: no new errors; `VEHICLE_STATE` ~30 Hz while driving, zero with every car
+parked.*
 
 **Phase 3 — damage cosmetics.** Damage-tier `VEHICLE_EVENT` edges. *Gate G7: peer
 shoots a car until it burns and explodes — identical smoke/fire progression both
@@ -475,20 +493,13 @@ sides, driver ejected if occupied.*
    `m_holder->UpdateEx` every frame (`CActor::AlwaysTheCrow`), and the gates listed
    there keep every position path off the seat. Unconfirmed until G1, including that
    the avatar has its steering-idle clips (no T-pose).
-2. **Kinematic playback vs. seat glue.** The glue runs only while the car shell
-   `isEnabled()` (`Car.cpp:597`), `CPHShell::Disable()` deactivates the shell's
-   `CPHObject` (`xrPhysics/PHShell.cpp:86-114`), and an observer's forced attach
-   re-enables the shell and its processing (`Car.cpp:814-819`). The prop code calls
-   `Disable()` "a no-op in this engine's ODE" (`xrr_physics_sync.cpp:313`) — verify on
-   a car shell, not a prop. Options: keep the shell enabled but driven by playback, or
-   observers set the avatar's `XFORM` from the car's seat transform themselves.
-   Related: a car shell is multi-element (chassis + wheels + doors) where props are
-   single-body — likely a rigid whole-shell transform from the root, wheel bones spun
-   procedurally from the speed byte as polish.
-3. **Observer engine audio**: whether to drive `SCarSound` via a forced
-   `StartEngine`-equivalent or set `b_engine_on` + sound state directly.
-   `StartEngine` refuses at `m_fuel < EPS` (`Car.cpp:1211-1219`, `SwitchEngine` at
-   `:1253`), and an observer's fuel may be stale; must not enable local drivability.
+2. **Frozen-copy physics** (§3.1), unverified until G4: gravity off lets suspension
+   relax, so wheels may sit a few cm into the ground; a 1e8-mass copy with a written
+   speed may shove a host NPC harder than a real car; an avatar exiting beside an
+   immovable copy may fail `ActivateBoxDynamic` repeatedly — a persistent failure
+   would leave the car occupied (fix then: drop avatar–car collision during the exit).
+3. **Wheel spin** is not replicated on copies; writing a wheel angular velocity on the
+   frozen wheel bodies is possible polish.
 4. **`remote_control` and drone cars** are untested and unused by any config in this
    repo; the rules in §3.3/§3.4 are paper until a mod brings one.
 5. **GAMMA layer triage** (separate, per mod-triage rules): what Darkasleif's

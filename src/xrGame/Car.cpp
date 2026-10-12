@@ -305,6 +305,7 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
     m_visual_camera.net_Spawn(DC);
 #endif
 
+	xrr_vehicle_on_car_spawned(this); // xrRazom
 	return (CScriptEntity::net_Spawn(DC));
 }
 
@@ -1234,6 +1235,27 @@ void CCar::StopEngine()
 	b_engine_on = false;
 	UpdatePower(); //set engine friction;
 	m_current_rpm = 0.f;
+}
+
+// xrRazom: StopEngine and StartEngine that hand the running sound to and from another
+// machine's replayed stream, so a change of driver plays no stall and no starter crank.
+void CCar::xrr_engine_to_replay()
+{
+	if (!b_engine_on) return;
+	StopExhausts();
+	NeutralDrive();
+	b_engine_on = false;
+	UpdatePower();
+	m_current_rpm = 0.f;
+}
+
+void CCar::xrr_engine_from_replay()
+{
+	if (m_fuel < EPS || b_engine_on) return;
+	PlayExhausts();
+	b_engine_on = true;
+	m_current_rpm = 0.f;
+	b_starting = true;
 }
 
 void CCar::Stall()

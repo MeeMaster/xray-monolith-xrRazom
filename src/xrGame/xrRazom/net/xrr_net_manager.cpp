@@ -538,7 +538,7 @@ void XrrNetManager::update(lua_State* L)
         m_rpc.dispatch_pending(L);
         xrr_probe_zone_end(XPZ_DISPATCH);
         drain_mirror_queues();
-        xrr_vehicle_seat_tick(this);
+        xrr_vehicle_tick(this);
         run_frame_polls(L);
     }
 

@@ -38,6 +38,7 @@ public:
 	void TurnOffHeadLights();
 	bool IsLight(u16 bone_id);
 	bool findLight(u16 bone_id, SCarLight* & light);
+	bool xrr_is_on() { return !m_lights.empty() && m_lights.front()->isOn(); } // xrRazom
 	CCarLights();
 	~CCarLights();
 protected:
