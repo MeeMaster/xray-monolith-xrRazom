@@ -120,6 +120,7 @@ private:
 
     void reconcile_worn_gear();
     void reconcile_worn_slot(u16 slot, u16 want_id);
+    void restore_seated_pose();
 
     XrrDeviceTorso m_xrr_device_torso;
 

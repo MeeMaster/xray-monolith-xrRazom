@@ -27,6 +27,7 @@
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
 #include "holder_custom.h"
+#include "Car.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "script_game_object.h"
@@ -441,6 +442,20 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
     }
 }
 
+// A new skeleton comes up standing, with the spine look callbacks that attach_Vehicle
+// removed; an avatar seated before its outfit arrived gets attach_Vehicle's pose back.
+void CXrrPeerAvatar::restore_seated_pose()
+{
+    CCar* car = Holder() ? Holder()->cast_car() : nullptr;
+    if (!car || car->IsRemoteControl()) return;
+
+    IKinematics* K = smart_cast<IKinematics*>(Visual());
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
+    steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : car->e_state_steer == CCar::left ? -1.f : 0.f);
+}
+
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
                                     u8 lights, u16 weapon_item_id,
@@ -448,7 +463,10 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
+    {
         ChangeVisual(visual);
+        restore_seated_pose();
+    }
 
     m_xrr_gear_known     = true;
     m_xrr_want_outfit_id = outfit_item_id;
