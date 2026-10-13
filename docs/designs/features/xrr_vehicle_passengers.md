@@ -31,7 +31,9 @@ than by a config key alone.
 **Animations.** No passenger clip exists: `steering_idle_<type>_{0,1,2,ls,rs}` live
 only in `stalker_animation.omf`. The actor visual shares the stalker skeleton and OMF
 set, so the animpoint sitting idles (`animpoint_sit_normal_idle_1`,
-`animpoint_sit_high_idle_1`) are playable later, likely with a per-seat height offset.
+`animpoint_sit_high_idle_1`) play on it. `animpoint_sit_normal_idle_1` was tried in
+game: it is authored for a bench and sits the passenger visibly too high, so the
+driver's steering idle stays.
 
 **Vanilla quirk.** `attach_Actor` pushes onto `m_sits_transforms` on every attach and
 `detach_Actor` never pops it; only `[0]` is read. Passengers do not touch that vector.
@@ -173,7 +175,7 @@ standing beside the car with its character rebuilt.
 ## 4. Phases
 1. Engine passenger mode (§2).
 2. Co-op sync (§3). Phase 1 needs a second actor, so the first in-game gate covers 1+2.
-3. Later: a sitting clip, moving a race loser to a free passenger seat, seat
+3. Later: a dedicated seated clip (authored, not an animpoint one), moving a race loser to a free passenger seat, seat
    switching, shooting from a seat (~3–5 days engine: hidden weapons, bullets hitting
    the own car, recoil on the wrong camera).
 
