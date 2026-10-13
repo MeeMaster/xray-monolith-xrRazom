@@ -98,6 +98,9 @@ These came out of source checks during the pass and matter beyond any single row
     turns on squad membership through this. Landing squad identity unmasks every such nil branch at once — G_FLAT's
     recruit dialog would start running its local clone chain on the peer — so the squad pass carries an audit rule
     over all squad-membership callers: `docs/journeys/xrr_mirror_story_identity.md` §4.
+    **Analysed 2026-10-12, deferred:** `docs/audits/peer_squad_identity_analysis_2026-10-12.md` — a peer squad
+    CSE would not replace the squad registry, and the gain is a few task-giver/HUD-mark fixes against a wide
+    unmasking risk; fix those symptoms individually.
 
 ## UNSUPPORTED (3)
 
