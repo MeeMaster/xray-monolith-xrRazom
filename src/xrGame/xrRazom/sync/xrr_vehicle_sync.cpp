@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "pch_script.h"
 #include "xrr_vehicle_sync.h"
 #include "xrr_physics_sync.h"
 #include "../net/xrr_net_manager.h"
@@ -11,6 +12,8 @@
 #include "Actor.h"
 #include "Car.h"
 #include "ai_space.h"
+#include "script_engine.h"
+#include "script_game_object.h"
 #include "game_graph.h"
 #include "level_graph.h"
 #include "alife_simulator.h"
@@ -937,6 +940,14 @@ static void motion_tick(XrrNetManager* mgr)
 
 // Engine bridge
 
+// avatar_on_*_vehicle: actor_on_*_vehicle for a remote player's body, on every machine.
+static void raise_avatar_vehicle(pcstr fn, CActor* avatar, CCar* car, int seat)
+{
+    ::luabind::functor<void> funct;
+    if (ai().script_engine().functor(fn, funct))
+        funct(avatar->lua_game_object(), car->lua_game_object(), seat);
+}
+
 void xrr_vehicle_on_car_spawned(CCar* car)
 {
     VehicleNet& n = s_cars[car->ID()];
@@ -995,6 +1006,8 @@ void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder, int seat)
         }
     }
 
+    if (!local) raise_avatar_vehicle("_G.xrr_avatar_on_attach_vehicle", actor, car, seat);
+
     // A peer seats remote avatars only on the host's word.
     if (!mgr->is_host() && !local) return;
     if (const u64 netid = netid_of(mgr, actor))
@@ -1033,6 +1046,8 @@ void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder, int seat)
         else if (!local && mgr->is_host())
             host_take_over(car, *n);
     }
+
+    if (!local) raise_avatar_vehicle("_G.xrr_avatar_on_detach_vehicle", actor, car, seat);
 
     if (mgr->is_host() || local)
         xrr_vehicle_seat_send(mgr, k_HSteamNetConnection_Invalid, car_id, 0, u8(seat));

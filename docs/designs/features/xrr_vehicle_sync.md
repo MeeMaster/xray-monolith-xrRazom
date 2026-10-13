@@ -332,6 +332,11 @@ animation (§2). The deltas:
 - **`remote_control` cars**: the avatar stays where it stood (no glue), so its feed
   stays suppressed (character destroyed) but its last position stands.
 - Driver's own machine: fully vanilla, including first-person car camera.
+- **Script hooks**: an avatar's seat edges raise `avatar_on_attach_vehicle(avatar, car,
+  seat)` / `avatar_on_detach_vehicle(avatar, car, seat)` on every machine — the
+  `actor_on_*_vehicle` counterparts, which fire for the local actor only (a joiner's
+  reconcile seating counts as an attach). `xrr_patch_oleh_misc_sounds` plays that mod's
+  door clips on them, 3D at the avatar.
 
 ### 3.4 Live state
 

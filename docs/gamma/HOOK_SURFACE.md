@@ -169,7 +169,8 @@ for events vanilla has no contract for. The one mod patches most often need:
   the taker's own machine already ran everything actor-local. Design and the handler
   survey: `docs/designs/peer-authority/xrr_peer_item_take_seam.md`.
 - `avatar_on_footstep(avatar, material, power, mstate)`, `avatar_on_jump(avatar)`,
-  `avatar_on_land(avatar, speed)` (`xrr_callbacks.script`) — every machine, for each other
+  `avatar_on_land(avatar, speed)`, `avatar_on_attach_vehicle(avatar, car, seat)`,
+  `avatar_on_detach_vehicle(avatar, car, seat)` (`xrr_callbacks.script`) — every machine, for each other
   player's avatar: the `actor_on_*` counterparts a mod's body-presentation layer (servo,
   rattle, jump sounds) ports to, playing positionally on the avatar. Modding guide §4.7.
 

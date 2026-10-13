@@ -623,6 +623,8 @@ for every other player's avatar on your machine:
 | `avatar_on_footstep` | `avatar, material, power, mstate` |
 | `avatar_on_jump` | `avatar` |
 | `avatar_on_land` | `avatar, speed` |
+| `avatar_on_attach_vehicle` | `avatar, car, seat` |
+| `avatar_on_detach_vehicle` | `avatar, car, seat` |
 
 The arguments are the `actor_on_*` ones with the avatar prepended, so porting
 a handler is mostly replacing `db.actor` with `avatar` and playing the sound

@@ -798,6 +798,8 @@ None of them fires solo, so register unconditionally.
 | `avatar_on_footstep` | `avatar, material, power, mstate` | Every machine, for every *other* player's avatar it sees. [Guide §4.7](modding_guide.md#47-another-players-body-avatar_on_) |
 | `avatar_on_jump` | `avatar` | Same. |
 | `avatar_on_land` | `avatar, speed` | Same. |
+| `avatar_on_attach_vehicle` | `avatar, car, seat` | Same; `seat` 0 is the driver's, k passenger seat k. |
+| `avatar_on_detach_vehicle` | `avatar, car, seat` | Same. |
 
 Cross-machine events between mods are not callbacks: they go through
 `xrr_script_event.register` / `.send` (see [Extension hooks](#extension-hooks)).
