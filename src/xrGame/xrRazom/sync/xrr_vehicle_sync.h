@@ -43,9 +43,6 @@ void xrr_vehicle_note_saved_seat(u16& car_id, u8& seat);
 // Host save load: the seat its sidecar holds, seat 0 = none.
 void xrr_vehicle_resume_saved_seat(u16 car_id, u8 seat);
 
-// This machine replays the car: its contacts are not its own crash.
-bool xrr_vehicle_is_kinematic(u16 id);
-
 // Host: the player on that connection has its avatar in the car's driver seat.
 bool xrr_vehicle_sender_drives(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car);
 

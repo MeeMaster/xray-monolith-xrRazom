@@ -2250,6 +2250,8 @@ void CCar::PhDataUpdate(float step)
 
 
 	//if(fwp)
+	// xrRazom: a replayed copy's frozen wheels would floor the streamed rpm and shift its gears.
+	if (!xrr_vehicle_is_kinematic(ID()))
 	{
 		UpdatePower();
 		if (b_engine_on && !b_starting && m_current_rpm < m_min_rpm && !m_speed_governed)Stall();

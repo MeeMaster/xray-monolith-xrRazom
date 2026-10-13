@@ -374,6 +374,9 @@ void xrr_vehicle_on_car_spawned(CCar* car);
 void xrr_vehicle_on_car_destroyed(u16 id);
 // Every damage level a car, wheel or door reaches. Host only; the peers get the healths.
 void xrr_vehicle_on_car_damage(u16 car_id);
+// This machine replays the car: its contacts are not its own crash, and its rpm and gear
+// come from the stream.
+bool xrr_vehicle_is_kinematic(u16 id);
 
 // Display only; never gates compatibility.
 pcstr xrr_mod_version();

@@ -692,6 +692,19 @@ public:
 	float xrr_steering_speed() const { return m_steering_speed; }
 	void xrr_steer(s8 dir) { if (dir > 0) SteerRight(); else if (dir < 0) SteerLeft(); else SteerIdle(); }
 	const xr_map<u16, SDoor>& xrr_doors() const { return m_doors; }
+	// EngineDriveSpeed never takes the rpm above m_max_rpm.
+	float xrr_rpm_share() const { return m_current_rpm / m_max_rpm; }
+	void xrr_set_rpm_share(float share) { m_current_rpm = share * m_max_rpm; }
+	u8 xrr_gear() const { return u8(m_current_transmission_num); }
+	// Transmission() without its sound and rpm flare. A copy's skipped UpdatePower never
+	// ends a switch begun at its freeze, which would hold the throttle dead.
+	void xrr_set_gear(u8 num)
+	{
+		if (num >= m_gear_ratious.size()) return;
+		m_current_transmission_num = num;
+		m_current_gear_ratio = m_gear_ratious[num][0];
+		b_transmission_switching = false;
+	}
 	// False: a part count differs from this car's, and those parts were left as they are.
 	bool xrr_damage_apply(float health, const xr_vector<float>& wheels, const xr_vector<float>& doors);
 	bool WpnCanHit();

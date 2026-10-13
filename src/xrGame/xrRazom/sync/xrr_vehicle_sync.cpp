@@ -49,6 +49,7 @@ static constexpr float QUAT_DOT_MIN   = 0.9998f;
 static constexpr float CREEP_SQ       = 0.10f * 0.10f;
 static constexpr float MAX_SPEED      = 60.f;
 static constexpr float STEER_EPS      = 0.005f;  // rad
+static constexpr int   RPM_STEP       = 6;       // of 255: a smaller drift waits for the pose stream
 
 static constexpr u32 CB_NC_STATIC = 1 << 1;  // CPHCollideValidator::cbNCStatic
 
@@ -97,6 +98,9 @@ struct VehicleNet
     u32            wire_flags_ms{ 0 };
     bool           has_wire_flags{ false };
     u8             applied_flags{ 0 };    // engine/lights as this copy shows them
+    u8             wire_rpm{ 0 };         // share of m_max_rpm, of 255
+    u8             wire_gear{ 0 };
+    u8             applied_gear{ 0 };     // the last gear this copy clicked into
     s8             applied_steer{ 0 };    // as the seated avatar plays it
     s8             wheel_steer{ 0 };      // as the copy's steer joints are set
     bool           wheels_turning{ false };
@@ -105,6 +109,8 @@ struct VehicleNet
     // Authority: this machine simulates the car and streams it.
     bool        has_sent{ false };
     u8          sent_flags{ 0 };
+    u8          sent_rpm{ 0 };
+    u8          sent_gear{ 0 };
     u32         last_sent_ms{ 0 };
     Fvector     last_sent_pos{ 0.f, 0.f, 0.f };
     Fquaternion last_sent_q{ 0.f, 0.f, 0.f, 1.f };
@@ -368,6 +374,11 @@ static bool turn_wheels(CCar* car, const Fvector& up, const Fvector& vel)
     return turning;
 }
 
+static u8 rpm_byte(const CCar* car)
+{
+    return u8(iFloor(clampr(car->xrr_rpm_share(), 0.f, 1.f) * 255.f + 0.5f));
+}
+
 // The scripted freeze: pinned by mass, no gravity, through level geometry, so only the
 // replayed transform moves it. play_back keeps the bodies enabled while someone sits.
 static void freeze(CCar* car, VehicleNet& n)
@@ -376,6 +387,8 @@ static void freeze(CCar* car, VehicleNet& n)
     if (!shell) return;
     // A copy's engine is the stream's sound; b_engine_on would also drive its wheels.
     const bool engine_on = car->b_engine_on;
+    const u8   rpm       = rpm_byte(car);
+    const u8   gear      = car->xrr_gear();
     car->xrr_engine_to_replay();
 
     // Store order 0 is the chassis; a closed door's element is inactive and has no body.
@@ -401,7 +414,16 @@ static void freeze(CCar* car, VehicleNet& n)
     n.applied_steer = 0;
     n.wheel_steer   = car->e_state_steer == CCar::right ? 1 : car->e_state_steer == CCar::left ? -1 : 0;
     n.wheels_turning = false;
-    if (!n.has_wire_flags) n.wire_flags = n.applied_flags;
+    if (!n.has_wire_flags)
+    {
+        n.wire_flags = n.applied_flags;
+        n.wire_rpm   = rpm;
+        n.wire_gear  = gear;
+    }
+    n.applied_gear = n.wire_gear;
+    // xrr_engine_to_replay zeroed the rpm, and the running sound reads it before the next tick.
+    car->xrr_set_gear(n.wire_gear);
+    car->xrr_set_rpm_share(n.wire_rpm / 255.f);
     n.driver_clock.reset();
 }
 
@@ -414,6 +436,9 @@ static void clear_replay(VehicleNet& n)
     n.wire_flags     = 0;
     n.has_wire_flags = false;
     n.applied_flags  = 0;
+    n.wire_rpm       = 0;
+    n.wire_gear      = 0;
+    n.applied_gear   = 0;
     n.applied_steer  = 0;
     n.parts.clear();
 }
@@ -436,11 +461,14 @@ static void release(CCar* car, VehicleNet& n, const Fvector& vel)
         shell->Enable();
         shell->set_LinearVel(vel);
     }
+    // A gear that differs from the stream's would step through the gearbox, clicking.
+    car->xrr_set_gear(n.wire_gear);
     // Vanilla leaves an engine running when its driver gets out.
     if ((n.applied_flags & VF_ENGINE) && !car->b_engine_on)
     {
         car->xrr_engine_from_replay();
         if (!car->b_engine_on) car->m_car_sound->Stop();
+        else                   car->xrr_set_rpm_share(n.wire_rpm / 255.f);
     }
     // What the copies were last shown: a different state goes out as an edge.
     n.sent_flags  = n.applied_flags;
@@ -542,6 +570,14 @@ static void apply_flags(CCar* car, VehicleNet& n)
         car->xrr_set_lights((n.wire_flags & VF_LIGHTS) != 0);
     n.applied_flags = n.wire_flags & VF_EDGE_BITS;
 
+    // Every frame: the engine sound's pitch reads it. Transmission() would also flare it.
+    car->xrr_set_rpm_share(n.wire_rpm / 255.f);
+    if (n.wire_gear != n.applied_gear)
+    {
+        car->m_car_sound->TransmissionSwitch();
+        n.applied_gear = n.wire_gear;
+    }
+
     const s8 steer = (n.wire_flags & VF_STEER_R) ? 1 : (n.wire_flags & VF_STEER_L) ? -1 : 0;
     if (steer != n.wheel_steer && active_shell(car))
     {
@@ -592,7 +628,7 @@ static u8 authority_flags(CCar* car, bool occupied)
 }
 
 static void write_state(XrrWriter& w, u16 car_id, u32 stamp, u8 flags,
-                        const Fvector& pos, const Fquaternion& q)
+                        const Fvector& pos, const Fquaternion& q, u8 rpm, u8 gear)
 {
     w.buf.clear();
     w.w_u16(car_id);
@@ -600,14 +636,16 @@ static void write_state(XrrWriter& w, u16 car_id, u32 stamp, u8 flags,
     w.w_u8(flags);
     w.w_vec3(pos);
     w.w_quat_q16(q);
+    w.w_u8(rpm);
+    w.w_u8(gear);
 }
 
 // The sender's own clock stamps it; the host maps a peer's stamps on relay.
 static void send_state(XrrNetManager* mgr, u16 car_id, u8 flags,
-                       const Fvector& pos, const Fquaternion& q)
+                       const Fvector& pos, const Fquaternion& q, u8 rpm, u8 gear)
 {
     XrrWriter& w = s_state_writer;
-    write_state(w, car_id, Device.dwTimeGlobal, flags, pos, q);
+    write_state(w, car_id, Device.dwTimeGlobal, flags, pos, q, rpm, gear);
     const bool edge = (flags & VF_EDGE) != 0;
     if (!mgr->is_host())
     {
@@ -643,6 +681,8 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
     }
 
     const u8   flags  = authority_flags(car, occupied);
+    const u8   rpm    = rpm_byte(car);
+    const u8   gear   = car->xrr_gear();
     const bool active = occupied || now - n.last_moved_ms <= SETTLE_MS;
     const bool moving = n.has_sent && moved(n.last_sent_pos, n.last_sent_q, pos, q);
     const u32  since  = now - n.last_sent_ms;
@@ -650,7 +690,9 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
     bool due = false;
     if (active)
     {
-        due = !n.has_sent || since >= (moving ? SEND_PERIOD_MS : KEEPALIVE_MS);
+        // A car revving in place streams at the moving rate.
+        const bool engine_changed = gear != n.sent_gear || _abs(int(rpm) - int(n.sent_rpm)) >= RPM_STEP;
+        due = !n.has_sent || since >= (moving || engine_changed ? SEND_PERIOD_MS : KEEPALIVE_MS);
         if (moving) n.final_emits = 0;
     }
     else if (n.final_emits < FINAL_EMITS && since >= KEEPALIVE_MS)
@@ -663,10 +705,12 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
     u8 wire = flags;
     if (!moving)                               wire |= VF_SETTLED;
     if ((flags ^ n.sent_flags) & VF_EDGE_BITS) wire |= VF_EDGE;
-    send_state(mgr, car->ID(), wire, pos, q);
+    send_state(mgr, car->ID(), wire, pos, q, rpm, gear);
 
     n.has_sent      = true;
     n.sent_flags    = flags;
+    n.sent_rpm      = rpm;
+    n.sent_gear     = gear;
     n.last_sent_ms  = now;
     n.last_sent_pos = pos;
     n.last_sent_q   = q;
@@ -674,15 +718,20 @@ static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, 
 
 // Motion: receive
 
-static void take_state(VehicleNet& n, u32 stamp, u8 flags, const Fvector& pos, Fquaternion q)
+static void take_state(VehicleNet& n, u32 stamp, u8 flags, const Fvector& pos, Fquaternion q,
+                       u8 rpm, u8 gear)
 {
     q.normalize();
     n.heard_ms = Device.dwTimeGlobal;
     xrr_kin_push(n.ring, stamp, (flags & VF_SETTLED) != 0, pos, q);
     // The stream and its reliable edges are not ordered against each other.
     if (n.has_wire_flags && xrr_ms_diff(stamp, n.wire_flags_ms) <= 0) return;
+    // A first word (a join snapshot, a new driver) changes no gear this copy heard.
+    if (!n.has_wire_flags) n.applied_gear = gear;
     n.wire_flags     = flags & VF_STATE_BITS;
     n.wire_flags_ms  = stamp;
+    n.wire_rpm       = rpm;
+    n.wire_gear      = gear;
     n.has_wire_flags = true;
 }
 
@@ -704,6 +753,8 @@ void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const x
     const u8          flags  = rd.r_u8();
     const Fvector     pos    = rd.r_vec3();
     const Fquaternion q      = rd.r_quat_q16();
+    const u8          rpm    = rd.r_u8();
+    const u8          gear   = rd.r_u8();
     XrrNetManager* mgr = XrrNetManager::get();
     if (!rd.good() || !mgr || !g_pGameLevel) return;
 
@@ -725,7 +776,7 @@ void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const x
         const u32 now = Device.dwTimeGlobal;
         stamp += now - n->driver_clock.host_now(now);
         relay_state(mgr, sender, raw, stamp, (flags & VF_EDGE) != 0);
-        take_state(*n, stamp, flags, pos, q);
+        take_state(*n, stamp, flags, pos, q, rpm, gear);
         return;
     }
 
@@ -738,7 +789,7 @@ void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const x
         if (!(flags & VF_EDGE)) return;
         it = s_cars.emplace(car_id, VehicleNet{}).first;
     }
-    take_state(it->second, stamp, flags, pos, q);
+    take_state(it->second, stamp, flags, pos, q, rpm, gear);
 }
 
 // Damage
@@ -969,13 +1020,15 @@ void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder, int seat)
         if (local && !mgr->is_host())
         {
             // Ahead of the vacancy on the same reliable channel: the host resumes from this pose.
-            // Flags before freeze, which hands the engine to the replay.
+            // Engine state before freeze, which hands the engine to the replay.
             const u8 flags = authority_flags(car, false);
+            const u8 rpm   = rpm_byte(car);
+            const u8 gear  = car->xrr_gear();
             freeze(car, *n);
             const Fmatrix& xf = car->XFORM();
             Fquaternion q;
             q.set(xf);
-            send_state(mgr, car_id, flags | VF_SETTLED | VF_EDGE, xf.c, q);
+            send_state(mgr, car_id, flags | VF_SETTLED | VF_EDGE, xf.c, q, rpm, gear);
         }
         else if (!local && mgr->is_host())
             host_take_over(car, *n);
@@ -1235,8 +1288,10 @@ static void send_join_states(XrrNetManager* mgr, HSteamNetConnection conn)
         Fquaternion q;
         q.set(xf);
         const u8 state = n.kinematic ? n.wire_flags : authority_flags(car, local_drives(car));
+        const u8 rpm   = n.kinematic ? n.wire_rpm   : rpm_byte(car);
+        const u8 gear  = n.kinematic ? n.wire_gear  : car->xrr_gear();
         write_state(s_state_writer, kv.first, Device.dwTimeGlobal,
-                    state | VF_SETTLED | VF_EDGE, xf.c, q);
+                    state | VF_SETTLED | VF_EDGE, xf.c, q, rpm, gear);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_STATE, s_state_writer.buf);
         // An all.spawn or world-object copy starts undamaged on the joiner; a seeded one repeats no level.
         if (car->g_Alive()) xrr_vehicle_damage_send(mgr, conn, car);
