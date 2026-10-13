@@ -26,6 +26,12 @@ bool CCar::HUDView() const
 
 void CCar::cam_Update(float dt, float fov)
 {
+	cam_UpdateSeat(dt, fov, OwnerActor(), 0);
+}
+
+// The camera set is shared: each machine's view belongs to the seat its own actor holds.
+void CCar::cam_UpdateSeat(float dt, float fov, CActor* viewer, int seat)
+{
 #ifdef DEBUG
 	VERIFY(!physics_world()->Processing());
 #endif
@@ -34,7 +40,7 @@ void CCar::cam_Update(float dt, float fov)
 	//bool							owner = !!Owner();
 
 #ifdef CAR_NEW
-    u16 bone_id = GetCameraBone();
+    u16 bone_id = seat ? BI_NONE : GetCameraBone();
 	if (bone_id != BI_NONE)
 	{
 		Fvector D = Fvector().set(0, 0, 0);
@@ -47,10 +53,10 @@ void CCar::cam_Update(float dt, float fov)
 			XFORM().transform_tiny(P, xfm.c);
 			if (m_remote_control == false)
 			{
-				if (OwnerActor())
-					OwnerActor()->Orientation().yaw = -cam->yaw;
-				if (OwnerActor())
-					OwnerActor()->Orientation().pitch = -cam->pitch;
+				if (viewer)
+					viewer->Orientation().yaw = -cam->yaw;
+				if (viewer)
+					viewer->Orientation().pitch = -cam->pitch;
 			}
 		}
 		break;
@@ -69,14 +75,17 @@ void CCar::cam_Update(float dt, float fov)
 	}
 #endif
 
-	XFORM().transform_tiny(P, m_camera_position);
+	Fvector cam_pos = m_camera_position;
+	if (seat > 0 && active_camera->tag == ectFirst)
+		cam_pos.add(m_seats[seat - 1].cam_offset);
+	XFORM().transform_tiny(P, cam_pos);
 
 	switch (active_camera->tag)
 	{
 	case ectFirst:
 		// rotate head
-		if (OwnerActor()) OwnerActor()->Orientation().yaw = -active_camera->yaw;
-		if (OwnerActor()) OwnerActor()->Orientation().pitch = -active_camera->pitch;
+		if (viewer) viewer->Orientation().yaw = -active_camera->yaw;
+		if (viewer) viewer->Orientation().pitch = -active_camera->pitch;
 		break;
 	case ectChase: break;
 	case ectFree: break;
@@ -88,26 +97,28 @@ void CCar::cam_Update(float dt, float fov)
 
 void CCar::OnCameraChange(int type)
 {
-	if (Owner())
+	// The camera is this machine's view: hide its own occupant, never another seat's.
+	CActor* viewer = (SeatOf(g_actor) >= 0) ? g_actor : NULL;
+	if (viewer)
 	{
 		if (type == ectFirst)
 		{
 #ifdef CAR_NEW
 			if (m_remote_control)
 			{
-				Owner()->setVisible(TRUE);
+				viewer->setVisible(TRUE);
 			}
 			else
 			{
-				Owner()->setVisible(FALSE);
+				viewer->setVisible(FALSE);
 			}
 #else
-			Owner()->setVisible(FALSE);
+			viewer->setVisible(FALSE);
 #endif
 		}
 		else if (active_camera->tag == ectFirst)
 		{
-			Owner()->setVisible(TRUE);
+			viewer->setVisible(TRUE);
 		}
 	}
 

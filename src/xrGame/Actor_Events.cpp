@@ -16,6 +16,7 @@
 #include "CameraLook.h"
 #include "CameraFirstEye.h"
 #include "holder_custom.h"
+#include "Car.h"
 //.#include "ui/uiinventoryWnd.h"
 #include "game_base_space.h"
 #ifdef DEBUG
@@ -325,7 +326,8 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			}
 			VERIFY(m_holder==NULL);
 			CHolderCustom* holder = smart_cast<CHolderCustom*>(O);
-			if (!holder->Engaged()) use_Holder(holder);
+			CCar* car = holder->cast_car();
+			if (!holder->Engaged() || (car && car->FreePassengerSeat(Position()) > 0)) use_Holder(holder);
 		}
 		break;
 	case GEG_PLAYER_DETACH_HOLDER:

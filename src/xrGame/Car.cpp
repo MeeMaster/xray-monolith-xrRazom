@@ -352,6 +352,7 @@ void CCar::net_Destroy()
 		OwnerActor()->use_HolderEx(nullptr, true);
 	}
 #endif
+	EjectPassengers(true);
 
 	IKinematics* pKinematics = smart_cast<IKinematics*>(Visual());
 	if (m_bone_steer != BI_NONE)
@@ -369,6 +370,7 @@ void CCar::net_Destroy()
 	m_exhausts.clear();
 	m_breaking_wheels.clear();
 	m_doors.clear();
+	m_seats.clear();
 	m_gear_ratious.clear();
 	m_car_sound->Destroy();
 	CPHUpdateObject::Deactivate();
@@ -618,9 +620,33 @@ void CCar::VisualUpdate(float fov)
 		}
 		*/
 	}
+	UpdatePassengers();
 
 	UpdateExhausts();
 	m_lights.Update();
+}
+
+// Here, after the shell interpolation, not in the passenger's UpdateCL: object update order
+// would leave XFORM() a frame stale there, and the interpolation cannot run twice per frame.
+void CCar::UpdatePassengers()
+{
+	for (u32 i = 0; i < m_seats.size(); ++i)
+	{
+		CActor* A = m_seats[i].occupant;
+		if (!A) continue;
+		if (m_pPhysicsShell && m_pPhysicsShell->isEnabled())
+			A->XFORM().mul_43(XFORM(), m_seats[i].xform);
+		if (A->IsMyCamera())
+		{
+			cam_UpdateSeat(Device.fTimeDelta, g_fov, A, int(i) + 1);
+			A->Cameras().UpdateFromCamera(Camera());
+#ifdef CAR_NEW
+			A->Cameras().ApplyDevice((m_viewport_near < 0) ? VIEWPORT_NEAR : m_viewport_near);
+#else
+			A->Cameras().ApplyDevice(VIEWPORT_NEAR);
+#endif
+		}
+	}
 }
 
 void CCar::renderable_Render(IDSGraphManager* DM)
@@ -807,7 +833,7 @@ void CCar::detach_Actor()
 
 bool CCar::attach_Actor(CGameObject* actor)
 {
-	if (Owner() || CPHDestroyable::Destroyed()) return false;
+	if (Owner() || CPHDestroyable::Destroyed() || SeatOf(smart_cast<CActor*>(actor)) > 0) return false;
 	CHolderCustom::attach_Actor(actor);
 
 	IKinematics* K = smart_cast<IKinematics*>(Visual());
@@ -823,7 +849,9 @@ bool CCar::attach_Actor(CGameObject* actor)
 	CBoneInstance& instance = K->LL_GetBoneInstance(u16(id));
 	m_sits_transforms.push_back(instance.mTransform);
 
-	OnCameraChange(ectFirst);
+	// The camera is this machine's view: another player's avatar taking the wheel must not reset it.
+	if (actor == g_actor)
+		OnCameraChange(ectFirst);
 	PPhysicsShell()->Enable();
 	PPhysicsShell()->add_ObjectContactCallback(ActorObstacleCallback);
 	//	VisualUpdate();
@@ -847,6 +875,156 @@ bool CCar::attach_Actor(CGameObject* actor)
     m_visual_camera.attach_Actor(actor);
 #endif
 	return true;
+}
+
+// Seats are found by bone name: the model userdata holding car_definition is out of DLTX
+// reach and mod packs ship it whole.
+void CCar::ParseSeats()
+{
+	m_seats.clear();
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	CInifile* ini = K->LL_UserData();
+	if (!ini->line_exist("car_definition", "driver_place") ||
+		READ_IF_EXISTS(ini, r_bool, "car_definition", "remote_control", FALSE) ||
+		ini->section_exist("drone_definition"))
+		return;
+
+	LPCSTR places = READ_IF_EXISTS(ini, r_string, "car_definition", "passenger_places", "seat_right,seat_back");
+	if (!places) return;
+	string64 name;
+	for (int i = 0, n = _GetItemCount(places); i < n; ++i)
+	{
+		u16 bone = K->LL_BoneID(_GetItem(places, i, name));
+		if (bone == BI_NONE) continue;
+		SSeat seat;
+		seat.bone_id = bone;
+		seat.xform.identity();
+		seat.cam_offset.set(0.f, 0.f, 0.f);
+		seat.occupant = NULL;
+		m_seats.push_back(seat);
+	}
+}
+
+int CCar::SeatOf(const CActor* actor)
+{
+	if (!actor) return -1;
+	if (actor == OwnerActor()) return 0;
+	for (u32 i = 0; i < m_seats.size(); ++i)
+		if (m_seats[i].occupant == actor) return int(i) + 1;
+	return -1;
+}
+
+CActor* CCar::SeatOccupant(int seat)
+{
+	if (seat == 0) return OwnerActor();
+	return seat > 0 && seat <= int(m_seats.size()) ? m_seats[seat - 1].occupant : NULL;
+}
+
+bool CCar::HasOccupant()
+{
+	if (Owner()) return true;
+	for (u32 i = 0; i < m_seats.size(); ++i)
+		if (m_seats[i].occupant) return true;
+	return false;
+}
+
+Fvector CCar::SeatBonePosition(int seat)
+{
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	Fvector pos;
+	XFORM().transform_tiny(pos, K->LL_GetBoneInstance(m_seats[seat - 1].bone_id).mTransform.c);
+	return pos;
+}
+
+int CCar::FreePassengerSeat(const Fvector& pos)
+{
+	int best = -1;
+	float best_dist = flt_max;
+	for (u32 i = 0; i < m_seats.size(); ++i)
+	{
+		if (m_seats[i].occupant) continue;
+		float dist = SeatBonePosition(int(i) + 1).distance_to_sqr(pos);
+		if (dist < best_dist)
+		{
+			best_dist = dist;
+			best = int(i) + 1;
+		}
+	}
+	return best;
+}
+
+// Unlike attach_Actor: no handbrake release and no obstacle callback, which belong to driving.
+bool CCar::attach_Passenger(CActor* actor, int seat)
+{
+	if (!actor || seat < 1 || seat > int(m_seats.size()) || m_seats[seat - 1].occupant || SeatOf(actor) >= 0 ||
+		CPHDestroyable::Destroyed())
+		return false;
+
+	IKinematics* K = smart_cast<IKinematics*>(Visual());
+	const Fmatrix& driver = K->LL_GetBoneInstance(K->LL_BoneID(K->LL_UserData()->r_string("car_definition", "driver_place"))).mTransform;
+	SSeat& S = m_seats[seat - 1];
+	S.xform.set(driver);
+	S.xform.c.set(K->LL_GetBoneInstance(S.bone_id).mTransform.c);
+	S.cam_offset.sub(S.xform.c, driver.c);
+	S.occupant = actor;
+
+	if (actor == g_actor)
+		OnCameraChange(ectFirst);
+	PPhysicsShell()->Enable();
+	processing_activate();
+	// This frame's visual update may already have run; until the next one the body stands outside.
+	actor->XFORM().mul_43(XFORM(), S.xform);
+	return true;
+}
+
+void CCar::detach_Passenger(CActor* actor)
+{
+	int seat = SeatOf(actor);
+	if (seat <= 0) return;
+	actor->setVisible(TRUE);
+	m_seats[seat - 1].occupant = NULL;
+	processing_deactivate();
+}
+
+void CCar::EjectPassengers(bool bForce)
+{
+	for (u32 i = 0; i < m_seats.size(); ++i)
+	{
+		CActor* A = m_seats[i].occupant;
+		if (!A) continue;
+		A->use_HolderEx(NULL, bForce);
+		if (!A->g_Alive()) A->character_physics_support()->movement()->DestroyCharacter();
+	}
+}
+
+Fvector CCar::SeatExitPosition(int seat)
+{
+	if (seat <= 0 || m_doors.empty()) return ExitPosition();
+	Fvector seat_pos = SeatBonePosition(seat);
+	float best_dist = flt_max;
+	xr_map<u16, SDoor>::iterator i = m_doors.begin(), e = m_doors.end();
+	for (; i != e; ++i)
+	{
+		Fvector pos;
+		i->second.GetExitPosition(pos);
+		float dist = pos.distance_to_sqr(seat_pos);
+		if (dist < best_dist)
+		{
+			best_dist = dist;
+			m_exit_position.set(pos);
+		}
+	}
+	return m_exit_position;
+}
+
+Fvector CCar::SeatExitVelocity(int seat)
+{
+	if (seat <= 0) return ExitVelocity();
+	CPhysicsShell* P = PPhysicsShell();
+	if (!P || !P->isActive()) return Fvector().set(0, 0, 0);
+	Fvector v = SeatBonePosition(seat);
+	P->get_ElementByStoreOrder(0)->GetPointVel(v, v);
+	return v;
 }
 
 
@@ -1026,6 +1204,7 @@ void CCar::ParseDefinitions()
 	}
 
 	m_damage_particles.Init(this);
+	ParseSeats();
 }
 
 void CCar::CreateSkeleton(CSE_Abstract* po)
@@ -1747,6 +1926,26 @@ void CCar::ClearExhausts()
 
 bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 {
+	if (!BeforeUse(pos, dir, foot_pos)) return false;
+
+#ifdef CAR_NEW
+    if (m_remote_control)
+    {
+        return true;
+    }
+#endif
+
+	return UseDoors(pos, dir, foot_pos, !Owner());
+}
+
+// Use() would run the driver's exit logic on a car that has one.
+bool CCar::UsePassengerDoor(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
+{
+	return BeforeUse(pos, dir, foot_pos) && UseDoors(pos, dir, foot_pos, true);
+}
+
+bool CCar::BeforeUse(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
+{
 #ifdef CAR_NEW
 	if (m_on_before_use_callback && strlen(m_on_before_use_callback))
 	{
@@ -1759,16 +1958,15 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 			}
 		}
 	}
-
-    if (m_remote_control)
-    {
-        return true;
-    }
 #endif
+	return true;
+}
 
+bool CCar::UseDoors(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos, bool outside)
+{
 	xr_map<u16, SDoor>::iterator i;
 
-	if (!Owner())
+	if (outside)
 	{
 		if (Enter(pos, dir, foot_pos)) return true;
 	}
@@ -1786,14 +1984,14 @@ bool CCar::Use(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos)
 			if (is_Door((u16)I->element, i))
 			{
 				bool front = i->second.IsFront(pos, dir);
-				if ((Owner() && !front) || (!Owner() && front))i->second.Use();
+				if (front == outside)i->second.Use();
 				if (i->second.state == SDoor::broken) break;
 				return false;
 			}
 		}
 	}
 
-	if (Owner())return Exit(pos, dir);
+	if (!outside)return Exit(pos, dir);
 
 	return false;
 }
@@ -2124,6 +2322,7 @@ void CCar::CarExplode()
 		A->use_HolderEx(0, false);
 		if (A->g_Alive() <= 0.f)A->character_physics_support()->movement()->DestroyCharacter();
 	}
+	EjectPassengers(false);
 
 	if (CPHDestroyable::CanDestroy())
 		CPHDestroyable::Destroy(ID(), "physic_destroyable_object");
@@ -2344,6 +2543,10 @@ void CCar::net_Relcase(CObject* O)
 	inherited::net_Relcase(O);
 	if (m_memory)
 		m_memory->remove_links(O);
+
+	for (u32 i = 0; i < m_seats.size(); ++i)
+		if (m_seats[i].occupant == O) detach_Passenger(m_seats[i].occupant);
+	if (Owner() && Owner() == O) detach_Actor();
 }
 
 void CCar::ASCUpdate()

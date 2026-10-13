@@ -68,7 +68,9 @@ bool xrr_local_actor_mans(CHolderCustom* holder)
 {
     if (!g_pGameLevel || !holder) return false;
     CActor* actor = smart_cast<CActor*>(Level().CurrentEntity());
-    return actor && actor->Holder() == holder;
+    if (!actor || actor->Holder() != holder) return false;
+    CCar* car = holder->cast_car();
+    return !car || car->SeatOf(actor) == 0;
 }
 
 // Only actors sit in a car, so on the host any other holder is a remote player's avatar.
@@ -129,7 +131,7 @@ void xrr_mounted_gun_peer_tick(u32 dt_ms, XrrNetManager* mgr)
     CCar* car = holder ? holder->cast_car() : nullptr;
     bool  firing;
     float heading, pitch;
-    if (!car || !car->xrr_weapon_state(firing, heading, pitch)) return;
+    if (!car || car->SeatOf(actor) != 0 || !car->xrr_weapon_state(firing, heading, pitch)) return;
 
     s_writer.buf.clear();
     s_writer.w_u8(1);
@@ -158,8 +160,8 @@ void xrr_handle_mounted_gun_state(XrrReader& rd, HSteamNetConnection sender, con
         if (!rd.good()) return;
 
         CCar* car = car_of(id);
-        // Host: only the player seated in that car aims its gun; a lost seat race ends here.
-        if (host && (!car || !xrr_vehicle_sender_holds(mgr, sender, car))) return;
+        // Host: only the player driving that car aims its gun; a lost seat race ends here.
+        if (host && (!car || !xrr_vehicle_sender_drives(mgr, sender, car))) return;
         // The replay tick hands a gun this machine now owns back to it.
         if (!car || xrr_car_gun_authority(car)) continue;
 

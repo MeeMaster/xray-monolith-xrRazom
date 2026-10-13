@@ -1,6 +1,7 @@
 # Vehicle passengers — design
 
-Status: **design, rev 1 (2026-10-13)** — agreed with the user, not implemented.
+Status: **implemented, rev 2 (2026-10-13)** — phases 1 and 2 in the tree, uncommitted and
+untested in-game. As-built deviations are marked *As built*.
 Builds on `xrr_vehicle_sync.md` (single-driver sync, merged as PR 93), whose §7
 rejected passengers as "a real engine feature": this is that engine feature.
 
@@ -65,9 +66,12 @@ set, so the animpoint sitting idles (`animpoint_sit_normal_idle_1`,
   helper shared with passenger entry.
 
 ### 2.3 Every frame
-- The passenger's own `CActor::UpdateCL` glues it to its seat (while the shell is
-  enabled, as the driver glue) and runs the camera — not the full `VisualUpdate`, so
-  sound, exhausts and lights do not tick twice.
+- *As built:* `CCar::VisualUpdate` glues every passenger to its seat (while the shell
+  is enabled, as the driver glue) and runs the camera for the local one. A passenger's
+  own update cannot: `InterpolateGlobalTransform` clears its update flag, so a second
+  call in a frame reads the raw pose, and nothing orders the passenger after the car.
+  `VisualUpdate` still ticks once a frame — from the driver's `UpdateEx`, or from
+  `CCar::UpdateCL` when nobody drives.
 - Camera: one local actor per machine, so the car's camera set is reused for whichever
   seat the local actor holds. First-eye position = the driver camera position offset
   by (passenger seat − driver seat); orientation goes to the viewer. The camera bone
@@ -113,16 +117,33 @@ passenger).
 Stay any seat: position-feed suppression and `XRR_MSTATE_SEATED`, push detection, the
 `PEER_PUSH` skip, the teleport exception for a held car.
 
+*As built:* `CCar` exposes `SeatOccupant(k)` (0 = `OwnerActor()`), `PassengerSeatCount()` and
+`HasOccupant()`; the host reads seat occupancy from them rather than scanning avatars. Also
+any seat: `play_back`'s parked skip (a passenger's glue needs the shell awake) and the host's
+refusal of a teleport request for an occupied car. `xrr_local_actor_mans` is driver-only for a
+car, which covers gun authority, the `CCar::Hit` push and the crash-hit forward at once;
+`xrr_vehicle_sender_holds` became `xrr_vehicle_sender_drives`. `CCar::attach_Actor` changes the
+camera only for the local actor, so an avatar taking the wheel no longer resets a local
+passenger's view.
+
 ### 3.3 Seat claims
 `s_wanted[netid]` becomes `{car, seat}`. The host checks occupancy per seat; a peer
 edge forgets only that seat; a race loser is ejected only when another player wants
 its seat; `reconcile` seats an avatar in the named seat; join replay and departure
 carry the seat.
 
+*As built:* the host refuses a claim for a seat the car lacks. A peer ejects itself only
+for a refusal or a rival claim naming its own seat (`s_must_leave` holds car and seat).
+
 ### 3.4 Level change
 A car with several occupants is carried once, into one landing slot; every occupant's
 `LOAD_LEVEL` names that slot. Under the GAMMA eject mods passengers fire the same
 callbacks, so `xrr_patch_level_change_cars.script` ejects them too.
+
+*As built:* `xrr_vehicle_carry` became `xrr_vehicle_held_by`; `on_host_level_change` keeps a
+car → slot list and teleports each car once. A peer occupant's own `_g` hook moves its copy to
+its landing, which is that slot, so the move is idempotent. The script needed no change:
+`get_attached_vehicle`/`detach_vehicle` already cover a passenger.
 
 ### 3.5 Seat persistence
 The host saves its own seat number in the `.xrr_peers` sidecar when it saves as a
@@ -133,6 +154,18 @@ passenger stays one, and the peer driver claims the free driver seat on arrival.
 Old co-op saves, pre-xrRazom saves and solo loads behave as today. Peers rejoin
 standing, as drivers do now. To verify: the sidecar is read before the reattach, the
 kept-live state of a transition carries the seat, older builds ignore the new entry.
+
+*As built:* every save notes the local actor's passenger seat in `xrr_vehicle_sync`
+(`xrr_vehicle_note_saved_seat`), on the host and the peers alike; `xrr_saved_vehicle_seat`
+answers from that note for the local actor in a session. A transition reloads the save it just
+made, so the note alone reseats a host or a peer passenger there, keep-live or not; only a host
+save load replaces it from the sidecar. The sidecar entry is a tagged trailer after the peer
+records (`SEAT`, car, seat), not a version bump: every loader stops after `count` records, and
+an older one rejects a newer version's whole file. A host passenger's save writes the sidecar
+even with no peer character in it. The sidecar is read in `CALifeStorageManager::load`
+(`xrr_on_alife_ids_restored`), before any client object spawns. A saved seat that is taken or
+missing at load falls back to the driver seat, then the nearest free passenger seat, then
+standing beside the car with its character rebuilt.
 
 ---
 

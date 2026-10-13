@@ -248,7 +248,8 @@ void CXrrPeerAvatar::UpdateCL()
 {
     inherited::UpdateCL();
 
-    // Seated, inherited::UpdateCL has just glued XFORM to the car seat.
+    // Seated, the car glues XFORM to the seat: a driver in inherited::UpdateCL, a passenger in
+    // the car's own visual update.
     if (!Holder())
     {
         // shedule_Update alone samples the spline at scheduler cadence: stepped motion.
@@ -295,7 +296,10 @@ void CXrrPeerAvatar::net_Destroy()
 {
     if (m_holder)
     {
-        m_holder->detach_Actor();
+        // A non-driver must not clear the driver seat; its passenger seat may already be gone.
+        CCar* car = m_holder->cast_car();
+        if (car && car->SeatOf(this) != 0) car->detach_Passenger(this);
+        else                               m_holder->detach_Actor();
         m_holder = nullptr;
     }
     inherited::net_Destroy();
@@ -317,13 +321,15 @@ void CXrrPeerAvatar::leave_seat()
     CPHMovementControl* movement = character_physics_support()->movement();
     movement->CreateCharacter();
     CCar* car = holder->cast_car();
+    const int seat = car ? car->SeatOf(this) : 0;
     if (car && !car->IsRemoteControl())
     {
-        movement->SetPosition(holder->ExitPosition());
-        movement->SetVelocity(holder->ExitVelocity());
+        movement->SetPosition(car->SeatExitPosition(seat));
+        movement->SetVelocity(car->SeatExitVelocity(seat));
     }
 
-    holder->detach_Actor();
+    if (car && seat != 0) car->detach_Passenger(this);
+    else                  holder->detach_Actor();
     m_holder   = nullptr;
     m_holderID = u16(-1);
 
@@ -332,7 +338,8 @@ void CXrrPeerAvatar::leave_seat()
     V->PlayCycle(m_anims->m_normal.legs_idle);
     V->PlayCycle(m_anims->m_normal.m_torso_idle);
 
-    xrr_on_vehicle_detached(this, holder);
+    // An unknown seat must not report the driver's as vacant.
+    if (seat >= 0) xrr_on_vehicle_detached(this, holder, seat);
 }
 
 void CXrrPeerAvatar::make_Interpolation()
@@ -487,7 +494,12 @@ void CXrrPeerAvatar::restore_seated_pose()
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
-    steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : car->e_state_steer == CCar::left ? -1.f : 0.f);
+    // A passenger has no wheel to follow: steer_Vehicle ignores it.
+    if (car->SeatOf(this) > 0)
+        smart_cast<IKinematicsAnimated*>(Visual())->PlayCycle(
+            m_vehicle_anims->m_vehicles_type_collections[car->DriverAnimationType()].idles[0]);
+    else
+        steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : car->e_state_steer == CCar::left ? -1.f : 0.f);
 }
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
