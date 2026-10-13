@@ -19,6 +19,10 @@ void xrr_alife_teleport_send(XrrNetManager* mgr, u16 id, pcstr section, u16 gvid
 
 void xrr_handle_alife_teleport(XrrReader& rd);
 
+// Peer: the host's re-online of a fixture this peer already holds. A copy that stands far
+// from it missed an ALIFE_TELEPORT (dropped mid-spawn or overtaken), and makes that move now.
+void xrr_alife_teleport_heal(u16 id, u16 gvid, u32 lvid, const Fvector& pos);
+
 // Host: id is inside xrr_alife_teleport_host's engine call.
 bool xrr_alife_teleport_moving(u16 id);
 

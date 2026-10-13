@@ -387,7 +387,11 @@ void xrr_handle_world_object_spawn(XrrReader& rd)
     xrr_copy_strview(sec_buf, section);
     xrr_copy_strview(vis_buf, visual);
 
-    if (try_link_existing_world_object(host_id, sec_buf)) return;
+    if (try_link_existing_world_object(host_id, sec_buf))
+    {
+        xrr_alife_teleport_heal(static_cast<u16>(host_id), gvid, lvid, pos);
+        return;
+    }
 
     spawn_world_object(host_id, sec_buf, vis_buf, pos, quat, lvid, gvid, source_id, split_bone);
 }

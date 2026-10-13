@@ -207,6 +207,23 @@ static void peer_apply(CSE_ALifeDynamicObject* se, u16 gvid, u32 lvid, const Fve
         se->s_name.c_str(), u32(id), u32(gvid), VPUSH(pos));
 }
 
+void xrr_alife_teleport_heal(u16 id, u16 gvid, u32 lvid, const Fvector& pos)
+{
+    // A teleport moves a fixture far; a resting prop's copies differ by centimetres.
+    static constexpr float HEAL_DIST_SQ = 1.f;
+    if (!g_pGameLevel || !ai().get_alife() || gvid >= ai().game_graph().header().vertex_count()) return;
+    CSE_ALifeDynamicObject* se = fixture_se(id);
+    if (!se) return;
+    // Live against live: a physic object's saved bones can stand far from its stale o_Position.
+    CObject* obj = Level().Objects.net_Find(id);
+    if (!obj) return;
+    const Fvector& at = obj->Position();
+    if (at.distance_to_sqr(pos) < HEAL_DIST_SQ) return;
+    Msg("[xrRazom][teleport] %s(%u) stands %.1f m from the host's copy: catching up",
+        se->s_name.c_str(), u32(id), at.distance_to(pos));
+    peer_apply(se, gvid, lvid, pos);
+}
+
 void xrr_handle_alife_teleport(XrrReader& rd)
 {
     const u16        id       = rd.r_u16();
