@@ -31,7 +31,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
 | [designs/features/xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | proposed | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
-| [designs/features/xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
+| [designs/features/xrr_vehicle_passengers.md](designs/features/xrr_vehicle_passengers.md) | proposed | Passenger seats in cars: an engine passenger mode, per-seat co-op sync, seat kept in the save sidecar |
 | [designs/ids/xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
@@ -82,7 +82,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |
 | [xrr_task_replication_guards.md](designs/features/xrr_task_replication_guards.md) ⚠ | implemented † | Peer task replication guards after PAW waypoint CTD: host-resolved task text, local-task opt-out |
 | [xrr_thrown_bolt_pickup.md](designs/features/xrr_thrown_bolt_pickup.md) | implemented † | Thrown-bolt pickup for peers under limited bolts, dropping the LINK round trip |
-| [xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | proposed | Single-driver car replication design: net_Export/Import stubs, seat and state wire |
+| [xrr_vehicle_passengers.md](designs/features/xrr_vehicle_passengers.md) | proposed | Passenger seats in cars: an engine passenger mode, per-seat co-op sync, seat kept in the save sidecar |
+| [xrr_vehicle_sync.md](designs/features/xrr_vehicle_sync.md) | implemented † | Co-op cars: seating, driving replay, damage, destruction, the car gun and level changes (PR 93) |
 | [xrr_wounded_rescue.md](designs/features/xrr_wounded_rescue.md) | implemented | Wounded and rescue-teammate co-op state with crawl clips and hold-to-rescue |
 
 ## designs/ids/
