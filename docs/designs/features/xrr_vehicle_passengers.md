@@ -90,7 +90,8 @@ set, so the animpoint sitting idles (`animpoint_sit_normal_idle_1`,
   dangling-`Owner()` gap of `xrr_vehicle_sync.md` §2).
 - `CActor::net_Relcase`'s raw holder detach takes the passenger branch for a passenger
   instead of detaching the driver.
-- The avatar's forced exit `leave_seat()` covers passenger seats.
+- The avatar's forced exit `leave_seat()` covers passenger seats: it is plain
+  `detach_Vehicle`, which skips the capsule fit test for an avatar.
 
 ### 2.6 Saving
 The engine save is unchanged: a passenger writes the car id to `m_holderID` exactly
@@ -184,6 +185,9 @@ standing beside the car with its character rebuilt.
 - The driver leaves with a passenger aboard; a third player takes the wheel.
 - Simultaneous F on one seat: exactly one occupant.
 - The car explodes with a passenger aboard; a passenger disconnects; a passenger dies.
+- The driver, a passenger and the host each go down seated: ejected beside the car,
+  weapon holstered, crawling on every screen, the seat free; F does not re-enter until
+  rescued. Also downed at a mounted gun, and loading a save made seated while downed.
 - A late joiner sees a seated passenger.
 - Level change, host driving with a peer passenger and the reverse: one car, both
   reseated in their own seats.

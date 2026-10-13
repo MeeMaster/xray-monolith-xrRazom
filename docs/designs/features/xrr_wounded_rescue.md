@@ -153,6 +153,13 @@ Entry detection details:
   zero new logic in the hot path.
 - Direct `SetHealth(0)` / scripted kills bypass the hit pipeline entirely and
   still kill — intentional (emissions, scripted deaths).
+- **Downed while seated** — entry ejects the player from any holder (a car seat
+  or a mounted gun) with `use_HolderEx(nullptr, true)`, as `CActor::Die` does, so
+  `eDetachVehicle` and the seat vacancy fire as for an F exit and the avatar
+  crawls on every screen. The exit skips the capsule fit test, which tests the
+  spot the player got in from. `attach_Vehicle` refuses a downed player, scripted
+  attach included. The eject runs before the weapon block, so the block holsters
+  the weapon the exit restores and leaving wounded draws it again.
 
 Damage reduction: scale the per-hit health-delta increment by `DMG_SCALE` in
 the owner's `CActorCondition::ConditionHit` path (staging sites

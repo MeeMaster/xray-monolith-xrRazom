@@ -1509,6 +1509,7 @@ bool CActor::use_HolderEx(CHolderCustom *object, bool bForce, int seat)
 
 bool CActor::attach_Vehicle(CHolderCustom *object, bool bForce, int seat)
 {
+	if (m_xrr_wounded) return false; // xrRazom: a downed player crawls, scripted attach included
 	CCar *car = smart_cast<CCar *>(object);
 	if (seat < 0 && car && object->Engaged())
 		seat = car->FreePassengerSeat(Position());
@@ -1612,7 +1613,9 @@ void CActor::detach_Vehicle(bool bForce)
 	{
 		CGameObject *GO = smart_cast<CGameObject *>(m_holder);
 		CPhysicsShellHolder *pholder = smart_cast<CPhysicsShellHolder *>(GO);
-		if (pholder)
+		// xrRazom: the fit test runs where the actor got in; a downed player's or an
+		// avatar's exit must complete even when that spot is taken.
+		if (pholder && !m_xrr_wounded && !xrr_is_player_dummy(ID()))
 		{
 			pholder->PPhysicsShell()->SplitterHolderDeactivate();
 			if (!character_physics_support()->movement()->ActivateBoxDynamic(0))
@@ -1781,10 +1784,11 @@ void CActor::on_requested_spawn(CObject *object)
 	if (!oHolder) return;
 
 #ifdef HOLDERCUSTOM_NEW
-	// xrRazom: a saved passenger seat (only ever in a session) may be taken or missing; net_Spawn
-	// destroyed the character for the seat, so a failed attach must give it back.
+	// xrRazom: a saved passenger seat (only ever in a session) may be taken or missing, and a player
+	// downed before the car spawned is refused any seat; net_Spawn destroyed the character for the
+	// seat, so a failed attach must give it back.
 	const int seat = xrr_saved_vehicle_seat(this, object->ID());
-	if (!use_HolderEx(oHolder, true, seat) && seat > 0 && !use_HolderEx(oHolder, true, -1))
+	if (!use_HolderEx(oHolder, true, seat) && (seat > 0 || m_xrr_wounded) && !use_HolderEx(oHolder, true, -1))
 	{
 		character_physics_support()->movement()->CreateCharacter();
 		character_physics_support()->movement()->SetPosition(oHolder->ExitPosition());
