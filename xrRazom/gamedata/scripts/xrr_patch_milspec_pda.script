@@ -1,0 +1,16 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  Milspec PDA (Catspaw): replaces the PDA rule in sim_squad_scripted:show(). A peer's
+  squad marks are drawn engine-side from the replicated registry, which knows only the
+  vanilla PDA 2.0 / 3.1 sections; it asks this rule per faction instead.
+]]
+
+function on_game_start()
+    if not (item_milpda and item_milpda.actor_pda_can_see_mapspot) then return end
+    -- Milspec's show() skips monster squads before it asks; the registry folds them into "monster".
+    _G.xrr_squad_pda_shows = function(faction)
+        return db.actor ~= nil and faction ~= "monster"
+            and item_milpda.actor_pda_can_see_mapspot(faction) == true
+    end
+end
