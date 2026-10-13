@@ -1002,8 +1002,21 @@ Two things follow from the host being the only writer that counts:
 - **On a peer the key is read-only.** A peer-local write isn't an error — it
   is simply overwritten by the next broadcast. If a peer needs to *change*
   the registry, that is a use-intent verb (section 6), not a write.
-- **Nothing fires on apply.** The peer's copy is replaced without callbacks
-  or per-entry merging — read the table at the point of use, don't cache it.
+- **The peer's copy is replaced wholesale.** No per-entry merging — read the
+  table at the point of use, don't cache it.
+
+If your mod *does* cache it — copies its key into module variables in
+`load_state` and reads only those — the mirror never reaches them, and the
+mod's next `save_state` writes the stale copy back over it. Register an apply
+hook that refreshes the module copy instead:
+
+```lua
+xrr_world_mdata.on_apply("my_world_registry", function(v) my_mod.registry = v or {} end)
+```
+
+`xrr_patch_anomalous_stash.script` does this for The Anomalous Stash's hidden
+box id, and pushes the mod's own `save_state` into `m_data` before each touch
+on the host, since that mod writes `m_data` only on save.
 
 Adding your mod's key is one manifest line, by the same three routes as 5.2.
 From your own script:
@@ -1564,6 +1577,38 @@ player holding the item, run `dbg_adjust_attachable_item` in the console and
 copy what its overlay prints — see [`docs/guides/attachment_tuner.md`](attachment_tuner.md).
 These are config values, so every machine must ship the same ones.
 
+**Your mod adds its own map marker type.** Markers the host adds with
+`level.map_add_object_spot` / `_ser` reach the peers only for spot types
+xrRazom knows: stash markers (`treasure*`), smart-terrain circles, `fast_travel`,
+the NPC role markers. A spot type your mod defines stays on the host until you
+register it, on every machine, in a family that says how the peer places it:
+
+```lua
+function on_game_start()
+    XrrPda():RegisterMapSpot("my_stash_spot", "stash")
+end
+```
+
+`"stash"` is for a box the host creates; the peer gets the marker even if its
+copy of the box arrives later. `"object"` puts it on the same id on the peer,
+so only for objects the peer already holds. `"npc"` waits for the NPC's mirror.
+Removals and later `level.map_change_spot_hint` edits follow on their own.
+Register only markers every player should see — a per-player waypoint stays
+unregistered. `xrr_patch_anomalous_stash.script` registers `anombp`.
+
+**Your mod changes which squads the PDA shows.** On a peer, squad markers are
+drawn by the engine from the host's squad registry, using vanilla's PDA rule. If
+your mod replaces `sim_squad_scripted:show()`'s PDA rule, define the global the
+engine asks instead, answering per faction for whatever PDA is equipped:
+
+```lua
+_G.xrr_squad_pda_shows = function(faction)
+    return my_pda_mod.can_see(faction)
+end
+```
+
+`xrr_patch_milspec_pda.script` is the shipped example.
+
 ---
 
 ## 9. A worked catalog: the shipped patches
@@ -1594,6 +1639,8 @@ example of these techniques. Some good ones to read, by topic:
 | Carry a mod's per-item `m_data` table with the item | `xrr_patch_mags_redux.script` (`xrr_item_mdata.declare`) |
 | Full use-intent suite: toggles, refuel, pickup, place, linked stashes | `xrr_patch_hideout_furniture.script` |
 | Small linked-stash patch (minimal version of the above) | `xrr_patch_hf_expansion.script` |
+| A mod's copy-class world registry, its own map marker type, place/pickup verbs | `xrr_patch_anomalous_stash.script` |
+| Feed a PDA mod's own visibility rule to the peer's squad markers | `xrr_patch_milspec_pda.script` |
 | Per-player persistence via Peer Vars | `xrr_patch_common.script` (`arena_deposit`) |
 | Per-player persistence via the m_data manifest | `xrr_peer_mdata.script` (manifest comments) |
 | Host-authored MCM declarations, incl. the trigger-checkbox trap | `xrr_mcm_authority.script` |

@@ -75,6 +75,7 @@ without xrRazom; the inner `XrrNet()` check is belt-and-braces.
   - [Knowledge grants](#knowledge-grants)
   - [Stats & ranking](#stats--ranking)
   - [PDA contents](#pda-contents)
+  - [Map markers](#map-markers)
 - [`XrrWorld()` — world state](#xrrworld--world-state)
   - [Interactables & doors](#interactables--doors)
   - [Restrictors & goodwill](#restrictors--goodwill)
@@ -244,6 +245,7 @@ Use this for any Lua-owned channel that ships composed player-facing text
 | `SetPeerChainWindow(on)` / `PeerChainWindow()` | `bool` / — | The peer-chain window: one scoped window around a dialog click that bypasses the create gate, forwards a host-owned `alife_release` instead of refusing it, and forwards the peer's field writes to container-held items. Open, `pcall` the chain, close — an error with the window open defeats all three for the session (see `run_peer_chain` in `xrr_patch_workshop.script`). Per-call alternative for a spawn alone: `alife():xrr_create_direct(...)`, the ungated alias of `create`. |
 | `XrrMcmDeclare(prefix, authority)` | `string, "host"\|"local"` | **Mod extension point** (a Lua global, not a method — listed here because this is where you look for one). Declares an MCM subtree host-authored or peer-local. Full semantics and the three rules: [`XrrMcm()`](#xrrmcm--host-authored-mcm-settings). |
 | `xrr_script_event.register(name, handler)` | `string, function` | **Mod extension point** (a Lua module, not a method — listed here because this is where you look for one). Registers a handler for a named cross-machine event sent with `SendScriptEvent` / `xrr_script_event.send`. See the [modding guide](modding_guide.md#7-telling-another-players-machine-to-do-something-xrr_script_event). |
+| `xrr_squad_pda_shows(faction)` | `string` → `bool` | **Mod extension point** (a Lua global *you define*; the engine calls it). A peer draws non-warfare squad markers from the host's squad registry, by vanilla's `sim_squad_scripted:show()` PDA rule (PDA 2.0: own faction, PDA 3.1: not enemy). A mod that replaces that rule defines this global to answer for every PDA instead. It is asked once per faction every 500 ms; `faction` is a squad community name, with every monster squad passed as `"monster"`. An error hides that faction for the pass. `xrr_patch_milspec_pda.script` defines it. |
 
 ---
 
@@ -640,6 +642,19 @@ original, never the wrapper that calls these.
 | `SendPdaInfo(blob, blob_len)` | `string, number` | Push a serialized PDA-info payload. |
 | `SendPdaStashReveal(box_id, spot_type, hint)` | `number, string, string` | Reveal a stash on the party's maps. |
 
+### Map markers
+
+The host's `level.map_add_object_spot` / `_ser`, `map_remove_object_spot` and
+`map_change_spot_hint` reach the peers for every spot type in a synced family;
+any other type stays on the host. Hint edits travel for the object and stash
+families, rebuilt in each peer's language. `circle_*` and `primary_object` are
+the exception: the peer builds those hints itself. NPC markers carry no hint.
+`map_remove_all_object_spots` is not synced.
+
+| Method | Args | Notes |
+| --- | --- | --- |
+| `RegisterMapSpot(spot_type, family)` | `string, string` | **Mod extension point.** Adds a mod's own spot type to a family. Call it in `on_game_start` on every machine; registering the same type again is a no-op. `family`: `"object"` — shown on the same object id on the peer, so only for objects the peer already holds when the add arrives; `"npc"` — waits until the NPC's mirror is online, gives up after 30 s; `"stash"` — a box: the peer links its copy, or creates one at the host's id until the box itself arrives. An unknown family is refused with a log line. |
+
 ---
 
 ## `XrrWorld()` — world state
@@ -715,6 +730,14 @@ manifest key out every 5 s on its own.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `TouchWorldMData(key)` | `string` | Host: broadcast one manifest key's current value now instead of waiting for its rotation slot. Diffs against the same cache the rotation uses, so a touch that changed nothing sends nothing. `key` must be in `xrr_world_mdata.manifest` — an unlisted key is refused with a log line. Self-gates off-host and with no peers connected. |
+
+Peer side, `xrr_world_mdata.on_apply(key, fn)` (a module function, not a
+method) calls `fn(value)` right after a broadcast replaces `key`; `value` is
+`nil` when the host dropped it. One function per key, the last registration
+wins. It is for a mod that copies its key into module state only in
+`load_state`: that copy would stay stale, and the mod's next `save_state` would
+write it back over the mirrored value. See the
+[modding guide](modding_guide.md#56-world-registries-in-m_data-the-world-manifest).
 
 ### Stashes
 
