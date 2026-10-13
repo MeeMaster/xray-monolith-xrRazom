@@ -664,8 +664,13 @@ void CCar::OnHUDDraw(CCustomHUD* hud, IDSGraphManager* DM)
 void CCar::Hit(SHit* pHDS)
 {
 	// xrRazom: the host owns car health; a peer forwards its own hits and drops the rest.
+	// The push stays on the machine simulating the car: its driver's.
 	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+	{
+		if (xrr_local_actor_mans(this))
+			CPhysicsShellHolder::Hit(pHDS);
 		return;
+	}
 
 	SHit HDS = *pHDS;
 	//if(CDelayedActionFuse::isActive()||Initiator()==u16(-1)&&HDS.hit_type==ALife::eHitTypeStrike)
