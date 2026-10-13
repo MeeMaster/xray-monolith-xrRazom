@@ -464,6 +464,54 @@ local function install_stash_tasks()
     end
 end
 
+-- Same db.actor-only test as the stash tasks, but the original drops stage 2
+-- back to 1 every tick the host doesn't hold the box, and fails the task while
+-- the box exists only in an absent peer's record (host load to rejoin, disconnect).
+local function install_intercept_artifact()
+    local mod = tasks_intercept_artifact
+    local fname = "intercept_artifact_task_status_functor"
+    local orig = task_status_functor and task_status_functor[fname]
+    if not (mod and type(orig) == "function") then
+        log("[xrRazom] NTA: " .. fname .. " missing — skipped")
+        return
+    end
+
+    local held_off = {}
+
+    task_status_functor[fname] = function(tsk, task_id)
+        local pre = tsk and tsk.stage
+        local ret = orig(tsk, task_id)
+        if not (XrrIsHosted() and tsk) then return ret end
+        local st = live_state(mod, "nta_intercept_artifact_task_data")
+        local entry = st and st[task_id]
+        if not (entry and entry.stalker_id) then return ret end
+        local id = entry.artifact_id
+
+        if ret == "fail" then
+            if alife_object(id) or not XrrAlife():PeerRecordHolds(id, entry.artifact_section) then
+                return ret
+            end
+            if not held_off[task_id] then
+                held_off[task_id] = true
+                printf("[xrRazom][nta] intercept task %s: box %s exists only in a peer record — fail held off",
+                       task_id, tostring(id))
+            end
+            tsk.stage = 2
+            return nil
+        end
+        held_off[task_id] = nil
+
+        if tsk.stage ~= 2 and xrr_patch_common.player_holder_id(id) then
+            if pre ~= 2 then
+                printf("[xrRazom][nta] intercept task %s: item held by a player, stage %s -> 2",
+                       task_id, tostring(pre))
+            end
+            tsk.stage = 2
+        end
+        return ret
+    end
+end
+
 -- The mod's spawn choke point: spawn_helper and mass_spawn_helper call it bare,
 -- so it resolves through the module table. Peer mirrors run [death] effects and
 -- before-hit too, and alife_create returns nil there.
@@ -582,6 +630,7 @@ function on_game_start()
     install_baba_yaga()
     install_mirage()
     install_stash_tasks()
+    install_intercept_artifact()
     install_peer_spawn_guard()
     install_living_fire()
     install_living_fire_quake()
