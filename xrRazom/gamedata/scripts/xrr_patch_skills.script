@@ -6,9 +6,57 @@
   scales melee by the local strength stat, so under xrr_patch_common's before-hit
   identity swap a peer's melee would feed the HOST's skills. The host declines a
   peer's hit and applies the melee factor that peer measured on its own skills.
+
+  scavanger_effect's corpse dupes cannot spawn on a peer: the peer keeps the XP
+  and sends its skill, and the host rolls with it instead of its own.
 ]]
 
-local SCALE_KEY = "haru_skills"
+local SCALE_KEY      = "haru_skills"
+local SCAVENGE_VERB  = "skills:scavenge"
+
+-- Runs the mod's roll with the scavenging stat swapped for `skill`.
+local function scavenge_with(orig, npc, skill)
+    local stats = haru_skills.skills_stats.scavenging
+    if not stats then return end
+    local own = stats.scavenging_skill
+    stats.scavenging_skill = skill
+    local ok, err = pcall(orig, npc)
+    stats.scavenging_skill = own
+    if not ok then printe("![xrRazom][skills] scavanger_effect failed: %s", tostring(err)) end
+end
+
+local function install_scavenge()
+    local orig = haru_skills.scavanger_effect
+    local cri  = death_manager.create_release_item
+    if type(orig) ~= "function" or type(cri) ~= "function" then return end
+
+    -- Skill 0 takes neither branch of the roll; only the XP grant runs.
+    haru_skills.scavanger_effect = function(npc)
+        if not (XrrSessionActive and not XrrHosting) then return orig(npc) end
+        local stats = haru_skills.skills_stats.scavenging
+        local skill = stats and stats.scavenging_skill or 0
+        scavenge_with(orig, npc, 0)
+        if skill > 0 then
+            xrr_use_intent.request{ verb = SCAVENGE_VERB, obj_id = npc:id(), state = 0,
+                                    args = tostring(skill) }
+        end
+    end
+
+    -- Outermost wrap, so the other create_release_item wrappers still run.
+    death_manager.create_release_item = function(npc)
+        cri(npc)
+        if xrr_looting_for_peer then RemoveTimeEvent("haruka_scavenger", "haruka_scavanger") end
+    end
+
+    xrr_use_intent.register(SCAVENGE_VERB, function(obj_id, _, args, sender_netid)
+        local npc, skill = level.object_by_id(obj_id), tonumber(args)
+        if not (npc and skill) or npc:alive() then return end
+        skill = clamp(skill, 0, 100)
+        printf("[xrRazom][skills] scavenge for %s: skill=%s on corpse %s",
+            tostring(sender_netid), skill, obj_id)
+        scavenge_with(orig, npc, skill)
+    end)
+end
 
 function on_game_start()
     local orig = haru_skills and haru_skills.creature_on_before_hit
@@ -36,5 +84,6 @@ function on_game_start()
     RegisterScriptCallback("npc_on_before_hit", wrapped)
     UnregisterScriptCallback("monster_on_before_hit", orig)
     RegisterScriptCallback("monster_on_before_hit", wrapped)
-    log("[xrRazom][skills] haru_skills: peer hits declined, their melee factor relayed")
+    install_scavenge()
+    log("[xrRazom][skills] haru_skills: peer hits declined, their melee factor relayed; scavenging rolled on the host")
 end
