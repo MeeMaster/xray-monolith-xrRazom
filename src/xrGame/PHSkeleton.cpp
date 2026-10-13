@@ -349,6 +349,9 @@ bool CPHSkeleton::xrr_split_at(u16 bone)
 		CPhysicsShell* part = m_unsplited_shels[i].first;
 		for (u16 e = 0; e < part->get_ElementsNumber(); ++e)
 			part->get_ElementByStoreOrder(e)->ReleaseFixed();
+		// The part's new splitter is breakable until its copy spawns; a break of its own
+		// would park an extra shell that the next copy claims instead of its own part.
+		part->BlockBreaking();
 		found = found || m_unsplited_shels[i].second == bone;
 	}
 	return found;
