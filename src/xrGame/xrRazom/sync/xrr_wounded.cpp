@@ -164,7 +164,10 @@ void enter_wounded(CActor* actor, u8 cause)
 {
     if (s_wounded || !actor) return;
     s_wounded = true;
+    // Set before the eject: detach_Vehicle skips its fit test for a downed player.
     actor->m_xrr_wounded = true;
+    // Ahead of the weapon block, which then holsters the weapon the exit restores.
+    actor->use_HolderEx(nullptr, true);
     actor->cam_Set(eacLookAt);
     // The lethal clamp arms this itself, a slide past the threshold does not, and
     // going down at FLOOR_HP leaves no budget for the next burst.

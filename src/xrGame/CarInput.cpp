@@ -22,18 +22,7 @@ void CCar::OnMouseMove(int dx, int dy)
 {
 	if (Remote()) return;
 
-	CCameraBase* C = active_camera;
-	float scale = (C->f_fov / g_fov) * psMouseSens * psMouseSensScale / 50.f;
-	if (dx)
-	{
-		float d = float(dx) * scale;
-		C->Move((d < 0) ? kLEFT : kRIGHT, _abs(d));
-	}
-	if (dy)
-	{
-		float d = ((psMouseInvert.test(1)) ? -1 : 1) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
-		C->Move((d > 0) ? kUP : kDOWN, _abs(d));
-	}
+	cam_MouseMove(dx, dy);
 	if (m_car_weapon && m_car_weapon->IsActive())
 	{
 		Fvector pos = active_camera->Position();
@@ -51,6 +40,24 @@ void CCar::OnMouseMove(int dx, int dy)
         m_visual_camera.OnMouseMove(dx, dy);
     }
 #endif
+}
+
+void CCar::cam_MouseMove(int dx, int dy)
+{
+	if (Remote()) return;
+
+	CCameraBase* C = active_camera;
+	float scale = (C->f_fov / g_fov) * psMouseSens * psMouseSensScale / 50.f;
+	if (dx)
+	{
+		float d = float(dx) * scale;
+		C->Move((d < 0) ? kLEFT : kRIGHT, _abs(d));
+	}
+	if (dy)
+	{
+		float d = ((psMouseInvert.test(1)) ? -1 : 1) * float(dy) * scale * psMouseSensVerticalK * 3.f / 4.f;
+		C->Move((d > 0) ? kUP : kDOWN, _abs(d));
+	}
 }
 
 bool CCar::bfAssignMovement(CScriptEntityAction* tpEntityAction)

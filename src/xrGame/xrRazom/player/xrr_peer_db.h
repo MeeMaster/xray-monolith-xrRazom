@@ -53,12 +53,19 @@ public:
     Map::const_iterator end()   const { return m_db.end(); }
     bool                empty() const { return m_db.empty(); }
 
-    void save(pcstr save_name) const;
+    // host_seat > 0: the host sits in host_car's passenger seat k, for a load to resume.
+    void save(pcstr save_name, u16 host_car, u8 host_seat) const;
     void load(pcstr save_name);
     bool has_any_character() const;
+
+    // The host seat the last load() found; seat 0 = none.
+    u16  loaded_host_car()  const { return m_loaded_host_car; }
+    u8   loaded_host_seat() const { return m_loaded_host_seat; }
 
     static xr_string to_lower(pcstr s);
 
 private:
     Map m_db;
+    u16 m_loaded_host_car{ u16(-1) };
+    u8  m_loaded_host_seat{ 0 };
 };

@@ -324,7 +324,7 @@ void CActor::steer_Vehicle(float angle)
 	//Alundaio: Re-enable Car
 #ifdef	ENABLE_CAR
 	CCar* car = smart_cast<CCar*>(m_holder);
-	if (!car)
+	if (!car || car->SeatOf(this) > 0)
 		return;
 
 	u16 anim_type = car->DriverAnimationType();

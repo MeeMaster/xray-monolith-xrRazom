@@ -86,7 +86,9 @@ void CActor::IR_OnKeyboardPress(int cmd)
 
 	if (m_holder && kUSE != cmd)
 	{
-		m_holder->OnKeyboardPress(cmd);
+		// A passenger only switches its view; the car's other keys drive it.
+		if (!is_vehicle_passenger() || cmd == kCAM_1 || cmd == kCAM_2 || cmd == kCAM_3)
+			m_holder->OnKeyboardPress(cmd);
 		if (m_holder->allowWeapon() && inventory().Action((u16)cmd, CMD_START)) return;
 		return;
 	}
@@ -296,7 +298,7 @@ void CActor::IR_OnMouseWheel(int direction)
     if (m_holder)
     {
         CCar* car = smart_cast<CCar*>(m_holder);
-        if (car && car->IsScopeEnable())
+        if (car && car->IsScopeEnable() && car->SeatOf(this) == 0)
         {
             car->ScopeOnMouseWheel(direction);
             return;
@@ -340,7 +342,8 @@ void CActor::IR_OnKeyboardRelease(int cmd)
 
 		if (m_holder)
 		{
-			m_holder->OnKeyboardRelease(cmd);
+			if (!is_vehicle_passenger())
+				m_holder->OnKeyboardRelease(cmd);
 
 			if (m_holder->allowWeapon() && inventory().Action((u16)cmd, CMD_STOP)) return;
 			return;
@@ -468,7 +471,10 @@ void CActor::IR_OnMouseMove(int dx, int dy)
 
 	if (m_holder)
 	{
-		m_holder->OnMouseMove(dx, dy);
+		if (is_vehicle_passenger())
+			m_holder->cast_car()->cam_MouseMove(dx, dy);
+		else
+			m_holder->OnMouseMove(dx, dy);
 		return;
 	}
 

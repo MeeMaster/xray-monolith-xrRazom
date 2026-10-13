@@ -453,24 +453,32 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     };
 
     // All before the first LOAD_LEVEL: behind one, a move lands in the world that peer
-    // has already saved.
-    int car_slot = 0;
+    // has already saved. One slot per car however many sit in it; each occupant lands at it.
+    xr_vector<std::pair<u16, Fvector>> carried;
+    auto carry = [&](u64 netid, Fvector& at) {
+        const u16 car_id = xrr_vehicle_held_by(this, netid);
+        if (car_id == u16(-1)) return false;
+        for (const auto& c : carried)
+        {
+            if (c.first != car_id) continue;
+            at = c.second;
+            return true;
+        }
+        at = car_landing(int(carried.size()));
+        xrr_alife_teleport_host(car_id, target_gvid, target_lvid, at);
+        carried.emplace_back(car_id, at);
+        return true;
+    };
+    Fvector car_pos;
     // The host lands at the exit and is reseated in its car wherever that is.
-    if (xrr_vehicle_carry(this, get_my_snetid(), target_gvid, target_lvid, car_landing(car_slot)))
-    {
+    if (carry(get_my_snetid(), car_pos))
         xrr_alife_teleport_keep_holder();
-        ++car_slot;
-    }
     xr_vector<Fvector> landings;
     landings.reserve(peer_n);
     for (const auto& peer : m_players.peers())
     {
-        const Fvector car_pos = car_landing(car_slot);
-        if (xrr_vehicle_carry(this, peer.netid, target_gvid, target_lvid, car_pos))
-        {
+        if (carry(peer.netid, car_pos))
             landings.push_back(car_pos);
-            ++car_slot;
-        }
         else
             landings.push_back(landing((int(landings.size()) - (peer_n - 1) * 0.5f) * kLateral));
     }
@@ -723,6 +731,10 @@ void xrr_level_on_alife_load(XrrNetManager* mgr, pcstr game_name, bool loaded_fr
         mgr->peer_db().clear();
         if (loaded_from_save && game_name && game_name[0])
             mgr->peer_db().load(game_name);
+        // A peer resumes the seat its own transition save noted; it has no sidecar.
+        // A menu load runs before hosting starts.
+        if (mgr->is_host() || mgr->will_host())
+            xrr_vehicle_resume_saved_seat(mgr->peer_db().loaded_host_car(), mgr->peer_db().loaded_host_seat());
     }
 
     for (const auto& peer : mgr->get_player_manager()->peers())

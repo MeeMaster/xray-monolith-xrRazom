@@ -228,6 +228,21 @@ _G.xrr_avatar_on_footstep = xrr_avatar_on_footstep
 _G.xrr_avatar_on_jump     = xrr_avatar_on_jump
 _G.xrr_avatar_on_land     = xrr_avatar_on_land
 
+-- seat: 0 the driver's, k passenger seat k.
+AddScriptCallback("avatar_on_attach_vehicle")
+AddScriptCallback("avatar_on_detach_vehicle")
+
+function xrr_avatar_on_attach_vehicle(avatar, car, seat)
+    SendScriptCallback("avatar_on_attach_vehicle", avatar, car, seat)
+end
+
+function xrr_avatar_on_detach_vehicle(avatar, car, seat)
+    SendScriptCallback("avatar_on_detach_vehicle", avatar, car, seat)
+end
+
+_G.xrr_avatar_on_attach_vehicle = xrr_avatar_on_attach_vehicle
+_G.xrr_avatar_on_detach_vehicle = xrr_avatar_on_detach_vehicle
+
 -- Peer gear restore: the torch was lit when the host saved. Through the torch key's
 -- own toggle, so item_device's binder keeps it on.
 function xrr_restore_head_torch()

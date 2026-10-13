@@ -1171,7 +1171,8 @@ void CActor::UpdateCL()
 			}
 		}
 	}
-	if (m_holder)
+	// A passenger is glued and its camera run by the car's own visual update.
+	if (m_holder && !is_vehicle_passenger())
 		m_holder->UpdateEx(currentFOV());
 
 	m_snd_noise -= 0.3f * Device.fTimeDelta;
@@ -1496,80 +1497,110 @@ void CActor::RPC_UpdateReputation()
 #include "../xrphysics/actorcameracollision.h"
 
 #ifdef HOLDERCUSTOM_NEW
-bool CActor::use_HolderEx(CHolderCustom *object, bool bForce)
+bool CActor::use_HolderEx(CHolderCustom *object, bool bForce, int seat)
 {
 	if (object)
 	{
-		return attach_Vehicle(object, bForce);
+		return attach_Vehicle(object, bForce, seat);
 	}
 	detach_Vehicle(bForce);
 	return true;
 }
 
-bool CActor::attach_Vehicle(CHolderCustom *object, bool bForce)
+bool CActor::attach_Vehicle(CHolderCustom *object, bool bForce, int seat)
 {
+	if (m_xrr_wounded) return false; // xrRazom: a downed player crawls, scripted attach included
+	CCar *car = smart_cast<CCar *>(object);
+	if (seat < 0 && car && object->Engaged())
+		seat = car->FreePassengerSeat(Position());
+	if (seat > 0)
+	{
+		if (!car || m_holder)
+			return false;
+		Fvector center;
+		Center(center);
+		if (!bForce && (car->EnterLocked() ||
+			!car->UsePassengerDoor(Device.vCameraPosition, Device.vCameraDirection, center)))
+			return false;
+		if (!car->attach_Passenger(this, seat))
+			return false;
+		on_vehicle_attached(object, seat);
+		return true;
+	}
+
 	if (object && !object->EnterLocked() || bForce)
 	{
 		Fvector center;
 		Center(center);
 		if ((bForce || object->Use(Device.vCameraPosition, Device.vCameraDirection, center)) && object->attach_Actor(this))
 		{
-			inventory().SetPrevActiveSlot(inventory().GetActiveSlot());
-			inventory().SetActiveSlot(NO_ACTIVE_SLOT);
-			SetWeaponHideState(INV_STATE_BLOCK_ALL, true);
-
-			character_physics_support()->movement()->DestroyCharacter();
-
-			m_holder = object;
-			m_holderID = smart_cast<CObject *>(object)->ID();
-
-			if (pCamBobbing)
-			{
-				Cameras().RemoveCamEffector(eCEBobbing);
-				pCamBobbing = NULL;
-			}
-
-			if (actor_camera_shell)
-				destroy_physics_shell(actor_camera_shell);
-
-			IKinematics *K = smart_cast<IKinematics *>(Visual());
-			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
-			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
-			K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
-
-			CCar *car = smart_cast<CCar *>(object);
-#ifdef CAR_NEW
-			if (car && car->IsRemoteControl() == false)
-#else
-			if (car)
-#endif
-			{
-				u16 anim_type = car->DriverAnimationType();
-				SVehicleAnimCollection &anims = m_vehicle_anims->m_vehicles_type_collections[anim_type];
-				IKinematicsAnimated *V = smart_cast<IKinematicsAnimated *>(Visual());
-				R_ASSERT(V);
-				V->PlayCycle(anims.idles[0], FALSE);
-				CStepManager::on_animation_start(MotionID(), 0);
-			}
-
-#ifdef STATIONARYMGUN_NEW
-			CWeaponStatMgun *stm = smart_cast<CWeaponStatMgun *>(object);
-			if (stm)
-			{
-				stm->UpdateAnimation();
-			}
-#endif
-
-			CGameObject *GO = smart_cast<CGameObject *>(object);
-			if (GO)
-			{
-				this->callback(GameObject::eAttachVehicle)(GO->lua_game_object());
-			}
-			xrr_on_vehicle_attached(this, object); // xrRazom
+			on_vehicle_attached(object, 0);
 			return true;
 		}
 	}
 	return false;
+}
+
+void CActor::on_vehicle_attached(CHolderCustom *object, int seat)
+{
+	inventory().SetPrevActiveSlot(inventory().GetActiveSlot());
+	inventory().SetActiveSlot(NO_ACTIVE_SLOT);
+	SetWeaponHideState(INV_STATE_BLOCK_ALL, true);
+
+	character_physics_support()->movement()->DestroyCharacter();
+
+	m_holder = object;
+	m_holderID = smart_cast<CObject *>(object)->ID();
+
+	if (pCamBobbing)
+	{
+		Cameras().RemoveCamEffector(eCEBobbing);
+		pCamBobbing = NULL;
+	}
+
+	if (actor_camera_shell)
+		destroy_physics_shell(actor_camera_shell);
+
+	IKinematics *K = smart_cast<IKinematics *>(Visual());
+	K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
+	K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
+	K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
+
+	CCar *car = smart_cast<CCar *>(object);
+#ifdef CAR_NEW
+	if (car && car->IsRemoteControl() == false)
+#else
+	if (car)
+#endif
+	{
+		u16 anim_type = car->DriverAnimationType();
+		SVehicleAnimCollection &anims = m_vehicle_anims->m_vehicles_type_collections[anim_type];
+		IKinematicsAnimated *V = smart_cast<IKinematicsAnimated *>(Visual());
+		R_ASSERT(V);
+		V->PlayCycle(anims.idles[0], FALSE);
+		CStepManager::on_animation_start(MotionID(), 0);
+	}
+
+#ifdef STATIONARYMGUN_NEW
+	CWeaponStatMgun *stm = smart_cast<CWeaponStatMgun *>(object);
+	if (stm)
+	{
+		stm->UpdateAnimation();
+	}
+#endif
+
+	CGameObject *GO = smart_cast<CGameObject *>(object);
+	if (GO)
+	{
+		this->callback(GameObject::eAttachVehicle)(GO->lua_game_object());
+	}
+	xrr_on_vehicle_attached(this, object, seat); // xrRazom
+}
+
+bool CActor::is_vehicle_passenger()
+{
+	CCar *car = m_holder ? m_holder->cast_car() : NULL;
+	return car && car->SeatOf(this) > 0;
 }
 
 void CActor::detach_Vehicle(bool bForce)
@@ -1582,7 +1613,9 @@ void CActor::detach_Vehicle(bool bForce)
 	{
 		CGameObject *GO = smart_cast<CGameObject *>(m_holder);
 		CPhysicsShellHolder *pholder = smart_cast<CPhysicsShellHolder *>(GO);
-		if (pholder)
+		// xrRazom: the fit test runs where the actor got in; a downed player's or an
+		// avatar's exit must complete even when that spot is taken.
+		if (pholder && !m_xrr_wounded && !xrr_is_player_dummy(ID()))
 		{
 			pholder->PPhysicsShell()->SplitterHolderDeactivate();
 			if (!character_physics_support()->movement()->ActivateBoxDynamic(0))
@@ -1600,11 +1633,12 @@ void CActor::detach_Vehicle(bool bForce)
 		character_physics_support()->movement()->CreateCharacter();
 
 		CCar *car = smart_cast<CCar *>(m_holder);
+		const int seat = car ? car->SeatOf(this) : 0;
 #ifdef CAR_NEW
 		if (car && car->IsRemoteControl() == false)
 		{
-			character_physics_support()->movement()->SetPosition(m_holder->ExitPosition());
-			character_physics_support()->movement()->SetVelocity(m_holder->ExitVelocity());
+			character_physics_support()->movement()->SetPosition(car->SeatExitPosition(seat));
+			character_physics_support()->movement()->SetVelocity(car->SeatExitVelocity(seat));
 			cam_Active()->Direction().set(Fvector().setHP(GO->Direction().getH(), 0.0F));
 		}
 #endif
@@ -1618,7 +1652,10 @@ void CActor::detach_Vehicle(bool bForce)
 		}
 #endif
 
-		m_holder->detach_Actor();
+		if (car && seat != 0)
+			car->detach_Passenger(this);
+		else
+			m_holder->detach_Actor();
 		m_holder = NULL;
 		m_holderID = u16(-1);
 
@@ -1632,11 +1669,11 @@ void CActor::detach_Vehicle(bool bForce)
 		{
 			this->callback(GameObject::eDetachVehicle)(GO->lua_game_object());
 		}
-		xrr_on_vehicle_detached(this, holder); // xrRazom
+		if (seat >= 0) xrr_on_vehicle_detached(this, holder, seat); // xrRazom: an unknown seat must not vacate the driver's
 	}
 }
 #else
-bool CActor::use_HolderEx(CHolderCustom* object, bool bForce)
+bool CActor::use_HolderEx(CHolderCustom* object, bool bForce, int)
 {
 	if (m_holder)
 	{
@@ -1747,7 +1784,15 @@ void CActor::on_requested_spawn(CObject *object)
 	if (!oHolder) return;
 
 #ifdef HOLDERCUSTOM_NEW
-	use_HolderEx(oHolder, true);
+	// xrRazom: a saved passenger seat (only ever in a session) may be taken or missing, and a player
+	// downed before the car spawned is refused any seat; net_Spawn destroyed the character for the
+	// seat, so a failed attach must give it back.
+	const int seat = xrr_saved_vehicle_seat(this, object->ID());
+	if (!use_HolderEx(oHolder, true, seat) && (seat > 0 || m_xrr_wounded) && !use_HolderEx(oHolder, true, -1))
+	{
+		character_physics_support()->movement()->CreateCharacter();
+		character_physics_support()->movement()->SetPosition(oHolder->ExitPosition());
+	}
 #else
 	CGameObject* go = smart_cast<CGameObject*>(object);
 	CPhysicsShellHolder* pholder = smart_cast<CPhysicsShellHolder*>(go);

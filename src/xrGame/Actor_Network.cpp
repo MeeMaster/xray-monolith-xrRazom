@@ -42,6 +42,7 @@
 #include "GameTaskManager.h"
 #include "game_base_kill_type.h"
 #include "holder_custom.h"
+#include "Car.h"
 #include "actor_memory.h"
 #include "actor_statistic_mgr.h"
 #include "characterphysicssupport.h"
@@ -807,7 +808,11 @@ void CActor::net_Relcase(CObject* O)
 		use_HolderEx(nullptr, true);
 	if (HC && HC == m_holder)
 	{
-		m_holder->detach_Actor();
+		CCar* car = HC->cast_car();
+		if (car && car->SeatOf(this) != 0)
+			car->detach_Passenger(this);
+		else
+			m_holder->detach_Actor();
 		m_holder = NULL;
 	}
 	inherited::net_Relcase(O);

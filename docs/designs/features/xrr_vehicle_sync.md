@@ -332,24 +332,38 @@ animation (§2). The deltas:
 - **`remote_control` cars**: the avatar stays where it stood (no glue), so its feed
   stays suppressed (character destroyed) but its last position stands.
 - Driver's own machine: fully vanilla, including first-person car camera.
+- **Script hooks**: an avatar's seat edges raise `avatar_on_attach_vehicle(avatar, car,
+  seat)` / `avatar_on_detach_vehicle(avatar, car, seat)` on every machine — the
+  `actor_on_*_vehicle` counterparts, which fire for the local actor only (a joiner's
+  reconcile seating counts as an attach). `xrr_patch_oleh_misc_sounds` plays that mod's
+  door clips on them, 3D at the avatar.
 
 ### 3.4 Live state
 
 One channel, **`VEHICLE_STATE`** (authority → host → relay): car id, the sender's
 clock stamp (the host maps a driver's stamps onto its own clock per car and patches
-the relayed copy in place), a flags byte, f32 position and a q16 quaternion — 27 B.
+the relayed copy in place), a flags byte, f32 position, a q16 quaternion, the rpm as
+a u8 share of `m_max_rpm` and the gear u8 — 29 B.
 Flags: engine on, headlights, steer left/right, settled (a keep-alive or final pose,
-never an interval sample), edge. ~30 Hz while moving, a settled keep-alive every
-500 ms while occupied and still, silent when parked. An engine or lights change goes
-out reliably as an edge, so the separate `VEHICLE_EVENT` of rev 3 is cut. Observers
-drive `SCarSound` directly from the engine flag (`b_engine_on` stays off on a copy, so
-fuel, stalls and drone forces stay inert), switch headlights, and call
-`steer_Vehicle` on the seated avatar on a steer change. No velocities on the wire:
-playback derives speed from the ring, as props do. A drone rides the same stream as
-a pose only.
+never an interval sample), edge. ~30 Hz while moving or while the gear or rpm (by 6/255)
+changes, a settled keep-alive every 500 ms while occupied and still, silent when parked.
+An engine or lights change goes out reliably as an edge, so the separate
+`VEHICLE_EVENT` of rev 3 is cut. Observers drive `SCarSound` directly from the engine
+flag (`b_engine_on` stays off on a copy, so fuel, stalls and drone forces stay inert),
+switch headlights, and call `steer_Vehicle` on the seated avatar on a steer change.
+No velocities on the wire: playback derives speed from the ring, as props do. A drone
+rides the same stream as a pose only.
+
+Engine pitch: `SCarSound::UpdateDrive` reads `m_current_rpm`, so a copy writes the
+streamed rpm into it every frame, and `CCar::PhDataUpdate` skips `UpdatePower` and the
+stall check while `xrr_vehicle_is_kinematic` — the frozen wheels would floor the rpm
+at `m_min_rpm` and auto-shift the gearbox down. A changed gear plays
+`TransmissionSwitch` (not `Transmission`, which flares the rpm); the first state a copy
+hears (join snapshot, new driver) clicks nothing. On a release the car takes the
+stream's gear silently and, when its engine runs on, the stream's rpm.
 
 Doors are not replicated: the forced attach bypasses `Use`, and they are cosmetic.
-Exhaust particles and engine pitch do not follow on copies.
+Exhaust particles do not follow on copies.
 
 Out of scope: `SVisualCamera` turret bones, scope/zoom and `viewport_near` — all
 driver-local view state (§1.1). Fuel: the engine does not save it (§1.1), so a peer
@@ -496,11 +510,12 @@ New rows in a `// Vehicles` section of `net/xrr_msg_table.h` (pattern: the
 | Message | Reliability | Direction | Payload sketch |
 | --- | --- | --- | --- |
 | `VEHICLE_SEAT` | reliable | peer→host claim/exit; host→all edge or unicast deny | car id u16, occupant netid u64 (0 = vacant, `u64(-1)` = refused). One shape both ways; the host drops a claim naming anyone but the sender. |
-| `VEHICLE_STATE` | unreliable; reliable when flagged edge | driver→host, host relays raw; host→all for its own and unoccupied cars | car id u16, stamp u32, flags u8, pos f32×3, quat q16×4 |
+| `VEHICLE_STATE` | unreliable; reliable when flagged edge | driver→host, host relays raw; host→all for its own and unoccupied cars | car id u16, stamp u32, flags u8, pos f32×3, quat q16×4, rpm u8 (share of `m_max_rpm`), gear u8 |
 | `VEHICLE_DAMAGE` | reliable | host→all on a damage level edge; host→joiner per car | car id u16, health f32, wheel count u8 + health f32 each (`m_wheels_map` order), door count u8 + health f32 each (`m_doors` order) |
 
 `PLAYER_STATE` gains `XRR_MSTATE_SEATED` (bit 30 of `mstate`, beside
-`XRR_MSTATE_WOUNDED`) — a payload meaning change, so it bumps `XRR_PROTOCOL_VERSION`.
+`XRR_MSTATE_WOUNDED`) — a payload meaning change, so it bumps `XRR_PROTOCOL_VERSION`;
+so did `VEHICLE_STATE`'s trailing rpm and gear bytes.
 
 Reused, payload unchanged: `PEER_DESTROYABLE_HIT` (car hits), `EXPLOSIVE_EXPLODE`
 (car death; handler widened), `MOUNTED_GUN_STATE` (gaining the driver → host → relay

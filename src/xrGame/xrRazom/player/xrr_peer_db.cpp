@@ -235,6 +235,8 @@ void XrrPeerDb::on_item_mutate(pcstr nickname, u32 peer_item_id,
 void XrrPeerDb::clear()
 {
     m_db.clear();
+    m_loaded_host_car  = u16(-1);
+    m_loaded_host_seat = 0;
 }
 
 // Sidecar format
@@ -246,6 +248,9 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 static const u32 XRR_PEERS_VERSION        = 18;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
+// A trailer after the records, not a version bump: every loader stops after `count` records,
+// while an older one rejects a newer version's whole file.
+static const u32 XRR_PEERS_HOST_SEAT_TAG = 0x54414553;  // "SEAT"
 
 bool XrrPeerDb::has_any_character() const
 {
@@ -254,7 +259,7 @@ bool XrrPeerDb::has_any_character() const
     return false;
 }
 
-void XrrPeerDb::save(pcstr save_name) const
+void XrrPeerDb::save(pcstr save_name, u16 host_car, u8 host_seat) const
 {
     if (!save_name || !save_name[0]) return;
 
@@ -264,7 +269,7 @@ void XrrPeerDb::save(pcstr save_name) const
     string_path full_path;
     FS.update_path(full_path, "$game_saves$", sidecar);
 
-    if (!has_any_character())
+    if (!has_any_character() && host_seat == 0)
     {
         // A stale sidecar would resurrect a previous session's peers.
         if (FS.exist(full_path))
@@ -401,6 +406,13 @@ void XrrPeerDb::save(pcstr save_name) const
         w->w_u8(pd.lights);  // v17
     }
 
+    if (host_seat > 0)
+    {
+        w->w_u32(XRR_PEERS_HOST_SEAT_TAG);
+        w->w_u16(host_car);
+        w->w_u8(host_seat);
+    }
+
     FS.w_close(w);
     Msg("[xrRazom][PeerDb] Saved %u peers to '%s'", count, full_path);
 }
@@ -436,6 +448,8 @@ static void trim_migrated_mdata(XrrPstorByteMap& map, pcstr nickname)
 
 void XrrPeerDb::load(pcstr save_name)
 {
+    m_loaded_host_car  = u16(-1);
+    m_loaded_host_seat = 0;
     if (!save_name || !save_name[0]) return;
 
     string_path sidecar;
@@ -711,6 +725,14 @@ void XrrPeerDb::load(pcstr save_name)
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);
+    }
+
+    if (r->elapsed() >= 7 && r->r_u32() == XRR_PEERS_HOST_SEAT_TAG)
+    {
+        m_loaded_host_car  = r->r_u16();
+        m_loaded_host_seat = r->r_u8();
+        Msg("[xrRazom][PeerDb] host saved in car %u, passenger seat %u", u32(m_loaded_host_car),
+            u32(m_loaded_host_seat));
     }
 
     FS.r_close(r);

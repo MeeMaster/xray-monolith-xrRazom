@@ -281,19 +281,23 @@ public:
 #ifdef HOLDERCUSTOM_NEW
 	void detach_Vehicle(bool bForce);
 	void steer_Vehicle(float angle);
-	bool attach_Vehicle(CHolderCustom *object, bool bForce);
+	// seat: 0 the driver's, k a car's passenger seat k, -1 the driver's unless taken, then the
+	// nearest free passenger seat.
+	bool attach_Vehicle(CHolderCustom *object, bool bForce, int seat = -1);
 #else
 	void detach_Vehicle();
 	void steer_Vehicle(float angle);
 	void attach_Vehicle(CHolderCustom* vehicle);
 #endif
-	bool use_HolderEx(CHolderCustom* object, bool bForce);
+	bool use_HolderEx(CHolderCustom* object, bool bForce, int seat = -1);
 
 	virtual bool can_attach(const CInventoryItem* inventory_item) const;
 protected:
 	CHolderCustom* m_holder;
 	u16 m_holderID;
 	bool use_Holder(CHolderCustom* holder);
+	void on_vehicle_attached(CHolderCustom* object, int seat);
+	bool is_vehicle_passenger();
 	void ActorUse();
 
 protected:

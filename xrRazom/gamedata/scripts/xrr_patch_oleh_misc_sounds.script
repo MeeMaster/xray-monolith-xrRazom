@@ -2,7 +2,8 @@
   xrRazom — STALKER Anomaly Co-op
 
   Oleh's Miscellaneous Sound Improvements plays its disassembly sounds 2D on
-  db.actor, so the host heard every disassembly it runs for a peer.
+  db.actor, so the host heard every disassembly it runs for a peer. Its car door
+  clips play only for the local actor: this plays them at the other players too.
 ]]
 
 local function muted_for_peer(fn)
@@ -12,7 +13,33 @@ local function muted_for_peer(fn)
     end
 end
 
+local door_ini
+local door_snd = {}  -- [avatar id] = its last clip, held so collection cannot cut it short
+
+local function play_door(avatar, car, key)
+    local path = car and door_ini:r_string_ex(car:section(), key)
+    if not path then return end
+    local snd = sound_object(path)
+    snd:play_at_pos(avatar, avatar:position(), 0, sound_object.s3d)
+    door_snd[avatar:id()] = snd
+end
+
+local function avatar_on_attach_vehicle(avatar, car)
+    play_door(avatar, car, "snd_enter")
+end
+
+local function avatar_on_detach_vehicle(avatar, car)
+    play_door(avatar, car, "snd_exit")
+end
+
 function on_game_start()
+    -- Its ini table is file-local.
+    if vehicle_attach_sounds and vehicle_attach_sounds.actor_on_attach_vehicle then
+        door_ini = ini_file_ex("plugins\\vehicle_attach_sounds.ltx")
+        RegisterScriptCallback("avatar_on_attach_vehicle", avatar_on_attach_vehicle)
+        RegisterScriptCallback("avatar_on_detach_vehicle", avatar_on_detach_vehicle)
+    end
+
     if not (item_parts.play_disassembly_snd and xrr_host_disassembling_for_peer) then return end
     item_parts.play_disassembly_snd = muted_for_peer(item_parts.play_disassembly_snd)
     -- Its disassembly_item plays non-device parts through this one.

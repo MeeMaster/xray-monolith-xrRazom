@@ -11,6 +11,7 @@
 #include "Actor.h"
 #include "GameObject.h"
 #include "holder_custom.h"
+#include "Car.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "level_graph.h"
@@ -172,10 +173,11 @@ static void host_on_request(CSE_ALifeDynamicObject* se, u16 gvid, u32 lvid, cons
             se->s_name.c_str(), u32(id), u32(gvid), lvid);
         return;
     }
-    // Offlined under a seated player, the car would drop its driver.
+    // Offlined under a seated player, the car would drop its driver and passengers.
     CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(id));
     CHolderCustom* holder = go ? go->cast_holder_custom() : nullptr;
-    if (holder && holder->Engaged())
+    CCar* car = holder ? holder->cast_car() : nullptr;
+    if (car ? car->HasOccupant() : holder && holder->Engaged())
     {
         Msg("![xrRazom][teleport] request for %s(%u) refused: someone sits in it",
             se->s_name.c_str(), u32(id));

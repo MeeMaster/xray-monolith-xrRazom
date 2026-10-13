@@ -15,6 +15,7 @@
 #include "../net/xrr_world_entry.h"
 #include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_vehicle_sync.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "../../xrEngine/vis_common.h"
@@ -456,7 +457,11 @@ void xrr_on_alife_save(const char* save_name)
     for (auto& kv : mgr->peer_db())
         if (kv.second.connected)
             kv.second.last_seen = now;
-    mgr->peer_db().save(save_name);
+    // Noted on a peer too: its transition reloads its own save, which has no sidecar.
+    u16 car_id;
+    u8  seat;
+    xrr_vehicle_note_saved_seat(car_id, seat);
+    mgr->peer_db().save(save_name, car_id, mgr->is_host() ? seat : u8(0));
 }
 
 // Every reservation the replaced generator held is re-taken here: a fresh mint

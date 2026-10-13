@@ -440,6 +440,16 @@ private:
 	xr_vector<SDoor*> m_doors_update;
 	xr_vector<Fvector> m_gear_ratious;
 	xr_vector<Fmatrix> m_sits_transforms; // m_sits_transforms[0] - driver_place
+
+	struct SSeat
+	{
+		u16 bone_id;
+		Fmatrix xform; // car space: the driver bone's rotation, this seat bone's origin
+		Fvector cam_offset; // car space: this seat's origin minus the driver bone's
+		CActor* occupant;
+	};
+
+	xr_vector<SSeat> m_seats; // passenger seat k is m_seats[k - 1]
 	float m_current_gear_ratio;
 
 	/////////////////////////////////////////////////////////////
@@ -537,6 +547,12 @@ private:
 	void DriveForward();
 	void DriveBack();
 	void ParseDefinitions();
+	void ParseSeats();
+	void UpdatePassengers();
+	void EjectPassengers(bool bForce);
+	Fvector SeatBonePosition(int seat);
+	bool BeforeUse(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos);
+	bool UseDoors(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos, bool outside);
 	void CreateSkeleton(CSE_Abstract* po); //creates m_pPhysicsShell
 	void Init();
 
@@ -597,8 +613,24 @@ public:
 	virtual Fvector ExitVelocity();
 	void GetVelocity(Fvector& vel) { m_pPhysicsShell->get_LinearVel(vel); }
 	void cam_Update(float dt, float fov);
+	void cam_UpdateSeat(float dt, float fov, CActor* viewer, int seat);
+	void cam_MouseMove(int dx, int dy);
 	void detach_Actor();
 	bool attach_Actor(CGameObject* actor);
+	// -1: not in this car, 0: the driver seat, k: passenger seat k.
+	int SeatOf(const CActor* actor);
+	// NULL for a free seat and for one this car lacks.
+	CActor* SeatOccupant(int seat);
+	int PassengerSeatCount() const { return int(m_seats.size()); }
+	bool HasOccupant();
+	// The free passenger seat nearest pos, or -1.
+	int FreePassengerSeat(const Fvector& pos);
+	bool attach_Passenger(CActor* actor, int seat);
+	void detach_Passenger(CActor* actor);
+	// Seat 0 is ExitPosition()/ExitVelocity().
+	Fvector SeatExitPosition(int seat);
+	Fvector SeatExitVelocity(int seat);
+	bool UsePassengerDoor(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos);
 	bool is_Door(u16 id, xr_map<u16, SDoor>::iterator& i);
 	bool is_Door(u16 id);
 	bool DoorOpen(u16 id);
@@ -660,6 +692,19 @@ public:
 	float xrr_steering_speed() const { return m_steering_speed; }
 	void xrr_steer(s8 dir) { if (dir > 0) SteerRight(); else if (dir < 0) SteerLeft(); else SteerIdle(); }
 	const xr_map<u16, SDoor>& xrr_doors() const { return m_doors; }
+	// EngineDriveSpeed never takes the rpm above m_max_rpm.
+	float xrr_rpm_share() const { return m_current_rpm / m_max_rpm; }
+	void xrr_set_rpm_share(float share) { m_current_rpm = share * m_max_rpm; }
+	u8 xrr_gear() const { return u8(m_current_transmission_num); }
+	// Transmission() without its sound and rpm flare. A copy's skipped UpdatePower never
+	// ends a switch begun at its freeze, which would hold the throttle dead.
+	void xrr_set_gear(u8 num)
+	{
+		if (num >= m_gear_ratious.size()) return;
+		m_current_transmission_num = num;
+		m_current_gear_ratio = m_gear_ratious[num][0];
+		b_transmission_switching = false;
+	}
 	// False: a part count differs from this car's, and those parts were left as they are.
 	bool xrr_damage_apply(float health, const xr_vector<float>& wheels, const xr_vector<float>& doors);
 	bool WpnCanHit();
