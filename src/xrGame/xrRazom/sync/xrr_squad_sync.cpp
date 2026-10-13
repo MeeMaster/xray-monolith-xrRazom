@@ -644,6 +644,29 @@ namespace
         lua_pop(L, 1);   // options table
     }
 
+    // A PDA mod that replaces show()'s PDA rule (Milspec) defines this Lua global. The rule
+    // is per faction, so one call per faction per pass covers every squad.
+    constexpr const char* PDA_RULE_FN = "xrr_squad_pda_shows";
+
+    bool lua_pda_rule_present(lua_State* L)
+    {
+        if (!L) return false;
+        lua_getglobal(L, PDA_RULE_FN);
+        const bool present = lua_isfunction(L, -1);
+        lua_pop(L, 1);
+        return present;
+    }
+
+    bool lua_pda_rule_shows(lua_State* L, pcstr fac)
+    {
+        lua_getglobal(L, PDA_RULE_FN);
+        lua_pushstring(L, fac);
+        if (!xrr_lua_pcall(L, 1, 1, PDA_RULE_FN)) return false;
+        const bool shows = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        return shows;
+    }
+
     struct ActorFactionCandidate { u32 level; Fvector pos; };
 
     // Transliterated from sim_squad_warfare's show(), which has no PDA gate. Relation
@@ -697,6 +720,10 @@ namespace
         if (!actor || !ai().get_game_graph()) return;
 
         const u8 tier = actor_pda_tier();
+        lua_State* L = ai().script_engine().lua();
+        const bool pda_rule = lua_pda_rule_present(L);
+        // fac_id -> 0 not asked yet this pass, 1 hidden, 2 shown.
+        u8 pda_verdict[256] = {};
 
         const u16 actor_gvid = actor->ai_location().game_vertex_id();
         if (!valid_gvid(actor_gvid)) return;
@@ -730,6 +757,12 @@ namespace
                     show = warfare_visible(e, fac, my_comm, actor_pos, my_level,
                                            wf_fog, wf_fog_dist_sq, wf_hide,
                                            af_cand, af_cand_built);
+                }
+                else if (pda_rule && level_id_of(e.gvid) == my_level)
+                {
+                    u8& verdict = pda_verdict[e.fac_id];
+                    if (!verdict) verdict = lua_pda_rule_shows(L, fac) ? 2 : 1;
+                    show = verdict == 2;
                 }
                 else if (tier >= 2 && level_id_of(e.gvid) == my_level)
                 {
