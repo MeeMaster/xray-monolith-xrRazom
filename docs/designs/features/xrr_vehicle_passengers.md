@@ -1,7 +1,7 @@
 # Vehicle passengers — design
 
-Status: **implemented, rev 2 (2026-10-13)** — phases 1 and 2 in the tree, uncommitted and
-untested in-game. As-built deviations are marked *As built*.
+Status: **implemented, rev 2 (2026-10-13)** — phases 1 and 2, tested in-game on host + 1 peer
+except two players claiming one seat at once. As-built deviations are marked *As built*.
 Builds on `xrr_vehicle_sync.md` (single-driver sync, merged as PR 93), whose §7
 rejected passengers as "a real engine feature": this is that engine feature.
 
@@ -107,7 +107,7 @@ misread new saves. The seat number is kept in xrRazom's sidecar (§3.5).
 
 ### 3.1 Wire
 `VEHICLE_SEAT` = `u16 car, u64 occupant, u8 seat` (0 = driver) for claim, exit, echo
-and refusal per seat. An existing payload changes, so `XRR_PROTOCOL_VERSION` 124 → 125.
+and refusal per seat. An existing payload changes, so `XRR_PROTOCOL_VERSION` is bumped.
 
 ### 3.2 "Sits in" vs "drives"
 Become driver-only (`SeatOf == 0`): `local_holds` and `motion_tick`'s own car; the
