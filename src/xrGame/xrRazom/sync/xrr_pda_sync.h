@@ -19,6 +19,11 @@ namespace XrrPdaSync
     // Run before CMapManager sees the spot; no-ops under in_remote_apply().
     void on_lua_spot_added       (u16 id, pcstr spot_type, pcstr hint, bool serializable);
     void on_lua_spot_removed     (u16 id, pcstr spot_type);
+    // Role markers carry no hint on the wire, so their edits are not sent.
+    void on_lua_spot_hint_changed(u16 id, pcstr spot_type, pcstr hint);
+
+    // Peer: applies a host hint edit to whatever spot carries it here.
+    void recv_delta_spot_hint(u32 host_id, pcstr spot_type, pcstr hint);
 
     // A mod's own spot type joins a family's sync, beside the built-in lists. Object:
     // applied at the host's id, so only for objects the peer already holds when the add
@@ -97,6 +102,8 @@ namespace XrrPdaSync
                               float x, float y, float z, u32 lvid, u16 gvid,
                               const xr_vector<XrrNewsPart>& hint_parts);
     void send_stash_remove   (u32 server_id, pcstr spot_type, pcstr item_section = nullptr);
+    void send_spot_hint      (u32 server_id, pcstr spot_type,
+                              const xr_vector<XrrNewsPart>& hint_parts);
     void send_peer_stash_remove(u32 host_id, pcstr spot_type);
     void send_peer_stash_deploy(pcstr section, float x, float y, float z,
                                 u32 lvid, u16 gvid, pcstr hint,

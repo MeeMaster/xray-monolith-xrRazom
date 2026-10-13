@@ -29,16 +29,21 @@ namespace
         "primary_object",  "fast_travel",
     };
 
-    // Hints are decompiled at spot add, the only moment their pieces are known;
-    // later map_change_spot_hint updates are not synced.
-    std::unordered_map<u16, std::unordered_map<std::string, xr_vector<XrrNewsPart>>> s_host_known;
+    // Decompiled while the translation journal still knows the hint's pieces; the raw
+    // text only dedupes repeated map_change_spot_hint calls.
+    struct KnownHint
+    {
+        std::string            raw;
+        xr_vector<XrrNewsPart> parts;
+    };
+    std::unordered_map<u16, std::unordered_map<std::string, KnownHint>> s_host_known;
 
     bool host_remember(u16 id, pcstr spot, pcstr hint, xr_vector<XrrNewsPart>& parts_out)
     {
         auto& slot = s_host_known[id];
         if (slot.count(spot)) return false;
         XrrNewsI18n::decompile(hint ? hint : "", parts_out);
-        slot.emplace(spot, parts_out);
+        slot.emplace(spot, KnownHint{ hint ? hint : "", parts_out });
         return true;
     }
 
@@ -132,7 +137,7 @@ void append_sterrain_to_join_bulk(JoinBulkChunker& c)
             c.next_entry();
             c.w.w_str(spot.first.c_str());
             c.w.w_u32(static_cast<u32>(id));
-            XrrNewsI18n::write_parts(c.w, spot.second);
+            XrrNewsI18n::write_parts(c.w, spot.second.parts);
         }
     }
 }
@@ -157,6 +162,26 @@ namespace detail
     {
         if (host_forget(id, spot_type))
             send_sterrain_remove(id, spot_type);
+    }
+
+    void sterrain_host_hint(u16 id, pcstr spot_type, pcstr hint)
+    {
+        auto it = s_host_known.find(id);
+        if (it == s_host_known.end()) return;
+        // The peer keeps its own primary_object spot and rebuilds circle_* hints itself.
+        if (std::strcmp(spot_type, "primary_object") == 0) return;
+        if (std::strncmp(spot_type, "circle_", 7) == 0) return;
+        // A scan, not find(): find() would build a std::string per vanilla call.
+        auto sit = it->second.begin();
+        while (sit != it->second.end() && sit->first != spot_type) ++sit;
+        if (sit == it->second.end()) return;
+        KnownHint& known = sit->second;
+        const char* text = hint ? hint : "";
+        if (known.raw == text) return;
+        known.raw = text;
+        known.parts.clear();
+        XrrNewsI18n::decompile(text, known.parts);
+        send_spot_hint(id, spot_type, known.parts);
     }
 }
 

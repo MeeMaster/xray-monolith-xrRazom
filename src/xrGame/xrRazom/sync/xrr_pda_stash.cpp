@@ -66,6 +66,7 @@ namespace
         u32   lvid = 0;
         u16   gvid = 0;
         xr_vector<XrrNewsPart> hint_parts;   // the peer rebuilds the label in its own locale
+        std::string hint_raw;                // dedupes repeated map_change_spot_hint calls
     };
     std::unordered_map<u32, std::unordered_map<std::string, StashMeta>> s_host_known;
     bool s_host_scanned = false;
@@ -89,12 +90,12 @@ namespace
 
     // seam_hint is preferred while the translation journal is fresh; quest stashes
     // reuse a named spot and pass none.
-    void capture_hint_parts(u16 id, pcstr spot, pcstr seam_hint,
-                            xr_vector<XrrNewsPart>& out)
+    void capture_hint(u16 id, pcstr spot, pcstr seam_hint, StashMeta& meta)
     {
-        std::string src = (seam_hint && *seam_hint) ? seam_hint
-                                                    : read_live_spot_hint_raw(id, spot);
-        XrrNewsI18n::decompile(src.c_str(), out);
+        meta.hint_raw = (seam_hint && *seam_hint) ? seam_hint
+                                                  : read_live_spot_hint_raw(id, spot);
+        meta.hint_parts.clear();
+        XrrNewsI18n::decompile(meta.hint_raw.c_str(), meta.hint_parts);
     }
 
     // Identity-links a level-static treasure at the same id (section-guarded), or
@@ -308,7 +309,7 @@ namespace
             meta.pos = se->o_Position;
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
-            capture_hint_parts(id, spot, nullptr, meta.hint_parts);
+            capture_hint(id, spot, nullptr, meta);
             slots.emplace(spot, std::move(meta));
             ++found;
         }
@@ -480,7 +481,7 @@ namespace detail
             meta.lvid = se->m_tNodeID;
             meta.gvid = se->m_tGraphID;
         }
-        capture_hint_parts(id, spot_type, hint, meta.hint_parts);
+        capture_hint(id, spot_type, hint, meta);
 
         send_stash_add(uid, spot_type, meta.section.c_str(),
                        meta.pos.x, meta.pos.y, meta.pos.z, meta.lvid, meta.gvid,
@@ -509,6 +510,27 @@ namespace detail
         it->second.erase(spot_type);
         if (it->second.empty()) s_tracked.erase(it);
         Msg("[xrRazom][PDA] peer: stash removed id=%u spot=%s", id, spot_type);
+    }
+
+    void stash_host_hint(u16 id, pcstr spot_type, pcstr hint)
+    {
+        auto it = s_host_known.find(static_cast<u32>(id));
+        if (it == s_host_known.end()) return;
+        auto sit = it->second.begin();   // find() would build a std::string per call
+        while (sit != it->second.end() && sit->first != spot_type) ++sit;
+        if (sit == it->second.end()) return;
+        StashMeta& meta = sit->second;
+        if (meta.hint_raw == (hint ? hint : "")) return;
+        capture_hint(id, spot_type, hint, meta);
+        send_spot_hint(id, spot_type, meta.hint_parts);
+    }
+
+    u16 stash_peer_anchor(u32 host_id, pcstr spot_type)
+    {
+        auto it = s_tracked.find(host_id);
+        if (it == s_tracked.end()) return static_cast<u16>(host_id);
+        auto sit = it->second.find(spot_type);
+        return sit == it->second.end() ? static_cast<u16>(host_id) : sit->second;
     }
 }
 

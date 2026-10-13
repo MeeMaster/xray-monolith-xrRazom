@@ -192,6 +192,8 @@ enum MapSpotDeltaAction : u8
     // placeholder for the stash item.
     MAP_SPOT_STASH_ADD       = 0x07,
     MAP_SPOT_STASH_REMOVE    = 0x08,
+    // Any family's hint edit; the peer resolves a stash spot through its anchor.
+    MAP_SPOT_HINT            = 0x09,
 };
 
 static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
@@ -275,6 +277,19 @@ static void handle_map_spot_delta(lua_State* L, XrrReader& rd)
         char item_buf[128];
         xrr_copy_strview(item_buf, item_section);
         XrrPdaSync::recv_delta_stash_remove(srv_id, spot_buf, item_buf);
+        break;
+    }
+    case MAP_SPOT_HINT:
+    {
+        u32        srv_id = rd.r_u32();
+        XrrStrView spot   = rd.r_str();
+        xr_vector<XrrNewsPart> hint_parts;
+        if (!XrrNewsI18n::read_parts(rd, hint_parts)) break;
+        const xr_string hint = XrrNewsI18n::rebuild(hint_parts);  // this locale
+        Msg("[xrRazom][PDA] MAP_SPOT_DELTA HINT srv=%u spot=%.*s", srv_id, (int)spot.len, spot.ptr);
+        char spot_buf[128];
+        xrr_copy_strview(spot_buf, spot);
+        XrrPdaSync::recv_delta_spot_hint(srv_id, spot_buf, hint.c_str());
         break;
     }
     default:

@@ -570,6 +570,8 @@ void xrr_notify_trade_transfer(u16 from_id, u16 to_id, u16 item_id);
 // Call before/after the wrapper touches CMapManager.
 void xrr_on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializable);
 void xrr_on_lua_spot_removed(u16 id, pcstr spot_type);
+// After the hint is set, and only on a spot that exists.
+void xrr_on_lua_spot_hint_changed(u16 id, pcstr spot_type, pcstr hint);
 
 void xrr_queue_game_news(const char* caption, const char* text,
                          const char* texture_name,

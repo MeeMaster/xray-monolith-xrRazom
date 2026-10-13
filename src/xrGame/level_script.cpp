@@ -473,6 +473,7 @@ void map_change_spot_hint(u16 id, LPCSTR spot_type, LPCSTR text)
 	CMapLocation* ml = Level().MapManager().GetMapLocation(spot_type, id);
 	if (!ml) return;
 	ml->SetHint(text);
+	xrr_on_lua_spot_hint_changed(id, spot_type, text);  // xrRazom
 }
 
 void map_remove_object_spot(u16 id, LPCSTR spot_type)

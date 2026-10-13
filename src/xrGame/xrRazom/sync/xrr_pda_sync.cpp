@@ -5,6 +5,9 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_section_placement.h"
+#include "Level.h"
+#include "map_manager.h"
+#include "map_location.h"
 #include <string>
 #include <unordered_map>
 
@@ -122,6 +125,37 @@ void on_lua_spot_removed(u16 id, pcstr spot_type)
     }
 }
 
+void on_lua_spot_hint_changed(u16 id, pcstr spot_type, pcstr hint)
+{
+    if (tl_in_remote_apply) return;
+
+    // Vanilla smart terrains and squads call this every update. The family hooks look the
+    // id up in their own sent-spot caches before touching the string.
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    if (!spot_type || !*spot_type) return;
+
+    detail::sterrain_host_hint(id, spot_type, hint);
+    detail::stash_host_hint(id, spot_type, hint);
+}
+
+void recv_delta_spot_hint(u32 host_id, pcstr spot_type, pcstr hint)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host() || !g_pGameLevel) return;
+    if (!spot_type || !*spot_type) return;
+
+    const u16 id = is_stash_spot(spot_type) ? detail::stash_peer_anchor(host_id, spot_type)
+                                            : static_cast<u16>(host_id);
+    CMapLocation* ml = Level().MapManager().GetMapLocation(shared_str(spot_type), id);
+    if (!ml)
+    {
+        Msg("[xrRazom][PDA] hint for srv=%u spot=%s dropped: no such spot here", host_id, spot_type);
+        return;
+    }
+    ml->SetHint(hint ? hint : "");
+}
+
 void on_entity_died(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -141,6 +175,7 @@ namespace {
     constexpr u8 ACT_STERRAIN_REMOVE = 0x06;
     constexpr u8 ACT_STASH_ADD       = 0x07;
     constexpr u8 ACT_STASH_REMOVE    = 0x08;
+    constexpr u8 ACT_SPOT_HINT       = 0x09;
 }
 
 void send_sterrain_add(u32 server_id, pcstr spot_type,
@@ -231,6 +266,18 @@ void send_stash_remove(u32 server_id, pcstr spot_type, pcstr item_section)
     mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
 }
 
+void send_spot_hint(u32 server_id, pcstr spot_type, const xr_vector<XrrNewsPart>& hint_parts)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+    XrrWriter w;
+    w.w_u8(ACT_SPOT_HINT);
+    w.w_u32(server_id);
+    w.w_str(spot_type ? spot_type : "");
+    XrrNewsI18n::write_parts(w, hint_parts);
+    mgr->send_rpc_all(XrrMsgType::MAP_SPOT_DELTA, w.buf);
+}
+
 void send_peer_stash_remove(u32 host_id, pcstr spot_type)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -275,3 +322,6 @@ void xrr_on_lua_spot_added(u16 id, pcstr spot_type, pcstr hint, bool serializabl
 
 void xrr_on_lua_spot_removed(u16 id, pcstr spot_type)
 { XrrPdaSync::on_lua_spot_removed(id, spot_type); }
+
+void xrr_on_lua_spot_hint_changed(u16 id, pcstr spot_type, pcstr hint)
+{ XrrPdaSync::on_lua_spot_hint_changed(id, spot_type, hint); }

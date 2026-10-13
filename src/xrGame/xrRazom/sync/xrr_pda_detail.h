@@ -18,6 +18,13 @@ namespace XrrPdaSync { namespace detail
     void stash_host_removed   (u16 id, pcstr spot_type);
     void stash_peer_removed   (u16 id, pcstr spot_type);
 
+    // Host: resends a hint only for a spot this family sent and only when the text differs.
+    void sterrain_host_hint   (u16 id, pcstr spot_type, pcstr hint);
+    void stash_host_hint      (u16 id, pcstr spot_type, pcstr hint);
+
+    // Peer: the local id carrying a host stash spot (the host id when untracked).
+    u16  stash_peer_anchor    (u32 host_id, pcstr spot_type);
+
     // Per-tick hooks.
     void role_tick   (u32 now);
 
