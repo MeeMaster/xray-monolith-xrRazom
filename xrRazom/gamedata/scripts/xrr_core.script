@@ -75,6 +75,7 @@ _G.xrr_restoring_tasks         = _G.xrr_restoring_tasks or false
 _G.xrr_applying_remote_task    = _G.xrr_applying_remote_task or false
 _G.xrr_host_driven_task_effect = _G.xrr_host_driven_task_effect or false
 _G.xrr_completing_task_id      = _G.xrr_completing_task_id or false
+_G.xrr_looting_for_peer        = _G.xrr_looting_for_peer or false
 _G.XrrDebugTasks               = _G.XrrDebugTasks or false
 
 -- Install-time host predicate: XrrIsHosted() stays false through on_game_start,
