@@ -403,6 +403,9 @@
     <ClCompile Include="sync\xrr_mounted_gun_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_vehicle_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_level_music_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -446,6 +449,9 @@
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_teleport_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_alife_teleport.cpp">
       <Filter>sync</Filter>
     </ClCompile>
     <ClCompile Include="sync\xrr_rename_sync.cpp">
@@ -517,6 +523,9 @@
     <ClInclude Include="sync\xrr_mounted_gun_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
+    <ClInclude Include="sync\xrr_vehicle_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
     <ClInclude Include="sync\xrr_level_music_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
@@ -563,6 +572,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_teleport_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_alife_teleport.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_join_sync.h">

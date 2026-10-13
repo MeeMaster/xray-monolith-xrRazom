@@ -1,0 +1,36 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Darkasleif's Cars Fixes, and YACS's verbatim copy of it, press Use on
+  on_before_level_changing, which only the accepting player raises. In a session
+  every player leaves the car before the transition's save, so none is carried.
+]]
+
+local function leave_car(obj)
+    if obj and obj:get_attached_vehicle() then
+        obj:detach_vehicle(true)
+    end
+end
+
+function on_game_start()
+    local cars = rawget(_G, "levelchangecars")
+    local yacs = rawget(_G, "ish_campfire_saving")
+    if not ((cars and cars.on_before_level_changing) or (yacs and yacs.on_before_level_changing)) then
+        return
+    end
+
+    -- Ahead of the host's car carry, which reads who still sits in a car.
+    local orig = _G.CALifeUpdateManager__on_before_change_level
+    _G.CALifeUpdateManager__on_before_change_level = function(packet)
+        if XrrIsHosted() then
+            for i = 1, XrrPlayers():GetPeerCount() do
+                leave_car(level.object_by_id(XrrPlayers():GetPeerLocalIdAt(i)))
+            end
+        end
+        if XrrIsHosted() or XrrIsClient() then
+            leave_car(db.actor)
+        end
+        return orig(packet)
+    end
+end

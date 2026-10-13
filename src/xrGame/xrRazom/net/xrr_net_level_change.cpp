@@ -23,6 +23,8 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
+#include "../sync/xrr_vehicle_sync.h"
+#include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_tag_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_possession.h"
@@ -153,7 +155,28 @@ void XrrNetManager::clear_level_sync_state()
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
     xrr_mounted_gun_sync_reset();
+    xrr_vehicle_sync_reset();
     xrr_tags_clear();
+}
+
+// Refused, not queued: a scripted change_level_now refused here is lost.
+bool xrr_level_change_refused()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    xr_string waiting_nick;
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()
+        || !xrr_level_any_peer_in_flight(mgr, waiting_nick))
+        return false;
+
+    Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
+        waiting_nick.c_str());
+    mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
+    // A Lua-accept notice already faded the peers; retract it before the
+    // abort clears the latch that records it.
+    if (xrr_host_transition().consume_notice_sent())
+        xrr_join_notify_transition_cancel(mgr);
+    xrr_host_transition().abort();
+    return true;
 }
 
 // True = the caller must abort the local transition.
@@ -177,21 +200,6 @@ bool xrr_intercept_level_change(u16 gvid, u32 lvid,
         return true;
     }
     mgr->set_host_directed_level_change(false);
-
-    // Refused, not queued: a scripted change_level_now refused here is lost.
-    xr_string waiting_nick;
-    if (mgr->is_host() && mgr->is_session_active() && xrr_level_any_peer_in_flight(mgr, waiting_nick))
-    {
-        Msg("! [xrRazom] transition blocked — waiting for '%s' to finish loading",
-            waiting_nick.c_str());
-        mgr->queue_join_notice(waiting_nick.c_str(), "waiting", waiting_nick.c_str());
-        // A Lua-accept notice already faded the peers; retract it before the
-        // abort clears the latch that records it.
-        if (xrr_host_transition().consume_notice_sent())
-            xrr_join_notify_transition_cancel(mgr);
-        xrr_host_transition().abort();
-        return true;
-    }
 
     // A remote-initiated transition can land with a dialog open, and teardown
     // skips StopMenu, leaking the cursor's shown state into the next level.
@@ -431,7 +439,41 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     const Fvector right{ fwd.z, 0.f, -fwd.x };
     const float kForward = 0.6f;   // push past the doorway, clear of the changer
     const float kLateral = 0.7f;   // abreast spacing (~capsule width, no overlap)
+    // Cars take the side slots, a car's width apart on alternating sides; walkers keep the
+    // middle, where the host itself lands. The y is the changer's, unsnapped that far out.
+    const float kCarLateral = 4.5f;
     const int   peer_n   = static_cast<int>(m_players.peers().size());
+    auto landing = [&](float lateral) {
+        const float ox = fwd.x * kForward + right.x * lateral;
+        const float oz = fwd.z * kForward + right.z * lateral;
+        return Fvector{ target_pos.x + ox, target_pos.y, target_pos.z + oz };
+    };
+    auto car_landing = [&](int slot) {
+        return landing(float(slot / 2 + 1) * kCarLateral * ((slot & 1) ? -1.f : 1.f));
+    };
+
+    // All before the first LOAD_LEVEL: behind one, a move lands in the world that peer
+    // has already saved.
+    int car_slot = 0;
+    // The host lands at the exit and is reseated in its car wherever that is.
+    if (xrr_vehicle_carry(this, get_my_snetid(), target_gvid, target_lvid, car_landing(car_slot)))
+    {
+        xrr_alife_teleport_keep_holder();
+        ++car_slot;
+    }
+    xr_vector<Fvector> landings;
+    landings.reserve(peer_n);
+    for (const auto& peer : m_players.peers())
+    {
+        const Fvector car_pos = car_landing(car_slot);
+        if (xrr_vehicle_carry(this, peer.netid, target_gvid, target_lvid, car_pos))
+        {
+            landings.push_back(car_pos);
+            ++car_slot;
+        }
+        else
+            landings.push_back(landing((int(landings.size()) - (peer_n - 1) * 0.5f) * kLateral));
+    }
 
     int peer_idx = 0;
     for (const auto& peer : m_players.peers())
@@ -440,10 +482,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
         PeerPlayerData* pd = m_peer_db.find(nick.c_str());
         pcstr faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
 
-        const float lateral = (peer_idx - (peer_n - 1) * 0.5f) * kLateral;
-        const float ox = fwd.x * kForward + right.x * lateral;
-        const float oz = fwd.z * kForward + right.z * lateral;
-        Fvector peer_pos{ target_pos.x + ox, target_pos.y, target_pos.z + oz };
+        const Fvector& peer_pos = landings[peer_idx];
 
         if (pd)
         {

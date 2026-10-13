@@ -33,6 +33,7 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
+#include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_trade_sync.h"
@@ -305,6 +306,8 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         // force-unlocked below, or they stay un-talkable on the host and every mirror.
         xr_vector<u32> released_locks = xrr_npc_lock_release_all(conn);
 
+        // Before the release: the avatar's exit broadcasts the vacancy, its destroy would not.
+        xrr_vehicle_on_peer_departed(this, netid);
         xrr_proxy_release(this, netid);
         m_ai_broadcast.prune_peer(netid);
         XrrSquadSync::on_peer_disconnected(netid);
@@ -535,6 +538,8 @@ void XrrNetManager::update(lua_State* L)
         m_rpc.dispatch_pending(L);
         xrr_probe_zone_end(XPZ_DISPATCH);
         drain_mirror_queues();
+        xrr_vehicle_tick(this);
+        xrr_mounted_gun_replay_tick();
         run_frame_polls(L);
     }
 
@@ -844,7 +849,7 @@ void XrrNetManager::run_peer_physics(bool game_live)
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
     m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
     m_corpse_broadcast.on_peer_tick(this);
-    xrr_mounted_gun_peer_tick();
+    xrr_mounted_gun_peer_tick(Device.dwTimeDelta, this);
     xrr_probe_zone_end(XPZ_PLAYER_SYNC);
 }
 
@@ -1484,6 +1489,7 @@ void XrrNetManager::reset_session_modules()
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();
     xrr_mounted_gun_sync_reset();
+    xrr_vehicle_sync_reset();
     XrrPdaSync::on_session_end();
     XrrSquadSync::clear();
     xrr_nameplates_reset();

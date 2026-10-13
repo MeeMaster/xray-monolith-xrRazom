@@ -1,0 +1,1269 @@
+#include "stdafx.h"
+#include "xrr_vehicle_sync.h"
+#include "xrr_physics_sync.h"
+#include "xrr_alife_teleport.h"
+#include "../net/xrr_net_manager.h"
+#include "../net/xrr_net_rpc.h"
+#include "../net/xrr_host_clock.h"
+#include "../player/xrr_peer_avatar.h"
+#include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
+#include "Level.h"
+#include "Actor.h"
+#include "Car.h"
+#include "ai_space.h"
+#include "game_graph.h"
+#include "level_graph.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife.h"
+#include "../../xrphysics/PhysicsShell.h"
+#include "../../xrphysics/geometry.h"
+#include "../../3rd party/ode/include/ode/objects.h"
+
+static constexpr u16 NO_CAR = u16(-1);
+
+// Host → claimant only: it may not sit in that car, and nobody is named as holding it.
+static constexpr u64 SEAT_REFUSED = u64(-1);
+
+// VEHICLE_STATE flags
+static constexpr u8 VF_ENGINE     = 0x01;
+static constexpr u8 VF_LIGHTS     = 0x02;
+static constexpr u8 VF_STEER_L    = 0x04;
+static constexpr u8 VF_STEER_R    = 0x08;
+static constexpr u8 VF_SETTLED    = 0x10;  // a keep-alive or final pose: never a send-interval sample
+static constexpr u8 VF_EDGE       = 0x20;  // sent and relayed reliably, never dropped as stale
+static constexpr u8 VF_EDGE_BITS  = VF_ENGINE | VF_LIGHTS;
+static constexpr u8 VF_STATE_BITS = VF_ENGINE | VF_LIGHTS | VF_STEER_L | VF_STEER_R;
+
+static constexpr size_t STATE_STAMP_OFFSET = 1 + 2;  // type byte, car id
+
+static constexpr u32   SEND_PERIOD_MS = 33;
+static constexpr u32   KEEPALIVE_MS   = 500;
+static constexpr u32   HOUSEKEEP_MS   = 100;
+static constexpr u32   SETTLE_MS      = 3000;
+static constexpr u8    FINAL_EMITS    = 3;
+static constexpr u32   STALE_MS       = 1000;
+static constexpr u32   PENDING_MS     = 10000;
+static constexpr float POS_DELTA_SQ   = 0.03f * 0.03f;
+static constexpr float QUAT_DOT_MIN   = 0.9998f;
+static constexpr float CREEP_SQ       = 0.10f * 0.10f;
+static constexpr float MAX_SPEED      = 60.f;
+static constexpr float STEER_EPS      = 0.005f;  // rad
+
+static constexpr u32 CB_NC_STATIC = 1 << 1;  // CPHCollideValidator::cbNCStatic
+
+// Remote player netid → the car its avatar should sit in.
+static xr_hash_map<u64, u16> s_wanted;
+
+// A frozen part's bone transform in the chassis frame, as freeze found it.
+struct PartRef
+{
+    CPhysicsElement* el{ nullptr };    // compared, never dereferenced: a split may have freed it
+    dBodyID          body{ nullptr };
+    Fmatrix          in_root;
+    bool             wheel{ false };
+};
+
+// The last tick left an avatar seated: with s_wanted empty too, a tick has nothing to do.
+static bool s_any_seated = false;
+
+// Peer: a refused car the local actor still holds; the tick retries the eject.
+static u16 s_must_leave = NO_CAR;
+
+// One car's motion. Lives from the car's spawn to its destroy, or from earlier on a
+// joiner whose join state named a car not spawned there yet.
+struct VehicleNet
+{
+    bool spawned{ false };
+    u32  heard_ms{ 0 };                   // local time of the newest state taken
+
+    // Replay: this copy is frozen and follows another machine's stream.
+    bool           kinematic{ false };
+    bool           we_froze{ false };     // false: a script froze it first, and keeps it
+    KinObjectState ring;
+    XrrHostClock   driver_clock;          // host: a peer driver's stamps onto the host clock
+    Fvector        applied_vel{ 0.f, 0.f, 0.f };
+    u8             wire_flags{ 0 };       // state bits of the newest stamp seen
+    u32            wire_flags_ms{ 0 };
+    bool           has_wire_flags{ false };
+    u8             applied_flags{ 0 };    // engine/lights as this copy shows them
+    s8             applied_steer{ 0 };    // as the seated avatar plays it
+    s8             wheel_steer{ 0 };      // as the copy's steer joints are set
+    bool           wheels_turning{ false };
+    xr_vector<PartRef> parts;             // by store order
+
+    // Authority: this machine simulates the car and streams it.
+    bool        has_sent{ false };
+    u8          sent_flags{ 0 };
+    u32         last_sent_ms{ 0 };
+    Fvector     last_sent_pos{ 0.f, 0.f, 0.f };
+    Fquaternion last_sent_q{ 0.f, 0.f, 0.f, 1.f };
+    bool        has_hk{ false };
+    Fvector     last_hk_pos{ 0.f, 0.f, 0.f };
+    Fquaternion last_hk_q{ 0.f, 0.f, 0.f, 1.f };
+    u32         last_moved_ms{ 0 };
+    u8          final_emits{ FINAL_EMITS };
+
+    // Damage. Host: a level reached since the last send. Peer: healths that came before the car.
+    bool             damage_dirty{ false };
+    bool             has_damage{ false };
+    float            damage_health{ 1.f };
+    xr_vector<float> damage_wheels;
+    xr_vector<float> damage_doors;
+};
+
+static xr_hash_map<u16, VehicleNet> s_cars;
+static XrrWriter     s_state_writer;
+static XrrWriter     s_damage_writer;
+static bool          s_damage_mismatch_logged = false;
+static xr_vector<u8> s_relay;
+static u32           s_housekeep_accum = 0;
+
+static void forget_wanted(u64 netid, u16 car_id)
+{
+    auto it = s_wanted.find(netid);
+    if (it != s_wanted.end() && it->second == car_id) s_wanted.erase(it);
+}
+
+static void forget_car(u16 car_id)
+{
+    for (auto it = s_wanted.begin(); it != s_wanted.end();)
+    {
+        if (it->second == car_id) it = s_wanted.erase(it);
+        else                      ++it;
+    }
+}
+
+static CCar* held_car(CActor* actor)
+{
+    CHolderCustom* holder = actor->Holder();
+    return holder ? holder->cast_car() : nullptr;
+}
+
+static bool local_holds(CCar* car)
+{
+    CActor* actor = Actor();
+    return actor && held_car(actor) == car;
+}
+
+static CActor* avatar_of(XrrNetManager* mgr, u64 netid)
+{
+    const u16 id = mgr->dummies().client_id(netid);
+    return id != u16(-1) ? smart_cast<CActor*>(Level().Objects.net_Find(id)) : nullptr;
+}
+
+static void unseat(CActor* avatar)
+{
+    if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(avatar))
+        av->leave_seat();
+}
+
+static u64 netid_of(XrrNetManager* mgr, CActor* actor)
+{
+    return actor == Actor() ? mgr->get_my_snetid() : mgr->dummies().peer_netid(actor->ID());
+}
+
+static CActor* seated_avatar(XrrNetManager* mgr, CCar* car)
+{
+    for (const auto& kv : mgr->dummies().netid_to_client())
+    {
+        CActor* avatar = smart_cast<CActor*>(Level().Objects.net_Find(kv.second));
+        if (avatar && held_car(avatar) == car) return avatar;
+    }
+    return nullptr;
+}
+
+// CHolderCustom::OwnerActor() is protected: find the player whose Holder() it is.
+static u64 occupant_of(XrrNetManager* mgr, CCar* car)
+{
+    if (local_holds(car)) return mgr->get_my_snetid();
+    CActor* avatar = seated_avatar(mgr, car);
+    return avatar ? mgr->dummies().peer_netid(avatar->ID()) : 0;
+}
+
+static VehicleNet* spawned_net(u16 id)
+{
+    auto it = s_cars.find(id);
+    return it != s_cars.end() && it->second.spawned ? &it->second : nullptr;
+}
+
+// Motion: shell
+
+static CPhysicsShell* active_shell(CCar* car)
+{
+    CPhysicsShell* shell = car->PPhysicsShell();
+    return shell && shell->isActive() ? shell : nullptr;
+}
+
+// Above any car's top speed: a faster segment is a teleport or a squeezed stamp pair.
+static void clamp_speed(Fvector& vel)
+{
+    const float sq = vel.square_magnitude();
+    if (sq > MAX_SPEED * MAX_SPEED) vel.mul(MAX_SPEED / _sqrt(sq));
+}
+
+// set_LinearVel/set_AngularVel refuse a fixed element; the transform geom is the one bound
+// to the body. A closed door's element is inactive: its body and geoms are destroyed.
+static dBodyID body_of(CPhysicsElement* el)
+{
+    if (!el || !el->isActive() || !el->has_geoms()) return nullptr;
+    return dGeomGetBody(el->geometry(0)->geometry_transform());
+}
+
+// Zeroing the spin drops what a wheel joint's reaction gave the car body since the last frame.
+static void set_fixed_shell_vel(CPhysicsShell* shell, const Fvector& vel)
+{
+    const u16 count = shell->get_ElementsNumber();
+    for (u16 i = 0; i < count; ++i)
+    {
+        CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+        if (dBodyID body = body_of(el))
+        {
+            dBodySetLinearVel(body, vel.x, vel.y, vel.z);
+            if (el->isFixed()) dBodySetAngularVel(body, 0.f, 0.f, 0.f);
+        }
+    }
+}
+
+static CPhysicsElement* fixed_wheel(CPhysicsJoint* joint)
+{
+    CPhysicsElement* el = joint ? joint->PSecond_element() : nullptr;
+    return el && el->isFixed() && body_of(el) ? el : nullptr;
+}
+
+static bool is_wheel(CCar* car, const CPhysicsElement* el)
+{
+    for (const auto& kv : car->xrr_wheels())
+        if (kv.second.joint && kv.second.joint->PSecond_element() == el) return true;
+    return false;
+}
+
+static void take_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
+{
+    const u16 count = shell->get_ElementsNumber();
+    CPhysicsElement* root = count ? shell->get_ElementByStoreOrder(0) : nullptr;
+    if (!body_of(root))
+    {
+        n.parts.clear();
+        return;
+    }
+    n.parts.resize(count);
+    Fmatrix root_xf, root_inv;
+    root->GetGlobalTransformDynamic(&root_xf);
+    root_inv.invert(root_xf);
+    for (u16 i = 0; i < count; ++i)
+    {
+        CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+        PartRef& p = n.parts[i];
+        p.el    = el;
+        p.body  = body_of(el);
+        p.wheel = p.body && is_wheel(car, el);
+        if (!p.body) continue;
+        Fmatrix bone;
+        el->GetGlobalTransformDynamic(&bone);
+        p.in_root.mul_43(root_inv, bone);
+    }
+}
+
+// A fixed body outweighs every joint row, so nothing holds a part to the chassis: put each one
+// back where freeze found it. A wheel keeps its own steer and spin; turn_wheels sets those.
+static void hold_parts(CCar* car, CPhysicsShell* shell, VehicleNet& n)
+{
+    const u16 count = shell->get_ElementsNumber();
+    // A split dropped elements since freeze: what is left rests as it stands now.
+    if (count != n.parts.size()) take_parts(car, shell, n);
+    if (count < 2 || n.parts.size() != count) return;
+    CPhysicsElement* root_el = shell->get_ElementByStoreOrder(0);
+    if (root_el != n.parts[0].el || !body_of(root_el)) return;
+
+    Fmatrix root;
+    root_el->GetGlobalTransformDynamic(&root);
+    for (u16 i = 1; i < count; ++i)
+    {
+        CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+        const PartRef& p = n.parts[i];
+        // A door closed or reopened since freeze has lost or replaced its body.
+        if (p.el != el || !p.body || body_of(el) != p.body || !el->isFixed()) continue;
+        Fmatrix cur, want, form;
+        el->GetGlobalTransformDynamic(&cur);
+        want.mul_43(root, p.in_root);
+        if (p.wheel)
+            form.translate(Fvector().sub(want.c, cur.c));
+        else
+        {
+            Fmatrix inv;
+            inv.invert(cur);
+            form.mul_43(want, inv);
+        }
+        el->TransformPosition(form, mh_clear);
+    }
+}
+
+// TransformPosition turns about the world origin; this turns el about its own.
+static void rotate_part(CPhysicsElement* el, const Fvector& axis, float angle)
+{
+    Fmatrix bone, form;
+    el->GetGlobalTransformDynamic(&bone);
+    form.rotation(axis, angle);
+    Fvector turned;
+    form.transform_dir(turned, bone.c);
+    form.c.sub(bone.c, turned);
+    el->TransformPosition(form, mh_clear);
+}
+
+// Where vanilla's steer motor would come to rest: SteerLeft/Right open one limit, SteerIdle centres.
+static float steer_target(const CCar::SWheelSteer& s, CCar::eStateSteer state)
+{
+    if (state == CCar::idle) return 0.f;
+    return (state == CCar::left) == (s.pos_right < 0.f) ? s.hi_limit : s.lo_limit;
+}
+
+// A fixed wheel is beyond its joint's motors and stops, so the replay turns its pose. Steer
+// before roll: one integrated steer+roll rate tilts the axle off the steer axis for good.
+static bool turn_wheels(CCar* car, const Fvector& up, const Fvector& vel)
+{
+    const float dt = Device.fTimeDelta;
+    // Nothing turned: a pending steer must not let a parked copy fall asleep.
+    if (dt <= EPS) return true;
+    bool turning = false;
+
+    const float max_step = car->xrr_steering_speed() * dt;
+    for (const CCar::SWheelSteer& s : car->xrr_steering_wheels())
+    {
+        CPhysicsJoint* joint = s.pwheel->joint;
+        CPhysicsElement* el = max_step > EPS ? fixed_wheel(joint) : nullptr;
+        if (!el) continue;
+        const float err = steer_target(s, car->e_state_steer) - joint->GetAxisAngle(0);
+        if (_abs(err) < STEER_EPS) continue;
+        // The hinge2 steer angle grows as the wheel turns the other way from the car body.
+        Fvector axis;
+        joint->GetAxisDirDynamic(0, axis);
+        rotate_part(el, axis, -clampr(err, -max_step, max_step));
+        turning = true;
+    }
+
+    // Rolling without slip, projected on the axle: w = (up x v) / r.
+    Fvector roll;
+    roll.crossproduct(up, vel);
+    for (const auto& kv : car->xrr_wheels())
+    {
+        const CCar::SWheel& w = kv.second;
+        CPhysicsElement* el = w.radius > EPS_L ? fixed_wheel(w.joint) : nullptr;
+        if (!el) continue;
+        Fvector axle;
+        w.joint->GetAxisDirDynamic(1, axle);
+        const float rate = axle.dotproduct(roll) / w.radius;
+        if (fis_zero(rate)) continue;
+        rotate_part(el, axle, rate * dt);
+        turning = true;
+    }
+    return turning;
+}
+
+// The scripted freeze: pinned by mass, no gravity, through level geometry, so only the
+// replayed transform moves it. play_back keeps the bodies enabled while someone sits.
+static void freeze(CCar* car, VehicleNet& n)
+{
+    CPhysicsShell* shell = active_shell(car);
+    if (!shell) return;
+    // A copy's engine is the stream's sound; b_engine_on would also drive its wheels.
+    const bool engine_on = car->b_engine_on;
+    car->xrr_engine_to_replay();
+
+    // Store order 0 is the chassis; a closed door's element is inactive and has no body.
+    const u16 count = shell->get_ElementsNumber();
+    CPhysicsElement* root = count ? shell->get_ElementByStoreOrder(0) : nullptr;
+    n.we_froze = root && root->isActive() && !root->isFixed();
+    if (n.we_froze)
+    {
+        for (u16 i = 0; i < count; ++i)
+        {
+            CPhysicsElement* el = shell->get_ElementByStoreOrder(i);
+            if (el->isActive()) el->Fix();
+        }
+        shell->collide_class_bits().set(CB_NC_STATIC, TRUE);
+        // Joint feedback scales with the pinned mass: a copy would shed parts the driver's car keeps.
+        shell->BlockBreaking();
+    }
+    take_parts(car, shell, n);
+    n.kinematic     = true;
+    n.applied_vel.set(0.f, 0.f, 0.f);
+    n.applied_flags = car->xrr_lights_on() ? VF_LIGHTS : 0;
+    if (engine_on) n.applied_flags |= VF_ENGINE;
+    n.applied_steer = 0;
+    n.wheel_steer   = car->e_state_steer == CCar::right ? 1 : car->e_state_steer == CCar::left ? -1 : 0;
+    n.wheels_turning = false;
+    if (!n.has_wire_flags) n.wire_flags = n.applied_flags;
+    n.driver_clock.reset();
+}
+
+static void clear_replay(VehicleNet& n)
+{
+    n.kinematic = n.we_froze = false;
+    n.ring = KinObjectState{};
+    n.driver_clock.reset();
+    n.applied_vel.set(0.f, 0.f, 0.f);
+    n.wire_flags     = 0;
+    n.has_wire_flags = false;
+    n.applied_flags  = 0;
+    n.applied_steer  = 0;
+    n.parts.clear();
+}
+
+// This machine simulates the car from here on; vel carries the replayed motion over.
+static void release(CCar* car, VehicleNet& n, const Fvector& vel)
+{
+    if (CPhysicsShell* shell = active_shell(car))
+    {
+        if (n.we_froze)
+        {
+            // Inactive ones too: a door closed while fixed keeps the flag through its reopening.
+            const u16 count = shell->get_ElementsNumber();
+            for (u16 i = 0; i < count; ++i)
+                shell->get_ElementByStoreOrder(i)->ReleaseFixed();
+            shell->collide_class_bits().set(CB_NC_STATIC, FALSE);
+            // Peers never split on their own: the host's split arrives with the copy's spawn.
+            if (xrr_is_host()) shell->UnblockBreaking();
+        }
+        shell->Enable();
+        shell->set_LinearVel(vel);
+    }
+    // Vanilla leaves an engine running when its driver gets out.
+    if ((n.applied_flags & VF_ENGINE) && !car->b_engine_on)
+    {
+        car->xrr_engine_from_replay();
+        if (!car->b_engine_on) car->m_car_sound->Stop();
+    }
+    // What the copies were last shown: a different state goes out as an edge.
+    n.sent_flags  = n.applied_flags;
+    n.has_sent    = false;
+    n.final_emits = 0;
+    clear_replay(n);
+}
+
+// Host: the avatar left. Resume from the driver's last word, keep its motion, and
+// stream the car until it settles.
+static void host_take_over(CCar* car, VehicleNet& n)
+{
+    n.last_moved_ms = Device.dwTimeGlobal;
+    if (!n.kinematic) return;
+
+    Fvector vel{ 0.f, 0.f, 0.f };
+    const KinObjectState& r = n.ring;
+    if (r.count > 0)
+    {
+        const KinSnap& last = r.snaps[r.count - 1];
+        if (CPhysicsShell* shell = active_shell(car))
+        {
+            Fmatrix xf;
+            xf.mk_xform(last.quat, last.pos);
+            shell->SetGlTransformDynamic(xf);
+            shell->InterpolateGlobalTransform(&car->XFORM());
+        }
+        if (r.count > 1)
+        {
+            const KinSnap& prev = r.snaps[r.count - 2];
+            const s32 dt = xrr_ms_diff(last.host_ms, prev.host_ms);
+            if (dt > 0)
+            {
+                vel.sub(last.pos, prev.pos);
+                vel.div(float(dt) / 1000.f);
+                clamp_speed(vel);
+            }
+        }
+    }
+    release(car, n, vel);
+}
+
+static void play_back(CCar* car, VehicleNet& n, u32 clock_now, bool clock_valid)
+{
+    KinObjectState& r = n.ring;
+    if (r.count == 0) return;
+    CPhysicsShell* shell = active_shell(car);
+    if (!shell) return;
+
+    Fvector pos, vel;
+    Fquaternion q;
+    if (clock_valid)
+    {
+        // A held end is a pose to rest at: an enabled body keeping the rate would drift.
+        if (xrr_kin_sample(r, clock_now, Device.dwTimeDelta, pos, q, vel))
+            vel.set(0.f, 0.f, 0.f);
+        clamp_speed(vel);
+    }
+    else
+    {
+        const KinSnap& last = r.snaps[r.count - 1];
+        pos = last.pos;
+        q   = last.quat;
+        vel.set(0.f, 0.f, 0.f);
+    }
+
+    // Re-applying a resting pose keeps the whole car awake, which only a seated avatar's
+    // glue needs. The last apply must have zeroed the rate, or the still-awake body drifts.
+    if (r.has_applied && n.applied_vel.square_magnitude() == 0.f && !car->Engaged() && !n.wheels_turning
+        && r.applied_pos.distance_to_sqr(pos) < KIN_NOOP_POS_EPS_SQ
+        && _abs(r.applied_quat.x * q.x + r.applied_quat.y * q.y
+              + r.applied_quat.z * q.z + r.applied_quat.w * q.w) > KIN_NOOP_QUAT_DOT)
+        return;
+
+    if (!shell->isEnabled()) shell->Enable();
+    Fmatrix xf;
+    xf.mk_xform(q, pos);
+    shell->SetGlTransformDynamic(xf);
+    hold_parts(car, shell, n);
+    set_fixed_shell_vel(shell, vel);
+    n.wheels_turning = turn_wheels(car, xf.j, vel);
+    // The car may have run its own visual update earlier this frame.
+    shell->InterpolateGlobalTransform(&car->XFORM());
+    n.applied_vel  = vel;
+    r.applied_pos  = pos;
+    r.applied_quat = q;
+    r.has_applied  = true;
+}
+
+static void apply_flags(XrrNetManager* mgr, CCar* car, VehicleNet& n)
+{
+    const u8 diff = (n.wire_flags ^ n.applied_flags) & VF_EDGE_BITS;
+    if (diff & VF_ENGINE)
+    {
+        if (n.wire_flags & VF_ENGINE) car->m_car_sound->Start();
+        else                          car->m_car_sound->Stop();
+    }
+    if (diff & VF_LIGHTS)
+        car->xrr_set_lights((n.wire_flags & VF_LIGHTS) != 0);
+    n.applied_flags = n.wire_flags & VF_EDGE_BITS;
+
+    const s8 steer = (n.wire_flags & VF_STEER_R) ? 1 : (n.wire_flags & VF_STEER_L) ? -1 : 0;
+    if (steer != n.wheel_steer && active_shell(car))
+    {
+        car->xrr_steer(steer);
+        n.wheel_steer = steer;
+        // A parked copy's play_back skips the wheel pass unless a wheel is still turning.
+        n.wheels_turning = true;
+    }
+    if (steer == n.applied_steer) return;
+    // steer_Vehicle restarts its cycle on every call.
+    if (CActor* avatar = seated_avatar(mgr, car))
+    {
+        avatar->steer_Vehicle(float(steer));
+        n.applied_steer = steer;
+    }
+}
+
+// A wreck's CarExplode stops only an engine that b_engine_on says runs.
+static void silence(CCar* car, VehicleNet& n)
+{
+    if (!(n.applied_flags & VF_ENGINE)) return;
+    car->m_car_sound->Stop();
+    n.applied_flags &= u8(~VF_ENGINE);
+}
+
+// Motion: stream
+
+static bool moved(const Fvector& p0, const Fquaternion& q0,
+                  const Fvector& p1, const Fquaternion& q1)
+{
+    if (p0.distance_to_sqr(p1) > POS_DELTA_SQ) return true;
+    float dot = q0.x * q1.x + q0.y * q1.y + q0.z * q1.z + q0.w * q1.w;
+    if (dot < 0.f) dot = -dot;
+    return dot < QUAT_DOT_MIN;
+}
+
+static u8 authority_flags(CCar* car, bool occupied)
+{
+    u8 flags = 0;
+    if (car->b_engine_on)     flags |= VF_ENGINE;
+    if (car->xrr_lights_on()) flags |= VF_LIGHTS;
+    if (occupied)
+    {
+        if (car->e_state_steer == CCar::left)  flags |= VF_STEER_L;
+        if (car->e_state_steer == CCar::right) flags |= VF_STEER_R;
+    }
+    return flags;
+}
+
+static void write_state(XrrWriter& w, u16 car_id, u32 stamp, u8 flags,
+                        const Fvector& pos, const Fquaternion& q)
+{
+    w.buf.clear();
+    w.w_u16(car_id);
+    w.w_u32(stamp);
+    w.w_u8(flags);
+    w.w_vec3(pos);
+    w.w_quat_q16(q);
+}
+
+// The sender's own clock stamps it; the host maps a peer's stamps on relay.
+static void send_state(XrrNetManager* mgr, u16 car_id, u8 flags,
+                       const Fvector& pos, const Fquaternion& q)
+{
+    XrrWriter& w = s_state_writer;
+    write_state(w, car_id, Device.dwTimeGlobal, flags, pos, q);
+    const bool edge = (flags & VF_EDGE) != 0;
+    if (!mgr->is_host())
+    {
+        if (edge) mgr->send_to_host_reliable(XrrMsgType::VEHICLE_STATE, w.buf);
+        else      mgr->send_to_host_unreliable(XrrMsgType::VEHICLE_STATE, w.buf);
+    }
+    else if (edge) mgr->send_rpc_all(XrrMsgType::VEHICLE_STATE, w.buf);
+    else           mgr->send_rpc_all_unreliable(XrrMsgType::VEHICLE_STATE, w.buf);
+}
+
+// Occupied: ~30 Hz while it moves, a settled keep-alive otherwise. Empty (host only):
+// streamed while it moved within SETTLE_MS, then a few final poses, then silent.
+static void stream(XrrNetManager* mgr, CCar* car, VehicleNet& n, bool occupied, bool housekeep)
+{
+    const u32 now = Device.dwTimeGlobal;
+    const Fmatrix& xf = car->XFORM();
+    const Fvector& pos = xf.c;
+    Fquaternion q;
+    q.set(xf);
+
+    // A car its driver just left is still rolling.
+    if (occupied)
+        n.last_moved_ms = now;
+    // At 10 Hz, not per frame: a slow roll never crosses the per-frame threshold.
+    else if (housekeep)
+    {
+        if (n.has_hk && (moved(n.last_hk_pos, n.last_hk_q, pos, q)
+                         || (n.has_sent && n.last_sent_pos.distance_to_sqr(pos) > CREEP_SQ)))
+            n.last_moved_ms = now;
+        n.last_hk_pos = pos;
+        n.last_hk_q   = q;
+        n.has_hk      = true;
+    }
+
+    const u8   flags  = authority_flags(car, occupied);
+    const bool active = occupied || now - n.last_moved_ms <= SETTLE_MS;
+    const bool moving = n.has_sent && moved(n.last_sent_pos, n.last_sent_q, pos, q);
+    const u32  since  = now - n.last_sent_ms;
+
+    bool due = false;
+    if (active)
+    {
+        due = !n.has_sent || since >= (moving ? SEND_PERIOD_MS : KEEPALIVE_MS);
+        if (moving) n.final_emits = 0;
+    }
+    else if (n.final_emits < FINAL_EMITS && since >= KEEPALIVE_MS)
+    {
+        due = true;
+        ++n.final_emits;
+    }
+    if (!due && flags == n.sent_flags) return;
+
+    u8 wire = flags;
+    if (!moving)                               wire |= VF_SETTLED;
+    if ((flags ^ n.sent_flags) & VF_EDGE_BITS) wire |= VF_EDGE;
+    send_state(mgr, car->ID(), wire, pos, q);
+
+    n.has_sent      = true;
+    n.sent_flags    = flags;
+    n.last_sent_ms  = now;
+    n.last_sent_pos = pos;
+    n.last_sent_q   = q;
+}
+
+// Motion: receive
+
+static void take_state(VehicleNet& n, u32 stamp, u8 flags, const Fvector& pos, Fquaternion q)
+{
+    q.normalize();
+    n.heard_ms = Device.dwTimeGlobal;
+    xrr_kin_push(n.ring, stamp, (flags & VF_SETTLED) != 0, pos, q);
+    // The stream and its reliable edges are not ordered against each other.
+    if (n.has_wire_flags && xrr_ms_diff(stamp, n.wire_flags_ms) <= 0) return;
+    n.wire_flags     = flags & VF_STATE_BITS;
+    n.wire_flags_ms  = stamp;
+    n.has_wire_flags = true;
+}
+
+static void relay_state(XrrNetManager* mgr, HSteamNetConnection sender,
+                        const xr_vector<u8>& raw, u32 stamp, bool edge)
+{
+    if (raw.size() < STATE_STAMP_OFFSET + 4) return;
+    s_relay.assign(raw.begin(), raw.end());
+    for (u32 i = 0; i < 4; ++i)
+        s_relay[STATE_STAMP_OFFSET + i] = u8(stamp >> (8 * i));
+    if (edge) mgr->relay_raw_reliable_except(sender, s_relay);
+    else      mgr->relay_player_state_to_all_except(sender, s_relay);
+}
+
+void xrr_handle_vehicle_state(XrrReader& rd, HSteamNetConnection sender, const xr_vector<u8>& raw)
+{
+    const u16         car_id = rd.r_u16();
+    u32               stamp  = rd.r_u32();
+    const u8          flags  = rd.r_u8();
+    const Fvector     pos    = rd.r_vec3();
+    const Fquaternion q      = rd.r_quat_q16();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!rd.good() || !mgr || !g_pGameLevel) return;
+
+    // A pose that sat in the queue through a load is history; an edge must still land.
+    if (!(flags & VF_EDGE) && xrr_msg_queue_wait_ms() > STALE_MS) return;
+
+    CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(car_id));
+    if (car && local_holds(car)) return;
+
+    if (mgr->is_host())
+    {
+        // Only the player seated there drives it: a lost entry race's stream ends here.
+        const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+        CActor* avatar = netid ? avatar_of(mgr, netid) : nullptr;
+        VehicleNet* n = car ? spawned_net(car_id) : nullptr;
+        if (!n || !avatar || held_car(avatar) != car) return;
+
+        n->driver_clock.observe(stamp);
+        const u32 now = Device.dwTimeGlobal;
+        stamp += now - n->driver_clock.host_now(now);
+        relay_state(mgr, sender, raw, stamp, (flags & VF_EDGE) != 0);
+        take_state(*n, stamp, flags, pos, q);
+        return;
+    }
+
+    xrr_host_clock().observe(stamp);
+    // Only an edge (the join snapshot) opens an entry for a car not spawned here: a late
+    // pose would revive a destroyed car's, and the id's next car would take it.
+    auto it = s_cars.find(car_id);
+    if (it == s_cars.end())
+    {
+        if (!(flags & VF_EDGE)) return;
+        it = s_cars.emplace(car_id, VehicleNet{}).first;
+    }
+    take_state(it->second, stamp, flags, pos, q);
+}
+
+// Damage
+
+void xrr_vehicle_damage_send(XrrNetManager* mgr, HSteamNetConnection conn, CCar* car)
+{
+    XrrWriter& w = s_damage_writer;
+    w.buf.clear();
+    w.w_u16(car->ID());
+    w.w_f32(car->GetfHealth());
+    w.w_u8(u8(car->xrr_wheels().size()));
+    for (const auto& kv : car->xrr_wheels())
+        w.w_f32(kv.second.GetHealth());
+    w.w_u8(u8(car->xrr_doors().size()));
+    for (const auto& kv : car->xrr_doors())
+        w.w_f32(kv.second.GetHealth());
+
+    if (conn == k_HSteamNetConnection_Invalid)
+        mgr->send_rpc_all(XrrMsgType::VEHICLE_DAMAGE, w.buf);
+    else
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_DAMAGE, w.buf);
+}
+
+static void apply_damage(CCar* car, float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
+{
+    // Death is EXPLOSIVE_EXPLODE's; a zero here would also run scripts' destroyed-car paths.
+    if (health <= 0.f || !car->g_Alive() || car->CPHDestroyable::Destroyed()) return;
+    if (car->xrr_damage_apply(health, wheels, doors) || s_damage_mismatch_logged) return;
+    s_damage_mismatch_logged = true;
+    Msg("![xrRazom][vehicle] car %u: host has %u wheels / %u doors, this copy %u / %u; parts left undamaged",
+        car->ID(), u32(wheels.size()), u32(doors.size()),
+        u32(car->xrr_wheels().size()), u32(car->xrr_doors().size()));
+}
+
+static void read_healths(XrrReader& rd, xr_vector<float>& out)
+{
+    const u8 count = rd.r_u8();
+    out.resize(rd.good() ? count : 0);
+    for (float& h : out)
+        h = rd.r_f32();
+}
+
+void xrr_handle_vehicle_damage(XrrReader& rd)
+{
+    static xr_vector<float> wheels, doors;
+    const u16   car_id = rd.r_u16();
+    const float health = rd.r_f32();
+    read_healths(rd, wheels);
+    read_healths(rd, doors);
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!rd.good() || !mgr || mgr->is_host() || !g_pGameLevel) return;
+
+    if (CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(car_id)))
+    {
+        apply_damage(car, health, wheels, doors);
+        return;
+    }
+
+    // Kept for the car's spawn, as an edge VEHICLE_STATE is.
+    auto it = s_cars.find(car_id);
+    if (it == s_cars.end())
+        it = s_cars.emplace(car_id, VehicleNet{}).first;
+    VehicleNet& n = it->second;
+    if (n.spawned) return;
+    n.heard_ms      = Device.dwTimeGlobal;
+    n.has_damage    = true;
+    n.damage_health = health;
+    n.damage_wheels = wheels;
+    n.damage_doors  = doors;
+}
+
+// Peers replay every car but their own; the host replays only those an avatar holds.
+static void motion_tick(XrrNetManager* mgr)
+{
+    const bool host = mgr->is_host();
+    CActor* actor = Actor();
+    CCar* mine = actor ? held_car(actor) : nullptr;
+    const bool may_send = host ? mgr->has_active_peers() && !mgr->host_broadcast_settling()
+                               : mine != nullptr;
+
+    s_housekeep_accum += Device.dwTimeDelta;
+    const bool housekeep = s_housekeep_accum >= HOUSEKEEP_MS;
+    if (housekeep) s_housekeep_accum %= HOUSEKEEP_MS;
+
+    const bool clock_valid = host || xrr_host_clock().valid();
+    const u32  clock_now   = host ? Device.dwTimeGlobal
+                                  : xrr_host_clock().host_now(Device.dwTimeGlobal);
+
+    for (auto it = s_cars.begin(); it != s_cars.end();)
+    {
+        const u16 id = it->first;
+        VehicleNet& n = it->second;
+        if (!n.spawned)
+        {
+            // Its car never came: a later spawn on a recycled id must not take this pose.
+            if (Device.dwTimeGlobal - n.heard_ms > PENDING_MS) it = s_cars.erase(it);
+            else                                              ++it;
+            continue;
+        }
+        ++it;
+        CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(id));
+        if (!car) continue;
+        if (car->CPHDestroyable::Destroyed())
+        {
+            silence(car, n);
+            continue;
+        }
+
+        // Host only sets it. Before the replay branch: a peer driver's crash damages the host's copy.
+        if (n.damage_dirty)
+        {
+            // Death goes out as the explode edge; a joiner gets the healths in its join state.
+            if (!car->g_Alive() || car->b_exploded || !mgr->has_active_peers())
+                n.damage_dirty = false;
+            else if (may_send)
+            {
+                xrr_vehicle_damage_send(mgr, k_HSteamNetConnection_Invalid, car);
+                n.damage_dirty = false;
+            }
+        }
+
+        if (car != mine && (!host || car->Engaged()))
+        {
+            if (!n.kinematic) freeze(car, n);
+            if (!n.kinematic) continue;
+            play_back(car, n, clock_now, clock_valid);
+            apply_flags(mgr, car, n);
+            continue;
+        }
+
+        // A take-over the attach/detach hooks missed (a raw detach, a failed exit retried).
+        if (n.kinematic)
+        {
+            if (host) host_take_over(car, n);
+            else
+            {
+                const Fvector vel = n.applied_vel;
+                release(car, n, vel);
+            }
+        }
+        if (may_send && (host || car == mine))
+            stream(mgr, car, n, car == mine, housekeep);
+    }
+}
+
+// Engine bridge
+
+void xrr_vehicle_on_car_spawned(CCar* car)
+{
+    VehicleNet& n = s_cars[car->ID()];
+    // A joiner keeps recent state that named this car before it spawned; anything else
+    // belonged to a former holder of the id.
+    const bool pending = !n.spawned && (n.has_wire_flags || n.has_damage)
+                         && Device.dwTimeGlobal - n.heard_ms <= PENDING_MS;
+    if (!pending) n = VehicleNet{};
+    n.spawned = true;
+
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+    if (mgr->is_host())
+    {
+        // A car brought online here may stand elsewhere, or less damaged, on a peer that
+        // already had it. Its RestoreEffect ran before this, so no level marked it.
+        n.last_moved_ms = Device.dwTimeGlobal;
+        n.final_emits   = 0;
+        n.damage_dirty  = true;
+    }
+    else
+    {
+        freeze(car, n);
+        if (n.has_damage)
+        {
+            apply_damage(car, n.damage_health, n.damage_wheels, n.damage_doors);
+            n.has_damage = false;
+            n.damage_wheels.clear();
+            n.damage_doors.clear();
+        }
+    }
+}
+
+void xrr_on_vehicle_attached(CActor* actor, CHolderCustom* holder)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !g_pGameLevel || !holder) return;
+    CCar* car = holder->cast_car();
+    if (!car) return;
+    const bool local = actor == Actor();
+
+    if (VehicleNet* n = spawned_net(car->ID()))
+    {
+        if (local && n->kinematic)
+        {
+            const Fvector vel = n->applied_vel;
+            release(car, *n, vel);
+        }
+        else if (!local)
+        {
+            // Host: held where it stands until the driver's stream arrives.
+            if (mgr->is_host() && !n->kinematic) freeze(car, *n);
+            // use_HolderEx has just started the steering idle.
+            n->applied_steer = 0;
+        }
+    }
+
+    // A peer seats remote avatars only on the host's word.
+    if (!mgr->is_host() && !local) return;
+    if (const u64 netid = netid_of(mgr, actor))
+        xrr_vehicle_seat_send(mgr, k_HSteamNetConnection_Invalid, car->ID(), netid);
+}
+
+void xrr_on_vehicle_detached(CActor* actor, CHolderCustom* holder)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !g_pGameLevel || !holder) return;
+    CCar* car = holder->cast_car();
+    if (!car) return;
+    const u16 car_id = car->ID();
+    const bool local = actor == Actor();
+
+    // A death or the car's destroy must not reseat it.
+    if (!local)
+        forget_wanted(mgr->dummies().peer_netid(actor->ID()), car_id);
+
+    // Absent once the car's own destroy is under way.
+    if (VehicleNet* n = spawned_net(car_id))
+    {
+        if (local && !mgr->is_host())
+        {
+            // Ahead of the vacancy on the same reliable channel: the host resumes from this pose.
+            // Flags before freeze, which hands the engine to the replay.
+            const u8 flags = authority_flags(car, false);
+            freeze(car, *n);
+            const Fmatrix& xf = car->XFORM();
+            Fquaternion q;
+            q.set(xf);
+            send_state(mgr, car_id, flags | VF_SETTLED | VF_EDGE, xf.c, q);
+        }
+        else if (!local && mgr->is_host())
+            host_take_over(car, *n);
+    }
+
+    if (mgr->is_host() || local)
+        xrr_vehicle_seat_send(mgr, k_HSteamNetConnection_Invalid, car_id, 0);
+}
+
+// Only a destroy forgets a car: a peer may still be waiting for one that has not spawned.
+void xrr_vehicle_on_car_destroyed(u16 id)
+{
+    forget_car(id);
+    s_cars.erase(id);
+}
+
+// A spawn's own RestoreEffect finds no spawned entry yet; xrr_vehicle_on_car_spawned marks it.
+void xrr_vehicle_on_car_damage(u16 car_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host()) return;
+    if (VehicleNet* n = spawned_net(car_id))
+        n->damage_dirty = true;
+}
+
+bool xrr_vehicle_is_kinematic(u16 id)
+{
+    auto it = s_cars.find(id);
+    return it != s_cars.end() && it->second.kinematic;
+}
+
+bool xrr_vehicle_sender_holds(XrrNetManager* mgr, HSteamNetConnection sender, CCar* car)
+{
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    CActor* avatar = netid ? avatar_of(mgr, netid) : nullptr;
+    return avatar && held_car(avatar) == car;
+}
+
+// Seats
+
+// The entry can fail (car not spawned yet, or taken); the next tick retries.
+static void reconcile(CActor* avatar, u64 netid)
+{
+    u16 want = NO_CAR;
+    if (avatar->g_Alive())
+    {
+        auto it = s_wanted.find(netid);
+        if (it != s_wanted.end()) want = it->second;
+    }
+
+    if (CCar* held = held_car(avatar))
+    {
+        if (held->ID() == want) return;
+        unseat(avatar);
+    }
+    if (avatar->Holder() || want == NO_CAR) return;
+
+    CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(want));
+    if (!car || car->Engaged() || !avatar->use_HolderEx(car, true)) return;
+    // attach_Actor hides the owner for the driver's first-person camera, which no observer has.
+    avatar->setVisible(TRUE);
+}
+
+void xrr_vehicle_seat_send(XrrNetManager* mgr, HSteamNetConnection conn, u16 car_id, u64 occupant)
+{
+    XrrWriter w;
+    w.w_u16(car_id);
+    w.w_u64(occupant);
+
+    if (!mgr->is_host())
+        mgr->send_to_host_reliable(XrrMsgType::VEHICLE_SEAT, w.buf);
+    else if (conn == k_HSteamNetConnection_Invalid)
+        mgr->send_rpc_all(XrrMsgType::VEHICLE_SEAT, w.buf);
+    else
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_SEAT, w.buf);
+}
+
+static bool car_on_this_level(u16 car_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    const CLevelGraph* lg = ai().get_level_graph();
+    CSE_ALifeDynamicObject* se = alife ? alife->objects().object(car_id, true) : nullptr;
+    return se && lg && smart_cast<CSE_ALifeCar*>(se)
+        && ai().game_graph().vertex(se->m_tGraphID)->level_id() == lg->level_id();
+}
+
+// The tick then unseats the claimant's avatar if it already sat there.
+static void refuse_seat(XrrNetManager* mgr, HSteamNetConnection sender, u64 netid, u16 car_id)
+{
+    forget_wanted(netid, car_id);
+    xrr_vehicle_seat_send(mgr, sender, car_id, SEAT_REFUSED);
+}
+
+static void host_on_seat(XrrNetManager* mgr, HSteamNetConnection sender, u16 car_id, u64 occupant)
+{
+    const u64 netid = mgr->get_player_manager()->netid_by_conn(sender);
+    if (!netid || (occupant && occupant != netid)) return;
+    CActor* avatar = avatar_of(mgr, netid);
+
+    if (occupant)
+    {
+        CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(car_id));
+        // A peer that loads seated claims before the host's copy is online; the seat waits
+        // for the car to spawn near the avatar.
+        if (!car && car_on_this_level(car_id))
+        {
+            s_wanted[netid] = car_id;
+            return;
+        }
+        // Gone or being destroyed: the host owns the switch.
+        if (!car || car->CPHDestroyable::Destroyed())
+        {
+            Msg("![xrRazom][vehicle] peer=%llu claims car %u, %s on the host", netid, car_id,
+                car ? "destroyed" : "absent");
+            refuse_seat(mgr, sender, netid, car_id);
+            return;
+        }
+        if (car->Engaged() && !(avatar && held_car(avatar) == car))
+        {
+            const u64 owner_netid = occupant_of(mgr, car);
+            Msg("[xrRazom][vehicle] peer=%llu lost car %u to %llu", netid, car_id, owner_netid);
+            if (owner_netid) xrr_vehicle_seat_send(mgr, sender, car_id, owner_netid);
+            else             refuse_seat(mgr, sender, netid, car_id);
+            return;
+        }
+        s_wanted[netid] = car_id;
+    }
+    else
+        forget_wanted(netid, car_id);
+
+    if (avatar) reconcile(avatar, netid);
+}
+
+static void peer_on_seat(XrrNetManager* mgr, u16 car_id, u64 occupant)
+{
+    CActor* actor = Actor();
+    CCar* mine = actor ? held_car(actor) : nullptr;
+    const bool holding = mine && mine->ID() == car_id;
+
+    // Names no holder, so the other players' seats in that car stand.
+    if (occupant == SEAT_REFUSED)
+    {
+        if (!holding) return;
+        s_must_leave = car_id;
+        actor->use_HolderEx(nullptr, true);
+        return;
+    }
+
+    forget_car(car_id);
+    // A vacancy never ejects the local actor: a stale one can trail its own re-entry.
+    if (!occupant || occupant == mgr->get_my_snetid()) return;
+
+    // Lost an entry race: the host seated the other player first.
+    if (holding)
+        actor->use_HolderEx(nullptr, true);
+
+    s_wanted[occupant] = car_id;
+}
+
+// Peer: the edge's own eject can fail (detach_Vehicle bails when the capsule does not fit).
+static void leave_lost_car()
+{
+    CActor* actor = Actor();
+    CCar* mine = actor ? held_car(actor) : nullptr;
+    if (!mine || mine->ID() != s_must_leave) s_must_leave = NO_CAR;
+    if (!mine) return;
+
+    const u16 car_id = mine->ID();
+    bool lost = car_id == s_must_leave;
+    for (auto it = s_wanted.begin(); !lost && it != s_wanted.end(); ++it)
+        lost = it->second == car_id;
+    if (lost)
+        actor->use_HolderEx(nullptr, true);
+}
+
+void xrr_handle_vehicle_seat(XrrReader& rd, HSteamNetConnection sender)
+{
+    const u16 car_id   = rd.r_u16();
+    const u64 occupant = rd.r_u64();
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!rd.good() || !mgr || !g_pGameLevel) return;
+
+    if (mgr->is_host()) host_on_seat(mgr, sender, car_id, occupant);
+    else                peer_on_seat(mgr, car_id, occupant);
+}
+
+static void seat_tick(XrrNetManager* mgr)
+{
+    if (s_wanted.empty() && !s_any_seated && s_must_leave == NO_CAR) return;
+
+    // First, so the winner's avatar can take the seat on this same tick.
+    if (!mgr->is_host())
+        leave_lost_car();
+
+    bool any_seated = false;
+    for (const auto& kv : mgr->dummies().netid_to_client())
+    {
+        CActor* avatar = smart_cast<CActor*>(Level().Objects.net_Find(kv.second));
+        if (!avatar) continue;
+        reconcile(avatar, kv.first);
+        if (avatar->Holder()) any_seated = true;
+    }
+    s_any_seated = any_seated;
+}
+
+void xrr_vehicle_tick(XrrNetManager* mgr)
+{
+    if (!mgr || !g_pGameLevel || !mgr->is_session_active()) return;
+    // Seats first: a lost race's eject and the winner's seat decide this tick's authority.
+    seat_tick(mgr);
+    motion_tick(mgr);
+}
+
+// Join
+
+static void send_join_states(XrrNetManager* mgr, HSteamNetConnection conn)
+{
+    for (const auto& kv : s_cars)
+    {
+        const VehicleNet& n = kv.second;
+        if (!n.spawned) continue;
+        CCar* car = smart_cast<CCar*>(Level().Objects.net_Find(kv.first));
+        if (!car || car->CPHDestroyable::Destroyed()) continue;
+
+        const Fmatrix& xf = car->XFORM();
+        Fquaternion q;
+        q.set(xf);
+        const u8 state = n.kinematic ? n.wire_flags : authority_flags(car, local_holds(car));
+        write_state(s_state_writer, kv.first, Device.dwTimeGlobal,
+                    state | VF_SETTLED | VF_EDGE, xf.c, q);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_STATE, s_state_writer.buf);
+        // An all.spawn or world-object copy starts undamaged on the joiner; a seeded one repeats no level.
+        if (car->g_Alive()) xrr_vehicle_damage_send(mgr, conn, car);
+    }
+}
+
+static void send_join_seat(XrrNetManager* mgr, HSteamNetConnection conn, CActor* actor, u64 netid)
+{
+    CCar* car = actor ? held_car(actor) : nullptr;
+    if (car && netid)
+        xrr_vehicle_seat_send(mgr, conn, car->ID(), netid);
+}
+
+// Poses first: the joiner's tick seats each avatar once it has spawned there.
+void xrr_vehicle_send_join(HSteamNetConnection conn)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel) return;
+
+    send_join_states(mgr, conn);
+    send_join_seat(mgr, conn, Actor(), mgr->get_my_snetid());
+    for (const auto& kv : mgr->dummies().netid_to_client())
+        send_join_seat(mgr, conn, smart_cast<CActor*>(Level().Objects.net_Find(kv.second)), kv.first);
+}
+
+void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid)
+{
+    s_wanted.erase(netid);
+    if (!mgr || !g_pGameLevel) return;
+
+    if (CActor* avatar = avatar_of(mgr, netid))
+        unseat(avatar);
+}
+
+bool xrr_vehicle_carry(XrrNetManager* mgr, u64 netid, u16 gvid, u32 lvid, const Fvector& pos)
+{
+    if (!g_pGameLevel || !ai().get_alife()) return false;
+    CActor* actor = netid == mgr->get_my_snetid() ? Actor() : avatar_of(mgr, netid);
+    CCar* car = actor ? held_car(actor) : nullptr;
+    if (!car) return false;
+    xrr_alife_teleport_host(car->ID(), gvid, lvid, pos);
+    return true;
+}
+
+void xrr_vehicle_sync_reset()
+{
+    s_wanted.clear();
+    s_any_seated = false;
+    s_must_leave = NO_CAR;
+
+    // A solo game may go on with these cars: none stays pinned or keeps a replayed engine.
+    for (auto it = s_cars.begin(); it != s_cars.end();)
+    {
+        VehicleNet& n = it->second;
+        if (!n.spawned)
+        {
+            it = s_cars.erase(it);
+            continue;
+        }
+        CCar* car = g_pGameLevel ? smart_cast<CCar*>(Level().Objects.net_Find(it->first)) : nullptr;
+        if (car && n.kinematic)
+            release(car, n, Fvector().set(0.f, 0.f, 0.f));
+        n = VehicleNet{};
+        n.spawned = true;
+        ++it;
+    }
+    s_housekeep_accum = 0;
+    s_damage_mismatch_logged = false;
+}

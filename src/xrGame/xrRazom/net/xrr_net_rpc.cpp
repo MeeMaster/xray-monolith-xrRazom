@@ -9,6 +9,7 @@
 #include "xrr_host_transition.h"
 #include "xrr_world_entry.h"
 #include "../sync/xrr_teleport_sync.h"
+#include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
 #include "../sync/xrr_physics_sync.h"
@@ -16,6 +17,7 @@
 #include "../sync/xrr_npc_use.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
+#include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
 #include "../sync/xrr_relation_sync.h"
 #include "../sync/xrr_disguise_sync.h"
@@ -796,6 +798,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::SLEEP_BEGIN:                 handle_sleep_begin(L, rd); break;
     case XrrMsgType::PEER_TELEPORT_REQUEST:       handle_peer_teleport_request(rd); break;
     case XrrMsgType::TELEPORT_ALL:                handle_teleport_all(rd); break;
+    case XrrMsgType::ALIFE_TELEPORT:              xrr_handle_alife_teleport(rd); break;
     case XrrMsgType::MUTANT_LOOT:                 xrr_handle_mutant_loot(L, rd, sender); break;
     case XrrMsgType::ACHIEVEMENT_EARNED:          XrrAchievementSync::handle_earned(rd, L, sender); break;
     case XrrMsgType::ROUTE_OPENED:                XrrRouteSync::handle_opened(rd, L, sender); break;
@@ -807,7 +810,10 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
     case XrrMsgType::HELI_SPAWN:                  xrr_handle_heli_spawn(rd); break;
     case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
-    case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd); break;
+    case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd, sender, raw); break;
+    case XrrMsgType::VEHICLE_SEAT:                xrr_handle_vehicle_seat(rd, sender); break;
+    case XrrMsgType::VEHICLE_STATE:               xrr_handle_vehicle_state(rd, sender, raw); break;
+    case XrrMsgType::VEHICLE_DAMAGE:              xrr_handle_vehicle_damage(rd); break;
     case XrrMsgType::WOUNDED_STATE:               xrr_wounded_handle_msg(rd, sender, raw); break;
     case XrrMsgType::NPC_EDGE_BATCH:              xrr_handle_npc_edge_batch(L, rd); break;
     case XrrMsgType::PEER_PROGRESS_DELTA:         xrr_handle_peer_progress_delta(rd, L); break;

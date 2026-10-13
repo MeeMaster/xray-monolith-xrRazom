@@ -57,6 +57,9 @@ public:
 	void SetNotNeedSave();
 	IC bool IsRemoving() { return b_removing; }
 	u32 DefaultExitenceTime() { return existence_time; }
+	// xrRazom: a peer replays the host's split; the next copy spawned from this source claims the part.
+	bool xrr_split_at(u16 bone);
+	u16 xrr_pending_split_bone() const;
 	CPHSkeleton();
 	virtual ~CPHSkeleton();
 };

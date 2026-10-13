@@ -56,6 +56,7 @@ class CPHFracture : public CShellSplitInfo
 public:
 	bool Update(CPHElement* element);
 	IC bool Breaked() { return m_breaked; }
+	IC void SetBreaked(bool v) { m_breaked = v; }
 	void SetMassParts(const dMass& first, const dMass& second);
 	void MassSetZerro();
 	void MassAddToFirst(const dMass& m);

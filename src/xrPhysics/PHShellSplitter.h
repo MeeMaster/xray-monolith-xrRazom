@@ -65,6 +65,7 @@ public:
 	void SetUnbreakable();
 	void SetBreakable();
 	bool IsUnbreakable() { return m_unbreakable; }
+	bool ForceBreak(u16 bone_id);
 };
 
 

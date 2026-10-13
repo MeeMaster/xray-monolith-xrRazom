@@ -305,6 +305,7 @@ BOOL CCar::net_Spawn(CSE_Abstract* DC)
     m_visual_camera.net_Spawn(DC);
 #endif
 
+	xrr_vehicle_on_car_spawned(this); // xrRazom
 	return (CScriptEntity::net_Spawn(DC));
 }
 
@@ -342,6 +343,7 @@ void CCar::net_Destroy()
 #endif
 
 	if (m_car_weapon) xrr_on_car_weapon_destroy(ID()); // xrRazom
+	xrr_vehicle_on_car_destroyed(ID()); // xrRazom
 
 #ifdef CAR_NEW
 	StopEngine();
@@ -661,6 +663,15 @@ void CCar::OnHUDDraw(CCustomHUD* hud, IDSGraphManager* DM)
 //void CCar::Hit(float P,Fvector &dir,CObject * who,s16 element,Fvector p_in_object_space, float impulse, ALife::EHitType hit_type)
 void CCar::Hit(SHit* pHDS)
 {
+	// xrRazom: the host owns car health; a peer forwards its own hits and drops the rest.
+	// The push stays on the machine simulating the car: its driver's.
+	if (xrr_send_peer_destroyable_hit(ID(), *pHDS))
+	{
+		if (xrr_local_actor_mans(this))
+			CPhysicsShellHolder::Hit(pHDS);
+		return;
+	}
+
 	SHit HDS = *pHDS;
 	//if(CDelayedActionFuse::isActive()||Initiator()==u16(-1)&&HDS.hit_type==ALife::eHitTypeStrike)
 	//{
@@ -748,13 +759,15 @@ void CCar::PHHit(SHit& H)
 void CCar::ApplyDamage(u16 level)
 {
 	CDamagableItem::ApplyDamage(level);
+	xrr_vehicle_on_car_damage(ID()); // xrRazom
 	switch (level)
 	{
 	case 1: m_damage_particles.Play1(this);
 		break;
 	case 2:
 		{
-			if (!CDelayedActionFuse::isActive())
+			// xrRazom: a peer's copy would drain to a death of its own; the host's explode edge kills it.
+			if (!CDelayedActionFuse::isActive() && !xrr_is_peer_session())
 			{
 				CDelayedActionFuse::CheckCondition(GetfHealth());
 			}
@@ -1229,6 +1242,57 @@ void CCar::StopEngine()
 	b_engine_on = false;
 	UpdatePower(); //set engine friction;
 	m_current_rpm = 0.f;
+}
+
+// xrRazom: StopEngine and StartEngine that hand the running sound to and from another
+// machine's replayed stream, so a change of driver plays no stall and no starter crank.
+void CCar::xrr_engine_to_replay()
+{
+	if (!b_engine_on) return;
+	StopExhausts();
+	NeutralDrive();
+	b_engine_on = false;
+	UpdatePower();
+	m_current_rpm = 0.f;
+}
+
+void CCar::xrr_engine_from_replay()
+{
+	if (m_fuel < EPS || b_engine_on) return;
+	PlayExhausts();
+	b_engine_on = true;
+	m_current_rpm = 0.f;
+	b_starting = true;
+}
+
+// xrRazom: another machine's damage on this copy. HitEffect applies only the levels newly
+// reached, so a repeat or a rise plays nothing; vanilla never un-applies a level either.
+bool CCar::xrr_damage_apply(float health, const xr_vector<float>& wheels, const xr_vector<float>& doors)
+{
+	SetfHealth(health);
+	CDamagableItem::HitEffect();
+
+	const bool wheels_match = wheels.size() == m_wheels_map.size();
+	if (wheels_match)
+	{
+		u32 i = 0;
+		for (auto& kv : m_wheels_map)
+		{
+			kv.second.SetHealth(wheels[i++]);
+			kv.second.HitEffect();
+		}
+	}
+	const bool doors_match = doors.size() == m_doors.size();
+	if (doors_match)
+	{
+		u32 i = 0;
+		for (auto& kv : m_doors)
+		{
+			kv.second.SetHealth(doors[i++]);
+			kv.second.HitEffect();
+		}
+	}
+	return wheels_match && doors_match;
 }
 
 void CCar::Stall()

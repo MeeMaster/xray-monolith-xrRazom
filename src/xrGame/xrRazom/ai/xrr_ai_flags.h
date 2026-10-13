@@ -24,6 +24,8 @@ static_assert(u8(FLAG_SAFE) == u8(FLAG_SPRINT),  "FLAG_SAFE and FLAG_SPRINT must
 // A bit in the player proxy's trailing MovingState() word: EMoveCommand stops at
 // 1<<14 and engine consumers test specific mcX bits, so the top half is inert there.
 static const u32 XRR_MSTATE_WOUNDED = (1ul << 31);
+// The sender sits in a car: its AI_POS is the seat, never a place for a body.
+static const u32 XRR_MSTATE_SEATED  = (1ul << 30);
 
 // Monster flags reuse stalker bits; the encode/decode paths are type-branched.
 static const u8 FLAG_MONSTER_MELEE       = 0x01;

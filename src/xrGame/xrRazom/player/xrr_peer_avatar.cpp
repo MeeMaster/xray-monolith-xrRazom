@@ -26,6 +26,8 @@
 #include "Hit.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
+#include "holder_custom.h"
+#include "Car.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "script_game_object.h"
@@ -181,6 +183,11 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
     if ((mask & AI_HEALTH) && g_Alive())
         SetfHealth(_max(health, EPS));
 
+    // Seated, the car glues the body to its seat and the character is destroyed. Seated
+    // only on the sender, the seat would hard-place the live body inside the hull.
+    if (Holder() || (mstate_bits & XRR_MSTATE_SEATED))
+        return;
+
     if (have_phys && (mask & AI_POS))
     {
         net_update_A N_A;
@@ -240,17 +247,22 @@ void CXrrPeerAvatar::apply_player_state(u16 mask,
 void CXrrPeerAvatar::UpdateCL()
 {
     inherited::UpdateCL();
-    // shedule_Update alone samples the spline at scheduler cadence: stepped motion.
-    make_Interpolation();
 
-    // PH_B_CrPr captures IStart from Position(), which vanilla refreshes only at
-    // scheduler cadence; a stale one inflates make_Interpolation's velocity enough
-    // to break props on contact.
-    if (g_Alive())
+    // Seated, inherited::UpdateCL has just glued XFORM to the car seat.
+    if (!Holder())
     {
-        Fvector body_pos;
-        character_physics_support()->movement()->GetPosition(body_pos);
-        Position().set(body_pos);
+        // shedule_Update alone samples the spline at scheduler cadence: stepped motion.
+        make_Interpolation();
+
+        // PH_B_CrPr captures IStart from Position(), which vanilla refreshes only at
+        // scheduler cadence; a stale one inflates make_Interpolation's velocity enough
+        // to break props on contact.
+        if (g_Alive())
+        {
+            Fvector body_pos;
+            character_physics_support()->movement()->GetPosition(body_pos);
+            Position().set(body_pos);
+        }
     }
 
     update_strap_transition();
@@ -277,6 +289,50 @@ void CXrrPeerAvatar::UpdateCL()
         m_xrr_full_body_end_ms = 0;
         m_xrr_full_body_motion = MotionID();
     }
+}
+
+void CXrrPeerAvatar::net_Destroy()
+{
+    if (m_holder)
+    {
+        m_holder->detach_Actor();
+        m_holder = nullptr;
+    }
+    inherited::net_Destroy();
+}
+
+// detach_Vehicle without its box test, which runs where the avatar stood when it got in and
+// fails for good on a copy whose spot is now taken (or once a death has built the ragdoll).
+void CXrrPeerAvatar::leave_seat()
+{
+    if (!m_holder) return;
+    use_HolderEx(nullptr, true);
+    if (!m_holder) return;
+
+    CHolderCustom* holder = m_holder;
+    SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
+    inventory().SetActiveSlot(inventory().GetPrevActiveSlot());
+    inventory().SetPrevActiveSlot(NO_ACTIVE_SLOT);
+
+    CPHMovementControl* movement = character_physics_support()->movement();
+    movement->CreateCharacter();
+    CCar* car = holder->cast_car();
+    if (car && !car->IsRemoteControl())
+    {
+        movement->SetPosition(holder->ExitPosition());
+        movement->SetVelocity(holder->ExitVelocity());
+    }
+
+    holder->detach_Actor();
+    m_holder   = nullptr;
+    m_holderID = u16(-1);
+
+    SetCallbacks();
+    IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual());
+    V->PlayCycle(m_anims->m_normal.legs_idle);
+    V->PlayCycle(m_anims->m_normal.m_torso_idle);
+
+    xrr_on_vehicle_detached(this, holder);
 }
 
 void CXrrPeerAvatar::make_Interpolation()
@@ -420,6 +476,20 @@ void CXrrPeerAvatar::apply_weapon_edge(u8 weapon_state, u8 substate, u8 aux)
     }
 }
 
+// A new skeleton comes up standing, with the spine look callbacks that attach_Vehicle
+// removed; an avatar seated before its outfit arrived gets attach_Vehicle's pose back.
+void CXrrPeerAvatar::restore_seated_pose()
+{
+    CCar* car = Holder() ? Holder()->cast_car() : nullptr;
+    if (!car || car->IsRemoteControl()) return;
+
+    IKinematics* K = smart_cast<IKinematics*>(Visual());
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
+    K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
+    steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : car->e_state_steer == CCar::left ? -1.f : 0.f);
+}
+
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,
                                     u8 fire_mode, u8 gl_mode, pcstr detector,
                                     u8 lights, u16 weapon_item_id,
@@ -427,7 +497,10 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
 {
     // The wire visual is the only source: CCustomOutfit::ApplySkinModel skips avatars.
     if (visual && visual[0] && xr_strcmp(cNameVisual().c_str(), visual) != 0)
+    {
         ChangeVisual(visual);
+        restore_seated_pose();
+    }
 
     m_xrr_gear_known     = true;
     m_xrr_want_outfit_id = outfit_item_id;
@@ -926,6 +999,9 @@ void CXrrPeerAvatar::apply_death()
 
 void CXrrPeerAvatar::Die(CObject* who)
 {
+    // CActor::Die's vehicle eject is bypassed with the rest of it.
+    leave_seat();
+
     // CEntityAlive::Die still runs the death callback, GE_ASSIGN_KILLER and the ragdoll.
     conditions().SetHealth(0.f);
     CEntityAlive::Die(who);

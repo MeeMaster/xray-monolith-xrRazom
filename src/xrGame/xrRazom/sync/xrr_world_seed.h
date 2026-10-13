@@ -12,6 +12,10 @@ class  CSE_Abstract;
 // Host: selects seed cargo. Peer: the world-object channel's "seed-owned" test.
 bool xrr_is_static_world_seed_se(CSE_Abstract* se);
 
+// A parentless world object no other channel owns (not an item, creature, squad,
+// heli, bed or debris; not the actor or an avatar). all.spawn statics included.
+bool xrr_is_world_fixture_se(CSE_Abstract* se);
+
 bool xrr_is_break_spawn_debris(CSE_Abstract* se);
 
 // Must be sent immediately before LOAD_LEVEL on the same connection, so the

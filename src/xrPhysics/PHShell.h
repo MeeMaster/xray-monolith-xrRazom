@@ -198,6 +198,7 @@ public:
 	virtual void BlockBreaking() { if (m_spliter_holder)m_spliter_holder->SetUnbreakable(); }
 	virtual void UnblockBreaking() { if (m_spliter_holder)m_spliter_holder->SetBreakable(); }
 	virtual bool IsBreakingBlocked() { return m_spliter_holder && m_spliter_holder->IsUnbreakable(); }
+	virtual bool ForceBreak(u16 bone_id) { return m_spliter_holder && m_spliter_holder->ForceBreak(bone_id); }
 	///////	////////////////////////////////////////////////////////////////////////////////////////////
 	virtual void get_LinearVel(Fvector& velocity) const;
 	virtual void get_AngularVel(Fvector& velocity) const;

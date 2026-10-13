@@ -19,6 +19,7 @@
 #include "actor_defs.h"
 #include "CharacterPhysicsSupport.h"
 #include "PHMovementControl.h"
+#include "holder_custom.h"
 #include "Inventory.h"
 #include "Weapon.h"
 #include "WeaponMagazined.h"
@@ -240,6 +241,8 @@ static u32 derive_player_mstate(CActor* actor)
     u32 mstate = actor->MovingState();
     if (xrr_wounded_local())
         mstate |= XRR_MSTATE_WOUNDED;
+    if (actor->Holder() && actor->Holder()->cast_car())
+        mstate |= XRR_MSTATE_SEATED;
     return mstate;
 }
 
@@ -479,7 +482,13 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     st.last_alive = true;
 
     update_afk_counter(actor, st, tick_dt_ms);
-    push_detection_tick(actor, mgr, st, tick_dt_ms);
+
+    // Seated, the character is destroyed and the car owns the body.
+    const bool seated = actor->Holder() && actor->Holder()->cast_car();
+    if (seated)
+        st.push_residual_ms = 0;
+    else
+        push_detection_tick(actor, mgr, st, tick_dt_ms);
 
     if (st.push_residual_ms > 0)
     {
@@ -521,6 +530,8 @@ void xrr_player_sync_tick(XrrNetManager* mgr)
     // Always re-stated (7 B) so a dropped movement edge heals on the next packet;
     // the receiver is edge-guarded.
     mask |= AI_FLAGS;
+    if (seated)
+        mask &= ~u16(PLAYER_PHYS);
 
     XrrPlayerStateWire ws;
     ws.pos             = pos;

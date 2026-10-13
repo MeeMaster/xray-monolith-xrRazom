@@ -175,8 +175,12 @@ XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock tra
 XRR_MSG( INTERACT,                0, "INTERACT"      )  // door/campfire/button activate
 XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
-XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps)
+XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
+
+// jf=1: a transition's relocations precede LOAD_LEVEL on the wire; held behind it they
+// would be dropped with the old world.
+XRR_MSG( ALIFE_TELEPORT,          1, "AL_TELEPORT"   )  // a world fixture's teleport_object: peer→host request, host→all apply; id, section, gvid, lvid, pos
 XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepbag; the host mints + marks
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb
@@ -215,7 +219,12 @@ XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // a host-only heli abse
 XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 
 // Mounted guns
-XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: every active car weapon's firing flag + desired direction
+XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay
+
+// Vehicles
+XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant); peer→host claim/exit, host→all edges
+XRR_MSG( VEHICLE_STATE,           0, "VEH_ST"        )  // unreliable ≤30 Hz, reliable on an engine/lights edge: one car's pose + flags; driver→host→relay or host→all
+XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→all on a damage level edge, host→joiner per car: car, wheel and door healths
 
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.

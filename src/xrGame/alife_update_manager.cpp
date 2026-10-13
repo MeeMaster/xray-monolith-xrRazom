@@ -163,10 +163,18 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 	if (m_changing_level)
 		return (false);
 
+	// xrRazom: a co-op host waiting on a loading peer refuses before the hook moves anything.
+	if (xrr_level_change_refused())
+		return (false);
+
 #ifdef	ENGINE_LUA_ALIFE_UPDAGE_MANAGER_CALLBACKS
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("_G.CALifeUpdateManager__on_before_change_level", funct))
+	{
+		xrr_set_level_change_hook_active(true);
 		funct(&net_packet);
+		xrr_set_level_change_hook_active(false);
+	}
 #endif
 
 	// xrRazom: intercept level transitions for connected co-op sessions.
@@ -234,6 +242,7 @@ bool CALifeUpdateManager::change_level(NET_Packet& net_packet)
 		holder->m_tNodeID = graph().actor()->m_tNodeID;
 		holder->o_Position = graph().actor()->o_Position;
 		holder->o_Angle = graph().actor()->o_Angle;
+		xrr_on_level_change_holder(holder, holder_safe_position);
 	}
 
 	string256 autoave_name;

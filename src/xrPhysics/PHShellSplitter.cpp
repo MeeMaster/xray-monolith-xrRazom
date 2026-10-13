@@ -539,3 +539,35 @@ CPHShellSplitter::CPHShellSplitter()
 {
 	m_breaked = false;
 }
+
+bool CPHShellSplitterHolder::ForceBreak(u16 bone_id)
+{
+	SPLITTER_I i = m_splitters.begin(), e = m_splitters.end();
+	for (; i != e; ++i)
+	{
+		bool hit = false;
+		if (i->m_type == CPHShellSplitter::splJoint)
+		{
+			hit = i->m_joint != u16(-1) && m_pShell->joints[i->m_joint]->BoneID() == bone_id;
+		}
+		else if (i->m_element != u16(-1))
+		{
+			CPHFracturesHolder* fh = m_pShell->elements[i->m_element]->FracturesHolder();
+			if (!fh) continue;
+			FRACTURE_I f_i = fh->m_fractures.begin(), f_e = fh->m_fractures.end();
+			for (; f_i != f_e && !hit; ++f_i)
+			{
+				if (f_i->m_bone_id != bone_id) continue;
+				f_i->SetBreaked(true);
+				hit = true;
+			}
+			// A blocked holder never ran PhDataUpdate, so these impacts are stale; the split would replay them.
+			if (hit) fh->m_impacts.clear();
+		}
+		if (!hit) continue;
+		i->m_breaked = true;
+		m_has_breaks = true;
+		return true;
+	}
+	return false;
+}

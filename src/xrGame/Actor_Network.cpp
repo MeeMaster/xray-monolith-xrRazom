@@ -802,6 +802,9 @@ void CActor::net_Relcase(CObject* O)
 	{
 		m_pVehicleWeLookingAt = NULL;
 	}
+	// xrRazom: the raw detach below skips CreateCharacter and the seat sync's detach edge.
+	if (HC && HC == m_holder && xrr_session_active())
+		use_HolderEx(nullptr, true);
 	if (HC && HC == m_holder)
 	{
 		m_holder->detach_Actor();

@@ -14,10 +14,23 @@
 #include "ai_space.h"
 #include "game_graph.h"
 #include "PHDestroyable.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #define F_MAX         3.402823466e+38F
 
 u32 CPHSkeleton::existence_time = 5000;
+
+// xrRazom: a peer splits only where the host did (xrr_split_at), never from its own physics.
+static bool xrr_peer_in_session()
+{
+	return xrr_session_active() && !xrr_is_host();
+}
+
+static void xrr_peer_block_breaking(CPhysicsShellHolder* obj)
+{
+	if (obj->PPhysicsShell() && xrr_peer_in_session())
+		obj->PPhysicsShell()->BlockBreaking();
+}
 
 bool IC CheckObjectSize(IKinematics* K)
 {
@@ -78,6 +91,9 @@ bool CPHSkeleton::Spawn(CSE_Abstract* D)
 	{
 		source = smart_cast<CPHSkeleton*>(Level().Objects.net_Find(po->source_id));
 		VERIFY(source);
+		// xrRazom: the else branch would build the source's whole visual as a second object.
+		if (!source && xrr_peer_in_session())
+			return true;
 	}
 	if (source)
 	{
@@ -86,6 +102,7 @@ bool CPHSkeleton::Spawn(CSE_Abstract* D)
 		m_flags.set(CSE_PHSkeleton::flSpawnCopy,FALSE);
 		po->_flags.set(CSE_PHSkeleton::flSpawnCopy,FALSE);
 		po->source_id = BI_NONE;
+		xrr_peer_block_breaking(PPhysicsShellHolder());
 		return true;
 	}
 	else
@@ -131,6 +148,7 @@ bool CPHSkeleton::Spawn(CSE_Abstract* D)
 				}
 			}
 		}
+		xrr_peer_block_breaking(obj);
 	}
 	return false;
 }
@@ -283,6 +301,9 @@ void CPHSkeleton::ClearUnsplited()
 
 void CPHSkeleton::SpawnCopy()
 {
+	// xrRazom: the host's copy reaches the peer as WORLD_OBJECT_SPAWN.
+	if (xrr_peer_in_session())
+		return;
 	if (PPhysicsShellHolder()->Local())
 	{
 		CSE_Abstract* D = F_entity_Create("ph_skeleton_object"); //*cNameSect()
@@ -312,6 +333,33 @@ void CPHSkeleton::PHSplit()
 	u16 i = u16(m_unsplited_shels.size()) - spawned;
 	//	Msg("%o,spawned,%d",this,i);
 	for (; i; --i) SpawnCopy();
+}
+
+bool CPHSkeleton::xrr_split_at(u16 bone)
+{
+	CPhysicsShell* shell = PPhysicsShellHolder()->PPhysicsShell();
+	if (!shell || !shell->ForceBreak(bone))
+		return false;
+	const u32 parked = u32(m_unsplited_shels.size());
+	shell->SplitProcess(m_unsplited_shels);
+	bool found = false;
+	for (u32 i = parked; i < m_unsplited_shels.size(); ++i)
+	{
+		// A frozen car copy's Fix() rides along into the part, which would hang in the air.
+		CPhysicsShell* part = m_unsplited_shels[i].first;
+		for (u16 e = 0; e < part->get_ElementsNumber(); ++e)
+			part->get_ElementByStoreOrder(e)->ReleaseFixed();
+		// The part's new splitter is breakable until its copy spawns; a break of its own
+		// would park an extra shell that the next copy claims instead of its own part.
+		part->BlockBreaking();
+		found = found || m_unsplited_shels[i].second == bone;
+	}
+	return found;
+}
+
+u16 CPHSkeleton::xrr_pending_split_bone() const
+{
+	return m_unsplited_shels.empty() ? BI_NONE : m_unsplited_shels.front().second;
 }
 
 

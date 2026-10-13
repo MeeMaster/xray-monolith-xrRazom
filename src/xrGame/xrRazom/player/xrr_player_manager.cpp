@@ -5,6 +5,7 @@
 #include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_wounded.h"
+#include "../sync/xrr_vehicle_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -125,6 +126,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::world_items       (conn, netid);
     XrrJoinSync::explosives_auth   (conn, netid);
     XrrJoinSync::helis             (conn, netid);
+    xrr_vehicle_send_join(conn);
     XrrJoinSync::artifact_paths    (conn, netid, L);
     XrrJoinSync::destroyed_objects  (conn, netid);
     XrrJoinSync::physics_objects    (conn, netid);

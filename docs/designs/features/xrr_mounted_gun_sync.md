@@ -170,11 +170,9 @@ No Lua.
 
 - **`CWeaponStatMgun`** — the other mounted-gun class. Same inputs, so it can join this
   message; not built until something uses it in co-op.
-- **Manned car weapons** — a player driving a car with a gun. Authority there is the
-  driver's machine (`xrr_vehicle_sync.md` §3.1); the same payload sent driver → host →
-  relay is the natural fit. One thing vehicle sync must settle then: a seated owner makes
-  `OnShot` pass parent id 0, so the hit's `who` becomes the host actor and
-  `xrr_relay_npc_hit_to_peer` drops it when friendly fire is off.
+- **Manned car weapons** — now covered by vehicle sync step 2e (`xrr_vehicle_sync.md`
+  §3.1): the driver's machine is the authority, its record goes driver → host → relay
+  in this same message, and `OnShot` names the seated actor or avatar as the shooter.
 - **A scheme that drives the gun on the peer.** `bind_car` and `ph_car` run ungated on a
   peer, so a mod that brings back a scripted armed car (the released BTRs' `[ph_car]`,
   `target = actor`) would have the peer's script fight the stream. The fix then is to

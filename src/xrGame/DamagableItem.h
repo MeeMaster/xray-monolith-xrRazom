@@ -27,6 +27,7 @@ public:
 	virtual void Init(float max_health, u16 level_num);
 	void Hit(float P);
 	void SetHealth(float health) { m_health = health; }
+	float GetHealth() const { return m_health; } // xrRazom
 protected:
 	virtual float Health() { return m_health; }
 };

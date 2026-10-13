@@ -10,6 +10,7 @@
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrphysics/MathUtils.h"
 #include "game_object_space.h"
+#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 bool CCar::DoorHit(float P, s16 element, ALife::EHitType hit_type)
 {
@@ -711,6 +712,7 @@ void CCar::SDoor::Break()
 void CCar::SDoor::ApplyDamage(u16 level)
 {
 	inherited::ApplyDamage(level);
+	xrr_vehicle_on_car_damage(pcar->ID()); // xrRazom
 	switch (level)
 	{
 	case 1: Break();

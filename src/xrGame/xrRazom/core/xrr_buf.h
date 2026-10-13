@@ -52,6 +52,10 @@ struct XrrWriter
         w_float_q8(q.x, -1.f, 1.f); w_float_q8(q.y, -1.f, 1.f);
         w_float_q8(q.z, -1.f, 1.f); w_float_q8(q.w, -1.f, 1.f);
     }
+    void w_quat_q16(const Fquaternion& q) {
+        w_float_q16(q.x, -1.f, 1.f); w_float_q16(q.y, -1.f, 1.f);
+        w_float_q16(q.z, -1.f, 1.f); w_float_q16(q.w, -1.f, 1.f);
+    }
 };
 
 template <size_t N>
@@ -127,6 +131,12 @@ struct XrrReader
         Fquaternion q;
         q.x = r_float_q8(-1.f, 1.f); q.y = r_float_q8(-1.f, 1.f);
         q.z = r_float_q8(-1.f, 1.f); q.w = r_float_q8(-1.f, 1.f);
+        return q;
+    }
+    Fquaternion r_quat_q16() {
+        Fquaternion q;
+        q.x = r_float_q16(-1.f, 1.f); q.y = r_float_q16(-1.f, 1.f);
+        q.z = r_float_q16(-1.f, 1.f); q.w = r_float_q16(-1.f, 1.f);
         return q;
     }
     size_t remaining() const { return size_t(end - p); }

@@ -11,6 +11,8 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
 #include "xrServer.h"
 #include "xrMessages.h"
 #include "ai_space.h"
@@ -48,14 +50,15 @@ bool xrr_is_static_world_seed_se(CSE_Abstract* se)
 
 // Unlike the seed, all.spawn statics are in scope: a mod can hang se_object
 // state on them. Actor and avatars are out: their store is per-machine.
-static bool is_se_mutation_eligible(CSE_Abstract* se)
+bool xrr_is_world_fixture_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (se->ID == 0 || xrr_is_player_dummy(u16(se->ID))) return false;
     return !owned_by_another_channel(se);
 }
 
-// Broken-prop debris: GenSpawnReplace stamps source_id, nothing else sets it.
+// Destroy debris (GenSpawnReplace) and live split copies (SpawnCopy) carry a
+// source_id; a save load clears it, so only unsaved pieces match.
 bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 {
     CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se);
@@ -96,6 +99,26 @@ static u32 write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
     bytes += u32(w.buf.size() - before);
 
     return bytes;
+}
+
+// A saved car spawns from the CSE's saved bone states, which only a save refreshes,
+// so a car moved since then would reach the joiner at its saved pose. This is the
+// vanilla save step (Objects_net_Save + Process_save) for that one object.
+static void refresh_car_se(CSE_ALifeDynamicObject* dyn)
+{
+    if (!g_pGameLevel || !smart_cast<CSE_ALifeCar*>(dyn)) return;
+
+    CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(dyn->ID)));
+    if (!go || go->getDestroy() || !go->net_SaveRelevant()) return;
+    CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
+    if (!psh || !psh->PPhysicsShell()) return;
+
+    NET_Packet pkt;
+    pkt.write_start();
+    pkt.read_start();
+    go->net_Save(pkt);
+    CSE_Abstract* se = dyn;
+    se->load(pkt);
 }
 
 // Host-side: ids peers already hold, via the join walk or an earlier delta.
@@ -153,7 +176,7 @@ void xrr_mark_se_object_dirty(u16 id)
         xrr_enqueue_parts_resync(id);
         return;
     }
-    if (mgr->is_host() && is_se_mutation_eligible(se))
+    if (mgr->is_host() && xrr_is_world_fixture_se(se))
         s_se_dirty.insert(id);
 }
 
@@ -179,6 +202,8 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
         if (xrr_is_static_world_seed_se(se))
         {
+            // Join walk only: the delta path runs inside net_Spawn, before the shell exists.
+            refresh_car_se(se);
             c.next_entry();
             bytes += write_seed_entry(c.w, se);
             if (se->m_flags.test(CSE_ALifeObject::flCanSave))
@@ -190,7 +215,7 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
 
         // Blob-only entry (spawn_len 0) for se_object state on a non-seed static.
         // Not added to s_host_seeded, which gates creation deltas only.
-        if (!is_se_mutation_eligible(se)) continue;
+        if (!xrr_is_world_fixture_se(se)) continue;
         xr_vector<u8> blob = xrr_capture_item_se_blob(static_cast<u16>(se->ID));
         if (blob.empty()) continue;
 
@@ -786,7 +811,7 @@ namespace
         {
             CSE_Abstract* se = alife->objects().object(id, true);
             if (!se) continue;                          // gone — the release voice already spoke
-            if (!is_se_mutation_eligible(se)) continue;
+            if (!xrr_is_world_fixture_se(se)) continue;
 
             // A saveable fixture peers don't hold yet carries its blob in the creation
             // delta or seed entry; a mutation now would only wait for it and expire.

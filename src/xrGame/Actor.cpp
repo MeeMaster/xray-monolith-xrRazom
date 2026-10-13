@@ -1565,6 +1565,7 @@ bool CActor::attach_Vehicle(CHolderCustom *object, bool bForce)
 			{
 				this->callback(GameObject::eAttachVehicle)(GO->lua_game_object());
 			}
+			xrr_on_vehicle_attached(this, object); // xrRazom
 			return true;
 		}
 	}
@@ -1576,6 +1577,7 @@ void CActor::detach_Vehicle(bool bForce)
 	if (!m_holder)
 		return;
 
+	CHolderCustom* holder = m_holder; // xrRazom
 	if (bForce || !m_holder->ExitLocked())
 	{
 		CGameObject *GO = smart_cast<CGameObject *>(m_holder);
@@ -1630,6 +1632,7 @@ void CActor::detach_Vehicle(bool bForce)
 		{
 			this->callback(GameObject::eDetachVehicle)(GO->lua_game_object());
 		}
+		xrr_on_vehicle_detached(this, holder); // xrRazom
 	}
 }
 #else

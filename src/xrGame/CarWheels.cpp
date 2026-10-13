@@ -9,6 +9,7 @@
 #include "car.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../xrphysics/ExtendedGeom.h"
+#include "xrRazom/core/xrr_engine_bridge.h" // xrRazom
 
 CCar::SWheel::SWheelCollisionParams::SWheelCollisionParams()
 {
@@ -160,6 +161,7 @@ void CCar::SWheel::SetSteerLimits(float hi, float lo)
 void CCar::SWheel::ApplyDamage(u16 level)
 {
 	inherited::ApplyDamage(level);
+	xrr_vehicle_on_car_damage(car->ID()); // xrRazom
 	if (!joint) return;
 	if (level == 0)return;
 	float sf, df;
