@@ -5,6 +5,7 @@
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_host_clock.h"
+#include "../player/xrr_peer_avatar.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
@@ -150,6 +151,12 @@ static CActor* avatar_of(XrrNetManager* mgr, u64 netid)
 {
     const u16 id = mgr->dummies().client_id(netid);
     return id != u16(-1) ? smart_cast<CActor*>(Level().Objects.net_Find(id)) : nullptr;
+}
+
+static void unseat(CActor* avatar)
+{
+    if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(avatar))
+        av->leave_seat();
 }
 
 static u64 netid_of(XrrNetManager* mgr, CActor* actor)
@@ -1001,7 +1008,7 @@ bool xrr_vehicle_sender_holds(XrrNetManager* mgr, HSteamNetConnection sender, CC
 
 // Seats
 
-// Either use_HolderEx can fail (exit blocked, car destroyed); the next tick retries.
+// The entry can fail (car not spawned yet, or taken); the next tick retries.
 static void reconcile(CActor* avatar, u64 netid)
 {
     u16 want = NO_CAR;
@@ -1014,7 +1021,7 @@ static void reconcile(CActor* avatar, u64 netid)
     if (CCar* held = held_car(avatar))
     {
         if (held->ID() == want) return;
-        avatar->use_HolderEx(nullptr, true);
+        unseat(avatar);
     }
     if (avatar->Holder() || want == NO_CAR) return;
 
@@ -1221,16 +1228,8 @@ void xrr_vehicle_on_peer_departed(XrrNetManager* mgr, u64 netid)
     s_wanted.erase(netid);
     if (!mgr || !g_pGameLevel) return;
 
-    CActor* avatar = avatar_of(mgr, netid);
-    CCar* held = avatar ? held_car(avatar) : nullptr;
-    if (!held) return;
-
-    const u16 car_id = held->ID();
-    avatar->use_HolderEx(nullptr, true);
-    // The detach hook announced a successful exit; the release about to follow
-    // frees the car on its own, so only a failed exit needs the edge here.
-    if (avatar->Holder())
-        xrr_vehicle_seat_send(mgr, k_HSteamNetConnection_Invalid, car_id, 0);
+    if (CActor* avatar = avatar_of(mgr, netid))
+        unseat(avatar);
 }
 
 bool xrr_vehicle_carry(XrrNetManager* mgr, u64 netid, u16 gvid, u32 lvid, const Fvector& pos)

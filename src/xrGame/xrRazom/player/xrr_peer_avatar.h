@@ -33,6 +33,9 @@ public:
     // A seated avatar's character is destroyed; a CrPr armed before seating must not run it.
     void PH_B_CrPr() override { if (Holder()) return; inherited::PH_B_CrPr(); }
 
+    // Always leaves the seat: the player's own machine has already decided the exit.
+    void leave_seat();
+
     // *_item_id are the sender's ids, 0xFFFF = none (a worn slot is emptied to match).
     // The weapon id disambiguates two same-section items in the avatar's real inventory.
     void apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,

@@ -301,6 +301,40 @@ void CXrrPeerAvatar::net_Destroy()
     inherited::net_Destroy();
 }
 
+// detach_Vehicle without its box test, which runs where the avatar stood when it got in and
+// fails for good on a copy whose spot is now taken (or once a death has built the ragdoll).
+void CXrrPeerAvatar::leave_seat()
+{
+    if (!m_holder) return;
+    use_HolderEx(nullptr, true);
+    if (!m_holder) return;
+
+    CHolderCustom* holder = m_holder;
+    SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
+    inventory().SetActiveSlot(inventory().GetPrevActiveSlot());
+    inventory().SetPrevActiveSlot(NO_ACTIVE_SLOT);
+
+    CPHMovementControl* movement = character_physics_support()->movement();
+    movement->CreateCharacter();
+    CCar* car = holder->cast_car();
+    if (car && !car->IsRemoteControl())
+    {
+        movement->SetPosition(holder->ExitPosition());
+        movement->SetVelocity(holder->ExitVelocity());
+    }
+
+    holder->detach_Actor();
+    m_holder   = nullptr;
+    m_holderID = u16(-1);
+
+    SetCallbacks();
+    IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual());
+    V->PlayCycle(m_anims->m_normal.legs_idle);
+    V->PlayCycle(m_anims->m_normal.m_torso_idle);
+
+    xrr_on_vehicle_detached(this, holder);
+}
+
 void CXrrPeerAvatar::make_Interpolation()
 {
     inherited::make_Interpolation();
@@ -966,7 +1000,7 @@ void CXrrPeerAvatar::apply_death()
 void CXrrPeerAvatar::Die(CObject* who)
 {
     // CActor::Die's vehicle eject is bypassed with the rest of it.
-    if (Holder()) use_HolderEx(nullptr, true);
+    leave_seat();
 
     // CEntityAlive::Die still runs the death callback, GE_ASSIGN_KILLER and the ragdoll.
     conditions().SetHealth(0.f);
