@@ -875,6 +875,20 @@ static u32 lua_alife_party_item_count(XrrAlifeFacade*, pcstr section)
     return total;
 }
 
+// Disconnected peers count: their records are what a rejoin re-creates, and
+// between a host load and the rejoin the record is all that exists of the item.
+static bool lua_alife_peer_record_holds(XrrAlifeFacade*, u32 item_id, pcstr section)
+{
+    XrrNetManager* m = M();
+    if (!section || !section[0] || !m || !m->is_host()) return false;
+    for (const auto& kv : m->peer_db())
+    {
+        auto it = kv.second.inventory.find(item_id);
+        if (it != kv.second.inventory.end() && it->second.section == section) return true;
+    }
+    return false;
+}
+
 // count is what is left after the host's own share.
 static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 count)
 {
@@ -1256,6 +1270,7 @@ void xrr_script_register(lua_State* L)
             .def("SendFactionSet",           &lua_alife_send_faction_set)
             .def("SendQuestReward",          &lua_alife_send_quest_reward)
             .def("PartyItemCount",           &lua_alife_party_item_count)
+            .def("PeerRecordHolds",          &lua_alife_peer_record_holds)
             .def("ConsumePartyItems",        &lua_alife_consume_party_items)
             .def("ArmQuestConsume",          &lua_alife_arm_quest_consume)
             .def("SendRfBind",               &lua_alife_send_rf_bind),
