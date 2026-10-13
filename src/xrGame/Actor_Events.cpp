@@ -327,7 +327,8 @@ void CActor::OnEvent(NET_Packet& P, u16 type)
 			VERIFY(m_holder==NULL);
 			CHolderCustom* holder = smart_cast<CHolderCustom*>(O);
 			CCar* car = holder->cast_car();
-			if (!holder->Engaged() || (car && car->FreePassengerSeat(Position()) > 0)) use_Holder(holder);
+			// A second queued attach must not turn into the seated actor's own exit.
+			if (!holder->Engaged() || (car && !m_holder && car->FreePassengerSeat(Position()) > 0)) use_Holder(holder);
 		}
 		break;
 	case GEG_PLAYER_DETACH_HOLDER:

@@ -843,15 +843,18 @@ bool CCar::attach_Actor(CGameObject* actor)
 		id = K->LL_BoneID(ini->r_string("car_definition", "driver_place"));
 	else
 	{
-		Owner()->setVisible(0);
+		if (actor == g_actor) Owner()->setVisible(0); // xrRazom: hidden for the local view only
 		id = K->LL_GetBoneRoot();
 	}
 	CBoneInstance& instance = K->LL_GetBoneInstance(u16(id));
 	m_sits_transforms.push_back(instance.mTransform);
 
-	// The camera is this machine's view: another player's avatar taking the wheel must not reset it.
+	// The camera is this machine's view: another player's avatar taking the wheel must not reset it,
+	// but the visual camera reads it every frame.
 	if (actor == g_actor)
 		OnCameraChange(ectFirst);
+	else if (!active_camera)
+		active_camera = camera[ectFirst];
 	PPhysicsShell()->Enable();
 	PPhysicsShell()->add_ObjectContactCallback(ActorObstacleCallback);
 	//	VisualUpdate();
