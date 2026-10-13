@@ -612,7 +612,12 @@ local function host_stash_pickup(obj_id, state, args, sender_netid)
         return
     end
 
-    level.map_remove_object_spot(obj_id, "treasure")
+    -- A peer's deploy marks "treasure"; GAMMA's Quick Release marks the host's own "treasure_player".
+    for _, spot in ipairs({ "treasure", "treasure_player" }) do
+        if level.map_has_object_spot(obj_id, spot) ~= 0 then
+            level.map_remove_object_spot(obj_id, spot)
+        end
+    end
     m_data.player_created_stashes[obj_id] = nil
     alife_release(se)
     XrrPlayers():SendGiftSection(sender_netid, item_section, 1)

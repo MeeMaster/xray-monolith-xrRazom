@@ -5,6 +5,8 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_section_placement.h"
+#include <string>
+#include <unordered_map>
 
 // PDA sync coordinator: lifecycle, Lua-seam dispatch and per-tick routing into
 // the per-family spot modules.
@@ -15,6 +17,36 @@ namespace
 {
     // Set while applying a remote delta, so the seam hooks do not echo it back.
     thread_local bool tl_in_remote_apply = false;
+
+    // Process-lifetime: every boot's scripts register the same types again.
+    std::unordered_map<std::string, SpotFamily> s_registered;
+}
+
+void register_spot_type(pcstr spot_type, SpotFamily family)
+{
+    if (!spot_type || !*spot_type) return;
+    auto res = s_registered.emplace(spot_type, family);
+    if (res.second)
+        Msg("[xrRazom][PDA] spot type '%s' registered (family %u)", spot_type, u32(family));
+    else if (res.first->second != family)
+    {
+        Msg("![xrRazom][PDA] spot type '%s' re-registered: family %u -> %u",
+            spot_type, u32(res.first->second), u32(family));
+        res.first->second = family;
+    }
+}
+
+bool spot_registered_as(pcstr spot_type, SpotFamily family)
+{
+    if (!spot_type || s_registered.empty()) return false;
+    auto it = s_registered.find(spot_type);
+    return it != s_registered.end() && it->second == family;
+}
+
+void registered_spot_types(SpotFamily family, xr_vector<shared_str>& out)
+{
+    for (const auto& kv : s_registered)
+        if (kv.second == family) out.emplace_back(kv.first.c_str());
 }
 
 RemoteApplyScope::RemoteApplyScope()  { tl_in_remote_apply = true;  }

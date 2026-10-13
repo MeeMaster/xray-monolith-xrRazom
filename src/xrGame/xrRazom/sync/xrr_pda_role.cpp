@@ -172,6 +172,11 @@ namespace
         s_host_scanned = true;
 
         if (!ai().get_alife()) return;
+        xr_vector<shared_str> spots;
+        for (const char* spot : IMPORTANT_SPOTS)
+            spots.emplace_back(spot);
+        registered_spot_types(SpotFamily::Npc, spots);
+
         const auto& objects = ai().alife().objects().objects();
         u32 found = 0;
         for (const auto& kv : objects)
@@ -180,12 +185,11 @@ namespace
             if (!se || !se->m_bOnline) continue;
             if (!smart_cast<CSE_ALifeHumanStalker*>(se)) continue;
 
-            for (const char* spot : IMPORTANT_SPOTS)
+            for (const shared_str& spot_ss : spots)
             {
-                const shared_str spot_ss(spot);
                 if (Level().MapManager().HasMapLocation(spot_ss, se->ID))
                 {
-                    if (host_remember(se->ID, spot)) ++found;
+                    if (host_remember(se->ID, spot_ss.c_str())) ++found;
                 }
             }
         }
@@ -201,7 +205,7 @@ bool is_role_spot(pcstr spot_type)
     if (!spot_type) return false;
     for (const char* s : IMPORTANT_SPOTS)
         if (std::strcmp(s, spot_type) == 0) return true;
-    return false;
+    return spot_registered_as(spot_type, SpotFamily::Npc);
 }
 
 bool role_spot_on_srv(u32 srv_id)

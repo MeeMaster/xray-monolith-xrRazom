@@ -96,7 +96,7 @@ bool is_sterrain_spot(pcstr spot_type)
     if (!spot_type) return false;
     for (const char* s : STERRAIN_SPOTS)
         if (std::strcmp(s, spot_type) == 0) return true;
-    return false;
+    return spot_registered_as(spot_type, SpotFamily::Object);
 }
 
 void recv_delta_sterrain_add(u32 srv_id, pcstr spot_type, pcstr hint)

@@ -20,6 +20,15 @@ namespace XrrPdaSync
     void on_lua_spot_added       (u16 id, pcstr spot_type, pcstr hint, bool serializable);
     void on_lua_spot_removed     (u16 id, pcstr spot_type);
 
+    // A mod's own spot type joins a family's sync, beside the built-in lists. Object:
+    // applied at the host's id, so only for objects the peer already holds when the add
+    // arrives. Npc: deferred until the mirror is online. Stash: a box, anchored on the peer.
+    enum class SpotFamily : u8 { Object, Npc, Stash };
+
+    void register_spot_type(pcstr spot_type, SpotFamily family);
+    bool spot_registered_as(pcstr spot_type, SpotFamily family);
+    void registered_spot_types(SpotFamily family, xr_vector<shared_str>& out);
+
     struct RemoteApplyScope
     {
         RemoteApplyScope();

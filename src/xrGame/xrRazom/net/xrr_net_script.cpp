@@ -212,6 +212,23 @@ static void lua_pda_send_info(XrrPdaFacade*, pcstr blob, u32 blob_len)
 static void lua_pda_send_stash_reveal(XrrPdaFacade*, u32 box_id, pcstr spot_type, pcstr hint)
 { xrr_pda_send_stash_reveal(M(), box_id, spot_type, hint); }
 
+// family: "object" | "npc" | "stash" — see XrrPdaSync::SpotFamily. Both machines register.
+static void lua_pda_register_map_spot(XrrPdaFacade*, pcstr spot_type, pcstr family)
+{
+    using XrrPdaSync::SpotFamily;
+    SpotFamily fam;
+    if      (family && 0 == xr_strcmp(family, "object")) fam = SpotFamily::Object;
+    else if (family && 0 == xr_strcmp(family, "npc"))    fam = SpotFamily::Npc;
+    else if (family && 0 == xr_strcmp(family, "stash"))  fam = SpotFamily::Stash;
+    else
+    {
+        Msg("![xrRazom][PDA] RegisterMapSpot '%s': unknown family '%s' — ignored",
+            spot_type ? spot_type : "", family ? family : "");
+        return;
+    }
+    XrrPdaSync::register_spot_type(spot_type, fam);
+}
+
 // XrrPlayers
 static void lua_players_spawn_proxy(XrrPlayersFacade*, pcstr peer_netid_str, pcstr nickname,
     pcstr visual, pcstr faction, pcstr weapon_section, u8 active_slot,
@@ -1322,7 +1339,8 @@ void xrr_script_register(lua_State* L)
             .def("SendRankingRequest",          &lua_pda_send_ranking_request)
             .def("SendRankingResponse",         &lua_pda_send_ranking_response)
             .def("SendPdaInfo",                 &lua_pda_send_info)
-            .def("SendPdaStashReveal",          &lua_pda_send_stash_reveal),
+            .def("SendPdaStashReveal",          &lua_pda_send_stash_reveal)
+            .def("RegisterMapSpot",             &lua_pda_register_map_spot),
 
         class_<XrrMcmFacade>("XrrMcmType")
             .def("AuthoritySetBool",   &lua_mcm_authority_set_bool)

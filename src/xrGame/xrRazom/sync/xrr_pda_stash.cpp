@@ -36,6 +36,8 @@ namespace
         "treasure_searched",
         "treasure_all",
         "treasure_all_opened",
+        // Vanilla-defined, unused by vanilla scripts; GAMMA's Quick Release marks player backpacks with it.
+        "treasure_player",
         // Deployed tents/sleeping bags; world-object sync skips them to avoid a double-spawn.
         "ui_pda2_actor_sleep_location",
     };
@@ -279,6 +281,7 @@ namespace
         xr_vector<shared_str> spot_ss;
         for (const char* spot : TREASURE_SPOTS)
             spot_ss.emplace_back(spot);
+        registered_spot_types(SpotFamily::Stash, spot_ss);
         const shared_str sleep_spot_ss("ui_pda2_actor_sleep_location");
 
         u32 found = 0;
@@ -319,7 +322,7 @@ bool is_stash_spot(pcstr spot_type)
     if (!spot_type) return false;
     for (const char* s : TREASURE_SPOTS)
         if (std::strcmp(s, spot_type) == 0) return true;
-    return false;
+    return spot_registered_as(spot_type, SpotFamily::Stash);
 }
 
 void recv_delta_stash_add(u32 host_id, pcstr spot, pcstr section,
