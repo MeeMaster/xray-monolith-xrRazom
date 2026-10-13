@@ -1,0 +1,194 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+
+  The Anomalous Stash: every placed backpack (anom_inv_stash) opens one shared hidden
+  box, teleported under the backpack on open. The two registries are world state the
+  host owns; peers mirror them through WORLD_MDATA and route place/pickup as host verbs.
+]]
+
+local VERB_PLACE  = "anomstash:place"
+local VERB_PICKUP = "anomstash:pickup"
+
+local _applied = false
+local _orig_start, _orig_accept, _orig_try_remove, _orig_anom_pickup
+
+local function is_peer()
+    return XrrSessionActive and not XrrHosting
+end
+
+-- The mod writes m_data only in save_state, so the mirror would wait for a save.
+local function host_publish()
+    if not XrrHosting then return end
+    anomalous_stash.save_state(alife_storage_manager.get_state())
+    XrrWorld():TouchWorldMData("anomalous_hidden_stash")
+    XrrWorld():TouchWorldMData("anomalous_stashes")
+end
+
+-- Peer
+
+-- Through use(), unlike the mod's direct swap: that is what requests the hidden
+-- box's contents from the host.
+local function peer_open(obj)
+    local hid = anomalous_stash.hidden_stash
+    -- Never into the mod's body with nil: level.object_by_id(nil) returns the actor.
+    if not hid then
+        printf("[xrRazom][anomstash] %s opened before the host's hidden stash id arrived",
+            tostring(obj:id()))
+        return
+    end
+    anomalous_stash.last_interacted_anom_stash_id = obj:id()
+    if not level.object_by_id(hid) then
+        local pos = vec_set(obj:position())
+        pos.x = pos.x + 25
+        pos.z = pos.z + 25
+        pos.y = -25
+        TeleportObject(hid, pos, obj:level_vertex_id(), obj:game_vertex_id())
+    end
+    xrr_use_intent.open_box_when_online(hid)
+end
+
+-- Released at once, as the mod and the inv_backpack path do.
+local function peer_accept(dlg)
+    local actor = db.actor
+    local txt = dlg.input:GetText()
+    if txt == "" then
+        txt = strformat(game.translate_string("st_itm_stash_of_character"), actor:character_name())
+    end
+    local pos = actor:position()
+    xrr_use_intent.request{
+        verb = VERB_PLACE, obj_id = dlg.id, state = 0,
+        -- The hint goes last: it is free text and may hold the separator.
+        args = table.concat({ pos.x, pos.y, pos.z,
+                              actor:level_vertex_id(), actor:game_vertex_id(), txt }, "|"),
+    }
+    actor_menu.set_msg(1, game.translate_string("st_stash_created"), 4)
+    alife_release_id(dlg.id)
+    dlg:Close()
+end
+
+-- The mod's emptiness gate, run here so the warning reaches the player who asked.
+local function peer_pickup()
+    local box_id = anomalous_stash.last_interacted_anom_stash_id
+    if not (box_id and anomalous_stash.anom_stashes[box_id]) then return end
+    if size_table(anomalous_stash.anom_stashes) < 2 then
+        local hidden = anomalous_stash.hidden_stash and level.object_by_id(anomalous_stash.hidden_stash)
+        if hidden and not hidden:is_inv_box_empty() then
+            news_manager.send_tip(db.actor, game.translate_string("ui_st_anom_pickup_warning"))
+            return
+        end
+    end
+    xrr_use_intent.request{ verb = VERB_PICKUP, obj_id = box_id, state = 0 }
+end
+
+-- The host's pickup releases the box under the peer's still-playing smoke.
+local function peer_on_net_destroy(obj)
+    if not is_peer() then return end
+    local p = anomalous_stash.stash_particles[obj:id()]
+    if p then
+        p:stop()
+        anomalous_stash.stash_particles[obj:id()] = nil
+    end
+end
+
+-- Host
+
+-- OnAccept's body at the requester's spot.
+local function host_place(_, _, args, sender_netid)
+    local x, y, z, lvid, gvid, txt =
+        string.match(args or "", "^([^|]+)|([^|]+)|([^|]+)|([^|]+)|([^|]+)|(.*)$")
+    x, y, z, lvid, gvid = tonumber(x), tonumber(y), tonumber(z), tonumber(lvid), tonumber(gvid)
+    if not (x and y and z and lvid and gvid) then
+        printe("![xrRazom][anomstash] place from %s: unparsable args '%s' — refused",
+            tostring(sender_netid), tostring(args))
+        return
+    end
+    local se_obj = alife_create("anom_inv_stash", vector():set(x, y, z), lvid, gvid)
+    if not se_obj then return end
+    level.map_add_object_spot_ser(se_obj.id, "anombp", txt)
+    anomalous_stash.anom_stashes[se_obj.id] = true
+    if not anomalous_stash.hidden_stash then
+        local se_hidden = alife_create("hidden_anom_stash",
+            vector():set(x + 25, -25, z + 25), lvid, gvid)
+        anomalous_stash.hidden_stash = se_hidden and se_hidden.id
+    end
+    host_publish()
+end
+
+-- try_remove_anom_stash's body, with the backpack gifted to the requester.
+local function host_pickup(box_id, _, _, sender_netid)
+    local M = anomalous_stash
+    if not sender_netid or sender_netid == "0" then
+        printe("![xrRazom][anomstash] pickup %s: sender netid unresolved — refused", tostring(box_id))
+        return
+    end
+    if not M.anom_stashes[box_id] then
+        printf("[xrRazom][anomstash] pickup %s: not a placed stash (already gone?) — no-op",
+            tostring(box_id))
+        return
+    end
+    if size_table(M.anom_stashes) < 2 then
+        local hidden = M.hidden_stash and level.object_by_id(M.hidden_stash)
+        if not (hidden and hidden:is_inv_box_empty()) then
+            printe("![xrRazom][anomstash] pickup %s: hidden stash %s offline or not empty host-side — refused",
+                tostring(box_id), tostring(M.hidden_stash))
+            return
+        end
+        alife_release_id(M.hidden_stash)
+        M.hidden_stash = nil
+    end
+    level.map_remove_object_spot(box_id, "anombp")
+    if M.stash_particles[box_id] then
+        M.stash_particles[box_id]:stop()
+        M.stash_particles[box_id] = nil
+    end
+    alife_release_id(box_id)
+    M.anom_stashes[box_id] = nil
+    XrrPlayers():SendGiftSection(sender_netid, "anomalous_backpack", 1)
+    host_publish()
+end
+
+-- Wiring
+
+-- Runs after the mod's own on_game_start (alphabetical), so ui_inventory.start is its wrap.
+function on_game_start()
+    if _applied then return end
+    local M = anomalous_stash
+    if not (M and M.UICreateStash and M.try_remove_anom_stash
+            and ui_inventory.UIInventory.Anom_Pickup) then return end
+    _applied = true
+
+    xrr_use_intent.register(VERB_PLACE, host_place)
+    xrr_use_intent.register(VERB_PICKUP, host_pickup)
+    XrrPda():RegisterMapSpot("anombp", "stash")
+
+    xrr_world_mdata.on_apply("anomalous_hidden_stash", function(v) M.hidden_stash = v end)
+    xrr_world_mdata.on_apply("anomalous_stashes", function(v) M.anom_stashes = v or {} end)
+
+    RegisterScriptCallback("game_object_on_net_destroy", peer_on_net_destroy)
+
+    _orig_start = ui_inventory.start
+    function ui_inventory.start(mode, obj)
+        if obj and is_peer() and obj:section() == "anom_inv_stash" then return peer_open(obj) end
+        return _orig_start(mode, obj)
+    end
+
+    _orig_accept = M.UICreateStash.OnAccept
+    function M.UICreateStash:OnAccept()
+        if is_peer() then return peer_accept(self) end
+        _orig_accept(self)
+        host_publish()
+    end
+
+    _orig_try_remove = M.try_remove_anom_stash
+    function M.try_remove_anom_stash(obj)
+        _orig_try_remove(obj)
+        host_publish()
+    end
+
+    _orig_anom_pickup = ui_inventory.UIInventory.Anom_Pickup
+    function ui_inventory.UIInventory:Anom_Pickup()
+        if not is_peer() then return _orig_anom_pickup(self) end
+        hide_hud_inventory()
+        peer_pickup()
+    end
+end

@@ -13,6 +13,10 @@ manifest = {
 
 	-- Hideout Furniture workbench → its hidden box; mods walk the whole table.
 	"workshop_stashes",
+
+	-- Anomalous Stash: the one shared hidden box, and the set of placed backpacks.
+	"anomalous_hidden_stash",
+	"anomalous_stashes",
 }
 
 -- Must match VALUE_DEPTH engine-side — both walks bottom out together or the
