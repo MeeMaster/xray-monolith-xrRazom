@@ -561,6 +561,14 @@ void CUIMapWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 		CUIListBoxItem* clicked = m_UIPropertiesBox->GetClickedItem();
 		for (const SPropertyOwner& o : m_property_owners)
 		{
+			// A mark's items are its own menu; map-spot handlers would read id 65535 as empty map.
+			if (o.item == clicked && o.mark_id)
+			{
+				::luabind::functor<void> funct;
+				if (ai().script_engine().functor("_G.COnMapMarkMenuClicked", funct))
+					funct(m_UIPropertiesBox, o.mark_id);
+				return;
+			}
 			if (o.item == clicked)
 			{
 				// Mods rebuild their dispatch state (stored target id, label->action maps)
@@ -686,7 +694,14 @@ void CUIMapWnd::AddSpotProperties(CUIPropertiesBox* box, u16 id, const shared_st
 		funct(box, id, (LPCSTR)level.c_str(), hint);
 }
 
-void CUIMapWnd::TagSubmenuOwners(CUIPropertiesBox* box, CUIListBoxItem* owner_item, u16 id, const shared_str& level, const shared_str& hint)
+void CUIMapWnd::AddMarkProperties(CUIPropertiesBox* box, u32 mark_id)
+{
+	::luabind::functor<void> funct;
+	if (ai().script_engine().functor("_G.COnMapMarkRightClick", funct))
+		funct(box, mark_id);
+}
+
+void CUIMapWnd::TagSubmenuOwners(CUIPropertiesBox* box, CUIListBoxItem* owner_item, u16 id, const shared_str& level, const shared_str& hint, u32 mark_id)
 {
 	auto& subs = box->GetItemSubmenus();
 	auto it = subs.find(owner_item);
@@ -696,8 +711,8 @@ void CUIMapWnd::TagSubmenuOwners(CUIPropertiesBox* box, CUIListBoxItem* owner_it
 	for (u32 i = 0, n = sub->GetItemsCount(); i < n; ++i)
 	{
 		CUIListBoxItem* leaf = sub->GetItemByIDX(i);
-		m_property_owners.push_back({leaf, id, level, hint});
-		TagSubmenuOwners(sub, leaf, id, level, hint);
+		m_property_owners.push_back({leaf, id, level, hint, mark_id});
+		TagSubmenuOwners(sub, leaf, id, level, hint, mark_id);
 	}
 }
 
@@ -717,8 +732,15 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 
 	for (CMapSpot* sp : spots)
 	{
-		if (!sp || !sp->MapLocation() || smart_cast<CPointMapLocation*>(sp->MapLocation()))
+		if (!sp || !sp->MapLocation())
 			continue;
+		u32 mark_id = 0;
+		if (CPointMapLocation* pl = smart_cast<CPointMapLocation*>(sp->MapLocation()))
+		{
+			if (pl->PointKind() != CPointMapLocation::eMark)
+				continue;
+			mark_id = u32(pl->PointID());
+		}
 		u16 id = sp->MapLocation()->ObjectID();
 		shared_str level = sp->MapLocation()->GetLevelName();
 		LPCSTR hint = sp->MapLocation()->GetHint();
@@ -727,7 +749,10 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 		clean_hint_title(hint, title);
 		u32 before = m_UIPropertiesBox->GetItemsCount();
 		CUIListBoxItem* header = m_UIPropertiesBox->AddHeader(title[0] ? title : level.c_str());
-		AddSpotProperties(m_UIPropertiesBox, id, level, hint);
+		if (mark_id)
+			AddMarkProperties(m_UIPropertiesBox, mark_id);
+		else
+			AddSpotProperties(m_UIPropertiesBox, id, level, hint);
 		u32 after = m_UIPropertiesBox->GetItemsCount();
 
 		if (after == before + 1)
@@ -738,8 +763,8 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 		for (u32 i = before + 1; i < after; ++i)
 		{
 			CUIListBoxItem* root_item = m_UIPropertiesBox->GetItemByIDX(i);
-			m_property_owners.push_back({root_item, id, level, hint});
-			TagSubmenuOwners(m_UIPropertiesBox, root_item, id, level, hint);
+			m_property_owners.push_back({root_item, id, level, hint, mark_id});
+			TagSubmenuOwners(m_UIPropertiesBox, root_item, id, level, hint, mark_id);
 		}
 	}
 
@@ -1164,6 +1189,7 @@ void CUIMapWnd::Reset()
 #include "../actor.h"
 #include "../map_spot.h"
 #include "../gametask.h"
+#include "../map_marks.h"
 
 void CUIMapWnd::SpotSelected(CUIWindow* w)
 {
@@ -1173,13 +1199,18 @@ void CUIMapWnd::SpotSelected(CUIWindow* w)
 		return;
 	}
 	CMapLocation* ml = sp->MapLocation();
-	if (smart_cast<CPointMapLocation*>(ml))
+	if (CPointMapLocation* pl = smart_cast<CPointMapLocation*>(ml))
+	{
+		if (pl->PointKind() == CPointMapLocation::eMark)
+			MapMarks().select(u32(pl->PointID()));
 		return;
+	}
 
 	CGameTask* t = Level().GameTaskManager().HasGameTask(ml, true);
 	if (t)
 	{
 		Level().GameTaskManager().SetActiveTask(t);
+		MapMarks().select(0);
 	}
 
 	::luabind::functor<void> funct;

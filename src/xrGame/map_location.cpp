@@ -961,3 +961,32 @@ bool CPointMapLocation::Update()
 	m_cached.m_updatedFrame = Device.dwFrame;
 	return true;
 }
+
+// Re-applied on every draw: ReloadSpots rebuilds the spots from XML. The border is the
+// one the active task's spot shows (UpdateSpot).
+void CPointMapLocation::Restyle()
+{
+	CMapSpot* spots[] = {m_level_spot, m_minimap_spot, m_complex_spot};
+	for (CMapSpot* s : spots)
+	{
+		if (!s)
+			continue;
+		if (m_color)
+			s->SetTextureColor(m_color);
+		s->show_static_border(m_selected);
+	}
+	if (m_text.size() && m_hint != m_text)
+		SetHint(m_text);
+}
+
+void CPointMapLocation::UpdateMiniMap(CUICustomMap* map)
+{
+	Restyle();
+	inherited::UpdateMiniMap(map);
+}
+
+void CPointMapLocation::UpdateLevelMap(CUICustomMap* map)
+{
+	Restyle();
+	inherited::UpdateLevelMap(map);
+}

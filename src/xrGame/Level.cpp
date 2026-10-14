@@ -71,6 +71,7 @@
 #include "debug_text_tree.h"
 #endif
 #include "map_sticky_pointers.h"
+#include "map_marks.h"
 extern ENGINE_API bool g_dedicated_server;
 extern ENGINE_API BOOL	g_bootComplete;
 
@@ -1041,6 +1042,7 @@ void CLevel::OnFrame()
 		make_NetCorrectionPrediction();
 	if (!g_dedicated_server)
 	{
+		MapMarks().on_frame();
 		if (g_mt_config.test(mtMap))
 			Device.seqParallel.push_back(xr_make_delegate(m_map_manager, &CMapManager::Update));
 		else

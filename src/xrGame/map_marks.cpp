@@ -1,0 +1,407 @@
+#include "pch_script.h"
+#include "map_marks.h"
+#include "map_manager.h"
+#include "map_location.h"
+#include "map_sticky_pointers.h"
+#include "Level.h"
+#include "ai_space.h"
+#include "script_engine.h"
+#include "GameTaskDefs.h"
+
+using namespace luabind;
+
+const u32 CMapMarkManager::palette[CMapMarkManager::palette_size] = {
+	0xFF4CD24C, 0xFF3CC8F0, 0xFFE65AE6, 0xFFFFA03C, 0xFF6482FF, 0xFFF04B4B,
+};
+
+LPCSTR CMapMarkManager::spot_type(u8 icon)
+{
+	static const LPCSTR types[icon_count] = {
+		"map_mark_pin", "map_mark_danger", "map_mark_stash", "map_mark_camp", "map_mark_target",
+	};
+	return icon < icon_count ? types[icon] : NULL;
+}
+
+CMapMarkManager& MapMarks()
+{
+	static CMapMarkManager instance;
+	return instance;
+}
+
+namespace
+{
+xr_string clamp_text(LPCSTR text)
+{
+	xr_string s = text ? text : "";
+	if (s.size() > CMapMarkManager::max_text)
+		s.resize(CMapMarkManager::max_text);
+	return s;
+}
+
+u32 to_u32(double d)
+{
+	return (d >= 0.0 && d <= 4294967295.0) ? u32(d) : 0;
+}
+
+void set_number(lua_State* L, LPCSTR key, double value)
+{
+	lua_pushnumber(L, value);
+	lua_setfield(L, -2, key);
+}
+
+void set_string(lua_State* L, LPCSTR key, LPCSTR value)
+{
+	lua_pushstring(L, value);
+	lua_setfield(L, -2, key);
+}
+
+double get_number(lua_State* L, LPCSTR key, double def)
+{
+	lua_getfield(L, -1, key);
+	const double v = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : def;
+	lua_pop(L, 1);
+	return v;
+}
+
+xr_string get_string(lua_State* L, LPCSTR key)
+{
+	lua_getfield(L, -1, key);
+	xr_string v = lua_isstring(L, -1) ? lua_tostring(L, -1) : "";
+	lua_pop(L, 1);
+	return v;
+}
+
+// alife_storage_manager replaces its m_data table on load; never keep a reference.
+bool push_m_data(lua_State* L)
+{
+	::luabind::functor<::luabind::object> get_state;
+	if (!ai().script_engine().functor("alife_storage_manager.get_state", get_state))
+		return false;
+	::luabind::object m_data = get_state();
+	if (!m_data.is_valid() || m_data.type() != LUA_TTABLE)
+		return false;
+	m_data.pushvalue();
+	return true;
+}
+}
+
+u32 CMapMarkManager::add(const shared_str& level, const Fvector& pos, u8 icon, LPCSTR text, u32 argb)
+{
+	if (m_marks.size() >= max_marks || !spot_type(icon) || !level.size())
+		return 0;
+
+	SMapMark& m = m_marks[m_next_id];
+	m.id = m_next_id++;
+	m.level = level;
+	m.pos = pos;
+	m.icon = icon;
+	m.text = clamp_text(text);
+	m.argb = argb;
+	add_spot(m);
+	return m.id;
+}
+
+bool CMapMarkManager::change(u32 id, u8 icon, LPCSTR text, u32 argb)
+{
+	auto it = m_marks.find(id);
+	if (it == m_marks.end() || !spot_type(icon))
+		return false;
+
+	SMapMark& m = it->second;
+	m.icon = icon;
+	m.text = clamp_text(text);
+	m.argb = argb;
+	remove_spot(id);
+	add_spot(m);
+	return true;
+}
+
+bool CMapMarkManager::remove(u32 id)
+{
+	if (!m_marks.erase(id))
+		return false;
+	remove_spot(id);
+	if (m_selected == id)
+		select(0);
+	return true;
+}
+
+void CMapMarkManager::select(u32 id)
+{
+	if (id && !m_marks.count(id))
+		return;
+	set_spot_selected(m_selected, false);
+	set_spot_selected(id, true);
+	m_selected = id;
+	m_seen_task_generation = sticky_pointers::active_task_generation();
+	m_task_at_select = g_active_task_id;
+	publish_selection();
+}
+
+const SMapMark* CMapMarkManager::get(u32 id) const
+{
+	auto it = m_marks.find(id);
+	return it == m_marks.end() ? NULL : &it->second;
+}
+
+void CMapMarkManager::clear()
+{
+	m_marks.clear();
+	m_next_id = 1;
+	m_selected = 0;
+	m_spots_dirty = true;
+	publish_selection();
+	sticky_pointers::rebase_active_task();
+}
+
+void CMapMarkManager::save()
+{
+	lua_State* L = ai().script_engine().lua();
+	if (!push_m_data(L))
+		return;
+
+	if (m_marks.empty())
+		lua_pushnil(L);
+	else
+	{
+		lua_createtable(L, (int)m_marks.size(), 2);
+		set_number(L, "next_id", m_next_id);
+		set_number(L, "selected", m_selected);
+		int i = 0;
+		for (const auto& it : m_marks)
+		{
+			const SMapMark& m = it.second;
+			string32 owner;
+			xr_sprintf(owner, "%llu", m.owner);
+
+			lua_createtable(L, 0, 9);
+			set_number(L, "id", m.id);
+			set_string(L, "level", m.level.c_str());
+			set_number(L, "x", m.pos.x);
+			set_number(L, "y", m.pos.y);
+			set_number(L, "z", m.pos.z);
+			set_number(L, "icon", m.icon);
+			set_string(L, "text", m.text.c_str());
+			set_string(L, "owner", owner);
+			set_number(L, "argb", m.argb);
+			lua_rawseti(L, -2, ++i);
+		}
+	}
+	lua_setfield(L, -2, "map_marks");
+	lua_pop(L, 1);
+}
+
+void CMapMarkManager::load()
+{
+	lua_State* L = ai().script_engine().lua();
+	if (!push_m_data(L))
+		return;
+
+	lua_getfield(L, -1, "map_marks");
+	if (lua_istable(L, -1))
+	{
+		u32 next_id = std::max(to_u32(get_number(L, "next_id", 1)), u32(1));
+		const u32 selected = to_u32(get_number(L, "selected", 0));
+		for (int i = 1; m_marks.size() < max_marks; ++i)
+		{
+			lua_rawgeti(L, -1, i);
+			if (!lua_istable(L, -1))
+			{
+				lua_pop(L, 1);
+				break;
+			}
+			SMapMark m;
+			m.id = to_u32(get_number(L, "id", 0));
+			m.level = get_string(L, "level").c_str();
+			m.pos.set(float(get_number(L, "x", 0)), float(get_number(L, "y", 0)), float(get_number(L, "z", 0)));
+			const u32 icon = to_u32(get_number(L, "icon", 0));
+			m.icon = u8(icon);
+			m.text = clamp_text(get_string(L, "text").c_str());
+			m.owner = _strtoui64(get_string(L, "owner").c_str(), NULL, 10);
+			m.argb = to_u32(get_number(L, "argb", palette[0]));
+			lua_pop(L, 1);
+
+			if (!m.id || icon >= icon_count || !m.level.size() || m_marks.count(m.id))
+				continue;
+			m_marks[m.id] = m;
+			next_id = std::max(next_id, m.id + 1);
+		}
+		m_next_id = next_id;
+		if (m_marks.count(selected))
+			select(selected);
+	}
+	lua_pop(L, 2);
+	m_spots_dirty = true;
+}
+
+void CMapMarkManager::on_frame()
+{
+	if (m_spots_dirty)
+		rebuild_spots();
+
+	// The pass counts a change one frame late, so it may predate the selection; the id
+	// tells. The game thread is not running while the main thread is here.
+	if (m_selected && sticky_pointers::active_task_generation() != m_seen_task_generation)
+	{
+		if (g_active_task_id != m_task_at_select)
+			select(0);
+		else
+			m_seen_task_generation = sticky_pointers::active_task_generation();
+	}
+}
+
+void CMapMarkManager::add_spot(const SMapMark& m)
+{
+	if (m_spots_dirty || !g_pGameLevel)
+	{
+		m_spots_dirty = true;
+		return;
+	}
+	CPointMapLocation* l = Level().MapManager().AddPointLocation(spot_type(m.icon), CPointMapLocation::eMark, m.id,
+	                                                             m.level, m.pos);
+	l->SetColor(m.argb);
+	l->SetText(m.text.c_str());
+	l->SetSelected(m.id == m_selected);
+}
+
+void CMapMarkManager::set_spot_selected(u32 id, bool selected)
+{
+	if (!id || m_spots_dirty || !g_pGameLevel)
+		return;
+	if (CPointMapLocation* l = Level().MapManager().GetPointLocation(CPointMapLocation::eMark, id))
+		l->SetSelected(selected);
+}
+
+void CMapMarkManager::remove_spot(u32 id)
+{
+	if (m_spots_dirty || !g_pGameLevel)
+	{
+		m_spots_dirty = true;
+		return;
+	}
+	Level().MapManager().RemovePointLocation(CPointMapLocation::eMark, id);
+}
+
+void CMapMarkManager::rebuild_spots()
+{
+	CMapManager& mm = Level().MapManager();
+	xr_vector<CMapLocation*> stale;
+	for (SLocationKey& key : mm.Locations())
+	{
+		if (key.object_id != u16(-1))
+			continue;
+		CPointMapLocation* l = smart_cast<CPointMapLocation*>(key.location);
+		if (l && l->PointKind() == CPointMapLocation::eMark)
+			stale.push_back(l);
+	}
+	for (CMapLocation* l : stale)
+		mm.RemoveMapLocation(l);
+
+	m_spots_dirty = false;
+	for (const auto& it : m_marks)
+		add_spot(it.second);
+	// A loaded selection predates the task registry's load.
+	m_task_at_select = g_active_task_id;
+	publish_selection();
+}
+
+// A mark on another level has no in-world arrow (no owner object to route through a
+// level changer), so it leaves the active task's arrow on.
+void CMapMarkManager::publish_selection()
+{
+	xr_vector<SStickyPointer> entries;
+	bool here = false;
+	if (const SMapMark* m = get(m_selected))
+	{
+		SStickyPointer p;
+		p.kind = SStickyPointer::ePoint;
+		p.point_kind = CPointMapLocation::eMark;
+		p.point_id = m->id;
+		entries.push_back(p);
+		here = g_pGameLevel && m->level == Level().name();
+	}
+	sticky_pointers::publish(sticky_pointers::eSourceMarks, std::move(entries), here);
+}
+
+namespace
+{
+lua_State* lua() { return ai().script_engine().lua(); }
+
+object nil_object()
+{
+	object o(lua());
+	lua_pushnil(lua());
+	o.set();
+	return o;
+}
+
+object mark_table(const SMapMark& m)
+{
+	string32 owner;
+	xr_sprintf(owner, "%llu", m.owner);
+
+	object t = newtable(lua());
+	t["id"] = m.id;
+	t["level"] = m.level.c_str();
+	t["pos"] = m.pos;
+	t["icon"] = u32(m.icon);
+	t["text"] = m.text.c_str();
+	t["owner"] = (LPCSTR)owner;
+	t["argb"] = m.argb;
+	t["selected"] = m.id == MapMarks().selected();
+	return t;
+}
+
+u32 script_add(LPCSTR level, const Fvector& pos, u32 icon, LPCSTR text, u32 argb)
+{
+	return icon < CMapMarkManager::icon_count ? MapMarks().add(level ? level : "", pos, u8(icon), text, argb) : 0;
+}
+
+bool script_change(u32 id, u32 icon, LPCSTR text, u32 argb)
+{
+	return icon < CMapMarkManager::icon_count && MapMarks().change(id, u8(icon), text, argb);
+}
+
+bool script_remove(u32 id) { return MapMarks().remove(id); }
+void script_select(u32 id) { MapMarks().select(id); }
+u32 script_selected() { return MapMarks().selected(); }
+
+object script_get(u32 id)
+{
+	const SMapMark* m = MapMarks().get(id);
+	return m ? mark_table(*m) : nil_object();
+}
+
+object script_list()
+{
+	object t = newtable(lua());
+	int i = 0;
+	for (const auto& it : MapMarks().marks())
+		t[++i] = mark_table(it.second);
+	return t;
+}
+
+object script_palette()
+{
+	object t = newtable(lua());
+	for (u32 i = 0; i < CMapMarkManager::palette_size; ++i)
+		t[i + 1] = CMapMarkManager::palette[i];
+	return t;
+}
+}
+
+#pragma optimize("s",on)
+void CMapMarkManager::script_register(lua_State* L)
+{
+	module(L, "map_marks")
+	[
+		def("add", &script_add),
+		def("change", &script_change),
+		def("remove", &script_remove),
+		def("select", &script_select),
+		def("selected", &script_selected),
+		def("get", &script_get),
+		def("list", &script_list),
+		def("palette", &script_palette)
+	];
+}

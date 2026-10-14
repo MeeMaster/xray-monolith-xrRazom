@@ -5592,6 +5592,9 @@
     <ClInclude Include="map_sticky_pointers.h">
       <Filter>Core\Client\Objects\tasks_info_dialogs\map</Filter>
     </ClInclude>
+    <ClInclude Include="map_marks.h">
+      <Filter>Core\Client\Objects\tasks_info_dialogs\map</Filter>
+    </ClInclude>
     <ClInclude Include="Inventory.h">
       <Filter>Core\Client\Objects\inventory</Filter>
     </ClInclude>
@@ -9204,6 +9207,9 @@
       <Filter>Core\Client\Objects\tasks_info_dialogs\map</Filter>
     </ClCompile>
     <ClCompile Include="map_sticky_pointers.cpp">
+      <Filter>Core\Client\Objects\tasks_info_dialogs\map</Filter>
+    </ClCompile>
+    <ClCompile Include="map_marks.cpp">
       <Filter>Core\Client\Objects\tasks_info_dialogs\map</Filter>
     </ClCompile>
     <ClCompile Include="Inventory.cpp">

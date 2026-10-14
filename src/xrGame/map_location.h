@@ -160,12 +160,22 @@ class CPointMapLocation : public CMapLocation
 	typedef CMapLocation inherited;
 	u8 m_point_kind;
 	u64 m_point_id;
+	u32 m_color = 0;
+	shared_str m_text;
+	bool m_selected = false;
+
+	void Restyle();
 public:
 	enum EPointKind : u8 { eMark };
 
 	CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos);
 	virtual bool Update();
+	virtual void UpdateMiniMap(CUICustomMap* map);
+	virtual void UpdateLevelMap(CUICustomMap* map);
 
 	u8 PointKind() const { return m_point_kind; }
 	u64 PointID() const { return m_point_id; }
+	void SetColor(u32 argb) { m_color = argb; }
+	void SetText(const shared_str& text) { m_text = text; }
+	void SetSelected(bool selected) { m_selected = selected; }
 };
