@@ -599,6 +599,12 @@ void xrr_talk_release_pending();
 
 bool xrr_is_peer_session();
 
+// Map marks (CMapMarkManager). A session peer forwards its edits to the host and
+// changes nothing locally (true = forwarded); a session host broadcasts what it applied.
+struct SMapMark;
+bool xrr_map_mark_forward(const SMapMark& m, bool remove);
+void xrr_on_map_mark_applied(const SMapMark& m, bool removed);
+
 // Call right after PerformIDgen(0xffff) mints a fresh id.
 void xrr_note_fresh_id_mint(u16 id, const char* section);
 

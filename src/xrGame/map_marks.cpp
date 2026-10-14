@@ -7,6 +7,7 @@
 #include "ai_space.h"
 #include "script_engine.h"
 #include "GameTaskDefs.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 using namespace luabind;
 
@@ -85,19 +86,24 @@ bool push_m_data(lua_State* L)
 }
 }
 
-u32 CMapMarkManager::add(const shared_str& level, const Fvector& pos, u8 icon, LPCSTR text, u32 argb)
+u32 CMapMarkManager::add(const shared_str& level, const Fvector& pos, u8 icon, LPCSTR text, u32 argb, u64 owner)
 {
-	if (m_marks.size() >= max_marks || !spot_type(icon) || !level.size())
+	if (m_marks.size() >= max_marks || !spot_type(icon) || !level.size() || !_valid(pos))
 		return 0;
 
-	SMapMark& m = m_marks[m_next_id];
-	m.id = m_next_id++;
+	SMapMark m;
 	m.level = level;
 	m.pos = pos;
 	m.icon = icon;
 	m.text = clamp_text(text);
 	m.argb = argb;
-	add_spot(m);
+	if (xrr_map_mark_forward(m, false))
+		return requested;
+
+	m.id = m_next_id;
+	m.owner = owner;
+	put(m);
+	xrr_on_map_mark_applied(m, false);
 	return m.id;
 }
 
@@ -107,23 +113,77 @@ bool CMapMarkManager::change(u32 id, u8 icon, LPCSTR text, u32 argb)
 	if (it == m_marks.end() || !spot_type(icon))
 		return false;
 
-	SMapMark& m = it->second;
+	SMapMark m = it->second;
 	m.icon = icon;
 	m.text = clamp_text(text);
 	m.argb = argb;
-	remove_spot(id);
-	add_spot(m);
+	if (xrr_map_mark_forward(m, false))
+		return true;
+
+	put(m);
+	xrr_on_map_mark_applied(m, false);
 	return true;
 }
 
 bool CMapMarkManager::remove(u32 id)
 {
-	if (!m_marks.erase(id))
+	auto it = m_marks.find(id);
+	if (it == m_marks.end())
 		return false;
+
+	const SMapMark m = it->second;
+	if (xrr_map_mark_forward(m, true))
+		return true;
+
+	erase(id);
+	xrr_on_map_mark_applied(m, true);
+	return true;
+}
+
+void CMapMarkManager::apply_upsert(const SMapMark& m)
+{
+	if (!m.id || !spot_type(m.icon) || !m.level.size() || !_valid(m.pos))
+		return;
+	if (!m_marks.count(m.id) && m_marks.size() >= max_marks)
+		return;
+	put(m);
+}
+
+void CMapMarkManager::apply_remove(u32 id)
+{
+	erase(id);
+}
+
+void CMapMarkManager::apply_snapshot(u32 next_id, const xr_vector<SMapMark>& marks)
+{
+	const u32 keep = m_selected ? m_selected : m_pending_select;
+	m_pending_select = 0;
+	m_marks.clear();
+	m_selected = 0;
+	m_next_id = std::max(next_id, u32(1));
+	for (const SMapMark& m : marks)
+		if (m.id && spot_type(m.icon) && m.level.size() && _valid(m.pos) && m_marks.size() < max_marks)
+			m_marks[m.id] = m;
+	m_spots_dirty = true;
+	select(m_marks.count(keep) ? keep : 0);
+}
+
+void CMapMarkManager::put(const SMapMark& m)
+{
+	if (m_marks.count(m.id))
+		remove_spot(m.id);
+	m_marks[m.id] = m;
+	m_next_id = std::max(m_next_id, m.id + 1);
+	add_spot(m);
+}
+
+void CMapMarkManager::erase(u32 id)
+{
+	if (!m_marks.erase(id))
+		return;
 	remove_spot(id);
 	if (m_selected == id)
 		select(0);
-	return true;
 }
 
 void CMapMarkManager::select(u32 id)
@@ -146,6 +206,9 @@ const SMapMark* CMapMarkManager::get(u32 id) const
 
 void CMapMarkManager::clear()
 {
+	// A peer's world reloads for the host's reasons too (rejoin, host load) and never
+	// reads its own save then; the host's SNAPSHOT restores the selection.
+	m_pending_select = xrr_is_peer_session() ? (m_selected ? m_selected : m_pending_select) : 0;
 	m_marks.clear();
 	m_next_id = 1;
 	m_selected = 0;
@@ -198,7 +261,10 @@ void CMapMarkManager::load()
 		return;
 
 	lua_getfield(L, -1, "map_marks");
-	if (lua_istable(L, -1))
+	// A session peer's board is the host's (SNAPSHOT); only its own selection is kept.
+	if (lua_istable(L, -1) && xrr_is_peer_session())
+		m_pending_select = to_u32(get_number(L, "selected", 0));
+	else if (lua_istable(L, -1))
 	{
 		u32 next_id = std::max(to_u32(get_number(L, "next_id", 1)), u32(1));
 		const u32 selected = to_u32(get_number(L, "selected", 0));
