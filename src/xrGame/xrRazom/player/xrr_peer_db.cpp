@@ -185,6 +185,7 @@ void XrrPeerDb::store_inventory(pcstr nickname, u32 money,
         pd->inventory[it.peer_item_id] = it;
     }
     pd->money = money;
+    pd->bolts_await_report = false;
     Msg("[xrRazom][PeerDb] store_inventory nick=%s items=%u stored=%u money=%u",
         nickname, (u32)items.size(), (u32)pd->inventory.size(), money);
 }

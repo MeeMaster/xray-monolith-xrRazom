@@ -990,6 +990,9 @@ namespace
                 ++n.held;
                 continue;
             }
+            // A reservation here would squat an id the peer's new lease may hold.
+            if (pd.bolts_await_report && xrr_section_is_bolt(kv.second.section.c_str()))
+                continue;
             // PerformIDgen on a taken id is an R_ASSERT CTD.
             if (!srv.xrr_id_is_free(id))
             {
@@ -1048,6 +1051,9 @@ u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
     const u32 frontier  = xrr_peer_frontier_block(netid);
     const u32 avatar32  = mgr->dummies().host_id(netid);
     const u16 avatar_id = avatar32 ? static_cast<u16>(avatar32) : u16(-1);
+
+    // Served to the peer, the record is its inventory again, bolts included.
+    pd.bolts_await_report = false;
 
     // Before any mint, so a fresh mint cannot take a later entry's still-free id.
     const GearRetake n = retake_recorded_gear_ids(pd, "at world-create");
@@ -1147,12 +1153,19 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     const HSteamNetConnection owner_conn =
         netid ? mgr->get_player_manager()->conn_by_netid(netid) : k_HSteamNetConnection_Invalid;
 
-    u32 made = 0, fallback = 0, from_lease = 0;
+    u32 made = 0, fallback = 0, from_lease = 0, awaiting = 0;
     std::unordered_map<u32, PeerInventoryItem> next;
     next.reserve(pd.inventory.size());
 
     for (auto& kv : pd.inventory)
     {
+        if (pd.bolts_await_report && xrr_section_is_bolt(kv.second.section.c_str()))
+        {
+            ++awaiting;
+            next.emplace(kv.first, std::move(kv.second));
+            continue;
+        }
+
         const u16 want = (kv.first <= 0xFFFFu) ? static_cast<u16>(kv.first) : u16(-1);
         XrrItemSnapshot snap = snapshot_of(kv.second);
 
@@ -1209,8 +1222,9 @@ u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& p
     if (made)
         s_gear_inflight[avatar_id] = Device.dwTimeGlobal + GEAR_INFLIGHT_MS;
     Msg("[xrRazom][possess] avatar %u ('%s') given a real inventory: %u item(s) (%u from its "
-        "lease), %u not materialised (id owned by the loaded world, kept in PeerDb)",
-        avatar_id, pd.nickname.c_str(), made, from_lease, fallback);
+        "lease), %u not materialised (id owned by the loaded world, kept in PeerDb), "
+        "%u bolt(s) awaiting the peer's report",
+        avatar_id, pd.nickname.c_str(), made, from_lease, fallback, awaiting);
     return made;
 }
 
@@ -1400,6 +1414,25 @@ bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
     Msg("[xrRazom][possess] avatar-promote: %s(%u) created by the peer in its own inventory "
         "-> real entity inside avatar %u", snap.section.c_str(), item_id, avatar_id);
     return true;
+}
+
+u32 xrr_promote_reported_lease_bolts(u64 netid, u16 avatar_id, const PeerPlayerData& pd,
+                                     u32 sender_conn)
+{
+    u32 made = 0;
+    for (const auto& kv : pd.inventory)
+    {
+        if (kv.first > 0xFFFFu || !xrr_section_is_bolt(kv.second.section.c_str())) continue;
+        const u16 id = static_cast<u16>(kv.first);
+        // Only the sender's own lease id is known to name no other host entity.
+        if (xrr::idspace::host_lease_owner_of(id) != netid) continue;
+        if (xrr_promote_peer_item_into_avatar(netid, avatar_id, id, snapshot_of(kv.second)))
+        {
+            xrr_suppress_world_item(id, sender_conn);
+            ++made;
+        }
+    }
+    return made;
 }
 
 bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section)

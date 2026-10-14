@@ -498,6 +498,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
             // change_level()'s autosave runs before the peer reports from the new
             // level; a stale last_pos there reloads the peer under the map.
             pd->last_pos   = peer_pos;
+            pd->bolts_await_report = !same_level;
         }
 
         // Health rides even without a bundle, or the peer heals to full.

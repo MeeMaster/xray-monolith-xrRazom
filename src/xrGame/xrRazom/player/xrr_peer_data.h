@@ -106,6 +106,9 @@ struct PeerPlayerData
     // Generator marks for `inventory` ids no entity holds. In-memory only: a mark
     // belongs to one generator, so every alife load forgets it, never frees it.
     std::set<u16> reserved;
+    // Cross-level transition: the peer re-mints its bolts from its own save under
+    // new ids, so the recorded ones name nothing until its next inventory report.
+    bool       bolts_await_report{ false };
     u32        money{ 0 };
 
     // Consumable quickslots (section names)

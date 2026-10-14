@@ -94,6 +94,11 @@ u32 xrr_reserve_recorded_gear_ids(u64 netid);
 // Needs the avatar online; an id the loaded world owns stays PeerDb-only.
 u32 xrr_materialize_avatar_inventory(u64 netid, u16 avatar_id, PeerPlayerData& pd);
 
+// A bolt ADD never promotes, and one re-minted from the peer's own save after a
+// cross-level transition reaches the host only in the inventory report.
+u32 xrr_promote_reported_lease_bolts(u64 netid, u16 avatar_id, const PeerPlayerData& pd,
+                                     u32 sender_conn);
+
 // Frees only unnamed marks: the rest outlive the session so solo play cannot mint them.
 void xrr_drop_all_gear_reservations();
 

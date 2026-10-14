@@ -588,6 +588,13 @@ static void handle_player_inventory(XrrReader& rd, HSteamNetConnection sender)
             {
                 mgr->peer_db().store_inventory(nick.c_str(), money, items);
                 mgr->peer_db().capture_quickslots(nick.c_str(), qslots);
+
+                const u64 netid  = mgr->get_player_manager()->netid_by_conn(sender);
+                const u32 avatar = netid ? mgr->dummies().host_id(netid) : 0;
+                const PeerPlayerData* pd = mgr->peer_db().find(nick.c_str());
+                if (avatar && pd)
+                    xrr_promote_reported_lease_bolts(netid, static_cast<u16>(avatar), *pd,
+                                                     static_cast<u32>(sender));
             }
         }
     }
