@@ -392,6 +392,11 @@ static void extract_monster_state(CBaseMonster* m, AiEntityState& out)
     else if (m->m_bRunTurnRight)  ts = 2;
     else if (m->xrr_turn != 0)  { ts = 3; sr = (m->xrr_turn == 2) ? 1 : 0; }
     out.vtier = static_cast<u8>(act_bits | (ts << 4) | (sr << 6));
+
+    // The mirror's script get_enemy() reads this.
+    if (m->g_Alive())
+        if (CEntity* enemy = m->GetCurrentEnemy())
+            out.aim_target_host_id = static_cast<u16>(enemy->ID());
 }
 
 void XrrAiBroadcast::reset()
@@ -621,7 +626,7 @@ static u16 compute_delta_mask(const AiEntityState& cur, const PeerSentState& pre
     if (is_stalker && (is_new || cur.weapon_state != prev.weapon_state
                      || cur.weapon_substate != prev.weapon_substate))
         mask |= AI_WEAPON_STATE;
-    if (is_stalker && (is_new || cur.aim_target_host_id != prev.aim_target_host_id))
+    if (is_new || cur.aim_target_host_id != prev.aim_target_host_id)
         mask |= AI_AIM_TARGET;
     if (is_stalker && (is_new || (cur.torch_on ? 1u : 0u) != prev.torch_on))
         mask |= AI_TORCH;
@@ -974,6 +979,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         AiEntityState cur;
         extract_and_dispatch_global(mgr, e.host_id, e.mon, e.is_stalker, cur);
         ++emitted;
+        // id 0 is every machine's own actor.
+        if (cur.aim_target_host_id == 0)
+            cur.aim_target_host_id = XRR_PARENT_HOST_ACTOR;
 
         auto& peer_map = m_peer_sent[e.host_id];
         for (size_t pi = 0; pi < tx.size(); ++pi)
@@ -1006,8 +1014,9 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
                 }
                 mask = AI_POS | AI_YAW | AI_AIM | AI_HEALTH | AI_FLAGS;
             }
-            // The bulk is unreliable: an edge-only torch bit is lost with its packet.
+            // The bulk is unreliable: an edge-only bit is lost with its packet.
             if (e.is_stalker) mask |= AI_TORCH;
+            else              mask |= AI_AIM_TARGET;
 
             // Unreachable per the header's static_assert; a release-build stop.
             if (t.w.buf.size() + XRR_MAX_ENTRY_BYTES > XRR_BULK_CHUNK_BYTES)

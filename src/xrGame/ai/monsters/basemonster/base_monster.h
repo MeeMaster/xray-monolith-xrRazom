@@ -464,6 +464,8 @@ public:
 	// mirror has no synced direction().yaw_target so vanilla delta_yaw would be wrong.
 	// Written by xrRazom apply_monster_locomotion each AI_FLAGS apply tick.
 	u8   xrr_turn_sync;
+	// Mirror-side: the host's current enemy as an AI_AIM_TARGET id; GetCurrentEnemy resolves it.
+	u16  xrr_enemy_host_id;
 
 protected:
 	CControl_Manager* m_control_manager;

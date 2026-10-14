@@ -28,6 +28,7 @@
 #include "../../../alife_object_registry.h"
 #include "../../../../xrCore/_vector3d_ext.h"
 #include "../../../../xrServerEntities/xrServer_Objects_Alife_Monsters.h"
+#include "../../../xrRazom/core/xrr_engine_bridge.h"
 
 using namespace MonsterSpace;
 using namespace MonsterSound;
@@ -543,7 +544,10 @@ CEntity* CBaseMonster::GetCurrentEnemy()
 	VERIFY(g_Alive());
 	CEntity* enemy = 0;
 
-	if (EnemyMan.get_enemy())
+	// xrRazom: a mirror runs no AI, so its enemy is the host's, carried by the AI bulk.
+	if (xrr_is_mirror_npc(ID()))
+		enemy = smart_cast<CEntity*>(xrr_resolve_aim_target(xrr_enemy_host_id));
+	else if (EnemyMan.get_enemy())
 		enemy = const_cast<CEntity*>(static_cast<CEntity const*>(EnemyMan.get_enemy()));
 
 	if (!enemy || enemy->getDestroy() || !enemy->g_Alive()) enemy = 0;

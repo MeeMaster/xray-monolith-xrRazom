@@ -308,6 +308,7 @@ void CBaseMonster::reinit()
 	xrr_rotation_right = 0;
 	xrr_mirror_anim = false;
 	xrr_turn_sync = 0;
+	xrr_enemy_host_id = 0xFFFF;
 
 	control().reinit();
 

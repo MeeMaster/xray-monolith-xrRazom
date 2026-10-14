@@ -9,6 +9,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../player/xrr_peer_proxy.h"
 
 // Logs thousands of lines per minute per active monster.
 static const bool XRR_TRACE_MONSTER_APPLY = false;
@@ -555,13 +556,22 @@ static void apply_weapon_state_sync(CCustomMonster* mon, u8 weapon_state, u8 wea
 // Called per frame: must not log on failure.
 CObject* xrr_resolve_aim_target(u16 host_id)
 {
-    if (host_id == 0xFFFF) return nullptr;
+    // A raw 0 would name this peer's own actor.
+    if (host_id == 0xFFFF || host_id == 0) return nullptr;
 
     if (!g_pGameLevel) return nullptr;
 
     // This peer has no mirror of its own avatar; the host substitutes SELF per receiver.
     if (host_id == XRR_AIM_TARGET_SELF)
         return Actor();
+
+    if (host_id == XRR_PARENT_HOST_ACTOR)
+    {
+        XrrNetManager* mgr = XrrNetManager::get();
+        // 0 = the host avatar is not registered yet.
+        const u32 avatar = mgr ? xrr_proxy_host_avatar_host_id(mgr) : 0;
+        return avatar ? Level().Objects.net_Find(avatar) : nullptr;
+    }
 
     return Level().Objects.net_Find(host_id);
 }
@@ -707,6 +717,8 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         {
             if (auto* st = smart_cast<CAI_Stalker*>(mon))
                 st->m_xrr_aim_target_host_id = aim_target_host_id;
+            else if (auto* bm = smart_cast<CBaseMonster*>(mon))
+                bm->xrr_enemy_host_id = aim_target_host_id;
         }
 
         // Alive only, as for health: a pre-death bulk would relight the corpse's torch.

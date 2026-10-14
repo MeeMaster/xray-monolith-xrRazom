@@ -693,7 +693,8 @@ void xrr_on_npc_item_attach(u16 owner_id, u16 item_id);
 void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags);
 void xrr_send_npc_script_anim_clear(u16 npc_id);
 
-// XRR_AIM_TARGET_SELF maps to Actor(); nullptr when nothing wears the id.
+// XRR_AIM_TARGET_SELF maps to Actor(), XRR_PARENT_HOST_ACTOR to the host's avatar;
+// nullptr when nothing wears the id.
 class CObject;
 CObject* xrr_resolve_aim_target(u16 host_id);
 
