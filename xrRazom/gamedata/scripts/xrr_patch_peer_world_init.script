@@ -2,15 +2,21 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Mods whose first-run world initializers key on an m_data flag, which a peer
-  rebuilds empty on every world entry. The host's world seed already delivered
-  what they create, so on a peer they only hit the spawn gate, loudly. Peer-only.
+  Mods that spawn, release or move world objects the host owns: first-run
+  initializers keyed on an m_data flag (which a peer rebuilds empty on every
+  world entry), or event-driven spawners. The host's world already delivers
+  their result, so on a peer they only hit the host-authority gates, loudly.
+  Peer-only.
 ]]
 
 -- Called by name inside the module, so replacing the field is enough.
 local NOPS = {
     { "tb_new_stashes",                           "make_new_stashes" },
     { "gamma_dynamic_radiation_areas_from_arzsi", "spawn_radiation_fields_at_new_game" },
+    { "game_setup",                               "freedom_medic_fix" },
+    -- The peer's safe-zone map icons find the host's cubes by section.
+    { "tb_coordinate_based_safe_zones",           "add_tiny_cubes_to_world" },
+    { "tb_coordinate_based_safe_zones",           "remove_tiny_cubes_from_world" },
 }
 
 -- Registered by value under a function of the same name; the mod's own

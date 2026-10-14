@@ -281,6 +281,11 @@ function apply()
     -- create_release_item stays live for mod wrappers; these leaves gut its body.
     death_manager.create_item            = NOP
     death_manager.try_spawn_ammo         = NOP
+    -- GAMMA Economy's ammo-part and Sin-artefact leaves.
+    death_manager.try_spawn_powders      = NOP
+    death_manager.try_spawn_bullets      = NOP
+    death_manager.try_spawn_casings      = NOP
+    death_manager.try_spawn_sin_artefacts = NOP
     death_manager.spawn_cosmetics        = NOP
     death_manager.set_weapon_drop_condition = NOP
     death_manager.keep_item              = RETURN_FALSE
