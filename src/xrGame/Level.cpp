@@ -70,6 +70,7 @@
 #include "PHDebug.h"
 #include "debug_text_tree.h"
 #endif
+#include "map_sticky_pointers.h"
 extern ENGINE_API bool g_dedicated_server;
 extern ENGINE_API BOOL	g_bootComplete;
 
@@ -1046,7 +1047,10 @@ void CLevel::OnFrame()
 			MapManager().Update();
 
         if (!mt_TaskManager && Device.dwPrecacheFrame == 0)
+        {
             GameTaskManager().UpdateTasks();
+            sticky_pointers::update();
+        }
 	}
 
 	// Inherited update

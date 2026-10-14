@@ -25,6 +25,7 @@
 #include "xrRazom/core/xrr_engine_bridge.h"	// xrRazom: co-op ping/tag render
 
 #include "GametaskManager.h"
+#include "map_sticky_pointers.h"
 
 extern CUIGameCustom* CurrentGameUI()
 {
@@ -159,7 +160,10 @@ void CHUDManager::OnFrameMT()
 	PROF_EVENT("CHUDManager::OnFrameMT");
 
 	if (mt_TaskManager && Device.dwPrecacheFrame == 0)
+	{
 		Level().GameTaskManager().UpdateTasks();
+		sticky_pointers::update();
+	}
 
     if (!psHUD_Flags.is(HUD_DRAW_RT2))
         return;

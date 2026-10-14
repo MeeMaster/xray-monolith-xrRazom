@@ -665,9 +665,14 @@ void CUIMapWnd::GatherSpotsUnderCursor(CMapSpot* clicked, xr_vector<CMapSpot*>& 
 		sp->GetAbsoluteRect(r);
 		if (!r.in(cur))
 			continue;
-		u16 id = sp->MapLocation()->ObjectID();
-		if (std::none_of(out.begin(), out.end(),
-		                 [id](CMapSpot* o) { return o->MapLocation()->ObjectID() == id; }))
+		CMapLocation* ml = sp->MapLocation();
+		u16 id = ml->ObjectID();
+		// Point spots all share id 0xFFFF; each is its own entry.
+		auto same = [ml, id](CMapSpot* o)
+		{
+			return id == u16(-1) ? o->MapLocation() == ml : o->MapLocation()->ObjectID() == id;
+		};
+		if (std::none_of(out.begin(), out.end(), same))
 			out.push_back(sp);
 	}
 	if (out.empty())
@@ -712,7 +717,7 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 
 	for (CMapSpot* sp : spots)
 	{
-		if (!sp || !sp->MapLocation())
+		if (!sp || !sp->MapLocation() || smart_cast<CPointMapLocation*>(sp->MapLocation()))
 			continue;
 		u16 id = sp->MapLocation()->ObjectID();
 		shared_str level = sp->MapLocation()->GetLevelName();
@@ -738,8 +743,10 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 		}
 	}
 
+	CMapSpot* top = spots.empty() ? NULL : spots.front();
+	// Mods read object_id 65535 as empty map; a point spot has that id but is not one.
+	if (!top || !smart_cast<CPointMapLocation*>(top->MapLocation()))
 	{
-		CMapSpot* top = spots.empty() ? NULL : spots.front();
 		shared_str pos_level;
 		shared_str pos_hint = (top && top->MapLocation()) ? top->MapLocation()->GetHint() : NULL;
 		u32 before = m_UIPropertiesBox->GetItemsCount();
@@ -1166,6 +1173,8 @@ void CUIMapWnd::SpotSelected(CUIWindow* w)
 		return;
 	}
 	CMapLocation* ml = sp->MapLocation();
+	if (smart_cast<CPointMapLocation*>(ml))
+		return;
 
 	CGameTask* t = Level().GameTaskManager().HasGameTask(ml, true);
 	if (t)

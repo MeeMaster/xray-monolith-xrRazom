@@ -61,6 +61,10 @@ protected:
 	};
 
 	SCachedValues m_cached;
+
+	// Spot-type colours of the level / minimap / complex pointers while a tint covers them.
+	bool m_pointer_tinted = false;
+	u32 m_pointer_base_rgb[3] = {};
 private:
 	CMapLocation(const CMapLocation&)
 	{
@@ -91,6 +95,8 @@ public:
 	IC bool PointerEnabled() { return SpotEnabled() && !!m_flags.test(ePointerEnabled); };
 	IC void EnablePointer() { m_flags.set(ePointerEnabled,TRUE); };
 	IC void DisablePointer() { m_flags.set(ePointerEnabled,FALSE); };
+	void SetPointerColor(u32 rgb);
+	void RestorePointerColor();
 
 	IC bool Collidable() const { return !!m_flags.test(eCollidable); }
 	IC bool SpotEnabled() { return !!m_flags.test(eSpotEnabled); };
@@ -145,4 +151,21 @@ public:
 #ifdef DEBUG
 	virtual void			Dump							();
 #endif
+};
+
+// A spot at a fixed position with no object behind it: object id 0xFFFF, so object
+// destruction never removes it. Identified by (kind, id) of the thing it renders.
+class CPointMapLocation : public CMapLocation
+{
+	typedef CMapLocation inherited;
+	u8 m_point_kind;
+	u64 m_point_id;
+public:
+	enum EPointKind : u8 { eMark };
+
+	CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos);
+	virtual bool Update();
+
+	u8 PointKind() const { return m_point_kind; }
+	u64 PointID() const { return m_point_id; }
 };

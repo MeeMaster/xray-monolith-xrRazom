@@ -585,6 +585,33 @@ void CMapLocation::UpdateSpotPointer(CUICustomMap* map, CMapSpotPointer* sp)
 	}
 }
 
+// Keeps each pointer's alpha: UpdateSpotPointer fades it by distance every frame.
+void CMapLocation::SetPointerColor(u32 rgb)
+{
+	CMapSpotPointer* pointers[] = {m_level_spot_pointer, m_minimap_spot_pointer, m_complex_spot_pointer};
+	for (int i = 0; i < 3; ++i)
+	{
+		if (!pointers[i])
+			continue;
+		const u32 current = pointers[i]->GetTextureColor();
+		if (!m_pointer_tinted)
+			m_pointer_base_rgb[i] = current;
+		pointers[i]->SetTextureColor(subst_alpha(rgb, color_get_A(current)));
+	}
+	m_pointer_tinted = true;
+}
+
+void CMapLocation::RestorePointerColor()
+{
+	if (!m_pointer_tinted)
+		return;
+	CMapSpotPointer* pointers[] = {m_level_spot_pointer, m_minimap_spot_pointer, m_complex_spot_pointer};
+	for (int i = 0; i < 3; ++i)
+		if (pointers[i])
+			pointers[i]->SetTextureColor(subst_alpha(m_pointer_base_rgb[i], color_get_A(pointers[i]->GetTextureColor())));
+	m_pointer_tinted = false;
+}
+
 void CMapLocation::UpdateMiniMap(CUICustomMap* map)
 {
 	CMapSpot* sp = m_minimap_spot;
@@ -918,3 +945,19 @@ void CRelationMapLocation::Dump							()
 	Msg("--CRelationMapLocation m_curr_spot_name=[%s]",*m_curr_spot_name);
 }
 #endif
+
+// With no owner object, CalcPosition / CalcLevelName never overwrite these cached values.
+CPointMapLocation::CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos)
+	: CMapLocation(type, u16(-1)), m_point_kind(kind), m_point_id(id)
+{
+	m_cached.m_LevelName = level_name;
+	m_position_global = pos;
+	m_cached.m_Position.set(pos.x, pos.z);
+}
+
+bool CPointMapLocation::Update()
+{
+	m_cached.m_Actuality = true;
+	m_cached.m_updatedFrame = Device.dwFrame;
+	return true;
+}
