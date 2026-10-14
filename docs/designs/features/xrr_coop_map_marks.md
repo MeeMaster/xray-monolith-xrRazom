@@ -381,6 +381,18 @@ empty-map menu and waypoint arrow compete with marks. Solo play is untouched.
 8. Docs: `lua_api.md` / `modding_guide.md` (marks API), `SUPPORT_STATUS.md` + hosting guide
    (PAW), `xrr_paw_shared_pins.md` → superseded in `docs/README.md`.
 
+**Test checkpoints.** Commit 1 has no consumer and commit 8 is docs, so in-game tests group by
+what a player can see. Each commit waits for its checkpoint to pass.
+
+| Checkpoint | Commits | Observable | Gates (§9) |
+|---|---|---|---|
+| T1 | 1 + 2 | solo marks: place, edit, select (arrow via E2), save/load, level change | 1-4, 15-18, 21 |
+| T2 | 3 | co-op marks on host + peer | 5-7 |
+| T3 | 4 | other players' map arrows in their palette colour, kept on rejoin | 7 (colour) |
+| T4 | 5 | pings on the map; tag key in the PDA | 14 |
+| T5 | 6 | party focus arrows (needs T3's colours) | 8-13 |
+| T6 | 7 | PAW off in sessions, back in solo | 19-20 |
+
 ---
 
 ## 9. Verification gates (solo; host + 1 peer; 2 peers for colours)
