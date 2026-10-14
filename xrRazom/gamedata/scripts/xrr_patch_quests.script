@@ -1314,6 +1314,8 @@ function apply()
                                     task = "turn_off_brain_machine" },
         lttz_ms_needle_haystack = { secs = { "stitch_decoder" }, info = "has_stitch_decoder",
                                     done = "stalker_stitch_mortal_sin_decoder" },
+        lttz_hb_task_2_1_guarded_secrets = { secs = { "jupiter_documents" }, info = "has_jupiter_documents",
+                                             done = "lttz_hb_jupiter_documents_given" },
     }
     if task_status_functor and task_status_functor.special_steps_for_lostzone_tasks then
         local _orig_lz = task_status_functor.special_steps_for_lostzone_tasks
