@@ -3,7 +3,7 @@
 
 -- Same order as CMapMarkManager::spot_type and the textures in map_spots_marks.xml.
 local ICON_TEXTURES = {
-    "ui_pda2_quest", "ui_anomaly_marker", "ui_inGame2_PDA_icon_secret", "ui_hud_icon_sleep", "ui_pda2_sq_sos",
+    "ui_pda2_quest", "ui_pda2_mutant2", "ui_inGame2_PDA_icon_secret", "ui_hud_icon_sleep", "ui_pda2_sq_sos",
 }
 
 local TAG_PLACE    = 0x4D4B0001
