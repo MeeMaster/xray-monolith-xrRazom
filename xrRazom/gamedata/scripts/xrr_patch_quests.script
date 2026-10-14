@@ -329,13 +329,18 @@ local function on_complete_remove_sections(task_id)
     local oc = ini:r_string_ex(task_id, "on_complete")
     if not oc then return nil end
     local out
-    for args in oc:gmatch("remove_item%(([^%)]*)%)") do
-        local sec, amt = args:match("^([^:]+):?(%d*)")
+    local function add(sec, amt)
         if sec and ini_sys:section_exist(sec) then
             out = out or {}
-            out[sec] = (out[sec] or 0) + (tonumber(amt) or 1)
+            out[sec] = (out[sec] or 0) + amt
         end
     end
+    for args in oc:gmatch("remove_item%(([^%)]*)%)") do
+        local sec, amt = args:match("^([^:]+):?(%d*)")
+        add(sec, tonumber(amt) or 1)
+    end
+    -- Lost to the Zone's `lttz_<line>_take_<sec>` effects each remove_item one <sec>.
+    for sec in oc:gmatch("lttz_%a+_take_([%w_]+)") do add(sec, 1) end
     return out
 end
 
@@ -1293,6 +1298,45 @@ function apply()
                 printf("[xrRazom][quest] rioc HOLD id=%s -> item gone, awaiting peer holdings",
                     tostring(task_id))
                 return
+            end
+            return ret
+        end
+    end
+
+    -- The functor's item-presence branches test db.actor:object, so a peer's pickup
+    -- never gives the info that opens the turn-in dialog. Latched on that info,
+    -- which the dialog gate already is.
+    local LOSTZONE_HELD = {
+        lttz_ll_fetch_gauss     = { secs = { "wpn_gauss_quest" }, info = "wpn_gauss_quest",
+                                    done = "stalker_rogue_living_legend_fetch_complete" },
+        lttz_ll_call_north      = { secs = { "good_psy_helmet", "bad_psy_helmet" },
+                                    info = "living_legend_psy_helmet", done = "living_legend_psy_helmet",
+                                    task = "turn_off_brain_machine" },
+        lttz_ms_needle_haystack = { secs = { "stitch_decoder" }, info = "has_stitch_decoder",
+                                    done = "stalker_stitch_mortal_sin_decoder" },
+    }
+    if task_status_functor and task_status_functor.special_steps_for_lostzone_tasks then
+        local _orig_lz = task_status_functor.special_steps_for_lostzone_tasks
+        task_status_functor.special_steps_for_lostzone_tasks = function(tsk, task_id)
+            local ret = _orig_lz(tsk, task_id)
+            local e = LOSTZONE_HELD[task_id]
+            -- Stage 0 after the orig call: the host holds none of e.secs.
+            if not (e and tsk and tsk.stage == 0 and XrrIsHosted()) then return ret end
+            local held = has_alife_info(e.info)
+            for i = 1, #e.secs do
+                held = held or party_item_count(e.secs[i]) > 0
+            end
+            if not held then return ret end
+            if has_alife_info(e.done) then
+                tsk.stage = 2
+                return ret
+            end
+            tsk.stage = 1
+            if not has_alife_info(e.info) then
+                printf("[xrRazom][quest] lostzone TEAM id=%s -> peer holds item, give %s",
+                    tostring(task_id), e.info)
+                give_info(e.info)
+                if e.task then xr_effects.give_task(nil, nil, { e.task }) end
             end
             return ret
         end
