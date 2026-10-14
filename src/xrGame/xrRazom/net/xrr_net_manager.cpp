@@ -68,6 +68,7 @@
 #include "script_engine.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "../core/xrr_buf.h"
+#include "../player/xrr_player_roster.h"
 #include <steam/isteamfriends.h>
 #include <algorithm>
 #include <random>
@@ -784,6 +785,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_trade_lock_tick();
     xrr_tick_trade_open();
     xrr_wounded_frame(L);
+    xrr_player_roster_tint_arrows(this);
     xrr_peer_pstor_tick(this, L);
     xrr_peer_mdata_tick(this, L);
     xrr_world_mdata_tick(this, L);
@@ -1495,6 +1497,7 @@ void XrrNetManager::reset_session_modules()
     xrr_nameplates_reset();
     xrr_tags_clear();
     xrr_chat_clear();
+    xrr_player_roster_reset();
     xrr_peer_pstor_reset();
     xrr_world_mdata_reset();
     xrr_host_transition_reset();

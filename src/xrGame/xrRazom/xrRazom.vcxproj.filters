@@ -207,10 +207,16 @@
     <ClCompile Include="player\xrr_player_manager.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_player_roster.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClCompile Include="player\xrr_peer_avatar.cpp">
       <Filter>player</Filter>
     </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_player_roster.h">
       <Filter>player</Filter>
     </ClInclude>
     <ClInclude Include="player\xrr_peer_avatar.h">

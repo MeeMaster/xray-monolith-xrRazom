@@ -25,6 +25,7 @@ XRR_MSG( PEER_QUICKSAVE_REQUEST,  0, "PEER_QSAVE"    )
 XRR_MSG( PEER_LOAD_LAST_SAVE_REQUEST, 0, "PEER_LOAD"     )
 XRR_MSG( HOST_GAME_SAVED,         0, "GAME_SAVED"    )
 XRR_MSG( PLAYER_NAME_CHANGE,      0, "NAME_CHG"      )  // REQUEST/NOTIFY/REJECT; host-validated, the nick is the PeerDb key
+XRR_MSG( PLAYER_ROSTER,           0, "ROSTER"        )  // host → all on each join: every player's netid + palette index
 
 // jf=1: sent at HELLO accept, it must land before SHOW_START builds the world
 // whose mods read these values at module load.

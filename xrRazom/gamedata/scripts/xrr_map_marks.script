@@ -70,13 +70,19 @@ function UIMapMarkDialog:InitRow(xml, name, count, step, on_click)
     return btns, imgs
 end
 
+-- A new mark starts in its author's player colour.
+local function my_color(palette)
+    local argb = XrrPlayers():MyColor()
+    return argb ~= 0 and argb or palette[1]
+end
+
 -- mark: the mark to edit, or nil to place one at level_name / pos.
 function UIMapMarkDialog:Reset(mark, level_name, pos)
     self.mark_id = mark and mark.id
     self.level_name = level_name
     self.pos = pos
     self.icon = mark and mark.icon or 0
-    self.argb = mark and mark.argb or self.palette[1]
+    self.argb = mark and mark.argb or my_color(self.palette)
     self.input:SetText(mark and mark.text or "")
     self:Refresh()
 end
