@@ -772,6 +772,9 @@ function apply()
         -- Only the host runs the status functor, so its narration is the party's;
         -- send_task's "updated" pop stays local under its own suppress scope.
         xrr_with_news_broadcast(_orig_check_task, self, tm)
+        -- Finished repeat-timeout record (stage 255): it keeps its stale
+        -- current_target, so the drift path below would re-give a dead task.
+        if not self.t then return end
 
         -- Team pass: presence functors see only the host's inventory. Raised after
         -- the orig call, which resets stage to 0 each tick the host lacks the items.
