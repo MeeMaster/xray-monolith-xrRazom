@@ -75,6 +75,13 @@ void xrr_world_send_pulse_anomaly(XrrNetManager* mgr, pcstr level, float x, floa
 void xrr_world_send_time_changed(XrrNetManager* mgr);
 void xrr_world_send_weather_changed(XrrNetManager* mgr, bool changed);
 
+// Optional WEATHER_SYNC tail, sent only on join: what the host shows beyond the cycle.
+enum class XrrWeatherJoinTail : u8
+{
+    Blend = 1, // str from_cycle, str to_cycle, f32 weight
+    Fx    = 2, // str fx, f32 remaining game-seconds
+};
+
 // reason = XrrTimeAdvanceReason. Self-gating.
 void xrr_world_send_time_advance_request(XrrNetManager* mgr, u16 minutes, u8 reason);
 

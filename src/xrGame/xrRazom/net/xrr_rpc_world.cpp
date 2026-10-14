@@ -603,6 +603,48 @@ static void handle_weather_sync(lua_State* L, XrrReader& rd)
             return;
         }
     }
+    const auto to_shared = [](const XrrStrView& s) { return shared_str(xr_string(s.ptr, s.len).c_str()); };
+    if (name.len && rd.p < rd.end)
+    {
+        CEnvironment& env = g_pGamePersistent->Environment();
+        const auto tail = XrrWeatherJoinTail(rd.r_u8());
+        if (tail == XrrWeatherJoinTail::Fx)
+        {
+            const shared_str fx = to_shared(rd.r_str());
+            const float remaining = rd.r_f32();
+            if (rd.good() && remaining > 0.f && env.WeatherFXs.find(fx) != env.WeatherFXs.end())
+            {
+                // The forced cycle drops any FX of our own and is what the FX hands back to.
+                env.SetWeather(to_shared(name), true);
+                env.StartWeatherFXFromTime(fx, remaining);
+                return;
+            }
+            Msg("![xrRazom][weather] join FX '%s' unusable here — cycle only", fx.c_str());
+        }
+        else if (tail == XrrWeatherJoinTail::Blend)
+        {
+            // The host's in-progress blend, applied over the snapped cycle.
+            XrrStrView from = rd.r_str();
+            XrrStrView to = rd.r_str();
+            const float weight = rd.r_f32();
+            auto is_cycle = [&](const XrrStrView& s)
+            {
+                return env.WeatherCycles.find(to_shared(s)) != env.WeatherCycles.end();
+            };
+            if (rd.good() && is_cycle(from) && is_cycle(to))
+            {
+                lua_pushboolean(L, changed);
+                lua_pushlstring(L, name.ptr, name.len);
+                lua_pushlstring(L, from.ptr, from.len);
+                lua_pushlstring(L, to.ptr, to.len);
+                lua_pushnumber(L, weight);
+                xrr_lua_call_safe(L, "OnWeatherChanged", 5);
+                return;
+            }
+            Msg("![xrRazom][weather] join blend '%.*s'->'%.*s' unusable here — cycle only",
+                int(from.len), from.ptr, int(to.len), to.ptr);
+        }
+    }
     lua_pushboolean(L, changed);
     lua_pushlstring(L, name.ptr, name.len);
     xrr_lua_call_safe(L, "OnWeatherChanged", 2);

@@ -14,6 +14,7 @@
 #include "xrr_encyclopedia_sync.h"
 #include "xrr_zone_state_sync.h"
 #include "../net/xrr_net_rpc.h"
+#include "../net/xrr_rpc_world.h"
 #include "../net/xrr_info_filter.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_emission_wire.h"
@@ -347,16 +348,55 @@ void time_sync(HSteamNetConnection conn, u64 netid)
         game_time_ms, time_factor, netid);
 }
 
+static pcstr cycle_holding(const CEnvironment& env, const CEnvDescriptor* d)
+{
+    for (const auto& cycle : env.WeatherCycles)
+        if (std::find(cycle.second.begin(), cycle.second.end(), d) != cycle.second.end())
+            return cycle.first.c_str();
+    return nullptr;
+}
+
 void weather_sync(HSteamNetConnection conn, u64 netid)
 {
-    // The cycle, not GetWeather(): a running FX would start on the joiner from zero.
-    LPCSTR weather_name = g_pGamePersistent->Environment().CurrentCycleName.c_str();
+    CEnvironment& env = g_pGamePersistent->Environment();
+    // The cycle, not GetWeather(): a running FX goes in the tail, with its position.
+    LPCSTR weather_name = env.CurrentCycleName.c_str();
     XrrWriter w;
     w.w_bool(true);
     w.w_str(weather_name ? weather_name : "");
+
+    if (env.bWFX)
+    {
+        // Includes an emission's tail, which outlives the emission itself.
+        w.w_u8(u8(XrrWeatherJoinTail::Fx));
+        w.w_str(env.CurrentWeatherName.c_str());
+        w.w_f32(env.wfx_time);
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, w.buf);
+        Msg("[xrRazom][JoinSync] weather_sync: weather=%s fx=%s remaining=%.1f -> peer=%llu",
+            weather_name ? weather_name : "(null)", env.CurrentWeatherName.c_str(), env.wfx_time, netid);
+        return;
+    }
+
+    // A deferred change or a persistent-weather restore leaves the host blending
+    // from another cycle's keyframe: the cycle name alone would snap the joiner ahead.
+    pcstr from = nullptr;
+    pcstr to = nullptr;
+    if (env.Current[0] && env.Current[1])
+    {
+        from = cycle_holding(env, env.Current[0]);
+        to = cycle_holding(env, env.Current[1]);
+    }
+    const float weight = env.CurrentEnv->weight;
+    if (from && to)
+    {
+        w.w_u8(u8(XrrWeatherJoinTail::Blend));
+        w.w_str(from);
+        w.w_str(to);
+        w.w_f32(weight);
+    }
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WEATHER_SYNC, w.buf);
-    Msg("[xrRazom][JoinSync] weather_sync: weather=%s -> peer=%llu",
-        weather_name ? weather_name : "(null)", netid);
+    Msg("[xrRazom][JoinSync] weather_sync: weather=%s blend=%s->%s w=%.3f -> peer=%llu",
+        weather_name ? weather_name : "(null)", from ? from : "-", to ? to : "-", weight, netid);
 }
 
 void role_markers(HSteamNetConnection conn, u64 netid, lua_State* L)

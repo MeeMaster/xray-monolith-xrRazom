@@ -555,13 +555,19 @@ function OnTimeChanged(delta_sec, host_tf)
     end
 end
 
-function OnWeatherChanged(forced, weather_name)
+function OnWeatherChanged(forced, weather_name, blend_from, blend_to, blend_weight)
     if not level.present() then return end
     if not XrrIsHost() then
         if surge_manager.is_started() then return end
         if psi_storm_manager and psi_storm_manager.is_started() then return end
     end
-    if weather_name and weather_name ~= "" then
+    if blend_from then
+        -- The same sequence the modded exes' persistent-weather restore uses.
+        level.set_weather(blend_from, true)
+        if blend_to ~= blend_from then level.set_weather_smooth(blend_to) end
+        if weather_name ~= blend_to then level.set_weather(weather_name, false) end
+        level.set_weather_weight(blend_weight)
+    elseif weather_name and weather_name ~= "" then
         -- Not forced: on a synced clock the transition folds in at the host's env boundary.
         level.set_weather(weather_name, forced and true or false)
     else
