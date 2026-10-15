@@ -386,4 +386,7 @@
 	<string id="st_map_mark_full">
 		<text>Too many map marks - remove one first</text>
 	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW is disabled in co-op - use map marks instead (right-click the PDA map)</text>
+	</string>
 </string_table>

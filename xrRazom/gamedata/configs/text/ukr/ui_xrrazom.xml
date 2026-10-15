@@ -385,4 +385,7 @@
 	<string id="st_map_mark_full">
 		<text>Забагато міток - спершу видаліть одну</text>
 	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW вимкнено в кооперативі - використовуйте мітки на мапі (правий клік по мапі КПК)</text>
+	</string>
 </string_table>

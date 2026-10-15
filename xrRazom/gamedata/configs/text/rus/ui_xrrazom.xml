@@ -385,4 +385,7 @@
 	<string id="st_map_mark_full">
 		<text>Слишком много меток - сначала удалите одну</text>
 	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW отключён в кооперативе - используйте метки на карте (правый клик по карте КПК)</text>
+	</string>
 </string_table>
