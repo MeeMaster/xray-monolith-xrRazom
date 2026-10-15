@@ -1,6 +1,7 @@
 #include "pch_script.h"
 #include "map_manager.h"
 #include "map_location.h"
+#include "map_marks.h"
 
 using namespace luabind;
 
@@ -46,4 +47,6 @@ void CMapManager::script_register(lua_State* L)
 			.def("GetLastPosition", &CMapLocation::GetLastPosition)
 			//.def("GetOwnerTaskID", &CMapLocation::GetOwnerTaskID)
 	];
+
+	CMapMarkManager::script_register(L);
 }

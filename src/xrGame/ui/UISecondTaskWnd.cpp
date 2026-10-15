@@ -30,6 +30,7 @@
 #include "../level.h"
 #include "../gametaskmanager.h"
 #include "../actor.h"
+#include "../map_marks.h"
 
 
 UITaskListWnd::UITaskListWnd()
@@ -313,6 +314,7 @@ void UITaskListWndItem::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 		if (msg == BUTTON_DOWN)
 		{
 			Level().GameTaskManager().SetActiveTask(m_task);
+			MapMarks().select(0);
 			return;
 		}
 

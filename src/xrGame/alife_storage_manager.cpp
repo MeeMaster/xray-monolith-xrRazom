@@ -23,6 +23,7 @@
 #include "../xrEngine/igame_persistent.h"
 #include "autosave_manager.h"
 #include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
+#include "map_marks.h"
 //Alundaio
 #ifdef ENGINE_LUA_ALIFE_STORAGE_MANAGER_CALLBACKS
 #include "pch_script.h"
@@ -72,6 +73,8 @@ void CALifeStorageManager::save(LPCSTR save_name_no_check, bool update_name)
 
 	//Alundaio: To get the savegame fname to make our own custom save states
 #ifdef ENGINE_LUA_ALIFE_STORAGE_MANAGER_CALLBACKS
+	// before_save encodes m_data into the .scoc beside the save
+	MapMarks().save();
 	::luabind::functor<void> funct1;
 	if (ai().script_engine().functor("alife_storage_manager.CALifeStorageManager_before_save", funct1))
 		funct1((LPCSTR)m_save_name);
@@ -136,6 +139,7 @@ void CALifeStorageManager::load(void* buffer, const u32& buffer_size, LPCSTR fil
 	::luabind::functor<void> funct;
 	if (ai().script_engine().functor("alife_storage_manager.CALifeStorageManager_load", funct))
 		funct(file_name);
+	MapMarks().load();
 #endif
 	//-Alundaio
 

@@ -15,21 +15,28 @@ struct XrrTag
     u8        hostile{ 0 };     // 1 = red (enemy), 0 = yellow (neutral)
     u16       host_id{ 0 };     // entity tags: host-space entity id
     Fvector   pos{};            // spot tags: world position
+    xr_string level;            // spot tags: the level pos belongs to
+    bool      map_only{ false };// spot tag on another level: a map spot, no 3D tag
     u32       expire_at{ 0 };   // Device.dwTimeGlobal deadline (ms); 0 = never
+    u32       arrow_until{ 0 }; // map arrow on until then; 0 = off
+    u32       color{ 0 };       // the owner's colour on the map arrow; 0 until the roster has it
 };
 
-// The renderer prunes expired tags from here.
-xr_vector<XrrTag>& xrr_tags();
+// xrr_tag_update owns the lifetime.
+const xr_vector<XrrTag>& xrr_tags();
 
 // No-op outside an active session.
 void xrr_tag_keypress();
 
-// Returns false on a malformed payload (caller must not relay it). A spot tag
-// for another level parses ok (relayable) but is not applied locally.
+// Returns false on a malformed payload (caller must not relay it).
 bool xrr_tag_apply_wire(XrrReader& rd);
 
-// Also on level transition: entity ids and spot positions don't survive it.
+// Every frame: expiry and death drop, each tag's map spot style, the ping arrows.
+void xrr_tag_update();
+
+// Level transition: entity ids don't survive it; a spot tag carries its level and stays.
+void xrr_tags_on_level_change();
 void xrr_tags_clear();
 
-// Icon shaders + head-bone cache; called by xrr_tags_clear.
+// Icon shaders + head-bone cache; called by both of the above.
 void xrr_tag_render_destroy();

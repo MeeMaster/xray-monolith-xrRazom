@@ -362,4 +362,30 @@
 	<string id="ui_xrr_gear_bundle_timeout">
 		<text>Хост не прислал данные вашего персонажа вовремя - возврат в главное меню</text>
 	</string>
+
+	<!-- Map marks (PDA map) -->
+	<string id="st_map_mark">
+		<text>Метка на карте</text>
+	</string>
+	<string id="st_map_mark_place">
+		<text>Поставить метку</text>
+	</string>
+	<string id="st_map_mark_select">
+		<text>Следовать к метке</text>
+	</string>
+	<string id="st_map_mark_deselect">
+		<text>Не следовать</text>
+	</string>
+	<string id="st_map_mark_edit">
+		<text>Изменить метку</text>
+	</string>
+	<string id="st_map_mark_remove">
+		<text>Удалить метку</text>
+	</string>
+	<string id="st_map_mark_full">
+		<text>Слишком много меток - сначала удалите одну</text>
+	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW отключён в кооперативе - используйте метки на карте (правый клик по карте КПК)</text>
+	</string>
 </string_table>

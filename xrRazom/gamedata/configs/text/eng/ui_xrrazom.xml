@@ -363,4 +363,30 @@
 	<string id="ui_xrr_gear_bundle_timeout">
 		<text>The host did not send your character data in time - returning to the main menu</text>
 	</string>
+
+	<!-- Map marks (PDA map) -->
+	<string id="st_map_mark">
+		<text>Map mark</text>
+	</string>
+	<string id="st_map_mark_place">
+		<text>Place mark</text>
+	</string>
+	<string id="st_map_mark_select">
+		<text>Follow mark</text>
+	</string>
+	<string id="st_map_mark_deselect">
+		<text>Stop following</text>
+	</string>
+	<string id="st_map_mark_edit">
+		<text>Edit mark</text>
+	</string>
+	<string id="st_map_mark_remove">
+		<text>Remove mark</text>
+	</string>
+	<string id="st_map_mark_full">
+		<text>Too many map marks - remove one first</text>
+	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW is disabled in co-op - use map marks instead (right-click the PDA map)</text>
+	</string>
 </string_table>

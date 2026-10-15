@@ -347,9 +347,11 @@
     <ClInclude Include="net\xrr_pending_join.h" />
     <!-- player/ -->
     <ClCompile Include="player\xrr_player_manager.cpp" />
+    <ClCompile Include="player\xrr_player_roster.cpp" />
     <ClCompile Include="player\xrr_peer_avatar.cpp" />
     <ClCompile Include="player\xrr_phased_gesture.cpp" />
     <ClInclude Include="player\xrr_player_manager.h" />
+    <ClInclude Include="player\xrr_player_roster.h" />
     <ClInclude Include="player\xrr_peer_avatar.h" />
     <ClInclude Include="player\xrr_phased_gesture.h" />
     <!-- ai/ -->
@@ -438,6 +440,7 @@
     <ClCompile Include="sync\xrr_achievement_sync.cpp" />
     <ClCompile Include="sync\xrr_route_sync.cpp" />
     <ClCompile Include="sync\xrr_encyclopedia_sync.cpp" />
+    <ClCompile Include="sync\xrr_map_mark_sync.cpp" />
     <ClCompile Include="sync\xrr_tag_sync.cpp" />
     <ClCompile Include="sync\xrr_wounded.cpp" />
     <ClCompile Include="sync\xrr_chat.cpp" />
@@ -493,6 +496,7 @@
     <ClInclude Include="sync\xrr_trade_sync.h" />
     <ClInclude Include="sync\xrr_send_to_peer.h" />
     <ClInclude Include="sync\xrr_item_se_data.h" />
+    <ClInclude Include="sync\xrr_map_mark_sync.h" />
     <ClInclude Include="sync\xrr_tag_sync.h" />
     <ClInclude Include="sync\xrr_wounded.h" />
     <ClInclude Include="sync\xrr_chat.h" />

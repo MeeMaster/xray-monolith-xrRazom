@@ -151,6 +151,45 @@ CMapLocation* CMapManager::AddRelationLocation(CInventoryOwner* pInvOwner)
 	return l;
 }
 
+// Raises no eMapLocationAdded: mods persist the spots that callback reports, by object
+// id, and would restore a transient spot as a permanent one.
+CMapLocation* CMapManager::AddObjectLocation(const shared_str& spot_type, u16 id)
+{
+	CMapLocation* l = xr_new<CMapLocation>(spot_type.c_str(), id);
+	Locations().push_back(SLocationKey(spot_type, id));
+	Locations().back().location = l;
+	return l;
+}
+
+// Raises no eMapLocationAdded either.
+CPointMapLocation* CMapManager::AddPointLocation(const shared_str& spot_type, u8 kind, u64 id,
+                                                 const shared_str& level_name, const Fvector& pos)
+{
+	CPointMapLocation* l = xr_new<CPointMapLocation>(spot_type.c_str(), kind, id, level_name, pos);
+	Locations().push_back(SLocationKey(spot_type, u16(-1)));
+	Locations().back().location = l;
+	return l;
+}
+
+CPointMapLocation* CMapManager::GetPointLocation(u8 kind, u64 id)
+{
+	for (SLocationKey& key : Locations())
+	{
+		if (key.object_id != u16(-1))
+			continue;
+		CPointMapLocation* l = smart_cast<CPointMapLocation*>(key.location);
+		if (l && l->PointKind() == kind && l->PointID() == id)
+			return l;
+	}
+	return NULL;
+}
+
+void CMapManager::RemovePointLocation(u8 kind, u64 id)
+{
+	if (CPointMapLocation* l = GetPointLocation(kind, id))
+		RemoveMapLocation(l);
+}
+
 void CMapManager::RemoveRelationLocation(CInventoryOwner* pInvOwner)
 {
 	for (int t = ALife::eRelationTypeFriend; t < ALife::eRelationTypeLast; ++t)
@@ -168,6 +207,8 @@ void CMapManager::Destroy(CMapLocation* ml)
 
 void CMapManager::RemoveMapLocation(const shared_str& spot_type, u16 id)
 {
+	if (id == u16(-1)) // point spots: removed only by their owner
+		return;
 	FindLocationBySpotID key(spot_type, id);
 	Locations_it it = std::find_if(Locations().begin(), Locations().end(), key);
 	if (it != Locations().end())
@@ -183,6 +224,8 @@ void CMapManager::RemoveMapLocation(const shared_str& spot_type, u16 id)
 // demonized: remove all map object spots by id
 void CMapManager::RemoveAllMapLocationsById(u16 id)
 {
+	if (id == u16(-1)) // point spots: removed only by their owner
+		return;
 	for (Locations_it it = Locations().begin(); it != Locations().end(); ) {
 		if (it->object_id == id) {
 			if (IsGameTypeSingle())
@@ -197,6 +240,8 @@ void CMapManager::RemoveAllMapLocationsById(u16 id)
 
 void CMapManager::RemoveMapLocationByObjectID(u16 id) //call on destroy object
 {
+	if (id == u16(-1)) // point spots: removed only by their owner
+		return;
 	FindLocationByID key(id);
 	Locations_it it = std::find_if(Locations().begin(), Locations().end(), key);
 	while (it != Locations().end())
@@ -248,6 +293,8 @@ bool CMapManager::HasMapLocation(const shared_str& spot_type, u16 id)
 
 CMapLocation* CMapManager::GetMapLocation(const shared_str& spot_type, u16 id)
 {
+	if (id == u16(-1)) // point spots are found by GetPointLocation
+		return 0;
 	FindLocationBySpotID key(spot_type, id);
 	Locations_it it = std::find_if(Locations().begin(), Locations().end(), key);
 	if (it != Locations().end())

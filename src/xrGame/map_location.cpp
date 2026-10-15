@@ -439,21 +439,11 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 		if (b_pointer)
 			UpdateSpotPointer(map, GetSpotPointer(sp));
 	}
-	// xrRazom: m_owner_se_object can be NULL when a map location outlives (or
-	// precedes) its backing se_object — e.g. a peer "green_location" teammate
-	// marker whose proxy isn't spawned during a level transition. Every other
-	// access in this file is null-guarded; this branch was the lone exception
-	// and crashed the peer (null + 0xEC deref). Guarding it is byte-for-byte
-	// identical for vanilla, where the owner is always present here.
-	else if (m_owner_se_object && Level().name() == map->MapName() && GetSpotPointer(sp))
+	// xrRazom: the route goes to RouteTarget, which is NULL-owner safe (a location can
+	// outlive its se_object, e.g. a peer's teammate marker mid-transition).
+	else if (GameGraph::_GRAPH_ID dest_graph_id;
+	         Level().name() == map->MapName() && GetSpotPointer(sp) && RouteTarget(dest_graph_id))
 	{
-        if (!m_owner_se_object)
-            return;
-
-		GameGraph::_GRAPH_ID dest_graph_id;
-
-		dest_graph_id = m_owner_se_object->m_tGraphID;
-
 		map_point_path.clear();
 
 		VERIFY(Actor());
@@ -544,6 +534,14 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 	}
 }
 
+bool CMapLocation::RouteTarget(GameGraph::_GRAPH_ID& out)
+{
+	if (!m_owner_se_object)
+		return false;
+	out = m_owner_se_object->m_tGraphID;
+	return true;
+}
+
 void CMapLocation::UpdateSpotPointer(CUICustomMap* map, CMapSpotPointer* sp)
 {
 	if (sp->GetParent()) return; // already is child
@@ -585,12 +583,50 @@ void CMapLocation::UpdateSpotPointer(CUICustomMap* map, CMapSpotPointer* sp)
 	}
 }
 
+// Keeps each pointer's alpha: UpdateSpotPointer fades it by distance every frame.
+void CMapLocation::SetPointerColor(u32 rgb)
+{
+	CMapSpotPointer* pointers[] = {m_level_spot_pointer, m_minimap_spot_pointer, m_complex_spot_pointer};
+	for (int i = 0; i < 3; ++i)
+	{
+		if (!pointers[i])
+			continue;
+		const u32 current = pointers[i]->GetTextureColor();
+		if (!m_pointer_tinted)
+			m_pointer_base_rgb[i] = current;
+		pointers[i]->SetTextureColor(subst_alpha(rgb, color_get_A(current)));
+	}
+	m_pointer_tinted = true;
+}
+
+void CMapLocation::RestorePointerColor()
+{
+	if (!m_pointer_tinted)
+		return;
+	CMapSpotPointer* pointers[] = {m_level_spot_pointer, m_minimap_spot_pointer, m_complex_spot_pointer};
+	for (int i = 0; i < 3; ++i)
+		if (pointers[i])
+			pointers[i]->SetTextureColor(subst_alpha(m_pointer_base_rgb[i], color_get_A(pointers[i]->GetTextureColor())));
+	m_pointer_tinted = false;
+}
+
+// Re-applied on every draw: ReloadSpots rebuilds the spots from XML. The alpha stays: a
+// light_anim blink may own it.
+void CMapLocation::TintSpot(CMapSpot* s)
+{
+	if (m_spot_color)
+		s->SetTextureColor(subst_alpha(m_spot_color, color_get_A(s->GetTextureColor())));
+}
+
 void CMapLocation::UpdateMiniMap(CUICustomMap* map)
 {
 	CMapSpot* sp = m_minimap_spot;
 	if (!sp) return;
 	if (SpotEnabled())
+	{
+		TintSpot(sp);
 		UpdateSpot(map, sp);
+	}
 }
 
 void CMapLocation::UpdateLevelMap(CUICustomMap* map)
@@ -598,6 +634,7 @@ void CMapLocation::UpdateLevelMap(CUICustomMap* map)
 	CComplexMapSpot* csp = m_complex_spot;
 	if (csp && SpotEnabled())
 	{
+		TintSpot(csp);
 		UpdateSpot(map, csp);
 		return;
 	}
@@ -605,6 +642,7 @@ void CMapLocation::UpdateLevelMap(CUICustomMap* map)
 	CMapSpot* sp = m_level_spot;
 	if (sp && SpotEnabled())
 	{
+		TintSpot(sp);
 		UpdateSpot(map, sp);
 	}
 }
@@ -918,3 +956,91 @@ void CRelationMapLocation::Dump							()
 	Msg("--CRelationMapLocation m_curr_spot_name=[%s]",*m_curr_spot_name);
 }
 #endif
+
+CPointMapLocation::CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos)
+	: CMapLocation(type, u16(-1)), m_point_kind(kind), m_point_id(id)
+{
+	SetPoint(level_name, pos);
+}
+
+// With no owner object, CalcPosition / CalcLevelName never overwrite these cached values.
+void CPointMapLocation::SetPoint(const shared_str& level_name, const Fvector& pos)
+{
+	m_cached.m_LevelName = level_name;
+	m_position_global = pos;
+	m_cached.m_Position.set(pos.x, pos.z);
+}
+
+// The game vertex nearest the point stands in for an owner's: the arrow toward another
+// level routes to it through a level changer.
+bool CPointMapLocation::RouteTarget(GameGraph::_GRAPH_ID& out)
+{
+	if (!ai().get_game_graph())
+		return false;
+	if (m_route_level != m_cached.m_LevelName || !m_route_pos.similar(m_position_global, 1.f))
+	{
+		m_route_level = m_cached.m_LevelName;
+		m_route_pos = m_position_global;
+		m_route_vertex = nearest_game_vertex(m_route_level, m_route_pos);
+	}
+	out = m_route_vertex;
+	return m_route_vertex != GameGraph::_GRAPH_ID(-1);
+}
+
+bool CPointMapLocation::Update()
+{
+	m_cached.m_Actuality = true;
+	m_cached.m_updatedFrame = Device.dwFrame;
+	return true;
+}
+
+// Re-applied on every draw: ReloadSpots rebuilds the spots from XML. The border is the
+// one the active task's spot shows (UpdateSpot).
+void CPointMapLocation::Restyle()
+{
+	CMapSpot* spots[] = {m_level_spot, m_minimap_spot, m_complex_spot};
+	for (CMapSpot* s : spots)
+		if (s)
+			s->show_static_border(m_selected);
+	if (m_text.size() && m_hint != m_text)
+		SetHint(m_text);
+}
+
+void CPointMapLocation::UpdateMiniMap(CUICustomMap* map)
+{
+	Restyle();
+	inherited::UpdateMiniMap(map);
+}
+
+void CPointMapLocation::UpdateLevelMap(CUICustomMap* map)
+{
+	Restyle();
+	inherited::UpdateLevelMap(map);
+}
+
+GameGraph::_GRAPH_ID nearest_game_vertex(const shared_str& level, const Fvector& pos)
+{
+	if (!ai().get_game_graph())
+		return GameGraph::_GRAPH_ID(-1);
+	const CGameGraph& gg = ai().game_graph();
+	const GameGraph::LEVEL_MAP& levels = gg.header().levels();
+	auto it = std::find_if(levels.begin(), levels.end(), [&level](const auto& kv) { return kv.second.name() == level; });
+	if (it == levels.end())
+		return GameGraph::_GRAPH_ID(-1);
+
+	GameGraph::_GRAPH_ID nearest = GameGraph::_GRAPH_ID(-1);
+	float best = flt_max;
+	for (u32 i = 0, n = gg.header().vertex_count(); i < n; ++i)
+	{
+		const GameGraph::CVertex* v = gg.vertex(i);
+		if (v->level_id() != it->first)
+			continue;
+		const float d = pos.distance_to_xz_sqr(v->level_point());
+		if (d < best)
+		{
+			best = d;
+			nearest = GameGraph::_GRAPH_ID(i);
+		}
+	}
+	return nearest;
+}

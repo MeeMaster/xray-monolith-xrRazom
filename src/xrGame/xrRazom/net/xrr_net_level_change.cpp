@@ -26,6 +26,7 @@
 #include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_alife_teleport.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_map_mark_sync.h"
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_zone_state_sync.h"
@@ -156,7 +157,8 @@ void XrrNetManager::clear_level_sync_state()
     xrr_heli_sync_reset();
     xrr_mounted_gun_sync_reset();
     xrr_vehicle_sync_reset();
-    xrr_tags_clear();
+    xrr_tags_on_level_change();
+    xrr_map_focus_on_world_entry();
 }
 
 // Refused, not queued: a scripted change_level_now refused here is lost.

@@ -8,6 +8,7 @@
 #include "../sync/xrr_pda_sync.h"
 #include "../sync/xrr_news_i18n.h"
 #include "../sync/xrr_squad_sync.h"
+#include "../sync/xrr_map_mark_sync.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_pstor_types.h"
@@ -562,6 +563,7 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
     case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
     case XrrMsgType::SQUAD_REGISTRY:       XrrSquadSync::recv_delta(rd); return true;
+    case XrrMsgType::MAP_MARK:             xrr_map_mark_receive(rd, sender); return true;
     case XrrMsgType::PEER_STASH_DEPLOY:    handle_peer_stash_deploy(L, rd, sender); return true;
     case XrrMsgType::QUEST_LIST_REQUEST:   handle_quest_list_request(L, rd, sender); return true;
     case XrrMsgType::QUEST_LIST_RESPONSE:  handle_quest_list_response(L, rd); return true;

@@ -1,7 +1,7 @@
 # Map marks and co-op map layer — design
 
-Status: **proposed, nothing implemented.** 2026-10-14. Decisions in §7 agreed with the user;
-review findings folded in.
+Status: **implemented**, branch `feat/map-marks`; checkpoints T1–T6 passed in-game (T6 also on
+GAMMA). Where the build differs from the design, §10 wins.
 Origin: show which quest each other player has selected, as an extra leading arrow; grow
 that into a map layer with pings and native custom marks.
 
@@ -422,3 +422,31 @@ Gates 8-13 run twice: `mt_task_manager 0` and `1`.
 | 19 | Host and peer start a session with PAW installed; toggle PAW's MCM enable off/on | PAW keys, menu, HUD pins and pings stay inert on both; the switch-off line shows |
 | 20 | Save in co-op, continue solo | PAW active again with the player's earlier pins |
 | 21 | Solo with marks unused | single vanilla arrow; `m_data` gains only an empty or absent `map_marks` |
+
+---
+
+## 10. As built
+
+Deviations from the sections above:
+
+- **Focus look (§4.4, decisions 3–4).** Anomaly's `quest_pointer` texture is red, so a tint only
+  darkens it and other players' arrows were near-invisible. Focus uses its own spot type,
+  `xrr_focus_location`: a blinking selection frame in the player's colour on the focused target,
+  plus a white copy of the vanilla arrow (`ui_xrr_map_pointer.dds`) that does take the tint.
+  It follows a focused target to another level.
+- **Colour transport (§5).** The index goes out in its own `PLAYER_ROSTER` message (host → all on
+  every join, netid + palette index), not inside the player registry.
+- **Colour surfaces (§5).** Only the map arrow, focus frame and arrow, ping arrows and mark
+  defaults are coloured. Ping icons reuse the 3D world-ping icons and stay untinted, so map and
+  world pings read the same; the chat nick and 3D tag are not coloured.
+- **Icons and palette** are config, not code: `system.ltx` `[map_marks]`
+  (`mod_system_xrr_map_marks.ltx`), so a mod can append icons and colours.
+- **Marks load.** `MapMarks().load()` runs inside the a-life load, before the registries
+  `MapManager().Locations()` depends on exist; it only marks the spots dirty, and `CLevel::OnFrame`
+  rebuilds them.
+
+Known limits:
+
+- The alpha byte of a mark's `argb` is ignored.
+- A peer's add the host refuses (board full, unknown icon, empty level, invalid position) is dropped silently.
+- A PAW waypoint task from the save stays, dormant, in the host's task list during a session.

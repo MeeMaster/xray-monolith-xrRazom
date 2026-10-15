@@ -362,4 +362,30 @@
 	<string id="ui_xrr_gear_bundle_timeout">
 		<text>Хост не надіслав дані вашого персонажа вчасно - повернення до головного меню</text>
 	</string>
+
+	<!-- Map marks (PDA map) -->
+	<string id="st_map_mark">
+		<text>Мітка на мапі</text>
+	</string>
+	<string id="st_map_mark_place">
+		<text>Поставити мітку</text>
+	</string>
+	<string id="st_map_mark_select">
+		<text>Прямувати до мітки</text>
+	</string>
+	<string id="st_map_mark_deselect">
+		<text>Не прямувати</text>
+	</string>
+	<string id="st_map_mark_edit">
+		<text>Змінити мітку</text>
+	</string>
+	<string id="st_map_mark_remove">
+		<text>Видалити мітку</text>
+	</string>
+	<string id="st_map_mark_full">
+		<text>Забагато міток - спершу видаліть одну</text>
+	</string>
+	<string id="st_xrr_paw_disabled">
+		<text>PAW вимкнено в кооперативі - використовуйте мітки на мапі (правий клік по мапі КПК)</text>
+	</string>
 </string_table>

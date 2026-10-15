@@ -136,7 +136,7 @@ u32 tag_alpha(float px, float py, float aim_fade)
 
 void xrr_render_tags()
 {
-    xr_vector<XrrTag>& tags = xrr_tags();
+    const xr_vector<XrrTag>& tags = xrr_tags();
     if (tags.empty())
     {
         s_aim_fade = 0.f;
@@ -152,45 +152,32 @@ void xrr_render_tags()
     if (!pFont) return;
     const float line_h = pFont->GetHeight();
 
-    const u32 now = Device.dwTimeGlobal;
     const float aim_fade = update_aim_fade();
 
-    for (auto it = tags.begin(); it != tags.end();)
+    for (auto it = tags.begin(); it != tags.end(); ++it)
     {
-        // An entity that does not resolve right now (mirror not spawned yet, NPC
-        // offline) keeps its tag and only skips drawing; expiry or death drops it.
-        bool drop = it->expire_at && now >= it->expire_at;
+        if (it->map_only)
+            continue;
 
+        // An entity that does not resolve right now (mirror not spawned yet, NPC
+        // offline) only skips drawing.
         Fvector anchor{};
         bool have_anchor = false;
-        if (!drop)
+        if (it->kind == 1)
         {
-            if (it->kind == 1)
+            CObject* obj = resolve_tag_entity(it->host_id);
+            CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
+            if (obj && !obj->getDestroy() && obj->Visual() && !(alive && !alive->g_Alive()))
             {
-                CObject* obj = resolve_tag_entity(it->host_id);
-                if (obj && !obj->getDestroy())
-                {
-                    CEntityAlive* alive = smart_cast<CEntityAlive*>(obj);
-                    if (alive && !alive->g_Alive())
-                        drop = true;
-                    else if (alive && obj->Visual())
-                    {
-                        anchor = entity_anchor(obj);
-                        have_anchor = true;
-                    }
-                }
-            }
-            else
-            {
-                anchor = it->pos;
-                anchor.y += SPOT_OFFSET_Y;
+                anchor = entity_anchor(obj);
                 have_anchor = true;
             }
         }
-        if (drop)
+        else
         {
-            it = tags.erase(it);
-            continue;
+            anchor = it->pos;
+            anchor.y += SPOT_OFFSET_Y;
+            have_anchor = true;
         }
 
         float px = 0.f, py = 0.f;
@@ -215,7 +202,6 @@ void xrr_render_tags()
             pFont->SetColor(subst_alpha(DIST_COLOR, alpha));
             pFont->Out(px, py + 2.f + line_h, "%s", dist_buf);
         }
-        ++it;
     }
 }
 

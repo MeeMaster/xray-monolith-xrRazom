@@ -3,51 +3,41 @@
 
   Module: Personal Adjustable Waypoint (Catspaw).
 
-  PAW's task functors read a module-local placed_waypoint, nil on any machine
-  that did not place the waypoint — so its task is declared local, never replicated.
+  In a co-op session PAW is switched off: map marks replace its pins and waypoint,
+  which would live on one machine only. Solo play keeps it.
+
+  PAW's task functors read a module-local placed_waypoint, nil on any machine that
+  did not place the waypoint — so a waypoint task from the save is declared local,
+  never replicated. It stays dormant in a session and comes back in solo.
 ]]
 
 local _applied = false
 
--- Avatars fail PAW's IsStalker target checks. Both sites resolve at call time,
--- so table patches suffice.
-local function apply_avatar_targets()
+-- Every world load: PAW's own on_game_start (earlier in file order) has registered its
+-- callbacks by now. Nothing is re-registered, so its save hook never runs and
+-- m_data.pawsys round-trips untouched for a later solo game.
+local function switch_off_in_session()
     local twp = tasks_placeable_waypoints
-    if twp and type(twp.valid_waypoint_target) == "function" then
-        local orig_valid = twp.valid_waypoint_target
-        twp.valid_waypoint_target = function(se_obj)
-            if se_obj and XrrPlayers():IsPlayerDummy(se_obj.id) then
-                local ok, result = XrrAvatarAwareCall(orig_valid, se_obj)
-                if ok then return result end
-                return nil
-            end
-            return orig_valid(se_obj)
-        end
-    end
+    if not (twp and type(twp.unregister_all_callbacks) == "function") then return end
+    if not (XrrWillHost() or XrrIsConnected()) then return end
 
-    local rcls = ui_paw_reticle and ui_paw_reticle.UIPAWReticle
-    if rcls then
-        local function wrap(name)
-            local orig = rcls[name]
-            if type(orig) ~= "function" then
-                log("[xrRazom] PAW: UIPAWReticle:" .. name .. " missing — avatar targets skipped")
-                return
-            end
-            rcls[name] = function(self, obj)
-                if obj and XrrPlayers():IsPlayerDummy(obj:id()) then
-                    local ok, result = XrrAvatarAwareCall(orig, self, obj)
-                    if ok then return result end
-                    return nil
-                end
-                return orig(self, obj)
-            end
-        end
-        wrap("IsValidTagTarget")
-        wrap("GetTargetName")
+    twp.unregister_all_callbacks()
+    -- on_option_change re-registers everything on an MCM off→on edge.
+    UnregisterScriptCallback("on_option_change", twp.on_option_change)
+    UnregisterScriptCallback("on_localization_change", twp.on_localization_change)
+    twp.paw_enabled = false
+    log("[xrRazom] PAW: switched off for the co-op session")
+
+    -- After the loading screen: set_msg's timer runs behind it.
+    local function notify()
+        UnregisterScriptCallback("on_loading_screen_dismissed", notify)
+        actor_menu.set_msg(1, "st_xrr_paw_disabled", 8)
     end
+    RegisterScriptCallback("on_loading_screen_dismissed", notify)
 end
 
 function on_game_start()
+    switch_off_in_session()
     if _applied then return end
     if not (tasks_placeable_waypoints and task_functor.waypoint_task_target_functor) then return end
     _applied = true
@@ -55,6 +45,4 @@ function on_game_start()
     _G.xrr_local_tasks = _G.xrr_local_tasks or {}
     _G.xrr_local_tasks["task_placeable_waypoint"] = true
     log("[xrRazom] PAW: task_placeable_waypoint declared local (never replicated)")
-
-    apply_avatar_targets()
 end

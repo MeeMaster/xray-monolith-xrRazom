@@ -4,6 +4,8 @@
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_world_mdata.h"
 #include "../sync/xrr_squad_sync.h"
+#include "../sync/xrr_map_mark_sync.h"
+#include "xrr_player_roster.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_vehicle_sync.h"
 #include "../net/xrr_net_rpc.h"
@@ -116,6 +118,9 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::emission     (conn, netid, L);
     XrrJoinSync::stash_spots    (conn, netid, L);
     XrrSquadSync::emit_join_bulk(conn, netid);
+    xrr_map_mark_send_snapshot(XrrNetManager::get(), conn);
+    xrr_player_roster_on_join(XrrNetManager::get(), netid);
+    xrr_map_focus_send_join(XrrNetManager::get(), conn);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::zone_states    (conn, netid);

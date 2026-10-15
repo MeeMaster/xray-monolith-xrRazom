@@ -1609,6 +1609,23 @@ end
 
 `xrr_patch_milspec_pda.script` is the shipped example.
 
+**Your mod marks a position on the map.** Don't create an entity (a
+`script_zone`, an inert anchor) to hang a map spot on: on a peer it cannot be
+created, and on the host it travels as world-seed traffic. Use the engine's
+map marks instead — a point on the map with no object behind it, shared with
+the whole party and saved with the game:
+
+```lua
+local id = map_marks.add(level.name(), pos, 0, "Rendezvous", map_marks.palette()[1])
+if id == 0 then return end              -- refused (full board, bad icon)
+-- On a peer id is 4294967295: the host mints the id; the mark appears on every
+-- machine when its answer comes back. Find it later with map_marks.list().
+```
+
+Marks are the player's own: the PDA map shows them, any player can edit or
+remove them. To hang your own menu items on a mark, register
+`on_map_mark_right_click`. See [`map_marks`](lua_api.md#map_marks--map-marks).
+
 ---
 
 ## 9. A worked catalog: the shipped patches

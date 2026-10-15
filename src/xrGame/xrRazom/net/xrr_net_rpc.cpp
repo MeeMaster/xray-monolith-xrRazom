@@ -34,6 +34,7 @@
 #include "../sync/xrr_rename_sync.h"
 #include "../sync/xrr_mutant_loot_sync.h"
 #include "../sync/xrr_wounded.h"
+#include "../player/xrr_player_roster.h"
 #include "xrr_rpc_npc_trade.h"
 #include "xrr_rpc_player_sync.h"
 #include "xrr_rpc_join.h"
@@ -788,6 +789,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::PEER_DISGUISE:               xrr_handle_peer_disguise(rd, sender); break;
     case XrrMsgType::PEER_FACTION_CHANGE:         xrr_handle_peer_faction_change(rd, sender); break;
     case XrrMsgType::PLAYER_NAME_CHANGE:          xrr_handle_player_name_change(L, rd, sender); break;
+    case XrrMsgType::PLAYER_ROSTER:               xrr_player_roster_receive(rd); break;
     case XrrMsgType::HOST_FACTION_SET:            xrr_handle_host_faction_set(rd, L); break;
     case XrrMsgType::PEER_DISGUISE_INPUT:         xrr_handle_peer_disguise_input(rd, sender); break;
     case XrrMsgType::DISGUISE_EXPOSE:             xrr_handle_disguise_expose(rd, L); break;

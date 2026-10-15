@@ -207,10 +207,16 @@
     <ClCompile Include="player\xrr_player_manager.cpp">
       <Filter>player</Filter>
     </ClCompile>
+    <ClCompile Include="player\xrr_player_roster.cpp">
+      <Filter>player</Filter>
+    </ClCompile>
     <ClCompile Include="player\xrr_peer_avatar.cpp">
       <Filter>player</Filter>
     </ClCompile>
     <ClInclude Include="player\xrr_player_manager.h">
+      <Filter>player</Filter>
+    </ClInclude>
+    <ClInclude Include="player\xrr_player_roster.h">
       <Filter>player</Filter>
     </ClInclude>
     <ClInclude Include="player\xrr_peer_avatar.h">
@@ -415,6 +421,9 @@
     <ClCompile Include="sync\xrr_telekinesis_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_map_mark_sync.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_tag_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -533,6 +542,9 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_telekinesis_sync.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_map_mark_sync.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_tag_sync.h">

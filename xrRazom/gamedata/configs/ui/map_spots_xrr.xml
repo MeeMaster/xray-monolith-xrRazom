@@ -17,3 +17,47 @@
 	<xrr_player_mini_spot width="12" height="12" heading="1" stretch="1" alignment="c" location_level="10">
 		<texture x="0" y="0" width="32" height="32" r="255" g="150" b="40">ui\xrr_map_arrow</texture>
 	</xrr_player_mini_spot>
+
+	<!-- A co-op ping (PLAYER_TAG) on the map, on an object or at a point, with the 3D
+	     tag's own icons (neutral / hostile); the engine sets the pinger's nick as its
+	     hint. No store=: pings are never saved. -->
+	<xrr_ping_location>
+		<level_map spot="xrr_ping_level_spot" pointer="xrr_white_pointer"/>
+		<mini_map spot="xrr_ping_mini_spot" pointer="xrr_white_pointer"/>
+	</xrr_ping_location>
+	<xrr_ping_level_spot width="22" height="22" stretch="1" alignment="c" location_level="10">
+		<texture x="0" y="0" width="64" height="64">ui\ui_xrr_tag_neutral</texture>
+	</xrr_ping_level_spot>
+	<xrr_ping_mini_spot width="14" height="14" stretch="1" alignment="c" location_level="10">
+		<texture x="0" y="0" width="64" height="64">ui\ui_xrr_tag_neutral</texture>
+	</xrr_ping_mini_spot>
+
+	<xrr_ping_hostile_location>
+		<level_map spot="xrr_ping_hostile_level_spot" pointer="xrr_white_pointer"/>
+		<mini_map spot="xrr_ping_hostile_mini_spot" pointer="xrr_white_pointer"/>
+	</xrr_ping_hostile_location>
+	<xrr_ping_hostile_level_spot width="22" height="22" stretch="1" alignment="c" location_level="10">
+		<texture x="0" y="0" width="64" height="64">ui\ui_xrr_tag_hostile</texture>
+	</xrr_ping_hostile_level_spot>
+	<xrr_ping_hostile_mini_spot width="14" height="14" stretch="1" alignment="c" location_level="10">
+		<texture x="0" y="0" width="64" height="64">ui\ui_xrr_tag_hostile</texture>
+	</xrr_ping_hostile_mini_spot>
+
+	<!-- Anomaly's quest arrow texture is red, so a tint of it can only darken: arrows in a
+	     player's colour use this white copy of it. -->
+	<xrr_white_pointer width="11" height="24" heading="1" alignment="c">
+		<texture x="0" y="0" width="11" height="24">ui\ui_xrr_map_pointer</texture>
+	</xrr_white_pointer>
+
+	<!-- Another player's focus (MAP_MARK FOCUS): sits on the task spot or mark they follow,
+	     the selection frame plus an arrow, both tinted by the engine in their colour. -->
+	<xrr_focus_location hint="disable_hint">
+		<level_map spot="xrr_focus_level_spot" pointer="xrr_white_pointer"/>
+		<mini_map spot="xrr_focus_mini_spot" pointer="xrr_white_pointer"/>
+	</xrr_focus_location>
+	<xrr_focus_level_spot width="29" height="29" stretch="1" alignment="c" location_level="11" light_anim="ui_slow_blinking_alpha" la_cyclic="1" la_texture="1" la_text="0" la_alpha="1">
+		<texture>ui_pda2_stask_last_02</texture>
+	</xrr_focus_level_spot>
+	<xrr_focus_mini_spot width="20" height="20" stretch="1" alignment="c" location_level="11" light_anim="ui_slow_blinking_alpha" la_cyclic="1" la_texture="1" la_text="0" la_alpha="1">
+		<texture>ui_mmap_stask_last_02</texture>
+	</xrr_focus_mini_spot>

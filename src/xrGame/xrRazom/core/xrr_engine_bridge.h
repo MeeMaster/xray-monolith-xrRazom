@@ -599,6 +599,12 @@ void xrr_talk_release_pending();
 
 bool xrr_is_peer_session();
 
+// Map marks (CMapMarkManager). A session peer forwards its edits to the host and
+// changes nothing locally (true = forwarded); a session host broadcasts what it applied.
+struct SMapMark;
+bool xrr_map_mark_forward(const SMapMark& m, bool remove);
+void xrr_on_map_mark_applied(const SMapMark& m, bool removed);
+
 // Call right after PerformIDgen(0xffff) mints a fresh id.
 void xrr_note_fresh_id_mint(u16 id, const char* section);
 
@@ -714,6 +720,8 @@ void xrr_nameplates_set_show(bool on);
 
 // Co-op ping/tag
 void xrr_tag_keypress();
+// The tag key on the PDA map: object_id 0xFFFF pings the point.
+void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 object_id);
 
 // Call from CHUDManager::RenderUI: the quads need the UI render phase.
 void xrr_render_tags();

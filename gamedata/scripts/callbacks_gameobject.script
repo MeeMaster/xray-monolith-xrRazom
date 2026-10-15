@@ -284,6 +284,24 @@ _G.COnRightClickMap = function(property_ui, map_table)
 	SendScriptCallback("on_map_right_click", property_ui, map_table)
 end
 
+-- Map mark menu: on_map_mark_right_click(property_ui, mark_id) adds items; a click on one raises
+-- on_map_mark_menu_clicked(property_ui, mark_id, text, tag), never map_spot_menu_property_clicked.
+
+AddScriptCallback("on_map_mark_right_click")
+_G.COnMapMarkRightClick = function(property_ui, mark_id)
+	SendScriptCallback("on_map_mark_right_click", property_ui, mark_id)
+end
+
+AddScriptCallback("on_map_mark_menu_clicked")
+_G.COnMapMarkMenuClicked = function(property_ui, mark_id)
+	local list_item = property_ui:GetSelectedItem()
+	if not (list_item) then
+		return
+	end
+	SendScriptCallback("on_map_mark_menu_clicked", property_ui, mark_id,
+		list_item:GetTextItem():GetText(), list_item:GetTAG())
+end
+
 -- Engine sets the clicked menu item's owning spot before pda.property_box_clicked,
 -- so a merged multi-object context menu dispatches the correct object id per item.
 function pda.set_map_spot_context(id, level_name)

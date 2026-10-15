@@ -28,6 +28,7 @@
 #include "xrr_rpc_world.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_send_to_peer.h"
+#include "../player/xrr_player_roster.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_rename_sync.h"
 #include "../sync/xrr_achievement_sync.h"
@@ -298,6 +299,14 @@ static bool lua_players_is_peer_host_at(XrrPlayersFacade* f, u32 idx_1based)
     const u32 host_avatar = xrr_proxy_host_avatar_host_id(M());
     if (host_avatar == 0) return false;
     return lua_players_peer_host_id_at(f, idx_1based) == host_avatar;
+}
+
+// ARGB of this player's palette colour; solo and the host are index 0. 0 until the
+// host's roster arrives.
+static u32 lua_players_my_color(XrrPlayersFacade*)
+{
+    const bool peer = M()->is_session_active() && !M()->is_host();
+    return xrr_player_color(peer ? M()->get_my_snetid() : 0);
 }
 
 static const char* lua_players_peer_netid_at(XrrPlayersFacade* f, u32 idx_1based)
@@ -1238,6 +1247,7 @@ void xrr_script_register(lua_State* L)
             .def("RescueNeedsMedkit",            &lua_players_rescue_needs_medkit)
             .def("GetPeerOutfitAt",              &lua_players_get_peer_outfit_at)
             .def("IsPeerHostAt",                 &lua_players_is_peer_host_at)
+            .def("MyColor",                      &lua_players_my_color)
             .def("SetPeerVar",                   &lua_players_set_peer_var)
             .def("GetPeerVar",                   &lua_players_get_peer_var)
             .def("SetPeerVarOf",                 &lua_players_set_peer_var_of)

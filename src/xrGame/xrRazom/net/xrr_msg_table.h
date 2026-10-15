@@ -25,6 +25,7 @@ XRR_MSG( PEER_QUICKSAVE_REQUEST,  0, "PEER_QSAVE"    )
 XRR_MSG( PEER_LOAD_LAST_SAVE_REQUEST, 0, "PEER_LOAD"     )
 XRR_MSG( HOST_GAME_SAVED,         0, "GAME_SAVED"    )
 XRR_MSG( PLAYER_NAME_CHANGE,      0, "NAME_CHG"      )  // REQUEST/NOTIFY/REJECT; host-validated, the nick is the PeerDb key
+XRR_MSG( PLAYER_ROSTER,           0, "ROSTER"        )  // host → all on each join: every player's netid + palette index
 
 // jf=1: sent at HELLO accept, it must land before SHOW_START builds the world
 // whose mods read these values at module load.
@@ -160,6 +161,7 @@ XRR_MSG( NPC_COMMUNITY_CHANGE,    0, "NPC_COMM"      )
 // Map / PDA / notifications
 XRR_MSG( MAP_SPOT_DELTA,          0, "MAP_SPOT_D"    )  // role/sterrain/stash spot add + remove
 XRR_MSG( SQUAD_REGISTRY,          0, "SQUAD_REG"     )  // UPSERT/MOVE/REMOVE deltas; peers draw their own spots
+XRR_MSG( MAP_MARK,                0, "MAP_MARK"      )  // player map marks, sub-action first: peer→host requests, host→all results, SNAPSHOT to a joiner, FOCUS
 XRR_MSG( GAME_NEWS,               0, "GAME_NEWS"     )  // rebuilt in the peer's locale
 XRR_MSG( PEER_SCREEN_MSG,         0, "SCREEN_MSG"    )  // kind + arg; the peer composes the text
 XRR_MSG( SCRIPT_EVENT,            0, "SCRIPT_EVT"    )  // any↔any: a named mod event; the host stamps the sender

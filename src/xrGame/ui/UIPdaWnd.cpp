@@ -34,6 +34,7 @@
 #include "../xrEngine/XR_IOConsole.h"
 #include "ui\UIProgressBar.h"
 #include "player_hud.h"
+#include "../xrRazom/core/xrr_engine_bridge.h"
 
 u32 g_pda_info_state = 0;
 
@@ -200,8 +201,23 @@ void CUIPdaWnd::SendMessage(CUIWindow* pWnd, s16 msg, void* pData)
 	};
 }
 
+// xrRazom: the tag key pings the PDA map in a co-op session. Consumes press and release.
+bool CUIPdaWnd::TryMapPing(int dik, bool press)
+{
+	if (get_binded_action(dik) != kXRR_TAG || m_pActiveDialog != pUITaskWnd || !xrr_session_active())
+		return false;
+	if (press)
+		pUITaskWnd->GetMapWnd()->PingAtCursor();
+	return true;
+}
+
 bool CUIPdaWnd::OnMouseAction(float x, float y, EUIMessages mouse_action)
 {
+	// The middle button reaches a dialog as a mouse action, never as its key code.
+	if ((mouse_action == WINDOW_CBUTTON_DOWN || mouse_action == WINDOW_CBUTTON_UP) &&
+		TryMapPing(MOUSE_3, mouse_action == WINDOW_CBUTTON_DOWN))
+		return true;
+
 	switch (mouse_action)
 	{
 	case WINDOW_LBUTTON_DOWN:
@@ -512,6 +528,10 @@ bool CUIPdaWnd::OnKeyboardAction(int dik, EUIMessages keyboard_action)
 {
 	if (IsShown() && (keyboard_action == WINDOW_KEY_PRESSED || keyboard_action == WINDOW_KEY_RELEASED))
 	{
+		// xrRazom: ahead of the 3D PDA, which would take every key.
+		if (TryMapPing(dik, keyboard_action == WINDOW_KEY_PRESSED))
+			return true;
+
 		if (!psActorFlags.test(AF_3D_PDA) && keyboard_action == WINDOW_KEY_PRESSED)
 		{
 			EGameActions action = get_binded_action(dik);

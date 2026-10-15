@@ -9,6 +9,7 @@
 #include "pch_script.h"
 #include "alife_simulator_base.h"
 #include "alife_simulator_header.h"
+#include "map_marks.h"
 #include "xrRazom/core/xrr_engine_bridge.h"
 #include "alife_time_manager.h"
 #include "alife_spawn_registry.h"
@@ -75,6 +76,7 @@ void CALifeSimulatorBase::unload()
 	xr_delete(m_registry_container);
 	xr_delete(m_upgrade_manager);
 	m_initialized = false;
+	MapMarks().clear();
 
 	if (g_pGameLevel)
 		Level().OnAlifeSimulatorUnLoaded();

@@ -246,7 +246,7 @@ static const u32 XRR_PEERS_MAGIC   = 0x52525058;
 // Fields since v9 are appended to the per-peer record, so an older record reads
 // as a prefix. Exceptions: v14 replaced v12's single mdata blob with a per-key
 // map; v16 dropped the torch section; v18 moved the fire and GL mode into the items.
-static const u32 XRR_PEERS_VERSION        = 18;
+static const u32 XRR_PEERS_VERSION        = 19;
 static const u32 XRR_PEERS_VERSION_MIN    = 9;
 static const char XRR_PEERS_EXT[]  = ".xrr_peers";
 // A trailer after the records, not a version bump: every loader stops after `count` records,
@@ -405,6 +405,7 @@ void XrrPeerDb::save(pcstr save_name, u16 host_car, u8 host_seat) const
 
         w->w_u64(pd.last_seen);  // v13
         w->w_u8(pd.lights);  // v17
+        w->w_u8(pd.palette_index);  // v19
     }
 
     if (host_seat > 0)
@@ -723,6 +724,8 @@ void XrrPeerDb::load(pcstr save_name)
             pd.last_seen = r->r_u64();
         if (version >= 17)
             pd.lights = r->r_u8();
+        if (version >= 19)
+            pd.palette_index = r->r_u8();
 
         xr_string key = to_lower(pd.nickname.c_str());
         m_db[key] = std::move(pd);

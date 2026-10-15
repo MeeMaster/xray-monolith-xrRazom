@@ -12,6 +12,8 @@ struct XrrReader;
 // A fire_mode / gl_mode no one stated; the weapon keeps the mode it has.
 constexpr u8 XRR_WPN_MODE_UNSTATED = 0xFF;
 
+constexpr u8 XRR_PALETTE_NONE = 0xFF;
+
 struct PeerInventoryItem
 {
     u32       peer_item_id{ 0 }; // the item's entity id, shared by host and peer
@@ -137,6 +139,9 @@ struct PeerPlayerData
     std::map<xr_string, xr_vector<u8>> mdata;
     // Host game time of the newest mdata store; 0 = unknown.
     u64 mdata_at{ 0 };
+
+    // Index into the player colour palette, kept so a rejoiner keeps its colour.
+    u8         palette_index{ XRR_PALETTE_NONE };
 
     // Lifecycle
     bool       connected{ false };
