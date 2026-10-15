@@ -1,6 +1,7 @@
 #pragma once
 
 class XrrNetManager;
+class CMapLocation;
 struct XrrReader;
 
 // PLAYER_ROSTER: every player's palette colour (CMapMarkManager::palette). The host
@@ -19,3 +20,6 @@ void xrr_player_roster_reset();
 
 // Every frame: the other players' map arrows in their colour.
 void xrr_player_roster_tint_arrows(XrrNetManager* mgr);
+
+// The location's level, minimap and complex spots; re-apply after ReloadSpots.
+void xrr_tint_map_location(CMapLocation* ml, u32 argb);

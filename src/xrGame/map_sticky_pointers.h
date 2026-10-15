@@ -6,24 +6,32 @@
 // the pass runs right after UpdateTasks, on whichever thread runs that.
 struct SStickyPointer
 {
-	enum EKind : u8 { eTask, ePoint };
+	enum EKind : u8 { eTask, ePoint, eObject };
 
 	EKind kind = eTask;
-	shared_str task_id; // eTask
-	u8 point_kind = 0;  // ePoint: CPointMapLocation::PointKind()
-	u64 point_id = 0;   // ePoint: CPointMapLocation::PointID()
-	u32 rgb = 0;        // 0 keeps the spot type's own colour
+	shared_str task_id;   // eTask
+	u8 point_kind = 0;    // ePoint: CPointMapLocation::PointKind()
+	u64 point_id = 0;     // ePoint: CPointMapLocation::PointID()
+	shared_str spot_type; // eObject
+	u16 object_id = 0;    // eObject
+	u32 rgb = 0;          // 0 keeps the spot type's own colour
 
 	bool same_target(const SStickyPointer& o) const
 	{
-		return kind == o.kind && (kind == eTask ? task_id == o.task_id
-		                                        : point_kind == o.point_kind && point_id == o.point_id);
+		if (kind != o.kind)
+			return false;
+		switch (kind)
+		{
+		case eTask: return task_id == o.task_id;
+		case ePoint: return point_kind == o.point_kind && point_id == o.point_id;
+		default: return spot_type == o.spot_type && object_id == o.object_id;
+		}
 	}
 };
 
 namespace sticky_pointers
 {
-enum ESource { eSourceMarks, eSourceCount };
+enum ESource { eSourceMarks, eSourcePings, eSourceCount };
 
 // Main thread. On a target named twice the earlier source wins. hide_active_task turns
 // the active task's own arrow off, as when the player follows something else.

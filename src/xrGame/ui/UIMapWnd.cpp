@@ -8,6 +8,7 @@
 #include "UIInventoryUtilities.h"
 #include "../map_spot.h"
 #include "../map_location.h"
+#include "../xrRazom/core/xrr_engine_bridge.h"
 
 #include "UIFixedScrollBar.h"
 #include "UIFrameWindow.h"
@@ -804,6 +805,170 @@ void CUIMapWnd::ActivatePropertiesBox(const xr_vector<CMapSpot*>& spots)
 	}
 }
 
+// The world point under the cursor on the hovered level map: y by raycast on the current
+// level, else from the nearest game vertex.
+bool CUIMapWnd::CursorWorldPoint(shared_str& out_level, Fvector& out_pos, u32& out_lvid, u32& out_gvid)
+{
+	auto gm = GlobalMap();
+	if (!gm->hoveredMap)
+		return false;
+
+	// Get position of the local map on global map
+	auto lm = gm->hoveredMap;
+	Frect lm_rect;
+	lm_rect.set(0, 0, 0, 0);
+	lm->GetAbsoluteRect(lm_rect);
+
+	// Normalize local map coordinates
+	Frect lm_wa = lm->WorkingArea();
+	lm_rect.lt.sub(lm_wa.lt);
+	lm_rect.rb.sub(lm_wa.rb);
+
+	// Divide by local map zoom level
+	Fvector2 lm_zoom = lm->GetCurrentZoom();
+	lm_rect.lt.div(lm_zoom);
+	lm_rect.rb.div(lm_zoom);
+
+	// Get cursor coordinates
+	Fvector2 lm_cursor_pos = GetUICursor().GetCursorPosition();
+	lm_cursor_pos.sub(ActiveMapRect().lt);
+
+	// Invert cursor coords
+	lm_cursor_pos.mul(-1);
+
+	// Divide by local map zoom level
+	lm_cursor_pos.div(lm_zoom);
+
+	// Get local map bounding rect
+	Frect lm_bound_rect = lm->BoundRect();
+	Fvector2 lm_bound_size = { 0, 0 };
+	lm_bound_rect.getsize(lm_bound_size);
+
+	// Get mouse coordinates relative to local map left top
+	Fvector2 lm_mouse_pos = { 0, 0 };
+	lm_mouse_pos.add(lm_rect.lt).add(lm_cursor_pos);
+
+	// Adjust local map rect based on bounding rect
+	lm_rect.rb.set(Fvector2().set(lm_rect.lt).sub(lm_bound_size));
+
+	// Adjust mouse coordinates for getting real world coordinates
+	Fvector2 lm_real_mouse_pos = { 0, 0 };
+	Fvector2 lm_adjusted_mouse_pos = { 0, 0 };
+	lm_adjusted_mouse_pos.add(lm_mouse_pos).mul(-1).mul(lm_zoom);
+
+	// Get real world coordinates
+	lm_real_mouse_pos.x = lm_bound_rect.lt.x + lm_adjusted_mouse_pos.x / lm_zoom.x;
+	lm_real_mouse_pos.y = lm_bound_rect.height() + lm_bound_rect.lt.y - lm_adjusted_mouse_pos.y / lm_zoom.x;
+	lm_real_mouse_pos.x /= UI().get_current_kx();
+
+	// Get map name
+	LPCSTR lm_name = lm->MapName().c_str();
+
+	// Get Y component of real world coordinates - raycast. Only on current level
+	// On other levels y will be taken from lvid
+	// Get accurate lvid as well
+	Fvector lm_real_pos = { lm_real_mouse_pos.x, 0, lm_real_mouse_pos.y };
+	u32 lm_lvid = u32(-1);
+	if (0 == xr_strcmp(g_pGameLevel->name().c_str(), lm_name)) {
+
+		// perform ray cast to get actual position
+		collide::rq_result R;
+		CObject* ignore = Actor();
+		Fbox lm_bv = g_pGameLevel->ObjectSpace.GetBoundingVolume();
+		Fvector start = { lm_real_mouse_pos.x, lm_bv.max.y, lm_real_mouse_pos.y };
+		Fvector dir = { 0, -1, 0 };
+		float range = lm_bv.max.y - lm_bv.min.y;
+		Fvector res;
+		if (Level().ObjectSpace.RayPick(start, dir, range, collide::rqtStatic, R, ignore))
+		{
+			res.mad(start, dir, R.range);
+			lm_real_pos.y = res.y;
+			lm_lvid = ai().level_graph().vertex_id(lm_real_pos);
+		}
+	}
+
+	bool lvid_not_set = lm_lvid == u32(-1);
+	u32 lm_gvid = u32(-1);
+
+	// Get gvid and set lvid if wasnt set
+	auto& gg = ai().game_graph();
+	u32 current_gvid = 0;
+	float dist = FLT_MAX;
+	while (gg.valid_vertex_id(current_gvid)) {
+		try {
+			auto vertex = gg.vertex(current_gvid);
+			if (!vertex) {
+				current_gvid++;
+				continue;
+			}
+			GameGraph::_LEVEL_ID level_id = vertex->level_id();
+			const GameGraph::LEVEL_MAP& levels = ai().game_graph().header().levels();
+			GameGraph::LEVEL_MAP::const_iterator I = levels.find(level_id);
+			if (I == levels.end()) {
+				current_gvid++;
+				continue;
+			}
+			LPCSTR level_name = I->second.name().c_str();
+			if (0 == xr_strcmp(level_name, lm_name)) {
+				Fvector3 pos = vertex->level_point();
+				float d = lm_real_pos.distance_to_xz_sqr(pos);
+				if (d < dist) {
+					dist = d;
+					lm_gvid = current_gvid;
+					if (lvid_not_set) {
+						lm_lvid = vertex->level_vertex_id();
+						lm_real_pos.y = pos.y;
+					}
+				}
+			}
+		} catch (std::exception& e) {
+			Msg("![UIMapWnd.cpp] _G.COnRightClickMap %s", e.what());
+		}
+		current_gvid++;
+	}
+
+	out_level = lm_name;
+	out_pos = lm_real_pos;
+	out_lvid = lm_lvid;
+	out_gvid = lm_gvid;
+	return true;
+}
+
+// Skips point spots (id 0xFFFF names no object) and edge arrows (their object is off-screen).
+u16 CUIMapWnd::ObjectUnderCursor()
+{
+	CUICustomMap* lm = GlobalMap()->hoveredMap;
+	if (!lm)
+		return u16(-1);
+	Fvector2 cur = GetUICursor().GetCursorPosition();
+	auto& children = lm->GetChildWndList();
+	for (auto it = children.rbegin(); it != children.rend(); ++it)
+	{
+		CMapSpot* sp = smart_cast<CMapSpot*>(*it);
+		if (!sp || !sp->MapLocation() || smart_cast<CMapSpotPointer*>(sp) ||
+			smart_cast<CPointMapLocation*>(sp->MapLocation()))
+			continue;
+		Frect r;
+		sp->GetAbsoluteRect(r);
+		if (r.in(cur))
+			return sp->MapLocation()->ObjectID();
+	}
+	return u16(-1);
+}
+
+// hoveredMap keeps the last level map hovered; the key may come with the cursor elsewhere.
+void CUIMapWnd::PingAtCursor()
+{
+	CUICustomMap* lm = GlobalMap()->hoveredMap;
+	if (!lm || !lm->CursorOverWindow())
+		return;
+	shared_str level;
+	Fvector pos;
+	u32 lvid, gvid;
+	if (CursorWorldPoint(level, pos, lvid, gvid))
+		xrr_tag_place_from_map(level.c_str(), pos, ObjectUnderCursor());
+}
+
 u16 CUIMapWnd::AddRightClickMapProperties(CMapSpot* top, shared_str& out_level)
 {
 	u16 obj_id = (top && top->MapLocation()) ? top->MapLocation()->ObjectID() : u16(65535);
@@ -837,125 +1002,10 @@ u16 CUIMapWnd::AddRightClickMapProperties(CMapSpot* top, shared_str& out_level)
 		pos_abs.add(map_abs).add(cursor_pos);
 
 		// 2. Get map position from global position
-		if (gm->hoveredMap) {
-
-			// Get position of the local map on global map
-			auto lm = gm->hoveredMap;
-			Frect lm_rect;
-			lm_rect.set(0, 0, 0, 0);
-			lm->GetAbsoluteRect(lm_rect);
-
-			// Normalize local map coordinates
-			Frect lm_wa = lm->WorkingArea();
-			lm_rect.lt.sub(lm_wa.lt);
-			lm_rect.rb.sub(lm_wa.rb);
-
-			// Divide by local map zoom level
-			Fvector2 lm_zoom = lm->GetCurrentZoom();
-			lm_rect.lt.div(lm_zoom);
-			lm_rect.rb.div(lm_zoom);
-
-			// Get cursor coordinates
-			Fvector2 lm_cursor_pos = GetUICursor().GetCursorPosition();
-			lm_cursor_pos.sub(ActiveMapRect().lt);
-
-			// Invert cursor coords
-			lm_cursor_pos.mul(-1);
-
-			// Divide by local map zoom level
-			lm_cursor_pos.div(lm_zoom);
-
-			// Get local map bounding rect
-			Frect lm_bound_rect = lm->BoundRect();
-			Fvector2 lm_bound_size = { 0, 0 };
-			lm_bound_rect.getsize(lm_bound_size);
-
-			// Get mouse coordinates relative to local map left top
-			Fvector2 lm_mouse_pos = { 0, 0 };
-			lm_mouse_pos.add(lm_rect.lt).add(lm_cursor_pos);
-
-			// Adjust local map rect based on bounding rect
-			lm_rect.rb.set(Fvector2().set(lm_rect.lt).sub(lm_bound_size));
-
-			// Adjust mouse coordinates for getting real world coordinates
-			Fvector2 lm_real_mouse_pos = { 0, 0 };
-			Fvector2 lm_adjusted_mouse_pos = { 0, 0 };
-			lm_adjusted_mouse_pos.add(lm_mouse_pos).mul(-1).mul(lm_zoom);
-
-			// Get real world coordinates
-			lm_real_mouse_pos.x = lm_bound_rect.lt.x + lm_adjusted_mouse_pos.x / lm_zoom.x;
-			lm_real_mouse_pos.y = lm_bound_rect.height() + lm_bound_rect.lt.y - lm_adjusted_mouse_pos.y / lm_zoom.x;
-			lm_real_mouse_pos.x /= UI().get_current_kx();
-
-			// Get map name
-			LPCSTR lm_name = lm->MapName().c_str();
-
-			// Get Y component of real world coordinates - raycast. Only on current level
-			// On other levels y will be taken from lvid
-			// Get accurate lvid as well
-			Fvector lm_real_pos = { lm_real_mouse_pos.x, 0, lm_real_mouse_pos.y };
-			u32 lm_lvid = u32(-1);
-			if (0 == xr_strcmp(g_pGameLevel->name().c_str(), lm_name)) {
-
-				// perform ray cast to get actual position
-				collide::rq_result R;
-				CObject* ignore = Actor();
-				Fbox lm_bv = g_pGameLevel->ObjectSpace.GetBoundingVolume();
-				Fvector start = { lm_real_mouse_pos.x, lm_bv.max.y, lm_real_mouse_pos.y };
-				Fvector dir = { 0, -1, 0 };
-				float range = lm_bv.max.y - lm_bv.min.y;
-				Fvector res;
-				if (Level().ObjectSpace.RayPick(start, dir, range, collide::rqtStatic, R, ignore))
-				{
-					res.mad(start, dir, R.range);
-					lm_real_pos.y = res.y;
-					lm_lvid = ai().level_graph().vertex_id(lm_real_pos);
-				}
-			}
-
-			bool lvid_not_set = lm_lvid == u32(-1);
-			u32 lm_gvid = u32(-1);
-
-			// Get gvid and set lvid if wasnt set
-			auto& gg = ai().game_graph();
-			u32 current_gvid = 0;
-			float dist = FLT_MAX;
-			while (gg.valid_vertex_id(current_gvid)) {
-				try {
-					auto vertex = gg.vertex(current_gvid);
-					if (!vertex) {
-						current_gvid++;
-						continue;
-					}
-					GameGraph::_LEVEL_ID level_id = vertex->level_id();
-					const GameGraph::LEVEL_MAP& levels = ai().game_graph().header().levels();
-					GameGraph::LEVEL_MAP::const_iterator I = levels.find(level_id);
-					if (I == levels.end()) {
-						current_gvid++;
-						continue;
-					}
-					LPCSTR level_name = I->second.name().c_str();
-					if (0 == xr_strcmp(level_name, lm_name)) {
-						Fvector3 pos = vertex->level_point();
-						float d = lm_real_pos.distance_to_xz_sqr(pos);
-						if (d < dist) {
-							dist = d;
-							lm_gvid = current_gvid;
-							if (lvid_not_set) {
-								lm_lvid = vertex->level_vertex_id();
-								lm_real_pos.y = pos.y;
-
-								// code below might crash
-								/*Fvector3 lvid_pos = ai().level_graph().vertex_position(lm_lvid);
-								lm_real_pos.y = lvid_pos.y;*/
-							}
-						}
-					}
-				} catch (std::exception& e) {
-					Msg("![UIMapWnd.cpp] _G.COnRightClickMap %s", e.what());
-				}
-				current_gvid++;
-			}
+		shared_str lm_name;
+		Fvector lm_real_pos;
+		u32 lm_lvid, lm_gvid;
+		if (CursorWorldPoint(lm_name, lm_real_pos, lm_lvid, lm_gvid)) {
 
 			::luabind::object table = ::luabind::newtable(ai().script_engine().lua());
 			/*table["gm_cursor_pos"] = cursor_pos;
@@ -970,7 +1020,7 @@ u16 CUIMapWnd::AddRightClickMapProperties(CMapSpot* top, shared_str& out_level)
 			table["lm_mouse_pos_real"] = lm_real_mouse_pos;*/
 			table["global_map_pos"] = pos_abs;
 			table["pos"] = lm_real_pos;
-			table["level_name"] = lm_name;
+			table["level_name"] = lm_name.c_str();
 			table["object_id"] = obj_id;
 			table["hint"] = (top && top->MapLocation()) ? top->MapLocation()->GetHint() : NULL;
 			table["lvid"] = lm_lvid;

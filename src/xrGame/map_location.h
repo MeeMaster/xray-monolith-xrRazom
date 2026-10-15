@@ -166,7 +166,7 @@ class CPointMapLocation : public CMapLocation
 
 	void Restyle();
 public:
-	enum EPointKind : u8 { eMark };
+	enum EPointKind : u8 { eMark, ePing };
 
 	CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos);
 	virtual bool Update();

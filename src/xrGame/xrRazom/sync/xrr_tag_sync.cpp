@@ -7,12 +7,18 @@
 #include "../core/xrr_buf.h"
 #include "../net/xrr_net_manager.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../player/xrr_player_roster.h"
 
 #include "Actor.h"
 #include "Level.h"
 #include "HUDManager.h"
 #include "entity_alive.h"
 #include "ai/stalker/ai_stalker.h"
+#include "map_manager.h"
+#include "map_location.h"
+#include "map_sticky_pointers.h"
+#include "alife_simulator.h"
+#include "alife_object_registry.h"
 
 namespace {
 
@@ -25,7 +31,24 @@ constexpr float MAX_TAG_RANGE = 400.0f;
 
 constexpr u32 PRESS_DEBOUNCE_MS = 300;
 
+// A new ping's map arrow stays on this long, so an off-screen ping can be found.
+constexpr u32 ARROW_MS = 8000;
+
 xr_vector<XrrTag> s_tags;
+bool s_arrows_dirty = false;
+
+const shared_str& ping_spot_type()
+{
+    static const shared_str type("xrr_ping_location");
+    return type;
+}
+
+bool same_target(const XrrTag& a, const XrrTag& b)
+{
+    if (a.kind != b.kind) return false;
+    if (a.kind == 1) return a.host_id == b.host_id;
+    return a.level == b.level && a.pos.distance_to(b.pos) < SPOT_RETAG_RADIUS;
+}
 
 XrrTag* find_own(u64 owner)
 {
@@ -35,31 +58,122 @@ XrrTag* find_own(u64 owner)
     return nullptr;
 }
 
+// Also re-adds the spot the engine drops when the object is unregistered (a mirror going
+// offline), once the se-object is back: a spot without one is dropped on the next update.
+void keep_entity_spot(const XrrTag& t)
+{
+    CMapManager& mm = Level().MapManager();
+    CMapLocation* ml = mm.GetMapLocation(ping_spot_type(), t.host_id);
+    if (!ml)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        if (!alife || !alife->objects().object(t.host_id, true))
+            return;
+        ml = mm.AddObjectLocation(ping_spot_type(), t.host_id);
+    }
+    if (t.color)
+        xrr_tint_map_location(ml, t.color);
+    pcstr hint = ml->GetHintRaw();
+    if (!hint || xr_strcmp(hint, t.nick.c_str()))
+        ml->SetHint(t.nick.c_str());
+}
+
+void add_map_spot(const XrrTag& t)
+{
+    if (!g_pGameLevel) return;
+    if (t.kind == 1)
+    {
+        keep_entity_spot(t);
+        return;
+    }
+    CPointMapLocation* l = Level().MapManager().AddPointLocation(ping_spot_type(), CPointMapLocation::ePing,
+                                                                 t.owner, t.level.c_str(), t.pos);
+    l->SetText(t.nick.c_str());
+    l->SetColor(t.color);
+}
+
+void remove_map_spot(const XrrTag& t)
+{
+    if (!g_pGameLevel) return;
+    CMapManager& mm = Level().MapManager();
+    if (t.kind == 1)
+        mm.RemoveMapLocation(ping_spot_type(), t.host_id);
+    else
+        mm.RemovePointLocation(CPointMapLocation::ePing, t.owner);
+}
+
+xr_vector<XrrTag>::iterator erase_tag(xr_vector<XrrTag>::iterator it)
+{
+    remove_map_spot(*it);
+    if (it->arrow_until)
+        s_arrows_dirty = true;
+    return s_tags.erase(it);
+}
+
 void apply_remove(u64 owner)
 {
     for (auto it = s_tags.begin(); it != s_tags.end(); ++it)
         if (it->owner == owner)
         {
-            s_tags.erase(it);
+            erase_tag(it);
             return;
         }
 }
 
 void apply_place(XrrTag& tag)
 {
-    auto same_target = [&tag](const XrrTag& t) {
-        if (t.kind != tag.kind) return false;
-        if (tag.kind == 1) return t.host_id == tag.host_id;
-        return t.pos.distance_to(tag.pos) < SPOT_RETAG_RADIUS;
-    };
     for (auto it = s_tags.begin(); it != s_tags.end();)
     {
-        if (it->owner == tag.owner || same_target(*it))
-            it = s_tags.erase(it);
+        if (it->owner == tag.owner || same_target(*it, tag))
+            it = erase_tag(it);
         else
             ++it;
     }
+    tag.arrow_until = Device.dwTimeGlobal + ARROW_MS;
+    tag.color = xrr_player_color(tag.owner);
+    s_arrows_dirty = true;
     s_tags.push_back(tag);
+    add_map_spot(tag);
+}
+
+bool should_drop(const XrrTag& t, u32 now)
+{
+    if (t.expire_at && now >= t.expire_at)
+        return true;
+    if (t.kind != 1)
+        return false;
+    // An entity that does not resolve right now (mirror not spawned yet, NPC offline)
+    // keeps its tag.
+    CObject* obj = Level().Objects.net_Find(t.host_id);
+    CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
+    return alive && !obj->getDestroy() && !alive->g_Alive();
+}
+
+void publish_arrows()
+{
+    s_arrows_dirty = false;
+    xr_vector<SStickyPointer> entries;
+    for (const XrrTag& t : s_tags)
+    {
+        if (!t.arrow_until)
+            continue;
+        SStickyPointer p;
+        if (t.kind == 1)
+        {
+            p.kind = SStickyPointer::eObject;
+            p.spot_type = ping_spot_type();
+            p.object_id = t.host_id;
+        }
+        else
+        {
+            p.kind = SStickyPointer::ePoint;
+            p.point_kind = CPointMapLocation::ePing;
+            p.point_id = t.owner;
+        }
+        p.rgb = t.color;
+        entries.push_back(p);
+    }
+    sticky_pointers::publish(sticky_pointers::eSourcePings, std::move(entries), false);
 }
 
 void send_remove(XrrNetManager* mgr, u64 owner)
@@ -83,15 +197,55 @@ void send_place(XrrNetManager* mgr, const XrrTag& tag, u16 duration_sec)
         w.w_u16(tag.host_id);
     else
     {
-        w.w_str(Level().name().c_str());
+        w.w_str(tag.level.c_str());
         w.w_vec3(tag.pos);
     }
     mgr->route_any_to_any(XrrMsgType::PLAYER_TAG, w.buf);
 }
 
+bool debounced()
+{
+    static u32 s_last_press = 0;
+    if (Device.dwTimeGlobal - s_last_press < PRESS_DEBOUNCE_MS) return true;
+    s_last_press = Device.dwTimeGlobal;
+    return false;
+}
+
+XrrTag new_tag(XrrNetManager* mgr)
+{
+    XrrTag tag;
+    tag.owner = mgr->is_host() ? 0 : mgr->get_my_snetid();
+    tag.nick  = mgr->get_nickname();
+    return tag;
+}
+
+// Tagging your own tag's target again takes it down.
+void commit(XrrNetManager* mgr, XrrTag& tag)
+{
+    if (XrrTag* own = find_own(tag.owner))
+        if (same_target(*own, tag))
+        {
+            apply_remove(tag.owner);
+            send_remove(mgr, tag.owner);
+            return;
+        }
+
+    // The placer's lifetime governs every machine — it goes out on the wire.
+    const u16 duration = (g_xrr_tag_duration > 0) ? u16(g_xrr_tag_duration) : 0;
+    tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
+    apply_place(tag);
+    send_place(mgr, tag, duration);
+}
+
+u8 hostile_to_actor(CEntityAlive* alive)
+{
+    CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(alive);
+    return (!stalker || stalker->tfGetRelationType(Actor()) == ALife::eRelationTypeEnemy) ? 1 : 0;
+}
+
 } // namespace
 
-xr_vector<XrrTag>& xrr_tags()
+const xr_vector<XrrTag>& xrr_tags()
 {
     return s_tags;
 }
@@ -103,21 +257,16 @@ void xrr_tag_keypress()
     if (!g_pGameLevel) return;
     CActor* actor = Actor();
     if (!actor || !actor->g_Alive()) return;
-
-    static u32 s_last_press = 0;
-    if (Device.dwTimeGlobal - s_last_press < PRESS_DEBOUNCE_MS) return;
-    s_last_press = Device.dwTimeGlobal;
+    if (debounced()) return;
 
     SPickParam& pp = HUD().GetPick();
     collide::rq_result& RQ = pp.result;
     if (RQ.range < MIN_TAG_RANGE || RQ.range > MAX_TAG_RANGE) return;
 
     // Anything but a live, host-addressable creature degrades to a spot tag.
-    u8  kind     = 0;
-    u8  hostile  = 0;
-    u16 host_id  = 0;
-    Fvector pos;
-    pos.mad(pp.defs.start, pp.defs.dir, RQ.range);
+    XrrTag tag = new_tag(mgr);
+    tag.level = Level().name().c_str();
+    tag.pos.mad(pp.defs.start, pp.defs.dir, RQ.range);
 
     CGameObject*  go    = RQ.O ? smart_cast<CGameObject*>(RQ.O) : nullptr;
     CEntityAlive* alive = go ? smart_cast<CEntityAlive*>(go) : nullptr;
@@ -126,43 +275,40 @@ void xrr_tag_keypress()
         // On a peer only a mirror is host-addressable: its id is the host's.
         if (mgr->is_host() || mgr->mirrors().is_mirror(alive->ID()))
         {
-            host_id = alive->ID();
-            kind = 1;
-            CAI_Stalker* stalker = smart_cast<CAI_Stalker*>(alive);
-            hostile = (!stalker ||
-                       stalker->tfGetRelationType(actor) == ALife::eRelationTypeEnemy)
-                          ? 1 : 0;
+            tag.host_id = alive->ID();
+            tag.kind = 1;
+            tag.hostile = hostile_to_actor(alive);
         }
     }
 
-    const u64 owner = mgr->is_host() ? 0 : mgr->get_my_snetid();
+    commit(mgr, tag);
+}
 
-    if (XrrTag* own = find_own(owner))
+void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 object_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active()) return;
+    if (!g_pGameLevel || !level_name) return;
+    if (debounced()) return;
+
+    XrrTag tag = new_tag(mgr);
+    tag.level = level_name;
+    tag.pos = pos;
+    tag.map_only = xr_strcmp(level_name, Level().name().c_str()) != 0;
+
+    // The in-world key's rule: only a live, host-addressable creature is an entity tag.
+    CObject* obj = object_id != u16(-1) ? Level().Objects.net_Find(object_id) : nullptr;
+    CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
+    if (alive && alive->g_Alive() && alive != Actor() && !xrr_is_player_dummy(object_id) &&
+        (mgr->is_host() || mgr->mirrors().is_mirror(object_id)))
     {
-        const bool same = (own->kind == kind) &&
-                          (kind == 1 ? own->host_id == host_id
-                                     : own->pos.distance_to(pos) < SPOT_RETAG_RADIUS);
-        if (same)
-        {
-            apply_remove(owner);
-            send_remove(mgr, owner);
-            return;
-        }
+        tag.kind = 1;
+        tag.host_id = object_id;
+        tag.hostile = hostile_to_actor(alive);
+        tag.map_only = false;
     }
 
-    XrrTag tag;
-    tag.owner   = owner;
-    tag.nick    = mgr->get_nickname();
-    tag.kind    = kind;
-    tag.hostile = hostile;
-    tag.host_id = host_id;
-    tag.pos     = pos;
-    // The placer's lifetime governs every machine — it goes out on the wire.
-    const u16 duration = (g_xrr_tag_duration > 0) ? u16(g_xrr_tag_duration) : 0;
-    tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
-
-    apply_place(tag);
-    send_place(mgr, tag, duration);
+    commit(mgr, tag);
 }
 
 bool xrr_tag_apply_wire(XrrReader& rd)
@@ -186,7 +332,6 @@ bool xrr_tag_apply_wire(XrrReader& rd)
     tag.hostile = rd.r_u8();
     const u16 duration = rd.r_u16();
 
-    bool on_this_level = true;
     if (tag.kind == 1)
     {
         tag.host_id = rd.r_u16();
@@ -195,24 +340,62 @@ bool xrr_tag_apply_wire(XrrReader& rd)
     {
         XrrStrView lvl = rd.r_str();
         tag.pos = rd.r_vec3();
-        if (!rd.good()) return false;
-        // Spot coords belong to the tagger's level.
-        xr_string lvl_s(lvl.ptr, lvl.len);
-        on_this_level = g_pGameLevel && 0 == xr_strcmp(Level().name().c_str(), lvl_s.c_str());
+        tag.level.assign(lvl.ptr, lvl.len);
     }
     if (!rd.good()) return false;
 
-    if (on_this_level)
-    {
-        // From local receive time: host and peer clocks are not comparable.
-        tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
-        apply_place(tag);
-    }
+    // Spot coords belong to the tagger's level: elsewhere the tag is a map spot only.
+    if (tag.kind == 0)
+        tag.map_only = !g_pGameLevel || xr_strcmp(Level().name().c_str(), tag.level.c_str()) != 0;
+
+    // From local receive time: host and peer clocks are not comparable.
+    tag.expire_at = duration ? Device.dwTimeGlobal + u32(duration) * 1000 : 0;
+    apply_place(tag);
     return true;
+}
+
+void xrr_tag_update()
+{
+    if (!g_pGameLevel || (s_tags.empty() && !s_arrows_dirty)) return;
+
+    const u32 now = Device.dwTimeGlobal;
+    for (auto it = s_tags.begin(); it != s_tags.end();)
+    {
+        if (should_drop(*it, now))
+        {
+            it = erase_tag(it);
+            continue;
+        }
+        if (it->arrow_until && now >= it->arrow_until)
+        {
+            it->arrow_until = 0;
+            s_arrows_dirty = true;
+        }
+        const u32 color = xrr_player_color(it->owner);
+        if (color != it->color)
+        {
+            it->color = color;
+            if (it->arrow_until)
+                s_arrows_dirty = true;
+            if (it->kind == 0)
+                if (CPointMapLocation* l = Level().MapManager().GetPointLocation(CPointMapLocation::ePing, it->owner))
+                    l->SetColor(color);
+        }
+        if (it->kind == 1)
+            keep_entity_spot(*it);
+        else
+            it->map_only = xr_strcmp(it->level.c_str(), Level().name().c_str()) != 0;
+        ++it;
+    }
+    if (s_arrows_dirty)
+        publish_arrows();
 }
 
 void xrr_tags_clear()
 {
+    for (const XrrTag& t : s_tags)
+        remove_map_spot(t);
     s_tags.clear();
+    publish_arrows();
     xrr_tag_render_destroy();
 }

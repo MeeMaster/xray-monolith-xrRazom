@@ -37,6 +37,8 @@ CMapLocation* resolve(const SStickyPointer& e)
 {
 	if (e.kind == SStickyPointer::ePoint)
 		return Level().MapManager().GetPointLocation(e.point_kind, e.point_id);
+	if (e.kind == SStickyPointer::eObject)
+		return Level().MapManager().GetMapLocation(e.spot_type, e.object_id);
 	CGameTask* t = Level().GameTaskManager().HasGameTask(e.task_id, true);
 	return t ? t->LinkedMapLocation() : NULL;
 }

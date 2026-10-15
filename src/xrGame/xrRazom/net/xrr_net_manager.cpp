@@ -786,6 +786,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_tick_trade_open();
     xrr_wounded_frame(L);
     xrr_player_roster_tint_arrows(this);
+    xrr_tag_update();
     xrr_peer_pstor_tick(this, L);
     xrr_peer_mdata_tick(this, L);
     xrr_world_mdata_tick(this, L);

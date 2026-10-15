@@ -17,3 +17,16 @@
 	<xrr_player_mini_spot width="12" height="12" heading="1" stretch="1" alignment="c" location_level="10">
 		<texture x="0" y="0" width="32" height="32" r="255" g="150" b="40">ui\xrr_map_arrow</texture>
 	</xrr_player_mini_spot>
+
+	<!-- A co-op ping (PLAYER_TAG) on the map, on an object or at a point; the engine
+	     tints it and sets the pinger's nick as its hint. No store=: pings are never saved. -->
+	<xrr_ping_location>
+		<level_map spot="xrr_ping_level_spot" pointer="quest_pointer"/>
+		<mini_map spot="xrr_ping_mini_spot" pointer="quest_pointer"/>
+	</xrr_ping_location>
+	<xrr_ping_level_spot width="21" height="21" stretch="1" alignment="c" location_level="10">
+		<texture>ui_pda2_secondary_task2</texture>
+	</xrr_ping_level_spot>
+	<xrr_ping_mini_spot width="13" height="13" stretch="1" alignment="c" location_level="10">
+		<texture>ui_mmap_secondary_task</texture>
+	</xrr_ping_mini_spot>

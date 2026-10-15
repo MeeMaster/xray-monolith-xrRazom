@@ -111,6 +111,8 @@ private:
 	void AddSpotProperties(CUIPropertiesBox* box, u16 id, const shared_str& level, LPCSTR hint);
 	void AddMarkProperties(CUIPropertiesBox* box, u32 mark_id);
 	u16  AddRightClickMapProperties(CMapSpot* top, shared_str& out_level);
+	bool CursorWorldPoint(shared_str& out_level, Fvector& out_pos, u32& out_lvid, u32& out_gvid);
+	u16  ObjectUnderCursor();
 
 	struct SPropertyOwner { CUIListBoxItem* item; u16 id; shared_str level; shared_str hint; u32 mark_id = 0; };
 	xr_vector<SPropertyOwner> m_property_owners;
@@ -156,6 +158,7 @@ public:
 	void ShowHintTask(CGameTask* task, CUIWindow* owner);
 
 	void SpotSelected(CUIWindow* spot);
+	void PingAtCursor();
 
 	void HideHint(CUIWindow* parent);
 	void HideCurHint();

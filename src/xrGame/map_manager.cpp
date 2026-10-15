@@ -151,7 +151,17 @@ CMapLocation* CMapManager::AddRelationLocation(CInventoryOwner* pInvOwner)
 	return l;
 }
 
-// Raises no eMapLocationAdded: mods persist the spots that callback reports, by object id.
+// Raises no eMapLocationAdded: mods persist the spots that callback reports, by object
+// id, and would restore a transient spot as a permanent one.
+CMapLocation* CMapManager::AddObjectLocation(const shared_str& spot_type, u16 id)
+{
+	CMapLocation* l = xr_new<CMapLocation>(spot_type.c_str(), id);
+	Locations().push_back(SLocationKey(spot_type, id));
+	Locations().back().location = l;
+	return l;
+}
+
+// Raises no eMapLocationAdded either.
 CPointMapLocation* CMapManager::AddPointLocation(const shared_str& spot_type, u8 kind, u64 id,
                                                  const shared_str& level_name, const Fvector& pos)
 {

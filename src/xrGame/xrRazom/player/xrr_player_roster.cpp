@@ -132,12 +132,15 @@ void xrr_player_roster_tint_arrows(XrrNetManager* mgr)
     for (const auto& kv : mgr->dummies().netid_to_client())
     {
         const u32 argb = xrr_player_color(kv.first);
-        CMapLocation* ml = argb ? mm.GetMapLocation(spot_type, kv.second) : nullptr;
-        if (!ml)
-            continue;
-        CMapSpot* spots[] = { ml->LevelMapSpotNC(), ml->MiniMapSpotNC(), ml->complex_spot() };
-        for (CMapSpot* s : spots)
-            if (s)
-                s->SetTextureColor(argb);
+        if (CMapLocation* ml = argb ? mm.GetMapLocation(spot_type, kv.second) : nullptr)
+            xrr_tint_map_location(ml, argb);
     }
+}
+
+void xrr_tint_map_location(CMapLocation* ml, u32 argb)
+{
+    CMapSpot* spots[] = { ml->LevelMapSpotNC(), ml->MiniMapSpotNC(), ml->complex_spot() };
+    for (CMapSpot* s : spots)
+        if (s)
+            s->SetTextureColor(argb);
 }
