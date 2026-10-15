@@ -52,15 +52,12 @@ namespace
         // Cordon intro scene flag, given and cleared rapidly
         "esc_skip_angry",
 
-        // Door-state toggles, derived from each ph_door's local logic state
+        // Door-state toggles no door logic reads back. A door that reads its own
+        // toggle (pri_a16's paired leaves) must sync it: LOGIC_SECTION carries no effects.
         "jup_b41_inner_door_open",
         "jup_b41_outer_door_open",
         "yan_smart_terrain_6_4_inner_door_open",
         "yan_smart_terrain_6_4_outer_door_open",
-        "pri_a16_base_main_door_open",
-        "pri_a16_base_second_door_open",
-        "pri_a16_down_door_open",
-        "pri_a16_upper_door_open",
 
         // Sidorovich greet/farewell VO latches, armed from own-actor distance
         "esc_trader_hello_played",
