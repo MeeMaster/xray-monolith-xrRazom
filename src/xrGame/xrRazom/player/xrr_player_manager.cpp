@@ -120,6 +120,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrSquadSync::emit_join_bulk(conn, netid);
     xrr_map_mark_send_snapshot(XrrNetManager::get(), conn);
     xrr_player_roster_on_join(XrrNetManager::get(), netid);
+    xrr_map_focus_send_join(XrrNetManager::get(), conn);
     XrrJoinSync::interactables  (conn, netid, L);
     XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::zone_states    (conn, netid);

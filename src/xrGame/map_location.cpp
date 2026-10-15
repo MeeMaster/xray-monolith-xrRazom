@@ -439,21 +439,11 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 		if (b_pointer)
 			UpdateSpotPointer(map, GetSpotPointer(sp));
 	}
-	// xrRazom: m_owner_se_object can be NULL when a map location outlives (or
-	// precedes) its backing se_object — e.g. a peer "green_location" teammate
-	// marker whose proxy isn't spawned during a level transition. Every other
-	// access in this file is null-guarded; this branch was the lone exception
-	// and crashed the peer (null + 0xEC deref). Guarding it is byte-for-byte
-	// identical for vanilla, where the owner is always present here.
-	else if (m_owner_se_object && Level().name() == map->MapName() && GetSpotPointer(sp))
+	// xrRazom: the route goes to RouteTarget, which is NULL-owner safe (a location can
+	// outlive its se_object, e.g. a peer's teammate marker mid-transition).
+	else if (GameGraph::_GRAPH_ID dest_graph_id;
+	         Level().name() == map->MapName() && GetSpotPointer(sp) && RouteTarget(dest_graph_id))
 	{
-        if (!m_owner_se_object)
-            return;
-
-		GameGraph::_GRAPH_ID dest_graph_id;
-
-		dest_graph_id = m_owner_se_object->m_tGraphID;
-
 		map_point_path.clear();
 
 		VERIFY(Actor());
@@ -542,6 +532,14 @@ void CMapLocation::UpdateSpot(CUICustomMap* map, CMapSpot* sp)
 			}
 		}
 	}
+}
+
+bool CMapLocation::RouteTarget(GameGraph::_GRAPH_ID& out)
+{
+	if (!m_owner_se_object)
+		return false;
+	out = m_owner_se_object->m_tGraphID;
+	return true;
 }
 
 void CMapLocation::UpdateSpotPointer(CUICustomMap* map, CMapSpotPointer* sp)
@@ -946,13 +944,55 @@ void CRelationMapLocation::Dump							()
 }
 #endif
 
-// With no owner object, CalcPosition / CalcLevelName never overwrite these cached values.
 CPointMapLocation::CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos)
 	: CMapLocation(type, u16(-1)), m_point_kind(kind), m_point_id(id)
+{
+	SetPoint(level_name, pos);
+}
+
+// With no owner object, CalcPosition / CalcLevelName never overwrite these cached values.
+void CPointMapLocation::SetPoint(const shared_str& level_name, const Fvector& pos)
 {
 	m_cached.m_LevelName = level_name;
 	m_position_global = pos;
 	m_cached.m_Position.set(pos.x, pos.z);
+}
+
+// The game vertex nearest the point stands in for an owner's: the arrow toward another
+// level routes to it through a level changer.
+bool CPointMapLocation::RouteTarget(GameGraph::_GRAPH_ID& out)
+{
+	if (!ai().get_game_graph())
+		return false;
+	if (m_route_level != m_cached.m_LevelName || !m_route_pos.similar(m_position_global, 1.f))
+	{
+		m_route_level = m_cached.m_LevelName;
+		m_route_pos = m_position_global;
+		m_route_vertex = GameGraph::_GRAPH_ID(-1);
+
+		const CGameGraph& gg = ai().game_graph();
+		const GameGraph::LEVEL_MAP& levels = gg.header().levels();
+		auto level = std::find_if(levels.begin(), levels.end(),
+		                          [this](const auto& kv) { return kv.second.name() == m_route_level; });
+		if (level != levels.end())
+		{
+			float best = flt_max;
+			for (GameGraph::_GRAPH_ID i = 0, n = gg.header().vertex_count(); i < n; ++i)
+			{
+				const GameGraph::CVertex* v = gg.vertex(i);
+				if (v->level_id() != level->first)
+					continue;
+				const float d = m_route_pos.distance_to_xz_sqr(v->level_point());
+				if (d < best)
+				{
+					best = d;
+					m_route_vertex = i;
+				}
+			}
+		}
+	}
+	out = m_route_vertex;
+	return m_route_vertex != GameGraph::_GRAPH_ID(-1);
 }
 
 bool CPointMapLocation::Update()
@@ -971,8 +1011,9 @@ void CPointMapLocation::Restyle()
 	{
 		if (!s)
 			continue;
+		// The alpha stays: a light_anim blink may own it.
 		if (m_color)
-			s->SetTextureColor(m_color);
+			s->SetTextureColor(subst_alpha(m_color, color_get_A(s->GetTextureColor())));
 		s->show_static_border(m_selected);
 	}
 	if (m_text.size() && m_hint != m_text)

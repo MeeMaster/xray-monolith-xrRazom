@@ -77,6 +77,8 @@ protected :
 	void CalcLevelName();
 	CMapSpotPointer* GetSpotPointer(CMapSpot* sp);
 	CMapSpot* GetSpotBorder(CMapSpot* sp);
+	// The game vertex an arrow from another level routes to.
+	virtual bool RouteTarget(GameGraph::_GRAPH_ID& out);
 public:
 	CMapLocation(LPCSTR type, u16 object_id);
 	virtual ~CMapLocation();
@@ -94,7 +96,8 @@ public:
 
 	IC bool PointerEnabled() { return SpotEnabled() && !!m_flags.test(ePointerEnabled); };
 	IC void EnablePointer() { m_flags.set(ePointerEnabled,TRUE); };
-	IC void DisablePointer() { m_flags.set(ePointerEnabled,FALSE); };
+	// A tint lasts only while the pointer is on: the sticky pass re-applies it every frame.
+	IC void DisablePointer() { m_flags.set(ePointerEnabled,FALSE); if (m_pointer_tinted) RestorePointerColor(); };
 	void SetPointerColor(u32 rgb);
 	void RestorePointerColor();
 
@@ -163,10 +166,15 @@ class CPointMapLocation : public CMapLocation
 	u32 m_color = 0;
 	shared_str m_text;
 	bool m_selected = false;
+	shared_str m_route_level;
+	Fvector m_route_pos{};
+	GameGraph::_GRAPH_ID m_route_vertex = GameGraph::_GRAPH_ID(-1);
 
 	void Restyle();
+protected:
+	virtual bool RouteTarget(GameGraph::_GRAPH_ID& out);
 public:
-	enum EPointKind : u8 { eMark, ePing };
+	enum EPointKind : u8 { eMark, ePing, eFocus };
 
 	CPointMapLocation(LPCSTR type, u8 kind, u64 id, const shared_str& level_name, const Fvector& pos);
 	virtual bool Update();
@@ -178,4 +186,10 @@ public:
 	void SetColor(u32 argb) { m_color = argb; }
 	void SetText(const shared_str& text) { m_text = text; }
 	void SetSelected(bool selected) { m_selected = selected; }
+	void SetPoint(const shared_str& level_name, const Fvector& pos);
+	bool Routable()
+	{
+		GameGraph::_GRAPH_ID id;
+		return RouteTarget(id);
+	}
 };

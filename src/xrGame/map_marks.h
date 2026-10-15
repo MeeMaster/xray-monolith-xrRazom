@@ -41,6 +41,8 @@ public:
 
 	void select(u32 id); // 0 clears
 	u32 selected() const { return m_selected; }
+	// The selected mark's arrow replaces the active task's.
+	bool hides_active_task() const;
 	const SMapMark* get(u32 id) const;
 	const xr_map<u32, SMapMark>& marks() const { return m_marks; }
 	u32 next_id() const { return m_next_id; }

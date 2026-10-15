@@ -29,23 +29,13 @@ std::atomic<u32> s_generation{0};
 
 // Pass thread only.
 shared_str s_last_active_task;
-xr_vector<SStickyPointer> s_tinted_prev;
-xr_vector<SStickyPointer> s_tinted_now;
 xr_vector<CMapLocation*> s_handled;
 
 CMapLocation* resolve(const SStickyPointer& e)
 {
 	if (e.kind == SStickyPointer::ePoint)
 		return Level().MapManager().GetPointLocation(e.point_kind, e.point_id);
-	if (e.kind == SStickyPointer::eObject)
-		return Level().MapManager().GetMapLocation(e.spot_type, e.object_id);
-	CGameTask* t = Level().GameTaskManager().HasGameTask(e.task_id, true);
-	return t ? t->LinkedMapLocation() : NULL;
-}
-
-bool contains(const xr_vector<SStickyPointer>& v, const SStickyPointer& e)
-{
-	return std::any_of(v.begin(), v.end(), [&e](const SStickyPointer& o) { return o.same_target(e); });
+	return Level().MapManager().GetMapLocation(e.spot_type, e.object_id);
 }
 }
 
@@ -94,21 +84,20 @@ void sticky_pointers::update()
 		snap = s_published;
 	}
 
-	CGameTask* active = Level().GameTaskManager().ActiveTask();
-	CMapLocation* active_ml = active ? active->LinkedMapLocation() : NULL;
-	const bool hide_active = snap && snap->hide_active_task;
-	if (hide_active && active_ml)
-		active_ml->DisablePointer();
+	if (snap && snap->hide_active_task)
+	{
+		CGameTask* active = Level().GameTaskManager().ActiveTask();
+		if (CMapLocation* active_ml = active ? active->LinkedMapLocation() : NULL)
+			active_ml->DisablePointer();
+	}
 
-	s_tinted_now.clear();
 	s_handled.clear();
 	if (snap)
 	{
 		for (const SStickyPointer& e : snap->entries)
 		{
 			CMapLocation* ml = resolve(e);
-			// The player's own active-task arrow keeps its vanilla colour.
-			if (!ml || (ml == active_ml && !hide_active))
+			if (!ml)
 				continue;
 			if (std::find(s_handled.begin(), s_handled.end(), ml) != s_handled.end())
 				continue;
@@ -116,19 +105,7 @@ void sticky_pointers::update()
 
 			ml->EnablePointer();
 			if (e.rgb)
-			{
 				ml->SetPointerColor(e.rgb);
-				s_tinted_now.push_back(e);
-			}
 		}
 	}
-
-	for (const SStickyPointer& e : s_tinted_prev)
-	{
-		if (contains(s_tinted_now, e))
-			continue;
-		if (CMapLocation* ml = resolve(e))
-			ml->RestorePointerColor();
-	}
-	s_tinted_prev.swap(s_tinted_now);
 }

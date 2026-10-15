@@ -37,10 +37,12 @@ constexpr u32 ARROW_MS = 8000;
 xr_vector<XrrTag> s_tags;
 bool s_arrows_dirty = false;
 
-const shared_str& ping_spot_type()
+// The 3D tag's own icons, so a ping reads the same in the world and on the map.
+const shared_str& ping_spot_type(const XrrTag& t)
 {
-    static const shared_str type("xrr_ping_location");
-    return type;
+    static const shared_str neutral("xrr_ping_location");
+    static const shared_str hostile("xrr_ping_hostile_location");
+    return t.hostile ? hostile : neutral;
 }
 
 bool same_target(const XrrTag& a, const XrrTag& b)
@@ -63,16 +65,14 @@ XrrTag* find_own(u64 owner)
 void keep_entity_spot(const XrrTag& t)
 {
     CMapManager& mm = Level().MapManager();
-    CMapLocation* ml = mm.GetMapLocation(ping_spot_type(), t.host_id);
+    CMapLocation* ml = mm.GetMapLocation(ping_spot_type(t), t.host_id);
     if (!ml)
     {
         const CALifeSimulator* alife = ai().get_alife();
         if (!alife || !alife->objects().object(t.host_id, true))
             return;
-        ml = mm.AddObjectLocation(ping_spot_type(), t.host_id);
+        ml = mm.AddObjectLocation(ping_spot_type(t), t.host_id);
     }
-    if (t.color)
-        xrr_tint_map_location(ml, t.color);
     pcstr hint = ml->GetHintRaw();
     if (!hint || xr_strcmp(hint, t.nick.c_str()))
         ml->SetHint(t.nick.c_str());
@@ -86,10 +86,9 @@ void add_map_spot(const XrrTag& t)
         keep_entity_spot(t);
         return;
     }
-    CPointMapLocation* l = Level().MapManager().AddPointLocation(ping_spot_type(), CPointMapLocation::ePing,
+    CPointMapLocation* l = Level().MapManager().AddPointLocation(ping_spot_type(t), CPointMapLocation::ePing,
                                                                  t.owner, t.level.c_str(), t.pos);
     l->SetText(t.nick.c_str());
-    l->SetColor(t.color);
 }
 
 void remove_map_spot(const XrrTag& t)
@@ -97,7 +96,7 @@ void remove_map_spot(const XrrTag& t)
     if (!g_pGameLevel) return;
     CMapManager& mm = Level().MapManager();
     if (t.kind == 1)
-        mm.RemoveMapLocation(ping_spot_type(), t.host_id);
+        mm.RemoveMapLocation(ping_spot_type(t), t.host_id);
     else
         mm.RemovePointLocation(CPointMapLocation::ePing, t.owner);
 }
@@ -161,7 +160,7 @@ void publish_arrows()
         if (t.kind == 1)
         {
             p.kind = SStickyPointer::eObject;
-            p.spot_type = ping_spot_type();
+            p.spot_type = ping_spot_type(t);
             p.object_id = t.host_id;
         }
         else
@@ -377,9 +376,6 @@ void xrr_tag_update()
             it->color = color;
             if (it->arrow_until)
                 s_arrows_dirty = true;
-            if (it->kind == 0)
-                if (CPointMapLocation* l = Level().MapManager().GetPointLocation(CPointMapLocation::ePing, it->owner))
-                    l->SetColor(color);
         }
         if (it->kind == 1)
             keep_entity_spot(*it);

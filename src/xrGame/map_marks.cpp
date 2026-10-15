@@ -306,7 +306,7 @@ void CMapMarkManager::on_frame()
 		rebuild_spots();
 
 	// The pass counts a change one frame late, so it may predate the selection; the id
-	// tells. The game thread is not running while the main thread is here.
+	// tells. The game thread is joined before the main thread's frame update.
 	if (m_selected && sticky_pointers::active_task_generation() != m_seen_task_generation)
 	{
 		if (g_active_task_id != m_task_at_select)
@@ -371,22 +371,32 @@ void CMapMarkManager::rebuild_spots()
 	publish_selection();
 }
 
-// A mark on another level has no in-world arrow (no owner object to route through a
-// level changer), so it leaves the active task's arrow on.
+// A mark on another level has an arrow only through a route to it. Spots pending a rebuild
+// mean a world load is under way: the map manager's storage is not bound to the loaded
+// registry yet, and touching it would bind it to the wrong one.
+bool CMapMarkManager::hides_active_task() const
+{
+	const SMapMark* m = get(m_selected);
+	if (!m || !g_pGameLevel || m_spots_dirty)
+		return false;
+	if (m->level == Level().name())
+		return true;
+	CPointMapLocation* l = Level().MapManager().GetPointLocation(CPointMapLocation::eMark, m->id);
+	return l && l->Routable();
+}
+
 void CMapMarkManager::publish_selection()
 {
 	xr_vector<SStickyPointer> entries;
-	bool here = false;
-	if (const SMapMark* m = get(m_selected))
+	if (m_selected)
 	{
 		SStickyPointer p;
 		p.kind = SStickyPointer::ePoint;
 		p.point_kind = CPointMapLocation::eMark;
-		p.point_id = m->id;
+		p.point_id = m_selected;
 		entries.push_back(p);
-		here = g_pGameLevel && m->level == Level().name();
 	}
-	sticky_pointers::publish(sticky_pointers::eSourceMarks, std::move(entries), here);
+	sticky_pointers::publish(sticky_pointers::eSourceMarks, std::move(entries), hides_active_task());
 }
 
 namespace

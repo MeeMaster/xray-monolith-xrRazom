@@ -19,7 +19,7 @@ struct XrrTag
     bool      map_only{ false };// spot tag on another level: a map spot, no 3D tag
     u32       expire_at{ 0 };   // Device.dwTimeGlobal deadline (ms); 0 = never
     u32       arrow_until{ 0 }; // map arrow on until then; 0 = off
-    u32       color{ 0 };       // the owner's colour as last applied; 0 until the roster has it
+    u32       color{ 0 };       // the owner's colour on the map arrow; 0 until the roster has it
 };
 
 // xrr_tag_update owns the lifetime.

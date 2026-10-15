@@ -45,6 +45,7 @@
 #include "../sync/xrr_peer_report.h"
 #include "../sync/xrr_teleport_sync.h"
 #include "../sync/xrr_tag_sync.h"
+#include "../sync/xrr_map_mark_sync.h"
 #include "../sync/xrr_chat.h"
 #include "../sync/xrr_wounded.h"
 #include "../sync/xrr_peer_pstor.h"
@@ -312,6 +313,7 @@ void XrrNetManager::drain_pending_disconnects(lua_State* L)
         xrr_proxy_release(this, netid);
         m_ai_broadcast.prune_peer(netid);
         XrrSquadSync::on_peer_disconnected(netid);
+        xrr_map_focus_on_peer_left(this, netid);
         m_peer_db.mark_disconnected(nick.c_str(), xrr_game_time_now_ms());
         xrr_host_transition().clear_redirects(netid);
         xrr::idspace::host_free_lease(netid);
@@ -787,6 +789,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_wounded_frame(L);
     xrr_player_roster_tint_arrows(this);
     xrr_tag_update();
+    xrr_map_focus_update(this);
     xrr_peer_pstor_tick(this, L);
     xrr_peer_mdata_tick(this, L);
     xrr_world_mdata_tick(this, L);
@@ -1499,6 +1502,7 @@ void XrrNetManager::reset_session_modules()
     xrr_tags_clear();
     xrr_chat_clear();
     xrr_player_roster_reset();
+    xrr_map_focus_reset();
     xrr_peer_pstor_reset();
     xrr_world_mdata_reset();
     xrr_host_transition_reset();
