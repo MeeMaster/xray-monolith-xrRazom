@@ -610,12 +610,23 @@ void CMapLocation::RestorePointerColor()
 	m_pointer_tinted = false;
 }
 
+// Re-applied on every draw: ReloadSpots rebuilds the spots from XML. The alpha stays: a
+// light_anim blink may own it.
+void CMapLocation::TintSpot(CMapSpot* s)
+{
+	if (m_spot_color)
+		s->SetTextureColor(subst_alpha(m_spot_color, color_get_A(s->GetTextureColor())));
+}
+
 void CMapLocation::UpdateMiniMap(CUICustomMap* map)
 {
 	CMapSpot* sp = m_minimap_spot;
 	if (!sp) return;
 	if (SpotEnabled())
+	{
+		TintSpot(sp);
 		UpdateSpot(map, sp);
+	}
 }
 
 void CMapLocation::UpdateLevelMap(CUICustomMap* map)
@@ -623,6 +634,7 @@ void CMapLocation::UpdateLevelMap(CUICustomMap* map)
 	CComplexMapSpot* csp = m_complex_spot;
 	if (csp && SpotEnabled())
 	{
+		TintSpot(csp);
 		UpdateSpot(map, csp);
 		return;
 	}
@@ -630,6 +642,7 @@ void CMapLocation::UpdateLevelMap(CUICustomMap* map)
 	CMapSpot* sp = m_level_spot;
 	if (sp && SpotEnabled())
 	{
+		TintSpot(sp);
 		UpdateSpot(map, sp);
 	}
 }
@@ -968,28 +981,7 @@ bool CPointMapLocation::RouteTarget(GameGraph::_GRAPH_ID& out)
 	{
 		m_route_level = m_cached.m_LevelName;
 		m_route_pos = m_position_global;
-		m_route_vertex = GameGraph::_GRAPH_ID(-1);
-
-		const CGameGraph& gg = ai().game_graph();
-		const GameGraph::LEVEL_MAP& levels = gg.header().levels();
-		auto level = std::find_if(levels.begin(), levels.end(),
-		                          [this](const auto& kv) { return kv.second.name() == m_route_level; });
-		if (level != levels.end())
-		{
-			float best = flt_max;
-			for (GameGraph::_GRAPH_ID i = 0, n = gg.header().vertex_count(); i < n; ++i)
-			{
-				const GameGraph::CVertex* v = gg.vertex(i);
-				if (v->level_id() != level->first)
-					continue;
-				const float d = m_route_pos.distance_to_xz_sqr(v->level_point());
-				if (d < best)
-				{
-					best = d;
-					m_route_vertex = i;
-				}
-			}
-		}
+		m_route_vertex = nearest_game_vertex(m_route_level, m_route_pos);
 	}
 	out = m_route_vertex;
 	return m_route_vertex != GameGraph::_GRAPH_ID(-1);
@@ -1008,14 +1000,8 @@ void CPointMapLocation::Restyle()
 {
 	CMapSpot* spots[] = {m_level_spot, m_minimap_spot, m_complex_spot};
 	for (CMapSpot* s : spots)
-	{
-		if (!s)
-			continue;
-		// The alpha stays: a light_anim blink may own it.
-		if (m_color)
-			s->SetTextureColor(subst_alpha(m_color, color_get_A(s->GetTextureColor())));
-		s->show_static_border(m_selected);
-	}
+		if (s)
+			s->show_static_border(m_selected);
 	if (m_text.size() && m_hint != m_text)
 		SetHint(m_text);
 }
@@ -1030,4 +1016,31 @@ void CPointMapLocation::UpdateLevelMap(CUICustomMap* map)
 {
 	Restyle();
 	inherited::UpdateLevelMap(map);
+}
+
+GameGraph::_GRAPH_ID nearest_game_vertex(const shared_str& level, const Fvector& pos)
+{
+	if (!ai().get_game_graph())
+		return GameGraph::_GRAPH_ID(-1);
+	const CGameGraph& gg = ai().game_graph();
+	const GameGraph::LEVEL_MAP& levels = gg.header().levels();
+	auto it = std::find_if(levels.begin(), levels.end(), [&level](const auto& kv) { return kv.second.name() == level; });
+	if (it == levels.end())
+		return GameGraph::_GRAPH_ID(-1);
+
+	GameGraph::_GRAPH_ID nearest = GameGraph::_GRAPH_ID(-1);
+	float best = flt_max;
+	for (u32 i = 0, n = gg.header().vertex_count(); i < n; ++i)
+	{
+		const GameGraph::CVertex* v = gg.vertex(i);
+		if (v->level_id() != it->first)
+			continue;
+		const float d = pos.distance_to_xz_sqr(v->level_point());
+		if (d < best)
+		{
+			best = d;
+			nearest = GameGraph::_GRAPH_ID(i);
+		}
+	}
+	return nearest;
 }

@@ -11,7 +11,6 @@
 #include "Level.h"
 #include "map_manager.h"
 #include "map_location.h"
-#include "map_spot.h"
 #include "map_marks.h"
 
 namespace {
@@ -68,6 +67,7 @@ void send_table(XrrNetManager* mgr)
         w.w_u8(e.index);
     }
     mgr->send_rpc_all(XrrMsgType::PLAYER_ROSTER, w.buf);
+    xrr_player_roster_tint_arrows(mgr);
 }
 
 } // namespace
@@ -114,6 +114,7 @@ void xrr_player_roster_receive(XrrReader& rd)
         return;
     }
     s_table.swap(table);
+    xrr_player_roster_tint_arrows(mgr);
 }
 
 void xrr_player_roster_reset()
@@ -129,17 +130,6 @@ void xrr_player_roster_tint_arrows(XrrNetManager* mgr)
     static const shared_str spot_type("xrr_player_location");
     CMapManager& mm = Level().MapManager();
     for (const auto& kv : mgr->dummies().netid_to_client())
-    {
-        const u32 argb = xrr_player_color(kv.first);
-        if (CMapLocation* ml = argb ? mm.GetMapLocation(spot_type, kv.second) : nullptr)
-            xrr_tint_map_location(ml, argb);
-    }
-}
-
-void xrr_tint_map_location(CMapLocation* ml, u32 argb)
-{
-    CMapSpot* spots[] = { ml->LevelMapSpotNC(), ml->MiniMapSpotNC(), ml->complex_spot() };
-    for (CMapSpot* s : spots)
-        if (s)
-            s->SetTextureColor(argb);
+        if (CMapLocation* ml = mm.GetMapLocation(spot_type, kv.second))
+            ml->SetSpotColor(xrr_player_color(kv.first));
 }

@@ -78,16 +78,19 @@ void keep_entity_spot(const XrrTag& t)
         ml->SetHint(t.nick.c_str());
 }
 
-void add_map_spot(const XrrTag& t)
+// A world reload takes every spot with it; a spot tag outlives it.
+void keep_map_spot(const XrrTag& t)
 {
-    if (!g_pGameLevel) return;
     if (t.kind == 1)
     {
         keep_entity_spot(t);
         return;
     }
-    CPointMapLocation* l = Level().MapManager().AddPointLocation(ping_spot_type(t), CPointMapLocation::ePing,
-                                                                 t.owner, t.level.c_str(), t.pos);
+    CMapManager& mm = Level().MapManager();
+    if (mm.GetPointLocation(CPointMapLocation::ePing, t.owner))
+        return;
+    CPointMapLocation* l = mm.AddPointLocation(ping_spot_type(t), CPointMapLocation::ePing, t.owner,
+                                               t.level.c_str(), t.pos);
     l->SetText(t.nick.c_str());
 }
 
@@ -132,7 +135,8 @@ void apply_place(XrrTag& tag)
     tag.color = xrr_player_color(tag.owner);
     s_arrows_dirty = true;
     s_tags.push_back(tag);
-    add_map_spot(tag);
+    if (g_pGameLevel)
+        keep_map_spot(tag);
 }
 
 bool should_drop(const XrrTag& t, u32 now)
@@ -377,14 +381,20 @@ void xrr_tag_update()
             if (it->arrow_until)
                 s_arrows_dirty = true;
         }
-        if (it->kind == 1)
-            keep_entity_spot(*it);
-        else
+        if (it->kind == 0)
             it->map_only = xr_strcmp(it->level.c_str(), Level().name().c_str()) != 0;
+        keep_map_spot(*it);
         ++it;
     }
     if (s_arrows_dirty)
         publish_arrows();
+}
+
+void xrr_tags_on_level_change()
+{
+    for (auto it = s_tags.begin(); it != s_tags.end();)
+        it = it->kind == 1 ? erase_tag(it) : std::next(it);
+    xrr_tag_render_destroy();
 }
 
 void xrr_tags_clear()

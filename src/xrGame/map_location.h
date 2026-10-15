@@ -65,6 +65,8 @@ protected:
 	// Spot-type colours of the level / minimap / complex pointers while a tint covers them.
 	bool m_pointer_tinted = false;
 	u32 m_pointer_base_rgb[3] = {};
+	u32 m_spot_color = 0;
+	void TintSpot(CMapSpot* s);
 private:
 	CMapLocation(const CMapLocation&)
 	{
@@ -100,6 +102,8 @@ public:
 	IC void DisablePointer() { m_flags.set(ePointerEnabled,FALSE); if (m_pointer_tinted) RestorePointerColor(); };
 	void SetPointerColor(u32 rgb);
 	void RestorePointerColor();
+	// ARGB the spots are drawn in, keeping their own alpha; 0 keeps the spot type's colour.
+	void SetSpotColor(u32 argb) { m_spot_color = argb; }
 
 	IC bool Collidable() const { return !!m_flags.test(eCollidable); }
 	IC bool SpotEnabled() { return !!m_flags.test(eSpotEnabled); };
@@ -163,7 +167,6 @@ class CPointMapLocation : public CMapLocation
 	typedef CMapLocation inherited;
 	u8 m_point_kind;
 	u64 m_point_id;
-	u32 m_color = 0;
 	shared_str m_text;
 	bool m_selected = false;
 	shared_str m_route_level;
@@ -183,7 +186,6 @@ public:
 
 	u8 PointKind() const { return m_point_kind; }
 	u64 PointID() const { return m_point_id; }
-	void SetColor(u32 argb) { m_color = argb; }
 	void SetText(const shared_str& text) { m_text = text; }
 	void SetSelected(bool selected) { m_selected = selected; }
 	void SetPoint(const shared_str& level_name, const Fvector& pos);
@@ -193,3 +195,6 @@ public:
 		return RouteTarget(id);
 	}
 };
+
+// The game vertex on `level` nearest `pos` in xz; _GRAPH_ID(-1) when the level has none.
+GameGraph::_GRAPH_ID nearest_game_vertex(const shared_str& level, const Fvector& pos);

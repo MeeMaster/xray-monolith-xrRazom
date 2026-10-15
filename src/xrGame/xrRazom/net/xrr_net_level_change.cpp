@@ -157,7 +157,7 @@ void XrrNetManager::clear_level_sync_state()
     xrr_heli_sync_reset();
     xrr_mounted_gun_sync_reset();
     xrr_vehicle_sync_reset();
-    xrr_tags_clear();
+    xrr_tags_on_level_change();
     xrr_map_focus_on_world_entry();
 }
 

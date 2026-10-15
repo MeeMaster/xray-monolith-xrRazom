@@ -165,11 +165,11 @@ bool focus_target(const Focus& f, shared_str& level, Fvector& pos)
 }
 
 // The player's own arrow and selection border already mark it.
-bool is_my_target(const Focus& f)
+bool is_my_target(const Focus& f, bool mark_hides_task)
 {
     if (f.kind == FOCUS_MARK)
         return f.mark == MapMarks().selected();
-    return !MapMarks().hides_active_task() && f.task == g_active_task_id;
+    return !mark_hides_task && f.task == g_active_task_id;
 }
 
 // One marker per other player, on its target: the selection frame and an arrow in its
@@ -190,6 +190,7 @@ void update_markers()
     std::sort(order.begin(), order.end());
 
     CMapManager& mm = Level().MapManager();
+    const bool mark_hides_task = MapMarks().hides_active_task();
     for (const auto& it : order)
     {
         const u64 owner = it.second;
@@ -199,7 +200,7 @@ void update_markers()
         Fvector pos;
         const bool taken = std::any_of(shown.begin(), shown.end(),
                                        [&f](u64 o) { return s_focus[o] == f; });
-        if (!color || taken || is_my_target(f) || !focus_target(f, level, pos))
+        if (!color || taken || is_my_target(f, mark_hides_task) || !focus_target(f, level, pos))
             continue;
         shown.push_back(owner);
         arrows.emplace_back(owner, color);
@@ -209,7 +210,7 @@ void update_markers()
             l = mm.AddPointLocation(focus_spot_type(), CPointMapLocation::eFocus, owner, level, pos);
         else
             l->SetPoint(level, pos);
-        l->SetColor(color);
+        l->SetSpotColor(color);
     }
     for (u64 owner : s_shown)
         if (std::find(shown.begin(), shown.end(), owner) == shown.end())

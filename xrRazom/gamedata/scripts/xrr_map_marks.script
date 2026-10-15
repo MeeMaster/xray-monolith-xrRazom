@@ -160,7 +160,7 @@ end
 
 local function on_map_right_click(property_ui, map_table)
     pending_place = nil
-    if map_table.object_id ~= 65535 or not map_table.level_name or not map_table.pos then
+    if map_table.object_id ~= 65535 or not map_table.on_level_map or not map_table.level_name or not map_table.pos then
         return
     end
     pending_place = { level_name = map_table.level_name, pos = vector():set(map_table.pos) }

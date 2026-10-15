@@ -279,6 +279,7 @@ void XrrNetManager::set_draw_player_marks(bool marks, bool /*names*/)
             mm.RemoveMapLocation("xrr_player_location", client_id);
         }
     }
+    xrr_player_roster_tint_arrows(this);
 }
 
 void XrrNetManager::drain_pending_disconnects(lua_State* L)
@@ -787,7 +788,6 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_trade_lock_tick();
     xrr_tick_trade_open();
     xrr_wounded_frame(L);
-    xrr_player_roster_tint_arrows(this);
     xrr_tag_update();
     xrr_map_focus_update(this);
     xrr_peer_pstor_tick(this, L);
@@ -993,7 +993,10 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
         const CALifeSimulator* ca = ai().get_alife();
         if (ca && ca->objects().object(client_id, true))
             if (CMapLocation* ml = Level().MapManager().AddMapLocation("xrr_player_location", client_id))
+            {
                 ml->SetHint(xrr_lookup_dummy_name(client_id));
+                ml->SetSpotColor(xrr_player_color(peer_netid));
+            }
     }
 
     Msg("[xrRazom][player-sync] register dummy peer=%llu host=%u client=%u", peer_netid, host_id, client_id);

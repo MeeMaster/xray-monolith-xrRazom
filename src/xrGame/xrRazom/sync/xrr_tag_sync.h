@@ -34,8 +34,9 @@ bool xrr_tag_apply_wire(XrrReader& rd);
 // Every frame: expiry and death drop, each tag's map spot style, the ping arrows.
 void xrr_tag_update();
 
-// Also on level transition: entity ids and spot positions don't survive it.
+// Level transition: entity ids don't survive it; a spot tag carries its level and stays.
+void xrr_tags_on_level_change();
 void xrr_tags_clear();
 
-// Icon shaders + head-bone cache; called by xrr_tags_clear.
+// Icon shaders + head-bone cache; called by both of the above.
 void xrr_tag_render_destroy();

@@ -342,7 +342,7 @@ void CMapMarkManager::load()
 			m.argb = to_u32(get_number(L, "argb", palette_color(0)));
 			lua_pop(L, 1);
 
-			if (!m.id || icon >= icon_count() || !m.level.size() || m_marks.count(m.id))
+			if (!m.id || icon >= icon_count() || !m.level.size() || !_valid(m.pos) || m_marks.count(m.id))
 				continue;
 			m_marks[m.id] = m;
 			next_id = std::max(next_id, m.id + 1);
@@ -380,7 +380,7 @@ void CMapMarkManager::add_spot(const SMapMark& m)
 	}
 	CPointMapLocation* l = Level().MapManager().AddPointLocation(spot_type(m.icon), CPointMapLocation::eMark, m.id,
 	                                                             m.level, m.pos);
-	l->SetColor(m.argb);
+	l->SetSpotColor(m.argb);
 	l->SetText(m.text.c_str());
 	l->SetSelected(m.id == m_selected);
 }

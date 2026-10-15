@@ -207,6 +207,8 @@ void CMapManager::Destroy(CMapLocation* ml)
 
 void CMapManager::RemoveMapLocation(const shared_str& spot_type, u16 id)
 {
+	if (id == u16(-1)) // point spots: removed only by their owner
+		return;
 	FindLocationBySpotID key(spot_type, id);
 	Locations_it it = std::find_if(Locations().begin(), Locations().end(), key);
 	if (it != Locations().end())
@@ -291,6 +293,8 @@ bool CMapManager::HasMapLocation(const shared_str& spot_type, u16 id)
 
 CMapLocation* CMapManager::GetMapLocation(const shared_str& spot_type, u16 id)
 {
+	if (id == u16(-1)) // point spots are found by GetPointLocation
+		return 0;
 	FindLocationBySpotID key(spot_type, id);
 	Locations_it it = std::find_if(Locations().begin(), Locations().end(), key);
 	if (it != Locations().end())
