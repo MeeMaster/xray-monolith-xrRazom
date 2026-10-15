@@ -1,6 +1,7 @@
 # Shared PAW map pins — design
 
-Status: **proposed, nothing implemented.** 2026-10-03.
+Status: **superseded** by [xrr_coop_map_marks.md](xrr_coop_map_marks.md): PAW is switched off in
+co-op sessions and shared map marks replace its pins. Never implemented.
 Mod: `330- Personal Adjustable Waypoint - Catspaw` (PAW 2.4.3, rel 20260517), script
 `tasks_placeable_waypoints.script` (cited below as `twp:<line>`).
 

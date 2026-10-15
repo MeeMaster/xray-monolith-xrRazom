@@ -88,6 +88,7 @@ without xrRazom; the inner `XrrNet()` check is belt-and-braces.
   - [Mines](#mines)
   - [Sleep](#sleep)
   - [Mutant corpse loot](#mutant-corpse-loot)
+- [`map_marks` — map marks](#map_marks--map-marks)
 - [Global free functions](#global-free-functions)
 - [Additions to engine classes](#additions-to-engine-classes)
 - [Script callbacks](#script-callbacks)
@@ -353,6 +354,7 @@ only for the duration of one UI build, and key persistent state on netid.
 | `PlayerDummyPeerNetid(host_id)` | `number` | `string` | Avatar entity id → owning peer's netid. `"0"` when the id is not an avatar. |
 | `PeerAvatarId(netid)` | `string` | `number` | The reverse: a peer's avatar entity id, `-1` when that peer has no avatar. |
 | `IsPlayerDummy(local_id)` | `number` | `bool` | Is this object a peer avatar? **Pass `obj:id()`** — this is a local id, not a host id. |
+| `MyColor()` | — | `number` | This player's colour as ARGB, from [`map_marks.palette()`](#map_marks--map-marks). Solo and the host get the first entry; a peer gets `0` until the host's roster arrives. Every player keeps its colour across rejoins. |
 
 ### Where the players are
 
@@ -774,6 +776,36 @@ Host-authoritative virtual loot — a mutant corpse has no real inventory.
 
 ---
 
+## `map_marks` — map marks
+
+Player-placed marks on the PDA map and minimap. This is an engine module, not an
+xrRazom accessor: it works the same solo. The board is saved with the game
+(`m_data.map_marks`; an empty board writes nothing). One mark can be followed:
+its arrow replaces the active task's.
+
+In a co-op session the host owns the board. On a peer, `add`, `change` and
+`remove` send a request and change nothing locally; the result arrives with the
+host's answer, on every machine at once. All marks are shared, any player can
+edit any mark, and the owner stays the player who placed it.
+
+| Function | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `map_marks.add(level, pos, icon, text, argb)` | `string, vector, number, string, number` | `number` | The new id. `0` = refused: 256 marks already, `icon` outside 0–4, empty `level`, non-finite `pos`. On a session peer `4294967295`: requested, the id comes with the host's answer. Text is cut at 64 bytes; text equal to a string-table id shows its translation. The alpha of `argb` is not used. |
+| `map_marks.change(id, icon, text, argb)` | `number, number, string, number` | `bool` | `false` for an unknown id or icon. Position and level stay. |
+| `map_marks.remove(id)` | `number` | `bool` | `false` for an unknown id. |
+| `map_marks.select(id)` | `number` | — | Follow a mark; `0` stops. Per player, never sent. Clicking a task, or the active task changing, stops it. |
+| `map_marks.selected()` | — | `number` | The followed mark, `0` if none. |
+| `map_marks.get(id)` | `number` | `table` or `nil` | `{ id, level, pos, icon, text, owner, argb, selected }`. `owner` is a netid string; `"0"` is the host, or solo. |
+| `map_marks.list()` | — | `table` | Every mark, as `get` returns them. |
+| `map_marks.palette()` | — | `table` | The six ARGB colours marks and players use. |
+
+Icons: `0` pin, `1` danger, `2` stash, `3` camp, `4` target. Marks and co-op pings
+are *point spots*: map spots with no object behind them (object id `65535`). They
+raise no `actor_map_location_added`, and `level.map_remove_all_object_spots(65535)`
+does not touch them.
+
+---
+
 ## Global free functions
 
 Registered in the Lua global namespace, not on an accessor object.
@@ -823,6 +855,13 @@ None of them fires solo, so register unconditionally.
 | `avatar_on_land` | `avatar, speed` | Same. |
 | `avatar_on_attach_vehicle` | `avatar, car, seat` | Same; `seat` 0 is the driver's, k passenger seat k. |
 | `avatar_on_detach_vehicle` | `avatar, car, seat` | Same. |
+
+Two more fire solo too, for the map-mark menu on the PDA map:
+
+| Callback | Args | Fires |
+| --- | --- | --- |
+| `on_map_mark_right_click` | `property_ui, mark_id` | A mark is right-clicked: add its menu items with `property_ui:AddItem(text, tag)`. Overlapping marks raise it once each. |
+| `on_map_mark_menu_clicked` | `property_ui, mark_id, text, tag` | One of those items is clicked. Mark items never reach `map_spot_menu_property_clicked`, and a mark never reaches `map_spot_menu_add_property` or `on_map_right_click`. |
 
 Cross-machine events between mods are not callbacks: they go through
 `xrr_script_event.register` / `.send` (see [Extension hooks](#extension-hooks)).
