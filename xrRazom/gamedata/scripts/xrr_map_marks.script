@@ -1,11 +1,6 @@
 -- Map marks on the PDA map: "Place mark" on empty map, a menu on each mark and the
 -- place/edit dialog. The board is engine state behind the map_marks API.
 
--- Same order as CMapMarkManager::spot_type and the textures in map_spots_marks.xml.
-local ICON_TEXTURES = {
-    "ui_pda2_quest", "ui_pda2_mutant2", "ui_inGame2_PDA_icon_secret", "ui_hud_icon_sleep", "ui_pda2_sq_sos",
-}
-
 local TAG_PLACE    = 0x4D4B0001
 local TAG_SELECT   = 0x4D4B0002
 local TAG_DESELECT = 0x4D4B0003
@@ -21,6 +16,10 @@ function UIMapMarkDialog:__init() super()
     self:SetWndRect(Frect():set(0, 0, 1024, 768))
     self:SetAutoDelete(true)
     self.palette = map_marks.palette()
+    self.icon_textures = {}
+    for i, icon in ipairs(map_marks.icons()) do
+        self.icon_textures[i] = icon.texture
+    end
 
     local xml = CScriptXmlInit()
     xml:ParseFile("ui_xrr_map_mark.xml")
@@ -32,7 +31,7 @@ function UIMapMarkDialog:__init() super()
     self.input = xml:InitEditBox("map_mark:input", self.dialog)
     self:Register(self.input, "fld_input")
 
-    self.icon_btns, self.icon_imgs = self:InitRow(xml, "icon", #ICON_TEXTURES, 46,
+    self.icon_btns, self.icon_imgs = self:InitRow(xml, "icon", #self.icon_textures, 46,
         function(i) self.icon = i - 1; self:Refresh() end)
     self.color_btns, self.color_imgs = self:InitRow(xml, "color", #self.palette, 38,
         function(i) self.argb = self.palette[i]; self:Refresh() end)
@@ -52,13 +51,20 @@ function UIMapMarkDialog:__finalize()
 end
 
 -- A centred row of buttons, each with an image on it; returns the buttons and the images.
+-- A row too long for the dialog closes up its step; past 7 icons or 9 colours the
+-- buttons overlap.
 function UIMapMarkDialog:InitRow(xml, name, count, step, on_click)
     local btns, imgs = {}, {}
-    local width = self.dialog:GetWidth()
+    local margin = 15
+    local width = self.dialog:GetWidth() - 2 * margin
     for i = 1, count do
         local btn = xml:Init3tButton("map_mark:" .. name .. "_btn", self.dialog)
         local pos = btn:GetWndPos()
-        local x = (width - (count - 1) * step - btn:GetWidth()) / 2 + (i - 1) * step
+        local btn_width = btn:GetWidth()
+        if count > 1 then
+            step = math.min(step, (width - btn_width) / (count - 1))
+        end
+        local x = margin + (width - (count - 1) * step - btn_width) / 2 + (i - 1) * step
         btn:SetWndPos(vector2():set(x, pos.y))
         btns[i] = btn
         imgs[i] = xml:InitStatic("map_mark:" .. name .. "_img", btn)
@@ -89,16 +95,16 @@ end
 
 local function place_marker(marker, btn)
     local pos = btn:GetWndPos()
-    marker:SetWndPos(vector2():set(pos.x + (btn:GetWidth() - marker:GetWidth()) / 2, pos.y + btn:GetHeight() + 1))
+    marker:SetWndPos(vector2():set(pos.x + (btn:GetWidth() - marker:GetWidth()) / 2, pos.y + btn:GetHeight() - 3))
 end
 
 function UIMapMarkDialog:Refresh()
     for i, img in ipairs(self.icon_imgs) do
-        img:InitTexture(ICON_TEXTURES[i])
+        img:InitTexture(self.icon_textures[i])
         img:SetTextureColor(self.argb)
     end
     for i, img in ipairs(self.color_imgs) do
-        img:InitTexture(ICON_TEXTURES[self.icon + 1])
+        img:InitTexture(self.icon_textures[self.icon + 1])
         img:SetTextureColor(self.palette[i])
     end
     place_marker(self.icon_marker, self.icon_btns[self.icon + 1])
@@ -197,6 +203,10 @@ local function on_map_mark_menu_clicked(property_ui, mark_id, text, tag)
 end
 
 function on_game_start()
+    if #map_marks.icons() == 0 or #map_marks.palette() == 0 then
+        printf("! [map_marks] no icons or palette in system.ltx [map_marks]: PDA mark menu off")
+        return
+    end
     RegisterScriptCallback("on_map_right_click", on_map_right_click)
     RegisterScriptCallback("map_spot_menu_property_clicked", map_spot_menu_property_clicked)
     RegisterScriptCallback("on_map_mark_right_click", on_map_mark_right_click)

@@ -1,8 +1,8 @@
 <w>
 	<!-- Place / edit a map mark (xrr_map_marks.script). Icon and colour buttons are
 	     created from icon_btn / color_btn and laid out in rows by the script. -->
-	<map_mark x="352" y="279" width="320" height="210" stretch="1">
-		<background x="0" y="0" width="320" height="210" stretch="1">
+	<map_mark x="352" y="276" width="320" height="216" stretch="1">
+		<background x="0" y="0" width="320" height="216" stretch="1">
 			<texture>ui_inGame2_message_box</texture>
 		</background>
 
@@ -20,21 +20,21 @@
 		</icon_btn>
 		<icon_img x="7" y="7" width="26" height="26" stretch="1"/>
 
-		<color_btn x="0" y="126" width="32" height="32" stretch="1" check_mode="0">
+		<color_btn x="0" y="130" width="32" height="32" stretch="1" check_mode="0">
 			<texture>ui_button_ordinary</texture>
 		</color_btn>
 		<color_img x="6" y="6" width="20" height="20" stretch="1"/>
 
-		<marker width="7" height="12" stretch="1">
+		<marker width="9" height="18" stretch="1">
 			<texture>ui_hud_map_arrow</texture>
 		</marker>
 
-		<btn_cancel x="70" y="174" width="80" height="28" stretch="1" check_mode="0">
+		<btn_cancel x="70" y="180" width="80" height="28" stretch="1" check_mode="0">
 			<text font="letterica16">ui_inv_cancel</text>
 			<texture>ui_button_ordinary</texture>
 		</btn_cancel>
 
-		<btn_ok x="170" y="174" width="80" height="28" stretch="1" check_mode="0">
+		<btn_ok x="170" y="180" width="80" height="28" stretch="1" check_mode="0">
 			<text font="letterica16">ui_inv_ok</text>
 			<texture>ui_button_ordinary</texture>
 		</btn_ok>

@@ -439,6 +439,8 @@ Deviations from the sections above:
 - **Colour surfaces (§5).** Only the map arrow, focus frame and arrow, ping arrows and mark
   defaults are coloured. Ping icons reuse the 3D world-ping icons and stay untinted, so map and
   world pings read the same; the chat nick and 3D tag are not coloured.
+- **Icons and palette** are config, not code: `system.ltx` `[map_marks]`
+  (`mod_system_xrr_map_marks.ltx`), so a mod can append icons and colours.
 - **Marks load.** `MapMarks().load()` runs inside the a-life load, before the registries
   `MapManager().Locations()` depends on exist; it only marks the spots dirty, and `CLevel::OnFrame`
   rebuilds them.

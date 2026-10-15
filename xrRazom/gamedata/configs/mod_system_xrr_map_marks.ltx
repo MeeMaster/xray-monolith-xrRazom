@@ -1,0 +1,11 @@
+; Map mark icons and the player colour palette (CMapMarkManager). Order is identity: a
+; mark stores its icon's index and a player its colour's index, so append, never reorder.
+; spots    = map spot types (configs/ui/map_spots_marks.xml)
+; textures = the same icons for the place/edit dialog, one per spot
+; palette  = RRGGBB colours; the first is the host's
+; The PDA dialog fits 7 icons and 9 colours per row.
+
+[map_marks]
+spots    = map_mark_pin, map_mark_danger, map_mark_stash, map_mark_camp, map_mark_target
+textures = ui_pda2_quest, ui_pda2_mutant2, ui_inGame2_PDA_icon_secret, ui_hud_icon_sleep, ui_pda2_sq_sos
+palette  = 4CD24C, 3CC8F0, E65AE6, FFA03C, 6482FF, F04B4B

@@ -21,10 +21,12 @@ class CMapMarkManager
 public:
 	static const u32 max_marks = 256;
 	static const u32 max_text = 64;
-	static const u8 icon_count = 5;
-	static const u32 palette_size = 6;
-	static const u32 palette[palette_size];
-	static LPCSTR spot_type(u8 icon);
+	// From system.ltx [map_marks]; NULL / 0 out of range.
+	static u32 icon_count();
+	static LPCSTR spot_type(u32 icon);
+	static LPCSTR icon_texture(u32 icon);
+	static u32 palette_size();
+	static u32 palette_color(u32 index);
 
 	// In a co-op session the host owns the board: on a peer these edits go to the host and
 	// land when its answer comes back. add returns the new id, 0 when refused (board full,

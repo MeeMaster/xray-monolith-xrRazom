@@ -790,16 +790,24 @@ edit any mark, and the owner stays the player who placed it.
 
 | Function | Args | Returns | Notes |
 | --- | --- | --- | --- |
-| `map_marks.add(level, pos, icon, text, argb)` | `string, vector, number, string, number` | `number` | The new id. `0` = refused: 256 marks already, `icon` outside 0–4, empty `level`, non-finite `pos`. On a session peer `4294967295`: requested, the id comes with the host's answer. Text is cut at 64 bytes; text equal to a string-table id shows its translation. The alpha of `argb` is not used. |
+| `map_marks.add(level, pos, icon, text, argb)` | `string, vector, number, string, number` | `number` | The new id. `0` = refused: 256 marks already, `icon` not below `#map_marks.icons()`, empty `level`, non-finite `pos`. On a session peer `4294967295`: requested, the id comes with the host's answer. Text is cut at 64 bytes; text equal to a string-table id shows its translation. The alpha of `argb` is not used. |
 | `map_marks.change(id, icon, text, argb)` | `number, number, string, number` | `bool` | `false` for an unknown id or icon. Position and level stay. |
 | `map_marks.remove(id)` | `number` | `bool` | `false` for an unknown id. |
 | `map_marks.select(id)` | `number` | — | Follow a mark; `0` stops. Per player, never sent. Clicking a task, or the active task changing, stops it. |
 | `map_marks.selected()` | — | `number` | The followed mark, `0` if none. |
 | `map_marks.get(id)` | `number` | `table` or `nil` | `{ id, level, pos, icon, text, owner, argb, selected }`. `owner` is a netid string; `"0"` is the host, or solo. |
 | `map_marks.list()` | — | `table` | Every mark, as `get` returns them. |
-| `map_marks.palette()` | — | `table` | The six ARGB colours marks and players use. |
+| `map_marks.palette()` | — | `table` | The ARGB colours marks and players use. |
+| `map_marks.icons()` | — | `table` | `{ spot, texture }` per icon, in index order: `spot` is the map spot type, `texture` the dialog's. |
 
-Icons: `0` pin, `1` danger, `2` stash, `3` camp, `4` target. Marks and co-op pings
+Icons and palette come from `system.ltx` `[map_marks]` (shipped in
+`mod_system_xrr_map_marks.ltx`): `spots` and `textures` are parallel lists, `palette` is
+`RRGGBB` colours, the first the host's. The defaults are icons `0` pin, `1` danger,
+`2` stash, `3` camp, `4` target and six colours. To add an icon, define its spot type in
+the map-spot XML and append it to both lists with a DLTX `![map_marks]` override. Append
+only: marks save their icon's index and players their colour's, so a reorder repaints
+saved marks and players, and a removed icon drops its marks on load. Every player in a
+session needs the same section; the join's config fingerprint enforces that. Marks and co-op pings
 are *point spots*: map spots with no object behind them (object id `65535`). They
 raise no `actor_map_location_added`, and `level.map_remove_all_object_spots(65535)`
 does not touch them.

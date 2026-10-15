@@ -4,7 +4,7 @@ class XrrNetManager;
 class CMapLocation;
 struct XrrReader;
 
-// PLAYER_ROSTER: every player's palette colour (CMapMarkManager::palette). The host
+// PLAYER_ROSTER: every player's palette colour (CMapMarkManager::palette_color). The host
 // is index 0; a peer gets the lowest free index on its first join and keeps it in its
 // PeerDb record. The host sends the whole table to every ready peer on each join.
 

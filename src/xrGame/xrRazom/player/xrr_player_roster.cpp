@@ -16,8 +16,6 @@
 
 namespace {
 
-constexpr u8 PALETTE_SIZE = u8(CMapMarkManager::palette_size);
-
 struct RosterEntry { u64 netid; u8 index; };
 
 // The table last sent (host) or received (peer); read every frame by the tint.
@@ -27,20 +25,22 @@ xr_vector<RosterEntry> s_table;
 // nothing else is free. Index 0 is the host's.
 void assign(XrrNetManager* mgr, PeerPlayerData& pd)
 {
-    bool taken[PALETTE_SIZE] = {};
-    bool reserved[PALETTE_SIZE] = {};
-    taken[0] = true;
+    const u32 size = CMapMarkManager::palette_size();
+    if (!size)
+        return;
+    xr_vector<u8> taken(size, 0), reserved(size, 0);
+    taken[0] = 1;
     for (const auto& kv : mgr->peer_db())
     {
         const PeerPlayerData& other = kv.second;
-        if (&other == &pd || other.palette_index >= PALETTE_SIZE)
+        if (&other == &pd || other.palette_index >= size)
             continue;
-        (other.connected ? taken : reserved)[other.palette_index] = true;
+        (other.connected ? taken : reserved)[other.palette_index] = 1;
     }
-    if (pd.palette_index < PALETTE_SIZE && !taken[pd.palette_index])
+    if (pd.palette_index < size && !taken[pd.palette_index])
         return;
     for (int honour_reserved = 1; honour_reserved >= 0; --honour_reserved)
-        for (u8 i = 1; i < PALETTE_SIZE; ++i)
+        for (u8 i = 1; i < size; ++i)
             if (!taken[i] && !(honour_reserved && reserved[i]))
             {
                 pd.palette_index = i;
@@ -56,7 +56,7 @@ void send_table(XrrNetManager* mgr)
     for (const auto& p : pm->peers())
     {
         const PeerPlayerData* pd = mgr->peer_db().find(pm->peer_nickname(p.netid).c_str());
-        if (pd && pd->palette_index < PALETTE_SIZE)
+        if (pd && pd->palette_index < CMapMarkManager::palette_size())
             s_table.push_back({ p.netid, pd->palette_index });
     }
 
@@ -84,8 +84,7 @@ u8 xrr_player_palette_index(u64 netid)
 
 u32 xrr_player_color(u64 netid)
 {
-    const u8 i = xrr_player_palette_index(netid);
-    return i < PALETTE_SIZE ? CMapMarkManager::palette[i] : 0;
+    return CMapMarkManager::palette_color(xrr_player_palette_index(netid));
 }
 
 void xrr_player_roster_on_join(XrrNetManager* mgr, u64 netid)

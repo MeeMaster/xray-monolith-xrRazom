@@ -11,16 +11,71 @@
 
 using namespace luabind;
 
-const u32 CMapMarkManager::palette[CMapMarkManager::palette_size] = {
-	0xFF4CD24C, 0xFF3CC8F0, 0xFFE65AE6, 0xFFFFA03C, 0xFF6482FF, 0xFFF04B4B,
+namespace
+{
+struct SMarkConfig
+{
+	xr_vector<shared_str> spots;
+	xr_vector<shared_str> textures;
+	xr_vector<u32> palette;
 };
 
-LPCSTR CMapMarkManager::spot_type(u8 icon)
+xr_vector<shared_str> read_list(LPCSTR section, LPCSTR key, u32 max_count)
 {
-	static const LPCSTR types[icon_count] = {
-		"map_mark_pin", "map_mark_danger", "map_mark_stash", "map_mark_camp", "map_mark_target",
-	};
-	return icon < icon_count ? types[icon] : NULL;
+	xr_vector<shared_str> items;
+	LPCSTR list = pSettings->line_exist(section, key) ? pSettings->r_string(section, key) : "";
+	const u32 count = std::min(u32(_GetItemCount(list)), max_count);
+	string256 item;
+	for (u32 i = 0; i < count; ++i)
+		if (*_GetItem(list, i, item))
+			items.push_back(item);
+	return items;
+}
+
+// Icon and colour indices are u8; 255 is kept free as "no colour".
+const SMarkConfig& config()
+{
+	static const SMarkConfig config = [] {
+		SMarkConfig c;
+		LPCSTR section = "map_marks";
+		if (!pSettings->section_exist(section))
+			return c;
+		c.spots = read_list(section, "spots", 255);
+		c.textures = read_list(section, "textures", 255);
+		if (c.textures.size() != c.spots.size())
+			Msg("! [map_marks] textures has %u entries for %u spots", u32(c.textures.size()), u32(c.spots.size()));
+		for (const shared_str& rgb : read_list(section, "palette", 255))
+		{
+			char* end;
+			const u32 value = strtoul(rgb.c_str(), &end, 16);
+			if (*end)
+				Msg("! [map_marks] palette entry '%s' is not RRGGBB hex", rgb.c_str());
+			c.palette.push_back(0xFF000000 | (value & 0x00FFFFFF));
+		}
+		return c;
+	}();
+	return config;
+}
+}
+
+u32 CMapMarkManager::icon_count() { return u32(config().spots.size()); }
+
+LPCSTR CMapMarkManager::spot_type(u32 icon)
+{
+	return icon < icon_count() ? config().spots[icon].c_str() : NULL;
+}
+
+LPCSTR CMapMarkManager::icon_texture(u32 icon)
+{
+	const auto& textures = config().textures;
+	return icon < textures.size() ? textures[icon].c_str() : NULL;
+}
+
+u32 CMapMarkManager::palette_size() { return u32(config().palette.size()); }
+
+u32 CMapMarkManager::palette_color(u32 index)
+{
+	return index < palette_size() ? config().palette[index] : 0;
 }
 
 CMapMarkManager& MapMarks()
@@ -284,10 +339,10 @@ void CMapMarkManager::load()
 			m.icon = u8(icon);
 			m.text = clamp_text(get_string(L, "text").c_str());
 			m.owner = _strtoui64(get_string(L, "owner").c_str(), NULL, 10);
-			m.argb = to_u32(get_number(L, "argb", palette[0]));
+			m.argb = to_u32(get_number(L, "argb", palette_color(0)));
 			lua_pop(L, 1);
 
-			if (!m.id || icon >= icon_count || !m.level.size() || m_marks.count(m.id))
+			if (!m.id || icon >= icon_count() || !m.level.size() || m_marks.count(m.id))
 				continue;
 			m_marks[m.id] = m;
 			next_id = std::max(next_id, m.id + 1);
@@ -430,12 +485,12 @@ object mark_table(const SMapMark& m)
 
 u32 script_add(LPCSTR level, const Fvector& pos, u32 icon, LPCSTR text, u32 argb)
 {
-	return icon < CMapMarkManager::icon_count ? MapMarks().add(level ? level : "", pos, u8(icon), text, argb) : 0;
+	return icon < CMapMarkManager::icon_count() ? MapMarks().add(level ? level : "", pos, u8(icon), text, argb) : 0;
 }
 
 bool script_change(u32 id, u32 icon, LPCSTR text, u32 argb)
 {
-	return icon < CMapMarkManager::icon_count && MapMarks().change(id, u8(icon), text, argb);
+	return icon < CMapMarkManager::icon_count() && MapMarks().change(id, u8(icon), text, argb);
 }
 
 bool script_remove(u32 id) { return MapMarks().remove(id); }
@@ -460,8 +515,22 @@ object script_list()
 object script_palette()
 {
 	object t = newtable(lua());
-	for (u32 i = 0; i < CMapMarkManager::palette_size; ++i)
-		t[i + 1] = CMapMarkManager::palette[i];
+	for (u32 i = 0; i < CMapMarkManager::palette_size(); ++i)
+		t[i + 1] = CMapMarkManager::palette_color(i);
+	return t;
+}
+
+object script_icons()
+{
+	object t = newtable(lua());
+	for (u32 i = 0; i < CMapMarkManager::icon_count(); ++i)
+	{
+		object icon = newtable(lua());
+		icon["spot"] = CMapMarkManager::spot_type(i);
+		LPCSTR texture = CMapMarkManager::icon_texture(i);
+		icon["texture"] = texture ? texture : "";
+		t[i + 1] = icon;
+	}
 	return t;
 }
 }
@@ -478,6 +547,7 @@ void CMapMarkManager::script_register(lua_State* L)
 		def("selected", &script_selected),
 		def("get", &script_get),
 		def("list", &script_list),
-		def("palette", &script_palette)
+		def("palette", &script_palette),
+		def("icons", &script_icons)
 	];
 }
