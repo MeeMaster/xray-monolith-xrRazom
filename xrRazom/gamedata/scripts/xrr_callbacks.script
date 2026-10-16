@@ -311,6 +311,9 @@ function on_game_start()
 
     xrr_patch_companions.apply()
 
+    -- After xrr_patch_companions: it registers its orders there.
+    xrr_patch_useful_idiots.apply()
+
     -- After xrr_patch_weather.
     xrr_patch_immersive_sleep.apply()
 
