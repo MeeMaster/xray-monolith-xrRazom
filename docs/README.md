@@ -29,6 +29,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/architecture/xrr_script_fingerprint.md](designs/architecture/xrr_script_fingerprint.md) | proposed | Add a Lua script fingerprint to the join handshake beside config/spawn hashes |
 | [designs/architecture/xrr_step1_lifecycle_contract.md](designs/architecture/xrr_step1_lifecycle_contract.md) | proposed | Subsystem lifecycle contract: session-scope reset units replacing hand-listed teardown calls |
 | [designs/features/party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
+| [designs/features/xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | in-progress | Shared host-owned companions: per-squad leader for follow-me, order forwarding, peer roster visibility |
 | [designs/features/xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
 | [designs/features/xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | superseded | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
@@ -70,6 +71,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [party_hud_player_distinction_options.md](designs/features/party_hud_player_distinction_options.md) | proposed | Options for making party HUD player slots look distinct from NPC companion slots |
+| [xrr_coop_companions.md](designs/features/xrr_coop_companions.md) | in-progress | Shared host-owned companions: per-squad leader for follow-me, order forwarding, peer roster visibility |
 | [xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
 | [xrr_mounted_gun_sync.md](designs/features/xrr_mounted_gun_sync.md) | implemented † | Replay the host's scripted mounted gun on peers: one unreliable state message, visual-only peer bullets |
 | [xrr_money_transfer.md](designs/features/xrr_money_transfer.md) | implemented † | Send money to another player from the inventory screen via a MONEY_TRANSFER message |
