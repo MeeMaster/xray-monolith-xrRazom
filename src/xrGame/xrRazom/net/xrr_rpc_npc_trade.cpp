@@ -5,6 +5,7 @@
 #include "xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_pstor_serialize.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_container_sync.h"
@@ -597,6 +598,7 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;
     case XrrMsgType::NPC_FLAGS:           handle_npc_flags(rd); return true;
+    case XrrMsgType::NPC_INFO_PORTION:    XrrNpcInfoSync::handle(rd); return true;
     default: return false;
     }
 }

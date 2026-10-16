@@ -19,6 +19,7 @@
 #include "../player/xrr_player_sync.h"
 #include "xrr_npc_lock.h"
 #include "xrr_zone_state_sync.h"
+#include "xrr_npc_info_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
 #include "ai/trader/ai_trader.h"
@@ -250,6 +251,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     {
         XrrZoneStateSync::apply_pending(obj);
         mgr->mirrors().on_mirror_net_spawn(obj->ID());
+        XrrNpcInfoSync::on_mirror_net_spawn(obj->ID());
     }
 
     if (!mgr->is_host()) return;

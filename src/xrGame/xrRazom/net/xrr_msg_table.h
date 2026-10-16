@@ -153,6 +153,7 @@ XRR_MSG( NPC_LOCK,                0, "NPC_LOCK"      )  // exclusive claim on on
 XRR_MSG( NPC_LOCK_RESULT,         0, "NPC_LOCK_R"    )  // grant carries the NPC pstor snapshot
 XRR_MSG( NPC_UNLOCK,              0, "NPC_UNLCK"     )
 XRR_MSG( NPC_FLAGS,               0, "NPC_FLAGS"     )  // talkable + trader bits a mirror cannot derive
+XRR_MSG( NPC_INFO_PORTION,        0, "NPC_INFOP"     )  // host → peers: an NPC's npcx_ give/disable (companion flag + orders); join snapshot too
 XRR_MSG( RELATION_SYNC,           0, "REL_SYNC"      )  // community goodwill + rep/rank after the cascade
 XRR_MSG( PEER_GOODWILL,           0, "PEER_GW"       )  // a goodwill write toward the peer's actor (delta/set, shared/own)
 XRR_MSG( COMMUNITY_RELATIONS,     0, "COMM_RELS"     )  // the c2c matrix, full snapshot or one delta

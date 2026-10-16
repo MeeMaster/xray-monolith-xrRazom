@@ -13,6 +13,7 @@
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "../sync/xrr_teleport_sync.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_possession.h"
@@ -754,6 +755,13 @@ static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
 static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
 { return id <= 0xFFFFu && M()->mirrors().is_mirror_or_corpse(static_cast<u16>(id)); }
 
+// CompanionCount() snapshots the roster that CompanionIdAt(0..count-1) indexes.
+static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)
+{ return XrrNpcInfoSync::companion_count(); }
+
+static u32 lua_mirrors_companion_id_at(XrrMirrorsFacade*, u32 index)
+{ return XrrNpcInfoSync::companion_id_at(index); }
+
 // XrrAlife
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { xrr_world_request_entity_despawn(M(), se_id); }
@@ -1270,7 +1278,9 @@ void xrr_script_register(lua_State* L)
 
         class_<XrrMirrorsFacade>("XrrMirrorsType")
             .def("IsMirror",         &lua_mirrors_is_mirror)
-            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse),
+            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse)
+            .def("CompanionCount",   &lua_mirrors_companion_count)
+            .def("CompanionIdAt",    &lua_mirrors_companion_id_at),
 
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)

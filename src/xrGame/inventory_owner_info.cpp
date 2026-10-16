@@ -119,8 +119,8 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 			OnDisableInfo(info_id);
 	}
 
-	// xrRazom: broadcast the actor's (not an NPC's) info-portion change to the peers
-	// from this synchronous apply only. The GE_INFO_TRANSFER event sent above replays
+	// xrRazom: broadcast the info-portion change to the peers from this synchronous
+	// apply only. The GE_INFO_TRANSFER event sent above replays
 	// the same change through OnEvent a frame later; hooking OnReceiveInfo/OnDisableInfo
 	// would also fire on that replay, outside the remote-apply guard, and when opposite
 	// deltas land within one frame the replay flips the registry back and forth for
@@ -132,6 +132,8 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 		else
 			xrr_on_actor_info_portion_disabled(info_id.c_str());
 	}
+	else if (had_info != add_info)
+		xrr_on_npc_info_portion(pThisObject->ID(), info_id.c_str(), add_info);
 }
 
 bool CInventoryOwner::HasInfo(shared_str info_id) const

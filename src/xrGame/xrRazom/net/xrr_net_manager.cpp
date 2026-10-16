@@ -36,6 +36,7 @@
 #include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
@@ -749,6 +750,7 @@ void XrrNetManager::drain_mirror_queues()
         [this](u64 n, u32 h, u16 c) { register_player_dummy(n, h, c); });
     m_mirrors.drain_pending_mirror_setups();
     m_mirrors.drain_spawned_script_anims();
+    XrrNpcInfoSync::drain_spawned();
     // Before slot activations: a weapon change resolved here queues one.
     m_mirrors.drain_pending_weapon_changes();
     m_mirrors.drain_pending_slot_activations();
@@ -1483,6 +1485,7 @@ void XrrNetManager::reset_session_modules()
     xrr_world_objects_clear();
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();
+    XrrNpcInfoSync::reset();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
     xrr_released_statics_clear();

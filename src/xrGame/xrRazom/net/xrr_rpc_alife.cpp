@@ -13,6 +13,7 @@
 #include "../sync/xrr_entity_release.h"
 #include "../player/xrr_peer_proxy.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../core/xrr_perf_stats.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
@@ -38,6 +39,7 @@ static void xrr_teardown_mirror(u32 host_id)
 
     const u16 id = u16(host_id);
     const bool registered = mgr->mirrors().is_mirror_or_corpse(id);
+    XrrNpcInfoSync::forget(id);
 
     // A mirror is registered before its queued entry drains, so the entry goes
     // whether or not the mirror exists. Avatars too: one draining after this

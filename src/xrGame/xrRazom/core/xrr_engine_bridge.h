@@ -8,6 +8,9 @@ void xrr_on_actor_info_portion(const char* info_id);
 
 void xrr_on_actor_info_portion_disabled(const char* info_id);
 
+// Same seam for a non-actor owner; host-only, npcx_ names only.
+void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add);
+
 // Use these instead of Local()/Remote(): those gate dormant vanilla MP paths.
 bool xrr_is_mirror_npc(u16 id);
 
