@@ -312,6 +312,29 @@ local function patch_combat_ignore_proxy_bypass()
         return orig_is_enemy(obj, enemy, no_memory)
     end
 
+    -- npc_on_fighting_actor fires only for ene_id == AC_ID; raised for an avatar
+    -- too, so companions turn on whoever fights any player.
+    local process = xr_combat_ignore.action_process_enemy
+    if process and process.enemy_callback then
+        local fighting_players = {}
+        local orig_enemy_callback = process.enemy_callback
+        function process:enemy_callback(npc, enemy)
+            local result = orig_enemy_callback(self, npc, enemy)
+            if XrrPeerCount > 0 and enemy and XrrPlayers():IsPlayerDummy(enemy:id()) then
+                local id = npc:id()
+                if result and not fighting_players[id] then
+                    fighting_players[id] = true
+                    SendScriptCallback("npc_on_fighting_actor", npc)
+                elseif not result then
+                    fighting_players[id] = nil
+                end
+            end
+            return result
+        end
+    else
+        log("[xrRazom][combat] INSTALL FAILED: action_process_enemy.enemy_callback missing")
+    end
+
     -- A peer-sourced danger runs under that peer's identity. Others keep the class swap:
     -- is_danger resolves a corpse's killer by id, and IsStalker must admit an avatar there.
     if xr_danger and xr_danger.evaluator_danger then
