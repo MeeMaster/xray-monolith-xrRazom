@@ -1,7 +1,8 @@
 # Co-op companions
 
-**Status:** in-progress. Phases B, C, A and D are implemented on
-`feat/coop-companions` and untested in-game. Phase E (inventory) is not started.
+**Status:** in-progress on `feat/coop-companions`. Phases B, C, A and D are
+committed and were tested in-game on base Anomaly. Phase E (inventory) is written
+and untested.
 
 ## Model
 
@@ -68,7 +69,7 @@ On the host, `on_order`:
 |---|---|---|
 | `set` | every `set_companion_to_*` / `switch_companion_*` / combat-type setter (dialog menu, VA wrappers) | `execute_script_on_squad(npc, setter)`: a mirror has no squad, so the peer's dialog reaches one NPC |
 | `squad` | `set_companion_squad_*_mode` (wheel, one NPC) | the same function |
-| `cycle` | `cycle_companions_*_mode` (keys, wheel "all") | `cycle_…(nil, true)`: relative, because the next state comes from the host's `_current_states` |
+| `cycle` | `cycle_companions_*_mode` (keys, wheel "all"). The peer reads the "all" mode off the first companion's replicated infos (its own `_current_states` never moves), shows the message, and forwards the next state. | `cycle_…(state, true)` |
 | `move` | vanilla `move_to_point` (not installed under Useful Idiots, which disables it) | vanilla's loop, with the lvid from the requester's camera ray |
 | `wp_add` / `wp_clear` | `companion_add_waypoints` / `_remove_waypoints` | `wp_add` runs under `XrrPlayerIdentityCall`: it reads `db.actor:position()` |
 | `idiots` | `NPC.setState` (covers `toggleState`, `cycleActiveState`, `setStates`). A no-op for one NPC is not sent, except follow. | `NPC.setState` |
@@ -108,6 +109,13 @@ forwarded peer or the host player at an order entry point:
 Recruit re-applies the global modes and Idiots restores states on spawn, but
 neither is an order, so neither moves the leader. A dismiss clears the leader.
 
+## Map spots
+
+The host's companion spot, `ui_pda2_companion_location`, comes from the beh
+scheme's `level_spot` and so is set only on the host. It is now one of
+`xrr_pda_role.cpp`'s replicated role spots. The existing `MAP_SPOT_DELTA` path
+covers the rest: add and remove, the join snapshot, and death cleanup.
+
 ## D. Defending every player
 
 `xr_combat_ignore`'s enemy callback raised `npc_on_fighting_actor` only for
@@ -116,25 +124,56 @@ raised for a fight with an avatar too (`xrr_patch_common`), so companions turn o
 whoever fights any player. Avatar goodwill is already forced to ally by
 `xrr_disguise_sync`.
 
-## E. Companion inventory (not started)
+## E. Companion inventory
 
-The companion inventory is Tronex `ui_inventory` "loot" mode, not
-`ui_companion_inv`. A peer's item moves already route through
-`XRR_INTENT_SELL`/`BUY` with no money. What is missing is the host-only
-`assigned_items` table. The planned fix:
+The companion inventory is Tronex `ui_inventory` "loot" mode, which lists only
+items `axr_companions.is_assigned_item` admits. A peer's item moves already route
+through `XRR_INTENT_SELL`/`BUY`, with no money. What was missing is
+`assigned_items`: a file-local table on the host, which a peer's moves never
+wrote.
 
-- the host records assignment on arrival, from `xrr_host_process_sell`/`buy`;
-- the host re-checks the 30 kg cap and refuses a `BUY` of an unassigned item;
-- the peer reads a replicated copy.
+**Host.** The host keeps vanilla's table and mirrors each assignment into an item
+se var, `xrr_companion_item` (the companion's id). Item facts replicate it.
 
-`BUY` from any live NPC is unchecked on the host today; that is a separate gap fix.
+Item se data used to go out only for player-, box- and corpse-held items, which
+left an item in a live NPC's inventory silent. So `xrr_tick_pending_parts_resync`
+now also broadcasts for items whose holder has `npcx_is_companion`.
+
+Three paths write the marker:
+
+- **Peer moves:** `xrr_host_process_sell` / `buy` call `xrr_companion_item_moved`
+  after the transfer. That runs `axr_companions.OnItemAfterMove` and then
+  publishes the marker.
+- **The host player's UI:** our `ActorMenu_on_item_after_move`, which runs after
+  vanilla's.
+- **The host's give-all / take-all:** a `transfer_item` wrapper.
+
+Before a peer takes an item from a companion, `xrr_companion_item_take_allowed`
+refuses one that is not assigned (strapped weapons excepted, as in vanilla).
+
+**Peer.** `is_assigned_item`, `is_assigned_companion` and `is_overweight` read the
+marker. Useful Idiots' `showAll` wrap stays underneath. `transfer_item` just moves
+the item, and the engine routes the move to the host. A before-move callback
+applies the 30 kg cap, because vanilla's callback is gated on an se var a peer
+never has.
+
+**Open:**
+- Useful Idiots' `LOOT_SHARED_ITEMS` lives on the host only.
+- A peer's sell that goes over the cap is checked on the peer only.
+- `BUY` from a live non-companion NPC is still unchecked on the host; that is a
+  separate gap fix.
 
 ## Known gaps
 
+- With `npcx_is_companion` on a mirror, a peer evaluates every companion-dialog
+  precondition past `is_actor_companion`. One that indexes `get_object_squad(npc)`
+  unguarded crashes on a squad-less mirror. `tasks_guide.is_(not_)guider_companion`
+  are patched on the peer; a mod's new one would need the same.
+
 - Solo play installs none of this. The host half installs only when
   `XrrWillHost()` is true.
-- A peer gets no message for a forwarded order, and its Useful Idiots
-  `GLOBAL_STATE` display does not follow the host's global orders.
+- A peer's Useful Idiots `GLOBAL_STATE` display does not follow the host's
+  global orders.
 - A shared companion's death costs every player: each peer's mirror death
   callback (`xr_motivator.script:335-339`) counts `killed_companions` for that
   player, as the host's does. This is intended.
