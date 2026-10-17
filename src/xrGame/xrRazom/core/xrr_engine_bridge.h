@@ -11,6 +11,9 @@ void xrr_on_actor_info_portion_disabled(const char* info_id);
 // Same seam for a non-actor owner; host-only, npcx_ names only.
 void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add);
 
+// Peer: a mirror's npcx_ infos are the host's, so a local write is dropped.
+bool xrr_npc_info_write_blocked(u16 id, const char* info_id);
+
 // Use these instead of Local()/Remote(): those gate dormant vanilla MP paths.
 bool xrr_is_mirror_npc(u16 id);
 

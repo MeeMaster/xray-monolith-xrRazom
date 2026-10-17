@@ -251,7 +251,7 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     {
         XrrZoneStateSync::apply_pending(obj);
         mgr->mirrors().on_mirror_net_spawn(obj->ID());
-        XrrNpcInfoSync::on_mirror_net_spawn(obj->ID());
+        XrrNpcInfoSync::on_mirror_net_spawn(obj);
     }
 
     if (!mgr->is_host()) return;

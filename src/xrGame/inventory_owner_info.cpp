@@ -101,6 +101,10 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 	const CObject* pThisObject = smart_cast<const CObject*>(this);
 	VERIFY(pThisObject);
 
+	// xrRazom
+	if (xrr_npc_info_write_blocked(pThisObject->ID(), info_id.c_str()))
+		return;
+
 	//отправляем от нашему PDA пакет информации с номером
 	NET_Packet P;
 	CGameObject::u_EventGen(P, GE_INFO_TRANSFER, pThisObject->ID());
@@ -119,12 +123,8 @@ void CInventoryOwner::TransferInfo(shared_str info_id, bool add_info) const
 			OnDisableInfo(info_id);
 	}
 
-	// xrRazom: broadcast the info-portion change to the peers from this synchronous
-	// apply only. The GE_INFO_TRANSFER event sent above replays
-	// the same change through OnEvent a frame later; hooking OnReceiveInfo/OnDisableInfo
-	// would also fire on that replay, outside the remote-apply guard, and when opposite
-	// deltas land within one frame the replay flips the registry back and forth for
-	// real — every change would be echoed to its sender and circulate forever.
+	// xrRazom: broadcast from this synchronous apply only, not from OnReceiveInfo:
+	// the GE_INFO_TRANSFER replay a frame later runs outside the remote-apply guard.
 	if (had_info != add_info && smart_cast<const CActor*>(this))
 	{
 		if (add_info)

@@ -2,6 +2,7 @@
 #include <steam/steamnetworkingtypes.h>
 
 struct XrrReader;
+class  CGameObject;
 
 // Host → peer replication of NPC info portions under the npcx_ prefix: the
 // companion flag and every companion order. Mirrors run no logic, so without it
@@ -14,10 +15,8 @@ namespace XrrNpcInfoSync
     // Peer-side; one wire shape for the snapshot and the deltas.
     void handle(XrrReader& rd);
 
-    // The motivator's net_spawn strips npcx_is_companion from a mirror, so a
-    // spawned mirror is re-applied a frame later from drain_spawned().
-    void on_mirror_net_spawn(u16 id);
-    void drain_spawned();
+    // Applies a set that arrived while the mirror was offline.
+    void on_mirror_net_spawn(CGameObject* obj);
 
     // Online companion mirrors, for the peer's roster readers.
     u32 companion_count();
