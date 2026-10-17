@@ -37,9 +37,12 @@ state, for vanilla and Useful Idiots alike.
   (`XrrNpcInfoSync::send_snapshot`). It opens with a clear-all sentinel entry
   (id 0xFFFF), because a host save-load changes the registry with no deltas.
 - **Peer store:** the peer keeps the host's set per NPC (`sync/xrr_npc_info_sync`).
-  It applies an entry at once if the mirror is online, and re-applies the set a
-  frame after the mirror spawns. The re-apply exists because
-  `xr_motivator.script:155` strips `npcx_is_companion` at net_spawn.
+  It applies an entry at once if the mirror is online, and applies a set that
+  arrived while the mirror was offline when the mirror spawns.
+- **Host authority:** on a peer, `TransferInfo` drops every local write to a
+  mirror's `npcx_` infos (`xrr_npc_info_write_blocked`); only the host's apply
+  gets through. That includes the `xr_motivator.script:155` strip of
+  `npcx_is_companion` at net_spawn.
 - **Release:** `ENTITY_RELEASED` forgets the id's set.
 
 **Roster.** Readers walk `companion_squads`, which is empty on a peer because a
@@ -173,6 +176,14 @@ never has.
   `XrrWillHost()` is true.
 - A peer's Useful Idiots `GLOBAL_STATE` display does not follow the host's
   global orders.
+- The snapshot's clear-all resets the peer's store but does not strip flags
+  already applied to a mirror that stays online across it. A `LOAD_LEVEL`
+  rebuilds the mirrors, so only a same-level edge case is left.
+- A refused take from a companion gives the peer no feedback and no corrective.
+- With no companion mirror online, the peer's cycle key forwards its stale local
+  state. Harmless: there is no companion to apply it to.
+- Leaders are keyed by the lowercase PeerDb nick. A rename re-keys them
+  (`OnNameChanged` → `rename_leader`).
 - A shared companion's death costs every player: each peer's mirror death
   callback (`xr_motivator.script:335-339`) counts `killed_companions` for that
   player, as the host's does. This is intended.
