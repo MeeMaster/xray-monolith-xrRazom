@@ -28,6 +28,7 @@ namespace
         "ui_pda2_quest_npc_location",
         "ui_pda2_special_location",
         "ui_pda2_scout_location",
+        "ui_pda2_companion_location",
     };
 
     constexpr u32 PENDING_ROLE_TTL_MS    = 30000;
@@ -70,6 +71,7 @@ namespace
         if (std::strcmp(spot_type, "ui_pda2_quest_npc_location") == 0) return "st_ui_pda_legend_vip";
         if (std::strcmp(spot_type, "ui_pda2_special_location")   == 0) return "st_ui_pda_legend_special";
         if (std::strcmp(spot_type, "ui_pda2_scout_location")     == 0) return "st_ui_pda_legend_scout";
+        if (std::strcmp(spot_type, "ui_pda2_companion_location") == 0) return "st_ui_pda_companion";
         return "";
     }
 

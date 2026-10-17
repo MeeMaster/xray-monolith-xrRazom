@@ -1,0 +1,189 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Useful Idiots: its companion orders write db.storage and npcx_ infos on the
+  NPC, which on a peer is a mirror the host never hears from. A peer forwards
+  each order through xrr_patch_companions; the host replays it.
+]]
+
+local function lib() return package.loaded["illish.lib.npc"] end
+
+local function vec_args(pos)
+    return string.format("%.2f|%.2f|%.2f", pos.x, pos.y, pos.z)
+end
+
+local function vec_of(f)
+    local x, y, z = tonumber(f[2]), tonumber(f[3]), tonumber(f[4])
+    return x and y and z and vector():set(x, y, z)
+end
+
+local function register_host_ops()
+    local C = xrr_patch_companions
+
+    C.register_op("idiots", function(npc, f)
+        local NPC = lib()
+        if NPC and NPC.isStateful(f[2], f[3]) then
+            NPC.setState(npc, f[2], f[3], f[4] == "1")
+        end
+    end, false)
+
+    C.register_op("idiots_move", function(npc, f)
+        local pos = vec_of(f)
+        if pos then lib().moveToPoint(npc, pos) end
+    end, true)
+
+    C.register_op("idiots_look", function(npc, f)
+        local pos = vec_of(f)
+        if pos then lib().lookAtPoint(npc, pos) end
+    end, true)
+
+    -- Steps away from the requester, not from the host.
+    C.register_op("idiots_away", function(npc, _, avatar)
+        XrrPlayerIdentityCall(avatar, lib().moveOutOfTheWay, npc)
+    end, true)
+
+    C.register_op("idiots_reload", function(npc, f)
+        local w, e = tonumber(f[2]), tonumber(f[3])
+        if w and e then lib().setReloadModes(npc, w, e) end
+    end, true)
+
+    C.register_op("idiots_reset", function(npc)
+        local NPC = lib()
+        NPC.setStates(npc, NPC.GLOBAL_STATE)
+    end, true)
+
+    -- The wheel's "unstick" button, which teleports the NPC in place.
+    C.register_op("idiots_unstick", function(npc)
+        local NPC, BEH = lib(), package.loaded["illish.lib.beh"]
+        local data = a_idiots_mdata.initStorage()
+        data.companionStates[npc:id()] = NPC.getAllStates(npc)
+        if BEH then BEH.saveStorage(npc:id(), data.beh) end
+        alife():teleport_object(npc:id(), npc:game_vertex_id(), npc:level_vertex_id(), npc:position())
+    end, true)
+end
+
+local in_order = false
+
+-- Marks a host player's keybind or wheel click: spawn restores and MCM
+-- re-applies call setState too, and must not move the leader.
+local function as_order(fn)
+    return function(...)
+        in_order = true
+        local ok, r = pcall(fn, ...)
+        in_order = false
+        if not ok then error(r, 0) end
+        return r
+    end
+end
+
+local function install_host(NPC)
+    local orig_set = NPC.setState
+    NPC.setState = function(npc, group, action, enabled)
+        local r = orig_set(npc, group, action, enabled)
+        if group == "movement" and action == "follow" and enabled
+           and (in_order or xrr_patch_companions.applying_order()) then
+            -- A stale id must not fall through to nil, which means every companion.
+            local target = npc
+            if type(npc) == "number" then target = NPC.getCompanion(npc) end
+            if target or npc == nil then xrr_patch_companions.assign_follow_leader(target) end
+        end
+        return r
+    end
+
+    if idiots_keybinds and idiots_keybinds.onKeybindEvent then
+        idiots_keybinds.onKeybindEvent = as_order(idiots_keybinds.onKeybindEvent)
+    end
+    local wheel = idiots_ui and idiots_ui.UIWheelCompanion
+    if wheel and wheel.OnClickButton then
+        wheel.OnClickButton = as_order(wheel.OnClickButton)
+    end
+end
+
+-- Nothing runs locally: the mirror's db.storage has no beh state, and the
+-- states come back as replicated npcx_ infos.
+local function install_peer(NPC)
+    local C = xrr_patch_companions
+
+    -- Rebuilt only when the cached roster is.
+    local source, companions = nil, {}
+    NPC.getCompanions = function()
+        local current = C.peer_roster()
+        if current ~= source then
+            source, companions = current, {}
+            for _, obj in ipairs(current) do
+                if NPC.isCompanion(obj) then companions[#companions + 1] = obj end
+            end
+        end
+        return companions
+    end
+
+    -- GLOBAL_STATE is the "all companions" display; keep it in step locally.
+    -- A no-op is not sent, except follow: it also takes the lead.
+    NPC.setState = function(npc, group, action, enabled)
+        if not NPC.isStateful(group, action) then return end
+        if npc ~= nil and not (group == "movement" and action == "follow")
+           and enabled == NPC.getState(npc, group, action) then
+            return
+        end
+        if npc == nil then
+            local g = NPC.ACTIONS_KEYED[group]
+            if not g.cycle then
+                NPC.GLOBAL_STATE[group][action] = enabled
+            elseif enabled then
+                for other in pairs(g.actions) do NPC.GLOBAL_STATE[group][other] = (other == action) end
+            end
+        end
+        C.forward("idiots|" .. group .. "|" .. action .. "|" .. (enabled and "1" or "0"), npc)
+    end
+
+    -- The peer's GLOBAL_STATE never sees the host's global orders, so a
+    -- resync to it goes as one order the host resolves.
+    local orig_set_states = NPC.setStates
+    NPC.setStates = function(npc, states)
+        if states == NPC.GLOBAL_STATE then
+            C.forward("idiots_reset", npc)
+            return
+        end
+        return orig_set_states(npc, states)
+    end
+
+    NPC.moveToPoint     = function(npc, pos) C.forward("idiots_move|" .. vec_args(pos), npc) end
+    NPC.lookAtPoint     = function(npc, pos) C.forward("idiots_look|" .. vec_args(pos), npc) end
+    NPC.moveOutOfTheWay = function(npc) C.forward("idiots_away", npc) end
+    NPC.setReloadModes  = function(npc, w, e)
+        C.forward("idiots_reload|" .. tostring(w or 0) .. "|" .. tostring(e or 0), npc)
+    end
+
+    -- A peer's teleport_object would move only its own mirror.
+    local wheel = idiots_ui and idiots_ui.UIWheelCompanion
+    if wheel and wheel.OnClickButton then
+        local orig_click = wheel.OnClickButton
+        wheel.OnClickButton = function(self, group, action)
+            if action == "unstick" then
+                if self.ID then C.forward("idiots_unstick", self.ID) end
+                return
+            end
+            return orig_click(self, group, action)
+        end
+    end
+end
+
+-- z_idiots_patches installs Useful Idiots after our on_game_start.
+local function install()
+    local NPC = lib()
+    if not NPC or NPC._xrr_patched then return end
+    NPC._xrr_patched = true
+
+    if XrrIsHost() then install_host(NPC) else install_peer(NPC) end
+    printf("[xrRazom][companion] Useful Idiots %s patch installed", XrrIsHost() and "host" or "peer")
+end
+
+-- Solo installs nothing: XrrIsHost() is true there too.
+function apply()
+    if XrrIsHost() then
+        if not XrrWillHost() then return end
+        register_host_ops()
+    end
+    RegisterScriptCallback("actor_on_first_update", install)
+end

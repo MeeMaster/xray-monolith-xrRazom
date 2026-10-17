@@ -1,0 +1,161 @@
+#include "stdafx.h"
+#include "xrr_npc_info_sync.h"
+#include "xrr_join_chunk.h"
+#include "../net/xrr_net_manager.h"
+#include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
+#include "ai_space.h"
+#include "alife_simulator.h"
+#include "alife_registry_container.h"
+#include "InventoryOwner.h"
+#include "GameObject.h"
+#include "Level.h"
+#include "../../xrEngine/xr_object_list.h"
+#include <cstring>
+
+namespace
+{
+    constexpr char kPrefix[]    = "npcx_";
+    constexpr char kCompanion[] = "npcx_is_companion";
+    // Snapshot sentinel: the host's set replaces the peer's, which a host
+    // save-load changes wholesale with no deltas.
+    constexpr u16  kClearAll    = u16(-1);
+
+    // Peer: the host's npcx_ set per NPC. Kept across the mirror's offline spells,
+    // erased by the host's release of the id.
+    xr_map<u16, xr_set<shared_str>> s_peer_infos;
+    xr_vector<u16>                   s_roster;
+    bool                             s_applying = false;
+
+    bool is_npcx(pcstr name) { return name && 0 == std::strncmp(name, kPrefix, sizeof(kPrefix) - 1); }
+
+    CInventoryOwner* online_mirror(u16 id)
+    {
+        auto* mgr = XrrNetManager::get();
+        if (!mgr || !g_pGameLevel || !mgr->mirrors().is_mirror(id)) return nullptr;
+        return smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
+    }
+
+    void apply(CInventoryOwner* io, const shared_str& name, bool add)
+    {
+        if (io->HasInfo(name) == add) return;
+        s_applying = true;
+        io->TransferInfo(name, add);
+        s_applying = false;
+    }
+
+    void write_entry(XrrWriter& w, u16 id, pcstr name, bool add)
+    {
+        w.w_u16(id);
+        w.w_u8(add ? 1 : 0);
+        w.w_str(name);
+    }
+}
+
+void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add)
+{
+    if (!is_npcx(info_id)) return;
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->has_active_peers()) return;
+
+    XrrWriter w;
+    w.w_u16(1);
+    write_entry(w, id, info_id, add);
+    mgr->send_rpc_all_incl_joining(XrrMsgType::NPC_INFO_PORTION, w.buf);
+}
+
+bool xrr_npc_info_write_blocked(u16 id, const char* info_id)
+{
+    if (s_applying || !is_npcx(info_id)) return false;
+    auto* mgr = XrrNetManager::get();
+    return mgr && !mgr->is_host() && mgr->is_session_active() && mgr->mirrors().is_mirror(id);
+}
+
+void XrrNpcInfoSync::send_snapshot(HSteamNetConnection conn, u64 netid)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+
+    JoinBulkChunker c(conn, XrrMsgType::NPC_INFO_PORTION);
+    c.next_entry();
+    write_entry(c.w, kClearAll, "", false);
+    for (const auto& [id, infos] : alife->registry().get<CInfoPortionRegistry>().objects())
+        for (const auto& name : infos)
+            if (is_npcx(name.c_str()))
+            {
+                c.next_entry();
+                write_entry(c.w, id, name.c_str(), true);
+            }
+    const u32 total = c.finish() - 1;
+    if (total)
+        Msg("[xrRazom][companion] npcx snapshot: %u infos (%u chunks) -> peer %llu",
+            total, c.chunks(), netid);
+}
+
+void XrrNpcInfoSync::handle(XrrReader& rd)
+{
+    auto* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    const u16 n = rd.r_u16();
+    for (u16 i = 0; i < n && rd.good(); ++i)
+    {
+        const u16 id  = rd.r_u16();
+        const bool add = rd.r_u8() != 0;
+        char buf[256];
+        xrr_copy_strview(buf, rd.r_str());
+        if (!rd.good()) break;
+
+        if (id == kClearAll)
+        {
+            s_peer_infos.clear();
+            continue;
+        }
+
+        const shared_str name(buf);
+        if (add)
+            s_peer_infos[id].insert(name);
+        else if (auto it = s_peer_infos.find(id); it != s_peer_infos.end())
+            it->second.erase(name);
+
+        if (CInventoryOwner* io = online_mirror(id))
+            apply(io, name, add);
+    }
+}
+
+void XrrNpcInfoSync::on_mirror_net_spawn(CGameObject* obj)
+{
+    const auto infos = s_peer_infos.find(obj->ID());
+    if (infos == s_peer_infos.end()) return;
+    auto* mgr = XrrNetManager::get();
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+    if (!io || !mgr || !mgr->mirrors().is_mirror(obj->ID())) return;
+    for (const auto& name : infos->second)
+        apply(io, name, true);
+}
+
+u32 XrrNpcInfoSync::companion_count()
+{
+    static const shared_str companion(kCompanion);
+    s_roster.clear();
+    for (const auto& [id, infos] : s_peer_infos)
+        if (infos.count(companion) && online_mirror(id))
+            s_roster.push_back(id);
+    return u32(s_roster.size());
+}
+
+u16 XrrNpcInfoSync::companion_id_at(u32 index)
+{
+    return index < s_roster.size() ? s_roster[index] : u16(-1);
+}
+
+void XrrNpcInfoSync::forget(u16 id)
+{
+    s_peer_infos.erase(id);
+}
+
+void XrrNpcInfoSync::reset()
+{
+    s_peer_infos.clear();
+    s_roster.clear();
+}

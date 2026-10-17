@@ -36,6 +36,7 @@
 #include "../sync/xrr_vehicle_sync.h"
 #include "../sync/xrr_level_music_sync.h"
 #include "../sync/xrr_npc_lock.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_trade_sync.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_telekinesis_sync.h"
@@ -1483,6 +1484,7 @@ void XrrNetManager::reset_session_modules()
     xrr_world_objects_clear();
     xrr_artifact_sync_clear();
     xrr_npc_lock_clear();
+    XrrNpcInfoSync::reset();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
     xrr_released_statics_clear();

@@ -13,6 +13,7 @@
 #include "Actor.h"
 #include "InventoryOwner.h"
 #include "../sync/xrr_teleport_sync.h"
+#include "../sync/xrr_npc_info_sync.h"
 #include "../sync/xrr_container_sync.h"
 #include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_possession.h"
@@ -253,6 +254,24 @@ static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
 {
     const u32 id = M()->dummies().host_id(xrr_str_to_u64(netid_str));
     return id ? static_cast<int>(id) : -1;
+}
+
+// Host: the connected player's nick (the PeerDb key, any case); "" when unknown.
+// Unlike GetPeerNicknameAt it needs no live avatar.
+static const char* lua_players_peer_nick_by_netid(XrrPlayersFacade*, pcstr netid_str)
+{
+    static xr_string nick;
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    nick = pm ? pm->peer_nickname(xrr_str_to_u64(netid_str)) : xr_string();
+    return nick.c_str();
+}
+
+static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
+{
+    static xr_string nick;
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    nick = pm ? pm->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn)) : xr_string();
+    return nick.c_str();
 }
 
 void  xrr_hit_scale_declare(pcstr key, float factor);
@@ -754,6 +773,13 @@ static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
 static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
 { return id <= 0xFFFFu && M()->mirrors().is_mirror_or_corpse(static_cast<u16>(id)); }
 
+// CompanionCount() snapshots the roster that CompanionIdAt(0..count-1) indexes.
+static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)
+{ return XrrNpcInfoSync::companion_count(); }
+
+static u32 lua_mirrors_companion_id_at(XrrMirrorsFacade*, u32 index)
+{ return XrrNpcInfoSync::companion_id_at(index); }
+
 // XrrAlife
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { xrr_world_request_entity_despawn(M(), se_id); }
@@ -1205,6 +1231,8 @@ void xrr_script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
+            .def("PeerNickByNetid",              &lua_players_peer_nick_by_netid)
+            .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)
             .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
@@ -1270,7 +1298,9 @@ void xrr_script_register(lua_State* L)
 
         class_<XrrMirrorsFacade>("XrrMirrorsType")
             .def("IsMirror",         &lua_mirrors_is_mirror)
-            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse),
+            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse)
+            .def("CompanionCount",   &lua_mirrors_companion_count)
+            .def("CompanionIdAt",    &lua_mirrors_companion_id_at),
 
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)

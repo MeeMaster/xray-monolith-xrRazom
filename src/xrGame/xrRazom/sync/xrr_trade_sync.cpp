@@ -266,6 +266,23 @@ void xrr_npc_snapshot_arrived(u32 host_id,
         local_id, total, money, open_ui ? 1 : 0);
 }
 
+// Companion item bookkeeping (axr_companions' assigned items) is Lua's. An
+// absent hook allows the move.
+static bool companion_item_hook(pcstr fn, u16 npc_id, u16 item_id, bool to_npc)
+{
+    lua_State* L = ai().script_engine().lua();
+    if (!L) return true;
+    lua_getglobal(L, fn);
+    if (!lua_isfunction(L, -1)) { lua_pop(L, 1); return true; }
+    lua_pushnumber(L, npc_id);
+    lua_pushnumber(L, item_id);
+    lua_pushboolean(L, to_npc);
+    if (!xrr_lua_pcall(L, 3, 1, fn)) return true;
+    const bool r = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+    return r;
+}
+
 // Host: process peer buy
 
 void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
@@ -290,9 +307,18 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
                                        "trade-buy", /*report_contention=*/true, &cause);
     if (id != u16(-1))
     {
+        if (!companion_item_hook("xrr_companion_item_take_allowed", npc_id, id, false))
+        {
+            Msg("[xrRazom][companion] trade-buy: %s(%u) is not assigned to companion %u — refused",
+                snap.section.c_str(), id, npc_id);
+            return;
+        }
         // The buyer predicted nothing, so a failure refuses rather than destroys.
         if (can_move && xrr_transfer_item(id, buyer_avatar_id, nullptr, nullptr))
+        {
+            companion_item_hook("xrr_companion_item_moved", npc_id, id, false);
             return;
+        }
         Msg("![xrRazom][possess] trade-buy: %s(%u) -> avatar %u REFUSED (%s) — "
             "nothing moved anywhere", snap.section.c_str(), id, buyer_avatar_id,
             can_move ? "transfer failed" : "avatar not materialised");
@@ -343,7 +369,10 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
         {
             if (xrr_transfer_item(snap.item_id, npc_id, nullptr, &snap,
                                   u32(-1), u16(-1), static_cast<u32>(seller)))
+            {
+                companion_item_hook("xrr_companion_item_moved", npc_id, snap.item_id, true);
                 return;
+            }
             Msg("![xrRazom][possess] trade-sell: %s(%u) avatar %u -> npc %u FAILED — "
                 "nothing moved anywhere", snap.section.c_str(), snap.item_id,
                 seller_avatar_id, npc_id);

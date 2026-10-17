@@ -25,6 +25,7 @@
 #include "xrr_peer_pstor.h"
 #include "xrr_pda_sync.h"
 #include "xrr_join_chunk.h"
+#include "xrr_npc_info_sync.h"
 #include "ai_space.h"
 #include "script_engine.h"
 #include "alife_simulator.h"
@@ -793,6 +794,7 @@ void encyclopedia(HSteamNetConnection conn, u64 netid, lua_State* L)
 void xrr_send_actor_snapshot(HSteamNetConnection conn, u64 netid, lua_State* L)
 {
     XrrJoinSync::info_portions(conn, netid);
+    XrrNpcInfoSync::send_snapshot(conn, netid);
     XrrJoinSync::actor_pstor  (conn, netid, L);
     xrr_peer_pstor_send_restore(conn, netid);
 

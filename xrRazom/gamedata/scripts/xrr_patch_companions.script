@@ -2,32 +2,562 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  axr_companions is host-authoritative: a peer forwards recruit/dismiss to the
-  host, and every companion joins the host's squad.
+  Companions are host-owned and shared by every player. A peer forwards
+  recruit, dismiss and every order to the host; the host keeps one leader per
+  companion — the player its last follow order came from — and runs the
+  companion's scheme tick with that player as the actor.
 ]]
 
-local NOP = function() end
+local NOOP          = function() end
+local VERB          = "xrr_comp"
+local ALL           = 65535
+local LEADERS_KEY   = "xrr_companion_leaders"
+-- Item se var: the companion an item is assigned to. Item facts replicate it.
+local ASSIGNED_KEY  = "xrr_companion_item"
+local MAX_CARRY_KG  = 30
+local REFRESH_MS    = 1000
+local SQUAD_KINDS   = { "move", "combat", "stealth", "loot", "distance" }
+-- axr_companions' cycle_companions_*_mode tables, in its state order.
+local CYCLE_STATES  = {
+    move     = { "set_companion_to_wait_state", "set_companion_to_follow_state" },
+    combat   = { "set_companion_to_attack_state", "set_companion_to_ignore_combat_state" },
+    stealth  = { "set_companion_to_stealth_substate", "set_companion_to_default_substate" },
+    loot     = { "set_companion_to_loot_items_and_corpses", "set_companion_to_loot_nothing" },
+    distance = { "set_companion_to_stay_close", "set_companion_to_stay_far" },
+}
+local SPECIAL_DIALOGS = {
+    { "dialogs_lostzone", "set_stalker_living_legend_as_companion" },
+    { "dialogs_lostzone", "dismiss_speaker_companion" },
+    { "dialogs_lostzone", "set_degtyarev_taskforce_squad_as_companion" },
+    { "dialogs_agr_u",    "set_speaker_as_companion" },
+}
+
+-- Host: companion id → its leader's lowercase nick. Absent = the host player.
+local leaders = {}
+-- Host: set while a peer's forwarded order is applied; issuer is its nick.
+local applying, issuer = false, nil
+-- Host: add_to_actor_squad re-applies the global modes; that is not an order.
+local recruiting = false
+local avatar_by_nick, next_refresh = {}, 0
+
+---------------------------------------------------------------------------
+-- Players
+---------------------------------------------------------------------------
+
+-- Leaders are keyed by the PeerDb key, which survives a reconnect; "" (an
+-- unknown sender) leaves the host in charge.
+local function as_key(nick)
+    return nick and nick ~= "" and string.lower(nick) or nil
+end
+
+local function nick_of_netid(netid)
+    return netid and as_key(XrrPlayers():PeerNickByNetid(netid))
+end
+
+local function nick_of_conn(conn)
+    return conn and as_key(XrrPlayers():PeerNickByConn(conn))
+end
+
+-- From OnNameChanged: the PeerDb record moved to the new key, so do the leaders.
+function rename_leader(old_name, new_name)
+    local from, to = as_key(old_name), as_key(new_name)
+    if not (from and to) then return end
+    for id, nick in pairs(leaders) do
+        if nick == from then leaders[id] = to end
+    end
+    next_refresh = 0
+end
+
+-- Rebuilt at most once a second: it runs inside a per-tick scheme update. The
+-- section check catches an avatar id re-minted inside that second.
+local function leader_object(nick)
+    local now = time_global()
+    if now >= next_refresh then
+        next_refresh = now + REFRESH_MS
+        avatar_by_nick = {}
+        local p = XrrPlayers()
+        for i = 1, p:GetPeerCount() do
+            local nk  = p:GetPeerNicknameAt(i)
+            local aid = p:PeerAvatarId(p:GetPeerNetidAt(i))
+            local obj = nk and nk ~= "" and aid ~= -1 and level.object_by_id(aid)
+            if obj then avatar_by_nick[string.lower(nk)] = { id = aid, section = obj:section() } end
+        end
+    end
+    local entry = avatar_by_nick[nick]
+    local obj   = entry and level.object_by_id(entry.id)
+    return obj and obj:alive() and obj:section() == entry.section and obj or nil
+end
+
+---------------------------------------------------------------------------
+-- Leaders (host)
+---------------------------------------------------------------------------
+
+local function squad_member_ids(npc)
+    local ids, squad = {}, get_object_squad(npc)
+    if squad then
+        for k in squad:squad_members() do ids[#ids + 1] = k.id end
+    else
+        ids[1] = npc:id()
+    end
+    return ids
+end
+
+-- nil npc = every companion, as the wheel's "all" orders.
+local function assign_leader(npc, nick)
+    local ids = {}
+    if npc then
+        ids = squad_member_ids(npc)
+    else
+        for _, squad in pairs(axr_companions.companion_squads) do
+            if squad and squad.commander_id then
+                for k in squad:squad_members() do ids[#ids + 1] = k.id end
+            end
+        end
+    end
+    for _, id in ipairs(ids) do leaders[id] = nick end
+    printf("[xrRazom][companion] leader %s for %s companion(s)", nick or "host", #ids)
+end
+
+-- For mod patches: a follow order, issued by the host player or by the peer
+-- whose order is being applied.
+function assign_follow_leader(npc)
+    assign_leader(npc, issuer)
+end
+
+function applying_order()
+    return applying
+end
+
+-- Inside the tick "actor" is the leader: the beh target, the cover and look
+-- queries, and Useful Idiots' formation code all read db.actor or that story id.
+local function install_leader_swap()
+    local cls = axr_beh and axr_beh.action_beh
+    if not (cls and type(cls.execute) == "function") then
+        printe("![xrRazom][companion] axr_beh.action_beh.execute missing — follow-me not installed")
+        return
+    end
+    local orig_execute = cls.execute
+    cls.execute = function(self)
+        local nick   = leaders[self.object:id()]
+        local avatar = nick and leader_object(nick)
+        if not avatar then return orig_execute(self) end
+
+        local story = story_objects.object_id_by_story_id
+        local prev_actor, prev_story = db.actor, story["actor"]
+        db.actor, story["actor"] = avatar, avatar:id()
+        local ok, err = pcall(orig_execute, self)
+        db.actor, story["actor"] = prev_actor, prev_story
+        if not ok then error(err, 0) end
+    end
+end
+
+-- Host-local follow orders reset the leader to the host; a forwarded one sets
+-- it to the issuer.
+local function install_follow_tracking()
+    local orig_squad_move = axr_companions.set_companion_squad_move_mode
+    axr_companions.set_companion_squad_move_mode = function(mode, npc, squad)
+        orig_squad_move(mode, npc, squad)
+        if mode == 2 and npc then assign_leader(npc, issuer) end
+    end
+
+    local orig_cycle_move = axr_companions.cycle_companions_move_mode
+    axr_companions.cycle_companions_move_mode = function(force_mode, no_msg)
+        orig_cycle_move(force_mode, no_msg)
+        if not recruiting and axr_companions.get_companion_move_mode() == 2 then
+            assign_leader(nil, issuer)
+        end
+    end
+
+    local orig_add = axr_companions.add_to_actor_squad
+    axr_companions.add_to_actor_squad = function(npc)
+        recruiting = true
+        local ok, err = pcall(orig_add, npc)
+        recruiting = false
+        if not ok then error(err, 0) end
+    end
+
+    local orig_dlg_follow = dialogs_axr_companion.set_companion_to_follow_state
+    dialogs_axr_companion.set_companion_to_follow_state = function(a, b)
+        orig_dlg_follow(a, b)
+        assign_leader(dialogs.who_is_npc(a, b), issuer)
+    end
+
+    local orig_remove = axr_companions.remove_from_actor_squad
+    axr_companions.remove_from_actor_squad = function(npc)
+        if npc then leaders[npc:id()] = nil end
+        return orig_remove(npc)
+    end
+end
+
+local function save_leaders(m_data)
+    -- Not the "companion" se var: special and task squads never set it.
+    local kept, sim = {}, alife()
+    for id, nick in pairs(leaders) do
+        if sim:has_info(id, "npcx_is_companion") then kept[id] = nick end
+    end
+    leaders = kept
+    m_data[LEADERS_KEY] = next(kept) and kept or nil
+end
+
+local function load_leaders(m_data)
+    leaders = m_data[LEADERS_KEY] or {}
+    m_data[LEADERS_KEY] = nil
+end
+
+---------------------------------------------------------------------------
+-- Orders (host applies, peer forwards)
+---------------------------------------------------------------------------
+
+local function is_setter(name)
+    return type(axr_companions[name]) == "function"
+        and (name:find("^set_companion_to_") or name:find("^switch_companion_")
+             or name:find("^set_companion_combat_type_") or name == "set_companion_hide_in_cover")
+end
+
+local function is_squad_kind(kind)
+    for _, k in ipairs(SQUAD_KINDS) do
+        if k == kind then return true end
+    end
+    return false
+end
+
+-- Vanilla move_to_point's loop, from the requester's camera ray.
+local function move_all_to(lvid)
+    for _, squad in pairs(axr_companions.companion_squads) do
+        if squad and squad.commander_id then
+            for k in squad:squad_members() do
+                local st     = db.storage[k.id]
+                local member = st and st.object
+                if member and member:alive() then
+                    axr_companions.set_companion_to_follow_state(member)
+                    save_var(member, "fight_from_point", lvid)
+                end
+                if k.id == squad:commander_id() and not axr_task_manager.hostages_by_id[k.id]
+                   and st and st.beh then
+                    st.beh.rally_lvid = lvid
+                end
+            end
+        end
+    end
+end
+
+-- op name → { fn(npc, fields, avatar), needs_npc }
+local ops = {}
+
+-- For mod patches: an order kind of their own on the same verb.
+function register_op(name, fn, needs_npc)
+    ops[name] = { fn = fn, needs_npc = needs_npc }
+end
+
+register_op("set", function(npc, f)
+    local name = f[2]
+    if not is_setter(name) then
+        printe("![xrRazom][companion] order: '%s' is not a companion setter — refused", tostring(name))
+        return
+    end
+    utils_obj.execute_script_on_squad(npc, axr_companions[name])
+    if name == "set_companion_to_follow_state" then assign_leader(npc, issuer) end
+end, true)
+
+register_op("squad", function(npc, f)
+    local mode = tonumber(f[3])
+    if is_squad_kind(f[2]) and mode then
+        axr_companions["set_companion_squad_" .. f[2] .. "_mode"](mode, npc)
+    end
+end, true)
+
+-- The peer sends the state it showed; without one the host cycles its own.
+register_op("cycle", function(_, f)
+    if is_squad_kind(f[2]) then
+        axr_companions["cycle_companions_" .. f[2] .. "_mode"](tonumber(f[3]), true)
+    end
+end, false)
+
+register_op("move", function(_, f)
+    local lvid = tonumber(f[2])
+    if lvid and lvid >= 0 then move_all_to(lvid) end
+end, false)
+
+register_op("wp_add", function(npc, _, avatar)
+    XrrPlayerIdentityCall(avatar, axr_companions.companion_add_waypoints, npc)
+end, true)
+
+register_op("wp_clear", function(npc)
+    axr_companions.companion_remove_waypoints(npc)
+end, true)
+
+local function on_order(obj_id, state, args, sender)
+    local f  = str_explode(args, "|")
+    local op = ops[f[1]]
+    if not op then
+        printe("![xrRazom][companion] order '%s' unknown — dropped", tostring(args))
+        return
+    end
+
+    local npc
+    if obj_id ~= ALL then
+        npc = level.object_by_id(obj_id)
+        if not (npc and npc:alive() and npc:has_info("npcx_is_companion")) then
+            printf("[xrRazom][companion] order '%s': %s is not a live companion — dropped", args, obj_id)
+            return
+        end
+    elseif op.needs_npc then
+        return
+    end
+
+    local avatar = xrr_use_intent.requester_avatar(sender)
+    if not avatar then
+        printf("[xrRazom][companion] order '%s': requester %s has no live avatar", args, tostring(sender))
+        return
+    end
+
+    -- The host player would read the requester's feedback as their own.
+    local orig_msg = actor_menu.set_msg
+    actor_menu.set_msg = NOOP
+    applying, issuer = true, nick_of_netid(sender)
+    local ok, err = pcall(op.fn, npc, f, avatar)
+    applying, issuer = false, nil
+    actor_menu.set_msg = orig_msg
+
+    if ok then
+        printf("[xrRazom][companion] order '%s' on %s from %s", args, obj_id, tostring(sender))
+    else
+        printe("![xrRazom][companion] order '%s' failed: %s", args, tostring(err))
+    end
+end
+
+local function id_of(npc)
+    return type(npc) == "number" and npc or npc:id()
+end
+
+-- For mod patches: forward one order; a nil npc means every companion.
+function forward(op, npc)
+    xrr_use_intent.request{ verb = VERB, obj_id = npc and id_of(npc) or ALL, args = op }
+end
+
+-- Online companion mirrors, by id. Peer-only: a mirror has no squad, so the
+-- companion_squads walks see nothing there. Shared and read-only: Useful
+-- Idiots reads it every frame, so it is rebuilt at most every ROSTER_MS.
+local ROSTER_MS = 500
+local roster, roster_until = {}, 0
+
+function peer_roster()
+    local now = time_global()
+    if now < roster_until then return roster end
+    roster_until = now + ROSTER_MS
+
+    local m, t = XrrMirrors(), {}
+    for i = 0, m:CompanionCount() - 1 do
+        local obj = level.object_by_id(m:CompanionIdAt(i))
+        if obj and obj:alive() then t[#t + 1] = obj end
+    end
+    roster = t
+    return roster
+end
+
+---------------------------------------------------------------------------
+-- Inventory: the host keeps axr_companions' assigned items; the peer reads
+-- them off each item's ASSIGNED_KEY se var.
+---------------------------------------------------------------------------
+
+local function set_assigned(item_id, npc_id)
+    if se_load_var(item_id, nil, ASSIGNED_KEY) ~= npc_id then
+        se_save_var(item_id, nil, ASSIGNED_KEY, npc_id)
+    end
+end
+
+local function publish_assignment(npc_id, item_id)
+    set_assigned(item_id, axr_companions.is_assigned_item(npc_id, item_id) and npc_id or nil)
+end
+
+local function is_companion_id(npc_id)
+    local npc = level.object_by_id(npc_id)
+    return npc and npc:has_info("npcx_is_companion")
+end
+
+local function install_host_inventory()
+    -- C++ asks before a peer takes from a live NPC, and reports a move after.
+    _G.xrr_companion_item_take_allowed = function(npc_id, item_id)
+        if not is_companion_id(npc_id) or axr_companions.is_assigned_item(npc_id, item_id) then
+            return true
+        end
+        local item = level.object_by_id(item_id)
+        return item and IsWeapon(item) and se_load_var(item_id, nil, "strapped_item") and true or false
+    end
+
+    _G.xrr_companion_item_moved = function(npc_id, item_id, to_npc)
+        local item = level.object_by_id(item_id)
+        if not (item and is_companion_id(npc_id)) then return true end
+        local bag = to_npc and EDDListType.iActorBag or EDDListType.iDeadBodyBag
+        axr_companions.OnItemAfterMove(npc_id, item, "loot", bag)
+        publish_assignment(npc_id, item_id)
+        return true
+    end
+
+    -- The host player's own moves: after axr_companions' callback, registered first.
+    RegisterScriptCallback("ActorMenu_on_item_after_move", function(npc_id, obj, mode)
+        if mode == "loot" and npc_id and obj and is_companion_id(npc_id) then
+            publish_assignment(npc_id, obj:id())
+        end
+    end)
+
+    local orig_transfer = axr_companions.transfer_item
+    axr_companions.transfer_item = function(item_id, npc_from, npc_to, no_snd)
+        orig_transfer(item_id, npc_from, npc_to, no_snd)
+        local npc = npc_from and npc_from:id() == AC_ID and npc_to or npc_from
+        if npc then publish_assignment(npc:id(), item_id) end
+    end
+end
+
+local function assigned_to(npc_id, item_id)
+    return se_load_var(item_id, nil, ASSIGNED_KEY) == npc_id
+end
+
+local function assigned_items_of(npc)
+    local ids, npc_id = {}, npc:id()
+    npc:iterate_inventory(function(_, item)
+        if assigned_to(npc_id, item:id()) then ids[#ids + 1] = item end
+    end, npc)
+    return ids
+end
+
+-- After Useful Idiots' is_assigned_item wrap, which this one keeps underneath.
+local function install_peer_inventory()
+    local prev_assigned = axr_companions.is_assigned_item
+    axr_companions.is_assigned_item = function(npc_id, item_id)
+        if npc_id and item_id and assigned_to(npc_id, item_id) then return true end
+        return prev_assigned(npc_id, item_id)
+    end
+
+    axr_companions.is_assigned_companion = function(a, b)
+        local npc = a:id() > 0 and a or b
+        return npc and #assigned_items_of(npc) > 0 or false
+    end
+
+    axr_companions.is_overweight = function(npc, npc_id, comp_weight)
+        npc = npc or level.object_by_id(npc_id)
+        if not npc then return end
+        local weight = 0
+        for _, item in ipairs(assigned_items_of(npc)) do weight = weight + item:weight() end
+        if comp_weight then return comp_weight > (MAX_CARRY_KG - weight) end
+        return weight > MAX_CARRY_KG, weight, MAX_CARRY_KG
+    end
+
+    -- The host records the assignment once the move lands; the engine routes
+    -- the move itself to the host.
+    axr_companions.transfer_item = function(item_id, npc_from, npc_to, no_snd)
+        local item = level.object_by_id(item_id)
+        if not (item and npc_from and npc_to) then return end
+        npc_from:transfer_item(item, npc_to)
+        if not no_snd then itms_manager.play_item_sound(item) end
+    end
+
+    -- axr_companions' own check is gated on an se var a peer never has.
+    RegisterScriptCallback("ActorMenu_on_item_before_move", function(flags, npc_id, obj, mode, bag_from)
+        if mode == "loot" and bag_from == EDDListType.iActorBag and npc_id
+           and is_companion_id(npc_id) and axr_companions.is_overweight(nil, npc_id) then
+            flags.ret_value = false
+        end
+    end)
+end
+
+-- After every mod's on_game_start: VA Refined redefines the setters, Useful
+-- Idiots replaces move_to_point.
+local function install_peer_orders()
+    if axr_companions._xrr_orders_forwarded then return end
+    axr_companions._xrr_orders_forwarded = true
+
+    for name in pairs(axr_companions) do
+        if is_setter(name) then
+            axr_companions[name] = function(npc) forward("set|" .. name, npc) end
+        end
+    end
+
+    for _, kind in ipairs(SQUAD_KINDS) do
+        axr_companions["set_companion_squad_" .. kind .. "_mode"] = function(mode, npc)
+            forward("squad|" .. kind .. "|" .. mode, npc)
+        end
+
+        -- The "all companions" mode: the peer's _current_states never moves, so
+        -- it is read off the first companion's replicated infos instead.
+        local get_name = "get_companion_" .. kind .. "_mode"
+        local orig_get = axr_companions[get_name]
+        local get_mode = function(npc)
+            if npc then return orig_get(npc) end
+            local first = peer_roster()[1]
+            return orig_get(first)
+        end
+        axr_companions[get_name] = get_mode
+
+        local states = CYCLE_STATES[kind]
+        axr_companions["cycle_companions_" .. kind .. "_mode"] = function(force_mode, no_msg)
+            local state = force_mode or (get_mode() % #states) + 1
+            if not no_msg then
+                actor_menu.set_msg(1, game.translate_string("st_" .. states[state]), 8)
+            end
+            forward("cycle|" .. kind .. "|" .. state, nil)
+        end
+    end
+
+    -- Useful Idiots disables vanilla move-to-point and patches its own.
+    if not package.loaded["illish.lib.npc"] then
+        local orig_move = axr_companions.move_to_point
+        axr_companions.move_to_point = function(p)
+            orig_move(p)
+            if p == 1 or p == 2 then return end
+            local r    = level.get_target_dist and level.get_target_dist()
+            local lvid = r and level.vertex_in_direction(level.vertex_id(device().cam_pos), device().cam_dir, r)
+            if lvid then forward("move|" .. lvid, nil) end
+        end
+    end
+
+    axr_companions.companion_add_waypoints    = function(npc) forward("wp_add", npc) end
+    axr_companions.companion_remove_waypoints = function(npc) forward("wp_clear", npc) end
+
+    axr_companions.list_actor_squad_by_id = function()
+        local ids = {}
+        for _, obj in ipairs(peer_roster()) do ids[#ids + 1] = obj:id() end
+        return ids
+    end
+    axr_companions.get_companion_count = function() return #peer_roster() end
+    axr_companions.get_nearby_companion = function()
+        local obj = level.get_target_obj()
+        if obj and obj:has_info("npcx_is_companion") and distance_between(db.actor, obj) <= 8 then
+            return obj
+        end
+        return #peer_roster() > 0
+    end
+
+    install_peer_inventory()
+    printf("[xrRazom][companion] peer order forwarding installed")
+end
+
+---------------------------------------------------------------------------
 
 function apply()
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
-    if not dialogs_axr_companion then
-        printe("[xrr_patch_companions] dialogs_axr_companion missing — companions not patched")
+    if not (dialogs_axr_companion and axr_companions) then
+        printe("[xrr_patch_companions] axr_companions missing — companions not patched")
         return
     end
 
-    -- Captured before the peer branch below reassigns these fields.
-    local _orig_become = dialogs_axr_companion.become_actor_companion
-    local _orig_remove = dialogs_axr_companion.remove_companions_from_squad
-
+    -- The handlers run on the host only, which never forwards these fields:
+    -- looked up at call time so wrappers installed after ours (Useful Idiots'
+    -- squad split) run too.
     _G.xrr_story_quest_handlers["__companion_add"] = function(npc_host_id)
         local npc = npc_host_id and level.object_by_id(npc_host_id)
         if not npc then
             printf("[xrRazom][companion] __companion_add HOST: npc %s not online", tostring(npc_host_id))
             return
         end
-        printf("[xrRazom][companion] __companion_add HOST -> become_actor_companion npc=%s", tostring(npc_host_id))
-        _orig_become(db.actor, npc)
+        -- Read before the call: Useful Idiots splits the squad as it recruits.
+        local members = squad_member_ids(npc)
+        local nick    = nick_of_conn(_G.xrr_quest_accept_conn)
+        printf("[xrRazom][companion] __companion_add HOST -> become_actor_companion npc=%s leader=%s",
+            tostring(npc_host_id), nick or "host")
+        dialogs_axr_companion.become_actor_companion(db.actor, npc)
+        for _, id in ipairs(members) do leaders[id] = nick end
     end
     _G.xrr_story_quest_handlers["__companion_remove"] = function(npc_host_id)
         local npc = npc_host_id and level.object_by_id(npc_host_id)
@@ -36,12 +566,36 @@ function apply()
             return
         end
         printf("[xrRazom][companion] __companion_remove HOST -> remove_companions_from_squad npc=%s", tostring(npc_host_id))
-        _orig_remove(db.actor, npc)
+        dialogs_axr_companion.remove_companions_from_squad(db.actor, npc)
     end
 
-    if XrrIsHost() then return end
+    local specials = {}
+    for _, d in ipairs(SPECIAL_DIALOGS) do
+        local module, name = _G[d[1]], d[2]
+        if module and type(module[name]) == "function" then
+            local pseudo_id = "__companion_dlg:" .. d[1] .. "." .. name
+            _G.xrr_story_quest_handlers[pseudo_id] = function(npc_host_id)
+                local npc = npc_host_id and level.object_by_id(npc_host_id)
+                if npc then module[name](db.actor, npc) end
+            end
+            specials[#specials + 1] = { module = module, name = name, pseudo_id = pseudo_id }
+        end
+    end
 
-    local function forward(pseudo_id)
+    -- XrrIsHost() is true solo too; only a hosted game installs the host half.
+    if XrrIsHost() then
+        if XrrWillHost() then
+            xrr_use_intent.register(VERB, on_order)
+            install_leader_swap()
+            install_follow_tracking()
+            install_host_inventory()
+            RegisterScriptCallback("save_state", save_leaders)
+            RegisterScriptCallback("load_state", load_leaders)
+        end
+        return
+    end
+
+    local function forward_quest(pseudo_id)
         local host_id = xrr_pending_npc_lock_host_id()
         if not (host_id and host_id > 0 and host_id < 65535) then
             printf("[xrRazom][companion] %s PEER: no lock host_id, dropping", pseudo_id)
@@ -51,21 +605,22 @@ function apply()
         XrrAlife():SendQuestAccept(pseudo_id, host_id)
     end
 
-    dialogs_axr_companion.become_actor_companion       = function() forward("__companion_add") end
-    dialogs_axr_companion.remove_companions_from_squad = function() forward("__companion_remove") end
+    dialogs_axr_companion.become_actor_companion       = function() forward_quest("__companion_add") end
+    dialogs_axr_companion.remove_companions_from_squad = function() forward_quest("__companion_remove") end
 
-    -- companion_squads is always empty on a peer, so these forward too.
     axr_companions.add_to_actor_squad      = dialogs_axr_companion.become_actor_companion
     axr_companions.remove_from_actor_squad = dialogs_axr_companion.remove_companions_from_squad
-    axr_companions.companion_add_waypoints    = NOP
-    axr_companions.companion_remove_waypoints = NOP
 
-    if dialogs_lostzone then
-        dialogs_lostzone.set_stalker_living_legend_as_companion     = dialogs_axr_companion.become_actor_companion
-        dialogs_lostzone.dismiss_speaker_companion                  = dialogs_axr_companion.remove_companions_from_squad
-        dialogs_lostzone.set_degtyarev_taskforce_squad_as_companion = dialogs_axr_companion.become_actor_companion
+    for _, s in ipairs(specials) do
+        s.module[s.name] = function() forward_quest(s.pseudo_id) end
     end
-    if dialogs_agr_u then
-        dialogs_agr_u.set_speaker_as_companion = dialogs_axr_companion.become_actor_companion
+
+    -- These index get_object_squad(npc), which is nil for a mirror. A guide
+    -- squad is the host's task, so a mirror is never one.
+    if tasks_guide then
+        tasks_guide.is_guider_companion     = function() return false end
+        tasks_guide.is_not_guider_companion = function() return true end
     end
+
+    RegisterScriptCallback("actor_on_first_update", install_peer_orders)
 end
