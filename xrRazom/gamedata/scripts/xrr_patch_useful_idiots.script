@@ -105,12 +105,17 @@ end
 local function install_peer(NPC)
     local C = xrr_patch_companions
 
+    -- Rebuilt only when the cached roster is.
+    local source, companions = nil, {}
     NPC.getCompanions = function()
-        local t = {}
-        for _, obj in ipairs(C.peer_roster()) do
-            if NPC.isCompanion(obj) then t[#t + 1] = obj end
+        local current = C.peer_roster()
+        if current ~= source then
+            source, companions = current, {}
+            for _, obj in ipairs(current) do
+                if NPC.isCompanion(obj) then companions[#companions + 1] = obj end
+            end
         end
-        return t
+        return companions
     end
 
     -- GLOBAL_STATE is the "all companions" display; keep it in step locally.
