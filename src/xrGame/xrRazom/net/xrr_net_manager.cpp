@@ -1056,7 +1056,7 @@ bool XrrNetManager::any_peer_proxy_beyond(float radius) const
 // Routing
 
 const xr_vector<HSteamNetConnection>& XrrNetManager::ready_conns(
-    HSteamNetConnection exclude, bool include_joining)
+    HSteamNetConnection exclude, XrrReach reach)
 {
     static xr_vector<HSteamNetConnection> conns;
     conns.clear();
@@ -1065,10 +1065,39 @@ const xr_vector<HSteamNetConnection>& XrrNetManager::ready_conns(
         // An invalid `exclude` excludes nothing; an invalid peer conn stays listed
         // so the fan-out reports it as a failed send.
         if (exclude != k_HSteamNetConnection_Invalid && p.conn == exclude) continue;
-        if (!include_joining && !m_players.is_ready(p.netid)) continue;
+        if (reach == XrrReach::Ready && !m_players.is_ready(p.netid)) continue;
+        if (reach == XrrReach::World && !m_players.is_world_reachable(p.netid)) continue;
         conns.push_back(p.conn);
     }
     return conns;
+}
+
+bool XrrNetManager::send_rpc_world(XrrMsgType type, const xr_vector<u8>& payload,
+                                   HSteamNetConnection exclude)
+{
+    bool all_ok = true;
+    for (HSteamNetConnection conn : ready_conns(exclude, XrrReach::World))
+        if (!send_rpc_world_to_conn(conn, type, payload))
+            all_ok = false;
+    return all_ok;
+}
+
+bool XrrNetManager::send_rpc_world_to_conn(HSteamNetConnection conn, XrrMsgType type,
+                                           const xr_vector<u8>& payload)
+{
+    if (m_rpc.send_reliable(conn, type, payload)) return true;
+
+    const u64 netid = m_players.netid_by_conn(conn);
+    if (conn == k_HSteamNetConnection_Invalid || !netid || m_players.is_ready(netid)
+        || !m_players.is_world_reachable(netid))
+        return false;
+
+    Msg("![xrRazom][world] msg 0x%02X to world-subscribed peer %llu FAILED — closing the connection",
+        (u32)static_cast<u8>(type), netid);
+    close_peer_conn(conn, "ui_xrr_session_lost_during_load");
+    // The peer stays listed until the disconnect drains; no re-close per later send.
+    m_players.clear_world(netid);
+    return false;
 }
 
 void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
@@ -1078,7 +1107,7 @@ void XrrNetManager::send_rpc_all(XrrMsgType type, const xr_vector<u8>& payload)
 
 bool XrrNetManager::send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload)
 {
-    const auto& conns = ready_conns(k_HSteamNetConnection_Invalid, /*include_joining=*/true);
+    const auto& conns = ready_conns(k_HSteamNetConnection_Invalid, XrrReach::Connected);
     if (conns.empty()) return true;
     return m_rpc.broadcast_reliable(conns, type, payload);
 }
@@ -1133,7 +1162,7 @@ void XrrNetManager::route_any_to_any(XrrMsgType type, const xr_vector<u8>& paylo
         send_rpc_all_except(originator, type, payload);
         return;
     }
-    const auto& conns = ready_conns(originator, /*include_joining=*/true);
+    const auto& conns = ready_conns(originator, XrrReach::Connected);
     if (conns.empty()) return;
     m_rpc.broadcast_reliable(conns, type, payload);
 }
@@ -1152,18 +1181,26 @@ void XrrNetManager::send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& 
 // still needs, unlike the deltas send_rpc_all* hold back until its bulk snapshot.
 void XrrNetManager::relay_player_state_to_all_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
 {
-    for (HSteamNetConnection conn : ready_conns(exclude, /*include_joining=*/true))
+    for (HSteamNetConnection conn : ready_conns(exclude, XrrReach::Connected))
         m_link.send_raw(conn, full_raw_packet, /*reliable*/ false);
 }
 
-void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet)
+void XrrNetManager::relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet,
+                                              XrrReach reach)
 {
-    for (HSteamNetConnection conn : ready_conns(exclude, /*include_joining=*/true))
+    for (HSteamNetConnection conn : ready_conns(exclude, reach))
     {
         const EResult res = m_link.send_raw(conn, full_raw_packet, /*reliable*/ true);
-        if (res != k_EResultOK && !full_raw_packet.empty())
-            Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
-                (u32)full_raw_packet[0], (u32)full_raw_packet.size(), (int)res);
+        if (res == k_EResultOK || full_raw_packet.empty()) continue;
+        Msg("![xrRazom][RPC] RELIABLE RELAY FAILED type=0x%02X (%u bytes) res=%d — peer will desync",
+            (u32)full_raw_packet[0], (u32)full_raw_packet.size(), (int)res);
+        // As send_rpc_world: a joiner's row-built world cannot repair a lost delta.
+        const u64 netid = m_players.netid_by_conn(conn);
+        if (reach == XrrReach::World && netid && !m_players.is_ready(netid))
+        {
+            close_peer_conn(conn, "ui_xrr_session_lost_during_load");
+            m_players.clear_world(netid);
+        }
     }
 }
 
@@ -1503,14 +1540,12 @@ void XrrNetManager::reset_session_modules()
     XrrNpcInfoSync::reset();
     xrr_trade_sync_clear();
     xrr_destroyed_clear();
-    xrr_released_statics_clear();
     xrr::idspace::host_free_all_leases();
     xrr_drop_all_gear_reservations();
     xrr_possession_clear_pending();
     xrr::idspace::peer_clear_lease_pool("session end");
     xrr::idspace::peer_drop_stashed_lease();
     xrr::idspace::peer_reset_world_ids_latch(); // or the next solo new game never captures its frontier
-    xrr_peer_drop_static_live_set();            // stale, its sweep deletes saveable objects in the next solo world
     xrr::worldseed::peer_drop_stashed_seed();
     xrr_world_seed_clear();
     xrr::worldrows::peer_reset("session end");

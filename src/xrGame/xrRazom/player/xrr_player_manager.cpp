@@ -33,6 +33,7 @@ void XrrPlayerManager::remove_peer(u64 netid)
         m_peers.erase(it);
 
     clear_ready(netid);
+    clear_world(netid);
 }
 
 void XrrPlayerManager::rename_peer(u64 netid, pcstr new_nickname)
@@ -108,9 +109,7 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     Msg("[xrRazom] HOST: sending JOIN_PRE_COMPLETE to peer %llu", netid);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PRE_COMPLETE, xr_vector<u8>{});
 
-    // Phase B. Dead statics first: their ids must be free before the sweeps
-    // below adopt into them (same reliable stream, released synchronously).
-    XrrJoinSync::static_live_set(conn, netid);
+    // Phase B.
     XrrJoinSync::difficulty    (conn, netid, L);
     XrrJoinSync::time_sync    (conn, netid);
     XrrJoinSync::weather_sync (conn, netid);
@@ -159,6 +158,27 @@ void XrrPlayerManager::clear_ready(u64 netid)
         m_live_peers.erase(lit);
 }
 
+void XrrPlayerManager::subscribe_world(u64 netid)
+{
+    if (std::find(m_world_peers.begin(), m_world_peers.end(), netid) == m_world_peers.end())
+        m_world_peers.push_back(netid);
+}
+
+void XrrPlayerManager::clear_world(u64 netid)
+{
+    auto it = std::find(m_world_peers.begin(), m_world_peers.end(), netid);
+    if (it != m_world_peers.end())
+        m_world_peers.erase(it);
+}
+
+bool XrrPlayerManager::is_world_reachable(u64 netid) const
+{
+    if (is_ready(netid)) return true;
+    for (u64 id : m_world_peers)
+        if (id == netid) return true;
+    return false;
+}
+
 void XrrPlayerManager::mark_live(u64 netid)
 {
     if (!is_live(netid)) m_live_peers.push_back(netid);
@@ -175,6 +195,7 @@ void XrrPlayerManager::reset()
 {
     m_peers.clear();
     m_ready_peers.clear();
+    m_world_peers.clear();
     m_live_peers.clear();
 }
 

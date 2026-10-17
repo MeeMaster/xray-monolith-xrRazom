@@ -1,7 +1,8 @@
 # World by connect spawn: staged plan
 
 **Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
-(protocol 131); stages 2–7 not built. An adversarial review checked the plan against the code,
+(protocol 131). Stage 2 built (protocol 132) and tested in-game on the join, DETACH and transition
+paths; uncommitted. Stages 3–7 not built. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -505,6 +506,187 @@ differs from the text above:
 | Peer drops an item, then a peer script releases it | Allowed (ground items keep today's ownership rule) |
 | Rows crc failure (forced) | Boot aborts to the menu with a reason |
 | Solo, host | Byte-identical |
+
+#### Stage 2, checked against the code (2026-10-18)
+
+Five read-only investigations checked this stage against the tree after stage 1 landed. The
+corrections and the work order below supersede the stage-2 text above where they differ.
+
+**Corrections to the text above.**
+- **The build is two passes, never vanilla's load loop.** Pass 1, in stream order:
+  1. `get_object(IReader&)`, which reads our framing exactly (`alife_object_registry.cpp:87-128`).
+  2. Keep a row only if it is parentless or its parent is in the `kept` set. Never use
+     `objects().object(parent)` for this: a row dropped because its id was taken leaves the occupant
+     at that id.
+  3. Probe the id, `PerformIDgen`, `objects().add`. The non-const `objects()` is protected
+     (`alife_simulator_base.h:68`), so the add goes through a const_cast, as
+     `xr/mirror/xrr_mirror_spawn.cpp:214` already does.
+
+  Pass 2: sort `kept` by id and `register_object(obj,false)` each. Iterating `objects()` the way
+  `CALifeStorageManager::load` does would re-register the actor, and its story id would hit
+  `R_ASSERT4`.
+- **An unknown section is dropped without knowing its id:** `get_object` returns null before
+  `Spawn_Read`. The `kept` rule drops its subtree anyway.
+- **`spawn_supplies` guards:** `s_build_active` is set only from the static table today
+  (`xr/sync/xrr_alife_send.cpp:689,748`). It must be armed from "rows ok", or the actor's `[spawn]`
+  rolls.
+- **Clock:** `change_game_time` takes a `u32` (`alife_time_manager_inline.h:37-40`), so the add is
+  chunked. The build reads a non-consuming peek of the pending clock, because the world step still
+  consumes it for tf and its forward-only delta. That delta comes out slightly negative and is
+  kept, not ~0.
+- **se sidecar:**
+  - Neither "Unverified" item holds. `xrr_read_item_se_data` needs only `g_pGameLevel`, which
+    exists during the load; the `xrr_se_data_ready` gate belongs to the seed's callers.
+  - `se_object` is not a peer m_data manifest key.
+  - Apply the se_object keys right after pass 2. Defer the reserved `"m_data"` rider pair to the
+    existing `s_pending_blobs` flush, so mod `apply` hooks (Mags Redux) don't run inside the
+    a-life constructor.
+- **DETACH item m_data:** the host's load has already decoded `m_data`, and every declared mod
+  aliases its table as `m.key or {}`. So at a DETACH cut, `xrr_item_mdata_capture` reads
+  `get_state()[key][id]` while unprimed.
+- **Three "vanilla build" fallbacks become aborts, not two** (malformed head too). An abort must
+  do all of the following:
+  - clear `boot_in_flight`, which `boot_abort` leaves set today;
+  - requeue the newest deferred `LOAD_LEVEL` with its held cut at the front of `m_queue`, with
+    `m_join_flow_pending` set;
+  - move the drop watermark to just before it;
+  - drop the held actor state.
+- **"Rows expected but none" has one real trigger:** a host cross-level `LOAD_LEVEL` goes to every
+  peer, including one still at faction select. That peer boots from the menu with no cut. Fix it
+  on the host, in its own commit: skip character-less peers there. Character select sends them a
+  full `LOAD_LEVEL` later.
+- **World gate:** `m_world_peers` (netid) beside `m_ready_peers`, and `XrrReach {Ready, World,
+  Connected}` in place of `include_joining`.
+  - Subscribe only after the chunks were really sent.
+  - Clear in `remove_peer`, `reset` and the save-load loop. Not at the transition `clear_ready`,
+    which runs after the same-level re-cut.
+- **Gate routing, beyond the plan's list:**
+  - `ITEM_SPAWN` for a reject, and for host-created ground items, also goes World. The rows drop
+    creature and actor subtrees, so those items are new to the joiner.
+  - `CONTAINER_SNAPSHOT` goes World for boxes only; corpse and NPC snapshots stay Ready.
+- **Two receivers damage row-built objects:**
+  - `release_local_object` (`xr/sync/xrr_world_objects.cpp:176`) releases a row-built physics
+    prop on the host's offline edge. Exempt row ids.
+  - `reconcile_cse_items` clears `flCanSave` on the children an offline box keeps
+    (`xr/sync/xrr_container_sync.cpp:425-445`), which drops row-built box contents from the peer's
+    save.
+    - It does this for the reason in 13c83d1a3: a saved peer copy came back squatting the ids the
+      host's next snapshot adopted.
+    - Under rows a kept child sits at the host's own id, so that reason no longer holds. Stop
+      clearing the flag on kept children; items the snapshot itself spawns stay unsaveable.
+    - Stage 2 survives either way, because the Phase-B container snapshot re-sends the contents.
+      Stage 3 deletes that snapshot, and then it would be data loss.
+  - The same file drops the whole set for an online box whose object does not exist yet
+    (`:491-497`). Stage 2 leaves that alone: the `CONTAINER_OPEN` backstop re-seeds the box.
+- **Host-owned row-id set:** a static `xr_set` in the rows module, not in `PeerRows`, since
+  `peer_reset` runs on every `LOAD_LEVEL`.
+  - Fill it in pass 2 with parentless non-items.
+  - Clear it per build and at session end.
+  - Prune it in `xrr_on_alife_entity_release`, before that function's host-only return.
+  - One new line in `host_owns()`. Every consumer already goes through it.
+- **Cross-level drop window:** stage 2 deletes both things that repaired a world delta dropped by
+  the ChangeLevel watermark: the table release/verify and the Phase-B live set. See Decisions.
+- **Transport:**
+  - The Steam runtime pins the send rate at 262,144 B/s (min = max), against the header's "no
+    limit". A cut takes ~7.6 s.
+  - `SendBufferSize` is a cap, not an allocation. Raise it to 16 MiB.
+  - With the rows mandatory, the stage-1 BEGIN+END overflow fallback becomes an abort through
+    `send_failed`.
+  - An outbox cannot work: `WORLD_CREATE` and every `send_rpc_to` would overtake it.
+- **Stage 3 addition:** `s_pending_blobs` must survive the seed-stash deletion; it becomes the
+  deferred `"m_data"` rider path for the build.
+
+**Verify before coding.** If either fails, the matching test row cannot pass:
+- `xrr_menu.INSTANCE` exists on the first menu tick after an await abort. If not, the requeued
+  `LOAD_LEVEL` no-ops in `try_start_game` and the peer waits at the main menu.
+- `XrrIsHosted()` is true inside the host's own save load. If not, `in_session()` is false and the
+  DETACH m_data capture still returns nil.
+- **Story ids:** `duplicate_story_id_crash` is a `user.ltx` console var outside the config
+  fingerprint, so a host running it at 0 can ship duplicates. The build probes the story registry
+  and drops a duplicate row loudly instead of asserting.
+
+**Work order.** Three commits, each testable alone:
+
+1. **`fix(net)`: the send rate and buffer.**
+   - Buffer 16 MiB.
+   - `SendRateMin` 256 KiB and `SendRateMax` 4 MiB on all four socket paths, read back and logged.
+   - The peer's `rx complete … transfer N ms` over the known packed size is the meter. If it does
+     not move from ~7.6 s, the estimator is not lifting the rate; then raise Min (see Decisions).
+   - Nothing else changes.
+2. **`fix(transition)`: skip character-less peers in the host's cross-level `LOAD_LEVEL`.**
+3. **`feat(join)`: stage 2.** Protocol 132. In implementation order:
+   1. Host head and cut:
+      - `WORLD_CREATE` head: lease, `u64` clock, tf; table gone.
+      - The cut clears `client_data` (copy, clear, write, restore) and refreshes every online car.
+      - It captures DETACH item m_data from the loaded save.
+      - Overflow aborts.
+   2. Gate:
+      - storage and `send_rpc_world`;
+      - the routing above;
+      - the watermark exemption for world-gated families.
+   3. Peer:
+      - keep the raw stream;
+      - `build_begin` on rows ok, with the clock;
+      - `xrr_peer_build_rows` (two passes, story guard, se keys, row-id set);
+      - the await abort and requeue.
+   4. Receivers: the row-id exemptions in `host_owns`, `release_local_object` and container
+      reconcile.
+   5. Deletions:
+      - the static table's build half and `create(…, requested_id)`;
+      - `STATIC_LIVE_SET` with `m_world_gated_pending`;
+      - the `STATIC_RELEASED` journal and its join replay, in the same change that routes the
+        broadcast World.
+
+   About +700 / −450 lines. It stays one commit: the live-set sweep releases children of live
+   statics, which under rows are the host's box contents, so the deletions cannot trail the build
+   switch.
+
+**Decisions** (recommendations; open until the user answers):
+- **Send rate:** measure first, as in commit 1. If the estimator doesn't lift it, set
+  `SendRateMin = SendRateMax = 1 MiB/s`, which is ~8 Mbit/s of host upload per joiner.
+- **`PHYS_IMPULSE` stays Ready**, against the text above. It is transient and would replay late
+  over the row pose.
+- **The cross-level watermark exemption** for world-gated families moves from stage 3 into
+  stage 2, so the window has a repair.
+- **Kept box children stay saveable** on a row-built peer, as above.
+
+**Added test rows.**
+
+| Run | Expect |
+|---|---|
+| Host walks away from a physics prop and back, peer present | Peer's prop is the row object at the same id, not a respawn; survives the peer's autosave |
+| Host leaves a box's level, peer saves | Row-built box contents are in the peer's save |
+| Host cross-level while a peer sits at faction select | No `LOAD_LEVEL` to that peer; it joins later through character select |
+| DETACH with Mags Redux items in boxes | Peer's items carry the host's m_data (mags state) |
+| Host drops an item, or kills an NPC that drops one, between `WORLD_CREATE` and `CLIENT_READY` | The item reaches the joiner |
+| Host world delta dropped by a host cross-level transition, then the transition | Present on the peer after the reload |
+| Lamps and projectors on the join level | Lit on the peer. The seed's online hold covered only seed-created lamps |
+| An NPC picks up a ground item between `WORLD_CREATE` and `CLIENT_READY` | No duplicate: the ground row goes once the NPC's inventory arrives. The move itself finds no NPC mirror and expires after 120 frames |
+| Superseding `LOAD_LEVEL` during the await | The peer reaches the next boot from the menu. This also checks that `xrr_menu.INSTANCE` exists right after the abort |
+| DETACH with item m_data | The DETACH cut's se-blob count is in the thousands, not ~300 |
+
+**As built (stage 2).** It follows the work order above, with these additions from its reviews:
+- **The drop watermark is two watermarks**, drop-all and drop-non-world. A single "keep world"
+  flag re-classified older watermarks. The budget backlog is re-filtered whenever a watermark
+  moves, not only when its front drops.
+- **The superseded-boot abort applies only to building boots.** A ChangeLevel reload proceeds as
+  before, and its newer `LOAD_LEVEL` replays from the live world.
+- **A malformed `WORLD_CREATE` head ends the session with a reason.** It is not requeued.
+- **The offline `WORLD_OBJECT_REMOVE` also goes World**, symmetric with its spawn.
+- **The World `LOGIC_SECTION` relay closes a not-ready peer on a failed send**, as
+  `send_rpc_world` does.
+- **Known gap:** a box `CONTAINER_SNAPSHOT` send to a subscribed peer only logs a failure.
+
+**In-game, 2026-10-18** (GAMMA, logs `D:\Playground\xrr-logs\2026-10-18-stage2`):
+- **Tester `save 1` (Escape):** the Sidorovich lock is granted.
+  - The peer build registered 23,645 of 23,645 rows with no drops.
+  - The seed found its fixtures already built (`present=2973`).
+  - The transfer took 841 ms: the GNS send rate rose to 4 MiB/s, the new max.
+- **Every box snapshot matched the rows:** `kept=N spawned=0 released=0 adopt_fail=0` on all 22 boxes, the largest holding 1,724 items. No `WORLD-BUILD DIVERGENT` and no `ADOPT-OVER-RELEASED`.
+- **DETACH to a Jupiter save:** 27,875 of 27,875 rows. The cut carried 384 se blobs, 352 of them item m_data riders that the stage-1 DETACH cut lacked.
+- **Host cross-level transition (Jupiter → Military):** the peer reloaded its own world.
+- **Missing chunk:** a stale `xrr_rows_drop_chunk` in the host's `user.ltx` left the first cut short. The peer aborted with `the host's world cut is incomplete`, and its rejoin built normally. That covers the forced-incomplete-cut row.
+- **Not yet run:** a fresh game, a same-level ChangeLevel, a second peer, the physics-prop and lamp rows, the superseding `LOAD_LEVEL` and the NPC-pickup window.
 
 ### Stage 3: delete what stage 2 proved redundant
 

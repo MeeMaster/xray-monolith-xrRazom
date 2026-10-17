@@ -26,9 +26,10 @@ bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
 bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                  pcstr faction, bool with_seed, PeerPlayerData* pd, float health);
 
-// WORLD_CREATE's head: the static id table, then the lease (u16 n + u16[n]). Read
-// by both the await step and the handler; false, with rd.ok cleared, if malformed.
-bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<u16>& lease);
+// WORLD_CREATE's head: the lease (u16 n + u16[n]), then the host clock (u64 game
+// ms, f32 time factor). Read by both the await step and the handler; false if
+// malformed.
+bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_ms, float& tf);
 
 // game_mode_flags: bit 0 = story_mode, bit 1 = warfare
 // eco_tier: host's Progression-difficulty (economy) tier, 1 = easiest

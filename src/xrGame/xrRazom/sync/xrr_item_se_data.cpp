@@ -63,7 +63,7 @@ static const char  MDATA_KEY[]  = "m_data";
 static const size_t MDATA_KEYLEN = sizeof(MDATA_KEY) - 1;
 
 // Items only: the seed captures fixtures through this same writer.
-static u16 write_item_mdata_pair(XrrWriter& w, lua_State* L, u16 item_id)
+static u16 write_item_mdata_pair(XrrWriter& w, lua_State* L, u16 item_id, bool for_cut)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return 0;
@@ -74,7 +74,8 @@ static u16 write_item_mdata_pair(XrrWriter& w, lua_State* L, u16 item_id)
     lua_getglobal(L, "xrr_item_mdata_capture");
     if (!lua_isfunction(L, -1)) { lua_settop(L, base); return 0; }
     lua_pushnumber(L, static_cast<lua_Number>(item_id));
-    if (!xrr_lua_pcall(L, 1, 1, "xrr_item_mdata_capture") || !lua_istable(L, -1))
+    lua_pushboolean(L, for_cut);
+    if (!xrr_lua_pcall(L, 2, 1, "xrr_item_mdata_capture") || !lua_istable(L, -1))
     {
         lua_settop(L, base);
         return 0;
@@ -87,7 +88,7 @@ static u16 write_item_mdata_pair(XrrWriter& w, lua_State* L, u16 item_id)
     return 1;
 }
 
-static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
+static void xrr_write_item_se_data(XrrWriter& w, u16 item_id, bool for_cut)
 {
     const size_t count_off = w.buf.size();
     w.w_u16(0);
@@ -123,7 +124,7 @@ static void xrr_write_item_se_data(XrrWriter& w, u16 item_id)
         lua_pop(L, 1);                                   // pop se_object[id]
     }
 
-    count += write_item_mdata_pair(w, L, item_id);
+    count += write_item_mdata_pair(w, L, item_id, for_cut);
 
     pstor_patch_u16(w.buf, count_off, count);
 }
@@ -148,7 +149,7 @@ static bool is_mdata_key(const XrrStrView& k)
     return k.len == MDATA_KEYLEN && std::memcmp(k.ptr, MDATA_KEY, MDATA_KEYLEN) == 0;
 }
 
-void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
+void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id, bool apply_mdata)
 {
     const u16 count = rd.r_u16();
     if (count == 0) return;
@@ -171,6 +172,11 @@ void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id)
 
         if (apply && is_mdata_key(key))
         {
+            if (!apply_mdata)
+            {
+                lua_pop(L, 1);
+                continue;
+            }
             lua_getglobal(L, "xrr_item_mdata_apply");    // [set, fn]
             if (lua_isfunction(L, -1))
             {
@@ -348,10 +354,10 @@ void xrr_mint_parts_on_look(u16 item_id)
             u32(item_id), obj->cNameSect().c_str(), itm->GetCondition());
 }
 
-xr_vector<u8> xrr_capture_item_se_blob(u16 item_id)
+xr_vector<u8> xrr_capture_item_se_blob(u16 item_id, bool for_cut)
 {
     XrrWriter w;
-    xrr_write_item_se_data(w, item_id);
+    xrr_write_item_se_data(w, item_id, for_cut);
     // Writer always emits the 2-byte count; >2 bytes means real entries follow.
     if (w.buf.size() > 2)
         return std::move(w.buf);

@@ -12,6 +12,8 @@
 #include "game_graph.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_story_registry.h"
+#include "xrServer.h"
 #include "xrMessages.h"
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
@@ -19,6 +21,7 @@
 #include "xrCore/rt_compressor.h"
 #include <steam/isteamnetworkingsockets.h>
 #include <steam/isteamnetworkingutils.h>
+#include <algorithm>
 #include <chrono>
 
 int g_xrr_rows_codec      = XRR_ROWS_RTC;
@@ -130,12 +133,17 @@ namespace
         return it != levels.end() ? it->second.name().c_str() : "<no level>";
     }
 
-    // CALifeObjectRegistry::save's row, children skipped by its rule.
+    // CALifeObjectRegistry::save's row, children skipped by its rule. client_data
+    // stays out until the peer restores level logic from it; the host's CSE keeps it.
     void write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& b)
     {
         const size_t before = b.raw.buf.size();
+        xrr_refresh_car_se(se);
         NET_Packet pkt;
+        xr_vector<u8> client_data;
+        client_data.swap(se->client_data);
         se->Spawn_Write(pkt, TRUE);
+        client_data.swap(se->client_data);
         b.raw.w_u16(u16(pkt.B.count));
         b.raw.w_raw(pkt.B.data, u16(pkt.B.count));
         pkt.w_begin(M_UPDATE);
@@ -225,7 +233,7 @@ namespace
         u32 se_count = 0;
         for (const u16 id : b.ids)
         {
-            const xr_vector<u8> blob = xrr_capture_item_se_blob(id);
+            const xr_vector<u8> blob = xrr_capture_item_se_blob(id, /*for_cut*/ true);
             if (blob.empty()) continue;
             b.raw.w_u16(id);
             xrr_write_se_blob_field(b.raw, blob);
@@ -304,7 +312,7 @@ void xrr_world_rows_write_begin(XrrWriter& w)
 bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
 {
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return true;
+    if (!alife) return send_failed(conn, netid, "no a-life", 0, 0);
 
     const bool reuse = s_batch_depth && s_cut.valid && s_cut.codec == current_codec();
     if (reuse)
@@ -317,9 +325,8 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     const u32 packed_len = u32(s_cut.packed.size());
     const u32 chunks     = (packed_len + XRR_ROWS_CHUNK_BYTES - 1) / XRR_ROWS_CHUNK_BYTES;
 
-    // A cut that cannot fit would close a join over data this build does not use
-    // yet; its END still goes, so the peer logs the cut as incomplete.
-    bool send_chunks = true;
+    // Checked up front: a send that overflows is dropped, not queued, and the
+    // peer's world is built from these rows.
     {
         SteamNetConnectionRealTimeStatus_t st{};
         if (SteamNetworkingSockets()->GetConnectionRealTimeStatus(conn, &st, 0, nullptr) == k_EResultOK)
@@ -328,15 +335,15 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
             const s64 pending = s64(st.m_cbPendingReliable) + st.m_cbPendingUnreliable;
             if (pending + packed_len + XRR_ROWS_TAIL_BYTES > XRR_NET_SEND_BUFFER_BYTES)
             {
-                send_chunks = false;
                 Msg("![xrRazom][rows] cut -> peer %llu: %u B + %lld B pending would overflow the "
-                    "%d B send buffer — chunks NOT sent", netid, packed_len, pending, XRR_NET_SEND_BUFFER_BYTES);
+                    "%d B send buffer", netid, packed_len, pending, XRR_NET_SEND_BUFFER_BYTES);
+                return send_failed(conn, netid, "buffer", 0, chunks);
             }
         }
     }
 
     const auto t0 = Clock::now();
-    for (u32 i = 0; send_chunks && i < chunks; ++i)
+    for (u32 i = 0; i < chunks; ++i)
     {
         if (int(i) == g_xrr_rows_drop_chunk)
         {
@@ -365,7 +372,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_SEED, end.buf))
         return send_failed(conn, netid, "END", chunks, chunks);
 
-    log_send_rate(conn, netid, send_chunks ? chunks : 0, ms_since(t0));
+    log_send_rate(conn, netid, chunks, ms_since(t0));
     return true;
 }
 
@@ -386,9 +393,30 @@ XrrWorldRowsBatch::~XrrWorldRowsBatch()
         s_cut = Cut{};
 }
 
+namespace
+{
+    // Section-fingerprinted: a recycled id must not inherit host ownership.
+    xr_map<u16, shared_str> s_row_owned;
+}
+
 void xrr_world_rows_clear()
 {
     s_cut = Cut{};
+    s_row_owned.clear();
+}
+
+bool xrr_world_rows_peer_owns(u16 id)
+{
+    const auto it = s_row_owned.find(id);
+    if (it == s_row_owned.end()) return false;
+    const CALifeSimulator* alife = ai().get_alife();
+    const CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+    return se && se->s_name == it->second;
+}
+
+void xrr_world_rows_forget(u16 id)
+{
+    s_row_owned.erase(id);
 }
 
 // Peer: the assembler
@@ -417,6 +445,7 @@ namespace
         u32       begin_ms  = 0;
         u32       received  = 0;
         xr_vector<xr_vector<u8>> chunks;
+        xr_vector<u8> raw;   // the verified stream, held for the build
     };
     PeerRows s_peer;
 
@@ -428,6 +457,7 @@ namespace
         Msg("![xrRazom][rows] rx FAILED: %s (%u chunks held)", why, s_peer.received);
         s_peer.state = RowsState::Failed;
         s_peer.chunks.clear();
+        s_peer.raw.clear();
         s_peer.received = 0;
     }
 
@@ -461,6 +491,7 @@ void xrr::worldrows::peer_begin(XrrReader& rd, u32 recv_ms)
         Msg("![xrRazom][rows] rx: BEGIN drops an unfinished cut (%u chunks)", s_peer.received);
 
     s_peer.chunks.clear();
+    s_peer.raw.clear();
     s_peer.received = 0;
     if (!rd.good() || codec > XRR_ROWS_RTC9)
     {
@@ -562,6 +593,7 @@ void xrr::worldrows::peer_end(XrrReader& rd, u32 recv_ms)
     }
 
     s_peer.state = RowsState::Ok;
+    s_peer.raw.swap(raw);
     Msg("[xrRazom][rows] rx complete: %u rows + %u se blobs, %u chunks, %u -> %u B (%s), "
         "decompress %u ms, transfer %u ms, crc ok",
         rows, se, count, packed_len, raw_len, codec_name(s_peer.codec), d_ms, recv_ms - s_peer.begin_ms);
@@ -581,10 +613,128 @@ void xrr::worldrows::peer_arm_expected()
 
 void xrr::worldrows::peer_note_world_create()
 {
-    if (!s_peer.expected) return;
-    s_peer.expected = false;
-    if (s_peer.state == RowsState::Ok) return;
-    Msg("![xrRazom][rows] WORLD_CREATE without a complete cut (%s, %u/%u chunks) — "
-        "the build goes on from the static table",
+    if (!peer_rows_missing()) return;
+    Msg("![xrRazom][rows] WORLD_CREATE without a complete cut (%s, %u/%u chunks) — the boot aborts",
         state_name(s_peer.state), s_peer.received, u32(s_peer.chunks.size()));
+}
+
+bool xrr::worldrows::peer_rows_ok()
+{
+    return s_peer.state == RowsState::Ok && !s_peer.raw.empty();
+}
+
+bool xrr::worldrows::peer_rows_expected()
+{
+    return s_peer.expected;
+}
+
+bool xrr::worldrows::peer_rows_missing()
+{
+    return s_peer.expected && s_peer.state != RowsState::Ok;
+}
+
+// The middle of CALifeStorageManager::load, without its loop over objects():
+// that would re-register the actor already built, and its story id asserts.
+void xrr_peer_build_rows()
+{
+    if (!xrr_peer_world_build_active() || s_peer.raw.empty()) return;
+    const CALifeSimulator* alife_c = ai().get_alife();
+    if (!alife_c) return;
+    CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
+    CALifeObjectRegistry& objects = const_cast<CALifeObjectRegistry&>(alife_c->objects());
+    xrServer& srv = alife->server();
+
+    xr_vector<u8> raw;
+    raw.swap(s_peer.raw);
+    s_row_owned.clear();
+
+    const auto t0 = Clock::now();
+    IReader r(raw.data(), int(raw.size()));
+    const u32 n = r.r_u32();
+
+    // Pass 1, parent first: a row whose parent was dropped goes with it. The parent
+    // test is this set, never objects(): a taken id holds someone else.
+    xr_set<u16> kept_ids;
+    xr_set<ALife::_STORY_ID> stories;
+    xr_vector<CSE_ALifeDynamicObject*> kept;
+    kept.reserve(n);
+    u32 unknown = 0, orphaned = 0, taken = 0, story_dupes = 0;
+    for (u32 i = 0; i < n; ++i)
+    {
+        CSE_ALifeDynamicObject* obj = CALifeObjectRegistry::get_object(r);
+        if (!obj) { ++unknown; continue; }
+        const u16 id = static_cast<u16>(obj->ID);
+
+        pcstr drop = nullptr;
+        if (obj->ID_Parent != 0xffff && !kept_ids.count(static_cast<u16>(obj->ID_Parent)))
+        {
+            drop = "parent dropped";
+            ++orphaned;
+        }
+        else if (!srv.xrr_id_is_free(id) || objects.object(id, true))
+        {
+            drop = "id taken";
+            ++taken;
+        }
+        else if (obj->m_story_id != ALife::_STORY_ID(-1)
+                 && (stories.count(obj->m_story_id) || alife_c->story_objects().object(obj->m_story_id, true)))
+        {
+            // A host with duplicate_story_id_crash 0 can hold duplicates; here one asserts.
+            drop = "story id taken";
+            ++story_dupes;
+        }
+        if (drop)
+        {
+            if (orphaned + taken + story_dupes <= 32)
+                Msg("![xrRazom][rows] peer build: row id=%u %s dropped — %s",
+                    u32(id), obj->s_name.c_str(), drop);
+            CSE_Abstract* doomed = obj;
+            F_entity_Destroy(doomed);
+            continue;
+        }
+
+        srv.PerformIDgen(id);
+        objects.add(obj);
+        kept_ids.insert(id);
+        if (obj->m_story_id != ALife::_STORY_ID(-1))
+            stories.insert(obj->m_story_id);
+        kept.push_back(obj);
+    }
+
+    // Pass 2: everything is added first, so a parent lookup never misses.
+    std::sort(kept.begin(), kept.end(),
+              [](const CSE_ALifeDynamicObject* a, const CSE_ALifeDynamicObject* b) { return a->ID < b->ID; });
+    for (CSE_ALifeDynamicObject* obj : kept)
+    {
+        alife->register_object(obj, false);
+        if (obj->ID_Parent == 0xffff && !smart_cast<CSE_ALifeItem*>(obj))
+            s_row_owned[static_cast<u16>(obj->ID)] = obj->s_name;
+    }
+
+    // se_object keys now, before new_game's on_register loop reads them. An item's
+    // m_data rider waits for the world: mod apply hooks must not run in the build.
+    u32 se_applied = 0, se_deferred = 0;
+    XrrReader rd(raw.data() + r.tell(), raw.size() - r.tell());
+    const u32 se_count = rd.r_u32();
+    xr_vector<u8> blob;
+    for (u32 i = 0; i < se_count && rd.good(); ++i)
+    {
+        const u16 id = rd.r_u16();
+        if (!xrr_read_se_blob_field(rd, blob) || blob.empty() || !kept_ids.count(id)) continue;
+        XrrReader br(blob.data(), blob.size());
+        xrr_read_item_se_data(br, id, /*apply_mdata*/ false);
+        ++se_applied;
+        if (smart_cast<CSE_ALifeItem*>(objects.object(id, true)))
+        {
+            xrr::worldseed::defer_blob(id, std::move(blob));
+            ++se_deferred;
+        }
+    }
+
+    Msg("%s[xrRazom][rows] peer build: %u of %u rows registered (%u unknown section, %u orphaned, "
+        "%u ids taken, %u story duplicates), %u story ids, %u se blobs (%u item riders deferred), "
+        "%u host-owned, %u ms",
+        (unknown || orphaned || taken || story_dupes) ? "!" : "", u32(kept.size()), n, unknown,
+        orphaned, taken, story_dupes, u32(stories.size()), se_applied, se_deferred,
+        u32(s_row_owned.size()), ms_since(t0));
 }

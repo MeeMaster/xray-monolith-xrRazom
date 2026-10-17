@@ -105,7 +105,7 @@ static u32 write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
 // A saved car spawns from the CSE's saved bone states, which only a save refreshes,
 // so a car moved since then would reach the joiner at its saved pose. This is the
 // vanilla save step (Objects_net_Save + Process_save) for that one object.
-static void refresh_car_se(CSE_ALifeDynamicObject* dyn)
+void xrr_refresh_car_se(CSE_ALifeDynamicObject* dyn)
 {
     if (!g_pGameLevel || !smart_cast<CSE_ALifeCar*>(dyn)) return;
 
@@ -205,7 +205,7 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
         if (xrr_is_static_world_seed_se(se))
         {
             // Join walk only: the delta path runs inside net_Spawn, before the shell exists.
-            refresh_car_se(se);
+            xrr_refresh_car_se(se);
             c.next_entry();
             bytes += write_seed_entry(c.w, se);
             if (se->m_flags.test(CSE_ALifeObject::flCanSave))
@@ -607,6 +607,11 @@ void xrr::worldseed::peer_stash_chunk(XrrReader& rd, u32 recv_ms)
 
     s_stash_bytes.insert(s_stash_bytes.end(), rd.p, rd.end);
     s_stash_count += count;
+}
+
+void xrr::worldseed::defer_blob(u16 id, xr_vector<u8>&& blob)
+{
+    s_pending_blobs.push_back({ id, std::move(blob) });
 }
 
 void xrr::worldseed::peer_drop_stashed_seed()

@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
 #include "xrr_alife_teleport.h"
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
@@ -131,14 +132,14 @@ static void broadcast_world_object_spawn(CSE_Abstract* se)
 
     XrrWriter w;
     write_object_fields(w, se);
-    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
+    mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
 
     // Debris is born moving, so it could escape the 1 Hz proximity scan and
     // leave the peer's mirror frozen at its spawn pose.
     mgr->phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
 }
 
-static void broadcast_world_object_remove(u16 object_id)
+static void broadcast_world_object_remove(u16 object_id, XrrReach reach)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
@@ -152,7 +153,10 @@ static void broadcast_world_object_remove(u16 object_id)
     XrrWriter w;
     w.w_u32(static_cast<u32>(object_id));
     w.w_str(section);
-    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+    if (reach == XrrReach::World)
+        mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
 }
 
 static void release_local_object(u16 local_id)
@@ -173,7 +177,7 @@ static void release_local_object(u16 local_id)
 
     // This message cannot tell offline from destroy; a seed fixture's own a-life
     // runs its lifecycle, and its destroy arrives as STATIC_RELEASED.
-    if (xrr_is_static_world_seed_se(se))
+    if (xrr_is_static_world_seed_se(se) || xrr_world_rows_peer_owns(local_id))
         return;
 
     // The peer has no xrServer destroy hook to drop this entity's phys-sync state.
@@ -303,7 +307,7 @@ void xrr_on_world_object_destroy(u16 object_id)
     CSE_Abstract* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se)) return;
 
-    broadcast_world_object_remove(object_id);
+    broadcast_world_object_remove(object_id, XrrReach::World);
 }
 
 void xrr_on_world_object_offline(u16 object_id)
@@ -325,7 +329,8 @@ void xrr_on_world_object_offline(u16 object_id)
     CSE_Abstract* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se)) return;
 
-    broadcast_world_object_remove(object_id);
+    // World, as its spawn: the receiver spares row and seed copies.
+    broadcast_world_object_remove(object_id, XrrReach::World);
 }
 
 // Per-frame deferred transform fixup (peer-side)

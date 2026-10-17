@@ -95,7 +95,7 @@ void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
     XrrWriter w;
     w.w_u16(object_id);
     w.w_vec3(hit_dir);
-    mgr->send_rpc_all(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
+    mgr->send_rpc_world(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
 }
 
 void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
@@ -119,7 +119,7 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     w.w_u16(initiator_id);
     w.w_vec3(pos);
     w.w_vec3(normal);
-    mgr->send_rpc_all(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
+    mgr->send_rpc_world(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
 }
 
 void xrr_handle_peer_destroyable_hit(XrrReader& rd)

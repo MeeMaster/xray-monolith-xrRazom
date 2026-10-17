@@ -424,9 +424,6 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
 
     auto finish = [local_id](CSE_Abstract* se, const XrrItemSnapshot& s)
     {
-        // Host-authoritative content — never into the peer's save.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
         xrr_defer_child_props(static_cast<u16>(se->ID), s, local_id, /*holder_live=*/false);
     };
 
@@ -441,6 +438,8 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
         auto it = host_by_id.find(child_id);
         if (it != host_by_id.end() && xr_strcmp(se->s_name.c_str(), it->second->section.c_str()) == 0)
         {
+            // Saveability untouched: a kept child sits at the host's own id, which a
+            // saved copy cannot squat.
             it->second->bake_into_cse(se);
             finish(se, *it->second);
             kept_ids.insert(child_id);
@@ -468,6 +467,9 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
             Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
             continue;
         }
+        // Host-authoritative content — never into the peer's save.
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
         finish(se, s);
         ++spawned;
     }
@@ -1194,12 +1196,14 @@ void xrr_broadcast_container_snapshot(u16 id, XrrSnapKind kind, bool npc_full_li
     XrrPlayerManager* pm = mgr->get_player_manager();
     if (!pm || pm->peers().empty()) return;
 
-    // A peer not yet ready still has its ghost statics on the ids these contents
-    // name, so every adopt would refuse. The join bundle re-sends this later.
+    // A box is in a world-subscribed peer's rows; corpses and NPCs are not, so those
+    // wait for the join bundle, which re-sends them.
     u32 sent = 0, skipped = 0;
     for (const auto& p : pm->peers())
     {
-        if (!pm->is_ready(p.netid)) { ++skipped; continue; }
+        const bool reachable = kind == XrrSnapKind::Box ? pm->is_world_reachable(p.netid)
+                                                        : pm->is_ready(p.netid);
+        if (!reachable) { ++skipped; continue; }
         xrr_send_container_snapshot(p.conn, kind, id, /*flags=*/0, npc_full_list);
         ++sent;
     }

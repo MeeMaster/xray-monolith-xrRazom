@@ -195,8 +195,7 @@ CSE_Abstract* CALifeSimulatorBase::create(CSE_ALifeGroupAbstract* tpALifeGroupAb
 	return (k);
 }
 
-void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObject* j, const _SPAWN_ID& tSpawnID,
-                                 u16 xrr_requested_id)
+void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObject* j, const _SPAWN_ID& tSpawnID)
 {
 	CSE_Abstract* tpSE_Abstract = F_entity_Create(*j->s_name);
 	R_ASSERT3(tpSE_Abstract, "Cannot find item with section", *j->s_name);
@@ -217,8 +216,6 @@ void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObj
 	i->m_tSpawnID = tSpawnID;
 	if (!graph().actor() && smart_cast<CSE_ALifeCreatureActor*>(i))
 		i->ID = 0;
-	else if (0xffff != xrr_requested_id)
-		i->ID = xrr_requested_id;   // xrRazom: reserved by xrr_peer_build_begin, not a fresh mint
 	else
 	{
 		i->ID = server().PerformIDgen(0xffff);

@@ -256,7 +256,8 @@ u32 xrr_msg_queue_wait_ms();
 
 // Drop every queued message that preceded the one being dispatched: the queue has no
 // level generation, so LOAD_LEVEL uses this to keep the old world's backlog out of the next.
-void xrr_msg_queue_drop_preceding();
+// keep_world: a ChangeLevel keeps its world, so the world-subscribed families survive.
+void xrr_msg_queue_drop_preceding(bool keep_world);
 
 // Both queue ends currently run on the main thread; the mutex is kept for a poll-thread producer.
 class XrrRpcDispatcher
@@ -280,6 +281,10 @@ public:
     // ahead of the first WORLD_CREATE, LOAD_LEVEL or SESSION_RESET: what follows
     // one of those belongs to the next boot. A DELTA ahead of BEGIN stays ahead of it.
     void take_boot_cut(xr_vector<XrrRawMessage>& out);
+
+    // A boot aborted for a newer LOAD_LEVEL: front goes back ahead of the queue,
+    // what preceded that LOAD_LEVEL is dropped, and the menu's join pump runs.
+    void requeue_superseded_boot(xr_vector<XrrRawMessage>& front);
 
     // seq 0 marks a synthesised dispatch (HELLO), which is never a drop watermark.
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
@@ -307,10 +312,6 @@ private:
     // Guarded by m_mutex. Set when a join-flow candidate lands, so dispatch_pending_join
     // can skip the swap-and-resplice in steady state.
     bool                        m_join_flow_pending{ false };
-
-    // Guarded by m_mutex. A STATIC_LIVE_SET parked until ai().get_alife() exists; it
-    // re-arms only a cheap world check per frame, not the full swap-and-resplice.
-    bool                        m_world_gated_pending{ false };
 
     // Left over from the previous frame's budget-limited dispatch.
     xr_vector<XrrRawMessage>    m_deferred;

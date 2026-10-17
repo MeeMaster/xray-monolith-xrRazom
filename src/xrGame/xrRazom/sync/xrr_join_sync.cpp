@@ -649,12 +649,6 @@ void helis(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
-    xrr_send_join_released_statics(conn, netid);
-}
-
-void static_live_set(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_static_live_set(conn, netid);
 }
 
 void physics_objects(HSteamNetConnection conn, u64 netid)

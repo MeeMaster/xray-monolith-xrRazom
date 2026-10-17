@@ -38,8 +38,14 @@ struct XrrWorldRowsBatch
     ~XrrWorldRowsBatch();
 };
 
-// Host: session end.
+// Session end.
 void xrr_world_rows_clear();
+
+// Peer: a parentless non-item the last build registered from a host row. Such an
+// entity is the host's, like any static; the set lives across cross-level reloads.
+bool xrr_world_rows_peer_owns(u16 id);
+// Peer: an id leaving the registry; ids recycle.
+void xrr_world_rows_forget(u16 id);
 
 namespace xrr
 {
@@ -54,5 +60,12 @@ void peer_reset(pcstr why);
 // A boot that builds a world: its WORLD_CREATE must follow a complete cut.
 void peer_arm_expected();
 void peer_note_world_create();
+
+// A verified cut is held for the build.
+bool peer_rows_ok();
+// This boot builds a world from a cut.
+bool peer_rows_expected();
+// This boot builds a world and its cut is absent or failed.
+bool peer_rows_missing();
 }
 }

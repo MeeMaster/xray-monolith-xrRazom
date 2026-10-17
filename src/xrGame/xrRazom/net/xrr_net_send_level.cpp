@@ -9,7 +9,6 @@
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_world_rows.h"
-#include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../player/xrr_player_manager.h"
@@ -73,6 +72,8 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
                     xrr_world_rows_cut_done();
                     return false;
                 }
+                // From the cut on, world deltas reach it ahead of CLIENT_READY.
+                mgr->get_player_manager()->subscribe_world(peer_netid);
                 break;
             }
 
@@ -88,31 +89,23 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
                                          xrr::idspace::LEASE_INITIAL, lease_ids);
 
-    // Built after both mints, whose ids carry no spawn_id.
-    xr_vector<u16> static_table;
-    xrr_build_static_id_table(static_table);
-
-    // The head, so the peer's await step reads it without parsing the rest:
-    // the build executes the table and draws its mints from the lease.
+    // The head: the peer's build needs the lease and the clock before its first row.
+    // The clock is not on LOAD_LEVEL: a DETACH's comes from the discarded world.
     XrrWriter w;
-    xrr_write_static_id_table(w, static_table);
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        w.w_u64(xrr_game_time_now_ms());
+        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
+    }
 
     w.w_str(faction ? faction : "");
 
     // Not floored: zero is the death mark, so a dead peer does not resurrect by
     // rejoining.
     w.w_f32(health);
-
-    // Not on LOAD_LEVEL: a DETACH is sent from the discarded world, whose clock
-    // can be past the loaded save's, and the clock sync is forward-only.
-    {
-        const CALifeSimulator* alife = ai().get_alife();
-        w.w_u64(xrr_game_time_now_ms());
-        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
-    }
 
     // Sent even when empty: its delivery arms the peer's harvest.
     {
@@ -153,9 +146,9 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         }
 
     Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u "
-        "static_table=%u seed=%d",
+        "cut=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), (u32)static_table.size(), with_seed ? 1 : 0);
+        (u32)lease_ids.size(), with_seed ? 1 : 0);
     if (pd)
         Msg("[xrRazom] WORLD_CREATE equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
@@ -168,11 +161,9 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     return true;
 }
 
-bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<u16>& lease)
+bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_ms, float& tf)
 {
     lease.clear();
-    if (!xrr_read_static_id_table(rd, table))
-        return false;
     const u16 n = rd.r_u16();
     if (!rd.ok || u32(n) * 2 > u32(rd.end - rd.p))
     {
@@ -182,7 +173,9 @@ bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<
     lease.resize(n);
     for (u16 i = 0; i < n; ++i)
         lease[i] = rd.r_u16();
-    return true;
+    host_ms = rd.r_u64();
+    tf      = rd.r_f32();
+    return rd.ok;
 }
 
 void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,

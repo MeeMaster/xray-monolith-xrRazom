@@ -13,9 +13,6 @@ namespace XrrJoinSync
     // when the target has no CSE.
     XrrSectionPlacement task_shadow_of(u32 target_id);
 
-    // Must run before every sweep whose adopts need the ids it frees.
-    void static_live_set(HSteamNetConnection conn, u64 netid);
-
     void info_portions(HSteamNetConnection conn, u64 netid);
     void actor_pstor  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void tasks        (HSteamNetConnection conn, u64 netid, lua_State* L);

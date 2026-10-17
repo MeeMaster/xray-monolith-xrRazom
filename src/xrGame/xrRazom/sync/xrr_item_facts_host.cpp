@@ -185,6 +185,10 @@ static constexpr u32 XRR_CREATION_PARENT_WAIT_FRAMES = 120;
 struct PendingReject : XrrDeferred {};
 static xr_vector<PendingReject> s_pending_rejects;
 
+// Parentless creations whose online edge has not fired yet. That edge is their
+// only announcement, and a joiner's rows may predate them.
+static xr_set<u16> s_parentless_creations;
+
 // Wire writers
 
 void xrr_write_item_spawn(XrrWriter& w, CSE_Abstract* se, u16 parent_wire)
@@ -214,8 +218,19 @@ bool xrr_item_withheld_from_peers(pcstr section, u16 parent)
         || (parent == u16(-1) && !xrr_section_has_cform(section));
 }
 
+static void send_item_fact(XrrNetManager* mgr, XrrMsgType type, const xr_vector<u8>& buf,
+                           u32 exclude_conn, XrrReach reach)
+{
+    const HSteamNetConnection skip = exclude_conn ? static_cast<HSteamNetConnection>(exclude_conn)
+                                                  : k_HSteamNetConnection_Invalid;
+    if (reach == XrrReach::World)
+        mgr->send_rpc_world(type, buf, skip);
+    else
+        mgr->send_rpc_all_except(skip, type, buf);
+}
+
 // parent 0xFFFF = free-standing in the world.
-static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_conn)
+static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_conn, XrrReach reach)
 {
     XrrNetManager* mgr = host_session();
     if (!mgr) return;
@@ -227,16 +242,12 @@ static void broadcast_item_spawn_to(CSE_Abstract* se, u16 parent, u32 exclude_co
     // 0 is a RELATIVE id ("this machine's actor"); readers reject a raw 0.
     xrr_write_item_spawn(w, se, parent == 0 ? XRR_PARENT_HOST_ACTOR : parent);
 
-    if (exclude_conn)
-        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude_conn),
-                                 XrrMsgType::ITEM_SPAWN, w.buf);
-    else
-        mgr->send_rpc_all(XrrMsgType::ITEM_SPAWN, w.buf);
+    send_item_fact(mgr, XrrMsgType::ITEM_SPAWN, w.buf, exclude_conn, reach);
 }
 
-static void broadcast_item_spawn(CSE_Abstract* se)
+static void broadcast_item_spawn(CSE_Abstract* se, XrrReach reach)
 {
-    broadcast_item_spawn_to(se, u16(-1), pop_world_item_exclude(static_cast<u16>(se->ID)));
+    broadcast_item_spawn_to(se, u16(-1), pop_world_item_exclude(static_cast<u16>(se->ID)), reach);
 }
 
 static void send_item_spawn_to_owner(CSE_Abstract* se, u16 avatar_id)
@@ -292,19 +303,15 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
         const HSteamNetConnection skip = exclude ? static_cast<HSteamNetConnection>(exclude)
                                                  : k_HSteamNetConnection_Invalid;
         // A copy: ready_conns hands out a scratch buffer no send may outlive.
-        const xr_vector<HSteamNetConnection> conns = mgr->ready_conns(skip);
+        const xr_vector<HSteamNetConnection> conns = mgr->ready_conns(skip, XrrReach::World);
         for (HSteamNetConnection c : conns)
-            XrrRpcDispatcher::send_reliable(c, XrrMsgType::ITEM_MOVE,
+            mgr->send_rpc_world_to_conn(c, XrrMsgType::ITEM_MOVE,
                 static_cast<u32>(c) == owner_conn ? self_buf : other_buf);
         return;
     }
 
     const xr_vector<u8> buf = build(new_parent == 0 ? XRR_PARENT_HOST_ACTOR : new_parent);
-    if (exclude)
-        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
-                                 XrrMsgType::ITEM_MOVE, buf);
-    else
-        mgr->send_rpc_all(XrrMsgType::ITEM_MOVE, buf);
+    send_item_fact(mgr, XrrMsgType::ITEM_MOVE, buf, exclude, XrrReach::World);
 }
 
 static void broadcast_item_remove(u16 item_id, u8 reason)
@@ -318,11 +325,7 @@ static void broadcast_item_remove(u16 item_id, u8 reason)
     w.w_u16(item_id);
     w.w_u8(reason);
 
-    if (exclude)
-        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude),
-                                 XrrMsgType::ITEM_REMOVE, w.buf);
-    else
-        mgr->send_rpc_all(XrrMsgType::ITEM_REMOVE, w.buf);
+    send_item_fact(mgr, XrrMsgType::ITEM_REMOVE, w.buf, exclude, XrrReach::World);
 }
 
 // ITEM_STATE
@@ -355,11 +358,7 @@ static void send_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& 
     xrr_write_inv_fields(w, field_mask, src);
 
     XrrNetManager* mgr = XrrNetManager::get();   // non-null: item_state_target checked
-    if (exclude_conn)
-        mgr->send_rpc_all_except(static_cast<HSteamNetConnection>(exclude_conn),
-                                 XrrMsgType::ITEM_STATE, w.buf);
-    else
-        mgr->send_rpc_all(XrrMsgType::ITEM_STATE, w.buf);
+    send_item_fact(mgr, XrrMsgType::ITEM_STATE, w.buf, exclude_conn, XrrReach::World);
 }
 
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)
@@ -434,6 +433,10 @@ void xrr_on_world_item_online(u16 item_id)
 {
     if (!host_session()) return;
 
+    // Any other online edge re-announces an item that already exists, and every
+    // host load bursts them: kept off the world gate.
+    const bool created = s_parentless_creations.erase(item_id) != 0;
+
     if (spawn_announced_elsewhere(item_id)) return;
 
     const CALifeSimulator* alife = ai().get_alife();
@@ -442,7 +445,7 @@ void xrr_on_world_item_online(u16 item_id)
     CSE_Abstract* se = alife->objects().object(item_id, true);
     if (!xrr_item_rides_world_channel(se)) return;
 
-    broadcast_item_spawn(se);
+    broadcast_item_spawn(se, created ? XrrReach::World : XrrReach::Ready);
 }
 
 static u32 s_taken_parented_lines = 0;
@@ -527,8 +530,14 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
 
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
 {
-    if (parent_id == u16(-1)) return;     // the online hook owns it
     if (!host_session()) return;
+    if (parent_id == u16(-1))             // the online hook owns it
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        if (alife && xrr_item_rides_world_channel(alife->objects().object(item_id, true)))
+            s_parentless_creations.insert(item_id);
+        return;
+    }
 
     s_pending_creations.push_back({ { item_id, Device.dwFrame,
                                       Device.dwFrame + XRR_CREATION_PARENT_WAIT_FRAMES },
@@ -658,7 +667,7 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     // a later MOVE or REMOVE for the id.
     const u32 popped = pop_world_item_exclude(c.id);
     const u32 owner  = avatar_owner_conn(c.parent_id);
-    broadcast_item_spawn_to(se, c.parent_id, owner ? owner : popped);
+    broadcast_item_spawn_to(se, c.parent_id, owner ? owner : popped, XrrReach::World);
     if (owner && owner != popped)
         send_item_spawn_to_owner(se, c.parent_id);
     return true;
@@ -733,8 +742,9 @@ void xrr_item_facts_host_tick()
     {
         const CALifeSimulator* alife = ai().get_alife();
         CSE_Abstract* se = alife ? alife->objects().object(r.id, true) : nullptr;
+        // World: the rows drop creature subtrees, so an item leaving one is new to a joiner.
         if (se && xrr_item_rides_world_channel(se))
-            broadcast_item_spawn(se);
+            broadcast_item_spawn(se, XrrReach::World);
         return true;   // one attempt
     });
 }
@@ -745,6 +755,7 @@ void xrr_item_facts_host_clear(const char* reason)
     s_consume_window_until = 0;
     s_pending_creations.clear();
     s_pending_rejects.clear();
+    s_parentless_creations.clear();
     s_pending_box_loot.clear();
     s_taken_parented_lines = 0;
     reset_creation_diag(reason);

@@ -3,6 +3,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_mirror_map.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
 #include "../core/xrr_engine_bridge.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -100,6 +101,7 @@ namespace
         // Parentless: the host's only if a channel voiced it here. Host-dropped
         // ground items and helicopters are deliberately not covered.
         return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
+            || xrr_world_rows_peer_owns(u16(se->ID))
             || xrr_is_mirror_or_corpse(u16(se->ID))
             || xrr_is_player_dummy(u16(se->ID));
     }

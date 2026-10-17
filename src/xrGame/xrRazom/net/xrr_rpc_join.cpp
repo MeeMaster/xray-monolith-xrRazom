@@ -418,19 +418,22 @@ static void handle_world_create(XrrReader& rd)
     }
     xrr::worldrows::peer_note_world_create();
 
-    // The table overwrites the await step's copy with the same bytes; the lease is
-    // refused if the await step already took it. A malformed head clears rd.ok:
-    // every field below falls back to its default.
+    // Stamped net of queue residence, since the load pump freezes dwTimeGlobal. A
+    // malformed head clears rd.ok: every field below falls back to its default.
     {
-        xr_vector<u16> table, lease;
-        if (xrr_read_world_create_head(rd, table, lease))
+        xr_vector<u16> lease;
+        u64   host_time_ms = 0;
+        float host_tf      = 1.f;
+        if (xrr_read_world_create_head(rd, lease, host_time_ms, host_tf))
         {
-            xrr_peer_stash_static_table(std::move(table), "WORLD_CREATE");
             if (!lease.empty())
                 xrr::idspace::peer_stash_lease(lease.data(), (u32)lease.size());
+            if (host_time_ms)
+                xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
+                                                    Device.TimerAsync() - xrr_msg_queue_wait_ms());
         }
         else
-            Msg("![xrRazom][idspace] WORLD_CREATE head (static id table + lease): malformed — bundle skipped");
+            Msg("![xrRazom][idspace] WORLD_CREATE head (lease + clock): malformed — bundle skipped");
     }
 
     XrrStrView faction = rd.r_str();
@@ -442,15 +445,6 @@ static void handle_world_create(XrrReader& rd)
     float join_health = rd.r_f32();
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
     xrr_world_entry().set_join_health(join_health);
-
-    // Stamped in real time, net of queue residence: the load pump freezes dwTimeGlobal.
-    {
-        const u64   host_time_ms = rd.r_u64();
-        const float host_tf      = rd.r_f32();
-        if (rd.ok && host_time_ms)
-            xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
-                                                Device.TimerAsync() - xrr_msg_queue_wait_ms());
-    }
 
     // The m_data blob, always present: its delivery arms the harvest. A bad
     // length loses the gear block's position, so the whole bundle is skipped.
@@ -567,9 +561,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
         mgr->reset_level_state();
 
-        // Every boot that expects a bundle starts here, so a table or id-space latch
-        // left by a boot that failed before its world step dies here too.
-        xrr_peer_drop_static_live_set();
+        // Every boot that expects a bundle starts here, so an id-space latch or a
+        // world cut left by a boot that failed before its world step dies here too.
         xrr::idspace::peer_reset_world_ids_latch();
         xrr::worldrows::peer_reset("LOAD_LEVEL");
 
@@ -609,7 +602,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr_world_entry().arm_coop_boot_latch();
             xrr::worldrows::peer_arm_expected();
             // The queued backlog describes the world this message discards.
-            xrr_msg_queue_drop_preceding();
+            xrr_msg_queue_drop_preceding(false);
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
             {
                 // Held gives belong to the discarded timeline; a union snapshot
@@ -648,7 +641,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 xrr_world_entry().set_pending_world_sync(true);
                 // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
                 xrr_world_entry().arm_boot_in_flight();
-                xrr_msg_queue_drop_preceding();
+                // The reload keeps this world: its deltas still apply, after it.
+                xrr_msg_queue_drop_preceding(true);
                 Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
             }
             else

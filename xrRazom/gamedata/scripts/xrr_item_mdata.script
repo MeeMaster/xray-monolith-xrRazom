@@ -131,16 +131,27 @@ function xrr_item_mdata_ensure_tables(m)
 	end
 end
 
--- `nil`, never an empty table, when there is nothing to say: an empty set
--- means everything here is gone.
-function xrr_item_mdata_capture(id)
-	if #manifest == 0 or not (in_session() and primed()) then return nil end
-	local out = {}
-	for _, d in ipairs(manifest) do
-		local tbl = primed_for[d.key]
-		local v = tbl and tbl[id]
-		if v ~= nil then out[d.key] = v end
+-- `nil` when there is nothing to say: an empty set means everything here is gone.
+-- for_cut may run in the host's save load, before the prime: the loaded m_data
+-- is what the prime would read, and a fresh peer world has nothing to delete.
+function xrr_item_mdata_capture(id, for_cut)
+	if #manifest == 0 then return nil end
+	local src
+	if in_session() and primed() then
+		src = primed_for
+	elseif for_cut then
+		src = alife_storage_manager.get_state()
+	else
+		return nil
 	end
+	local out = {}
+	local any = false
+	for _, d in ipairs(manifest) do
+		local tbl = src[d.key]
+		local v = tbl and tbl[id]
+		if v ~= nil then out[d.key] = v; any = true end
+	end
+	if for_cut and not any then return nil end
 	return out
 end
 

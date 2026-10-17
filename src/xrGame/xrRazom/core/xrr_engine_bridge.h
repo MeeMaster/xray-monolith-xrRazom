@@ -658,19 +658,19 @@ bool xrr_should_hold_load();
 enum XrrBootHold : u8 { XRR_BOOT_PROCEED, XRR_BOOT_WAIT, XRR_BOOT_ABORT };
 XrrBootHold xrr_boot_hold();
 
-// Before net_start1: a peer booting for a host world waits here until the queued
-// WORLD_CREATE's static id table is stashed for the build. Reads the queue, never
-// dispatches. PROCEED at once on the host, solo, and with no bundle expected.
-XrrBootHold xrr_await_static_table();
+// Before net_start1: a peer booting for a host world waits here for WORLD_CREATE's
+// head and the world cut the build needs. Dispatches only the cut, into pure C++.
+// PROCEED at once on the host, solo, and with no bundle expected.
+XrrBootHold xrr_await_world_cut();
 
-// spawn_new_objects(), between fill_new_spawns and spawn_new_spawns: rewrite the
-// spawn list to the host's static set, reserve its ids, prepare the id space, arm
-// the build flag. No-op unless a peer build holds a table.
+// spawn_new_objects(), between fill_new_spawns and spawn_new_spawns: keep only the
+// actor's spawn, prepare the id space, move the clock, arm the build flag. No-op
+// unless a peer build holds a complete cut.
 void xrr_peer_build_begin(xr_vector<u16>& spawns);   // ALife::_SPAWN_ID
-// spawn_new_objects(), after spawn_new_spawns.
+// spawn_new_objects(), after spawn_new_spawns: register the host's rows.
+void xrr_peer_build_rows();
+// spawn_new_objects(), after xrr_peer_build_rows.
 void xrr_peer_build_end();
-// spawn_new_spawns only: sid's reserved id, handed out once; 0xffff otherwise.
-u16 xrr_static_build_id(u16 sid);
 // True between begin and end: the [spawn] and trader supply paths create nothing.
 bool xrr_peer_world_build_active();
 

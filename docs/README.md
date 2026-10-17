@@ -102,7 +102,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [xrr_shared_id_space.md](designs/ids/xrr_shared_id_space.md) | implemented | Peer adopts host alife ids: leased id pool, kill the id-matching layer and mirror_map |
-| [xrr_static_id_table.md](designs/ids/xrr_static_id_table.md) | implemented | The host decides which statics the peer builds and at which ids (spawn_id→id table); the peer build rolls nothing, so a skipped all.spawn roll can't shift the world |
+| [xrr_static_id_table.md](designs/ids/xrr_static_id_table.md) | superseded † | The host decided which statics the peer builds and at which ids (spawn_id→id table). On `feat/world-connect-spawn` stage 2 the peer builds from the host's rows instead, and the table is deleted; the `spawn_supplies` guards remain |
 | [xrr_stable_peer_item_ids.md](designs/ids/xrr_stable_peer_item_ids.md) | implemented | Peer-held items keep their ids across rejoin, save load and transition |
 | [xrr_track_b_possession.md](designs/ids/xrr_track_b_possession.md) ⚠ | implemented | Wave 2 staged plan: items become one host-id entity, possession changes are parent transfers |
 | [xrr_wave5_creature_adoption.md](designs/ids/xrr_wave5_creature_adoption.md) ⚠ | implemented | Wave 5: creature and avatar mirrors adopt host ids, sync-uid removed |

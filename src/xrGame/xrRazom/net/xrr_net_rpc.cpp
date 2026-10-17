@@ -243,9 +243,11 @@ static bool is_join_flow_candidate(u8 type_byte);
 static u32 s_cur_recv_ms = 0;
 static u32 s_cur_seq     = 0;
 
-// Queued messages with seq <= this are dropped at their next drain. Never reset:
-// sequences are monotonic, so a stale watermark only matches messages already gone.
-static u32 s_drop_before_seq = 0;
+// Queued messages up to the first are dropped at their next drain, and non-world
+// ones up to the second. Never reset: sequences are monotonic, so a stale
+// watermark only matches messages already gone.
+static u32 s_drop_all_seq      = 0;
+static u32 s_drop_nonworld_seq = 0;
 
 u32 xrr_msg_queue_wait_ms()
 {
@@ -253,14 +255,39 @@ u32 xrr_msg_queue_wait_ms()
     return GetTickCount() - s_cur_recv_ms;   // u32 arithmetic rides the 49-day wrap
 }
 
-void xrr_msg_queue_drop_preceding()
+void xrr_msg_queue_drop_preceding(bool keep_world)
 {
-    s_drop_before_seq = s_cur_seq;
+    (keep_world ? s_drop_nonworld_seq : s_drop_all_seq) = s_cur_seq;
+}
+
+// The families a world-subscribed peer receives: they describe the persisted
+// world, which a ChangeLevel reload keeps.
+static bool is_world_family(u8 type_byte)
+{
+    switch (static_cast<XrrMsgType>(type_byte))
+    {
+    case XrrMsgType::ITEM_SPAWN:
+    case XrrMsgType::ITEM_MOVE:
+    case XrrMsgType::ITEM_REMOVE:
+    case XrrMsgType::ITEM_STATE:
+    case XrrMsgType::STATIC_RELEASED:
+    case XrrMsgType::WORLD_OBJECT_SPAWN:
+    case XrrMsgType::WORLD_OBJECT_REMOVE:
+    case XrrMsgType::CONTAINER_SNAPSHOT:
+    case XrrMsgType::DESTROYABLE_DESTROY:
+    case XrrMsgType::EXPLOSIVE_EXPLODE:
+    case XrrMsgType::LOGIC_SECTION:
+        return true;
+    default:
+        return false;
+    }
 }
 
 static bool is_dropped_by_watermark(const XrrRawMessage& m)
 {
-    return m.seq != 0 && m.seq <= s_drop_before_seq;
+    if (m.seq == 0) return false;
+    if (m.seq <= s_drop_all_seq) return true;
+    return m.seq <= s_drop_nonworld_seq && !(!m.data.empty() && is_world_family(m.data[0]));
 }
 
 void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32 size, u32 recv_ms)
@@ -330,8 +357,27 @@ void XrrRpcDispatcher::flush()
     m_queue.clear();
     // Budget-deferred messages are session state too.
     m_deferred.clear();
-    m_join_flow_pending   = false;
-    m_world_gated_pending = false;
+    m_join_flow_pending = false;
+}
+
+void XrrRpcDispatcher::requeue_superseded_boot(xr_vector<XrrRawMessage>& front)
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    for (auto it = front.rbegin(); it != front.rend(); ++it)
+        m_queue.push_front(std::move(*it));
+    front.clear();
+
+    // What preceded the newer LOAD_LEVEL belongs to the abandoned world.
+    for (const XrrRawMessage& m : m_queue)
+    {
+        if (m.data.empty() || static_cast<XrrMsgType>(m.data[0]) != XrrMsgType::LOAD_LEVEL
+            || is_dropped_by_watermark(m))
+            continue;
+        if (m.seq > 1)
+            s_drop_all_seq = std::max(s_drop_all_seq, m.seq - 1);
+        break;
+    }
+    m_join_flow_pending = true;
 }
 
 void XrrRpcDispatcher::purge_type(XrrMsgType type)
@@ -815,7 +861,6 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
     case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd, sender); break;
     case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
-    case XrrMsgType::STATIC_LIVE_SET:        xrr_handle_static_live_set(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;
@@ -899,58 +944,41 @@ static bool is_join_flow_candidate(u8 type_byte)
     return k_join_flow.v[type_byte];
 }
 
-static bool is_join_flow_msg(u8 type_byte)
-{
-    if (!is_join_flow_candidate(type_byte)) return false;
-    // Dispatch consumes the message, so draining it before the peer's world exists
-    // would no-op the reconcile; it stays queued until then.
-    if (static_cast<XrrMsgType>(type_byte) == XrrMsgType::STATIC_LIVE_SET)
-        return ai().get_alife() != nullptr;
-    return true;
-}
-
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch_join");
     std::deque<XrrRawMessage> local;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
-        if (!m_join_flow_pending)
-        {
-            if (!m_world_gated_pending) return;
-            if (ai().get_alife() == nullptr) return;
-            m_world_gated_pending = false;
-        }
-        else
-            m_join_flow_pending = false;
+        if (!m_join_flow_pending) return;
+        m_join_flow_pending = false;
         std::swap(m_queue, local);
     }
     std::deque<XrrRawMessage> keep;
-    bool keep_has_candidate = false;   // a world-gated candidate must retry
     u32  dropped = 0;
     while (!local.empty())
     {
         auto& msg = local.front();
         if (is_dropped_by_watermark(msg))
             ++dropped;
-        else if (!msg.data.empty() && is_join_flow_msg(msg.data[0]))
+        else if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
         {
             dispatch_one(L, msg.sender, msg.data, msg.recv_ms, msg.seq);
             // This message discarded the world (LOAD_LEVEL moved the watermark
             // onto itself): everything kept so far preceded it on the wire.
-            if (s_drop_before_seq == msg.seq && !keep.empty())
+            if ((s_drop_all_seq == msg.seq || s_drop_nonworld_seq == msg.seq) && !keep.empty())
             {
-                dropped += (u32)keep.size();
-                keep.clear();
-                keep_has_candidate = false;
+                std::deque<XrrRawMessage> survivors;
+                for (XrrRawMessage& k : keep)
+                {
+                    if (is_dropped_by_watermark(k)) ++dropped;
+                    else survivors.push_back(std::move(k));
+                }
+                keep.swap(survivors);
             }
         }
         else
-        {
-            if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
-                keep_has_candidate = true;
             keep.push_back(std::move(msg));
-        }
         local.pop_front();
     }
     if (dropped)
@@ -965,10 +993,6 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             m_queue.pop_front();
         }
         std::swap(m_queue, keep);
-        // Only a world-gated candidate survives the loop: re-arm the cheap world watch,
-        // never the full-swap latch.
-        if (keep_has_candidate)
-            m_world_gated_pending = true;
     }
 }
 
@@ -996,9 +1020,14 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 msgs.push_back(std::move(local.front()));
             local.pop_front();
         }
-        // The backlog is the oldest of all — a moved watermark covers it first.
-        if (!m_deferred.empty() && is_dropped_by_watermark(m_deferred.front()))
+        // Whole backlog, on a moved watermark: a kept world delta can head it
+        // while what follows still drops.
+        static u32 s_filtered_all = 0, s_filtered_nonworld = 0;
+        if (!m_deferred.empty()
+            && (s_filtered_all != s_drop_all_seq || s_filtered_nonworld != s_drop_nonworld_seq))
         {
+            s_filtered_all      = s_drop_all_seq;
+            s_filtered_nonworld = s_drop_nonworld_seq;
             const auto it = std::remove_if(m_deferred.begin(), m_deferred.end(),
                                            is_dropped_by_watermark);
             dropped += (u32)(m_deferred.end() - it);

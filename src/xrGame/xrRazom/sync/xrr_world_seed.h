@@ -18,6 +18,11 @@ bool xrr_is_world_fixture_se(CSE_Abstract* se);
 
 bool xrr_is_break_spawn_debris(CSE_Abstract* se);
 
+// Host: an online car's CSE takes its live pose and damage, as a save would;
+// a no-op for anything else.
+class CSE_ALifeDynamicObject;
+void xrr_refresh_car_se(CSE_ALifeDynamicObject* dyn);
+
 // Must be sent immediately before LOAD_LEVEL on the same connection, so the
 // peer holds the full seed before it builds the world.
 void xrr_send_world_seed(HSteamNetConnection conn, u64 netid);
@@ -52,6 +57,9 @@ bool is_cut_message(const xr_vector<u8>& raw);
 void peer_apply_stashed_seed();
 
 void peer_drop_stashed_seed();
+
+// A blob stored once xrr_se_data_ready(), by the same flush as the seed's own.
+void defer_blob(u16 id, xr_vector<u8>&& blob);
 
 // Called from STATIC_RELEASED for every id, even ones with no local entity,
 // or the retry resurrects the fixture once the ghost sweep frees the id.
