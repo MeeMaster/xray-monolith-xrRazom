@@ -256,6 +256,24 @@ static int lua_players_peer_avatar_id(XrrPlayersFacade*, pcstr netid_str)
     return id ? static_cast<int>(id) : -1;
 }
 
+// Host: the connected player's nick (the PeerDb key, any case); "" when unknown.
+// Unlike GetPeerNicknameAt it needs no live avatar.
+static const char* lua_players_peer_nick_by_netid(XrrPlayersFacade*, pcstr netid_str)
+{
+    static xr_string nick;
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    nick = pm ? pm->peer_nickname(xrr_str_to_u64(netid_str)) : xr_string();
+    return nick.c_str();
+}
+
+static const char* lua_players_peer_nick_by_conn(XrrPlayersFacade*, u32 conn)
+{
+    static xr_string nick;
+    const XrrPlayerManager* pm = M()->get_player_manager();
+    nick = pm ? pm->peer_nickname_by_conn(static_cast<HSteamNetConnection>(conn)) : xr_string();
+    return nick.c_str();
+}
+
 void  xrr_hit_scale_declare(pcstr key, float factor);
 float xrr_hit_scale_relayed(pcstr key);
 
@@ -1213,6 +1231,8 @@ void xrr_script_register(lua_State* L)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
+            .def("PeerNickByNetid",              &lua_players_peer_nick_by_netid)
+            .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)
             .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
             .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)

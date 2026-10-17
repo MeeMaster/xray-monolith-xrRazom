@@ -44,25 +44,28 @@ local avatar_by_nick, next_refresh = {}, 0
 -- Players
 ---------------------------------------------------------------------------
 
-local function peer_nick_where(match)
-    local p = XrrPlayers()
-    for i = 1, p:GetPeerCount() do
-        local netid = p:GetPeerNetidAt(i)
-        local nick  = p:GetPeerNicknameAt(i)
-        if nick and nick ~= "" and match(netid, p:PeerAvatarId(netid)) then
-            return string.lower(nick)
-        end
-    end
+-- Leaders are keyed by the PeerDb key, which survives a reconnect; "" (an
+-- unknown sender) leaves the host in charge.
+local function as_key(nick)
+    return nick and nick ~= "" and string.lower(nick) or nil
 end
 
 local function nick_of_netid(netid)
-    return peer_nick_where(function(n) return n == netid end)
+    return netid and as_key(XrrPlayers():PeerNickByNetid(netid))
 end
 
 local function nick_of_conn(conn)
-    local aid = conn and XrrPlayers():GetPeerLocalIdByConn(conn)
-    if not (aid and aid > 0) then return nil end
-    return peer_nick_where(function(_, avatar_id) return avatar_id == aid end)
+    return conn and as_key(XrrPlayers():PeerNickByConn(conn))
+end
+
+-- From OnNameChanged: the PeerDb record moved to the new key, so do the leaders.
+function rename_leader(old_name, new_name)
+    local from, to = as_key(old_name), as_key(new_name)
+    if not (from and to) then return end
+    for id, nick in pairs(leaders) do
+        if nick == from then leaders[id] = to end
+    end
+    next_refresh = 0
 end
 
 -- Rebuilt at most once a second: it runs inside a per-tick scheme update. The
@@ -333,14 +336,23 @@ function forward(op, npc)
 end
 
 -- Online companion mirrors, by id. Peer-only: a mirror has no squad, so the
--- companion_squads walks see nothing there.
+-- companion_squads walks see nothing there. Shared and read-only: Useful
+-- Idiots reads it every frame, so it is rebuilt at most every ROSTER_MS.
+local ROSTER_MS = 500
+local roster, roster_until = {}, 0
+
 function peer_roster()
+    local now = time_global()
+    if now < roster_until then return roster end
+    roster_until = now + ROSTER_MS
+
     local m, t = XrrMirrors(), {}
     for i = 0, m:CompanionCount() - 1 do
         local obj = level.object_by_id(m:CompanionIdAt(i))
         if obj and obj:alive() then t[#t + 1] = obj end
     end
-    return t
+    roster = t
+    return roster
 end
 
 ---------------------------------------------------------------------------

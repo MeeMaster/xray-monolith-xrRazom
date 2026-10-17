@@ -129,6 +129,7 @@ end
 function OnNameChanged(player_netid, old_name, new_name, is_self)
     log("[xrRazom] OnNameChanged: '" .. tostring(old_name) .. "' -> '"
         .. tostring(new_name) .. "' self=" .. tostring(is_self))
+    if XrrIsHost() then xrr_patch_companions.rename_leader(old_name, new_name) end
     if db.actor then
         local text = string.format(game.translate_string("st_xrr_renamed"),
             tostring(old_name), tostring(new_name))
