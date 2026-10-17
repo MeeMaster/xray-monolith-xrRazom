@@ -20,6 +20,7 @@
 #include "xrServer_Objects_ALife.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "inventory_item.h"
+#include "InventoryOwner.h"
 #include "PhysicsShellHolder.h"
 #include "ai_object_location.h"
 #include "Actor.h"
@@ -359,6 +360,18 @@ static CInventoryItem* xrr_container_held_item(u16 item_id)
     return xrr_container_kind(parent) != XRR_CONT_NONE ? itm : nullptr;
 }
 
+// A companion's inventory is shared: the peers' companion UI reads these items'
+// se vars (the assigned-item marker among them).
+static bool xrr_companion_held_item(u16 item_id)
+{
+    static const shared_str companion("npcx_is_companion");
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    CObject* parent = itm ? itm->object().H_Parent() : nullptr;
+    CInventoryOwner* owner = parent ? smart_cast<CInventoryOwner*>(parent) : nullptr;
+    return owner && owner->HasInfo(companion);
+}
+
 // Outside the peer-chain window the peer's binder restores stale cached values
 // onto box children coming online; forwarding those would undo host writes.
 static u16 xrr_peer_container_mutate_parent(XrrNetManager* mgr, u16 item_id)
@@ -588,6 +601,7 @@ void xrr_tick_pending_parts_resync()
         if (mgr->is_host())
         {
             if (xrr_actor_owned_item(id) || xrr_container_held_item(id)
+                || xrr_companion_held_item(id)
                 || xrr_item_rides_world_channel(xrr_server_entity(id)))
                 xrr_broadcast_item_state(id, INV_F_SE_DATA);
         }
