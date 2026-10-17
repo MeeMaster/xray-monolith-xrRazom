@@ -98,6 +98,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
 | [xrr_shared_id_space.md](designs/ids/xrr_shared_id_space.md) | implemented | Peer adopts host alife ids: leased id pool, kill the id-matching layer and mirror_map |
+| [xrr_static_id_table.md](designs/ids/xrr_static_id_table.md) | implemented | The host decides which statics the peer builds and at which ids (spawn_id→id table); the peer build rolls nothing, so a skipped all.spawn roll can't shift the world |
 | [xrr_stable_peer_item_ids.md](designs/ids/xrr_stable_peer_item_ids.md) | implemented | Peer-held items keep their ids across rejoin, save load and transition |
 | [xrr_track_b_possession.md](designs/ids/xrr_track_b_possession.md) ⚠ | implemented | Wave 2 staged plan: items become one host-id entity, possession changes are parent transfers |
 | [xrr_wave5_creature_adoption.md](designs/ids/xrr_wave5_creature_adoption.md) ⚠ | implemented | Wave 5: creature and avatar mirrors adopt host ids, sync-uid removed |
@@ -168,6 +169,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [modded_exes_gamedata_audit.md](audits/modded_exes_gamedata_audit.md) ⚠ | reference | Audit of the modded-exes gamedata bundle: hidden dependencies and unused tools |
 | [peer_local_minting_audit_2026-09-13.md](audits/peer_local_minting_audit_2026-09-13.md) | reference | Inventory of every place a peer creates an entity without a host-issued identity |
 | [peer_squad_identity_analysis_2026-10-12.md](audits/peer_squad_identity_analysis_2026-10-12.md) | reference | Whether peers should carry real squad CSEs: tiers, what each enables, engine and mod risks; verdict not now |
+| [shipped_host_save_considerations_2026-10-17.md](audits/shipped_host_save_considerations_2026-10-17.md) | reference | What loading the host's save on the peer would retire and cost; why it looks like brute force; directions to weigh instead |
 | [single_game_type_guard_audit_2026-10-12.md](audits/single_game_type_guard_audit_2026-10-12.md) | reference | Every IsGameTypeSingle / eGameIDSingle site classified: why the game type stays "single" and which MP branches xrRazom already reimplements |
 | [upstream_contribution_candidates_2026-10-12.md](audits/upstream_contribution_candidates_2026-10-12.md) | reference | Our engine edits that fix vanilla and upstream still lacks, ranked; plus ungated edits that change single-player |
 | [upstream_delta_2026-08-27.md](audits/upstream_delta_2026-08-27.md) | superseded | Verdict on which upstream modded-exes fixes to cherry-pick; policy replaced by full merges ([mt/upstream/00_plan.md](mt/upstream/00_plan.md)), analysis still used as its watch list |
