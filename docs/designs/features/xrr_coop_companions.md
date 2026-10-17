@@ -1,8 +1,7 @@
 # Co-op companions
 
-**Status:** in-progress on `feat/coop-companions`. Phases B, C, A and D are
-committed and were tested in-game on base Anomaly. Phase E (inventory) is written
-and untested.
+**Status:** implemented on `feat/coop-companions`. Phases B, C, A, D and E were
+verified in-game on base Anomaly and GAMMA, with a host and one peer.
 
 ## Model
 
