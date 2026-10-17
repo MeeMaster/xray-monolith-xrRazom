@@ -85,7 +85,7 @@ rtc9_csize(u32 in)
 u32
 rtc9_compress(void* dst, u32 dst_len, const void* src, u32 src_len)
 {
-	u32 out_size = dst_len;
+	lzo_uint out_size = dst_len;	// xrRazom: lzo_uint, not u32: LZO writes 8 bytes on x64
 	int r = LZO_E_ERROR;
 
 	rtc9_initialize();
@@ -107,7 +107,7 @@ rtc9_compress(void* dst, u32 dst_len, const void* src, u32 src_len)
 
 	VERIFY(r == LZO_E_OK);
 
-	return out_size;
+	return u32(out_size);
 }
 
 
@@ -116,7 +116,7 @@ rtc9_compress(void* dst, u32 dst_len, const void* src, u32 src_len)
 u32
 rtc9_decompress(void* dst, u32 dst_len, const void* src, u32 src_len)
 {
-	u32 out_size = dst_len;
+	lzo_uint out_size = dst_len;	// xrRazom: also the dict-safe decoder's output limit
 	int r = LZO_E_ERROR;
 
 	rtc9_initialize();
@@ -138,5 +138,5 @@ rtc9_decompress(void* dst, u32 dst_len, const void* src, u32 src_len)
 
 	VERIFY(r == LZO_E_OK);
 
-	return out_size;
+	return u32(out_size);
 }
