@@ -316,7 +316,14 @@ local function patch_combat_ignore_proxy_bypass()
     -- too, so companions turn on whoever fights any player.
     local process = xr_combat_ignore.action_process_enemy
     if process and process.enemy_callback then
+        -- Cleared at death and release, so a recycled id raises the callback anew.
         local fighting_players = {}
+        RegisterScriptCallback("npc_on_death_callback", function(victim)
+            fighting_players[victim:id()] = nil
+        end)
+        RegisterScriptCallback("server_entity_on_unregister", function(se_obj)
+            fighting_players[se_obj.id] = nil
+        end)
         local orig_enemy_callback = process.enemy_callback
         function process:enemy_callback(npc, enemy)
             local result = orig_enemy_callback(self, npc, enemy)
