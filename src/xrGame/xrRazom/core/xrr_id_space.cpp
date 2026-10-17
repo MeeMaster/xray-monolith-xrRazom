@@ -242,6 +242,8 @@ namespace
     u32  s_frontier_block   = 0;
     bool s_frontier_valid   = false;
     bool s_frontier_pending = false;
+    bool s_world_ids_prepared = false;
+    bool s_lease_from_queue   = false;   // this boot's lease came from the await step
 
     xrServer* xrr_server()
     {
@@ -608,8 +610,22 @@ void xrr::idspace::peer_apply_lease_grant(const u16* ids, u32 count)
 
 void xrr::idspace::peer_stash_lease(const u16* ids, u32 count)
 {
+    if (s_lease_from_queue)
+    {
+        Msg("[xrRazom][idspace] lease: %u ids in WORLD_CREATE already taken by the await step — not re-stashed",
+            count);
+        return;
+    }
     s_peer_lease_stash.assign(ids, ids + count);
-    Msg("[xrRazom][idspace] lease: %u ids stashed from LOAD_LEVEL — applied at world-create",
+    Msg("[xrRazom][idspace] lease: %u ids stashed from WORLD_CREATE — applied before the world's first mint",
+        count);
+}
+
+void xrr::idspace::peer_stash_queued_lease(const u16* ids, u32 count)
+{
+    s_peer_lease_stash.assign(ids, ids + count);
+    s_lease_from_queue = true;
+    Msg("[xrRazom][idspace] lease: %u ids stashed from the queued WORLD_CREATE — applied in the build",
         count);
 }
 
@@ -691,8 +707,35 @@ u32 xrr::idspace::peer_virgin_frontier_block()
 void xrr::idspace::peer_on_world_created(bool loaded_from_save)
 {
     if (loaded_from_save) return;   // same lineage
+    // A recapture now would count the lease ids and push the frontier up.
+    if (s_world_ids_prepared) return;
     s_frontier_pending = true;
     s_frontier_valid   = false;
+}
+
+void xrr::idspace::peer_prepare_world_ids(bool fresh_build, const char* tag)
+{
+    // A second bump would mark the pool just applied as a previous world's, so
+    // its undrawn ids would be forgotten instead of freed.
+    if (s_world_ids_prepared) return;
+    s_world_ids_prepared = true;
+
+    if (fresh_build)
+    {
+        s_frontier_pending = true;
+        s_frontier_valid   = false;
+    }
+    peer_capture_frontier(tag);
+    // Before the lease apply, so the lease is stamped with this world's generation.
+    peer_note_world_built();
+    // Before the first fresh mint, so every one draws the pool.
+    peer_apply_stashed_lease();
+}
+
+void xrr::idspace::peer_reset_world_ids_latch()
+{
+    s_world_ids_prepared = false;
+    s_lease_from_queue   = false;
 }
 
 void xrr::idspace::peer_capture_frontier(const char* tag)

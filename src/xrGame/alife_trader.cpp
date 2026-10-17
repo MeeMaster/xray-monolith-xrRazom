@@ -11,9 +11,14 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
 void CSE_ALifeTrader::spawn_supplies()
 {
+	// xrRazom: as CSE_ALifeObject::spawn_supplies, and for the trader-abstract PDA,
+	// which skips that guard. Not on the abstract: the actor keeps its PDA.
+	if (xrr_peer_world_build_active())
+		return;
 	inherited1::spawn_supplies();
 	inherited2::spawn_supplies();
 }

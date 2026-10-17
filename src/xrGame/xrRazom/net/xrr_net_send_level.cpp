@@ -70,7 +70,30 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
                 break;
             }
 
+    // Before the lease mint: the lease must not take a recorded id, and a window
+    // too tight for both shorts the lease, not the gear.
+    u32 inv_count = 0;
+    if (pd && !pd->inventory.empty())
+        inv_count = xrr_serve_peer_gear_ids(peer_netid, *pd);
+
+    // Must ship before the peer's build reserves it, or the peer's generator
+    // squats ids the host just handed out.
+    xr_vector<u16> lease_ids;
+    xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
+                                         xrr::idspace::LEASE_INITIAL, lease_ids);
+
+    // Built after both mints, whose ids carry no spawn_id.
+    xr_vector<u16> static_table;
+    xrr_build_static_id_table(static_table);
+
+    // The head, so the peer's await step reads it without parsing the rest:
+    // the build executes the table and draws its mints from the lease.
     XrrWriter w;
+    xrr_write_static_id_table(w, static_table);
+    w.w_u16(static_cast<u16>(lease_ids.size()));
+    for (u16 id : lease_ids)
+        w.w_u16(id);
+
     w.w_str(faction ? faction : "");
 
     // Not floored: zero is the death mark, so a dead peer does not resurrect by
@@ -83,32 +106,6 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         const CALifeSimulator* alife = ai().get_alife();
         w.w_u64(xrr_game_time_now_ms());
         w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
-    }
-
-    // Before the lease mint although written after it: the lease must not take a
-    // recorded id, and a window too tight for both shorts the lease, not the gear.
-    u32 inv_count = 0;
-    if (pd && !pd->inventory.empty())
-        inv_count = xrr_serve_peer_gear_ids(peer_netid, *pd);
-
-    // Must ship before the peer's net_start2 reserves it, or the peer's generator
-    // squats ids the host just handed out. Always present (count 0 when none),
-    // like the blocks below: the reader's gear-bundle test is "bytes left".
-    xr_vector<u16> lease_ids;
-    xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                         xrr::idspace::LEASE_INITIAL, lease_ids);
-    w.w_u16(static_cast<u16>(lease_ids.size()));
-    for (u16 id : lease_ids)
-        w.w_u16(id);
-
-    // The peer sweeps its dead statics at world-create, before anything goes
-    // online for the join adopts to collide with.
-    {
-        xr_vector<u8> live_bits;
-        u32 live_count = 0;
-        const u32 live_bit_count = xrr_build_static_live_bitset(live_bits, live_count);
-        w.w_u32(live_bit_count);
-        w.buf.insert(w.buf.end(), live_bits.begin(), live_bits.end());
     }
 
     // Sent even when empty: its delivery arms the peer's harvest.
@@ -149,15 +146,33 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
             break;
         }
 
-    Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u seed=%d",
+    Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u "
+        "static_table=%u seed=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), with_seed ? 1 : 0);
+        (u32)lease_ids.size(), (u32)static_table.size(), with_seed ? 1 : 0);
     if (pd)
         Msg("[xrRazom] WORLD_CREATE equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
             pd->active_slot,
             pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
             pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
+}
+
+bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<u16>& lease)
+{
+    lease.clear();
+    if (!xrr_read_static_id_table(rd, table))
+        return false;
+    const u16 n = rd.r_u16();
+    if (!rd.ok || u32(n) * 2 > u32(rd.end - rd.p))
+    {
+        rd.ok = false;
+        return false;
+    }
+    lease.resize(n);
+    for (u16 i = 0; i < n; ++i)
+        lease[i] = rd.r_u16();
+    return true;
 }
 
 void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,

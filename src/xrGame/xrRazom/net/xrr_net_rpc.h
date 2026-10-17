@@ -1,6 +1,6 @@
 #pragma once
+#include <deque>
 #include <mutex>
-#include <queue>
 #include <vector>
 #include "xrr_transport.h"
 
@@ -271,6 +271,11 @@ public:
     void purge_type(XrrMsgType type);
     u32  queue_size() const { std::lock_guard<std::mutex> lk(m_mutex); return (u32)m_queue.size() + (u32)m_deferred.size(); }
 
+    // Read-only, in arrival order and above the drop watermark: the first queued
+    // WORLD_CREATE, LOAD_LEVEL or SESSION_RESET, its payload copied out without
+    // the type byte. False when none is queued.
+    bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload) const;
+
     // seq 0 marks a synthesised dispatch (HELLO), which is never a drop watermark.
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
                       u32 recv_ms = 0, u32 seq = 0);
@@ -292,7 +297,7 @@ private:
                                   const xr_vector<u8>& pkt, u32 payload_bytes);
 
     mutable std::mutex          m_mutex;
-    std::queue<XrrRawMessage>   m_queue;
+    std::deque<XrrRawMessage>   m_queue;
     u32                         m_next_seq{ 0 };   // guarded by m_mutex; stamps XrrRawMessage::seq
     // Guarded by m_mutex. Set when a join-flow candidate lands, so dispatch_pending_join
     // can skip the swap-and-resplice in steady state.

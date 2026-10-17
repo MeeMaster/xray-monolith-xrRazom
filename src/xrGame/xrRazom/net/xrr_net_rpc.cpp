@@ -273,14 +273,35 @@ void XrrRpcDispatcher::enqueue(HSteamNetConnection sender, const void* data, u32
     msg.seq = ++m_next_seq;
     if (size > 0 && is_join_flow_candidate(static_cast<const u8*>(data)[0]))
         m_join_flow_pending = true;
-    m_queue.push(std::move(msg));
+    m_queue.push_back(std::move(msg));
+}
+
+bool XrrRpcDispatcher::peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload) const
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    // m_deferred is the older backlog, so it is walked first.
+    auto match = [&](const XrrRawMessage& m) -> bool
+    {
+        if (m.data.empty() || is_dropped_by_watermark(m)) return false;
+        const XrrMsgType t = static_cast<XrrMsgType>(m.data[0]);
+        if (t != XrrMsgType::WORLD_CREATE && t != XrrMsgType::LOAD_LEVEL
+            && t != XrrMsgType::SESSION_RESET)
+            return false;
+        type = t;
+        payload.assign(m.data.begin() + 1, m.data.end());
+        return true;
+    };
+    for (const auto& m : m_deferred)
+        if (match(m)) return true;
+    for (const auto& m : m_queue)
+        if (match(m)) return true;
+    return false;
 }
 
 void XrrRpcDispatcher::flush()
 {
     std::lock_guard<std::mutex> lk(m_mutex);
-    std::queue<XrrRawMessage> empty;
-    std::swap(m_queue, empty);
+    m_queue.clear();
     // Budget-deferred messages are session state too.
     m_deferred.clear();
     m_join_flow_pending   = false;
@@ -293,13 +314,13 @@ void XrrRpcDispatcher::purge_type(XrrMsgType type)
     std::lock_guard<std::mutex> lk(m_mutex);
 
     u32 dropped = 0;
-    std::queue<XrrRawMessage> kept;
+    std::deque<XrrRawMessage> kept;
     while (!m_queue.empty())
     {
         XrrRawMessage& m = m_queue.front();
         if (!m.data.empty() && m.data[0] == want) ++dropped;
-        else kept.push(std::move(m));
-        m_queue.pop();
+        else kept.push_back(std::move(m));
+        m_queue.pop_front();
     }
     std::swap(m_queue, kept);
 
@@ -862,7 +883,7 @@ static bool is_join_flow_msg(u8 type_byte)
 void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
 {
     PROF_EVENT("xrr::dispatch_join");
-    std::queue<XrrRawMessage> local;
+    std::deque<XrrRawMessage> local;
     {
         std::lock_guard<std::mutex> lk(m_mutex);
         if (!m_join_flow_pending)
@@ -875,7 +896,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             m_join_flow_pending = false;
         std::swap(m_queue, local);
     }
-    std::queue<XrrRawMessage> keep;
+    std::deque<XrrRawMessage> keep;
     bool keep_has_candidate = false;   // a world-gated candidate must retry
     u32  dropped = 0;
     while (!local.empty())
@@ -891,7 +912,7 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
             if (s_drop_before_seq == msg.seq && !keep.empty())
             {
                 dropped += (u32)keep.size();
-                std::queue<XrrRawMessage>().swap(keep);
+                keep.clear();
                 keep_has_candidate = false;
             }
         }
@@ -899,9 +920,9 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         {
             if (!msg.data.empty() && is_join_flow_candidate(msg.data[0]))
                 keep_has_candidate = true;
-            keep.push(std::move(msg));
+            keep.push_back(std::move(msg));
         }
-        local.pop();
+        local.pop_front();
     }
     if (dropped)
         Msg("[xrRazom] inbound queue: dropped %u messages that preceded LOAD_LEVEL on the wire", dropped);
@@ -911,8 +932,8 @@ void XrrRpcDispatcher::dispatch_pending_join(lua_State* L)
         std::lock_guard<std::mutex> lk(m_mutex);
         while (!m_queue.empty())
         {
-            keep.push(std::move(m_queue.front()));
-            m_queue.pop();
+            keep.push_back(std::move(m_queue.front()));
+            m_queue.pop_front();
         }
         std::swap(m_queue, keep);
         // Only a world-gated candidate survives the loop: re-arm the cheap world watch,
@@ -931,7 +952,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
     // This frame's arrivals only: re-merging the backlog would grow per-frame work with it.
     xr_vector<XrrRawMessage> msgs;
     {
-        std::queue<XrrRawMessage> local;
+        std::deque<XrrRawMessage> local;
         {
             std::lock_guard<std::mutex> lk(m_mutex);
             std::swap(m_queue, local);
@@ -944,7 +965,7 @@ void XrrRpcDispatcher::dispatch_pending(lua_State* L)
                 ++dropped;
             else
                 msgs.push_back(std::move(local.front()));
-            local.pop();
+            local.pop_front();
         }
         // The backlog is the oldest of all — a moved watermark covers it first.
         if (!m_deferred.empty() && is_dropped_by_watermark(m_deferred.front()))

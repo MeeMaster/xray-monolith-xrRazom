@@ -10,13 +10,8 @@
 #include "xrServer_Objects_ALife.h"
 #include "alife_simulator.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom
 
-// xrRazom: do NOT peer-guard this. Suppressing a level object's [spawn] content
-// removes children mid-allocation, shifting every later object's id relative to
-// the host and breaking id adoption (which assumes identical world-build
-// allocation on both machines). Contrast CSE_ALifeHumanAbstract::spawn_supplies,
-// which is safe to peer-guard because NPC loadouts are runtime mints, not part
-// of the world-build allocation sequence.
 void CSE_ALifeObject::spawn_supplies()
 {
 	spawn_supplies(*m_ini_string);
@@ -24,6 +19,12 @@ void CSE_ALifeObject::spawn_supplies()
 
 void CSE_ALifeObject::spawn_supplies(LPCSTR ini_string)
 {
+	// xrRazom: a peer build takes every static's id from the host's table, so its
+	// [spawn] children no longer hold ids in place. Their rolls would only make
+	// contents the host did not; CONTAINER_OPEN and the trade sync bring the host's.
+	if (xrr_peer_world_build_active())
+		return;
+
 	if (!ini_string)
 		return;
 

@@ -199,7 +199,7 @@ XRR_MSG( ID_LEASE_REFILL,         0, "ID_LEASE_R"    )  // u16 wanted
 XRR_MSG( STATIC_RELEASED,         0, "STATIC_REL"    )  // section-fingerprinted
 
 // jf=1: must run before any join sweep adopts an id still held by a ghost this frees.
-XRR_MSG( STATIC_LIVE_SET,         1, "STATIC_SET"    )  // bitset of the host's live spawn ids; the peer frees the ghosts
+XRR_MSG( STATIC_LIVE_SET,         1, "STATIC_SET"    )  // the host's static id table; the peer frees the ghosts and verifies ids
 
 // Physics / destroyable / artifact / telekinesis
 XRR_MSG( PHYS_STATE_BULK,         0, "PHYS_BULK"     )  // unreliable, 10 Hz

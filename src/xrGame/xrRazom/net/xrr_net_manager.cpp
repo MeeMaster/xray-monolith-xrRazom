@@ -980,6 +980,12 @@ void XrrNetManager::pump_join_flow(lua_State* L)
     m_rpc.dispatch_pending_join(L);
 }
 
+bool XrrNetManager::peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload)
+{
+    pull_inbound_messages();
+    return m_rpc.peek_boot_message(type, payload);
+}
+
 // Player dummies
 
 void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 client_id)
@@ -1493,6 +1499,7 @@ void XrrNetManager::reset_session_modules()
     xrr_possession_clear_pending();
     xrr::idspace::peer_clear_lease_pool("session end");
     xrr::idspace::peer_drop_stashed_lease();
+    xrr::idspace::peer_reset_world_ids_latch(); // or the next solo new game never captures its frontier
     xrr_peer_drop_static_live_set();            // stale, its sweep deletes saveable objects in the next solo world
     xrr::worldseed::peer_drop_stashed_seed();
     xrr_world_seed_clear();

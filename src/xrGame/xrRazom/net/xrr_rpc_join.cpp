@@ -416,6 +416,21 @@ static void handle_world_create(XrrReader& rd)
         return;
     }
 
+    // The table overwrites the await step's copy with the same bytes; the lease is
+    // refused if the await step already took it. A malformed head clears rd.ok:
+    // every field below falls back to its default.
+    {
+        xr_vector<u16> table, lease;
+        if (xrr_read_world_create_head(rd, table, lease))
+        {
+            xrr_peer_stash_static_table(std::move(table), "WORLD_CREATE");
+            if (!lease.empty())
+                xrr::idspace::peer_stash_lease(lease.data(), (u32)lease.size());
+        }
+        else
+            Msg("![xrRazom][idspace] WORLD_CREATE head (static id table + lease): malformed — bundle skipped");
+    }
+
     XrrStrView faction = rd.r_str();
     xr_string faction_str(faction.ptr ? faction.ptr : "", faction.len);
     xrr_world_entry().set_pending_faction(faction_str.c_str());
@@ -433,33 +448,6 @@ static void handle_world_create(XrrReader& rd)
         if (rd.ok && host_time_ms)
             xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
                                                 Device.TimerAsync() - xrr_msg_queue_wait_ms());
-    }
-
-    // ID lease, always present. Stashed, not applied: the current generator
-    // belongs to the world about to be torn down.
-    {
-        const u16 lease_n = rd.good() ? rd.r_u16() : 0;
-        xr_vector<u16> lease_ids;
-        lease_ids.reserve(lease_n);
-        for (u16 i = 0; i < lease_n && rd.good(); ++i)
-            lease_ids.push_back(rd.r_u16());
-        if (!lease_ids.empty())
-            xrr::idspace::peer_stash_lease(lease_ids.data(), (u32)lease_ids.size());
-    }
-
-    // Static live set, always present. Malformed is skipped, never a return:
-    // the world build must still proceed.
-    {
-        const u32 bit_count = rd.good() ? rd.r_u32() : 0;
-        // 64-bit, or bit_count near UINT_MAX wraps past the length guard.
-        const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
-        if (rd.good() && static_cast<u64>(rd.end - rd.p) >= byte_count)
-        {
-            xrr_peer_stash_static_live_set(rd.p, bit_count);
-            rd.p += byte_count;
-        }
-        else if (bit_count)
-            Msg("![xrRazom][idspace] WORLD_CREATE static live set: malformed block — skipped");
     }
 
     // The m_data blob, always present: its delivery arms the harvest. A bad
@@ -576,6 +564,11 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 "transition through before PEER_LIVE; money and slots will not survive it");
 
         mgr->reset_level_state();
+
+        // Every boot that expects a bundle starts here, so a table or id-space latch
+        // left by a boot that failed before its world step dies here too.
+        xrr_peer_drop_static_live_set();
+        xrr::idspace::peer_reset_world_ids_latch();
 
         // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
         // the one branch that builds no world disarms this below.

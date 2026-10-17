@@ -276,6 +276,78 @@ void xrr_seed_join_health()
         xrr_world_entry().join_died() ? " (joined dead — kill deferred to world-live)" : "");
 }
 
+static pcstr boot_abort_reason(XrrNetManager* mgr)
+{
+    if (!mgr->is_connected_to_host())
+        return "host connection lost";
+    if (mgr->session_reset_pending())
+        return "session reset received";
+    if (xrr_world_entry().await_bundle_expired())
+    {
+        // The one abort nothing else reports, so it ends the session itself.
+        mgr->set_pending_error("ui_xrr_gear_bundle_timeout");
+        mgr->request_session_reset();
+        return "gear bundle not received in time";
+    }
+    return nullptr;
+}
+
+static XrrBootHold boot_abort(pcstr step, pcstr reason)
+{
+    Msg("![xrRazom] %s: %s — load aborted, returning to the main menu", step, reason);
+    xrr_world_entry().clear_await_bundle();
+    xrr_world_entry().clear_await_group();
+    return XRR_BOOT_ABORT;
+}
+
+// Before the server exists, so the build can execute the host's table. Pure C++
+// on a peer: the pull dispatches nothing, and the game VM is not up yet.
+XrrBootHold xrr_await_static_table()
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    // Tested before the pull: on the host a pull handles HELLO inline, into Lua.
+    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_world_create()) return XRR_BOOT_PROCEED;
+
+    // A WORLD_CREATE behind a deferred LOAD_LEVEL is parked there, out of the scan's reach.
+    if (xrr_world_entry().has_deferred_load_level())
+    {
+        Msg("![xrRazom] await table: a newer LOAD_LEVEL is deferred — vanilla build");
+        return XRR_BOOT_PROCEED;
+    }
+
+    XrrMsgType type = XrrMsgType::HELLO;
+    xr_vector<u8> payload;
+    if (mgr->peek_boot_message(type, payload))
+    {
+        if (type == XrrMsgType::WORLD_CREATE)
+        {
+            // Left queued: the hold dispatches it in order, behind the world seed.
+            XrrReader rd(payload.data(), payload.size());
+            xr_vector<u16> table, lease;
+            if (xrr_read_world_create_head(rd, table, lease))
+            {
+                xrr_peer_stash_static_table(std::move(table), "the queued WORLD_CREATE");
+                xrr::idspace::peer_stash_queued_lease(lease.data(), (u32)lease.size());
+            }
+            else
+                Msg("![xrRazom] await table: queued WORLD_CREATE head malformed — vanilla build");
+            return XRR_BOOT_PROCEED;
+        }
+        if (type == XrrMsgType::LOAD_LEVEL)
+        {
+            Msg("![xrRazom] await table: a newer LOAD_LEVEL is queued ahead of WORLD_CREATE — vanilla build");
+            return XRR_BOOT_PROCEED;
+        }
+        // Left queued for the menu's join-flow dispatch, which reports its reason.
+        return boot_abort("await table", "SESSION_RESET queued");
+    }
+
+    if (pcstr reason = boot_abort_reason(mgr))
+        return boot_abort("await table", reason);
+    Sleep(10);
+    return XRR_BOOT_WAIT;
+}
+
 // The loading pump never ticks update(), so the hold pulls the wire itself.
 XrrBootHold xrr_boot_hold()
 {
@@ -291,25 +363,8 @@ XrrBootHold xrr_boot_hold()
         return XRR_BOOT_PROCEED;
     }
 
-    pcstr abort = nullptr;
-    if (!mgr->is_connected_to_host())
-        abort = "host connection lost";
-    else if (mgr->session_reset_pending())
-        abort = "session reset received";
-    else if (xrr_world_entry().await_bundle_expired())
-    {
-        // The one abort nothing else reports, so it ends the session itself.
-        abort = "gear bundle not received in time";
-        mgr->set_pending_error("ui_xrr_gear_bundle_timeout");
-        mgr->request_session_reset();
-    }
-    if (abort)
-    {
-        Msg("![xrRazom] boot hold: %s — load aborted, returning to the main menu", abort);
-        xrr_world_entry().clear_await_bundle();
-        xrr_world_entry().clear_await_group();
-        return XRR_BOOT_ABORT;
-    }
+    if (pcstr reason = boot_abort_reason(mgr))
+        return boot_abort("boot hold", reason);
     Sleep(10);
     return XRR_BOOT_WAIT;
 }
@@ -339,13 +394,6 @@ void xrr_inject_peer_gear()
         }
     }
 
-    // Before the lease apply, so the lease is stamped with this world's generation;
-    // a stale pool freed into a swapped world corrupts the vfFreeID heap.
-    xrr::idspace::peer_note_world_built();
-
-    // The one instant the generator holds exactly its bootstrap allocation.
-    xrr::idspace::peer_capture_frontier("peer bootstrap (pre-gear)");
-
     // Before lease/seed/gear adopt into the freed ids, and before SLS_Default's
     // first online switch, after which the ghosts are online.
     if (xrr_is_peer_session())
@@ -354,8 +402,10 @@ void xrr_inject_peer_gear()
         xrr_peer_apply_static_live_set();
     }
 
-    // Before gear injection and the first update, so every fresh mint draws the pool.
-    xrr::idspace::peer_apply_stashed_lease();
+    // A no-op after a peer build, which prepared before its first mint; a
+    // ChangeLevel reload builds nothing, so it prepares here.
+    xrr::idspace::peer_prepare_world_ids(false, "peer bootstrap (pre-gear)");
+    xrr::idspace::peer_reset_world_ids_latch();
 
     // After the lease apply. Idempotent with its twin in set_game_loaded.
     xrr::worldseed::peer_apply_stashed_seed();

@@ -292,7 +292,8 @@ void CALifeUpdateManager::new_game(LPCSTR save_name)
 	spawn_new_objects();
 	can_register_objects(true);
 
-	// xrRazom: after the all.spawn statics, whose lowest-free order both worlds share.
+	// xrRazom: after the all.spawn statics. A peer build took their ids from the
+	// host's static id table; anywhere else they are this build's own mints.
 	xrr_on_alife_ids_restored(save_name, false);
 
 	CALifeObjectRegistry::OBJECT_REGISTRY::iterator I = objects().objects().begin();

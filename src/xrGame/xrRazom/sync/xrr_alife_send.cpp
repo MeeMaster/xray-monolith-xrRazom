@@ -5,7 +5,9 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../core/xrr_id_space.h"
 #include "xrr_pda_sync.h"
+#include "xrr_possession.h"
 #include "xrr_artifact_sync.h"
 #include "xrr_container_sync.h"
 #include "xrr_item_facts_host.h"
@@ -29,6 +31,8 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_spawn_registry.h"
+#include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "CustomMonster.h"
 #include "InventoryOwner.h"
@@ -421,65 +425,97 @@ void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
         (u32)s_released_statics.size(), netid);
 }
 
-// STATIC_LIVE_SET covers statics released before the session: the peer releases
-// those missing from this bitset. Keyed on m_tSpawnID, so ids never need a fingerprint.
+// The static id table: table[spawn_id] is the object id of the host's live static
+// from that spawn point, 0xFFFF where it has none. Creatures stay 0xFFFF.
 
-u32 xrr_build_static_live_bitset(xr_vector<u8>& out_bits, u32& out_live)
+void xrr_build_static_id_table(xr_vector<u16>& out)
 {
-    out_bits.clear();
-    out_live = 0;
+    out.clear();
     const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return 0;
+    if (!alife) return;
 
     const auto& objs = alife->objects().objects();
     u32 max_sid = 0, live = 0;
     for (const auto& kv : objs)
     {
         CSE_ALifeDynamicObject* o = kv.second;
-        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
-        const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        if (sid > max_sid) max_sid = sid;
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1) || o->cast_creature_abstract()) continue;
+        max_sid = std::max(max_sid, static_cast<u32>(o->m_tSpawnID));
         ++live;
     }
-    if (!live) return 0;   // degenerate host state — never reconcile against an empty set
+    if (!live) return;   // degenerate host state: never reconcile against an empty set
 
-    const u32 bit_count = max_sid + 1;
-    out_bits.assign((bit_count + 7) / 8, 0);
+    // A Lua alife():create(spawn_id) can re-create a static that still lives.
+    out.assign(max_sid + 1, u16(0xFFFF));
+    u32 dupes = 0;
     for (const auto& kv : objs)
     {
         CSE_ALifeDynamicObject* o = kv.second;
-        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
-        const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        out_bits[sid >> 3] |= static_cast<u8>(1u << (sid & 7));
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1) || o->cast_creature_abstract()) continue;
+        u16& slot = out[o->m_tSpawnID];
+        if (slot == 0xFFFF) { slot = o->ID; continue; }
+        const u16 dropped = std::max(slot, o->ID);
+        slot = std::min(slot, o->ID);
+        if (++dupes <= 8)
+            Msg("![xrRazom][idspace] static id table: spawn_id %u lives twice — kept id %u, dropped %u (%s)",
+                u32(o->m_tSpawnID), u32(slot), u32(dropped), o->s_name.c_str());
     }
-    out_live = live;
-    return bit_count;
+    if (dupes)
+        Msg("![xrRazom][idspace] static id table: %u spawn ids live more than once", dupes);
+}
+
+void xrr_write_static_id_table(XrrWriter& w, const xr_vector<u16>& table)
+{
+    w.w_u32(static_cast<u32>(table.size()));
+    for (u16 id : table)
+        w.w_u16(id);
+}
+
+bool xrr_read_static_id_table(XrrReader& rd, xr_vector<u16>& out)
+{
+    out.clear();
+    const u32 count = rd.r_u32();
+    if (!rd.ok || count > 0x10000u || u64(count) * 2 > u64(rd.end - rd.p))
+    {
+        rd.ok = false;
+        return false;
+    }
+    out.resize(count);
+    for (u32 i = 0; i < count; ++i)
+        out[i] = rd.r_u16();
+    return true;
+}
+
+static u32 static_id_table_live(const xr_vector<u16>& table)
+{
+    return static_cast<u32>(std::count_if(table.begin(), table.end(),
+                                          [](u16 id) { return id != 0xFFFF; }));
 }
 
 void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
 {
-    xr_vector<u8> bits;
-    u32 live = 0;
-    const u32 bit_count = xrr_build_static_live_bitset(bits, live);
-    if (!bit_count) return;
+    xr_vector<u16> table;
+    xrr_build_static_id_table(table);
+    if (table.empty()) return;
 
     XrrWriter w;
-    w.w_u32(bit_count);
-    w.buf.insert(w.buf.end(), bits.begin(), bits.end());
+    xrr_write_static_id_table(w, table);
     XrrRpcDispatcher::send_reliable(conn, XrrMsgType::STATIC_LIVE_SET, w.buf);
-    Msg("[xrRazom][idspace] STATIC_LIVE_SET: %u live spawn ids (bitset %u bytes) -> peer %llu",
-        live, static_cast<u32>(bits.size()), netid);
+    Msg("[xrRazom][idspace] STATIC_LIVE_SET: %u live statics (table %u entries) -> peer %llu",
+        static_id_table_live(table), static_cast<u32>(table.size()), netid);
 }
 
 // Runs at world-create and as the Phase-B catch-up. Releases are synchronous so the
 // join sweeps queued behind it on the same stream see a settled registry.
-void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site)
+// after_build: this world was built from this table, so a release or sweep is an anomaly.
+void xrr_apply_static_live_set(const xr_vector<u16>& table, const char* site, bool after_build)
 {
-    if (!bits || !bit_count) return;
+    if (table.empty()) return;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
+    const u32 count = static_cast<u32>(table.size());
 
     // Collected first: each release mutates the registry being walked.
     // out_of_range > 0 means the two installs' world files differ.
@@ -492,10 +528,8 @@ void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site)
         if (o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime mint
         if (o->cast_creature_abstract()) continue;             // creatures: own channels
         const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        if (sid >= bit_count) ++out_of_range;
-        const bool host_has = sid < bit_count
-            && (bits[sid >> 3] & (1u << (sid & 7))) != 0;
-        if (!host_has)
+        if (sid >= count) ++out_of_range;
+        if (sid >= count || table[sid] == 0xFFFF)
             ghosts.push_back(static_cast<u16>(o->ID));
     }
 
@@ -526,10 +560,11 @@ void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site)
         xrr_release_entity(id);
         ++released;
     }
-    Msg("[xrRazom][idspace] static live set (%s): released %u ghost statics "
-        "(%u ONLINE / %u offline, %u candidates, %u beyond host bitset, host set %u bits)",
-        site, released, online_released, released - online_released,
-        static_cast<u32>(ghosts.size()), out_of_range, bit_count);
+    Msg("%s[xrRazom][idspace] static live set (%s): released %u ghost statics "
+        "(%u ONLINE / %u offline, %u candidates, %u beyond host table, host table %u entries)%s",
+        (after_build && released) ? "!" : "", site, released, online_released,
+        released - online_released, static_cast<u32>(ghosts.size()), out_of_range, count,
+        (after_build && released) ? " — ANOMALY after a table build" : "");
 
     // [spawn] children mint with m_tSpawnID=-1, invisible to the reconcile above, and
     // squat ids the host recycled. Never authoritative here; CONTAINER_OPEN refills them.
@@ -567,64 +602,182 @@ void xrr_apply_static_live_set(const u8* bits, u32 bit_count, const char* site)
         if (live) ++swept_online;
     }
     if (!children.empty())
-        Msg("[xrRazom][idspace] static live set (%s): swept %u [spawn]-children of live statics "
-            "(%u ONLINE, %u candidates)",
-            site, swept, swept_online, static_cast<u32>(children.size()));
+        Msg("%s[xrRazom][idspace] static live set (%s): swept %u [spawn]-children of live statics "
+            "(%u ONLINE, %u candidates)%s",
+            (after_build && swept) ? "!" : "", site, swept, swept_online,
+            static_cast<u32>(children.size()),
+            (after_build && swept) ? " — ANOMALY after a table build" : "");
+
+    // Renumbering a live registry is not possible: a mismatch means the build
+    // that minted this world did not hold this table.
+    u32 checked = 0, mismatched = 0;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* o = kv.second;
+        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
+        if (o->cast_creature_abstract()) continue;   // the actor is id 0 by construction
+        const u32 sid = static_cast<u32>(o->m_tSpawnID);
+        if (sid >= count) continue;
+        ++checked;
+        if (o->ID == table[sid]) continue;
+        if (++mismatched <= 16)
+            Msg("![xrRazom][idspace]   id mismatch: spawn_id=%u %s peer id=%u host id=%u",
+                sid, o->s_name.c_str(), u32(o->ID), u32(table[sid]));
+    }
+    Msg("%s[xrRazom][idspace] static live set (%s): verified %u statics, %u id mismatches",
+        mismatched ? "!" : "", site, checked, mismatched);
 }
 
 void xrr_handle_static_live_set(XrrReader& rd)
 {
-    const u32 bit_count  = rd.r_u32();
-    // 64-bit math: bit_count near UINT_MAX would wrap (bit_count+7)/8 to a
-    // tiny byte_count and defeat the length guard.
-    const u64 byte_count = (static_cast<u64>(bit_count) + 7) / 8;
-    if (!rd.good() || static_cast<u64>(rd.end - rd.p) < byte_count)
+    xr_vector<u16> table;
+    if (!xrr_read_static_id_table(rd, table))
     {
         Msg("![xrRazom][idspace] STATIC_LIVE_SET: malformed payload — ignored");
         return;
     }
-    xrr_apply_static_live_set(rd.p, bit_count, "catch-up");
+    xrr_apply_static_live_set(table, "catch-up", false);
 }
 
-// The LOAD_LEVEL bitset is stashed because the RPC buffer is transient; swept at
-// world-create, dropped at session end and on a LOAD_LEVEL that builds no world.
+// Cleared only by LOAD_LEVEL, the world step that consumes it, and session end:
+// the build reads it in place, and a WORLD_CREATE dispatched before the boot
+// leaves nothing to refill it.
+static xr_vector<u16> s_static_table;
+static bool           s_static_table_built = false;   // a build ran from it
 
-static xr_vector<u8> s_static_live_stash;
-static u32           s_static_live_stash_bits = 0;
+// Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
+static bool           s_build_active = false;
+static xr_vector<bool> s_build_reserved;   // by spawn_id: table id reserved, not yet handed out
 
-void xrr_peer_stash_static_live_set(const u8* bits, u32 bit_count)
+void xrr_peer_stash_static_table(xr_vector<u16>&& table, const char* from)
 {
-    // bit_count 0 (a save-load DETACH) still overwrites: the previous stash
-    // describes a world the host is discarding.
-    s_static_live_stash.assign(bits, bits + (bit_count + 7) / 8);
-    s_static_live_stash_bits = bit_count;
-    if (bit_count)
-        Msg("[xrRazom][idspace] static live set: %u bits stashed from LOAD_LEVEL — "
-            "swept at world-create", bit_count);
+    s_static_table = std::move(table);
+    Msg("[xrRazom][idspace] static id table: %u live of %u entries stashed from %s",
+        static_id_table_live(s_static_table), static_cast<u32>(s_static_table.size()), from);
 }
 
 void xrr_peer_apply_static_live_set()
 {
-    if (!s_static_live_stash_bits) return;
-    xr_vector<u8> bits;
-    bits.swap(s_static_live_stash);
-    const u32 bit_count = s_static_live_stash_bits;
-    s_static_live_stash_bits = 0;
+    if (s_static_table.empty()) return;
+    xr_vector<u16> table;
+    table.swap(s_static_table);
+    const bool after_build = s_static_table_built;
+    s_static_table_built = false;
 
     // Hundreds of releases, each running the Lua unregister chain inside the load screen.
     CTimer t;
     t.Start();
-    xrr_apply_static_live_set(bits.data(), bit_count, "world-create");
+    xrr_apply_static_live_set(table, "world-create", after_build);
     Msg("[xrRazom][idspace] static live set: world-create sweep took %u ms",
         t.GetElapsed_ms());
 }
 
 void xrr_peer_drop_static_live_set()
 {
-    if (s_static_live_stash_bits)
-        Msg("[xrRazom][idspace] static live set: stash dropped unapplied");
-    s_static_live_stash.clear();
-    s_static_live_stash_bits = 0;
+    if (!s_static_table.empty())
+        Msg("[xrRazom][idspace] static id table: stash dropped unapplied");
+    s_static_table.clear();
+    s_static_table_built = false;
+    s_build_active = false;
+    s_build_reserved.clear();
+}
+
+// Peer build (CALifeSurgeManager::spawn_new_objects)
+
+void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
+{
+    if (!xrr_is_peer_session() || s_static_table.empty()) return;
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+    const auto& graph = alife->spawns().spawns();
+    xrServer& srv = alife->server();
+    const u32 count = static_cast<u32>(s_static_table.size());
+
+    // Creatures keep the peer's own pick: the only one is the actor, id 0 by construction.
+    xr_vector<ALife::_SPAWN_ID> rebuilt;
+    rebuilt.reserve(spawns.size() + count);
+    for (ALife::_SPAWN_ID sid : spawns)
+    {
+        const auto* v = graph.vertex(sid);
+        if (v && v->data()->object().cast_creature_abstract())
+            rebuilt.push_back(sid);
+    }
+
+    // Only leaves are ever created. A rejected entry means the installs' all.spawn differ.
+    s_build_reserved.assign(count, false);
+    u32 reserved = 0, invalid = 0, taken = 0;
+    for (u32 sid = 0; sid < count; ++sid)
+    {
+        const u16 id = s_static_table[sid];
+        if (id == 0xFFFF) continue;
+        const auto* v = graph.vertex(ALife::_SPAWN_ID(sid));
+        if (!v || !v->edges().empty() || v->data()->object().cast_creature_abstract())
+        {
+            if (++invalid <= 16)
+                Msg("![xrRazom][idspace] peer build: host static spawn_id=%u id=%u has no buildable "
+                    "spawn point here (%s) — skipped", sid, u32(id),
+                    !v ? "no vertex" : !v->edges().empty() ? "group vertex" : "creature");
+            continue;
+        }
+        if (!srv.xrr_id_is_free(id))
+        {
+            if (++taken <= 16)
+            {
+                char who[192];
+                xrr_describe_id_occupant(id, who, sizeof(who));
+                Msg("![xrRazom][idspace] peer build: id %u for spawn_id=%u already taken — occupant %s; "
+                    "skipped", u32(id), sid, who);
+            }
+            continue;
+        }
+        srv.PerformIDgen(id);
+        s_build_reserved[sid] = true;
+        rebuilt.push_back(ALife::_SPAWN_ID(sid));
+        ++reserved;
+    }
+    std::sort(rebuilt.begin(), rebuilt.end());
+    rebuilt.erase(std::unique(rebuilt.begin(), rebuilt.end()), rebuilt.end());
+
+    Msg("%s[xrRazom][idspace] peer build: %u statics from the host table (own pick was %u spawns), "
+        "%u invalid, %u ids taken",
+        (invalid || taken) ? "!" : "", reserved, static_cast<u32>(spawns.size()), invalid, taken);
+    spawns.swap(rebuilt);
+
+    xrr::idspace::peer_prepare_world_ids(true, "peer build (table reserved)");
+    s_static_table_built = true;
+    s_build_active = true;
+}
+
+void xrr_peer_build_end()
+{
+    if (!s_build_active) return;
+    s_build_active = false;
+
+    u32 unclaimed = 0;
+    xrServer* srv = ai().get_alife() ? &ai().alife().server() : nullptr;
+    for (u32 sid = 0; sid < s_build_reserved.size(); ++sid)
+    {
+        if (!s_build_reserved[sid]) continue;
+        if (srv) srv->FreeID(s_static_table[sid], 0);
+        ++unclaimed;
+    }
+    s_build_reserved.clear();
+    if (unclaimed)
+        Msg("![xrRazom][idspace] peer build: %u reserved table ids were never created — freed",
+            unclaimed);
+}
+
+u16 xrr_static_build_id(ALife::_SPAWN_ID sid)
+{
+    if (!s_build_active || sid >= s_build_reserved.size() || !s_build_reserved[sid])
+        return 0xffff;
+    s_build_reserved[sid] = false;
+    return s_static_table[sid];
+}
+
+bool xrr_peer_world_build_active()
+{
+    return s_build_active;
 }
 
 void xrr_handle_static_released(XrrReader& rd)

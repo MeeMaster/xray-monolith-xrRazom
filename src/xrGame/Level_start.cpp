@@ -93,6 +93,7 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 		}
 	}
 	//---------------------------------------------------------------------------
+	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::xrr_net_start_await_table));  // xrRazom
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start1));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::net_start2));
 	g_loading_events.push_back(LOADING_EVENT(this, &CLevel::xrr_net_start_hold));   // xrRazom
@@ -107,6 +108,17 @@ bool CLevel::net_Start(const char* op_server, const char* op_client)
 
 shared_str level_version(const shared_str& server_options);
 shared_str level_name(const shared_str& server_options);
+
+// xrRazom: a peer's build inside net_start2 executes the host's static id table,
+// so it waits for it here, on the loading screen and before any server exists.
+// An abort fails the load like a refused connection, with nothing to free.
+bool CLevel::xrr_net_start_await_table()
+{
+	const XrrBootHold r = xrr_await_static_table();
+	if (r == XRR_BOOT_WAIT) return false;
+	if (r == XRR_BOOT_ABORT) net_start_result_total = FALSE;
+	return true;
+}
 
 // xrRazom: a peer waits here for the host's world-create data, after the
 // connect and before the step that consumes it. It cannot move ahead of the
@@ -158,6 +170,7 @@ bool CLevel::xrr_net_start_world()
 bool CLevel::net_start1()
 {
 	PROF_EVENT("CLevel::net_start1");
+	if (!net_start_result_total) return true;   // xrRazom: the await step aborted; vanilla never fails before here
 	// Start client and server if need it
 	if (m_caServerOptions.size())
 	{

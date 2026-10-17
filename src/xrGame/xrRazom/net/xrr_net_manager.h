@@ -114,6 +114,9 @@ public:
     lua_State* lua_state() const;
     // update()'s join-flow half, for the loading pump where update() never runs.
     void pump_join_flow(lua_State* L);
+    // The peer await step's pull: reads the wire and the queue, dispatches nothing
+    // (pull_inbound_messages and m_rpc are private). See XrrRpcDispatcher::peek_boot_message.
+    bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
 
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
 

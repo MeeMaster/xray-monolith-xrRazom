@@ -74,7 +74,11 @@ namespace idspace
 
     // Held until the world it belongs to exists: on receipt the generator still
     // belongs to the world being torn down. Apply before the peer's first update.
+    // Refused when the await step already took this boot's lease out of the queue:
+    // the build applied it, and a second stash would grant the same ids twice.
     void peer_stash_lease(const u16* ids, u32 count);
+    // The await step's copy, from the WORLD_CREATE still queued.
+    void peer_stash_queued_lease(const u16* ids, u32 count);
     void peer_apply_stashed_lease();
     void peer_drop_stashed_lease();   // session end
 
@@ -82,7 +86,7 @@ namespace idspace
     // against: vfFreeID is unchecked, and freeing into a rebuilt one corrupts the heap.
     void peer_clear_lease_pool(const char* reason);
 
-    // Call once per rebuilt world (CLevel::net_start2); a kept-alive world must not bump it.
+    // Once per world, through peer_prepare_world_ids; a kept-alive world must not bump it.
     void peer_note_world_built();
 
     bool peer_pool_holds(u16 id);
@@ -96,7 +100,14 @@ namespace idspace
     u32 peer_virgin_frontier_block();
 
     // A fresh new game marks the capture pending; a save reload keeps the lineage's value.
+    // A no-op once peer_prepare_world_ids latched: the build already captured.
     void peer_on_world_created(bool loaded_from_save);
+
+    // Capture the frontier, bump the generation, apply the stashed lease, in that
+    // order and once per world. fresh_build forces the capture: a build runs before
+    // peer_on_world_created marks it pending.
+    void peer_prepare_world_ids(bool fresh_build, const char* tag);
+    void peer_reset_world_ids_latch();
     // Must run before any adopted host id enters the generator, or those count
     // as peer-local allocation and push the reported frontier upward.
     void peer_capture_frontier(const char* tag = "peer world-ready");

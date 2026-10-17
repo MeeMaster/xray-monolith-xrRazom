@@ -112,8 +112,9 @@ public:
 	void register_object(CSE_ALifeDynamicObject* object, bool add_object = false);
 	void unregister_object(CSE_ALifeDynamicObject* object, bool alife_query = true);
 	void release(CSE_Abstract* object, bool alife_query = true);
+	// xrRazom: xrr_requested_id != 0xffff is an id the caller already reserved.
 	void create(CSE_ALifeDynamicObject*& object, CSE_ALifeDynamicObject* spawn_object,
-	            const ALife::_SPAWN_ID& spawn_id);
+	            const ALife::_SPAWN_ID& spawn_id, u16 xrr_requested_id = 0xffff);
 	void create(CSE_ALifeObject* object);
 	CSE_Abstract* create(CSE_ALifeGroupAbstract* object, CSE_ALifeDynamicObject* j);
 	// xrRazom (shared ID space): xrr_requested_id != 0xffff reserves exactly

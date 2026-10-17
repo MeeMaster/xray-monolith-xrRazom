@@ -64,6 +64,7 @@ struct XrrWorldEntry
     void clear_await_bundle() noexcept { m_await_bundle = false; settle_await(); }
     void clear_await_group()  noexcept { m_await_group  = false; settle_await(); }
     bool awaiting_bundle() const noexcept { return m_await_bundle || m_await_group; }
+    bool awaiting_world_create() const noexcept { return m_await_bundle; }
     bool await_bundle_expired() const;
     // Non-consuming, so a LOAD_LEVEL at the menu with an auto-rejoin queued
     // does not start a second server.
