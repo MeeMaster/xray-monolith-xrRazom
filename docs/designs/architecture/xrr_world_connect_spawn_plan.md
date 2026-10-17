@@ -1,0 +1,770 @@
+# World by connect spawn: staged plan
+
+**Status:** proposed · 2026-10-17. Not built. An adversarial review checked it against the code,
+and its findings are folded in. This is the implementation plan for the direction in
+[xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
+[xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
+[shipped_host_save_considerations_2026-10-17.md](../../audits/shipped_host_save_considerations_2026-10-17.md).
+
+Paths are relative to `src/xrGame/` unless stated; `xr/` = `src/xrGame/xrRazom/`, Lua =
+`xrRazom/gamedata/scripts/`, `V:` = the unpacked vanilla scripts.
+
+## 1. What the investigation changed
+
+Read against the code and measured on five GAMMA saves, the direction holds, with these
+corrections. Each one is folded into the direction doc as well.
+
+1. **The channel is about 3× larger than the doc said, and the engine has no zlib.**
+   - Step one is the whole map minus the actor, creatures and squads. It measures 1.15–1.34 MB
+     zlib-6 on an aged world and 0.86 MB fresh. Zlib was only the measuring tool.
+   - xrCore has no zlib, but it does have stronger codecs than the save's fast LZO:
+     - **LZO1X-1** (`rtc_compress`): what saves use. Step one is **1.47–1.76 MB aged and 1.07 MB
+       fresh** with it. This is the pessimistic bound.
+     - **LZO1X-999** (`rtc9_compress`, `xrCore/rt_compressor.h:12-13`): vanilla's own network
+       codec (`xrNetServer/NET_Compressor.cpp:23`).
+     - **PPMd** (`ppmd_compress`, `xrCore/ppmd_compressor.h:14-26`): vanilla MP's update
+       compressor (`xrServer_updates_compressor.cpp:210`).
+
+     LZO1X-999 and PPMd should land at or below the zlib figures. They could not be measured from
+     Python; stage 1 measures them.
+   - The doc's ~0.35 MB counted non-creature dynamics only. A complete substitute also carries
+     every static: 0.82–1.0 MB zlib, and that part barely grows with age. What does grow with age
+     is the player's stash contents (0.02 → 2.5 MB raw).
+   - It still fits. No row is over 2 KB, the per-connection send buffer is 4 MB
+     (`xr/net/xrr_net_sockets.cpp:7`), and the cap is 512 KB per message.
+2. **Do not filter off-level `client_data` on the host.**
+   - On the peer, the engine already drops it at `on_register` for objects off the current level
+     (`alife_dynamic_object.cpp:39-40`), but only when `keep_saved_data_anyway()` is false
+     (`:318-326`).
+   - That predicate is true for physic objects (doors and destroyables included), lamps,
+     eatables, cars, helis, script restrictors, traders, every anomalous zone (campfires
+     included), and the companion `se_projector` / `se_stmgun` (`gamedata/scripts/se_projector.script:63`).
+     Vanilla keeps their off-level `client_data`.
+   - A host-side strip would therefore introduce a divergence, and it saves only 13–20 KB zlib.
+3. **Smart-terrain job state is in the packet.** The marshal early-return in `STATE_Write` /
+   `STATE_Read` is commented out (`V:smart_terrain.script:924-1010`), so `npc_info` and
+   `arriving_npc` (host NPC ids) and the respawn bookkeeping ride in the row. A peer tolerates
+   ids it does not have: `init_npc_after_load` → `clear_job` is nil-safe.
+4. **Statics have no persisted pstor in Anomaly.**
+   - `CALifeStorageManager_before_save` copies pstor only into an existing
+     `m_data.game_object[id]` (`V:alife_storage_manager.script:174-185`). Only the actor,
+     stalkers, monsters and traders create that entry (a GAMMA grep agrees).
+   - So the host's own load already brings a static up in its saved section with an empty pstor.
+     `client_data` without pstor is vanilla-load parity; it only differs from the host's *live*
+     pstor.
+   - The pstor sidecar (stage 4) is a refinement, not a precondition.
+5. **The peer world-init mutes do not retire.**
+   - A row-built peer still has fresh m_data, its own actor and no `.scoc`, so first-run mods
+     still see a new game (the mutes: Lua `xrr_patch_peer_world_init.script`).
+   - Their results now arrive as host rows, so un-muting them would duplicate content.
+6. **The seam is `new_game` plus rows, not `CALifeStorageManager::load(buffer)`.** The buffer load
+   fails in four places:
+   - it has no actor, and every `on_register` dereferences `graph().level()`
+     (`alife_dynamic_object.cpp:39`, `alife_graph_registry.cpp:56-71`);
+   - an actor added from the `:167` hook is skipped by the `on_register` loop (its begin iterator
+     was captured at `:155`), and `registry().load` then clears what `create()` wrote;
+   - `spawns().load` asserts that the file exists (`alife_spawn_registry.cpp:56`), and the
+     registry chunk is mandatory;
+   - `xrr_on_alife_ids_restored(…, true)` would load a stale `<name>.xrr_peers` and treat the
+     world as the same lineage (`xr/core/xrr_id_space.cpp:707-714`).
+   Section 2 gives the seam that works.
+
+## 2. The channel, common to every stage
+
+### The row stream
+
+One byte stream per cut, compressed whole. The codec is decided in stage 1 (`rtc`, `rtc9` or
+PPMd, see §1.1), and `BEGIN` carries a codec byte, so the choice is not a wire change. `rtc9` is
+the default until measured: it is vanilla's network codec, and it decompresses as fast as `rtc`.
+
+1. **Objects.** The exact `objects().save` format: `u32 count`, then per row `u16 len +
+   Spawn_Write(TRUE)` and `u16 len + UPDATE_Write`, parent first
+   (`alife_object_registry.cpp:28-58`).
+2. **se_object sidecar.** `u16 count`, then `{u16 id, se blob}` for every row with an
+   `m_data.se_object[id]`. It reuses `xrr_capture_item_se_blob` / `xrr_write_se_blob_field`
+   (`xr/sync/xrr_item_se_data.cpp`), as the world seed does today (`xr/sync/xrr_world_seed.cpp:97-99`).
+3. **pstor sidecar** (stage 4 onward).
+
+The host writer is the save walk (`alife_object_registry.cpp:61-84`), with one widening.
+- **The save walk:** roots that `can_save() && !redundant() && ID_Parent == 0xffff`, then
+  children recursively, skipping `!can_save()`.
+- **The widening:** also non-saved roots of in-scope classes, with their subtrees. Mods spawn
+  zones non-saved, and the world seed ships them on purpose (`xr/sync/xrr_world_seed.cpp:43-47`).
+  Dynamic anomaly fields are the main case. Their `flCanSave = false` rides in the row, so the
+  peer's autosave still matches the host's save.
+- Stage 1 logs every host-live object the writer skipped, by section, so nothing else is missed
+  silently.
+- With two or more peers cut in one frame (a DETACH serializes once per peer,
+  `xr/net/xrr_net_level_change.cpp:809-832`), the compressed stream is cached and reused.
+
+**Filter: drop whole subtrees.** A dropped root drops every descendant. An orphan child is a
+null-dereference CTD twice over: at `register_object`'s parent lookup
+(`alife_simulator_base2.cpp:38-52`) and at `on_register`'s parent walk
+(`alife_dynamic_object.cpp:32-37`). Both are guarded only by `VERIFY`/`THROW2`, which are no-ops
+in Release. An item kept under the omitted host actor would silently attach to the peer's actor.
+
+Roots dropped in stages 1–4:
+- id 0;
+- every `cast_creature_abstract()`, avatars included;
+- every `CSE_ALifeOnlineOfflineGroup`;
+- whatever another channel still hand-builds: host-only runtime helis (`HELI_SPAWN`),
+  sleep-deployables (stash channel), break debris (`WORLD_OBJECT_SPAWN`). These are the
+  `owned_by_another_channel` classes (`xr/sync/xrr_world_seed.cpp:26-35`), minus items, which now
+  ride in the rows.
+
+Stage 7 folds the last three in.
+
+### Cut points
+
+The rows are cut where the host sends `WORLD_CREATE`, in the same call, so nothing interleaves on
+the main thread.
+
+| Boot | Rows? | Host cut site |
+|---|---|---|
+| Initial join, second peer mid-session | yes | `xrr_level_send_world_create` from `PEER_CHARACTER_SELECT` (`xr/net/xrr_rpc_join.cpp:815`), live host frame |
+| Save-load DETACH | yes | `xrr_on_alife_load` → `xrr_level_flush_save_load_notify` (`xr/mirror/xrr_mirror_registry.cpp:496-514`). The registry is the save just loaded. |
+| Host same-level ChangeLevel | yes | `on_host_level_change` at `alife_update_manager.cpp:195`, as today, before the host's own save and reload. That is safe: the host reloads the registry it just saved. |
+| Host cross-level transition, `CLIENT_READY` redirect, peer-own changer | no | the peer reloads its own autosave (`xr/net/xrr_net_level_change.cpp:557-561`) |
+
+The same-level cut stays where it is. Moving it to the alife-load seam is not a change of call
+site:
+- `xrr_level_flush_save_load_notify` drains only entries that a DETACH armed (`:804-833`);
+- the move needs a per-peer notify, a lone `LOAD_LEVEL` and the `SESSION_RESET` fallback;
+- it re-mints the gear ids and the lease.
+
+The two worlds differ only in `client_data`, which the host's `ClientSave` at `:226` refreshes
+after the cut. Stages 1–3 strip `client_data`. Stage 4's refresh pass does the same thing
+`ClientSave` does.
+
+### Transport
+
+- **Message.** Reuse `JOIN_WORLD_SEED`; do not mint a slot. It is already join-flow, its handler
+  is pure C++ and needs no world, and it multiplexes on a leading-u16 sentinel
+  (`xr/sync/xrr_world_seed.cpp:72-77`). Add two sub-actions:
+  - `ROWS_CHUNK`: `u16 index` + opaque bytes;
+  - `ROWS_END`: `u16 chunk_count`, `u32 raw_len`, `u32 crc32(raw)`.
+  `BEGIN` (0xFFFF) still resets the stash. Once the seed's own entries are gone (stage 3), rename
+  the row, e.g. `WORLD_ROWS`; renames are free.
+- **Chunks** are 64 KB reliable messages, about 25 for an aged world, sent in one burst.
+  `JoinBulkChunker`'s 1100 B unreliable-packet size is wrong for this.
+  - No pacing: ~1.8 MB fits the 4 MB per-connection buffer.
+  - An outbox could not help a DETACH anyway, since no host tick runs during the host's load
+    (`XrrNetManager::update` runs from `CActor::UpdateCL`).
+  - **Overflow is a silent drop today** (`xr/net/xrr_net_rpc.cpp:340-354`, and `JoinBulkChunker`
+    ignores the result). The row sender must check every send.
+  - **On a failure, close the connection** with a reason (`CloseConnection`). A `SESSION_RESET`
+    on a full buffer would fail too.
+- **Order on the reliable stream:** `BEGIN`, chunks, `END`, `WORLD_CREATE`. Seeing `WORLD_CREATE`
+  therefore implies every row arrived; count and crc are the integrity check.
+- **Send rate.** `SendRateMin/Max` are never set. Log the real per-connection value once in stage 1
+  before deciding anything: 1.8 MB takes ~7 s at 256 KB/s and ~2 s at 1 MB/s.
+- **nethealth** flags a joiner as `NO RESPONSE` once its backlog stays above 2 KB for 3 s
+  (`xr/net/xrr_net_health.cpp:29-30, 131-151`). It needs a bulk-in-flight exemption.
+
+### Peer assembly, in the await step
+
+This is the existing read-only step before `net_start1` (`Level_start.cpp:96`,
+`xr/net/xrr_net_level_change.cpp:305-349`).
+- **Consumption.** A new `XrrRpcDispatcher::take_boot_rows(fn)` removes only `JOIN_WORLD_SEED` row
+  sub-actions from `m_deferred` and `m_queue`, under `m_mutex` and respecting the drop watermark,
+  and feeds them to a C++ assembler. The menu-time `dispatch_pending_join` handler feeds the same
+  assembler, and whichever pump sees a chunk first takes it. No Lua runs.
+- **Run condition.** It becomes `awaiting_world_create() || rows_expected && !rows_complete()`.
+  Otherwise a `LOAD_LEVEL` and `WORLD_CREATE` drained together at the menu would skip the step
+  while chunks are still queued.
+- **Complete** means: `END` seen, every index present, the `BEGIN` codec's decompress yields `raw_len`, and the
+  crc matches. A crc failure aborts through the existing abort path.
+- **`WORLD_CREATE` with incomplete rows aborts at once, from stage 2.** This happens when one
+  chunk send failed but later ones succeeded. Waiting out the 120 s `XRR_AWAIT_BUNDLE_MS`
+  (`xr/net/xrr_rpc_join.cpp:77`) gains nothing. In stage 1 it is only logged, and the boot builds
+  from the table as today.
+- **A held `LOAD_LEVEL` keeps its rows.** `dispatch_typed` defers `LOAD_LEVEL` and `WORLD_CREATE`
+  behind a held boot (`xr/net/xrr_net_rpc.cpp:714-723`). Row sub-actions are jf=1, so without a
+  deferral they would dispatch into the *current* boot's assembler, and their `BEGIN` resets it.
+  They must be deferred with the held `LOAD_LEVEL`.
+- **"Rows expected"** is armed in `handle_load_level` for building boots (`!was_in_game`, or
+  `fresh_rejoin`; `xr/net/xrr_rpc_join.cpp:592-635`), never on the ChangeLevel branch.
+- **The queue has no cap** (unbounded deque and vector), so even an unconsumed 2 MB would not be
+  lost. Consuming the chunks is so nothing downstream has to ignore them.
+
+### Peer apply: `new_game` with host rows (stage 2 onward)
+
+`CALifeUpdateManager::new_game` (`alife_update_manager.cpp:277-309`) stays as it is: fresh
+generator, `PerformIDgen(0)`, `time_manager().init`, the `can_register_objects(false)` window,
+then the `on_register` loop over everything in id order. Inside `spawn_new_objects`
+(`alife_surge_manager.cpp:67-76`):
+
+1. **`xrr_peer_build_begin`** (`xr/sync/xrr_alife_send.cpp:685`) keeps only creature spawns, which
+   means the actor; its loop at `:698-703` already selects them. It keeps
+   `peer_prepare_world_ids(true, …)` (frontier capture → generation bump → lease) and applies the
+   host clock from the `WORLD_CREATE` head.
+2. **`spawn_new_spawns`** creates the actor through vanilla `create()`. That gives id 0
+   (`alife_simulator_base.cpp:218`), the PDA on a lease id, and the relocation through
+   `graph().update` → `xrr_relocate_join_actor` (`alife_graph_registry.cpp:56-69`). The level
+   registry now exists, which every later `on_register` needs.
+3. **New `xrr_peer_build_rows()`** registers the rows with the engine's own load pieces:
+   - Per row:
+     1. `CALifeObjectRegistry::get_object(IReader&)` (public static, `alife_object_registry.h:31-32`);
+     2. probe `xrr_id_is_free(id) && !objects().object(id, true)` **before** `objects().add`.
+        `add` on a taken id only `THROW2`s, which is a Release no-op, and keeps the old entry
+        (`alife_object_registry_inline.h:11-21`). The row would leak, or register as a phantom
+        entity outside `objects()`.
+   - Then, in id order: `PerformIDgen(id)` → `register_object(obj, false)`. That is the middle of
+     `CALifeStorageManager::load` (`alife_storage_manager.cpp:146-164`).
+   - **Drop on failure, whole subtree.** A row whose section cannot be created (`get_object`
+     returns null) or whose id is taken is deleted. Its subtree goes with it (parent-first order
+     makes that one pass), and it is logged loudly. The config fingerprint should make both
+     unreachable.
+   - **`objects().load` itself cannot be used.** It clears `m_objects` (`alife_object_registry.cpp:141`)
+     and would drop the actor.
+   - **Install the se_object sidecar into `m_data.se_object`** here, before new_game's
+     `on_register` loop. `on_register` and `server_entity_on_register` now run for every host
+     runtime row, and `smart_terrain.script:127` creates an empty entry if none exists. Merge
+     rather than replace. The VM is up, and this C++ → Lua write is not a loop.
+     - **Unverified 1.** Today's readers `xrr_read_item_se_data` / `xrr_apply_se_blob_replace`
+       gate on `xrr_se_data_ready()`, which needs `Level().CurrentEntity()`. No current entity
+       exists inside the build. The install needs a writer that skips that gate; name it when
+       building the stage.
+     - **Unverified 2.** `xrr_peer_mdata_apply` runs later, at the world-create seam, and writes
+       manifest keys into the live `m_data`. It replaces each key without a sub-filter
+       (Lua `xrr_peer_mdata.script:114-145`). If `se_object` is such a key, it would wipe the
+       early install before `SLS_Default`. Check the manifest.
+   - Rows arrive offline: `m_bOnline` is not serialized, as in a save load
+     (`xrServer_Objects_ALife.cpp:366`).
+4. **`xrr_peer_build_end`**, then new_game's `on_register` loop. It runs actor first, as a save
+   load does, so `se_smart_terrain:on_register`'s `alife():actor()` holds.
+
+**Ids.** Rows never contain id 0. Lease ids are disjoint from host live ids, because they are
+minted from the host's generator.
+
+**Frontier.** It is captured in `build_begin` before the rows, so it holds id 0 only, and
+`uUsedBlockTop` reports block 1. That is harmless: the lease windows sit above it. Capturing
+after the rows would count host dynamics and narrow the lease windows. Under rows the frontier is
+moot, because the peer's generator holds every host id. Stage 3 deletes the plumbing rather than
+reasoning about it.
+
+`xrr_on_alife_ids_restored(name, false)` / `xrr_on_alife_load(name, false)` keep today's peer
+semantics.
+
+**Lua.** The VM is rebuilt and `start_game_callback` has run before `load` (`alife_simulator.cpp:37,
+77, 79`). So `STATE_Read`, `on_before_register` and `on_register` all run on the new VM, after the
+peer patches are installed. The await step runs no Lua.
+
+**Clock.** Rows carry host-timeline `CTime` fields (smart terrain `last_respawn_update` and
+others), while today the peer's clock moves to the host's only at the world step
+(`xr/net/xrr_net_level_change.cpp:375-396`, forward-only).
+- **Stage 2** moves the `u64` game time into the `WORLD_CREATE` head, which the await step already
+  reads. `build_begin` sets it with `time_manager().change_game_time` directly, before any row
+  registers.
+- **Not through `xrr_apply_clock_delta_ms`.** That helper reaches `game_sv_Single::alife()`
+  (`xr/net/xrr_time_authority.cpp:93-117`), which is still NULL inside `new_game`: `load()` runs
+  in the `CALifeSimulator` constructor, and the pointer is assigned only after it returns
+  (`game_sv_single.cpp:32`). It would be a null-dereference CTD.
+- **The environment time and the time factor stay at the world step.** Its delta then comes out
+  to ~0; log it.
+
+## 3. Stages
+
+Each stage is shippable alone, testable in-game alone, and leaves solo and the host's own world
+byte-identical: every engine edit is a bridge call that is a no-op unless a peer build holds rows.
+Protocol numbers are written as offsets from today's 130. Read `XRR_PROTOCOL_VERSION` at the
+source when a stage lands.
+
+### Stage 1: ship the rows, change nothing
+
+**Goal.** Prove the cut, the transport and the assembly on real joins, and measure the host hitch,
+before anything depends on them.
+
+- **Host.**
+  - At each cut, write the filtered stream (objects + se_object sidecar), compress it, and send
+    `BEGIN` / chunks / `END` ahead of `WORLD_CREATE`.
+  - Log the time to serialize, the time to compress, rows, raw, compressed, per-level row counts,
+    the objects the writer skipped (by section), and the connection's send rate.
+  - **Codec comparison.** On the first cut of a session, also compress the same stream with all
+    three codecs (`rtc`, `rtc9`, PPMd) and log size and milliseconds for each. The peer logs
+    decompress milliseconds for the codec it received. That settles the default with real rows on
+    both machines.
+  - Add the nethealth exemption.
+- **Peer.** The await step assembles and crc-checks the rows, and the peer logs what it received.
+  The build is unchanged: it still comes from the static id table.
+  - "Change nothing" is about behaviour, not timing. The await step now also waits for `END`, so
+    the loading screen lasts as long as the transfer, even though this stage's build does not
+    use the rows.
+  - No census of rows against the world. Stage 2's oracle counters answer the same question on
+    the world that matters.
+- **Engine.** None.
+- **Wire.** Two `JOIN_WORLD_SEED` sub-actions: protocol +1.
+- **Retires.** Nothing.
+- **Risks.**
+  - The host frame at a live join: ~30–40k `Spawn_Write`s with Lua `STATE_Write` for script
+    classes, about the `objects().save` part of a save, plus compressing 6–10 MB. Python zlib-6
+    over the same bytes takes 32–90 ms. PPMd is slower than LZO on both ends, which is the trade
+    the codec comparison weighs against bytes on the wire. Measure it. If serialization itself is
+    too slow, nothing cheaper exists: that is vanilla's cost.
+  - Silent send-buffer overflow if two peers join in the same frame. Each connection has its own
+    4 MB buffer, so this should not happen; the stage logs it if it does.
+- **Tests.**
+
+| Run | Expect |
+|---|---|
+| Fresh GAMMA new game, peer joins | ≤ ~1.07 MB (the LZO1X-1 bound) in ~17 chunks; crc ok; the skipped-object log lists creatures, squads and the actor only |
+| Host loads an aged save (`sutasu - quicksave_8`), peer joins | ≤ ~1.47 MB; serialize + compress time logged; non-saved dynamic anomalies are in the rows |
+| First cut of a session | Codec comparison logged on the host (size + ms for `rtc`, `rtc9`, PPMd), decompress ms logged on the peer |
+| Mid-session host save load (DETACH) | Rows cut at alife load and assembled on the loading screen |
+| Host same-level ChangeLevel | Rows cut and assembled; the peer builds as today |
+| `WORLD_CREATE` with one chunk missing (forced) | Logged at once. The boot goes on, because stage 1 still builds from the table; stage 2 turns this into an abort. |
+| Second peer joins | Own cut and burst; no send failure; the first peer is unaffected |
+| `LOAD_LEVEL` + `WORLD_CREATE` + chunks in one pull | The step still waits for `END` |
+| HUD during a long transfer | No `NO RESPONSE` for the joiner |
+| Solo, host with no peers | No row code runs |
+
+### Stage 2: the peer world comes from the rows (non-creature, no `client_data`)
+
+**Goal.** The substitute itself. The peer no longer builds statics from all.spawn.
+
+- **Host.**
+  - Clear `client_data` in the written row: copy, clear, `Spawn_Write`, restore. The host CSE is
+    never left changed.
+  - Fill `s_host_seeded` from every cut (`xr/sync/xrr_world_seed.cpp:127`; it is global, so filling
+    it at each cut also covers a second joiner).
+  - **Call `refresh_car_se` at the cut, inside the row writer.** It moves out of the seed walk,
+    which stage 3 deletes; otherwise rows carry each car's saved pose until stage 4.
+  - **World-subscribed gate.** A per-peer set beside `m_ready_peers`, set in the same call that
+    cuts the rows (`xrr_level_send_world_create`). It is cleared only where rows will be re-cut:
+    the same-level rebuild, DETACH and disconnect. It is **not** cleared on a cross-level
+    transition, where the peer keeps its world.
+    - Give `ready_conns(…)` a third mode and add a `send_rpc_world(…)` primitive.
+    - Route these through it: `ITEM_SPAWN` (creation only, see below), `ITEM_MOVE` / `REMOVE` /
+      `STATE`, `STATIC_RELEASED`, `WORLD_OBJECT_SPAWN` / `REMOVE`, broadcast `CONTAINER_SNAPSHOT`,
+      `DESTROYABLE_DESTROY`, `EXPLOSIVE_EXPLODE`, `PHYS_IMPULSE`, `LOGIC_SECTION`.
+      `ENTITY_RELEASED` waits for stage 5: its non-creature branch returns early
+      (`xr/sync/xrr_alife_send.cpp:833-837`).
+    - **An item coming online stays ready-gated.** `xrr_on_world_item_online`
+      (`xr/sync/xrr_item_facts_host.cpp:433-446`) re-announces an item that already exists.
+      - It is gated only on `g_pGameLevel`, so every host load bursts thousands of these: each
+        DETACH, and same- and cross-level transitions too.
+      - Peers' subscription survives a cross-level transition, so routing the edge through the
+        world gate would push that burst into every peer's 4 MB buffer, where overflow is a silent
+        drop.
+      - Kept ready-gated, it behaves exactly as today. Only an actual creation (the
+        `s_pending_creations` path) goes through the world gate.
+      - Stage 7 removes the existence announcement from the online edge entirely.
+      - Host-originated `LOGIC_SECTION` is ready-only today, while peer-originated relays include
+        joiners (`xr/net/xrr_rpc_world.cpp:308, 1045`).
+      - The container sync's not-ready skip (`xr/sync/xrr_container_sync.cpp:1202`) reads the same
+        predicate.
+    - Unchanged, still ready-gated: `PHYS_STATE_BULK` and the AI bulk (periodic, latest-wins; held
+      ~60 Hz × the build they would only bloat the queue), the creature / NPC / heli / squad
+      families, and PDA / map.
+  - The peer holds every non-join-flow message until its world is live and then applies it in
+    order (`xr/net/xrr_net_manager.cpp:530-542`), so subscribed deltas land on the row-built world.
+    The item handlers are idempotent against an existing same-section copy
+    (`xr/sync/xrr_item_facts_peer.cpp:352-366, 414-424`).
+  - **`WORLD_CREATE` head:** the static table goes, the lease stays, and the clock joins it.
+  - `STATIC_LIVE_SET` is deleted. Its row was jf=1 and had the special world gate in
+    `is_join_flow_msg` (`xr/net/xrr_net_rpc.cpp:873-881`).
+- **Peer.**
+  - The build runs per section 2.
+  - **Host-owned marker.** `host_owns()` (`xr/sync/xrr_entity_release.cpp:93-104`) counts a
+    parentless entity as host-owned only for seed fixtures, mirrors and avatars. All.spawn
+    statics are excluded, and so, deliberately, are host-dropped ground items and helicopters.
+    - Row-built **non-item, non-heli** parentless entities become host-owned through a peer row-id
+      set. It is filled only by the build, cleared at session end and at each rebuild, and kept
+      across a cross-level reload.
+    - It feeds `host_owns()`, `xrr_peer_release_blocked*` and Lua `xrr_is_host_owned`.
+    - Ground items and helis keep today's rule, so a peer can still release its own dropped
+      items. Before widening it, find out why that exclusion exists.
+  - **The await step's two "newer `LOAD_LEVEL` → vanilla build" branches** (`:312-316, 336-340`)
+    become aborts, since no all.spawn build is left to fall back on.
+    - The abort must put the deferred `LOAD_LEVEL` (and its deferred row sub-actions, see §2)
+      back into the inbound queue, so the menu-time join pump starts the next boot.
+    - `replay_deferred_load_level` runs only while the game is live
+      (`xr/net/xrr_net_manager.cpp:530-536`), so without the requeue the peer would wait at the
+      main menu.
+    - The host already refuses a second save load while a peer is in flight (`:533-547`), so this
+      stays a defensive path.
+- **Engine seams.**
+  - `alife_surge_manager.cpp:72-74` gains `xrr_peer_build_rows()` between `spawn_new_spawns` and
+    `xrr_peer_build_end`.
+  - `create(…, xrr_requested_id)` (`alife_simulator_base.cpp:199-225`, `.h:115-125`) and
+    `xrr_static_build_id` are deleted. The `spawn_item` requested-id parameter stays, since every
+    runtime adopt uses it.
+  - The `spawn_supplies` guards (`alife_object.cpp:25`, `alife_trader.cpp:20`) **stay**. They now
+    matter only for the actor, whose own `[spawn]` they keep suppressed exactly as today.
+- **Wire.** `WORLD_CREATE` head reshaped, `STATIC_LIVE_SET` row deleted: protocol +1.
+- **Retires** (full call-site list in §5):
+  - the static id table's build half: the spawn-list rewrite, the reservations, and
+    `xrr_static_build_id`;
+  - `STATIC_LIVE_SET`;
+  - `xrr_apply_static_live_set`'s release, sweep and verify (`xr/sync/xrr_alife_send.cpp:509-627`).
+  - **The sweep must go now.** It releases children of live statics, and under rows those children
+    are the host's box contents.
+  - **The `STATIC_RELEASED` journal and its join replay must go now too.**
+    - The journal is never pruned when an id is reminted (`xr/sync/xrr_alife_send.cpp:388-423`),
+      and the handler checks only the section (`:781-812`).
+    - Under rows, a same-section successor the host minted at a released id is itself a row, and
+      the replay would release it.
+    - The runtime broadcast stays.
+- **Stays, as the oracle.** Every other join reconciler keeps running unchanged: the world seed's
+  join walk, container and trader snapshots, `JOIN_WORLD_ITEMS`, `JOIN_EXPLOSIVES_AUTH`,
+  `JOIN_PHYS_OBJECTS`, `JOIN_DESTROYED_OBJECTS`, and the vehicle and heli joins.
+  - The destroyed-object journal prunes only on `net_Spawn` (`xr/sync/xrr_alife_send.cpp:235`), so
+    an offline remint is not pruned. That is a pre-existing exposure, but now watch for it.
+  - They are idempotent on a correct world, and their existing counters are the oracle: seed
+    `present` = all with `taken` / `bad` = 0, reconcile released / spawned = 0,
+    `to_release.size()` = 0, and the claim census and `WORLD-BUILD DIVERGENT` alarm silent.
+  - No dry-run flags are written.
+  - `JOIN_PHYS_OBJECTS` in particular stays, because a row carries the CSE pose, not the live shell
+    pose (saved bones refresh only through `net_Save`, `xrServerEntities/xrServer_Objects.cpp:248-268`).
+    This stage adds no new binder-save calls; that is stage 4.
+- **Risks.**
+  - **Story ids on runtime non-creature rows** now reach the peer's story registry. A duplicate is
+    a CTD, not a refusal: `story_objects().add` hits `R_ASSERT4` while `duplicate_story_id_crash`
+    is TRUE, its default (`alife_story_registry.cpp:19-36`).
+    - At the build the registry is fresh apart from the actor, so rows cannot collide with each
+      other.
+    - A later peer-local claim of the same story id would collide. That is a task shadow, which is
+      an NPC (stage 5), or a mod.
+    - Log the row story ids the build registered.
+  - **Every retirement moves its runtime delta onto the world gate in the same stage.** A join half
+    covers the cut → `CLIENT_READY` window today. Once it is gone, only a world-subscribed delta
+    can. Stages 3 and 4 list each move.
+- **Tests.**
+
+| Run | Expect |
+|---|---|
+| Tester `save 1` (static-id field case), peer joins | Sidorovich lock granted; every oracle counter 0 |
+| Fresh new game, peer joins | Peer registry = host's non-creature registry by id and section; oracle 0 |
+| Aged save, peer joins | Off-level items exist on the peer (open a far stash after a transition); oracle 0 |
+| Host picks up a ground item between `WORLD_CREATE` and `CLIENT_READY` | The joiner sees it gone (subscribed `ITEM_MOVE`), no ghost |
+| Host opens a never-opened box after the join | Lazy loot arrives through `CONTAINER_OPEN` |
+| DETACH | Build from rows after the host's load; no online-edge `ITEM_SPAWN` reaches the joiner; no duplicate items |
+| Host cross-level transition with a peer | No `ITEM_SPAWN` online burst to the peer; no `RELIABLE SEND FAILED` |
+| Host creates an item between `WORLD_CREATE` and `CLIENT_READY` | It reaches the joiner (creation goes through the world gate) |
+| Peer cross-level, then back | Row-built objects persist through the peer's autosave; row-id set intact |
+| Peer script tries to release a row-built static | Host-authority gate refuses (host-owned marker) |
+| Superseding `LOAD_LEVEL` during the await | Boot aborts; the requeued `LOAD_LEVEL` boots from the menu pump with its own rows; no wait at the menu; no all.spawn build |
+| Peer drops an item, then a peer script releases it | Allowed (ground items keep today's ownership rule) |
+| Rows crc failure (forced) | Boot aborts to the menu with a reason |
+| Solo, host | Byte-identical |
+
+### Stage 3: delete what stage 2 proved redundant
+
+**Goal.** Remove the reconcilers whose stage-2 counters read zero across the test matrix. This
+stage is deletion plus one prerequisite fix.
+
+- **Prerequisite: close the cross-level drop seam.**
+  - On a cross-level `LOAD_LEVEL`, `xrr_msg_queue_drop_preceding` (`xr/net/xrr_rpc_join.cpp:646`)
+    and the batch drop (`xr/net/xrr_net_rpc.cpp:912-917`) discard undispatched world deltas that
+    preceded it.
+  - Today the Phase B snapshots repair that; after this stage nothing would.
+  - **Fix: exempt the world-subscribed families from the drop watermark** on the ChangeLevel
+    branch. They stay queued and apply after the reload, to the same persisted world. The
+    ready-gated families keep being dropped.
+  - Applying them *before* the change instead would mean re-entrant, unbudgeted non-jf dispatch
+    from inside the jf pass. `handle_load_level` runs inside `dispatch_pending_join`, and
+    `lua_change_level` is called synchronously (`xr/net/xrr_net_rpc.cpp:883-943`,
+    `xr/net/xrr_rpc_join.cpp:638`).
+- **Prerequisite: move the runtime deltas onto the world gate** for every join half this stage
+  retires:
+  - `HELI_LIFECYCLE` (with the heli join replay);
+  - `VEHICLE_DAMAGE` edges (with `send_join_states`).
+- **Deleted (join halves only):**
+  - the world seed's `BEGIN` / entries / blob-only walk, stash, retries and lamp hold
+    (`xr/sync/xrr_world_seed.cpp` ~500 of 892 lines). `DELTA` and `SE_MUTATE` stay.
+  - `XrrJoinSync::containers`. The `CONTAINER_OPEN` solicited fill and every runtime snapshot stay.
+  - `JOIN_WORLD_ITEMS`, with its `link_existing_copy` join mode. `xrr_send_join_player_items`
+    stays: avatars are hand-built.
+  - `JOIN_EXPLOSIVES_AUTH`, plus the explosive carve-out in `xrr_item_rides_world_channel`.
+  - the heli join replay; the vehicle join's `send_join_states` (if stage 2 showed car pose and
+    damage match — the damage-edge broadcast and `send_join_seat` stay).
+  - the `WORLD-BUILD DIVERGENT` alarm, the claim census and the ADOPT-OVER-RELEASED diagnostics
+    (`xr/sync/xrr_mirror_map.cpp`).
+    - `xrr_adopt_host_id` stays, for runtime spawns.
+    - `xrr_release_squatter` stays for good. `ITEM_SPAWN` into a parent uses it
+      (`xr/sync/xrr_item_facts_peer.cpp:417`), and a starved lease (pool dry → local mint) can
+      still land on a host creature or squad id, which rows never reserve.
+  - the mint census and the static census (`xr/core/xrr_id_space.cpp:121-210`).
+  - the frontier plumbing: the `CLIENT_READY` u16, `host_static_frontier_block` and the possession
+    mint hint. Under rows the peer's generator holds every host id, so the peer's frontier says
+    nothing the host does not already know.
+    - The commit states what lease windows key on instead. Read the lease mint first: whether it
+      already ignores a block-1 frontier and uses `host_static_frontier_block`, or the host's own
+      generator, is unverified.
+    - The lease itself stays.
+- **Not deleted, with the reason:**
+  - **`XrrJoinSync::traders`.** The rows carry `m_trader` / `m_lesnik` contents but not the trader
+    profile cfg (`xrr_apply_trader_profile`, `xr/sync/xrr_trade_sync.cpp:153-161`). Narrow it to
+    the profile only, or keep it whole.
+  - **`JOIN_PHYS_OBJECTS`, `JOIN_DESTROYED_OBJECTS`, `ANOMALY_ZONES_SYNC` join, `JOIN_INTERACTABLES`.**
+    These depend on `client_data` (stage 4).
+- **Row deletes.** Do not widen `STATIC_RELEASED` into a general row-delete. `ITEM_REMOVE` and
+  `WORLD_OBJECT_REMOVE` already cover runtime objects. Stage 7 settles on one row-delete together
+  with the one row-spawn.
+- **Wire.** Deleted rows need no bump (the table fingerprint covers them). Dropping the
+  `CLIENT_READY` frontier field does: protocol +1.
+- **Tests.**
+  - The whole stage-2 matrix again, now without the oracles.
+  - Plus: a host world delta in flight across a host cross-level transition (drop an item, then
+    transition at once) is present on the peer after the reload.
+  - Plus: a heli killed, or a car damaged, between `WORLD_CREATE` and `CLIENT_READY` is
+    dead / damaged on the joiner.
+
+### Stage 4: `client_data` and per-object Lua state
+
+**Goal.** The peer restores level object logic the way vanilla does on a load, instead of
+re-deriving it.
+
+- **Host.**
+  - Stop clearing `client_data`. Do not filter it either: the engine scopes it at `on_register`
+    by vanilla's own predicate.
+  - Refresh online objects before the cut. This is the `refresh_car_se` pattern
+    (`xr/sync/xrr_world_seed.cpp:107-122`: `go->net_Save(pkt); se->load(pkt)`), generalized to
+    every online in-scope row with `net_SaveRelevant()`, actor excluded.
+    - **Refresh into the written row only.** Swap the CSE's `client_data` and saved bones out,
+      `load`, `Spawn_Write`, then restore, as stage 2 does for clearing. A join then never changes
+      the host's own entities.
+    - Cars are the exception: `refresh_car_se` already writes the host CSE today.
+    - `CLevel::ClientSave` cannot be scoped (`Level_network.cpp:249-298`).
+    - One refresh brings `client_data` (binder logic position) and `CSE_PHSkeleton` saved bones
+      up to date together.
+    - DETACH needs no refresh: the registry is the save just loaded.
+  - **pstor sidecar.** `{u16 id, pstor, pstor_ctime}` for online in-scope rows with non-empty
+    `client_data`, read live from `db.storage[id].pstor`.
+    - It needs a shared helper lifted from `write_npc_pstor_blob`
+      (`xr/net/xrr_rpc_npc_trade.cpp:306-337`), without the dialog-lock strip and with `CTime`
+      support (`xr/sync/xrr_pstor_serialize.h`).
+    - Offline statics have no source and ship nothing; that is vanilla parity. Restrictors keep
+      storage while offline (`V:bind_restrictor.script:80`).
+- **Peer.** Install the pstor sidecar as `m_data.game_object[id] = {pstor_all, pstor_ctime}`
+  before `SLS_Default`; the world-create seam is fine.
+  - The vanilla consumer `on_pstor_load_all` (`V:alife_storage_manager.script:30-44`) moves it
+    into `db.storage` inside binder load.
+  - Never pre-install into `db.storage`: the binder `__init` wipes it
+    (`V:bind_physic_object.script:32`).
+- **Engine.** None.
+- **Wire.** The pstor sidecar: protocol +1.
+- **Prerequisite: move the runtime deltas onto the world gate** for every join half this stage
+  retires:
+  - host-originated `INTERACT` (`xr/net/xrr_rpc_world.cpp:239`, `send_up_or_fanout`);
+  - `ZONE_STATE` and `ANOMALY_ZONES_SYNC`;
+  - `ARTIFACT_REVEAL` (`xr/sync/xrr_artifact_sync.cpp:229`).
+  - For `PHYS_STATE_BULK`, first check whether the settled keep-alive
+    (`xr/sync/xrr_physics_sync.cpp:706-748`) re-sends a prop that came to rest inside the window.
+    If it does not, give a settled frame a world-gated reliable send.
+- **Retires:**
+  - `JOIN_PHYS_OBJECTS`, once the refresh carries shell poses;
+  - `JOIN_DESTROYED_OBJECTS`' join half:
+    - broken breakables and destroyed hulls are released and absent from the rows
+      (`BreakableObject.cpp:246-254`, `PHDestroyable.cpp:217`);
+    - lamp broken state rides `client_data` (`HangingLamp.cpp:226`);
+    - exploded explosive props: confirm they are released;
+  - `JOIN_INTERACTABLES`' door and restrictor entries (campfires stay; their state is
+    `m_data.campfire_states`);
+  - the join-time "nil" wait in `xrr_patch_restrictor_logic`;
+  - the `loaded=false` hacks in `xrr_patch_client.script:118-134` (the reason they exist is that
+    no `client_data` was shipped);
+  - `ANOMALY_ZONES_SYNC`' join half, if the zone binder's `cur_layer` rides `client_data`. Check it
+    first; the runtime post-emission rebroadcast stays.
+- **Gains, for free:**
+  - level-changer `enabled` / invite (no sync exists today);
+  - smart-cover loopholes;
+  - zone disabled state;
+  - heli client state on all.spawn helis.
+- **Stays.**
+  - `LOGIC_SECTION` live deltas;
+  - `xrr_patch_logic_heal`, which now also heals the host's bad saved logic on the peer;
+  - the world-init mutes.
+- **Risks.**
+  - **A Lua error in any binder `:save` at the cut deletes that object's binder on the host.**
+    `CScriptBinder::save` wraps the call in `catch(...) { clear(); }` (`script_binder.cpp:219-232`).
+    - A real save carries the same risk. The difference is that the cut runs it at a new time,
+      against the live world.
+    - `refresh_car_se` already does this for cars at every join, which is precedent but not proof.
+    - Log every refresh failure by section.
+  - **Host frame cost:** one Lua binder save per online relevant object (hundreds on GAMMA). Not
+    measured; time it in this stage.
+  - **The three static schemes that write pstor** (`V:heli_move.script:138`, `ph_car.script:348`,
+    `sr_psy_antenna.script:414`) are the discriminating test for the sidecar. If it proves
+    unnecessary, drop it rather than keep it on principle.
+- **Tests.**
+
+| Run | Expect |
+|---|---|
+| Host opens a scripted door, peer joins | Peer's door starts in the host's section with no `JOIN_INTERACTABLES` entry |
+| Host disables a zone or breaks a lamp, peer joins | Same state on the peer, with no destroyed/zone join message |
+| Disabled level changer on the host | Disabled on the peer |
+| Host pushes a physics prop, peer joins | The prop is at the host's pose, from the row |
+| Heli on its scripted path (`heli_move` pstor) | Peer's heli logic continues, not restarted |
+| Peer leaves for a level, returns | keep=true rows restore the host's logic on re-entry |
+| Lua error injected in one binder save | That binder logged as failed; host world otherwise intact |
+
+### Stage 5: creatures per level (direction step 2a)
+
+**Goal.** NPCs and monsters on the peer's level come from host rows. Mirrors become adoption, and
+`switch_online` is the engine's own.
+
+- **One apply path.** Creature rows do **not** ride the build rows. Whatever the boot, a
+  `LOAD_LEVEL` comes with a per-level creature burst, registered into the live alife at the world
+  step (the world seed's `register_object(dyn, true)` path, `xr/sync/xrr_world_seed.cpp:458-490`).
+  - A cross-level reload carries no build rows, so this path is needed anyway, and one path is
+    simpler than two.
+  - The cut is at the same sites as section 2, plus the cross-level transition site.
+    - On a cross-level transition, `WORLD_CREATE` goes out *before* the host's own transition
+      (`xr/net/xrr_net_level_change.cpp:552`), so the burst is cut there.
+    - It carries the destination level's creatures as offline host CSEs, which are valid rows.
+    - A cut at the host's later alife load would arrive after the peer's world step.
+- **Host.** Write creature rows for the peer's level with their inventories.
+  - Blank `client_data` on them. Under marshal, stalker logic is not in it anyway
+    (`V:xr_motivator.script:543-549`), and vanilla's own connect spawn clears it
+    (`xrServer_CL_connect.cpp:51`).
+  - Blank `ini_string`, or stub `register_npc` on the peer. `ini_string` drives `register_npc` →
+    job selection for host NPCs on the peer.
+  - Squads are left out: their members arrive squadless, as mirrors are today.
+- **Peer.** **Adopt** every registered creature row (`MirrorRegistry::adopt_row`).
+  - `add`, or `move_to_dead` when health ≤ 0;
+  - `m_never_onlined`;
+  - `can_switch_online(false)`;
+  - `flCanSave = FALSE`, so the peer's autosave never holds host NPCs.
+  - `ENTITY_ONLINE` → `reonline_mirror` (`xr/mirror/xrr_mirror_spawn.cpp:532-579`) brings them online.
+    Its 4-per-tick cap stays, because `add_online` brings whole inventories.
+  - A health-0 row spawns dead through `CEntity::net_Spawn` (`entity.cpp:225`), with no `Die()`
+    and no Lua death callback. That is less Lua than today's corpse-on-join `Die()`.
+- **Engine seams (mandatory before any creature row exists on a peer).**
+  - **Brain freeze.** `CALifeMonsterBrain::update` (`xrServerEntities/alife_monster_brain.cpp:156`)
+    returns on a peer session; `CALifeHumanBrain` derives from it.
+    - Squadless members are scheduled one by one.
+    - `m_smart_terrain_id` is in the row (`xrServer_Objects_ALife_Monsters.cpp:1352`), so an
+      unfrozen `process_task` dereferences a null `task()` (`xrServer_Objects_ALife.h:403`; the
+      `THROW3` is a Release no-op).
+  - **Release freeze.** `redundant()` → `release` (`alife_switch_manager.cpp:232-250`,
+    `alife_monster_abstract.cpp:243-272`) must not release a host row on a peer; the host's
+    `ENTITY_RELEASED` owns that. Gate it on `xrr_is_mirror_or_corpse(id)`.
+  - No new bridge predicate is needed. `xrServerEntities` already includes the bridge
+    (`xrServerEntities/xrServer_Objects_ALife_Monsters.cpp:14`), so the brain gate in
+    `alife_monster_brain.cpp` can include it the same way.
+- **Wire.**
+  - A creature-burst sub-action on the row message.
+  - `ALIFE_ONLINE_BULK` / `ALIFE_ENTITY_ONLINE` keep their record for avatars and runtime spawns.
+    For an adopted NPC, `claim_host_id`'s `Present` arm (`:353-422`) already treats the id as held.
+  - Protocol +1.
+- **Retires:**
+  - NPC join inventories (`send_join_inventories`, `xr/player/xrr_peer_proxy.cpp:285-316`) and
+    `XrrNpcInventoryQueue`;
+  - the corpse-on-join `Die()` (`xr/mirror/xrr_mirror_spawn.cpp:699-711`);
+  - `hold_first_onlines`.
+- **Prerequisite: `ENTITY_RELEASED` onto the world gate.** It covers the creature releases in the
+  cut → `CLIENT_READY` window.
+- **Stays until stage 7:**
+  - `create_mirror_cse` and the spawn fields of the record, for runtime creature spawns;
+  - avatars on the create path always (`owner_netid` is not in a row).
+- **Risks.**
+  - **Story ids on creature rows** can collide with the peer's task shadows
+    (`xrr_create_shadow_npc`). That is a CTD: `story_objects().add` hits `R_ASSERT4` while
+    `duplicate_story_id_crash` is TRUE (`alife_story_registry.cpp:19-36`).
+    - Before registering a creature row, probe the story registry and release a conflicting
+      shadow first.
+    - Same-level shadows retire; off-level ones stay.
+  - **Smart terrains run job logic against creature rows.** `se_stalker:on_register` →
+    `smart:register_npc`, and `on_unregister` → `unregister_npc`, so the peer's smart terrains
+    act on host NPCs; only `try_respawn` and `update` are stubbed. Blanking `ini_string` may not
+    be enough, because `m_smart_terrain_id` is in the row. Investigate before this stage starts.
+  - **A creature that host offline A-Life moves off the level** stays frozen on the peer until
+    `ENTITY_RELEASED`. Its story-id lookups resolve to the stale row.
+  - **Dead-row `net_Spawn` with GAMMA binders.** Unverified.
+  - **Specific-character uniqueness** (`m_specific_characters`, the world registry container) now
+    matters, because rows carry host specific characters.
+- **Tests.**
+  - Join with stalkers, monsters and corpses on the level: no hand-built NPC, inventories
+    present at online, corpses dead with no death callback on the peer.
+  - Cross-level transition: the new level's creature burst arrives and old-level creatures are not
+    in the peer's autosave.
+  - Peer standing near an NPC offline on the host: no brain update and no release.
+  - A runtime NPC spawned after the join still mirrors through the create path.
+
+### Stage 6: squads from rows (direction step 2b)
+
+- **What a squad row needs.**
+  - It ships as a unit with **all** its member rows. `register_member` does
+    `objects().object(id)` with no `no_assert` (`alife_online_offline_group.cpp:100-133`).
+  - The live-register path calls `groups().on_after_game_load` per squad; the load does that only
+    in its outer overload (`alife_storage_manager.cpp:238`).
+- **Switching becomes squad-granular.**
+  - `ENTITY_ONLINE` switches the squad.
+  - The gate at `alife_online_offline_group.cpp:211` exempts adopted squads pinned by
+    `can_switch_online`.
+  - The host gains a squad release edge: none exists today (`xr/sync/xrr_alife_send.cpp:833`).
+- **Retires** same-level squad beacons, `JOIN_SQUAD_REGISTRY` for the peer's level, and same-level
+  task shadows.
+- **Stays.** `SQUAD_REGISTRY` stays for off-level squads.
+- **Open.** Whether the vanilla spot code can draw from row squads while the peer mutes
+  `sim_squad_scripted` (`xrr_patch_client.script:425-475`). Investigate before planning this stage
+  in detail.
+- No test rows yet: this stage is sketch-level by intent.
+
+### Stage 7: runtime spawns as one row message (direction step 3)
+
+`XRR_SEED_DELTA` is already exactly `Spawn_Write` + `UPDATE_Write` + se blob
+(`xr/sync/xrr_world_seed.cpp:81-102, 254-279`). That is the template.
+
+- **One creation message.** Every host entity *creation* (not online edge) sends its row through
+  `send_rpc_world`. It replaces:
+  - the creation case of `ITEM_SPAWN`;
+  - `WORLD_OBJECT_SPAWN`;
+  - `HELI_SPAWN`;
+  - the spawn fields of `ALIFE_ENTITY_ONLINE`;
+  - the stash-anchor materialization in `resolve_or_spawn_stash_anchor` (`xr/sync/xrr_pda_stash.cpp:~88-130`).
+- **Fields a row does not carry** ride as a small tail:
+  - the live shell pose;
+  - the debris visual and split source / bone;
+  - item `attached`, `fixed`, `remaining_uses` and the GL magazine;
+  - the actor-relative parent encoding.
+- **The online edge stops announcing existence.** That also fixes stage 2's DETACH burst.
+- **Retires** the spawn halves of those messages and `create_mirror_cse` for NPCs. Avatars stay.
+- **Wire:** protocol +1. Design this message in full, out loud, before minting it (CLAUDE.md,
+  *Protocol changes for mod compat must generalize*).
+- No test rows yet: this stage is sketch-level by intent.
+
+## 4. Still open after this investigation
+
+- **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
+- **Host hitch** for the cut (stage 1) and for the refresh pass (stage 4).
+- **Not verified:**
+  - whether car wheel / door health rides `CCar::net_Save`, which decides the vehicle join in stage 3;
+  - whether exploded explosive props are released;
+  - whether the zone binder `cur_layer` rides `client_data`;
+  - whether `ZONE_STATE` covers disabled zones.
+- **Unmuted first-run mods on the peer:** `TB_Remove_Bugged_Stashes`, Fair Fast Travel
+  (`fft_restrictors_spawned`) and the release half of ZCP `item_removal_done`. Today the
+  host-authority gates catch them; that the catch is complete is unverified.
+- **Other `se_*` `STATE_Read` bodies that dereference ids of objects absent from the rows.** None
+  was found; smart terrains tolerate them.
+- **Why `host_owns()` excludes ground items and helis.** Stage 2 keeps the exclusion; widening it
+  needs that answer first.
+- **What lease windows key on once the frontier is deleted** (stage 3).
+- **Smart-terrain job logic against creature rows** (stage 5).
+- **Stage 6 as a whole** (see its Open line).
+
+## 5. Retirement map
+
+| Sync | Goes in | Kept part |
+|---|---|---|
+| Static id table build half, `STATIC_LIVE_SET`, release / sweep / verify | 2 | `spawn_supplies` peer guards (actor), the reduced `build_begin` |
+| `STATIC_RELEASED` journal and join replay | 2 (destructive on rows) | the runtime broadcast |
+| World seed join walk, stash, retries, lamp hold | 3 | `DELTA` (until 7), `SE_MUTATE` |
+| Container join snapshots | 3 | `CONTAINER_OPEN` fill, every runtime snapshot |
+| Trader join snapshot | 3 (narrowed) | profile cfg apply |
+| `JOIN_WORLD_ITEMS`, `JOIN_EXPLOSIVES_AUTH` | 3 | join player items (avatars), `link_existing_copy` for runtime |
+| Heli join replay, vehicle join states | 3 | `HELI_SPAWN` until 7; `HELI_LIFECYCLE` and damage edges (now world-gated); seats |
+| Adopt alarm, claim census, mint census, frontier plumbing | 3 | `xrr_adopt_host_id`, `xrr_release_squatter`, the lease |
+| `JOIN_PHYS_OBJECTS`, `JOIN_DESTROYED_OBJECTS` join half | 4 | `PHYS_STATE_BULK`, `PHYS_IMPULSE`, destroy / explode edges |
+| `JOIN_INTERACTABLES` doors and restrictors, restrictor nil-wait, `loaded=false` hacks | 4 | campfires, `LOGIC_SECTION` |
+| `ANOMALY_ZONES_SYNC` join half | 4, if verified | post-emission rebroadcast |
+| NPC join inventories, corpse-on-join `Die()`, `hold_first_onlines` | 5 | `reonline_mirror`, `ENTITY_OFFLINE`, `NPC_DIED`, `ENTITY_RELEASED`, mirror sets |
+| Same-level beacons, squad join bulk, same-level task shadows | 6 | `SQUAD_REGISTRY` off-level |
+| `ITEM_SPAWN` / `WORLD_OBJECT_SPAWN` / `HELI_SPAWN` creation, `create_mirror_cse` (NPCs) | 7 | avatars' create path |
+| Peer world-init mutes | never | — |
+| Info portions, tasks, map spots, relations, encyclopedia, PeerDb / pstor of the actor, stats, time, weather, zone states, torrid phases, artifact paths, live AI | never | — |
+
+Rough size: stage 2–3 delete ~1,600–1,900 lines and add the row writer, assembler, builder,
+gate and marker. Stage 5 deletes ~1,300 more, and stage 7 ~600–700.
