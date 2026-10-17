@@ -46,6 +46,10 @@ public:
     // Raw conn handles of dropped peers; the caller resolves conn→netid.
     void take_disconnects(xr_vector<u32>& out);
 
+    // Host: closes a peer's connection and queues it for take_disconnects, since
+    // a local close raises no status callback.
+    void close_peer(HSteamNetConnection conn, pcstr reason);
+
     // 0 when no "+connect <id>" is pending.
     u64  take_steam_join();
 

@@ -2864,6 +2864,11 @@ void CCC_RegisterCommands()
 	// g_xrr_rpc_stats in xrr_net_rpc.cpp.
 	CMD4(CCC_Integer, "xrr_rpc_stats", &g_xrr_rpc_stats, 0, 1);
 
+	// xrRazom: world-row codec (0 rtc default, 1 rtc9) and a one-shot skipped chunk
+	// (-1 = none). Both persist in user.ltx. See xrRazom/sync/xrr_world_rows.cpp.
+	CMD4(CCC_Integer, "xrr_rows_codec", &g_xrr_rows_codec, 0, 1);
+	CMD4(CCC_Integer, "xrr_rows_drop_chunk", &g_xrr_rows_drop_chunk, -1, 4095);
+
 	// xrRazom: perf probe — frame-stutter detection +
 	// windowed engine-timer capture (the latter needs rs_stats 1). 0 = off.
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.

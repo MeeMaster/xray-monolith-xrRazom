@@ -276,6 +276,11 @@ public:
     // the type byte. False when none is queued.
     bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload) const;
 
+    // Removes, in the same order and above the watermark, every JOIN_WORLD_SEED
+    // ahead of the first WORLD_CREATE, LOAD_LEVEL or SESSION_RESET: what follows
+    // one of those belongs to the next boot. A DELTA ahead of BEGIN stays ahead of it.
+    void take_boot_cut(xr_vector<XrrRawMessage>& out);
+
     // seq 0 marks a synthesised dispatch (HELLO), which is never a drop watermark.
     void dispatch_one(lua_State* L, HSteamNetConnection sender, const xr_vector<u8>& raw,
                       u32 recv_ms = 0, u32 seq = 0);

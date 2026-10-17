@@ -406,6 +406,7 @@
     <ClCompile Include="sync\xrr_npc_info_sync.cpp" />
     <ClCompile Include="sync\xrr_mcm_sync.cpp" />
     <ClCompile Include="sync\xrr_world_seed.cpp" />
+    <ClCompile Include="sync\xrr_world_rows.cpp" />
     <ClCompile Include="sync\xrr_destroyable_sync.cpp" />
     <ClCompile Include="sync\xrr_heli_sync.cpp" />
     <ClCompile Include="sync\xrr_mounted_gun_sync.cpp" />
@@ -467,6 +468,7 @@
     <ClInclude Include="sync\xrr_npc_info_sync.h" />
     <ClInclude Include="sync\xrr_mcm_sync.h" />
     <ClInclude Include="sync\xrr_world_seed.h" />
+    <ClInclude Include="sync\xrr_world_rows.h" />
     <ClInclude Include="sync\xrr_destroyable_sync.h" />
     <ClInclude Include="sync\xrr_heli_sync.h" />
     <ClInclude Include="sync\xrr_mounted_gun_sync.h" />

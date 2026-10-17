@@ -2,6 +2,10 @@
 #include <atomic>
 #include "xrr_transport.h"
 
+// A reliable send that does not fit the GNS send buffer (512 KB default) is
+// dropped, not queued, and the join flow bursts several hundred KB in one tick.
+static constexpr int32 XRR_NET_SEND_BUFFER_BYTES = 4 * 1024 * 1024;
+
 class XrrServer
 {
 public:

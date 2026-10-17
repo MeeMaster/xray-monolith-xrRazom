@@ -1,6 +1,7 @@
 # World by connect spawn: staged plan
 
-**Status:** proposed · 2026-10-17. Not built. An adversarial review checked it against the code,
+**Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
+(protocol 131); stages 2–7 not built. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -73,9 +74,10 @@ corrections. Each one is folded into the direction doc as well.
 
 ### The row stream
 
-One byte stream per cut, compressed whole. The codec is decided in stage 1 (`rtc`, `rtc9` or
-PPMd, see §1.1), and `BEGIN` carries a codec byte, so the choice is not a wire change. `rtc9` is
-the default until measured: it is vanilla's network codec, and it decompresses as fast as `rtc`.
+One byte stream per cut, compressed whole. `BEGIN` carries a codec byte, so the choice is not a
+wire change. Stage 1 settled it: **`rtc` is the default.** It compresses a 6 MB cut in ~14 ms
+against `rtc9`'s ~490 ms of host frame, for ~17% more bytes (about 0.85 s more at 256 KB/s, spent on
+the peer's loading screen). PPMd is out (stage 1, *As built*).
 
 1. **Objects.** The exact `objects().save` format: `u32 count`, then per row `u16 len +
    Spawn_Write(TRUE)` and `u16 len + UPDATE_Write`, parent first
@@ -165,13 +167,14 @@ after the cut. Stages 1–3 strip `client_data`. Stage 4's refresh pass does the
 
 This is the existing read-only step before `net_start1` (`Level_start.cpp:96`,
 `xr/net/xrr_net_level_change.cpp:305-349`).
-- **Consumption.** A new `XrrRpcDispatcher::take_boot_rows(fn)` removes only `JOIN_WORLD_SEED` row
-  sub-actions from `m_deferred` and `m_queue`, under `m_mutex` and respecting the drop watermark,
-  and feeds them to a C++ assembler. The menu-time `dispatch_pending_join` handler feeds the same
-  assembler, and whichever pump sees a chunk first takes it. No Lua runs.
-- **Run condition.** It becomes `awaiting_world_create() || rows_expected && !rows_complete()`.
-  Otherwise a `LOAD_LEVEL` and `WORLD_CREATE` drained together at the menu would skip the step
-  while chunks are still queued.
+- **Consumption.** `XrrRpcDispatcher::take_boot_cut` removes every `JOIN_WORLD_SEED` ahead of the
+  first `WORLD_CREATE`, `LOAD_LEVEL` or `SESSION_RESET` from `m_deferred` and `m_queue`, under
+  `m_mutex` and respecting the drop watermark, and feeds them to the seed / row handler (stage 1,
+  *As built*). The menu-time `dispatch_pending_join` handler feeds the same assembler, and
+  whichever pump sees a chunk first takes it. No Lua runs.
+- **Run condition.** Unchanged (`awaiting_world_create()`), as stage 1 built it: the cut precedes
+  `WORLD_CREATE` on one ordered stream, and a widened condition would outlive the 120 s ceiling
+  (stage 1, *As built*).
 - **Complete** means: `END` seen, every index present, the `BEGIN` codec's decompress yields `raw_len`, and the
   crc matches. A crc failure aborts through the existing abort path.
 - **`WORLD_CREATE` with incomplete rows aborts at once, from stage 2.** This happens when one
@@ -317,6 +320,61 @@ before anything depends on them.
 | `LOAD_LEVEL` + `WORLD_CREATE` + chunks in one pull | The step still waits for `END` |
 | HUD during a long transfer | No `NO RESPONSE` for the joiner |
 | Solo, host with no peers | No row code runs |
+
+**As built.** Code: `xr/sync/xrr_world_rows.{h,cpp}`; logs anchor on `[xrRazom][rows]`. Where it
+differs from the text above:
+- **One `BEGIN` per cut.** The seed's `BEGIN` carries the codec byte and a byte saying whether
+  rtc9's dictionary (`$game_config$\mp\lzo-dict.bin`, not covered by the config fingerprint) is
+  present; the peer refuses an rtc9 cut when the two disagree. Order: `BEGIN`, seed entries,
+  `ROWS_CHUNK`s, `ROWS_END`, then the gear serve, lease and `WORLD_CREATE`.
+- **`ROWS_END`** is `u16 chunks, u32 packed_len, u32 crc(packed), u32 raw_len, u32 crc(raw)`. The
+  packed crc is checked before decompressing: `rtc_decompress` and `rtc9_decompress` call the
+  unchecked `lzo1x_decompress`.
+- **The await step's run condition is unchanged.** `BEGIN`, chunks and `END` precede `WORLD_CREATE`
+  on one reliable stream and all dispatch in order, so `WORLD_CREATE` seen implies the cut was
+  seen. The widened `|| rows_expected && !rows_complete()` could also wait forever: once
+  `WORLD_CREATE` clears `m_await_bundle`, `settle_await` stops the 120 s ceiling. "Rows expected"
+  only feeds the `WORLD_CREATE without a complete cut` line in `handle_world_create`.
+- **`take_boot_cut` takes every `JOIN_WORLD_SEED`** ahead of the first `WORLD_CREATE`,
+  `LOAD_LEVEL` or `SESSION_RESET`, not only the row sub-actions: `BEGIN` resets both stashes, so it
+  must keep its place relative to the seed entries and to any `DELTA` queued before it.
+  `dispatch_typed` defers the cut (`BEGIN`, seed entries, rows) behind a held `LOAD_LEVEL`;
+  `DELTA` and `SE_MUTATE` stay runtime there.
+- **A failed send** closes the connection with `ui_xrr_session_lost_during_load` and queues it for
+  the ordinary disconnect path (`XrrLink::close_peer`): a local close raises no status callback.
+- **nethealth:** a backlog that shrinks between two samples restarts the stall timer, so any bulk
+  being acked is exempt and a wedged one is still caught.
+- **No PPMd.** xrCore's PPMd is the 32-bit var.H: `UNIT_SIZE` is 12, sized for 4-byte pointers,
+  while an x64 `PPM_CONTEXT` holds two 8-byte ones, so the sub-allocator's units overlap. Both the
+  whole-buffer and the chunked `_mt` calls faulted on the first live cut. The fault surfaced as a
+  Lua error in `SendLoadLevel`, which re-ran the join. Vanilla never notices: only MP uses it. The
+  codec set is `rtc` and `rtc9`.
+- **Measured on GAMMA** (`sutasu` Jupiter save): 27,875 rows + 7,515 se blobs, 6.0 MB raw;
+  serialize 65 ms, `rtc9` 1.28 MB in ~530 ms, `rtc` 1.50 MB in 15 ms, both decompress in 5 ms. GNS
+  sends at a fixed 262,144 B/s (config min = max), and the peer took 7.9 s from `BEGIN` to `END`.
+- **In-game, 2026-10-18** (logs: `D:\Playground\xrr-logs\2026-10-18-stage1`): first join, DETACH
+  and rejoin each cut ~1.28 MB `rtc9` in 20 chunks. The peer assembled each with crc ok in about
+  7.6 s and decompressed in 4–8 ms. No `STALL(backlog)`. The seed applied 3091/3091 with 0 bad each
+  time. Nothing skipped beyond the filtered roots. Missing chunk (`xrr_rows_drop_chunk 5`, logs
+  `…-stage1-dropchunk`): the peer logged `chunks missing: 19 of 20` and the boot went on from the
+  table. The host's cut frame stuttered 654 ms, about 490 ms of it `rtc9` compression (`rtc`:
+  14 ms). Not yet run: a fresh game, a same-level ChangeLevel, a second peer.
+- **Dev console vars:** `xrr_rows_codec` (0 rtc, 1 rtc9; default 0) and
+  `xrr_rows_drop_chunk` (one-shot skipped chunk index, for the missing-chunk row). Both persist in
+  `user.ltx`.
+- **The codec comparison was removed** once it had settled the default (§2). Left in, it would have
+  cost the host a `rtc9` compression after every session's first join.
+- **Engine fix:** `rtc9_compress` / `rtc9_decompress` (`xrCore/rt_compressor9.cpp`) held the LZO
+  out-length in a `u32`, while `lzo_uint` is 64-bit on x64. Every call wrote 8 bytes into 4, and the
+  dictionary decoder read a garbage output limit. They now use `lzo_uint`, as `rtc_*` already did.
+- **Cut reuse is explicit.** `XrrWorldRowsBatch` scopes the DETACH flush loop and the same-level
+  ChangeLevel loop; inside it the second peer reuses the first cut. Outside it every cut is
+  rebuilt, since nothing else proves the registry did not change between two cuts.
+- **A cut that would overflow the send buffer** (pending + packed + 256 KB > 4 MB) sends `BEGIN`
+  and `END` only, and the peer logs it as incomplete. Stage 1 does not use the rows, so a join is
+  not closed over them. Stage 2 must replace this with pacing or an abort.
+- **`xrr_level_send_load_level` / `xrr_level_send_world_create` return `false`** after a closing
+  send, so their callers skip the success log and the join notice.
 
 ### Stage 2: the peer world comes from the rows (non-creature, no `client_data`)
 
@@ -743,6 +801,16 @@ re-deriving it.
   needs that answer first.
 - **What lease windows key on once the frontier is deleted** (stage 3).
 - **Smart-terrain job logic against creature rows** (stage 5).
+- **A building boot with no cut.** Stage 1 only logs `WORLD_CREATE without a complete cut`. Before
+  stage 2 turns that into an abort, rule out a building boot that legitimately carries no rows,
+  such as a `CLIENT_READY` redirect (`with_seed=false`) reaching the peer's pre-game branch.
+- **The DETACH cut has no item m_data.** Item blobs come from `xrr_item_mdata_capture`, which needs
+  the per-item m_data prime, and the prime has not run inside the host's save load. Measured on the
+  same save: 7,515 se blobs at a live join, 304 at the DETACH cut. Stage 2 must capture item m_data
+  after the prime, or read it from the loaded save's `m_data`, before building from DETACH rows.
+- **Lua cost of the se sidecar.** `xrr_capture_item_se_blob` is one `get_state()` pcall per row
+  (`xr/sync/xrr_item_se_data.cpp:31-58`). If stage 1's `se` timing is large, look the `se_object`
+  table up once per cut.
 - **Stage 6 as a whole** (see its Open line).
 
 ## 5. Retirement map

@@ -30,6 +30,7 @@
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
@@ -980,9 +981,18 @@ void XrrNetManager::pump_join_flow(lua_State* L)
     m_rpc.dispatch_pending_join(L);
 }
 
-bool XrrNetManager::peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload)
+bool XrrNetManager::poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload)
 {
     pull_inbound_messages();
+
+    xr_vector<XrrRawMessage> cut;
+    m_rpc.take_boot_cut(cut);
+    for (const XrrRawMessage& m : cut)
+    {
+        XrrReader rd(m.data.data() + 1, m.data.size() - 1);
+        xrr::worldseed::peer_stash_chunk(rd, m.recv_ms);
+    }
+
     return m_rpc.peek_boot_message(type, payload);
 }
 
@@ -1503,6 +1513,8 @@ void XrrNetManager::reset_session_modules()
     xrr_peer_drop_static_live_set();            // stale, its sweep deletes saveable objects in the next solo world
     xrr::worldseed::peer_drop_stashed_seed();
     xrr_world_seed_clear();
+    xrr::worldrows::peer_reset("session end");
+    xrr_world_rows_clear();
     xrr_physics_sync_reset();
     xrr_corpse_sync_reset();
     xrr_heli_sync_reset();

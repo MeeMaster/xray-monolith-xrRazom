@@ -20,6 +20,7 @@
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
@@ -301,7 +302,7 @@ static XrrBootHold boot_abort(pcstr step, pcstr reason)
 }
 
 // Before the server exists, so the build can execute the host's table. Pure C++
-// on a peer: the pull dispatches nothing, and the game VM is not up yet.
+// on a peer: the pull dispatches only the world cut, and the game VM is not up yet.
 XrrBootHold xrr_await_static_table()
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -317,7 +318,7 @@ XrrBootHold xrr_await_static_table()
 
     XrrMsgType type = XrrMsgType::HELLO;
     xr_vector<u8> payload;
-    if (mgr->peek_boot_message(type, payload))
+    if (mgr->poll_boot_message(type, payload))
     {
         if (type == XrrMsgType::WORLD_CREATE)
         {
@@ -536,6 +537,7 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     }
 
     int peer_idx = 0;
+    const XrrWorldRowsBatch rows_batch;
     for (const auto& peer : m_players.peers())
     {
         xr_string nick = m_players.peer_nickname(peer.netid);
@@ -806,6 +808,7 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
     xr_vector<XrrPendingSaveLoadNotify> pending;
     if (!xrr_host_transition().take_save_load_notify(pending)) return;
 
+    const XrrWorldRowsBatch rows_batch;
     for (const XrrPendingSaveLoadNotify& n : pending)
     {
         PeerPlayerData* pd = mgr->peer_db().find(n.nick.c_str());
@@ -823,8 +826,9 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
 
         // No LOAD_LEVEL: one landing mid-boot is deferred, and would take this
         // WORLD_CREATE, the message the boot hold waits for, down with it.
-        xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
-                                    n.faction.c_str(), /*with_seed=*/true, pd, pd->health);
+        if (!xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
+                                         n.faction.c_str(), /*with_seed=*/true, pd, pd->health))
+            continue;
 
         Msg("[xrRazom] save-load notify: WORLD_CREATE sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,

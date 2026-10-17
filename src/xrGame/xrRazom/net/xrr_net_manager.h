@@ -114,9 +114,13 @@ public:
     lua_State* lua_state() const;
     // update()'s join-flow half, for the loading pump where update() never runs.
     void pump_join_flow(lua_State* L);
-    // The peer await step's pull: reads the wire and the queue, dispatches nothing
-    // (pull_inbound_messages and m_rpc are private). See XrrRpcDispatcher::peek_boot_message.
-    bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
+    // The peer await step's pull (pull_inbound_messages and m_rpc are private):
+    // hands the queued world cut to its pure-C++ handler, then peeks the boot
+    // message without consuming it. See XrrRpcDispatcher::take_boot_cut.
+    bool poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
+
+    // Host: drops a peer through the ordinary disconnect path (m_link is private).
+    void close_peer_conn(HSteamNetConnection conn, pcstr reason) { m_link.close_peer(conn, reason); }
 
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
 

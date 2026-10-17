@@ -34,6 +34,7 @@ namespace
     struct ConnState
     {
         u32  backlog_since_ms = 0;
+        int  last_backlog     = 0;
         u32  quiet_since_ms   = 0;
         bool dumped           = false;  // one diagnostic dump per stall episode
     };
@@ -132,11 +133,13 @@ namespace
         ConnState& cs = s_conns[conn];
         if (backlog > BACKLOG_BYTES)
         {
-            if (cs.backlog_since_ms == 0)
+            // A shrinking backlog is a bulk being acked, not a stall.
+            if (cs.backlog_since_ms == 0 || backlog < cs.last_backlog)
                 cs.backlog_since_ms = now;
         }
         else
             cs.backlog_since_ms = 0;
+        cs.last_backlog = backlog;
 
         if (st.m_flInPacketsPerSec < RECV_PPS_FLOOR)
         {

@@ -28,6 +28,7 @@
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_world_seed.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
@@ -296,6 +297,31 @@ bool XrrRpcDispatcher::peek_boot_message(XrrMsgType& type, xr_vector<u8>& payloa
     for (const auto& m : m_queue)
         if (match(m)) return true;
     return false;
+}
+
+void XrrRpcDispatcher::take_boot_cut(xr_vector<XrrRawMessage>& out)
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    bool boundary = false;
+    auto take = [&](auto& from)
+    {
+        for (auto it = from.begin(); it != from.end(); )
+        {
+            if (it->data.empty() || is_dropped_by_watermark(*it)) { ++it; continue; }
+            const XrrMsgType t = static_cast<XrrMsgType>(it->data[0]);
+            if (t == XrrMsgType::WORLD_CREATE || t == XrrMsgType::LOAD_LEVEL
+                || t == XrrMsgType::SESSION_RESET)
+            {
+                boundary = true;
+                return;
+            }
+            if (t != XrrMsgType::JOIN_WORLD_SEED) { ++it; continue; }
+            out.push_back(std::move(*it));
+            it = from.erase(it);
+        }
+    };
+    take(m_deferred);
+    if (!boundary) take(m_queue);
 }
 
 void XrrRpcDispatcher::flush()
@@ -711,15 +737,18 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     // handle_load_level assumes a settled state, so mid-build it is held until world-ready.
     // WORLD_CREATE runs inline (the boot hold waits for it) unless a LOAD_LEVEL is held ahead.
-    if (type == XrrMsgType::LOAD_LEVEL || type == XrrMsgType::WORLD_CREATE)
+    // The held boot's world cut goes with it: its BEGIN would reset this boot's.
+    const bool cut_msg = type == XrrMsgType::JOIN_WORLD_SEED && xrr::worldseed::is_cut_message(raw);
+    if (type == XrrMsgType::LOAD_LEVEL || type == XrrMsgType::WORLD_CREATE || cut_msg)
     {
         auto* mgr = XrrNetManager::get();
         if (mgr && !mgr->is_host() && xrr_world_entry().boot_in_flight()
             && (type == XrrMsgType::LOAD_LEVEL || xrr_world_entry().has_deferred_load_level()))
         {
             xrr_world_entry().defer_load_level(sender, raw, s_cur_seq);
-            Msg("[xrRazom] deferring %s (boot in flight)",
-                type == XrrMsgType::LOAD_LEVEL ? "LOAD_LEVEL" : "WORLD_CREATE");
+            if (!cut_msg)
+                Msg("[xrRazom] deferring %s (boot in flight)",
+                    type == XrrMsgType::LOAD_LEVEL ? "LOAD_LEVEL" : "WORLD_CREATE");
             return;
         }
     }

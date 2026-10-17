@@ -8,6 +8,7 @@
 #include "../core/xrr_id_space.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_destroyable_sync.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_mdata.h"
@@ -26,7 +27,7 @@
 #include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
-void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
                                bool with_seed,
@@ -52,12 +53,12 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     {
         Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s kind=save-load detach (destination only)",
             peer_netid, level_name);
-        return;
+        return true;
     }
-    xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
+    return xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
 }
 
-void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                  pcstr faction, bool with_seed, PeerPlayerData* pd, float health)
 {
     // Ahead of WORLD_CREATE on the same reliable stream. A transition skips it:
@@ -67,6 +68,11 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
             if (p.netid == peer_netid)
             {
                 xrr_send_world_seed(p.conn, peer_netid);
+                if (!xrr_world_rows_send(p.conn, peer_netid))
+                {
+                    xrr_world_rows_cut_done();
+                    return false;
+                }
                 break;
             }
 
@@ -156,6 +162,10 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
             pd->active_slot,
             pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
             pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
+
+    if (with_seed)
+        xrr_world_rows_cut_done();
+    return true;
 }
 
 bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<u16>& lease)

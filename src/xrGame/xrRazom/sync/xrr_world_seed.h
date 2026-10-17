@@ -40,7 +40,12 @@ namespace xrr
 {
 namespace worldseed
 {
-void peer_stash_chunk(XrrReader& rd);
+// recv_ms: the message's GetTickCount() arrival.
+void peer_stash_chunk(XrrReader& rd, u32 recv_ms);
+
+// A message of one world cut (BEGIN, seed entries, rows); DELTA and SE_MUTATE
+// are runtime. raw carries the leading type byte.
+bool is_cut_message(const xr_vector<u8>& raw);
 
 // Called at world-create right after idspace::peer_apply_stashed_lease; two
 // seams call it and the first one wins.

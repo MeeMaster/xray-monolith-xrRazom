@@ -156,6 +156,11 @@ void xrr_stat_sched_bubble_hit();
 
 extern int g_xrr_rpc_stats;
 
+// Dev-only, host: the world-row codec (XrrRowsCodec), and one chunk index the
+// next cut skips (-1 = none), for the incomplete-cut test.
+extern int g_xrr_rows_codec;
+extern int g_xrr_rows_drop_chunk;
+
 extern int g_xrr_pstor_dump_dropped;
 
 // Dev-only.

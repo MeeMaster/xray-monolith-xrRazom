@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
 #include "xrr_world_objects.h"
 #include "xrr_mirror_map.h"
 #include "xrr_join_chunk.h"
@@ -188,6 +189,7 @@ void xrr_send_world_seed(HSteamNetConnection conn, u64 netid)
     {
         XrrWriter begin;
         begin.w_u16(XRR_SEED_BEGIN);
+        xrr_world_rows_write_begin(begin);
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_SEED, begin.buf);
     }
 
@@ -515,7 +517,14 @@ namespace
     }
 }
 
-void xrr::worldseed::peer_stash_chunk(XrrReader& rd)
+bool xrr::worldseed::is_cut_message(const xr_vector<u8>& raw)
+{
+    if (raw.size() < 3 || static_cast<XrrMsgType>(raw[0]) != XrrMsgType::JOIN_WORLD_SEED) return false;
+    const u16 lead = u16(raw[1] | (raw[2] << 8));
+    return lead != XRR_SEED_DELTA && lead != XRR_SEED_SE_MUTATE;
+}
+
+void xrr::worldseed::peer_stash_chunk(XrrReader& rd, u32 recv_ms)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
@@ -534,6 +543,17 @@ void xrr::worldseed::peer_stash_chunk(XrrReader& rd)
         restore_held_online("new burst");
         // Left settled from the previous world, it would skip the next build's hold.
         s_postload_frames = 0;
+        xrr::worldrows::peer_begin(rd, recv_ms);
+        return;
+    }
+    if (count == XRR_ROWS_CHUNK)
+    {
+        xrr::worldrows::peer_chunk(rd);
+        return;
+    }
+    if (count == XRR_ROWS_END)
+    {
+        xrr::worldrows::peer_end(rd, recv_ms);
         return;
     }
     if (count == XRR_SEED_DELTA)

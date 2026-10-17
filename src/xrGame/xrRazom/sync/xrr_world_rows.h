@@ -1,0 +1,58 @@
+#pragma once
+#include <steam/steamnetworkingtypes.h>
+
+struct XrrReader;
+struct XrrWriter;
+
+// The host's object registry as save rows (Spawn_Write + UPDATE_Write, parent
+// first) plus the se_object sidecar, compressed whole and sent ahead of
+// WORLD_CREATE as JOIN_WORLD_SEED sub-actions. Leading u16 sentinels; BEGIN
+// (0xFFFF) is the world seed's and opens both.
+static constexpr u16 XRR_ROWS_CHUNK = 0xFFFC;   // u16 index + packed bytes
+static constexpr u16 XRR_ROWS_END   = 0xFFFB;   // u16 chunks, u32 packed_len, u32 packed_crc, u32 raw_len, u32 raw_crc
+
+enum XrrRowsCodec : u8
+{
+    // rtc is the default: ~30x faster to compress on the host frame, ~17% larger.
+    XRR_ROWS_RTC  = 0,   // LZO1X-1, the save's codec
+    XRR_ROWS_RTC9 = 1,   // LZO1X-999, vanilla's network codec
+    // No PPMd: xrCore's is the 32-bit var.H (UNIT_SIZE 12 for 4-byte pointers)
+    // and corrupts its own heap on x64.
+};
+
+// BEGIN's tail: codec byte, then whether this install has rtc9's dictionary.
+void xrr_world_rows_write_begin(XrrWriter& w);
+
+// Host: one cut for one peer. False after a failed send, which has already
+// closed the connection: nothing more may go to it.
+bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid);
+
+// Host: after WORLD_CREATE has gone out. Frees the cut unless a batch holds it.
+void xrr_world_rows_cut_done();
+
+// Host: cuts inside the scope reuse the first. Only around a per-peer loop that
+// cannot change the registry between peers.
+struct XrrWorldRowsBatch
+{
+    XrrWorldRowsBatch();
+    ~XrrWorldRowsBatch();
+};
+
+// Host: session end.
+void xrr_world_rows_clear();
+
+namespace xrr
+{
+namespace worldrows
+{
+// Peer side. recv_ms is the message's GetTickCount() arrival.
+void peer_begin(XrrReader& rd, u32 recv_ms);
+void peer_chunk(XrrReader& rd);
+void peer_end(XrrReader& rd, u32 recv_ms);
+
+void peer_reset(pcstr why);
+// A boot that builds a world: its WORLD_CREATE must follow a complete cut.
+void peer_arm_expected();
+void peer_note_world_create();
+}
+}

@@ -29,6 +29,7 @@
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -415,6 +416,7 @@ static void handle_world_create(XrrReader& rd)
         Msg("! [xrRazom] WORLD_CREATE | no world build in flight — discarded");
         return;
     }
+    xrr::worldrows::peer_note_world_create();
 
     // The table overwrites the await step's copy with the same bytes; the lease is
     // refused if the await step already took it. A malformed head clears rd.ok:
@@ -569,6 +571,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // left by a boot that failed before its world step dies here too.
         xrr_peer_drop_static_live_set();
         xrr::idspace::peer_reset_world_ids_latch();
+        xrr::worldrows::peer_reset("LOAD_LEVEL");
 
         // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
         // the one branch that builds no world disarms this below.
@@ -604,6 +607,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr_world_entry().set_pending_auto_rejoin(true);
             xrr_world_entry().arm_boot_in_flight();
             xrr_world_entry().arm_coop_boot_latch();
+            xrr::worldrows::peer_arm_expected();
             // The queued backlog describes the world this message discards.
             xrr_msg_queue_drop_preceding();
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
@@ -622,6 +626,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         else if (!was_in_game && !mgr->is_game_loaded())
         {
             xrr_world_entry().set_pending_world_sync(true);
+            xrr::worldrows::peer_arm_expected();
             // A queued auto-rejoin boots in this same menu tick; a second StartGame
             // would start a second level boot and trip R_ASSERT(0 == g_pGameLevel).
             if (!xrr_world_entry().auto_rejoin_pending())
@@ -812,11 +817,12 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     u32 lvid = host_actor->ai_location().level_vertex_id();
     u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
 
-    xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
-                              pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
-                              pd.faction.c_str(),
-                              /*with_seed=*/true, &pd,
-                              XRR_LOAD_TRANSITION);
+    if (!xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
+                                   pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
+                                   pd.faction.c_str(),
+                                   /*with_seed=*/true, &pd,
+                                   XRR_LOAD_TRANSITION))
+        return;
 
     Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",
         nick.c_str(), pd.faction.c_str(), money, (u32)pd.inventory.size());
@@ -1231,7 +1237,7 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         return true;
 
     case XrrMsgType::JOIN_WORLD_SEED:
-        xrr::worldseed::peer_stash_chunk(rd);
+        xrr::worldseed::peer_stash_chunk(rd, GetTickCount() - xrr_msg_queue_wait_ms());
         return true;
 
     case XrrMsgType::JOIN_STASH_SPOTS:

@@ -271,6 +271,13 @@ void XrrLink::take_disconnects(xr_vector<u32>& out)
     std::swap(out, m_pending_disconnects);
 }
 
+void XrrLink::close_peer(HSteamNetConnection conn, pcstr reason)
+{
+    SteamNetworkingSockets()->CloseConnection(conn, 0, reason, false);
+    std::lock_guard<std::mutex> lk(m_handoff_mutex);
+    m_pending_disconnects.push_back(static_cast<u32>(conn));
+}
+
 u64 XrrLink::take_steam_join()
 {
     return m_pending_join_steam64.exchange(0, std::memory_order_relaxed);
