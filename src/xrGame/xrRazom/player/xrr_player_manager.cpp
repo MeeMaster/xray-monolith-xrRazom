@@ -125,10 +125,8 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     XrrJoinSync::zone_states    (conn, netid);
     // After zone_states: enabling a torrid zone restarts its animator.
     XrrJoinSync::torrid_zones   (conn, netid);
-    XrrJoinSync::containers     (conn, netid);
     XrrJoinSync::traders        (conn, netid);
     XrrJoinSync::world_items       (conn, netid);
-    XrrJoinSync::explosives_auth   (conn, netid);
     XrrJoinSync::helis             (conn, netid);
     xrr_vehicle_send_join(conn);
     XrrJoinSync::artifact_paths    (conn, netid, L);

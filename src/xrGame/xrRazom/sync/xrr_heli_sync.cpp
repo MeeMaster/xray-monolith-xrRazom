@@ -194,16 +194,21 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit)
     mgr->send_to_host_reliable(XrrMsgType::PEER_HELI_HIT, w.buf);
 }
 
+static void write_heli_death(XrrWriter& w, u16 id, const Fvector& lin_vel, const Fvector& ang_vel)
+{
+    w.w_u16(id);
+    w.w_u8(HELI_EVT_DEATH);
+    w.w_vec3(lin_vel);
+    w.w_vec3(ang_vel);
+}
+
 void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !heli || !mgr->is_host() || !mgr->has_active_peers()) return;
 
     XrrWriter w;
-    w.w_u16(static_cast<u16>(heli->ID()));
-    w.w_u8(HELI_EVT_DEATH);
-    w.w_vec3(lin_vel);
-    w.w_vec3(ang_vel);
+    write_heli_death(w, static_cast<u16>(heli->ID()), lin_vel, ang_vel);
     mgr->send_rpc_all(XrrMsgType::HELI_LIFECYCLE, w.buf);
 }
 
@@ -426,9 +431,22 @@ void xrr_send_join_helis(HSteamNetConnection conn, u64 /*netid*/)
     for (auto& kv : s_helis)
     {
         if (kv.second) continue;  // mirror entry — host owns none
+        CHelicopter* h = g_pGameLevel ? smart_cast<CHelicopter*>(Level().Objects.net_Find(kv.first)) : nullptr;
+        // An exploded hull whose debris replaced it stays listed until the host frees it.
+        if (h && h->CPHDestroyable::Destroyed()) continue;
+
         XrrWriter w;
-        if (build_heli_spawn(w, kv.first))
-            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_SPAWN, w.buf);
+        if (!build_heli_spawn(w, kv.first)) continue;
+        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_SPAWN, w.buf);
+
+        if (h && h->state() == CHelicopter::eDead)
+        {
+            // The reader discards the ragdoll velocities.
+            Fvector zero; zero.set(0.f, 0.f, 0.f);
+            w.buf.clear();
+            write_heli_death(w, kv.first, zero, zero);
+            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_LIFECYCLE, w.buf);
+        }
     }
 }
 

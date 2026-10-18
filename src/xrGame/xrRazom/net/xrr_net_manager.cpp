@@ -147,12 +147,7 @@ void XrrNetManager::set_game_loaded(bool loaded)
     if (loaded) sync_lua_session_flags(true);
     // Peer world unload: the lease pool's reservations die with the world's id generator.
     if (!loaded && was && !m_is_host)
-    {
-        // Closed here, not at the next game_loaded, so the next entry's bootstrap
-        // mints get a segment of their own.
-        xrr::idspace::reset_mint_stats("session segment");
         xrr::idspace::peer_clear_lease_pool("world unload");
-    }
     Msg("[xrRazom] set_game_loaded(%s)  was=%s  queue=%u  is_host=%d",
         loaded ? "true" : "false", was ? "true" : "false",
         (u32)m_rpc.queue_size(), (int)m_is_host);
@@ -164,19 +159,9 @@ void XrrNetManager::set_game_loaded(bool loaded)
             money, m_pending_restore.has_pending() ? "yes" : "no");
         m_live_sent = false;
 
+        // Second seam for the LOAD_LEVEL lease: net_start2 misses it on a save-load rejoin.
         if (!m_is_host)
-        {
-            xrr::idspace::reset_mint_stats("bootstrap segment (pre game_loaded)");
-            xrr::idspace::peer_capture_frontier();
-
-            // Second seam for the LOAD_LEVEL lease: net_start2 misses it on a save-load
-            // rejoin. After peer_capture_frontier, so the lease is not a peer-local alloc.
             xrr::idspace::peer_apply_stashed_lease();
-
-            // After the lease: seed ids sit below the host frontier, the lease above
-            // it, and the seed's adopt probe relies on that order.
-            xrr::worldseed::peer_apply_stashed_seed();
-        }
 
         // From here a save load's second LOAD_LEVEL (the gear bundle) is not a boot request.
         xrr_world_entry().clear_boot_latches();
@@ -990,7 +975,7 @@ bool XrrNetManager::poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload)
     for (const XrrRawMessage& m : cut)
     {
         XrrReader rd(m.data.data() + 1, m.data.size() - 1);
-        xrr::worldseed::peer_stash_chunk(rd, m.recv_ms);
+        xrr::worldrows::peer_handle(rd, m.recv_ms);
     }
 
     return m_rpc.peek_boot_message(type, payload);
@@ -1466,8 +1451,6 @@ void XrrNetManager::send_final_peer_reports(lua_State* L)
     // The only boundary that runs the registry fire; a skip here is an error.
     xrr_peer_mdata_send(this, L, "session end", true /* final boundary */);
 
-    // Before the session flags flip.
-    xrr::idspace::dump_mint_stats("session end");
     // A later session in the same world mints its own stand-in.
     xrr_proxy_drop_host_actor_wire_id("session end");
     xrr_dump_possession_telemetry("session end");
@@ -1545,8 +1528,8 @@ void XrrNetManager::reset_session_modules()
     xrr_possession_clear_pending();
     xrr::idspace::peer_clear_lease_pool("session end");
     xrr::idspace::peer_drop_stashed_lease();
-    xrr::idspace::peer_reset_world_ids_latch(); // or the next solo new game never captures its frontier
-    xrr::worldseed::peer_drop_stashed_seed();
+    xrr::idspace::peer_reset_world_ids_latch();
+    xrr::worldseed::peer_drop_pending();
     xrr_world_seed_clear();
     xrr::worldrows::peer_reset("session end");
     xrr_world_rows_clear();

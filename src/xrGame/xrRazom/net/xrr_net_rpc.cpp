@@ -277,6 +277,8 @@ static bool is_world_family(u8 type_byte)
     case XrrMsgType::DESTROYABLE_DESTROY:
     case XrrMsgType::EXPLOSIVE_EXPLODE:
     case XrrMsgType::LOGIC_SECTION:
+    case XrrMsgType::WORLD_FIXTURE:
+    case XrrMsgType::VEHICLE_DAMAGE:
         return true;
     default:
         return false;
@@ -342,7 +344,7 @@ void XrrRpcDispatcher::take_boot_cut(xr_vector<XrrRawMessage>& out)
                 boundary = true;
                 return;
             }
-            if (t != XrrMsgType::JOIN_WORLD_SEED) { ++it; continue; }
+            if (t != XrrMsgType::WORLD_ROWS) { ++it; continue; }
             out.push_back(std::move(*it));
             it = from.erase(it);
         }
@@ -784,7 +786,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     // handle_load_level assumes a settled state, so mid-build it is held until world-ready.
     // WORLD_CREATE runs inline (the boot hold waits for it) unless a LOAD_LEVEL is held ahead.
     // The held boot's world cut goes with it: its BEGIN would reset this boot's.
-    const bool cut_msg = type == XrrMsgType::JOIN_WORLD_SEED && xrr::worldseed::is_cut_message(raw);
+    const bool cut_msg = type == XrrMsgType::WORLD_ROWS;
     if (type == XrrMsgType::LOAD_LEVEL || type == XrrMsgType::WORLD_CREATE || cut_msg)
     {
         auto* mgr = XrrNetManager::get();
@@ -861,6 +863,7 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::ID_LEASE_GRANT:         xrr_handle_id_lease_grant(rd); break;
     case XrrMsgType::ID_LEASE_REFILL:        xrr_handle_id_lease_refill(rd, sender); break;
     case XrrMsgType::STATIC_RELEASED:        xrr_handle_static_released(rd); break;
+    case XrrMsgType::WORLD_FIXTURE:          xrr::worldseed::peer_handle_fixture(rd); break;
     case XrrMsgType::EXPLOSIVE_EXPLODE:      xrr_handle_explosive_explode(rd); break;
     case XrrMsgType::PHYS_STATE_BULK:        xrr_handle_phys_state_bulk(rd); break;
     case XrrMsgType::PHYS_IMPULSE:           xrr_handle_phys_impulse(rd, sender); break;

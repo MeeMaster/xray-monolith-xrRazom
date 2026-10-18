@@ -348,9 +348,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
     case XrrMsgType::JOIN_WORLD_ITEMS:
         xrr_handle_join_world_items(rd);
         return true;
-    case XrrMsgType::JOIN_EXPLOSIVES_AUTH:
-        xrr_handle_join_explosives_auth(rd);
-        return true;
     case XrrMsgType::WORLD_OBJECT_SPAWN:
         xrr_handle_world_object_spawn(rd);
         return true;

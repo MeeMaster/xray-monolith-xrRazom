@@ -232,7 +232,6 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
         Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still reserved after "
             "%u ms (occupant %s), entry dropped", entry.host_id, entry.section.c_str(),
             now - entry.claim_retry_since_ms, occ ? occ->s_name.c_str() : "none");
-        ++xrr_mirror_claim_census().dropped;
         return false;
     };
 
@@ -357,7 +356,6 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
     {
         Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — not a valid id, entry dropped",
             entry.host_id, sec);
-        ++xrr_mirror_claim_census().dropped;
         return MirrorClaim::Drop;
     }
 
@@ -375,7 +373,6 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
         const CSE_Abstract* stale = xrr_server_entity(id);
         Msg("![xrRazom][idspace] mirror stale teardown: host=%u sec=%s — registered %s torn down",
             entry.host_id, sec, stale ? stale->s_name.c_str() : "(no entity)");
-        ++xrr_mirror_claim_census().stale;
         teardown_registered(id);
     }
     else if (!srv->xrr_id_is_free(id))
@@ -386,22 +383,17 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
             Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — id holds this peer's own "
                 "%s (parent %u), entry dropped", entry.host_id, sec,
                 occ ? occ->s_name.c_str() : "actor", occ ? u32(occ->ID_Parent) : 0u);
-            ++xrr_mirror_claim_census().dropped;
             return MirrorClaim::Drop;
         }
         if (occ)
         {
             if (!xrr_release_in_flight(id))
-            {
                 Msg("![xrRazom][idspace] mirror squatter evict: host=%u sec=%s — local %s (parent %u)",
                     entry.host_id, sec, occ->s_name.c_str(), u32(occ->ID_Parent));
-                ++xrr_mirror_claim_census().squatters;
-            }
             if (!xrr_release_squatter(id, sec, "mirror"))
             {
                 Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — occupant %s kept, entry dropped",
                     entry.host_id, sec, occ->s_name.c_str());
-                ++xrr_mirror_claim_census().dropped;
                 return MirrorClaim::Drop;
             }
         }
@@ -409,7 +401,6 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
         {
             Msg("![xrRazom][idspace] mirror pool withdraw: host=%u sec=%s — id was in this peer's lease pool",
                 entry.host_id, sec);
-            ++xrr_mirror_claim_census().withdrawn;
             xrr::idspace::peer_pool_withdraw(id);
         }
     }

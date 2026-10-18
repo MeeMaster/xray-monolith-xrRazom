@@ -277,9 +277,9 @@ public:
     // the type byte. False when none is queued.
     bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload) const;
 
-    // Removes, in the same order and above the watermark, every JOIN_WORLD_SEED
-    // ahead of the first WORLD_CREATE, LOAD_LEVEL or SESSION_RESET: what follows
-    // one of those belongs to the next boot. A DELTA ahead of BEGIN stays ahead of it.
+    // Removes, in the same order and above the watermark, every WORLD_ROWS ahead
+    // of the first WORLD_CREATE, LOAD_LEVEL or SESSION_RESET: what follows one of
+    // those belongs to the next boot.
     void take_boot_cut(xr_vector<XrrRawMessage>& out);
 
     // A boot aborted for a newer LOAD_LEVEL: front goes back ahead of the queue,

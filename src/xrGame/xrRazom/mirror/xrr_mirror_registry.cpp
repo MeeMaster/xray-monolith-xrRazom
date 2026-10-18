@@ -503,11 +503,7 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
         // A bare reservation of the replaced generator; the next join mints a fresh one.
         xrr_proxy_drop_host_actor_wire_id("alife load");
         xrr::idspace::host_audit_lease_records("alife load");
-        xrr::idspace::host_reset_static_watermark();   // describes the world that just died
     }
-
-    // Only a fresh new game resets the peer's frontier capture.
-    xrr::idspace::peer_on_world_created(loaded_from_save);
 
     // Only now: the bundle is served from this world's generator and sidecar.
     if (mgr->is_host())

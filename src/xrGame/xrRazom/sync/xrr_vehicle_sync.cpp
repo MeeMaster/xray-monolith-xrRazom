@@ -811,7 +811,7 @@ void xrr_vehicle_damage_send(XrrNetManager* mgr, HSteamNetConnection conn, CCar*
         w.w_f32(kv.second.GetHealth());
 
     if (conn == k_HSteamNetConnection_Invalid)
-        mgr->send_rpc_all(XrrMsgType::VEHICLE_DAMAGE, w.buf);
+        mgr->send_rpc_world(XrrMsgType::VEHICLE_DAMAGE, w.buf);
     else
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::VEHICLE_DAMAGE, w.buf);
 }

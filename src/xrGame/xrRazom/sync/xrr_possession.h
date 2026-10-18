@@ -79,11 +79,6 @@ void xrr_describe_id_occupant(u16 id, char* out, size_t cap);
 
 // Avatar real inventory
 
-void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
-
-// 0 = none recorded yet.
-u32 xrr_peer_frontier_block(u64 netid);
-
 // Host, world-create send: each PeerDb entry keeps its recorded id where it can,
 // else is re-keyed onto a fresh mint. 0 means no bundle may be written.
 u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd);

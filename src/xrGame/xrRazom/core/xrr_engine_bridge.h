@@ -616,9 +616,6 @@ struct SMapMark;
 bool xrr_map_mark_forward(const SMapMark& m, bool remove);
 void xrr_on_map_mark_applied(const SMapMark& m, bool removed);
 
-// Call right after PerformIDgen(0xffff) mints a fresh id.
-void xrr_note_fresh_id_mint(u16 id, const char* section);
-
 // 0xffff = none leased; fall through to the vanilla mint.
 u16 xrr_lease_draw();
 

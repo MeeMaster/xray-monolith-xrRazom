@@ -8,6 +8,9 @@
 #include "../net/xrr_net_sockets.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "Level.h"
+#include "GameObject.h"
+#include "PhysicsShellHolder.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "alife_simulator.h"
@@ -133,17 +136,39 @@ namespace
         return it != levels.end() ? it->second.name().c_str() : "<no level>";
     }
 
-    // CALifeObjectRegistry::save's row, children skipped by its rule. client_data
-    // stays out until the peer restores level logic from it; the host's CSE keeps it.
+    // A saved car spawns from the CSE's saved bone states, which only a save
+    // refreshes. This is the vanilla save step (Objects_net_Save + Process_save)
+    // for that one object.
+    void refresh_car_se(CSE_ALifeDynamicObject* dyn)
+    {
+        if (!g_pGameLevel || !smart_cast<CSE_ALifeCar*>(dyn)) return;
+
+        CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(dyn->ID)));
+        if (!go || go->getDestroy() || !go->net_SaveRelevant()) return;
+        CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
+        if (!psh || !psh->PPhysicsShell()) return;
+
+        NET_Packet pkt;
+        pkt.write_start();
+        pkt.read_start();
+        go->net_Save(pkt);
+        CSE_Abstract* se = dyn;
+        se->load(pkt);
+    }
+
+    // CALifeObjectRegistry::save's row, children skipped by its rule. A non-item's
+    // client_data is level logic and stays out until the peer restores it; an item's
+    // is its own state (uses, fire mode). The host's CSE keeps it either way.
     void write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& b)
     {
         const size_t before = b.raw.buf.size();
-        xrr_refresh_car_se(se);
+        refresh_car_se(se);
         NET_Packet pkt;
         xr_vector<u8> client_data;
-        client_data.swap(se->client_data);
+        const bool strip = !smart_cast<CSE_ALifeItem*>(se);
+        if (strip) client_data.swap(se->client_data);
         se->Spawn_Write(pkt, TRUE);
-        client_data.swap(se->client_data);
+        if (strip) client_data.swap(se->client_data);
         b.raw.w_u16(u16(pkt.B.count));
         b.raw.w_raw(pkt.B.data, u16(pkt.B.count));
         pkt.w_begin(M_UPDATE);
@@ -223,6 +248,7 @@ namespace
                 continue;
             }
             write_subtree(alife, se, level_of(se), b);
+            xrr_world_seed_note_cut(se);
         }
         patch_u32(b.raw.buf, count_at, u32(b.ids.size()));
         const u32 rows_ms = ms_since(t_rows);
@@ -303,12 +329,6 @@ namespace
     }
 }
 
-void xrr_world_rows_write_begin(XrrWriter& w)
-{
-    w.w_u8(current_codec());
-    w.w_u8(has_rtc9_dict() ? 1 : 0);
-}
-
 bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
 {
     const CALifeSimulator* alife = ai().get_alife();
@@ -342,6 +362,15 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
         }
     }
 
+    {
+        XrrWriter begin;
+        begin.w_u16(XRR_ROWS_BEGIN);
+        begin.w_u8(s_cut.codec);
+        begin.w_u8(has_rtc9_dict() ? 1 : 0);
+        if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, begin.buf))
+            return send_failed(conn, netid, "BEGIN", 0, chunks);
+    }
+
     const auto t0 = Clock::now();
     for (u32 i = 0; i < chunks; ++i)
     {
@@ -358,7 +387,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
         w.w_u16(XRR_ROWS_CHUNK);
         w.w_u16(u16(i));
         w.buf.insert(w.buf.end(), s_cut.packed.begin() + off, s_cut.packed.begin() + off + n);
-        if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_SEED, w.buf))
+        if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, w.buf))
             return send_failed(conn, netid, "chunk", i, chunks);
     }
 
@@ -369,7 +398,7 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     end.w_u32(s_cut.packed_crc);
     end.w_u32(s_cut.raw_len);
     end.w_u32(s_cut.raw_crc);
-    if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_WORLD_SEED, end.buf))
+    if (!XrrRpcDispatcher::send_reliable(conn, XrrMsgType::WORLD_ROWS, end.buf))
         return send_failed(conn, netid, "END", chunks, chunks);
 
     log_send_rate(conn, netid, chunks, ms_since(t0));
@@ -483,7 +512,7 @@ namespace
     }
 }
 
-void xrr::worldrows::peer_begin(XrrReader& rd, u32 recv_ms)
+static void peer_begin(XrrReader& rd, u32 recv_ms)
 {
     const u8   codec = rd.r_u8();
     const bool dict  = rd.r_u8() != 0;
@@ -493,6 +522,8 @@ void xrr::worldrows::peer_begin(XrrReader& rd, u32 recv_ms)
     s_peer.chunks.clear();
     s_peer.raw.clear();
     s_peer.received = 0;
+    // Fixture traffic still queued belongs to the world this cut replaces.
+    xrr::worldseed::peer_drop_pending();
     if (!rd.good() || codec > XRR_ROWS_RTC9)
     {
         peer_fail("BEGIN malformed");
@@ -505,7 +536,7 @@ void xrr::worldrows::peer_begin(XrrReader& rd, u32 recv_ms)
     Msg("[xrRazom][rows] rx BEGIN: codec=%s", codec_name(codec));
 }
 
-void xrr::worldrows::peer_chunk(XrrReader& rd)
+static void peer_chunk(XrrReader& rd)
 {
     const u16 idx = rd.r_u16();
     if (s_peer.state != RowsState::InFlight)
@@ -529,7 +560,7 @@ void xrr::worldrows::peer_chunk(XrrReader& rd)
     ++s_peer.received;
 }
 
-void xrr::worldrows::peer_end(XrrReader& rd, u32 recv_ms)
+static void peer_end(XrrReader& rd, u32 recv_ms)
 {
     const u32 count      = rd.r_u16();
     const u32 packed_len = rd.r_u32();
@@ -597,6 +628,24 @@ void xrr::worldrows::peer_end(XrrReader& rd, u32 recv_ms)
     Msg("[xrRazom][rows] rx complete: %u rows + %u se blobs, %u chunks, %u -> %u B (%s), "
         "decompress %u ms, transfer %u ms, crc ok",
         rows, se, count, packed_len, raw_len, codec_name(s_peer.codec), d_ms, recv_ms - s_peer.begin_ms);
+}
+
+void xrr::worldrows::peer_handle(XrrReader& rd, u32 recv_ms)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || mgr->is_host()) return;
+
+    const u16 lead = rd.r_u16();
+    if (!rd.good()) return;
+    switch (lead)
+    {
+    case XRR_ROWS_BEGIN: peer_begin(rd, recv_ms); break;
+    case XRR_ROWS_CHUNK: peer_chunk(rd);          break;
+    case XRR_ROWS_END:   peer_end(rd, recv_ms);   break;
+    default:
+        Msg("![xrRazom][rows] rx: unknown sub-action 0x%04X — dropped", u32(lead));
+        break;
+    }
 }
 
 void xrr::worldrows::peer_reset(pcstr why)

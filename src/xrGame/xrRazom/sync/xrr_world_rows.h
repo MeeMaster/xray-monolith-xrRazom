@@ -6,8 +6,8 @@ struct XrrWriter;
 
 // The host's object registry as save rows (Spawn_Write + UPDATE_Write, parent
 // first) plus the se_object sidecar, compressed whole and sent ahead of
-// WORLD_CREATE as JOIN_WORLD_SEED sub-actions. Leading u16 sentinels; BEGIN
-// (0xFFFF) is the world seed's and opens both.
+// WORLD_CREATE as WORLD_ROWS sub-actions, by leading u16 sentinel.
+static constexpr u16 XRR_ROWS_BEGIN = 0xFFFF;   // u8 codec, u8 rtc9 dictionary present
 static constexpr u16 XRR_ROWS_CHUNK = 0xFFFC;   // u16 index + packed bytes
 static constexpr u16 XRR_ROWS_END   = 0xFFFB;   // u16 chunks, u32 packed_len, u32 packed_crc, u32 raw_len, u32 raw_crc
 
@@ -19,9 +19,6 @@ enum XrrRowsCodec : u8
     // No PPMd: xrCore's is the 32-bit var.H (UNIT_SIZE 12 for 4-byte pointers)
     // and corrupts its own heap on x64.
 };
-
-// BEGIN's tail: codec byte, then whether this install has rtc9's dictionary.
-void xrr_world_rows_write_begin(XrrWriter& w);
 
 // Host: one cut for one peer. False after a failed send, which has already
 // closed the connection: nothing more may go to it.
@@ -51,10 +48,9 @@ namespace xrr
 {
 namespace worldrows
 {
-// Peer side. recv_ms is the message's GetTickCount() arrival.
-void peer_begin(XrrReader& rd, u32 recv_ms);
-void peer_chunk(XrrReader& rd);
-void peer_end(XrrReader& rd, u32 recv_ms);
+// Peer: one WORLD_ROWS message, past its type byte. Pure C++: the await step
+// calls it before the game VM exists. recv_ms is its GetTickCount() arrival.
+void peer_handle(XrrReader& rd, u32 recv_ms);
 
 void peer_reset(pcstr why);
 // A boot that builds a world: its WORLD_CREATE must follow a complete cut.

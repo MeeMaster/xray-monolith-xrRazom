@@ -321,7 +321,7 @@ static XrrBootHold boot_abort_superseded(XrrNetManager* mgr, pcstr reason)
     xrr_world_entry().clear_boot_latches();
     xrr_world_entry().drop_held_actor_state("boot superseded");
     xrr::worldrows::peer_reset("boot superseded");
-    xrr::worldseed::peer_drop_stashed_seed();
+    xrr::worldseed::peer_drop_pending();
     return boot_abort("await cut", reason);
 }
 
@@ -434,17 +434,10 @@ void xrr_inject_peer_gear()
         }
     }
 
-    // Before lease/seed/gear adopt into the ids it frees.
-    if (xrr_is_peer_session())
-        xrr_adopt_fallback_new_entry();
-
     // A no-op after a peer build, which prepared before its first mint; a
     // ChangeLevel reload builds nothing, so it prepares here.
-    xrr::idspace::peer_prepare_world_ids(false, "peer bootstrap (pre-gear)");
+    xrr::idspace::peer_prepare_world_ids("peer bootstrap (pre-gear)");
     xrr::idspace::peer_reset_world_ids_latch();
-
-    // After the lease apply. Idempotent with its twin in set_game_loaded.
-    xrr::worldseed::peer_apply_stashed_seed();
 
     if (!mgr->pending_restore().has_pending()) return;
     mgr->pending_restore().inject_at_world_create();

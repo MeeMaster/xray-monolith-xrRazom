@@ -119,7 +119,7 @@ public:
     // update()'s join-flow half, for the loading pump where update() never runs.
     void pump_join_flow(lua_State* L);
     // The peer await step's pull (pull_inbound_messages and m_rpc are private):
-    // hands the queued world cut to its pure-C++ handler, then peeks the boot
+    // hands the queued WORLD_ROWS to their pure-C++ handler, then peeks the boot
     // message without consuming it. See XrrRpcDispatcher::take_boot_cut.
     bool poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
     // Peer: a boot aborted for a newer LOAD_LEVEL hands that LOAD_LEVEL back to the

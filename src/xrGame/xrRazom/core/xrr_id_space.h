@@ -3,7 +3,7 @@
 
 // Shared ID space: the host leases batches of its own generator's ids to each
 // peer, so a peer-side fresh mint can never collide with a host id. Plus
-// occupancy and fresh-mint telemetry.
+// occupancy telemetry.
 
 namespace xrr
 {
@@ -11,30 +11,19 @@ namespace idspace
 {
     void log_high_water(const char* tag);
 
-    // Live non-creature spawn-registry statics; host minus peer ≈ ghost statics.
-    void log_static_census(const char* tag);
-
-    // Peer fresh-mint census
-
-    // Dumps anything counted since the last reset before clearing.
-    void reset_mint_stats(const char* reason);
-
-    void dump_mint_stats(const char* tag);
-
     // Host-leased ID pool
 
     // The initial grant alone must cover a join drain: a refill requested
     // during it rides the same reliable FIFO and lands only after the drain.
     constexpr u32 LEASE_INITIAL = 512;
 
-    // Frees netid's previous lease first; count is clamped to the free capacity
-    // at or above frontier_block.
-    void host_grant_lease(u64 netid, u32 frontier_block, u32 count);
+    // Frees netid's previous lease first; count is clamped to the generator's
+    // free capacity.
+    void host_grant_lease(u64 netid, u32 count);
 
     // Returned for LOAD_LEVEL to carry instead of sent: the grant must reach the
     // peer before its world goes live, which no separately sent RPC guarantees.
-    u32 host_mint_lease_inline(u64 netid, u32 frontier_hint, u32 count,
-                               xr_vector<u16>& out_ids);
+    u32 host_mint_lease_inline(u64 netid, u32 count, xr_vector<u16>& out_ids);
 
     bool host_has_lease(u64 netid);
 
@@ -54,9 +43,6 @@ namespace idspace
     // sentinels. Call at session start and for each rebuilt generator.
     void host_reserve_wire_sentinels(pcstr when);
 
-    // Call on every save load: the watermark describes one world.
-    void host_reset_static_watermark();
-
     // Possession primitives
 
     // 0 when no lease contains id.
@@ -65,10 +51,9 @@ namespace idspace
     // Removes id WITHOUT FreeID: the caller is turning the reservation into a real entity.
     void host_lease_consume(u64 netid, u16 id);
 
-    // Minted above max(outstanding leases, frontier_hint) so the peer's adopt
-    // probe succeeds; frontier_hint covers mints made before this join's lease
-    // exists. u16(-1) only when there is no server.
-    u16 host_mint_possession_id(u32 frontier_hint = 0);
+    // A reservation in the host generator. u16(-1) when there is no server or
+    // the generator is exhausted.
+    u16 host_mint_possession_id();
 
     void peer_apply_lease_grant(const u16* ids, u32 count);
 
@@ -95,22 +80,9 @@ namespace idspace
     // unload's pool FreeID cannot free it a second time under its new owner.
     void peer_pool_withdraw(u16 id);
 
-    // The bootstrap frontier captured once per world lineage, not the live
-    // used_block_top, which ratchets upward as leased ids enter the peer's saves.
-    u32 peer_virgin_frontier_block();
-
-    // A fresh new game marks the capture pending; a save reload keeps the lineage's value.
-    // A no-op once peer_prepare_world_ids latched: the build already captured.
-    void peer_on_world_created(bool loaded_from_save);
-
-    // Capture the frontier, bump the generation, apply the stashed lease, in that
-    // order and once per world. fresh_build forces the capture: a build runs before
-    // peer_on_world_created marks it pending.
-    void peer_prepare_world_ids(bool fresh_build, const char* tag);
+    // Bump the generation, then apply the stashed lease, once per world.
+    void peer_prepare_world_ids(const char* tag);
     void peer_reset_world_ids_latch();
-    // Must run before any adopted host id enters the generator, or those count
-    // as peer-local allocation and push the reported frontier upward.
-    void peer_capture_frontier(const char* tag = "peer world-ready");
 
 }
 }

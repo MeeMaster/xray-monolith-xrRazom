@@ -44,15 +44,14 @@ XRR_MSG( JOIN_DESTROYED_OBJECTS,  0, "JOIN_DESTR"    )
 XRR_MSG( JOIN_PHYS_OBJECTS,       0, "JOIN_PHYS"     )  // displaced physics objects only
 XRR_MSG( JOIN_ARTIFACT_PATHS,     0, "JOIN_ART_P"    )  // path/force data for wild artifacts
 XRR_MSG( JOIN_TORRID_ZONES,       0, "JOIN_TORRD"    )  // animator time sync
-XRR_MSG( JOIN_EXPLOSIVES_AUTH,    0, "JOIN_EXPL_A"   )  // every explosive prop id the host holds; the peer releases the rest
 XRR_MSG( JOIN_ACHIEVEMENTS,       0, "JOIN_ACHV"     )  // applied silently
 XRR_MSG( JOIN_ROUTES,             0, "JOIN_ROUTE"    )  // opened_routes flag + discovered pairs
 XRR_MSG( JOIN_DIFFICULTY,         0, "JOIN_DIFF"     )
 XRR_MSG( JOIN_ENCYCLOPEDIA,       0, "JOIN_ENCY"     )  // applied silently
 XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // chunked; a re-join gets SQUAD_REGISTRY deltas
 
-// jf=1: must dispatch ahead of the world step, which applies whatever is stashed by then.
-XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
+// jf=1: the peer's build, before the server exists, registers the host's rows.
+XRR_MSG( WORLD_ROWS,              1, "WORLD_ROWS"    )  // one world cut: BEGIN, packed row chunks, END
 XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // the peer's world-ready signal
 
@@ -180,6 +179,7 @@ XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
 XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
+XRR_MSG( WORLD_FIXTURE,           0, "W_FIXTURE"     )  // a runtime fixture's row (DELTA) or its se_object mutations (SE_MUTATE), by u16 sentinel
 
 // jf=1: a transition's relocations precede LOAD_LEVEL on the wire; held behind it they
 // would be dropped with the old world.
@@ -211,11 +211,11 @@ XRR_MSG( DETECTOR_BEEP,           0, "DET_BEEP"      )  // unreliable
 XRR_MSG( TELE_GRAB,               0, "TELE_GRAB"     )
 XRR_MSG( TELE_RELEASE,            0, "TELE_RLSE"     )  // released or fired
 
-// AI helicopter: keyed on the shared all.spawn id; only HELI_SPAWN mints.
+// AI helicopter, at the host's id; only HELI_SPAWN mints.
 XRR_MSG( HELI_STATE,              0, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat flags; the peer interpolates and fires
-XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // DEATH / EXPLODE edge; the peer replays, suppressing its own
+XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // DEATH / EXPLODE edge, also after the join replay of a dead heli; the peer replays, suppressing its own
 XRR_MSG( PEER_HELI_HIT,           0, "HELI_HIT"      )
-XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // a host-only heli absent from the peer's all.spawn
+XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // every heli a peer holds: the world cut never carries one
 XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 
 // Mounted guns
@@ -224,7 +224,7 @@ XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: act
 // Vehicles
 XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant) + seat (0 = driver); per seat: peer→host claim/exit, host→all edges
 XRR_MSG( VEHICLE_STATE,           0, "VEH_ST"        )  // unreliable ≤30 Hz, reliable on an engine/lights edge: one car's pose + flags + rpm + gear; driver→host→relay or host→all
-XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→all on a damage level edge, host→joiner per car: car, wheel and door healths
+XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→world-subscribed peers on a damage level edge, host→joiner per car: car, wheel and door healths
 
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.

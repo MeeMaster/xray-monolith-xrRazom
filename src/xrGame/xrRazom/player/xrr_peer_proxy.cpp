@@ -48,8 +48,7 @@ static u16 host_actor_wire_id(XrrNetManager* mgr)
     if (!mgr->is_host() || !g_pGameLevel || !Level().Server)
         return 0;
 
-    // Built after the joining peer's LOAD_LEVEL lease exists, so the id lands
-    // above that peer's frontier and its adopt probe clears.
+    // A host reservation, so no peer's lease holds it and the peer's adopt probe clears.
     const u16 minted = xrr::idspace::host_mint_possession_id();
     if (minted == 0 || minted == u16(-1))
     {
@@ -513,12 +512,12 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     // A minted id lets other peers adopt the avatar. The mint returns a reservation
     // and spawning onto a taken id asserts, hence the free. Failure is u16(-1).
     const u16  want    = xrr::idspace::host_mint_possession_id();
-    const bool bounded = (want != u16(-1));
-    if (bounded)
+    const bool have_id = (want != u16(-1));
+    if (have_id)
         Level().Server->FreeID(want, 0);
     CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
                                          ALife::_OBJECT_ID(-1), true,
-                                         bounded ? want : u16(-1));
+                                         have_id ? want : u16(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] xrr_proxy_spawn: alife create failed for peer %llu", peer_netid);

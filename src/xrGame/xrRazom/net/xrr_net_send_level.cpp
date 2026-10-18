@@ -61,12 +61,11 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
                                  pcstr faction, bool with_seed, PeerPlayerData* pd, float health)
 {
     // Ahead of WORLD_CREATE on the same reliable stream. A transition skips it:
-    // the peer's autosave already persists every entry.
+    // the peer's autosave already holds its world.
     if (with_seed)
         for (const auto& p : mgr->get_player_manager()->peers())
             if (p.netid == peer_netid)
             {
-                xrr_send_world_seed(p.conn, peer_netid);
                 if (!xrr_world_rows_send(p.conn, peer_netid))
                 {
                     xrr_world_rows_cut_done();
@@ -77,8 +76,8 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
                 break;
             }
 
-    // Before the lease mint: the lease must not take a recorded id, and a window
-    // too tight for both shorts the lease, not the gear.
+    // Before the lease mint: the lease must not take a recorded id, and a generator
+    // too full for both shorts the lease, not the gear.
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())
         inv_count = xrr_serve_peer_gear_ids(peer_netid, *pd);
@@ -86,8 +85,7 @@ bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // Must ship before the peer's build reserves it, or the peer's generator
     // squats ids the host just handed out.
     xr_vector<u16> lease_ids;
-    xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                         xrr::idspace::LEASE_INITIAL, lease_ids);
+    xrr::idspace::host_mint_lease_inline(peer_netid, xrr::idspace::LEASE_INITIAL, lease_ids);
 
     // The head: the peer's build needs the lease and the clock before its first row.
     // The clock is not on LOAD_LEVEL: a DETACH's comes from the discarded world.
@@ -225,8 +223,6 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     w.w_u8(active_slot);
     w.w_s32(inv_owner ? inv_owner->Reputation() : 0);
     w.w_s32(inv_owner ? inv_owner->Rank()       : 0);
-    // Valid here: CLIENT_READY always follows the world bootstrap.
-    w.w_u16(static_cast<u16>(xrr::idspace::peer_virgin_frontier_block()));
     send_to_host_reliable(XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);

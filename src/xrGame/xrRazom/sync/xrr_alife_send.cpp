@@ -430,7 +430,7 @@ void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
         u32(kept.size()), u32(spawns.size()));
     spawns.swap(kept);
 
-    xrr::idspace::peer_prepare_world_ids(true, "peer build (rows)");
+    xrr::idspace::peer_prepare_world_ids("peer build (rows)");
 
     // Rows carry host-timeline CTime fields. game_sv_Single::alife() is still null
     // inside new_game, so the clock moves here directly; the world step keeps tf.
@@ -473,9 +473,8 @@ void xrr_handle_static_released(XrrReader& rd)
         const u16 id = rd.r_u16();
         XrrStrView section = rd.r_str();
 
-        // Before the presence test: a seed fixture waits for retry precisely because it
-        // has no local entity yet, and the retry would resurrect it.
-        xrr::worldseed::forget_pending_retry(id);
+        // Before the presence test: a queued fixture has no local entity yet.
+        xrr::worldseed::forget_pending_delta(id);
         xrr::worldseed::forget_pending_mutation(id);
         XrrZoneStateSync::forget(id);
 

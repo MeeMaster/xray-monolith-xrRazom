@@ -970,7 +970,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u8         slot    = rd.r_u8();
     s32        reputation = rd.good() ? rd.r_s32() : 0;
     s32        rank       = rd.good() ? rd.r_s32() : 0;
-    u16        frontier   = rd.good() ? rd.r_u16() : 0;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -1005,9 +1004,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 const Fvector& hpos = host_actor->Position();
                 const u32 hlvid = host_actor->ai_location().level_vertex_id();
                 const u32 hgvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
-                // The redirect's lease mint is bounded by this frontier; without
-                // it, it would hand out ids the peer's generator already owns.
-                xrr_note_peer_frontier(snetid, frontier);
                 // No bundle, no seed: a cross-level ChangeLevel carries both across.
                 xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
                                           hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
@@ -1024,9 +1020,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         xrr_host_transition().clear_redirects(snetid);
     }
 
-    // Before the grant, so a reconnect within this session is bounded by it.
-    xrr_note_peer_frontier(snetid, frontier);
-
     // Before the grant mints: it must not hand the peer an id its gear holds.
     xrr_reserve_recorded_gear_ids(snetid);
 
@@ -1036,7 +1029,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);
     else
-        xrr::idspace::host_grant_lease(snetid, frontier, xrr::idspace::LEASE_INITIAL);
+        xrr::idspace::host_grant_lease(snetid, xrr::idspace::LEASE_INITIAL);
 
     // Lua's player_ready survives ChangeLevel; the C++ ready set is the one
     // cleared per level, so it alone gates the proxy spawn.
@@ -1230,8 +1223,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         XrrSquadSync::recv_join_chunk(rd);
         return true;
 
-    case XrrMsgType::JOIN_WORLD_SEED:
-        xrr::worldseed::peer_stash_chunk(rd, GetTickCount() - xrr_msg_queue_wait_ms());
+    case XrrMsgType::WORLD_ROWS:
+        xrr::worldrows::peer_handle(rd, GetTickCount() - xrr_msg_queue_wait_ms());
         return true;
 
     case XrrMsgType::JOIN_STASH_SPOTS:

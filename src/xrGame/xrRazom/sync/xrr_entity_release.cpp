@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_entity_release.h"
-#include "xrr_mirror_map.h"
 #include "xrr_world_seed.h"
 #include "xrr_world_rows.h"
 #include "../core/xrr_engine_bridge.h"
@@ -155,9 +154,6 @@ void xrr_release_entity(u16 id)
     // id after would be too late for that very reject to see it.
     rel_roll();
     s_rel_now.insert(id);
-
-    // was_online: an online release frees the id a frame before its CObject dies.
-    xrr_diag_note_released_id(id, g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
 
     if (ai().get_alife())
     {

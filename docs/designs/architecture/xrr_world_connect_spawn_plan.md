@@ -1,8 +1,9 @@
 # World by connect spawn: staged plan
 
 **Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
-(protocol 131). Stage 2 built (protocol 132) and tested in-game on the join, DETACH and transition
-paths; uncommitted. Stages 3–7 not built. An adversarial review checked the plan against the code,
+(protocol 131). Stage 2 built (protocol 132), tested in-game on the join, DETACH and transition
+paths, and committed. Stage 3 built (protocol 133), reviewed and tested in-game; one accepted gap
+moves to stage 4. Stages 4–7 not built. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -750,6 +751,240 @@ stage is deletion plus one prerequisite fix.
   - Plus: a heli killed, or a car damaged, between `WORLD_CREATE` and `CLIENT_READY` is
     dead / damaged on the joiner.
 
+#### Stage 3, checked against the code (2026-10-18)
+
+Four read-only investigations checked this stage against the tree at 4948b6f19, and against the
+stage-2 in-game logs (`D:\Playground\xrr-logs\2026-10-18-stage2`). Where this block and the text
+above differ, this block wins.
+
+**Corrections to the text above.**
+- **The cross-level drop prerequisite is already built.** Stage 2 split the drop watermark, and a
+  ChangeLevel keeps the world families. What remains is the in-game test.
+- **The heli join replay is not redundant.** Rows never carry a heli (`filter_root`), so the
+  replay is the joiner's only `HELI_SPAWN` for a heli online at the cut. It stays until helis ride
+  the rows (stage 7). Its real gap: it sends existence and pose but no death, so a heli that died
+  before the cut comes up alive. Fix: the replay also sends `HELI_LIFECYCLE` DEATH for a dead heli.
+  The heli family stays Ready-gated and outside `is_world_family`: the peer's copies are unsaved and
+  reset on every transition.
+- **The vehicle join is half redundant.** The row carries pose, hull, wheel and door health and
+  door state (`CCar::net_Save` → `SaveNetState`). It does not carry the engine/lights edge, which
+  has no CSE field, and the pose is only cut-time. `send_join_states` stays; `VEHICLE_DAMAGE` edges
+  move to `send_rpc_world`.
+- **Item `client_data` must ride the rows.** Stage 2 strips `client_data` from every row, but an
+  item's block holds its remaining uses, fire mode and GL mode, and the CSE has no other field for
+  them. Today the Phase-B `JOIN_WORLD_ITEMS` and box snapshots silently re-apply that state.
+  - The strip exists for level logic, and items have none. Vanilla also keeps eatables'
+    `client_data` off-level (`keep_saved_data_anyway`).
+  - So the cut keeps `client_data` for `CSE_ALifeItem` rows and strips it only for the rest, until
+    stage 4.
+  - **That fixes DETACH cuts only.** `client_data` is written by `ClientSave`, and an online
+    item's CSE carries the last save's value: an item created since then carries none. At a live
+    join the live state still comes from `JOIN_WORLD_ITEMS`, which reads the live item, so it stays
+    until stage 4's online refresh. Condition and ammo ride `UPDATE_Write` and are always fresh.
+- **The world seed's join half is ~290 lines, not ~500.** Three of its parts are not plain deletes:
+  - **The retry queue** also serves runtime DELTAs whose id is held by an online squatter; it
+    becomes the one pending-DELTA queue.
+  - **`s_host_seeded`** must be filled from the row writer (`build_cut` roots that pass
+    `xrr_is_static_world_seed_se` with `flCanSave`). Otherwise the SE_MUTATE skip drops every
+    mutation for row-held fixtures.
+  - **DELTA** must leave the join flow. Once `BEGIN` no longer wipes a pre-cut DELTA, a jf=1 DELTA
+    would apply after the build, and could resurrect a fixture whose `STATIC_RELEASED` it overtook.
+- **The lamp hold goes.** Row-built lamps come online through vanilla's load path. A DELTA fixture
+  that lands inside the boot window still waits, in the pending-DELTA queue, until the world has
+  settled for 120 frames. In live play `s_postload_frames` is long past 120, so nothing is delayed.
+- **`s_host_seeded` and batch reuse:** the set is global, and the batch's first cut fills it.
+  A reused cut needs no second fill.
+- **`JOIN_EXPLOSIVES_AUTH` goes; the explosive carve-out stays.** The auth released nothing in all
+  three stage-2 joins (224/226/226 set, 0 released): the peer has no all.spawn explosives any more.
+  Dropping the carve-out would add an `ITEM_REMOVE(DESTROY)` to every explosion, on top of
+  `EXPLOSIVE_EXPLODE`. Kept, a placed explosive released without exploding after the cut stays a
+  gap, as it already is after `CLIENT_READY`.
+- **Traders stay whole.** The profile has no carrier without the stock: a zero-item Npc snapshot
+  would release it. The trade-open solicit path that would make it redundant was never exercised.
+- **Box join snapshots only.** `XrrJoinSync::containers` already sends kind Box only; NPC and
+  corpse inventories come from `send_join_inventories` and stay until stage 5.
+- **Frontier:** the CLIENT_READY frontier never set the lease window. The peer reported block 1;
+  the host used its static watermark (block 75) every time. Under rows the lease keys on the host's
+  own generator. The grant-apply probe, the adopt probe and `xrr_release_squatter` guard the
+  remaining collisions with a peer's pre-grant mints. `PerformIDgen` asserts on exhaustion, so the
+  lease's capacity clamp is the only guard there and stays.
+
+**Verify before coding.** Each decides the scope of a deletion:
+- **The item channel's deferred-online machinery** (`xr/sync/xrr_item_facts_peer.cpp:181-215`)
+  must serve only the `join_bulk` mode. If runtime `ITEM_SPAWN` onlines use it, it stays. It stays
+  anyway while `JOIN_WORLD_ITEMS` does.
+- **`link_existing_copy` has runtime callers.** Any deletion is the `join_bulk` arm only.
+- **The host's heli explode must always destroy the object.** Otherwise a lingering exploded heli
+  in `s_helis` is replayed as a live copy.
+
+**Evidence from the stage-2 logs.**
+- Seed: `applied=0 present=all taken=0 bad=0`; no retry, blob-only or hold lines.
+- Box joins: every reconcile `spawned=0 released=0 adopt_fail=0`.
+- `JOIN_WORLD_ITEMS`: 129/129, 150 and 166/166 linked, `no_entity=0`.
+- Explosives: 0 released in all three joins.
+- No `WORLD-BUILD DIVERGENT`, `ADOPT-OVER-RELEASED`, claim-census, DRY-pool or starved-mint line.
+- The presence oracles cannot certify item *state*, because the re-applies are silent. That is the
+  item `client_data` correction above.
+
+**Work order.** One commit, protocol 133:
+1. **Rows:**
+   - The cut keeps item `client_data`.
+   - `BEGIN` moves into `xrr_world_rows_send`, sent after the overflow check and checked like the
+     chunks.
+   - `build_cut` fills `s_host_seeded`.
+   - `xrr_refresh_car_se` moves into the rows module.
+2. **Message rows:**
+   - `JOIN_WORLD_SEED` becomes `WORLD_ROWS` (jf=1: `BEGIN`, `ROWS_CHUNK`, `ROWS_END`).
+   - A new `WORLD_FIXTURE` (jf=0) carries DELTA and SE_MUTATE, sent through `send_rpc_world` and
+     added to `is_world_family`. jf=0 holds it until the world is live, in order with
+     `STATIC_RELEASED` and the item facts. It is not a per-mod slot, but the two halves of one row
+     whose lifetimes split.
+   - `take_boot_cut` and the deferral test become `type == WORLD_ROWS`.
+3. **World seed:**
+   - Delete the join walk, the peer stash, `peer_apply_stashed_seed` and its two seams, the
+     blob-only branch and the lamp hold.
+   - The retry queue becomes a pending-DELTA queue, settle-gated.
+   - Keep `s_pending_blobs`, SE_MUTATE and the se dirty flush.
+4. **Join snapshots:**
+   - Delete `XrrJoinSync::containers` and `JOIN_EXPLOSIVES_AUTH`.
+   - `JOIN_WORLD_ITEMS` stays until stage 4.
+5. **Heli and vehicle:**
+   - The heli replay sends death.
+   - `VEHICLE_DAMAGE` edges go World.
+6. **Diagnostics and ids:**
+   - Delete the WORLD-BUILD DIVERGENT alarm, the claim census, the ADOPT-OVER-RELEASED probe, and
+     the mint and static censuses (with their engine calls in `create()` and
+     `xrServer_process_spawn.cpp`).
+   - Delete the frontier: the `CLIENT_READY` u16, `host_static_frontier_block`, the possession hint
+     and `peer_capture_frontier`. The lease and the possession mint use `PerformIDgen` with a
+     capacity clamp.
+   - Optional: drop the xrRazom-only `xrr_idgen_bounded` and the bounded `tfGetID` from the engine.
+
+About −900 / +150 lines.
+
+**Decisions** (recommendations; open until the user answers):
+- **Item `client_data` rides the rows**, for DETACH-cut fidelity. `JOIN_WORLD_ITEMS` waits for
+  stage 4's refresh either way.
+- **Split `JOIN_WORLD_SEED` into `WORLD_ROWS` + `WORLD_FIXTURE`.** This mints one slot. The
+  alternative keeps one jf=1 row and needs a world-ready stash for DELTA forever.
+- **Keep the explosive carve-out** and delete only the auth.
+- **The lease drops its window.** Host lease ids can then land in low blocks, where a peer's few
+  pre-grant mints sit. That means a few more squatter evictions, which the existing probes already
+  handle.
+- **Remove the engine's bounded id generator**, an xrRazom addition with no caller left.
+- **Heli: send death with the replay** (option A). Moving the heli family to World would not fix
+  a heli that died before the cut.
+
+**Tests.**
+
+| Run | Expect |
+|---|---|
+| The stage-2 matrix again, including its unrun rows (superseding `LOAD_LEVEL`, NPC pickup, physics prop, lamps, fresh game, same-level ChangeLevel, second peer) | Same results, without the deleted oracles |
+| A half-used multi-use item (vodka, cigarettes) in a box, host save load (DETACH) | Same uses on the peer before the box is opened |
+| Host drops an item, then transitions at once | The item is on the peer after the reload |
+| Host creates a fixture (a deployable lamp, a mod stash) between `WORLD_CREATE` and `CLIENT_READY` | It reaches the joiner; a lamp is lit |
+| A fixture created while a peer reloads cross-level | It reaches the peer after the reload |
+| A fixture released and its id reminted | No resurrection on the peer |
+| A heli killed before a peer joins | Dead on the joiner |
+| A heli killed between `WORLD_CREATE` and `CLIENT_READY` | Dead on the joiner |
+| A car parked damaged away from its save pose, engine running, peer joins | Pose, damage and engine state match |
+| Trader opened right after a join | Profile and stock correct |
+| A hand-placed explosive exploded after a join | One explosion on the peer, no duplicate destroy |
+| Long session with transitions | No `DRY` pool; squatter evictions rare and logged |
+| A half-used item put in a box after the last host save, peer joins live | Uses wrong until the box is opened (accepted gap, below) |
+| A dead heli whose visual has no `destroyed` section, peer joins | Dead hull on the joiner, as on the host |
+
+#### Stage 3, as built (tested in-game, sessions A–C)
+
+Protocol 133. Everything in the work order landed, including the optional engine removal. Each
+deviation below came out of the netproto and adversarial reviews.
+- **Verify-before-coding results.**
+  - The deferred-online machinery serves only `join_bulk`, so it stays as long as `JOIN_WORLD_ITEMS`
+    does.
+  - `link_existing_copy` has runtime callers and is untouched.
+  - **A heli explode does not always destroy the object.** `CPHDestroyable::Destroy` runs only when
+    the visual has a `destroyed` section.
+    - The replay skips a hull that is `Destroyed()`. A dead hull that is not destroyed goes out as
+      `HELI_SPAWN` + `HELI_LIFECYCLE` DEATH, because the host still shows that hull.
+    - Residual: the joiner's copy loops the broken sound, which the host stopped at the explosion.
+- **The box-content premise is narrower than stated.** `JOIN_WORLD_ITEMS` covers ground items only.
+  - At a live join, a box child's `client_data` state (uses, fire/GL mode) is the last save's
+    value, or none for an item created since. It is corrected only when the box is opened (the
+    solicited snapshot).
+  - Box snapshots also ran after every post-ChangeLevel `CLIENT_READY`, and that was the only
+    re-sync for box contents moved in live play. The peer marks any item it moves into a holder
+    other than its own actor as unsaved (`xr/sync/xrr_possession.cpp:603`), so its autosave drops
+    it.
+    - **Seen in session A:** a vodka the host put into a Cordon box was missing from the peer's box
+      after every return to Cordon (`ItemMove … no local copy … divergence`) until the box was
+      opened.
+    - Ground items survive because `JOIN_WORLD_ITEMS` re-sends them.
+  - Accepted, by the user's decision: stage 4 fixes it at the root (peer-saved host items, below)
+    rather than by restoring the snapshot.
+- **`WORLD_ROWS` `BEGIN` drops the fixture queues** (`peer_drop_pending`, which also resets the
+  settle counter). Queued deltas and mutations belong to the world the cut replaces. Left in place,
+  they could release a row-built object or resurrect a fixture from the discarded timeline.
+- **A squatter that the peer must keep drops the delta** (own item, mirror, dummy), as the old retry
+  queue did. Otherwise it would be asked again every frame until the deadline.
+- **`VEHICLE_DAMAGE` joins `is_world_family`.** Every `send_rpc_world` message must be in that list,
+  or a ChangeLevel drops what is already queued.
+- **The lease and the possession mint keep 1024 ids in reserve.** Vanilla mints `R_ASSERT` on an
+  exhausted generator, and without the window nothing else kept co-op mints off the last ids.
+
+Log lines that prove it:
+- `[rows] rx BEGIN: codec=rtc`, then the stage-2 build lines.
+- No `[worldseed] seed rx` / `peer_apply_stashed_seed` line, and no `JOIN_EXPLOSIVES_AUTH` line.
+- At runtime, `[worldseed] delta applied: id=… sec=…`.
+- `[idspace] lease: minted inline 512 ids [lo..hi]`, with no frontier block in the log line.
+
+**In-game, session A (2026-10-18, GAMMA, logs in `D:\Playground\xrr-logs\2026-10-18-stage3-A`).**
+- **Join:** 23,646 of 23,646 rows, 0 conflicts, checksum ok. The cut ran `rtc9` because the host's
+  `user.ltx` still has `xrr_rows_codec 1`.
+- **Lamp placed during the join:** reached the peer and was lit. It applied about 15 s after the
+  load, which is the 120-frame settle at GAMMA's post-load frame times.
+- **Lamp placed during a transition:** not testable, because the peer reloads almost as fast as the
+  host.
+- **Host-dropped item:** persisted across four Cordon↔Garbage transitions.
+- **Leases:** 512/512 on every load, 0 starved mints, the reserve never reached.
+- **Box item moved in live play:** lost on transition (above).
+- **Benign:** a broken crate's saved debris re-sends as DELTA after the host reloads its level, and
+  lands on the peer's identical copy.
+
+**In-game, session B (2026-10-18, GAMMA, logs in `D:\Playground\xrr-logs\2026-10-18-stage3-B`).**
+The host ran ten joins, all cut with `rtc`.
+- **Heli:** the host killed it while the peer's level load was under way. It did not come back on
+  the peer: no later join spawned heli 28480, because the replay skips a `Destroyed()` hull. The
+  `HELI_LIFECYCLE` DEATH replay, for a dead hull that is not destroyed, was not exercised.
+- **Car:**
+  - Spawned and never saved, then a peer joined: in place.
+  - Damaged and moved while the peer loaded: at the host's pose. Damage was not checked
+    separately.
+- **Hand-placed explosive after a join:** no issues.
+- **Trader** (army warehouse medic, opened right after the join): profile and stock correct.
+- **Warnings:**
+  - The only xrRazom ones are reliable sends failing within milliseconds of a peer disconnecting,
+    as in stage 2.
+  - The host's 290 Lua tracebacks are GAMMA mod noise (`CANTED AIM TRACE`, FDDA callbacks).
+
+**In-game, session C (2026-10-18, GAMMA, logs in `D:\Playground\xrr-logs\2026-10-18-stage3-C`).**
+- **Fresh game:** the host created a new game, and the peer joined it: 23,298 of 23,298 rows, 0
+  conflicts.
+  - Five more joins followed on Cordon, Garbage and the Bar, every build complete.
+  - Six transitions; every lease 512/512 with 0 starved mints; no id collision or abandoned delta.
+- **Physics prop:** a crate pushed on the host stayed where it was left across peer transitions.
+- **Fixed lights on the join level:** correct.
+- **Warnings:** disconnect-time send failures as before, and one known X10 `pending item props
+  EXPIRED` (a rope).
+- **Superseding `LOAD_LEVEL` is unreachable from the host.** The join guard holds both transitions
+  and save loads while a peer loads (`transition blocked — waiting for '<peer>' to finish
+  loading`). The abort path stays as a defence.
+- **Not verified:**
+  - NPC pickup during a join: GAMMA NPCs would not loot in the window.
+  - A same-level ChangeLevel.
+  - A second peer.
+  - The DETACH box-uses row: opening the box re-syncs it, so it can't be observed. Stage 4 covers
+    that state.
+
 ### Stage 4: `client_data` and per-object Lua state
 
 **Goal.** The peer restores level object logic the way vanilla does on a load, instead of
@@ -782,6 +1017,20 @@ re-deriving it.
     into `db.storage` inside binder load.
   - Never pre-install into `db.storage`: the binder `__init` wipes it
     (`V:bind_physic_object.script:32`).
+- **Peer-saved host items** (from stage 3's session A).
+  - The peer marks every item it moves into a holder other than its own actor as unsaved
+    (`xr/sync/xrr_possession.cpp:603`), whether that holder is a box, the ground or an NPC. It
+    relies on a re-sync at every entry.
+  - Under the rows, the peer's world is the host's registry, and the world-gated item facts reach
+    it even across a transition. So the vanilla rule fits: an item in a box or on the ground is
+    saved. Only the avatar holder stays unsaved, because its gear is per-machine.
+  - Check before changing it:
+    - what each re-sync that the unsaved mark depends on would do with a saved copy: the box
+      solicit, `JOIN_WORLD_ITEMS`, and NPC and corpse inventories (stage 5);
+    - whether a fact the peer missed while disconnected can leave a saved stale copy. A rejoin
+      re-cuts, so it should not.
+  - **Retires:** the transition gap for box contents. It also retires `JOIN_WORLD_ITEMS`' role as
+    the ground-item re-sync, once the online refresh covers its `client_data` half.
 - **Engine.** None.
 - **Wire.** The pstor sidecar: protocol +1.
 - **Prerequisite: move the runtime deltas onto the world gate** for every join half this stage
@@ -838,6 +1087,7 @@ re-deriving it.
 | Heli on its scripted path (`heli_move` pstor) | Peer's heli logic continues, not restarted |
 | Peer leaves for a level, returns | keep=true rows restore the host's logic on re-entry |
 | Lua error injected in one binder save | That binder logged as failed; host world otherwise intact |
+| Host puts an item into a box, peer transitions away and back | The item is in the peer's box before it is opened, with no `ItemMove … divergence` |
 
 ### Stage 5: creatures per level (direction step 2a)
 

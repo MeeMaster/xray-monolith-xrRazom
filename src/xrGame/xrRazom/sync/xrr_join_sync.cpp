@@ -37,9 +37,6 @@
 #include "GamePersistent.h"
 #include "GametaskManager.h"
 #include "Level.h"
-#include "InventoryBox.h"
-#include "game_graph.h"
-#include "level_graph.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_trade_sync.h"
@@ -560,49 +557,6 @@ void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
         zone_count, zone_chunks, netid);
 }
 
-void containers(HSteamNetConnection conn, u64 netid)
-{
-    if (!g_pGameLevel) return;
-    auto* mgr = XrrNetManager::get();
-    if (!mgr) return;
-
-    u32 count = 0;
-    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
-    {
-        CObject* obj = Level().Objects.o_get_by_iterator(i);
-        if (!obj) continue;
-        CInventoryBox* box = smart_cast<CInventoryBox*>(obj);
-        if (!box || box->m_items.empty()) continue;
-
-        xrr_send_container_snapshot(conn, XrrSnapKind::Box, box->ID());
-        ++count;
-    }
-
-    // Offlined boxes are absent from Level().Objects, and re-onlining fires no
-    // creation seam, so otherwise a late joiner never learns their contents.
-    u32 offline = 0;
-    if (const CALifeSimulator* alife = ai().get_alife())
-    {
-        const CGameGraph& gg = ai().game_graph();
-        const GameGraph::_LEVEL_ID here = ai().level_graph().level_id();
-        for (const auto& kv : alife->objects().objects())
-        {
-            CSE_ALifeInventoryBox* se = smart_cast<CSE_ALifeInventoryBox*>(kv.second);
-            if (!se || se->children.empty()) continue;
-            if (Level().Objects.net_Find(se->ID)) continue;   // the live walk owns it
-            if (!gg.valid_vertex_id(se->m_tGraphID)
-                || gg.vertex(se->m_tGraphID)->level_id() != here) continue;
-
-            xrr_send_container_snapshot(conn, XrrSnapKind::Box, static_cast<u16>(se->ID));
-            ++offline;
-        }
-    }
-
-    if (count + offline > 0)
-        Msg("[xrRazom] SyncJoinContainers: %u boxes (%u offline) -> peer %llu",
-            count + offline, offline, netid);
-}
-
 void traders(HSteamNetConnection conn, u64 netid)
 {
     if (!g_pGameLevel) return;
@@ -634,11 +588,6 @@ void world_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_world_items(conn, netid);
     xrr_send_join_player_items(conn, netid);
-}
-
-void explosives_auth(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_explosives_auth(conn, netid);
 }
 
 void helis(HSteamNetConnection conn, u64 netid)

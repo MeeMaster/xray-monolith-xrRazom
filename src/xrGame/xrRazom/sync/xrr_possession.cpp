@@ -876,9 +876,6 @@ void xrr_dump_possession_telemetry(const char* tag)
 
 namespace
 {
-    // Session-scoped on purpose: a persisted frontier ratchets the lease window shut.
-    xr_map<u64, u32> s_peer_frontier_block;
-
     // Long enough for a 600-item spawn burst to drain, short enough that a truly
     // missing weapon still reaches the fallback.
     constexpr u32 GEAR_INFLIGHT_MS = 3000;
@@ -1031,24 +1028,12 @@ namespace
     }
 }
 
-u32 xrr_peer_frontier_block(u64 netid)
-{
-    auto it = s_peer_frontier_block.find(netid);
-    return it != s_peer_frontier_block.end() ? it->second : 0;
-}
-
-void xrr_note_peer_frontier(u64 netid, u32 frontier_block)
-{
-    if (frontier_block) s_peer_frontier_block[netid] = frontier_block;
-}
-
 u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return 0;
     if (!g_pGameLevel || !Level().Server) return 0;
 
-    const u32 frontier  = xrr_peer_frontier_block(netid);
     const u32 avatar32  = mgr->dummies().host_id(netid);
     const u16 avatar_id = avatar32 ? static_cast<u16>(avatar32) : u16(-1);
 
@@ -1081,7 +1066,7 @@ u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
     for (u32 key : unserved)
     {
         PeerInventoryItem& item = pd.inventory.find(key)->second;
-        const u16 id = xrr::idspace::host_mint_possession_id(frontier);
+        const u16 id = xrr::idspace::host_mint_possession_id();
         if (id == u16(-1))
         {
             Msg("![xrRazom][possess] gear serve: generator gave no id for %s — entry dropped",
@@ -1100,8 +1085,8 @@ u32 xrr_serve_peer_gear_ids(u64 netid, PeerPlayerData& pd)
     pd.inventory.swap(served);
     free_orphan_gear_marks(pd);
 
-    Msg("[xrRazom][possess] gear serve: %u served (%u newly marked), %u minted for '%s' "
-        "(frontier block %u)", kept, n.reserved, minted, pd.nickname.c_str(), frontier);
+    Msg("[xrRazom][possess] gear serve: %u served (%u newly marked), %u minted for '%s'",
+        kept, n.reserved, minted, pd.nickname.c_str());
     return static_cast<u32>(pd.inventory.size());
 }
 
@@ -1242,8 +1227,6 @@ bool xrr_avatar_gear_pending(u16 avatar_id)
 
 void xrr_drop_all_gear_reservations()
 {
-    s_peer_frontier_block.clear();
-
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !g_pGameLevel || !Level().Server) return;
     u32 freed = 0;
