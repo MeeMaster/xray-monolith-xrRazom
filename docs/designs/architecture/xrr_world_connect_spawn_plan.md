@@ -3,7 +3,7 @@
 **Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
 (protocol 131). Stage 2 built (protocol 132), tested in-game on the join, DETACH and transition
 paths, and committed. Stage 3 built (protocol 133), reviewed and tested in-game; one accepted gap
-moves to stage 4. Stages 4–7 not built. An adversarial review checked the plan against the code,
+moves to stage 4. Stage 4 built (protocol 134), reviewed and tested in-game (session D). Stages 5–7 not built. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -39,11 +39,12 @@ corrections. Each one is folded into the direction doc as well.
    - On the peer, the engine already drops it at `on_register` for objects off the current level
      (`alife_dynamic_object.cpp:39-40`), but only when `keep_saved_data_anyway()` is false
      (`:318-326`).
-   - That predicate is true for physic objects (doors and destroyables included), lamps,
-     eatables, cars, helis, script restrictors, traders, every anomalous zone (campfires
-     included), and the companion `se_projector` / `se_stmgun` (`gamedata/scripts/se_projector.script:63`).
-     Vanilla keeps their off-level `client_data`.
-   - A host-side strip would therefore introduce a divergence, and it saves only 13–20 KB zlib.
+   - That predicate is true only for anomalous zones (`alife_anomalous_zone.cpp:136`, campfires
+     included) and the companion `se_projector` / `se_stmgun` (`gamedata/scripts/se_projector.script:64`,
+     `se_stmgun.script:64`). Every other class loses its off-level `client_data` on the host's own
+     save load too. *(Corrected in the stage-4 check; the earlier list was wrong.)*
+   - The engine already scopes it the way the host's load does, so a host-side strip saves only
+     13–20 KB zlib and is not worth a second rule.
 3. **Smart-terrain job state is in the packet.** The marshal early-return in `STATE_Write` /
    `STATE_Read` is commented out (`V:smart_terrain.script:924-1010`), so `npc_info` and
    `arriving_npc` (host NPC ids) and the respawn bookkeeping ride in the row. A peer tolerates
@@ -773,8 +774,8 @@ above differ, this block wins.
 - **Item `client_data` must ride the rows.** Stage 2 strips `client_data` from every row, but an
   item's block holds its remaining uses, fire mode and GL mode, and the CSE has no other field for
   them. Today the Phase-B `JOIN_WORLD_ITEMS` and box snapshots silently re-apply that state.
-  - The strip exists for level logic, and items have none. Vanilla also keeps eatables'
-    `client_data` off-level (`keep_saved_data_anyway`).
+  - The strip exists for level logic, and items have none. Off the peer's level, `on_register`
+    drops an item's `client_data`, exactly as the host's own load does.
   - So the cut keeps `client_data` for `CSE_ALifeItem` rows and strips it only for the rest, until
     stage 4.
   - **That fixes DETACH cuts only.** `client_data` is written by `ClientSave`, and an online
@@ -1088,6 +1089,232 @@ re-deriving it.
 | Peer leaves for a level, returns | keep=true rows restore the host's logic on re-entry |
 | Lua error injected in one binder save | That binder logged as failed; host world otherwise intact |
 | Host puts an item into a box, peer transitions away and back | The item is in the peer's box before it is opened, with no `ItemMove … divergence` |
+
+#### Stage 4, checked against the code (2026-10-18)
+
+Four read-only investigations checked this stage against the tree at 1238a7dce and the stage-3
+logs. Where this block and the text above differ, this block wins.
+
+**Corrections to the text above.**
+- **An online object carries no live `client_data` at all.**
+  - Connect spawn clears it (`xrServer_CL_connect.cpp:51-52`), and `RestoreNetState` clears a
+    PHSkeleton's saved bones (`PHSkeleton.cpp:264-288`).
+  - An online non-zone row is therefore empty, or holds the last host save's snapshot.
+  - So the refresh is the stage. Dropping the strip alone gains nothing, and props would ship
+    their spawn pose.
+- **Swapping `client_data` and the saved bones is not enough.** `se->load` also writes other
+  fields, and Lua se classes cannot override `load`:
+  - on a PHSkeleton: `_flags` (including `flNotSave` and `flSpawnCopy`) and `source_id`
+    (`xrServer_Objects.cpp:263-268`);
+  - on a projector or stationary gun: the pose (`xrServer_Objects_ALife.cpp:1710-1715`,
+    `:2266-2271`);
+  - on a car: the pose, doors, wheels and health (`:1928-1953`).
+- **A binder-save error crashes the host in Release; it does not wipe the binder.**
+  - Release builds without exceptions (`xrCore/xrCore.h:44-45`), and a Lua error goes through
+    `lua_pcall_failed` → `Debug.fatal` (`script_engine.cpp:273-294`).
+  - That is the exposure every save already has, and `refresh_car_se` carries it at every join
+    today.
+- **The pstor sidecar is dropped.**
+  - `client_data` never carries pstor: `xr_logic.pstor_save_all` returns early under marshal.
+  - Vanilla never persists a static's pstor (§1 item 4, confirmed across the 816 GAMMA mods). Even
+    on the host it survives neither an offline cycle nor a load, because binder `reinit` /
+    `__init` empty it.
+  - Four non-creature schemes write pstor: `heli_move`, `ph_car`, `sr_psy_antenna` and
+    `ph_sound`. For all four, an empty pstor on the peer is load parity.
+  - For `sr_psy_antenna` the sidecar would be harmful. `inside` describes the host's actor, so
+    the peer would run `zone_leave()` and push its psy globals below baseline.
+- **Gains:** drop "heli client state on all.spawn helis" and the `heli_move` test. `filter_root`
+  drops every heli, and the peer's heli is a mirror whose logic does not run.
+- **The `loaded=false` hacks** (`xrr_patch_client.script:118-134`) exist because the old flow loaded
+  the level twice (commit c812e1c0a), not for lack of `client_data`.
+  - `xrr_patch_logic_heal` now heals that "nil" case.
+  - Under stage 4 the hacks would throw away the host's logic, so they go on every boot,
+    including those without a cut.
+- **The prerequisite list loses two entries:**
+  - `ZONE_STATE`: `CCustomZone::load` restores only Disabled / Idle, so live phases keep their
+    join bulk (consistent with §5).
+  - `ARTIFACT_REVEAL`: its visibility is not persisted.
+- **Boots without a cut.** `sync_join_all` runs on every `CLIENT_READY`, and 11 of the 26 in
+  stage 3's logs were `cut=0`: transitions, redirects and the peer's own level changer.
+  - Each still applied 77–213 phys entries and 12–166 items.
+  - On those boots the join halves are the only reconcile, which shapes decision 1.
+- **Vehicles** (settles a §4 open item): wheel, door and hull health ride `CCar::net_Save`, so after
+  a cut the `VEHICLE_STATE` pose and the damage replay are redundant. The engine and lights edge
+  still needs `send_join_states`. Nothing is retired here.
+
+**Mechanism: the refresh, in `write_subtree`, online rows only.**
+1. **Gate.** The row is `se->m_bOnline`, and `net_Find(id)` is live, not `getDestroy()`, and
+   `net_SaveRelevant()`. DETACH rows are all offline, so a DETACH cut skips the refresh on its own.
+2. **Snapshot** `client_data`, `o_Position` and `o_Angle`.
+   - On a `CSE_PHSkeleton`, also `_flags`, `saved_bones` and `source_id`.
+   - On a car, also `door_states`, `wheel_states` and `health`.
+3. **Load.** `net_Save` into a packet, then `se->load`. Check `r_tell == w_tell`, as
+   `Process_save` does. On a mismatch, restore and write the old row.
+4. **Write.** `Spawn_Write`, then restore. The host's CSE ends unchanged.
+5. **No strip any more.** `refresh_car_se` folds in and is deleted.
+
+Rejected:
+- a scratch CSE: it runs Lua se `__init` / `STATE_Read` per object, which is unaudited;
+- calling `ClientSave`: it can't be scoped, and it runs every NPC binder save.
+
+**Peer-saved host items.** What decides is whether the copy carries the host's id. Every re-sync
+matches by id and section, so a saved host-id copy is linked or kept, never duplicated. Session A
+showed it: flask 22959 came from the rows, was saved, and survived every transition; vodka 22967
+went through the verb, was unsaved, and was lost.
+- `xr/sync/xrr_possession.cpp:603` becomes TRUE.
+  - The verb handles host ids only (`:325`).
+  - The unsaved holders (mirrors, avatars, stash anchors) exclude their whole subtree anyway.
+- Three sites become FALSE only when the adopt failed (`se->ID` ≠ the host id):
+  `xrr_item_facts_peer.cpp:234` (`spawn_copy`), and `xrr_container_sync.cpp:472` and `:727`.
+- The peer's own ground drop (`xrr_item_intent_send.cpp:255-260`): its FALSE goes (decision 3).
+- Comments that go stale:
+  - `xrr_possession.h:16` and `xrr_possession.cpp:601-602`;
+  - `xrr_item_facts_peer.cpp:220-221`;
+  - `xrr_container_sync.cpp:470` and `:724-725`;
+  - `xrr_item_intent_send.cpp:255-256` and `:300`.
+- **Unchanged:** grenade copies, avatar gear, mirror roots, materialized stash boxes (their flag is
+  `peer_owned_anchor`'s marker) and host-side thrown missiles.
+- **Residuals:**
+  - `xrr_item_facts_clear("level transition")` drops parked facts at teardown. A divergence from
+    that now persists until the box is opened, the next fact about that id, or a rejoin, instead
+    of healing at the next transition. It is already logged.
+  - A drop the host refuses leaves a ghost until the next rejoin.
+
+**Peer Lua.**
+- Delete the `loaded=false` hacks.
+- Keep the restrictor "nil" wait. It runs on any init that is not a load, which a cut-less boot
+  into an unvisited level still has.
+
+**Wire.** No new message, but protocol 134. The row bytes keep their format, but a peer still
+carrying the hacks would silently discard every row's logic, and the config fingerprint does not
+cover scripts.
+
+**Work order.** One commit:
+1. The host refresh, with no strip; `refresh_car_se` is deleted.
+2. The `loaded=false` hacks removed.
+3. Peer-saved host items: the four sites and their comments.
+4. Protocol 134.
+5. One log line per cut: rows refreshed, failures by section, the largest row, and the refresh's
+   milliseconds.
+6. **The join halves report corrections.** Each kept join half compares before it applies, and
+   logs one summary per join (`matched=N corrected=M`) plus one line per corrected id, capped.
+   - A correction after a cut means the row was wrong. In-game the join half hides that, so the
+     log is the only place it shows.
+   - It is also the evidence the follow-up stage deletes on: a join half that never corrects
+     after a cut can go.
+   - Covered: `JOIN_INTERACTABLES` (section), `JOIN_PHYS_OBJECTS` (pose beyond a threshold),
+     `JOIN_DESTROYED_OBJECTS` (object still intact) and `JOIN_WORLD_ITEMS` (linked copy whose state
+     differed).
+
+**Decisions** (recommendations; open until the user answers):
+1. **Retire no join half in stage 4** (agreed, on the condition that they cannot hide a defect:
+   work order item 6).
+   - The join halves are idempotent against the rows:
+     - `JOIN_INTERACTABLES` skips a section that already matches
+       (`xrr_patch_logic_section.script:43`);
+     - `JOIN_PHYS_OBJECTS` re-sets the same pose, which wakes the shell, and it settles in place.
+   - Retiring them now needs either a per-peer "booted from rows" flag, which deletes no code, or
+     proof that cut-less boots don't need them.
+   - A follow-up stage deletes them on log evidence. Its prerequisites:
+     - a reliable settle frame for generic items, sent to subscribed but not-ready peers;
+     - a world-gated `ANOMALY_ZONES_SYNC`;
+     - optionally, a world-gated `INTERACT` (buttons).
+   - Retirement candidates for it:
+     - `JOIN_PHYS_OBJECTS`;
+     - `JOIN_DESTROYED_OBJECTS`' breakable, destroyable and explosive half. Lamps keep theirs: a
+       dead lamp re-lights from its save. Cars keep `b_exploded`.
+     - `JOIN_INTERACTABLES`' door and restrictor entries;
+     - `ANOMALY_ZONES_SYNC`' join half, which collected 0 zones in all 26 joins;
+     - `JOIN_ARTIFACT_PATHS`;
+     - `JOIN_WORLD_ITEMS`.
+2. **Refresh items too** (agreed). It closes stage 3's box-uses gap at joins, and it is what lets
+   `JOIN_WORLD_ITEMS` retire later. Fall back to non-items only if the measured hitch is bad.
+3. **Save the peer's own ground drops** (agreed).
+4. **No crash guard around binder saves.** The exposure is the same as a save, and the
+   callback-swap idea leaves the Lua stack state after an error unverified.
+5. **Same-level cut: nothing separate.** The refresh lives in `write_subtree`, so every cut gets
+   it. A same-level ChangeLevel is not reachable in normal play (only a debug teleport, and not
+   reliably), so it has no test row.
+
+**Tests** (replace the table above).
+
+| Run | Expect |
+|---|---|
+| Host opens a scripted door, peer joins | Door in the host's section from the row; `JOIN_INTERACTABLES` finds it matching |
+| Host pushes a physics prop, peer joins | Prop at the host's pose before `JOIN_PHYS_OBJECTS` lands |
+| Half-used item in a box, peer joins live | Same uses before the box is opened |
+| Host puts an item into a box, peer transitions away and back | In the box before it is opened; no `ItemMove … divergence` |
+| Peer drops an item, transitions away and back | Still on the ground, once |
+| Peer away, host changes a door, peer returns (no cut) | Door in the host's section |
+| Host disables a zone or breaks a lamp, peer joins | Same state on the peer |
+| Disabled level changer on the host, peer joins | Disabled on the peer |
+| Refresh cost and largest row | Logged per cut on GAMMA; the row well under `NET_Packet`'s 16 KB |
+| Every join, after a cut | Join halves log `corrected=0`, except dead lamps (below). A correction names an id to look at: either the row was wrong, or the host changed it between the cut and the apply |
+
+#### Stage 4, as built (tested in-game, session D)
+
+Protocol 134. The whole work order landed. These deviations came out of the netproto and
+adversarial reviews:
+- **Item pose.**
+  - Single-player `net_Export` ships no item pose, so a live ground item's CSE still holds its
+    drop point.
+  - The refresh now sets a parentless item's row pose from the live object.
+  - `JOIN_WORLD_ITEMS` sends the live pose as well. Before, it pulled every kicked or rolled
+    ground item back to where it was dropped, at every join.
+- **Saveability is decided after the refresh, as vanilla's save walk does.** An object whose
+  refreshed flags fail `can_save()` gets no row, and its subtree goes with it. Such an object is
+  destroyed or exploded and waiting on its debris (`flNotSave`). Logged as "not saveable once
+  refreshed".
+- **Correction logging:**
+  - `JOIN_WORLD_ITEMS` compares only live copies; offline ones are counted as `offline`.
+    `blocked` entries are counted too.
+  - A section mismatch now releases the local squatter. A saved local copy can outlive the id it
+    was minted at.
+  - `JOIN_INTERACTABLES` counts `failed` (the switch threw) and `skipped` (refused, or not ours to
+    replicate).
+  - `JOIN_DESTROYED_OBJECTS` judges a lamp by health (new `CHangingLamp::IsAlive`, a public
+    accessor), and counts `unhandled` (a recycled id now holds another class).
+- **Expected corrections:** a dead lamp. Its row carries only the on/off state, and its health
+  comes from spawn data, so it re-lights on the peer and `JOIN_DESTROYED_OBJECTS` kills it again.
+  This is vanilla save/load behaviour; the lamp half of that message stays.
+- **Not done:**
+  - **No 16 KB guard.** Any object that overflows `NET_Packet` already crashes every vanilla
+    save, and a size check after `net_Save` comes too late. The largest row is logged per cut.
+  - **`ITEM_MOVE` carries no section.** The move verb can still move a stale copy of a different
+    item at a recycled id. That needs a payload change, deferred.
+
+Log lines that prove it:
+- Host: `[rows]   refresh: N live objects in X ms, 0 load/save mismatches; largest row B (section)`.
+- Peer: `[join-check] JOIN_INTERACTABLES / JOIN_PHYS_OBJECTS / JOIN_WORLD_ITEMS /
+  JOIN_DESTROYED_OBJECTS: matched=… corrected=… cut=1`, once per join.
+- No `ItemMove … no local copy … divergence` after a box transition.
+
+**In-game, session D (2026-10-18, GAMMA, logs in `D:\Playground\xrr-logs\2026-10-18-stage4-D`).**
+The host ran three joins with a cut and four transitions.
+- **Seen by the user:** an opened door stayed open for the joiner; a dropped weapon kept its pose;
+  a pushed crate stayed where the host left it; the peer's own drop survived a round trip; a box's
+  water showed the right uses before opening; a destroyed bulb stayed destroyed.
+- **Refresh:** 567, 1,046 and 1,048 live objects, 1–3 ms per cut, 0 load/save mismatches; largest
+  row 1,706 B (a `space_restrictor`).
+- **Join halves after a cut:**
+  - `JOIN_PHYS_OBJECTS`: corrected 0 of 168, 0 of 160, and 1 of 206 (0.03 m, just under the
+    rotation threshold).
+  - `JOIN_WORLD_ITEMS`: corrected 1 of 13 (an `af_soul` that moved 5 m inside its zone), then 0
+    (126 copies still offline at the check), then 1 of 128 (an `af_dummy_battery` whose charge
+    rose in the window).
+  - `JOIN_DESTROYED_OBJECTS`: the expected dead lamp, twice.
+  - `JOIN_INTERACTABLES`: blind. All 23 entries were pending, because door binders bind after the
+    join bulk. **Fixed:** those entries now report as `JOIN_INTERACTABLES late: …` when they land.
+    Script only, not yet deployed.
+- **Box contents across transitions:** a flask that came with the rows stayed in its box through two
+  transitions (`kept=1 spawned=0` on reopening). The stage-3 case itself, an item the host moves
+  into a box in live play, was not exercised.
+- **Transitions (`cut=0`):** 8–20 item corrections and 9–14 phys corrections per arrival. That is
+  the expected reconcile on this path. Two patterns to note for the follow-up stage:
+  - The host's own ground eatables lose their remaining uses when they switch offline on the host:
+    vanilla clears an offline object's `client_data` (`alife_switch_manager.cpp:201`). The peer's
+    copies kept theirs, and `JOIN_WORLD_ITEMS` then wrote the host's reset value onto them.
+  - Seven `wpn_mk47_sup` sat about 10 m from the host's pose at every Cordon arrival.
 
 ### Stage 5: creatures per level (direction step 2a)
 

@@ -115,24 +115,6 @@ function apply()
         printf("[xrRazom] release_item_manager.clear() is now peer-session-gated")
     end
 
-    -- The new-game flow loads the level twice and leaves loaded = true over empty
-    -- state; initialize_obj must re-derive through determine_section_to_activate.
-    local _orig_phys_update = bind_physic_object.generic_physics_binder.update
-    bind_physic_object.generic_physics_binder.update = function(self, delta)
-        if not self.initialized and db.actor then
-            self.loaded = false
-        end
-        _orig_phys_update(self, delta)
-    end
-
-    local _orig_restr_update = bind_restrictor.restrictor_binder.update
-    bind_restrictor.restrictor_binder.update = function(self, delta)
-        if not self.initialized and db.actor then
-            self.loaded = false
-        end
-        _orig_restr_update(self, delta)
-    end
-
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         -- item_tent's sleepbag branch derefs se_obj.id inline: forward it, stub id.

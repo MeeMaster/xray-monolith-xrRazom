@@ -598,9 +598,9 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
         return XrrMoveResult::Refused;
     }
 
-    // Every holder but our own actor is host-authoritative and re-synced on entry,
-    // so a saved copy there would resurrect untracked.
-    se->m_flags.set(CSE_ALifeObject::flCanSave, to_self ? TRUE : FALSE);
+    // Saved wherever it lands: at the host's id, every re-sync links it rather than
+    // duplicating it. An unsaved holder keeps its whole subtree out anyway.
+    se->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
 
     const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
 

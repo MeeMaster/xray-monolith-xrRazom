@@ -25,6 +25,7 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn = 0);
 
 // Peer counterpart of xrr_transfer_item. Anything but Applied changes nothing,
 // except a Refused whose log line says the move did not land after the detach.
+// An Applied move leaves the item saved: it carries the host's id.
 enum class XrrMoveResult : u8
 {
     Applied,

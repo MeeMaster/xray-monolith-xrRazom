@@ -6,7 +6,9 @@
 #include "xrr_entity_release.h"
 #include "xrr_mirror_map.h"
 #include "xrr_possession.h"
+#include "xrr_world_rows.h"
 #include "../net/xrr_net_manager.h"
+#include "../net/xrr_world_entry.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_peer_proxy.h"
 #include "Level.h"
@@ -217,8 +219,8 @@ static void drain_deferred_online()
 
 // The one spawn
 
-// An adopt of 0xFFFF is a fresh mint the host can never name. The copy stays out of
-// the peer's save: a serialized one resurrects as an untracked ghost.
+// A copy off the host's id (a failed adopt) is a fresh mint the host can never name,
+// so it stays out of the peer's save: a serialized one resurrects as an untracked ghost.
 static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
                                 u32 lvid, u16 gvid, u16 parent_id)
 {
@@ -230,8 +232,9 @@ static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
                                                     parent_id, adopt);
     if (!se) return nullptr;
 
-    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    if (se->ID != snap.item_id)
+        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
     return se;
 }
 
@@ -282,6 +285,65 @@ static u32 s_link_lines     = 0;
 
 static void park_world_move(u16 id, const XrrItemPlacement& pl);
 
+// JOIN_WORLD_ITEMS against the copy already here, one summary per join. After a cut a
+// correction names an item the row may have got wrong, which the join apply hides
+// in-game; the host keeps playing between the cut and this apply.
+static u32  s_join_matched   = 0;
+static u32  s_join_corrected = 0;
+static u32  s_join_spawned   = 0;
+static u32  s_join_blocked   = 0;
+static u32  s_join_offline   = 0;
+static u32  s_join_lines     = 0;
+static bool s_join_armed     = false;
+
+static void join_check_existing(CSE_Abstract* existing, const XrrItemSnapshot& snap,
+                                const XrrItemPlacement& pl)
+{
+    s_join_armed = true;
+
+    // An offline copy's CSE fields are as stale on the host as here: nothing to compare.
+    CObject* obj = Level().Objects.net_Find(existing->ID);
+    if (!obj || obj->getDestroy()) { ++s_join_offline; return; }
+
+    const XrrItemSnapshot before = xrr_item_snapshot_of_se(existing, /*with_se_data=*/false);
+    const float off = obj->Position().distance_to(pl.pos);
+
+    const bool d_pos  = off > 0.5f;
+    const bool d_cond = _abs(before.condition - snap.condition) > 0.001f;
+    const bool d_ammo = before.ammo_count != snap.ammo_count
+                        || before.ammo_elapsed != snap.ammo_elapsed;
+    const bool d_uses = before.remaining_uses != snap.remaining_uses;
+
+    if (!d_pos && !d_cond && !d_ammo && !d_uses) { ++s_join_matched; return; }
+
+    ++s_join_corrected;
+    if (xrr_log_budget(s_join_lines, 32))
+        Msg("[xrRazom][join-check] JOIN_WORLD_ITEMS corrected id=%u sec=%s:%s%s%s%s "
+            "off=%.2fm cond=%.3f->%.3f ammo=%u->%u uses=%u->%u",
+            u32(snap.item_id), snap.section.c_str(),
+            d_pos ? " pos" : "", d_cond ? " cond" : "", d_ammo ? " ammo" : "",
+            d_uses ? " uses" : "", off, before.condition, snap.condition,
+            u32(before.ammo_count + before.ammo_elapsed),
+            u32(snap.ammo_count + snap.ammo_elapsed),
+            u32(before.remaining_uses), u32(snap.remaining_uses));
+}
+
+// JOIN_WORLD_ITEMS precedes JOIN_BULK_COMPLETE on the same reliable lane, so every
+// chunk has been applied once the flag is up.
+static void flush_join_check()
+{
+    if (!xrr_world_entry().join_bulk_received()) { s_join_armed = true; return; }
+    if (!s_join_armed) return;
+
+    Msg("[xrRazom][join-check] JOIN_WORLD_ITEMS: matched=%u corrected=%u spawned=%u blocked=%u "
+        "offline=%u cut=%d",
+        s_join_matched, s_join_corrected, s_join_spawned, s_join_blocked, s_join_offline,
+        xrr::worldrows::peer_built_from_rows() ? 1 : 0);
+    s_join_matched = s_join_corrected = s_join_spawned = s_join_blocked = s_join_offline = 0;
+    s_join_lines = 0;
+    s_join_armed = false;
+}
+
 static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
                                       const XrrItemPlacement& pl, bool allow_verb)
 {
@@ -298,6 +360,8 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
         ++s_link_mismatch;
         Msg("![xrRazom] WorldItem link: section mismatch id=%u local=%s wire=%s parent=%u",
             id, existing->s_name.c_str(), section, u32(existing->ID_Parent));
+        // The host's id wins; a saved local copy can outlive the id it was minted at.
+        xrr_release_squatter(id, section, "worlditem-link");
         return LinkOutcome::Blocked;
     }
 
@@ -308,6 +372,9 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
             parented ? "PARENTED" : "free-standing (identity link)");
 
     if (parented && !allow_verb) { ++s_link_no_move; return LinkOutcome::Blocked; }
+
+    // Only the join bulk withholds the verb; past here it always links.
+    if (!allow_verb) join_check_existing(existing, snap, pl);
 
     // The verb goes before the bake so a refusal leaves the copy untouched.
     XrrMoveResult r = XrrMoveResult::NoOp;
@@ -356,13 +423,25 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
 
     if (out == LinkOutcome::Blocked)
     {
+        if (join_bulk)
+        {
+            ++s_join_blocked;
+            s_join_armed = true;
+        }
         Msg("![xrRazom] WorldItem %s(%u): the local copy cannot take this fact — NOT spawning "
             "a second one (a fresh mint carries no identity)",
             snap.section.c_str(), snap.item_id);
         return u16(-1);
     }
     if (out == LinkOutcome::Linked) return snap.item_id;
-    return spawn_ground_copy(snap, pl, /*defer_online=*/join_bulk);
+
+    const u16 id = spawn_ground_copy(snap, pl, /*defer_online=*/join_bulk);
+    if (join_bulk && id != u16(-1))
+    {
+        ++s_join_spawned;
+        s_join_armed = true;
+    }
+    return id;
 }
 
 void xrr_release_ground_item_copy(u16 local_id)
@@ -826,6 +905,7 @@ static void print_state_census(const char* reason)
 
 void xrr_item_facts_peer_tick()
 {
+    flush_join_check();
     drain_deferred_online();
 
     xrr_drain_deferred(s_pending_fixups, "item-fixup", [](PendingFixup& f, bool)
@@ -885,6 +965,8 @@ void xrr_item_facts_peer_clear(const char* reason)
     s_spawn_fixed.clear();
     s_deferred_online.clear();
     s_postload_frames = 0;
+    s_join_matched = s_join_corrected = s_join_spawned = s_join_lines = 0;
+    s_join_armed = false;
     print_link_census(reason);
     print_state_census(reason);
 }

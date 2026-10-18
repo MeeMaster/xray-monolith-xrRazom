@@ -40,7 +40,8 @@ local function try_apply_logic_section(obj_id, section)
     end
 
     local target = (section ~= "nil") and section or nil
-    if to.active_section == target then return true end
+    local old = to.active_section
+    if old == target then return true, "matched" end
 
     local npc = level.object_by_id(obj_id)
     if not npc then return false end
@@ -53,19 +54,43 @@ local function try_apply_logic_section(obj_id, section)
     if not ok then
         printf("![xrRazom] logic_section switch_to_section threw: id=%s section=%s err=%s",
             obj_id, section, tostring(err))
+        return true, "failed", old
     end
-    return true
+    return true, "corrected", old
 end
 
-function _G.xrr_apply_logic_section(obj_id, section)
-    if not try_apply_logic_section(obj_id, section) then
-        pending_sections[obj_id] = section
+-- Join entries still queued, and their outcomes once they land: after a cut most doors
+-- bind after the join bulk, so the join's own summary sees them only as pending.
+local pending_join = {}
+local late = { matched = 0, corrected = 0, failed = 0, skipped = 0, restrictor_init = 0 }
+
+local function note_late(obj_id, outcome, old)
+    pending_join[obj_id] = nil
+    late[outcome] = late[outcome] + 1
+    if outcome == "corrected" and late.corrected <= 32 then
+        printf("[xrRazom][join-check] JOIN_INTERACTABLES late: id=%s section %s -> %s",
+            obj_id, tostring(old), tostring(db.storage[obj_id] and db.storage[obj_id].active_section))
     end
+    if next(pending_join) then return end
+    printf("[xrRazom][join-check] JOIN_INTERACTABLES late: matched=%s corrected=%s failed=%s skipped=%s restrictor_init=%s",
+        late.matched, late.corrected, late.failed, late.skipped, late.restrictor_init)
+    for k in pairs(late) do late[k] = 0 end
+end
+
+function _G.xrr_apply_logic_section(obj_id, section, from_join)
+    local done, outcome, old = try_apply_logic_section(obj_id, section)
+    if not done then
+        pending_sections[obj_id] = section
+        if from_join then pending_join[obj_id] = true end
+        return "pending"
+    end
+    return outcome, old
 end
 
 function take_pending(obj_id)
     local section = pending_sections[obj_id]
     pending_sections[obj_id] = nil
+    if pending_join[obj_id] then note_late(obj_id, "restrictor_init") end
     return section
 end
 
@@ -80,8 +105,10 @@ function apply()
 
     local function pending_poll()
         for id, section in pairs(pending_sections) do
-            if try_apply_logic_section(id, section) then
+            local done, outcome, old = try_apply_logic_section(id, section)
+            if done then
                 pending_sections[id] = nil
+                if pending_join[id] then note_late(id, outcome or "skipped", old) end
             end
         end
     end
@@ -89,5 +116,7 @@ function apply()
 
     xrr_register_cleanup(function()
         pending_sections = {}
+        pending_join = {}
+        for k in pairs(late) do late[k] = 0 end
     end)
 end

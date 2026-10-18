@@ -106,10 +106,10 @@ the logic-heal patch then correct.
    - in step one, all creatures and squads, because today the peer has none either;
    - `client_data` of rows off the peer's level, which vanilla would drop at `on_register` anyway.
      *Corrected: not filtered.* Vanilla drops it only when `keep_saved_data_anyway()` is false
-     (`alife_dynamic_object.cpp:318-326`). That predicate is true for physic objects, doors,
-     lamps, cars, helis, restrictors, traders and every zone, whose off-level `client_data`
-     vanilla keeps. The engine's own `on_register` does the scoping on the peer, and a host strip
-     would save 13–20 KB.
+     (`alife_dynamic_object.cpp:318-326`). That predicate is true only for anomalous zones and the
+     companion `se_projector` / `se_stmgun`; every other class loses its off-level `client_data` on
+     the host's own load as well. The engine's own `on_register` does the same scoping on the peer,
+     and a host strip would save 13–20 KB.
 3. **Scope.** Items, containers, world objects and anomalies cover the whole map at join, about
    0.35 MB compressed for non-creature dynamics. *Corrected:* with the statics included, the join
    is 1.47–1.76 MB LZO aged (see Measured). A level transition then carries no item or

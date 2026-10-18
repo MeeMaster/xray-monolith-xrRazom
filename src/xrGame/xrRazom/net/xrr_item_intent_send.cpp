@@ -252,13 +252,6 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
     u32 lvid = go ? go->ai_location().level_vertex_id() : 0;
     u16 gvid = go ? go->ai_location().game_vertex_id() : 0;
 
-    // A ground item is host-authoritative and re-sent after every transition;
-    // a saved local copy would duplicate it.
-    if (const CALifeSimulator* alife = ai().get_alife())
-        if (CSE_Abstract* se = alife->objects().object(obj_id, true))
-            if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-                ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-
     send_item_drop(mgr, XrrItemSnapshot::from_item(item), pos.x, pos.y, pos.z,
                               lvid, gvid, peer_item_id);
 
@@ -297,7 +290,7 @@ void xrr_on_actor_item_take(CInventoryItem* item)
     // hook runs; its REMOVE is already on the wire, so an ADD would resurrect it.
     if (xrr_release_in_flight(obj_id)) return;
 
-    // Undoes the ground drop's save exclusion.
+    // Our own inventory is always ours to save, a fresh-mint copy left unsaved included.
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(obj_id, true))
             if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))

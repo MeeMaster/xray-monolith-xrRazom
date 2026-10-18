@@ -4,10 +4,13 @@
 #include "xrr_mirror_map.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_vehicle_sync.h"
+#include "xrr_world_rows.h"
 #include "../core/xrr_perf_stats.h"
+#include "../core/xrr_lua_call.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_host_clock.h"
+#include "../net/xrr_world_entry.h"
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
@@ -82,6 +85,20 @@ static constexpr u8    SETTLED_ITEM_FINAL_EMITS    = 3;
 static constexpr u32   SETTLED_ITEM_REEMIT_MS      = 500;
 static constexpr u32   SETTLED_REBROADCAST_NEAR_MS = 500;
 static constexpr u32   SETTLED_REBROADCAST_FAR_MS  = 3000;
+
+// Peer: a JOIN_PHYS_OBJECTS entry beyond these moved a prop the world already held.
+static constexpr float JOIN_CHECK_POS_M     = 0.25f;
+static constexpr float JOIN_CHECK_QUAT_DOT  = 0.995f;
+static constexpr u32   JOIN_CHECK_LINE_CAP  = 32;
+
+struct JoinPhysCheck
+{
+    u32  matched{ 0 };
+    u32  corrected{ 0 };
+    u32  missing{ 0 };
+    bool reported{ false };
+};
+static JoinPhysCheck s_join_phys;
 
 static u32 phys_skip_for_dist_sq(float dist_sq)
 {
@@ -873,9 +890,28 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     xrr_tele_host_tick(mgr);
 }
 
+// JOIN_BULK_COMPLETE trails every join half on the wire, so by the first tick that
+// sees it they have all applied; JOIN_INTERACTABLES' tally lives in Lua.
+static void report_join_checks(XrrNetManager* mgr)
+{
+    const int cut = xrr::worldrows::peer_built_from_rows() ? 1 : 0;
+    Msg("[xrRazom][join-check] JOIN_PHYS_OBJECTS: matched=%u corrected=%u missing=%u cut=%d",
+        s_join_phys.matched, s_join_phys.corrected, s_join_phys.missing, cut);
+    if (lua_State* L = mgr->lua_state())
+    {
+        lua_pushnumber(L, cut);
+        xrr_lua_call_safe(L, "xrr_join_check_interactables", 1);
+    }
+    s_join_phys = JoinPhysCheck{};
+    s_join_phys.reported = true;
+}
+
 void XrrPhysBroadcast::on_peer_tick(u32 dt_ms, XrrNetManager* mgr)
 {
     apply_kinematic_interp(dt_ms);
+
+    if (!s_join_phys.reported && xrr_world_entry().join_bulk_received())
+        report_join_checks(mgr);
 }
 
 void xrr_handle_phys_state_bulk(XrrReader& rd)
@@ -1011,6 +1047,7 @@ void xrr_physics_sync_reset()
     if (mgr)
         mgr->phys_broadcast().reset();
     xrr_tele_reset();
+    s_join_phys = JoinPhysCheck{};
 }
 
 void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
@@ -1024,6 +1061,7 @@ void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
 
     XrrWriter w;
     u16 count = 0;
+    u32 total = 0;
     size_t count_offset = w.buf.size();
     w.w_u16(0);  // placeholder
 
@@ -1057,6 +1095,7 @@ void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
 
         write_phys_entry(w, obj->ID(), st, /*is_settled=*/false);
         ++count;
+        ++total;
     }
 
     if (count > 0)
@@ -1065,7 +1104,7 @@ void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
         XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PHYS_OBJECTS, w.buf);
     }
 
-    Msg("[xrRazom] JOIN_PHYS_OBJECTS: %u entries -> peer %llu", count, netid);
+    Msg("[xrRazom] JOIN_PHYS_OBJECTS: %u entries -> peer %llu", total, netid);
 }
 
 void xrr_handle_join_phys_objects(XrrReader& rd)
@@ -1073,7 +1112,6 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
     if (!g_pGameLevel) return;
 
     const u16 count = rd.r_u16();
-    u16 applied = 0;
 
     for (u16 i = 0; i < count; ++i)
     {
@@ -1082,11 +1120,29 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
         if (!read_phys_entry(rd, object_id, st)) break;
 
         CObject* obj = resolve_object(object_id);
-        if (!obj || !is_physics_prop(obj)) continue;
+        if (!obj || !is_physics_prop(obj)) { ++s_join_phys.missing; continue; }
 
         CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
         CPHSynchronize* sync = psh->PHGetSyncItem(0);
-        if (!sync) continue;
+        if (!sync) { ++s_join_phys.missing; continue; }
+
+        SPHNetState cur;
+        sync->get_State(cur);
+        const float dist = cur.position.distance_to(st.position);
+        float qdot = cur.quaternion.x * st.quaternion.x
+                   + cur.quaternion.y * st.quaternion.y
+                   + cur.quaternion.z * st.quaternion.z
+                   + cur.quaternion.w * st.quaternion.w;
+        if (qdot < 0.f) qdot = -qdot;
+
+        if (dist > JOIN_CHECK_POS_M || qdot < JOIN_CHECK_QUAT_DOT)
+        {
+            if (++s_join_phys.corrected <= JOIN_CHECK_LINE_CAP)
+                Msg("[xrRazom][join-check] JOIN_PHYS_OBJECTS: id=%u [%s] moved %.2f m, rot dot %.3f",
+                    u32(object_id), obj->cNameSect().c_str(), dist, qdot);
+        }
+        else
+            ++s_join_phys.matched;
 
         st.enabled = true;
         sync->set_State(st);
@@ -1098,9 +1154,5 @@ void xrr_handle_join_phys_objects(XrrReader& rd)
         // Keyed by peer-local id, as in the bulk handler.
         if (XrrNetManager* mgr = XrrNetManager::get())
             mgr->phys_broadcast().seed_kinematic(static_cast<u16>(obj->ID()), psh->PPhysicsShell());
-
-        ++applied;
     }
-
-    Msg("[xrRazom] JOIN_PHYS_OBJECTS: %u/%u applied", applied, count);
 }

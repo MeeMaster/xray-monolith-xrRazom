@@ -10,7 +10,6 @@
 #include "../core/xrr_engine_bridge.h"
 #include "Level.h"
 #include "GameObject.h"
-#include "PhysicsShellHolder.h"
 #include "ai_space.h"
 #include "game_graph.h"
 #include "alife_simulator.h"
@@ -107,7 +106,11 @@ namespace
         xr_vector<u16>     ids;
         xr_map<u32, LevelStat> levels;   // the root's level; u32(-1) = no valid vertex
         FilterStat         filtered;
-        Census             unsaved, redundant, child_unsaved;
+        Census             unsaved, redundant, child_unsaved, refresh_mismatch, refresh_unsaved;
+        u32                refreshed = 0, mismatched = 0;
+        u64                refresh_us = 0;
+        u32                largest_row = 0;
+        shared_str         largest_row_section;
     };
 
     // Roots another channel builds, or that the peer has none of yet.
@@ -136,39 +139,112 @@ namespace
         return it != levels.end() ? it->second.name().c_str() : "<no level>";
     }
 
-    // A saved car spawns from the CSE's saved bone states, which only a save
-    // refreshes. This is the vanilla save step (Objects_net_Save + Process_save)
-    // for that one object.
-    void refresh_car_se(CSE_ALifeDynamicObject* dyn)
+    // Every field a CSE load overwrites, so a refresh lands in the row and never in
+    // the host's entity.
+    struct LoadTouched
     {
-        if (!g_pGameLevel || !smart_cast<CSE_ALifeCar*>(dyn)) return;
+        xr_vector<u8> client_data;
+        Fvector       position, angle;
+        Flags8        ph_flags;
+        SPHBonesData  bones;
+        u16           source_id = u16(-1);
+        xr_vector<CSE_ALifeCar::SDoorState>  doors;
+        xr_vector<CSE_ALifeCar::SWheelState> wheels;
+        float         car_health = 0.f;
 
-        CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(dyn->ID)));
-        if (!go || go->getDestroy() || !go->net_SaveRelevant()) return;
-        CPhysicsShellHolder* psh = go->cast_physics_shell_holder();
-        if (!psh || !psh->PPhysicsShell()) return;
+        void take(CSE_ALifeDynamicObject* se)
+        {
+            client_data = se->client_data;
+            position    = se->o_Position;
+            angle       = se->o_Angle;
+            if (CSE_PHSkeleton* ph = smart_cast<CSE_PHSkeleton*>(se))
+            {
+                ph_flags  = ph->_flags;
+                bones     = ph->saved_bones;
+                source_id = ph->source_id;
+            }
+            if (CSE_ALifeCar* car = smart_cast<CSE_ALifeCar*>(se))
+            {
+                doors      = car->door_states;
+                wheels     = car->wheel_states;
+                car_health = car->health;
+            }
+        }
 
+        void put(CSE_ALifeDynamicObject* se)
+        {
+            se->client_data.swap(client_data);
+            se->o_Position = position;
+            se->o_Angle    = angle;
+            if (CSE_PHSkeleton* ph = smart_cast<CSE_PHSkeleton*>(se))
+            {
+                ph->_flags     = ph_flags;
+                ph->saved_bones = bones;
+                ph->source_id  = source_id;
+            }
+            if (CSE_ALifeCar* car = smart_cast<CSE_ALifeCar*>(se))
+            {
+                car->door_states.swap(doors);
+                car->wheel_states.swap(wheels);
+                car->health = car_health;
+            }
+        }
+    };
+
+    // The vanilla save step (Objects_net_Save + Process_save) for one live object: an
+    // online CSE holds only the last save's client_data and bones, or none since the
+    // level loaded. On true the caller restores `kept` after writing the row.
+    bool refresh_for_row(CSE_ALifeDynamicObject* se, LoadTouched& kept, RowsBuild& b)
+    {
+        if (!se->m_bOnline || !g_pGameLevel) return false;
+        CGameObject* go = smart_cast<CGameObject*>(Level().Objects.net_Find(static_cast<u16>(se->ID)));
+        if (!go || go->getDestroy() || !go->net_SaveRelevant()) return false;
+
+        const auto t0 = Clock::now();
+        kept.take(se);
         NET_Packet pkt;
         pkt.write_start();
-        pkt.read_start();
         go->net_Save(pkt);
-        CSE_Abstract* se = dyn;
-        se->load(pkt);
+        pkt.read_start();
+        CSE_Abstract* abs = se;
+        abs->load(pkt);
+        b.refresh_us += u64(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count());
+
+        if (pkt.r_tell() != pkt.w_tell())
+        {
+            kept.put(se);
+            ++b.mismatched;
+            ++b.refresh_mismatch[se->s_name];
+            return false;
+        }
+
+        // Single-player net_Export ships no item pose, so the CSE still holds the drop point.
+        if (se->ID_Parent == u16(-1) && smart_cast<CSE_ALifeItem*>(se))
+        {
+            se->o_Position = go->Position();
+            go->XFORM().getXYZ(se->o_Angle);
+        }
+        ++b.refreshed;
+        return true;
     }
 
-    // CALifeObjectRegistry::save's row, children skipped by its rule. A non-item's
-    // client_data is level logic and stays out until the peer restores it; an item's
-    // is its own state (uses, fire mode). The host's CSE keeps it either way.
-    void write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& b)
+    // CALifeObjectRegistry::save's row, children skipped by its rule. False: no row.
+    bool write_subtree(const CALifeSimulator* alife, CSE_ALifeDynamicObject* se, u32 level, RowsBuild& b)
     {
         const size_t before = b.raw.buf.size();
-        refresh_car_se(se);
+        LoadTouched kept;
+        const bool refreshed = refresh_for_row(se, kept, b);
+        // The save walk filters after ClientSave: a destroyed or exploded object has just
+        // turned flNotSave on.
+        if (refreshed && !se->can_save() && !smart_cast<CSE_ALifeCustomZone*>(se))
+        {
+            kept.put(se);
+            ++b.refresh_unsaved[se->s_name];
+            return false;
+        }
         NET_Packet pkt;
-        xr_vector<u8> client_data;
-        const bool strip = !smart_cast<CSE_ALifeItem*>(se);
-        if (strip) client_data.swap(se->client_data);
         se->Spawn_Write(pkt, TRUE);
-        if (strip) client_data.swap(se->client_data);
+        if (refreshed) kept.put(se);
         b.raw.w_u16(u16(pkt.B.count));
         b.raw.w_raw(pkt.B.data, u16(pkt.B.count));
         pkt.w_begin(M_UPDATE);
@@ -177,9 +253,15 @@ namespace
         b.raw.w_raw(pkt.B.data, u16(pkt.B.count));
         b.ids.push_back(u16(se->ID));
 
+        const u32 row_bytes = u32(b.raw.buf.size() - before);
+        if (row_bytes > b.largest_row)
+        {
+            b.largest_row         = row_bytes;
+            b.largest_row_section = se->s_name;
+        }
         LevelStat& ls = b.levels[level];
         ++ls.rows;
-        ls.bytes += u32(b.raw.buf.size() - before);
+        ls.bytes += row_bytes;
 
         for (const ALife::_OBJECT_ID child_id : se->children)
         {
@@ -192,6 +274,7 @@ namespace
             }
             write_subtree(alife, child, level, b);
         }
+        return true;
     }
 
     void log_census(pcstr what, const Census& c)
@@ -201,7 +284,7 @@ namespace
         {
             if (logged < 256)
             {
-                Msg("[xrRazom][rows]   skipped (%s) %4u x %s", what, kv.second, kv.first.c_str());
+                Msg("[xrRazom][rows]   %s %4u x %s", what, kv.second, kv.first.c_str());
                 ++logged;
             }
             else
@@ -211,7 +294,7 @@ namespace
             }
         }
         if (rest_secs)
-            Msg("[xrRazom][rows]   skipped (%s) ... +%u sections / %u objects more", what, rest_secs, rest_objs);
+            Msg("[xrRazom][rows]   %s ... +%u sections / %u objects more", what, rest_secs, rest_objs);
     }
 
     struct Cut
@@ -247,8 +330,8 @@ namespace
                 ++b.unsaved[se->s_name];
                 continue;
             }
-            write_subtree(alife, se, level_of(se), b);
-            xrr_world_seed_note_cut(se);
+            if (write_subtree(alife, se, level_of(se), b))
+                xrr_world_seed_note_cut(se);
         }
         patch_u32(b.raw.buf, count_at, u32(b.ids.size()));
         const u32 rows_ms = ms_since(t_rows);
@@ -288,9 +371,14 @@ namespace
         const FilterStat& f = b.filtered;
         Msg("[xrRazom][rows]   filtered roots: actor %u, creatures %u, squads %u, helis %u, beds %u, debris %u",
             f.actor, f.creatures, f.squads, f.helis, f.beds, f.debris);
-        log_census("not saveable", b.unsaved);
-        log_census("redundant", b.redundant);
-        log_census("child not saveable", b.child_unsaved);
+        Msg("%s[xrRazom][rows]   refresh: %u live objects in %u ms, %u load/save mismatches; largest row %u B (%s)",
+            b.mismatched ? "!" : "", b.refreshed, u32(b.refresh_us / 1000),
+            b.mismatched, b.largest_row, b.largest_row_section.c_str());
+        log_census("written unrefreshed (load/save mismatch)", b.refresh_mismatch);
+        log_census("skipped (not saveable once refreshed)", b.refresh_unsaved);
+        log_census("skipped (not saveable)", b.unsaved);
+        log_census("skipped (redundant)", b.redundant);
+        log_census("skipped (child not saveable)", b.child_unsaved);
     }
 
     void log_send_rate(HSteamNetConnection conn, u64 netid, u32 chunks, u32 queue_ms)
@@ -469,6 +557,7 @@ namespace
     {
         RowsState state     = RowsState::Idle;
         bool      expected  = false;
+        bool      built     = false;
         u8        codec     = 0;
         bool      host_dict = false;
         u32       begin_ms  = 0;
@@ -677,6 +766,11 @@ bool xrr::worldrows::peer_rows_expected()
     return s_peer.expected;
 }
 
+bool xrr::worldrows::peer_built_from_rows()
+{
+    return s_peer.built;
+}
+
 bool xrr::worldrows::peer_rows_missing()
 {
     return s_peer.expected && s_peer.state != RowsState::Ok;
@@ -696,6 +790,7 @@ void xrr_peer_build_rows()
     xr_vector<u8> raw;
     raw.swap(s_peer.raw);
     s_row_owned.clear();
+    s_peer.built = true;
 
     const auto t0 = Clock::now();
     IReader r(raw.data(), int(raw.size()));

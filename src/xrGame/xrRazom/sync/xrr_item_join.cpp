@@ -43,9 +43,15 @@ void xrr_send_join_world_items(HSteamNetConnection conn, u64 netid)
         const XrrItemSnapshot snap = xrr_item_snapshot_of_se(obj);
         snap.write(c.w);
 
+        // Single-player net_Export ships no item pose: the CSE holds the drop point.
         XrrItemPlacement pl;
         pl.pos   = obj->o_Position;
         pl.angle = obj->o_Angle;
+        if (CObject* live = Level().Objects.net_Find(static_cast<u16>(obj->ID)))
+        {
+            pl.pos = live->Position();
+            live->XFORM().getXYZ(pl.angle);
+        }
         pl.fixed = xrr_item_is_fixed(static_cast<u16>(obj->ID));
         pl.lvid  = obj->m_tNodeID;
         pl.gvid  = obj->m_tGraphID;

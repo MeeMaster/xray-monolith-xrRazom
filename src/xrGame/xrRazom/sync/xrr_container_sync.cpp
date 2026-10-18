@@ -467,9 +467,11 @@ static void reconcile_cse_items(CSE_ALifeDynamicObject* holder, u16 local_id,
             Msg("![xrRazom] reconcile_set: OFFLINE spawn FAILED sec=%s", s.section.c_str());
             continue;
         }
-        // Host-authoritative content — never into the peer's save.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        // A fresh mint off the host's id stays out of the peer's save: nothing re-syncs
+        // it, and saved it would squat an id the host may mint later.
+        if (se->ID != s.item_id)
+            if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+                ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
         finish(se, s);
         ++spawned;
     }
@@ -721,10 +723,11 @@ void xrr_reconcile_set(XrrSnapKind kind, u16 local_id,
         ++spawned;
         if (out_spawned)
             out_spawned->push_back(se->ID);
-        // Never into the peer's save: a saved copy would squat the ids the host's
-        // next snapshot adopts. can_save() is per child; the box still persists.
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+        // A fresh mint off the host's id stays out of the peer's save: nothing re-syncs
+        // it, and saved it would squat an id the host may mint later.
+        if (se->ID != s->item_id)
+            if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
+                ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
         // In the container but nameless to the host, and no counter records it.
         if (adopt != u16(-1) && se->ID != adopt)
             Msg("![xrRazom] reconcile_set: adopt %u granted but spawn took %u (sec=%s into=%u)",

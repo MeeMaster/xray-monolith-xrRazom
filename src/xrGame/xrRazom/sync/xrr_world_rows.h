@@ -63,5 +63,7 @@ bool peer_rows_ok();
 bool peer_rows_expected();
 // This boot builds a world and its cut is absent or failed.
 bool peer_rows_missing();
+// The current world was built from a cut; false after a reload of the peer's own save.
+bool peer_built_from_rows();
 }
 }
