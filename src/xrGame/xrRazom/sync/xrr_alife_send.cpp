@@ -424,6 +424,17 @@ void xrr_on_alife_npc_online(u16 id)
     Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(w.buf.size()));
 }
 
+// A host mod sweep releases hundreds in one burst. Returns the slot's 1-based count
+// this second.
+struct ReleaseLogBudget { u32 second = 0, logged = 0; };
+static u32 release_log_tick(ReleaseLogBudget& b)
+{
+    const u32 second = Device.dwTimeGlobal / 1000;
+    if (second != b.second) { b.second = second; b.logged = 0; }
+    return ++b.logged;
+}
+static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
+
 // The section rides along so a stale id can't kill an unrelated successor.
 static void xrr_broadcast_static_released(u16 id, pcstr section)
 {
@@ -436,7 +447,13 @@ static void xrr_broadcast_static_released(u16 id, pcstr section)
     w.w_str(section);
     // A joiner's rows were cut before this release.
     mgr->send_rpc_world(XrrMsgType::STATIC_RELEASED, w.buf);
-    Msg("[xrRazom][idspace] STATIC_RELEASED: id=%u section=%s", u32(id), section);
+
+    static ReleaseLogBudget s_budget;
+    const u32 n = release_log_tick(s_budget);
+    if (n <= RELEASE_LOGS_PER_SECOND)
+        Msg("[xrRazom][idspace] STATIC_RELEASED: id=%u section=%s", u32(id), section);
+    else if (n == RELEASE_LOGS_PER_SECOND + 1)
+        Msg("[xrRazom][idspace] STATIC_RELEASED: more this second, not logged");
 }
 
 // Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
@@ -524,7 +541,8 @@ void xrr_handle_static_released(XrrReader& rd)
         xrr_release_entity(id);
         ++applied;
     }
-    if (count > 1 || applied)
+    static ReleaseLogBudget s_budget;
+    if ((count > 1 || applied) && release_log_tick(s_budget) <= RELEASE_LOGS_PER_SECOND)
         Msg("[xrRazom][idspace] STATIC_RELEASED: %u/%u applied", applied, count);
 }
 
@@ -545,12 +563,16 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     // g_pGameLevel goes null first in level unload; skip that release flood.
     if (!g_pGameLevel) return;
 
-    // Other non-creatures have their own channels. Seed fixtures can't use
-    // WORLD_OBJECT_REMOVE: peers ignore it for seed-owned copies, and most fixture
-    // classes have no remove message at all.
+    // Seed fixtures can't use WORLD_OBJECT_REMOVE: peers ignore it for seed-owned
+    // copies, and most fixture classes have no remove message at all. A parentless
+    // offline release has no other voice; children ride their root's or ITEM_REMOVE.
     if (!se->cast_creature_abstract())
     {
-        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se))
+        const CSE_ALifeObject* obj = smart_cast<const CSE_ALifeObject*>(se);
+        const bool offline_root = obj && !obj->m_bOnline && se->ID_Parent == u16(-1)
+                                  && !smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se);
+        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se)
+            || offline_root)
             xrr_broadcast_static_released(static_cast<u16>(se->ID), se->s_name.c_str());
         return;
     }
