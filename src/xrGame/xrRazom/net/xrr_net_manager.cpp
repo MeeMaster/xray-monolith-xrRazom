@@ -840,7 +840,7 @@ void XrrNetManager::run_peer_physics(bool game_live)
 
     PROF_EVENT("xrr::peer_physics");
     xrr_probe_zone_begin(XPZ_PLAYER_SYNC);
-    m_phys_broadcast.on_peer_tick(Device.dwTimeDelta, this);
+    m_phys_broadcast.on_peer_tick(Device.dwTimeDelta);
     m_corpse_broadcast.on_peer_tick(this);
     xrr_mounted_gun_peer_tick(Device.dwTimeDelta, this);
     xrr_probe_zone_end(XPZ_PLAYER_SYNC);

@@ -7,7 +7,6 @@
 #include "../mirror/xrr_mirror_apply.h"
 #include "../mirror/xrr_mirror_registry.h"
 #include "../sync/xrr_item_facts_peer.h"
-#include "../sync/xrr_item_join.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
@@ -344,9 +343,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         return true;
     case XrrMsgType::ITEM_STATE:
         xrr_handle_item_state(rd);
-        return true;
-    case XrrMsgType::JOIN_WORLD_ITEMS:
-        xrr_handle_join_world_items(rd);
         return true;
     case XrrMsgType::WORLD_OBJECT_SPAWN:
         xrr_handle_world_object_spawn(rd);

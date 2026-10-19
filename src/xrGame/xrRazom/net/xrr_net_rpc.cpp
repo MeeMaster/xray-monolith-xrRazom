@@ -279,6 +279,7 @@ static bool is_world_family(u8 type_byte)
     case XrrMsgType::LOGIC_SECTION:
     case XrrMsgType::WORLD_FIXTURE:
     case XrrMsgType::VEHICLE_DAMAGE:
+    case XrrMsgType::ANOMALY_ZONES_SYNC:
         return true;
     default:
         return false;

@@ -121,17 +121,15 @@ bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)
     xrr_player_roster_on_join(XrrNetManager::get(), netid);
     xrr_map_focus_send_join(XrrNetManager::get(), conn);
     XrrJoinSync::interactables  (conn, netid, L);
-    XrrJoinSync::anomaly_zones  (conn, netid, L);
     XrrJoinSync::zone_states    (conn, netid);
     // After zone_states: enabling a torrid zone restarts its animator.
     XrrJoinSync::torrid_zones   (conn, netid);
     XrrJoinSync::traders        (conn, netid);
-    XrrJoinSync::world_items       (conn, netid);
+    XrrJoinSync::player_items      (conn, netid);
     XrrJoinSync::helis             (conn, netid);
     xrr_vehicle_send_join(conn);
     XrrJoinSync::artifact_paths    (conn, netid, L);
     XrrJoinSync::destroyed_objects  (conn, netid);
-    XrrJoinSync::physics_objects    (conn, netid);
     XrrJoinSync::telekinesis_objects(conn, netid);
     XrrJoinSync::achievements       (conn, netid, L);
     XrrJoinSync::routes             (conn, netid, L);

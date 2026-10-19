@@ -11,6 +11,9 @@
 #include "../core/xrr_buf.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "Level.h"
+#include "Actor.h"
+#include "../xrEngine/CameraBase.h"
+#include "level_graph.h"
 #include "GameObject.h"
 #include "PhysicsShellHolder.h"
 #include "PHSkeleton.h"
@@ -437,4 +440,61 @@ void xrr_world_objects_clear()
 void xrr_world_objects_reset_maps()
 {
     s_pending_fixups.clear();
+}
+
+// Debug
+
+void xrr_goto_cmd(const char* args)
+{
+    CActor* actor = g_pGameLevel ? Actor() : nullptr;
+    u32 id = 0;
+    if (!actor || !args || sscanf(args, "%u", &id) != 1 || id >= 0xFFFF)
+    {
+        Msg("xrr_goto <object id> (in a level)");
+        return;
+    }
+    if (!actor->g_Alive() || actor->Holder() || !ai().get_level_graph())
+    {
+        Msg("xrr_goto: the actor must be alive, on foot, on a level with an AI graph");
+        return;
+    }
+
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(id));
+    if (!obj)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        const CSE_Abstract* se = alife ? alife->objects().object(static_cast<u16>(id), true) : nullptr;
+        if (se)
+            Msg("xrr_goto: %u [%s] is not online here; stored at (%.1f,%.1f,%.1f) parent %u",
+                id, se->s_name.c_str(), se->o_Position.x, se->o_Position.y, se->o_Position.z,
+                u32(se->ID_Parent));
+        else
+            Msg("xrr_goto: no object %u here", id);
+        return;
+    }
+
+    // 2 m short of the object on the actor's side, so the arrival cannot shove it, and
+    // on the nav mesh: an object lost under the map would drop the actor into the void.
+    const Fvector& pos = obj->Position();
+    Fvector side;
+    side.set(actor->Position().x - pos.x, 0.f, actor->Position().z - pos.z);
+    if (side.magnitude() < EPS_L) side.set(1.f, 0.f, 0.f);
+    side.normalize();
+    Fvector at;
+    at.mad(pos, side, 2.f);
+    const CLevelGraph& graph = ai().level_graph();
+    const u32 vid = graph.vertex(u32(-1), at);
+    if (graph.valid_vertex_id(vid))
+        at = graph.vertex_position(vid);
+    at.y += 0.5f;
+
+    Fmatrix xf = actor->XFORM();
+    xf.c = at;
+    actor->ForceTransform(xf);
+    Fvector look;
+    look.sub(pos, at);
+    actor->cam_Active()->Set(-look.getH(), 0.f, 0.f);
+    Msg("xrr_goto: %u [%s] at (%.1f,%.1f,%.1f); actor at (%.1f,%.1f,%.1f), %.1f m away, %.1f m above it",
+        id, obj->cNameSect().c_str(), pos.x, pos.y, pos.z, at.x, at.y, at.z,
+        at.distance_to_xz(pos), at.y - pos.y);
 }

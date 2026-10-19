@@ -5,7 +5,6 @@
 #include "xrr_item_join.h"
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
-#include "xrr_physics_sync.h"
 #include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
@@ -46,7 +45,6 @@
 #include "../../CustomZone.h"
 #include "../../TorridZone.h"
 #include "../../../xrEngine/objectanimator.h"
-#include <cstring>
 
 int g_xrr_pstor_dump_dropped = 0;
 
@@ -478,21 +476,7 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
         c.w.w_u8(type);
 
         lua_rawgeti(L, -1, i + 2);
-        if (type == 1)
-        {
-            // Doors and restrictors carry their active xr_logic section (e.g.
-            // "ph_door@open") so the peer's scheme reset matches the host.
-            size_t sect_len = 0;
-            const char* sect = lua_tolstring(L, -1, &sect_len);
-            const u16 wire_len = sect_len > 65535 ? 65535 : static_cast<u16>(sect_len);
-            c.w.w_u16(wire_len);
-            if (sect && wire_len) c.w.w_raw(sect, wire_len);
-        }
-        else
-        {
-            // Campfires (type 0): on/off bool.
-            c.w.w_bool(lua_toboolean(L, -1) != 0);
-        }
+        c.w.w_bool(lua_toboolean(L, -1) != 0);
         lua_pop(L, 1);
     }
 
@@ -501,60 +485,6 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
     const u32 total = c.finish();
     Msg("[xrRazom] SyncJoinInteractables: %u entries (%u chunks) -> peer %llu",
         total, c.chunks(), netid);
-}
-
-void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L)
-{
-    if (!xrr_lua_collect_table(L, "xrr_collect_anomaly_zone_states",
-                               "SyncJoinAnomalyZones: xrr_collect_anomaly_zone_states()"))
-        return;
-
-    // Flat table: [1] = zone count, then id, layer_num per zone.
-    int idx = 1;
-
-    lua_rawgeti(L, -1, idx++);
-    const u16 zone_count = static_cast<u16>(lua_tointeger(L, -1));
-    lua_pop(L, 1);
-
-    // Every chunk is a complete message: the receiver applies entries independently.
-    XrrWriter w;
-    u16 chunk_cnt = 0;
-    u32 zone_chunks = 0;
-
-    auto begin_zone_chunk = [&]() { w.buf.clear(); w.w_u16(0); chunk_cnt = 0; };
-    auto flush_zone_chunk = [&]() {
-        std::memcpy(w.buf.data(), &chunk_cnt, 2);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
-        ++zone_chunks;
-    };
-
-    begin_zone_chunk();
-    for (u16 i = 0; i < zone_count; ++i)
-    {
-        lua_rawgeti(L, -1, idx++);
-        const u16 zone_id = static_cast<u16>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-
-        lua_rawgeti(L, -1, idx++);
-        const u8 layer = static_cast<u8>(lua_tointeger(L, -1));
-        lua_pop(L, 1);
-
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 16)
-        {
-            flush_zone_chunk();
-            begin_zone_chunk();
-        }
-        w.w_u16(zone_id);
-        w.w_u8(layer);
-        ++chunk_cnt;
-    }
-    if (chunk_cnt > 0)
-        flush_zone_chunk();
-
-    lua_pop(L, 1);  // result table
-
-    Msg("[xrRazom] SyncJoinAnomalyZones: %d zones (%u chunks) -> peer %llu",
-        zone_count, zone_chunks, netid);
 }
 
 void traders(HSteamNetConnection conn, u64 netid)
@@ -584,9 +514,8 @@ void traders(HSteamNetConnection conn, u64 netid)
         Msg("[xrRazom] SyncJoinTraders: %u traders -> peer %llu", count, netid);
 }
 
-void world_items(HSteamNetConnection conn, u64 netid)
+void player_items(HSteamNetConnection conn, u64 netid)
 {
-    xrr_send_join_world_items(conn, netid);
     xrr_send_join_player_items(conn, netid);
 }
 
@@ -598,11 +527,6 @@ void helis(HSteamNetConnection conn, u64 netid)
 void destroyed_objects(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_destroyed_objects(conn, netid);
-}
-
-void physics_objects(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_physics_objects(conn, netid);
 }
 
 void telekinesis_objects(HSteamNetConnection conn, u64 netid)

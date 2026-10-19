@@ -6,9 +6,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_mirror_map.h"
 #include "xrr_possession.h"
-#include "xrr_world_rows.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_world_entry.h"
 #include "../core/xrr_buf.h"
 #include "../player/xrr_peer_proxy.h"
 #include "Level.h"
@@ -180,43 +178,6 @@ static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
     if (dyn) dyn->o_Position = pl.pos;
 }
 
-// Deferred online
-// A CObject created while the level is precaching is never registered by the
-// renderer, so a join-bulk item onlines a settle window past load.
-struct DeferredOnline { u16 id; Fvector pos; Fvector angle; bool fixed; };
-static xr_vector<DeferredOnline> s_deferred_online;
-static u32 s_postload_frames = 0;
-static constexpr u32 POSTLOAD_SETTLE_FRAMES = 120;   // ~2 s past precache
-
-static void drain_deferred_online()
-{
-    if (g_pGameLevel && Device.dwPrecacheFrame == 0) ++s_postload_frames;
-    else                                             s_postload_frames = 0;
-
-    if (s_deferred_online.empty() || s_postload_frames <= POSTLOAD_SETTLE_FRAMES) return;
-
-    // objects() is protected on the non-const simulator.
-    const CALifeSimulator* ca = ai().get_alife();
-    if (!ca) return;
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ca);
-
-    constexpr u32 ONLINE_PER_FRAME = 8;
-    for (u32 done = 0; done < ONLINE_PER_FRAME && !s_deferred_online.empty(); ++done)
-    {
-        const DeferredOnline d = s_deferred_online.back();
-        s_deferred_online.pop_back();
-
-        CSE_ALifeDynamicObject* dyn =
-            smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(d.id, true));
-        if (!dyn || dyn->m_bOnline) continue;
-
-        // Declared here, not at join, so an entry the level outlives leaves nothing behind.
-        if (d.fixed) note_spawn_fixed(d.id);
-        alife->add_online(dyn, true);
-        if (!d.fixed) xrr_queue_world_item_fixup(d.id, d.pos, d.angle);
-    }
-}
-
 // The one spawn
 
 // A copy off the host's id (a failed adopt) is a fresh mint the host can never name,
@@ -238,8 +199,7 @@ static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
     return se;
 }
 
-static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl,
-                             bool defer_online)
+static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
@@ -254,14 +214,9 @@ static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
     {
-        if (defer_online)
-            s_deferred_online.push_back({ id, pl.pos, pl.angle, pl.fixed });
-        else
-        {
-            if (pl.fixed) note_spawn_fixed(id);
-            alife->add_online(dyn, true);
-            if (!pl.fixed) xrr_queue_world_item_fixup(id, pl.pos, pl.angle);
-        }
+        if (pl.fixed) note_spawn_fixed(id);
+        alife->add_online(dyn, true);
+        if (!pl.fixed) xrr_queue_world_item_fixup(id, pl.pos, pl.angle);
     }
     return id;
 }
@@ -279,73 +234,12 @@ static u32 s_link_no_entity = 0;
 static u32 s_link_free      = 0;   // present + free-standing: the identity link
 static u32 s_link_moved     = 0;   // present + parented: re-parented to the ground
 static u32 s_link_mismatch  = 0;   // id collision
-static u32 s_link_no_move   = 0;   // parented, and the join bulk has no verb
 static u32 s_link_refused   = 0;   // the verb refused the re-parent
 static u32 s_link_lines     = 0;
 
 static void park_world_move(u16 id, const XrrItemPlacement& pl);
 
-// JOIN_WORLD_ITEMS against the copy already here, one summary per join. After a cut a
-// correction names an item the row may have got wrong, which the join apply hides
-// in-game; the host keeps playing between the cut and this apply.
-static u32  s_join_matched   = 0;
-static u32  s_join_corrected = 0;
-static u32  s_join_spawned   = 0;
-static u32  s_join_blocked   = 0;
-static u32  s_join_offline   = 0;
-static u32  s_join_lines     = 0;
-static bool s_join_armed     = false;
-
-static void join_check_existing(CSE_Abstract* existing, const XrrItemSnapshot& snap,
-                                const XrrItemPlacement& pl)
-{
-    s_join_armed = true;
-
-    // An offline copy's CSE fields are as stale on the host as here: nothing to compare.
-    CObject* obj = Level().Objects.net_Find(existing->ID);
-    if (!obj || obj->getDestroy()) { ++s_join_offline; return; }
-
-    const XrrItemSnapshot before = xrr_item_snapshot_of_se(existing, /*with_se_data=*/false);
-    const float off = obj->Position().distance_to(pl.pos);
-
-    const bool d_pos  = off > 0.5f;
-    const bool d_cond = _abs(before.condition - snap.condition) > 0.001f;
-    const bool d_ammo = before.ammo_count != snap.ammo_count
-                        || before.ammo_elapsed != snap.ammo_elapsed;
-    const bool d_uses = before.remaining_uses != snap.remaining_uses;
-
-    if (!d_pos && !d_cond && !d_ammo && !d_uses) { ++s_join_matched; return; }
-
-    ++s_join_corrected;
-    if (xrr_log_budget(s_join_lines, 32))
-        Msg("[xrRazom][join-check] JOIN_WORLD_ITEMS corrected id=%u sec=%s:%s%s%s%s "
-            "off=%.2fm cond=%.3f->%.3f ammo=%u->%u uses=%u->%u",
-            u32(snap.item_id), snap.section.c_str(),
-            d_pos ? " pos" : "", d_cond ? " cond" : "", d_ammo ? " ammo" : "",
-            d_uses ? " uses" : "", off, before.condition, snap.condition,
-            u32(before.ammo_count + before.ammo_elapsed),
-            u32(snap.ammo_count + snap.ammo_elapsed),
-            u32(before.remaining_uses), u32(snap.remaining_uses));
-}
-
-// JOIN_WORLD_ITEMS precedes JOIN_BULK_COMPLETE on the same reliable lane, so every
-// chunk has been applied once the flag is up.
-static void flush_join_check()
-{
-    if (!xrr_world_entry().join_bulk_received()) { s_join_armed = true; return; }
-    if (!s_join_armed) return;
-
-    Msg("[xrRazom][join-check] JOIN_WORLD_ITEMS: matched=%u corrected=%u spawned=%u blocked=%u "
-        "offline=%u cut=%d",
-        s_join_matched, s_join_corrected, s_join_spawned, s_join_blocked, s_join_offline,
-        xrr::worldrows::peer_built_from_rows() ? 1 : 0);
-    s_join_matched = s_join_corrected = s_join_spawned = s_join_blocked = s_join_offline = 0;
-    s_join_lines = 0;
-    s_join_armed = false;
-}
-
-static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
-                                      const XrrItemPlacement& pl, bool allow_verb)
+static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
 {
     const u16   id      = snap.item_id;
     const char* section = snap.section.c_str();
@@ -370,11 +264,6 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
         Msg("[xrRazom][diag] worlditem-link: host=%u sec=%s parent=%u -> %s",
             id, section, u32(existing->ID_Parent),
             parented ? "PARENTED" : "free-standing (identity link)");
-
-    if (parented && !allow_verb) { ++s_link_no_move; return LinkOutcome::Blocked; }
-
-    // Only the join bulk withholds the verb; past here it always links.
-    if (!allow_verb) join_check_existing(existing, snap, pl);
 
     // The verb goes before the bake so a refusal leaves the copy untouched.
     XrrMoveResult r = XrrMoveResult::NoOp;
@@ -416,18 +305,12 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap,
     return LinkOutcome::Linked;
 }
 
-u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl,
-                          bool join_bulk)
+u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
 {
-    const LinkOutcome out = link_existing_copy(snap, pl, /*allow_verb=*/!join_bulk);
+    const LinkOutcome out = link_existing_copy(snap, pl);
 
     if (out == LinkOutcome::Blocked)
     {
-        if (join_bulk)
-        {
-            ++s_join_blocked;
-            s_join_armed = true;
-        }
         Msg("![xrRazom] WorldItem %s(%u): the local copy cannot take this fact — NOT spawning "
             "a second one (a fresh mint carries no identity)",
             snap.section.c_str(), snap.item_id);
@@ -435,13 +318,7 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
     }
     if (out == LinkOutcome::Linked) return snap.item_id;
 
-    const u16 id = spawn_ground_copy(snap, pl, /*defer_online=*/join_bulk);
-    if (join_bulk && id != u16(-1))
-    {
-        ++s_join_spawned;
-        s_join_armed = true;
-    }
-    return id;
+    return spawn_ground_copy(snap, pl);
 }
 
 void xrr_release_ground_item_copy(u16 local_id)
@@ -607,7 +484,7 @@ static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement&
 
     const XrrItemSnapshot snap = std::move(it->snap);
     s_pending_parented.erase(it);
-    const u16 local_id = xrr_place_ground_item(snap, pl, /*join_bulk=*/false);
+    const u16 local_id = xrr_place_ground_item(snap, pl);
     if (local_id != u16(-1))
         xrr_defer_item_props(local_id, snap);
     return true;
@@ -744,7 +621,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
         return;
     }
 
-    const u16 local_id = xrr_place_ground_item(snap, pl, /*join_bulk=*/false);
+    const u16 local_id = xrr_place_ground_item(snap, pl);
     if (local_id == u16(-1)) return;
 
     xrr_defer_item_props(local_id, snap);
@@ -884,14 +761,14 @@ static void print_link_census(const char* reason)
 {
     if (s_link_calls)
         Msg("[xrRazom][diag] worlditem-link census (%s): calls=%u no_entity=%u linked=%u "
-            "(free=%u verb_moved=%u) blocked=%u (mismatch=%u no_verb=%u verb_refused=%u)",
+            "(free=%u verb_moved=%u) blocked=%u (mismatch=%u verb_refused=%u)",
             reason, s_link_calls, s_link_no_entity, s_link_free + s_link_moved,
             s_link_free, s_link_moved,
-            s_link_mismatch + s_link_no_move + s_link_refused,
-            s_link_mismatch, s_link_no_move, s_link_refused);
+            s_link_mismatch + s_link_refused,
+            s_link_mismatch, s_link_refused);
 
     s_link_calls = s_link_no_entity = s_link_free = s_link_moved = 0;
-    s_link_mismatch = s_link_no_move = s_link_refused = s_link_lines = 0;
+    s_link_mismatch = s_link_refused = s_link_lines = 0;
 }
 
 static void print_state_census(const char* reason)
@@ -905,9 +782,6 @@ static void print_state_census(const char* reason)
 
 void xrr_item_facts_peer_tick()
 {
-    flush_join_check();
-    drain_deferred_online();
-
     xrr_drain_deferred(s_pending_fixups, "item-fixup", [](PendingFixup& f, bool)
     {
         return pose_shell(f.id, f.pos, f.angle);
@@ -963,10 +837,6 @@ void xrr_item_facts_peer_clear(const char* reason)
     s_move_defer_lines = 0;
     s_move_unknown_lines = 0;
     s_spawn_fixed.clear();
-    s_deferred_online.clear();
-    s_postload_frames = 0;
-    s_join_matched = s_join_corrected = s_join_spawned = s_join_lines = 0;
-    s_join_armed = false;
     print_link_census(reason);
     print_state_census(reason);
 }

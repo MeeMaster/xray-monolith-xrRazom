@@ -4,6 +4,7 @@
 #include "xrr_item_snapshot.h"
 #include "xrr_item_se_data.h"
 #include "xrr_container_sync.h"
+#include "xrr_world_rows.h"
 #include "../core/xrr_buf.h"
 #include "xrr_entity_release.h"
 #include "xrr_item_facts.h"
@@ -601,6 +602,7 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     // Saved wherever it lands: at the host's id, every re-sync links it rather than
     // duplicating it. An unsaved holder keeps its whole subtree out anyway.
     se->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
+    xrr_world_rows_drop_kept_data(local_id);
 
     const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
 

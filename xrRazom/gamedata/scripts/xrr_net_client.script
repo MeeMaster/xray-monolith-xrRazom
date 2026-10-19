@@ -737,10 +737,6 @@ function OnMcmAuthorityDelta(keys_csv)
     log("[xrRazom] mcm overlay: " .. n .. " keys changed — re-read callbacks fired")
 end
 
--- This join's door/restrictor outcomes; reported and zeroed once its bulk completes.
-local join_sections = { matched = 0, corrected = 0, failed = 0, pending = 0, skipped = 0 }
-local JOIN_CHECK_LINE_CAP = 32
-
 function OnJoinInteractable(obj_id, typea, state)
     if typea == 0 then
         local obj = level.object_by_id(obj_id)
@@ -750,26 +746,7 @@ function OnJoinInteractable(obj_id, typea, state)
             if state and not cf:is_on() then cf:turn_on()
             elseif not state and cf:is_on() then cf:turn_off() end
         end
-    elseif typea == 1 then
-        if xrr_apply_logic_section then
-            -- No outcome: refused, or not ours to replicate (see try_apply_logic_section).
-            local outcome, old = xrr_apply_logic_section(obj_id, state, true)
-            outcome = outcome or "skipped"
-            join_sections[outcome] = join_sections[outcome] + 1
-            if outcome == "corrected" and join_sections.corrected <= JOIN_CHECK_LINE_CAP then
-                printf("[xrRazom][join-check] JOIN_INTERACTABLES: id=%s section %s -> %s",
-                    obj_id, tostring(old), state)
-            end
-        end
     end
-end
-
--- No Lua caller: the engine calls this on the first peer tick after JOIN_BULK_COMPLETE.
-function xrr_join_check_interactables(cut)
-    printf("[xrRazom][join-check] JOIN_INTERACTABLES: matched=%s corrected=%s failed=%s pending=%s skipped=%s cut=%s",
-        join_sections.matched, join_sections.corrected, join_sections.failed, join_sections.pending,
-        join_sections.skipped, cut)
-    for k in pairs(join_sections) do join_sections[k] = 0 end
 end
 
 -- Mirror NPCs never run xr_logic, so trade_manager would default them to trade_generic.ltx.
@@ -980,7 +957,6 @@ _G.xrr_resolve_anchor_for_pda = xrr_resolve_anchor_for_pda
 _G.OnJoinDifficulty         = OnJoinDifficulty
 _G.OnMcmAuthorityDelta      = OnMcmAuthorityDelta
 _G.OnJoinInteractable       = OnJoinInteractable
-_G.xrr_join_check_interactables = xrr_join_check_interactables
 _G.OnSessionEnd              = OnSessionEnd
 _G.OnSessionReset            = OnSessionReset
 _G.OnSessionLost             = OnSessionLost

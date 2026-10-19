@@ -33,8 +33,8 @@ XrrHolder xrr_classify_holder(u16 id);
 // answers Corpse for a dead peer avatar, which is lootable like any corpse.
 XrrIntentContKind xrr_container_kind(CObject* obj);
 
-// The placement tail every ITEM_SPAWN / ITEM_MOVE / JOIN_WORLD_ITEMS entry
-// carries; only the free-standing arms read it.
+// The placement tail every ITEM_SPAWN / ITEM_MOVE carries; only the free-standing
+// arms read it.
 struct XrrItemPlacement
 {
     Fvector pos   { 0.f, 0.f, 0.f };

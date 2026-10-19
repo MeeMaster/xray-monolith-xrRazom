@@ -327,5 +327,6 @@ void CSE_ALifeDynamicObject::clear_client_data()
 
 void CSE_ALifeDynamicObject::on_failed_switch_online()
 {
-	clear_client_data();
+	if (!xrr_peer_keeps_row_client_data(ID))
+		clear_client_data();
 }

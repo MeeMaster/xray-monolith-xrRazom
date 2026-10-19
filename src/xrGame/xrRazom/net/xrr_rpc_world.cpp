@@ -911,7 +911,7 @@ void xrr_world_send_anomaly_zones_sync(XrrNetManager* mgr)
 
     lua_pop(L, 1);  // result table
 
-    mgr->send_rpc_all(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    mgr->send_rpc_world(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
     Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones", zone_count);
 }
 

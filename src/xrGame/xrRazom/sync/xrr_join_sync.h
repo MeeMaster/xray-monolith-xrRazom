@@ -23,13 +23,12 @@ namespace XrrJoinSync
     void role_markers (HSteamNetConnection conn, u64 netid, lua_State* L);
     void stash_spots  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void interactables(HSteamNetConnection conn, u64 netid, lua_State* L);
-    void anomaly_zones(HSteamNetConnection conn, u64 netid, lua_State* L);
     void traders            (HSteamNetConnection conn, u64 netid);
-    void world_items        (HSteamNetConnection conn, u64 netid);
+    // The avatars' carried items: the world rows hold no player inventory.
+    void player_items       (HSteamNetConnection conn, u64 netid);
     void helis              (HSteamNetConnection conn, u64 netid);
     void artifact_paths     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void destroyed_objects  (HSteamNetConnection conn, u64 netid);
-    void physics_objects    (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);
     void torrid_zones       (HSteamNetConnection conn, u64 netid);
     // Loop phase t moved by shift_ms of real time, either sign, wrapped into the loop.

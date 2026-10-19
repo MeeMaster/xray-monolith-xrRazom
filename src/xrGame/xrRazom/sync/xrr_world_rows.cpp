@@ -14,6 +14,7 @@
 #include "game_graph.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
+#include "alife_graph_registry.h"
 #include "alife_story_registry.h"
 #include "xrServer.h"
 #include "xrMessages.h"
@@ -514,12 +515,21 @@ namespace
 {
     // Section-fingerprinted: a recycled id must not inherit host ownership.
     xr_map<u16, shared_str> s_row_owned;
+    // Ground items the last build made with the host's client_data, until a boot or a
+    // move. Once one has been online, switch_offline clears its data anyway.
+    xr_set<u16> s_row_data_kept;
 }
 
 void xrr_world_rows_clear()
 {
     s_cut = Cut{};
     s_row_owned.clear();
+    s_row_data_kept.clear();
+}
+
+bool xrr_peer_keeps_row_client_data(u16 id)
+{
+    return !s_row_data_kept.empty() && s_row_data_kept.count(id);
 }
 
 bool xrr_world_rows_peer_owns(u16 id)
@@ -534,6 +544,15 @@ bool xrr_world_rows_peer_owns(u16 id)
 void xrr_world_rows_forget(u16 id)
 {
     s_row_owned.erase(id);
+    s_row_data_kept.erase(id);
+}
+
+void xrr_world_rows_drop_kept_data(u16 id)
+{
+    if (!s_row_data_kept.erase(id)) return;
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (CSE_Abstract* se = alife->objects().object(id, true))
+            se->client_data.clear();
 }
 
 // Peer: the assembler
@@ -742,6 +761,8 @@ void xrr::worldrows::peer_reset(pcstr why)
     if (s_peer.state == RowsState::InFlight)
         Msg("[xrRazom][rows] rx: unfinished cut dropped (%s, %u chunks)", why, s_peer.received);
     s_peer = PeerRows{};
+    // A reload of the peer's own save follows vanilla's offline clear again.
+    s_row_data_kept.clear();
 }
 
 void xrr::worldrows::peer_arm_expected()
@@ -790,7 +811,11 @@ void xrr_peer_build_rows()
     xr_vector<u8> raw;
     raw.swap(s_peer.raw);
     s_row_owned.clear();
+    s_row_data_kept.clear();
     s_peer.built = true;
+    // on_register drops off-level client_data, so only the actor's level keeps any.
+    const CSE_ALifeCreatureActor* build_actor = alife_c->graph().actor();
+    const u32 build_level = build_actor ? level_of(build_actor) : u32(-2);
 
     const auto t0 = Clock::now();
     IReader r(raw.data(), int(raw.size()));
@@ -851,8 +876,11 @@ void xrr_peer_build_rows()
     for (CSE_ALifeDynamicObject* obj : kept)
     {
         alife->register_object(obj, false);
-        if (obj->ID_Parent == 0xffff && !smart_cast<CSE_ALifeItem*>(obj))
+        if (obj->ID_Parent != 0xffff) continue;
+        if (!smart_cast<CSE_ALifeItem*>(obj))
             s_row_owned[static_cast<u16>(obj->ID)] = obj->s_name;
+        else if (!obj->client_data.empty() && level_of(obj) == build_level)
+            s_row_data_kept.insert(static_cast<u16>(obj->ID));
     }
 
     // se_object keys now, before new_game's on_register loop reads them. An item's
@@ -877,8 +905,8 @@ void xrr_peer_build_rows()
 
     Msg("%s[xrRazom][rows] peer build: %u of %u rows registered (%u unknown section, %u orphaned, "
         "%u ids taken, %u story duplicates), %u story ids, %u se blobs (%u item riders deferred), "
-        "%u host-owned, %u ms",
+        "%u host-owned, %u ground items keep client_data until online, %u ms",
         (unknown || orphaned || taken || story_dupes) ? "!" : "", u32(kept.size()), n, unknown,
         orphaned, taken, story_dupes, u32(stories.size()), se_applied, se_deferred,
-        u32(s_row_owned.size()), ms_since(t0));
+        u32(s_row_owned.size()), u32(s_row_data_kept.size()), ms_since(t0));
 }

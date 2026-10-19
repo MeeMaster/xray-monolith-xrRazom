@@ -3,7 +3,8 @@
 **Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
 (protocol 131). Stage 2 built (protocol 132), tested in-game on the join, DETACH and transition
 paths, and committed. Stage 3 built (protocol 133), reviewed and tested in-game; one accepted gap
-moves to stage 4. Stage 4 built (protocol 134), reviewed and tested in-game (session D). Stages 5–7 not built. An adversarial review checked the plan against the code,
+moves to stage 4. Stage 4 built (protocol 134), reviewed and tested in-game (session D). Its join halves
+are retired on in-game evidence (protocol 135, tested; the far-item uses fix is not yet exercised). Stages 5–7 not built. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -1315,6 +1316,45 @@ The host ran three joins with a cut and four transitions.
     vanilla clears an offline object's `client_data` (`alife_switch_manager.cpp:201`). The peer's
     copies kept theirs, and `JOIN_WORLD_ITEMS` then wrote the host's reset value onto them.
   - Seven `wpn_mk47_sup` sat about 10 m from the host's pose at every Cordon arrival.
+
+**Join halves retired (user decision, after an observe-only session).** Protocol 135.
+- **How it was decided:** for one session these join halves only logged, with no apply, so any
+  drift could be walked to and checked in-game with the debug command `xrr_goto <id>`. Logs:
+  `D:\Playground\xrr-logs\2026-10-19-observe-E`.
+- **Doors and restrictors:** `matched=23 drifted=0` on every join and transition.
+- **Physics:** the drift was only small items still settling, or items under the map on both
+  machines. The debug-spawned rifles fell through on the host too.
+- **Ground items:**
+  - The host's own artefact condition snapshot was the wrong side.
+  - **Real finding:** eatables far from the joining peer showed full uses. A failed switch-online
+    clears `client_data` (`CSE_ALifeDynamicObject::on_failed_switch_online`), and the peer runs
+    its first switch pass right after the build.
+- **Deleted:**
+  - `JOIN_PHYS_OBJECTS`;
+  - `JOIN_WORLD_ITEMS`' ground half, with the deferred-online queue it alone used. The avatars'
+    items stay.
+  - `JOIN_INTERACTABLES`' door and restrictor entries. Campfires stay.
+  - `ANOMALY_ZONES_SYNC`' join half.
+- **Fix in its place, peer-only:** a ground item the build made on the actor's level keeps the
+  host's `client_data` through failed switch-onlines, until a boot or a peer-side move.
+- **Zone layers:**
+  - The host re-rolls layers on arrival after an emission (`force_spawn_artefacts`), and a first
+    visit rolls them on each machine.
+  - So `ANOMALY_ZONES_SYNC` is now world-gated (`send_rpc_world`, in `is_world_family`), and the
+    host sends it 2 s after every arrival. A peer mid-transition holds it until its world is live.
+- **Stays:** `JOIN_DESTROYED_OBJECTS`. A dead lamp re-lights from its save, and a car keeps
+  `b_exploded`.
+- **Restrictors on a cut-less arrival:** they take the host's init-time `LOGIC_SECTION`, which the
+  world subscription delivers once the world is live.
+- **In-game** (logs in `D:\Playground\xrr-logs\2026-10-19-retire-F` and `…-F2`):
+  - The join built every row, and nothing went wrong without the syncs.
+  - Great Swamp zone layers stayed aligned. The post-emission broadcast moved
+    `mar_smart_terrain_11_3` from layer_2 to layer_1 on the peer. The arrival broadcast after
+    returning moved `mar_smart_terrain_2c_01` from layer_1 to layer_2, which is the re-roll the
+    deleted join half used to cover. The user confirmed both visually.
+- **Known gap seen:** a ground item the host releases while offline sends no fact, so the peer's
+  saved copy outlives it until the id is reused. The squatter release then resolves it
+  (`ItemSpawn(parent) … id collision, releasing`).
 
 ### Stage 5: creatures per level (direction step 2a)
 

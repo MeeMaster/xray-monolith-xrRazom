@@ -16,10 +16,8 @@ void xrr_handle_item_state(XrrReader& rd);
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle);
 
 // Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
-// xrr_defer_item_props. join_bulk defers the online past precache and never moves a
-// parented copy.
-u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl,
-                          bool join_bulk);
+// xrr_defer_item_props.
+u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);
 
 // Refuses anything but a free-standing item: a raw host id may name an unrelated entity.
 void xrr_release_ground_item_copy(u16 local_id);

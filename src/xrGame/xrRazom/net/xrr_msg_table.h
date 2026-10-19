@@ -38,10 +38,8 @@ XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )  // drains into the peer'
 XRR_MSG( JOIN_MAP_SPOTS,          0, "JOIN_MAP_SP"   )
 XRR_MSG( JOIN_STASH_SPOTS,        0, "JOIN_STASH"    )  // hints ride as parts, rebuilt in the peer's locale
 XRR_MSG( JOIN_INFO_PORTIONS,      1, "JOIN_INFOP"    )  // drains into the peer's actor-state hold
-XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire state, door/restrictor logic sections
-XRR_MSG( JOIN_WORLD_ITEMS,        0, "JOIN_W_ITM"    )  // free-standing ground items; links or spawns, never releases
+XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire state
 XRR_MSG( JOIN_DESTROYED_OBJECTS,  0, "JOIN_DESTR"    )
-XRR_MSG( JOIN_PHYS_OBJECTS,       0, "JOIN_PHYS"     )  // displaced physics objects only
 XRR_MSG( JOIN_ARTIFACT_PATHS,     0, "JOIN_ART_P"    )  // path/force data for wild artifacts
 XRR_MSG( JOIN_TORRID_ZONES,       0, "JOIN_TORRD"    )  // animator time sync
 XRR_MSG( JOIN_ACHIEVEMENTS,       0, "JOIN_ACHV"     )  // applied silently
@@ -63,7 +61,7 @@ XRR_MSG( SLEEP_BEGIN,             0, "SLEEP_BEGIN"   )  // fade-out FX only
 XRR_MSG( WEATHER_SYNC,            0, "WEATHER_SYNC"  )
 XRR_MSG( EMISSION,                0, "EMISSION"      )
 XRR_MSG( EMISSION_SYNC_WITH,      0, "EMISSION_SW"   )
-XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // zone layers; per-zone state is ZONE_STATE
+XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // host→world-subscribed peers after an emission and on each arrival: zone layers; per-zone state is ZONE_STATE
 XRR_MSG( ZONE_STATE,              0, "ZONE_STATE"    )  // the whole EZoneState per zone, via GE_ZONE_STATE_CHANGE
 XRR_MSG( PULSE_ANOMALY,           0, "PULSE_ANOM"    )  // any↔any: a Pulse strike position, replayed locally by every machine
 XRR_MSG( WORLD_EFFECTOR,          0, "W_EFFECTR"     )  // cosmetic: a scripted camera/pp/sound effector

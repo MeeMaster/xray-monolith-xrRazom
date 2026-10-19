@@ -43,6 +43,9 @@ void xrr_world_rows_clear();
 bool xrr_world_rows_peer_owns(u16 id);
 // Peer: an id leaving the registry; ids recycle.
 void xrr_world_rows_forget(u16 id);
+// Peer: an item moved before it ever came online. Its cut-era client_data would
+// override the move's pose and state when it does.
+void xrr_world_rows_drop_kept_data(u16 id);
 
 namespace xrr
 {

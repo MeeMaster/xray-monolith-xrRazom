@@ -2,9 +2,7 @@
 #include "pch_script.h"
 #include "xrr_item_join.h"
 #include "xrr_item_facts_host.h"
-#include "xrr_item_facts_peer.h"
-#include "xrr_container_sync.h"
-#include "xrr_join_chunk.h"
+#include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "Level.h"
@@ -18,58 +16,6 @@ static const CALifeSimulator* host_alife()
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host() || !g_pGameLevel) return nullptr;
     return ai().get_alife();
-}
-
-// Additive only: the peer links or spawns each entry and never releases a surplus.
-void xrr_send_join_world_items(HSteamNetConnection conn, u64 netid)
-{
-    const CALifeSimulator* alife = host_alife();
-    if (!alife) return;
-
-    JoinBulkChunker c(conn, XrrMsgType::JOIN_WORLD_ITEMS);
-    u32 diag_lines = 0;
-
-    const auto& objects = alife->objects().objects();
-    for (const auto& kv : objects)
-    {
-        CSE_ALifeDynamicObject* obj = kv.second;
-        if (!obj || !obj->m_bOnline) continue;
-        if (!xrr_item_rides_world_channel(obj)) continue;
-
-        // A grounded cform-less item would crash the peer; a transient one is a leftover.
-        if (xrr_item_withheld_from_peers(obj->s_name.c_str(), u16(-1))) continue;
-
-        c.next_entry();
-        const XrrItemSnapshot snap = xrr_item_snapshot_of_se(obj);
-        snap.write(c.w);
-
-        // Single-player net_Export ships no item pose: the CSE holds the drop point.
-        XrrItemPlacement pl;
-        pl.pos   = obj->o_Position;
-        pl.angle = obj->o_Angle;
-        if (CObject* live = Level().Objects.net_Find(static_cast<u16>(obj->ID)))
-        {
-            pl.pos = live->Position();
-            live->XFORM().getXYZ(pl.angle);
-        }
-        pl.fixed = xrr_item_is_fixed(static_cast<u16>(obj->ID));
-        pl.lvid  = obj->m_tNodeID;
-        pl.gvid  = obj->m_tGraphID;
-        pl.write(c.w);
-
-        if ((snap.remaining_uses > 0 || snap.gl_grenades > 0) && diag_lines < 20)
-        {
-            ++diag_lines;
-            Msg("[xrRazom][diag] join-item OUT id=%u sec=%s uses=%u gl=0x%02X "
-                "ammo=%u/%u", snap.item_id, snap.section.c_str(),
-                snap.remaining_uses, snap.gl_grenades,
-                snap.ammo_elapsed, snap.ammo_count);
-        }
-    }
-
-    const u32 total = c.finish();
-    Msg("[xrRazom] JoinWorldItems: %u items in %u chunk(s) -> peer %llu",
-        total, c.chunks(), netid);
 }
 
 static u32 send_player_item_facts(HSteamNetConnection conn, const CALifeSimulator* alife,
@@ -116,42 +62,4 @@ void xrr_send_join_player_items(HSteamNetConnection conn, u64 joiner_netid)
         total += send_player_item_facts(conn, alife, pid);
     Msg("[xrRazom] JoinPlayerItems: %u items across %u players -> peer %llu",
         total, static_cast<u32>(players.size()), joiner_netid);
-}
-
-// Join items go online after precache, a few per frame, but the props deadline runs
-// from the queue call mid-load: the 2 s default would expire every entry.
-static constexpr u32 JOIN_ITEM_PROPS_DEADLINE_MS = 120000;
-
-void xrr_handle_join_world_items(XrrReader& rd)
-{
-    const u16 count = rd.r_u16();
-    u16 placed = 0, failed = 0, diag_lines = 0;
-
-    for (u16 i = 0; i < count; ++i)
-    {
-        XrrItemSnapshot snap;
-        // A short read misaligns every later entry; only this chunk is abandoned.
-        if (!snap.read(rd)) break;
-        XrrItemPlacement pl;
-        pl.read(rd);
-        if (!rd.good() || snap.section.empty()) break;
-
-        const u16 local_id = xrr_place_ground_item(snap, pl, /*join_bulk=*/true);
-        if (local_id == u16(-1)) { ++failed; continue; }
-        ++placed;
-
-        xrr_defer_item_props(local_id, snap, u16(-1), JOIN_ITEM_PROPS_DEADLINE_MS);
-
-        if ((snap.remaining_uses > 0 || snap.gl_grenades > 0) && diag_lines < 8)
-        {
-            ++diag_lines;
-            Msg("[xrRazom][diag] join-item IN host=%u local=%u sec=%s uses=%u gl=0x%02X "
-                "ammo=%u/%u -> %s", snap.item_id, local_id, snap.section.c_str(),
-                snap.remaining_uses, snap.gl_grenades, snap.ammo_elapsed, snap.ammo_count,
-                local_id == snap.item_id ? "identity" : "re-minted");
-        }
-    }
-
-    Msg("[xrRazom] JoinWorldItems: received %u items (placed=%u failed=%u)",
-        count, placed, failed);
 }

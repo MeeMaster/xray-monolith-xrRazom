@@ -798,6 +798,13 @@ bool xrr_wounded_rescue_locks_move(CActor* actor);
 // "xrr_wounded_debug <on|off|enter|exit>"
 void xrr_wounded_debug_cmd(const char* args);
 
+// "xrr_goto <object id>": stands the local actor at an object, to compare it by eye.
+void xrr_goto_cmd(const char* args);
+
+// Peer: a ground item the last cut built on this level, never online since, whose
+// client_data a failed switch-online must not clear. False on the host.
+bool xrr_peer_keeps_row_client_data(u16 id);
+
 void xrr_render_wounded();
 
 void xrr_wounded_render_destroy();
