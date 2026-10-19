@@ -806,6 +806,12 @@ static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
 static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
 { return XrrSquadSync::host_id_is_squad(host_id); }
 
+static u16 lua_alife_squad_of_member(XrrAlifeFacade*, u16 member_id)
+{ return XrrSquadSync::squad_of_member(member_id); }
+
+static bool lua_alife_is_tracked_squad(XrrAlifeFacade*, u16 squad_id)
+{ return XrrSquadSync::is_tracked_squad(squad_id); }
+
 // A saved shadow resurrects outside the dedup registry. In C++ because Lua's
 // can_switch_online is missing on several server classes.
 static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
@@ -1308,6 +1314,8 @@ void xrr_script_register(lua_State* L)
             .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
+            .def("SquadOfMember",         &lua_alife_squad_of_member)
+            .def("IsTrackedSquad",        &lua_alife_is_tracked_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)
             .def("SetItemCondition",      &lua_alife_set_item_condition)
             .def("SetAmmoCount",          &lua_alife_set_ammo_count)

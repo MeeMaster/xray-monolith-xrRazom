@@ -1062,9 +1062,9 @@ function apply()
                         if npc_id == tsk.task_giver_id then
                             return task_id
                         end
-                        local se_obj = alife():object(npc_id)
-                        if se_obj and se_obj.group_id ~= 65535
-                           and se_obj.group_id == tsk.task_giver_id then
+                        -- Vanilla's squad-mate match; a mirror has no group_id.
+                        local squad_id = XrrAlife():SquadOfMember(npc_id)
+                        if squad_id ~= 65535 and squad_id == tsk.task_giver_id then
                             return task_id
                         end
                     else
@@ -1218,7 +1218,10 @@ function apply()
         local tsk = tm_ and tm_.task_info[p[1]]
         if not tsk then return true end
         local se_obj = tsk.task_giver_id and alife_object(tsk.task_giver_id)
-        if not se_obj then return false end
+        if not se_obj then
+            -- The peer has no squad objects; a squad the host still tracks counts as alive.
+            return not XrrIsHost() and XrrAlife():IsTrackedSquad(tsk.task_giver_id)
+        end
         local cls = se_obj:clsid()
         if IsSquad(nil, cls) then return true end
         return (IsMonster(nil, cls) or IsStalker(nil, cls)) and se_obj:alive()
