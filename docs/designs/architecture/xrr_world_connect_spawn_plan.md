@@ -1870,6 +1870,20 @@ Built with session B's vertex fix. The run covered a join, teleports and two sle
 - **Known noise:** `PLAYER_STATE: no avatar` (245, during the join), and 16 × X10 `pending item
   props EXPIRED`.
 
+**The online-edge seed is deleted** (its own change, after sessions B and C).
+- **What goes:** the host no longer schedules an inventory snapshot when a stalker comes online.
+  The peer's seed check and the host's dedupe exemption go with it.
+- **What stays:** static traders keep their online seed, and trader stock still comes on request.
+- **Cost:** a mirror whose row could not be registered (the create path) has no seed to fill it.
+  Its next online refills it from the rows. None occurred in three sessions.
+- **In-game, session D** (logs `D:\Playground\xrr-logs\2026-10-19-stage5-D`). The run covered a
+  join, teleports, two transitions and a return.
+  - **Rows:** the host sent 422 creatures in three bulks plus 253 online edges, 675 rows. The peer
+    created 481 and refreshed 194, every refresh `registered=0 released=0`.
+  - **No seed** was sent, and the creation census reads `carried_by_snapshot=0`.
+  - **Nothing failed:** no waits, no drops, no FATAL.
+  - **The user saw nothing abnormal.**
+
 #### Stage 5, model A: checked against the code and set aside (2026-10-19)
 
 Superseded by model B above. It is kept for the findings model B carries over.

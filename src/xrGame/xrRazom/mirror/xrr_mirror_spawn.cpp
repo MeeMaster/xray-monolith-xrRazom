@@ -633,7 +633,6 @@ void MirrorRegistry::adopt_row(CSE_ALifeDynamicObject* se)
         mon->m_smart_terrain_id = 0xffff;
 
     const u16 id = static_cast<u16>(se->ID);
-    m_from_rows.insert(id);
     const auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se);
     if (cr && !cr->g_Alive())
         m_corpse_ids.insert(id);

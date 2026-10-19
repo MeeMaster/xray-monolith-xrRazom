@@ -169,7 +169,6 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);
     m_never_onlined.erase(client_id);
-    m_from_rows.erase(client_id);
     m_actor_goodwill.erase(client_id);
     m_script_anims.erase(client_id);
     m_npc_torches.erase(client_id);
@@ -290,7 +289,6 @@ void MirrorRegistry::clear()
     m_client_ids.clear();
     m_corpse_ids.clear();
     m_never_onlined.clear();
-    m_from_rows.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();

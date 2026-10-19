@@ -369,14 +369,9 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         send_entity_online(mgr, e);
     }
 
-    // The online-edge seed. A peer applies it only to a mirror built from a record;
-    // against one built from rows it is a logged check.
+    // RELATION_SYNC covered only then-online stalkers.
     if (smart_cast<CAI_Stalker*>(obj))
-    {
-        xrr_schedule_npc_snapshot(host_id);
-        // Same gap for goodwill: RELATION_SYNC covered only then-online stalkers.
         xrr_send_npc_goodwill_on_online(host_id);
-    }
 }
 
 // ENTITY_OFFLINE is explicit: save-load and transitions offline entities inside

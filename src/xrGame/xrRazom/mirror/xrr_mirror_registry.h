@@ -180,8 +180,6 @@ public:
     bool is_mirror(u16 id) const;
     bool is_corpse(u16 id) const;
     bool is_mirror_or_corpse(u16 id) const { return is_mirror(id) || is_corpse(id); }
-    // Registered from the host's rows, not hand-built from a record.
-    bool from_rows(u16 id) const { return m_from_rows.count(id) != 0; }
     void add(u16 id);
     void remove(u16 id);
     void move_to_dead(u16 id);
@@ -341,7 +339,6 @@ private:
     std::unordered_set<u16>              m_client_ids;
     std::unordered_set<u16>              m_corpse_ids;
     std::unordered_set<u16>              m_never_onlined;   // registered, not yet onlined
-    std::unordered_set<u16>              m_from_rows;
 
     std::unordered_map<u16, u8>          m_last_flags;
     std::unordered_map<u16, u8>          m_last_body_state;
