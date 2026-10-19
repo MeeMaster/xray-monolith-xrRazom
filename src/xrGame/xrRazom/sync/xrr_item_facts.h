@@ -76,7 +76,8 @@ void xrr_drain_deferred(xr_vector<T>& q, const char* what, Apply apply)
         if (now > r->queued)
         {
             if (apply(*r, last)) continue;
-            if (last)
+            // apply may have moved the deadline.
+            if (now >= r->deadline)
             {
                 Msg("![xrRazom] %s: id=%u dropped after %u frames",
                     what, u32(r->id), now - r->queued);

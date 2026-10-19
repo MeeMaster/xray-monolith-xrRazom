@@ -179,6 +179,9 @@ static xr_vector<PendingCreation> s_pending_creations;
 // spawn_supplies creates a holder's gear from inside its own spawn, frames before
 // the holder's CObject exists.
 static constexpr u32 XRR_CREATION_PARENT_WAIT_FRAMES = 120;
+// A holder online in a-life whose client spawn antifreeze postponed: the
+// creation waits for it rather than being dropped as "never came online".
+static constexpr u32 XRR_CREATION_ONLINE_WAIT_FRAMES = 1800;
 
 // NPC death ejects every item and re-parents the non-weapons onto the corpse
 // within the frame, so a reject is re-tested for free-standing a frame later.
@@ -631,6 +634,16 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
 
     // "Not online YET" is not "offline".
     const XrrHolder h = xrr_classify_holder(c.parent_id);
+    if (!h.live && Device.dwFrame - c.queued < XRR_CREATION_ONLINE_WAIT_FRAMES)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        const CSE_ALifeDynamicObject* parent = alife ? alife->objects().object(c.parent_id, true) : nullptr;
+        if (parent && parent->m_bOnline)
+        {
+            c.deadline = _max(c.deadline, Device.dwFrame + 1);
+            return false;
+        }
+    }
     if (!h.live && !last) return false;
 
     // Offline, only a box CSE is a parent the peer's spawn arm can seat.
