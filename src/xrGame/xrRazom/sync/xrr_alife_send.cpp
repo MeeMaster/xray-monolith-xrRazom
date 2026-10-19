@@ -54,6 +54,7 @@ extern bool g_xrr_trace_prop_sync;
 static void send_entity_online(XrrNetManager* mgr, const PendingMirrorSpawn& e)
 {
     XrrWriter w;
+    w.w_u8(XRR_ONLINE_RECORD);
     e.write(w);
     mgr->send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
@@ -358,13 +359,18 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     mgr->ai_broadcast().add_alive_npc(static_cast<u32>(host_id));
 
-    PendingMirrorSpawn e;
-    // Derived-class spawn work and the script binder run after this seam: no pose yet.
-    xrr_fill_creature_record(e, mon, /*pose_observable=*/false);
-    send_entity_online(mgr, e);
+    // A row creature's online went out at its a-life edge.
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!xrr_creature_rides_rows(alife ? alife->objects().object(host_id, true) : nullptr))
+    {
+        PendingMirrorSpawn e;
+        // Derived-class spawn work and the script binder run after this seam: no pose yet.
+        xrr_fill_creature_record(e, mon, /*pose_observable=*/false);
+        send_entity_online(mgr, e);
+    }
 
-    // The join snapshot covered only NPCs online at join, and this one's items are
-    // not online yet inside net_Spawn; the scheduled snapshot sends them later.
+    // The online-edge seed. A peer applies it only to a mirror built from a record;
+    // against one built from rows it is a logged check.
     if (smart_cast<CAI_Stalker*>(obj))
     {
         xrr_schedule_npc_snapshot(host_id);
@@ -375,6 +381,8 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
 // ENTITY_OFFLINE is explicit: save-load and transitions offline entities inside
 // the bubble, where peer-side distance offlining would strand a frozen mirror.
+// The class test is on the entity: a creature whose client spawn antifreeze still
+// holds has no object yet, but its online already went out.
 void xrr_on_alife_npc_offline(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -382,12 +390,43 @@ void xrr_on_alife_npc_offline(u16 id)
     if (mgr->dummies().is_dummy_local(id)) return;
 
     if (!g_pGameLevel) return;
-    CObject* obj = Level().Objects.net_Find(id);
-    if (!obj) return;
-    if (!smart_cast<CCustomMonster*>(obj) && !smart_cast<CAI_Crow*>(obj)) return;
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+    if (!se || !se->cast_creature_abstract() || smart_cast<CSE_ALifeCreatureActor*>(se)) return;
 
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
     send_entity_offline(mgr, static_cast<u32>(id));
+}
+
+// Runs on the a-life thread with mtALife, as the offline edge does; it never
+// overlaps FrameMove. A host level load onlines every creature before any peer is ready.
+void xrr_on_alife_npc_online(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host() || !g_pGameLevel) return;
+
+    auto* pm = mgr->get_player_manager();
+    bool any_ready = false;
+    for (const auto& p : pm->peers())
+        if (pm->is_ready(p.netid)) { any_ready = true; break; }
+    if (!any_ready) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_ALifeDynamicObject* root = alife ? alife->objects().object(id, true) : nullptr;
+    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy_local(id)) return;
+
+    XrrWriter w;
+    xrr_write_creature_online_entry(w, root, nullptr);
+    if (w.buf.size() > XRR_ONLINE_ENTRY_MAX_BYTES)
+    {
+        Msg("![xrRazom][rows] creature online: id=%u sec=%s is %u B, over the message cap — not sent",
+            u32(id), root->s_name.c_str(), u32(w.buf.size()));
+        return;
+    }
+    for (const auto& p : pm->peers())
+        if (pm->is_ready(p.netid))
+            mgr->send_rpc_to_conn(p.conn, XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
+    Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(w.buf.size()));
 }
 
 // The section rides along so a stale id can't kill an unrelated successor.

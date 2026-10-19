@@ -21,6 +21,7 @@
 #include "alife_monster_brain.h"
 #include "alife_monster_movement_manager.h"
 #include "alife_monster_detail_path_manager.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 void CSE_ALifeMonsterAbstract::add_online(const bool& update_registries)
 {
@@ -242,6 +243,10 @@ Fvector CSE_ALifeMonsterAbstract::draw_level_position() const
 
 bool CSE_ALifeMonsterAbstract::redundant() const
 {
+	// xrRazom: a peer never releases a host creature; ENTITY_RELEASED does.
+	if (xrr_is_peer_session())
+		return (false);
+
 	if (g_Alive())
 		return (false);
 

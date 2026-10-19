@@ -60,6 +60,21 @@ bool xrr_release_in_flight(u16 id)
     return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
 }
 
+// An object leaves map_NETID only in the destroy pass that deletes it, so live,
+// flagged and queued are one test. A spawn antifreeze still holds would land after
+// ours from its stale packet.
+bool xrr_client_slots_clear(u16 id)
+{
+    if (!g_pGameLevel) return true;
+    const CObjectList& objs = Level().Objects;
+    if (objs.net_Find(id) || Level().PostponedSpawn(id)) return false;
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (const CSE_ALifeDynamicObject* se = alife->objects().object(id, true))
+            for (const ALife::_OBJECT_ID child : se->children)
+                if (objs.net_Find(child)) return false;
+    return true;
+}
+
 CObject* xrr_live_object(u16 id)
 {
     if (!g_pGameLevel) return nullptr;

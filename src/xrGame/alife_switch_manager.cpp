@@ -69,6 +69,7 @@ void CALifeSwitchManager::add_online(CSE_ALifeDynamicObject* object, bool update
 		//R_ASSERT2(!object->used_ai_locations() || ai().level_graph().valid_vertex_id(object->m_tNodeID), make_string("Invalid vertex for object %s", object->name_replace()));
 
 		object->add_online(update_registries);
+		xrr_on_alife_npc_online(object->ID);
 	STOP_PROFILE
 }
 

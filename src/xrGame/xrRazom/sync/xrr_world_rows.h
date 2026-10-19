@@ -27,6 +27,12 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid);
 // Host: after WORLD_CREATE has gone out. Frees the cut unless a batch holds it.
 void xrr_world_rows_cut_done();
 
+// Host: a creature's online-edge rows: u16 n, its own row (client_data stripped, no
+// se blob), then its inventory parent-first by the save walk's rule. refresh_children:
+// the children are live, so their client_data is re-saved into the row (the bulk).
+class CSE_ALifeDynamicObject;
+u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool refresh_children);
+
 // Host: cuts inside the scope reuse the first. Only around a per-peer loop that
 // cannot change the registry between peers.
 struct XrrWorldRowsBatch

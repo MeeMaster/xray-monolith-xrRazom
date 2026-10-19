@@ -21,6 +21,10 @@ bool xrr_is_host_owned_entity(u16 id);
 // a deferred broadcast can land a frame after the inline reject.
 bool xrr_release_in_flight(u16 id);
 
+// No client object, live or queued for destruction, holds `id` or a child id of its
+// a-life record. An online over such an object is refused by net_Spawn.
+bool xrr_client_slots_clear(u16 id);
+
 // net_Find, minus a released occupant still in Level().Objects: a peer re-registers
 // its id at once, and getDestroy is set only when the GE_DESTROY echo is processed.
 class CObject;

@@ -101,6 +101,32 @@ static void xrr_offline_mirror(u32 host_id)
     Msg("[xrRazom] EntityOffline: host=%u (mirror kept)", host_id);
 }
 
+// One ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK entry. False: the stream is unreadable
+// from here on.
+static bool read_online_entry(XrrNetManager* mgr, XrrReader& rd)
+{
+    PendingMirrorSpawn entry;
+    const u8 kind = rd.r_u8();
+    if (kind == XRR_ONLINE_ROWS)
+    {
+        switch (mgr->mirrors().apply_creature_rows(rd, entry))
+        {
+        case XrrRowsApply::Malformed: return false;
+        case XrrRowsApply::Skip:      return true;
+        default:                      break;
+        }
+    }
+    else if (kind != XRR_ONLINE_RECORD || !entry.read(rd))
+        return false;
+
+    xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
+    // 254 = player dummy; this peer's own is its actor.
+    if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
+        return true;
+    mgr->mirrors().enqueue_spawn(std::move(entry));
+    return true;
+}
+
 bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 {
     switch (type)
@@ -113,32 +139,22 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!mgr) return true;
 
         mgr->online_bulk().set_inbound_source_netid(bulk_sender);
-        const u64 my_netid = mgr->get_my_snetid();
         // Reads past the end return zero, so a truncated bulk would enqueue blank
         // entries into the queue that holds the join load screen up.
         for (u16 i = 0; i < count && rd.good(); ++i)
-        {
-            PendingMirrorSpawn entry;
-            if (!entry.read(rd)) break;
-            xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
-            // 254 = player dummy; this peer's own is its actor.
-            if (entry.planner_state == 254 && entry.owner_netid == my_netid)
-                continue;
-            mgr->mirrors().enqueue_spawn(std::move(entry));
-        }
+            if (!read_online_entry(mgr, rd))
+            {
+                Msg("![xrRazom] AlifeOnlineBulk: entry %u of %u unreadable — rest dropped", u32(i), u32(count));
+                break;
+            }
         return true;
     }
     case XrrMsgType::ALIFE_ENTITY_ONLINE:
     {
         auto* mgr = XrrNetManager::get();
         if (!mgr) return true;
-
-        PendingMirrorSpawn entry;
-        if (!entry.read(rd)) return true;
-        xrr_npc_flags_apply(static_cast<u16>(entry.host_id), entry.npc_flags);
-        if (entry.planner_state == 254 && entry.owner_netid == mgr->get_my_snetid())
-            return true;
-        mgr->mirrors().enqueue_spawn(std::move(entry));
+        if (!read_online_entry(mgr, rd))
+            Msg("![xrRazom] AlifeEntityOnline: entry unreadable — dropped");
         return true;
     }
     case XrrMsgType::ENTITY_RELEASED:
@@ -232,7 +248,11 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
                 if (cr && rd.good() && !cr->m_bOnline
                     && ai().game_graph().valid_vertex_id(gvid)
                     && ai().game_graph().vertex(gvid)->level_id() == ai().level_graph().level_id())
+                {
                     const_cast<CALifeSimulator*>(ca)->teleport_object(client_id, gvid, lvid, pos);
+                    // A queued online would teleport it back to where it was alive.
+                    mgr->mirrors().queued_spawn_moved(host_id, pos, lvid, gvid);
+                }
                 if (cr)
                     cr->set_health(0.f);
             }

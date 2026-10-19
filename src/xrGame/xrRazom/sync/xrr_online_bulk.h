@@ -16,6 +16,20 @@ constexpr u8 XRR_PLANNER_NPC          = 255;
 void xrr_fill_creature_record(struct PendingMirrorSpawn& e, class CCustomMonster* mon,
                               bool pose_observable);
 
+// Host: a creature that comes online on peers from its rows, not a record. Avatars,
+// the actor, crows and psy-dog phantoms keep the record; a-life phantoms have none.
+class CSE_Abstract;
+class CSE_ALifeDynamicObject;
+bool xrr_creature_rides_rows(const CSE_Abstract* se);
+
+// Host: one XRR_ONLINE_ROWS entry. live: the creature's client object, for the
+// tail's live state and its children's refresh; null at the a-life online edge.
+void xrr_write_creature_online_entry(XrrWriter& w, CSE_ALifeDynamicObject* root,
+                                     class CCustomMonster* live);
+
+// Under GNS's 512 KB message cap, with room for the bulk head.
+constexpr u32 XRR_ONLINE_ENTRY_MAX_BYTES = 480 * 1024;
+
 class OnlineBulkAccumulator
 {
 public:
@@ -24,6 +38,8 @@ public:
     // Send-side
     void begin(u64 target_netid);
     void add_entity(const PendingMirrorSpawn& e);
+    // Returns the entry's bytes.
+    u32  add_creature_rows(CSE_ALifeDynamicObject* root, class CCustomMonster* live);
     void flush();
 
     // Recv-side
@@ -34,7 +50,12 @@ public:
     void reset();
 
 private:
+    void flush_if_full();
+    void send_chunk(pcstr what);
+
     static constexpr u16 CHUNK_ENTITIES = 30;
+    // A creature with its inventory is 5-30 KB; GNS caps a message at 512 KB.
+    static constexpr u32 CHUNK_BYTES    = 128 * 1024;
 
     XrrNetManager& m_mgr;
     XrrWriter      m_writer;

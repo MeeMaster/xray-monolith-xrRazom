@@ -185,6 +185,52 @@ void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
         s_synced_traders[host_id] = Device.dwTimeGlobal;
 }
 
+// The online-edge seed for a creature its rows built: compared, never applied, so
+// it cannot re-bake what the rows carried.
+static void observe_row_seed(u16 id, const xr_vector<XrrItemSnapshot>& items)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    const CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+    xr_map<u16, shared_str> here;
+    if (se)
+        for (const u16 child : se->children)
+            if (const CSE_Abstract* c = alife->objects().object(child, true))
+                here[child] = c->s_name;
+
+    const auto append = [](string1024& out, u16 item_id, pcstr section)
+    {
+        string128 one;
+        xr_sprintf(one, " %u:%s", u32(item_id), section);
+        xr_strcat(out, one);
+    };
+
+    u32 matched = 0, missing = 0;
+    string1024 missing_ids = "";
+    for (const XrrItemSnapshot& it : items)
+    {
+        // Never saved, so never a row.
+        if (xrr_section_is_bolt(it.section.c_str())) continue;
+        const auto h = here.find(it.item_id);
+        if (h != here.end() && 0 == xr_strcmp(h->second.c_str(), it.section.c_str()))
+        {
+            ++matched;
+            here.erase(h);
+            continue;
+        }
+        if (++missing <= 6)
+            append(missing_ids, it.item_id, it.section.c_str());
+    }
+    string1024 extra_ids = "";
+    u32 shown = 0;
+    for (const auto& kv : here)
+        if (++shown <= 6)
+            append(extra_ids, kv.first, kv.second.c_str());
+
+    Msg("%s[xrRazom][rows] seed check npc=%u: matched=%u missing=%u extra=%u%s%s%s%s",
+        (missing || !here.empty()) ? "!" : "", u32(id), matched, missing, u32(here.size()),
+        missing ? " missing:" : "", missing_ids, here.empty() ? "" : " extra:", extra_ids);
+}
+
 void xrr_npc_snapshot_arrived(u32 host_id,
                               xr_vector<XrrItemSnapshot>&& items,
                               u32 money, const char* cfg, size_t cfg_len,
@@ -193,6 +239,12 @@ void xrr_npc_snapshot_arrived(u32 host_id,
     if (!g_pGameLevel) return;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
+
+    if (!stock && !corrective && !mgr->is_host() && mgr->mirrors().from_rows(static_cast<u16>(host_id)))
+    {
+        observe_row_seed(static_cast<u16>(host_id), items);
+        return;
+    }
 
     const u16 total = static_cast<u16>(items.size());
 

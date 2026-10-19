@@ -4,6 +4,7 @@
 #include "xrr_entity_release.h"
 #include "xrr_possession.h"
 #include "xrr_container_sync.h"
+#include "xrr_online_bulk.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
@@ -661,8 +662,10 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
     }
 
     // A pending seed snapshot only dedupes: it enumerates the inventory when it
-    // fires, so an item not seated yet is waited for, never skipped.
-    if (h.cls == XrrHolderClass::LiveNpc && xrr_npc_snapshot_pending(c.parent_id))
+    // fires, so an item not seated yet is waited for, never skipped. A creature
+    // that rides rows takes its seed as a check only, so its creations always go.
+    if (h.cls == XrrHolderClass::LiveNpc && xrr_npc_snapshot_pending(c.parent_id)
+        && !xrr_creature_rides_rows(xrr_server_entity(c.parent_id)))
     {
         CObject* obj = Level().Objects.net_Find(c.id);
         CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;

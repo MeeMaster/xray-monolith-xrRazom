@@ -84,6 +84,37 @@ bool PendingMirrorSpawn::read(XrrReader& rd)
     return rd.good();
 }
 
+void PendingMirrorSpawn::write_tail(XrrWriter& w) const
+{
+    w.w_f32(yaw);
+    w.w_u8(weap_slot);
+    w.w_str(weap_sec.c_str());
+    w.w_u8(body_state);
+    w.w_u8(mental_state);
+    w.w_u8(movement_type);
+    w.w_u8(flags);
+    w.w_u8(invulnerable);
+    w.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
+    w.w_str(script_anim.c_str());
+    w.w_u8(script_anim_flags);
+}
+
+bool PendingMirrorSpawn::read_tail(XrrReader& rd)
+{
+    yaw = rd.r_f32();
+    weap_slot = rd.r_u8();
+    XrrStrView weap = rd.r_str();  weap_sec.assign(weap.ptr, weap.len);
+    body_state    = rd.r_u8();
+    mental_state  = rd.r_u8();
+    movement_type = rd.r_u8();
+    flags         = rd.r_u8();
+    invulnerable  = rd.r_u8();
+    npc_flags     = rd.r_u8();
+    XrrStrView anim = rd.r_str();  script_anim.assign(anim.ptr, anim.len);
+    script_anim_flags = rd.r_u8();
+    return rd.good();
+}
+
 bool MirrorRegistry::is_mirror(u16 id) const
 {
     return m_client_ids.count(id) != 0;
@@ -138,6 +169,7 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);
     m_never_onlined.erase(client_id);
+    m_from_rows.erase(client_id);
     m_actor_goodwill.erase(client_id);
     m_script_anims.erase(client_id);
     m_npc_torches.erase(client_id);
@@ -258,6 +290,7 @@ void MirrorRegistry::clear()
     m_client_ids.clear();
     m_corpse_ids.clear();
     m_never_onlined.clear();
+    m_from_rows.clear();
     m_last_flags.clear();
     m_last_body_state.clear();
     m_last_mental_state.clear();

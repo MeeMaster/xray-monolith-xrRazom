@@ -12,6 +12,8 @@
 #include "GameObject.h"
 #include "ai_space.h"
 #include "game_graph.h"
+#include "level_graph.h"
+#include "game_level_cross_table.h"
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
@@ -278,6 +280,49 @@ namespace
         return true;
     }
 
+    // WORLD_FIXTURE DELTA's entry: u16 id, u16 len + Spawn_Write(TRUE), u16 len +
+    // UPDATE_Write, then the se blob field.
+    void write_row_entry(XrrWriter& w, CSE_ALifeDynamicObject* se, bool strip_client_data, bool with_se)
+    {
+        xr_vector<u8> kept_data;
+        if (strip_client_data) kept_data.swap(se->client_data);
+        NET_Packet pkt;
+        se->Spawn_Write(pkt, TRUE);
+        if (strip_client_data) se->client_data.swap(kept_data);
+
+        w.w_u16(u16(se->ID));
+        w.w_u16(u16(pkt.B.count));
+        w.w_raw(pkt.B.data, u16(pkt.B.count));
+        pkt.w_begin(M_UPDATE);
+        se->UPDATE_Write(pkt);
+        w.w_u16(u16(pkt.B.count));
+        w.w_raw(pkt.B.data, u16(pkt.B.count));
+        xrr_write_se_blob_field(w, with_se ? xrr_capture_item_se_blob(u16(se->ID)) : xr_vector<u8>());
+    }
+
+    // write_subtree's child rule; the actor-class skip mirrors add_online_impl.
+    void write_creature_children(XrrWriter& w, const CALifeSimulator* alife, CSE_ALifeDynamicObject* parent,
+                                 bool refresh, RowsBuild& b, u16& n)
+    {
+        for (const ALife::_OBJECT_ID child_id : parent->children)
+        {
+            CSE_ALifeDynamicObject* child = alife->objects().object(child_id, true);
+            if (!child || child_id == 0 || !child->can_save() || smart_cast<CSE_ALifeCreatureActor*>(child))
+                continue;
+            LoadTouched kept;
+            const bool refreshed = refresh && refresh_for_row(child, kept, b);
+            if (refreshed && !child->can_save())
+            {
+                kept.put(child);
+                continue;
+            }
+            write_row_entry(w, child, false, true);
+            if (refreshed) kept.put(child);
+            ++n;
+            write_creature_children(w, alife, child, refresh, b, n);
+        }
+    }
+
     void log_census(pcstr what, const Census& c)
     {
         u32 logged = 0, rest_secs = 0, rest_objs = 0;
@@ -492,6 +537,39 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
 
     log_send_rate(conn, netid, chunks, ms_since(t0));
     return true;
+}
+
+u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool refresh_children)
+{
+    const size_t count_at = w.buf.size();
+    w.w_u16(0);
+    u16 n = 1;
+
+    // A squad member can come online still holding a game vertex of another level:
+    // synchronize_location keeps it while the position stays inside its level node.
+    // The row carries the vertex the cross table gives for that node.
+    const GameGraph::_GRAPH_ID gv = root->m_tGraphID;
+    const u32 lv = root->m_tNodeID;
+    const CGameGraph& gg = ai().game_graph();
+    const CLevelGraph& lg = ai().level_graph();
+    if (!gg.valid_vertex_id(gv) || gg.vertex(gv)->level_id() != lg.level_id())
+    {
+        if (!lg.valid_vertex_id(root->m_tNodeID) && lg.valid_vertex_position(root->o_Position))
+            root->m_tNodeID = lg.vertex_id(root->o_Position);
+        if (lg.valid_vertex_id(root->m_tNodeID))
+            root->m_tGraphID = ai().cross_table().vertex(root->m_tNodeID).game_vertex_id();
+    }
+    write_row_entry(w, root, /*strip_client_data*/ true, /*with_se*/ false);
+    root->m_tGraphID = gv;
+    root->m_tNodeID  = lv;
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        RowsBuild b;
+        write_creature_children(w, alife, root, refresh_children, b, n);
+    }
+    w.buf[count_at]     = u8(n);
+    w.buf[count_at + 1] = u8(n >> 8);
+    return n;
 }
 
 void xrr_world_rows_cut_done()

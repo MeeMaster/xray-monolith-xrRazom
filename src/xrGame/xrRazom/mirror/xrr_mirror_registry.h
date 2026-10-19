@@ -10,8 +10,10 @@ class CInventoryOwner;
 class CObject;
 class CALifeSimulator;
 class CSE_Abstract;
+class CSE_ALifeDynamicObject;
 struct XrrWriter;
 struct XrrReader;
+struct XrrCreatureRow;
 
 struct MirrorWeapon {
     xr_string section;
@@ -75,13 +77,28 @@ struct PendingMirrorSpawn {
     xr_string script_anim;
     u8        script_anim_flags{ 0 };
 
-    // Queue-only, never on the wire: when the drain first found the host id unclaimable.
+    // Queue-only, never on the wire: when the drain first found the host id unclaimable,
+    // and when it first found an old client object still holding the slots.
     u32       claim_retry_since_ms{ 0 };
+    u32       slots_wait_since_ms{ 0 };
 
     // write() derives npc_flags from host_id and ignores the member.
     void write(XrrWriter& w) const;
     bool read(XrrReader& rd);       // false when the reader ran dry mid-record
+
+    // The live state a creature's rows do not carry: yaw onward, minus the spawn fields.
+    void write_tail(XrrWriter& w) const;
+    bool read_tail(XrrReader& rd);
 };
+
+// Leading byte of each ALIFE_ENTITY_ONLINE / ALIFE_ONLINE_BULK entry.
+enum XrrOnlineEntryKind : u8
+{
+    XRR_ONLINE_RECORD = 0,   // PendingMirrorSpawn: avatars, the host actor, crows, psy-dog phantoms
+    XRR_ONLINE_ROWS   = 1,   // u16 n, n rows (the creature, then its inventory parent-first), tail
+};
+
+enum class XrrRowsApply : u8 { Enqueue, Skip, Malformed };
 
 // No deadline: waits on net_Find as long as it takes, bounded by the despawn
 // edges and teardown. A waiting entry deliberately holds the join load screen.
@@ -163,6 +180,8 @@ public:
     bool is_mirror(u16 id) const;
     bool is_corpse(u16 id) const;
     bool is_mirror_or_corpse(u16 id) const { return is_mirror(id) || is_corpse(id); }
+    // Registered from the host's rows, not hand-built from a record.
+    bool from_rows(u16 id) const { return m_from_rows.count(id) != 0; }
     void add(u16 id);
     void remove(u16 id);
     void move_to_dead(u16 id);
@@ -251,9 +270,15 @@ public:
     void enqueue_spawn  (PendingMirrorSpawn  e);
     void enqueue_grenade(PendingPeerGrenade  e) { m_pending_grenades.push_back(std::move(e)); }
 
+    // Dispatch only, at an XRR_ONLINE_ROWS entry past its kind byte: creates the
+    // creature's record from its rows, or refreshes the offline one kept since its
+    // last online, and fills `out` for enqueue_spawn. Never onlines anything.
+    XrrRowsApply apply_creature_rows(XrrReader& rd, PendingMirrorSpawn& out);
+
     // Act on the queued entry only. Player dummies are exempt: their lifecycle is
     // PLAYER_DIED / proxy teardown.
     void queued_spawn_died    (u32 host_id);
+    void queued_spawn_moved   (u32 host_id, const Fvector& pos, u32 lvid, u16 gvid);
     void queued_spawn_released(u32 host_id, bool drop_avatars);
     // A non-avatar spawn entry is still queued for this id.
     bool awaiting_online(u16 id) const;
@@ -294,6 +319,15 @@ private:
     MirrorClaim claim_host_id(const PendingMirrorSpawn& entry);
     CSE_Abstract* create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a);
 
+    // Mirror membership and pins, before register_object: on_register's mod hooks
+    // already see a host-owned id.
+    void adopt_row(CSE_ALifeDynamicObject* se);
+    // Probes the id, evicts a non-own squatter, registers; a root is adopted first.
+    // The reason on failure, which leaves obj unregistered.
+    pcstr register_row(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool root);
+    void refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObject* rec,
+                           const xr_vector<XrrCreatureRow>& rows, bool alive);
+
     void defer_weapon_change(u16 id, u8 slot, pcstr section);
 
     // False while the desired weapon isn't in the inventory yet. Never spawns
@@ -306,7 +340,8 @@ private:
 
     std::unordered_set<u16>              m_client_ids;
     std::unordered_set<u16>              m_corpse_ids;
-    std::unordered_set<u16>              m_never_onlined;   // registered by register_mirror, not yet onlined
+    std::unordered_set<u16>              m_never_onlined;   // registered, not yet onlined
+    std::unordered_set<u16>              m_from_rows;
 
     std::unordered_map<u16, u8>          m_last_flags;
     std::unordered_map<u16, u8>          m_last_body_state;

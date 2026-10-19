@@ -332,6 +332,8 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 
 // The a-life offline switch for creatures; items use xrr_on_world_item_offline.
 void xrr_on_alife_npc_offline(u16 id);
+// The a-life online switch, after the creature's children came online with it.
+void xrr_on_alife_npc_online(u16 id);
 
 // AI helicopter sync
 class CHelicopter;
