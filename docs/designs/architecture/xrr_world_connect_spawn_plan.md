@@ -4,7 +4,9 @@
 (protocol 131). Stage 2 built (protocol 132), tested in-game on the join, DETACH and transition
 paths, and committed. Stage 3 built (protocol 133), reviewed and tested in-game; one accepted gap
 moves to stage 4. Stage 4 built (protocol 134), reviewed and tested in-game (session D). Its join halves
-are retired on in-game evidence (protocol 135, tested; the far-item uses fix is not yet exercised). Stages 5–7 not built. An adversarial review checked the plan against the code,
+are retired on in-game evidence (protocol 135, tested; the far-item uses fix is not yet exercised).
+Stage 5 was replanned as model B (creatures the vanilla-MP way), built and reviewed (protocol 136),
+then tested in-game (sessions A–C) and committed. Stages 6–7 not planned in full. An adversarial review checked the plan against the code,
 and its findings are folded in. This is the implementation plan for the direction in
 [xrr_world_connect_spawn.md](xrr_world_connect_spawn.md). It builds on
 [xrr_static_id_table.md](../ids/xrr_static_id_table.md) (implemented, protocol 130) and
@@ -1438,6 +1440,733 @@ The host ran three joins with a cut and four transitions.
     in the peer's autosave.
   - Peer standing near an NPC offline on the host: no brain update and no release.
   - A runtime NPC spawned after the join still mirrors through the create path.
+
+#### Stage 5, model B: creatures the vanilla-MP way (2026-10-19)
+
+**Status:** proposed, not approved. This block supersedes the stage-5 text above and the model-A
+block below. The user chose model B after the model-A check. Four read-only investigations grounded
+it against 49c6562cd (`side-session-notes/…/stage5-check/modelB/`: `F_offline_changes.md`,
+`G_destroy_window.md`, `H_host_wire.md`, `I_peer_create_refresh.md`). An adversarial review
+(`J_adversarial_review.md`) followed, and its findings are folded in.
+
+**Why model A was set aside.**
+- It shipped every creature of the level offline in the cut, so the peer would hold hundreds of
+  frozen records it might never show.
+- That took a third cut section, cut-site changes, a world-step apply, three world-gate moves and an
+  exception to stage 3's family rule.
+- A vanilla MP client holds no a-life: an object exists there only while the server has it online.
+  Model B copies that.
+
+**The model.** Host authority stays: the peer follows the host's edges, as a vanilla client follows
+the server.
+
+| Host event | Peer |
+|---|---|
+| Online (`CALifeSwitchManager::add_online`, `alife_switch_manager.cpp:48-73`) | No record: create one from the host's rows (the creature, then its inventory, parent first). Record kept from an earlier online: refresh it in place from the rows. Then the engine's own `switch_online`, through today's drain |
+| Offline (`remove_online`, `:75-107`) | The engine's own `switch_offline`, as `xrr_offline_mirror` does today. The record and every id are kept; the record is pinned and frozen |
+| Release | The only delete, unchanged |
+| `CLIENT_READY` | The bulk carries rows for every creature the host's a-life has online |
+
+The world cut is unchanged and carries no creature.
+
+**Findings that shape it.**
+1. **Ids are freed only by a release.** `remove_online` re-reserves the root's id and every child's
+   (`alife_switch_manager.cpp:96-99`, `alife_trader_abstract.cpp:268-269`). An offline/online flicker
+   therefore never re-creates anything at an id still in use.
+2. **The destroy window** (G).
+   - **What happens:** after an offline in frame N, the old client objects stay in `map_NETID`
+     through N+1 and leave at the top of N+2 (`src/xrEngine/xr_object_list.cpp:268-345`). A spawn at
+     the same id inside that window is refused by `CGameObject::net_Spawn` (`GameObject.cpp:314-322`).
+     The creature is then online on the server with no client object, and the crash candidates
+     follow from that.
+   - **Today's guard:** `xrr_release_in_flight` has the right two-frame width, but it covers only
+     root ids that xrRazom itself released: no offlines, no children, no engine releases.
+   - **The exact check:** `Level().Objects.net_Find(x) == nullptr` for the root and every child id.
+     `net_Unregister` runs only from `Destroy`, so live, doomed and queued are one condition. It is
+     vanilla's debug-only check in `try_switch_online` (`alife_switch_manager.cpp:186-197`), turned
+     into a wait.
+3. **What changes on the host while a creature is offline** (F).
+   - The offline brain's object handler is stubs, and the offline combat and interaction managers
+     are dead code.
+   - Common:
+     - offline combat (`sim_offline_combat`, `full` by default, GAMMA included) changes rank and the
+       Lua kill stats, and releases its victims;
+     - squads move their members;
+     - smarts reassign `m_smart_terrain_id`.
+   - Rare:
+     - `se_obj:kill()` makes an offline corpse with no release: surge `make_dead`, `kill_squad`;
+     - an item added into a creature already seen online: `give_item` by story id, task setup.
+       Restock and NPC trade run only online.
+   - No offline writer exists for visual, money, community or name.
+   - So the refresh reads the whole row onto the record and reconciles the inventory by id.
+4. **The seam is the a-life `add_online`, not the client `net_Spawn`** (H).
+   - The subtree is complete right after `object->add_online` (`:71`): children come online after
+     the parent in the same call, and squad members take the same path.
+   - With mtALife the hook runs on the a-life thread. So do the existing offline hook (`:94`), which
+     already sends from it, and the `Spawn_Write` inside `Process_spawn` (Lua `STATE_Write` included).
+     That thread never overlaps `FrameMove`, where dispatch and every xrRazom tick run
+     (`src/xrEngine/device.cpp:418, 508, 559`).
+   - `add_online` also runs on the main thread, for squad `register_member`. The call order still
+     holds on the wire.
+   - Nothing in xrRazom's send path queues or budgets, so sending from the a-life thread is safe. The
+     one limit is GNS's 16 MiB send buffer: a send that overflows it is dropped and logged.
+5. **An online creature's host CSE is live in single player.** It comes through `ClientSend` →
+   `Process_update`. Children need no refresh at the edge: no client object exists yet, and the last
+   offline cleared their `client_data`. In the bulk they are live, so they get the stage-4 item
+   refresh.
+6. **The yaw trap.** Export writes `o_torso.yaw = body yaw`, but spawn reads `-o_torso.yaw`
+   (`CustomMonster.cpp:427-428, 822`). A row taken from a live object would spawn mirrored, so the
+   tail carries an explicit yaw.
+7. **Peer registration needs no lock.** Dispatch runs inside `FrameMove`, and the a-life thread
+   starts after it (I §1.1). `register_mirror` and `apply_delta` already rely on this.
+8. **Refresh in place is safe** (I §2.2).
+   - The mechanism: `Spawn_Read` + `UPDATE_Read` on the registered CSE. `children` is not
+     serialized.
+   - Fixups:
+     - `m_tGraphID` restored, then moved with `teleport_object`;
+     - the story id restored;
+     - the pins re-applied.
+   - Release-and-register is rejected: it clears relations and map spots, fires the Lua unregister
+     hooks and frees ids.
+9. **Today's offline reconcile matches by id and section correctly, but drops item state.**
+   - It loses remaining uses, fire mode and GL mode by converting to snapshots
+     (`xr/sync/xrr_container_sync.cpp:417-526`).
+   - It refuses corpses, and it requires a trader. Monsters do carry inventory too
+     (`alife_monster_base.cpp:33-37`).
+   - For rows: read kept children in place, register new children from their row CSEs, and release
+     the surplus through `xrr_release_entity`, whose in-flight mark `GameObject.cpp:1127` relies on.
+     It stays for snapshots: `xr/sync/xrr_trade_sync.cpp:203` calls it for every non-stock Npc
+     snapshot.
+10. **Two online paths bypass the drain today, so they skip any check and the 4-per-tick cap.**
+    - **Corpses:** the drain's corpse arm only sets `can_switch_online(true)`
+      (`xr/mirror/xrr_mirror_spawn.cpp:271-279`). The peer's own a-life then onlines the corpse on
+      its thread in the same frame. `try_switch_online` lets mirrors and corpses through, and a dead
+      creature's `can_switch_offline` is false (`alife_dynamic_object.cpp:134-185`).
+      - Hazard: an alive mirror goes offline, a dead row arrives the next tick, and the corpse
+        onlines over the old object still waiting to be destroyed.
+      - With rows, corpses bring full inventories. A join next to many bodies would online them all
+        in one pass, the heap case the cap exists for.
+    - **NPC mirrors:** they are never pinned `can_switch_offline(false)`. Only avatars are
+      (`:319-321`). So the peer's a-life can offline one by distance and later re-online it with no
+      row and no check.
+    - The fix: corpses go through `reonline_mirror` (check, then budget), and every mirror is pinned
+      `can_switch_offline(false)` right after the drain onlines it, as avatars are.
+11. **The exact check can wait forever.** A GE_DESTROY to an object that still has a parent is
+    ignored (`GameObject.cpp:240-251`), so its id stays taken. At a join, `has_pending_spawns` would
+    then hold the load screen. The wait keeps the existing 5 s `MIRROR_CLAIM_RETRY_MS` escape,
+    logged loudly.
+12. **The edge record's yaw is not seeded yet.** It is filled before `CustomMonster.cpp:822` sets
+    `m_body.current.yaw`, and `create_mirror_cse` applies it unseeded today (`:425-430`). The tail
+    takes it from the server entity, `-se->o_torso.yaw`.
+13. **Creation facts give up after 120 frames** while the host's own client spawn is slow
+    (`xr/sync/xrr_item_facts_host.cpp:617-642`). Once the online-edge seed is retired, a GAMMA
+    loadout item added to a fresh squad member would be lost that way. Drop a creation only while
+    its parent is offline in a-life.
+
+Carried over from the model-A check, still true:
+- **Brain freeze.** It stops drift, not a crash; it keys on `xrr_is_peer_session()`. That predicate
+  turns false on a disconnect, so the `m_smart_terrain_id = 0xffff` write and the peer
+  `register_npc` stub back it up.
+- **`redundant()` freeze.**
+- **Keep `ini_string`.**
+- **The binder vertex snap needs a patch.** It also hits today's re-onlines.
+- **Psy-dog phantoms stay on the record path.**
+- **Story-id clash:** clear the id, don't drop the row.
+- **Non-own squatters are released.**
+- **A row from another level is dropped.**
+- **Identity:** a corpse record plus an alive row counts as Stale.
+
+**Wire.** No new slot.
+- `ALIFE_ENTITY_ONLINE` and `ALIFE_ONLINE_BULK` entries gain a leading kind byte:
+  - 0: today's record (avatars, the host actor, psy-dog phantoms, crows);
+  - 1: rows plus tail.
+- A row entry is `WORLD_FIXTURE` DELTA's entry shape, through one shared writer. That message itself
+  is world-gated and does not fit.
+- The bulk flushes on a byte budget (128 KB), not on 30 entries. There is no compression; a GAMMA
+  stalker is 5–30 KB.
+- Protocol 136.
+- Every creature message stays Ready-gated, since the peer holds no creature data before Ready. None
+  goes World or into `is_world_family`.
+
+```
+OnlineEntry:   u8 kind
+  kind 0:      PendingMirrorSpawn, field order unchanged
+  kind 1:      u16 n_rows, n_rows × RowEntry (root first, then its subtree parent-first), Tail
+RowEntry:      u16 id, u16 len + Spawn_Write(TRUE), u16 len + M_UPDATE UPDATE_Write, se field
+               (root: client_data stripped, se field empty; children: item se blob)
+Tail:          f32 yaw, u8 weap_slot, str weap_sec, u8 body_state, u8 mental_state,
+               u8 movement_type, u8 flags, u8 invulnerable, u8 npc_flags, str script_anim,
+               u8 script_anim_flags
+```
+
+**Host.**
+- **New bridge `xrr_on_alife_npc_online(se)`,** after `object->add_online` at
+  `alife_switch_manager.cpp:71`.
+  - Gate: host, session, and at least one Ready peer.
+  - Roots: parentless creatures, not `CSE_ALifeCreatureActor`, not a phantom
+    (`m_spec_object_id != 0xffff`), not a crow.
+  - It writes the subtree by `write_subtree`'s rule (skip `!can_save()` children and an actor-class
+    child; strip the root's `client_data`; no refresh), plus the tail defaults: yaw `-o_torso.yaw`
+    and `npc_flags`.
+  - It sends through `send_rpc_all`.
+- **The client `net_Spawn` seam** keeps `add_alive_npc` and goodwill. Its creature record goes;
+  phantoms and crows keep theirs.
+- **The `ENTITY_OFFLINE` hook** tests the CSE class instead of `net_Find` + `CCustomMonster`, which
+  closes the antifreeze hole.
+- **The `CLIENT_READY` bulk** takes its creatures from the a-life's online objects, not
+  `Level().Objects`. Children get the stage-4 refresh, through a helper exported from the rows
+  module. The tail comes from the live object when there is one.
+- **The online-edge Npc seed** (`xrr_schedule_npc_snapshot`, `xr/sync/xrr_alife_send.cpp:370`) goes
+  observe-only (decision 2).
+- **`send_join_inventories`** and `has_any_inventory_item` are deleted.
+
+**Peer.**
+1. **At dispatch, in stream order** (later item facts must land after the row):
+   1. Parse with `get_object`.
+   2. Drop a row from another level.
+   3. Probe everything before registering anything:
+      - the root through `claim_host_id`; Present → refresh;
+      - every child id;
+      - every story id.
+   4. Create, or refresh:
+      - **Create:** adopt the root (`flCanSave=FALSE`, `can_switch_online(false)`,
+        `m_smart_terrain_id=0xffff`; the mirror set, or the corpse set for a dead row) **before**
+        `PerformIDgen` + `register_object(…, true)`, root first. Then the se blobs.
+      - **Refresh:**
+        - check identity: same section and same story id, and a corpse record never takes an alive
+          row. Anything else is Stale;
+        - read in place, then fix up and re-pin;
+        - reconcile the children (in place / register / release);
+        - `move_to_dead` if the row is dead.
+   5. Queue the tail with the section, position and vertices of the parsed row, since
+      `reonline_mirror` and `holds_entity` read them. On a Retry, the queued entry keeps the row
+      bytes.
+2. **Drain.**
+   - Before every online, the exact check `xrr_client_slots_clear(id)` must pass. It requires no
+     client object for the root or any child, and no postponed antifreeze spawn for the root. It
+     replaces `xrr_release_in_flight` at `xr/mirror/xrr_mirror_spawn.cpp:252, 273`.
+   - The wait keeps the 5 s escape, logged loudly.
+   - Corpses come online through `reonline_mirror` too, which gives them the check and the 4-per-tick
+     budget.
+   - After `switch_online`, every mirror is pinned `can_switch_offline(false)`: only the host's edge
+     takes it offline.
+   - `reonline_mirror` applies the tail yaw.
+3. **Lua, in `xrr_patch_client`:**
+   - `se_smart_terrain:register_npc` becomes a no-op on the peer;
+   - `xr_motivator`'s and `bind_monster`'s `net_spawn` clear a mirror's
+     `db.offline_objects[id].level_vertex_id`, `.active_section` and `db.spawned_vertex_by_id[id]`
+     first.
+4. **Engine gates:** `CALifeMonsterBrain::update` and `CSE_ALifeMonsterAbstract::redundant()` return
+   on `xrr_is_peer_session()`.
+
+**Retires:**
+- `send_join_inventories` with its helper;
+- `hold_first_onlines` and `m_never_onlined`;
+- for creatures: the record's spawn half and `create_mirror_cse`. Both stay for avatars, phantoms and
+  crows.
+- after the observe session: the online-edge seed, its settle broadcast and `xrr_npc_snapshot_pending`.
+
+`xrr_reconcile_offline_npc` stays: non-stock Npc snapshots still use it.
+
+**Stays:**
+- trader stock on request, corrective trade, corpse and box snapshots, the static-trader seed and
+  goodwill;
+- avatar records;
+- `XrrNpcInventoryQueue` (stock, weapon arm);
+- the live-state layer (AI bulk, weapon, torch, lean, corpse pose);
+- MirrorRegistry, until its own step.
+
+**Work order.** Three commits, each testable alone:
+1. **`fix(mirror)`: today's mirrors**, unchanged in shape:
+   - the exact destroy check in the drain, with its escape;
+   - corpses through `reonline_mirror`;
+   - the `can_switch_offline(false)` pin after an online;
+   - the binder vertex-snap patch;
+   - the yaw in `reonline_mirror`, taken from the server entity.
+2. **`fix(items)`: creation facts drop only while the parent is offline in a-life.** It must land
+   before the online-edge seed is retired.
+3. **`feat(join)`: stage 5**, protocol 136:
+   - engine gates;
+   - host hook, rows and bulk;
+   - peer create, refresh and reconcile;
+   - `register_npc` stub;
+   - deletions;
+   - logs:
+     - host: per edge, rows and bytes; per bulk, creatures, rows and bytes;
+     - peer: per entry, created / refreshed / dropped by reason, children kept / registered /
+       released, story ids cleared, squatters released, check waits.
+
+**Later steps it enables** (not stage 5):
+- **MirrorRegistry removal.** Membership becomes derived: a peer session, a creature, not the actor,
+  an avatar or a task shadow. The per-id caches move into the live-state layer.
+- **The remaining `xrr_release_in_flight` users** move to the exact check, plus an engine-level
+  `try_switch_online` gate for the peer's own onlines (items).
+- **The mirror weapon becomes a vanilla slot switch**: rows carry the real items, which retires
+  `weap_sec`.
+- **Stage 6 shrinks** to map spots and `SQUAD_REGISTRY`. Stage 7 keeps items, world objects and
+  helis.
+- **The `CLIENT_READY` → Lua → `EmitJoinSyncTo` round trip.**
+
+**Decisions** (recommendations; open until the user answers):
+1. **The online hook writes and sends from the a-life thread**, as the offline hook does, so both
+   edges keep a-life order on the wire. Queueing to the main thread instead would have to queue the
+   offline edge too, or the order flips.
+2. **The online-edge Npc seed goes observe-only for one test session** (log corrections, apply
+   nothing), and is deleted on that evidence. That is how stage 4's join halves retired.
+3. **Crows stay on the record kind.**
+4. **No dedupe for an item creation fact that the row already carried.** The peer links the
+   duplicate idempotently (`xr/sync/xrr_item_facts_peer.cpp:370-380`).
+5. **The exact check covers the creature online sites only in stage 5.** Its wider use is a follow-up.
+6. **Keep the host's `ini_string`** (carried from model A). Story NPCs keep their `[story_object]`
+   id on the peer. The cost: an all.spawn story NPC's mirror runs its real `[logic]`, and its
+   `[death]` effects run on the peer as well as on the host. Item spawns are already NOP'd there;
+   info portions are idempotent. A test row checks it.
+
+**Verify before coding: results.**
+- **`spawn_ini()` is never held across frames.** Vanilla uses are locals; GAMMA peer uses are the
+  client object's own ini. Mods outside the flattened set are not checked.
+- **`xrr_reconcile_offline_npc` stays** (finding 9).
+- **The send path from the a-life thread is safe** (finding 4).
+
+**Known residuals:**
+- **The `CLIENT_READY` → Lua `OnClientReady` → `EmitJoinSyncTo` round trip is now the only source
+  of creatures at a join.** A Lua error there is fatal in Release, so it is not silent. Moving the
+  emit into C++ remains a follow-up.
+- **One reliable lane carries everything.** On a slow link a large bulk delays later messages
+  behind it. Not measured.
+
+**Tests.**
+
+| Run | Expect |
+|---|---|
+| Join on a level with stalkers, monsters and corpses | Bulk logs creatures / rows / bytes; peer logs created N, 0 dropped; inventories present at online, corpses dead with no death callback |
+| Host offline then online within 1–2 frames (flicker at the bubble edge) | The peer logs a wait on the exact check; no double object, no CTD |
+| An NPC goes offline, then comes back dead (killed offline) right away | The corpse waits on the check, then comes online through the drain |
+| A join next to many corpses | Corpses come online 4 per tick, with their inventories |
+| The peer walks away from a mirror the host keeps online | The mirror stays online on the peer (offline pin) |
+| A story NPC with a `[death]` scheme, killed by the host | Only the host's effects land; nothing harmful duplicates on the peer |
+| A fresh GAMMA squad member whose loadout grows after it comes online | The added items reach the peer (creation facts wait for the client spawn) |
+| An NPC re-onlined many times | Keeps map spots, relations and `m_data`; reconcile `kept=N registered=0 released=0` |
+| An NPC that moved while offline | Comes online at the host's position, not the peer's bookmark |
+| An NPC whose rank changed in offline combat | Shows the new rank after re-online |
+| An NPC killed while offline on the host (surge) | Comes online as a corpse, with no peer death callback |
+| `give_item` into an NPC the peer has seen | The item is in its inventory after re-online |
+| A half-used item in an NPC's inventory | Same uses on the peer |
+| Companions after a cross-level transition | Arrive as rows with their inventories |
+| A runtime NPC spawn | Arrives through the online edge as rows |
+| Observe session: online-edge seed | Every `seed check` reads `missing=0 extra=0` |
+| Avatars, crows, psy-dog phantoms | As today |
+| Solo, host with no peers | Byte-identical; the hook returns before writing anything |
+
+#### Stage 5, as built (model B, tested in-game)
+
+Protocol 136. Committed on `feat/world-connect-spawn` as `fix(items)` (the creation wait) and
+`feat(join)` (stage 5, with the mirror fixes: the two share files hunk by hunk).
+The diff was checked with `check-cpp` and the Lua parse, then reviewed twice: netproto (`git diff`
+symmetry, kind byte on every sender) and an adversarial opus pass
+(`side-session-notes/…/stage5-check/modelB/K_diff_review.md`). Built and deployed with
+`build_gamma.ps1 -SkipFlatten`.
+
+**Deviations from the block above, all from the reviews:**
+- **The slot check also waits on a spawn antifreeze still holds** (`Level().PostponedSpawn(id)`).
+  Otherwise the stale postponed packet spawns after ours.
+- **Past the 5 s deadline the online goes ahead, logged, instead of dropping the entry.** Dropping
+  would lose an avatar for the session, and the old two-frame check could never drop.
+- **The online-edge seed is observe-only only for mirrors the rows built.** A mirror the peer had to
+  hand-build (its row failed to register) still takes the seed, or it would stay empty. The check
+  logs `[rows] seed check npc=… matched=N missing=M extra=K` with the first ids.
+- **Identity is the section plus the story id**, never the name: mods rename NPCs. A record
+  registered without a clashing story id still matches its rows.
+- **`NPC_DIED` for a queued, offline mirror also moves the queued entry**, so the online that
+  follows does not teleport the corpse back to where it was alive.
+- **Size guard:** an entry over 480 KB is logged and not sent, on the edge and in the bulk. The bulk
+  flushes before an entry would push a message past that.
+- **`CSE_ALifeCreaturePhantom` stays off the rows**, as it had no mirror before.
+
+**Not done, accepted:**
+- **A row whose id is still releasing is not kept for a retry.** The NPC mirrors through the
+  create path, and the seed fills its inventory.
+- **The edge row is written inside the a-life `add_online`.** A script that changes a fresh squad
+  member's name or rank in the same call is missed. The old record went out frames later. Watch for
+  it in the seed check.
+- **Children of items are released and re-registered on every refresh.** That is rare and harmless.
+
+**Log lines that prove it.**
+- Host:
+  - `[xrRazom][rows] creature online: id=… sec=…, N B`, one per a-life online;
+  - `EmitJoinSync: N entities → peer … (M creatures as rows, B B)` at `CLIENT_READY`.
+- Peer:
+  - `[xrRazom][rows] creature created: id=… alive|dead, N children (K dropped)`, on first sight;
+  - `[xrRazom][rows] creature refreshed: id=… children kept=… registered=… released=… dropped=…`,
+    on a re-online;
+  - `[xrRazom][rows] seed check npc=…: matched=… missing=0 extra=0`;
+  - `[xrRazom][Client] mirror online waiting: …`, the destroy window caught. A later
+    `stopped waiting` means the deadline hit.
+- No `MirrorSpawn failed`, no `not registered`, no `unreadable`.
+
+**How to test edges you cannot see.** The A-Life bubble is the union of both players' bubbles, and
+`al_switch_distance` is compiled out of release builds. So an NPC goes offline only when **both**
+players are far from it. Walk together well away from a populated spot, for example several hundred
+metres from the Cordon rookie village, then come back. Faster: both players use `xrr_goto <id>` (it
+stands the actor 2 m from an object) to jump to a far object, wait a few seconds, and jump back to an
+NPC. The proof is the peer's `creature refreshed` lines, not what you see. A flicker at the bubble edge cannot be provoked on purpose; any
+`mirror online waiting` line in a long session is that window handled.
+
+**In-game, session A (2026-10-19, GAMMA Jupiter, logs `D:\Playground\xrr-logs\2026-10-19-stage5-A`).**
+The run covered a join, teleports back and forth to force edges, a cross-level transition and a save
+load (DETACH).
+- **Every row the host sent arrived.**
+  - The host sent 308 creatures in three `CLIENT_READY` bulks (125, 49 and 134; up to 549 KB in
+    chunks of at most 192 KB) plus 175 online edges.
+  - The peer logged 406 `creature created` and 77 `creature refreshed`: 483, the same total.
+  - None was dropped, unreadable, waiting or over the cap.
+  - Every refresh read `registered=0 released=0`, including the trader Ashot's 841 items.
+- **The seed check found a defect.**
+  - Most mismatches were the NPC's bolt, which a row never carries (fixed in the check).
+  - Ammo arrived a millisecond after its check, which is ordering, not a loss.
+  - Two stalker traders' restock (105 and 846 new items) and some night torches never arrived.
+  - The cause: the host suppresses a creation fact while a seed is pending for its NPC
+    (`apply_pending_creation`, census `carried_by_snapshot=1049`). With the seed observe-only, those
+    items reached no peer.
+  - **Fixed:** a creature that rides rows always gets its creation facts. Not yet built.
+- **Seen, not a regression:**
+  - `PLAYER_STATE: no avatar` while the join bulk applies: 299 lines, against about 105 per run in
+    stage 4. The bulk is heavier now.
+  - The usual host lease-reserve conflicts at alife load.
+
+**In-game, session B (2026-10-19, GAMMA Jupiter, logs `D:\Playground\xrr-logs\2026-10-19-stage5-B`).**
+Built with session A's fixes. The run covered a join, teleports, and a sleep that moved game time
+4,020 s.
+- **The seed check passed: 317 of 317 read `missing=0 extra=0`.** The traders' restock and the
+  torches now arrive as creation facts.
+- **Rows:**
+  - The host sent 128 creatures in the bulk and 417 online edges: 545 rows.
+  - The peer created 198 and refreshed 340, every refresh `registered=0 released=0`.
+  - Nothing waited on the destroy check. No row was unreadable, failed to register or went over
+    the cap.
+- **7 rows were dropped "on another level". A defect, now fixed.**
+  - Sim squad members (`sim_default_csky_2`, `_renegade_4`, `_military_1`) came online on the host
+    while their game vertex was still on another level.
+  - The squad moves its members' vertex while they are offline, and `synchronize_location` keeps a
+    stale vertex as long as the position stays inside its level node.
+  - One NPC missed three of its five onlines on the peer this way.
+  - **Fix:** the row writer gives a root with a foreign vertex the one the cross table derives from
+    its level node, swapping it on the host entity only around the write. Not yet built.
+- **Seen, not stage 5:** 57 × `pending item props EXPIRED`, all after the sleep and the teleports,
+  almost all on ground artefacts and items. The host brought them online far from the peer, so the
+  peer's copies never came online. This is the open X10 issue, newly exercised by a sleep.
+- **`PLAYER_STATE: no avatar`**, 280 lines during the join, as in session A.
+
+**In-game, session C (2026-10-19, GAMMA Jupiter, logs `D:\Playground\xrr-logs\2026-10-19-stage5-C`).**
+Built with session B's vertex fix. The run covered a join, teleports and two sleeps (+4,379 s and
++4,020 s).
+- **Rows:** the host sent 129 creatures in the bulk and 245 online edges: 374 rows. The peer created
+  173 and refreshed 201, every refresh `registered=0 released=0`.
+- **Nothing dropped "on another level"** through both sleeps.
+- **Seed check:** 190 of 190 clean. Across sessions B and C, 507 checks in all found nothing the rows
+  or the creation facts did not carry. That is the evidence decision 2 asked for, so the seed can
+  go.
+- **Clean:** nothing waited on the destroy check, nothing went unregistered, no FATAL.
+- **Known noise:** `PLAYER_STATE: no avatar` (245, during the join), and 16 × X10 `pending item
+  props EXPIRED`.
+
+#### Stage 5, model A: checked against the code and set aside (2026-10-19)
+
+Superseded by model B above. It is kept for the findings model B carries over.
+
+Four read-only investigations checked this stage against the tree at 49c6562cd (notes:
+`side-session-notes/…/stage5-check/A_host_cut_wire.md`, `B_peer_adoption.md`, `C_gates_lua.md`,
+`D_retirements.md`). An adversarial review (`E_adversarial_review.md`) then checked this block
+against the code, and its findings are folded in.
+
+**Corrections to the text above.**
+- **The apply path it names is gone.** Stage 3 deleted the seed's join walk. What remains,
+  `apply_delta` (`xr/sync/xrr_world_seed.cpp:236-321`), handles one row and calls `add_online` on
+  what it registers. That is the shape to copy (probe, `PerformIDgen`, `register_object(…, true)`),
+  minus the `add_online`.
+- **The world step** is `CLevel::xrr_net_start_world` (`Level_start.cpp:153-168`):
+  `xrr_inject_peer_gear` (clock, ids, gear; `xr/net/xrr_net_level_change.cpp:412-444`), then
+  `SLS_Default`, the first switch pass. Creature rows register in their own bridge call between the
+  two (`Level_start.cpp:160-162`). They cannot ride the end of `xrr_inject_peer_gear`, which returns
+  early without pending restore data (`:441-443`), and a skipped apply would leave every NPC on the
+  level an empty mirror. The call runs as a loading event before the frame, so the mtALife thread is
+  not running (`xrEngine/device.cpp:374-383, 508`). On every boot type that is:
+  - before the first switch pass;
+  - before `CLIENT_READY`;
+  - before any `ALIFE_ONLINE_BULK` or `ALIFE_ENTITY_ONLINE` can dispatch (both jf=0, held until the
+    world is live).
+- **The cross-level cut site misses every companion.**
+  - `on_host_level_change` sends at `xr/net/xrr_net_level_change.cpp:592`, from
+    `alife_update_manager.cpp:195`.
+  - Companion squads are teleported later, in `ClientSave` at `:226`: `actor_on_save` →
+    `on_level_changing` → `axr_companions.TeleportSquad`.
+  - The plan's reason against a later cut is false. Every `LOAD_LEVEL` arms the bundle wait
+    (`xr/net/xrr_rpc_join.cpp:570`), and the await step waits for `WORLD_CREATE`. It passes at once
+    today only because `WORLD_CREATE` rides right behind `LOAD_LEVEL`.
+  - The cut can move after the host's autosave (the DETACH shape), but stage 5 does not need it:
+    the world-routed inventory seed (below) gives companions today's create-path mirrors with
+    their inventories. See decision 1.
+- **Two more cut sites:**
+  - the returning peer (`xrr_net_server.script:41` → `xr/net/xrr_net_script.cpp:654`), which
+    already cuts;
+  - the `CLIENT_READY` redirect (`xr/net/xrr_rpc_join.cpp:1003`), which needs a creatures-only cut.
+- **The stage-4 refresh must skip creature roots.** `CEntityAlive::net_SaveRelevant` is always TRUE
+  (`entity_alive.cpp:620-623`). Without the skip, the cut would run Lua `motivator_binder:save` for
+  every online NPC, which is what stage 4 rejected `ClientSave` for, and buys nothing under marshal.
+  - The items inside an online NPC keep the refresh.
+  - A row corpse therefore carries no ragdoll pose; `CORPSE_POSE` stays the pose channel.
+- **`m_group_id` is not serialized** (constructor `xrServerEntities/xrServer_Objects_ALife_Monsters.cpp:1220`,
+  never in STATE or UPDATE), and every dereference checks for `0xffff`. Members arrive squadless
+  with nothing to blank.
+- **`ini_string` is the wrong target.**
+  - Squad NPCs carry `[logic] active = nil`, so `register_npc` fires from `on_register` only for
+    all.spawn creatures with custom logic.
+  - Blanking it would drop `[story_object]`, the host story id that task targets resolve through.
+  - The real driver is `m_smart_terrain_id`, which is in the row. Peer `register_npc` re-sets it
+    (`smart_terrain.script:373`) and does not check `disabled`. On release, `unregister_npc` runs
+    `xr_logic.initialize_obj` on the mirror.
+  - Keep `ini_string`, clear `m_smart_terrain_id` at adopt, and stub `se_smart_terrain:register_npc`
+    on the peer.
+- **The brain freeze guards against drift, not a crash.**
+  - Squadless rows stay scheduled (vanilla takes members off the schedule only in
+    `register_member`), so `CALifeMonsterBrain::update` → `process_task` runs for every row with a
+    smart id (`xrServerEntities/alife_monster_brain.cpp:110-116, 156-178`).
+  - The engine's `task()` returns null, but the repo-root companion gamedata overrides it
+    (`gamedata/scripts/aaaa_script_fixes_mp.script:742-744`), and every smart is a row. So the row
+    paths offline toward its smart: drift on the peer, with no null dereference.
+  - The gate runs on the mtALife worker thread, and `xrr_is_peer_session()` turns false when the
+    peer disconnects while the world still ticks. In that window only `m_smart_terrain_id == 0xffff`
+    keeps the brain idle, so the adopt-time clear and the peer `register_npc` stub are not optional.
+- **The release freeze is not crash-critical**, contrary to the plan text.
+  - `stay_after_death_time_interval` is 65,535 hours (`creatures/monsters.ltx:30`; no GAMMA
+    override), so `redundant()` stays false for game-years.
+  - It stays in the stage as a cheap, non-negotiable guard: a peer-side `release` bypasses host
+    authority, and a mod or MCM could shorten the interval.
+- **Task shadows are not a story-id CTD.**
+  - Shadows are section-spawned, so they never hold an engine `m_story_id`.
+  - Their Lua `story_objects` claim is already dropped (`xrr_net_client.script:457-459`).
+  - Same-level shadows retire by themselves once a target resolves to the adopted row
+    (`release_superseded_shadow`, the post-join sweep).
+  - The only engine collision is row against row, from a host running `duplicate_story_id_crash 0`.
+    Reuse the build's probe (`xr/sync/xrr_world_rows.cpp:848-854`).
+- **Specific characters are benign.** A row's profile comes from STATE, and `specific_character()`
+  returns before the registry (`xrServer_Objects_ALife_Monsters.cpp:333-336`). Nothing is re-rolled
+  and nothing asserts.
+- **`move_to_dead` needs a mirror already** (`xr/mirror/xrr_mirror_registry.cpp:200-203`). A dead row
+  goes straight into the corpse set.
+- **Adoption must precede `register_object`.** On a live a-life, `on_register` runs inside the call:
+  C++, Lua, and both register callbacks. Until the id is in the mirror set, `host_owns` is false for
+  it, so a mod sweep could release it. Membership is a plain set insert and needs no registered CSE.
+- **Traders are only stalker-class.** `CSE_ALifeTrader` (Sidorovich, the Forester) is not a creature
+  and has ridden the stage-2 rows since stage 2.
+- **Crows and psy-dog phantoms are creatures too.** Crows fit adoption. Phantoms pass `can_save()`
+  (`m_flags.one()`, nothing clears it) and carry the host dog's id in `m_spec_object_id`
+  (`xrServer_Objects_ALife_Monsters.cpp:1997-2004`). A phantom row would bind to the dog mirror
+  (`ai/monsters/pseudodog/psy_dog.cpp:217-225, 360-380`), which today's mirrors never do. The
+  creature pass excludes them (`m_spec_object_id != 0xffff`); they live seconds and keep the create
+  path.
+- **The binders override the online teleport.** STATE carries the host's vertex bookmark into
+  `db.offline_objects[id]` (`V:se_stalker.script:41-69`, `V:se_monster.script:35-52`). At mirror
+  net_spawn, `xr_motivator.script:163-173` and GAMMA's `bind_monster.script:336-346` move the NPC to
+  that vertex after `reonline_mirror`'s teleport, and `active_section` reaches
+  `xr_logic.determine_section_to_activate`. On GAMMA the peer's load lasts long enough for that to be
+  metres off. Today's re-onlines already have this (`net_destroy` writes the bookmark); rows extend
+  it to first onlines.
+- **Keeping `ini_string` changes logic for all.spawn story NPCs.** Today's mirrors carry the section
+  default; rows carry the host's custom data. `xr_logic.initialize_obj` then sets up the NPC's real
+  `[logic]`, and a mirror's death runs its binder death callback, so story `[death]` effects run on
+  the peer too. Item spawns are already NOP'd there (`xrr_patch_client.script:304-305`).
+- **Retirement is about 50 lines, not ~1,300.**
+  - Two things go:
+    - `send_join_inventories` (`xr/player/xrr_peer_proxy.cpp:282-315`, its call at `:373`, and
+      `has_any_inventory_item` at `:84-90`);
+    - `hold_first_onlines` (`xr/mirror/xrr_mirror_spawn.cpp:240-251`).
+  - **`XrrNpcInventoryQueue` stays.** It carries the runtime online-edge seed, trader stock and the
+    weapon-arm query.
+  - **The corpse `Die()` in the setup drain stays.** Create-path corpses, `queued_spawn_died` and
+    `mark_pending_setup_dead` all use it, and row corpses never reach it.
+  - **`ALIFE_ONLINE_BULK` stays.** It is the only "online now" carrier for the cut → `CLIENT_READY`
+    window. For a row NPC only its online half is read; its section is the identity check.
+  - The ~1,300 counted stage-6 and stage-7 work and code that never retires.
+- **A world-gate move the plan omits.** The Npc `CONTAINER_SNAPSHOT` broadcast is Ready-only
+  (`xr/sync/xrr_container_sync.cpp:1202-1208`). It must reach world-subscribed peers before
+  `send_join_inventories` goes. The Corpse kind gains nothing: a snapshot for a pinned offline corpse
+  returns at "not found" (`:534-542`), and loot moves already go World as `ITEM_MOVE`.
+  - Otherwise an NPC that came online after the cut has no row and gets an empty create-path
+    mirror.
+  - Such NPCs include sim arrivals, runtime spawns and companions when the cut predates their
+    teleport.
+- **`NPC_DIED` is Ready-only**, so a death between the cut and `CLIENT_READY` reaches the joiner
+  only as the bulk's `alive=0`. That goes through the setup `Die()`, with the victim as its own
+  killer, and only lazily for a creature offline at `CLIENT_READY`.
+- **The record's yaw is never applied on a re-online.** `reonline_mirror` ignores it; only
+  `create_mirror_cse` writes it. An adopted row would first come online facing its cut-time angle.
+- **Present is a section-only identity test** (`holds_entity`, `xr/mirror/xrr_mirror_spawn.cpp:334-349`).
+  A host release with no level loaded is never sent (`xr/sync/xrr_alife_send.cpp:512`). If the host
+  then remints that id to a same-section NPC, the record would online the stale row with the wrong
+  name and profile.
+- **A dropped creature row stays empty at a join.** Its online-edge seed went out before the peer
+  subscribed, and nothing re-sends it. Two drop reasons are avoidable:
+  - a story duplicate, which the host itself can hold;
+  - an id taken by a stale peer-saved host item (the stage-4 known gap), on a cross-level boot.
+- **Stale anchors:**
+
+  | Plan cite | Now |
+  |---|---|
+  | `reonline_mirror` `:532-579` | `xr/mirror/xrr_mirror_spawn.cpp:523-570` |
+  | corpse-on-join `Die()` `:699-711` | `:689-703` |
+  | `claim_host_id` Present `:353-422` | `:352-413`, Present `:367-370` |
+  | non-creature release return `xr/sync/xrr_alife_send.cpp:833-837` | `:517-522` |
+  | cross-level `WORLD_CREATE` `:552` | `xr/net/xrr_net_level_change.cpp:592` |
+
+**Mechanism.**
+1. **The stream** gets two sections:
+   `[world rows][world se][creature rows][creature se]`.
+   - Cross-level and redirect cuts send empty world sections (`u32 0` each).
+   - The creature section opens with its level id. The apply skips it, loudly, when it is not the
+     level being loaded: a redirected peer "handled as-is" on another level
+     (`xr/net/xrr_rpc_join.cpp:1010-1013`), or a refused `lua_change_level`.
+   - One `BEGIN`/`END`, one compression and one overflow check.
+   - `take_boot_cut`, the held-`LOAD_LEVEL` deferral, `peer_reset` and `XrrWorldRowsBatch` keep
+     their semantics. Every batch goes to one level; the reuse test adds the cut's mode and level.
+   - A busy level is ~2,400 rows, 0.46–0.61 MB raw, ~60–100 KB `rtc`.
+2. **Host creature pass**, for level `L` passed in by the caller (never from the actor's CSE):
+   - **Roots:** `cast_creature_abstract()`, not `CSE_ALifeCreatureActor` (the host actor and every
+     avatar), not a psy-dog phantom, `can_save()`, `!redundant()`, and `level_of(se) == L`.
+   - **Root write:** no refresh, `client_data` stripped (copy, clear, write, restore).
+   - **Children:** they keep the item refresh. Skip an actor-class child.
+   - **se sidecar:** the children's blobs only. A root's `m_data.se_object` is not shipped (decision 4).
+3. **Peer assembler.** `walk_stream` also finds the creature offset. `peer_end` keeps the creature
+   part in `PeerRows` for the world step; the build swaps out only the world part.
+   - `peer_begin` drops the fixture queues only when a build is expected. On a cross-level boot
+     those queues belong to the world the peer keeps.
+   - A broken cut on a non-building boot is only logged. The boot then has no creature rows, and
+     every NPC mirrors through today's create path.
+4. **Peer apply, at the world step** (its own bridge call). One pass in stream order (parent first):
+   1. `get_object`.
+   2. Probes, each with a fixed outcome:
+      - parent kept, else drop;
+      - story id free, else register with `m_story_id` cleared (the host can hold duplicates);
+      - id free with no occupant, else release a non-own squatter (`xrr_release_squatter`, as
+        `claim_host_id` does) and register. Only the peer's own actor or items drop the row.
+   3. For a creature root, `adopt_row`.
+   4. `PerformIDgen`, then `register_object(obj, true)`.
+
+   The children's se blobs follow, and their item m_data riders go to the deferred flush as in the
+   build. A row that still drops is logged with its occupant. It costs an empty inventory until the
+   NPC comes online on the host again, because its online-edge seed predates the subscription.
+5. **`MirrorRegistry::adopt_row(se)`**, before `register_object`:
+   - on the root: `flCanSave=FALSE` (children follow), `can_switch_online(false)` for alive and
+     dead rows alike (a corpse comes online only on a host record), and `m_smart_terrain_id = 0xffff`;
+   - membership: alive → `add(id)` (+ `m_never_onlined`), dead → the corpse set.
+
+   The record path then finds the row Present and changes nothing: `enqueue_spawn` → `holds_entity`
+   → `reonline_mirror` (teleport, `switch_online`, setup). For a non-avatar, `holds_entity` also
+   compares the record's `char_name` with the row's, so a reminted same-section NPC reads as Stale.
+6. **Engine gates** (bridge, `xrr_is_peer_session()`: a pointer, a bool and a handle compare, with no
+   set lookup on the worker thread):
+   - `CALifeMonsterBrain::update` returns on a peer session (`xrServerEntities/alife_monster_brain.cpp:156`,
+     bridge include inside its `XRGAME_EXPORTS` block). That covers humans and monsters, and freezes
+     task shadows, which are pinned and inert anyway.
+   - `CSE_ALifeMonsterAbstract::redundant()` returns false on a peer session
+     (`alife_monster_abstract.cpp:243`, new bridge include). The peer's save walk is unaffected,
+     since every peer creature is unsaved; the host never takes the branch.
+7. **Lua, peer only, in `xrr_patch_client`:**
+   - `se_smart_terrain:register_npc` is a no-op. Mirrors and shadows are host-owned and need no job.
+   - `xr_motivator`'s and `bind_monster`'s `net_spawn` clear the mirror's
+     `db.offline_objects[id].level_vertex_id`, `.active_section` and `db.spawned_vertex_by_id[id]`
+     before the original runs. That also fixes today's re-onlines.
+
+**Verify before coding: results.**
+- **The binders override the teleport: yes.** See the correction above; fixed in mechanism 7.
+- **A late `WORLD_CREATE` on the ChangeLevel branch: tolerated.** `boot_in_flight` and the bundle
+  wait are armed (`xr/net/xrr_rpc_join.cpp:570, 640`), the clock is forward-only, and the 120 s
+  ceiling covers both saves. Only decision 1 needs this.
+- **`TeleportSquad` moves a companion's `m_tGraphID` to the destination: yes**
+  (`alife_update_manager.cpp:442-472`).
+- **Psy-dog phantoms fail `can_save()`: no.** They are excluded by `m_spec_object_id`.
+
+**Work order.** One commit, protocol 136:
+1. Engine gates: the brain freeze and `redundant()`.
+2. Host:
+   - the creature pass and the stream sections, with the level stamp;
+   - the `build_cut` mode and level, and the batch reuse test;
+   - the redirect cut (creatures only).
+3. Peer:
+   - the assembler split and the gated fixture drop;
+   - the world-step apply, as its own bridge call in `CLevel::xrr_net_start_world`;
+   - `adopt_row`;
+   - `reonline_mirror` applies the record's yaw;
+   - `holds_entity` compares `char_name`, with a loud log on any Stale verdict for an adopted row.
+4. Lua: mechanism 7.
+5. Gates:
+   - `ENTITY_RELEASED` and `NPC_DIED` through `send_rpc_world` (decision 3). `send_npc_died`'s
+     per-peer self-killer loop tests `is_world_reachable` and sends with `send_rpc_world_to_conn`.
+   - The Npc-kind `CONTAINER_SNAPSHOT` broadcast through `is_world_reachable`.
+6. Deletions: `send_join_inventories` with its helper, and `hold_first_onlines`. Reword the comments
+   they make stale.
+7. Logs:
+   - host, per cut: creature roots (alive / dead) and creature rows and bytes;
+   - peer, per apply: adopted alive / dead, story ids cleared, squatters released, dropped by
+     reason, and milliseconds.
+
+**Known residuals** (not stage-5 work):
+- **Creature-child m_data leaks into the peer's `.scoc`.** The peer's ChangeLevel save runs before
+  teardown, and `before_save` does not prune (`V:alife_storage_manager.script:160-215`). This
+  already happens for mirror items; rows widen it.
+- **A frozen row is still scheduled.** Its Lua `se_*:update` runs before the C++ gate, for hundreds
+  of rows on a busy level. Today's offline mirrors already do this. Measure it; the escape hatch is
+  keeping adopted rows off the schedule.
+- **Out of scope:**
+  - `safespawn` pins online enemy mirrors (a world-init mute candidate);
+  - the PDA ranking counts offline host rows;
+  - a row NPC's ammo and condition stay at cut-time until a solicited snapshot.
+
+**Decisions** (recommendations; open until the user answers):
+1. **Keep the cross-level cut at `:592`.** Companions then mirror through the create path with the
+   world-gated seed, as today. This changed after the review.
+   - Moving the cut after the host's autosave would let companions ride the burst, but it adds a
+     `LOAD_LEVEL` kind, a notify field that both flush sites must honour (the DETACH flush sends a
+     full cut plus gear, and would duplicate the peer's gear), and a host-gated flush in a hook that
+     also runs on peers and on every save.
+   - It belongs to stage 6, where companions are squads anyway.
+2. **Keep `ini_string`; clear `m_smart_terrain_id`; stub `register_npc` on the peer**, in place of
+   "blank `ini_string`". Behaviour change: an all.spawn story NPC's mirror runs its real `[logic]`,
+   and its `[death]` effects run on the peer too.
+3. **`ENTITY_RELEASED` and `NPC_DIED` go World but stay out of `is_world_family`.** This is an
+   explicit exception to stage 3's rule.
+   - Creature rows are unsaved and per level.
+   - The watermark drops only messages ahead of a `LOAD_LEVEL`, which the next burst already
+     reflects.
+   - Both messages carry only an id, so a survivor could tear down a creature the host reminted at
+     that id.
+4. **A creature root's `se_object` blob is not shipped**, which is parity with today's mirrors. Its
+   `companion` var would run `axr_companions` logic on the peer mirror, and that belongs with the
+   co-op companions design. Inventory blobs ship.
+5. **Both freezes key on `xrr_is_peer_session()`**, not on the mirror set. The set lookup from the
+   mtALife worker is a data race, and every creature a peer holds is host-owned anyway. The
+   predicate flips on a disconnect, which is why the `m_smart_terrain_id` clear backs it.
+
+**Tests.**
+
+| Run | Expect |
+|---|---|
+| Join with stalkers, monsters and corpses on the level | `[rows] peer creatures: adopted N alive / M dead, 0 dropped`. No hand-built `MirrorSpawn` for row NPCs: the bulk's records find them Present. Inventories are present at online; corpses dead with no death callback in the peer log |
+| A trader-class stalker, opened right after the join | Stock correct; the online-edge seed reconciles `kept=N spawned=0` |
+| Host cross-level transition with companions | Companions mirror through the create path, with their inventories (world-gated seed) |
+| A row NPC that moved while the peer loaded | First comes online at the host's position, not its cut-time vertex |
+| A story NPC with a `[death]` scheme, killed by the host | Only the host's effects land; nothing duplicates on the peer |
+| A psy dog's phantoms at join | No phantom row; phantoms mirror as today |
+| Old-level creatures after a transition | Not in the peer's autosave |
+| Peer standing near an NPC that is offline on the host | No brain update (no movement), no release |
+| An NPC killed between the cut and `CLIENT_READY` | Dead on the joiner, with the host's killer (`NPC_DIED` world-gated) |
+| An NPC released between the cut and `CLIENT_READY` | Gone on the joiner |
+| An NPC that came online on the host after the cut (sim arrival) | Create-path mirror with its inventory (world-gated seed) |
+| A story NPC on the join level (e.g. Sidorovich's level's story stalkers) | Lua `get_story_object` resolves to the row at the host id; no `[shadow] created` for a same-level task target |
+| A runtime NPC spawned after the join | Mirrors through the create path, as today |
+| DETACH | Creature rows from the loaded save; nothing hand-built |
+| A row NPC first onlines | Faces the host's yaw, not its cut-time facing |
+| Solo, host | Byte-identical; no creature section |
 
 ### Stage 6: squads from rows (direction step 2b)
 

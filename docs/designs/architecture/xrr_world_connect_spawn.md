@@ -121,6 +121,9 @@ the logic-heal patch then correct.
    - xrRazom keeps deciding *when* (the host's online set), the mirror flags, AI suppression, and
      deaths.
    - The hand-built entity in `create_mirror_cse` goes away.
+   - *Corrected (2026-10-19):* the rows ride the online edge, not a per-level burst. A vanilla MP
+     client holds an object only while the server has it online, and the peer copies that for
+     creatures.
 5. **One spawn message for runtime creations, as vanilla's `M_SPAWN`.** A new host entity of any
    kind sends its row, which collapses the per-kind spawn messages into one: `ALIFE_ENTITY_ONLINE`'s
    record, the `ITEM_SPAWN` variants, and seed deltas.
@@ -222,5 +225,8 @@ These stay:
 
 1. **The substitute for everything except creatures.** Whole-map rows through the await step, the
    peer world created by load, the retired syncs above deleted.
-2. **Mirrors from rows, per level.** Engine switching brings them online.
+2. **Creatures the vanilla-MP way.** *Corrected (2026-10-19, model B):* no per-level offline burst.
+   A creature's online edge sends its row and its inventory rows. The peer creates the record, or
+   refreshes the one it kept, and the engine's own switching brings it online. Offline keeps the
+   record and its ids; only a release deletes. See the plan's stage-5 model-B block.
 3. **Runtime spawns** through the one row message.
