@@ -75,6 +75,32 @@ bool xrr_client_slots_clear(u16 id)
     return true;
 }
 
+bool xrr_peer_online_waits(u16 id)
+{
+    if (!xrr_is_peer_session()) return false;
+
+    constexpr u32 ESCAPE_MS = 5000;
+    static xr_unordered_map<u16, u32> s_wait_since;
+    if (xrr_client_slots_clear(id))
+    {
+        s_wait_since.erase(id);
+        return false;
+    }
+    const u32 now = Device.dwTimeGlobal;
+    const auto it = s_wait_since.find(id);
+    // A stale entry from an id no longer visited must not let a recycled id escape.
+    if (it == s_wait_since.end() || now - it->second > 2 * ESCAPE_MS)
+    {
+        s_wait_since[id] = now;
+        return true;
+    }
+    if (now - it->second < ESCAPE_MS) return true;
+    Msg("![xrRazom] online gate escape: id=%u still holds a client slot after %u ms",
+        u32(id), now - it->second);
+    s_wait_since.erase(it);
+    return false;
+}
+
 CObject* xrr_live_object(u16 id)
 {
     if (!g_pGameLevel) return nullptr;

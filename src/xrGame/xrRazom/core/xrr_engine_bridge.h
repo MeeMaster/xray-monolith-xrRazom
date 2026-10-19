@@ -648,6 +648,10 @@ bool xrr_session_active();
 // local actor.
 bool xrr_peer_blocks_online(u16 id);
 
+// Peer: true while a destroyed copy of `id` (or a child) still holds a client slot,
+// for up to 5 s. An online then would land on a duplicate id.
+bool xrr_peer_online_waits(u16 id);
+
 // Poll every frame from game_loaded; while true, do not show the "Press Any Key"
 // prompt and keep the world simulating behind the load screen.
 bool xrr_should_hold_load();
