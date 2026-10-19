@@ -79,6 +79,9 @@ local function wrap_task_functors()
             local local_tasks = _G.xrr_local_tasks
             if not XrrIsHost() and not (local_tasks and local_tasks[task_id]) then
                 if field == "target" then
+                    -- Every host update carries its target; none means the host shows no marker.
+                    local synced = _G.xrr_synced_task_targets and _G.xrr_synced_task_targets[task_id]
+                    if not synced then return nil end
                     -- Re-resolved every call, so a level transition swaps the
                     -- shadow id for the mirror id on its own.
                     local resolved = xrr_net_client and
@@ -88,8 +91,7 @@ local function wrap_task_functors()
                         return resolved
                     end
                     -- Last known target: the map spot must not flicker off in a resolution gap.
-                    if tsk then return tsk.current_target or tsk.task_giver_id end
-                    return nil
+                    return tsk and tsk.current_target
                 elseif field == "title" or field == "descr" then
                     -- The giving machine's text wins: only it has the state the functor reads.
                     local synced = xrr_net_client and
