@@ -2520,6 +2520,254 @@ The table above is for the full mechanism, which was not built.
   *Protocol changes for mod compat must generalize*).
 - No test rows yet: this stage is sketch-level by intent.
 
+#### Stage 7, checked against the code (2026-10-20)
+
+**Status:** approved 2026-10-20 with decisions 1–4 as recommended; 7a is being built. This block
+supersedes the sketch above. Three read-only investigations checked it against de1dfead6 (`side-session-notes/…/stage7-check/`:
+`A_spawn_inventory.md`, `B_host_creation_seam.md`, `C_peer_apply.md`). An adversarial review
+(`D_adversarial_review.md`) followed, and its fixes are folded in below. Each one made the plan
+smaller.
+
+**What the sketch got wrong.**
+- **Today's messages fire at the host's *online* edge, not at creation.** `WORLD_OBJECT_SPAWN`, the
+  free-standing `ITEM_SPAWN` and the seed delta all fire from the host's client `net_Spawn`
+  (`GameObject.cpp:474` → `xr/sync/xrr_alife_send.cpp:346-349`); `HELI_SPAWN` from
+  `CHelicopter::net_Spawn`. The only true creation message is `ITEM_SPAWN` case B, an item created
+  into a holder.
+- **Most of that traffic re-announces objects the peer already has.** Since stage 2 the peer holds
+  the whole non-creature registry from the cut, and its own a-life onlines those objects by its own
+  actor's distance.
+  - Logs: `WORLD_OBJECT_SPAWN` sends 181 / 497 per host load.
+  - `ITEM_SPAWN` bursts of 581 / 822 / 1170 follow teleports and joins.
+  - The peer's free-standing link census: 288 calls, 288 linked, 0 created.
+- **So what the peer really lacks is narrow:**
+  - objects **created** after its cut;
+  - **releases** of offline non-creatures. An offline release of a runtime item, bed or debris
+    sends nothing today (`xrr_alife_send.cpp:551-556`), so the peer keeps a stale record.
+- **The row already carries most of the sketch's "tail":** debris visual, `source_id` and
+  `flSpawnCopy`, the GL magazine, scope, upgrades, heli animation and sound. A refreshed row's
+  `client_data` also holds remaining uses, fire mode and GL mode. The real extras are `split_bone`,
+  `attached`, and the live pose of moving debris.
+- **Creatures are done.** Stage 5 already moved them to rows. Kind-0 records remain only for
+  avatars, the host actor, crows and psy-dog phantoms, plus a fallback that ran 0 times.
+
+**The model** (vanilla MP: the server's registry, mirrored).
+- Non-creatures: the peer holds the host's registry.
+  - The cut seeds it (stage 2).
+  - **A creation row** adds to it, at creation, on any level.
+  - **A release** removes it, online or offline.
+  - The peer's own a-life brings these objects online and offline, as it already does for
+    everything from the cut.
+- Creatures stay model B (stage 5).
+- An item created into a creature rides that creature's online rows. It is sent at creation only
+  while the creature is online in a-life.
+- Items in the host actor or an avatar keep today's path: `ITEM_SPAWN` with the actor-relative
+  parent encoding, and the join player items.
+
+**Mechanism.**
+1. **Host, record point.** A bridge call in `CALifeSimulatorBase::register_object` when
+   `add_object == true` (`alife_simulator_base2.cpp:23-28`).
+   - It catches every new a-life entity exactly once: `spawn_item`, all three `create` overloads
+     (including `Process_spawn`'s `OnCreate`) and spawn-id creates. Today's hooks miss the last.
+   - Loads and the legacy group re-register pass `add_object = false`, so they never trip it.
+   - **It records only `{id, section}`.** Every mint site finishes the entity after this point:
+     `spawn_supplies` and `on_spawn`, `create_ammo`, Lua edits, `ID_Parent` blanked around
+     `register_object`, and `Process_spawn`'s child link after `OnCreate`.
+   - It runs on both the main thread and the game thread. The two never overlap, the same
+     assumption as stage 5's online hook.
+2. **Host, drain.** It runs on the main thread, in the host tick, before the tick's other
+   broadcasters (the physics broadcast does not check pending creations today).
+   - **One "what peers hold" rule, shared with the cut.** The drain applies exactly the cut's
+     class filter: helis and debris until 7c, beds, unsaved objects. It also honours the
+     suppression ledger, which keeps the host's echo of a peer's own drop or throw away from that
+     peer.
+   - It also skips:
+     - an id released since it was recorded (keyed by id + section, because ids recycle);
+     - creatures and squads;
+     - items whose root is an offline creature;
+     - items held by the host actor or an avatar.
+   - It writes each remaining root with its subtree through `write_row_entry`, plus a small tail:
+     `split_bone`, `attached`, `fixed`.
+     - An online object is refreshed first (`refresh_for_row`, as the cut does), so state set after
+       the mint (condition, ammo, a freeze) rides the row instead of an earlier fact the peer would
+       drop.
+   - It sends in byte-budgeted batches, like the online bulk (128 KB), and drains a bounded number
+     of roots per tick. A trader restock or a box fill is hundreds of rows in one host frame.
+   - **World boundaries:**
+     - the cut site runs the drain first, so a joiner never receives one object twice;
+     - a host cross-level transition does not clear the queue.
+   - The online-edge writer erases the ids it wrote, so a creature created and onlined in one Lua
+     call isn't sent twice.
+3. **Wire** (decision 1). The creation entry is the stage-5 online entry without the creature tail:
+   rows parent-first plus a tail.
+4. **Host, release: one voice, roots only.** `STATIC_RELEASED` widens from "spawn-id and seed
+   objects" (`xrr_alife_send.cpp:553`) to a non-creature release that no other message already
+   reports. The peer handler already releases by id + section.
+   - **Only the root of a release cascade is voiced;** the peer's own release takes its children
+     with it.
+     - Voicing every child would flood: one trader restock (Ashot, stage5-D) destroyed 1,678
+       items in two short windows, about 2,900 extra messages.
+     - A log budget keeps one burst from writing thousands of lines.
+   - **An item that `ITEM_REMOVE` already reports keeps that voice.** That path also does the
+     mirror bookkeeping (`forget_weapon_item`), which a second voice would skip.
+   - `HELI_REMOVE` fires when a heli merely goes offline (`net_Destroy`). It becomes release-only
+     in **7c**, together with helis on rows: done in 7a, it would leave a frozen heli on the peer.
+   - Any peer queue holding unapplied rows drops its entry on every remove message.
+5. **Peer apply.** A small row-apply in `sync/`, not in MirrorRegistry. It reuses stage 5's
+   `register_row` probe (squatter, lease pool, `xrr_adopt_host_id`, story-id clash), lifted into a
+   shared helper.
+
+   It has two branches only:
+
+   | Row | Peer |
+   |---|---|
+   | Parentless, or parent registered but offline, any level | Register the record; the peer's a-life onlines it with its parent or by distance. An off-level row is never onlined |
+   | Parent online on the peer, or a split copy | Vanilla's path, as today's `ITEM_SPAWN` does: one packet spawn when `xrr_client_slots_clear` passes, outside precache (`xrr_split_at` first for a split copy). Otherwise park the row **unregistered** and retry |
+
+   - **Never register under an online parent and online later.** In between, the parent lists a
+     child the client doesn't know. If the parent goes offline or is destroyed then, a Release-live
+     assert crashes (`xrServer_sls_clear.cpp:29-32`). Stage 5 refreshes only offline records for
+     this reason (`xrr_mirror_spawn.cpp:752`).
+   - **Parent absent:** drop the row and its subtree (model B loses nothing). For the host-actor and
+     avatar sentinels, keep today's wait.
+   - **Same id and section already present: a no-op with a log line, never a refresh.** That copy
+     may be the peer's own newer prediction. A stale copy is prevented by the release voice
+     (step 4), not by overwriting.
+   - **Records keep the host's `flCanSave`.** Runtime copies are forced unsaveable today only
+     because every host online edge re-announces them.
+6. **Peer, the destroy-window gate** (stage 5's seam 2). The peer's a-life switch waits on
+   `xrr_client_slots_clear`, gated to a peer session.
+   - It sits in the switch manager, **after** the distance test. A refused online there must not
+     reach the failed-pass path that clears `client_data` (`alife_switch_manager.cpp:201-202`).
+   - It has stage 5's 5 s escape with a log line, so one object can never wait forever silently.
+   - Today's explicit onlines (ground items, world objects, helis, seed deltas) don't pass through
+     the switch, so the gate does not fix them. It is preparation for 7b, where the peer's own
+     a-life onlines every runtime record.
+7. **Retire:**
+   - the online-edge announcements: `WORLD_OBJECT_SPAWN` (except debris before stage 7c),
+     free-standing `ITEM_SPAWN` online, `HELI_SPAWN`. **Each goes together with its offline
+     twin:** `ITEM_REMOVE` with cause OFFLINE, and the offline `WORLD_OBJECT_REMOVE`. Otherwise the
+     peer still removes on the host's offline edge what it no longer gets back on the online one;
+   - the seed delta with `s_host_seeded`, and `s_parentless_creations`.
+     - `SE_MUTATE` reads `s_host_seeded` (`xrr_world_seed.cpp:470-474`), so it needs another
+       "already sent" test first.
+     - The seed's 120-frame lamp settle goes too: rerun stage 2's lamp test before deleting it;
+   - the creation-facts 1800-frame wait (every logged "parent never came online" drop was an offline
+     sim NPC's loadout, which the online rows cover);
+   - `ITEM_SPAWN` case B for holders that are not actors.
+   - **Stays:**
+     - `ITEM_SPAWN` for actor- and avatar-held items, and the reject→ground move;
+     - the join player items;
+     - `ITEM_STATE` (condition and uses are set frames after creation);
+     - `fixed`, physics state, and the destroy / explode edges.
+   - **Peer-side stash anchors:** `apply_add` waits for the entity instead of materializing it, as
+     long as the creation row arrives (`OnPeerStashDeploy` sends the spot before it). Beds need
+     their own check: the link accepts only inventory boxes.
+
+**Sub-stages** (decision 2). Each is testable alone.
+- **7a, safety first:** the release voice (step 4, without `HELI_REMOVE`) and the peer online gate
+  (step 6).
+  - The release voice closes today's stale-record hole on its own.
+  - The gate is preparation for 7b.
+  - 7a must land before 7b: a peer release frees the id at once, and 7b's creation rows reuse ids.
+- **7b, creation rows:** steps 1–3 and 5, plus the item and world-object retirements in step 7.
+- **7c, the rest:** helis to rows (drop the cut's heli filter, `xrr_world_rows.cpp:125`), debris in
+  the cut (it has no join path today), and the stash-anchor wait.
+
+**Decisions** (recommendations; open until the user answers):
+1. **Wire: reuse, don't mint.**
+   - `WORLD_FIXTURE`'s `XRR_SEED_DELTA` sub-action (`xrr_world_seed.cpp:69`) already carries a
+     row, on the world channel, and its only producer retires in 7b.
+   - Recommended: turn that sub-action into the creation entry, rows plus tail, batched (protocol
+     +1), and replace its apply.
+   - The alternative, a new kind on `ALIFE_ONLINE_BULK`, puts creations under an "online" name.
+2. **Split into 7a / 7b / 7c.** Recommended, for testing one risk at a time.
+3. **What the register seam never sees keeps `ITEM_SPAWN`.**
+   - **The NPC bolt:** a non-a-life `Process_spawn` that peers receive today, and
+     `InventoryOwner.cpp:391` relies on it.
+   - **Items created into an online monster,** or any parent that isn't a trader or a box: they
+     never reach `register_object`.
+   - Recommended: keep today's `ITEM_SPAWN` creation path for exactly this class, named as such.
+4. **The online re-announcements also correct things on the peer today:** re-parent, re-pose, and
+   the own-save reconcile (2 re-parents in stage5-D). Once records are saveable, any correction
+   that's missed becomes permanent until the next re-cut. That removing them loses nothing is
+   **plausible, not proven**.
+   - Recommended: for one test session, 7b keeps the retired path but only logs where it would
+     have changed the peer's parent or pose. Include a test where the host acts while the peer is
+     far away. Delete the path after that.
+   - This is the same move as stage 5's observe-only seed.
+
+**Side findings** (not stage 7; listed so they aren't lost):
+- The online-edge `ITEM_SPAWN` snapshots an item before its own spawn code runs
+  (`inventory_item_object.cpp:98-99`). With empty `client_data`, the peer receives default
+  condition, ammo and addons (`xrr_item_facts_peer.cpp:280-291`). 7b retires the path, so retest
+  then.
+- `alife_switch_manager.cpp:201-202` clears `client_data` after every failed online pass, bypassing
+  `xrr_peer_keeps_row_client_data` after the first pass. Related to X10.
+
+**Verify before coding.**
+- The split bone's lifetime against a tick-later drain. If it is consumed first, capture it at
+  `Process_spawn`.
+- The call order inside `XrrNetManager::update` (`xrr_net_manager.cpp:~770`): the drain must run
+  before the item-facts writers and the physics broadcast.
+- That the peer's `STATIC_RELEASED` handler destroys an online copy safely, through
+  `xrr_release_entity` and the destroy window.
+- That `fixed` fires for a freeze issued before the shell exists.
+
+**Tests** (plain; edges are hard to see, so use logs and `xrr_goto`).
+
+| Sub-stage | Run | Expect |
+|---|---|---|
+| 7a | The host drops an item far from the peer and a mod deletes it offline (or `alife():release` from the console) | The peer's record is gone: `STATIC_RELEASED` in the peer log, no stale item after a transition |
+| 7a | Fast teleports back and forth across a camp with loot (`xrr_goto`) | No "Object with ID already exists", no crash, no duplicate items; any `online gate escape` line is logged |
+| 7b | The peer drops an item, then picks it up again | The peer's own copy is kept; the host's echo is a logged no-op |
+| 7b | The host gives an item to an NPC who leaves the bubble at once | No crash (the online-parent branch) |
+| 7b | Lamps and switchable props after a host load | Lit as on the host (the retired lamp settle) |
+| 7b | The host kills an NPC far away; its loot drops, or a mod spawns a stash on another level | The peer has the items after travelling there; peer log `creation rows … N` |
+| 7b | The host drops / splits ammo, breaks a crate | The peer sees the new objects at once, with the right condition and ammo |
+| 7b | Join, then walk around for 10 min | No `WORLD_OBJECT_SPAWN` / free-standing `ITEM_SPAWN` bursts after teleports; the observe log shows no "would have changed" lines |
+| 7c | A heli appears, flies off-level, comes back | One heli on the peer, never released by going offline |
+| 7c | Break a box, then a peer joins | The debris is there for the joiner |
+| all | Solo, and host with no peers | Unchanged |
+
+#### Stage 7a, as built (2026-10-20, tested in-game, session A)
+
+**Session A** (`xrr-logs/2026-10-20-stage7a-A`):
+- The host dropped a can (`chili`, id 24844) and teleported away until it was offline, then ran
+  `run_string alife():release(…)`; this needs `-dbg`.
+  - The host logged `STATIC_RELEASED: id=24844`, and the peer applied it 10 ms later.
+  - Back and forth across transitions: no stale or duplicate item on the peer.
+- Unplanned coverage: the host's offline artefact releases (7 `af_*` across two bursts) reached
+  the peer and were applied, so they no longer go stale there. One offline bolt was voiced; the peer
+  didn't hold it, and that was a silent no-op.
+- Teleports back and forth: 0 `online gate escape`, 0 duplicate-id spawns, 0 FATAL.
+- All 9 script errors per machine are the three GAMMA game-start errors already in earlier logs
+  (`a_faction_prices`, `mags_patches`, `zz_ui_inventory_better_stats_bars`), once per game start.
+  The `[xrRazom]` warnings are the known `PLAYER_STATE: no avatar` and X10 noise.
+
+The review of the diff (`E_review_7a.md`) shrank both halves.
+- **Release voice** (`xr/sync/xrr_alife_send.cpp`, `xrr_on_alife_entity_release`):
+  - **Voiced:** a non-creature, non-squad root, with no parent, released while offline, gets
+    `STATIC_RELEASED` like the spawn-id and seed objects already did.
+  - **Not voiced, because it already has a voice:**
+    - a child of an offline release cascade rides its root's release;
+    - an item in an offline box, trader or creature is reported by `ITEM_REMOVE DESTROY` from
+      `xrr_on_host_alife_item_release` (`alife_simulator_base.cpp:294`), which has no online check;
+    - an online release is reported by its client destroy.
+  - **Squads are excluded:** peers don't hold them (the cut filters them).
+  - The cascade-tracking and creature-walk helpers from the first draft were deleted.
+  - Host and peer logs are budgeted at 16 lines a second.
+  - No wire change, so the protocol stays at 137.
+  - Trader restocks are online releases, so they never reach this branch.
+- **Peer online gate** (`alife_dynamic_object.cpp` `CSE_ALifeDynamicObject::try_switch_online` →
+  `xrr_peer_online_waits`, `xr/sync/xrr_entity_release.cpp`):
+  - It is checked only where an object is about to go online: after the distance test, and on the
+    `!can_switch_offline()` branch that onlines at any range. So far records, mirrors (pinned
+    `can_switch_online(false)`) and creatures (`xrr_peer_blocks_online`) never pay for
+    `xrr_client_slots_clear`.
+  - The 5 s escape logs `online gate escape`.
+  - A wait entry older than 10 s restarts the clock, so a recycled id can't inherit an old one.
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
