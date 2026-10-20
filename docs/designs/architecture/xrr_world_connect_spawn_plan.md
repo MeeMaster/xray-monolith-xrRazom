@@ -2768,7 +2768,7 @@ The review of the diff (`E_review_7a.md`) shrank both halves.
   - The 5 s escape logs `online gate escape`.
   - A wait entry older than 10 s restarts the clock, so a recycled id can't inherit an old one.
 
-#### Stage 7b-1, as built (2026-10-20, uncommitted, untested in-game)
+#### Stage 7b-1, as built (2026-10-20, tested in-game, sessions A and B)
 
 7b is split in two, applying decision 4 one step stricter.
 - **7b-1** adds creation rows and keeps every old path running and applying.
@@ -2874,6 +2874,102 @@ spawned during the load; the previous run covered weapons spawned far away):
 | Lamps and switchable props after a host load, and a runtime box or lamp near both players | Lit and present as on the host (the retired seed settle) |
 | Host log | `[creation] sent N roots …; skipped: …` once a second during activity |
 | Solo, and host with no peers | Unchanged |
+
+#### Stage 7b-2, as built (2026-10-20, tested in-game, session A)
+
+The implementation map is `side-session-notes/…/stage7-check/H_7b2_map.md`: every site with its
+file:line, risks R1–R15 and tests T1–T17. Protocol 139.
+
+- **One rule for who still announces an object.** `xrr_rows_carry_root` (`xr/sync/xrr_world_rows.cpp`)
+  is the cut's root test. The old online-edge senders fire only for its complement.
+  - `xrr_on_world_item_online`: unsaved and redundant ground items, World reach.
+    `s_parentless_creations` is gone.
+  - `xrr_on_world_object_online` / `_offline`: debris, unsaved props, `flCanSave`-clear lamps.
+  - The `ITEM_REMOVE` OFFLINE send and its reason are gone.
+  - The peer's `release_local_object` no longer skips row-owned objects, so the online destroy of a
+    row-held prop now reaches the peer (R13).
+- **Case B** (`xrr_on_item_created_in_parent`) keeps only player holders, items the registry
+  never holds (the NPC bolt, an item spawned into a monster) and registered unsaved items (a
+  scripted `alife():create(bolt, …, npc)`), which rows skip.
+  - Deleted: the 1800-frame online wait, the offline-box arm and the trader-snapshot dedupe.
+  - `item_state_target` also refuses an id whose row is still queued.
+  - `xrr_has_pending_creations` / `xrr_creations_pending_for_parent` count both queues; trader
+    convergence and the box-open poll depend on them.
+- **Ledger:** the drain now pops the sender exclusion (`xrr_world_item_route`), as the retired
+  online-edge `ITEM_SPAWN` did.
+- **Seed:** `xrr_send_world_seed_delta`, `s_host_seeded` and `xrr_world_seed_note_cut` are deleted.
+  `SE_MUTATE` skips only an id whose creation row is still queued.
+- **Drain:** runs first in `run_frame_polls`.
+- **Tail:** one `u8` per row after the rows: `XRR_ROW_FIXED` (a pin on a ground item),
+  `XRR_ROW_ATTACHED` (a stalker's bone-attached prop).
+  - On the peer they go to one client-flags queue (`xrr_queue_client_flags`). It replaces the
+    600-frame pin queue, is section-fingerprinted, and its deadline counts online frames only.
+  - An `ITEM_STATE` attach for a copy with no client object queues there too.
+- **R1:** the 120-frame settle now gates only non-item rows (`Apply::Settle`, the wait clock does not
+  run), so item rows land at once. An `ITEM_MOVE` for an id whose row is still parked waits
+  (`xrr::creationrows::peer_parked`).
+- **Removed:** the observe gap log (`peer_note_gap`).
+
+**Review fixes applied before the build** (`stage7-check/J_review_7b2.md`; no must-fix was found):
+- S1: a pin for an offline ground copy writes the pose into its CSE, so it onlines where the host
+  pinned it, not at the drop point.
+- S2 + S3: a parked entry keeps every row id, not only the root's. A MOVE for any of them keeps
+  waiting while the entry is parked, bounded by `PARK_MS`.
+- S4: the case-B unsaved class above.
+- S5: `FIXED` is cleared by an unpinned placement and by a MOVE into a parent, so a later drop falls.
+- S7: a child entry behind a settling parent settles too; its wait clock does not run.
+- N1–N3: a row replaces the queued flags rather than merging. An attach STATE always updates the
+  queue. `FIXED` is written only for inventory items.
+- N7: removed the dead `xrr_npc_snapshot_pending`. N9: stale comments fixed.
+
+**Deferred (known residuals):**
+- S6: an `ITEM_STATE` (pin or attach) for an id whose row is still parked is refused and lost.
+  - The window is a claim wait, a slot wait, or a parent entry still parked.
+  - The fix is per-id STATE parking, replayed when the entry lands.
+- `peer_forget` matches only an entry's root. A child released while its entry is parked still
+  registers.
+- N4: a STATE or container arrival refused while the row is pending is not resent if the drain then
+  skips that row.
+- N5: the dropper's exclusion is popped even when the entry is not written.
+- N6: a queued attach counts as "refused" in the state census.
+- N8: the MOVE expiry log names the wrong cause.
+- N11: the settle path rebuilds the root every frame.
+- N12: `xrr_rows_carry_root` assumes a non-null argument.
+- N13: non-PH redundant seed fixtures are no longer announced (effectively empty).
+- The root's own flag is not queued when the peer already holds the root.
+- N10: the tail byte is almost always 0 for a fresh creation, because the drain runs before the
+  client object exists. A passing pin or torch test exercises the `ITEM_STATE` path, not the row
+  byte.
+
+**Tests (7b-2)**, from the map's T1–T17, plain. Every run: no `ITEM_SPAWN` / `W_OBJ_SPW` bursts
+after teleports or host loads, and no `ItemMove … no local copy` except the known NPC bolt.
+
+| Run | Expect |
+|---|---|
+| Host drops and splits ammo, kills an NPC (loot falls), buys and sells | Peer `[creation] created` lines; everything looks right; the NPC bolt still goes into the corpse |
+| The peer drops an item, and within 2 s the host picks it up | It disappears from the peer's ground; no ghost copy |
+| Night: a stalker lights his head torch, or `xrr_goto` a fresh squad | The torch is on his head on the peer |
+| The host freezes a dropped item (a mod pin), near the peer and far, then the peer walks up | Pinned in place in both cases |
+| The peer opens trade right after a restock; the peer opens a never-opened loot box | Stock and loot correct; no duplicates |
+| Host load: lamps and switchable props; a runtime lamp toggled right after creation | Lit or switched as on the host |
+| The host kicks a ground item while the peer is far, then the peer comes back | Same position |
+| Break a crate | Debris appears as before (helis and debris stay on the old path until 7c) |
+| Join with a full inventory | Player items present |
+| Solo, and host with no peers | Unchanged |
+
+**Session A** (logs in `xrr-logs/2026-10-21-stage7b2-A`). No visible issues in play. The host log has
+no xrRazom warnings, and 1007 rows were created online with nothing dropped. No item move was lost
+or refused.
+- **Defect, new in 7b-2:** a trader restock was spawned twice on the peer.
+  - Ashot's 70 restock rows landed online at 23:44:32.704. The trade snapshot, 840 items, applied
+    one frame later.
+  - The rows' items had server entries but no client objects yet, so the reconcile matched them as
+    missing. It spawned 70 identity-less copies (`adopt_fail=70`).
+  - 7b-1 never hit this, because the old dedupe kept restock items out of the snapshot's path.
+  - **Fixed in 7b-3, not here:** 7b-3 deletes the snapshot's item list and reconcile, and the peer
+    no longer creates a host object under its own id. 7b-2 is committed with the defect.
+- **Not new:** 113 `ItemState … sec=<none> … refused` lines. They come in two bursts, at join and
+  right after a level change, before the cut lands. 7b-1-A had 145.
 
 ## 4. Still open after this investigation
 
