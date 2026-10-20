@@ -54,11 +54,10 @@ enum XrrMcmValueTag : u8
     XRR_MCM_TAG_STRING = 2,
 };
 
-// Reason byte for ITEM_REMOVE. Every reason but OFFLINE releases the local copy.
+// Reason byte for ITEM_REMOVE; every reason releases the local copy.
 enum XrrItemRemoveReason : u8
 {
     XRR_ITEM_REMOVE_DESTROY = 0,  // entity genuinely destroyed → peer releases its copy
-    XRR_ITEM_REMOVE_OFFLINE = 1,  // switched offline by distance → peer keeps entity AND id
     XRR_ITEM_REMOVE_RETIRE  = 2,  // dropper's local copy is a phantom (drop id not preserved)
     // A quest turn-in consumed an avatar-held item: DESTROY to the receiver. The host
     // drops it from the avatar's PeerDb record at the emit; no owner echo will come.

@@ -13,12 +13,12 @@ bool xrr_is_world_object_se(CSE_Abstract* se);
 // Beds are the stash channel's; this channel and the world seed both exclude them.
 bool xrr_is_sleep_deployable_section(pcstr sec);
 
-// Host: a seed fixture goes out as a seed delta, a world object as WORLD_OBJECT_SPAWN.
+// Host: online and offline edges voice only what creation rows don't carry (unsaved
+// objects, debris); going offline releases the peer's copy.
 void xrr_on_world_object_online(u16 object_id);
 
 void xrr_on_world_object_destroy(u16 object_id);
 
-// Host: the host's copy going offline releases the peer's mirror too.
 void xrr_on_world_object_offline(u16 object_id);
 
 void xrr_handle_world_object_spawn (XrrReader& rd);

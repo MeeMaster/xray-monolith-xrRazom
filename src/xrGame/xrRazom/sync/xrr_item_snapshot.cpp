@@ -31,7 +31,7 @@ static CSE_ALifeInventoryItem* xrr_cse_inventory_item(u16 id)
 // Tested against the owner's list, not enabled(): enable(true) latches even when the
 // owner refuses the attach. A latched item is attached directly, since a CTorch's
 // enable(false) would also switch its light off.
-static void apply_mirror_item_attached(CInventoryItem* itm, bool attached)
+void xrr_apply_mirror_item_attached(CInventoryItem* itm, bool attached)
 {
     if (!xrr_is_peer_session()) return;
 
@@ -302,7 +302,7 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
     if (glw)
         glw->SetGrenadeLauncherMode(gl_mode != XRR_WPN_MODE_UNSTATED ? gl_mode != 0 : was_gl);
 
-    apply_mirror_item_attached(itm, attached);
+    xrr_apply_mirror_item_attached(itm, attached);
 }
 
 void XrrItemSnapshot::apply_se_data_to_cse(u16 item_id) const

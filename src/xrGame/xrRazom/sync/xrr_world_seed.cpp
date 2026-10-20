@@ -69,11 +69,6 @@ bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 // stream, so a mutation can't overtake its fixture's creation.
 static constexpr u16 XRR_SEED_SE_MUTATE = 0xFFFD;
 
-// Host-side: ids peers already hold, from a cut or an earlier delta.
-// Saveable fixtures only: a non-saved one vanishes at the next world rebuild
-// with no release hook, and its stale id would suppress the next tenant's delta.
-static xr_set<u16> s_host_seeded;
-
 struct SeSentState
 {
     u32 crc;
@@ -93,7 +88,6 @@ static constexpr u32 XRR_SE_ANALOG_MS = 10000;
 
 void xrr_world_seed_forget(u16 id)
 {
-    s_host_seeded.erase(id);
     // A stale crc would suppress the first mutation of the id's next tenant.
     s_se_dirty.erase(id);
     s_se_last_sent.erase(id);
@@ -102,15 +96,8 @@ void xrr_world_seed_forget(u16 id)
 void xrr_world_seed_clear()
 {
     xrr_creation_rows_clear();
-    s_host_seeded.clear();
     s_se_dirty.clear();
     s_se_last_sent.clear();
-}
-
-void xrr_world_seed_note_cut(CSE_ALifeDynamicObject* se)
-{
-    if (xrr_is_static_world_seed_se(se) && se->m_flags.test(CSE_ALifeObject::flCanSave))
-        s_host_seeded.insert(static_cast<u16>(se->ID));
 }
 
 void xrr_mark_se_object_dirty(u16 id)
@@ -135,40 +122,16 @@ void xrr_mark_se_object_dirty(u16 id)
         s_se_dirty.insert(id);
 }
 
-void xrr_send_world_seed_delta(CSE_Abstract* se)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
-
-    // Skips the host's own load-time online burst, unrecorded: each peer's cut carries these.
-    if (!mgr->has_active_peers()) return;
-
-    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
-    if (!dyn) return;
-
-    // A re-online of a fixture peers already hold, not a new one. An unrecorded
-    // zone can't re-online: a restrictor never switches offline.
-    // Still queued: the drain sends it later this frame, after its net_Spawn.
-    if (xrr_creation_rows_pending(static_cast<u16>(dyn->ID))) return;
-
-    if (dyn->m_flags.test(CSE_ALifeObject::flCanSave)
-        && !s_host_seeded.insert(static_cast<u16>(dyn->ID)).second) return;
-
-    if (!xrr_creation_rows_send_now(dyn))
-        s_host_seeded.erase(static_cast<u16>(dyn->ID));
-}
-
 // Peer side
 
 namespace
 {
-    // Blobs stored once xrr_se_data_ready(): a build's item m_data riders, and a
-    // delta's blob that landed before the storage manager was up.
+    // A build's item m_data riders, stored once xrr_se_data_ready().
     struct PendingBlob { u16 id; xr_vector<u8> blob; };
     xr_vector<PendingBlob> s_pending_blobs;
 
-    // Creation rows wait until the world has settled: a light whose CObject is born
-    // before that stays dark all session.
+    // Non-item creation rows wait until the world has settled: a light whose CObject
+    // is born before that stays dark all session.
     u32 s_postload_frames = 0;
     constexpr u32 XRR_SEED_SETTLE_FRAMES = 120;   // ~2 s past precache
     constexpr u32 XRR_SEED_RETRY_FRAMES  = 3000;
@@ -319,11 +282,8 @@ namespace
             if (!se) continue;                          // gone — the release voice already spoke
             if (!xrr_is_world_fixture_se(se)) continue;
 
-            // A saveable fixture peers don't hold yet carries its blob in the creation
-            // delta or its cut; a mutation now would only wait for it and expire.
-            if (xrr_is_static_world_seed_se(se) && !s_host_seeded.count(id)
-                && smart_cast<CSE_ALifeObject*>(se)->m_flags.test(CSE_ALifeObject::flCanSave))
-                continue;
+            // Its creation row, still queued, captures the blob when it is written.
+            if (xrr_creation_rows_pending(id)) continue;
 
             xr_vector<u8> blob = xrr_capture_item_se_blob(id);
             const u32 crc = blob.empty() ? 0 : crc32(blob.data(), u32(blob.size()));

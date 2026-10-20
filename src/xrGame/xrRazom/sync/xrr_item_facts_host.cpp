@@ -22,6 +22,9 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrr_creation_rows.h"
+#include "xrr_world_rows.h"
+#include "attachment_owner.h"
+#include "ai/stalker/ai_stalker.h"
 
 // The g_pGameLevel test is the level-unload guard: facts for the departing
 // level's ids would land on peers after their new-level spawn.
@@ -72,11 +75,12 @@ static bool spawn_announced_elsewhere(u16 item_id)
     return it != s_suppress.end();
 }
 
+static u32 pop_world_item_exclude(u16 item_id);
+
 bool xrr_world_item_route(u16 item_id, u32& exclude_conn)
 {
     if (spawn_announced_elsewhere(item_id)) return false;
-    const auto it = find_suppress(item_id, [](const WorldItemSuppress& s) { return s.sender_conn != 0; });
-    exclude_conn = it != s_suppress.end() ? it->sender_conn : 0;
+    exclude_conn = pop_world_item_exclude(item_id);
     return true;
 }
 
@@ -180,6 +184,19 @@ bool xrr_item_is_fixed(u16 id)
     return true;
 }
 
+u8 xrr_creation_row_flags(u16 id)
+{
+    CObject* obj = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
+    if (!obj) return 0;
+    CInventoryItem* itm = smart_cast<CInventoryItem*>(obj);
+    if (!itm) return 0;
+    CObject* parent = obj->H_Parent();
+    if (!parent)
+        return xrr_item_is_fixed(id) ? XRR_ROW_FIXED : 0;
+    const CAttachmentOwner* owner = smart_cast<const CAttachmentOwner*>(parent);
+    return (owner && smart_cast<CAI_Stalker*>(parent) && owner->attached(itm)) ? XRR_ROW_ATTACHED : 0;
+}
+
 // Deferred-fact queues
 
 // Both creation seams bake the entity's fields only after the mint returns.
@@ -188,18 +205,11 @@ static xr_vector<PendingCreation> s_pending_creations;
 // spawn_supplies creates a holder's gear from inside its own spawn, frames before
 // the holder's CObject exists.
 static constexpr u32 XRR_CREATION_PARENT_WAIT_FRAMES = 120;
-// A holder online in a-life whose client spawn antifreeze postponed: the
-// creation waits for it rather than being dropped as "never came online".
-static constexpr u32 XRR_CREATION_ONLINE_WAIT_FRAMES = 1800;
 
 // NPC death ejects every item and re-parents the non-weapons onto the corpse
 // within the frame, so a reject is re-tested for free-standing a frame later.
 struct PendingReject : XrrDeferred {};
 static xr_vector<PendingReject> s_pending_rejects;
-
-// Parentless creations whose online edge has not fired yet. That edge is their
-// only announcement, and a joiner's rows may predate them.
-static xr_set<u16> s_parentless_creations;
 
 // Wire writers
 
@@ -350,7 +360,8 @@ static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
     field_mask &= ~u16(INV_F_SLOT | INV_F_PLACE);
     if (!field_mask) return nullptr;
 
-    // The queued spawn carries these fields; peers do not have the entity yet.
+    // The queued spawn or row carries these fields; peers do not have the entity yet.
+    if (xrr_creation_rows_pending(item_id)) return nullptr;
     for (const auto& c : s_pending_creations)
         if (c.id == item_id) return nullptr;
 
@@ -409,14 +420,9 @@ static void state_held_item_removal(u16 item_id, u16 parent_id)
 {
     if (parent_dying(parent_id)) return;
 
-    // A still-queued creation is dropped; peers heard of it only if its row went out.
+    // Peers never heard of a still-queued creation: drop it and send no remove.
     for (auto it = s_pending_creations.begin(); it != s_pending_creations.end(); ++it)
-    {
-        if (it->id != item_id) continue;
-        s_pending_creations.erase(it);
-        if (xrr_creation_rows_pending(item_id)) return;
-        break;
-    }
+        if (it->id == item_id) { s_pending_creations.erase(it); return; }
 
     const u8 cause = removal_cause_for(parent_id);
     // The peer cannot report a CONSUME back, so the host drops its record here.
@@ -446,23 +452,19 @@ void xrr_on_world_item_reject(u16 item_id, u16 parent_id)
     s_pending_rejects.push_back({ { item_id, Device.dwFrame, Device.dwFrame + 1 } });
 }
 
+// Only for what the rows don't carry (an unsaved ground item): peers hold the rest.
 void xrr_on_world_item_online(u16 item_id)
 {
     if (!host_session()) return;
-
-    // Any other online edge re-announces an item that already exists, and every
-    // host load bursts them: kept off the world gate.
-    const bool created = s_parentless_creations.erase(item_id) != 0;
-
     if (spawn_announced_elsewhere(item_id)) return;
 
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(item_id, true);
-    if (!xrr_item_rides_world_channel(se)) return;
+    CSE_ALifeDynamicObject* se = alife->objects().object(item_id, true);
+    if (!xrr_item_rides_world_channel(se) || xrr_rows_carry_root(se)) return;
 
-    broadcast_item_spawn(se, created ? XrrReach::World : XrrReach::Ready);
+    broadcast_item_spawn(se, XrrReach::World);
 }
 
 static u32 s_taken_parented_lines = 0;
@@ -507,13 +509,7 @@ void xrr_on_world_item_offline(u16 item_id)
     // and release that follow see it free-standing.
     if (se && se->ID_Parent != u16(-1) && smart_cast<CSE_ALifeItem*>(se)
         && xrr_classify_holder(se->ID_Parent).cls == XrrHolderClass::Player)
-    {
         state_held_item_removal(item_id, se->ID_Parent);
-        return;
-    }
-
-    if (xrr_item_rides_world_channel(se))
-        broadcast_item_remove(item_id, XRR_ITEM_REMOVE_OFFLINE);
 }
 
 void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
@@ -545,16 +541,18 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy)
         state_held_item_removal(item_id, parent_at_destroy);
 }
 
+// Creation rows carry every registered, saved item outside a player; this fact is left
+// with player inventories (actor-relative parents), items the registry never holds (the
+// NPC bolt, an item spawned into a monster) and registered unsaved ones (a scripted bolt).
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
 {
     if (!host_session()) return;
-    if (parent_id == u16(-1))             // the online hook owns it
-    {
-        const CALifeSimulator* alife = ai().get_alife();
-        if (alife && xrr_item_rides_world_channel(alife->objects().object(item_id, true)))
-            s_parentless_creations.insert(item_id);
+    if (parent_id == u16(-1)) return;
+
+    const CALifeSimulator* alife = ai().get_alife();
+    const CSE_ALifeDynamicObject* rec = alife ? alife->objects().object(item_id, true) : nullptr;
+    if (rec && rec->can_save() && xrr_classify_holder(parent_id).cls != XrrHolderClass::Player)
         return;
-    }
 
     s_pending_creations.push_back({ { item_id, Device.dwFrame,
                                       Device.dwFrame + XRR_CREATION_PARENT_WAIT_FRAMES },
@@ -563,7 +561,7 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id)
 
 u32 xrr_creations_pending_for_parent(u16 parent_id)
 {
-    u32 n = 0;
+    u32 n = xrr_creation_rows_pending_in(parent_id);
     for (const auto& c : s_pending_creations)
         if (c.parent_id == parent_id && c.queued == Device.dwFrame) ++n;
     return n;
@@ -571,6 +569,7 @@ u32 xrr_creations_pending_for_parent(u16 parent_id)
 
 bool xrr_has_pending_creations(u16 parent_id)
 {
+    if (xrr_creation_rows_pending_in(parent_id)) return true;
     for (const auto& c : s_pending_creations)
         if (c.parent_id == parent_id) return true;
     return false;
@@ -593,10 +592,10 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
 {
     if (!host_session()) return;
 
-    // A row still queued is written under the new parent; one already sent needs the move.
-    if (xrr_creation_rows_pending(item_id))
-        for (const auto& c : s_pending_creations)
-            if (c.id == item_id) return;
+    // A row still queued is written under the new parent.
+    if (xrr_creation_rows_pending(item_id)) return;
+    for (const auto& c : s_pending_creations)
+        if (c.id == item_id) return;
 
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;
@@ -610,7 +609,6 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
 static u32 s_create_emitted        = 0;
 static u32 s_create_offline_parent = 0;
 static u32 s_create_non_holder     = 0;
-static u32 s_create_in_snapshot    = 0;
 static u32 s_create_gone           = 0;
 static u32 s_create_drop_lines     = 0;
 
@@ -624,14 +622,12 @@ static void log_creation_drop(const PendingCreation& c, CSE_Abstract* se, const 
 
 static void reset_creation_diag(const char* reason)
 {
-    if (s_create_emitted || s_create_offline_parent || s_create_non_holder
-        || s_create_in_snapshot || s_create_gone)
+    if (s_create_emitted || s_create_offline_parent || s_create_non_holder || s_create_gone)
         Msg("[xrRazom][diag] item-creation census (%s): emitted=%u offline_parent=%u "
-            "non_holder_parent=%u carried_by_snapshot=%u gone_before_emit=%u",
-            reason, s_create_emitted, s_create_offline_parent, s_create_non_holder,
-            s_create_in_snapshot, s_create_gone);
+            "non_holder_parent=%u gone_before_emit=%u",
+            reason, s_create_emitted, s_create_offline_parent, s_create_non_holder, s_create_gone);
     s_create_emitted = s_create_offline_parent = s_create_non_holder = 0;
-    s_create_in_snapshot = s_create_gone = s_create_drop_lines = 0;
+    s_create_gone = s_create_drop_lines = 0;
 }
 
 static bool apply_pending_creation(PendingCreation& c, bool last)
@@ -648,22 +644,10 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
         return true;
     }
 
-    // "Not online YET" is not "offline".
+    // Player holders and the unregistered class's spawning holders are live by now.
     const XrrHolder h = xrr_classify_holder(c.parent_id);
-    if (!h.live && Device.dwFrame - c.queued < XRR_CREATION_ONLINE_WAIT_FRAMES)
-    {
-        const CALifeSimulator* alife = ai().get_alife();
-        const CSE_ALifeDynamicObject* parent = alife ? alife->objects().object(c.parent_id, true) : nullptr;
-        if (parent && parent->m_bOnline)
-        {
-            c.deadline = _max(c.deadline, Device.dwFrame + 1);
-            return false;
-        }
-    }
     if (!h.live && !last) return false;
-
-    // Offline, only a box CSE is a parent the peer's spawn arm can seat.
-    if (!h.live && h.cls != XrrHolderClass::Box)
+    if (!h.live)
     {
         ++s_create_offline_parent;
         log_creation_drop(c, se, "parent never came online");
@@ -674,21 +658,6 @@ static bool apply_pending_creation(PendingCreation& c, bool last)
         ++s_create_non_holder;
         log_creation_drop(c, se, "parent is not an item holder");
         return true;
-    }
-
-    // A pending seed snapshot only dedupes: it enumerates the inventory when it
-    // fires, so an item not seated yet is waited for, never skipped.
-    if (h.cls == XrrHolderClass::LiveNpc && xrr_npc_snapshot_pending(c.parent_id))
-    {
-        CObject* obj = Level().Objects.net_Find(c.id);
-        CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
-        if (itm && !itm->IsInvalid() && obj->H_Parent() == h.live)
-        {
-            ++s_create_in_snapshot;
-            pop_world_item_exclude(c.id);   // unpopped, it would swallow a later fact
-            return true;
-        }
-        if (!last) return false;
     }
 
     ++s_create_emitted;
@@ -784,7 +753,6 @@ void xrr_item_facts_host_clear(const char* reason)
     s_consume_window_until = 0;
     s_pending_creations.clear();
     s_pending_rejects.clear();
-    s_parentless_creations.clear();
     s_pending_box_loot.clear();
     s_taken_parented_lines = 0;
     reset_creation_diag(reason);

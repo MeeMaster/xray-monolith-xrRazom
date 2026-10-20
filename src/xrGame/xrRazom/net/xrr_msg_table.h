@@ -175,9 +175,9 @@ XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock tra
 XRR_MSG( INTERACT,                0, "INTERACT"      )  // door/campfire/button activate
 XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
-XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
+XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // a world object the rows don't carry (debris, unsaved); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
-XRR_MSG( WORLD_FIXTURE,           0, "W_FIXTURE"     )  // a runtime fixture's row (DELTA) or its se_object mutations (SE_MUTATE), by u16 sentinel
+XRR_MSG( WORLD_FIXTURE,           0, "W_FIXTURE"     )  // creation rows (DELTA) or a fixture's se_object mutations (SE_MUTATE), by u16 sentinel
 
 // jf=1: a transition's relocations precede LOAD_LEVEL on the wire; held behind it they
 // would be dropped with the old world.
@@ -186,9 +186,9 @@ XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepba
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb
 XRR_MSG( MUTANT_LOOT,             0, "MUT_LOOT"      )  // REQUEST/STATE/CLOSE/LOOTED: the host rolls mutant parts exactly once
-XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // free-standing; the peer links or spawns
+XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // what creation rows don't carry: player items, a drop to the ground, unsaved items
 XRR_MSG( ITEM_MOVE,               0, "ITEM_MOVE"     )  // parent change
-XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause; OFFLINE must never free the id
+XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause
 XRR_MSG( ITEM_STATE,              0, "ITEM_STATE"    )  // field mutation on one item
 XRR_MSG( CONTAINER_SNAPSHOT,      0, "CONT_SNAP"     )  // chunked: ONE owner's full contents; FINAL reconciles
 XRR_MSG( CONTAINER_OPEN,          0, "CONT_OPEN"     )  // kind picks the host-side prep

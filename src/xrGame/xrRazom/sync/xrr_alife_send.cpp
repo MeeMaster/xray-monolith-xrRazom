@@ -567,9 +567,8 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     // g_pGameLevel goes null first in level unload; skip that release flood.
     if (!g_pGameLevel) return;
 
-    // Seed fixtures can't use WORLD_OBJECT_REMOVE: peers ignore it for seed-owned
-    // copies, and most fixture classes have no remove message at all. A parentless
-    // offline release has no other voice; children ride their root's or ITEM_REMOVE.
+    // Most fixture classes have no remove message, and a parentless offline release
+    // has no other voice; children ride their root's or ITEM_REMOVE.
     if (!se->cast_creature_abstract())
     {
         const CSE_ALifeObject* obj = smart_cast<const CSE_ALifeObject*>(se);

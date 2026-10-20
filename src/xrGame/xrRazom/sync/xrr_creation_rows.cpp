@@ -6,7 +6,7 @@
 #include "xrr_item_facts.h"
 #include "xrr_item_facts_host.h"
 #include "xrr_entity_release.h"
-#include "xrr_possession.h"
+#include "xrr_item_facts_peer.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -190,6 +190,17 @@ bool xrr_creation_rows_pending(u16 id)
     return false;
 }
 
+u32 xrr_creation_rows_pending_in(u16 parent_id)
+{
+    const CALifeSimulator* alife = ai().get_alife();
+    if (s_pending.empty() || !alife) return 0;
+    u32 n = 0;
+    for (const PendingCreation& p : s_pending)
+        if (const CSE_Abstract* se = alife->objects().object(p.id, true))
+            if (se->ID_Parent == parent_id) ++n;
+    return n;
+}
+
 void xrr_creation_rows_forget_subtree(CSE_ALifeDynamicObject* root)
 {
     if (s_pending.empty() || !root) return;
@@ -244,10 +255,9 @@ void xrr_creation_rows_host_tick()
         if (skip_reason(alife, top, exclude_conn, s_stats)) continue;
 
         XrrWriter entry;
-        const u16 rows = xrr_write_creation_rows(entry, top, /*refresh*/ true);
+        const u16 rows = xrr_write_creation_rows(entry, top);
         if (!rows) { ++s_stats.unsaved; continue; }
         if (!entry_fits(entry, top)) continue;
-        xrr_world_seed_note_cut(top);
 
         if (exclude_conn)
             send_single(mgr, entry, exclude_conn);
@@ -272,22 +282,6 @@ void xrr_creation_rows_host_tick()
                         s_pending.end());
 }
 
-bool xrr_creation_rows_send_now(CSE_ALifeDynamicObject* top)
-{
-    XrrNetManager* mgr = host_session();
-    if (!mgr || !top) return false;
-    // Called from inside net_Spawn: a re-save now would run the binder's save before
-    // its net_spawn, so the row goes as the server entity holds it.
-    XrrWriter entry;
-    const u16 rows = xrr_write_creation_rows(entry, top, /*refresh*/ false);
-    if (!rows || !entry_fits(entry, top)) return false;
-    send_single(mgr, entry, 0);
-    xrr_creation_rows_forget_subtree(top);
-    Msg("[xrRazom][creation] fixture -> peers: id=%u sec=%s, %u rows (%u B)",
-        u32(top->ID), top->s_name.c_str(), u32(rows), u32(entry.buf.size()));
-    return true;
-}
-
 void xrr_creation_rows_clear()
 {
     s_pending.clear();
@@ -299,8 +293,9 @@ namespace
 {
     struct ParkedEntry
     {
-        u16           id;
-        xr_vector<u8> bytes;   // u16 n_rows + rows
+        u16            id;
+        xr_vector<u16> ids;     // every row's, the root first
+        xr_vector<u8>  bytes;   // u16 n_rows + rows + flags
         u32           since_ms;
     };
     xr_vector<ParkedEntry> s_parked;
@@ -308,26 +303,8 @@ namespace
     // An entry still waiting after this is lost for good: its id stays held here.
     constexpr u32 PARK_MS = 10000;
 
-    u32 s_noop_lines = 0, s_drop_lines = 0, s_gap_lines = 0;
+    u32 s_noop_lines = 0, s_drop_lines = 0;
     u32 s_lines_second = 0;
-
-    // An old path's creation is a gap only if no row for it lands soon after: the
-    // host's online-edge ITEM_SPAWN can precede the row within a frame.
-    struct OpenGap { u16 id; shared_str section; pcstr path; u32 since_ms; };
-    xr_vector<OpenGap> s_gaps;
-    constexpr u32 GAP_GRACE_MS = 2000;
-    u32 s_late_rows = 0;
-
-    void close_gap(u16 id)
-    {
-        for (auto it = s_gaps.begin(); it != s_gaps.end(); ++it)
-        {
-            if (it->id != id) continue;
-            s_gaps.erase(it);
-            ++s_late_rows;
-            return;
-        }
-    }
 
     bool line_budget(u32& lines)
     {
@@ -335,14 +312,15 @@ namespace
         if (second != s_lines_second)
         {
             s_lines_second = second;
-            s_noop_lines = s_drop_lines = s_gap_lines = 0;
+            s_noop_lines = s_drop_lines = 0;
         }
         return lines++ < 8;
     }
 
-    enum class Apply : u8 { Done, Wait };
+    // Settle: a fixture waits out the post-load settle; its wait clock does not run.
+    enum class Apply : u8 { Done, Wait, Settle };
 
-    bool read_rows(XrrReader& rd, xr_vector<XrrHostRow>& rows)
+    bool read_rows(XrrReader& rd, xr_vector<XrrHostRow>& rows, xr_vector<u8>& flags)
     {
         const u16 n = rd.r_u16();
         // A row is at least 7 bytes: a garbage count must not size the allocation.
@@ -350,19 +328,30 @@ namespace
         rows.resize(n);
         for (XrrHostRow& r : rows)
             if (!xrr_host_row_read(rd, r)) return false;
-        return true;
+        flags.resize(n);
+        for (u8& f : flags)
+            f = rd.r_u8();
+        return rd.good();
+    }
+
+    // The client-only state a row's CSE cannot hold, applied once the copy is online.
+    // Replaces, never merges: a recycled id must not inherit the last tenant's bits.
+    void queue_row_flags(u16 id, u8 flags)
+    {
+        xrr_queue_client_flags(id, flags, u8(~flags));
     }
 
     bool parked_holds(u16 id)
     {
         for (const ParkedEntry& p : s_parked)
-            if (p.id == id) return true;
+            if (std::find(p.ids.begin(), p.ids.end(), id) != p.ids.end()) return true;
         return false;
     }
 
     // Item children, parent first, under an offline root this peer holds; register_object
     // attaches an inventory item to its parent's record. A child already held stays as it is.
-    u32 register_children(CALifeSimulator* a, const xr_vector<XrrHostRow>& rows, xr_set<u16>& kept)
+    u32 register_children(CALifeSimulator* a, const xr_vector<XrrHostRow>& rows,
+                          const xr_vector<u8>& flags, xr_set<u16>& kept)
     {
         u32 dropped = 0;
         for (size_t i = 1; i < rows.size(); ++i)
@@ -388,6 +377,7 @@ namespace
             xrr_host_row_register(a, child);
             kept.insert(static_cast<u16>(child->ID));
             xrr_host_row_store_blob(static_cast<u16>(child->ID), rows[i].blob);
+            queue_row_flags(rows[i].id, flags[i]);
         }
         return dropped;
     }
@@ -409,35 +399,7 @@ namespace
     // A peer loading a level holds every entry, and their wait clocks with them.
     bool world_ready()
     {
-        return ai().get_alife() && g_pGameLevel && !Device.dwPrecacheFrame && xrr::worldseed::peer_settled();
-    }
-
-    // A row parked until the world settles is not missing; the grace runs only past that.
-    void report_gaps()
-    {
-        if (s_gaps.empty()) return;
-        const u32 now = Device.dwTimeGlobal;
-        if (!world_ready())
-        {
-            for (OpenGap& g : s_gaps) g.since_ms = now;
-            return;
-        }
-        const CALifeSimulator* alife = ai().get_alife();
-        for (auto it = s_gaps.begin(); it != s_gaps.end();)
-        {
-            if (parked_holds(it->id)) it->since_ms = now;
-            if (now - it->since_ms < GAP_GRACE_MS) { ++it; continue; }
-            // A copy outside the registry (an item spawned into a monster) or one already
-            // gone is the class rows leave to ITEM_SPAWN by design.
-            const CSE_ALifeObject* se = alife
-                ? smart_cast<const CSE_ALifeObject*>(alife->objects().object(it->id, true)) : nullptr;
-            if (se && se->s_name == it->section && line_budget(s_gap_lines))
-                Msg("![xrRazom][creation] gap: %s created id=%u sec=%s (saveable %d) — no creation row "
-                    "brought it; %u rows so far landed after their old path",
-                    it->path, u32(it->id), it->section.c_str(),
-                    se->m_flags.test(CSE_ALifeObject::flCanSave) ? 1 : 0, s_late_rows);
-            it = s_gaps.erase(it);
-        }
+        return ai().get_alife() && g_pGameLevel && !Device.dwPrecacheFrame;
     }
 
     Apply apply_entry(const xr_vector<u8>& bytes)
@@ -447,13 +409,21 @@ namespace
 
         XrrReader rd(bytes.data(), bytes.size());
         xr_vector<XrrHostRow> rows;
-        if (!read_rows(rd, rows)) return Apply::Done;   // checked at receipt
+        xr_vector<u8> flags;
+        if (!read_rows(rd, rows, flags)) return Apply::Done;   // checked at receipt
 
         CSE_ALifeDynamicObject* root = xrr_host_row_create(rows[0]);
         if (!root)
         {
             Msg("![xrRazom][creation] row id=%u unreadable — dropped", u32(rows[0].id));
             return Apply::Done;
+        }
+        // A light whose CObject is born before the settle stays dark all session. Items
+        // land at once, so a fact naming one finds it.
+        if (!smart_cast<CSE_ALifeItem*>(root) && !xrr::worldseed::peer_settled())
+        {
+            xrr_host_row_discard(root);
+            return Apply::Settle;
         }
         const u16 id = static_cast<u16>(root->ID);
         const shared_str section = root->s_name;
@@ -465,7 +435,6 @@ namespace
         {
             if (existing->s_name == section)
             {
-                close_gap(id);
                 if (!smart_cast<CSE_ALifeItem*>(existing))
                     xrr_host_row_store_blob(id, rows[0].blob);
                 const u16 held_parent = existing->ID_Parent;
@@ -477,7 +446,7 @@ namespace
                 xr_set<u16> kept;
                 kept.insert(id);
                 if (rows.size() > 1 && held && !held->m_bOnline)
-                    dropped = register_children(a, rows, kept);
+                    dropped = register_children(a, rows, flags, kept);
                 if (held_parent != parent_of_row)
                     Msg("![xrRazom][creation] id=%u sec=%s held under parent %u, the host's is %u",
                         u32(id), section.c_str(), u32(held_parent), u32(parent_of_row));
@@ -493,7 +462,8 @@ namespace
         if (parent != u16(-1) && !prec)
         {
             xrr_host_row_discard(root);
-            if (parked_holds(parent)) return Apply::Wait;
+            if (parked_holds(parent))
+                return xrr::worldseed::peer_settled() ? Apply::Wait : Apply::Settle;
             if (line_budget(s_drop_lines))
                 Msg("[xrRazom][creation] id=%u sec=%s dropped — parent %u not held here",
                     u32(id), section.c_str(), u32(parent));
@@ -526,6 +496,7 @@ namespace
                 return Apply::Done;
             }
             xrr_host_row_store_blob(id, rows[0].blob);
+            queue_row_flags(id, flags[0]);
             u32 children = 0;
             for (size_t i = 1; i < rows.size(); ++i)
             {
@@ -541,6 +512,7 @@ namespace
                     continue;
                 }
                 xrr_host_row_store_blob(rows[i].id, rows[i].blob);
+                queue_row_flags(rows[i].id, flags[i]);
                 ++children;
             }
             Msg("[xrRazom][creation] created online: id=%u sec=%s into %u, %u children",
@@ -550,11 +522,12 @@ namespace
 
         xrr_host_row_register(a, root);
         xrr_host_row_store_blob(id, rows[0].blob);
+        queue_row_flags(id, flags[0]);
         if (parent == u16(-1) && !smart_cast<CSE_ALifeItem*>(root))
             xrr_world_rows_note_owned(id, section);
         xr_set<u16> kept;
         kept.insert(id);
-        const u32 dropped = register_children(a, rows, kept);
+        const u32 dropped = register_children(a, rows, flags, kept);
         Msg("[xrRazom][creation] created: id=%u sec=%s parent=%u, %u children (%u dropped)",
             u32(id), section.c_str(), u32(parent), u32(kept.size() - 1), dropped);
         return Apply::Done;
@@ -568,7 +541,8 @@ void xrr::creationrows::peer_handle(XrrReader& rd)
     {
         const u8* start = rd.p;
         xr_vector<XrrHostRow> rows;
-        if (!read_rows(rd, rows))
+        xr_vector<u8> flags;
+        if (!read_rows(rd, rows, flags))
         {
             Msg("![xrRazom][creation] entry %u/%u malformed — the rest of the message dropped",
                 u32(e + 1), u32(entries));
@@ -576,6 +550,8 @@ void xrr::creationrows::peer_handle(XrrReader& rd)
         }
         ParkedEntry pe;
         pe.id = rows[0].id;
+        for (const XrrHostRow& r : rows)
+            pe.ids.push_back(r.id);
         pe.bytes.assign(start, rd.p);
         pe.since_ms = 0;
         s_parked.push_back(std::move(pe));
@@ -603,18 +579,19 @@ void xrr::creationrows::peer_drop_pending()
 
 void xrr::creationrows::peer_tick()
 {
-    report_gaps();
     if (s_parked.empty() || !world_ready()) return;
     const u32 now = Device.dwTimeGlobal;
     // In arrival order: a parent's entry is applied before its child's.
     for (size_t i = 0; i < s_parked.size();)
     {
         ParkedEntry& pe = s_parked[i];
-        if (apply_entry(pe.bytes) == Apply::Done)
+        const Apply r = apply_entry(pe.bytes);
+        if (r == Apply::Done)
         {
             s_parked.erase(s_parked.begin() + i);
             continue;
         }
+        if (r == Apply::Settle) { ++i; continue; }
         if (!pe.since_ms) pe.since_ms = now;
         if (now - pe.since_ms > PARK_MS)
         {
@@ -626,9 +603,7 @@ void xrr::creationrows::peer_tick()
     }
 }
 
-void xrr::creationrows::peer_note_gap(u16 id, pcstr section, pcstr path)
+bool xrr::creationrows::peer_parked(u16 id)
 {
-    // The NPC bolt is never in the host's registry, so no row can carry it.
-    if (xrr_section_is_bolt(section)) return;
-    s_gaps.push_back({ id, shared_str(section), path, Device.dwTimeGlobal });
+    return parked_holds(id);
 }

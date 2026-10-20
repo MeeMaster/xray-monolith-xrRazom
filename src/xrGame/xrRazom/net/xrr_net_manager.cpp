@@ -749,6 +749,8 @@ void XrrNetManager::run_frame_polls(lua_State* L)
 {
     PROF_EVENT("xrr::polls");
     xrr_probe_zone_begin(XPZ_POLLS);
+    // First: snapshot and fact senders below must see this frame's creations announced.
+    if (m_is_host) xrr_creation_rows_host_tick();
     // A peerless host has no receivers; a join re-seeds via send_full/send_equipped.
     if (!m_is_host || !m_players.peers().empty())
         xrr_player_sync_poll_equipped(this);
@@ -768,9 +770,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_peer_progress_delta_tick();
     xrr_tick_pending_item_props();
     xrr_tick_possession();
-    // Creation rows first: an item fact or physics state may name what they create.
-    if (is_host()) { xrr_creation_rows_host_tick(); xrr_item_facts_host_tick(); }
-    else xrr_item_facts_peer_tick();
+    if (is_host()) xrr_item_facts_host_tick(); else xrr_item_facts_peer_tick();
     xrr_tick_pending_explosions();
     xrr_world_objects_tick();
     xrr::worldseed::tick();

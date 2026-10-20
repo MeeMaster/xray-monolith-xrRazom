@@ -11,7 +11,6 @@ class  CSE_ALifeDynamicObject;
 static constexpr u16 XRR_FIXTURE_DELTA = 0xFFFE;
 
 // A parentless saveable runtime fixture that no other channel owns.
-// Peer: the world-object channel's "seed-owned" test.
 bool xrr_is_static_world_seed_se(CSE_Abstract* se);
 
 // A parentless world object no other channel owns (not an item, creature, squad,
@@ -20,18 +19,12 @@ bool xrr_is_world_fixture_se(CSE_Abstract* se);
 
 bool xrr_is_break_spawn_debris(CSE_Abstract* se);
 
-// Host: a row the cut wrote; a fixture the peer then holds needs no creation delta.
-void xrr_world_seed_note_cut(CSE_ALifeDynamicObject* se);
-
-// One fixture the host created mid-session; peers apply it once their world settles.
-void xrr_send_world_seed_delta(CSE_Abstract* se);
-
 // Called from the se_save_var wrap: the se_object store is a Lua table the
 // engine never sees.
 void xrr_mark_se_object_dirty(u16 id);
 
-// Drops the id from the set of fixtures peers already hold. Mandatory on
-// destroy: ids recycle, and a stale entry suppresses the next tenant's delta.
+// Drops the id's se_object mutation state. Mandatory on destroy: ids recycle, and a
+// stale crc suppresses the next tenant's first mutation.
 void xrr_world_seed_forget(u16 id);
 
 // Session end and host save load, not a level change: ids are global.

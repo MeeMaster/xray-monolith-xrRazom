@@ -178,11 +178,6 @@ static void release_local_object(u16 local_id)
         return;
     }
 
-    // This message cannot tell offline from destroy; a seed fixture's own a-life
-    // runs its lifecycle, and its destroy arrives as STATIC_RELEASED.
-    if (xrr_is_static_world_seed_se(se) || xrr_world_rows_peer_owns(local_id))
-        return;
-
     // The peer has no xrServer destroy hook to drop this entity's phys-sync state.
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->phys_broadcast().on_object_destroyed(local_id);
@@ -275,17 +270,9 @@ void xrr_on_world_object_online(u16 object_id)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(object_id, true);
-
-    // A persistent fixture is the seed's: only it carries the CSE state packet (a
-    // lamp's light data lives nowhere else) and the se_object blob.
-    if (xrr_is_static_world_seed_se(se))
-    {
-        xrr_send_world_seed_delta(se);
-        return;
-    }
-
-    if (!xrr_is_world_object_se(se)) return;
+    // Peers hold everything the rows carry; this is debris and unsaved props only.
+    CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
     broadcast_world_object_spawn(se);
 }
@@ -329,10 +316,11 @@ void xrr_on_world_object_offline(u16 object_id)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(object_id, true);
-    if (!xrr_is_world_object_se(se)) return;
+    // A row-held copy stays on the peer, offline like the host's: only the class the
+    // online edge announces is taken back here.
+    CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
-    // World, as its spawn: the receiver spares row and seed copies.
     broadcast_world_object_remove(object_id, XrrReach::World);
 }
 

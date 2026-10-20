@@ -15,6 +15,9 @@ void xrr_handle_item_state(XrrReader& rd);
 // For an item already online whose pose no fact carries. Applies the anti-sink lift.
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle);
 
+// Peer: sets / clears XRR_ROW_* client-only state, applied once the copy is online.
+void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
+
 // Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
 // xrr_defer_item_props.
 u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);

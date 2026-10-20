@@ -856,13 +856,6 @@ void xrr_schedule_npc_snapshot(u16 npc_id, HSteamNetConnection requester, u8 fla
         {npc_id, requester, flags, now + NPC_SNAPSHOT_DEADLINE_MS, 0, now});
 }
 
-bool xrr_npc_snapshot_pending(u16 npc_id)
-{
-    for (const auto& e : s_deferred_npc_snapshots)
-        if (e.npc_id == npc_id && e.requester == k_HSteamNetConnection_Invalid) return true;
-    return false;
-}
-
 // A destroyed item stays in m_all until the client drains its event, and a
 // created one reaches it frames after its fact, so both directions are checked.
 bool xrr_npc_inventory_converged(u16 npc_id, u16* offender)

@@ -91,9 +91,6 @@ void xrr_schedule_npc_snapshot(u16 npc_id,
                                u8 flags = 0);
 void xrr_tick_deferred_npc_snapshots();
 
-// A seed broadcast is still waiting; a requester entry does not count.
-bool xrr_npc_snapshot_pending(u16 npc_id);
-
 // No creation still queued for the NPC, and its client inventory lists exactly
 // its server-side item children. offender: the first item that disagrees,
 // 0xFFFF when a queued creation is the reason.

@@ -37,10 +37,14 @@ u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool ref
 // channel builds). Creation rows share it, so a peer holds the same set either way.
 bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se);
 
+// Host: a parentless object the cut and the creation rows carry. Exactly its complement
+// still needs an online-edge announcement (debris, unsaved and redundant objects).
+bool xrr_rows_carry_root(CSE_ALifeDynamicObject* se);
+
 // Host: a newly created object and its contents: u16 n, then rows parent-first by the
-// cut's rule. refresh: each live one is re-saved first, which is only safe once its
-// net_Spawn has finished. 0 and nothing written when the top turns out unsaveable.
-u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top, bool refresh);
+// cut's rule, each live one re-saved first, then one u8 of client-only flags per row
+// (XRR_ROW_*). 0 and nothing written when the top turns out unsaveable.
+u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top);
 
 // Host: cuts inside the scope reuse the first. Only around a per-peer loop that
 // cannot change the registry between peers.

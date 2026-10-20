@@ -4,6 +4,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_item_se_data.h"
 #include "xrr_creation_rows.h"
+#include "xrr_item_facts_host.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_sockets.h"
@@ -326,10 +327,10 @@ namespace
 
     // write_subtree's rule, written as row entries.
     void write_creation_subtree(XrrWriter& w, const CALifeSimulator* alife, CSE_ALifeDynamicObject* se,
-                                bool refresh, RowsBuild& b, u16& n)
+                                RowsBuild& b, u16& n)
     {
         LoadTouched kept;
-        const bool refreshed = refresh && refresh_for_row(se, kept, b);
+        const bool refreshed = refresh_for_row(se, kept, b);
         if (refreshed && !se->can_save() && !smart_cast<CSE_ALifeCustomZone*>(se))
         {
             kept.put(se);
@@ -337,12 +338,13 @@ namespace
         }
         write_row_entry(w, se, false, true);
         if (refreshed) kept.put(se);
+        b.ids.push_back(u16(se->ID));
         ++n;
         for (const ALife::_OBJECT_ID child_id : se->children)
         {
             CSE_ALifeDynamicObject* child = alife->objects().object(child_id, true);
             if (child && child->can_save())
-                write_creation_subtree(w, alife, child, refresh, b, n);
+                write_creation_subtree(w, alife, child, b, n);
         }
     }
 
@@ -399,8 +401,7 @@ namespace
                 ++b.unsaved[se->s_name];
                 continue;
             }
-            if (write_subtree(alife, se, level_of(se), b))
-                xrr_world_seed_note_cut(se);
+            write_subtree(alife, se, level_of(se), b);
         }
         patch_u32(b.raw.buf, count_at, u32(b.ids.size()));
         const u32 rows_ms = ms_since(t_rows);
@@ -605,16 +606,20 @@ bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se)
     return filter_root(se, st);
 }
 
-u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top, bool refresh)
+bool xrr_rows_carry_root(CSE_ALifeDynamicObject* se)
+{
+    return se->ID_Parent == 0xffff && !xrr_world_rows_skips_root(se) && !se->redundant()
+        && (se->can_save() || smart_cast<CSE_ALifeCustomZone*>(se));
+}
+
+u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top)
 {
     const size_t count_at = w.buf.size();
     w.w_u16(0);
     u16 n = 0;
+    RowsBuild b;
     if (const CALifeSimulator* alife = ai().get_alife())
-    {
-        RowsBuild b;
-        write_creation_subtree(w, alife, top, refresh, b, n);
-    }
+        write_creation_subtree(w, alife, top, b, n);
     if (!n)
     {
         w.buf.resize(count_at);
@@ -622,6 +627,8 @@ u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top, bool refr
     }
     w.buf[count_at]     = u8(n);
     w.buf[count_at + 1] = u8(n >> 8);
+    for (const u16 id : b.ids)
+        w.w_u8(xrr_creation_row_flags(id));
     return n;
 }
 

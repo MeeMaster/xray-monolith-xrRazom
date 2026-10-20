@@ -78,3 +78,6 @@ CSE_Abstract* xrr_spawn_item_with_snapshot(CALifeSimulator* alife,
                                            const Fvector& pos, u32 lvid, u16 gvid,
                                            u16 parent_id,
                                            u16 xrr_requested_id = u16(-1));
+
+// Peer: a mirror NPC's client-only prop attach (a head torch). No-op elsewhere.
+void xrr_apply_mirror_item_attached(CInventoryItem* itm, bool attached);
