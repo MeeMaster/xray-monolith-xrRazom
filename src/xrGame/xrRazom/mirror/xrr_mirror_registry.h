@@ -13,7 +13,7 @@ class CSE_Abstract;
 class CSE_ALifeDynamicObject;
 struct XrrWriter;
 struct XrrReader;
-struct XrrCreatureRow;
+struct XrrHostRow;
 
 struct MirrorWeapon {
     xr_string section;
@@ -324,7 +324,7 @@ private:
     // The reason on failure, which leaves obj unregistered.
     pcstr register_row(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool root);
     void refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObject* rec,
-                           const xr_vector<XrrCreatureRow>& rows, bool alive);
+                           const xr_vector<XrrHostRow>& rows, bool alive);
 
     void defer_weapon_change(u16 id, u8 slot, pcstr section);
 

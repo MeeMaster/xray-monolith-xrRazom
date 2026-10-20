@@ -27,6 +27,7 @@
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_facts_peer.h"
+#include "../sync/xrr_creation_rows.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
@@ -767,7 +768,9 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_peer_progress_delta_tick();
     xrr_tick_pending_item_props();
     xrr_tick_possession();
-    if (is_host()) xrr_item_facts_host_tick(); else xrr_item_facts_peer_tick();
+    // Creation rows first: an item fact or physics state may name what they create.
+    if (is_host()) { xrr_creation_rows_host_tick(); xrr_item_facts_host_tick(); }
+    else xrr_item_facts_peer_tick();
     xrr_tick_pending_explosions();
     xrr_world_objects_tick();
     xrr::worldseed::tick();

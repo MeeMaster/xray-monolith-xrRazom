@@ -6,10 +6,11 @@ class  CSE_Abstract;
 class  CSE_ALifeDynamicObject;
 
 // World fixtures: parentless non-item world objects. The host's world cut
-// carries them all; this module replicates the ones the host creates later
-// (DELTA) and their se_object state (SE_MUTATE), as WORLD_FIXTURE.
+// carries them all; this module owns WORLD_FIXTURE: creation rows (DELTA, written
+// and applied by xrr_creation_rows) and se_object state (SE_MUTATE).
+static constexpr u16 XRR_FIXTURE_DELTA = 0xFFFE;
 
-// A parentless runtime-minted fixture: what a creation DELTA carries.
+// A parentless saveable runtime fixture that no other channel owns.
 // Peer: the world-object channel's "seed-owned" test.
 bool xrr_is_static_world_seed_se(CSE_Abstract* se);
 
@@ -46,17 +47,17 @@ void peer_handle_fixture(XrrReader& rd);
 // Peer: drops the pending blobs, deltas and mutations of an abandoned world.
 void peer_drop_pending();
 
-// A blob stored once xrr_se_data_ready(), by the same flush as a delta's.
+// A build's item blob, stored once xrr_se_data_ready().
 void defer_blob(u16 id, xr_vector<u8>&& blob);
 
 // Called from STATIC_RELEASED for every id, even ones with no local entity: a
-// parked delta would resurrect the fixture once its id frees.
-void forget_pending_delta(u16 id);
-
-// Same rule for a parked mutation: it must not land on the id's next tenant.
+// parked mutation must not land on the id's next tenant.
 void forget_pending_mutation(u16 id);
 
-// Peer: applies settled deltas, flushes deferred blobs, drains mutations.
+// Peer: the world has been past precache long enough for a creation to light up.
+bool peer_settled();
+
+// Peer: applies creation rows, flushes deferred blobs, drains mutations.
 // Host: flushes the se_save_var dirty set.
 void tick();
 }

@@ -15,6 +15,7 @@
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"
 #include "xrr_world_rows.h"
+#include "xrr_creation_rows.h"
 #include "../net/xrr_world_entry.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_entity_release.h"
@@ -400,15 +401,17 @@ void xrr_on_alife_npc_online(u16 id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host() || !g_pGameLevel) return;
 
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_ALifeDynamicObject* root = alife ? alife->objects().object(id, true) : nullptr;
+    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy_local(id)) return;
+    // Its loadout rides this edge or a joiner's bulk, never single creation rows.
+    xrr_creation_rows_forget_subtree(root);
+
     auto* pm = mgr->get_player_manager();
     bool any_ready = false;
     for (const auto& p : pm->peers())
         if (pm->is_ready(p.netid)) { any_ready = true; break; }
     if (!any_ready) return;
-
-    const CALifeSimulator* alife = ai().get_alife();
-    CSE_ALifeDynamicObject* root = alife ? alife->objects().object(id, true) : nullptr;
-    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy_local(id)) return;
 
     XrrWriter w;
     xrr_write_creature_online_entry(w, root, nullptr);
@@ -525,7 +528,7 @@ void xrr_handle_static_released(XrrReader& rd)
         XrrStrView section = rd.r_str();
 
         // Before the presence test: a queued fixture has no local entity yet.
-        xrr::worldseed::forget_pending_delta(id);
+        xrr::creationrows::peer_forget(id);
         xrr::worldseed::forget_pending_mutation(id);
         XrrZoneStateSync::forget(id);
 
@@ -559,6 +562,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     // An offline release never reaches Process_event_destroy's forget. Before the
     // level-unload guard: a recycled id must not inherit the suppression.
     xrr_world_seed_forget(static_cast<u16>(se->ID));
+    xrr_creation_rows_forget(static_cast<u16>(se->ID));
 
     // g_pGameLevel goes null first in level unload; skip that release flood.
     if (!g_pGameLevel) return;

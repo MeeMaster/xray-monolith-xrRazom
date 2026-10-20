@@ -403,6 +403,12 @@
     <ClCompile Include="sync\xrr_world_seed.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_host_row.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_creation_rows.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_world_rows.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -530,6 +536,12 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_seed.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_host_row.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_creation_rows.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_rows.h">

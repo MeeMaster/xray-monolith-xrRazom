@@ -21,6 +21,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrr_creation_rows.h"
 
 // The g_pGameLevel test is the level-unload guard: facts for the departing
 // level's ids would land on peers after their new-level spawn.
@@ -69,6 +70,14 @@ static bool spawn_announced_elsewhere(u16 item_id)
     // Sequenced: find_suppress erases expired entries, which moves end().
     const auto it = find_suppress(item_id, [](const WorldItemSuppress& s) { return s.spawn_only; });
     return it != s_suppress.end();
+}
+
+bool xrr_world_item_route(u16 item_id, u32& exclude_conn)
+{
+    if (spawn_announced_elsewhere(item_id)) return false;
+    const auto it = find_suppress(item_id, [](const WorldItemSuppress& s) { return s.sender_conn != 0; });
+    exclude_conn = it != s_suppress.end() ? it->sender_conn : 0;
+    return true;
 }
 
 static u32 pop_world_item_exclude(u16 item_id)
@@ -400,9 +409,14 @@ static void state_held_item_removal(u16 item_id, u16 parent_id)
 {
     if (parent_dying(parent_id)) return;
 
-    // Peers never heard of a still-queued creation: drop it and send no remove.
+    // A still-queued creation is dropped; peers heard of it only if its row went out.
     for (auto it = s_pending_creations.begin(); it != s_pending_creations.end(); ++it)
-        if (it->id == item_id) { s_pending_creations.erase(it); return; }
+    {
+        if (it->id != item_id) continue;
+        s_pending_creations.erase(it);
+        if (xrr_creation_rows_pending(item_id)) return;
+        break;
+    }
 
     const u8 cause = removal_cause_for(parent_id);
     // The peer cannot report a CONSUME back, so the host drops its record here.
@@ -579,8 +593,10 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id)
 {
     if (!host_session()) return;
 
-    for (const auto& c : s_pending_creations)
-        if (c.id == item_id) return;
+    // A row still queued is written under the new parent; one already sent needs the move.
+    if (xrr_creation_rows_pending(item_id))
+        for (const auto& c : s_pending_creations)
+            if (c.id == item_id) return;
 
     CSE_Abstract* se = xrr_server_entity(item_id);
     if (!se || !smart_cast<CSE_ALifeItem*>(se)) return;

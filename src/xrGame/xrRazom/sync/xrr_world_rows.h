@@ -33,6 +33,15 @@ void xrr_world_rows_cut_done();
 class CSE_ALifeDynamicObject;
 u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool refresh_children);
 
+// Host: the cut's root filter (the actor, creatures, squads, and the classes another
+// channel builds). Creation rows share it, so a peer holds the same set either way.
+bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se);
+
+// Host: a newly created object and its contents: u16 n, then rows parent-first by the
+// cut's rule. refresh: each live one is re-saved first, which is only safe once its
+// net_Spawn has finished. 0 and nothing written when the top turns out unsaveable.
+u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top, bool refresh);
+
 // Host: cuts inside the scope reuse the first. Only around a per-peer loop that
 // cannot change the registry between peers.
 struct XrrWorldRowsBatch
@@ -47,6 +56,8 @@ void xrr_world_rows_clear();
 // Peer: a parentless non-item the last build registered from a host row. Such an
 // entity is the host's, like any static; the set lives across cross-level reloads.
 bool xrr_world_rows_peer_owns(u16 id);
+// Peer: the same for one a creation row registered after the build.
+void xrr_world_rows_note_owned(u16 id, const shared_str& section);
 // Peer: an id leaving the registry; ids recycle.
 void xrr_world_rows_forget(u16 id);
 // Peer: an item moved before it ever came online. Its cut-era client_data would

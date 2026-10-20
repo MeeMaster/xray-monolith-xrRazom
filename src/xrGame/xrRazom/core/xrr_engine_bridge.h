@@ -259,6 +259,10 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 class CSE_Abstract;
 void xrr_on_alife_entity_release(CSE_Abstract* se);
 
+// A new entity entered the registry (not a load). Host: queued for its creation row,
+// which is written once the minting code has finished the entity.
+void xrr_on_alife_object_added(u16 id);
+
 // box_id == 0: no ammo box was consumed.
 void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
                           u16 box_id, u16 box_count);

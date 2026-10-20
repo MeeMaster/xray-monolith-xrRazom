@@ -3,6 +3,7 @@
 #include "xrr_world_seed.h"
 #include "xrr_world_objects.h"
 #include "xrr_item_se_data.h"
+#include "xrr_creation_rows.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_sockets.h"
@@ -280,8 +281,8 @@ namespace
         return true;
     }
 
-    // WORLD_FIXTURE DELTA's entry: u16 id, u16 len + Spawn_Write(TRUE), u16 len +
-    // UPDATE_Write, then the se blob field.
+    // One row on the wire: u16 id, u16 len + Spawn_Write(TRUE), u16 len +
+    // UPDATE_Write, then the se blob field (xrr_host_row_read).
     void write_row_entry(XrrWriter& w, CSE_ALifeDynamicObject* se, bool strip_client_data, bool with_se)
     {
         xr_vector<u8> kept_data;
@@ -320,6 +321,28 @@ namespace
             if (refreshed) kept.put(child);
             ++n;
             write_creature_children(w, alife, child, refresh, b, n);
+        }
+    }
+
+    // write_subtree's rule, written as row entries.
+    void write_creation_subtree(XrrWriter& w, const CALifeSimulator* alife, CSE_ALifeDynamicObject* se,
+                                bool refresh, RowsBuild& b, u16& n)
+    {
+        LoadTouched kept;
+        const bool refreshed = refresh && refresh_for_row(se, kept, b);
+        if (refreshed && !se->can_save() && !smart_cast<CSE_ALifeCustomZone*>(se))
+        {
+            kept.put(se);
+            return;
+        }
+        write_row_entry(w, se, false, true);
+        if (refreshed) kept.put(se);
+        ++n;
+        for (const ALife::_OBJECT_ID child_id : se->children)
+        {
+            CSE_ALifeDynamicObject* child = alife->objects().object(child_id, true);
+            if (child && child->can_save())
+                write_creation_subtree(w, alife, child, refresh, b, n);
         }
     }
 
@@ -468,6 +491,10 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return send_failed(conn, netid, "no a-life", 0, 0);
 
+    // Pending creations go to the peers already holding a world, so the cut is
+    // their joiner's only copy.
+    xrr_creation_rows_host_tick();
+
     const bool reuse = s_batch_depth && s_cut.valid && s_cut.codec == current_codec();
     if (reuse)
         Msg("[xrRazom][rows] cut for peer %llu: reusing the batch's cut (%u B %s)",
@@ -572,6 +599,32 @@ u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool ref
     return n;
 }
 
+bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se)
+{
+    FilterStat st;
+    return filter_root(se, st);
+}
+
+u16 xrr_write_creation_rows(XrrWriter& w, CSE_ALifeDynamicObject* top, bool refresh)
+{
+    const size_t count_at = w.buf.size();
+    w.w_u16(0);
+    u16 n = 0;
+    if (const CALifeSimulator* alife = ai().get_alife())
+    {
+        RowsBuild b;
+        write_creation_subtree(w, alife, top, refresh, b, n);
+    }
+    if (!n)
+    {
+        w.buf.resize(count_at);
+        return 0;
+    }
+    w.buf[count_at]     = u8(n);
+    w.buf[count_at + 1] = u8(n >> 8);
+    return n;
+}
+
 void xrr_world_rows_cut_done()
 {
     if (!s_batch_depth)
@@ -617,6 +670,11 @@ bool xrr_world_rows_peer_owns(u16 id)
     const CALifeSimulator* alife = ai().get_alife();
     const CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
     return se && se->s_name == it->second;
+}
+
+void xrr_world_rows_note_owned(u16 id, const shared_str& section)
+{
+    s_row_owned[id] = section;
 }
 
 void xrr_world_rows_forget(u16 id)

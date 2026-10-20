@@ -19,6 +19,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
+#include "xrr_creation_rows.h"
 
 // Handler preamble
 
@@ -409,6 +410,9 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
                 p.id, snap.section.c_str());
             return true;
         }
+        // An offline creature's items ride its next online edge instead.
+        if (!offline->cast_creature_abstract())
+            xrr::creationrows::peer_note_gap(item_id, snap.section.c_str(), "ITEM_SPAWN (offline holder)");
         const bool deferred = xrr_defer_child_props(static_cast<u16>(se->ID), snap, p.id,
                                                     /*holder_live=*/false);
         Msg("[xrRazom] ItemSpawn(parent): id=%u sec=%s -> OFFLINE holder %u (%s)",
@@ -428,6 +432,8 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     }
 
     xrr_defer_item_props(static_cast<u16>(se->ID), snap, p.id);
+    if (p.h.cls != XrrHolderClass::Player)
+        xrr::creationrows::peer_note_gap(item_id, snap.section.c_str(), "ITEM_SPAWN (live holder)");
 
     // An avatar mirror's equip channel may be waiting on exactly this weapon.
     CObject* me = Level().CurrentEntity();
@@ -635,7 +641,9 @@ void xrr_handle_item_spawn(XrrReader& rd)
         return;
     }
 
-    drop_parked_spawn(item_id);
+    // A held item dropped before its holder arrived here is a move, not a missed creation.
+    if (!drop_parked_spawn(item_id) && !fact_entity(item_id))
+        xrr::creationrows::peer_note_gap(item_id, snap.section.c_str(), "ITEM_SPAWN (ground)");
     const u16 local_id = xrr_place_ground_item(snap, pl);
     if (local_id == u16(-1)) return;
 
@@ -688,6 +696,7 @@ void xrr_handle_item_remove(XrrReader& rd)
     }
 
     forget_parked_move(item_id);
+    xrr::creationrows::peer_forget(item_id);
     drop_parked_spawn(item_id);
 
     CSE_Abstract* se = fact_entity(item_id);

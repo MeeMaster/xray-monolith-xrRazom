@@ -4,6 +4,7 @@
 #include "xrr_mirror_map.h"
 #include "xrr_item_se_data.h"
 #include "xrr_entity_release.h"
+#include "xrr_creation_rows.h"
 #include "../player/xrr_player_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
@@ -66,27 +67,7 @@ bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 
 // WORLD_FIXTURE sub-actions, by leading u16 sentinel. Both share one reliable
 // stream, so a mutation can't overtake its fixture's creation.
-static constexpr u16 XRR_SEED_DELTA     = 0xFFFE;
 static constexpr u16 XRR_SEED_SE_MUTATE = 0xFFFD;
-
-// Entry: u16 id, u16 spawn_len + Spawn_Write(TRUE), u16 update_len +
-// UPDATE_Write, then the flag-gated se_object blob.
-static void write_seed_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
-{
-    NET_Packet pkt;
-    se->Spawn_Write(pkt, TRUE);
-
-    w.w_u16(se->ID);
-    w.w_u16(u16(pkt.B.count));
-    w.w_raw(pkt.B.data, u16(pkt.B.count));
-
-    pkt.w_begin(M_UPDATE);
-    se->UPDATE_Write(pkt);
-    w.w_u16(u16(pkt.B.count));
-    w.w_raw(pkt.B.data, u16(pkt.B.count));
-
-    xrr_write_se_blob_field(w, xrr_capture_item_se_blob(static_cast<u16>(se->ID)));
-}
 
 // Host-side: ids peers already hold, from a cut or an earlier delta.
 // Saveable fixtures only: a non-saved one vanishes at the next world rebuild
@@ -120,6 +101,7 @@ void xrr_world_seed_forget(u16 id)
 
 void xrr_world_seed_clear()
 {
+    xrr_creation_rows_clear();
     s_host_seeded.clear();
     s_se_dirty.clear();
     s_se_last_sent.clear();
@@ -166,17 +148,14 @@ void xrr_send_world_seed_delta(CSE_Abstract* se)
 
     // A re-online of a fixture peers already hold, not a new one. An unrecorded
     // zone can't re-online: a restrictor never switches offline.
+    // Still queued: the drain sends it later this frame, after its net_Spawn.
+    if (xrr_creation_rows_pending(static_cast<u16>(dyn->ID))) return;
+
     if (dyn->m_flags.test(CSE_ALifeObject::flCanSave)
         && !s_host_seeded.insert(static_cast<u16>(dyn->ID)).second) return;
 
-    XrrWriter w;
-    w.w_u16(XRR_SEED_DELTA);
-    write_seed_entry(w, dyn);
-    // A peer not yet cut gets this fixture in its cut.
-    mgr->send_rpc_world(XrrMsgType::WORLD_FIXTURE, w.buf);
-
-    Msg("[xrRazom][worldseed] delta -> peers: id=%u sec=%s (%u bytes)",
-        u32(dyn->ID), dyn->s_name.c_str(), u32(w.buf.size()));
+    if (!xrr_creation_rows_send_now(dyn))
+        s_host_seeded.erase(static_cast<u16>(dyn->ID));
 }
 
 // Peer side
@@ -188,11 +167,8 @@ namespace
     struct PendingBlob { u16 id; xr_vector<u8> blob; };
     xr_vector<PendingBlob> s_pending_blobs;
 
-    // Fixture deltas wait here until the world has settled (a light whose CObject
-    // is born before that stays dark all session) and their id is free of a
-    // local squatter. Past the deadline the id genuinely belongs to someone else.
-    struct PendingDelta { u16 id; xr_vector<u8> bytes; u32 first_frame; bool squatter_released; };
-    xr_vector<PendingDelta> s_pending_deltas;
+    // Creation rows wait until the world has settled: a light whose CObject is born
+    // before that stays dark all session.
     u32 s_postload_frames = 0;
     constexpr u32 XRR_SEED_SETTLE_FRAMES = 120;   // ~2 s past precache
     constexpr u32 XRR_SEED_RETRY_FRAMES  = 3000;
@@ -216,130 +192,6 @@ namespace
         pm.blob        = std::move(blob);
         pm.first_frame = 0;
         s_pending_mutations.push_back(std::move(pm));
-    }
-
-    void store_blob(u16 id, xr_vector<u8>&& blob)
-    {
-        if (blob.empty()) return;
-        if (!xrr_se_data_ready())
-        {
-            s_pending_blobs.push_back({ id, std::move(blob) });
-            return;
-        }
-        XrrReader br(blob.data(), blob.size());
-        xrr_read_item_se_data(br, id);
-    }
-
-    enum class DeltaResult { Done, Wait };
-
-    // Every field, blob included, is read before any return.
-    DeltaResult apply_delta(const xr_vector<u8>& bytes, bool& squatter_released)
-    {
-        const CALifeSimulator* alife_c = ai().get_alife();
-        xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
-        if (!alife_c || !srv) return DeltaResult::Wait;
-        CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_c);
-
-        XrrReader rd(bytes.data(), bytes.size());
-        const u16 id        = rd.r_u16();
-        const u16 spawn_len = rd.r_u16();
-        XrrStrView spawn    = rd.r_str_raw(spawn_len);
-        const u16 upd_len   = rd.r_u16();
-        XrrStrView upd      = rd.r_str_raw(upd_len);
-        xr_vector<u8> blob;
-        const bool blob_ok  = xrr_read_se_blob_field(rd, blob);
-
-        NET_Packet pkt;
-        if (!rd.good() || !blob_ok || !spawn_len
-            || spawn_len > sizeof(pkt.B.data) || upd_len > sizeof(pkt.B.data))
-        {
-            Msg("![xrRazom][worldseed] delta id=%u malformed — dropped", u32(id));
-            return DeltaResult::Done;
-        }
-        pkt.B.count = spawn_len;
-        std::memcpy(pkt.B.data, spawn.ptr, spawn_len);
-        u16 pkt_id;
-        pkt.r_begin(pkt_id);
-        if (pkt_id != M_SPAWN) return DeltaResult::Done;
-        string128 section;
-        pkt.r_stringZ(section);
-
-        // Already present with this section: the host's blob still lands.
-        if (CSE_Abstract* existing = alife_c->objects().object(id, true))
-        {
-            if (0 == xr_strcmp(existing->s_name.c_str(), section))
-            {
-                store_blob(id, std::move(blob));
-                return DeltaResult::Done;
-            }
-            // An online squatter frees its id a destroy round later; one the peer must
-            // keep drops the delta.
-            if (!squatter_released)
-            {
-                if (!xrr_release_squatter(id, section, "worldseed")) return DeltaResult::Done;
-                squatter_released = true;
-            }
-            return DeltaResult::Wait;
-        }
-
-        // Probe first: PerformIDgen on a taken id asserts.
-        if (xrr_adopt_host_id(id, section) == u16(-1)) return DeltaResult::Wait;
-
-        CSE_Abstract* se = F_entity_Create(section);
-        CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
-        if (!dyn)
-        {
-            Msg("![xrRazom][worldseed] can't create entity '%s' (id=%u)", section, u32(id));
-            if (se) F_entity_Destroy(se);
-            return DeltaResult::Done;
-        }
-        dyn->Spawn_Read(pkt);
-
-        NET_Packet upkt;
-        upkt.B.count = upd_len;
-        std::memcpy(upkt.B.data, upd.ptr, upd_len);
-        u16 upkt_id;
-        upkt.r_begin(upkt_id);
-        if (upkt_id != M_UPDATE)
-        {
-            F_entity_Destroy(se);
-            return DeltaResult::Done;
-        }
-        dyn->UPDATE_Read(upkt);
-
-        srv->PerformIDgen(id);   // safe: probed free above, same tick, nothing allocates between
-        alife->register_object(dyn, true);
-        dyn->m_bALifeControl = true;
-
-        // Blob after registration: se_save_var resolves alife_object(id).
-        store_blob(id, std::move(blob));
-        if (!dyn->m_bOnline)
-            alife->add_online(dyn, true);
-
-        Msg("[xrRazom][worldseed] delta applied: id=%u sec=%s", u32(id), section);
-        return DeltaResult::Done;
-    }
-
-    void drain_pending_deltas()
-    {
-        if (s_pending_deltas.empty() || s_postload_frames <= XRR_SEED_SETTLE_FRAMES) return;
-
-        const u32 now = Device.dwFrame;
-        auto w = s_pending_deltas.begin();
-        for (auto d = s_pending_deltas.begin(); d != s_pending_deltas.end(); ++d)
-        {
-            if (apply_delta(d->bytes, d->squatter_released) == DeltaResult::Done) continue;
-            if (!d->first_frame) d->first_frame = now;
-            if (now - d->first_frame > XRR_SEED_RETRY_FRAMES)
-            {
-                Msg("![xrRazom][worldseed] delta gave up: id=%u still held after %u frames",
-                    u32(d->id), XRR_SEED_RETRY_FRAMES);
-                continue;
-            }
-            if (w != d) *w = std::move(*d);
-            ++w;
-        }
-        s_pending_deltas.erase(w, s_pending_deltas.end());
     }
 
     void flush_pending_blobs()
@@ -509,14 +361,9 @@ void xrr::worldseed::peer_handle_fixture(XrrReader& rd)
     const u16 lead = rd.r_u16();
     if (!rd.good()) return;
 
-    if (lead == XRR_SEED_DELTA)
+    if (lead == XRR_FIXTURE_DELTA)
     {
-        PendingDelta pd;
-        pd.id = rd.end - rd.p >= 2 ? u16(rd.p[0] | (rd.p[1] << 8)) : u16(-1);
-        pd.bytes.assign(rd.p, rd.end);
-        pd.first_frame = 0;
-        pd.squatter_released = false;
-        s_pending_deltas.push_back(std::move(pd));
+        xrr::creationrows::peer_handle(rd);
         return;
     }
     if (lead == XRR_SEED_SE_MUTATE)
@@ -562,9 +409,7 @@ void xrr::worldseed::peer_drop_pending()
         Msg("[xrRazom][worldseed] dropping %u pending blobs", u32(s_pending_blobs.size()));
     s_pending_blobs.clear();
 
-    if (!s_pending_deltas.empty())
-        Msg("[xrRazom][worldseed] dropping %u pending deltas", u32(s_pending_deltas.size()));
-    s_pending_deltas.clear();
+    xrr::creationrows::peer_drop_pending();
 
     if (!s_pending_mutations.empty())
         Msg("[xrRazom][sestore] dropping %u pending mutations", u32(s_pending_mutations.size()));
@@ -572,15 +417,9 @@ void xrr::worldseed::peer_drop_pending()
     s_postload_frames = 0;
 }
 
-void xrr::worldseed::forget_pending_delta(u16 id)
+bool xrr::worldseed::peer_settled()
 {
-    for (auto it = s_pending_deltas.begin(); it != s_pending_deltas.end(); ++it)
-    {
-        if (it->id != id) continue;
-        Msg("[xrRazom][worldseed] delta dropped: id=%u released by host before it landed", u32(id));
-        s_pending_deltas.erase(it);
-        return;
-    }
+    return s_postload_frames > XRR_SEED_SETTLE_FRAMES;
 }
 
 void xrr::worldseed::forget_pending_mutation(u16 id)
@@ -601,9 +440,9 @@ void xrr::worldseed::tick()
     else
         s_postload_frames = 0;
 
-    // Deltas first, so a fixture landing this tick gets its blob flushed and its
-    // queued mutation applied the same tick.
-    drain_pending_deltas();
+    // Creations first, so a fixture landing this tick gets its queued mutation
+    // applied the same tick.
+    xrr::creationrows::peer_tick();
     flush_pending_blobs();
     drain_pending_mutations();
 

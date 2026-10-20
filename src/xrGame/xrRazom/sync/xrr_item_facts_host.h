@@ -48,6 +48,10 @@ void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& 
 void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0,
                              bool spawn_only = false);
 
+// Reads the ledger without popping it, for a creation row: false when the item's
+// existence is announced elsewhere, else the peer to leave out (0 = none).
+bool xrr_world_item_route(u16 item_id, u32& exclude_conn);
+
 // While open, destroying an avatar-held item is stated as CONSUME: the one path
 // that destroys a player's item with no recourse.
 void xrr_arm_quest_consume_window();

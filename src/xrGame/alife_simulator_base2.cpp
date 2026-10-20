@@ -12,6 +12,7 @@
 #include "alife_registry_wrappers.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "alife_graph_registry.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 #include "alife_object_registry.h"
 #include "alife_story_registry.h"
 #include "alife_schedule_registry.h"
@@ -25,7 +26,10 @@ void CALifeSimulatorBase::register_object(CSE_ALifeDynamicObject* object, bool a
 	object->on_before_register();
 
 	if (add_object)
+	{
 		objects().add(object);
+		xrr_on_alife_object_added(object->ID);
+	}
 
 	graph().update(object);
 	scheduled().add(object);
