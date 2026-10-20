@@ -468,6 +468,20 @@ static void park_world_move(u16 id, const XrrItemPlacement& pl)
                                 u16(-1), pl });
 }
 
+// A newer fact supersedes a parented spawn still waiting for its holder, which would
+// otherwise land later and pull the item back (the host avatar spawns seconds late).
+static bool drop_parked_spawn(u16 item_id)
+{
+    bool dropped = false;
+    for (auto it = s_pending_parented.begin(); it != s_pending_parented.end(); )
+    {
+        if (it->id != item_id) { ++it; continue; }
+        it = s_pending_parented.erase(it);
+        dropped = true;
+    }
+    return dropped;
+}
+
 // The join bundle's host-actor items wait in s_pending_parented for the avatar's
 // mirror, so a move of one lands on the parked spawn instead of a missing entity.
 static bool retarget_parked_spawn(u16 item_id, u16 dest, const XrrItemPlacement& pl)
@@ -621,6 +635,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
         return;
     }
 
+    drop_parked_spawn(item_id);
     const u16 local_id = xrr_place_ground_item(snap, pl);
     if (local_id == u16(-1)) return;
 
@@ -673,13 +688,7 @@ void xrr_handle_item_remove(XrrReader& rd)
     }
 
     forget_parked_move(item_id);
-
-    // A parked spawn would land later as a ghost at the freed id.
-    for (auto it = s_pending_parented.begin(); it != s_pending_parented.end(); )
-    {
-        if (it->id == item_id) it = s_pending_parented.erase(it);
-        else                   ++it;
-    }
+    drop_parked_spawn(item_id);
 
     CSE_Abstract* se = fact_entity(item_id);
     if (!se) return;
