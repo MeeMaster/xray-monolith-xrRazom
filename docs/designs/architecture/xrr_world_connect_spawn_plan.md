@@ -2768,6 +2768,113 @@ The review of the diff (`E_review_7a.md`) shrank both halves.
   - The 5 s escape logs `online gate escape`.
   - A wait entry older than 10 s restarts the clock, so a recycled id can't inherit an old one.
 
+#### Stage 7b-1, as built (2026-10-20, uncommitted, untested in-game)
+
+7b is split in two, applying decision 4 one step stricter.
+- **7b-1** adds creation rows and keeps every old path running and applying.
+- **7b-2** retires those paths once a session shows no gaps, and moves `attached` / `fixed` /
+  `split_bone` into the row.
+
+This is safer than log-only: if the old paths are right, removing them changes nothing; if they are
+not, the logs show it. Protocol 138.
+
+- **Host:**
+  - **Record point:** `xrr_on_alife_object_added` at `register_object(add_object=true)`
+    (`alife_simulator_base2.cpp`). It runs only on the host, with peers present.
+  - **Drain:** `xrr_creation_rows_host_tick` (`xr/sync/xrr_creation_rows.cpp`). It runs in
+    `run_frame_polls` before the item-facts tick, and at the cut site before the cut is built.
+    - **Skips:**
+      - creatures and squads; the creature online edge also forgets its own subtree;
+      - items whose root is an offline creature;
+      - player-held items;
+      - the cut's root filter (`xrr_world_rows_skips_root`) and redundant roots;
+      - an unsaved top or root;
+      - withheld items, and the suppression ledger (peeked by `xrr_world_item_route`).
+    - **Writes:** each top with its subtree, re-saved like the cut (`xrr_write_creation_rows`).
+    - **Sends:** 128 roots per tick, 128 KB batches, a 480 KB cap per entry, nothing when no peer
+      is world-reachable.
+  - **Seed delta:** its online-edge send goes through `xrr_creation_rows_send_now`, without a
+    re-save, because it runs inside `net_Spawn`. It defers to the drain while the id is still
+    queued.
+  - **Silent removes and moves:** the item-facts suppressions that assumed "peers never heard of a
+    queued creation" stay silent only while `xrr_creation_rows_pending`.
+- **Wire:** `WORLD_FIXTURE` DELTA (`XRR_FIXTURE_DELTA`) = `u16 n_entries` × (`u16 n_rows` + rows).
+  The old seed-delta apply, with its forced online, is deleted.
+- **Peer:** `xrr::creationrows`. Entries are parked in arrival order, and waits are counted only
+  while the world is ready, past the 120-frame settle.
+  - **Already held (same id and section):** never overwritten.
+    - A fixture's se blob still lands.
+    - Missing children are registered under an offline held root.
+    - A parent mismatch is logged.
+  - **Parent absent:** dropped, or waits while the parent's entry is still parked.
+  - **Online parent:** one packet spawn (`Process_spawn`), once every row id passes
+    `xrr_client_slots_clear`.
+  - **Otherwise:** the stage-5 claim, now `xr/sync/xrr_host_row.cpp` and shared with the creature
+    rows, then register.
+- **Observe:** the old `ITEM_SPAWN` creation arms call `peer_note_gap`.
+  - Bolts are ignored.
+  - A gap is printed only if no row for that id lands within 2 s, and the copy is still a registry
+    entity.
+  - The line also counts rows that landed after their old path.
+- **Reviews:** `F_netproto_7b1.md` (symmetric) and `G_review_7b1.md`. Fixed: M1 (silenced removes
+  and moves), M2 (gap false positives), S1 (re-save inside `net_Spawn`), S2 (held root's children,
+  parent check), S3 (slot check per row, child logs), S4 (drain at the cut, edge forget), S5 (no
+  world-reachable peer), the entry cap, and the seed mark when nothing is sent.
+
+**Session A** (`xrr-logs/2026-10-20-stage7b1-A`; 4 joins, items dropped while the peer loaded):
+- The peer created 692 objects from rows, and 30 rows were "already held". No FATAL, duplicate
+  id, gate escape or failed spawn.
+- **Found, older than 7b:** the host's avatar spawns on the peer about 6 s after the peer's world
+  is ready (the `PLAYER_STATE: no avatar` lines). The join's player items wait for it. A ground
+  `ITEM_SPAWN` for an item the host dropped in that window landed first, and the waiting inventory
+  spawn later pulled it back into the host avatar.
+  - Seen: the energy drink missing from the ground, and conserva 29690 left on the host's ground
+    but held by the host avatar on the peer.
+  - Fixed: a ground `ITEM_SPAWN` drops the waiting parented spawn for its id
+    (`drop_parked_spawn`), as `ITEM_MOVE` and `ITEM_REMOVE` already did.
+- **17 gap lines, all false positives, fixed in the log:**
+  - 15 were those join-window drops, which are moves, not creations.
+  - 2 (a detector and a torch) were rows held by the peer's 120-frame settle that landed after the
+    2 s grace.
+  - Now the grace runs only while the world is ready and no row for the id is parked, and a ground
+    fact that supersedes a waiting inventory spawn logs no gap.
+- **Host:** 7 `RELIABLE SEND FAILED`, all at the peer's two disconnect moments (03:53:52,
+  03:54:54). Harmless.
+
+**Session B** (`xrr-logs/2026-10-20-stage7b1-B`; drops during the peer's load, an enemy squad
+spawned during the load; the previous run covered weapons spawned far away):
+- Every item the host dropped while the peer loaded was on the peer's ground and pickable: the
+  join-order fix holds.
+- The peer created 98 objects from rows, and 6 rows were "already held". No FATAL, duplicate id,
+  gate escape, dropped child or parent mismatch.
+- **3 gap lines, none a missed creation, and no co-op bug:** `helm_ppm88` 30679,
+  `cs_novice_outfit` 30678 and `detector_geiger` 65235.
+  - Session B loaded `quicksave_15`, written at 03:52:37. That is before session A's host drop
+    (03:55) and peer pickup (03:55:46-52), so in that save the three were in the host's inventory.
+  - The host dropped them again between the cut (04:07:18) and `CLIENT_READY` (04:07:38).
+    `JoinPlayerItems` went from 311 items (session A) to 308.
+  - The cut filters the actor's subtree, and the join's player items no longer listed them. So only
+    the ground `ITEM_SPAWN` told the peer, correctly: the peer picked them up at 04:08:31. Nothing
+    was lost or duplicated.
+  - The gap line is a false positive for "dropped between the cut and `CLIENT_READY`". It goes away
+    with the observe log in 7b-2, since that ground fact is a move and stays.
+- 2 `ItemMove … no local copy`: an NPC bolt moved into its corpse. It is the never-registered class
+  `ITEM_SPAWN` keeps (decision 3); pre-existing.
+- **Verdict:** creation rows covered every new object in two sessions. 7b-2 can retire the old
+  paths.
+
+**Tests (7b-1).** Every row passes only if the peer log has **no** `[creation] gap:` lines.
+
+| Run | Expect |
+|---|---|
+| Host drops items, splits ammo, kills an NPC (loot drop), buys or sells with a trader | Peer: `[creation] created` / `created online` lines; the objects look right on the peer |
+| Host creates something far away or on another level (a stash via a mod or task, a dropped item, then leave), peer travels there | Present on the peer after the transition |
+| Peer drops an item and picks it up again | `already held — kept`; the peer's copy unchanged |
+| Peer joins while the host has just created things | No crash; any duplicates are `already held` lines |
+| Lamps and switchable props after a host load, and a runtime box or lamp near both players | Lit and present as on the host (the retired seed settle) |
+| Host log | `[creation] sent N roots …; skipped: …` once a second during activity |
+| Solo, and host with no peers | Unchanged |
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
