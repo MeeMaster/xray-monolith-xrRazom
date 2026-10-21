@@ -3763,6 +3763,185 @@ Agroprom and Marsh):
   run one `xr_logic` setup (likely benign).
 - An online peer heli has never been tested under a host teleport.
 
+#### Stage P2, checked against the code (2026-10-22, plan, not built)
+
+**Status:** planned; no code until the user approves. Checked against 2550747ab by a log census
+(`side-session-notes/…/p2/U_state_refusal_census.md`) and a code investigation
+(`p2/V_state_parking_design.md`). Their key claims were re-checked in the code. An adversarial
+review (`p2/W_review_p2_plan.md`) confirmed the reach rule and cut the rest back; see "What to
+build". No protocol change.
+
+**The problem.** The peer refuses an `ITEM_STATE` for an item it holds no entity for: 2,209 in
+7b-3's session C, 491 in 7c's session A.
+
+**What the check found.** P2 was filed as "park every refused STATE per id and replay it when the
+row lands". That is the wrong fix for almost all of them.
+- **Every refusal falls in the first 9 s after a peer's world-ready.** None happen in play.
+  - **All of them come before the host's avatar spawns on the peer.**
+  - The census counts are exact: the refused lines are not budgeted.
+- **There are two classes, and they need opposite fixes.** Wire order decides which is which:
+  - There is one ordered reliable stream, and only `PLAYER_STATE` and `JOIN_PRE_COMPLETE` jump
+    the queue.
+  - The host holds back STATE while an item's creation row is queued (`item_state_target`).
+  - Rows and live snapshots carry values read from the live object at write time.
+
+**Class A, almost all: STATE sent before the item's carrier. Fix it on the host.**
+- **The cause.** `send_item_state` sends with `XrrReach::World` (`xr/sync/xrr_item_facts_host.cpp:421`).
+  - A peer is world-subscribed from the cut on, but then holds only cut rows and creation rows.
+    Neither carries an item whose root is the actor, a creature, an avatar or a squad.
+  - Those items arrive only at `CLIENT_READY`: creature children with the join bulk (re-saved
+    live), player items with the join `ITEM_SPAWN` (a live snapshot).
+- **So such a STATE can never land, and what follows already holds a newer value.**
+  - Most are the host actor's own inventory: remaining uses of eatables, refused again at every
+    reload (about 75% in 7c's session A, 42–50% in session C). The rest are NPC-held condition
+    and ammo.
+  - Parking them would regress items. Example: an NPC's rifle reports 30 rounds at spawn and
+    fires, and the join bulk carries 12; a parked replay would put 30 back.
+- **Fix:** an item-state fact goes with `XrrReach::Ready` when the item's root is one the rows skip
+  (`xrr_world_rows_skips_root`), and with `World` otherwise.
+  - The root is found by walking `ID_Parent` through `xrr_server_entity`. A missing parent means
+    Ready.
+  - This applies to both `send_item_state` and `xrr_forward_item_state`.
+  - It is vanilla MP's rule: a client gets updates for an object only after it has the object.
+    The existing `Ready` reach already says a joining peer must not get deltas ahead of its bulk
+    snapshot.
+  - A root that is not a dynamic object goes `World`.
+- **Checked by the review:**
+  - `sync_join_all` marks the peer ready (`xr/player/xrr_player_manager.cpp:95`) before it sends
+    the player items and the creature bulk.
+  - Creature online-edge rows go to Ready peers only.
+  - A host transition clears ready for every peer, and a save load clears ready and world.
+  - When the host's avatar is not up yet, the join item spawn parks, and later STATEs merge into it
+    (`merge_into_parked`).
+  - So a Ready-reach STATE never lands ahead of its carrier, except in two harmless cases:
+    - one sent between the ready mark and its carrier in the same call (the carrier is newer);
+    - children of a creature row over the size cap, which no row ever carries (an existing
+      hole).
+
+**Class B, a few dozen: STATE behind a creation row still parked on the peer. Fix it on the peer.**
+This is 7b-2's residual S6 and the peer half of N4.
+- **Seen in session C:** id 6102 had its SE_DATA and ATTACHED states refused at 02:41:06.6, and
+  its parked entry landed at 07.3. The STATE was lost.
+- **Why these are safe to replay:** they are newer than the row, since the host sent them only
+  after the row had left. So replaying them is correct.
+  - One rare exception: an older child swept into a pending root's row.
+- **The per-entry park, as designed (deferred, see "What to build"):** in
+  `xrr_handle_item_state`, before the refusal: if a parked creation entry holds the
+  id, and the local tenant is not that row's object (no entity, or a different section), append
+  the raw STATE payload to that entry, in arrival order.
+  - This is one early branch, plus a list on `ParkedEntry`.
+  - The section check also stops a squatter being evicted during a claim wait from wrongly
+    taking the STATE, as it does today.
+- **Replay:** when the entry is done, only for the ids it registered or spawned itself. Each
+  payload goes back through `xrr_handle_item_state` in order, so the newest wins and the existing
+  FIXED, client-flags and pending-props paths are reused.
+  - Facts for an id the entry found "already held" are dropped: that copy came from another
+    carrier, which may be newer.
+- **Lifetime:** the facts go with their entry when it lands, expires or is dropped (`peer_forget`,
+  `peer_drop_pending`), and per id on `ITEM_REMOVE` / `STATIC_RELEASED`.
+- **Not a register-object replay:** that seam fires before the row's own se blob and flags are
+  applied, so the row would overwrite the replay.
+
+**Gap G1 (deferred): apply to an entity with no client object yet.**
+- **The gap:** `xrr_apply_item_state` on such an entity writes only the CSE fields and merges
+  into an *existing* pending-props entry.
+  - Client-only fields (remaining uses in `client_data`, GL rounds) are counted "applied" and
+    lost.
+  - An item spawned into an online parent already has its client spawn packet written, so even
+    the CSE fields miss it.
+- **Not** a pending-props entry built from a full CSE snapshot. Its `attached=false` would switch
+  off a mirror NPC's torch through `apply_to`, and on the peer `xrr_defer_item_props` replaces a
+  richer `ITEM_SPAWN` snapshot. The review's mechanism is below.
+
+**Census:** count parked, replayed and dropped facts at the park and replay sites, not inside the
+re-entered handler, or every replay counts twice.
+
+**What the review changed:**
+- **G1 has no mechanism as written.**
+  - `XrrItemSnapshot::apply_to` has no field mask: it always sets condition, rewrites the
+    magazine and sets attached (`xr/sync/xrr_item_snapshot.cpp:177, 220, 305`).
+  - A new entry "for the named fields only" would reset condition to 100%, empty magazines and
+    switch torches off.
+  - A real fix needs a field mask on `PendingItemProps`, and must key on whether the CSE is online,
+    as `apply_item_pinned` does, not on a client-only bit.
+  - G1 is also a gap in live play, not only in P2's replay: session C has a STATE applied 0.1 s after
+    a `created online`. So it leaves P2.
+- **Every logged class-B loss is the peer's precache hold.**
+  - Each entry landed in the frame the host's avatar spawned, under an NPC record the peer already
+    held offline. `peer_tick` waited only on `!world_ready()`.
+  - Two simpler fixes compete with the per-entry park:
+    - applying, during precache, an entry whose parent is a held offline record (creature rows
+      already register children then);
+    - the park itself.
+  - The evidence is a few dozen SE_DATA and ATTACHED facts per session.
+- **If the park is ever built:** its branch sits above the `INV_F_FIXED` early return, or pins stay
+  refused. Its replay must bypass the branch. It needs a section per row and the set of landed ids.
+
+**What to build** (P2 now):
+1. **The host reach rule** above, which removes almost all of the refusals.
+2. **One diagnostic:** a peer log line, budgeted, for each STATE applied to an entity with no
+   client object (the G1 case), and the existing refused census.
+
+**Then decide from the next session's census:**
+- whether class B needs the precache relaxation or the park;
+- whether G1 needs the field-masked props.
+
+**As built (uncommitted, not yet tested in-game):**
+- **Host:** `item_state_reach` in `xr/sync/xrr_item_facts_host.cpp`. It is called from
+  `send_item_state`, which both the broadcast and the forwarded path use.
+- **Peer:** `xrr_handle_item_state` counts and logs, budgeted at 40 lines, each STATE that is
+  applied to an online CSE with no live client object.
+  - The log says `-> applied, no client object`.
+  - The census line gains `no client object=N`.
+- check-cpp is clean.
+
+**Session A (GAMMA, Agroprom; a join, three peer reloads, NPC kills during the peer's loads;
+logs `xrr-logs/2026-10-22-p2-A-snapshot`, read while both games ran):**
+- **Refusals:** 8 in four loads, down from 491 in 7c's session A.
+  - All are class B, and all fall between `JOIN_PRE_COMPLETE` and `world ready`: the precache
+    hold.
+  - Each id's creation row landed 0.4–0.75 s later.
+  - What was lost: `SE_DATA` on three ammo boxes looted from a corpse during the load, and
+    `SE_DATA` + `ATTACHED` on an NPC's `sigaret_for_nps`.
+- **No client object:** 2, both `SE_DATA` on a ground weapon during a load. For one of them a
+  condition STATE applied normally 0.17 s later.
+- **Errors:** no FATAL. The two host `RELIABLE SEND FAILED` lines fall in the peer's disconnect
+  millisecond.
+- **Verdict:** the census is too small to justify the per-entry park or G1's field mask now. Both
+  stay deferred.
+
+**Not built:**
+- a generic per-id park;
+- a replay from `register_object` or `net_Spawn`;
+- host sequence numbers.
+
+**Optional follow-up:** `ITEM_MOVE` could use the same per-entry list and delete
+`creationrows::peer_parked` and the MOVE branches that wait on it, leaving one mechanism instead of
+two.
+
+**Open, outside P2:**
+- **N4's host half:** when the drain skips a queued row, the STATE held back for it is never sent.
+  No session shows it.
+- **Joiners and attached props:** creature rows carry no attach tail, so a torch lit before a
+  join may stay off for the joiner.
+- **The cut's deferred item se blobs** may overwrite an `SE_DATA` applied in the first live frames.
+- **A ground `ITEM_SPAWN` on a claim wait** is dropped rather than parked.
+- **A host-actor item put into a box between the cut and ready** may be lost on the joiner: the box
+  row has no such child, and the move arrives before the item exists. No session shows it.
+
+**Tests (P2).**
+
+| Run | Expect |
+|---|---|
+| A fresh join, two host reloads, and a level transition, with eatables and partly used items in the host's inventory | `ItemState … refused` drops to the tens (was ~400 per reload); what remains is class B |
+| The host uses its own eatables and drops a used one after the join | The peer's copy of the dropped item shows the host's remaining uses |
+| A ground or box item changed (eaten from, condition changed) while a peer loads | The loading peer gets it (World reach still covers non-skipped roots) |
+| NPC items change during a peer's transition load (a fight nearby) | No refusals after the peer is ready |
+| Two peers, one gives the other a used item | Uses match on all three (the forwarded STATE path) |
+| Solo, and host with no peers | Unchanged |
+
+The diagnostic line and the refused census in that session decide the class-B and G1 follow-ups.
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
