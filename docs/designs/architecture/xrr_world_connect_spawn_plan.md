@@ -2672,7 +2672,9 @@ smaller.
   - 7a must land before 7b: a peer release frees the id at once, and 7b's creation rows reuse ids.
 - **7b, creation rows:** steps 1–3 and 5, plus the item and world-object retirements in step 7.
 - **7c, the rest:** helis to rows (drop the cut's heli filter, `xrr_world_rows.cpp:125`), debris in
-  the cut (it has no join path today), and the stash-anchor wait.
+  the cut (it has no join path today), and the stash-anchor wait. It also takes 7b-3's P1: a
+  peer's debris or unsaved physics prop copy must not outlive its level (`flNotSave`, as the host's
+  debris gets, not `flCanSave`).
 
 **Decisions** (recommendations; open until the user answers):
 1. **Wire: reuse, don't mint.**
@@ -2971,6 +2973,509 @@ or refused.
 - **Not new:** 113 `ItemState … sec=<none> … refused` lines. They come in two bursts, at join and
   right after a level change, before the cut lands. 7b-1-A had 145.
 
+#### Stage 7b-3, checked against the code (2026-10-21, plan, not built)
+
+**Status:** approved 2026-10-21 with all three decisions as recommended; being built. One stage,
+built and tested as one, by the user's decision. Protocol 140. An adversarial review (`side-session-notes/…/M_review_7b3_plan.md`,
+3 must-fix, 10 should-fix) is folded in below. It made the peer side smaller: no convergence wait,
+no peer-side treasure count.
+
+**The user's two rules.**
+1. **Identity or nothing.** The peer never creates a host-originated object under an id of its own.
+   It claims the host's id, or it refuses.
+2. **The trader and container snapshots carry no item list.** Rows and item facts already carry
+   every item; the snapshot only duplicated them, and in 7b-2 session A it did harm.
+
+**Checked against the code** (b56099118). The audits `stage7-check/K_snapshot_duties.md` and
+`stage7-check/L_mint_paths.md` were re-verified line by line, and the logs of all 12 sessions since
+stage 5 were counted. What changed against K and L:
+- **Only one mint ever happened.** Across 12 sessions, the one identity-less mint on the peer was
+  the trade reconcile (Ashot, 70 lines, 7b-2 session A). Every other mint path logged 0. Gear
+  restore logged `0 id fallback(s)` in every file. Before 7b-2, all 31 `reconcile_set` lines had
+  `adopt_fail=0`.
+- **All 70 were the right item already present.** Each occupant had the same section, under the
+  same trader, at the host's id: a creation row's spawn whose client object was one frame away.
+- **Evicting an id is synchronous on the peer.** `CLevel::Send` takes the local-server
+  `OnMessageSync` path, which runs `entity_Destroy` → `vfFreeID` inline. So after a squatter is
+  released, the *server* id is free in the same frame. What still waits is the old *client*
+  object, queued for destroy; creation rows already guard that with `xrr_client_slots_clear`.
+- **Snapshots and rows share one ordered stream.** Both go through `XrrRpcDispatcher::send_reliable`
+  on the connection's default GNS lane; no lane is configured anywhere. So a reply sent after a
+  restock's rows cannot overtake them. Their *spawns* still land a frame or more later.
+- **Parts minted on look are already voiced for boxes and corpses.** `item_parts` writes through
+  `se_save_var`, which `xrr_patch_se_store` turns into `MarkSeObjectDirty` → `SE_DATA` for
+  container-held items. Only a **trader's** stock misses it, because live-NPC-held items are not in
+  the parts-resync predicate (`xr/net/xrr_item_intent_send.cpp:595-599`).
+- **`s_pending_props` is not snapshot-only.** Container put, trade sell, drops, gifts, restore and
+  item facts all defer through it. It stays; only the reconcile's reading of it goes.
+- **Per-shot wear uses the same condition hook** (`inventory_item.cpp:157`, `discrete=false`). A
+  widened condition voice must stay discrete-only.
+- **The S4 buy corrective was missing from K's list.** `xrr_host_process_buy`
+  (`xr/sync/xrr_trade_sync.cpp:336-339`) sends a corrective snapshot to the buyer.
+- **The corpse corrective S6 is redundant, traced end to end.** The scope swap is
+  `alife_clone_weapon` → `alife_release` (`_g.script:2257-2289`). That release fires
+  `xrr_on_alife_actor_item_release` with the corpse still the parent
+  (`alife_simulator_script.cpp:308`). From there `xrr_on_host_alife_item_release`, the holder class
+  Corpse and `state_held_item_removal` send `ITEM_REMOVE`. The new weapon is a creation row. The
+  "KNOWN DEFECT" comment predates that path.
+- **The loot panel never waits for the reply.** `StartCarBody` sends the request and opens the
+  window at once (`UIGameSP.cpp:239-262`). Only the trade window waits.
+- **`xrr_retire_phantom_intent` covers one case only.** It retires a peer copy when the id exists
+  with the same section (`xr/sync/xrr_possession.cpp:791-805`); for an absent id it sends nothing.
+- **S8 and S9 have never run in a logged session since stage 5,** so their removal rests on the
+  class hierarchy, not on a log. A `CSE_ALifeTrader` is not a creature, so the cut and creation rows
+  carry a static trader and its stock. A trade with a static trader (Sidorovich, `m_trader`) after
+  a join is the new test.
+
+##### 7b-3a: one claim, then refuse
+
+**One claim function,** id-level, because every mint site holds an id and a section before it holds
+an entity. `xrr_host_row_claim_id` becomes a thin wrapper over it that adds the story-id check.
+
+`XrrIdClaim xrr_claim_host_id(u16 id, pcstr section, pcstr site, bool spawns_online)`, in this
+order:
+1. **Refused:** the id holds this peer's own actor or its items, a mirror or corpse, or an avatar.
+   This is `xrr_release_squatter`'s refusal, unchanged. The site logs it once.
+2. **Clear the id:** release a squatter (`xrr_release_squatter`), or withdraw a lease-pool id
+   (`peer_pool_withdraw`).
+3. **Adopt** (`xrr_adopt_host_id`), which also destroys an orphan client object at the id. If the id
+   is still not free (mid-destroy): **Wait**.
+4. **Only then the slot test:** `spawns_online` and the old client object still queued
+   (`!xrr_client_slots_clear`): **Wait**. Tested before the adopt, an orphan would keep the Wait
+   true for good.
+   - Creation rows test every row id's slot before the claim today, and wait for the whole entry
+     (`xr/sync/xrr_creation_rows.cpp:474-480`).
+   - That stays whole-entry. In the online-parent branch, the root **and every child** are claimed
+     before the first `spawn_online`, and any Wait returns `Apply::Wait` for the entry.
+   - A claim takes no id (only `PerformIDgen` / `Process_spawn` do), so claim-all-then-spawn-all is
+     safe within a frame.
+   - Moving the test into the per-child claim alone would turn a whole-entry wait into a dropped
+     child (`:504-512`).
+5. **Claimed.**
+
+An id still in flight returns Wait without evicting whatever re-took it; the next try evicts. That
+is intended: a re-taken id means the host recycled it, and the host's newest fact wins.
+
+**The claim has no "present" outcome.** Every site keeps the same-section link it already runs
+before adopting (ground `link_existing_copy`, parented `fact_entity` + move, the gift's early-out,
+the stash's link). So the claim only ever meets an absent or different-section occupant. The
+parented path's own section-mismatch eviction (`xr/sync/xrr_item_facts_peer.cpp:382-383`) goes;
+the claim does it.
+
+**Callers that already claim by hand:**
+- **The mirror claim** (`xr/mirror/xrr_mirror_spawn.cpp:409-443`) calls the function with
+  `spawns_online = false`, and keeps its stale-registered teardown and its own `slots_ready` wait.
+  That wait onlines an avatar anyway after `MIRROR_CLAIM_RETRY_MS`, because a `GE_DESTROY` to a
+  parented object is ignored. Folded into the claim's Wait, it would drop the avatar instead.
+- **The stash anchor** (`xr/sync/xrr_pda_stash.cpp:111-131`) does **not** evict today; it only
+  refuses. Converting it *adds* eviction and withdrawal at a stash id. That is rule 1, but it is a
+  behaviour change, so it has its own test. `spawns_online = false` (it spawns offline). Its
+  `flCanSave FALSE` stays: `peer_owned_anchor` uses it as its marker.
+- **Creation rows** go through the wrapper (`spawns_online` for the online-parent branch).
+
+**Sites.** #3 and #4 (the reconcile) are deleted by 7b-3b, not converted.
+
+| Site | Claim | On Wait | On Refused |
+|---|---|---|---|
+| `spawn_copy`, parented ITEM_SPAWN (`xr/sync/xrr_item_facts_peer.cpp:201`, via `spawn_item_into_parent`) | `spawns_online` when the holder is live | return false: the existing `s_pending_parented` park re-asks, 3600 frames | consumed, logged |
+| `spawn_copy`, ground ITEM_SPAWN and retarget | `spawns_online` | refused, logged | refused, logged |
+| `xrr_handle_heli_spawn` (`xr/sync/xrr_heli_sync.cpp:381`) | `spawns_online`. Its early-out (`:367-370`) returns on *any* occupant, so it gets a section check: only a same-section copy counts as present, anything else goes to the claim | refused, logged | refused, logged |
+| `spawn_world_object` (`xr/sync/xrr_world_objects.cpp:211`) | `spawns_online`, **before** the split: `xrr_split_at` mutates the source (`:199-209`) | refused, logged | refused, logged |
+| grenade (`xr/mirror/xrr_mirror_spawn.cpp:1049`) | `spawns_online` | no visual, like the bolt branch today | no visual |
+| gift with a host id (`xr/sync/xrr_send_to_peer.cpp:69`) | `spawns_online` | parked in `s_pending_parented` under `XRR_PARENT_OWN_ACTOR` | logged; nothing spawned |
+
+**The grey cases, decided.**
+- **Ground items, helis, world objects: refusing is enough.** After 7b-2 these paths carry only
+  what rows don't: unsaved and redundant ground items, debris, unsaved props and helis. The host
+  re-announces each of them at its next online edge (`xrr_on_world_item_online`). Helis and debris
+  move to rows in 7c.
+  - The cost: a refusal on Wait turns a one-frame wait into a loss until that edge, which may not
+    come while the host stays nearby.
+  - That is still better than today's outcome, a second entity at a fresh id. It has never fired in
+    12 sessions. A retry queue for it is the over-build CLAUDE.md warns about.
+- **Grenade: no visual.** The damage is the host's. Nothing persists, so nothing is stranded.
+  `flCanSave FALSE` stays on the adopted grenade: the engine reads it as "thrown, not lootable"
+  (`is_thrown_grenade_detonating`).
+- **Gift: claim, then park.** The host has already moved the item into the recipient's avatar, so
+  dropping the gift would strand it.
+  - The existing early-out stays: a copy that `ITEM_MOVE` already re-parented into our actor is a
+    refresh.
+  - A parked gift still returns true, so `notify_gift_received` runs
+    (`xr/net/xrr_net_rpc.cpp:688-692`). The send-to-peer transfer mark is set when the park lands.
+  - A section-only spawn (`item_id = -1`: the `xrr_spawn_actor_item` binding and the host's quiet
+    gift-section) is peer-originated and keeps its fresh id.
+  - The host-recipient branch that calls the gift spawn (`xr/net/xrr_net_rpc.cpp:665`) is
+    unreachable (`!moved` returns earlier) and is deleted. Through the claim it would refuse on the
+    host.
+- **Gear restore: out of scope.** `inject_at_world_create` restores the peer's **own** gear from its
+  PeerDb record, the boundary of the rule. Synthetic ids at or above `0x10000`
+  (`PEER_CHARACTER_SELECT`) take a fresh id by design. It runs once, with the actor offline, so it
+  cannot wait. Unchanged.
+- **Shadow NPC** (`xrr_create_shadow_npc`): a local marker anchor for an off-level task target,
+  pinned offline, never a copy of a host object. **Open question for the user;** recommended out of
+  scope.
+- **Engine mints under mirrors:** `spawn_supplies` (`device_pda`) under an avatar mirror and
+  `CSE_ALifeMonsterBase::on_spawn`. Both are ungated, but neither is seen in a log. Not this stage;
+  a follow-up that starts with a log check.
+
+**Deleted with the mints:**
+- `spawn_copy`'s `flCanSave` FALSE branch and its comment;
+- the gift's "identity not shared" log;
+- `xrr_adopt_host_id`'s "minting identity-less" wording. It moves to gear restore, the one caller
+  that still mints (`xr/player/xrr_pending_restore.cpp:154`); everywhere else the claim logs its
+  own refusal.
+
+**Kept:**
+- the unconditional `flCanSave` FALSE on helis and world objects (7c revisits it);
+- the `flCanSave` TRUE flip on the peer's own pickup (`xr/net/xrr_item_intent_send.cpp:293-297`),
+  which also serves adopted bolts and avatar-held items;
+- the flCanSave cache repair (`xr/sync/xrr_alife_send.cpp:251-256`);
+- the lease pool.
+
+##### 7b-3b: the snapshot becomes a "ready" reply
+
+**What the reply still has to do** (K, verified):
+- carry the trader's profile cfg;
+- open the trade window on the first trade;
+- carry trader and corpse money;
+- carry the treasure bit;
+- let the peer refresh an open panel.
+
+**What stays on the host:** `CONTAINER_OPEN` and everything it triggers. That is the restock check,
+the box listeners with the peer's avatar, treasure pre-spawn, corpse loot and money-to-item, the
+box poll and the `xrr_npc_inventory_converged` wait. Their products are creations, releases and
+moves, which rows and facts carry ahead of the reply on the same ordered stream (for Box and
+Corpse, once the readiness fix below is in).
+
+**Wire:** `CONTAINER_SNAPSHOT` becomes `CONTAINER_READY` (same row, renamed): `u8 kind`,
+`u8 flags (TREASURE | NONEMPTY)`, `u32 id`, then `u32 money` for Corpse and Npc, then
+`str cfg` for Npc. There is no chunking. The payload changes, so the protocol goes to 140.
+- `NONEMPTY` is today's `total > 0`, decided by the host at send time (box `m_items`, or the
+  offline box's children). A peer-side count would also count the peer's own predicted put, and a
+  later take of it would clean the map spot of a treasure that never materialised.
+
+**Host readiness.** The Box and Corpse sends also wait for `!xrr_has_pending_creations(id)`. Today
+only the Npc wait counts the creation queues. A box fill of more than 128 roots spans several drain
+ticks, and case-B spawns run after the box send in the same frame.
+
+**Peer: the reply is applied at once; no convergence wait.**
+- **Box:** if `SOLICITED && NONEMPTY`, latch the 5 s synced TTL. If `TREASURE && NONEMPTY`, fire
+  the treasure callback. Then refresh.
+- **Corpse:** `set_money`, the TTL, refresh.
+- **Npc:**
+  - apply the profile and `set_money`;
+  - latch the 5 s trader TTL (`s_synced_traders`) unconditionally, or every trade re-solicits;
+  - if this reply answers the pending request, open the trade window next frame.
+- **Why there is no wait:**
+  - The loot panel never waited for the reply.
+  - For trade, vanilla opens the window at once, and `on_container_ui_refresh` already refreshes
+    trade mode. Items whose client object lands after the open are filled in by the arrival-timed
+    refresh (gap fix 1).
+  - So `s_pending_trade_spawns` and the trade-open spawn wait go, and no peer-side parked-entry
+    count is needed.
+- **A trader not found** (no client object when the reply lands) drops the profile. Neither the
+  latch nor the open happens, and the next trade re-solicits. Today the open is lost on that path
+  too.
+
+**Gap fixes, landed first.**
+1. **Refresh when an item arrives, not when its row lands.**
+   - At row apply the client object is still a queued spawn, behind the prefetch thread when
+     `spawn_antifreeze` is on.
+   - So the peer's `xrr_on_object_net_spawn` schedules `xrr_schedule_container_refresh(parent)`
+     for an inventory item whose parent (read from the CSE's `ID_Parent`; `H_Parent()` is often
+     still null at `net_Spawn`) is the **container or trader this peer last opened**.
+     That is one id, set by the open and trade paths and cleared on a level change. A refresh for
+     a panel already closed is a no-op in `on_container_ui_refresh`. Every other spawn costs one
+     compare.
+   - This covers rows, facts, generated loot and late mod injections (GAMMA's 0.1 s
+     `trader_autoinject`) that land after the panel opened.
+2. **One host predicate for discrete item-state writes:** `host_voices_item(id)` = own (actor-owned
+   or host free-standing) ∪ box/corpse-held ∪ companion-held ∪ NPC-held.
+   - **NPC-held** means the item sits in the **ruck** of a live `CInventoryOwner` that is neither
+     this machine's actor nor an avatar.
+     - Slotted items stay with the mirror-weapon stream, as the deleted reconcile left them
+       (`xrr_container_sync.cpp:636-641`). Two voices for an equipped weapon's state is the
+       two-sources smell.
+     - `xrr_companion_held_item` stays as its own term, unchanged, because it also covers a
+       companion's slotted items.
+     - **Checked:** `ALIFE_NPC_STATE_BULK` carries only the weapon's state machine
+       (`AI_WEAPON_STATE`), not its ammo or condition. Neither is needed while the NPC lives, since
+       the mirror's weapon is cosmetic on the peer. At death, death_manager's condition and ammo
+       writes run with the corpse as holder, which is voiced.
+   - **It is used by every host discrete seam,** so no field is healed only by a snapshot any more:
+     - condition (`xrr_on_item_condition_set`), **only when `discrete`**: per-shot wear
+       (`inventory_item.cpp:157`) stays filtered;
+     - the parts-resync `SE_DATA` predicate (`xr/net/xrr_item_intent_send.cpp:595-599`);
+     - addon change, attach and detach (`:457-501`);
+     - remaining uses (`:526-545`);
+     - the new ammo hook below.
+   - **A new bridge hook `xrr_on_item_ammo_set`** sends `ITEM_STATE AMMO_ELAPSED | AMMO_TYPE`,
+     modelled on `xrr_on_weapon_magazine_unloaded` (`xr/sync/xrr_item_facts_host.cpp:676-700`).
+     - **Holder filter:** the unload hook's filter (ground world-channel and box/corpse) plus
+       NPC-held. It does **not** take "own": the host actor's weapon state rides the player channel,
+       and GAMMA's reload scripts call `SetAmmoElapsed` on it once per round.
+     - It is called from both script entries: `CScriptGameObject::SetAmmoElapsed`
+       (`script_game_object.cpp:814-828`, used by death_manager and Mags Redux), and the
+       `cast_Weapon():SetAmmoElapsed` export (`WeaponAK74.cpp:55`, used by GAMMA reload scripts),
+       wrapped in a free function.
+     - It is not called from `CWeapon::SetAmmoElapsed` itself, which reloads call constantly.
+     - Host only: it returns at once when there is no host session, so vanilla is unchanged.
+   - **Traffic:** `bind_item`'s first update re-sets the condition of every degradable item an NPC
+     holds, at every host online edge. That is about one `ITEM_STATE` per such item per online wave,
+     bounded by the 0.01 delta cap. The test run counts it.
+3. **Parts on look stay at reply time.** The mint needs a live client object and a settled
+   condition (`xr/sync/xrr_item_se_data.cpp:324-352`), and the prep's fresh items have neither when
+   `CONTAINER_OPEN` arrives.
+   - So `xrr_mint_parts_on_look` keeps running in the reply sender, over the holder's live children
+     (box `m_items`, corpse `m_all`, trader `m_ruck`). Only the item writer goes.
+   - The mint voices itself as `SE_DATA` through (2). For trader stock that is new.
+   - It lands about 100 ms after the reply (the parts-resync delay), and refresh-on-fact shows it.
+4. **Correctives become facts: one helper, `xrr_restate_item_to_sender(conn, id, wire_section)`.**
+   - **What it sends, for an id the peer named that the host does not hold there:**
+     - no entity, or a different section at that id: `ITEM_REMOVE RETIRE` to that sender. An
+       `ITEM_MOVE` carries no section and would re-parent the peer's wrong-section copy;
+     - the same section under another parent: an `ITEM_MOVE` to that sender, built by the encoder
+       factored out of `broadcast_item_move` (`xr/sync/xrr_item_facts_host.cpp:288-337`): the
+       sender's own avatar as `DEST_SELF`, parent 0 as `XRR_PARENT_HOST_ACTOR`, a placement for the
+       ground.
+   - **Who calls it:**
+     - the six divergence sites: take, put phantom, detach, unload and disassemble with no match
+       (S5), and the unresolvable buy (S4);
+     - the three existing callers of `xrr_retire_phantom_intent`: drop, put and sell. Today they
+       retire a copy whose item exists elsewhere. A move converges better, because the peer's copy
+       *is* its only copy of that id. Two rules for "the sender's copy is wrong" is the smell
+       CLAUDE.md names, so they move to the helper and `xrr_retire_phantom_intent` goes.
+   - **What stays silent:**
+     - **Contended stays silent,** as today: the mover's broadcast `ITEM_MOVE` already reaches the
+       sender.
+     - The Lua-failure arms (detach `:553`, disassemble `:820`) only log: the host changed nothing,
+       and the peer predicted nothing.
+   - **Residual:** a different-section collision gets a REMOVE. The host's real entity at that id
+     then stays missing on the peer until it is announced again. It cannot be provoked in play; a
+     log census covers it.
+   - **S6 (corpse section swap): delete** the corpse broadcast, the post-swap
+     `xrr_broadcast_item_state` (a no-op on a destroyed id; a plain detach is voiced by
+     `xrr_on_weapon_addon_detached`) and the "KNOWN DEFECT" comment. The held-release `ITEM_REMOVE`
+     covers the swap (traced above).
+   - **S7 (Mags Redux):** each host verb (`host_eject`, `host_unload`, …) marks the weapon and
+     magazine ids it touched with `MarkSeObjectDirty`. The weapon's ammo goes out through the ammo
+     hook and the existing unload hook. Created or released magazines go through rows and
+     `ITEM_REMOVE`. The `BroadcastContainerContents` binding goes.
+     - **Checked:** Mags Redux keeps magazine state in `magazine_binder.mags_storage`, which
+       `xrr_patch_mags_redux.script:310` declares into the item m_data manifest. So `SE_DATA` carries
+       it.
+
+**Deleted after the gap fixes:**
+- **The reconcile:**
+  - the reconcile functions: `xrr_reconcile_set`, `reconcile_cse_items`, `reconcile_box_cse`,
+    `xrr_reconcile_offline_npc`, `collect_peer_item_ids`;
+  - the Corpse arm's `death_dropped` write, which has no effect on the peer (K);
+  - the chunk reassembly (`s_snapshot_chunks`, and its clear in `xrr_clear_synced_containers`);
+  - `XRR_SNAP_FINAL` and the snapshot's item writer.
+- **The trade-side leftovers:**
+  - `xrr_apply_npc_snapshot`, `s_last_reconcile_*`, and `s_last_stock_reconcile` with its 3 s
+    cooldown;
+  - `s_pending_trade_spawns` and the trade-open spawn wait;
+  - the CORRECTIVE and STOCK flags;
+  - the already-dead static `cse_child_of` (`xr/sync/xrr_trade_sync.cpp:144`).
+- **S8,** the join trader step: `XrrJoinSync::traders` and its call in
+  `xr/player/xrr_player_manager.cpp:127`. Deleting it also removes the TTL latch that skipped the
+  first trade's restock check.
+- **S9,** the static-trader online seed (`xr/sync/xrr_alife_send.cpp:350-354`). With it go the
+  non-requester half of `xrr_tick_deferred_npc_snapshots` and `npc_full_list`, including its
+  defaults in `xrr_container_sync.h`.
+- **`XrrNpcInventoryQueue`:**
+  - `xr/mirror/xrr_npc_inventory*`, `m_npc_inv_queue`, and its drain and clears;
+  - the `drop_npc_inventory` calls in mirror teardown, NPC offline and NPC death;
+  - `npc_inventory_pending`, and only its term in the weapon arm's `snapshot_coming`
+    (`xr/mirror/xrr_mirror_weapon.cpp:331-333`). The gear-pending and held terms stay: they stop a
+    duplicate avatar weapon. An avatar never received Npc snapshots, so the term was always false
+    for it.
+  - `rearm` stays: item facts call it.
+- **The broadcast correctives:** `xrr_broadcast_container_snapshot`, the deferred corpse broadcast,
+  the `BroadcastContainerContents` binding, and `xrr_retire_phantom_intent` (replaced by the
+  restate helper).
+- **Dead code beside it:** the unreachable host-recipient gift branch (`xr/net/xrr_net_rpc.cpp:665`).
+- **Text that describes the old message:** the msg-table row comment ("chunked … FINAL
+  reconciles") and its `CONT_SNAP` log name; `xrr_gns_lane_separation.md:60` and
+  `xrr_container_sync_split.md:57, 198`.
+- **Kept on the Lua side:** `xrr_get_trader_cfg`, `xrr_apply_trader_profile`,
+  `xrr_prepare_trader_stock`, `xrr_ensure_corpse_loot`, `on_container_ui_refresh`. All are still
+  used.
+
+**Kept:**
+- `CONTAINER_OPEN` and its host-side prep and waits;
+- the peer's 5 s synced TTL, which still debounces the double open (`StartCarBody` plus the Lua
+  `physic_object_on_use` seam);
+- `s_pending_props` and its tick;
+- the trade lock.
+
+**Not in this stage** (filed):
+- Peer trades never change the host trader's money. The host does not apply the price in
+  `xrr_host_process_buy` / `_sell`. The ready reply's money keeps hiding it, as the snapshot did.
+- The S6 residual from 7b-2: per-id `ITEM_STATE` parking.
+
+**Decisions for the user** (recommendation first):
+1. **Shadow NPC** (`xrr_create_shadow_npc`): out of scope. It is a local marker anchor, not a copy.
+2. **The trade window opens at once** and fills by refresh, with no peer convergence wait. The
+   alternative keeps a ≤2 s wait for the trade open only.
+3. **Drop, put and sell phantoms move to the restate helper** (a move instead of a retire). This
+   changes three paths that work today. The alternative leaves them on
+   `xrr_retire_phantom_intent` and accepts two rules.
+
+**Build order inside the stage:**
+1. the gap fixes (1–4);
+2. the claim function and the site conversions;
+3. the deletions and the protocol change;
+4. check-cpp, then one build and one test session.
+
+Each part can be its own commit after the test, in that order.
+
+**Tests (7b-3).** Every run: the peer log has no `reconcile_set` and no `adopt_fail`, and
+`minting identity-less` only from `gear restore`. Every `[claim]` refusal or wait line must be explained.
+
+| Run | Expect |
+|---|---|
+| **Trade** | |
+| The peer opens trade right after a restock (Ashot, or a GAMMA trader whose restock timer has run out) | The stock count equals the host's; no duplicates; the window opens and fills without a reopen |
+| The same with many new item models and `spawn_antifreeze` on | Late items appear in the open window (arrival-timed refresh) |
+| The peer trades twice inside 5 s, and buys and sells in between | No duplicates. The second open sends no request (trader latch) |
+| **Never run before:** a peer joins a Cordon save and trades with Sidorovich | Prices and buy/sell lists match the host's (the profile cfg arrived); the first trade window opens |
+| A trader with GAMMA Artefacts Reinvention: buy an artefact | Condition and price equal the host's. Read it a second after the window opens: state facts trail the reply |
+| A weapon in trader stock and in a corpse: inspect its parts, a second after opening | Part conditions equal the host's (parts on look) |
+| A level change or disconnect while a trade request is pending | No stale open on the next level; no crash |
+| **Loot** | |
+| The peer opens a never-opened loot box and a fresh corpse | The contents appear in the open panel without reopening |
+| The peer opens a box that generates more than 128 items | All present; the reply waited for the rows drain |
+| A corpse dropped by death_manager: check its weapon's ammo count | Equal to the host's (ammo hook) |
+| A treasure stash from a PDA marker: the peer opens and takes from it | The stash map spot is cleaned (treasure bit) |
+| A treasure box empty on the host: the peer opens it, puts its own item in, reopens, takes it | The map spot is **not** cleaned (`NONEMPTY` is the host's) |
+| Detach a scope from a weapon in a corpse (menu_scope section swap) while the other machine views it | Old weapon gone, new one present, on both. Evidence: the **peer's** `ItemRemove … destroyed inside` line (the host logs nothing for it) |
+| **Correctives** | |
+| The host and the peer take the same item from one box at once | Contended: as today, the mover's `ITEM_MOVE` converges the loser; nothing else is sent |
+| The host and the peer buy the same trader item at once | Contended as above. The restate helper's NoEntity and collision arms cannot be provoked in play; census their log line |
+| If it can be provoked: the peer drops an item the host has just moved elsewhere (drop phantom) | The peer's copy moves to where the host has it, instead of being retired |
+| **Claim** | |
+| The host gives an item to the peer, and the peer gives one to the host | Received at the host's id; the gift notification shows; no "identity not shared" |
+| The host deploys a stash, tent or sleeping bag; the peer sees it on its PDA and opens it | Present and openable (the stash anchor now evicts) |
+| A peer disconnects and rejoins; a host level change with the avatar present | Both avatars appear (the mirror claim keeps its online escape) |
+| Host and peer throw grenades near each other | Visuals as before |
+| **Traffic and regressions** | |
+| The host walks into a populated level | Count the host's `ITEM_STATE` CONDITION and SE_DATA sends for the online wave: about one per degradable NPC item, not a stream |
+| Companion inventory UI (assigned-item markers, conditions) | As before (the companion filter is now part of NPC-held) |
+| Join, walk 10 min, `xrr_goto` teleports | No new warnings; no `[claim]` refusals |
+| Mags Redux, only in a profile that enables it: eject a magazine in a box | Magazine and weapon match on both |
+| Solo, and host with no peers | Unchanged |
+
+A deliberate id collision cannot be provoked from the console (`alife():create` takes no id), so the
+claim's Wait and Refused arms are covered by reading and by the log census, not by a run.
+
+#### Stage 7b-3, as built (2026-10-21, tested in-game, sessions A–C)
+
+Built as planned above, with the review's corrections. Protocol 140.
+
+- **The claim:** `xrr_claim_host_id` in `xr/sync/xrr_mirror_map.cpp`. `xrr_adopt_host_id` loses
+  its section argument and its log, and only the claim and gear restore call it.
+  - `xrr_host_row_claim_id` wraps the claim, keeping its reason strings and the story-id drop.
+  - The mirror claim and the stash anchor call the claim with `spawns_online = false`.
+  - Creation rows into an online parent claim every row first (`spawn_entry_online`), then spawn.
+  - An id of `0xFFFF` is refused.
+- **ITEM_SPAWN:**
+  - `spawn_copy` claims and returns null on Wait or refusal, with a `waits` out-flag for the
+    parented path, which parks.
+  - The ground link's and the parented path's own section-mismatch evictions are gone; a mismatch
+    falls through to the claim.
+- **Gift:** claims; a Wait parks through the exported `xrr_park_parented_spawn` under
+  `XRR_PARENT_OWN_ACTOR` and still notifies. The dead host-recipient branch is deleted.
+- **Heli:** a same-section copy (client or server) counts as present. Anything else at the id goes
+  to the claim.
+- **World objects:** the claim runs before the split.
+- **Grenade:** an unnamed throw (`host_grenade_id` 0) or an unclaimed id shows no visual.
+- **Gear restore:** unchanged. It logs `minting identity-less` only for a real id (below `0xFFFF`)
+  that is taken.
+- **`CONTAINER_READY`:** `xrr_send_container_ready` / `xrr_receive_container_ready`; the flags
+  are `TREASURE` 0x01 and `NONEMPTY` 0x02.
+  - The box and corpse reply waits for `xrr_has_pending_creations`, under a 1 s cap.
+  - The trader reply keeps the convergence wait (`xrr_schedule_trader_ready`, 3 s).
+  - The parts mint stays in the reply sender.
+- **Peer trade:**
+  - `xrr_trader_ready_arrived` applies the profile and money, latches the 5 s trader TTL, and
+    opens the window next frame.
+  - The trade-open spawn wait, the stock cooldown and the reconcile hand-off are gone.
+- **Arrival refresh:** the peer's `xrr_on_object_net_spawn` refreshes the panel when an
+  inventory item spawns inside the container or trader opened last (`xrr_note_open_partner`, set by
+  the open and stock requests). The parent is read from the CSE.
+- **Host item-state voice:**
+  - `host_voices_item` = own ∪ box/corpse ∪ companion ∪ `xrr_npc_ruck_item`. It serves the
+    addon, upgrade, uses and parts-resync arms, and condition when `discrete`.
+  - `xrr_on_item_ammo_set` is called from `CScriptGameObject::SetAmmoElapsed` and from a
+    `cast_Weapon():SetAmmoElapsed` wrapper in `WeaponAK74.cpp`. It covers the ground world-channel
+    weapons, box/corpse-held and NPC-ruck items, and is host only.
+- **Restate:** `xrr_restate_item_to_sender` (`xr/sync/xrr_item_facts_host.cpp`), with the move
+  encoder factored out of `broadcast_item_move`.
+  - It is called for NoEntity or Collision at take, detach, unload, disassemble and the buy (via
+    `xrr_item_resolve_diverged`).
+  - It is called at drop, put and sell when an entity exists at the id. An absent id there is
+    still the lease promote.
+  - `xrr_retire_phantom_intent` is deleted.
+- **Mags Redux:** `host_settle(objs…)` marks each touched object dirty, and re-voices a
+  surviving ammo box's count through `XrrAlife():SetAmmoCount`.
+- **Deleted:**
+  - the reconcile and its helpers, the chunking, the corpse broadcast, S8, S9, and the
+    `npc_full_list` path;
+  - `XrrNpcInventoryQueue` (its files and project entries), and the `npc_inventory_pending` term;
+  - the `BroadcastContainerContents` binding.
+- **Docs:** `xrr_gns_lane_separation.md` drops the old message from its bulk class and lists the
+  reply's ordering dependency. `xrr_container_sync_split.md` is left as the record it is.
+
+**Review of the diff** (`side-session-notes/…/N_review_7b3_diff.md`; no must-fix). Applied:
+- S2: the 0.01 condition cap is section-fingerprinted. Trader restocks recycle ids, and a new
+  item's first value must go out.
+- S1: the stash anchor never claims an id held by a saveable (static) box.
+- S3: a parked gift sets the send-to-peer transfer mark.
+- Nits: stale reconcile comments and the mirror-weapon log line; an xrRazom marker on the engine
+  edit; an `is_host` bail in the reply handler.
+
+**Known residuals (by design or deferred):**
+- L1: a phantom item on the peer is no longer swept on open; the restate fixes it only when the
+  peer acts on it.
+- L2: a host se var write on an item held **offline** on the host never leaves the host (the parts
+  resync needs a live or ground item). The old offline-box snapshot shipped it. No mod known to do
+  this.
+- N5/N6: the open-partner id stays set after the panel closes (a no-op refresh), and a long spawn
+  trickle delays the panel refresh until 400 ms after the last item.
+- N7: the online-parent row branch does not check that a nested child's parent survived its
+  claim; unchanged from before.
+
+**Sessions** (logs in `xrr-logs/2026-10-21-stage7b3-{A,B,C}`; C analysed in
+`side-session-notes/…/O_session_c_analysis.md`):
+- **A** (a short join): two trades opened cleanly. The peer later crashed on quit inside vanilla
+  Lua teardown (`CGameObject::net_Destroy` → `CScriptStorage::object` → `lua_next` keyindex during
+  `net_Stop`). No 7b-3 code is on that path, and it did not recur in B or C.
+- **B** (a restock check): Ashot's restock went out as 845 rows. The host deferred the reply until
+  converged, the peer created exactly 845 items in the trader, and the reply landed after the
+  last row. No duplicates. This is the 7b-2 session A defect, fixed.
+- **C** (3.5 h with a second player, 19 load segments across 9 levels, 4 host save loads):
+  - 72 of 72 container replies (27 boxes, 32 corpses, 13 traders) and 13 of 13 trade opens.
+  - Zero mints, claim refusals, reconciles or expired props.
+  - Treasure stashes cleaned their map spot 10 times.
+  - 4,030 creation rows were applied, apart from the expected drops.
+  - Both machines closed cleanly. The player reported no problems.
+- **Found in C:**
+  - **P1 (moved to 7c):** the peer's debris and unsaved physics prop copies outlive their level.
+    `spawn_world_object` sets `flCanSave FALSE`, but a physics skeleton's `can_save()` reads only
+    `flNotSave` (`xrServer_Objects_ALife.cpp:813, 1318`). The copy survives the peer's
+    level-change save and squats ids the host recycles. The claim evicted 14 such squatters in C,
+    so no item was lost.
+  - **P2 (must not be lost):** at every join and host reload, `ITEM_STATE` arrives for items whose
+    row has not landed yet and is refused. That was 2,209 in C, about 400 per host reload. 7b-3
+    widened it: NPC-held condition, and the ammo hook's new `0x104` mask (78). The fix is the
+    deferred per-id STATE parking (7b-2's S6), replayed when the row lands. It is the next item
+    after 7c's scope is settled.
+  - **P3 (not connect-spawn):** `xrr_patch_task_guards.script` logs a multifetch description
+    failure with no rate limit (2,665 lines on the peer). Whether the peer's PDA text was wrong
+    is unverified.
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
@@ -3019,6 +3524,7 @@ or refused.
 | NPC join inventories, corpse-on-join `Die()`, `hold_first_onlines` | 5 | `reonline_mirror`, `ENTITY_OFFLINE`, `NPC_DIED`, `ENTITY_RELEASED`, mirror sets |
 | Same-level beacons, squad join bulk, same-level task shadows | 6 | `SQUAD_REGISTRY` off-level |
 | `ITEM_SPAWN` / `WORLD_OBJECT_SPAWN` / `HELI_SPAWN` creation, `create_mirror_cse` (NPCs) | 7 | avatars' create path |
+| Container and trader snapshot item lists and reconcile, the trader join step and online seed, `XrrNpcInventoryQueue`, every identity-less mint of a host object | 7b-3 | `CONTAINER_OPEN`, `CONTAINER_READY` (flags, money, trade cfg); gear restore's mint of the peer's own gear |
 | Peer world-init mutes | never | — |
 | Info portions, tasks, map spots, relations, encyclopedia, PeerDb / pstor of the actor, stats, time, weather, zone states, torrid phases, artifact paths, live AI | never | — |
 
