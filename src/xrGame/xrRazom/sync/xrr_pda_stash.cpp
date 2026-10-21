@@ -122,14 +122,17 @@ namespace
         // proximity. Never identity-less: refused instead, the next join re-resolves.
         CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
         Fvector pos; pos.set(x, y, z);
-        const u16 adopt = xrr_adopt_host_id(host_id, section);
-        if (adopt == u16(-1))
+        const u16 id = host_id < 0xFFFFu ? static_cast<u16>(host_id) : u16(-1);
+        // A saveable box at the id is static: its destroy cascade overflows M_EVENT_PACK.
+        const auto* occ_box = smart_cast<CSE_ALifeInventoryBox*>(xrr_server_entity(id));
+        if ((occ_box && occ_box->m_flags.test(CSE_ALifeObject::flCanSave))
+            || xrr_claim_host_id(id, section, "stash anchor", /*spawns_online=*/false) != XrrIdClaim::Claimed)
         {
-            Msg("![xrRazom][PDA] stash box host=%u sec=%s — id taken locally, anchor refused",
+            Msg("![xrRazom][PDA] stash box host=%u sec=%s — id not claimed here, anchor refused",
                 host_id, section);
             return u16(-1);
         }
-        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
+        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, id);
         if (!se)
         {
             Msg("![xrRazom][PDA] stash box spawn failed host=%u sec=%s", host_id, section);

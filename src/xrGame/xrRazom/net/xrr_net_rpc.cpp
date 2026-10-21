@@ -273,7 +273,7 @@ static bool is_world_family(u8 type_byte)
     case XrrMsgType::STATIC_RELEASED:
     case XrrMsgType::WORLD_OBJECT_SPAWN:
     case XrrMsgType::WORLD_OBJECT_REMOVE:
-    case XrrMsgType::CONTAINER_SNAPSHOT:
+    case XrrMsgType::CONTAINER_READY:
     case XrrMsgType::DESTROYABLE_DESTROY:
     case XrrMsgType::EXPLOSIVE_EXPLODE:
     case XrrMsgType::LOGIC_SECTION:
@@ -655,19 +655,9 @@ static void handle_peer_give_item(lua_State* L, XrrReader& rd)
 
         if (host_is_recipient)
         {
-            if (moved)
-            {
-                Msg("[xrRazom][send-to] received target=host from=%llu sec=%s id=%u (transferred)",
-                    sender_netid, snap.section.c_str(), snap.item_id);
-                notify_gift_received(L, sender_nick);
-                return;
-            }
-            if (xrr_spawn_gift_into_actor(snap))
-            {
-                Msg("[xrRazom][send-to] received target=host from=%llu sec=%s",
-                    sender_netid, snap.section.c_str());
-                notify_gift_received(L, sender_nick);
-            }
+            Msg("[xrRazom][send-to] received target=host from=%llu sec=%s id=%u (transferred)",
+                sender_netid, snap.section.c_str(), snap.item_id);
+            notify_gift_received(L, sender_nick);
             return;
         }
 

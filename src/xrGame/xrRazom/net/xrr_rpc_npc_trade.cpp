@@ -58,17 +58,17 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         lua_pushnumber(L, id32);
         xrr_lua_call_safe(L, "xrr_prepare_trader_stock", 1);
 
-        // The reply must follow a restock's own facts on the wire, or the peer's
-        // reconcile respawns ids whose REMOVE is already out.
+        // The reply follows the restock's own rows and facts on the wire, and the
+        // parts it mints need the restock's client objects.
         if (!xrr_npc_inventory_converged(id))
         {
-            xrr_schedule_npc_snapshot(id, sender, XRR_SNAP_SOLICITED);
+            xrr_schedule_trader_ready(id, sender);
             Msg("[xrRazom] container_open: npc=%u inventory not converged, response deferred",
                 id32);
             return;
         }
 
-        xrr_send_container_snapshot(sender, XrrSnapKind::Npc, id, XRR_SNAP_SOLICITED);
+        xrr_send_container_ready(sender, XrrSnapKind::Npc, id);
         return;
     }
 
@@ -77,7 +77,7 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         lua_pushnumber(L, id);
         xrr_lua_call_safe(L, "xrr_ensure_corpse_loot", 1);
         // alife():create() items need a server tick to reach the inventory.
-        xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true, /*kind=*/1);
+        xrr_schedule_deferred_box_send(sender, id, /*kind=*/1);
         return;
     }
 
@@ -90,14 +90,13 @@ static void handle_container_open(lua_State* L, XrrReader& rd, HSteamNetConnecti
         Msg("![xrRazom] container_open: xrr_host_dispatch_box_open missing — box "
             "%u serves whatever is already inside it", id);
 
-    // Freshly generated items are on the CSE but not yet in the live m_items the
-    // snapshot enumerates, so poll past the pre-creation count. A treasure may
+    // Freshly generated items are on the CSE but not yet in the live m_items whose
+    // parts the reply mints, so poll past the pre-creation count. A treasure may
     // still be materialising loot queued before this request.
     const bool is_treasure = xrr_lua_call_bool(L, "xrr_is_treasure_box", id);
     const u32  pending_new = xrr_creations_pending_for_parent(id);
-    xrr_schedule_deferred_box_send(sender, id, /*solicited=*/true,
-                                   /*kind=*/0, /*poll=*/is_treasure || pending_new > 0,
-                                   pending_new);
+    xrr_schedule_deferred_box_send(sender, id, /*kind=*/0,
+                                   /*poll=*/is_treasure || pending_new > 0, pending_new);
 }
 
 void xrr_handle_container_intent(lua_State* L, u8 op, XrrReader& rd, HSteamNetConnection sender)
@@ -593,7 +592,7 @@ bool xrr_dispatch_npc_trade_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     switch (type)
     {
     case XrrMsgType::CONTAINER_OPEN:      handle_container_open(L, rd, sender); return true;
-    case XrrMsgType::CONTAINER_SNAPSHOT:  xrr_receive_container_snapshot(L, rd); return true;
+    case XrrMsgType::CONTAINER_READY:     xrr_receive_container_ready(L, rd); return true;
     case XrrMsgType::NPC_LOCK:            handle_npc_lock(L, rd, sender); return true;
     case XrrMsgType::NPC_LOCK_RESULT:     handle_npc_lock_result(L, rd); return true;
     case XrrMsgType::NPC_UNLOCK:          handle_npc_unlock(L, rd, sender); return true;

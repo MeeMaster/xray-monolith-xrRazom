@@ -12,30 +12,13 @@
 #include "../core/xrr_engine_bridge.h"
 #include "../../xrEngine/xr_object_list.h"
 
-u16 xrr_adopt_host_id(u32 host_id, const char* what)
+u16 xrr_adopt_host_id(u32 host_id)
 {
     if (!xrr_is_peer_session())      return u16(-1);
     if (host_id >= u32(u16(-1)))     return u16(-1);
     xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
     if (!srv)                        return u16(-1);
-    if (!srv->xrr_id_is_free(static_cast<u16>(host_id)))
-    {
-        // Loud: the only trace of the identity-less mint. Not the alife registry:
-        // a non-alife occupant (NPC bolt) would read as "reserved, NO entity".
-        CSE_Abstract* occ = xrr_server_entity(static_cast<u16>(host_id));
-        if (occ)
-            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — occupant %s spawn_id=%d parent=%u — minting identity-less",
-                host_id, what ? what : "?", occ->s_name.c_str(),
-                occ->m_tSpawnID == ALife::_SPAWN_ID(-1) ? -1 : int(occ->m_tSpawnID),
-                u32(occ->ID_Parent));
-        else
-            // IN LEASE POOL: the host leased this id to us, yet a channel still names it.
-            Msg("![xrRazom][idspace] host_id=%u taken locally (%s) — reserved, NO entity (%s) — minting identity-less",
-                host_id, what ? what : "?",
-                xrr::idspace::peer_pool_holds(static_cast<u16>(host_id))
-                    ? "IN LEASE POOL" : "not pool — mid-destroy?");
-        return u16(-1);
-    }
+    if (!srv->xrr_id_is_free(static_cast<u16>(host_id))) return u16(-1);
 
     // An ONLINE release frees the id but only queues the old CObject's GE_DESTROY;
     // left exportable, it would be read as the adopted class (Process_update
@@ -43,6 +26,32 @@ u16 xrr_adopt_host_id(u32 host_id, const char* what)
     xrr_destroy_client_object(static_cast<u16>(host_id));
 
     return static_cast<u16>(host_id);
+}
+
+XrrIdClaim xrr_claim_host_id(u16 id, pcstr section, pcstr site, bool spawns_online)
+{
+    if (id == u16(-1)) return XrrIdClaim::Refused;
+    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
+    if (!srv) return XrrIdClaim::Wait;
+
+    if (!srv->xrr_id_is_free(id))
+    {
+        // Not the alife registry: a non-alife occupant (the NPC bolt) has a server entity.
+        if (xrr_server_entity(id))
+        {
+            if (!xrr_release_squatter(id, section, site)) return XrrIdClaim::Refused;
+        }
+        else if (xrr::idspace::peer_pool_holds(id))
+        {
+            Msg("![xrRazom][idspace] %s: id=%u sec=%s — withdrawn from this peer's lease pool",
+                site, u32(id), section);
+            xrr::idspace::peer_pool_withdraw(id);
+        }
+    }
+    // Adopting first destroys an orphan client object, which the slot test would wait on.
+    if (xrr_adopt_host_id(id) != id) return XrrIdClaim::Wait;
+    if (spawns_online && !xrr_client_slots_clear(id)) return XrrIdClaim::Wait;
+    return XrrIdClaim::Claimed;
 }
 
 CObject* xrr_resolve_host_id(u16 host_id)

@@ -18,16 +18,22 @@ bool xrr_is_container_transfer(u16 item_id);
 void xrr_tick_container_suppression();
 
 // Routing
-// Contended earns no corrective (the winner's fact already reached the loser);
-// the others are divergence: corrective + loud log.
+// Contended earns no restate (the winner's fact already reached the loser), nor
+// does Dead (its destroy fact is on the way).
 enum class XrrItemResolve : u8
 {
     Resolved,
     NoEntity,    // the id names nothing here (divergence)
     Collision,   // the id is a different section here (divergence)
     Contended,   // right item, wrong place — someone else's intent moved it
-    Dead,        // resolves but the client object is dying (divergence-ish)
+    Dead,        // resolves but the client object is dying
 };
+
+// The sender's copy is wrong, not merely late: answer it with the item's truth.
+inline bool xrr_item_resolve_diverged(XrrItemResolve c)
+{
+    return c == XrrItemResolve::NoEntity || c == XrrItemResolve::Collision;
+}
 
 // Host: item_id if it is held by cont_id (a container, or a trader for the buy)
 // and alive; u16(-1) otherwise, with the reason in out_cause.

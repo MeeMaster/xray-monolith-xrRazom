@@ -29,9 +29,10 @@ void xrr_host_row_discard(CSE_ALifeDynamicObject* se);
 
 void xrr_host_row_store_blob(u16 id, const xr_vector<u8>& blob);
 
-// Frees the row's id here: a squatter is released, a lease withdrawn, a clashing
-// story id dropped from the row. nullptr when the id is ready, else the reason.
-pcstr xrr_host_row_claim_id(CALifeSimulator* a, CSE_ALifeDynamicObject* obj);
+// xrr_claim_host_id for a row, which also drops a story id this peer already holds
+// from the row. nullptr when the id is ready, else the reason.
+pcstr xrr_host_row_claim_id(CALifeSimulator* a, CSE_ALifeDynamicObject* obj,
+                            bool spawns_online = false);
 
 // The claim's reason is transient: retry later rather than drop the row.
 bool xrr_host_row_claim_waits(pcstr why);

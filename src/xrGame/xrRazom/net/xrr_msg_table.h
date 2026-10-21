@@ -190,7 +190,7 @@ XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // what creation rows do
 XRR_MSG( ITEM_MOVE,               0, "ITEM_MOVE"     )  // parent change
 XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause
 XRR_MSG( ITEM_STATE,              0, "ITEM_STATE"    )  // field mutation on one item
-XRR_MSG( CONTAINER_SNAPSHOT,      0, "CONT_SNAP"     )  // chunked: ONE owner's full contents; FINAL reconciles
+XRR_MSG( CONTAINER_READY,         0, "CONT_READY"    )  // the answer to CONTAINER_OPEN: flags, money, trade cfg; never items
 XRR_MSG( CONTAINER_OPEN,          0, "CONT_OPEN"     )  // kind picks the host-side prep
 XRR_MSG( ID_LEASE_GRANT,          0, "ID_LEASE_G"    )  // refills only; the first lease rides WORLD_CREATE
 XRR_MSG( ID_LEASE_REFILL,         0, "ID_LEASE_R"    )  // u16 wanted

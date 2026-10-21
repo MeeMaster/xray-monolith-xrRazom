@@ -194,6 +194,14 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
+    // Before the split: it mutates the source, which an unclaimed id would strand.
+    const u16 id = host_id < 0xFFFFu ? static_cast<u16>(host_id) : u16(-1);
+    if (xrr_claim_host_id(id, section, "world object", /*spawns_online=*/true) != XrrIdClaim::Claimed)
+    {
+        Msg("![xrRazom] WorldObject %u (%s) not claimed here — not spawned", host_id, section);
+        return;
+    }
+
     // A split copy claims the part its source parks here, exactly as the host's did;
     // spawned without one it would come up as the whole source.
     const bool split_copy = source_id != u16(-1);
@@ -208,8 +216,7 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
         }
     }
 
-    const u16 adopt = xrr_adopt_host_id(host_id, section);
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, id);
     if (!se) return;
 
     if (visual && visual[0])
@@ -405,7 +412,7 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     if (!alife) return;
 
     // Never release on a bare id: a remove with no section (the host's SE was
-    // already gone) does nothing; join auth and the container reconcile clean up.
+    // already gone) does nothing.
     if (!g_pGameLevel || !sec_buf[0]) return;
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_id), true);
     if (!se) return;

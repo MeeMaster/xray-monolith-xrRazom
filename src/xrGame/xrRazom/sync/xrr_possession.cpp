@@ -788,22 +788,6 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
     return se;
 }
 
-bool xrr_retire_phantom_intent(u16 item_id, pcstr section, u32 sender_conn, pcstr seam)
-{
-    CSE_Abstract* se = xrr_server_entity(item_id);
-    if (!se || xr_strcmp(se->s_name.c_str(), section) != 0) return false;
-
-    XrrWriter rm;
-    rm.w_u16(item_id);
-    rm.w_u8(XRR_ITEM_REMOVE_RETIRE);
-    XrrRpcDispatcher::send_reliable(static_cast<HSteamNetConnection>(sender_conn),
-                                    XrrMsgType::ITEM_REMOVE, rm.buf);
-    Msg("![xrRazom][possess] %s: id %u (%s) already names a live entity (parent %d) — the "
-        "sender's copy is a phantom, retired; nothing minted", seam, item_id, section,
-        int(se->ID_Parent));
-    return true;
-}
-
 namespace
 {
     xr_map<xr_string, u32> s_contended;   // channel → count

@@ -195,11 +195,10 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
         return;
     }
 
-    // A mint would land in the mirror's active slot, which the Npc reconcile may
-    // not release (ruck ids only), so it would outlive every host correction.
-    Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — waiting for "
-        "the host's inventory snapshot; empty-handed until it lands",
-        client_id, section.c_str());
+    // An NPC's weapon is the host's item: it arrives at the host's id with the
+    // creature's rows or as an item fact, never as a local mint.
+    Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — empty-handed until "
+        "the host's item lands", client_id, section.c_str());
 }
 
 bool MirrorRegistry::owner_already_holds_desired(u16 client_id) const
@@ -327,12 +326,9 @@ void MirrorRegistry::drain_pending_slot_activations()
             // a held weapon is only waiting on activation.
             const bool held = owner_already_holds_desired(e.client_id);
 
-            XrrNetManager* mgr = XrrNetManager::get();
-            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
-                                      || xrr_avatar_gear_pending(e.client_id)
-                                      || held;
+            const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
 
-            if (!e.spawned && mirror_is_avatar(e.client_id) && !snapshot_coming)
+            if (!e.spawned && mirror_is_avatar(e.client_id) && !held_or_coming)
             {
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;

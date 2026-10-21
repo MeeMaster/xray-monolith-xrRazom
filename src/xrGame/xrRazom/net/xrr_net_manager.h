@@ -8,7 +8,6 @@
 #include "xrr_pending_join.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../mirror/xrr_mirror_registry.h"
-#include "../mirror/xrr_npc_inventory_queue.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -303,17 +302,6 @@ private:
 
     xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;
-    XrrNpcInventoryQueue     m_npc_inv_queue;
-public:
-    void queue_npc_inventory(u32 host_id, xr_vector<XrrItemSnapshot> items,
-                             u32 money, xr_string cfg, bool stock)
-    {
-        m_npc_inv_queue.queue(host_id, std::move(items), money, std::move(cfg), stock);
-    }
-    bool npc_inventory_pending(u16 id) const { return m_npc_inv_queue.has_pending(id); }
-    // Call on the despawn edge: that ordering is what lets the queue key on id alone.
-    void drop_npc_inventory(u16 id) { m_npc_inv_queue.drop(id); }
-private:
     bool               m_pending_session_reset{ false };
     bool               m_had_peers{ false };
     xr_string          m_pending_error;

@@ -3,6 +3,7 @@
 #include "xrr_net_manager.h"
 #include "xrr_item_intent_send.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
 #include "../sync/xrr_container_intent.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_trade_sync.h"
@@ -365,6 +366,26 @@ static bool xrr_companion_held_item(u16 item_id)
     return owner && owner->HasInfo(companion);
 }
 
+// Trader stock and a live NPC's carried loot. Slotted gear is the mirror weapon
+// stream's, and an avatar's items are its owner's to report.
+static bool xrr_npc_ruck_item(u16 item_id)
+{
+    CObject* obj = Level().Objects.net_Find(item_id);
+    CInventoryItem* itm = obj ? smart_cast<CInventoryItem*>(obj) : nullptr;
+    CObject* parent = itm ? itm->object().H_Parent() : nullptr;
+    if (!parent || (Actor() && parent->ID() == Actor()->ID()) || xrr_is_player_dummy(parent->ID()))
+        return false;
+    return smart_cast<CInventoryOwner*>(parent) && xrr_container_kind(parent) == XRR_CONT_NONE
+        && itm->CurrPlace() == eItemPlaceRuck;
+}
+
+// Host: every holder whose items peers show, for a discrete state write.
+static bool host_voices_item(u16 item_id)
+{
+    return xrr_own_item_to_voice(item_id) || xrr_container_held_item(item_id)
+        || xrr_companion_held_item(item_id) || xrr_npc_ruck_item(item_id);
+}
+
 // Outside the peer-chain window the peer's binder restores stale cached values
 // onto box children coming online; forwarding those would undo host writes.
 static u16 xrr_peer_container_mutate_parent(XrrNetManager* mgr, u16 item_id)
@@ -460,7 +481,7 @@ void xrr_on_weapon_addon_change(u16 weapon_id, u8 new_state)
     if (!mgr || !mgr->is_session_active()) return;
     if (mgr->is_host())
     {
-        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
+        if (host_voices_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -476,7 +497,7 @@ void xrr_on_weapon_addon_attached(u16 weapon_id, u8 new_addon_state,
     if (mgr->is_host())
     {
         // The consumed addon's removal rides the destroy hook.
-        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
+        if (host_voices_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -492,7 +513,7 @@ void xrr_on_weapon_addon_detached(u16 weapon_id, u8 new_addon_state)
     if (!mgr || !mgr->is_session_active()) return;
     if (mgr->is_host())
     {
-        if (xrr_own_item_to_voice(weapon_id) || xrr_container_held_item(weapon_id))
+        if (host_voices_item(weapon_id))
             xrr_broadcast_item_state(weapon_id, INV_F_ADDON_STATE);
         return;
     }
@@ -505,14 +526,15 @@ void xrr_on_item_upgrade_installed(u16 item_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
 
-    CInventoryItem* itm = xrr_own_item_to_voice(item_id);
-    if (!itm) return;
-
     if (mgr->is_host())
     {
-        xrr_broadcast_item_state(item_id, INV_F_UPGRADES);
+        if (host_voices_item(item_id))
+            xrr_broadcast_item_state(item_id, INV_F_UPGRADES);
         return;
     }
+
+    CInventoryItem* itm = xrr_own_item_to_voice(item_id);
+    if (!itm) return;
 
     const CInventoryItem::Upgrades_type& upgs = itm->upgardes();
     xr_vector<xr_string> upgrades;
@@ -530,7 +552,7 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses)
 
     if (mgr->is_host())
     {
-        if (xrr_own_item_to_voice(item_id) || xrr_container_held_item(item_id))
+        if (host_voices_item(item_id))
             xrr_broadcast_item_state(item_id, INV_F_REMAINING_USES);
         return;
     }
@@ -593,9 +615,7 @@ void xrr_tick_pending_parts_resync()
         const u16 id = e.item_id;
         if (mgr->is_host())
         {
-            if (xrr_actor_owned_item(id) || xrr_container_held_item(id)
-                || xrr_companion_held_item(id)
-                || xrr_item_rides_world_channel(xrr_server_entity(id)))
+            if (host_voices_item(id) || xrr_item_rides_world_channel(xrr_server_entity(id)))
                 xrr_broadcast_item_state(id, INV_F_SE_DATA);
         }
         else if (xrr_actor_owned_item(id))
@@ -613,7 +633,8 @@ void xrr_tick_pending_parts_resync()
                                  s_pending_parts_resync.end());
 }
 
-static std::unordered_map<u16, float> s_item_condition_sent;
+struct SentCondition { shared_str section; float value; };
+static std::unordered_map<u16, SentCondition> s_item_condition_sent;
 
 void xrr_item_condition_cap_clear()
 {
@@ -631,7 +652,9 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
     {
         if (mgr->is_host())
         {
-            if (!xrr_container_held_item(item_id)) return;
+            // Per-shot wear on a companion's or NPC's gun stays theirs to simulate.
+            if (!xrr_container_held_item(item_id) && !(discrete && host_voices_item(item_id)))
+                return;
         }
         else
         {
@@ -642,14 +665,17 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
 
     const float CONDITION_DELTA_THRESHOLD = 0.01f;
 
+    // Section-fingerprinted: a restock recycles ids, and a new item's first value must go out.
+    CObject* obj = Level().Objects.net_Find(item_id);
+    const shared_str section = obj ? obj->cNameSect() : shared_str();
     auto it = s_item_condition_sent.find(item_id);
-    if (it != s_item_condition_sent.end())
+    if (it != s_item_condition_sent.end() && it->second.section == section)
     {
-        float delta = new_condition - it->second;
+        float delta = new_condition - it->second.value;
         if (delta < 0.f) delta = -delta;
         if (delta < CONDITION_DELTA_THRESHOLD) return;
     }
-    s_item_condition_sent[item_id] = new_condition;
+    s_item_condition_sent[item_id] = { section, new_condition };
 
     if (mgr->is_host())
         xrr_broadcast_item_state(item_id, INV_F_CONDITION);
@@ -657,6 +683,22 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
         send_inv_item_mutate_condition(mgr, static_cast<u32>(item_id), new_condition);
     else
         xrr_send_container_mutate(cont, item_id, INV_F_CONDITION);
+}
+
+// Not the host's own weapon: player weapon state rides the player channel, and
+// reload scripts write it once per round.
+void xrr_on_item_ammo_set(u16 item_id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !mgr->is_session_active()) return;
+
+    CObject* obj = Level().Objects.net_Find(item_id);
+    if (!obj) return;
+    const bool voiced = obj->H_Parent()
+        ? xrr_container_held_item(item_id) || xrr_npc_ruck_item(item_id)
+        : xrr_item_rides_world_channel(xrr_server_entity(item_id));
+    if (voiced)
+        xrr_broadcast_item_state(item_id, INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
 }
 
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)

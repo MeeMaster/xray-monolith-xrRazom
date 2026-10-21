@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_join_sync.h"
-#include "xrr_container_sync.h"
 #include "xrr_item_join.h"
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
@@ -39,7 +38,6 @@
 #include "../../xrEngine/xr_object_list.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_trade_sync.h"
-#include "ai/trader/ai_trader.h"
 #include "InventoryOwner.h"
 #include "Inventory.h"
 #include "../../CustomZone.h"
@@ -485,33 +483,6 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
     const u32 total = c.finish();
     Msg("[xrRazom] SyncJoinInteractables: %u entries (%u chunks) -> peer %llu",
         total, c.chunks(), netid);
-}
-
-void traders(HSteamNetConnection conn, u64 netid)
-{
-    if (!g_pGameLevel) return;
-
-    u16 count = 0;
-    for (u32 i = 0; i < Level().Objects.o_count(); ++i)
-    {
-        CObject* obj = Level().Objects.o_get_by_iterator(i);
-        if (!obj) continue;
-
-        // Static traders only: stalker traders are mirror-spawned and their equipment
-        // races pending stock, so they sync on first trade open.
-        CAI_Trader* trader = smart_cast<CAI_Trader*>(obj);
-        if (trader)
-        {
-            CInventoryOwner* owner = smart_cast<CInventoryOwner*>(trader);
-            if (owner && !owner->inventory().m_all.empty())
-            {
-                xrr_send_container_snapshot(conn, XrrSnapKind::Npc, trader->ID());
-                ++count;
-            }
-        }
-    }
-    if (count > 0)
-        Msg("[xrRazom] SyncJoinTraders: %u traders -> peer %llu", count, netid);
 }
 
 void player_items(HSteamNetConnection conn, u64 netid)

@@ -390,10 +390,6 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
         return MirrorClaim::Drop;
     }
 
-    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
-    if (!srv)
-        return MirrorClaim::Retry;
-
     const u16 id = u16(entry.host_id);
     if (is_mirror_or_corpse(id))
     {
@@ -406,41 +402,16 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
             entry.host_id, sec, stale ? stale->s_name.c_str() : "(no entity)");
         teardown_registered(id);
     }
-    else if (!srv->xrr_id_is_free(id))
+
+    // Not spawns_online: the online waits in slots_ready, which can go ahead anyway.
+    switch (xrr_claim_host_id(id, sec, "mirror", /*spawns_online=*/false))
     {
-        CSE_Abstract* occ = xrr_server_entity(id);
-        if (xrr_is_own_actor_or_item(id, occ))
-        {
-            Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — id holds this peer's own "
-                "%s (parent %u), entry dropped", entry.host_id, sec,
-                occ ? occ->s_name.c_str() : "actor", occ ? u32(occ->ID_Parent) : 0u);
-            return MirrorClaim::Drop;
-        }
-        if (occ)
-        {
-            if (!xrr_release_in_flight(id))
-                Msg("![xrRazom][idspace] mirror squatter evict: host=%u sec=%s — local %s (parent %u)",
-                    entry.host_id, sec, occ->s_name.c_str(), u32(occ->ID_Parent));
-            if (!xrr_release_squatter(id, sec, "mirror"))
-            {
-                Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — occupant %s kept, entry dropped",
-                    entry.host_id, sec, occ->s_name.c_str());
-                return MirrorClaim::Drop;
-            }
-        }
-        else if (xrr::idspace::peer_pool_holds(id))
-        {
-            Msg("![xrRazom][idspace] mirror pool withdraw: host=%u sec=%s — id was in this peer's lease pool",
-                entry.host_id, sec);
-            xrr::idspace::peer_pool_withdraw(id);
-        }
+    case XrrIdClaim::Claimed: return MirrorClaim::Adopted;
+    case XrrIdClaim::Wait:    return MirrorClaim::Retry;
+    case XrrIdClaim::Refused: break;
     }
-
-    // The probe is mandatory: spawn_item's PerformIDgen on a taken id is an R_ASSERT CTD.
-    if (!srv->xrr_id_is_free(id))
-        return MirrorClaim::Retry;
-
-    return xrr_adopt_host_id(entry.host_id, sec) == id ? MirrorClaim::Adopted : MirrorClaim::Retry;
+    Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — entry dropped", entry.host_id, sec);
+    return MirrorClaim::Drop;
 }
 
 CSE_Abstract* MirrorRegistry::create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a)
@@ -809,7 +780,7 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     dyn->can_switch_offline(false);
     m_never_onlined.erase(cid);
 
-    // A setup push into a corpse would re-mint into the corpse reconcile's loadout.
+    // A setup push into a corpse would re-mint into the loadout its rows already carry.
     if (!is_corpse(cid))
         push_mirror_setup(entry, cid, inbound_netid);
 
@@ -859,7 +830,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             }
 
             // Dummies only: drop a weapon from an early PLAYER_EQUIPPED so the equip
-            // below re-applies. An NPC mirror's weapon is its inventory snapshot's.
+            // below re-applies. An NPC mirror's weapon is the host's item.
             if (entry.planner_state == 254)
                 release_weapon(entry.client_id);
 
@@ -1040,29 +1011,20 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Peers only (the host pre-fills entity_id). On an adopt refusal a bolt
-            // is skipped, since an unnamed lootable bolt is worse than none; a
-            // grenade flies at a fresh id, its damage being host-authoritative.
+            // Peers only (the host pre-fills entity_id). The copy flies at the host's
+            // id or not at all: its damage is the host's either way.
             if (e.entity_id == 0)
             {
-                const u16 adopt = e.host_grenade_id != 0
-                    ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
-                    : u16(-1);
-                if (e.host_grenade_id != 0 && adopt == u16(-1))
+                const u16 id = u16(e.host_grenade_id);
+                const bool named = e.host_grenade_id != 0 && e.host_grenade_id < 0xFFFFu;
+                if (!named || xrr_claim_host_id(id, e.section.c_str(), "grenade", /*spawns_online=*/true)
+                                  != XrrIdClaim::Claimed)
                 {
-                    // An unreadable section reads as a bolt — the safe half.
-                    pcstr cls = pSettings->section_exist(e.section.c_str())
-                             && pSettings->line_exist(e.section.c_str(), "class")
-                              ? pSettings->r_string(e.section.c_str(), "class") : nullptr;
-                    const bool is_bolt = !cls || strstr(cls, "II_BOLT") != nullptr;
-                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — %s",
-                        e.host_grenade_id, e.section.c_str(),
-                        is_bolt ? "spawn skipped"
-                                : "flying it at a fresh local id (no host physics)");
-                    if (is_bolt)
-                        return true;
+                    Msg("![xrRazom][grenade] host id %u (%s) not claimed here — no visual",
+                        e.host_grenade_id, e.section.c_str());
+                    return true;
                 }
-                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
+                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, id);
                 if (!se)
                 {
                     Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());

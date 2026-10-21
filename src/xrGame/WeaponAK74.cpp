@@ -3,12 +3,20 @@
 #include "Weapon.h"
 #include "WeaponMagazined.h"
 #include "WeaponMagazinedWGrenade.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 CWeaponAK74::CWeaponAK74(ESoundTypes eSoundType) : CWeaponMagazinedWGrenade(eSoundType)
 {}
 
 CWeaponAK74::~CWeaponAK74()
 {}
+
+// xrRazom: the script entry, not CWeapon::SetAmmoElapsed itself, which reloads call.
+static void weapon_set_ammo_elapsed_script(CWeapon* weapon, int ammo_count)
+{
+	weapon->SetAmmoElapsed(ammo_count);
+	xrr_on_item_ammo_set(weapon->ID());
+}
 
 using namespace luabind;
 
@@ -52,7 +60,7 @@ void CWeaponAK74::script_register	(lua_State *L)
 			.def("GetAmmoElapsed", &CWeapon::GetAmmoElapsed)
 			.def("GetAmmoMagSize", &CWeapon::GetAmmoMagSize)
 			.def("GetSuitableAmmoTotal", &CWeapon::GetSuitableAmmoTotal)
-			.def("SetAmmoElapsed", &CWeapon::SetAmmoElapsed)
+			.def("SetAmmoElapsed", &weapon_set_ammo_elapsed_script)
 			.def("SwitchAmmoType", &CWeapon::SwitchAmmoType)
 			.def("GetMagazineWeight", &CWeapon::GetMagazineWeightScript)
 			.def("GetAmmoCount_forType", &CWeapon::GetAmmoCount_forType_Script)

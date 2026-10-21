@@ -50,8 +50,18 @@ local function host_resolve(obj_id, verb)
 	return obj, cont, kind
 end
 
-local function host_settle(cont, kind)
-	XrrWorld():BroadcastContainerContents(cont:id(), kind)
+-- Facts for the items a verb touched: the mags rider rides SE_DATA, the rounds the
+-- ammo hooks, new and spent magazines their rows and removals.
+local function host_settle(...)
+	for i = 1, select("#", ...) do
+		local obj = select(i, ...)
+		if obj then
+			XrrWorld():MarkSeObjectDirty(obj:id())
+			if IsAmmo(obj) and not magazine_binder.is_magazine(obj) then
+				XrrAlife():SetAmmoCount(obj:id(), obj:ammo_get_count())
+			end
+		end
+	end
 end
 
 -- The mod writes an ejected magazine's rounds from a 0-delay time event, but the
@@ -68,16 +78,16 @@ local function with_eject_timer_inline(fn, ...)
 end
 
 local function host_eject(obj_id)
-	local wpn, cont, kind = host_resolve(obj_id, VERB_EJECT)
+	local wpn = host_resolve(obj_id, VERB_EJECT)
 	if not wpn then return end
 	with_eject_timer_inline(_orig_eject, wpn)
-	host_settle(cont, kind)
+	host_settle(wpn)
 end
 
 -- Not the func_unload_ammo dispatcher: its per-round fallback spawns onto db.actor,
 -- the HOST's pockets.
 local function host_unload(obj_id)
-	local mag, cont, kind = host_resolve(obj_id, VERB_UNLOAD)
+	local mag = host_resolve(obj_id, VERB_UNLOAD)
 	if not mag then return end
 	-- A weapon also carries loaded rounds; unloading one would empty it without
 	-- ejecting its magazine.
@@ -91,12 +101,12 @@ local function host_unload(obj_id)
 		return
 	end
 	_orig_fast_unload(mag)
-	host_settle(cont, kind)
+	host_settle(mag)
 end
 
 -- One verb for the whole drag-drop family; the mod's dispatcher decides which it was.
 local function host_drag(item_id, state, args)
-	local item, cont, kind = host_resolve(item_id, VERB_DROP)
+	local item, cont = host_resolve(item_id, VERB_DROP)
 	if not item then return end
 
 	-- Without this a peer could name the HOST's equipped weapon as the target.
@@ -125,7 +135,8 @@ local function host_drag(item_id, state, args)
 	else
 		_orig_drag(item, target, EDDListType.iDeadBodyBag, EDDListType.iDeadBodyBag)
 	end
-	host_settle(cont, kind)
+	-- Re-looked up: a spent ammo box is released, and its facts already went out.
+	host_settle(level.object_by_id(item_id), target)
 end
 
 -- Dot Marks mints the magazine into db.actor, which under the identity swap is

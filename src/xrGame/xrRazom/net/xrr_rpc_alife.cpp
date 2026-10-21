@@ -70,7 +70,6 @@ static void xrr_offline_mirror(u32 host_id)
 
     // The setup waits on net_Find with no deadline: left behind, it would fire
     // pre-offline state at whatever next onlines under this id.
-    mgr->drop_npc_inventory(id);
     mgr->mirrors().cancel_pending_arm(id);
     mgr->mirrors().drop_pending_setup(id);
     // Left queued, the entry would online a mirror the host just offlined.
@@ -178,10 +177,6 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return true;
 
         const u16 client_id = u16(host_id);
-
-        // A pending live-inventory snapshot applied after the death facts would
-        // re-file the ejected weapon into the corpse.
-        mgr->drop_npc_inventory(client_id);
 
         if (!mgr->mirrors().is_mirror_or_corpse(client_id))
         {

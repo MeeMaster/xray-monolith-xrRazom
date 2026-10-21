@@ -58,10 +58,6 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid,
                                     u16 parent_id = u16(-1));
 
-// For an id the sender's avatar does not hold: when it already names a live
-// `section` entity, retires the sender's phantom copy and returns true.
-bool xrr_retire_phantom_intent(u16 item_id, pcstr section, u32 sender_conn, pcstr seam);
-
 // Host, ITEM_INTENT ADD for an item the peer made in its own inventory: kept at
 // the peer's id or not promoted at all.
 bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,

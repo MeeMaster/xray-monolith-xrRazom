@@ -345,15 +345,10 @@ void xrr_apply_container_take(XrrIntentContKind kind, u16 local_cont_id,
             continue;
         }
         ++divergent;
+        if (xrr_item_resolve_diverged(cause))
+            xrr_restate_item_to_sender(entry.first, entry.second.c_str(), sender_conn, "container-take");
     }
 
-    if (divergent && sender_conn)
-    {
-        Msg("![xrRazom][possess] container-take: %u divergent id(s) in cont %u — "
-            "corrective snapshot", divergent, local_cont_id);
-        xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
-                                       local_cont_id, false, kind, false);
-    }
     if (items.size() > 1 || contended || refused || divergent)
         Msg("[xrRazom][possess] container-take batch: cont=%u moved=%u contended=%u "
             "refused=%u divergent=%u", local_cont_id, moved, contended, refused,
@@ -419,13 +414,10 @@ void xrr_apply_container_put(XrrIntentContKind kind, u16 local_cont_id,
             }
             else
             {
-                // A phantom: correct the sender's box like a divergent take.
-                if (xrr_retire_phantom_intent(snap.item_id, snap.section.c_str(), sender_conn,
-                                              "container-put"))
+                if (xrr_server_entity(snap.item_id))
                 {
-                    if (sender_conn)
-                        xrr_schedule_deferred_box_send(static_cast<HSteamNetConnection>(sender_conn),
-                                                       local_cont_id, false, kind, false);
+                    xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(), sender_conn,
+                                               "container-put");
                     return;
                 }
                 // Arm 2: no entity behind the id — the peer minted the item from
@@ -533,15 +525,11 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
 
     if (wpn_id == u16(-1) || typ > 2)
     {
-        if (cause == XrrItemResolve::Contended && typ <= 2)
-        {
-            Msg("[xrRazom] container_detach: [%s] id=%u already moved — contention, "
-                "no corrective", snap.section.c_str(), snap.item_id);
-            return;
-        }
-        Msg("![xrRazom] container_detach: no match for [%s] typ=%u in id=%u — divergence, "
-            "corrective send", snap.section.c_str(), typ, cont_id);
-        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        Msg("![xrRazom] container_detach: no match for [%s] typ=%u in id=%u (cause %u)",
+            snap.section.c_str(), typ, cont_id, u32(cause));
+        if (typ <= 2 && xrr_item_resolve_diverged(cause))
+            xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
+                                       static_cast<u32>(sender), "container-detach");
         return;
     }
 
@@ -550,17 +538,8 @@ void xrr_host_container_detach_addon(lua_State* L, HSteamNetConnection sender,
     if (!xrr_lua_call_safe(L, "xrr_host_on_container_detach", 2))
     {
         Msg("[xrRazom] container_detach: xrr_host_on_container_detach missing/failed");
-        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
         return;
     }
-
-    // KNOWN DEFECT: a section swap (menu_scope) destroys the old weapon with no
-    // fact, so a third machine keeps it until it reopens the container.
-    xrr_broadcast_item_state(wpn_id, INV_F_ADDON_STATE | INV_F_CONDITION);
-
-    // Covers the swap's destroy on a corpse, which emits no ITEM_REMOVE.
-    if (kind != XRR_CONT_BOX)
-        xrr_schedule_corpse_broadcast(cont_id);
 
     // The host's own open panel never saw this mutation.
     xrr_schedule_container_refresh(cont_id);
@@ -717,15 +696,11 @@ void xrr_host_container_unload(HSteamNetConnection sender, XrrIntentContKind kin
     CWeaponMagazined* wm = wpn_obj ? smart_cast<CWeaponMagazined*>(wpn_obj) : nullptr;
     if (!wm)
     {
-        if (wpn_id == u16(-1) && cause == XrrItemResolve::Contended)
-        {
-            Msg("[xrRazom] container_unload: [%s] id=%u already moved — contention, "
-                "no corrective", snap.section.c_str(), snap.item_id);
-            return;
-        }
-        Msg("![xrRazom] container_unload: no match for [%s] in id=%u — divergence, "
-            "corrective send", snap.section.c_str(), cont_id);
-        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        Msg("![xrRazom] container_unload: no match for [%s] in id=%u (cause %u)",
+            snap.section.c_str(), cont_id, u32(cause));
+        if (wpn_id == u16(-1) && xrr_item_resolve_diverged(cause))
+            xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
+                                       static_cast<u32>(sender), "container-unload");
         return;
     }
 
@@ -796,15 +771,11 @@ void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
                                            /*report_contention=*/true, &cause);
     if (obj_id == u16(-1))
     {
-        if (cause == XrrItemResolve::Contended)
-        {
-            Msg("[xrRazom] container_disassemble: [%s] id=%u already moved — contention, "
-                "no corrective (the sender spent a tool use)", section, item_id);
-            return;
-        }
-        Msg("![xrRazom] container_disassemble: no match for [%s] id=%u in cont=%u — "
-            "divergence, corrective send", section, item_id, cont_id);
-        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+        Msg("![xrRazom] container_disassemble: no match for [%s] id=%u in cont=%u (cause %u)",
+            section, item_id, cont_id, u32(cause));
+        if (xrr_item_resolve_diverged(cause))
+            xrr_restate_item_to_sender(item_id, section, static_cast<u32>(sender),
+                                       "container-disassemble");
         return;
     }
 
@@ -816,8 +787,7 @@ void xrr_host_container_disassemble(lua_State* L, HSteamNetConnection sender,
     if (!xrr_lua_call_safe(L, "xrr_host_on_container_disassemble", 3))
     {
         Msg("![xrRazom] container_disassemble: xrr_host_on_container_disassemble "
-            "missing/failed — corrective send");
-        xrr_schedule_deferred_box_send(sender, cont_id, false, kind, false);
+            "missing/failed");
         return;
     }
 

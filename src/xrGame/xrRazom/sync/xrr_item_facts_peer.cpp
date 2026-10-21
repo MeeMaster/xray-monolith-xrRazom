@@ -188,25 +188,27 @@ static void apply_placement_to_copy(u16 id, const XrrItemPlacement& pl)
     if (pl.fixed) note_spawn_fixed(id);
 }
 
-// The one spawn
-
-// A copy off the host's id (a failed adopt) is a fresh mint the host can never name,
-// so it stays out of the peer's save: a serialized one resurrects as an untracked ghost.
+// The one spawn: at the host's id or not at all. `waits` tells a caller that can
+// park whether the id is only still being freed.
 static CSE_Abstract* spawn_copy(const XrrItemSnapshot& snap, const Fvector& pos,
-                                u32 lvid, u16 gvid, u16 parent_id)
+                                u32 lvid, u16 gvid, u16 parent_id, bool spawns_online,
+                                bool* waits = nullptr)
 {
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return nullptr;
 
-    const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
-    CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
-                                                    parent_id, adopt);
-    if (!se) return nullptr;
-
-    if (se->ID != snap.item_id)
-        if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-    return se;
+    const XrrIdClaim claim = xrr_claim_host_id(snap.item_id, snap.section.c_str(),
+                                               "ItemSpawn", spawns_online);
+    if (waits) *waits = claim == XrrIdClaim::Wait;
+    if (claim != XrrIdClaim::Claimed)
+    {
+        if (!waits || claim == XrrIdClaim::Refused)
+            Msg("![xrRazom] ItemSpawn: id=%u sec=%s parent=%u not claimed here (%s) — not spawned",
+                u32(snap.item_id), snap.section.c_str(), u32(parent_id),
+                claim == XrrIdClaim::Wait ? "still being freed" : "refused");
+        return nullptr;
+    }
+    return xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid, parent_id, snap.item_id);
 }
 
 static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement& pl)
@@ -214,7 +216,7 @@ static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return u16(-1);
 
-    CSE_Abstract* se = spawn_copy(snap, pl.pos, pl.lvid, pl.gvid, u16(-1));
+    CSE_Abstract* se = spawn_copy(snap, pl.pos, pl.lvid, pl.gvid, u16(-1), /*spawns_online=*/true);
     if (!se) return u16(-1);
 
     // Before going online: net_Spawn does setXYZ(o_Angle); a frame later loses the race.
@@ -234,9 +236,9 @@ static u16 spawn_ground_copy(const XrrItemSnapshot& snap, const XrrItemPlacement
 // The link arm
 enum class LinkOutcome : u8
 {
-    NoEntity,   // nothing at that id — the caller spawns and identity adopts
+    NoEntity,   // nothing of that section at the id — the caller's spawn claims it
     Linked,     // the copy took the fact, in place or re-parented by the verb
-    Blocked,    // an entity exists at the id and cannot take it
+    Blocked,    // the copy at the id refused the verb
 };
 
 static u32 s_link_calls     = 0;
@@ -259,14 +261,13 @@ static LinkOutcome link_existing_copy(const XrrItemSnapshot& snap, const XrrItem
     if (!existing) { ++s_link_no_entity; return LinkOutcome::NoEntity; }
 
     // xrr_move_item takes no section, so the section check is this caller's job.
+    // The host's id wins: the spawn's claim evicts the local copy.
     if (xr_strcmp(existing->s_name.c_str(), section) != 0)
     {
         ++s_link_mismatch;
         Msg("![xrRazom] WorldItem link: section mismatch id=%u local=%s wire=%s parent=%u",
             id, existing->s_name.c_str(), section, u32(existing->ID_Parent));
-        // The host's id wins; a saved local copy can outlive the id it was minted at.
-        xrr_release_squatter(id, section, "worlditem-link");
-        return LinkOutcome::Blocked;
+        return LinkOutcome::NoEntity;
     }
 
     const bool parented = existing->ID_Parent != u16(-1);
@@ -322,8 +323,7 @@ u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& p
     if (out == LinkOutcome::Blocked)
     {
         Msg("![xrRazom] WorldItem %s(%u): the local copy cannot take this fact — NOT spawning "
-            "a second one (a fresh mint carries no identity)",
-            snap.section.c_str(), snap.item_id);
+            "a second one", snap.section.c_str(), snap.item_id);
         return u16(-1);
     }
     if (out == LinkOutcome::Linked) return snap.item_id;
@@ -363,6 +363,12 @@ struct PendingParentedSpawn : XrrDeferred
 static xr_vector<PendingParentedSpawn> s_pending_parented;
 static constexpr u32 PARENTED_WAIT_FRAMES = 3600;
 
+void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire)
+{
+    s_pending_parented.push_back(
+        { { item_id, Device.dwFrame, Device.dwFrame + PARENTED_WAIT_FRAMES }, snap, parent_wire });
+}
+
 // true = consumed (landed or refused for good); false = park and re-ask.
 static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16 parent_wire)
 {
@@ -377,11 +383,10 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
             ? p.h.se : nullptr;
     if (!p.ok() || (!p.h.live && !offline)) return false;
 
-    if (CSE_Abstract* held = fact_entity(item_id))
+    // A different section at the id is a squatter: the spawn's claim evicts it.
+    CSE_Abstract* held = fact_entity(item_id);
+    if (held && xr_strcmp(held->s_name.c_str(), snap.section.c_str()) == 0)
     {
-        if (xr_strcmp(held->s_name.c_str(), snap.section.c_str()) != 0)
-            return !xrr_release_squatter(item_id, snap.section.c_str(), "ItemSpawn(parent)");
-
         if (held->ID_Parent == p.id)
         {
             xrr_defer_child_props(item_id, snap, p.id, p.h.live != nullptr);
@@ -411,10 +416,12 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
         // Never registered on the host, so it does not outlive the holder's online.
         if (xrr_section_is_bolt(snap.section.c_str())) return true;
 
+        bool waits = false;
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
-                                      offline->m_tGraphID, p.id);
+                                      offline->m_tGraphID, p.id, /*spawns_online=*/false, &waits);
         if (!se)
         {
+            if (waits) return false;
             Msg("![xrRazom] ItemSpawn(parent): OFFLINE holder %u spawn FAILED sec=%s",
                 p.id, snap.section.c_str());
             return true;
@@ -427,11 +434,14 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
     }
 
     CGameObject* pgo = p.h.live;
+    bool waits = false;
     CSE_Abstract* se = spawn_copy(snap, pgo->Position(),
                                   pgo->ai_location().level_vertex_id(),
-                                  pgo->ai_location().game_vertex_id(), p.id);
+                                  pgo->ai_location().game_vertex_id(), p.id,
+                                  /*spawns_online=*/true, &waits);
     if (!se)
     {
+        if (waits) return false;
         Msg("![xrRazom] ItemSpawn(parent): spawn FAILED sec=%s parent=%u",
             snap.section.c_str(), p.id);
         return true;
@@ -650,9 +660,7 @@ void xrr_handle_item_spawn(XrrReader& rd)
     if (parent != u16(-1))
     {
         if (!spawn_item_into_parent(snap, item_id, parent))
-            s_pending_parented.push_back(
-                { { item_id, Device.dwFrame, Device.dwFrame + PARENTED_WAIT_FRAMES },
-                  std::move(snap), parent });
+            xrr_park_parented_spawn(item_id, snap, parent);
         return;
     }
 

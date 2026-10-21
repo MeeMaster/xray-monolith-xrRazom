@@ -396,6 +396,76 @@ namespace
         return a->server().Process_spawn(packet, cid) != nullptr;
     }
 
+    // Every row is claimed before the first spawn: a claim takes no id, and a wait for
+    // one row holds the whole entry instead of dropping that child.
+    Apply spawn_entry_online(CALifeSimulator* a, const xr_vector<XrrHostRow>& rows,
+                             const xr_vector<u8>& flags, CSE_ALifeDynamicObject* root, u16 parent)
+    {
+        const u16 id = static_cast<u16>(root->ID);
+        const shared_str section = root->s_name;
+
+        xr_vector<CSE_ALifeDynamicObject*> ents(rows.size(), nullptr);
+        ents[0] = root;
+        const auto discard_all = [&ents]
+        {
+            for (CSE_ALifeDynamicObject* e : ents)
+                if (e) xrr_host_row_discard(e);
+        };
+        for (size_t i = 0; i < rows.size(); ++i)
+        {
+            if (i) ents[i] = xrr_host_row_create(rows[i]);
+            pcstr why = !ents[i] ? "unreadable" : xrr_host_row_claim_id(a, ents[i], /*spawns_online=*/true);
+            if (!why) continue;
+            if (ents[i] && xrr_host_row_claim_waits(why))
+            {
+                discard_all();
+                return Apply::Wait;
+            }
+            if (!i)
+            {
+                Msg("![xrRazom][creation] id=%u sec=%s not taken — %s", u32(id), section.c_str(), why);
+                discard_all();
+                return Apply::Done;
+            }
+            if (line_budget(s_drop_lines))
+                Msg("![xrRazom][creation] child row id=%u of %u not spawned — %s",
+                    u32(rows[i].id), u32(id), why);
+            if (ents[i]) xrr_host_row_discard(ents[i]);
+            ents[i] = nullptr;
+        }
+
+        ents[0] = nullptr;
+        if (!spawn_online(a, root))
+        {
+            Msg("![xrRazom][creation] id=%u sec=%s spawn into online parent %u FAILED",
+                u32(id), section.c_str(), u32(parent));
+            discard_all();
+            return Apply::Done;
+        }
+        xrr_host_row_store_blob(id, rows[0].blob);
+        queue_row_flags(id, flags[0]);
+        u32 children = 0;
+        for (size_t i = 1; i < rows.size(); ++i)
+        {
+            CSE_ALifeDynamicObject* child = ents[i];
+            ents[i] = nullptr;
+            if (!child) continue;
+            if (!spawn_online(a, child))
+            {
+                if (line_budget(s_drop_lines))
+                    Msg("![xrRazom][creation] child row id=%u of %u not spawned — spawn failed",
+                        u32(rows[i].id), u32(id));
+                continue;
+            }
+            xrr_host_row_store_blob(rows[i].id, rows[i].blob);
+            queue_row_flags(rows[i].id, flags[i]);
+            ++children;
+        }
+        Msg("[xrRazom][creation] created online: id=%u sec=%s into %u, %u children",
+            u32(id), section.c_str(), u32(parent), children);
+        return Apply::Done;
+    }
+
     // A peer loading a level holds every entry, and their wait clocks with them.
     bool world_ready()
     {
@@ -470,53 +540,14 @@ namespace
             return Apply::Done;
         }
 
-        const bool live_parent = prec && prec->m_bOnline;
-        if (live_parent)
-            for (const XrrHostRow& r : rows)
-                if (!xrr_client_slots_clear(r.id))
-                {
-                    xrr_host_row_discard(root);
-                    return Apply::Wait;
-                }
+        if (prec && prec->m_bOnline)
+            return spawn_entry_online(a, rows, flags, root, parent);
 
         if (pcstr why = xrr_host_row_claim_id(a, root))
         {
             xrr_host_row_discard(root);
             if (xrr_host_row_claim_waits(why)) return Apply::Wait;
             Msg("![xrRazom][creation] id=%u sec=%s not taken — %s", u32(id), section.c_str(), why);
-            return Apply::Done;
-        }
-
-        if (live_parent)
-        {
-            if (!spawn_online(a, root))
-            {
-                Msg("![xrRazom][creation] id=%u sec=%s spawn into online parent %u FAILED",
-                    u32(id), section.c_str(), u32(parent));
-                return Apply::Done;
-            }
-            xrr_host_row_store_blob(id, rows[0].blob);
-            queue_row_flags(id, flags[0]);
-            u32 children = 0;
-            for (size_t i = 1; i < rows.size(); ++i)
-            {
-                CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
-                pcstr why = !child ? "unreadable" : xrr_host_row_claim_id(a, child);
-                if (!why && !spawn_online(a, child)) why = "spawn failed";
-                else if (why && child) xrr_host_row_discard(child);
-                if (why)
-                {
-                    if (line_budget(s_drop_lines))
-                        Msg("![xrRazom][creation] child row id=%u of %u not spawned — %s",
-                            u32(rows[i].id), u32(id), why);
-                    continue;
-                }
-                xrr_host_row_store_blob(rows[i].id, rows[i].blob);
-                queue_row_flags(rows[i].id, flags[i]);
-                ++children;
-            }
-            Msg("[xrRazom][creation] created online: id=%u sec=%s into %u, %u children",
-                u32(id), section.c_str(), u32(parent), children);
             return Apply::Done;
         }
 

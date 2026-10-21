@@ -1024,9 +1024,6 @@ static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
 static void lua_world_touch_world_mdata(XrrWorldFacade*, pcstr key)
 { xrr_world_mdata_touch(key); }
 
-static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
-{ xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
-
 // Called from Lua because ui_inventory's open trips the TopInputReceiver guard
 // in CUIGameSP::StartCarBody, where an engine-side hook would sit.
 static void lua_world_request_container(XrrWorldFacade*, u16 id, u8 kind)
@@ -1357,7 +1354,6 @@ void xrr_script_register(lua_State* L)
             .def("SendWorldEffector",        &lua_world_send_world_effector)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
-            .def("BroadcastContainerContents", &lua_world_broadcast_container)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendContainerUnload",      &lua_world_send_container_unload)

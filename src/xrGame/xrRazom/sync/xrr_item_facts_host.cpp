@@ -285,14 +285,9 @@ static void send_item_spawn_to_owner(CSE_Abstract* se, u16 avatar_id)
     mgr->send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, w.buf);
 }
 
-static void broadcast_item_move(u16 item_id, u16 new_parent)
+// The CSE's pose; only the world arm (0xFFFF) of a MOVE consumes it.
+static XrrItemPlacement item_placement(u16 item_id)
 {
-    XrrNetManager* mgr = host_session();
-    if (!mgr) return;
-
-    const u32 exclude = pop_world_item_exclude(item_id);
-
-    // The spot the item is leaving; only the world arm (0xFFFF) consumes it.
     XrrItemPlacement pl;
     if (const CALifeSimulator* alife = ai().get_alife())
         if (CSE_Abstract* se = alife->objects().object(item_id, true))
@@ -306,15 +301,26 @@ static void broadcast_item_move(u16 item_id, u16 new_parent)
             }
         }
     pl.fixed = xrr_item_is_fixed(item_id);
+    return pl;
+}
 
-    auto build = [&](u16 dest)
-    {
-        XrrWriter w;
-        w.w_u16(item_id);
-        w.w_u16(dest);
-        pl.write(w);
-        return w.buf;
-    };
+static xr_vector<u8> item_move_payload(u16 item_id, u16 dest, const XrrItemPlacement& pl)
+{
+    XrrWriter w;
+    w.w_u16(item_id);
+    w.w_u16(dest);
+    pl.write(w);
+    return w.buf;
+}
+
+static void broadcast_item_move(u16 item_id, u16 new_parent)
+{
+    XrrNetManager* mgr = host_session();
+    if (!mgr) return;
+
+    const u32 exclude = pop_world_item_exclude(item_id);
+    const XrrItemPlacement pl = item_placement(item_id);
+    auto build = [&](u16 dest) { return item_move_payload(item_id, dest, pl); };
 
     // A peer has no mirror of its own avatar, so its copy says XRR_ITEM_DEST_SELF.
     const u32 owner_conn = avatar_owner_conn(new_parent);
@@ -348,6 +354,37 @@ static void broadcast_item_remove(u16 item_id, u8 reason)
     w.w_u8(reason);
 
     send_item_fact(mgr, XrrMsgType::ITEM_REMOVE, w.buf, exclude, XrrReach::World);
+}
+
+// A MOVE names no section, so only a same-section copy is moved; any other copy at
+// the id is the sender's phantom.
+void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam)
+{
+    XrrNetManager* mgr = host_session();
+    if (!mgr || !sender_conn) return;
+    const HSteamNetConnection conn = static_cast<HSteamNetConnection>(sender_conn);
+
+    CSE_Abstract* se = xrr_server_entity(item_id);
+    if (se && wire_section && xr_strcmp(se->s_name.c_str(), wire_section) == 0)
+    {
+        const u16 parent = se->ID_Parent;
+        const u16 dest = parent == 0 ? XRR_PARENT_HOST_ACTOR
+                       : (parent != u16(-1) && avatar_owner_conn(parent) == sender_conn) ? XRR_ITEM_DEST_SELF
+                       : parent;
+        mgr->send_rpc_to_conn(conn, XrrMsgType::ITEM_MOVE,
+                              item_move_payload(item_id, dest, item_placement(item_id)));
+        Msg("![xrRazom][possess] %s: id %u (%s) is at parent %d on the host — restated to the sender",
+            seam, item_id, wire_section, int(parent));
+        return;
+    }
+
+    XrrWriter w;
+    w.w_u16(item_id);
+    w.w_u8(XRR_ITEM_REMOVE_RETIRE);
+    mgr->send_rpc_to_conn(conn, XrrMsgType::ITEM_REMOVE, w.buf);
+    Msg("![xrRazom][possess] %s: id %u (%s) is %s on the host — the sender's copy retired",
+        seam, item_id, wire_section ? wire_section : "?",
+        se ? se->s_name.c_str() : "absent");
 }
 
 // ITEM_STATE

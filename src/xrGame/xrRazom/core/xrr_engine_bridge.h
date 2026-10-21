@@ -250,6 +250,10 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 // discrete = a script set_condition jump; false = per-shot / per-hit wear.
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 
+// Call from the script set_ammo_elapsed bindings only: the engine's own reloads
+// write the same field every round.
+void xrr_on_item_ammo_set(u16 item_id);
+
 // Call for every alife object about to be released: alife_release bypasses
 // CActor::OnItemDrop.
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);

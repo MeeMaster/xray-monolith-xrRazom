@@ -144,7 +144,6 @@ void XrrHostTransition::reset()
 void XrrNetManager::clear_level_sync_state()
 {
     xrr_clear_synced_containers();
-    m_npc_inv_queue.clear();
     xrr_clear_pending_npc_lock();
     m_online_bulk.reset();
     xrr_trade_sync_clear();

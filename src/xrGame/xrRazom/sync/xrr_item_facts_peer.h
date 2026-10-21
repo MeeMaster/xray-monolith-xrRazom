@@ -18,6 +18,10 @@ void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector&
 // Peer: sets / clears XRR_ROW_* client-only state, applied once the copy is online.
 void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
 
+// A spawn into a holder that cannot take it yet: re-asked every frame until it lands
+// or times out. parent_wire is undecoded (the actor sentinels are decoded per try).
+void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire);
+
 // Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
 // xrr_defer_item_props.
 u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);

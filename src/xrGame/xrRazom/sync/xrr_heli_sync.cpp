@@ -363,26 +363,32 @@ void xrr_handle_heli_spawn(XrrReader& rd)
     const u16 gvid = rd.r_u16();
     if (!rd.good() || !g_pGameLevel) return;
 
-    // A mirror minted moments ago may not have its CObject yet, so net_Find
-    // alone would mint it twice.
-    if (Level().Objects.net_Find(host_id)) return;
-    if (const CALifeSimulator* al = ai().get_alife())
-        if (al->objects().object(host_id, true)) return;
-
     char section[128], visual[256], anim[128], snd[128];
     xrr_copy_strview(section, section_v);
     xrr_copy_strview(visual,  visual_v);
     xrr_copy_strview(anim,    anim_v);
     xrr_copy_strview(snd,     snd_v);
 
+    // A copy minted moments ago may not have its CObject yet, so the server entity
+    // is asked too. Anything else at the id is a squatter the claim evicts.
+    const CObject*      live = Level().Objects.net_Find(host_id);
+    const CSE_Abstract* held = xrr_server_entity(host_id);
+    if ((live && !xr_strcmp(live->cNameSect().c_str(), section))
+        || (held && !xr_strcmp(held->s_name.c_str(), section)))
+        return;
+
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
-    const u16 adopt = xrr_adopt_host_id(host_id, section);
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
+    if (xrr_claim_host_id(host_id, section, "heli", /*spawns_online=*/true) != XrrIdClaim::Claimed)
+    {
+        Msg("![xrRazom][heli] id=%u sec=%s not claimed here — not spawned", u32(host_id), section);
+        return;
+    }
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, host_id);
     if (!se) { Msg("![xrRazom][heli] mint failed: spawn_item(%s) returned null", section); return; }
 
-    // A saved copy would resurrect as an untracked ghost next to the host's re-mint.
+    // A saved copy would come back next to the host's re-announce.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
 

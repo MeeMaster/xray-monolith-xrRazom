@@ -741,7 +741,6 @@ void XrrNetManager::drain_mirror_queues()
     m_mirrors.drain_pending_weapon_changes();
     m_mirrors.drain_pending_slot_activations();
     m_mirrors.drain_pending_grenades();
-    m_npc_inv_queue.drain(m_mirrors);
     xrr_probe_zone_end(XPZ_DRAINS);
 }
 
@@ -749,7 +748,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
 {
     PROF_EVENT("xrr::polls");
     xrr_probe_zone_begin(XPZ_POLLS);
-    // First: snapshot and fact senders below must see this frame's creations announced.
+    // First: the reply and fact senders below must see this frame's creations announced.
     if (m_is_host) xrr_creation_rows_host_tick();
     // A peerless host has no receivers; a join re-seeds via send_full/send_equipped.
     if (!m_is_host || !m_players.peers().empty())
@@ -762,8 +761,7 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_tick_intent_takes();
     xrr_tick_deferred_box_send();
     xrr_tick_pending_box_loot();
-    xrr_tick_deferred_corpse_broadcast();
-    xrr_tick_deferred_npc_snapshots();
+    xrr_tick_deferred_trader_ready();
     xrr_tick_pending_news();
     xrr_disguise_host_tick();
     xrr_relation_sync_flush_tick();
@@ -1564,7 +1562,6 @@ void XrrNetManager::reset_owned_subsystems()
     // must still write its sidecar.
 
     m_dummies.clear();
-    m_npc_inv_queue.clear();
 
     m_link.clear_handoff();
     m_pending_session_reset = false;

@@ -3,7 +3,6 @@
 #include "xrr_entity_release.h"
 #include "xrr_item_se_data.h"
 #include "xrr_mirror_map.h"
-#include "../core/xrr_id_space.h"
 #include "Level.h"
 #include "xrServer.h"
 #include "xrMessages.h"
@@ -103,33 +102,22 @@ void xrr_host_row_store_blob(u16 id, const xr_vector<u8>& blob)
     xrr_read_item_se_data(br, id);
 }
 
-static constexpr pcstr CLAIM_NO_SERVER = "no server";
-static constexpr pcstr CLAIM_RELEASING = "the occupant is still releasing";
+static constexpr pcstr CLAIM_WAITS = "the id is still being freed";
 
 bool xrr_host_row_claim_waits(pcstr why)
 {
-    return why == CLAIM_NO_SERVER || why == CLAIM_RELEASING;
+    return why == CLAIM_WAITS;
 }
 
-pcstr xrr_host_row_claim_id(CALifeSimulator* a, CSE_ALifeDynamicObject* obj)
+pcstr xrr_host_row_claim_id(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool spawns_online)
 {
-    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
-    if (!srv) return CLAIM_NO_SERVER;
-
     const u16 id = static_cast<u16>(obj->ID);
-    if (!srv->xrr_id_is_free(id))
+    switch (xrr_claim_host_id(id, obj->s_name.c_str(), "host row", spawns_online))
     {
-        CSE_Abstract* occ = xrr_server_entity(id);
-        if (occ)
-        {
-            if (xrr_is_own_actor_or_item(id, occ)) return "the id holds this peer's own";
-            if (!xrr_release_squatter(id, obj->s_name.c_str(), "host row")) return "the occupant is kept";
-        }
-        else if (xrr::idspace::peer_pool_holds(id))
-            xrr::idspace::peer_pool_withdraw(id);
+    case XrrIdClaim::Wait:    return CLAIM_WAITS;
+    case XrrIdClaim::Refused: return "the occupant is kept";
+    case XrrIdClaim::Claimed: break;
     }
-    // Also destroys a stray client object an online release left at the id.
-    if (xrr_adopt_host_id(id, obj->s_name.c_str()) != id) return CLAIM_RELEASING;
 
     const CALifeSimulator* ca = a;
     if (obj->m_story_id != INVALID_STORY_ID && ca->story_objects().object(obj->m_story_id, true))

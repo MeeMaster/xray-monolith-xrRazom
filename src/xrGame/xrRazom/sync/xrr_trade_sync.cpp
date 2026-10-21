@@ -5,6 +5,7 @@
 #include "xrr_npc_lock.h"
 #include "xrr_container_sync.h"
 #include "xrr_container_intent.h"
+#include "xrr_item_facts_host.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
@@ -41,11 +42,6 @@ static xr_map<u32, u32> s_synced_traders;   // host_id → stock-apply time
 static u32 s_stock_request_sent_ms = 0;
 static constexpr u32 STOCK_REQUEST_RETRY_MS = 5000;
 
-// A second reconcile inside this window cannot see the first one's spawns yet
-// (alife create lags CInventory by frames) and would spawn the whole stock again.
-static xr_map<u32, u32> s_last_stock_reconcile;
-static constexpr u32 STOCK_RECONCILE_COOLDOWN_MS = 3000;
-
 void xrr_trade_set_open_pending(bool v)  { s_trade_open_pending = v; }
 bool xrr_trade_is_open_pending()         { return s_trade_open_pending; }
 u16  xrr_trade_stock_pending_npc()       { return s_stock_pending_npc; }
@@ -60,61 +56,23 @@ bool xrr_trade_is_synced(u32 host_id)
 }
 
 // Deferred trade UI open
-
-// The open waits until every spawned id is parented to the trader; this caps a
-// spawn that never lands.
-static constexpr u32 TRADE_OPEN_TIMEOUT_MS = 2000;
-static u16            s_pending_trade_npc    = u16(-1);
-static u32            s_pending_trade_time   = 0;
-static xr_vector<u16> s_pending_trade_spawns;
-
-// Handoff from the last reconcile to the open scheduled right after it.
-static u16            s_last_reconcile_npc = u16(-1);
-static xr_vector<u16> s_last_reconcile_spawns;
+// From the frame polls, never inside the reply's dispatch. Items still landing fill
+// the open window through the arrival refresh.
+static u16 s_pending_trade_npc = u16(-1);
 
 u16 xrr_trade_deferred_open_npc() { return s_pending_trade_npc; }
 
 void xrr_schedule_trade_open(u16 local_npc_id)
 {
-    s_pending_trade_npc  = local_npc_id;
-    s_pending_trade_time = Device.dwTimeGlobal + TRADE_OPEN_TIMEOUT_MS;
-    s_pending_trade_spawns.clear();
-    if (s_last_reconcile_npc == local_npc_id)
-        s_pending_trade_spawns = s_last_reconcile_spawns;
-    // A stale list must not gate a later open on a recycled id.
-    s_last_reconcile_npc = u16(-1);
-    s_last_reconcile_spawns.clear();
+    s_pending_trade_npc = local_npc_id;
 }
 
 void xrr_tick_trade_open()
 {
     if (s_pending_trade_npc == u16(-1)) return;
 
-    if (Device.dwTimeGlobal < s_pending_trade_time)
-    {
-        for (u16 id : s_pending_trade_spawns)
-        {
-            CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
-            if (!o || o->getDestroy() || !o->H_Parent()
-                || o->H_Parent()->ID() != s_pending_trade_npc)
-                return;
-        }
-    }
-    else
-    {
-        for (u16 id : s_pending_trade_spawns)
-        {
-            CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr;
-            if (!o || o->getDestroy() || !o->H_Parent()
-                || o->H_Parent()->ID() != s_pending_trade_npc)
-                Msg("![xrRazom] trade_open: id=%u still not in trader %u at timeout — opening anyway",
-                    id, s_pending_trade_npc);
-        }
-    }
-
     u16 npc_id = s_pending_trade_npc;
     s_pending_trade_npc = u16(-1);
-    s_pending_trade_spawns.clear();
 
     if (!g_pGameLevel) return;
 
@@ -139,15 +97,7 @@ void xrr_tick_trade_open()
     s_trade_open_pending = false;
 }
 
-// The server parent, not the inventory: Process_event_reject rewrites ID_Parent
-// inline, while CInventory::DropItem erases m_all only when the event drains.
-static bool cse_child_of(u16 item_id, u16 owner_id)
-{
-    CSE_Abstract* se = xrr_server_entity(item_id);
-    return se && se->ID_Parent == owner_id;
-}
-
-// Peer: Npc-kind snapshot application
+// Peer: the trader's ready reply
 
 // Empty cfg = the host trader has no profile; the mirror keeps its local fallback.
 static void apply_trader_profile(u16 local_id, const char* cfg, size_t len)
@@ -161,109 +111,35 @@ static void apply_trader_profile(u16 local_id, const char* cfg, size_t len)
     xrr_lua_call_safe(L, "xrr_apply_trader_profile", 2);
 }
 
-void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
-                            xr_vector<XrrItemSnapshot>& items,
-                            u32 money, const char* cfg, size_t cfg_len,
-                            bool stock)
-{
-    apply_trader_profile(local_id, cfg, cfg_len);
-
-    if (stock)
-        s_last_stock_reconcile[host_id] = Device.dwTimeGlobal;
-    s_last_reconcile_npc = local_id;
-    s_last_reconcile_spawns.clear();
-    xrr_reconcile_set(XrrSnapKind::Npc, local_id, items, money,
-                      &s_last_reconcile_spawns);
-
-    // The mirror's weapon arm waits on this snapshot.
-    if (XrrNetManager* mgr = XrrNetManager::get())
-        mgr->mirrors().rearm(local_id);
-
-    // A join apply must not latch: it would suppress the first-open solicit that
-    // runs the host's restock check.
-    if (stock)
-        s_synced_traders[host_id] = Device.dwTimeGlobal;
-}
-
-void xrr_npc_snapshot_arrived(u32 host_id,
-                              xr_vector<XrrItemSnapshot>&& items,
-                              u32 money, const char* cfg, size_t cfg_len,
-                              bool corrective, bool stock)
+void xrr_trader_ready_arrived(u16 npc_id, u32 money, const char* cfg, size_t cfg_len)
 {
     if (!g_pGameLevel) return;
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    const u16 total = static_cast<u16>(items.size());
-
-    // A holder offline here takes the set on its CSE. Otherwise it queues: the
-    // drain throttles applies per frame and waits for a mirror not up yet.
-    if (!stock)
-    {
-        if (xrr_reconcile_offline_npc(static_cast<u16>(host_id), items, money))
-        {
-            mgr->drop_npc_inventory(static_cast<u16>(host_id));   // an older parked set
-            return;
-        }
-        mgr->queue_npc_inventory(host_id, std::move(items), money,
-                                 cfg ? xr_string(cfg, cfg_len) : xr_string(),
-                                 /*stock=*/false);
-        return;
-    }
-
-    const bool open_ui = (s_stock_pending_npc == static_cast<u16>(host_id));
+    const bool open_ui = (s_stock_pending_npc == npc_id);
     if (open_ui) xrr_trade_clear_stock_pending();
 
     // A static CAI_Trader is never mirror-registered but shares the host id too.
-    const u16 local_id = static_cast<u16>(host_id);
-    CObject*  obj      = mgr->is_host() ? nullptr : mgr->mirrors().resolve_obj(local_id);
+    CObject* obj = mgr->is_host() ? nullptr : mgr->mirrors().resolve_obj(npc_id);
     // id 0 is THIS machine's own actor.
-    if (!obj && local_id != 0)
+    if (!obj && npc_id != 0)
+        obj = Level().Objects.net_Find(npc_id);
+    CInventoryOwner* owner = obj ? smart_cast<CInventoryOwner*>(obj) : nullptr;
+    if (!owner)
     {
-        CObject* o = Level().Objects.net_Find(local_id);
-        if (o && smart_cast<CInventoryOwner*>(o))
-            obj = o;
-    }
-
-    if (!obj)
-    {
-        mgr->queue_npc_inventory(host_id, std::move(items), money,
-                                 cfg ? xr_string(cfg, cfg_len) : xr_string(),
-                                 /*stock=*/true);
-        Msg("[xrRazom] npc_snapshot: npc %u not found, stock queued (%u items)", host_id, total);
+        Msg("![xrRazom] trader_ready: npc %u not here — profile dropped, the next trade asks again",
+            npc_id);
         return;
     }
 
-    if (!smart_cast<CInventoryOwner*>(obj))
-    {
-        Msg("![xrRazom] npc_snapshot: not CInventoryOwner id=%u", local_id);
-        return;
-    }
-
-    // A corrective send means our mirror is known wrong, so it bypasses the cooldown.
-    auto lit = s_last_stock_reconcile.find(host_id);
-    const bool reconcile_on_cooldown =
-        !corrective &&
-        lit != s_last_stock_reconcile.end() &&
-        Device.dwTimeGlobal - lit->second < STOCK_RECONCILE_COOLDOWN_MS;
-
-    if (reconcile_on_cooldown)
-    {
-        apply_trader_profile(local_id, cfg, cfg_len);
-        if (CInventoryOwner* owner = smart_cast<CInventoryOwner*>(obj))
-            owner->set_money(money, false);
-        s_synced_traders[host_id] = Device.dwTimeGlobal;
-        Msg("[xrRazom] npc_snapshot: npc=%u duplicate response, reconcile skipped", local_id);
-    }
-    else
-        xrr_apply_npc_snapshot(local_id, host_id, items, money, cfg, cfg_len,
-                               /*stock=*/true);
-
+    apply_trader_profile(npc_id, cfg, cfg_len);
+    owner->set_money(money, false);
+    s_synced_traders[npc_id] = Device.dwTimeGlobal;
     if (open_ui)
-        xrr_schedule_trade_open(local_id);
+        xrr_schedule_trade_open(npc_id);
 
-    Msg("[xrRazom] npc_snapshot: npc=%u items=%u money=%u open_ui=%d",
-        local_id, total, money, open_ui ? 1 : 0);
+    Msg("[xrRazom] trader_ready: npc=%u money=%u open_ui=%d", npc_id, money, open_ui ? 1 : 0);
 }
 
 // Companion item bookkeeping (axr_companions' assigned items) is Lua's. An
@@ -325,18 +201,11 @@ void xrr_host_process_buy(u32 npc_host_id, const XrrItemSnapshot& snap,
         return;
     }
 
-    // The mover's facts converge the buyer.
-    if (cause == XrrItemResolve::Contended)
-    {
-        Msg("[xrRazom][possess] trade-buy: id %u (%s) already moved out of npc %u — "
-            "contention, no corrective", snap.item_id, snap.section.c_str(), npc_id);
-        return;
-    }
-
-    Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u — "
-        "divergence, corrective send",
-        snap.item_id, snap.section.c_str(), npc_id);
-    xrr_send_container_snapshot(buyer, XrrSnapKind::Npc, npc_id, XRR_SNAP_CORRECTIVE);
+    Msg("![xrRazom][possess] trade-buy: id %u (%s) unresolved in npc %u (cause %u)",
+        snap.item_id, snap.section.c_str(), npc_id, u32(cause));
+    if (xrr_item_resolve_diverged(cause))
+        xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
+                                   static_cast<u32>(buyer), "trade-buy");
 }
 
 // Host: process peer sell
@@ -380,11 +249,14 @@ void xrr_host_process_sell(u32 npc_host_id, const XrrItemSnapshot& snap,
         }
         else
         {
-            if (xrr_retire_phantom_intent(snap.item_id, snap.section.c_str(),
-                                          static_cast<u32>(seller), "trade-sell"))
+            if (xrr_server_entity(snap.item_id))
+            {
+                xrr_restate_item_to_sender(snap.item_id, snap.section.c_str(),
+                                           static_cast<u32>(seller), "trade-sell");
                 return;
+            }
             // No entity behind the id: the peer minted this item itself. Other
-            // peers converge at their next solicited stock; NPC_LOCK keeps them out.
+            // peers get it as a creation row.
             CSE_Abstract* pse = xrr_promote_leased_id(snap.item_id, snap, pos, lvid, gvid, npc_id);
             if (pse)
                 xrr_defer_item_props(pse->ID, snap);
@@ -482,10 +354,12 @@ bool xrr_trade_request_stock_if_needed(u16 npc_local_id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
 
+    xrr_note_open_partner(npc_local_id);
+
     const u32 host_id = npc_local_id;
     if (xrr_trade_is_synced(host_id)) return false;
 
-    // Trade-button spam must not send duplicates: crossing responses double-spawn the stock.
+    // Trade-button spam must not send duplicate requests.
     if (s_stock_pending_npc == npc_local_id &&
         Device.dwTimeGlobal - s_stock_request_sent_ms < STOCK_REQUEST_RETRY_MS)
         return true;
@@ -549,11 +423,9 @@ void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap)
 
 void xrr_trade_sync_clear()
 {
-    s_pending_trade_npc  = u16(-1);
-    s_pending_trade_time = 0;
-    s_trade_open_pending       = false;
-    s_stock_pending_npc  = u16(-1);
+    s_pending_trade_npc     = u16(-1);
+    s_trade_open_pending    = false;
+    s_stock_pending_npc     = u16(-1);
     s_stock_request_sent_ms = 0;
     s_synced_traders.clear();
-    s_last_stock_reconcile.clear();
 }

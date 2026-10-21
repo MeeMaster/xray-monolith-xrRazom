@@ -23,7 +23,6 @@ namespace XrrJoinSync
     void role_markers (HSteamNetConnection conn, u64 netid, lua_State* L);
     void stash_spots  (HSteamNetConnection conn, u64 netid, lua_State* L);
     void interactables(HSteamNetConnection conn, u64 netid, lua_State* L);
-    void traders            (HSteamNetConnection conn, u64 netid);
     // The avatars' carried items: the world rows hold no player inventory.
     void player_items       (HSteamNetConnection conn, u64 netid);
     void helis              (HSteamNetConnection conn, u64 netid);

@@ -189,7 +189,6 @@ void MirrorRegistry::teardown_registered(u16 id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    mgr->drop_npc_inventory(id);
     // Unconditional: a weapon change can be queued for an id whose mirror is
     // still only queued.
     cancel_pending_arm(id);
@@ -233,11 +232,11 @@ void MirrorRegistry::move_to_dead(u16 client_id)
     if (!is_mirror(client_id))
         return;
 
-    // The inventory stays: the host's corpse CONTAINER_SNAPSHOT reconcile owns
-    // corpse loot, the torch included; only its light goes.
+    // The inventory stays: the host's item facts own corpse loot, the torch
+    // included; only its light goes.
     put_out_npc_torch(client_id);
 
-    // Tracking only, no destroy: the weapon stays on the corpse for reconcile.
+    // Tracking only, no destroy: the weapon stays on the corpse.
     m_weapons.erase(client_id);
 
     // xrr_on_entity_die must see is_mirror()==false during Die(), or it reports
