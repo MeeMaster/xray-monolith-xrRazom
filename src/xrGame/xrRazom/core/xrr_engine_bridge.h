@@ -364,7 +364,6 @@ u8 xrr_heli_consume_lifecycle(u16 id);
 // Only the local actor's hits are forwarded; the caller drops the rest.
 void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 
-void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
 void xrr_on_heli_explode(CHelicopter* heli);
 
 // Mounted gun sync: every online car that has a weapon, in every role.

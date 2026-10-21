@@ -25,7 +25,6 @@ namespace XrrJoinSync
     void interactables(HSteamNetConnection conn, u64 netid, lua_State* L);
     // The avatars' carried items: the world rows hold no player inventory.
     void player_items       (HSteamNetConnection conn, u64 netid);
-    void helis              (HSteamNetConnection conn, u64 netid);
     void artifact_paths     (HSteamNetConnection conn, u64 netid, lua_State* L);
     void destroyed_objects  (HSteamNetConnection conn, u64 netid);
     void telekinesis_objects(HSteamNetConnection conn, u64 netid);

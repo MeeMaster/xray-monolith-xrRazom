@@ -4,7 +4,6 @@
 #include "xrr_item_join.h"
 #include "xrr_world_objects.h"
 #include "xrr_destroyable_sync.h"
-#include "xrr_heli_sync.h"
 #include "xrr_telekinesis_sync.h"
 #include "xrr_achievement_sync.h"
 #include "xrr_artifact_sync.h"
@@ -488,11 +487,6 @@ void interactables(HSteamNetConnection conn, u64 netid, lua_State* L)
 void player_items(HSteamNetConnection conn, u64 netid)
 {
     xrr_send_join_player_items(conn, netid);
-}
-
-void helis(HSteamNetConnection conn, u64 netid)
-{
-    xrr_send_join_helis(conn, netid);
 }
 
 void destroyed_objects(HSteamNetConnection conn, u64 netid)

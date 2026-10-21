@@ -1,8 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_heli_sync.h"
-#include "xrr_mirror_map.h"
-#include "xrr_entity_release.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
@@ -12,23 +10,19 @@
 #include "GameObject.h"
 #include "Hit.h"
 #include "helicopter.h"
-#include "ai_space.h"
-#include "alife_simulator.h"
-#include "alife_object_registry.h"
-#include "xrServer_Objects_ALife.h"
 #include <cstring>
 
 static constexpr u32 EMIT_PERIOD_MS  = 55;   // ~18 Hz host broadcast
 static constexpr u32 INTERP_DELAY_MS = 100;  // peer renders this far behind real-time
 
-// HELI_LIFECYCLE event codes (wire == xrr_heli_consume_lifecycle return; 0 = none).
+// Pending lifecycle codes, as xrr_heli_consume_lifecycle returns them (0 = none).
+// DEATH comes from HELI_STATE's dead bit; EXPLODE is the HELI_LIFECYCLE edge.
 static constexpr u8  HELI_EVT_DEATH   = 1;
 static constexpr u8  HELI_EVT_EXPLODE = 2;
 
-// id → is_mirror, keyed by the local id net_Spawn/UpdateCL see.
-static xr_hash_map<u16, bool> s_helis;
+// Helis with a live client object here; the host streams the ones it owns.
+static xr_set<u16> s_helis;
 
-// s_snaps / s_pending key on the host id, which a mirror heli adopts at mint.
 struct HeliSnap
 {
     u32         prev_ms;
@@ -42,6 +36,7 @@ struct HeliSnap
     bool        curr_has_enemy;
     Fvector     curr_enemy_pos;
     bool        curr_flaming;   // host's m_flame_started (damaged-and-smoking)
+    bool        curr_dead;
 };
 static xr_hash_map<u16, HeliSnap> s_snaps;
 
@@ -52,84 +47,25 @@ static u32 s_emit_accum = 0;
 
 // Engine bridge
 
-// Host-only, and no host check inside: callers gate.
-static bool build_heli_spawn(XrrWriter& w, u16 hid)
-{
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return false;
-    CSE_Abstract* se = alife->objects().object(hid, true);
-    CSE_ALifeHelicopter* heli_se = smart_cast<CSE_ALifeHelicopter*>(se);
-    if (!heli_se) return false;
-
-    CSE_ALifeDynamicObjectVisual* dyn = smart_cast<CSE_ALifeDynamicObjectVisual*>(se);
-    const u32 lvid = dyn ? dyn->m_tNodeID  : 0;
-    const u16 gvid = dyn ? dyn->m_tGraphID : 0;
-
-    pcstr section = se->s_name.c_str();
-    CSE_Visual* vis = smart_cast<CSE_Visual*>(se);
-    pcstr visual = vis ? vis->get_visual() : "";
-
-    Fvector pos = se->o_Position;
-    Fquaternion quat; quat.x = 0.f; quat.y = 0.f; quat.z = 0.f; quat.w = 1.f;
-    if (g_pGameLevel)
-    {
-        if (CObject* obj = Level().Objects.net_Find(hid))
-        {
-            pos = obj->Position();
-            quat.set(obj->XFORM());
-        }
-    }
-
-    w.w_u16(hid);
-    w.w_str(section);
-    w.w_str(visual ? visual : "");
-    w.w_str(heli_se->startup_animation.c_str());
-    w.w_str(heli_se->engine_sound.c_str());
-    w.w_vec3(pos);
-    w.w_quat(quat);
-    w.w_u32(lvid);
-    w.w_u16(gvid);
-    return true;
-}
-
 void xrr_on_heli_spawn(CHelicopter* heli)
 {
     if (!heli) return;
     const u16 id = static_cast<u16>(heli->ID());
-    XrrNetManager* mgr = XrrNetManager::get();
-    const bool is_mirror = mgr && mgr->is_session_active() && !mgr->is_host();
-    s_helis[id] = is_mirror;
-
-    if (mgr && mgr->is_host() && mgr->has_active_peers())
-    {
-        XrrWriter w;
-        if (build_heli_spawn(w, id))
-            mgr->send_rpc_all(XrrMsgType::HELI_SPAWN, w.buf);
-    }
+    s_helis.insert(id);
+    // A recycled id must not inherit the last heli's dead bit or edge.
+    if (xrr_is_peer_session())
+        xrr_heli_forget(id);
 }
 
 void xrr_on_heli_destroy(u16 id)
 {
-    const bool had = s_helis.count(id) != 0;
-
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (had && mgr && mgr->is_host() && mgr->has_active_peers())
-    {
-        XrrWriter w;
-        w.w_u16(id);   // on host, local id == wire/host id
-        mgr->send_rpc_all(XrrMsgType::HELI_REMOVE, w.buf);
-    }
-
-    // All three maps share the same key.
     s_helis.erase(id);
-    s_snaps.erase(id);
-    s_pending.erase(id);
+    xrr_heli_forget(id);
 }
 
-bool xrr_is_mirror_heli(u16 id)
+bool xrr_is_mirror_heli(u16 /*id*/)
 {
-    auto it = s_helis.find(id);
-    return it != s_helis.end() && it->second;
+    return xrr_is_peer_session();
 }
 
 bool xrr_heli_get_mirror_state(u16 id, Fmatrix& out_xform,
@@ -188,28 +124,10 @@ void xrr_send_peer_heli_hit(u16 id, const SHit& hit)
 
     XrrWriter w;
     w.w_u64(mgr->get_my_snetid());
-    w.w_u16(id);                                  // host-canonical by adoption
+    w.w_u16(id);
     XrrHitWire::from(hit).write(w);
 
     mgr->send_to_host_reliable(XrrMsgType::PEER_HELI_HIT, w.buf);
-}
-
-static void write_heli_death(XrrWriter& w, u16 id, const Fvector& lin_vel, const Fvector& ang_vel)
-{
-    w.w_u16(id);
-    w.w_u8(HELI_EVT_DEATH);
-    w.w_vec3(lin_vel);
-    w.w_vec3(ang_vel);
-}
-
-void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !heli || !mgr->is_host() || !mgr->has_active_peers()) return;
-
-    XrrWriter w;
-    write_heli_death(w, static_cast<u16>(heli->ID()), lin_vel, ang_vel);
-    mgr->send_rpc_all(XrrMsgType::HELI_LIFECYCLE, w.buf);
 }
 
 void xrr_on_heli_explode(CHelicopter* heli)
@@ -240,10 +158,9 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
     const size_t count_off = w.buf.size();
     w.w_u16(0);  // placeholder
 
-    for (auto& kv : s_helis)
+    for (u16 id : s_helis)
     {
-        if (kv.second) continue;  // mirror — host owns none, defensive
-        CObject* obj = Level().Objects.net_Find(kv.first);
+        CObject* obj = Level().Objects.net_Find(id);
         CHelicopter* h = smart_cast<CHelicopter*>(obj);
         if (!h) continue;
 
@@ -255,7 +172,7 @@ void xrr_heli_host_tick(u32 dt_ms, XrrNetManager* mgr)
         const bool flaming   = h->m_flame_started;
         const u8   flags      = (dead ? 0x1u : 0u) | (has_enemy ? 0x2u : 0u) | (flaming ? 0x4u : 0u);
 
-        w.w_u16(kv.first);
+        w.w_u16(id);
         w.w_vec3(xf.c);
         w.w_quat(q);
         w.w_u8(flags);
@@ -280,7 +197,8 @@ void xrr_handle_heli_state(XrrReader& rd)
         const u16         id   = rd.r_u16();
         const Fvector     pos  = rd.r_vec3();
         const Fquaternion quat = rd.r_quat();
-        const u8 flags = rd.r_u8();  // bit0 = dead (informational), bit1 = has_enemy, bit2 = flaming
+        const u8 flags = rd.r_u8();  // bit0 = dead, bit1 = has_enemy, bit2 = flaming
+        const bool dead      = (flags & 0x1) != 0;
         const bool has_enemy = (flags & 0x2) != 0;
         const bool flaming   = (flags & 0x4) != 0;
         Fvector epos; epos.set(0.f, 0.f, 0.f);
@@ -300,6 +218,12 @@ void xrr_handle_heli_state(XrrReader& rd)
         s.curr_flaming   = flaming;
         if (!s.has_prev && s.prev_ms != 0)
             s.has_prev = true;
+
+        // A state, not an edge: a joiner learns of a dead hull from the stream alone.
+        // A pending EXPLODE outranks it.
+        if (dead && !s.curr_dead)
+            s_pending.emplace(id, HELI_EVT_DEATH);
+        s.curr_dead = dead;
     }
 }
 
@@ -307,12 +231,7 @@ void xrr_handle_heli_lifecycle(XrrReader& rd)
 {
     const u16 id  = rd.r_u16();
     const u8  evt = rd.r_u8();
-    if (evt == HELI_EVT_DEATH)
-    {
-        // Ragdoll velocities, unused: the host streams its ragdoll pose.
-        for (int k = 0; k < 6; ++k) rd.r_f32();
-    }
-    if (!rd.good()) return;
+    if (!rd.good() || evt != HELI_EVT_EXPLODE) return;
     s_pending[id] = evt;
 }
 
@@ -350,110 +269,10 @@ void xrr_handle_peer_heli_hit(XrrReader& rd)
     target->Hit(&hit);
 }
 
-void xrr_handle_heli_spawn(XrrReader& rd)
+void xrr_heli_forget(u16 id)
 {
-    const u16 host_id = rd.r_u16();
-    XrrStrView section_v = rd.r_str();
-    XrrStrView visual_v  = rd.r_str();
-    XrrStrView anim_v    = rd.r_str();
-    XrrStrView snd_v     = rd.r_str();
-    const Fvector     pos  = rd.r_vec3();
-    const Fquaternion quat = rd.r_quat();
-    const u32 lvid = rd.r_u32();
-    const u16 gvid = rd.r_u16();
-    if (!rd.good() || !g_pGameLevel) return;
-
-    char section[128], visual[256], anim[128], snd[128];
-    xrr_copy_strview(section, section_v);
-    xrr_copy_strview(visual,  visual_v);
-    xrr_copy_strview(anim,    anim_v);
-    xrr_copy_strview(snd,     snd_v);
-
-    // A copy minted moments ago may not have its CObject yet, so the server entity
-    // is asked too. Anything else at the id is a squatter the claim evicts.
-    const CObject*      live = Level().Objects.net_Find(host_id);
-    const CSE_Abstract* held = xrr_server_entity(host_id);
-    if ((live && !xr_strcmp(live->cNameSect().c_str(), section))
-        || (held && !xr_strcmp(held->s_name.c_str(), section)))
-        return;
-
-    CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
-    if (!alife) return;
-
-    if (xrr_claim_host_id(host_id, section, "heli", /*spawns_online=*/true) != XrrIdClaim::Claimed)
-    {
-        Msg("![xrRazom][heli] id=%u sec=%s not claimed here — not spawned", u32(host_id), section);
-        return;
-    }
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, host_id);
-    if (!se) { Msg("![xrRazom][heli] mint failed: spawn_item(%s) returned null", section); return; }
-
-    // A saved copy would come back next to the host's re-announce.
-    if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
-        ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-
-    if (CSE_Visual* v = smart_cast<CSE_Visual*>(se))
-        if (visual[0]) v->set_visual(visual);
-
-    // A bare section spawn leaves these empty; the mirror's net_Spawn plays them.
-    if (CSE_ALifeHelicopter* h = smart_cast<CSE_ALifeHelicopter*>(se))
-    {
-        h->startup_animation = anim;
-        h->engine_sound      = snd;
-    }
-
-    HeliSnap& s = s_snaps[host_id];
-    s.curr_ms = Device.dwTimeGlobal;
-    s.curr_pos = pos; s.curr_quat = quat;
-    s.curr_has_enemy = false;
-    s.curr_enemy_pos.set(0.f, 0.f, 0.f);
-    s.curr_flaming = false;
-    s.has_prev = false;
-
-    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
-    if (dyn && !dyn->m_bOnline)
-        alife->add_online(dyn, true);
-}
-
-void xrr_handle_heli_remove(XrrReader& rd)
-{
-    const u16 host_id = rd.r_u16();
-    if (!rd.good() || !g_pGameLevel) return;
-
-    // With no CSE, xrr_release_entity would force-destroy whatever object holds the id.
-    if (const CALifeSimulator* alife = ai().get_alife())
-    {
-        if (alife->objects().object(host_id, true))
-            xrr_release_entity(host_id);
-    }
-
-    // s_helis waits for the GE_DESTROY-driven net_Destroy; host-keyed state goes now.
-    s_snaps.erase(host_id);
-    s_pending.erase(host_id);
-}
-
-void xrr_send_join_helis(HSteamNetConnection conn, u64 /*netid*/)
-{
-    for (auto& kv : s_helis)
-    {
-        if (kv.second) continue;  // mirror entry — host owns none
-        CHelicopter* h = g_pGameLevel ? smart_cast<CHelicopter*>(Level().Objects.net_Find(kv.first)) : nullptr;
-        // An exploded hull whose debris replaced it stays listed until the host frees it.
-        if (h && h->CPHDestroyable::Destroyed()) continue;
-
-        XrrWriter w;
-        if (!build_heli_spawn(w, kv.first)) continue;
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_SPAWN, w.buf);
-
-        if (h && h->state() == CHelicopter::eDead)
-        {
-            // The reader discards the ragdoll velocities.
-            Fvector zero; zero.set(0.f, 0.f, 0.f);
-            w.buf.clear();
-            write_heli_death(w, kv.first, zero, zero);
-            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::HELI_LIFECYCLE, w.buf);
-        }
-    }
+    s_snaps.erase(id);
+    s_pending.erase(id);
 }
 
 void xrr_heli_sync_reset()

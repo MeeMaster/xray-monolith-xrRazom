@@ -209,12 +209,10 @@ XRR_MSG( DETECTOR_BEEP,           0, "DET_BEEP"      )  // unreliable
 XRR_MSG( TELE_GRAB,               0, "TELE_GRAB"     )
 XRR_MSG( TELE_RELEASE,            0, "TELE_RLSE"     )  // released or fired
 
-// AI helicopter, at the host's id; only HELI_SPAWN mints.
-XRR_MSG( HELI_STATE,              0, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat flags; the peer interpolates and fires
-XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // DEATH / EXPLODE edge, also after the join replay of a dead heli; the peer replays, suppressing its own
+// AI helicopter: a row on the peer, which mirrors the host's.
+XRR_MSG( HELI_STATE,              0, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat and dead flags; the peer interpolates and fires
+XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // EXPLODE edge; the peer replays it, suppressing its own
 XRR_MSG( PEER_HELI_HIT,           0, "HELI_HIT"      )
-XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // every heli a peer holds: the world cut never carries one
-XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 
 // Mounted guns
 XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay

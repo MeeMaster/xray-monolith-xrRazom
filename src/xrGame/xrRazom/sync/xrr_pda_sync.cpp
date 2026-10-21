@@ -86,6 +86,7 @@ void update()
 
     const u32 now = Device.dwTimeGlobal;
     detail::role_tick(now);
+    detail::stash_tick();
 }
 
 // Lua-seam hooks
@@ -145,12 +146,12 @@ void recv_delta_spot_hint(u32 host_id, pcstr spot_type, pcstr hint)
     if (!mgr || mgr->is_host() || !g_pGameLevel) return;
     if (!spot_type || !*spot_type) return;
 
-    const u16 id = is_stash_spot(spot_type) ? detail::stash_peer_anchor(host_id, spot_type)
-                                            : static_cast<u16>(host_id);
+    const u16 id = static_cast<u16>(host_id);
     CMapLocation* ml = Level().MapManager().GetMapLocation(shared_str(spot_type), id);
     if (!ml)
     {
-        Msg("[xrRazom][PDA] hint for srv=%u spot=%s dropped: no such spot here", host_id, spot_type);
+        if (!detail::stash_parked_hint(host_id, spot_type, hint))
+            Msg("[xrRazom][PDA] hint for srv=%u spot=%s dropped: no such spot here", host_id, spot_type);
         return;
     }
     ml->SetHint(hint ? hint : "");

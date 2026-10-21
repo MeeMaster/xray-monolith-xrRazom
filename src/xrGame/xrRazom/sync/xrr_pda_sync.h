@@ -90,6 +90,10 @@ namespace XrrPdaSync
 
     bool is_stash_anchor(u16 id);
 
+    // The object at `id` was released: no stash spot may wait for it, and the host
+    // stops re-sending one that the engine dropped past the Lua seam.
+    void forget_stash_object(u16 id);
+
     // Outbound sends
 
     void send_sterrain_add   (u32 server_id, pcstr spot_type,

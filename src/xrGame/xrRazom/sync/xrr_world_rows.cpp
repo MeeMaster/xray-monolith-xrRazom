@@ -103,7 +103,7 @@ namespace
 
     struct LevelStat { u32 rows = 0, bytes = 0; };
 
-    struct FilterStat { u32 actor = 0, creatures = 0, squads = 0, helis = 0, beds = 0, debris = 0; };
+    struct FilterStat { u32 actor = 0, creatures = 0, squads = 0, debris = 0; };
 
     struct RowsBuild
     {
@@ -124,8 +124,6 @@ namespace
         if (se->ID == 0)                                      { ++st.actor;     return true; }
         if (se->cast_creature_abstract())                     { ++st.creatures; return true; }   // avatars too
         if (smart_cast<CSE_ALifeOnlineOfflineGroup*>(se))     { ++st.squads;    return true; }
-        if (smart_cast<CSE_ALifeHelicopter*>(se))             { ++st.helis;     return true; }   // HELI_SPAWN
-        if (xrr_is_sleep_deployable_section(se->s_name.c_str())) { ++st.beds;  return true; }   // stash channel
         if (xrr_is_break_spawn_debris(se))                    { ++st.debris;    return true; }   // WORLD_OBJECT_SPAWN
         return false;
     }
@@ -439,8 +437,8 @@ namespace
         for (const auto& kv : b.levels)
             Msg("[xrRazom][rows]   level %-24s %6u rows %9u B", level_name(kv.first), kv.second.rows, kv.second.bytes);
         const FilterStat& f = b.filtered;
-        Msg("[xrRazom][rows]   filtered roots: actor %u, creatures %u, squads %u, helis %u, beds %u, debris %u",
-            f.actor, f.creatures, f.squads, f.helis, f.beds, f.debris);
+        Msg("[xrRazom][rows]   filtered roots: actor %u, creatures %u, squads %u, debris %u",
+            f.actor, f.creatures, f.squads, f.debris);
         Msg("%s[xrRazom][rows]   refresh: %u live objects in %u ms, %u load/save mismatches; largest row %u B (%s)",
             b.mismatched ? "!" : "", b.refreshed, u32(b.refresh_us / 1000),
             b.mismatched, b.largest_row, b.largest_row_section.c_str());

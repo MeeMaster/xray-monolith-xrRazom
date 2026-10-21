@@ -509,8 +509,8 @@ namespace
                     xrr_host_row_store_blob(id, rows[0].blob);
                 const u16 held_parent = existing->ID_Parent;
                 xrr_host_row_discard(root);
-                // A root an older path made first (a map spot's stash box) still lacks the
-                // contents. Only an offline one takes them as records.
+                // A root already held may still lack the contents. Only an offline one
+                // takes them as records.
                 const auto* held = smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(id, true));
                 u32 dropped = 0;
                 xr_set<u16> kept;

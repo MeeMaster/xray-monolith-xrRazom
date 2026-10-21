@@ -311,7 +311,7 @@ void CHelicopter::DieHelicopter()
 	if (state() == CHelicopter::eDead)
 		return;
 	// xrRazom: a peer mirror never runs the local physics death — the
-	// authoritative death arrives via HELI_LIFECYCLE and is applied by
+	// authoritative death arrives as HELI_STATE's dead bit and is applied by
 	// MirrorVisualDeath (visual only; transform stays host-driven).
 	if (xrr_is_mirror_heli(ID()))
 		return;
@@ -360,11 +360,6 @@ void CHelicopter::DieHelicopter()
 	m_engineSound.stop();
 	processing_deactivate();
 	m_dead = true;
-
-	// xrRazom: host broadcasts the death so each peer replays it on its mirror
-	// (no-op on peer / outside a session).  lin_vel + m_death_ang_vel are the
-	// ragdoll seed (informational — peer keeps using the streamed transform).
-	xrr_on_heli_death(this, lin_vel, m_death_ang_vel);
 }
 
 // xrRazom: peer-side visual-only death.  Mirrors the non-physics parts of

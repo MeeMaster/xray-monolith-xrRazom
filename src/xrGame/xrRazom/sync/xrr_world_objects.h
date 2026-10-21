@@ -10,9 +10,6 @@ class  CSE_Abstract;
 
 bool xrr_is_world_object_se(CSE_Abstract* se);
 
-// Beds are the stash channel's; this channel and the world seed both exclude them.
-bool xrr_is_sleep_deployable_section(pcstr sec);
-
 // Host: online and offline edges voice only what creation rows don't carry (unsaved
 // objects, debris); going offline releases the peer's copy.
 void xrr_on_world_object_online(u16 object_id);

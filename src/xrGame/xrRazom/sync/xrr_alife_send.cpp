@@ -10,6 +10,7 @@
 #include "xrr_possession.h"
 #include "xrr_artifact_sync.h"
 #include "xrr_container_sync.h"
+#include "xrr_heli_sync.h"
 #include "xrr_item_facts_host.h"
 #include "xrr_mirror_map.h"
 #include "xrr_world_objects.h"
@@ -528,6 +529,8 @@ void xrr_handle_static_released(XrrReader& rd)
         xrr::creationrows::peer_forget(id);
         xrr::worldseed::forget_pending_mutation(id);
         XrrZoneStateSync::forget(id);
+        xrr_heli_forget(id);
+        XrrPdaSync::forget_stash_object(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;
@@ -552,6 +555,7 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
     xrr_world_rows_forget(static_cast<u16>(se->ID));
+    XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
     XrrNetManager* mgr = XrrNetManager::get();
 
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;

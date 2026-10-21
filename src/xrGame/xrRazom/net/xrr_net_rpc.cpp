@@ -899,8 +899,6 @@ static void dispatch_typed(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
     case XrrMsgType::HELI_STATE:                  xrr_handle_heli_state(rd); break;
     case XrrMsgType::HELI_LIFECYCLE:              xrr_handle_heli_lifecycle(rd); break;
     case XrrMsgType::PEER_HELI_HIT:               xrr_handle_peer_heli_hit(rd); break;
-    case XrrMsgType::HELI_SPAWN:                  xrr_handle_heli_spawn(rd); break;
-    case XrrMsgType::HELI_REMOVE:                 xrr_handle_heli_remove(rd); break;
     case XrrMsgType::MOUNTED_GUN_STATE:           xrr_handle_mounted_gun_state(rd, sender, raw); break;
     case XrrMsgType::VEHICLE_SEAT:                xrr_handle_vehicle_seat(rd, sender); break;
     case XrrMsgType::VEHICLE_STATE:               xrr_handle_vehicle_state(rd, sender, raw); break;

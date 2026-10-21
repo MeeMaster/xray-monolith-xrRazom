@@ -34,21 +34,13 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 
 // Filter
 
-// Beds the stash channel replicates by position, even while the host's copy is
-// offline; a second owner here would mirror each deployed bed twice.
-bool xrr_is_sleep_deployable_section(pcstr sec)
-{
-    return sec && (0 == xr_strcmp(sec, "ph_sleepbag") || 0 == xr_strcmp(sec, "ph_tent"));
-}
-
 bool xrr_is_world_object_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (!smart_cast<CSE_PHSkeleton*>(se)) return false;
     if (smart_cast<CSE_ALifeItem*>(se)) return false;              // items have their own channel
     if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;
-    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // helis have their own channel
-    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return false;  // stash channel owns beds
+    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // rows + HELI_STATE; a wrecked hull is no prop
     return true;
 }
 
@@ -235,9 +227,12 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     }
 
     // Never saved on the peer: WORLD_OBJECT_SPAWN re-sends it whenever the host's
-    // copy comes online, and a saved copy resurrects as an untracked ghost prop.
+    // copy comes online, and a saved copy squats an id the host recycles. Physics
+    // classes read flNotSave (lamps read flCanSave); it must ride the spawn packet.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    if (CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se))
+        phs->_flags.set(CSE_PHSkeleton::flNotSave, TRUE);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)

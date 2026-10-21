@@ -527,11 +527,10 @@ void CHelicopter::shedule_Update(u32 time_delta)
 }
 
 
-// xrRazom: the peer's ph_heli Lua scheme still runs and issues movement/combat
-// commands.  They're inert on a mirror (UpdateCL skips the integrator), but
-// goByRoundPath allocates a CPatrolPath on each re-issue — so gate the
-// script-callable command setters to no-op on a mirror, killing both the churn
-// and the leak at the source (no dependency on the packed scheme scripts).
+// xrRazom: scripts can still issue movement/combat commands to a peer's heli.
+// They're inert on a mirror (UpdateCL skips the integrator), but goByRoundPath
+// allocates a CPatrolPath on each re-issue — so gate the script-callable command
+// setters to no-op on a mirror.
 void CHelicopter::goPatrolByPatrolPath(LPCSTR path_name, int start_idx)
 {
 	if (xrr_is_mirror_heli(ID())) return;

@@ -20,6 +20,7 @@
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife_Items.h"
 #include "xrr_creation_rows.h"
+#include "xrr_pda_sync.h"
 
 // Handler preamble
 
@@ -710,6 +711,7 @@ void xrr_handle_item_remove(XrrReader& rd)
 
     forget_parked_move(item_id);
     xrr::creationrows::peer_forget(item_id);
+    XrrPdaSync::forget_stash_object(item_id);
     drop_parked_spawn(item_id);
 
     CSE_Abstract* se = fact_entity(item_id);

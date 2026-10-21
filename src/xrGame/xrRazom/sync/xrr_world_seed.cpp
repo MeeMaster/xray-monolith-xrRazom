@@ -25,9 +25,7 @@ static bool owned_by_another_channel(CSE_Abstract* se)
 {
     if (smart_cast<CSE_ALifeItem*>(se)) return true;               // world-items channel
     if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return true;   // mirror channel
-    if (smart_cast<CSE_ALifeHelicopter*>(se)) return true;         // heli channel
     if (smart_cast<CSE_ALifeOnlineOfflineGroup*>(se)) return true; // squad channel
-    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return true;  // stash channel owns beds
     if (xrr_is_break_spawn_debris(se)) return true;                // world-object channel owns debris
     return false;
 }
@@ -56,7 +54,8 @@ bool xrr_is_world_fixture_se(CSE_Abstract* se)
 }
 
 // Destroy debris (GenSpawnReplace) and live split copies (SpawnCopy) carry a
-// source_id; a save load clears it, so only unsaved pieces match.
+// source_id until a save load clears it. The host decides only at that save whether
+// a piece is kept, so a piece never saved yet matches whichever way it will go.
 bool xrr_is_break_spawn_debris(CSE_Abstract* se)
 {
     CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se);

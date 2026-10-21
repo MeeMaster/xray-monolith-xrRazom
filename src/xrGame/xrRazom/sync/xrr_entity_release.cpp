@@ -139,7 +139,7 @@ namespace
         if (se->ID_Parent != u16(-1)) return true;   // inside something that is not the peer's actor
 
         // Parentless: the host's only if a channel voiced it here. Host-dropped
-        // ground items and helicopters are deliberately not covered.
+        // ground items are deliberately not covered.
         return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
             || xrr_world_rows_peer_owns(u16(se->ID))
             || xrr_is_mirror_or_corpse(u16(se->ID))
