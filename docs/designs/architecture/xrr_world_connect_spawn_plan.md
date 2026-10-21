@@ -3476,6 +3476,293 @@ Built as planned above, with the review's corrections. Protocol 140.
     failure with no rate limit (2,665 lines on the peer). Whether the peer's PDA text was wrong
     is unverified.
 
+#### Stage 7c, checked against the code (2026-10-21, plan, not built)
+
+**Status:** approved 2026-10-21 with both decisions as recommended; being built. Checked against
+f7ab896e6 by three read-only
+investigations: `side-session-notes/…/stage7c/P_helis.md`, `Q_debris.md` and `R_stash_beds.md`.
+Their key claims were re-checked in the code. An adversarial review (`stage7c/S_review_7c_plan.md`)
+found no must-fix; its 6 should-fix items and the useful nits are folded in below. Protocol 141.
+
+**What 7c is now.** The sketch had four items: helis to rows, debris in the cut, a release-only
+`HELI_REMOVE`, and the stash-anchor wait. 7b-3's session C added P1. The check changed two of
+these:
+- **Helis go onto rows**, and two messages are deleted rather than reworked.
+- **Debris stays off rows.** P1 is the one fix it needs.
+- **Beds join rows**, which the stash-anchor change makes possible.
+- **The stash anchor stops creating anything.** That also closes a latent 7b-3 regression.
+
+##### Helis onto rows
+
+**Why it fits** [checked]:
+- A heli is born with `flSwitchOffline FALSE` (`xrServer_Objects_ALife.cpp:1790-1792`). The
+  a-life switch onlines such an object at any range while its level is current, and never offlines
+  it by distance (`alife_dynamic_object.cpp:170-176`).
+- Peers always share the host's level, and a heli never changes level (`used_ai_locations()` is
+  false). So a heli row on the peer comes online and goes offline exactly when the host's does.
+  Creatures needed model B because this is not true for them.
+- On the peer every heli is already a passive mirror (`xrr_on_heli_spawn`), driven by
+  `HELI_STATE`. Until the first state arrives it hovers at the row pose; it never flies its own
+  path.
+
+**Change:**
+1. **The cut and the drain:** delete the heli arm of `filter_root` (`xr/sync/xrr_world_rows.cpp:127`)
+   and its `FilterStat` field. The creation drain reuses the same filter, so both move at once.
+   - A destroyed hull carries `flNotSave` and drops out on its own. Its debris stays off rows, so a
+     joiner after the explosion sees neither hull nor wreck; that is a cosmetic residual (below).
+   - Helis join the row-owned set with no new code, which answers the open question of why
+     `host_owns()` excluded them: they had no peer-side id set.
+2. **Delete `HELI_SPAWN`:** its table row, `build_heli_spawn`, the send in `xrr_on_heli_spawn`,
+   `xrr_handle_heli_spawn` and its dispatch case. Also delete the join replay
+   (`xrr_send_join_helis`, `XrrJoinSync::helis`, and its call in `xrr_player_manager.cpp`).
+3. **Delete `HELI_REMOVE`, not "make it release-only":** its table row, the send in `net_Destroy`,
+   the handler and the dispatch case.
+   - The release voice takes over: delete the heli line in `owned_by_another_channel`
+     (`xr/sync/xrr_world_seed.cpp:28`), exactly as beds are deleted below. After 7c there is no
+     separate heli channel, and a special release term would be a second source of truth. The
+     existing seed arm then voices online and offline heli releases.
+   - EXPLODE (`HELI_LIFECYCLE`) and the release travel on one ordered connection, so the explosion
+     always lands first.
+   - The peer's `STATIC_RELEASED` handler forgets the heli's interpolation state (`s_snaps`,
+     `s_pending`). Otherwise a stale pending EXPLODE fires on a recycled id. This is the one piece
+     of `xrr_handle_heli_remove` that must survive. The peer's `xrr_on_heli_spawn` clears both too,
+     so a late unreliable `HELI_STATE` cannot leave a recycled id dead.
+4. **Death as state, not a join edge:**
+   - A heli's save holds no health or state, and `net_Spawn` resets it alive, which is vanilla
+     load parity. So a joiner learns a hull is dead only from the stream.
+   - `HELI_STATE` already carries `dead` as bit 0, and the peer ignores it. The peer applies it
+     like `flaming`, through the idempotent `MirrorVisualDeath`.
+   - The join DEATH replay and the `HELI_LIFECYCLE` DEATH arm then go. EXPLODE stays an edge.
+5. **The mirror predicate:** `xrr_is_mirror_heli` becomes `xrr_is_peer_session()`, instead of a
+   cache written at `net_Spawn`. The cache is cleared at `LOAD_LEVEL` receipt
+   (`xr/net/xrr_rpc_join.cpp:561`), before the old level unloads, so an old-level heli briefly
+   counts as host-owned. That defect exists today.
+6. **The peer's heli binder runs no logic.**
+   - Rows carry a heli's all.spawn custom data, which today's `HELI_SPAWN` copy (a bare section
+     spawn) never had. So `bind_heli` would now set `is_story_heli` and run `xr_logic` on the peer.
+     Story-heli logic fires effects such as `pri_a28_heli_1.ltx`'s `spawn_object` and a
+     self-latching info portion, the self-latch class `xrr_patch_quest_story_effects.script`
+     already describes.
+   - Sim helis would also run their `heli_alife` registration against the peer's smart copy.
+   - So on the peer `heli_binder` skips `xr_logic` and the sim registration in `update`,
+     `net_spawn` and `net_destroy`. This is one wrapper in `xrr_patch_common.script`, which already
+     patches `heli_binder.on_hit`. The mirror is driven by `HELI_STATE`, and its scheme outputs
+     are gated setters anyway.
+
+**Keep:** `HELI_STATE`, `HELI_LIFECYCLE` EXPLODE, `PEER_HELI_HIT`, the host tick, and every mirror
+gate in `Helicopter*.cpp`.
+
+**Risks:**
+- A heli the host pins offline without releasing it (a script `safe_release`) stays frozen on the
+  peer until the release arrives (a frame or two). It also freezes during the host's level-change
+  window, as today.
+- A host `set_switch_online` on a heli is not replicated; the old online-edge spawn covered it.
+  Vanilla does it only through `safe_release`.
+- The cut's refresh runs the host heli binder's Lua save; an error there is fatal in Release, the
+  same exposure as any save.
+- A runtime heli row waits out the peer's 120-frame post-load settle (about 15 s on GAMMA).
+
+##### Debris: P1, and no rows
+
+**Why debris does not go onto rows** [checked]. The host decides per piece whether break debris is
+saved, and only later:
+- `NotificatePart` gives a piece `SetAutoRemove` (timer plus client `flNotSave`) only if its
+  visual has an autoremove section.
+- The mark reaches the CSE only at the next `ClientSave`.
+- A creation row is written before that decision, so a timed piece would arrive as a saveable
+  record, which is P1 again on rows.
+- The row's `source_id` would also hide the piece on the peer, whose hull copy still waits for
+  its parts.
+- Split copies would need `flSpawnCopy` stripped and a per-index `split_bone`.
+
+That is three per-class patches for a cosmetic object that lives 60–120 s. Vanilla MP treats debris
+the same way: a broadcast spawn, never persisted.
+
+**Change:**
+1. **P1:** `spawn_world_object` sets `CSE_PHSkeleton::flNotSave` on the peer's copy before
+   `add_online`.
+   - The spawn packet carries `_flags` into the client object, and `ClientSave` writes them back.
+     So the copy drops out of the peer's level-change save, as the host's timed piece does.
+   - `flCanSave FALSE` stays for lamps: `HangingLamp` reads that flag, while every physics class
+     reads `flNotSave`.
+   - No peer timer: the host's timed destroy already reaches the peer as `WORLD_OBJECT_REMOVE`
+     (session C reused 11 debris ids cleanly 53–93 s after the break).
+2. Correct the `xrr_is_break_spawn_debris` comment, which assumes host debris is always unsaved.
+
+**Struck from the plan:**
+- "debris in the cut" and its 7c test;
+- 7b-2's "move `split_bone` into the row";
+- the "verify the split bone's lifetime" item. It is verified: copies are registered in one split
+  loop and pop their bones first in, first out at `net_Spawn`, so a drain a tick later would read
+  the wrong bone.
+
+**Not fixed (cosmetic):**
+- A peer that joins after a break sees the crate gone but no pieces. The same holds for a heli
+  that exploded before the join: no hull, no wreck.
+- A rare permanent piece (no autoremove section) leaves the peer at its level change and comes
+  back at the next rejoin.
+
+##### Beds and the stash anchor
+
+**What is wrong today** [checked]:
+1. **The anchor's link test is box-only** (`xr/sync/xrr_pda_stash.cpp:111-117`). Any other entity
+   at the host id falls through to `xrr_claim_host_id`, which releases it, and the peer then spawns
+   an unsaved copy at the spot.
+   - Item-anchored treasure spots exist: the October logs materialized `wpn_glock` and `powder_1`
+     this way before the cut.
+   - Since 7b-3 that path would evict the real item. It has not fired since the claim landed, but
+     it is a **latent 7b-3 regression**.
+2. **Beds never ride rows.** `xrr_is_sleep_deployable_section` keeps `ph_tent` and `ph_sleepbag`
+   out of the cut, the creation rows, the world-object channel and the seed's release test.
+   - So the peer always creates a bed from the stash spot, marked `flCanSave FALSE`. A physics
+     prop ignores that flag, so the copy survives the peer's level-change save: P1's class.
+   - An online release that skips the Lua spot removal sends nothing at all.
+3. **The spot always reaches a peer before the row** of a deployed stash. The host sends the spot
+   synchronously inside the deploy's Lua call, while the row is only queued for the next drain. A
+   bare lookup would miss, so the anchor needs a short wait.
+
+Peer-deployed stashes and beds already comply with identity-or-nothing: the host creates them at its
+own id, and the row follows.
+
+**Change:**
+1. **Beds onto rows:** delete `xrr_is_sleep_deployable_section`, its three call sites, and
+   `FilterStat::beds`.
+   - Beds then come with the host's flags through the cut and creation rows, and leave through the
+     ordinary release voices.
+   - Keep `is_bed_section`: it is the separate rule that only deployed beds get a synced sleep
+     spot.
+2. **The anchor becomes "link or wait":**
+   - Link means the same id and the same section, of any class, with no class test.
+   - An add that does not resolve is parked and retried from `XrrPdaSync::update`.
+   - **No deadline:** the park lives until `apply_remove`, a release of that id, or `stash_clear`.
+     A 10 s deadline would expire inside the peer's ~15 s post-load settle. A bed deployed then
+     would lose its marker for good, and the peer could not pack it up (`peer_packup` needs
+     `StashHostId`).
+   - The peer never spawns or claims a stash object.
+   - `SetSerializable` follows whether the peer saves the anchor. An item in a mirror's inventory
+     is not saved, so its spot is.
+3. **The host's join bulk drops stale spots.** A destroyed bed's spot is removed in C++ and skips
+   the Lua seam, so `s_host_known` keeps it, and `emit_stash_join_bulk` would re-send it to every
+   joiner. The bulk skips and erases an entry whose entity is gone or whose section changed.
+4. **Delete:**
+   - the spawn half of `resolve_or_spawn_stash_anchor`, the static-box guard and the claim call;
+   - the `flCanSave` write and the "materialized" log;
+   - `peer_owned_anchor`, `spawned_fresh`, and their `SetSerializable` branch;
+   - the anchor releases in `apply_remove`. The host's release voice and the entity's own
+     `on_unregister` already remove the entity and its marker; verify this while building.
+5. **Keep:** `s_tracked`, the backpack hand-back's `s_pending_removal`, hints,
+   `JOIN_STASH_SPOTS`, and the Lua pack-up patches.
+
+**Stale comments to fix while building:** `xr/net/xrr_msg_table.h` (the heli rows), `xr/sync/xrr_heli_sync.cpp:31`,
+`xr/sync/xrr_entity_release.cpp:141-142`, `xr/sync/xrr_creation_rows.cpp:512-513`,
+`xr/sync/xrr_pda_stash.cpp` (the materialize and "stash channel owns beds" comments),
+`xr/sync/xrr_world_objects.cpp:37-38`, `xr/sync/xrr_world_seed.h:17`.
+
+##### Order, wire, tests
+
+- **Build order:** helis, then debris, then beds and the anchor. Check-cpp, then one build and one
+  session.
+- **Wire:** protocol 141, because the dead bit changes what `HELI_STATE` means to a peer. Deleting
+  the two table rows already changes the fingerprint, which refuses a mixed build on its own.
+
+**Decisions for the user** (recommendation first):
+1. **Debris stays off rows**, so a joiner sees no pieces from a break that happened before the
+   join. The alternative carries online debris in the cut only, which needs a cut-only filter
+   exception.
+2. **The mirror-heli predicate fix rides along.** It is one function and an existing defect.
+   The alternative files it separately.
+
+**Tests (7c).** Every run: no `vs local physic_destroyable_object` collisions, and no new peer Lua
+errors from `bind_heli` or `heli_alife`.
+
+| Run | Expect |
+|---|---|
+| **Helis** | |
+| A peer joins with a heli on the level (Jupiter, or Agroprom's smart-terrain helis) | The peer has one heli, flying as the host's; peer log `[creation]` or cut row for its id |
+| A heli is on a level neither player is on at the join; both travel there | One heli, from the cut's row |
+| A heli is destroyed while the peer watches | The wreck explodes once on the peer; the hull is released (`STATIC_RELEASED` for its id) |
+| A peer joins while a shot-down heli is still falling | The joiner sees it as dead (dead bit) |
+| A peer joins after a heli exploded | No hull and no wreck: the accepted residual |
+| The host leaves the heli's level and comes back, with the peer along | One heli on return, never two, never frozen |
+| A host save-load with a heli online | One heli on the peer after the rejoin |
+| A smart-terrain heli respawns (or `alife_create` one from the host console) | It appears on the peer through a creation row |
+| A story heli with `[logic]`, if a GAMMA level has one | Its scheme effects run on the host only |
+| **Debris** | |
+| Break crates, then the host changes level and returns with the peer | 0 collision lines; `xrr_goto <piece id>` on the peer prints that no object is there |
+| Break crates and wait 2 min | The pieces vanish on both. A piece that survives on the host identifies the permanent class |
+| A splitting breakable, and a lamp | As before |
+| **Beds and stashes** | |
+| The host and the peer each deploy a tent, a sleepbag and a backpack stash, then each packs up | Present, openable and sleepable on both; gone on both after pack-up |
+| The host deploys a tent on another level, then a peer joins and travels there | The tent is there (rows) and its marker links to it |
+| The host deploys a tent within ~15 s after a peer's load | The marker parks, then links when the row lands; the peer can pack it up |
+| A peer-deployed stash, then a level change and back | Still there, marker linked |
+| Shoot a deployed tent on the host, then a peer joins | Destroyed on both; the joiner gets no spot for it |
+| A static PDA treasure | Linked as before |
+| **All** | |
+| Solo, and host with no peers | Unchanged |
+
+#### Stage 7c, as built (2026-10-21, tested in-game, session A)
+
+Built as planned above. Protocol 141.
+
+**Session A** (logs in `xrr-logs/2026-10-22-stage7c-A`; host save loads, peer rejoins, travel to
+Agroprom and Marsh):
+- **Helis:** 28480, 29155 and 28916 came online on both machines from their rows, and a respawned
+  `simulation_helicopter_weak` reached the peer as a creation row. The user shot helis down,
+  including during the peer's load; each went down on the peer side. No heli script error on
+  either machine.
+- **Debris:** 0 `vs local physic_destroyable_object` collisions on the peer (14 in 7b-3's session C).
+- **Beds and stashes:** all 8 deploys by both players (3 backpacks, 3 tents, 2 sleeping bags)
+  parked their spot, linked it a few milliseconds later when the row landed, and lost the marker
+  at pack-up, after the host's `STATIC_RELEASED`. 0 peer-created anchors. Static PDA stashes linked
+  as before.
+- **No new warning class.** 491 `ItemState … refused` lines are P2.
+
+- **Helis:**
+  - The heli arms are gone from `filter_root` (`xr/sync/xrr_world_rows.cpp`) and from
+    `owned_by_another_channel` (`xr/sync/xrr_world_seed.cpp`).
+  - `HELI_SPAWN`, `HELI_REMOVE` and the join replay are deleted, along with the host's DEATH send
+    (`Helicopter2.cpp`, back to vanilla).
+  - `xr/sync/xrr_heli_sync.cpp`:
+    - `s_helis` is a plain id set;
+    - `xrr_is_mirror_heli` is `xrr_is_peer_session()`;
+    - the dead bit sets a pending DEATH that does not override a pending EXPLODE;
+    - the lifecycle reader takes EXPLODE only;
+    - `xrr_heli_forget` is called from `STATIC_RELEASED`, from the peer's `net_Spawn` and from
+      `net_Destroy`.
+  - `xrr_is_world_object_se` still excludes helis: rows and `HELI_STATE` cover them, and a wrecked
+    hull is no prop.
+  - **Binder mute** (`patch_peer_heli_binder`, `xrr_patch_common.script`): on the peer it sets
+    `is_story_heli`, `initialized` and `st.immortal` before vanilla's `net_spawn`. Vanilla's own
+    guards then skip `xr_logic`, the smart-terrain setup, `heli_alife` and `check_health`'s death.
+- **Debris:** `spawn_world_object` sets `CSE_PHSkeleton::flNotSave` on the peer's copy.
+- **Beds and stashes:**
+  - `xrr_is_sleep_deployable_section` is deleted with its three call sites and `FilterStat::beds`.
+  - **The anchor** (`xr/sync/xrr_pda_stash.cpp`): `anchor_held` checks the same id and section. An
+    add that misses goes to `s_parked_adds`, retried by `detail::stash_tick` from
+    `XrrPdaSync::update` and dropped by `apply_remove` or `stash_clear`. The marker is serializable
+    iff the anchor and its parents save. `apply_remove` removes the marker only, and keeps the
+    backpack hand-back.
+  - **The host's `emit_stash_join_bulk`** prunes entries whose object is gone or changed section.
+  - `stash_peer_anchor` is deleted; a hint names the host id directly.
+
+**Review of the diff** (`stage7c/T_review_7c_diff.md`; no must-fix). Applied:
+- T2: a hint for a parked spot updates the parked add instead of being dropped.
+- T3 + T4: `XrrPdaSync::forget_stash_object` runs on every release (`xrr_on_alife_entity_release`),
+  on `STATIC_RELEASED` and on `ITEM_REMOVE`. A park never waits for, or links to, a recycled
+  id, and the host forgets a spot the engine dropped past the Lua seam.
+- Stale comments in `Helicopter.cpp`, `Helicopter2.cpp`, `xrr_heli_sync.cpp` and
+  `xrr_alife_teleport.h`; two unused includes.
+
+**Known residuals:**
+- T1: a quest spot on an item an NPC carries loses its marker on the peer when that item is
+  released there; it comes back at the next join.
+- N6: at session end, peer helis stop being mirrors at once and run their own movement briefly
+  (cosmetic).
+- N7: on the peer's release of a heli assigned to a smart terrain, `se_heli:on_unregister` may
+  run one `xr_logic` setup (likely benign).
+- An online peer heli has never been tested under a host teleport.
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.
