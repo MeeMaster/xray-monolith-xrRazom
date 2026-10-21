@@ -409,6 +409,18 @@ static CSE_Abstract* item_state_target(u16 item_id, u16& field_mask)
     return se;
 }
 
+// Items under a root the rows skip reach a peer only with its join bulk, which
+// already carries their live values: a world-only peer has nothing to apply this to.
+static XrrReach item_state_reach(u16 item_id)
+{
+    CSE_Abstract* root = xrr_server_entity(item_id);
+    while (root && root->ID_Parent != u16(-1))
+        root = xrr_server_entity(root->ID_Parent);
+    if (!root) return XrrReach::Ready;
+    CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(root);
+    return dyn && xrr_world_rows_skips_root(dyn) ? XrrReach::Ready : XrrReach::World;
+}
+
 static void send_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,
                             u32 exclude_conn)
 {
@@ -418,7 +430,7 @@ static void send_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& 
     xrr_write_inv_fields(w, field_mask, src);
 
     XrrNetManager* mgr = XrrNetManager::get();   // non-null: item_state_target checked
-    send_item_fact(mgr, XrrMsgType::ITEM_STATE, w.buf, exclude_conn, XrrReach::World);
+    send_item_fact(mgr, XrrMsgType::ITEM_STATE, w.buf, exclude_conn, item_state_reach(item_id));
 }
 
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn)

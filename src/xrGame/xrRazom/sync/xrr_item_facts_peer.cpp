@@ -588,7 +588,18 @@ static XrrMoveResult apply_item_move(const PendingMove& m)
 static u32 s_state_applied = 0;
 static u32 s_state_refused = 0;
 static u32 s_state_parked  = 0;   // merged into a not-yet-materialised spawn
+static u32 s_state_unloaded = 0;
 static u32 s_state_lines   = 0;
+static u32 s_unloaded_lines = 0;
+
+// Only the CSE takes the state then; client-only fields are lost.
+static bool online_without_client(u16 id, CSE_Abstract* se)
+{
+    const auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
+    if (!dyn || !dyn->m_bOnline) return false;
+    CObject* o = Level().Objects.net_Find(id);
+    return !o || o->getDestroy();
+}
 
 // A parented spawn waiting for its holder has no entity yet, so its state facts
 // merge into the parked spawn.
@@ -786,12 +797,17 @@ void xrr_handle_item_state(XrrReader& rd)
     CSE_Abstract* se = fact_entity(item_id);
     refresh_if_container(se ? se->ID_Parent : u16(-1));
 
-    if (!applied || xrr_log_budget(s_state_lines, 40))
+    const bool unloaded = applied && !parked && online_without_client(item_id, se);
+    if (unloaded) ++s_state_unloaded;
+
+    if (!applied || (unloaded ? xrr_log_budget(s_unloaded_lines, 40)
+                              : xrr_log_budget(s_state_lines, 40)))
         Msg("[xrRazom][diag] ItemState id=%u mask=0x%03X sec=%s parent=%u -> %s",
             item_id, field_mask,
             se ? se->s_name.c_str() : "<none>",
             se ? se->ID_Parent : u16(-1),
-            parked ? "merged into a parked spawn" : applied ? "applied" : "refused");
+            parked ? "merged into a parked spawn" : unloaded ? "applied, no client object"
+                   : applied ? "applied" : "refused");
 }
 
 // Lifecycle
@@ -813,10 +829,11 @@ static void print_link_census(const char* reason)
 static void print_state_census(const char* reason)
 {
     if (s_state_applied || s_state_refused)
-        Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u) refused=%u",
-            reason, s_state_applied, s_state_parked, s_state_refused);
+        Msg("[xrRazom][diag] item-state census (%s): applied=%u (parked=%u, no client object=%u) "
+            "refused=%u", reason, s_state_applied, s_state_parked, s_state_unloaded, s_state_refused);
 
-    s_state_applied = s_state_refused = s_state_parked = s_state_lines = 0;
+    s_state_applied = s_state_refused = s_state_parked = s_state_unloaded = 0;
+    s_state_lines = s_unloaded_lines = 0;
 }
 
 void xrr_item_facts_peer_tick()
