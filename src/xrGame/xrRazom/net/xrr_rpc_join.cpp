@@ -12,6 +12,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_peer_data.h"
+#include "../player/xrr_peer_proxy.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_level_music_sync.h"
@@ -1054,12 +1055,15 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     else
         effective_faction = xr_string(faction.ptr, faction.len);
 
+    const xr_string visual_sec(visual.ptr, visual.len);
+    const xr_string weapon_sec(weapon.ptr, weapon.len);
+
     if (pd)
     {
         pd->has_character  = true;
         pd->faction        = effective_faction;
-        pd->visual         = xr_string(visual.ptr, visual.len);
-        pd->weapon_section = xr_string(weapon.ptr, weapon.len);
+        pd->visual         = visual_sec;
+        pd->weapon_section = weapon_sec;
         pd->active_slot    = slot;
         if (reputation != 0) pd->reputation = reputation;
         if (rank != 0)       pd->rank       = rank;
@@ -1067,22 +1071,22 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
             pd->last_level = Level().name().c_str();
     }
 
-    xrr_lua_push_u64_str(L, snetid);
-    lua_pushlstring(L, visual.ptr, visual.len);
-    lua_pushlstring(L, effective_faction.c_str(), effective_faction.size());
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
-    lua_pushnumber(L, static_cast<lua_Number>(lvid));
-    lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    lua_pushlstring(L, weapon.ptr, weapon.len);
-    lua_pushnumber(L, slot);
-    lua_pushboolean(L, is_returning);
-    lua_pushstring(L, nick.c_str());
-    xrr_lua_call_safe(L, "OnClientReady", 12);
+    Msg("[xrRazom][Server] Client ready: id=%llu visual=%s faction=%s pos=(%.2f,%.2f,%.2f) "
+        "lvid=%u gvid=%u weapon=%s slot=%u returning=%d",
+        snetid, visual_sec.c_str(), effective_faction.c_str(), x, y, z, lvid, gvid,
+        weapon_sec.c_str(), u32(slot), int(is_returning));
 
-    // Queued: the avatar OnClientReady just spawned only goes online later this
-    // frame, so net_Find is still null here.
+    // The creatures go before the avatar, and both before Lua's own join work.
+    xrr_proxy_emit_join_sync_to(mgr, snetid);
+    xrr_proxy_spawn(mgr, snetid, nick.c_str(), visual_sec.c_str(), effective_faction.c_str(),
+                    weapon_sec.c_str(), slot, x, y, z, lvid, gvid);
+
+    xrr_lua_push_u64_str(L, snetid);
+    lua_pushstring(L, nick.c_str());
+    xrr_lua_call_safe(L, "OnClientReady", 2);
+
+    // Queued: the avatar spawned above only goes online later this frame, so
+    // net_Find is still null here.
     if (pd)
     {
         const u32 avatar_id = mgr->dummies().host_id(snetid);
@@ -1093,7 +1097,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 "gear stays PeerDb-only this session", snetid);
     }
 
-    // Must follow both Phase B and the mirror-spawn snapshot OnClientReady emitted.
+    // Must follow both Phase B and the join emit above.
     mgr->send_rpc_to(snetid, XrrMsgType::JOIN_BULK_COMPLETE, xr_vector<u8>{});
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }

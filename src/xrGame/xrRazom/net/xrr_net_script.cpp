@@ -232,12 +232,6 @@ static void lua_pda_register_map_spot(XrrPdaFacade*, pcstr spot_type, pcstr fami
 }
 
 // XrrPlayers
-static void lua_players_spawn_proxy(XrrPlayersFacade*, pcstr peer_netid_str, pcstr nickname,
-    pcstr visual, pcstr faction, pcstr weapon_section, u8 active_slot,
-    float x, float y, float z, u32 lvid, u32 gvid)
-{ xrr_proxy_spawn(M(), xrr_str_to_u64(peer_netid_str), nickname, visual, faction,
-                  weapon_section, active_slot, x, y, z, lvid, gvid); }
-
 // Lua passes obj:id() — a LOCAL id, equal to host_id only on the host.
 static bool lua_players_is_dummy(XrrPlayersFacade*, u32 local_id)
 { return M()->dummies().is_dummy_local(static_cast<u16>(local_id)); }
@@ -284,9 +278,6 @@ static void lua_players_declare_hit_scale(XrrPlayersFacade*, pcstr key, float fa
 // 1.0 outside a relayed peer hit, and for a consumer that declared nothing.
 static float lua_players_relayed_hit_scale(XrrPlayersFacade*, pcstr key)
 { return xrr_hit_scale_relayed(key); }
-
-static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
-{ xrr_proxy_emit_join_sync_to(M(), xrr_str_to_u64(peer_netid_str)); }
 
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
@@ -1230,7 +1221,6 @@ void xrr_script_register(lua_State* L)
             .def("HostEcoTier",              &lua_net_host_eco_tier),
 
         class_<XrrPlayersFacade>("XrrPlayersType")
-            .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
@@ -1238,7 +1228,6 @@ void xrr_script_register(lua_State* L)
             .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)
             .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
-            .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
