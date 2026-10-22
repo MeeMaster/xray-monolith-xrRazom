@@ -116,6 +116,18 @@ end
 
 local _seen_display_blob = {}
 
+-- The mod freezes a display and shows its addon bones only from its own net_spawn
+-- hook, which runs before a peer has the map naming that display.
+local function freeze_online_displays(case_id)
+    local guns = weapon_showcase.weapon_displays or {}
+    for item_id, world_id in pairs(guns[case_id] or {}) do
+        if level.object_by_id(world_id) then
+            CreateTimeEvent("collector", "freeze_" .. world_id, 0,
+                weapon_showcase.freeze_item, world_id, item_id)
+        end
+    end
+end
+
 local function resweep_displays(pos, radius)
     local cases = weapon_showcase.valid_stash or {}
     level.iterate_nearest(pos, radius, function(o)
@@ -126,6 +138,7 @@ local function resweep_displays(pos, radius)
             _seen_display_blob[id] = blob
             printf("[xrRazom][ws] case %s map -> '%s'", tostring(id), blob)
             apply_displays(id, blob)
+            if weapon_showcase.freeze_item then freeze_online_displays(id) end
         end
         return false
     end)
