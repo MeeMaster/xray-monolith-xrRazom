@@ -797,7 +797,10 @@ void xrr_handle_item_state(XrrReader& rd)
     CSE_Abstract* se = fact_entity(item_id);
     refresh_if_container(se ? se->ID_Parent : u16(-1));
 
-    const bool unloaded = applied && !parked && online_without_client(item_id, se);
+    // SE_DATA lands on the CSE and ATTACHED has its own queue: neither is lost.
+    const bool unloaded = applied && !parked
+        && (field_mask & ~u16(INV_F_SE_DATA | INV_F_ATTACHED)) != 0
+        && online_without_client(item_id, se);
     if (unloaded) ++s_state_unloaded;
 
     if (!applied || (unloaded ? xrr_log_budget(s_unloaded_lines, 40)
