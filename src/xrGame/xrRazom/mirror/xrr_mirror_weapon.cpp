@@ -127,12 +127,15 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     io->inventory().Slot(slot, found, /*bNotActivate*/true, /*strict_placement*/true);
     io->inventory().Activate(slot);
 
+    // InitAddons re-registers physics geoms, so only on a real change.
+    const u8 addons = wit->second.addon_state;
     if (CWeapon* wpn = smart_cast<CWeapon*>(found))
-    {
-        wpn->SetAddonsState(wit->second.addon_state);
-        wpn->InitAddons();
-        wpn->UpdateAddonsVisibility();
-    }
+        if (addons != XRR_ADDONS_UNSTATED && wpn->GetAddonsState() != addons)
+        {
+            wpn->SetAddonsState(addons);
+            wpn->InitAddons();
+            wpn->UpdateAddonsVisibility();
+        }
     wit->second.item_id = found->object().ID();
 
     if (io->inventory().GetActiveSlot() == slot)
@@ -270,11 +273,12 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     if (!section || !section[0]) return;
 
     auto it = m_weapons.find(client_id);
+    const bool addons_stated = addon_state != XRR_ADDONS_UNSTATED;
 
     if (it != m_weapons.end()
         && it->second.slot == slot
         && it->second.section == section
-        && it->second.addon_state == addon_state
+        && (!addons_stated || it->second.addon_state == addon_state)
         && it->second.item_id != u16(-1)
         && (!id_known || it->second.item_id == item_id))
         return;
@@ -290,9 +294,12 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
             if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
             {
-                wpn->SetAddonsState(addon_state);
-                wpn->InitAddons();
-                wpn->UpdateAddonsVisibility();
+                if (wpn->GetAddonsState() != addon_state)
+                {
+                    wpn->SetAddonsState(addon_state);
+                    wpn->InitAddons();
+                    wpn->UpdateAddonsVisibility();
+                }
                 return;
             }
     }

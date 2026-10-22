@@ -15,11 +15,15 @@ struct XrrWriter;
 struct XrrReader;
 struct XrrHostRow;
 
+// No addon state stated: the item keeps the flags it arrived with. A value the
+// m_flagsAddOnState bitfield never takes.
+constexpr u8 XRR_ADDONS_UNSTATED = 0xFFu;
+
 struct MirrorWeapon {
     xr_string section;
     u16       item_id{ 0 };
     u8        slot{ 0 };
-    u8        addon_state{ 0 };  // m_flagsAddOnState bitfield (scope/silencer/GL)
+    u8        addon_state{ XRR_ADDONS_UNSTATED };  // m_flagsAddOnState bitfield (scope/silencer/GL)
 };
 
 // Last AI_TORCH state applied to a mirror NPC's own torch.
@@ -203,8 +207,8 @@ public:
     void refill_weapon(CInventoryOwner* st, bool force = false);
     // Activates an item already in the inventory; never destroys the previous
     // weapon. slot 0 = holster; item_id 0xFFFF/0 = unknown, bind by section.
-    void ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 addon_state = 0,
-                       u16 item_id = u16(-1));
+    void ensure_weapon(u16 client_id, u8 slot, pcstr section,
+                       u8 addon_state = XRR_ADDONS_UNSTATED, u16 item_id = u16(-1));
     void release_weapon(u16 client_id);
 
     // Drops tracking, destroys nothing; 0xFFFF when no bound entry matched.
