@@ -3942,6 +3942,350 @@ two.
 
 The diagnostic line and the refused census in that session decide the class-B and G1 follow-ups.
 
+#### Pre-PR cleanups, checked against the code (2026-10-22, approved and built)
+
+**Status:** approved and built, not yet tested in-game (see "As built" at the end). Five follow-ups named by stage 5 and P2,
+checked against d36e172fb before the branch's PR by four investigations
+(`side-session-notes/…/A`–`D`) and an adversarial review (`E_review_plan.md`), whose findings are
+folded in below.
+
+##### C1: the join emit moves into C++
+
+**Today.** `handle_client_ready` (`xr/net/xrr_rpc_join.cpp:1070-1082`) pushes 12 arguments and
+calls Lua `OnClientReady` (`xrr_net_server.script:58`). That callback:
+- logs the arguments, and keeps `player_nicknames` and `player_ready` (both Lua-only; `player_ready`
+  is read again by `OnPlayerDisconnected`);
+- shows the "X joined" tip on a first join;
+- calls `XrrPlayers():EmitJoinSyncTo` → `xrr_proxy_emit_join_sync_to` (C++);
+- calls `xrr_patch_restrictor_logic.replay_sounds` (Lua, reads `xr_sound` tables);
+- calls `XrrPlayers():SpawnPeerProxy` → `xrr_proxy_spawn` (C++), with the same arguments C++ pushed;
+- starts the two radio rebroadcast timers (Lua).
+
+Two of its steps are C++ → Lua → C++ round trips, and the emit is the only source of creatures at a
+join. Besides the CLAUDE.md rule, the round trip is fragile:
+- a Lua error before the emit skips it;
+- `xrr_net_client.script:938` installs a no-op `_G.OnClientReady` "before the real one loads", so
+  the host's join depends on `xrr_net_server` loading after it. If the order flips, the host emits
+  nothing and logs nothing.
+
+**Change.**
+- `handle_client_ready` calls `xrr_proxy_emit_join_sync_to`, then `xrr_proxy_spawn`, itself, in
+  that order, before the Lua call. Nothing else changes order on the wire: the emit still precedes
+  the avatar, and `JOIN_BULK_COMPLETE` still follows both.
+- `replay_sounds` now runs after the avatar spawn instead of before it. Its effects target replicated
+  NPCs and restrictors, never the avatar, so the order does not matter.
+- `OnClientReady` keeps only Lua's own work: the two tables, the tip, `replay_sounds` and the radio
+  timers. The call drops from 12 arguments to 2, `(player_netid, nickname)`, and Lua's nickname
+  fallback goes: C++ always pushes a string. The argument log moves into C++ and keeps its
+  `[xrRazom][Server] Client ready: id=` prefix.
+- The no-op stub at `xrr_net_client.script:937-938` is deleted. `xrr_lua_call_safe` already returns
+  quietly when the global is missing, and the stub could only hide the real handler.
+- The `EmitJoinSyncTo` and `SpawnPeerProxy` bindings are deleted. No other caller exists in `src/`,
+  the repo scripts, `3rd party mods/` or the GAMMA mod set. Their mentions go too:
+  `docs/guides/lua_api.md:404-405`, `docs/mt/96_join_levelload_vs_mt_loader.md:65` and
+  `docs/designs/session/xrr_join_notify_and_ready_barrier.md:90`.
+- The comments at `xrr_rpc_join.cpp:1084` and `:1096` that name `OnClientReady` as the emitter are
+  corrected.
+- **GAMMA test note:** the MO2 mod `xrRazom Co-op (FOMOD test)` carries an old
+  `xrr_net_server.script` that calls both bindings. The top-priority xrRazom mod overrides it. If it
+  ever won, its callback would stop at the first nil method, losing the sounds and radio replay; the
+  emit and the avatar would be unaffected.
+
+**Size:** about 30 lines changed.
+
+##### C2: `MirrorRegistry` stays (rejected, no code)
+
+Investigation: `side-session-notes/…/A_mirror_registry.md`.
+
+**What the class holds.** Three membership sets: `m_client_ids` (mirrors and avatars),
+`m_corpse_ids` and `m_never_onlined`. Everything else is peer live state and queues: the spawn and
+setup queues, weapon, torch, prop and detector state, script anims, deferred `PLAYER_EQUIPPED`, the
+grenade queue, goodwill and the AI edge caches. The `mirrors()` accessor has 95 call sites in 25
+files, and the engine calls the mirror predicates 57 times.
+
+**Membership cannot be derived from the alife registry.** The candidate rule was "peer session, a
+creature CSE, not the actor, not an avatar, not a task shadow". It fails five ways:
+1. **Avatars are members on both machines.** `register_player_dummy` adds them
+   (`xr/net/xrr_net_manager.cpp:991`), and the host calls it at proxy spawn. So
+   `xrr_is_mirror_npc(avatar)` is true on the host, and `Bolt.cpp:34`, `Missile.cpp:206, 610`,
+   `ShootingObject.cpp:458`, `Explosive.cpp:419, 780` and `entity_alive.cpp:223` rely on it: an
+   avatar's throw, shot or condition loss must not act on the host a second time.
+2. **Task shadows look exactly like adopted rows.** `lua_alife_pin_shadow`
+   (`xr/net/xrr_net_script.cpp:817-824`) sets the same two flags as `adopt_row`. A derived rule
+   would count shadows as host-owned, refuse their release and leak them.
+3. **The corpse edge is an event.** `move_to_dead` runs before `Die()` (`xr/net/xrr_rpc_alife.cpp:186-189`),
+   and `xrr_on_entity_die` relies on that to not echo `PEER_NPC_KILLED`. A rule that reads "dead" off
+   the CSE turns true only after `Die()`, so every host kill would echo back.
+4. **Teardown.** `xrr_is_peer_session()` turns false in `end_session`, before `remove_objects`
+   destroys the level's objects (on quit, `EndSession` runs before the original quit,
+   `xrr_menu.script:206-213`; the exact frame gap was not measured). The sets are cleared only in
+   `on_level_objects_removed`. If the mirror check went false in that window, the AI planner, sight
+   manager and monster controls would run on mirrors that nothing drives, which the code's own
+   comments name as a crash (`CustomMonster.cpp:367`, `ai_stalker.cpp:1024`,
+   `base_monster.cpp:355-399`).
+5. **Cost.** A live mirror asks 10–15 times a frame, and `GameObject.cpp:1126` asks on every
+   object's scheduled update, on the host and in single player too. A derived rule is an a-life
+   `std::map` find over 30–60k GAMMA objects plus a cast, against a hash probe today. That is slower,
+   but the four reasons above decide it.
+
+**Where the real duplication is.** Not the membership set, but "is this id host-owned?".
+`host_owns` (`xr/sync/xrr_entity_release.cpp:142-146`) asks three sources: the static seed,
+`s_row_owned` (world rows) and the mirror and corpse sets (creatures and avatars; its separate
+avatar check is redundant). One host-owned id table, written when a row or record is adopted, could
+serve them all. That is a design step with its own plan, not a deletion, and it belongs after this
+PR.
+
+**Nothing is deleted.** `m_never_onlined` looked dead, but it picks `MirrorSpawn` against
+`MirrorReOnline` and drives the `mir_reon` counter of the `[xrr-stats]` line
+(`xr/mirror/xrr_mirror_spawn.cpp:787-793`), which `xrr_mirror_register_before_online.md:283` cites
+as re-online evidence. It stays.
+
+**Rejected for this PR:**
+- **Full removal.** About 1,500–2,500 lines of churn. It still needs a membership answer, and the
+  five points above say that answer is a set.
+- **Moving the parts that do not belong**, about 600–800 lines with no logic change:
+  - avatar-only state (detector, prop, deferred `PLAYER_EQUIPPED`) to `player/`;
+  - grenades to `sync/`;
+  - about 470 lines of unrelated bridge functions out of `xrr_mirror_registry.cpp`.
+
+  That is worth doing, but as its own PR after this one merges: a move on top of a 29-commit branch
+  hides the real changes from review.
+
+**Decision D1:** do the move as its own PR after this one (recommended), or in this PR.
+
+##### C3: `xrr_release_in_flight` keeps only what the engine cannot show
+
+Investigation: `side-session-notes/…/B_release_in_flight.md`.
+
+**`xrr_client_slots_clear` fits none of the nine sites.** It answers "may I spawn into this id?"
+and is false while a client object holds the id. Every site runs on an object whose client object
+still exists, so it would always be false there.
+
+**There is an exact engine signal instead.** Every world starts with `/single`
+(`xrr_menu.script:224`, `console_commands.cpp:1322`), which sets `psNET_direct_connect`
+(`src/xrNetServer/NET_Server.cpp:250-251`). So `CLevel::Send` runs the server inline
+(`Level_network.cpp:307-311`). `Process_event_destroy` releases the CSE from a-life and calls
+`entity_Destroy` before it returns (`xrServer_process_event_destroy.cpp:122-133`). The client's
+`GE_OWNERSHIP_REJECT` and `GE_DESTROY` are queued, and the object leaves `map_NETID` only in a
+later destroy pass. So for the whole window, **the client object is present and its server entity
+is gone** (or, once the id is reused, names another section). That is the test `xrr_live_object`
+already does at its tail (`xr/sync/xrr_entity_release.cpp:110-112`). Unlike the mark, it also
+covers engine releases, a mod's direct `alife():release` and children.
+
+| Site | Machine | What it asks | Verdict |
+|---|---|---|---|
+| `Actor.cpp:1315` | both | Is this actor the local player? | `xrr_is_remote_actor(this)` = `this != g_actor`, replacing both today's dummy check and the mark. `g_actor` is set only for the local player (`Actor_Network.cpp:533-534`); the avatar strips `ASPLAYER` first (`xr/player/xrr_peer_avatar.cpp:44`) |
+| `ActorCameras.cpp:686` | both | The same | The same |
+| `xr/sync/xrr_entity_release.cpp:108` (`xrr_live_object`) | both | Is this a live object for the id? | The signal: a missing server entity returns nullptr (today it passes) |
+| `xr/net/xrr_item_intent_send.cpp:248` (drop hook) | peer | Is this reject part of a destroy? | The signal. On it, send `REMOVE(DEPLETED)` and no `DROP`, instead of returning: a mod that releases the item from its own `actor_on_item_drop` callback reaches the release hook with no parent and sends nothing, so the host's avatar would keep a ghost |
+| `xr/net/xrr_item_intent_send.cpp:292` (take hook) | peer | Did a take callback release the item? | The signal |
+| `GameObject.cpp:1127` (binder update) | both | Has the server entity been unregistered? (its crash is the nil `se_object[id]`) | The signal, session-gated. **Decision D2** |
+| `xr/sync/xrr_alife_teleport.cpp:199` | peer | (`se` is in hand and section-checked) | Dropped: the mark only means a new CSE took the id, and the online gates already stop the one harmful case |
+| `xr/sync/xrr_item_facts_host.cpp:160` (`parent_dying`) | host | Is the parent inside its destroy cascade? | **Keeps the mark.** Child hooks fire inside the parent's `Process_event_destroy` (`:64-66`), before the parent's own release, so no engine state shows it yet |
+| `xr/sync/xrr_entity_release.cpp:249` (`xrr_release_squatter`) | peer | Did I already release this? | **Keeps the mark.** A second claim within two frames would otherwise release the copy the first claim just adopted. World objects, grenades and `spawn_copy` claim without a same-section check first |
+
+- **One shared predicate, `xrr_server_entity_lost(id)`**, for the four "signal" rows:
+  - true when a client object holds the id and its server entity is gone or names another section;
+  - it looks `Level().Server->ID_to_entity` up first (a hash map) and the a-life registry only on a
+    miss. An object switching offline leaves `Server->entities` but keeps its a-life CSE under the
+    same id (`alife_switch_manager.cpp:96-100`), so it must not read as lost;
+  - with neither a server nor an a-life simulator, it is false;
+  - in `GameObject.cpp` it sits behind the session predicate, so single player is untouched. Its
+    cost there is one hash probe per scheduled update.
+  - The test logs show no client object without a server entity by design: 0 `orphan path` lines
+    in 7b3-C and 7c-A, and unsaveable objects such as bolts live in `Server->entities`.
+- **Id reuse is covered.** The one same-frame reuse path, `xrr_claim_host_id` →
+  `xrr_adopt_host_id`, destroys the doomed client object synchronously (`setDestroy`,
+  `xr/sync/xrr_entity_release.cpp:301-328`), so `getDestroy()` catches what the section test does
+  not.
+- **The prop queue's release drop goes to both machines.** Once `xrr_live_object` returns nullptr
+  for a released item, the host's pending-props entry would wait out its deadline and log
+  `EXPIRED`. The `peer &&` before the missing-CSE drop goes
+  (`xr/sync/xrr_container_sync.cpp:226`).
+- **Retiring the mark fully** would need a same-section rule in `xrr_claim_host_id` and a "destroy
+  in progress" id set held across `Process_event_destroy` and `CALifeSimulatorBase::release`. That
+  is an engine hook with its own decision, so it is not in this item.
+- **Already done:** the plan's "engine-level `try_switch_online` gate" (stage 5, later steps) is
+  `xrr_peer_online_waits` in `CSE_ALifeDynamicObject::try_switch_online`
+  (`alife_dynamic_object.cpp:173, 187`), from 4ee7baff5.
+
+**Decision D2, `GameObject.cpp:1127`.** Today only roots xrRazom released skip their binder update in
+the destroy window. With the signal, in a session, every destroyed object skips it: engine
+destroys, a mod's direct release, children. That is the crash condition itself, and the binder of
+an object being destroyed has nothing left to do, so the recommendation is the signal. The
+alternative keeps the mark here, and the mark then has three callers.
+
+**Size:** about 50 lines.
+
+##### C4: the mirror weapon is already a vanilla slot switch; one addon fix
+
+Investigation: `side-session-notes/…/C_mirror_weapon.md`.
+
+**The refactor is rejected: the switch is already vanilla's.**
+- `reconcile_active_weapon` (`xr/mirror/xrr_mirror_weapon.cpp:124-128`) puts the slot's occupant
+  in the ruck, slots the item and activates the slot. That is `CObjectActionShow`'s sequence
+  (`object_actions.cpp:57-90`).
+- A bare `Activate(slot)` would not do: a stalker's `Take` ignores the item's saved slot
+  (`ai_stalker_events.cpp:50`), so the host's active item can sit in the ruck on the mirror.
+- **NPCs are never minted a weapon.** `spawn_weapon_entity` only logs for an NPC (`:198-201`), and
+  11 peer logs from 2026-10-20 on hold 0 such lines.
+- **`weap_sec` cannot retire.** Rows carry the items but not which one is active: the root row
+  strips `client_data` (`xr/sync/xrr_world_rows.cpp:588`). At best it becomes an item id: a protocol
+  bump and about 40 lines for a small gain (a swap between two weapons of one section, which is
+  not sent today).
+
+**Fix: NPC mirrors lose their weapon's addons (a stage-5 regression).**
+- NPC callers never state an addon state (`xr/mirror/xrr_mirror_spawn.cpp:843`,
+  `xrr_mirror_weapon.cpp:380, 408`), so it is 0. Two avatar callers state none either: the setup
+  drain without a deferred `PLAYER_EQUIPPED` (`xrr_mirror_spawn.cpp:843`) and the host's queued
+  proxy weapon (`xr/sync/xrr_alife_send.cpp:321`), which writes onto the real weapon the peer's
+  avatar carries.
+- Every reconcile then runs `SetAddonsState(0)` + `InitAddons()` on the item (`:130-135`). Since
+  stage 5 that item is the host's real weapon, whose addon flags came with its row. So the peer
+  strips its scope, silencer or launcher.
+- It runs every frame while an arm is pending. `InitAddons` re-registers physics geoms, which
+  `xr/sync/xrr_item_snapshot.cpp:248-249` warns must happen only on a real change.
+- **Change:** `ensure_weapon`'s `addon_state` defaults to "not stated" (`0xFF`, a value the addon
+  bitfield never takes). The reconcile and the addon-only branch write it only when it is stated and differs
+  from the item's own. `apply_equipped` (`xr/player/xrr_peer_avatar.cpp:493`), the one caller that
+  states it, keeps today's behaviour. Everyone else leaves the flags the item arrived with. About 8
+  lines.
+  - Not "avatars only": that would still clobber at the two avatar callers above.
+  - Not "never write in the reconcile": that changes the avatar path with no evidence either way.
+
+**Open defect, not fixed here:** 51 `mirror weapon arm timeout` lines in those logs, all NPCs, all
+`in_inv=1 act_slot=0`: the item is held, but the slot is not active within 6 s. Up to 10 NPCs time
+out in one frame (`2026-10-22-stage7c-A/peer.log:14015-14024`).
+- **Leading hypothesis:** that burst directly follows a 2.9 s load stall (`:14006`), and the
+  deadline is wall-clock. `Activate` only sets the next slot (`Inventory.cpp:561-620`); the switch
+  completes in `CInventory::Update`, which a mirror reaches only on its scheduled update. So the
+  timeout may simply fire before the next scheduled tick. Dropping the entry does not clear the
+  pending slot, so those NPCs probably arm a tick later.
+- A repeated `Activate` of the slot already pending returns early (`Inventory.cpp:579-591`), so the
+  per-frame retry does not restart the switch.
+- Not verified. Whether those NPCs stay empty-handed is an in-game question.
+
+##### C5: X10 is closed by the rows
+
+Investigation: `side-session-notes/…/D_x10_props.md`.
+
+**The census.** `pending item props EXPIRED` on the peer:
+
+| Sessions | EXPIRED |
+|---|---|
+| 7a-A, 7b-1 A, 7b-1 B (before 7b-2) | 55, 32, 6 |
+| 7b-2 A, 7b-3 A–C (C is 3 h), P2 A, 7c A | 0 in all six |
+
+**Why.**
+- X10 was the link arm keeping a free-standing copy whose CSE stayed offline on the peer.
+- Since 7b-2, the host sends no item fact for an item the rows carry (`xrr_rows_carry_root`,
+  `xr/sync/xrr_item_facts_host.cpp:514`).
+- Link calls fell from 181 per level to 3–8.
+
+**What the memory note proposed is mostly in place already.**
+- The queue applies on the first tick a live object exists.
+- On the peer, it drops an entry silently when its CSE is gone, that is, at release
+  (`xr/sync/xrr_container_sync.cpp:221-227`).
+- The `reconcile_set` coupling is gone.
+- The only clock left is "the CSE exists but has no client object": 2 s by default, 120 s for a
+  holder still awaiting its online and for the peer's own gear.
+- No caller is dead, and rows never call `xrr_defer_item_props`.
+
+**G1 is the same seam, one step later.**
+- X10 is a queued entry whose CSE is offline. G1 is an online CSE whose client object is still
+  being spawned, with no entry: the client spawns from the packet written at `add_online`, so a CSE
+  write after that misses it.
+- In P2's session A, both G1 hits were `mask=0x200` (`SE_DATA`), which lands on the CSE side
+  anyway. No real loss was seen.
+
+**Change now:** none to the queue. The `applied, no client object` line and its census counter
+`s_state_unloaded` (`xr/sync/xrr_item_facts_peer.cpp:800-810, 832`) count only
+`(field_mask & ~(INV_F_SE_DATA | INV_F_ATTACHED)) != 0`. `SE_DATA` lands on the CSE side and
+`ATTACHED` has its own queue, so neither is a loss. The next census then shows real exposure:
+remaining uses `0x40`, GL rounds `0x400`, and the CSE fields while the spawn is in flight. About 3
+lines.
+
+**Written down for when it fires again:**
+- **X10:** take the `s_client_flags` lifetime rules (`xr/sync/xrr_item_facts_peer.cpp:88-118`):
+  - an offline CSE keeps its entry with no clock;
+  - an online CSE with no client object counts online frames;
+  - the section is checked on the CSE;
+  - a missing CSE drops the entry on both machines.
+
+  About 15 lines.
+- **G1:** park the raw `(mask, diff)` and replay it through `xrr_apply_item_state` on the first tick
+  with a client object. It needs no field mask on `apply_to`, and never writes `attached=false` over
+  a richer snapshot. About 25 lines.
+
+**Decision D3:** keep the timer as it is (recommended, since it no longer fires), or build the X10
+lifetime now.
+
+##### Common
+
+- **No wire change** in any item, so the protocol stays 141.
+- **Commits**, each item alone, code before docs:
+  - `refactor(join)`: C1;
+  - `refactor(release)`: C3, with the prop queue's `peer &&`;
+  - `fix(mirror)`: C4;
+  - `chore(items)`: C5's diagnostic;
+  - `docs(join)`: this section, as built.
+
+**Tests.**
+
+| Run | Expect |
+|---|---|
+| A fresh join and a level transition with a peer | `Client ready:` logged once per join; the joined tip once; creatures created as before; the avatar appears; looped restrictor sounds and the radio reach the peer |
+| A peer drops and takes items, and uses an eatable to the end | Drops land on the ground for both; the eaten item leaves the host's avatar with no `DROP`; no new `InvRemove no-op` lines on the host |
+| A mod or debug `alife():release` of an item the peer holds | The item leaves the host's avatar; no `DROP` |
+| Ammo aggregation on the peer (picking up loose rounds) | No resurrected box on the host |
+| The host releases a box with items in it while a peer watches | Items leave with the box; no stray state |
+| Quit to menu and a disconnect, both mid-session, with NPCs around | No CTD, no binder Lua error |
+| The peer near stalkers with scoped or silenced weapons | The mirrors show the attachments the host's NPCs carry |
+| A host avatar throws a grenade, shoots and takes damage | As before |
+| Solo, and host with no peers | Unchanged |
+
+**As built (uncommitted, not yet tested in-game).** The user approved the plan with D1 (the move is
+its own PR later), D2 (the signal in `GameObject.cpp`) and D3 (the X10 timer stays). check-cpp is
+clean on the changed files and their callers; both changed scripts parse.
+- **C1:** `handle_client_ready` logs `Client ready:`, then calls `xrr_proxy_emit_join_sync_to` and
+  `xrr_proxy_spawn`, then Lua `OnClientReady(netid, nickname)`. The two bindings, the client stub and
+  the doc mentions are gone.
+- **C3:**
+  - `xrr_server_entity_lost(const CObject*)` and `xrr_is_remote_actor(const CActor*)` replace
+    `xrr_release_in_flight` in the bridge.
+  - `xrr_live_object`, `GameObject.cpp`, the take hook and the drop hook use the signal; both actor
+    sites use `xrr_is_remote_actor`; the teleport check is gone; the prop queue drops a missing
+    CSE on both machines.
+  - The mark keeps its two callers, `parent_dying` and `xrr_release_squatter`.
+  - **No double REMOVE.** A destroy's reject carries `just_before_destroy`
+    (`xrServer_process_event_destroy.cpp:98`), and `CActor::OnItemDrop` skips the drop hook for it
+    (`Actor.cpp:2694`). So the hook sees only a plain drop whose item a callback released, and its
+    REMOVE is the only one.
+  - **"Single player" means no session.** A host with no peers is in a session, so its binder
+    update follows the signal too.
+- **C4:** `XRR_ADDONS_UNSTATED` is the default of `ensure_weapon` and `MirrorWeapon`. The reconcile
+  and the addon-only branch write addons only when stated and different.
+- **C5:** the `applied, no client object` line and `s_state_unloaded` skip masks made only of
+  `SE_DATA` and `ATTACHED`.
+
+**Session A** (GAMMA, built with `build_gamma.ps1 -SkipFlatten`, logs
+`xrr-logs/2026-10-22-cleanups-A`; four joins: a join, two transitions, and a rejoin after a
+disconnect):
+- **The user saw no issue.** NPC mirrors show their weapon attachments; joins and transitions are
+  correct.
+- **C1:** each join logs `Client ready:`, then `EmitJoinSync:` (74–137 creatures as rows), then
+  `Spawned peer proxy`, then `JOIN_BULK_COMPLETE`, within 15 ms. The peer created 425 creatures and
+  refreshed 16.
+- **C3:** no FATAL, no `Lua error`, no `online gate escape`, no `orphan path`. 3 host
+  `InvRemove no-op` lines, against 5–40 in earlier sessions; all come from the release hook or a
+  DROP the host had already applied, not from the new drop-hook branch.
+- **C4:** 0 `mirror weapon arm timeout` (51 across the 11 sessions before).
+- **C5:** 0 `EXPIRED`. One `applied, no client object` under the narrowed mask: a condition
+  (`0x001`) on a silencer in the peer's own inventory during a load. `ItemState … refused`: 0.
+- **Unrelated, seen as before:** GAMMA's load-time script errors (same count as P2's session A),
+  1,690 lines of P3's multifetch description flood, and one caught `tasks_pump_station_defense`
+  error in a peer `task_callback`.
+
 ## 4. Still open after this investigation
 
 - **The real GNS send rate** (stage 1 logs it), and therefore join wall time.

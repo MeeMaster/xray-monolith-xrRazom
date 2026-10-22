@@ -62,7 +62,7 @@ Properties that matter:
    **CLIENT_READY** (re-sent per level).
 5. Host Phase A: `sync_join_all` bulk snapshots → **JOIN_PRE_COMPLETE**
    (peer's first-update gate opens; main-thread RPC, no MT interaction).
-6. Host Phase B stream + `EmitJoinSyncTo` mirror-spawn snapshot →
+6. Host Phase B stream + `xrr_proxy_emit_join_sync_to` mirror-spawn snapshot →
    **JOIN_BULK_COMPLETE**; peer's `world_sync_ready()` = bulk received AND
    mirror-spawn queue drained.
 7. `xrr_should_hold_load()` (GamePersistent.cpp:505) keeps the load screen /
