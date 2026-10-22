@@ -1,5 +1,8 @@
 # World by connect spawn: staged plan
 
+> **Implemented** (PR 97, protocol 141). This is the build record. For how the system works now,
+> read [world_sync_overview.md](../../guides/world_sync_overview.md) and its two companions.
+
 **Status:** in-progress · stage 1 built, tested in-game and committed on `feat/world-connect-spawn`
 (protocol 131). Stage 2 built (protocol 132), tested in-game on the join, DETACH and transition
 paths, and committed. Stage 3 built (protocol 133), reviewed and tested in-game; one accepted gap

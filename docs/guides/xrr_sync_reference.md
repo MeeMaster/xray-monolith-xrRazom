@@ -25,25 +25,6 @@ because nothing else in single-player ever corrects it.
 
 ---
 
-## Container reconcile scopes (XrrSnapKind)
-
-`xrr_reconcile_set` (`sync/xrr_container_sync.h`) is one id-keyed reconcile for
-every container-like owner. The kind fixes three things at once, so the function
-needs no boolean parameters:
-
-| kind | census | release scope | owner tail |
-| --- | --- | --- | --- |
-| `Box` | `CInventoryBox::m_items` | same as census | — |
-| `Corpse` | `CInventoryOwner::m_all` | same as census | money + `death_dropped` |
-| `Npc` | `CInventoryOwner::m_all` | `m_ruck` ONLY | money |
-
-The `Npc` release scope is what makes per-item exclusions unnecessary: a
-mirror's equipped weapon, its registry-owned `device_torch` and its
-outfit/helmet are all SLOTTED, so a ruck-only release never touches them. A host
-item that pairs OUTSIDE the release scope is kept untouched.
-
----
-
 ## Peer release-gate ownership
 
 `xrr_peer_release_blocked_se` (`core/xrr_engine_bridge.h`) decides whether a
@@ -53,7 +34,7 @@ Lua-facing release on a peer targets something the host owns:
 | --- | --- | --- |
 | `0` | no | the peer's own inventory, exactly as on create |
 | not `0xFFFF` | yes | inside something that is not the peer's actor |
-| `0xFFFF` | only if the host voiced it here | seed cargo, a mirror creature, or a peer avatar |
+| `0xFFFF` | only if the host voiced it here | a row-built non-item, seed cargo, a mirror or corpse, or a peer avatar |
 
 Parentage alone cannot decide the third row. A parentless entity is just as
 often a leftover in the peer's own save, and the one-shot scripts that clean
@@ -103,12 +84,14 @@ to EVERY peer, the originator included, so the thrower is just another receiver.
 
 ## Trade has no message slots
 
-A trader's stock rides `CONTAINER_OPEN` / `CONTAINER_SNAPSHOT` with
-kind=`Npc`; buying and selling are `ITEM_INTENT` ops (`XRR_INTENT_BUY` /
-`XRR_INTENT_SELL`); the host's resulting transfer goes out as an ordinary
-`ITEM_MOVE` from the ownership seam. A mirror NPC's inventory likewise arrives
-as `CONTAINER_SNAPSHOT` kind=`Npc`. Looking for a `TRADE_*` row in
-`xrr_msg_table.h` finds nothing because there is nothing to find.
+A trader's stock is already on the peer, as rows and item facts. Opening trade
+sends `CONTAINER_OPEN` kind=`Npc`, and the host's `CONTAINER_READY` reply carries
+the trade profile and money, never items
+([world_sync_objects.md](world_sync_objects.md#boxes-corpses-and-traders)).
+Buying and selling are `ITEM_INTENT` ops (`XRR_INTENT_BUY` / `XRR_INTENT_SELL`);
+the host's resulting transfer goes out as an ordinary `ITEM_MOVE` from the
+ownership seam. Looking for a `TRADE_*` row in `xrr_msg_table.h` finds nothing
+because there is nothing to find.
 
 ---
 

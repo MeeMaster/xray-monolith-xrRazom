@@ -1,5 +1,8 @@
 # World by connect spawn: the peer's world is the host's object registry
 
+> **Implemented** (PR 97). For how the system works now, read
+> [world_sync_overview.md](../../guides/world_sync_overview.md). This page is the design record.
+
 **Status:** proposed · 2026-10-17. This is a direction, not a plan: it records the decisions made
 so far, the measurements, and the open questions. The staged implementation plan, which resolves
 the open questions below and corrects several claims here (marked *Corrected*), is
