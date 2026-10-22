@@ -746,10 +746,6 @@ function OnJoinInteractable(obj_id, typea, state)
             if state and not cf:is_on() then cf:turn_on()
             elseif not state and cf:is_on() then cf:turn_off() end
         end
-    elseif typea == 1 then
-        if xrr_apply_logic_section then
-            xrr_apply_logic_section(obj_id, state)
-        end
     end
 end
 
@@ -938,8 +934,6 @@ _G.OnConnected              = OnConnected
 _G.OnHostAutoStarted        = OnHostAutoStarted
 _G.xrr_change_level         = xrr_change_level
 _G.xrr_release_level_shadows = xrr_release_level_shadows
--- OnClientReady is host-only; this no-op keeps the engine from erroring before the real one loads.
-_G.OnClientReady            = function() end
 _G.OnPlayerChangedLevel     = OnPlayerChangedLevel
 _G.OnPeerGiftReceived       = OnPeerGiftReceived
 _G.OnMoneyReceived          = OnMoneyReceived

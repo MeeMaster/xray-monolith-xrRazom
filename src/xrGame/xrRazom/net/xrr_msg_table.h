@@ -38,21 +38,18 @@ XRR_MSG( JOIN_TASK_BULK,          1, "JOIN_TASK_B"   )  // drains into the peer'
 XRR_MSG( JOIN_MAP_SPOTS,          0, "JOIN_MAP_SP"   )
 XRR_MSG( JOIN_STASH_SPOTS,        0, "JOIN_STASH"    )  // hints ride as parts, rebuilt in the peer's locale
 XRR_MSG( JOIN_INFO_PORTIONS,      1, "JOIN_INFOP"    )  // drains into the peer's actor-state hold
-XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire state, door/restrictor logic sections
-XRR_MSG( JOIN_WORLD_ITEMS,        0, "JOIN_W_ITM"    )  // free-standing ground items; links or spawns, never releases
+XRR_MSG( JOIN_INTERACTABLES,      0, "JOIN_INTER"    )  // campfire state
 XRR_MSG( JOIN_DESTROYED_OBJECTS,  0, "JOIN_DESTR"    )
-XRR_MSG( JOIN_PHYS_OBJECTS,       0, "JOIN_PHYS"     )  // displaced physics objects only
 XRR_MSG( JOIN_ARTIFACT_PATHS,     0, "JOIN_ART_P"    )  // path/force data for wild artifacts
 XRR_MSG( JOIN_TORRID_ZONES,       0, "JOIN_TORRD"    )  // animator time sync
-XRR_MSG( JOIN_EXPLOSIVES_AUTH,    0, "JOIN_EXPL_A"   )  // every explosive prop id the host holds; the peer releases the rest
 XRR_MSG( JOIN_ACHIEVEMENTS,       0, "JOIN_ACHV"     )  // applied silently
 XRR_MSG( JOIN_ROUTES,             0, "JOIN_ROUTE"    )  // opened_routes flag + discovered pairs
 XRR_MSG( JOIN_DIFFICULTY,         0, "JOIN_DIFF"     )
 XRR_MSG( JOIN_ENCYCLOPEDIA,       0, "JOIN_ENCY"     )  // applied silently
 XRR_MSG( JOIN_SQUAD_REGISTRY,     0, "JOIN_SQD_R"    )  // chunked; a re-join gets SQUAD_REGISTRY deltas
 
-// jf=1: must dispatch ahead of the world step, which applies whatever is stashed by then.
-XRR_MSG( JOIN_WORLD_SEED,         1, "JOIN_WSEED"    )  // every parentless runtime world fixture a fresh world build cannot make
+// jf=1: the peer's build, before the server exists, registers the host's rows.
+XRR_MSG( WORLD_ROWS,              1, "WORLD_ROWS"    )  // one world cut: BEGIN, packed row chunks, END
 XRR_MSG( JOIN_PRE_COMPLETE,       1, "JOIN_PRE_C"    )  // end of Phase A; held with the task bulk so it replays behind it
 XRR_MSG( JOIN_BULK_COMPLETE,      0, "JOIN_BULK_C"   )  // the peer's world-ready signal
 
@@ -64,7 +61,7 @@ XRR_MSG( SLEEP_BEGIN,             0, "SLEEP_BEGIN"   )  // fade-out FX only
 XRR_MSG( WEATHER_SYNC,            0, "WEATHER_SYNC"  )
 XRR_MSG( EMISSION,                0, "EMISSION"      )
 XRR_MSG( EMISSION_SYNC_WITH,      0, "EMISSION_SW"   )
-XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // zone layers; per-zone state is ZONE_STATE
+XRR_MSG( ANOMALY_ZONES_SYNC,      0, "ANOM_ZONES"    )  // host→world-subscribed peers after an emission and on each arrival: zone layers; per-zone state is ZONE_STATE
 XRR_MSG( ZONE_STATE,              0, "ZONE_STATE"    )  // the whole EZoneState per zone, via GE_ZONE_STATE_CHANGE
 XRR_MSG( PULSE_ANOMALY,           0, "PULSE_ANOM"    )  // any↔any: a Pulse strike position, replayed locally by every machine
 XRR_MSG( WORLD_EFFECTOR,          0, "W_EFFECTR"     )  // cosmetic: a scripted camera/pp/sound effector
@@ -178,8 +175,9 @@ XRR_MSG( RADIO_CHANNEL_STATE,     0, "RADIO_CH"      )  // one channel-clock tra
 XRR_MSG( INTERACT,                0, "INTERACT"      )  // door/campfire/button activate
 XRR_MSG( LOGIC_SECTION,           0, "LOGIC_SECTION" )  // an object's active xr_logic section (doors, restrictors)
 XRR_MSG( RESTRICTOR_EFFECT,       0, "RESTR_FX"      )  // host → peers: a restrictor condlist effect, run on the peer's copy; sub-action first
-XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // non-item dynamic visual (debris, lamps); a split copy names its source + split bone
+XRR_MSG( WORLD_OBJECT_SPAWN,      0, "W_OBJ_SPW"     )  // a world object the rows don't carry (debris, unsaved); a split copy names its source + split bone
 XRR_MSG( WORLD_OBJECT_REMOVE,     0, "W_OBJ_REM"     )
+XRR_MSG( WORLD_FIXTURE,           0, "W_FIXTURE"     )  // creation rows (DELTA) or a fixture's se_object mutations (SE_MUTATE), by u16 sentinel
 
 // jf=1: a transition's relocations precede LOAD_LEVEL on the wire; held behind it they
 // would be dropped with the old world.
@@ -188,18 +186,15 @@ XRR_MSG( PEER_STASH_DEPLOY,       0, "PEER_STASH"    )  // backpack/tent/sleepba
 XRR_MSG( DESPAWN_REQUEST,         0, "DESPAWN_REQ"   )
 XRR_MSG( WORLD_USE_INTENT,        0, "WORLD_USE"     )  // never relayed: the world half of a named use-verb
 XRR_MSG( MUTANT_LOOT,             0, "MUT_LOOT"      )  // REQUEST/STATE/CLOSE/LOOTED: the host rolls mutant parts exactly once
-XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // free-standing; the peer links or spawns
+XRR_MSG( ITEM_SPAWN,              0, "ITEM_SPAWN"    )  // what creation rows don't carry: player items, a drop to the ground, unsaved items
 XRR_MSG( ITEM_MOVE,               0, "ITEM_MOVE"     )  // parent change
-XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause; OFFLINE must never free the id
+XRR_MSG( ITEM_REMOVE,             0, "ITEM_REM"      )  // carries the cause
 XRR_MSG( ITEM_STATE,              0, "ITEM_STATE"    )  // field mutation on one item
-XRR_MSG( CONTAINER_SNAPSHOT,      0, "CONT_SNAP"     )  // chunked: ONE owner's full contents; FINAL reconciles
+XRR_MSG( CONTAINER_READY,         0, "CONT_READY"    )  // the answer to CONTAINER_OPEN: flags, money, trade cfg; never items
 XRR_MSG( CONTAINER_OPEN,          0, "CONT_OPEN"     )  // kind picks the host-side prep
 XRR_MSG( ID_LEASE_GRANT,          0, "ID_LEASE_G"    )  // refills only; the first lease rides WORLD_CREATE
 XRR_MSG( ID_LEASE_REFILL,         0, "ID_LEASE_R"    )  // u16 wanted
 XRR_MSG( STATIC_RELEASED,         0, "STATIC_REL"    )  // section-fingerprinted
-
-// jf=1: must run before any join sweep adopts an id still held by a ghost this frees.
-XRR_MSG( STATIC_LIVE_SET,         1, "STATIC_SET"    )  // the host's static id table; the peer frees the ghosts and verifies ids
 
 // Physics / destroyable / artifact / telekinesis
 XRR_MSG( PHYS_STATE_BULK,         0, "PHYS_BULK"     )  // unreliable, 10 Hz
@@ -214,12 +209,10 @@ XRR_MSG( DETECTOR_BEEP,           0, "DET_BEEP"      )  // unreliable
 XRR_MSG( TELE_GRAB,               0, "TELE_GRAB"     )
 XRR_MSG( TELE_RELEASE,            0, "TELE_RLSE"     )  // released or fired
 
-// AI helicopter: keyed on the shared all.spawn id; only HELI_SPAWN mints.
-XRR_MSG( HELI_STATE,              0, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat flags; the peer interpolates and fires
-XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // DEATH / EXPLODE edge; the peer replays, suppressing its own
+// AI helicopter: a row on the peer, which mirrors the host's.
+XRR_MSG( HELI_STATE,              0, "HELI_ST"       )  // unreliable ~18 Hz: pose + combat and dead flags; the peer interpolates and fires
+XRR_MSG( HELI_LIFECYCLE,          0, "HELI_LIFE"     )  // EXPLODE edge; the peer replays it, suppressing its own
 XRR_MSG( PEER_HELI_HIT,           0, "HELI_HIT"      )
-XRR_MSG( HELI_SPAWN,              0, "HELI_SPWN"     )  // a host-only heli absent from the peer's all.spawn
-XRR_MSG( HELI_REMOVE,             0, "HELI_RMV"      )
 
 // Mounted guns
 XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: active car weapons' firing flag + desired direction; host→all, or a manning peer→host→relay
@@ -227,7 +220,7 @@ XRR_MSG( MOUNTED_GUN_STATE,       0, "MGUN_ST"       )  // unreliable 10 Hz: act
 // Vehicles
 XRR_MSG( VEHICLE_SEAT,            0, "VEH_SEAT"      )  // car id + occupant netid (0 = vacant, ~0 = refused, host→claimant) + seat (0 = driver); per seat: peer→host claim/exit, host→all edges
 XRR_MSG( VEHICLE_STATE,           0, "VEH_ST"        )  // unreliable ≤30 Hz, reliable on an engine/lights edge: one car's pose + flags + rpm + gear; driver→host→relay or host→all
-XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→all on a damage level edge, host→joiner per car: car, wheel and door healths
+XRR_MSG( VEHICLE_DAMAGE,          0, "VEH_DMG"       )  // host→world-subscribed peers on a damage level edge, host→joiner per car: car, wheel and door healths
 
 // Cross-cutting deltas
 // jf=1: drains into the actor-state hold in wire order with the gives it interleaves with.

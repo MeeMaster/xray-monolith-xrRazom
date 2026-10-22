@@ -12,18 +12,9 @@ void xrr_request_trader_stock(u16 local_npc_id);
 void xrr_send_trader_buy(u32 npc_host_id, const XrrItemSnapshot& snap);
 void xrr_send_trader_sell(u32 npc_host_id, const XrrItemSnapshot& snap);
 
-// Npc-kind snapshot arrival (peer side)
-
-// stock=false (join full-list) always queues, never applies inline.
-void xrr_npc_snapshot_arrived(u32 host_id,
-                              xr_vector<XrrItemSnapshot>&& items,
-                              u32 money, const char* cfg, size_t cfg_len,
-                              bool corrective, bool stock);
-
-void xrr_apply_npc_snapshot(u16 local_id, u32 host_id,
-                            xr_vector<XrrItemSnapshot>& items,
-                            u32 money, const char* cfg, size_t cfg_len,
-                            bool stock);
+// Peer: the host's trader is ready. Applies its trade profile and money, and opens
+// the trade window this machine asked for.
+void xrr_trader_ready_arrived(u16 npc_id, u32 money, const char* cfg, size_t cfg_len);
 
 // Deferred trade UI open
 
@@ -57,7 +48,7 @@ bool xrr_trade_is_open_pending();
 bool xrr_trade_is_synced(u32 host_id);
 
 // u16(-1) = none. Keyed on the id: the lock can be re-pointed mid-request, and a
-// snapshot for NPC B must not consume the open asked for NPC A.
+// reply for NPC B must not consume the open asked for NPC A.
 u16  xrr_trade_stock_pending_npc();
 void xrr_trade_clear_stock_pending();
 

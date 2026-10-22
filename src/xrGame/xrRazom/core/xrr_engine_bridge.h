@@ -30,9 +30,15 @@ void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
 // xrr_is_mirror_or_corpse plus a rate-limited log line for the refused write.
 bool xrr_script_health_write_refused(u16 id);
 
-// True on the frame xrRazom released this id online and the next: the SE is gone
-// but the CObject is not, so id-keyed script mdata reads nil in that window.
-bool xrr_release_in_flight(u16 id);
+// In a session: o's server entity is gone, or names another section. A destroy
+// releases the server half inline and the CObject outlives it until the destroy
+// pass, so id-keyed script mdata reads nil in that window.
+class CObject;
+bool xrr_server_entity_lost(const CObject* o);
+
+// Every CActor but the local player's: avatars, live or leaving.
+class CActor;
+bool xrr_is_remote_actor(const CActor* a);
 
 // Call at the end of CLevel::remove_objects, after every CObject is destroyed:
 // the mirror predicates must keep gating UpdateCL until then.
@@ -156,6 +162,11 @@ void xrr_stat_sched_bubble_hit();
 
 extern int g_xrr_rpc_stats;
 
+// Dev-only, host: the world-row codec (XrrRowsCodec), and one chunk index the
+// next cut skips (-1 = none), for the incomplete-cut test.
+extern int g_xrr_rows_codec;
+extern int g_xrr_rows_drop_chunk;
+
 extern int g_xrr_pstor_dump_dropped;
 
 // Dev-only.
@@ -245,6 +256,10 @@ void xrr_on_remaining_uses_changed(u16 item_id, u8 new_uses);
 // discrete = a script set_condition jump; false = per-shot / per-hit wear.
 void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete);
 
+// Call from the script set_ammo_elapsed / ammo_set_count bindings only: the
+// engine's own reloads write the same field every round.
+void xrr_on_item_ammo_set(u16 item_id);
+
 // Call for every alife object about to be released: alife_release bypasses
 // CActor::OnItemDrop.
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
@@ -253,6 +268,10 @@ void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id);
 // test works while the entity is offline.
 class CSE_Abstract;
 void xrr_on_alife_entity_release(CSE_Abstract* se);
+
+// A new entity entered the registry (not a load). Host: queued for its creation row,
+// which is written once the minting code has finished the entity.
+void xrr_on_alife_object_added(u16 id);
 
 // box_id == 0: no ammo box was consumed.
 void xrr_on_weapon_reload(u16 weapon_id, u16 new_ammo_elapsed, u8 ammo_type,
@@ -327,6 +346,8 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 
 // The a-life offline switch for creatures; items use xrr_on_world_item_offline.
 void xrr_on_alife_npc_offline(u16 id);
+// The a-life online switch, after the creature's children came online with it.
+void xrr_on_alife_npc_online(u16 id);
 
 // AI helicopter sync
 class CHelicopter;
@@ -349,7 +370,6 @@ u8 xrr_heli_consume_lifecycle(u16 id);
 // Only the local actor's hits are forwarded; the caller drops the rest.
 void xrr_send_peer_heli_hit(u16 id, const SHit& hit);
 
-void xrr_on_heli_death(CHelicopter* heli, const Fvector& lin_vel, const Fvector& ang_vel);
 void xrr_on_heli_explode(CHelicopter* heli);
 
 // Mounted gun sync: every online car that has a weapon, in every role.
@@ -611,9 +631,6 @@ struct SMapMark;
 bool xrr_map_mark_forward(const SMapMark& m, bool remove);
 void xrr_on_map_mark_applied(const SMapMark& m, bool removed);
 
-// Call right after PerformIDgen(0xffff) mints a fresh id.
-void xrr_note_fresh_id_mint(u16 id, const char* section);
-
 // 0xffff = none leased; fall through to the vanilla mint.
 u16 xrr_lease_draw();
 
@@ -644,6 +661,10 @@ bool xrr_session_active();
 // local actor.
 bool xrr_peer_blocks_online(u16 id);
 
+// Peer: true while a destroyed copy of `id` (or a child) still holds a client slot,
+// for up to 5 s. An online then would land on a duplicate id.
+bool xrr_peer_online_waits(u16 id);
+
 // Poll every frame from game_loaded; while true, do not show the "Press Any Key"
 // prompt and keep the world simulating behind the load screen.
 bool xrr_should_hold_load();
@@ -653,19 +674,19 @@ bool xrr_should_hold_load();
 enum XrrBootHold : u8 { XRR_BOOT_PROCEED, XRR_BOOT_WAIT, XRR_BOOT_ABORT };
 XrrBootHold xrr_boot_hold();
 
-// Before net_start1: a peer booting for a host world waits here until the queued
-// WORLD_CREATE's static id table is stashed for the build. Reads the queue, never
-// dispatches. PROCEED at once on the host, solo, and with no bundle expected.
-XrrBootHold xrr_await_static_table();
+// Before net_start1: a peer booting for a host world waits here for WORLD_CREATE's
+// head and the world cut the build needs. Dispatches only the cut, into pure C++.
+// PROCEED at once on the host, solo, and with no bundle expected.
+XrrBootHold xrr_await_world_cut();
 
-// spawn_new_objects(), between fill_new_spawns and spawn_new_spawns: rewrite the
-// spawn list to the host's static set, reserve its ids, prepare the id space, arm
-// the build flag. No-op unless a peer build holds a table.
+// spawn_new_objects(), between fill_new_spawns and spawn_new_spawns: keep only the
+// actor's spawn, prepare the id space, move the clock, arm the build flag. No-op
+// unless a peer build holds a complete cut.
 void xrr_peer_build_begin(xr_vector<u16>& spawns);   // ALife::_SPAWN_ID
-// spawn_new_objects(), after spawn_new_spawns.
+// spawn_new_objects(), after spawn_new_spawns: register the host's rows.
+void xrr_peer_build_rows();
+// spawn_new_objects(), after xrr_peer_build_rows.
 void xrr_peer_build_end();
-// spawn_new_spawns only: sid's reserved id, handed out once; 0xffff otherwise.
-u16 xrr_static_build_id(u16 sid);
 // True between begin and end: the [spawn] and trader supply paths create nothing.
 bool xrr_peer_world_build_active();
 
@@ -795,6 +816,13 @@ bool xrr_wounded_rescue_locks_move(CActor* actor);
 
 // "xrr_wounded_debug <on|off|enter|exit>"
 void xrr_wounded_debug_cmd(const char* args);
+
+// "xrr_goto <object id>": stands the local actor at an object, to compare it by eye.
+void xrr_goto_cmd(const char* args);
+
+// Peer: a ground item the last cut built on this level, never online since, whose
+// client_data a failed switch-online must not clear. False on the host.
+bool xrr_peer_keeps_row_client_data(u16 id);
 
 void xrr_render_wounded();
 

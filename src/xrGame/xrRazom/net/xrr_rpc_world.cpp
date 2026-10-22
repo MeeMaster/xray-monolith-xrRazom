@@ -305,7 +305,10 @@ void xrr_world_send_logic_section(XrrNetManager* mgr, u16 obj_id, pcstr section)
     XrrWriter w;
     w.w_u32(obj_id);
     w.w_str(section ? section : "");
-    mgr->send_up_or_fanout(XrrMsgType::LOGIC_SECTION, w.buf);
+    if (mgr->is_host())
+        mgr->send_rpc_world(XrrMsgType::LOGIC_SECTION, w.buf);
+    else
+        mgr->send_to_host_reliable(XrrMsgType::LOGIC_SECTION, w.buf);
 }
 
 // false = refused: a restrictor's section is the host's alone to write, so one
@@ -908,7 +911,7 @@ void xrr_world_send_anomaly_zones_sync(XrrNetManager* mgr)
 
     lua_pop(L, 1);  // result table
 
-    mgr->send_rpc_all(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
+    mgr->send_rpc_world(XrrMsgType::ANOMALY_ZONES_SYNC, w.buf);
     Msg("[xrRazom] AnomalyZonesSync broadcast: %d zones", zone_count);
 }
 
@@ -1042,7 +1045,7 @@ bool xrr_dispatch_world_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
         {
             auto* mgr = XrrNetManager::get();
             if (mgr && mgr->is_host())
-                mgr->relay_raw_reliable_except(sender, raw);
+                mgr->relay_raw_reliable_except(sender, raw, XrrReach::World);
         }
         return true;
     case XrrMsgType::RESTRICTOR_EFFECT: handle_restrictor_effect(L, rd); return true;

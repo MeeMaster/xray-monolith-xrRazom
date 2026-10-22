@@ -20,6 +20,7 @@
 #include "../sync/xrr_item_facts.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_heli_sync.h"
 #include "../sync/xrr_mounted_gun_sync.h"
@@ -143,7 +144,6 @@ void XrrHostTransition::reset()
 void XrrNetManager::clear_level_sync_state()
 {
     xrr_clear_synced_containers();
-    m_npc_inv_queue.clear();
     xrr_clear_pending_npc_lock();
     m_online_bulk.reset();
     xrr_trade_sync_clear();
@@ -300,50 +300,89 @@ static XrrBootHold boot_abort(pcstr step, pcstr reason)
     return XRR_BOOT_ABORT;
 }
 
-// Before the server exists, so the build can execute the host's table. Pure C++
-// on a peer: the pull dispatches nothing, and the game VM is not up yet.
-XrrBootHold xrr_await_static_table()
+// A building boot overtaken by a newer LOAD_LEVEL holds the wrong cut: it aborts,
+// and the menu's join pump starts the newer one.
+static XrrBootHold boot_abort_superseded(XrrNetManager* mgr, pcstr reason)
+{
+    // Only the newest held LOAD_LEVEL and what followed it, as replay_deferred_load_level picks.
+    xr_vector<XrrRawMessage> held;
+    xrr_world_entry().take_deferred_load_level(held);
+    xr_vector<XrrRawMessage> front;
+    for (size_t i = held.size(); i-- > 0; )
+    {
+        if (held[i].data.empty() || static_cast<XrrMsgType>(held[i].data[0]) != XrrMsgType::LOAD_LEVEL)
+            continue;
+        front.assign(std::make_move_iterator(held.begin() + i), std::make_move_iterator(held.end()));
+        break;
+    }
+    mgr->requeue_superseded_boot(front);
+
+    xrr_world_entry().clear_boot_latches();
+    xrr_world_entry().drop_held_actor_state("boot superseded");
+    xrr::worldrows::peer_reset("boot superseded");
+    xrr::worldseed::peer_drop_pending();
+    return boot_abort("await cut", reason);
+}
+
+// A building boot cannot proceed without the host's world. Ends the session with
+// a reason, as the bundle timeout does.
+static XrrBootHold boot_abort_no_cut(XrrNetManager* mgr)
+{
+    mgr->set_pending_error("ui_xrr_session_lost_during_load");
+    mgr->request_session_reset();
+    return boot_abort("await cut", "the host's world cut is incomplete");
+}
+
+// Before the server exists, so the build can register the host's rows. Pure C++
+// on a peer: the pull dispatches only the world cut, and the game VM is not up yet.
+XrrBootHold xrr_await_world_cut()
 {
     XrrNetManager* mgr = XrrNetManager::get();
     // Tested before the pull: on the host a pull handles HELLO inline, into Lua.
-    if (!mgr || mgr->is_host() || !xrr_world_entry().awaiting_world_create()) return XRR_BOOT_PROCEED;
+    if (!mgr || mgr->is_host()) return XRR_BOOT_PROCEED;
+
+    // WORLD_CREATE dispatched at the menu: its cut came ahead of it on the same stream.
+    if (!xrr_world_entry().awaiting_world_create())
+        return xrr::worldrows::peer_rows_missing() ? boot_abort_no_cut(mgr) : XRR_BOOT_PROCEED;
+
+    // A ChangeLevel reload builds nothing: the newer LOAD_LEVEL replays from its world.
+    const bool builds = xrr::worldrows::peer_rows_expected();
 
     // A WORLD_CREATE behind a deferred LOAD_LEVEL is parked there, out of the scan's reach.
     if (xrr_world_entry().has_deferred_load_level())
-    {
-        Msg("![xrRazom] await table: a newer LOAD_LEVEL is deferred — vanilla build");
-        return XRR_BOOT_PROCEED;
-    }
+        return builds ? boot_abort_superseded(mgr, "a newer LOAD_LEVEL is deferred") : XRR_BOOT_PROCEED;
 
     XrrMsgType type = XrrMsgType::HELLO;
     xr_vector<u8> payload;
-    if (mgr->peek_boot_message(type, payload))
+    if (mgr->poll_boot_message(type, payload))
     {
         if (type == XrrMsgType::WORLD_CREATE)
         {
-            // Left queued: the hold dispatches it in order, behind the world seed.
+            // Left queued: the hold dispatches it in order. The build needs the
+            // lease and the clock before then; the handler re-stamps the clock.
             XrrReader rd(payload.data(), payload.size());
-            xr_vector<u16> table, lease;
-            if (xrr_read_world_create_head(rd, table, lease))
+            xr_vector<u16> lease;
+            u64   host_ms = 0;
+            float tf      = 1.f;
+            if (!xrr_read_world_create_head(rd, lease, host_ms, tf))
             {
-                xrr_peer_stash_static_table(std::move(table), "the queued WORLD_CREATE");
-                xrr::idspace::peer_stash_queued_lease(lease.data(), (u32)lease.size());
+                Msg("![xrRazom] await cut: queued WORLD_CREATE head malformed");
+                return boot_abort_no_cut(mgr);
             }
-            else
-                Msg("![xrRazom] await table: queued WORLD_CREATE head malformed — vanilla build");
-            return XRR_BOOT_PROCEED;
+            xrr::idspace::peer_stash_queued_lease(lease.data(), (u32)lease.size());
+            if (host_ms)
+                xrr_world_entry().set_pending_clock(host_ms, tf, Device.TimerAsync());
+            return xrr::worldrows::peer_rows_missing() ? boot_abort_no_cut(mgr) : XRR_BOOT_PROCEED;
         }
         if (type == XrrMsgType::LOAD_LEVEL)
-        {
-            Msg("![xrRazom] await table: a newer LOAD_LEVEL is queued ahead of WORLD_CREATE — vanilla build");
-            return XRR_BOOT_PROCEED;
-        }
+            return builds ? boot_abort_superseded(mgr, "a newer LOAD_LEVEL is queued ahead of WORLD_CREATE")
+                          : XRR_BOOT_PROCEED;
         // Left queued for the menu's join-flow dispatch, which reports its reason.
-        return boot_abort("await table", "SESSION_RESET queued");
+        return boot_abort("await cut", "SESSION_RESET queued");
     }
 
     if (pcstr reason = boot_abort_reason(mgr))
-        return boot_abort("await table", reason);
+        return boot_abort("await cut", reason);
     Sleep(10);
     return XRR_BOOT_WAIT;
 }
@@ -394,21 +433,10 @@ void xrr_inject_peer_gear()
         }
     }
 
-    // Before lease/seed/gear adopt into the freed ids, and before SLS_Default's
-    // first online switch, after which the ghosts are online.
-    if (xrr_is_peer_session())
-    {
-        xrr_adopt_fallback_new_entry();
-        xrr_peer_apply_static_live_set();
-    }
-
     // A no-op after a peer build, which prepared before its first mint; a
     // ChangeLevel reload builds nothing, so it prepares here.
-    xrr::idspace::peer_prepare_world_ids(false, "peer bootstrap (pre-gear)");
+    xrr::idspace::peer_prepare_world_ids("peer bootstrap (pre-gear)");
     xrr::idspace::peer_reset_world_ids_latch();
-
-    // After the lease apply. Idempotent with its twin in set_game_loaded.
-    xrr::worldseed::peer_apply_stashed_seed();
 
     if (!mgr->pending_restore().has_pending()) return;
     mgr->pending_restore().inject_at_world_create();
@@ -536,29 +564,35 @@ void XrrNetManager::on_host_level_change(u16 target_gvid, u32 target_lvid,
     }
 
     int peer_idx = 0;
+    const XrrWorldRowsBatch rows_batch;
     for (const auto& peer : m_players.peers())
     {
         xr_string nick = m_players.peer_nickname(peer.netid);
         PeerPlayerData* pd = m_peer_db.find(nick.c_str());
-        pcstr faction = (pd && !pd->faction.empty()) ? pd->faction.c_str() : "";
+        // Still at faction select, it has no world to move: a LOAD_LEVEL would boot it
+        // without a cut. Character select sends it the full join.
+        if (!pd || !pd->has_character)
+        {
+            Msg("[xrRazom] host transition: '%s' has no character yet — no LOAD_LEVEL", nick.c_str());
+            ++peer_idx;
+            continue;
+        }
+        pcstr faction = !pd->faction.empty() ? pd->faction.c_str() : "";
 
         const Fvector& peer_pos = landings[peer_idx];
 
-        if (pd)
-        {
-            pd->last_level = level_name;
-            // change_level()'s autosave runs before the peer reports from the new
-            // level; a stale last_pos there reloads the peer under the map.
-            pd->last_pos   = peer_pos;
-            pd->bolts_await_report = !same_level;
-        }
+        pd->last_level = level_name;
+        // change_level()'s autosave runs before the peer reports from the new
+        // level; a stale last_pos there reloads the peer under the map.
+        pd->last_pos   = peer_pos;
+        pd->bolts_await_report = !same_level;
 
         // Health rides even without a bundle, or the peer heals to full.
         xrr_level_send_load_level(this, peer.netid, level_name, target_lvid, target_gvid,
                                   peer_pos.x, peer_pos.y, peer_pos.z, target_angles.y,
                                   faction, /*with_seed=*/same_level,
                                   same_level ? pd : nullptr, XRR_LOAD_TRANSITION,
-                                  pd ? pd->health : 1.f);
+                                  pd->health);
         ++peer_idx;
     }
 
@@ -620,7 +654,6 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
         // is mis-routed to the faction screen.
         mgr->reset_level_state();
         XrrPdaSync::on_world_reload();
-        xrr_released_statics_clear();
         xrr_world_seed_clear();
         xrr_level_on_alife_load(mgr, save_name, /*loaded_from_save=*/true);
         Msg("[xrRazom] on_host_save_load: no peers — PeerDb refreshed from '%s' (%s)",
@@ -743,14 +776,17 @@ void xrr_level_on_host_save_load(XrrNetManager* mgr, pcstr save_name)
 
     mgr->reset_level_state();
 
-    // Spots, released-statics tombstones and the seeded-id set outlive a transition
-    // but not a save load: they are keyed on the discarded world's ids and timeline.
+    // Spots and the seeded-id set outlive a transition but not a save load: they
+    // are keyed on the discarded world's ids and timeline.
     XrrPdaSync::on_world_reload();
-    xrr_released_statics_clear();
     xrr_world_seed_clear();
 
+    // Each peer gets a fresh cut once the save is loaded; nothing until then.
     for (const auto& peer : mgr->get_player_manager()->peers())
+    {
         mgr->get_player_manager()->clear_ready(peer.netid);
+        mgr->get_player_manager()->clear_world(peer.netid);
+    }
 
     // Never set game_loaded false here: a same-level QuickLoad never fires
     // actor_on_first_update, so dispatch would stay gated forever.
@@ -806,6 +842,7 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
     xr_vector<XrrPendingSaveLoadNotify> pending;
     if (!xrr_host_transition().take_save_load_notify(pending)) return;
 
+    const XrrWorldRowsBatch rows_batch;
     for (const XrrPendingSaveLoadNotify& n : pending)
     {
         PeerPlayerData* pd = mgr->peer_db().find(n.nick.c_str());
@@ -823,8 +860,9 @@ void xrr_level_flush_save_load_notify(XrrNetManager* mgr)
 
         // No LOAD_LEVEL: one landing mid-boot is deferred, and would take this
         // WORLD_CREATE, the message the boot hold waits for, down with it.
-        xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
-                                    n.faction.c_str(), /*with_seed=*/true, pd, pd->health);
+        if (!xrr_level_send_world_create(mgr, n.netid, n.level_name.c_str(),
+                                         n.faction.c_str(), /*with_seed=*/true, pd, pd->health))
+            continue;
 
         Msg("[xrRazom] save-load notify: WORLD_CREATE sent to '%s' (netid=%llu) with %u inv items "
             "— minted against the LOADED world", n.nick.c_str(), n.netid,

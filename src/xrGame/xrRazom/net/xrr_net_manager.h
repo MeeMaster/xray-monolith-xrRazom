@@ -8,7 +8,6 @@
 #include "xrr_pending_join.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "../mirror/xrr_mirror_registry.h"
-#include "../mirror/xrr_npc_inventory_queue.h"
 #include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_corpse_sync.h"
@@ -18,6 +17,10 @@
 struct lua_State;
 struct XrrItemSnapshot;
 struct XrrNewsPart;
+
+// Which peers a fan-out reaches. World adds peers holding a row-built world that
+// are not ready yet; Connected adds every peer still joining.
+enum class XrrReach : u8 { Ready, World, Connected };
 
 // Facade exposed to Lua as XrrNet(). Lives for the whole process, so pointers
 // into it stay valid; end_session clears what they point at.
@@ -114,9 +117,16 @@ public:
     lua_State* lua_state() const;
     // update()'s join-flow half, for the loading pump where update() never runs.
     void pump_join_flow(lua_State* L);
-    // The peer await step's pull: reads the wire and the queue, dispatches nothing
-    // (pull_inbound_messages and m_rpc are private). See XrrRpcDispatcher::peek_boot_message.
-    bool peek_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
+    // The peer await step's pull (pull_inbound_messages and m_rpc are private):
+    // hands the queued WORLD_ROWS to their pure-C++ handler, then peeks the boot
+    // message without consuming it. See XrrRpcDispatcher::take_boot_cut.
+    bool poll_boot_message(XrrMsgType& type, xr_vector<u8>& payload);
+    // Peer: a boot aborted for a newer LOAD_LEVEL hands that LOAD_LEVEL back to the
+    // menu's join pump (m_rpc is private). See XrrRpcDispatcher::requeue_superseded_boot.
+    void requeue_superseded_boot(xr_vector<XrrRawMessage>& front) { m_rpc.requeue_superseded_boot(front); }
+
+    // Host: drops a peer through the ordinary disconnect path (m_link is private).
+    void close_peer_conn(HSteamNetConnection conn, pcstr reason) { m_link.close_peer(conn, reason); }
 
     void send_rpc_all_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
 
@@ -180,6 +190,13 @@ public:
     // Also reaches peers still joining, which send_rpc_all skips; only for handlers
     // that tolerate arriving mid-join. False if any send failed.
     bool    send_rpc_all_incl_joining(XrrMsgType type, const xr_vector<u8>& payload);
+    // World deltas: also reach world-subscribed peers. False if any send failed; a
+    // failure to a subscribed, not-ready peer closes it, since its row-built world
+    // has nothing that would repair the lost delta.
+    bool    send_rpc_world(XrrMsgType type, const xr_vector<u8>& payload,
+                           HSteamNetConnection exclude = k_HSteamNetConnection_Invalid);
+    // One conn of a World fan-out, for callers that vary the payload per peer.
+    bool    send_rpc_world_to_conn(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_rpc_to_conn_unreliable(HSteamNetConnection conn, XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_unreliable(XrrMsgType type, const xr_vector<u8>& payload);
     void    send_to_host_reliable(XrrMsgType type, const xr_vector<u8>& payload);
@@ -189,8 +206,9 @@ public:
     // it across a nested send.
     const xr_vector<HSteamNetConnection>& ready_conns(
         HSteamNetConnection exclude = k_HSteamNetConnection_Invalid,
-        bool include_joining = false);
-    void    relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet);
+        XrrReach reach = XrrReach::Ready);
+    void    relay_raw_reliable_except(HSteamNetConnection exclude, const xr_vector<u8>& full_raw_packet,
+                                      XrrReach reach = XrrReach::Connected);
     void    send_up_or_fanout(XrrMsgType type, const xr_vector<u8>& payload);
     // originator Invalid = locally originated, fans out to all. include_joining is
     // safe only where the joining peer holds the group in arrival order until its
@@ -284,17 +302,6 @@ private:
 
     xr_vector<PeerView>      m_sched_peer_views;
     XrrPlayerDummyRegistry   m_dummies;
-    XrrNpcInventoryQueue     m_npc_inv_queue;
-public:
-    void queue_npc_inventory(u32 host_id, xr_vector<XrrItemSnapshot> items,
-                             u32 money, xr_string cfg, bool stock)
-    {
-        m_npc_inv_queue.queue(host_id, std::move(items), money, std::move(cfg), stock);
-    }
-    bool npc_inventory_pending(u16 id) const { return m_npc_inv_queue.has_pending(id); }
-    // Call on the despawn edge: that ordering is what lets the queue key on id alone.
-    void drop_npc_inventory(u16 id) { m_npc_inv_queue.drop(id); }
-private:
     bool               m_pending_session_reset{ false };
     bool               m_had_peers{ false };
     xr_string          m_pending_error;

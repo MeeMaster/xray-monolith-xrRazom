@@ -11,10 +11,13 @@
 #include "Hit.h"
 #include "GameObject.h"
 #include "Car.h"
+#include "BreakableObject.h"
+#include "HangingLamp.h"
 #include "xrr_physics_sync.h"
 #include "xrr_mirror_map.h"
 #include "xrr_item_facts.h"
 #include "xrr_entity_release.h"
+#include "xrr_world_rows.h"
 #include "xrServer_Objects_ALife.h"
 
 static xr_set<u16> s_destroyed_ids;
@@ -95,7 +98,7 @@ void xrr_on_destroyable_destroyed(u16 object_id, const Fvector& hit_dir)
     XrrWriter w;
     w.w_u16(object_id);
     w.w_vec3(hit_dir);
-    mgr->send_rpc_all(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
+    mgr->send_rpc_world(XrrMsgType::DESTROYABLE_DESTROY, w.buf);
 }
 
 void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
@@ -119,7 +122,7 @@ void xrr_on_explosive_exploded(u16 object_id, u16 initiator_id,
     w.w_u16(initiator_id);
     w.w_vec3(pos);
     w.w_vec3(normal);
-    mgr->send_rpc_all(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
+    mgr->send_rpc_world(XrrMsgType::EXPLOSIVE_EXPLODE, w.buf);
 }
 
 void xrr_handle_peer_destroyable_hit(XrrReader& rd)
@@ -236,37 +239,58 @@ void xrr_send_join_destroyed_objects(HSteamNetConnection conn, u64 netid)
         static_cast<u32>(s_destroyed_ids.size()), netid);
 }
 
+// The xrr_force_* calls report a type match, not a change, so the state they would
+// change is read first. A destroyed destroyable and a hidden explosive stop rendering.
+static bool join_destroy_target_intact(CObject* obj)
+{
+    if (CCar* car = smart_cast<CCar*>(obj))                       return !car->b_exploded;
+    if (CBreakableObject* bo = smart_cast<CBreakableObject*>(obj)) return !bo->PPhysicsShell();
+    if (CHangingLamp* lamp = smart_cast<CHangingLamp*>(obj))       return lamp->IsAlive();
+    return !!obj->getVisible();
+}
+
 void xrr_handle_join_destroyed_objects(XrrReader& rd)
 {
     const u16 count = rd.r_u16();
     if (!g_pGameLevel) return;
 
-    u16 applied = 0;
+    static constexpr u32 LINE_CAP = 32;
+    u32 matched = 0, corrected = 0, unhandled = 0;
     for (u16 i = 0; i < count; ++i)
     {
         const u16 object_id = rd.r_u16();
         xrr_destroyed_add(object_id);
 
         CObject* obj = xrr_resolve_host_id(object_id);
-        if (!obj) continue;
+        if (!obj) { ++matched; continue; }
 
+        const bool intact = join_destroy_target_intact(obj);
+        bool applied = true;
         Fvector up; up.set(0.f, 1.f, 0.f);
         // The host keeps a car until its explosion ends; replaying it hides and later
         // removes the joiner's hull the same way.
         if (smart_cast<CCar*>(obj))
-        {
             replay_explosion(obj, obj->ID(), obj->Position(), up);
-            ++applied;
+        else
+            applied = xrr_force_destroy_object(obj, up) ||
+                      xrr_force_break_object(obj) ||
+                      xrr_hide_explosive_object(obj) ||
+                      xrr_force_kill_lamp(obj);
+
+        // A class no handler takes: a recycled id now holds something else.
+        if (!applied)
+        {
+            if (++unhandled <= LINE_CAP)
+                Msg("![xrRazom][join-check] JOIN_DESTROYED_OBJECTS: id=%u [%s] no handler",
+                    u32(object_id), obj->cNameSect().c_str());
             continue;
         }
-        if (xrr_force_destroy_object(obj, up) ||
-            xrr_force_break_object(obj) ||
-            xrr_hide_explosive_object(obj) ||
-            xrr_force_kill_lamp(obj))
-        {
-            ++applied;
-        }
+        if (!intact) { ++matched; continue; }
+        if (++corrected <= LINE_CAP)
+            Msg("[xrRazom][join-check] JOIN_DESTROYED_OBJECTS: id=%u [%s] was intact",
+                u32(object_id), obj->cNameSect().c_str());
     }
 
-    Msg("[xrRazom] JOIN_DESTROYED_OBJECTS: %u/%u applied", applied, count);
+    Msg("[xrRazom][join-check] JOIN_DESTROYED_OBJECTS: matched=%u corrected=%u unhandled=%u cut=%d",
+        matched, corrected, unhandled, xrr::worldrows::peer_built_from_rows() ? 1 : 0);
 }

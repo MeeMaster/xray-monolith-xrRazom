@@ -109,8 +109,6 @@ CSE_Abstract* CALifeSimulatorBase::spawn_item(LPCSTR section, const Fvector& pos
 	//.	abstract->s_gameid			= u8(GAME_SINGLE);
 	abstract->s_RP = 0xff;
 	abstract->ID = server().PerformIDgen(xrr_requested_id);   // xrRazom: 0xffff default = vanilla fresh
-	if (0xffff == xrr_requested_id)
-		xrr_note_fresh_id_mint(abstract->ID, section);  // xrRazom: peer mint census (no-op solo/host)
 	abstract->ID_Parent = parent_id;
 	abstract->ID_Phantom = 0xffff;
 	abstract->o_Position = position;
@@ -173,7 +171,6 @@ CSE_Abstract* CALifeSimulatorBase::create(CSE_ALifeGroupAbstract* tpALifeGroupAb
 	k->s_name = S;
 	k->m_tSpawnID = j->m_tSpawnID;
 	k->ID = server().PerformIDgen(0xffff);
-	xrr_note_fresh_id_mint(k->ID, S);  // xrRazom: peer mint census (no-op solo/host)
 	k->m_bDirectControl = false;
 	k->m_bALifeControl = true;
 
@@ -195,8 +192,7 @@ CSE_Abstract* CALifeSimulatorBase::create(CSE_ALifeGroupAbstract* tpALifeGroupAb
 	return (k);
 }
 
-void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObject* j, const _SPAWN_ID& tSpawnID,
-                                 u16 xrr_requested_id)
+void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObject* j, const _SPAWN_ID& tSpawnID)
 {
 	CSE_Abstract* tpSE_Abstract = F_entity_Create(*j->s_name);
 	R_ASSERT3(tpSE_Abstract, "Cannot find item with section", *j->s_name);
@@ -217,13 +213,8 @@ void CALifeSimulatorBase::create(CSE_ALifeDynamicObject*& i, CSE_ALifeDynamicObj
 	i->m_tSpawnID = tSpawnID;
 	if (!graph().actor() && smart_cast<CSE_ALifeCreatureActor*>(i))
 		i->ID = 0;
-	else if (0xffff != xrr_requested_id)
-		i->ID = xrr_requested_id;   // xrRazom: reserved by xrr_peer_build_begin, not a fresh mint
 	else
-	{
 		i->ID = server().PerformIDgen(0xffff);
-		xrr_note_fresh_id_mint(i->ID, i->s_name.c_str());  // xrRazom: peer mint census (no-op solo/host)
-	}
 
 	register_object(i, true);
 	i->m_bALifeControl = true;

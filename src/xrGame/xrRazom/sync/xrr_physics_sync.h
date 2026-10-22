@@ -69,7 +69,7 @@ public:
     XrrPhysBroadcast() = default;
 
     void on_host_tick(u32 dt_ms, XrrNetManager* mgr);
-    void on_peer_tick(u32 dt_ms, XrrNetManager* mgr);
+    void on_peer_tick(u32 dt_ms);
     void mark_interesting(u16 object_id);
     void mark_explosion_area(const Fvector& center, float radius);
     void on_object_destroyed(u16 id);
@@ -117,10 +117,7 @@ void xrr_install_proxy_contact_logger(CPHMovementControl* mc);
 // drives): its contacts are not a crash, and its damage is the authority's to deal.
 bool xrr_is_peer_kinematic_prop(u16 id);
 
-void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid);
-
 // Runtime handlers (called from dispatch)
 
 void xrr_handle_phys_state_bulk(XrrReader& rd);
 void xrr_handle_phys_impulse(XrrReader& rd, HSteamNetConnection sender);
-void xrr_handle_join_phys_objects(XrrReader& rd);

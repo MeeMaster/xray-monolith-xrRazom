@@ -1306,13 +1306,10 @@ void CActor::UpdateCL()
 	if (psActorFlags.test(AF_MULTI_ITEM_PICKUP))
 		m_bPickupMode = false;
 
-	// xrRazom: everything below writes PLAYER-GLOBAL presentation state — Discord
-	// Rich Presence, the LV shader actor_data block, the HUD zone readout. Peer
-	// avatars are CActor-derived and run UpdateCL too; without this they overwrite
-	// the local player's values every frame with a remote player's condition.
-	// release_in_flight: a departing avatar still ticks between deregistration and
-	// its async GE_DESTROY — same pairing as CGameObject::shedule_Update.
-	if (xrr_is_player_dummy(ID()) || xrr_release_in_flight(ID()))
+	// xrRazom: everything below writes player-global presentation state (Discord,
+	// the shader actor_data block, the HUD zone readout) that a peer avatar's
+	// UpdateCL would overwrite.
+	if (xrr_is_remote_actor(this))
 		return;
 
 	//Discord

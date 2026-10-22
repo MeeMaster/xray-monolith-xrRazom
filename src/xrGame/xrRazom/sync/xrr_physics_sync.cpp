@@ -873,7 +873,7 @@ void XrrPhysBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
     xrr_tele_host_tick(mgr);
 }
 
-void XrrPhysBroadcast::on_peer_tick(u32 dt_ms, XrrNetManager* mgr)
+void XrrPhysBroadcast::on_peer_tick(u32 dt_ms)
 {
     apply_kinematic_interp(dt_ms);
 }
@@ -1011,96 +1011,4 @@ void xrr_physics_sync_reset()
     if (mgr)
         mgr->phys_broadcast().reset();
     xrr_tele_reset();
-}
-
-void xrr_send_join_physics_objects(HSteamNetConnection conn, u64 netid)
-{
-    if (!g_pGameLevel) return;
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-
-    CObjectList& list = Level().Objects;
-    const u32 n = list.o_count();
-
-    XrrWriter w;
-    u16 count = 0;
-    size_t count_offset = w.buf.size();
-    w.w_u16(0);  // placeholder
-
-    for (u32 i = 0; i < n; ++i)
-    {
-        CObject* obj = list.o_get_by_iterator(i);
-        if (!obj) continue;
-        if (!is_physics_prop(obj)) continue;
-
-        CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
-        CPHSynchronize* sync = psh->PHGetSyncItem(0);
-        if (!sync) continue;
-
-        SPHNetState st;
-        sync->get_State(st);
-
-        CSE_Abstract* se = alife->objects().object(obj->ID(), true);
-        if (se && st.position.distance_to_sqr(se->o_Position) < DISPLACED_SQ)
-            continue;
-
-        if (w.buf.size() > XRR_BULK_CHUNK_BYTES - 40)
-        {
-            memcpy(w.buf.data() + count_offset, &count, 2);
-            XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PHYS_OBJECTS, w.buf);
-
-            w.buf.clear();
-            count = 0;
-            count_offset = w.buf.size();
-            w.w_u16(0);
-        }
-
-        write_phys_entry(w, obj->ID(), st, /*is_settled=*/false);
-        ++count;
-    }
-
-    if (count > 0)
-    {
-        memcpy(w.buf.data() + count_offset, &count, 2);
-        XrrRpcDispatcher::send_reliable(conn, XrrMsgType::JOIN_PHYS_OBJECTS, w.buf);
-    }
-
-    Msg("[xrRazom] JOIN_PHYS_OBJECTS: %u entries -> peer %llu", count, netid);
-}
-
-void xrr_handle_join_phys_objects(XrrReader& rd)
-{
-    if (!g_pGameLevel) return;
-
-    const u16 count = rd.r_u16();
-    u16 applied = 0;
-
-    for (u16 i = 0; i < count; ++i)
-    {
-        u16 object_id;
-        SPHNetState st;
-        if (!read_phys_entry(rd, object_id, st)) break;
-
-        CObject* obj = resolve_object(object_id);
-        if (!obj || !is_physics_prop(obj)) continue;
-
-        CPhysicsShellHolder* psh = smart_cast<CGameObject*>(obj)->cast_physics_shell_holder();
-        CPHSynchronize* sync = psh->PHGetSyncItem(0);
-        if (!sync) continue;
-
-        st.enabled = true;
-        sync->set_State(st);
-
-        Fmatrix m;
-        m.mk_xform(st.quaternion, st.position);
-        psh->XFORM().set(m);
-
-        // Keyed by peer-local id, as in the bulk handler.
-        if (XrrNetManager* mgr = XrrNetManager::get())
-            mgr->phys_broadcast().seed_kinematic(static_cast<u16>(obj->ID()), psh->PPhysicsShell());
-
-        ++applied;
-    }
-
-    Msg("[xrRazom] JOIN_PHYS_OBJECTS: %u/%u applied", applied, count);
 }

@@ -2706,6 +2706,15 @@ public:
 	virtual void Execute(LPCSTR args) { xrr_wounded_debug_cmd(args); }
 };
 
+// xrRazom: debug teleport to an object, by id.
+class CCC_XrrGoto : public IConsole_Command
+{
+public:
+	CCC_XrrGoto(LPCSTR N) : IConsole_Command(N) { bEmptyArgsHandled = TRUE; };
+	virtual void Execute(LPCSTR args) { xrr_goto_cmd(args); }
+	virtual void Info(TInfo& I) { xr_strcpy(I, "<object id> - stand the actor beside that object"); }
+};
+
 // xrRazom: GNS network-condition simulator (fake lag/loss/reorder) — body in
 // xrRazom/net/xrr_transport.cpp behind the bridge declaration. bEmptyArgsHandled
 // because the argument-less form prints the current values.
@@ -2864,6 +2873,11 @@ void CCC_RegisterCommands()
 	// g_xrr_rpc_stats in xrr_net_rpc.cpp.
 	CMD4(CCC_Integer, "xrr_rpc_stats", &g_xrr_rpc_stats, 0, 1);
 
+	// xrRazom: world-row codec (0 rtc default, 1 rtc9) and a one-shot skipped chunk
+	// (-1 = none). Both persist in user.ltx. See xrRazom/sync/xrr_world_rows.cpp.
+	CMD4(CCC_Integer, "xrr_rows_codec", &g_xrr_rows_codec, 0, 1);
+	CMD4(CCC_Integer, "xrr_rows_drop_chunk", &g_xrr_rows_drop_chunk, -1, 4095);
+
 	// xrRazom: perf probe — frame-stutter detection +
 	// windowed engine-timer capture (the latter needs rs_stats 1). 0 = off.
 	// See g_xrr_perf_probe in xrr_perf_probe.cpp.
@@ -2915,6 +2929,7 @@ void CCC_RegisterCommands()
 
 	// xrRazom: wounded/rescue solo debug.
 	CMD1(CCC_XrrWoundedDebug, "xrr_wounded_debug");
+	CMD1(CCC_XrrGoto, "xrr_goto");
 
     // Moved lua_gcstep outside of DEBUG to allow for easier experimentation.
 	CMD4(CCC_Integer, "lua_gcstep", &psLUA_GCSTEP, 1, 1000);

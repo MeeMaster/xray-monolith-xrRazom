@@ -43,6 +43,13 @@ struct XrrWorldEntry
              m_pending_clock_ms = 0;
              return true;
          }
+    // The build reads it before the world step takes it.
+    bool peek_pending_clock(u64& game_time_ms, float& tf, u32& recv_ms) const noexcept
+         {
+             if (!m_pending_clock_ms) return false;
+             game_time_ms = m_pending_clock_ms; tf = m_pending_clock_tf; recv_ms = m_pending_clock_recv_ms;
+             return true;
+         }
 
     // The three boot shapes
 

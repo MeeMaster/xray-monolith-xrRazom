@@ -55,36 +55,19 @@ function OnPlayerConnected(player_netid, nickname)
     end
 end
 
-function OnClientReady(player_netid, visual, faction, x, y, z, lvid, gvid, weapon_section, active_slot, is_returning, nickname)
-    -- Deduped engine-side: runs once per peer per level transition.
-    log("[xrRazom][Server] Client ready: id=" .. tostring(player_netid)
-        .. " visual=" .. tostring(visual) .. " faction=" .. tostring(faction)
-        .. " pos=(" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z) .. ")"
-        .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
-        .. " weapon=" .. tostring(weapon_section) .. " slot=" .. tostring(active_slot)
-        .. " returning=" .. tostring(is_returning))
-
+-- After the engine's join emit and avatar spawn; deduped engine-side, so once per
+-- peer per level transition.
+function OnClientReady(player_netid, nickname)
     -- The engine's nickname survives level transitions; player_nicknames dies with the VM.
-    local nick = nickname or player_nicknames[player_netid]
-                 or ("peer " .. tostring(player_netid))
-    player_nicknames[player_netid] = nick
+    player_nicknames[player_netid] = nickname
     local is_level_transition = player_ready[player_netid]
     player_ready[player_netid] = true
     if db.actor and not is_level_transition then
         deferred_tip(tostring(player_netid) .. "_joined",
-            string.format(game.translate_string("ui_xrr_join_joined"), nick))
+            string.format(game.translate_string("ui_xrr_join_joined"), nickname))
     end
 
-    XrrPlayers():EmitJoinSyncTo(player_netid)
     xrr_patch_restrictor_logic.replay_sounds(player_netid)
-
-    if lvid and gvid then
-        XrrPlayers():SpawnPeerProxy(
-            player_netid, nick, visual or "", faction or "",
-            weapon_section or "", active_slot or 0,
-            x, y, z, lvid, gvid)
-    end
-
 
     -- RF receiver: REPLACE bulk, overwriting whatever the peer's own item_radio rolled.
     local rf_key = "Sync_RF_" .. tostring(player_netid)

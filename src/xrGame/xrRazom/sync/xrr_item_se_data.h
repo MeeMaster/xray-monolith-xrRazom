@@ -10,13 +10,16 @@ struct XrrReader;
 // missing from the set is a delete. Wire: u16 count, then [key][pstor_value]*.
 
 // u16(-1) drains without applying. Needs alife_object(new_item_id) to exist.
-void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id);
+// !apply_mdata drains the m_data rider: its mod apply hooks must not run inside
+// the a-life build.
+void xrr_read_item_se_data(XrrReader& rd, u16 new_item_id, bool apply_mdata = true);
 
 // Drops se_object[id]'s data keys first, so a key the sender deleted dies here.
 void xrr_apply_se_blob_replace(XrrReader& rd, u16 id);
 
-// Empty when the item has nothing to state.
-xr_vector<u8> xrr_capture_item_se_blob(u16 item_id);
+// Empty when the item has nothing to state. for_cut: a world cut, which can run
+// inside the host's save load, before the m_data prime.
+xr_vector<u8> xrr_capture_item_se_blob(u16 item_id, bool for_cut = false);
 
 // crc32 over the blob's SHAPE, not number magnitudes, so a mod's running-scalar
 // drift hashes alike. An unparseable blob falls back to a whole-blob crc.

@@ -10,10 +10,14 @@
 #include "xrr_possession.h"
 #include "xrr_artifact_sync.h"
 #include "xrr_container_sync.h"
+#include "xrr_heli_sync.h"
 #include "xrr_item_facts_host.h"
 #include "xrr_mirror_map.h"
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
+#include "xrr_creation_rows.h"
+#include "../net/xrr_world_entry.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_entity_release.h"
 #include "xrr_relation_sync.h"
@@ -24,7 +28,6 @@
 #include "xrr_npc_info_sync.h"
 #include "Level.h"
 #include "ai/stalker/ai_stalker.h"
-#include "ai/trader/ai_trader.h"
 #include "ai_object_location.h"
 #include "Inventory.h"
 #include "Actor.h"
@@ -32,6 +35,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "alife_spawn_registry.h"
+#include "alife_time_manager.h"
 #include "xrServer.h"
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "CustomMonster.h"
@@ -51,6 +55,7 @@ extern bool g_xrr_trace_prop_sync;
 static void send_entity_online(XrrNetManager* mgr, const PendingMirrorSpawn& e)
 {
     XrrWriter w;
+    w.w_u8(XRR_ONLINE_RECORD);
     e.write(w);
     mgr->send_rpc_all(XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
 }
@@ -256,6 +261,8 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         XrrZoneStateSync::apply_pending(obj);
         mgr->mirrors().on_mirror_net_spawn(obj->ID());
         XrrNpcInfoSync::on_mirror_net_spawn(obj);
+        if (smart_cast<CInventoryItem*>(obj))
+            xrr_refresh_open_partner_on_arrival(obj->ID());
     }
 
     if (!mgr->is_host()) return;
@@ -343,10 +350,6 @@ void xrr_on_object_net_spawn(CGameObject* obj)
     {
         xrr_on_world_item_online(obj->ID());
         xrr_on_world_object_online(obj->ID());
-        // A static trader is seeded like a stalker: its item facts land only on
-        // items the peer already has.
-        if (smart_cast<CAI_Trader*>(obj))
-            xrr_schedule_npc_snapshot(obj->ID());
         return;
     }
     CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
@@ -355,23 +358,25 @@ void xrr_on_object_net_spawn(CGameObject* obj)
 
     mgr->ai_broadcast().add_alive_npc(static_cast<u32>(host_id));
 
-    PendingMirrorSpawn e;
-    // Derived-class spawn work and the script binder run after this seam: no pose yet.
-    xrr_fill_creature_record(e, mon, /*pose_observable=*/false);
-    send_entity_online(mgr, e);
-
-    // The join snapshot covered only NPCs online at join, and this one's items are
-    // not online yet inside net_Spawn; the scheduled snapshot sends them later.
-    if (smart_cast<CAI_Stalker*>(obj))
+    // A row creature's online went out at its a-life edge.
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!xrr_creature_rides_rows(alife ? alife->objects().object(host_id, true) : nullptr))
     {
-        xrr_schedule_npc_snapshot(host_id);
-        // Same gap for goodwill: RELATION_SYNC covered only then-online stalkers.
-        xrr_send_npc_goodwill_on_online(host_id);
+        PendingMirrorSpawn e;
+        // Derived-class spawn work and the script binder run after this seam: no pose yet.
+        xrr_fill_creature_record(e, mon, /*pose_observable=*/false);
+        send_entity_online(mgr, e);
     }
+
+    // RELATION_SYNC covered only then-online stalkers.
+    if (smart_cast<CAI_Stalker*>(obj))
+        xrr_send_npc_goodwill_on_online(host_id);
 }
 
 // ENTITY_OFFLINE is explicit: save-load and transitions offline entities inside
 // the bubble, where peer-side distance offlining would strand a frozen mirror.
+// The class test is on the entity: a creature whose client spawn antifreeze still
+// holds has no object yet, but its online already went out.
 void xrr_on_alife_npc_offline(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -379,400 +384,129 @@ void xrr_on_alife_npc_offline(u16 id)
     if (mgr->dummies().is_dummy_local(id)) return;
 
     if (!g_pGameLevel) return;
-    CObject* obj = Level().Objects.net_Find(id);
-    if (!obj) return;
-    if (!smart_cast<CCustomMonster*>(obj) && !smart_cast<CAI_Crow*>(obj)) return;
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
+    if (!se || !se->cast_creature_abstract() || smart_cast<CSE_ALifeCreatureActor*>(se)) return;
 
     mgr->ai_broadcast().prune_entity(static_cast<u32>(id));
     send_entity_offline(mgr, static_cast<u32>(id));
 }
 
-// STATIC_RELEASED entries carry the section so a stale id can't kill an unrelated
-// successor. Cleared at session end and host save-load, not on a level change.
+// Runs on the a-life thread with mtALife, as the offline edge does; it never
+// overlaps FrameMove. A host level load onlines every creature before any peer is ready.
+void xrr_on_alife_npc_online(u16 id)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_session_active() || !mgr->is_host() || !g_pGameLevel) return;
 
-static xr_vector<std::pair<u16, xr_string>> s_released_statics;
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_ALifeDynamicObject* root = alife ? alife->objects().object(id, true) : nullptr;
+    if (!xrr_creature_rides_rows(root) || mgr->dummies().is_dummy_local(id)) return;
+    // Its loadout rides this edge or a joiner's bulk, never single creation rows.
+    xrr_creation_rows_forget_subtree(root);
 
-void xrr_released_statics_clear() { s_released_statics.clear(); }
+    auto* pm = mgr->get_player_manager();
+    bool any_ready = false;
+    for (const auto& p : pm->peers())
+        if (pm->is_ready(p.netid)) { any_ready = true; break; }
+    if (!any_ready) return;
 
+    XrrWriter w;
+    xrr_write_creature_online_entry(w, root, nullptr);
+    if (w.buf.size() > XRR_ONLINE_ENTRY_MAX_BYTES)
+    {
+        Msg("![xrRazom][rows] creature online: id=%u sec=%s is %u B, over the message cap — not sent",
+            u32(id), root->s_name.c_str(), u32(w.buf.size()));
+        return;
+    }
+    for (const auto& p : pm->peers())
+        if (pm->is_ready(p.netid))
+            mgr->send_rpc_to_conn(p.conn, XrrMsgType::ALIFE_ENTITY_ONLINE, w.buf);
+    Msg("[xrRazom][rows] creature online: id=%u sec=%s, %u B", u32(id), root->s_name.c_str(), u32(w.buf.size()));
+}
+
+// A host mod sweep releases hundreds in one burst. Returns the slot's 1-based count
+// this second.
+struct ReleaseLogBudget { u32 second = 0, logged = 0; };
+static u32 release_log_tick(ReleaseLogBudget& b)
+{
+    const u32 second = Device.dwTimeGlobal / 1000;
+    if (second != b.second) { b.second = second; b.logged = 0; }
+    return ++b.logged;
+}
+static constexpr u32 RELEASE_LOGS_PER_SECOND = 16;
+
+// The section rides along so a stale id can't kill an unrelated successor.
 static void xrr_broadcast_static_released(u16 id, pcstr section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr) return;
+    if (!mgr || !mgr->has_active_peers()) return;
 
-    s_released_statics.emplace_back(id, xr_string(section));
-
-    if (!mgr->has_active_peers()) return;
     XrrWriter w;
     w.w_u16(1);
     w.w_u16(id);
     w.w_str(section);
-    mgr->send_rpc_all(XrrMsgType::STATIC_RELEASED, w.buf);
-    Msg("[xrRazom][idspace] STATIC_RELEASED: id=%u section=%s", u32(id), section);
+    // A joiner's rows were cut before this release.
+    mgr->send_rpc_world(XrrMsgType::STATIC_RELEASED, w.buf);
+
+    static ReleaseLogBudget s_budget;
+    const u32 n = release_log_tick(s_budget);
+    if (n <= RELEASE_LOGS_PER_SECOND)
+        Msg("[xrRazom][idspace] STATIC_RELEASED: id=%u section=%s", u32(id), section);
+    else if (n == RELEASE_LOGS_PER_SECOND + 1)
+        Msg("[xrRazom][idspace] STATIC_RELEASED: more this second, not logged");
 }
-
-void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid)
-{
-    if (s_released_statics.empty()) return;
-    XrrWriter w;
-    w.w_u16(static_cast<u16>(s_released_statics.size()));
-    for (const auto& e : s_released_statics)
-    {
-        w.w_u16(e.first);
-        w.w_str(e.second.c_str());
-    }
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::STATIC_RELEASED, w.buf);
-    Msg("[xrRazom][idspace] join replay: %u released statics -> peer %llu",
-        (u32)s_released_statics.size(), netid);
-}
-
-// The static id table: table[spawn_id] is the object id of the host's live static
-// from that spawn point, 0xFFFF where it has none. Creatures stay 0xFFFF.
-
-void xrr_build_static_id_table(xr_vector<u16>& out)
-{
-    out.clear();
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-
-    const auto& objs = alife->objects().objects();
-    u32 max_sid = 0, live = 0;
-    for (const auto& kv : objs)
-    {
-        CSE_ALifeDynamicObject* o = kv.second;
-        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1) || o->cast_creature_abstract()) continue;
-        max_sid = std::max(max_sid, static_cast<u32>(o->m_tSpawnID));
-        ++live;
-    }
-    if (!live) return;   // degenerate host state: never reconcile against an empty set
-
-    // A Lua alife():create(spawn_id) can re-create a static that still lives.
-    out.assign(max_sid + 1, u16(0xFFFF));
-    u32 dupes = 0;
-    for (const auto& kv : objs)
-    {
-        CSE_ALifeDynamicObject* o = kv.second;
-        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1) || o->cast_creature_abstract()) continue;
-        u16& slot = out[o->m_tSpawnID];
-        if (slot == 0xFFFF) { slot = o->ID; continue; }
-        const u16 dropped = std::max(slot, o->ID);
-        slot = std::min(slot, o->ID);
-        if (++dupes <= 8)
-            Msg("![xrRazom][idspace] static id table: spawn_id %u lives twice — kept id %u, dropped %u (%s)",
-                u32(o->m_tSpawnID), u32(slot), u32(dropped), o->s_name.c_str());
-    }
-    if (dupes)
-        Msg("![xrRazom][idspace] static id table: %u spawn ids live more than once", dupes);
-}
-
-void xrr_write_static_id_table(XrrWriter& w, const xr_vector<u16>& table)
-{
-    w.w_u32(static_cast<u32>(table.size()));
-    for (u16 id : table)
-        w.w_u16(id);
-}
-
-bool xrr_read_static_id_table(XrrReader& rd, xr_vector<u16>& out)
-{
-    out.clear();
-    const u32 count = rd.r_u32();
-    if (!rd.ok || count > 0x10000u || u64(count) * 2 > u64(rd.end - rd.p))
-    {
-        rd.ok = false;
-        return false;
-    }
-    out.resize(count);
-    for (u32 i = 0; i < count; ++i)
-        out[i] = rd.r_u16();
-    return true;
-}
-
-static u32 static_id_table_live(const xr_vector<u16>& table)
-{
-    return static_cast<u32>(std::count_if(table.begin(), table.end(),
-                                          [](u16 id) { return id != 0xFFFF; }));
-}
-
-void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid)
-{
-    xr_vector<u16> table;
-    xrr_build_static_id_table(table);
-    if (table.empty()) return;
-
-    XrrWriter w;
-    xrr_write_static_id_table(w, table);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::STATIC_LIVE_SET, w.buf);
-    Msg("[xrRazom][idspace] STATIC_LIVE_SET: %u live statics (table %u entries) -> peer %llu",
-        static_id_table_live(table), static_cast<u32>(table.size()), netid);
-}
-
-// Runs at world-create and as the Phase-B catch-up. Releases are synchronous so the
-// join sweeps queued behind it on the same stream see a settled registry.
-// after_build: this world was built from this table, so a release or sweep is an anomaly.
-void xrr_apply_static_live_set(const xr_vector<u16>& table, const char* site, bool after_build)
-{
-    if (table.empty()) return;
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || mgr->is_host()) return;
-    const CALifeSimulator* alife = ai().get_alife();
-    if (!alife) return;
-    const u32 count = static_cast<u32>(table.size());
-
-    // Collected first: each release mutates the registry being walked.
-    // out_of_range > 0 means the two installs' world files differ.
-    xr_vector<u16> ghosts;
-    u32 out_of_range = 0;
-    for (const auto& kv : alife->objects().objects())
-    {
-        CSE_ALifeDynamicObject* o = kv.second;
-        if (!o) continue;
-        if (o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime mint
-        if (o->cast_creature_abstract()) continue;             // creatures: own channels
-        const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        if (sid >= count) ++out_of_range;
-        if (sid >= count || table[sid] == 0xFFFF)
-            ghosts.push_back(static_cast<u16>(o->ID));
-    }
-
-    u32 released = 0, online_released = 0;
-    for (u16 id : ghosts)
-    {
-        // A released ghost box may already have taken its ghost children with it.
-        CSE_Abstract* g = alife->objects().object(id, true);
-        if (!g) continue;
-
-        // XRR_DIAG: an ONLINE ghost's id frees at once but its client object dies a
-        // frame later, so the queued destroy can land on whatever adopted the id.
-        const bool live = (g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
-        if (live)
-        {
-            ++online_released;
-            if (online_released <= 64)
-                Msg("[xrRazom][idspace]   ghost ONLINE: id=%u spawn_id=%d %s parent=%u",
-                    u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
-        }
-        else if (released - online_released < 8)
-        {
-            Msg("[xrRazom][idspace]   ghost offline: id=%u spawn_id=%d %s parent=%u",
-                u32(id), int(g->m_tSpawnID), g->s_name.c_str(), u32(g->ID_Parent));
-        }
-
-        xrr_diag_note_released_id(id, live);   // XRR_DIAG: arms the adopt-side tap
-        xrr_release_entity(id);
-        ++released;
-    }
-    Msg("%s[xrRazom][idspace] static live set (%s): released %u ghost statics "
-        "(%u ONLINE / %u offline, %u candidates, %u beyond host table, host table %u entries)%s",
-        (after_build && released) ? "!" : "", site, released, online_released,
-        released - online_released, static_cast<u32>(ghosts.size()), out_of_range, count,
-        (after_build && released) ? " — ANOMALY after a table build" : "");
-
-    // [spawn] children mint with m_tSpawnID=-1, invisible to the reconcile above, and
-    // squat ids the host recycled. Never authoritative here; CONTAINER_OPEN refills them.
-    xr_vector<u16> children;
-    for (const auto& kv : alife->objects().objects())
-    {
-        CSE_ALifeDynamicObject* o = kv.second;
-        if (!o) continue;
-        if (o->m_tSpawnID != ALife::_SPAWN_ID(-1)) continue;   // registry static: handled above
-        if (o->ID_Parent == ALife::_OBJECT_ID(-1)) continue;   // free-standing
-        if (o->cast_creature_abstract()) continue;
-        // Replicated container content spawns flCanSave=FALSE; all.spawn residue does not.
-        if (!o->can_save()) continue;
-        CSE_ALifeDynamicObject* p = alife->objects().object(o->ID_Parent, true);
-        if (!p) continue;
-        if (p->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;   // runtime parent (stash, ...)
-        if (p->cast_creature_abstract()) continue;             // actor/avatar/NPC inventory
-        children.push_back(o->ID);
-    }
-
-    u32 swept = 0, swept_online = 0;
-    for (u16 id : children)
-    {
-        CSE_Abstract* c = alife->objects().object(id, true);
-        if (!c) continue;
-
-        const bool live = (g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
-        if (swept < 32)
-            Msg("[xrRazom][idspace]   swept child: id=%u %s parent=%u%s",
-                u32(id), c->s_name.c_str(), u32(c->ID_Parent), live ? " (ONLINE)" : "");
-
-        xrr_diag_note_released_id(id, live);   // XRR_DIAG: arms the adopt-side tap
-        xrr_release_entity(id);
-        ++swept;
-        if (live) ++swept_online;
-    }
-    if (!children.empty())
-        Msg("%s[xrRazom][idspace] static live set (%s): swept %u [spawn]-children of live statics "
-            "(%u ONLINE, %u candidates)%s",
-            (after_build && swept) ? "!" : "", site, swept, swept_online,
-            static_cast<u32>(children.size()),
-            (after_build && swept) ? " — ANOMALY after a table build" : "");
-
-    // Renumbering a live registry is not possible: a mismatch means the build
-    // that minted this world did not hold this table.
-    u32 checked = 0, mismatched = 0;
-    for (const auto& kv : alife->objects().objects())
-    {
-        CSE_ALifeDynamicObject* o = kv.second;
-        if (!o || o->m_tSpawnID == ALife::_SPAWN_ID(-1)) continue;
-        if (o->cast_creature_abstract()) continue;   // the actor is id 0 by construction
-        const u32 sid = static_cast<u32>(o->m_tSpawnID);
-        if (sid >= count) continue;
-        ++checked;
-        if (o->ID == table[sid]) continue;
-        if (++mismatched <= 16)
-            Msg("![xrRazom][idspace]   id mismatch: spawn_id=%u %s peer id=%u host id=%u",
-                sid, o->s_name.c_str(), u32(o->ID), u32(table[sid]));
-    }
-    Msg("%s[xrRazom][idspace] static live set (%s): verified %u statics, %u id mismatches",
-        mismatched ? "!" : "", site, checked, mismatched);
-}
-
-void xrr_handle_static_live_set(XrrReader& rd)
-{
-    xr_vector<u16> table;
-    if (!xrr_read_static_id_table(rd, table))
-    {
-        Msg("![xrRazom][idspace] STATIC_LIVE_SET: malformed payload — ignored");
-        return;
-    }
-    xrr_apply_static_live_set(table, "catch-up", false);
-}
-
-// Cleared only by LOAD_LEVEL, the world step that consumes it, and session end:
-// the build reads it in place, and a WORLD_CREATE dispatched before the boot
-// leaves nothing to refill it.
-static xr_vector<u16> s_static_table;
-static bool           s_static_table_built = false;   // a build ran from it
 
 // Main thread only, between xrr_peer_build_begin and xrr_peer_build_end.
-static bool           s_build_active = false;
-static xr_vector<bool> s_build_reserved;   // by spawn_id: table id reserved, not yet handed out
-
-void xrr_peer_stash_static_table(xr_vector<u16>&& table, const char* from)
-{
-    s_static_table = std::move(table);
-    Msg("[xrRazom][idspace] static id table: %u live of %u entries stashed from %s",
-        static_id_table_live(s_static_table), static_cast<u32>(s_static_table.size()), from);
-}
-
-void xrr_peer_apply_static_live_set()
-{
-    if (s_static_table.empty()) return;
-    xr_vector<u16> table;
-    table.swap(s_static_table);
-    const bool after_build = s_static_table_built;
-    s_static_table_built = false;
-
-    // Hundreds of releases, each running the Lua unregister chain inside the load screen.
-    CTimer t;
-    t.Start();
-    xrr_apply_static_live_set(table, "world-create", after_build);
-    Msg("[xrRazom][idspace] static live set: world-create sweep took %u ms",
-        t.GetElapsed_ms());
-}
-
-void xrr_peer_drop_static_live_set()
-{
-    if (!s_static_table.empty())
-        Msg("[xrRazom][idspace] static id table: stash dropped unapplied");
-    s_static_table.clear();
-    s_static_table_built = false;
-    s_build_active = false;
-    s_build_reserved.clear();
-}
+static bool s_build_active = false;
 
 // Peer build (CALifeSurgeManager::spawn_new_objects)
 
 void xrr_peer_build_begin(xr_vector<ALife::_SPAWN_ID>& spawns)
 {
-    if (!xrr_is_peer_session() || s_static_table.empty()) return;
+    s_build_active = false;
+    if (!xrr_is_peer_session() || !xrr::worldrows::peer_rows_ok()) return;
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
     const auto& graph = alife->spawns().spawns();
-    xrServer& srv = alife->server();
-    const u32 count = static_cast<u32>(s_static_table.size());
 
-    // Creatures keep the peer's own pick: the only one is the actor, id 0 by construction.
-    xr_vector<ALife::_SPAWN_ID> rebuilt;
-    rebuilt.reserve(spawns.size() + count);
+    // The rows bring every non-creature; the only creature leaf is the actor.
+    xr_vector<ALife::_SPAWN_ID> kept;
     for (ALife::_SPAWN_ID sid : spawns)
     {
         const auto* v = graph.vertex(sid);
         if (v && v->data()->object().cast_creature_abstract())
-            rebuilt.push_back(sid);
+            kept.push_back(sid);
     }
+    Msg("[xrRazom][rows] peer build: %u of %u spawn points kept (creatures), the rest from rows",
+        u32(kept.size()), u32(spawns.size()));
+    spawns.swap(kept);
 
-    // Only leaves are ever created. A rejected entry means the installs' all.spawn differ.
-    s_build_reserved.assign(count, false);
-    u32 reserved = 0, invalid = 0, taken = 0;
-    for (u32 sid = 0; sid < count; ++sid)
+    xrr::idspace::peer_prepare_world_ids("peer build (rows)");
+
+    // Rows carry host-timeline CTime fields. game_sv_Single::alife() is still null
+    // inside new_game, so the clock moves here directly; the world step keeps tf.
+    u64 host_ms = 0; float tf = 1.f; u32 recv_ms = 0;
+    if (xrr_world_entry().peek_pending_clock(host_ms, tf, recv_ms))
     {
-        const u16 id = s_static_table[sid];
-        if (id == 0xFFFF) continue;
-        const auto* v = graph.vertex(ALife::_SPAWN_ID(sid));
-        if (!v || !v->edges().empty() || v->data()->object().cast_creature_abstract())
+        CALifeTimeManager& tm = const_cast<CALifeSimulator*>(alife)->time_manager();
+        const u64 local = tm.game_time();
+        u64 delta = host_ms > local ? host_ms - local : 0;
+        Msg("[xrRazom][rows] peer build: clock %+.3f game-sec to the host's", double(delta) / 1000.0);
+        while (delta)
         {
-            if (++invalid <= 16)
-                Msg("![xrRazom][idspace] peer build: host static spawn_id=%u id=%u has no buildable "
-                    "spawn point here (%s) — skipped", sid, u32(id),
-                    !v ? "no vertex" : !v->edges().empty() ? "group vertex" : "creature");
-            continue;
+            const u32 chunk = delta > 0xFFFFFFFFull ? 0xFFFFFFFFu : u32(delta);
+            tm.change_game_time(chunk);
+            delta -= chunk;
         }
-        if (!srv.xrr_id_is_free(id))
-        {
-            if (++taken <= 16)
-            {
-                char who[192];
-                xrr_describe_id_occupant(id, who, sizeof(who));
-                Msg("![xrRazom][idspace] peer build: id %u for spawn_id=%u already taken — occupant %s; "
-                    "skipped", u32(id), sid, who);
-            }
-            continue;
-        }
-        srv.PerformIDgen(id);
-        s_build_reserved[sid] = true;
-        rebuilt.push_back(ALife::_SPAWN_ID(sid));
-        ++reserved;
     }
-    std::sort(rebuilt.begin(), rebuilt.end());
-    rebuilt.erase(std::unique(rebuilt.begin(), rebuilt.end()), rebuilt.end());
 
-    Msg("%s[xrRazom][idspace] peer build: %u statics from the host table (own pick was %u spawns), "
-        "%u invalid, %u ids taken",
-        (invalid || taken) ? "!" : "", reserved, static_cast<u32>(spawns.size()), invalid, taken);
-    spawns.swap(rebuilt);
-
-    xrr::idspace::peer_prepare_world_ids(true, "peer build (table reserved)");
-    s_static_table_built = true;
     s_build_active = true;
 }
 
 void xrr_peer_build_end()
 {
-    if (!s_build_active) return;
     s_build_active = false;
-
-    u32 unclaimed = 0;
-    xrServer* srv = ai().get_alife() ? &ai().alife().server() : nullptr;
-    for (u32 sid = 0; sid < s_build_reserved.size(); ++sid)
-    {
-        if (!s_build_reserved[sid]) continue;
-        if (srv) srv->FreeID(s_static_table[sid], 0);
-        ++unclaimed;
-    }
-    s_build_reserved.clear();
-    if (unclaimed)
-        Msg("![xrRazom][idspace] peer build: %u reserved table ids were never created — freed",
-            unclaimed);
-}
-
-u16 xrr_static_build_id(ALife::_SPAWN_ID sid)
-{
-    if (!s_build_active || sid >= s_build_reserved.size() || !s_build_reserved[sid])
-        return 0xffff;
-    s_build_reserved[sid] = false;
-    return s_static_table[sid];
 }
 
 bool xrr_peer_world_build_active()
@@ -791,11 +525,12 @@ void xrr_handle_static_released(XrrReader& rd)
         const u16 id = rd.r_u16();
         XrrStrView section = rd.r_str();
 
-        // Before the presence test: a seed fixture waits for retry precisely because it
-        // has no local entity yet, and the retry would resurrect it.
-        xrr::worldseed::forget_pending_retry(id);
+        // Before the presence test: a queued fixture has no local entity yet.
+        xrr::creationrows::peer_forget(id);
         xrr::worldseed::forget_pending_mutation(id);
         XrrZoneStateSync::forget(id);
+        xrr_heli_forget(id);
+        XrrPdaSync::forget_stash_object(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;
@@ -809,7 +544,8 @@ void xrr_handle_static_released(XrrReader& rd)
         xrr_release_entity(id);
         ++applied;
     }
-    if (count > 1 || applied)
+    static ReleaseLogBudget s_budget;
+    if ((count > 1 || applied) && release_log_tick(s_budget) <= RELEASE_LOGS_PER_SECOND)
         Msg("[xrRazom][idspace] STATIC_RELEASED: %u/%u applied", applied, count);
 }
 
@@ -818,6 +554,8 @@ void xrr_handle_static_released(XrrReader& rd)
 void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
+    xrr_world_rows_forget(static_cast<u16>(se->ID));
+    XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
     XrrNetManager* mgr = XrrNetManager::get();
 
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
@@ -825,16 +563,20 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     // An offline release never reaches Process_event_destroy's forget. Before the
     // level-unload guard: a recycled id must not inherit the suppression.
     xrr_world_seed_forget(static_cast<u16>(se->ID));
+    xrr_creation_rows_forget(static_cast<u16>(se->ID));
 
     // g_pGameLevel goes null first in level unload; skip that release flood.
     if (!g_pGameLevel) return;
 
-    // Other non-creatures have their own channels. Seed fixtures can't use
-    // WORLD_OBJECT_REMOVE: peers ignore it for seed-owned copies, and most fixture
-    // classes have no remove message at all.
+    // Most fixture classes have no remove message, and a parentless offline release
+    // has no other voice; children ride their root's or ITEM_REMOVE.
     if (!se->cast_creature_abstract())
     {
-        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se))
+        const CSE_ALifeObject* obj = smart_cast<const CSE_ALifeObject*>(se);
+        const bool offline_root = obj && !obj->m_bOnline && se->ID_Parent == u16(-1)
+                                  && !smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se);
+        if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se)
+            || offline_root)
             xrr_broadcast_static_released(static_cast<u16>(se->ID), se->s_name.c_str());
         return;
     }

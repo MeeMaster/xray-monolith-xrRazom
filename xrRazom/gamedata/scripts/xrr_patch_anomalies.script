@@ -1,5 +1,5 @@
--- Anomaly sync: zone layers, artifact patrol paths, pulse strikes. Host-authoritative,
--- sent at join and after each emission.
+-- Anomaly sync: zone layers, artifact patrol paths, pulse strikes. Host-authoritative;
+-- zone layers are broadcast after each emission, patrol paths also ride the join.
 
 local function collect_anomaly_zone_states()
     local result = {}
@@ -30,8 +30,8 @@ local function collect_anomaly_zone_states()
     return result
 end
 
--- Returns false when the binder isn't in db.anomaly_by_name yet — the join
--- bulk arrives while the peer is still loading, so binders can spawn after us.
+-- Returns false when the binder isn't in db.anomaly_by_name yet: a broadcast can
+-- land before the zone's binder spawns.
 local function try_zone_layer(zone_id, layer_num)
     local anomalies = db.anomaly_by_name
     if not anomalies then return false end
@@ -264,6 +264,16 @@ local function on_emission_end_sync(typ, _, name)
             printf("[xrRazom][ArtifactSync] HOST broadcasting artifact paths post-emission")
             XrrWorld():SendArtifactPathsSync()
         end
+        return true
+    end)
+end
+
+-- An arrival re-rolls layers (force_spawn_artefacts after an emission), and a first
+-- visit rolls them fresh on each machine. Peers still reloading get it as a world fact.
+local function on_arrival_sync()
+    if not XrrIsHosted() then return end
+    CreateTimeEvent(0, "xrr_anomaly_sync_arrival", 2, function()
+        if XrrWorld then XrrWorld():SendAnomalyZonesSync() end
         return true
     end)
 end
@@ -536,6 +546,7 @@ function apply()
     end
 
     RegisterScriptCallback("actor_on_interaction", on_emission_end_sync)
+    RegisterScriptCallback("actor_on_first_update", on_arrival_sync)
 
     xrr_register_cleanup(function()
         af_path_pending = {}

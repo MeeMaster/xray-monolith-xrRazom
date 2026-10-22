@@ -2,6 +2,7 @@
 #include "pch_script.h"
 #include "xrr_world_objects.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
 #include "xrr_alife_teleport.h"
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
@@ -10,6 +11,9 @@
 #include "../core/xrr_buf.h"
 #include "../ai/xrr_ai_broadcast.h"
 #include "Level.h"
+#include "Actor.h"
+#include "../xrEngine/CameraBase.h"
+#include "level_graph.h"
 #include "GameObject.h"
 #include "PhysicsShellHolder.h"
 #include "PHSkeleton.h"
@@ -30,21 +34,13 @@ extern CSE_Abstract* CALifeSimulator__spawn_item2(
 
 // Filter
 
-// Beds the stash channel replicates by position, even while the host's copy is
-// offline; a second owner here would mirror each deployed bed twice.
-bool xrr_is_sleep_deployable_section(pcstr sec)
-{
-    return sec && (0 == xr_strcmp(sec, "ph_sleepbag") || 0 == xr_strcmp(sec, "ph_tent"));
-}
-
 bool xrr_is_world_object_se(CSE_Abstract* se)
 {
     if (!se || se->ID_Parent != u16(-1)) return false;
     if (!smart_cast<CSE_PHSkeleton*>(se)) return false;
     if (smart_cast<CSE_ALifeItem*>(se)) return false;              // items have their own channel
     if (smart_cast<CSE_ALifeCreatureAbstract*>(se)) return false;
-    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // helis have their own channel
-    if (xrr_is_sleep_deployable_section(se->s_name.c_str())) return false;  // stash channel owns beds
+    if (smart_cast<CSE_ALifeHelicopter*>(se)) return false;        // rows + HELI_STATE; a wrecked hull is no prop
     return true;
 }
 
@@ -131,14 +127,14 @@ static void broadcast_world_object_spawn(CSE_Abstract* se)
 
     XrrWriter w;
     write_object_fields(w, se);
-    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
+    mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_SPAWN, w.buf);
 
     // Debris is born moving, so it could escape the 1 Hz proximity scan and
     // leave the peer's mirror frozen at its spawn pose.
     mgr->phys_broadcast().mark_interesting(static_cast<u16>(se->ID));
 }
 
-static void broadcast_world_object_remove(u16 object_id)
+static void broadcast_world_object_remove(u16 object_id, XrrReach reach)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
@@ -152,7 +148,10 @@ static void broadcast_world_object_remove(u16 object_id)
     XrrWriter w;
     w.w_u32(static_cast<u32>(object_id));
     w.w_str(section);
-    mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+    if (reach == XrrReach::World)
+        mgr->send_rpc_world(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
+    else
+        mgr->send_rpc_all(XrrMsgType::WORLD_OBJECT_REMOVE, w.buf);
 }
 
 static void release_local_object(u16 local_id)
@@ -171,11 +170,6 @@ static void release_local_object(u16 local_id)
         return;
     }
 
-    // This message cannot tell offline from destroy; a seed fixture's own a-life
-    // runs its lifecycle, and its destroy arrives as STATIC_RELEASED.
-    if (xrr_is_static_world_seed_se(se))
-        return;
-
     // The peer has no xrServer destroy hook to drop this entity's phys-sync state.
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->phys_broadcast().on_object_destroyed(local_id);
@@ -192,6 +186,14 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     CALifeSimulator* alife = const_cast<CALifeSimulator*>(ai().get_alife());
     if (!alife) return;
 
+    // Before the split: it mutates the source, which an unclaimed id would strand.
+    const u16 id = host_id < 0xFFFFu ? static_cast<u16>(host_id) : u16(-1);
+    if (xrr_claim_host_id(id, section, "world object", /*spawns_online=*/true) != XrrIdClaim::Claimed)
+    {
+        Msg("![xrRazom] WorldObject %u (%s) not claimed here — not spawned", host_id, section);
+        return;
+    }
+
     // A split copy claims the part its source parks here, exactly as the host's did;
     // spawned without one it would come up as the whole source.
     const bool split_copy = source_id != u16(-1);
@@ -206,8 +208,7 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
         }
     }
 
-    const u16 adopt = xrr_adopt_host_id(host_id, section);
-    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
+    CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, id);
     if (!se) return;
 
     if (visual && visual[0])
@@ -226,9 +227,12 @@ static void spawn_world_object(u32 host_id, const char* section, const char* vis
     }
 
     // Never saved on the peer: WORLD_OBJECT_SPAWN re-sends it whenever the host's
-    // copy comes online, and a saved copy resurrects as an untracked ghost prop.
+    // copy comes online, and a saved copy squats an id the host recycles. Physics
+    // classes read flNotSave (lamps read flCanSave); it must ride the spawn packet.
     if (CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se))
         ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    if (CSE_PHSkeleton* phs = smart_cast<CSE_PHSkeleton*>(se))
+        phs->_flags.set(CSE_PHSkeleton::flNotSave, TRUE);
 
     CSE_ALifeDynamicObject* dyn = smart_cast<CSE_ALifeDynamicObject*>(se);
     if (dyn && !dyn->m_bOnline)
@@ -268,17 +272,9 @@ void xrr_on_world_object_online(u16 object_id)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(object_id, true);
-
-    // A persistent fixture is the seed's: only it carries the CSE state packet (a
-    // lamp's light data lives nowhere else) and the se_object blob.
-    if (xrr_is_static_world_seed_se(se))
-    {
-        xrr_send_world_seed_delta(se);
-        return;
-    }
-
-    if (!xrr_is_world_object_se(se)) return;
+    // Peers hold everything the rows carry; this is debris and unsaved props only.
+    CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
     broadcast_world_object_spawn(se);
 }
@@ -303,7 +299,7 @@ void xrr_on_world_object_destroy(u16 object_id)
     CSE_Abstract* se = alife->objects().object(object_id, true);
     if (!xrr_is_world_object_se(se)) return;
 
-    broadcast_world_object_remove(object_id);
+    broadcast_world_object_remove(object_id, XrrReach::World);
 }
 
 void xrr_on_world_object_offline(u16 object_id)
@@ -322,10 +318,12 @@ void xrr_on_world_object_offline(u16 object_id)
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
 
-    CSE_Abstract* se = alife->objects().object(object_id, true);
-    if (!xrr_is_world_object_se(se)) return;
+    // A row-held copy stays on the peer, offline like the host's: only the class the
+    // online edge announces is taken back here.
+    CSE_ALifeDynamicObject* se = alife->objects().object(object_id, true);
+    if (!xrr_is_world_object_se(se) || xrr_rows_carry_root(se)) return;
 
-    broadcast_world_object_remove(object_id);
+    broadcast_world_object_remove(object_id, XrrReach::World);
 }
 
 // Per-frame deferred transform fixup (peer-side)
@@ -409,7 +407,7 @@ void xrr_handle_world_object_remove(XrrReader& rd)
     if (!alife) return;
 
     // Never release on a bare id: a remove with no section (the host's SE was
-    // already gone) does nothing; join auth and the container reconcile clean up.
+    // already gone) does nothing.
     if (!g_pGameLevel || !sec_buf[0]) return;
     CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_id), true);
     if (!se) return;
@@ -432,4 +430,61 @@ void xrr_world_objects_clear()
 void xrr_world_objects_reset_maps()
 {
     s_pending_fixups.clear();
+}
+
+// Debug
+
+void xrr_goto_cmd(const char* args)
+{
+    CActor* actor = g_pGameLevel ? Actor() : nullptr;
+    u32 id = 0;
+    if (!actor || !args || sscanf(args, "%u", &id) != 1 || id >= 0xFFFF)
+    {
+        Msg("xrr_goto <object id> (in a level)");
+        return;
+    }
+    if (!actor->g_Alive() || actor->Holder() || !ai().get_level_graph())
+    {
+        Msg("xrr_goto: the actor must be alive, on foot, on a level with an AI graph");
+        return;
+    }
+
+    CObject* obj = Level().Objects.net_Find(static_cast<u16>(id));
+    if (!obj)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        const CSE_Abstract* se = alife ? alife->objects().object(static_cast<u16>(id), true) : nullptr;
+        if (se)
+            Msg("xrr_goto: %u [%s] is not online here; stored at (%.1f,%.1f,%.1f) parent %u",
+                id, se->s_name.c_str(), se->o_Position.x, se->o_Position.y, se->o_Position.z,
+                u32(se->ID_Parent));
+        else
+            Msg("xrr_goto: no object %u here", id);
+        return;
+    }
+
+    // 2 m short of the object on the actor's side, so the arrival cannot shove it, and
+    // on the nav mesh: an object lost under the map would drop the actor into the void.
+    const Fvector& pos = obj->Position();
+    Fvector side;
+    side.set(actor->Position().x - pos.x, 0.f, actor->Position().z - pos.z);
+    if (side.magnitude() < EPS_L) side.set(1.f, 0.f, 0.f);
+    side.normalize();
+    Fvector at;
+    at.mad(pos, side, 2.f);
+    const CLevelGraph& graph = ai().level_graph();
+    const u32 vid = graph.vertex(u32(-1), at);
+    if (graph.valid_vertex_id(vid))
+        at = graph.vertex_position(vid);
+    at.y += 0.5f;
+
+    Fmatrix xf = actor->XFORM();
+    xf.c = at;
+    actor->ForceTransform(xf);
+    Fvector look;
+    look.sub(pos, at);
+    actor->cam_Active()->Set(-look.getH(), 0.f, 0.f);
+    Msg("xrr_goto: %u [%s] at (%.1f,%.1f,%.1f); actor at (%.1f,%.1f,%.1f), %.1f m away, %.1f m above it",
+        id, obj->cNameSect().c_str(), pos.x, pos.y, pos.z, at.x, at.y, at.z,
+        at.distance_to_xz(pos), at.y - pos.y);
 }

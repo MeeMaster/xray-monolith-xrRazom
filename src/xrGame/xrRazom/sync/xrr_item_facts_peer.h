@@ -15,11 +15,16 @@ void xrr_handle_item_state(XrrReader& rd);
 // For an item already online whose pose no fact carries. Applies the anti-sink lift.
 void xrr_queue_world_item_fixup(u16 local_id, const Fvector& pos, const Fvector& angle);
 
+// Peer: sets / clears XRR_ROW_* client-only state, applied once the copy is online.
+void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
+
+// A spawn into a holder that cannot take it yet: re-asked every frame until it lands
+// or times out. parent_wire is undecoded (the actor sentinels are decoded per try).
+void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire);
+
 // Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
-// xrr_defer_item_props. join_bulk defers the online past precache and never moves a
-// parented copy.
-u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl,
-                          bool join_bulk);
+// xrr_defer_item_props.
+u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);
 
 // Refuses anything but a free-standing item: a raw host id may name an unrelated entity.
 void xrr_release_ground_item_copy(u16 local_id);

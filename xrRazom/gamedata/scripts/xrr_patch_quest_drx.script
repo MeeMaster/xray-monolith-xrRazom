@@ -156,6 +156,27 @@ function apply()
         end
     end
 
+    -- (0c) Vanilla keys drx_sl_task_giver_<id> by the squad, which a mirror lacks. Only
+    --      DRX gives name a squad as giver, so an open task given by the squad is the
+    --      counter, read live: the counter itself reaches the peer only in join snapshots.
+    local _orig_dont_has_npc_task = dialogs.drx_sl_dont_has_npc_task
+    dialogs.drx_sl_dont_has_npc_task = function(a, b)
+        if XrrIsHost() then return _orig_dont_has_npc_task(a, b) end
+        local npc = dialogs.who_is_npc(a, b)
+        local squad_id = npc and XrrAlife():SquadOfMember(npc:id())
+        if not squad_id or squad_id == 65535 then return _orig_dont_has_npc_task(a, b) end
+        local tm_ = task_manager.get_task_manager()
+        if not tm_ then return false end
+        for task_id, tsk in pairs(tm_.task_info) do
+            if tsk.task_giver_id == squad_id
+               and tsk.status ~= "fail" and tsk.status ~= "completed"
+               and db.actor:get_task(task_id, true) ~= nil then
+                return false
+            end
+        end
+        return true
+    end
+
     -- (1) Text-precondition passthroughs. Cosmetic only — the peer-shown
     --     description may be wrong (A-Life-blind); the real task comes via (2).
     dialogs.drx_sl_text_mechanic_has_ordered_task_to_give = function(a, b)

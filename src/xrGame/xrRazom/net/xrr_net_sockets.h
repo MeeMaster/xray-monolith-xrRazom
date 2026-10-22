@@ -2,6 +2,14 @@
 #include <atomic>
 #include "xrr_transport.h"
 
+// A reliable send that does not fit the GNS send buffer (512 KB default) is
+// dropped, not queued. A cap, not an allocation: it must hold a whole world cut.
+static constexpr int32 XRR_NET_SEND_BUFFER_BYTES = 16 * 1024 * 1024;
+
+// The Steam runtime otherwise pins min = max at 256 KiB/s, ~7.6 s for one world cut.
+static constexpr int32 XRR_NET_SEND_RATE_MIN = 256 * 1024;
+static constexpr int32 XRR_NET_SEND_RATE_MAX = 4 * 1024 * 1024;
+
 class XrrServer
 {
 public:

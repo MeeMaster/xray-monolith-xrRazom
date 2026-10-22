@@ -25,6 +25,7 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn = 0);
 
 // Peer counterpart of xrr_transfer_item. Anything but Applied changes nothing,
 // except a Refused whose log line says the move did not land after the detach.
+// An Applied move leaves the item saved: it carries the host's id.
 enum class XrrMoveResult : u8
 {
     Applied,
@@ -57,10 +58,6 @@ CSE_Abstract* xrr_promote_leased_id(u16 id, const XrrItemSnapshot& snap,
                                     const Fvector& pos, u32 lvid, u16 gvid,
                                     u16 parent_id = u16(-1));
 
-// For an id the sender's avatar does not hold: when it already names a live
-// `section` entity, retires the sender's phantom copy and returns true.
-bool xrr_retire_phantom_intent(u16 item_id, pcstr section, u32 sender_conn, pcstr seam);
-
 // Host, ITEM_INTENT ADD for an item the peer made in its own inventory: kept at
 // the peer's id or not promoted at all.
 bool xrr_promote_peer_item_into_avatar(u64 netid, u16 avatar_id, u16 item_id,
@@ -78,11 +75,6 @@ void xrr_dump_possession_telemetry(const char* tag);
 void xrr_describe_id_occupant(u16 id, char* out, size_t cap);
 
 // Avatar real inventory
-
-void xrr_note_peer_frontier(u64 netid, u32 frontier_block);
-
-// 0 = none recorded yet.
-u32 xrr_peer_frontier_block(u64 netid);
 
 // Host, world-create send: each PeerDb entry keeps its recorded id where it can,
 // else is re-keyed onto a fresh mint. 0 means no bundle may be written.

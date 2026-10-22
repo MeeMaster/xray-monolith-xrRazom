@@ -461,8 +461,11 @@ void xrr_handle_player_item_drop(XrrReader& rd, HSteamNetConnection sender)
     // Identity or nothing: a refused promotion leaves the dropper's copy untracked
     // rather than minting a second entity under a number it cannot reach.
     if (item_id == u16(-1)) return;
-    if (xrr_retire_phantom_intent(item_id, snap.section.c_str(), static_cast<u32>(sender), "drop"))
+    if (xrr_server_entity(item_id))
+    {
+        xrr_restate_item_to_sender(item_id, snap.section.c_str(), static_cast<u32>(sender), "drop");
         return;
+    }
     CSE_Abstract* se = xrr_promote_leased_id(item_id, snap, pos, lvid, gvid);
     if (!se) return;
 

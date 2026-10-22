@@ -35,6 +35,28 @@ local _mutant_ea_wait    = nil   -- corpse id whose STATE waits for EA's anim-en
 local _mutant_ea_local   = nil   -- corpse id whose EA re-entry is vanilla-local (crow)
 local _mutant_ea_roll    = nil   -- corpse id whose EA re-entry rolls (verdict 4)
 
+-- A mirror's vertex bookmark is where it last went offline here, or the host's
+-- STATE: net_spawn would snap it there, over the position the host onlined it at.
+local function clear_mirror_bookmark_on_spawn(cls, name)
+    if not cls or type(cls.net_spawn) ~= "function" then
+        printf("![xrRazom] INSTALL FAILED: %s.net_spawn missing", name)
+        return
+    end
+    local orig = cls.net_spawn
+    cls.net_spawn = function(self, se_obj)
+        local id = se_obj and se_obj.id
+        if id and XrrMirrors():IsMirrorOrCorpse(id) then
+            local off = db.offline_objects[id]
+            if off then
+                off.level_vertex_id = nil
+                off.active_section  = nil
+            end
+            if db.spawned_vertex_by_id then db.spawned_vertex_by_id[id] = nil end
+        end
+        return orig(self, se_obj)
+    end
+end
+
 function apply()
     _old_item_parts_evaluate         = item_parts.evaluate_parts
     _old_item_parts_func_disassembly = item_parts.func_disassembly
@@ -115,24 +137,6 @@ function apply()
         printf("[xrRazom] release_item_manager.clear() is now peer-session-gated")
     end
 
-    -- The new-game flow loads the level twice and leaves loaded = true over empty
-    -- state; initialize_obj must re-derive through determine_section_to_activate.
-    local _orig_phys_update = bind_physic_object.generic_physics_binder.update
-    bind_physic_object.generic_physics_binder.update = function(self, delta)
-        if not self.initialized and db.actor then
-            self.loaded = false
-        end
-        _orig_phys_update(self, delta)
-    end
-
-    local _orig_restr_update = bind_restrictor.restrictor_binder.update
-    bind_restrictor.restrictor_binder.update = function(self, delta)
-        if not self.initialized and db.actor then
-            self.loaded = false
-        end
-        _orig_restr_update(self, delta)
-    end
-
     -- Block all alife spawning on the client side.
     _G.alife_create = function(sec, pos, lid, gid, id, state)
         -- item_tent's sleepbag branch derefs se_obj.id inline: forward it, stub id.
@@ -143,8 +147,12 @@ function apply()
                 ui_item.get_sec_name("itm_sleepbag"), "ui_pda2_actor_sleep_location", "")
             return { id = XRR_SLEEPBAG_STUB_ID }
         end
-        if id or (sec and string.match(sec, "level_changer")) then
+        if sec and string.match(sec, "level_changer") then
             return alife():xrr_create_direct(sec, pos, lid, gid, id, state)
+        end
+        -- Gated: only the local actor may be a parent; a host object's contents arrive as rows.
+        if id then
+            return alife():create(sec, pos, lid, gid, id, state)
         end
     end
 
@@ -440,6 +448,9 @@ function apply()
     -- Only the actor-local dist_to_actor / nearest_to_actor_smart bookkeeping
     -- stays: condlists and mods read it.
     function smart_terrain.se_smart_terrain:try_respawn() end
+    -- Every creature here is the host's: a job would set m_smart_terrain_id and
+    -- walk the frozen record to its smart.
+    function smart_terrain.se_smart_terrain:register_npc() end
     function smart_terrain.se_smart_terrain:update()
         local se_actor = alife():actor()
         self.dist_to_actor = self.online and self.position:distance_to(se_actor.position) or math.huge
@@ -461,6 +472,9 @@ function apply()
 
         self.disabled = true
     end
+
+    clear_mirror_bookmark_on_spawn(xr_motivator and xr_motivator.motivator_binder, "xr_motivator.motivator_binder")
+    clear_mirror_bookmark_on_spawn(bind_monster and bind_monster.generic_object_binder, "bind_monster.generic_object_binder")
 
     function mob_walker.mob_walker:update() end
     function mob_walker.mob_walker:waypoint_callback() end

@@ -6,7 +6,6 @@
 #include "../core/xrr_section_placement.h"
 #include "xrr_container_sync.h"
 #include "xrr_entity_release.h"
-#include "xrr_mirror_map.h"
 #include "xrr_join_chunk.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -38,7 +37,7 @@ namespace
         "treasure_all_opened",
         // Vanilla-defined, unused by vanilla scripts; GAMMA's Quick Release marks player backpacks with it.
         "treasure_player",
-        // Deployed tents/sleeping bags; world-object sync skips them to avoid a double-spawn.
+        // Deployed tents/sleeping bags.
         "ui_pda2_actor_sleep_location",
     };
 
@@ -72,9 +71,13 @@ namespace
     bool s_host_scanned = false;
 
     std::unordered_map<u32, std::unordered_map<std::string, u16>> s_tracked;
-    // Anchors THIS peer initiated the removal of. stash_peer_removed erases the
-    // s_tracked entry, so apply_remove needs this to still tear the box down.
+    // Stashes THIS peer packed up: the host hands their backpack back to it alone.
     std::unordered_set<u32> s_pending_removal;
+
+    // A spot reaches the peer before its object's row (the row waits for the next
+    // drain, or for the peer's post-load settle), so it waits for the object.
+    struct ParkedAdd { u32 host_id; std::string spot, section, hint; };
+    xr_vector<ParkedAdd> s_parked_adds;
 
     // GetHintRaw, not GetHint: raw keeps string-ID hints as IDs for the peer to
     // translate at display time.
@@ -98,127 +101,78 @@ namespace
         XrrNewsI18n::decompile(meta.hint_raw.c_str(), meta.hint_parts);
     }
 
-    // Identity-links a level-static treasure at the same id (section-guarded), or
-    // materializes a player-deployed stash/tent/sleepbag that exists only host-side.
-    u16 resolve_or_spawn_stash_anchor(u32 host_id, pcstr section,
-                                      float x, float y, float z,
-                                      u32 lvid, u16 gvid, bool& spawned_fresh)
-    {
-        spawned_fresh = false;
-        const CALifeSimulator* alife_ro = ai().get_alife();
-        if (!alife_ro) return u16(-1);
-
-        if (CSE_Abstract* ex = alife_ro->objects().object(static_cast<u16>(host_id), true))
-        {
-            if (section && *section
-                && xr_strcmp(ex->s_name.c_str(), section) == 0
-                && smart_cast<CSE_ALifeInventoryBox*>(ex))
-                return static_cast<u16>(host_id);
-        }
-
-        if (!section || !*section) return u16(-1);
-
-        // Spawn OFFLINE at the host's id — the peer's a-life onlines it by
-        // proximity. Never identity-less: refused instead, the next join re-resolves.
-        CALifeSimulator* alife = const_cast<CALifeSimulator*>(alife_ro);
-        Fvector pos; pos.set(x, y, z);
-        const u16 adopt = xrr_adopt_host_id(host_id, section);
-        if (adopt == u16(-1))
-        {
-            Msg("![xrRazom][PDA] stash box host=%u sec=%s — id taken locally, anchor refused",
-                host_id, section);
-            return u16(-1);
-        }
-        CSE_Abstract* se = alife->spawn_item(section, pos, lvid, gvid, u16(-1), true, adopt);
-        if (!se)
-        {
-            Msg("![xrRazom][PDA] stash box spawn failed host=%u sec=%s", host_id, section);
-            return u16(-1);
-        }
-        // Never saved on the peer: the host re-replicates it every join.
-        if (auto* ao = smart_cast<CSE_ALifeObject*>(se))
-            ao->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
-
-        spawned_fresh = true;
-        Msg("[xrRazom][PDA] stash box materialized id=%u sec=%s", host_id, section);
-        return static_cast<u16>(se->ID);
-    }
-
-    // flCanSave=FALSE marks a box we materialized. A static box must never be
-    // destroyed: GE_DESTROY cascades over its children and overflows M_EVENT_PACK.
-    bool peer_owned_anchor(u16 id)
+    // The host's own object at its own id, of any class: a deployed box or bed, a
+    // static treasure box, or an item a quest marks. The peer never creates one.
+    bool anchor_held(u32 host_id, pcstr section)
     {
         const CALifeSimulator* alife = ai().get_alife();
-        CSE_Abstract* se = alife ? alife->objects().object(id, true) : nullptr;
-        CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-        return ao && !ao->m_flags.test(CSE_ALifeObject::flCanSave);
+        if (!alife || host_id >= 0xFFFFu || !section || !*section) return false;
+        CSE_Abstract* se = alife->objects().object(static_cast<u16>(host_id), true);
+        return se && xr_strcmp(se->s_name.c_str(), section) == 0;
     }
 
-    void apply_add(u32 host_id, pcstr spot, pcstr section,
-                   float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+    // A spot on an object this peer does not save (an item a mirror carries) would
+    // dangle after a reload.
+    bool anchor_saved(u16 id)
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        for (CSE_ALifeDynamicObject* se = alife ? alife->objects().object(id, true) : nullptr; se;
+             se = se->ID_Parent != u16(-1) ? alife->objects().object(se->ID_Parent, true) : nullptr)
+            if (!se->can_save()) return false;
+        return true;
+    }
+
+    void drop_parked_add(u32 host_id, pcstr spot)
+    {
+        s_parked_adds.erase(std::remove_if(s_parked_adds.begin(), s_parked_adds.end(),
+            [host_id, spot](const ParkedAdd& p) { return p.host_id == host_id && p.spot == spot; }),
+            s_parked_adds.end());
+    }
+
+    void apply_add(u32 host_id, pcstr spot, pcstr section, pcstr hint)
     {
         if (!spot || !*spot) return;
 
-        const shared_str spot_ss(spot);
-
-        auto& slots = s_tracked[host_id];
-        auto existing = slots.find(spot);
-        if (existing != slots.end())
+        if (!anchor_held(host_id, section))
         {
-            // A static box's all.spawn id survives a reload even if its map
-            // location died — the spot must still be placed for dedupe to hold.
-            CSE_Abstract* anchor_se = ai().get_alife()
-                ? ai().alife().objects().object(existing->second, true)
-                : nullptr;
-            if (anchor_se && Level().MapManager().HasMapLocation(spot_ss, existing->second))
-            {
-                Msg("[xrRazom][PDA] apply_stash_add: dedupe host=%u spot=%s anchor=%u sec=%s",
-                    host_id, spot, existing->second, anchor_se->s_name.c_str());
-                return;
-            }
-        }
-
-        bool spawned_fresh = false;
-        const u16 anchor_id = resolve_or_spawn_stash_anchor(host_id, section, x, y, z, lvid, gvid, spawned_fresh);
-        if (anchor_id == u16(-1))
-        {
-            Msg("[xrRazom][PDA] apply_stash_add: unresolved host=%u section=%s", host_id, section ? section : "");
+            for (ParkedAdd& p : s_parked_adds)
+                if (p.host_id == host_id && p.spot == spot)
+                {
+                    p.section = section ? section : "";
+                    p.hint    = hint ? hint : "";
+                    return;
+                }
+            s_parked_adds.push_back({ host_id, spot, section ? section : "", hint ? hint : "" });
+            Msg("[xrRazom][PDA] apply_stash_add: parked host=%u spot=%s section=%s — its object has not landed",
+                host_id, spot, section ? section : "");
             return;
         }
+        drop_parked_add(host_id, spot);
 
+        const u16 anchor_id = static_cast<u16>(host_id);
+        const shared_str spot_ss(spot);
         if (!Level().MapManager().HasMapLocation(spot_ss, anchor_id))
         {
-            pcstr label = (hint && *hint) ? hint : "";
-            if (!label[0])
-            {
-                if (ai().get_alife())
-                    if (CSE_Abstract* se = ai().alife().objects().object(anchor_id, true))
-                        label = se->s_name.c_str();
-            }
+            pcstr label = (hint && *hint) ? hint : section;
             RemoteApplyScope scope;
-            CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, anchor_id);
-            if (ml)
+            if (CMapLocation* ml = Level().MapManager().AddMapLocation(spot_ss, anchor_id))
             {
-                // A materialized box isn't saved, so neither is its spot, or a
-                // reload dangles a marker on a dead box.
-                ml->SetSerializable(!spawned_fresh);
+                ml->SetSerializable(anchor_saved(anchor_id));
                 ml->SetHint(label);
             }
-            Msg("[xrRazom][PDA] apply_stash_add: placed host=%u anchor=%u spot=%s label=%s",
-                host_id, anchor_id, spot, label);
+            Msg("[xrRazom][PDA] apply_stash_add: placed host=%u spot=%s label=%s",
+                host_id, spot, label);
         }
-        else
-        {
-            Msg("[xrRazom][PDA] apply_stash_add: refresh host=%u anchor=%u spot=%s fresh=%d",
-                host_id, anchor_id, spot, spawned_fresh ? 1 : 0);
-        }
-        slots[spot] = anchor_id;
+        s_tracked[host_id][spot] = anchor_id;
     }
 
     void apply_remove(u32 host_id, pcstr spot, pcstr item_section)
     {
         if (!spot || !*spot) return;
 
+        drop_parked_add(host_id, spot);
+
+        // The marker only: the host's own release voice removes a deployed object.
         auto it = s_tracked.find(host_id);
         if (it != s_tracked.end())
         {
@@ -232,14 +186,8 @@ namespace
                     RemoteApplyScope scope;
                     Level().MapManager().RemoveMapLocation(spot_ss, anchor_id);
                 }
-                const bool is_deployed = peer_owned_anchor(anchor_id);
-                // Not xrr_destroy_client_object: it no-ops on an OFFLINE box, leaking
-                // the CSE, which onlines as a ghost box later.
-                if (is_deployed)
-                    xrr_release_entity(anchor_id);
-                Msg("[xrRazom][PDA] apply_stash_remove: %s host=%u anchor=%u spot=%s",
-                    is_deployed ? "removed+released" : "marker removed (box kept)",
-                    host_id, anchor_id, spot);
+                Msg("[xrRazom][PDA] apply_stash_remove: marker removed host=%u spot=%s",
+                    host_id, spot);
                 it->second.erase(sit);
                 if (it->second.empty()) s_tracked.erase(it);
             }
@@ -248,15 +196,7 @@ namespace
         auto pit = s_pending_removal.find(host_id);
         if (pit != s_pending_removal.end())
         {
-            const u16 anchor = static_cast<u16>(host_id);
             s_pending_removal.erase(pit);
-
-            if (peer_owned_anchor(anchor))
-            {
-                xrr_release_entity(anchor);
-                Msg("[xrRazom][PDA] apply_stash_remove: initiator destroyed id=%u spot=%s",
-                    host_id, spot);
-            }
 
             // The backpack the host hands back to the initiator only.
             if (item_section && *item_section)
@@ -327,11 +267,11 @@ bool is_stash_spot(pcstr spot_type)
 }
 
 void recv_delta_stash_add(u32 host_id, pcstr spot, pcstr section,
-                          float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+                          float, float, float, u32, u16, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
-    apply_add(host_id, spot, section, x, y, z, lvid, gvid, hint);
+    apply_add(host_id, spot, section, hint);
 }
 
 void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
@@ -381,11 +321,11 @@ void recv_delta_stash_remove(u32 host_id, pcstr spot, pcstr item_section)
 }
 
 void recv_join_stash_spot(u32 host_id, pcstr spot, pcstr section,
-                          float x, float y, float z, u32 lvid, u16 gvid, pcstr hint)
+                          float, float, float, u32, u16, pcstr hint)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || mgr->is_host()) return;
-    apply_add(host_id, spot, section, x, y, z, lvid, gvid, hint);
+    apply_add(host_id, spot, section, hint);
 }
 
 void invalidate_stale_stash_anchors()
@@ -418,11 +358,30 @@ bool is_stash_anchor(u16 id)
     return it != s_tracked.end() && !it->second.empty();
 }
 
+void forget_stash_object(u16 id)
+{
+    s_host_known.erase(id);
+    s_parked_adds.erase(std::remove_if(s_parked_adds.begin(), s_parked_adds.end(),
+        [id](const ParkedAdd& p) { return p.host_id == id; }), s_parked_adds.end());
+}
+
 void emit_stash_join_bulk(HSteamNetConnection conn, u64 netid)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_host()) return;
     host_discovery_sweep();
+
+    // A destroyed bed's spot dies in C++, past the Lua seam that would forget it here.
+    for (auto it = s_host_known.begin(); it != s_host_known.end(); )
+    {
+        for (auto sit = it->second.begin(); sit != it->second.end(); )
+        {
+            if (anchor_held(it->first, sit->second.section.c_str())) ++sit;
+            else sit = it->second.erase(sit);
+        }
+        if (it->second.empty()) it = s_host_known.erase(it);
+        else ++it;
+    }
 
     JoinBulkChunker c(conn, XrrMsgType::JOIN_STASH_SPOTS);
     for (const auto& kv : s_host_known)
@@ -458,6 +417,29 @@ namespace detail
         s_host_scanned = false;
         s_tracked.clear();
         s_pending_removal.clear();
+        s_parked_adds.clear();
+    }
+
+    bool stash_parked_hint(u32 host_id, pcstr spot, pcstr hint)
+    {
+        for (ParkedAdd& p : s_parked_adds)
+            if (p.host_id == host_id && p.spot == spot)
+            {
+                p.hint = hint ? hint : "";
+                return true;
+            }
+        return false;
+    }
+
+    void stash_tick()
+    {
+        if (s_parked_adds.empty() || !g_pGameLevel || !ai().get_alife()) return;
+        // Collected first: apply_add drops the entry it lands.
+        xr_vector<ParkedAdd> landed;
+        for (const ParkedAdd& p : s_parked_adds)
+            if (anchor_held(p.host_id, p.section.c_str())) landed.push_back(p);
+        for (const ParkedAdd& p : landed)
+            apply_add(p.host_id, p.spot.c_str(), p.section.c_str(), p.hint.c_str());
     }
 
     void stash_host_added(u16 id, pcstr spot_type, pcstr hint)
@@ -523,14 +505,6 @@ namespace detail
         if (meta.hint_raw == (hint ? hint : "")) return;
         capture_hint(id, spot_type, hint, meta);
         send_spot_hint(id, spot_type, meta.hint_parts);
-    }
-
-    u16 stash_peer_anchor(u32 host_id, pcstr spot_type)
-    {
-        auto it = s_tracked.find(host_id);
-        if (it == s_tracked.end()) return static_cast<u16>(host_id);
-        auto sit = it->second.find(spot_type);
-        return sit == it->second.end() ? static_cast<u16>(host_id) : sit->second;
     }
 }
 

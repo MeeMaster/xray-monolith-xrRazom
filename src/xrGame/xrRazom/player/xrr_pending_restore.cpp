@@ -150,9 +150,16 @@ void XrrPendingRestore::inject_at_world_create()
     m_slot_assignments.clear();
     for (const auto& item : m_inventory)
     {
-        // A failed adoption still restores the item, just under an unshared id.
-        const u16 want = xrr_adopt_host_id(item.peer_item_id, item.section.c_str());
-        if (want == u16(-1)) ++fallback;
+        // The peer's own gear: a failed adoption still restores it, under an unshared
+        // id. Character-select ids past 0xFFFF take a fresh one by design.
+        const u16 want = xrr_adopt_host_id(item.peer_item_id);
+        if (want == u16(-1))
+        {
+            ++fallback;
+            if (item.peer_item_id < 0xFFFFu)
+                Msg("![xrRazom][idspace] gear restore: id=%u sec=%s taken locally — minting identity-less",
+                    u32(item.peer_item_id), item.section.c_str());
+        }
 
         // Asserts on an unknown section; the HELLO config fingerprint keeps the
         // peer's item set equal to the host's.

@@ -46,7 +46,7 @@ void CALifeSurgeManager::spawn_new_spawns()
 		CTimer					timer;
 		timer.Start				();
 #endif
-		create(object, spawn, *I, xrr_static_build_id(*I));   // xrRazom: 0xffff unless a peer build reserved it
+		create(object, spawn, *I);
 #ifdef DEBUG
 		if (psAI_Flags.test(aiALife))
 			Msg					("LSS : SURGE : SPAWN : [%s],[%s], level %s, time %f ms",*spawn->s_name,spawn->name_replace(),*ai().game_graph().header().level(ai().game_graph().vertex(spawn->m_tGraphID)->level_id()).name(),timer.GetElapsed_sec()*1000.f);
@@ -69,8 +69,9 @@ void CALifeSurgeManager::spawn_new_objects()
 {
 	fill_spawned_objects();
 	spawns().fill_new_spawns(m_temp_spawns, time_manager().game_time(), m_temp_spawned_objects);
-	xrr_peer_build_begin(m_temp_spawns);   // xrRazom: a peer builds the host's static set at the host's ids
+	xrr_peer_build_begin(m_temp_spawns);   // xrRazom: a peer keeps only its actor's spawn
 	spawn_new_spawns();
+	xrr_peer_build_rows();                 // xrRazom: the rest of a peer's world is the host's rows
 	xrr_peer_build_end();                  // xrRazom
 	VERIFY(graph().actor());
 }

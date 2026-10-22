@@ -18,25 +18,8 @@ bool xrr_is_peer_explosion();
 
 void xrr_send_join_destroyed_objects(HSteamNetConnection conn, u64 netid);
 
-// Host-released spawn-registry objects: broadcast via STATIC_RELEASED, replayed at join.
-void xrr_released_statics_clear();
-void xrr_send_join_released_statics(HSteamNetConnection conn, u64 netid);
-void xrr_handle_static_released(XrrReader& rd);   // peer side
-
-// The host's static id table (spawn_id -> object id, 0xFFFF = none). It heads
-// WORLD_CREATE, where the peer build executes it; world-create releases, sweeps
-// and verifies against it, and STATIC_LIVE_SET is the Phase-B catch-up.
-struct XrrWriter;
-void xrr_build_static_id_table(xr_vector<u16>& out);   // empty = degenerate host state
-void xrr_write_static_id_table(XrrWriter& w, const xr_vector<u16>& table);
-// u32 count + u16[count]; false, with rd.ok cleared, on a malformed block.
-bool xrr_read_static_id_table(XrrReader& rd, xr_vector<u16>& out);
-void xrr_send_static_live_set(HSteamNetConnection conn, u64 netid);
-void xrr_handle_static_live_set(XrrReader& rd);
-void xrr_apply_static_live_set(const xr_vector<u16>& table, const char* site, bool after_build);
-void xrr_peer_stash_static_table(xr_vector<u16>&& table, const char* from);
-void xrr_peer_apply_static_live_set();
-void xrr_peer_drop_static_live_set();
+// Peer side of STATIC_RELEASED, a host release of a spawn-registry or seed object.
+void xrr_handle_static_released(XrrReader& rd);
 
 // Runtime handlers
 void xrr_handle_peer_destroyable_hit(XrrReader& rd);

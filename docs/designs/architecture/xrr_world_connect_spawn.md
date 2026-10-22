@@ -106,10 +106,10 @@ the logic-heal patch then correct.
    - in step one, all creatures and squads, because today the peer has none either;
    - `client_data` of rows off the peer's level, which vanilla would drop at `on_register` anyway.
      *Corrected: not filtered.* Vanilla drops it only when `keep_saved_data_anyway()` is false
-     (`alife_dynamic_object.cpp:318-326`). That predicate is true for physic objects, doors,
-     lamps, cars, helis, restrictors, traders and every zone, whose off-level `client_data`
-     vanilla keeps. The engine's own `on_register` does the scoping on the peer, and a host strip
-     would save 13–20 KB.
+     (`alife_dynamic_object.cpp:318-326`). That predicate is true only for anomalous zones and the
+     companion `se_projector` / `se_stmgun`; every other class loses its off-level `client_data` on
+     the host's own load as well. The engine's own `on_register` does the same scoping on the peer,
+     and a host strip would save 13–20 KB.
 3. **Scope.** Items, containers, world objects and anomalies cover the whole map at join, about
    0.35 MB compressed for non-creature dynamics. *Corrected:* with the statics included, the join
    is 1.47–1.76 MB LZO aged (see Measured). A level transition then carries no item or
@@ -121,6 +121,9 @@ the logic-heal patch then correct.
    - xrRazom keeps deciding *when* (the host's online set), the mirror flags, AI suppression, and
      deaths.
    - The hand-built entity in `create_mirror_cse` goes away.
+   - *Corrected (2026-10-19):* the rows ride the online edge, not a per-level burst. A vanilla MP
+     client holds an object only while the server has it online, and the peer copies that for
+     creatures.
 5. **One spawn message for runtime creations, as vanilla's `M_SPAWN`.** A new host entity of any
    kind sends its row, which collapses the per-kind spawn messages into one: `ALIFE_ENTITY_ONLINE`'s
    record, the `ITEM_SPAWN` variants, and seed deltas.
@@ -222,5 +225,8 @@ These stay:
 
 1. **The substitute for everything except creatures.** Whole-map rows through the await step, the
    peer world created by load, the retired syncs above deleted.
-2. **Mirrors from rows, per level.** Engine switching brings them online.
+2. **Creatures the vanilla-MP way.** *Corrected (2026-10-19, model B):* no per-level offline burst.
+   A creature's online edge sends its row and its inventory rows. The peer creates the record, or
+   refreshes the one it kept, and the engine's own switching brings it online. Offline keeps the
+   record and its ids; only a release deletes. See the plan's stage-5 model-B block.
 3. **Runtime spawns** through the one row message.

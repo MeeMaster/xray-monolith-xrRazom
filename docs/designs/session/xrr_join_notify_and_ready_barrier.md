@@ -87,7 +87,7 @@ Outcome variants, both matching the report:
   flight or fired before LOAD_LEVEL(C) arrived, the host — now on C —
   processes it without any level validation. `handle_client_ready`
   (`xrr_rpc_join.cpp:823`) takes the reported x/y/z/lvid/gvid at face value and
-  `SpawnPeerProxy`s with another level's vertex ids → the avatar appears at
+  spawns the avatar (`xrr_proxy_spawn`) with another level's vertex ids → the avatar appears at
   nonsense coordinates.
 
 ### 1.3 fake_start candidates (report 3 — no logs, static analysis)

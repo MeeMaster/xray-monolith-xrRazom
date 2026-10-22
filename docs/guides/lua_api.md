@@ -401,8 +401,6 @@ it rides the savegame (e.g. `xrr_local_arena_deposit`).
 
 | Method | Args | Notes |
 | --- | --- | --- |
-| `SpawnPeerProxy(netid, nickname, visual, faction, weapon_section, active_slot, x, y, z, lvid, gvid)` | `string, string, string, string, string, number(u8), 3×float, number, number` | Host-side spawn of a peer's avatar. Driven by the join flow — you should not need this. |
-| `EmitJoinSyncTo(netid)` | `string` | Host: re-send the Phase-A join snapshot bundle to one peer. |
 | `SendLoadLevel(netid, level, lvid, gvid, x, y, z, faction)` | `string, string, 2×number, 3×float, string` | Host: send a returning peer into a level. The peer's saved `peer_db` position takes precedence over the passed one when it is on the same level and resolves to a valid vertex. |
 | `SendShowStart(netid, level, lvid, gvid, x, y, z, game_mode_flags, eco_tier)` | `string, string, 2×number, 3×float, 2×number(u8)` | Host: send a *new* peer its start location + session rules. |
 | `SendCharacterSelect(faction, money, items_str)` | `string, number, string` | Peer → host: submit the new-game menu's faction + loadout. `items_str` is `"section:count,section:count,…"`, already ammo-expanded by the menu. Host builds the authoritative record and sends the peer into the level. |
@@ -556,6 +554,8 @@ mirror or a mirror corpse are ignored — the host streams that health.
 | `StashHostId(local_id)` | `number` | `number` | Peer-side membership test for a deployed stash anchor (sleeping bag / tent bed): returns `local_id` unchanged when it is a tracked anchor, `0` otherwise. Anchors wear the host's id like everything else; gate a pack-up despawn request on this. |
 | `SquadAnchor(host_id)` | `number` | `number` (u16) | Peer-side: squad srv id (or its commander's srv id) → a local anchor to hang a task marker on — the commander's mirror, or an on-demand invisible beacon. `65535` when not a registry squad. Also stamps a task-reference time so the beacon stays alive while a task rides it. |
 | `HostIdIsSquad(host_id)` | `number` | `bool` | Host-side: is this srv id a tracked squad (or its commander)? Gates the task-drift re-broadcast. |
+| `SquadOfMember(member_id)` | `number(u16)` | `number` (u16) | Peer-side: the host squad a member srv id belongs to, `65535` when the squad isn't tracked. Stands in for `se.group_id`, which mirrors don't carry. |
+| `IsTrackedSquad(squad_id)` | `number(u16)` | `bool` | Peer-side: true while the squad registry holds this squad srv id. |
 | `PinShadow(se_id)` | `number` (u16) | — | Marks a peer-local shadow anchor (map-spot-only entity) as never-online and never-saved. Done in C++ because the Lua `can_switch_online` binding is missing on several server-class hierarchies — calling it directly throws and aborts the whole task handler. |
 | `SetItemCondition(item_id, condition)` | `number(u16), float` | `bool` | Host: write a world item's condition onto its server entity (and the live object, when there is one). The engine gives Lua no setter for an *offline* item, which is why `game_setup` parks its roll until pickup. Peers that already have the item receive the change; one still queued for them carries it in its spawn. Clamped to 0–1. `false` on a peer, or when the id is not an alife item. The entity is not the whole truth for condition — the vanilla binder tables (`bind_item.item_condition`, `item_device.dev_condition`) restore over it on the binder's first update, so write those too (see `bake` in `xrr_patch_game_setup.script`). |
 | `SetAmmoCount(item_id, count)` | `number(u16), number(u16)` | `bool` | Same, for an ammo box's round count. No binder table shadows this one. |
@@ -709,7 +709,6 @@ host's authoritative result states the outcome as fact.
 | Method | Args | Notes |
 | --- | --- | --- |
 | `RequestContainerContents(id, kind)` | `number(u16), number(u8)` | Peer → host on open. `kind`: `0` = box, `1` = corpse. Self-gates (session active, not host) and debounces on the synced-container TTL. Needed because Anomaly's inventory UI opens boxes straight from the use callback, never through the engine path where the C++ request hook lives. |
-| `BroadcastContainerContents(id, kind)` | `number(u16), number(u8)` | Host → party: push authoritative contents. Same `kind` mapping. |
 | `SendContainerDetach(cont_id, wpn_id, typ)` | `number, number, number(u8)` | Peer → host: detach an addon from a weapon inside a container. `typ`: `0` scope, `1` silencer, `2` grenade launcher. |
 | `SendContainerUnload(cont_id, wpn_id)` | `number, number` | Peer → host: unload a weapon inside a container. |
 | `SendContainerDisassemble(cont_id, item_id, tool_section)` | `number, number, string` | Peer → host: disassemble inside a container. The peer's local half is tool wear + statistic + animation only; the parts arrive via the host's facts. |

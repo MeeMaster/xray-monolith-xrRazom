@@ -157,30 +157,6 @@ function xrr_collect_interactable_states()
         end
     end
 
-    if db.level_doors then
-        for id in pairs(db.level_doors) do
-            local to = db.storage[id]
-            local section = to and to.active_section
-            if section and to.ph_door and to.ph_door.door_action then
-                n = n + 1; result[n] = id
-                n = n + 1; result[n] = 1
-                n = n + 1; result[n] = section
-            end
-        end
-    end
-
-    if xrr_patch_restrictor_logic and xrr_patch_restrictor_logic.is_replicated and db.zone_by_name then
-        for _, zone in pairs(db.zone_by_name) do
-            local id = zone:id()
-            if xrr_patch_restrictor_logic.is_replicated(id) then
-                local to = db.storage[id]
-                n = n + 1; result[n] = id
-                n = n + 1; result[n] = 1
-                n = n + 1; result[n] = (to and to.active_section) or "nil"
-            end
-        end
-    end
-
     return result
 end
 

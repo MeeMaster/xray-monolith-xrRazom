@@ -6,8 +6,8 @@ class  XrrNetManager;
 
 // alife():teleport_object of a world fixture (a car, a hidden box, a level changer).
 // The host moves its copy and every peer repeats the move; a peer asks the host rather
-// than moving a shared fixture itself. Items, creatures, squads and helicopters ride
-// their own channels and are never sent.
+// than moving a shared fixture itself. Items, creatures and squads ride their own
+// channels and are never sent.
 
 // Host: the engine move plus the broadcast. False, with nothing done, for anything but a
 // world fixture or outside a host session.

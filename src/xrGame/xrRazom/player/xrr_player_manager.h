@@ -39,6 +39,13 @@ public:
 
     bool is_ready(u64 netid) const;
 
+    // World-subscribed = holds a row-built copy of the host's world, so world
+    // deltas must reach it before CLIENT_READY. Survives clear_ready: a
+    // cross-level transition keeps the peer's world.
+    void subscribe_world(u64 netid);
+    void clear_world(u64 netid);
+    bool is_world_reachable(u64 netid) const;
+
     // Live = past the load screen with the gear restore settled. A level
     // transition or save load waits for live, not ready: before it the peer's
     // actor is not yet the one its autosave would have to carry.
@@ -48,6 +55,7 @@ public:
 private:
     xr_vector<PeerInfo>  m_peers;
     xr_vector<u64>       m_ready_peers;
+    xr_vector<u64>       m_world_peers;
     xr_vector<u64>       m_live_peers;
 };
 

@@ -22,11 +22,12 @@ namespace XrrPdaSync { namespace detail
     void sterrain_host_hint   (u16 id, pcstr spot_type, pcstr hint);
     void stash_host_hint      (u16 id, pcstr spot_type, pcstr hint);
 
-    // Peer: the local id carrying a host stash spot (the host id when untracked).
-    u16  stash_peer_anchor    (u32 host_id, pcstr spot_type);
+    // Peer: a hint for a stash spot still waiting for its object. False when none waits.
+    bool stash_parked_hint(u32 host_id, pcstr spot, pcstr hint);
 
     // Per-tick hooks.
     void role_tick   (u32 now);
+    void stash_tick  ();
 
     // Entity-death hooks.
     void role_peer_entity_died      (u16 local_id);

@@ -232,12 +232,6 @@ static void lua_pda_register_map_spot(XrrPdaFacade*, pcstr spot_type, pcstr fami
 }
 
 // XrrPlayers
-static void lua_players_spawn_proxy(XrrPlayersFacade*, pcstr peer_netid_str, pcstr nickname,
-    pcstr visual, pcstr faction, pcstr weapon_section, u8 active_slot,
-    float x, float y, float z, u32 lvid, u32 gvid)
-{ xrr_proxy_spawn(M(), xrr_str_to_u64(peer_netid_str), nickname, visual, faction,
-                  weapon_section, active_slot, x, y, z, lvid, gvid); }
-
 // Lua passes obj:id() — a LOCAL id, equal to host_id only on the host.
 static bool lua_players_is_dummy(XrrPlayersFacade*, u32 local_id)
 { return M()->dummies().is_dummy_local(static_cast<u16>(local_id)); }
@@ -284,9 +278,6 @@ static void lua_players_declare_hit_scale(XrrPlayersFacade*, pcstr key, float fa
 // 1.0 outside a relayed peer hit, and for a consumer that declared nothing.
 static float lua_players_relayed_hit_scale(XrrPlayersFacade*, pcstr key)
 { return xrr_hit_scale_relayed(key); }
-
-static void lua_players_emit_join_sync(XrrPlayersFacade*, pcstr peer_netid_str)
-{ xrr_proxy_emit_join_sync_to(M(), xrr_str_to_u64(peer_netid_str)); }
 
 static bool lua_players_has_peer_data(XrrPlayersFacade*, pcstr nickname)
 { return M()->has_peer_data_lua(nickname); }
@@ -806,6 +797,12 @@ static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
 static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
 { return XrrSquadSync::host_id_is_squad(host_id); }
 
+static u16 lua_alife_squad_of_member(XrrAlifeFacade*, u16 member_id)
+{ return XrrSquadSync::squad_of_member(member_id); }
+
+static bool lua_alife_is_tracked_squad(XrrAlifeFacade*, u16 squad_id)
+{ return XrrSquadSync::is_tracked_squad(squad_id); }
+
 // A saved shadow resurrects outside the dedup registry. In C++ because Lua's
 // can_switch_online is missing on several server classes.
 static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
@@ -1018,9 +1015,6 @@ static void lua_world_mark_se_dirty(XrrWorldFacade*, u32 id)
 static void lua_world_touch_world_mdata(XrrWorldFacade*, pcstr key)
 { xrr_world_mdata_touch(key); }
 
-static void lua_world_broadcast_container(XrrWorldFacade*, u16 id, u8 kind)
-{ xrr_broadcast_container_snapshot(id, kind == 1 ? XrrSnapKind::Corpse : XrrSnapKind::Box); }
-
 // Called from Lua because ui_inventory's open trips the TopInputReceiver guard
 // in CUIGameSP::StartCarBody, where an engine-side hook would sit.
 static void lua_world_request_container(XrrWorldFacade*, u16 id, u8 kind)
@@ -1227,7 +1221,6 @@ void xrr_script_register(lua_State* L)
             .def("HostEcoTier",              &lua_net_host_eco_tier),
 
         class_<XrrPlayersFacade>("XrrPlayersType")
-            .def("SpawnPeerProxy",               &lua_players_spawn_proxy)
             .def("IsPlayerDummy",                &lua_players_is_dummy)
             .def("PlayerDummyPeerNetid",         &lua_players_dummy_peer_netid)
             .def("PeerAvatarId",                 &lua_players_peer_avatar_id)
@@ -1235,7 +1228,6 @@ void xrr_script_register(lua_State* L)
             .def("PeerNickByConn",               &lua_players_peer_nick_by_conn)
             .def("DeclareHitScale",              &lua_players_declare_hit_scale)
             .def("RelayedHitScale",              &lua_players_relayed_hit_scale)
-            .def("EmitJoinSyncTo",               &lua_players_emit_join_sync)
             .def("HasPeerData",                  &lua_players_has_peer_data)
             .def("AnyPeerBeyond",                &lua_players_any_peer_beyond)
             .def("GetPeerFaction",               &lua_players_get_peer_faction)
@@ -1308,6 +1300,8 @@ void xrr_script_register(lua_State* L)
             .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
+            .def("SquadOfMember",         &lua_alife_squad_of_member)
+            .def("IsTrackedSquad",        &lua_alife_is_tracked_squad)
             .def("PinShadow",             &lua_alife_pin_shadow)
             .def("SetItemCondition",      &lua_alife_set_item_condition)
             .def("SetAmmoCount",          &lua_alife_set_ammo_count)
@@ -1349,7 +1343,6 @@ void xrr_script_register(lua_State* L)
             .def("SendWorldEffector",        &lua_world_send_world_effector)
             .def("SendPeerStashDeploy",      &lua_world_send_peer_stash_deploy)
             .def("SendPeerStashCleaned",     &lua_world_send_peer_stash_cleaned)
-            .def("BroadcastContainerContents", &lua_world_broadcast_container)
             .def("RequestContainerContents", &lua_world_request_container)
             .def("SendContainerDetach",      &lua_world_send_container_detach)
             .def("SendContainerUnload",      &lua_world_send_container_unload)

@@ -2,19 +2,26 @@
 #include "xrr_net_sockets.h"
 #include "xrr_transport.h"
 
-// A reliable send that does not fit the GNS send buffer (512 KB default) is
-// dropped, not queued, and the join flow bursts several hundred KB in one tick.
-static constexpr int32 XRR_NET_SEND_BUFFER_BYTES = 4 * 1024 * 1024;
+static constexpr int XRR_NET_SEND_OPTS = 3;
+
+// Accepted connections inherit a listen socket's options.
+static int add_send_opts(SteamNetworkingConfigValue_t* opts, int n)
+{
+    opts[n++].SetInt32(k_ESteamNetworkingConfig_SendBufferSize, XRR_NET_SEND_BUFFER_BYTES);
+    opts[n++].SetInt32(k_ESteamNetworkingConfig_SendRateMin, XRR_NET_SEND_RATE_MIN);
+    opts[n++].SetInt32(k_ESteamNetworkingConfig_SendRateMax, XRR_NET_SEND_RATE_MAX);
+    return n;
+}
 
 bool XrrServer::open_listen_socket(u16 virtual_port,
                                    PFN_SteamNetConnectionStatusChanged callback)
 {
-    SteamNetworkingConfigValue_t opts[2];
+    SteamNetworkingConfigValue_t opts[1 + XRR_NET_SEND_OPTS];
     int n = 0;
     if (callback)
         opts[n++].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
                          reinterpret_cast<void*>(callback));
-    opts[n++].SetInt32(k_ESteamNetworkingConfig_SendBufferSize, XRR_NET_SEND_BUFFER_BYTES);
+    n = add_send_opts(opts, n);
 
     m_socket = SteamNetworkingSockets()->CreateListenSocketP2P(virtual_port, n, opts);
     return m_socket != k_HSteamListenSocket_Invalid;
@@ -41,11 +48,11 @@ bool XrrServer::open_listen_socket_ip(u16 port,
     localAddr.Clear();
     localAddr.m_port = port;
 
-    SteamNetworkingConfigValue_t opts[2];
+    SteamNetworkingConfigValue_t opts[1 + XRR_NET_SEND_OPTS];
     opts[0].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
-    opts[1].SetInt32(k_ESteamNetworkingConfig_SendBufferSize, XRR_NET_SEND_BUFFER_BYTES);
+    const int n = add_send_opts(opts, 1);
 
-    m_socket = SteamNetworkingSockets()->CreateListenSocketIP(localAddr, 2, opts);
+    m_socket = SteamNetworkingSockets()->CreateListenSocketIP(localAddr, n, opts);
     return m_socket != k_HSteamListenSocket_Invalid;
 }
 
@@ -77,12 +84,12 @@ static bool parse_ip_addr(pcstr addr_port, SteamNetworkingIPAddr& out)
 bool XrrClient::connect(const SteamNetworkingIdentity& host_identity, u16 virtual_port,
                         PFN_SteamNetConnectionStatusChanged callback)
 {
-    SteamNetworkingConfigValue_t opts[2];
+    SteamNetworkingConfigValue_t opts[1 + XRR_NET_SEND_OPTS];
     int n = 0;
     if (callback)
         opts[n++].SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged,
                          reinterpret_cast<void*>(callback));
-    opts[n++].SetInt32(k_ESteamNetworkingConfig_SendBufferSize, XRR_NET_SEND_BUFFER_BYTES);
+    n = add_send_opts(opts, n);
 
     m_connection = SteamNetworkingSockets()->ConnectP2P(host_identity, virtual_port, n, opts);
     return m_connection != k_HSteamNetConnection_Invalid;
@@ -95,11 +102,11 @@ bool XrrClient::connect_ip(pcstr addr_port,
     if (!parse_ip_addr(addr_port, addr))
         return false;
 
-    SteamNetworkingConfigValue_t opts[2];
+    SteamNetworkingConfigValue_t opts[1 + XRR_NET_SEND_OPTS];
     opts[0].SetInt32(k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 2);
-    opts[1].SetInt32(k_ESteamNetworkingConfig_SendBufferSize, XRR_NET_SEND_BUFFER_BYTES);
+    const int n = add_send_opts(opts, 1);
 
-    m_connection = SteamNetworkingSockets()->ConnectByIPAddress(addr, 2, opts);
+    m_connection = SteamNetworkingSockets()->ConnectByIPAddress(addr, n, opts);
     return m_connection != k_HSteamNetConnection_Invalid;
 }
 

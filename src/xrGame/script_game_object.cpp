@@ -825,6 +825,7 @@ void CScriptGameObject::SetAmmoElapsed(int ammo_elapsed)
 	CWeapon* weapon = smart_cast<CWeapon*>(&object());
 	if (!weapon) return;
 	weapon->SetAmmoElapsed(ammo_elapsed);
+	xrr_on_item_ammo_set(object().ID()); // xrRazom: host-only, a no-op outside a session
 }
 
 //Alundaio

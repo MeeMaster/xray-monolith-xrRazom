@@ -195,14 +195,6 @@ public:
 		return (m_tID_Generator.tfGetID(ID));
 	}
 
-	// xrRazom: fresh mint restricted to blocks [block_lo, block_hi) — used by
-	// the HOST to manufacture lease IDs above the peer's virgin frontier.
-	// Bypasses the lease-draw branch by construction (direct generator call).
-	IC u16 xrr_idgen_bounded(u32 block_lo, u32 block_hi)
-	{
-		return (m_tID_Generator.tfGetID(u16(0xffff), block_lo, block_hi));
-	}
-
 	// ---- xrRazom (shared ID space) -------------------------------------------
 	// Probe before reserving: PerformIDgen(id) on a taken ID is an R_ASSERT CTD.
 	IC bool xrr_id_is_free(u16 ID) const { return (m_tID_Generator.bIsFree(ID)); }

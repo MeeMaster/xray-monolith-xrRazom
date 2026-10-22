@@ -194,7 +194,7 @@ protected:
 	LevelMapSyncData map_data;
 	bool synchronize_map_data();
 	bool synchronize_client();
-	bool xr_stdcall xrr_net_start_await_table();   // xrRazom: peer waits for the host's static id table, before the server exists
+	bool xr_stdcall xrr_net_start_await_cut();     // xrRazom: peer waits for the host's world cut, before the server exists
 	bool xr_stdcall net_start1();
 	bool xr_stdcall net_start2();
 	bool xr_stdcall xrr_net_start_hold();   // xrRazom: peer boot hold, between the connect and the world step

@@ -196,7 +196,6 @@ static void peer_apply(CSE_ALifeDynamicObject* se, u16 gvid, u32 lvid, const Fve
         Msg("[xrRazom][teleport] %s(%u) kept: the local actor sits in it", se->s_name.c_str(), u32(id));
         return;
     }
-    if (xrr_release_in_flight(id)) return;
     if (se->m_tGraphID == gvid && se->m_tNodeID == lvid && se->o_Position.similar(pos)) return;
     // Mid-spawn: the CObject is still in the net queue, and teleport_object would offline it.
     if (se->m_bOnline && !Level().Objects.net_Find(id))

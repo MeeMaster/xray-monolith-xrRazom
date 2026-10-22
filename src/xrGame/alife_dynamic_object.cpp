@@ -169,7 +169,9 @@ void CSE_ALifeDynamicObject::try_switch_online()
 
 	if (!can_switch_offline())
 	{
-		alife().switch_online(this);
+		// xrRazom: a peer waits out a destroyed copy still holding the client slot.
+		if (!xrr_peer_online_waits(ID))
+			alife().switch_online(this);
 		return;
 	}
 
@@ -182,7 +184,8 @@ void CSE_ALifeDynamicObject::try_switch_online()
 		return;
 	}
 
-	alife().switch_online(this);
+	if (!xrr_peer_online_waits(ID))
+		alife().switch_online(this);
 }
 
 void CSE_ALifeDynamicObject::try_switch_offline()
@@ -327,5 +330,6 @@ void CSE_ALifeDynamicObject::clear_client_data()
 
 void CSE_ALifeDynamicObject::on_failed_switch_online()
 {
-	clear_client_data();
+	if (!xrr_peer_keeps_row_client_data(ID))
+		clear_client_data();
 }

@@ -84,6 +84,37 @@ bool PendingMirrorSpawn::read(XrrReader& rd)
     return rd.good();
 }
 
+void PendingMirrorSpawn::write_tail(XrrWriter& w) const
+{
+    w.w_f32(yaw);
+    w.w_u8(weap_slot);
+    w.w_str(weap_sec.c_str());
+    w.w_u8(body_state);
+    w.w_u8(mental_state);
+    w.w_u8(movement_type);
+    w.w_u8(flags);
+    w.w_u8(invulnerable);
+    w.w_u8(xrr_npc_flags_get(static_cast<u16>(host_id)));
+    w.w_str(script_anim.c_str());
+    w.w_u8(script_anim_flags);
+}
+
+bool PendingMirrorSpawn::read_tail(XrrReader& rd)
+{
+    yaw = rd.r_f32();
+    weap_slot = rd.r_u8();
+    XrrStrView weap = rd.r_str();  weap_sec.assign(weap.ptr, weap.len);
+    body_state    = rd.r_u8();
+    mental_state  = rd.r_u8();
+    movement_type = rd.r_u8();
+    flags         = rd.r_u8();
+    invulnerable  = rd.r_u8();
+    npc_flags     = rd.r_u8();
+    XrrStrView anim = rd.r_str();  script_anim.assign(anim.ptr, anim.len);
+    script_anim_flags = rd.r_u8();
+    return rd.good();
+}
+
 bool MirrorRegistry::is_mirror(u16 id) const
 {
     return m_client_ids.count(id) != 0;
@@ -158,7 +189,6 @@ void MirrorRegistry::teardown_registered(u16 id)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
-    mgr->drop_npc_inventory(id);
     // Unconditional: a weapon change can be queued for an id whose mirror is
     // still only queued.
     cancel_pending_arm(id);
@@ -202,11 +232,11 @@ void MirrorRegistry::move_to_dead(u16 client_id)
     if (!is_mirror(client_id))
         return;
 
-    // The inventory stays: the host's corpse CONTAINER_SNAPSHOT reconcile owns
-    // corpse loot, the torch included; only its light goes.
+    // The inventory stays: the host's item facts own corpse loot, the torch
+    // included; only its light goes.
     put_out_npc_torch(client_id);
 
-    // Tracking only, no destroy: the weapon stays on the corpse for reconcile.
+    // Tracking only, no destroy: the weapon stays on the corpse.
     m_weapons.erase(client_id);
 
     // xrr_on_entity_die must see is_mirror()==false during Die(), or it reports
@@ -302,6 +332,11 @@ bool xrr_is_player_dummy(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     return mgr && mgr->dummies().is_dummy_local(id);
+}
+
+bool xrr_is_remote_actor(const CActor* a)
+{
+    return a != g_actor;
 }
 
 bool xrr_is_mirror_or_corpse(u16 id)
@@ -503,11 +538,7 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
         // A bare reservation of the replaced generator; the next join mints a fresh one.
         xrr_proxy_drop_host_actor_wire_id("alife load");
         xrr::idspace::host_audit_lease_records("alife load");
-        xrr::idspace::host_reset_static_watermark();   // describes the world that just died
     }
-
-    // Only a fresh new game resets the peer's frontier capture.
-    xrr::idspace::peer_on_world_created(loaded_from_save);
 
     // Only now: the bundle is served from this world's generator and sidecar.
     if (mgr->is_host())

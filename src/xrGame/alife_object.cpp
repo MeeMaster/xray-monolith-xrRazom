@@ -19,9 +19,8 @@ void CSE_ALifeObject::spawn_supplies()
 
 void CSE_ALifeObject::spawn_supplies(LPCSTR ini_string)
 {
-	// xrRazom: a peer build takes every static's id from the host's table, so its
-	// [spawn] children no longer hold ids in place. Their rolls would only make
-	// contents the host did not; CONTAINER_OPEN and the trade sync bring the host's.
+	// xrRazom: a peer builds its world from the host's rows, contents included; a
+	// [spawn] roll would only add contents the host does not have.
 	if (xrr_peer_world_build_active())
 		return;
 

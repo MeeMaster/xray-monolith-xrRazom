@@ -12,6 +12,7 @@
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_peer_data.h"
+#include "../player/xrr_peer_proxy.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_level_music_sync.h"
@@ -23,12 +24,12 @@
 #include "../sync/xrr_destroyable_sync.h"
 #include "../core/xrr_id_space.h"
 #include "../sync/xrr_possession.h"
-#include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_achievement_sync.h"
 #include "../sync/xrr_route_sync.h"
 #include "../sync/xrr_encyclopedia_sync.h"
 #include "../sync/xrr_squad_sync.h"
 #include "../sync/xrr_world_seed.h"
+#include "../sync/xrr_world_rows.h"
 #include "Level.h"
 #include "actor_defs.h"
 #include "Actor.h"
@@ -415,20 +416,24 @@ static void handle_world_create(XrrReader& rd)
         Msg("! [xrRazom] WORLD_CREATE | no world build in flight — discarded");
         return;
     }
+    xrr::worldrows::peer_note_world_create();
 
-    // The table overwrites the await step's copy with the same bytes; the lease is
-    // refused if the await step already took it. A malformed head clears rd.ok:
-    // every field below falls back to its default.
+    // Stamped net of queue residence, since the load pump freezes dwTimeGlobal. A
+    // malformed head clears rd.ok: every field below falls back to its default.
     {
-        xr_vector<u16> table, lease;
-        if (xrr_read_world_create_head(rd, table, lease))
+        xr_vector<u16> lease;
+        u64   host_time_ms = 0;
+        float host_tf      = 1.f;
+        if (xrr_read_world_create_head(rd, lease, host_time_ms, host_tf))
         {
-            xrr_peer_stash_static_table(std::move(table), "WORLD_CREATE");
             if (!lease.empty())
                 xrr::idspace::peer_stash_lease(lease.data(), (u32)lease.size());
+            if (host_time_ms)
+                xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
+                                                    Device.TimerAsync() - xrr_msg_queue_wait_ms());
         }
         else
-            Msg("![xrRazom][idspace] WORLD_CREATE head (static id table + lease): malformed — bundle skipped");
+            Msg("![xrRazom][idspace] WORLD_CREATE head (lease + clock): malformed — bundle skipped");
     }
 
     XrrStrView faction = rd.r_str();
@@ -440,15 +445,6 @@ static void handle_world_create(XrrReader& rd)
     float join_health = rd.r_f32();
     if (!rd.ok || !(join_health >= 0.f)) join_health = 1.f;
     xrr_world_entry().set_join_health(join_health);
-
-    // Stamped in real time, net of queue residence: the load pump freezes dwTimeGlobal.
-    {
-        const u64   host_time_ms = rd.r_u64();
-        const float host_tf      = rd.r_f32();
-        if (rd.ok && host_time_ms)
-            xrr_world_entry().set_pending_clock(host_time_ms, host_tf,
-                                                Device.TimerAsync() - xrr_msg_queue_wait_ms());
-    }
 
     // The m_data blob, always present: its delivery arms the harvest. A bad
     // length loses the gear block's position, so the whole bundle is skipped.
@@ -565,10 +561,10 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
 
         mgr->reset_level_state();
 
-        // Every boot that expects a bundle starts here, so a table or id-space latch
-        // left by a boot that failed before its world step dies here too.
-        xrr_peer_drop_static_live_set();
+        // Every boot that expects a bundle starts here, so an id-space latch or a
+        // world cut left by a boot that failed before its world step dies here too.
         xrr::idspace::peer_reset_world_ids_latch();
+        xrr::worldrows::peer_reset("LOAD_LEVEL");
 
         // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
         // the one branch that builds no world disarms this below.
@@ -604,8 +600,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
             xrr_world_entry().set_pending_auto_rejoin(true);
             xrr_world_entry().arm_boot_in_flight();
             xrr_world_entry().arm_coop_boot_latch();
+            xrr::worldrows::peer_arm_expected();
             // The queued backlog describes the world this message discards.
-            xrr_msg_queue_drop_preceding();
+            xrr_msg_queue_drop_preceding(false);
             if (load_kind == XRR_LOAD_SAVE_LOAD_DETACH)
             {
                 // Held gives belong to the discarded timeline; a union snapshot
@@ -622,6 +619,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         else if (!was_in_game && !mgr->is_game_loaded())
         {
             xrr_world_entry().set_pending_world_sync(true);
+            xrr::worldrows::peer_arm_expected();
             // A queued auto-rejoin boots in this same menu tick; a second StartGame
             // would start a second level boot and trip R_ASSERT(0 == g_pGameLevel).
             if (!xrr_world_entry().auto_rejoin_pending())
@@ -643,7 +641,8 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
                 xrr_world_entry().set_pending_world_sync(true);
                 // No coop-boot latch: a ChangeLevel from a live world never ends at fake_start.
                 xrr_world_entry().arm_boot_in_flight();
-                xrr_msg_queue_drop_preceding();
+                // The reload keeps this world: its deltas still apply, after it.
+                xrr_msg_queue_drop_preceding(true);
                 Msg("[xrRazom] LOAD_LEVEL | cross-level transition — load-screen hold armed");
             }
             else
@@ -812,11 +811,12 @@ static void handle_peer_character_select(lua_State* L, XrrReader& rd)
     u32 lvid = host_actor->ai_location().level_vertex_id();
     u32 gvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
 
-    xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
-                              pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
-                              pd.faction.c_str(),
-                              /*with_seed=*/true, &pd,
-                              XRR_LOAD_TRANSITION);
+    if (!xrr_level_send_load_level(mgr, snetid, Level().name().c_str(), lvid, gvid,
+                                   pos.x, pos.y, pos.z, host_actor->Orientation().yaw,
+                                   pd.faction.c_str(),
+                                   /*with_seed=*/true, &pd,
+                                   XRR_LOAD_TRANSITION))
+        return;
 
     Msg("[xrRazom] PEER_CHARACTER_SELECT: nick=%s faction=%s money=%u items=%u -> LOAD_LEVEL",
         nick.c_str(), pd.faction.c_str(), money, (u32)pd.inventory.size());
@@ -940,18 +940,14 @@ static void handle_join_interactables(lua_State* L, XrrReader& rd)
     u16 count = rd.r_u16();
     for (u16 i = 0; i < count; ++i)
     {
-        u16 obj_id = rd.r_u16();
-        u8  t      = rd.r_u8();
-        XrrStrView sv{};
-        bool       on = false;
-        if (t == 1) sv = rd.r_str();
-        else        on = rd.r_bool();
+        u16  obj_id = rd.r_u16();
+        u8   t      = rd.r_u8();
+        bool on     = rd.r_bool();
         if (!rd.good()) break;
 
         lua_pushnumber(L, obj_id);
         lua_pushnumber(L, t);
-        if (t == 1) lua_pushlstring(L, sv.ptr, sv.len);
-        else        lua_pushboolean(L, on ? 1 : 0);
+        lua_pushboolean(L, on ? 1 : 0);
         xrr_lua_call_safe(L, "OnJoinInteractable", 3);
     }
 }
@@ -970,7 +966,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     u8         slot    = rd.r_u8();
     s32        reputation = rd.good() ? rd.r_s32() : 0;
     s32        rank       = rd.good() ? rd.r_s32() : 0;
-    u16        frontier   = rd.good() ? rd.r_u16() : 0;
 
     auto* mgr = XrrNetManager::get();
     if (!mgr) return;
@@ -1005,9 +1000,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 const Fvector& hpos = host_actor->Position();
                 const u32 hlvid = host_actor->ai_location().level_vertex_id();
                 const u32 hgvid = static_cast<u32>(host_actor->ai_location().game_vertex_id());
-                // The redirect's lease mint is bounded by this frontier; without
-                // it, it would hand out ids the peer's generator already owns.
-                xrr_note_peer_frontier(snetid, frontier);
                 // No bundle, no seed: a cross-level ChangeLevel carries both across.
                 xrr_level_send_load_level(mgr, snetid, host_level, hlvid, hgvid,
                                           hpos.x, hpos.y, hpos.z, host_actor->Orientation().yaw,
@@ -1024,9 +1016,6 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         xrr_host_transition().clear_redirects(snetid);
     }
 
-    // Before the grant, so a reconnect within this session is bounded by it.
-    xrr_note_peer_frontier(snetid, frontier);
-
     // Before the grant mints: it must not hand the peer an id its gear holds.
     xrr_reserve_recorded_gear_ids(snetid);
 
@@ -1036,7 +1025,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
         Msg("[xrRazom][idspace] lease: peer %llu already holds its LOAD_LEVEL lease — "
             "CLIENT_READY grant skipped", snetid);
     else
-        xrr::idspace::host_grant_lease(snetid, frontier, xrr::idspace::LEASE_INITIAL);
+        xrr::idspace::host_grant_lease(snetid, xrr::idspace::LEASE_INITIAL);
 
     // Lua's player_ready survives ChangeLevel; the C++ ready set is the one
     // cleared per level, so it alone gates the proxy spawn.
@@ -1066,12 +1055,15 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
     else
         effective_faction = xr_string(faction.ptr, faction.len);
 
+    const xr_string visual_sec(visual.ptr, visual.len);
+    const xr_string weapon_sec(weapon.ptr, weapon.len);
+
     if (pd)
     {
         pd->has_character  = true;
         pd->faction        = effective_faction;
-        pd->visual         = xr_string(visual.ptr, visual.len);
-        pd->weapon_section = xr_string(weapon.ptr, weapon.len);
+        pd->visual         = visual_sec;
+        pd->weapon_section = weapon_sec;
         pd->active_slot    = slot;
         if (reputation != 0) pd->reputation = reputation;
         if (rank != 0)       pd->rank       = rank;
@@ -1079,22 +1071,22 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
             pd->last_level = Level().name().c_str();
     }
 
-    xrr_lua_push_u64_str(L, snetid);
-    lua_pushlstring(L, visual.ptr, visual.len);
-    lua_pushlstring(L, effective_faction.c_str(), effective_faction.size());
-    lua_pushnumber(L, x);
-    lua_pushnumber(L, y);
-    lua_pushnumber(L, z);
-    lua_pushnumber(L, static_cast<lua_Number>(lvid));
-    lua_pushnumber(L, static_cast<lua_Number>(gvid));
-    lua_pushlstring(L, weapon.ptr, weapon.len);
-    lua_pushnumber(L, slot);
-    lua_pushboolean(L, is_returning);
-    lua_pushstring(L, nick.c_str());
-    xrr_lua_call_safe(L, "OnClientReady", 12);
+    Msg("[xrRazom][Server] Client ready: id=%llu visual=%s faction=%s pos=(%.2f,%.2f,%.2f) "
+        "lvid=%u gvid=%u weapon=%s slot=%u returning=%d",
+        snetid, visual_sec.c_str(), effective_faction.c_str(), x, y, z, lvid, gvid,
+        weapon_sec.c_str(), u32(slot), int(is_returning));
 
-    // Queued: the avatar OnClientReady just spawned only goes online later this
-    // frame, so net_Find is still null here.
+    // The creatures go before the avatar, and both before Lua's own join work.
+    xrr_proxy_emit_join_sync_to(mgr, snetid);
+    xrr_proxy_spawn(mgr, snetid, nick.c_str(), visual_sec.c_str(), effective_faction.c_str(),
+                    weapon_sec.c_str(), slot, x, y, z, lvid, gvid);
+
+    xrr_lua_push_u64_str(L, snetid);
+    lua_pushstring(L, nick.c_str());
+    xrr_lua_call_safe(L, "OnClientReady", 2);
+
+    // Queued: the avatar spawned above only goes online later this frame, so
+    // net_Find is still null here.
     if (pd)
     {
         const u32 avatar_id = mgr->dummies().host_id(snetid);
@@ -1105,7 +1097,7 @@ static void handle_client_ready(lua_State* L, XrrReader& rd)
                 "gear stays PeerDb-only this session", snetid);
     }
 
-    // Must follow both Phase B and the mirror-spawn snapshot OnClientReady emitted.
+    // Must follow both Phase B and the join emit above.
     mgr->send_rpc_to(snetid, XrrMsgType::JOIN_BULK_COMPLETE, xr_vector<u8>{});
     Msg("[xrRazom] HOST: sent JOIN_BULK_COMPLETE to peer %llu", snetid);
 }
@@ -1230,8 +1222,8 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
         XrrSquadSync::recv_join_chunk(rd);
         return true;
 
-    case XrrMsgType::JOIN_WORLD_SEED:
-        xrr::worldseed::peer_stash_chunk(rd);
+    case XrrMsgType::WORLD_ROWS:
+        xrr::worldrows::peer_handle(rd, GetTickCount() - xrr_msg_queue_wait_ms());
         return true;
 
     case XrrMsgType::JOIN_STASH_SPOTS:
@@ -1291,10 +1283,6 @@ bool xrr_dispatch_join_msg(lua_State* L, XrrMsgType type, XrrReader& rd, HSteamN
 
     case XrrMsgType::JOIN_DESTROYED_OBJECTS:
         xrr_handle_join_destroyed_objects(rd);
-        return true;
-
-    case XrrMsgType::JOIN_PHYS_OBJECTS:
-        xrr_handle_join_phys_objects(rd);
         return true;
 
     case XrrMsgType::PEER_LEVEL_REQUEST:

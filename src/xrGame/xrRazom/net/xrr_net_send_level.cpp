@@ -8,7 +8,7 @@
 #include "../core/xrr_id_space.h"
 #include "../sync/xrr_possession.h"
 #include "../sync/xrr_world_seed.h"
-#include "../sync/xrr_destroyable_sync.h"
+#include "../sync/xrr_world_rows.h"
 #include "../sync/xrr_join_sync.h"
 #include "../sync/xrr_peer_mdata.h"
 #include "../player/xrr_player_manager.h"
@@ -26,7 +26,7 @@
 #include "script_engine.h"
 #include <steam/isteamnetworkingsockets.h>
 
-void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                u32 lvid, u32 gvid,
                                float x, float y, float z, float yaw, pcstr faction,
                                bool with_seed,
@@ -52,26 +52,32 @@ void xrr_level_send_load_level(XrrNetManager* mgr, u64 peer_netid, pcstr level_n
     {
         Msg("[xrRazom] Sent LOAD_LEVEL to peer %llu: level=%s kind=save-load detach (destination only)",
             peer_netid, level_name);
-        return;
+        return true;
     }
-    xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
+    return xrr_level_send_world_create(mgr, peer_netid, level_name, faction, with_seed, pd, health);
 }
 
-void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
+bool xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
                                  pcstr faction, bool with_seed, PeerPlayerData* pd, float health)
 {
     // Ahead of WORLD_CREATE on the same reliable stream. A transition skips it:
-    // the peer's autosave already persists every entry.
+    // the peer's autosave already holds its world.
     if (with_seed)
         for (const auto& p : mgr->get_player_manager()->peers())
             if (p.netid == peer_netid)
             {
-                xrr_send_world_seed(p.conn, peer_netid);
+                if (!xrr_world_rows_send(p.conn, peer_netid))
+                {
+                    xrr_world_rows_cut_done();
+                    return false;
+                }
+                // From the cut on, world deltas reach it ahead of CLIENT_READY.
+                mgr->get_player_manager()->subscribe_world(peer_netid);
                 break;
             }
 
-    // Before the lease mint: the lease must not take a recorded id, and a window
-    // too tight for both shorts the lease, not the gear.
+    // Before the lease mint: the lease must not take a recorded id, and a generator
+    // too full for both shorts the lease, not the gear.
     u32 inv_count = 0;
     if (pd && !pd->inventory.empty())
         inv_count = xrr_serve_peer_gear_ids(peer_netid, *pd);
@@ -79,34 +85,25 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
     // Must ship before the peer's build reserves it, or the peer's generator
     // squats ids the host just handed out.
     xr_vector<u16> lease_ids;
-    xrr::idspace::host_mint_lease_inline(peer_netid, xrr_peer_frontier_block(peer_netid),
-                                         xrr::idspace::LEASE_INITIAL, lease_ids);
+    xrr::idspace::host_mint_lease_inline(peer_netid, xrr::idspace::LEASE_INITIAL, lease_ids);
 
-    // Built after both mints, whose ids carry no spawn_id.
-    xr_vector<u16> static_table;
-    xrr_build_static_id_table(static_table);
-
-    // The head, so the peer's await step reads it without parsing the rest:
-    // the build executes the table and draws its mints from the lease.
+    // The head: the peer's build needs the lease and the clock before its first row.
+    // The clock is not on LOAD_LEVEL: a DETACH's comes from the discarded world.
     XrrWriter w;
-    xrr_write_static_id_table(w, static_table);
     w.w_u16(static_cast<u16>(lease_ids.size()));
     for (u16 id : lease_ids)
         w.w_u16(id);
+    {
+        const CALifeSimulator* alife = ai().get_alife();
+        w.w_u64(xrr_game_time_now_ms());
+        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
+    }
 
     w.w_str(faction ? faction : "");
 
     // Not floored: zero is the death mark, so a dead peer does not resurrect by
     // rejoining.
     w.w_f32(health);
-
-    // Not on LOAD_LEVEL: a DETACH is sent from the discarded world, whose clock
-    // can be past the loaded save's, and the clock sync is forward-only.
-    {
-        const CALifeSimulator* alife = ai().get_alife();
-        w.w_u64(xrr_game_time_now_ms());
-        w.w_f32(alife ? alife->time_manager().time_factor() : 1.f);
-    }
 
     // Sent even when empty: its delivery arms the peer's harvest.
     {
@@ -147,22 +144,24 @@ void xrr_level_send_world_create(XrrNetManager* mgr, u64 peer_netid, pcstr level
         }
 
     Msg("[xrRazom] Sent WORLD_CREATE + actor snapshot to peer %llu: level=%s faction=%s inv=%u lease=%u "
-        "static_table=%u seed=%d",
+        "cut=%d",
         peer_netid, level_name, faction ? faction : "", inv_count,
-        (u32)lease_ids.size(), (u32)static_table.size(), with_seed ? 1 : 0);
+        (u32)lease_ids.size(), with_seed ? 1 : 0);
     if (pd)
         Msg("[xrRazom] WORLD_CREATE equip: armor=%s weapon=%s helmet=%s slot=%u qs=[%s][%s][%s][%s]",
             pd->armor_section.c_str(), pd->weapon_section.c_str(), pd->helmet_section.c_str(),
             pd->active_slot,
             pd->quick_slots[0].c_str(), pd->quick_slots[1].c_str(),
             pd->quick_slots[2].c_str(), pd->quick_slots[3].c_str());
+
+    if (with_seed)
+        xrr_world_rows_cut_done();
+    return true;
 }
 
-bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<u16>& lease)
+bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& lease, u64& host_ms, float& tf)
 {
     lease.clear();
-    if (!xrr_read_static_id_table(rd, table))
-        return false;
     const u16 n = rd.r_u16();
     if (!rd.ok || u32(n) * 2 > u32(rd.end - rd.p))
     {
@@ -172,7 +171,9 @@ bool xrr_read_world_create_head(XrrReader& rd, xr_vector<u16>& table, xr_vector<
     lease.resize(n);
     for (u16 i = 0; i < n; ++i)
         lease[i] = rd.r_u16();
-    return true;
+    host_ms = rd.r_u64();
+    tf      = rd.r_f32();
+    return rd.ok;
 }
 
 void xrr_level_send_show_start(XrrNetManager* mgr, u64 peer_netid, pcstr level_name,
@@ -222,8 +223,6 @@ void XrrNetManager::send_client_ready(pcstr visual, pcstr faction,
     w.w_u8(active_slot);
     w.w_s32(inv_owner ? inv_owner->Reputation() : 0);
     w.w_s32(inv_owner ? inv_owner->Rank()       : 0);
-    // Valid here: CLIENT_READY always follows the world bootstrap.
-    w.w_u16(static_cast<u16>(xrr::idspace::peer_virgin_frontier_block()));
     send_to_host_reliable(XrrMsgType::CLIENT_READY, w.buf);
     Msg("[xrRazom] ClientReady sent: visual=%s faction=%s pos=(%.1f,%.1f,%.1f) lvid=%u gvid=%u weapon=%s slot=%u",
         visual, faction, x, y, z, lvid, gvid, weapon_section.c_str(), active_slot);

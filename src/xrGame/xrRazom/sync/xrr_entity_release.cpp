@@ -1,8 +1,8 @@
 #include "stdafx.h"
 #include "pch_script.h"
 #include "xrr_entity_release.h"
-#include "xrr_mirror_map.h"
 #include "xrr_world_seed.h"
+#include "xrr_world_rows.h"
 #include "../core/xrr_engine_bridge.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
@@ -60,15 +60,65 @@ bool xrr_release_in_flight(u16 id)
     return s_rel_now.count(id) != 0 || s_rel_prev.count(id) != 0;
 }
 
+// An object leaves map_NETID only in the destroy pass that deletes it, so live,
+// flagged and queued are one test. A spawn antifreeze still holds would land after
+// ours from its stale packet.
+bool xrr_client_slots_clear(u16 id)
+{
+    if (!g_pGameLevel) return true;
+    const CObjectList& objs = Level().Objects;
+    if (objs.net_Find(id) || Level().PostponedSpawn(id)) return false;
+    if (const CALifeSimulator* alife = ai().get_alife())
+        if (const CSE_ALifeDynamicObject* se = alife->objects().object(id, true))
+            for (const ALife::_OBJECT_ID child : se->children)
+                if (objs.net_Find(child)) return false;
+    return true;
+}
+
+bool xrr_peer_online_waits(u16 id)
+{
+    if (!xrr_is_peer_session()) return false;
+
+    constexpr u32 ESCAPE_MS = 5000;
+    static xr_unordered_map<u16, u32> s_wait_since;
+    if (xrr_client_slots_clear(id))
+    {
+        s_wait_since.erase(id);
+        return false;
+    }
+    const u32 now = Device.dwTimeGlobal;
+    const auto it = s_wait_since.find(id);
+    // A stale entry from an id no longer visited must not let a recycled id escape.
+    if (it == s_wait_since.end() || now - it->second > 2 * ESCAPE_MS)
+    {
+        s_wait_since[id] = now;
+        return true;
+    }
+    if (now - it->second < ESCAPE_MS) return true;
+    Msg("![xrRazom] online gate escape: id=%u still holds a client slot after %u ms",
+        u32(id), now - it->second);
+    s_wait_since.erase(it);
+    return false;
+}
+
+// The server half first: a hash probe, where a-life is a tree lookup. An offline
+// switch leaves xrServer but keeps the a-life record, so that is no loss.
+bool xrr_server_entity_lost(const CObject* o)
+{
+    if (!g_pGameLevel || !xrr_session_active()) return false;
+    const u16 id = o->ID();
+    const CSE_Abstract* se = Level().Server ? Level().Server->ID_to_entity(id) : nullptr;
+    if (!se && ai().get_alife())
+        se = ai().alife().objects().object(id, true);
+    if (!se) return Level().Server || ai().get_alife();
+    return se->s_name != o->cNameSect();
+}
+
 CObject* xrr_live_object(u16 id)
 {
     if (!g_pGameLevel) return nullptr;
     CObject* o = Level().Objects.net_Find(id);
-    if (!o || o->getDestroy() || xrr_release_in_flight(id)) return nullptr;
-
-    // Outlasts the in-flight window when the echo lags behind a join stall.
-    const CSE_Abstract* se = xrr_server_entity(id);
-    if (se && xr_strcmp(se->s_name.c_str(), o->cNameSect().c_str()) != 0) return nullptr;
+    if (!o || o->getDestroy() || xrr_server_entity_lost(o)) return nullptr;
     return o;
 }
 
@@ -98,8 +148,9 @@ namespace
         if (se->ID_Parent != u16(-1)) return true;   // inside something that is not the peer's actor
 
         // Parentless: the host's only if a channel voiced it here. Host-dropped
-        // ground items and helicopters are deliberately not covered.
+        // ground items are deliberately not covered.
         return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
+            || xrr_world_rows_peer_owns(u16(se->ID))
             || xrr_is_mirror_or_corpse(u16(se->ID))
             || xrr_is_player_dummy(u16(se->ID));
     }
@@ -153,9 +204,6 @@ void xrr_release_entity(u16 id)
     // id after would be too late for that very reject to see it.
     rel_roll();
     s_rel_now.insert(id);
-
-    // was_online: an online release frees the id a frame before its CObject dies.
-    xrr_diag_note_released_id(id, g_pGameLevel && Level().Objects.net_Find(id) != nullptr);
 
     if (ai().get_alife())
     {

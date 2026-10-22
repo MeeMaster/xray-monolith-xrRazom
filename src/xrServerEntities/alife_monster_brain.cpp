@@ -24,6 +24,7 @@
 #	include "alife_smart_terrain_registry.h"
 #	include "alife_time_manager.h"
 #	include "date_time.h"
+#	include "xrRazom/core/xrr_engine_bridge.h"
 #	ifdef DEBUG
 #		include "level.h"
 #		include "map_location.h"
@@ -155,6 +156,11 @@ void CALifeMonsterBrain::select_task()
 
 void CALifeMonsterBrain::update()
 {
+	// xrRazom: every creature a peer holds is the host's; offline it stays where the
+	// host left it.
+	if (xrr_is_peer_session())
+		return;
+
 #if 0//def DEBUG
 	if (!Level().MapManager().HasMapLocation("debug_stalker",object().ID)) {
 		CMapLocation				*map_location = 

@@ -1,30 +1,24 @@
 #pragma once
 
-// Peer-side host-ID adoption and its diagnostics: every mirror adopts the host's
-// ID at mint, so a wire ID and a local ID are the same number.
+// Peer-side host-ID adoption: an object the host originated exists here at the
+// host's id or not at all, so a wire ID and a local ID are the same number.
 
 // On a peer, host_id when it is free locally (pass it as spawn_item's
 // xrr_requested_id); else 0xffff. Probes first: that path asserts on a taken ID.
-u16 xrr_adopt_host_id(u32 host_id, const char* what);
+u16 xrr_adopt_host_id(u32 host_id);
 
-// Observational: lets xrr_adopt_host_id report an adopt onto a just-released id.
-void xrr_diag_note_released_id(u16 id, bool was_online);
-
-// Per-world-entry teardown: print the ADOPT-OVER-RELEASED census and re-arm.
-void xrr_diag_clear_released_ids();
-
-// Also prints and resets the mirror claim census.
-void xrr_adopt_fallback_new_entry();
-
-// Per world entry: how often a mirror's host id had to be taken back, or could not be.
-struct XrrMirrorClaimCensus
+enum class XrrIdClaim : u8
 {
-    u32 squatters = 0;
-    u32 stale     = 0;
-    u32 withdrawn = 0;
-    u32 dropped   = 0;
+    Claimed,   // adopted: spawn at the id this frame
+    Wait,      // still being freed; a site with a park retries, any other refuses
+    Refused,   // the id holds this peer's own actor or items, a mirror or an avatar
 };
-XrrMirrorClaimCensus& xrr_mirror_claim_census();
+
+// Frees the host's id for a host-originated object: a stale local occupant is
+// released, a leased id withdrawn, then the id is adopted. A site keeps its own
+// same-section link before this, so it never meets the copy it would create.
+// spawns_online: also wait for the old client object to leave.
+XrrIdClaim xrr_claim_host_id(u16 id, pcstr section, pcstr site, bool spawns_online);
 
 // A direct net_Find: adoption means the wire id IS the local id.
 class CObject;

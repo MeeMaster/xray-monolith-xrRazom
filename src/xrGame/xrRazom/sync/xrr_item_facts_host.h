@@ -24,7 +24,8 @@ void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
 void xrr_on_world_item_online(u16 item_id);
 
-// Creation-seam entries this parent gained THIS frame; accurate before the items' CObjects exist.
+// Creations into this parent not yet announced: this frame's creation-seam entries plus
+// queued rows. Accurate before the items' CObjects exist.
 u32 xrr_creations_pending_for_parent(u16 parent_id);
 
 // Any frame's: true until every creation into this parent has been stated or dropped.
@@ -38,6 +39,11 @@ void xrr_on_container_item_arrived(u16 container_id, u16 item_id);
 
 void xrr_broadcast_item_state(u16 item_id, u16 field_mask, u32 exclude_conn = 0);
 
+// An intent named an item the host does not hold where the sender thinks: the sender
+// alone gets the item's truth, a MOVE to where it is or a RETIRE of its copy.
+// Contention is not this: the mover's own broadcast already reaches the sender.
+void xrr_restate_item_to_sender(u16 item_id, pcstr wire_section, u32 sender_conn, pcstr seam);
+
 // Sends `src` as received, never re-read from the entity: the host's capture would
 // name none of the peer's m_data entries and wipe them on every other machine.
 void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& src,
@@ -47,6 +53,13 @@ void xrr_forward_item_state(u16 item_id, u16 field_mask, const XrrItemSnapshot& 
 // that sender. `spawn_only` (conn 0) swallows only the duplicate ITEM_SPAWN.
 void xrr_suppress_world_item(u16 item_id, u32 sender_conn_or_zero = 0,
                              bool spawn_only = false);
+
+// For a creation row, the item's existence announcement: false when it is announced
+// elsewhere, else pops the peer to leave out (0 = none).
+bool xrr_world_item_route(u16 item_id, u32& exclude_conn);
+
+// Host: a creation row's XRR_ROW_* flags, read off the live object.
+u8 xrr_creation_row_flags(u16 id);
 
 // While open, destroying an avatar-held item is stated as CONSUME: the one path
 // that destroys a player's item with no recourse.

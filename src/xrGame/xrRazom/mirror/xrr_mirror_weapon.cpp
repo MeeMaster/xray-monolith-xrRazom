@@ -127,12 +127,15 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     io->inventory().Slot(slot, found, /*bNotActivate*/true, /*strict_placement*/true);
     io->inventory().Activate(slot);
 
+    // InitAddons re-registers physics geoms, so only on a real change.
+    const u8 addons = wit->second.addon_state;
     if (CWeapon* wpn = smart_cast<CWeapon*>(found))
-    {
-        wpn->SetAddonsState(wit->second.addon_state);
-        wpn->InitAddons();
-        wpn->UpdateAddonsVisibility();
-    }
+        if (addons != XRR_ADDONS_UNSTATED && wpn->GetAddonsState() != addons)
+        {
+            wpn->SetAddonsState(addons);
+            wpn->InitAddons();
+            wpn->UpdateAddonsVisibility();
+        }
     wit->second.item_id = found->object().ID();
 
     if (io->inventory().GetActiveSlot() == slot)
@@ -195,11 +198,10 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
         return;
     }
 
-    // A mint would land in the mirror's active slot, which the Npc reconcile may
-    // not release (ruck ids only), so it would outlive every host correction.
-    Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — waiting for "
-        "the host's inventory snapshot; empty-handed until it lands",
-        client_id, section.c_str());
+    // An NPC's weapon is the host's item: it arrives at the host's id with the
+    // creature's rows or as an item fact, never as a local mint.
+    Msg("![xrRazom][Client] mirror weapon NOT minted for NPC %u (%s) — empty-handed until "
+        "the host's item lands", client_id, section.c_str());
 }
 
 bool MirrorRegistry::owner_already_holds_desired(u16 client_id) const
@@ -271,11 +273,12 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
     if (!section || !section[0]) return;
 
     auto it = m_weapons.find(client_id);
+    const bool addons_stated = addon_state != XRR_ADDONS_UNSTATED;
 
     if (it != m_weapons.end()
         && it->second.slot == slot
         && it->second.section == section
-        && it->second.addon_state == addon_state
+        && (!addons_stated || it->second.addon_state == addon_state)
         && it->second.item_id != u16(-1)
         && (!id_known || it->second.item_id == item_id))
         return;
@@ -291,9 +294,12 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
         if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
             if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
             {
-                wpn->SetAddonsState(addon_state);
-                wpn->InitAddons();
-                wpn->UpdateAddonsVisibility();
+                if (wpn->GetAddonsState() != addon_state)
+                {
+                    wpn->SetAddonsState(addon_state);
+                    wpn->InitAddons();
+                    wpn->UpdateAddonsVisibility();
+                }
                 return;
             }
     }
@@ -327,12 +333,9 @@ void MirrorRegistry::drain_pending_slot_activations()
             // a held weapon is only waiting on activation.
             const bool held = owner_already_holds_desired(e.client_id);
 
-            XrrNetManager* mgr = XrrNetManager::get();
-            const bool snapshot_coming = (mgr && mgr->npc_inventory_pending(e.client_id))
-                                      || xrr_avatar_gear_pending(e.client_id)
-                                      || held;
+            const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
 
-            if (!e.spawned && mirror_is_avatar(e.client_id) && !snapshot_coming)
+            if (!e.spawned && mirror_is_avatar(e.client_id) && !held_or_coming)
             {
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;

@@ -445,6 +445,26 @@ local function patch_heli_kill_attribution()
     end
 end
 
+-- A peer's heli is the host's row, custom data and smart terrain included, driven by
+-- HELI_STATE. Marked as already set up, vanilla's own guards skip its xr_logic, smart
+-- terrain registration and heli_alife sim; immortal keeps check_health from killing it.
+local function patch_peer_heli_binder()
+    local heli_b = bind_heli and bind_heli.heli_binder
+    if not (heli_b and heli_b.net_spawn) then
+        log("[xrRazom][heli] bind_heli.heli_binder.net_spawn missing — peer helis would run host logic")
+        return
+    end
+    local orig_net_spawn = heli_b.net_spawn
+    function heli_b:net_spawn(se_abstract)
+        if XrrIsClient() then
+            self.is_story_heli = true
+            self.initialized = true
+            if self.st then self.st.immortal = true end
+        end
+        return orig_net_spawn(self, se_abstract)
+    end
+end
+
 -- The reward dialogs pay only whoever talks to Arnie: broadcast the captured amount.
 local function patch_arena_reward_all()
     if not (dialogs and dialogs_bar) then return end
@@ -938,6 +958,7 @@ function apply()
     patch_dynamic_news_avatar()
     patch_anomaly_before_activate_proxy_bypass()
     patch_heli_kill_attribution()
+    patch_peer_heli_binder()
     patch_arena_reward_all()
     patch_actor_in_zone_team()
     patch_arena_start_gate()

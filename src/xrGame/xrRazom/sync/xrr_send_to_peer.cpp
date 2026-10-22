@@ -4,6 +4,8 @@
 #include "xrr_container_sync.h"
 #include "xrr_mirror_map.h"
 #include "xrr_entity_release.h"
+#include "xrr_item_facts_peer.h"
+#include "../net/xrr_net_rpc.h"
 #include "Level.h"
 #include "GameObject.h"
 #include "Actor.h"
@@ -64,11 +66,30 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, u16* out_id)
                 return true;
             }
 
+    // A host id: the host already moved the item into our avatar there, so a gift
+    // whose id is still being freed waits instead of being lost. No id: a section
+    // spawn the peer owns, at a fresh id.
+    if (snap.item_id != u16(-1))
+        switch (xrr_claim_host_id(snap.item_id, snap.section.c_str(), "gift", /*spawns_online=*/true))
+        {
+        case XrrIdClaim::Claimed: break;
+        case XrrIdClaim::Wait:
+            xrr_park_parented_spawn(snap.item_id, snap, XRR_PARENT_OWN_ACTOR);
+            xrr_mark_send_to_peer_transfer(snap.item_id);
+            Msg("[xrRazom][send-to] gift %s(%u): id still being freed — parked",
+                snap.section.c_str(), snap.item_id);
+            if (out_id) *out_id = snap.item_id;
+            return true;
+        case XrrIdClaim::Refused:
+            Msg("![xrRazom][send-to] gift %s(%u): the id is held here — not spawned",
+                snap.section.c_str(), snap.item_id);
+            return false;
+        }
+
     // Baked into the spawn packet: OnItemTake sends ITEM_INTENT ADD before the
     // deferred apply_to runs, so a plain spawn would report section defaults.
-    const u16 adopt = xrr_adopt_host_id(snap.item_id, snap.section.c_str());
     CSE_Abstract* se = xrr_spawn_item_with_snapshot(alife, snap, pos, lvid, gvid,
-                                                    parent_id, adopt);
+                                                    parent_id, snap.item_id);
 
     if (!se)
     {
@@ -76,9 +97,6 @@ bool xrr_spawn_gift_into_actor(const XrrItemSnapshot& snap, u16* out_id)
             snap.section.c_str(), parent_id);
         return false;
     }
-    if (snap.item_id != u16(-1) && se->ID != snap.item_id)
-        Msg("![xrRazom][send-to] gift %s: host id %u could not be adopted (local %u) — "
-            "identity not shared for this gift", snap.section.c_str(), snap.item_id, se->ID);
 
     xrr_mark_send_to_peer_transfer(static_cast<u16>(se->ID));
     if (out_id) *out_id = static_cast<u16>(se->ID);

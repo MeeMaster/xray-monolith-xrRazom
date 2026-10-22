@@ -57,6 +57,7 @@ public:
 	void TurnOff();
 	void ForceKill();   // xrRazom: force the lamp dark (fHealth=0 + TurnOff) for peer-side kill replication
 	bool IsOn() { return m_bState; }
+	bool IsAlive() { return Alive(); }   // xrRazom
 	bool IsFlickering() { return isFlickering; }
 	virtual void Load(LPCSTR section);
 	virtual BOOL net_Spawn(CSE_Abstract* DC);

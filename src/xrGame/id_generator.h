@@ -113,9 +113,7 @@ public:
 	}
 
 	// ---- xrRazom (shared ID space) -------------------------------------------
-	// All additions below are const probes plus one extra tfGetID overload; the
-	// vanilla tfGetID above is untouched, so behaviour is unchanged unless a
-	// caller explicitly opts into the bounded overload.
+	// Const probes only; the vanilla allocation paths are untouched.
 
 	// Non-destructive test: is tValueID still in its block's free-list?
 	// The generator otherwise offers no way to ask — a failed reservation is an
@@ -132,21 +130,6 @@ public:
 		const TYPE_ID l_tOffset = TYPE_ID(l_tRel % u32(tBlockSize));
 		const TYPE_ID* l_tpEnd = l_tID_Block.m_tpIDs + l_tID_Block.m_tCount;
 		return (std::find(l_tID_Block.m_tpIDs, l_tpEnd, l_tOffset) != l_tpEnd);
-	}
-
-	// Fresh allocation restricted to blocks [tBlockLo, tBlockHi). The
-	// requested-ID path stays unrestricted on purpose: reserving one concrete
-	// ID must keep working anywhere (save re-reserve, offline switch, and — the
-	// point of the exercise — a peer adopting a host ID from below the floor).
-	IC VALUE_ID tfGetID(VALUE_ID tValueID, u32 tBlockLo, u32 tBlockHi)
-	{
-		if (tInvalidValueID != tValueID)
-			return (tfGetFromBlock(m_tppBlocks[tfGetBlockByValue(tValueID)], tValueID));
-
-		R_ASSERT2((tBlockLo < tBlockHi) && (tBlockHi <= u32(m_tBlockCount)), "Invalid ID block window");
-		SID_Block* I = std::min_element(m_tppBlocks + tBlockLo, m_tppBlocks + tBlockHi);
-		R_ASSERT2(I->m_tCount, "Not enough IDs in the requested block window");
-		return (tfGetFromBlock(*I, tValueID));
 	}
 
 	IC u32 uBlockCount() const { return (u32(m_tBlockCount)); }
@@ -171,10 +154,8 @@ public:
 	}
 
 	// Telemetry: 1 + index of the highest block holding at least one taken ID
-	// (0 when nothing is allocated). Fresh allocation walks low->high through
-	// untouched blocks, so this is the occupancy frontier the partition point
-	// has to clear. Saturates at m_tBlockCount once allocation has wrapped the
-	// range — past that point the free-block distribution is the useful metric.
+	// (0 when nothing is allocated). Saturates at m_tBlockCount once allocation
+	// has wrapped the range.
 	IC u32 uUsedBlockTop() const
 	{
 		u32 j = m_tBlockCount;

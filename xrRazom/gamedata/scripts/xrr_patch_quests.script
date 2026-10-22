@@ -57,6 +57,8 @@ _G.xrr_task_sim_overrides = _G.xrr_task_sim_overrides or {}
 
 -- [task_id] = { pos, t } of the target at its last broadcast.
 local _target_pos_sent = {}
+-- [task_id] = giver at its last broadcast, false for none.
+local _giver_sent = {}
 
 local function broadcast_task(task_id)
     local tm  = task_manager.get_task_manager()
@@ -68,6 +70,7 @@ local function broadcast_task(task_id)
     -- Title/descr ride along: the peer can't re-run the functors.
     XrrAlife():SendGetTask(task_id, tma.task_giver_id or 65535, tma.stage or 0,
                           tma.current_target or 0, tma.current_title, tma.current_descr)
+    _giver_sent[task_id] = tma.task_giver_id or false
     local se = tma.current_target and alife_object(tma.current_target)
     if se then
         _target_pos_sent[task_id] = { pos = vector():set(se.position), t = time_global() }
@@ -811,10 +814,20 @@ function apply()
             end
         end
 
-        if self.stage ~= prev_stage or self.current_target ~= prev_target then
-            printf("[xrRazom][quest] check_task CHANGED id=%s stage %s->%s target %s->%s",
+        -- axr_task_manager hands a dead giver's task to his squad commander outside check_task.
+        local giver = self.task_giver_id or false
+        local sent_giver = _giver_sent[self.id]
+        if sent_giver == nil then
+            -- The join bulk bypasses broadcast_task.
+            _giver_sent[self.id] = giver
+            sent_giver = giver
+        end
+
+        if self.stage ~= prev_stage or self.current_target ~= prev_target or giver ~= sent_giver then
+            printf("[xrRazom][quest] check_task CHANGED id=%s stage %s->%s target %s->%s giver %s->%s",
                 self.id, tostring(prev_stage), tostring(self.stage),
-                tostring(prev_target), tostring(self.current_target))
+                tostring(prev_target), tostring(self.current_target),
+                tostring(sent_giver), tostring(giver))
             broadcast_task(self.id)
         elseif self.current_target then
             -- Movement changes neither stage nor target id, so a moving offline
@@ -1062,9 +1075,9 @@ function apply()
                         if npc_id == tsk.task_giver_id then
                             return task_id
                         end
-                        local se_obj = alife():object(npc_id)
-                        if se_obj and se_obj.group_id ~= 65535
-                           and se_obj.group_id == tsk.task_giver_id then
+                        -- Vanilla's squad-mate match; a mirror has no group_id.
+                        local squad_id = XrrAlife():SquadOfMember(npc_id)
+                        if squad_id ~= 65535 and squad_id == tsk.task_giver_id then
                             return task_id
                         end
                     else
@@ -1218,7 +1231,10 @@ function apply()
         local tsk = tm_ and tm_.task_info[p[1]]
         if not tsk then return true end
         local se_obj = tsk.task_giver_id and alife_object(tsk.task_giver_id)
-        if not se_obj then return false end
+        if not se_obj then
+            -- The peer has no squad objects; a squad the host still tracks counts as alive.
+            return not XrrIsHost() and XrrAlife():IsTrackedSquad(tsk.task_giver_id)
+        end
         local cls = se_obj:clsid()
         if IsSquad(nil, cls) then return true end
         return (IsMonster(nil, cls) or IsStalker(nil, cls)) and se_obj:alive()
@@ -1703,6 +1719,7 @@ function on_game_start()
         _avail_req = nil
         set_peer_dialog_npc(nil)
         _target_pos_sent = {}
+        _giver_sent = {}
         tasks_measure.close_measurement_hud()
         _measure_armed = nil
     end)

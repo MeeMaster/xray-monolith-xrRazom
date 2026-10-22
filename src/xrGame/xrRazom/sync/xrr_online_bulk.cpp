@@ -3,6 +3,7 @@
 #include "xrr_online_bulk.h"
 #include "../net/xrr_net_manager.h"
 #include "xrr_pstor_serialize.h"
+#include "xrr_world_rows.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../../xrEngine/xr_object.h"
 #include "CustomMonster.h"
@@ -109,6 +110,12 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CCustomMonster* mon, bool p
     e.section       = xrr_wire_str(mon->cNameSect().c_str());
     e.pos           = mon->Position();
     e.yaw           = xrr_spawn_body_yaw(mon);
+    // At the net_Spawn seam CCustomMonster has not seeded m_body yet: take the yaw
+    // it is about to seed, from the server entity.
+    if (!pose_observable)
+        if (const CALifeSimulator* alife = ai().get_alife())
+            if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(alife->objects().object(host_id, true)))
+                e.yaw = -cr->o_torso.yaw;
     e.gvid          = mon->ai_location().game_vertex_id();
     e.lvid          = mon->ai_location().level_vertex_id();
     e.alive         = mon->g_Alive() ? 1 : 0;
@@ -146,6 +153,39 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CCustomMonster* mon, bool p
     }
 }
 
+bool xrr_creature_rides_rows(const CSE_Abstract* se)
+{
+    const CSE_ALifeDynamicObject* dyn = smart_cast<const CSE_ALifeDynamicObject*>(se);
+    if (!dyn || dyn->ID_Parent != 0xffff || !const_cast<CSE_ALifeDynamicObject*>(dyn)->cast_creature_abstract())
+        return false;
+    if (smart_cast<const CSE_ALifeCreatureActor*>(dyn) || smart_cast<const CSE_ALifeCreatureCrow*>(dyn)
+        || smart_cast<const CSE_ALifeCreaturePhantom*>(dyn))
+        return false;
+    // A phantom's row would bind it to the dog's mirror.
+    if (const auto* mb = smart_cast<const CSE_ALifeMonsterBase*>(dyn))
+        if (mb->m_spec_object_id != 0xffff)
+            return false;
+    return true;
+}
+
+void xrr_write_creature_online_entry(XrrWriter& w, CSE_ALifeDynamicObject* root, CCustomMonster* live)
+{
+    w.w_u8(XRR_ONLINE_ROWS);
+    xrr_write_creature_rows(w, root, /*refresh_children*/ live != nullptr);
+
+    PendingMirrorSpawn tail;
+    if (live)
+        xrr_fill_creature_record(tail, live, /*pose_observable=*/true);
+    else
+    {
+        tail.host_id = root->ID;
+        // The yaw the host's client will seed from this entity.
+        if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(root))
+            tail.yaw = -cr->o_torso.yaw;
+    }
+    tail.write_tail(w);
+}
+
 void OnlineBulkAccumulator::begin(u64 target_netid)
 {
     m_writer = XrrWriter{};
@@ -155,30 +195,61 @@ void OnlineBulkAccumulator::begin(u64 target_netid)
     m_count        = 0;
 }
 
+void OnlineBulkAccumulator::send_chunk(pcstr what)
+{
+    pstor_patch_u16(m_writer.buf, 0, m_count);
+    m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
+    Msg("[xrRazom] AlifeOnlineBulk%s: %u entities, %u B → peer %llu",
+        what, m_count, u32(m_writer.buf.size()), m_target_netid);
+}
+
+void OnlineBulkAccumulator::flush_if_full()
+{
+    if (m_count < CHUNK_ENTITIES && m_writer.buf.size() < CHUNK_BYTES) return;
+    send_chunk(" mid-flush");
+    m_writer = XrrWriter{};
+    m_writer.w_u16(0);
+    m_writer.w_u64(m_mgr.get_my_snetid());
+    m_count = 0;
+}
+
 void OnlineBulkAccumulator::add_entity(const PendingMirrorSpawn& e)
 {
+    m_writer.w_u8(XRR_ONLINE_RECORD);
     e.write(m_writer);
     ++m_count;
+    flush_if_full();
+}
 
-    if (m_count >= CHUNK_ENTITIES)
+u32 OnlineBulkAccumulator::add_creature_rows(CSE_ALifeDynamicObject* root, CCustomMonster* live)
+{
+    XrrWriter entry;
+    xrr_write_creature_online_entry(entry, root, live);
+    const u32 bytes = u32(entry.buf.size());
+    if (bytes > XRR_ONLINE_ENTRY_MAX_BYTES)
     {
-        pstor_patch_u16(m_writer.buf, 0, m_count);
-        m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
-        Msg("[xrRazom] AlifeOnlineBulk mid-flush: %u entities → peer %llu", m_count, m_target_netid);
+        Msg("![xrRazom] AlifeOnlineBulk: creature %u %s is %u B, over the message cap — not sent",
+            u32(root->ID), root->s_name.c_str(), bytes);
+        return 0;
+    }
+    if (m_count && m_writer.buf.size() + bytes > XRR_ONLINE_ENTRY_MAX_BYTES)
+    {
+        send_chunk(" mid-flush");
         m_writer = XrrWriter{};
         m_writer.w_u16(0);
         m_writer.w_u64(m_mgr.get_my_snetid());
         m_count = 0;
     }
+    m_writer.buf.insert(m_writer.buf.end(), entry.buf.begin(), entry.buf.end());
+    ++m_count;
+    flush_if_full();
+    return bytes;
 }
 
 void OnlineBulkAccumulator::flush()
 {
     if (m_count == 0) return;
-
-    pstor_patch_u16(m_writer.buf, 0, m_count);
-    m_mgr.send_rpc_to(m_target_netid, XrrMsgType::ALIFE_ONLINE_BULK, m_writer.buf);
-    Msg("[xrRazom] AlifeOnlineBulk: %u entities → peer %llu", m_count, m_target_netid);
+    send_chunk("");
 }
 
 void OnlineBulkAccumulator::reset()

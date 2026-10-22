@@ -10,7 +10,6 @@
 #include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
-#include "../sync/xrr_container_sync.h"
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -48,8 +47,7 @@ static u16 host_actor_wire_id(XrrNetManager* mgr)
     if (!mgr->is_host() || !g_pGameLevel || !Level().Server)
         return 0;
 
-    // Built after the joining peer's LOAD_LEVEL lease exists, so the id lands
-    // above that peer's frontier and its adopt probe clears.
+    // A host reservation, so no peer's lease holds it and the peer's adopt probe clears.
     const u16 minted = xrr::idspace::host_mint_possession_id();
     if (minted == 0 || minted == u16(-1))
     {
@@ -80,14 +78,6 @@ constexpr pcstr AVATAR_SECTION = "xrr_avatar";
 pcstr proxy_section_for_faction(pcstr /*faction*/)
 {
     return AVATAR_SECTION;
-}
-
-bool has_any_inventory_item(CInventoryOwner* owner)
-{
-    if (!owner) return false;
-    for (PIItem item : owner->inventory().m_all)
-        if (item) return true;
-    return false;
 }
 
 } // namespace
@@ -280,39 +270,22 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
     return true;
 }
 
-// Full list, equipped items included: the mirror spawns empty. The peer queues
-// each set until its mirror comes online.
-static void send_join_inventories(XrrNetManager* mgr, u64 peer_netid, CObjectList& list, u32 n)
+// The a-life's online set, not Level().Objects: a creature whose client spawn
+// antifreeze still holds is online, and its a-life edge went out before Ready.
+static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creatures, u32& bytes)
 {
-    HSteamNetConnection join_conn = k_HSteamNetConnection_Invalid;
-    for (const auto& p : mgr->get_player_manager()->peers())
-        if (p.netid == peer_netid) { join_conn = p.conn; break; }
-
-    if (join_conn == k_HSteamNetConnection_Invalid)
-        Msg("![xrRazom] EmitJoinSync: no connected peer %llu — inventory sweep dropped",
-            peer_netid);
-
-    u32 inv_count = 0;
-    if (join_conn != k_HSteamNetConnection_Invalid)
-        for (u32 i = 0; i < n; ++i)
-        {
-            CObject* o = list.o_get_by_iterator(i);
-            if (!o) continue;
-            if (smart_cast<CActor*>(o)) continue;
-
-            CAI_Stalker* st = smart_cast<CAI_Stalker*>(o);
-            if (!st) continue;
-
-            const u16 host_id = o->ID();
-            if (mgr->dummies().is_dummy(host_id)) continue;
-            if (std::strncmp(o->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0) continue;
-            if (!has_any_inventory_item(static_cast<CInventoryOwner*>(st))) continue;
-
-            xrr_send_container_snapshot(join_conn, XrrSnapKind::Npc, host_id,
-                                        /*flags=*/0, /*npc_full_list=*/true);
-            ++inv_count;
-        }
-    Msg("[xrRazom][Server] EmitJoinSync: inventory for %u stalkers → peer %llu", inv_count, peer_netid);
+    const CALifeSimulator* alife = ai().get_alife();
+    if (!alife) return;
+    for (const auto& kv : alife->objects().objects())
+    {
+        CSE_ALifeDynamicObject* se = kv.second;
+        if (!se->m_bOnline || !xrr_creature_rides_rows(se) || mgr->dummies().is_dummy_local(static_cast<u16>(se->ID)))
+            continue;
+        CCustomMonster* live = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se->ID)));
+        bytes += mgr->online_bulk().add_creature_rows(se, live && !live->getDestroy() ? live : nullptr);
+        ++entities;
+        ++creatures;
+    }
 }
 
 void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
@@ -361,17 +334,22 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(o);
         if (!mon) continue;
 
+        const CALifeSimulator* alife = ai().get_alife();
+        if (xrr_creature_rides_rows(alife ? alife->objects().object(host_id, true) : nullptr))
+            continue;
         bulk_add_creature(mgr, mon);
         ++bulk_count;
     }
+
+    u32 creatures = 0, creature_bytes = 0;
+    bulk_add_creature_rows(mgr, bulk_count, creatures, creature_bytes);
 
     if (bulk_add_host_actor(mgr, peer_netid))
         ++bulk_count;
 
     mgr->online_bulk().flush();
-    Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu", bulk_count, peer_netid);
-
-    send_join_inventories(mgr, peer_netid, list, n);
+    Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu (%u creatures as rows, %u B)",
+        bulk_count, peer_netid, creatures, creature_bytes);
 }
 
 // Peer avatar lifecycle
@@ -513,12 +491,12 @@ void xrr_proxy_spawn(XrrNetManager* mgr, u64 peer_netid, pcstr nickname, pcstr v
     // A minted id lets other peers adopt the avatar. The mint returns a reservation
     // and spawning onto a taken id asserts, hence the free. Failure is u16(-1).
     const u16  want    = xrr::idspace::host_mint_possession_id();
-    const bool bounded = (want != u16(-1));
-    if (bounded)
+    const bool have_id = (want != u16(-1));
+    if (have_id)
         Level().Server->FreeID(want, 0);
     CSE_Abstract* se = alife->spawn_item(proxy_section, pos, lvid, gvid,
                                          ALife::_OBJECT_ID(-1), true,
-                                         bounded ? want : u16(-1));
+                                         have_id ? want : u16(-1));
     if (!se)
     {
         Msg("![xrRazom][Server] xrr_proxy_spawn: alife create failed for peer %llu", peer_netid);

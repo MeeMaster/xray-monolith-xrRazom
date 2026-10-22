@@ -37,7 +37,12 @@
 #include "../sync/xrr_physics_sync.h"
 #include "../sync/xrr_disguise_sync.h"
 #include "../net/xrr_net_manager.h"
-#include "../net/xrr_world_entry.h"
+#include "../sync/xrr_item_se_data.h"
+#include "../sync/xrr_host_row.h"
+#include "../sync/xrr_online_bulk.h"
+#include "../core/xrr_buf.h"
+#include "xrMessages.h"
+#include "alife_story_registry.h"
 #include "../../xrphysics/PhysicsShell.h"
 #include "../../xrServerEntities/PHSynchronize.h"
 #include "../player/xrr_peer_avatar.h"
@@ -68,6 +73,17 @@ void MirrorRegistry::queued_spawn_died(u32 host_id)
             e.alive = 0;
             Msg("[xrRazom][rel] queued mirror spawn host=%u sec=%s forced to corpse "
                 "(NPC_DIED beat the drain)", host_id, e.section.c_str());
+        }
+}
+
+void MirrorRegistry::queued_spawn_moved(u32 host_id, const Fvector& pos, u32 lvid, u16 gvid)
+{
+    for (auto& e : m_pending_spawns)
+        if (e.host_id == host_id && e.planner_state != 254)
+        {
+            e.pos  = pos;
+            e.lvid = lvid;
+            e.gvid = gvid;
         }
 }
 
@@ -232,25 +248,51 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
         Msg("![xrRazom][idspace] mirror claim gave up: host=%u sec=%s — id still reserved after "
             "%u ms (occupant %s), entry dropped", entry.host_id, entry.section.c_str(),
             now - entry.claim_retry_since_ms, occ ? occ->s_name.c_str() : "none");
-        ++xrr_mirror_claim_census().dropped;
         return false;
     };
 
     u32 online_budget = MIRROR_ONLINES_PER_DRAIN;
 
-    // The join's NPC sets ride the stream behind the bulk; a mirror onlined
-    // before they land parks them past the item facts that follow.
-    const bool hold_first_onlines = xrr_world_entry().pending_world_sync()
-                                 && !xrr_world_entry().join_bulk_received();
-
-    // False = the entry waits a frame. An id released this frame or the last still
-    // has its old CObject in the destroy queue, and onlining over it is the hazard.
-    const auto online_mirror = [this, a, inbound_source_netid, &online_budget, hold_first_onlines]
-        (const PendingMirrorSpawn& entry)
+    // False while an old client object of this id or a child is still registered:
+    // net_Spawn refuses a spawn over it. A GE_DESTROY to a parented object is
+    // ignored, so past the deadline the online goes ahead as it did before the wait.
+    const auto slots_ready = [now](PendingMirrorSpawn& entry)
     {
-        if (hold_first_onlines && m_never_onlined.count(u16(entry.host_id)))
+        if (xrr_client_slots_clear(u16(entry.host_id)))
+        {
+            entry.slots_wait_since_ms = 0;
+            return true;
+        }
+        if (!entry.slots_wait_since_ms)
+        {
+            entry.slots_wait_since_ms = now;
+            Msg("[xrRazom][Client] mirror online waiting: host=%u sec=%s — an old client object "
+                "still holds the id or a child id", entry.host_id, entry.section.c_str());
             return false;
-        if (!online_budget || xrr_release_in_flight(u16(entry.host_id)))
+        }
+        if (now - entry.slots_wait_since_ms < MIRROR_CLAIM_RETRY_MS)
+            return false;
+        Msg("![xrRazom][Client] mirror online stopped waiting: host=%u sec=%s — an old client object "
+            "still holds the id or a child id after %u ms; onlining anyway",
+            entry.host_id, entry.section.c_str(), now - entry.slots_wait_since_ms);
+        return true;
+    };
+
+    // False = the entry waits a frame.
+    const auto online_mirror = [this, a, inbound_source_netid, &online_budget, &slots_ready]
+        (PendingMirrorSpawn& entry)
+    {
+        if (!online_budget)
+            return false;
+        // Its own live object fills the slots; reonline_mirror only refreshes the clip.
+        const auto* dyn = smart_cast<const CSE_ALifeDynamicObject*>(
+            static_cast<const CALifeSimulator*>(a)->objects().object(u16(entry.host_id), true));
+        if (dyn && dyn->m_bOnline)
+        {
+            reonline_mirror(entry, a, inbound_source_netid);
+            return true;
+        }
+        if (!slots_ready(entry))
             return false;
         if (reonline_mirror(entry, a, inbound_source_netid))
             --online_budget;
@@ -258,7 +300,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     };
 
     auto it = std::remove_if(m_pending_spawns.begin(), m_pending_spawns.end(),
-        [this, a, inbound_source_netid, &on_player_dummy, &keep_retrying, &online_mirror]
+        [this, a, inbound_source_netid, &on_player_dummy, &keep_retrying, &online_mirror, &slots_ready]
         (PendingMirrorSpawn& entry)
         {
             if (holds_entity(entry))
@@ -266,18 +308,6 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 // Re-onlining an avatar would clear its pin.
                 if (entry.planner_state == 254)
                     return true;
-
-                // NPC_DIED zeroed its health, so a-life onlines it dead once allowed;
-                // a setup push would re-mint into the corpse reconcile's loadout.
-                if (is_corpse(u16(entry.host_id)))
-                {
-                    if (xrr_release_in_flight(u16(entry.host_id)))
-                        return false;
-                    if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(
-                            static_cast<const CALifeSimulator*>(a)->objects().object(u16(entry.host_id), true)))
-                        dyn->can_switch_online(true);
-                    return true;
-                }
                 return online_mirror(entry);
             }
 
@@ -300,7 +330,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
                 return !keep_retrying(entry);
             if (claim != MirrorClaim::Adopted)
                 return true;
-            if (xrr_release_in_flight(u16(entry.host_id)))
+            if (!slots_ready(entry))
                 return false;
 
             CSE_Abstract* se = create_mirror_cse(entry, a);
@@ -357,13 +387,8 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
     {
         Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — not a valid id, entry dropped",
             entry.host_id, sec);
-        ++xrr_mirror_claim_census().dropped;
         return MirrorClaim::Drop;
     }
-
-    xrServer* srv = g_pGameLevel ? Level().Server : nullptr;
-    if (!srv)
-        return MirrorClaim::Retry;
 
     const u16 id = u16(entry.host_id);
     if (is_mirror_or_corpse(id))
@@ -375,50 +400,18 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
         const CSE_Abstract* stale = xrr_server_entity(id);
         Msg("![xrRazom][idspace] mirror stale teardown: host=%u sec=%s — registered %s torn down",
             entry.host_id, sec, stale ? stale->s_name.c_str() : "(no entity)");
-        ++xrr_mirror_claim_census().stale;
         teardown_registered(id);
     }
-    else if (!srv->xrr_id_is_free(id))
+
+    // Not spawns_online: the online waits in slots_ready, which can go ahead anyway.
+    switch (xrr_claim_host_id(id, sec, "mirror", /*spawns_online=*/false))
     {
-        CSE_Abstract* occ = xrr_server_entity(id);
-        if (xrr_is_own_actor_or_item(id, occ))
-        {
-            Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — id holds this peer's own "
-                "%s (parent %u), entry dropped", entry.host_id, sec,
-                occ ? occ->s_name.c_str() : "actor", occ ? u32(occ->ID_Parent) : 0u);
-            ++xrr_mirror_claim_census().dropped;
-            return MirrorClaim::Drop;
-        }
-        if (occ)
-        {
-            if (!xrr_release_in_flight(id))
-            {
-                Msg("![xrRazom][idspace] mirror squatter evict: host=%u sec=%s — local %s (parent %u)",
-                    entry.host_id, sec, occ->s_name.c_str(), u32(occ->ID_Parent));
-                ++xrr_mirror_claim_census().squatters;
-            }
-            if (!xrr_release_squatter(id, sec, "mirror"))
-            {
-                Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — occupant %s kept, entry dropped",
-                    entry.host_id, sec, occ->s_name.c_str());
-                ++xrr_mirror_claim_census().dropped;
-                return MirrorClaim::Drop;
-            }
-        }
-        else if (xrr::idspace::peer_pool_holds(id))
-        {
-            Msg("![xrRazom][idspace] mirror pool withdraw: host=%u sec=%s — id was in this peer's lease pool",
-                entry.host_id, sec);
-            ++xrr_mirror_claim_census().withdrawn;
-            xrr::idspace::peer_pool_withdraw(id);
-        }
+    case XrrIdClaim::Claimed: return MirrorClaim::Adopted;
+    case XrrIdClaim::Wait:    return MirrorClaim::Retry;
+    case XrrIdClaim::Refused: break;
     }
-
-    // The probe is mandatory: spawn_item's PerformIDgen on a taken id is an R_ASSERT CTD.
-    if (!srv->xrr_id_is_free(id))
-        return MirrorClaim::Retry;
-
-    return xrr_adopt_host_id(entry.host_id, sec) == id ? MirrorClaim::Adopted : MirrorClaim::Retry;
+    Msg("![xrRazom][idspace] mirror claim refused: host=%u sec=%s — entry dropped", entry.host_id, sec);
+    return MirrorClaim::Drop;
 }
 
 CSE_Abstract* MirrorRegistry::create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a)
@@ -503,6 +496,222 @@ MirrorClaim MirrorRegistry::register_mirror(const PendingMirrorSpawn& entry)
     return MirrorClaim::Adopted;
 }
 
+namespace
+{
+    bool on_this_level(GameGraph::_GRAPH_ID gvid)
+    {
+        const CGameGraph& gg = ai().game_graph();
+        return gg.valid_vertex_id(gvid) && gg.vertex(gvid)->level_id() == ai().level_graph().level_id();
+    }
+
+    constexpr u32 ROW_DROP_LINES = 32;
+    u32 s_row_drop_lines = 0;
+}
+
+void MirrorRegistry::adopt_row(CSE_ALifeDynamicObject* se)
+{
+    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    se->can_switch_online(false);
+    if (auto* mon = smart_cast<CSE_ALifeMonsterAbstract*>(se))
+        mon->m_smart_terrain_id = 0xffff;
+
+    const u16 id = static_cast<u16>(se->ID);
+    const auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se);
+    if (cr && !cr->g_Alive())
+        m_corpse_ids.insert(id);
+    else
+    {
+        add(id);
+        m_never_onlined.insert(id);
+    }
+}
+
+pcstr MirrorRegistry::register_row(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool root)
+{
+    if (pcstr why = xrr_host_row_claim_id(a, obj)) return why;
+    if (root)
+        adopt_row(obj);
+    xrr_host_row_register(a, obj);
+    return nullptr;
+}
+
+XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpawn& out)
+{
+    const u16 n = rd.r_u16();
+    // A row is at least 7 bytes: a garbage count must not size the allocation.
+    if (!n || n > rd.remaining() / 7) return XrrRowsApply::Malformed;
+    xr_vector<XrrHostRow> rows(n);
+    for (XrrHostRow& r : rows)
+        if (!xrr_host_row_read(rd, r)) return XrrRowsApply::Malformed;
+    if (!out.read_tail(rd)) return XrrRowsApply::Malformed;
+
+    const CALifeSimulator* ca = ai().get_alife();
+    if (!ca || !g_pGameLevel)
+    {
+        Msg("![xrRazom][rows] creature row id=%u arrived with no a-life — dropped", u32(rows[0].id));
+        return XrrRowsApply::Skip;
+    }
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ca);
+
+    CSE_ALifeDynamicObject* root = xrr_host_row_create(rows[0]);
+    if (!root)
+    {
+        Msg("![xrRazom][rows] creature row id=%u unreadable — dropped", u32(rows[0].id));
+        return XrrRowsApply::Skip;
+    }
+
+    const u16 id = static_cast<u16>(root->ID);
+    const auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(root);
+    const bool alive = !cr || cr->g_Alive();
+    out.host_id       = id;
+    out.section       = root->s_name.c_str();
+    out.pos           = root->o_Position;
+    out.gvid          = root->m_tGraphID;
+    out.lvid          = root->m_tNodeID;
+    out.alive         = alive ? 1 : 0;
+    out.planner_state = XRR_PLANNER_NPC;
+    // For the create path, when the row cannot be registered.
+    if (auto* vis = smart_cast<CSE_Visual*>(root))
+        out.visual = vis->get_visual();
+    if (auto* trader = smart_cast<CSE_ALifeTraderAbstract*>(root))
+    {
+        out.char_name = trader->m_character_name_str.c_str();
+        if (trader->m_community_index >= 0)
+            out.community = *CHARACTER_COMMUNITY::IndexToId(trader->m_community_index);
+    }
+
+    if (!on_this_level(root->m_tGraphID))
+    {
+        Msg("![xrRazom][rows] creature row id=%u sec=%s is on another level — dropped", u32(id), out.section.c_str());
+        xrr_host_row_discard(root);
+        return XrrRowsApply::Skip;
+    }
+
+    // Kept offline since its last online here: refresh it in place.
+    if (auto* rec = smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(id, true)))
+    {
+        if (is_mirror_or_corpse(id))
+        {
+            // A record whose story id clashed here was registered without it. A name
+            // is no identity: mods rename NPCs.
+            const bool same = rec->s_name == root->s_name
+                           && (rec->m_story_id == root->m_story_id || rec->m_story_id == INVALID_STORY_ID)
+                           && !(is_corpse(id) && alive);
+            if (same)
+            {
+                xrr_host_row_discard(root);
+                if (!rec->m_bOnline)
+                    refresh_from_rows(a, rec, rows, alive);
+                return XrrRowsApply::Enqueue;
+            }
+            Msg("![xrRazom][rows] creature row id=%u sec=%s: the record here is another creature (%s) — torn down",
+                u32(id), out.section.c_str(), rec->s_name.c_str());
+            teardown_registered(id);
+        }
+    }
+
+    if (pcstr why = register_row(a, root, /*root*/ true))
+    {
+        Msg("![xrRazom][rows] creature row id=%u sec=%s not registered — %s; it mirrors through the create path",
+            u32(id), out.section.c_str(), why);
+        xrr_host_row_discard(root);
+        return XrrRowsApply::Enqueue;
+    }
+
+    xr_set<u16> kept;
+    kept.insert(id);
+    u32 children = 0, dropped = 0;
+    for (size_t i = 1; i < rows.size(); ++i)
+    {
+        CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
+        pcstr why = !child ? "unreadable"
+                  : !kept.count(static_cast<u16>(child->ID_Parent)) ? "parent not registered"
+                  : register_row(a, child, /*root*/ false);
+        if (why)
+        {
+            if (s_row_drop_lines++ < ROW_DROP_LINES)
+                Msg("![xrRazom][rows] creature %u: child row id=%u %s not registered — %s", u32(id),
+                    u32(rows[i].id), child ? child->s_name.c_str() : "?", why);
+            if (child) xrr_host_row_discard(child);
+            ++dropped;
+            continue;
+        }
+        kept.insert(static_cast<u16>(child->ID));
+        xrr_host_row_store_blob(static_cast<u16>(child->ID), rows[i].blob);
+        ++children;
+    }
+    Msg("[xrRazom][rows] creature created: id=%u sec=%s %s, %u children (%u dropped)",
+        u32(id), out.section.c_str(), alive ? "alive" : "dead", children, dropped);
+    return XrrRowsApply::Enqueue;
+}
+
+void MirrorRegistry::refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObject* rec,
+                                       const xr_vector<XrrHostRow>& rows, bool alive)
+{
+    const u16 id = static_cast<u16>(rec->ID);
+    // The vertex stays the registry's; reonline_mirror teleports to the row's pose.
+    if (!xrr_host_row_read_in_place(rows[0], rec))
+    {
+        Msg("![xrRazom][rows] creature %u: row unreadable onto its record — kept as it was", u32(id));
+        return;
+    }
+    rec->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    rec->can_switch_online(false);
+    if (auto* mon = smart_cast<CSE_ALifeMonsterAbstract*>(rec))
+        mon->m_smart_terrain_id = 0xffff;
+
+    xr_map<u16, const XrrHostRow*> wanted;
+    for (size_t i = 1; i < rows.size(); ++i)
+        wanted[rows[i].id] = &rows[i];
+
+    const CALifeSimulator* ca = a;
+    u32 kept_n = 0, released = 0, registered = 0, dropped = 0;
+    xr_set<u16> present;
+    present.insert(id);
+    const xr_vector<ALife::_OBJECT_ID> had = rec->children;
+    for (const ALife::_OBJECT_ID c : had)
+    {
+        auto* child = smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(c, true));
+        const auto it = wanted.find(static_cast<u16>(c));
+        if (child && it != wanted.end() && xrr_host_row_read_in_place(*it->second, child))
+        {
+            present.insert(static_cast<u16>(c));
+            xrr_host_row_store_blob(static_cast<u16>(c), it->second->blob);
+            ++kept_n;
+            continue;
+        }
+        // The record is offline, so this release is synchronous.
+        xrr_release_entity(static_cast<u16>(c));
+        ++released;
+    }
+    for (size_t i = 1; i < rows.size(); ++i)
+    {
+        if (present.count(rows[i].id)) continue;
+        CSE_ALifeDynamicObject* child = xrr_host_row_create(rows[i]);
+        pcstr why = !child ? "unreadable"
+                  : !present.count(static_cast<u16>(child->ID_Parent)) ? "parent not registered"
+                  : register_row(a, child, /*root*/ false);
+        if (why)
+        {
+            if (s_row_drop_lines++ < ROW_DROP_LINES)
+                Msg("![xrRazom][rows] creature %u: child row id=%u %s not registered — %s", u32(id),
+                    u32(rows[i].id), child ? child->s_name.c_str() : "?", why);
+            if (child) xrr_host_row_discard(child);
+            ++dropped;
+            continue;
+        }
+        present.insert(static_cast<u16>(child->ID));
+        xrr_host_row_store_blob(static_cast<u16>(child->ID), rows[i].blob);
+        ++registered;
+    }
+
+    if (!alive && is_mirror(id))
+        move_to_dead(id);
+
+    Msg("[xrRazom][rows] creature refreshed: id=%u sec=%s %s, children kept=%u registered=%u released=%u dropped=%u",
+        u32(id), rec->s_name.c_str(), alive ? "alive" : "dead", kept_n, registered, released, dropped);
+}
+
 void MirrorRegistry::push_mirror_setup(const PendingMirrorSpawn& entry, u16 cid, u64 inbound_netid)
 {
     PendingMirrorSetup setup;
@@ -561,11 +770,19 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     // Not a field write: the graph registry buckets by m_tGraphID. Also undoes the
     // peer's own offline a-life drift while the mirror was held.
     a->teleport_object(cid, entry.gvid, entry.lvid, entry.pos);
+    // The CSE stores the negated body yaw, as create_mirror_cse writes it.
+    dyn->o_Angle.y = -entry.yaw;
+    if (auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(dyn))
+        cr->o_torso.yaw = -entry.yaw;
 
     a->switch_online(dyn);
+    // Only the host's offline edge takes it offline again.
+    dyn->can_switch_offline(false);
     m_never_onlined.erase(cid);
 
-    push_mirror_setup(entry, cid, inbound_netid);
+    // A setup push into a corpse would re-mint into the loadout its rows already carry.
+    if (!is_corpse(cid))
+        push_mirror_setup(entry, cid, inbound_netid);
 
     if (first)
         Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
@@ -613,7 +830,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             }
 
             // Dummies only: drop a weapon from an early PLAYER_EQUIPPED so the equip
-            // below re-applies. An NPC mirror's weapon is its inventory snapshot's.
+            // below re-applies. An NPC mirror's weapon is the host's item.
             if (entry.planner_state == 254)
                 release_weapon(entry.client_id);
 
@@ -794,29 +1011,20 @@ void MirrorRegistry::drain_pending_grenades()
     auto it = std::remove_if(m_pending_grenades.begin(), m_pending_grenades.end(),
         [this, a](PendingPeerGrenade& e)
         {
-            // Peers only (the host pre-fills entity_id). On an adopt refusal a bolt
-            // is skipped, since an unnamed lootable bolt is worse than none; a
-            // grenade flies at a fresh id, its damage being host-authoritative.
+            // Peers only (the host pre-fills entity_id). The copy flies at the host's
+            // id or not at all: its damage is the host's either way.
             if (e.entity_id == 0)
             {
-                const u16 adopt = e.host_grenade_id != 0
-                    ? xrr_adopt_host_id(e.host_grenade_id, e.section.c_str())
-                    : u16(-1);
-                if (e.host_grenade_id != 0 && adopt == u16(-1))
+                const u16 id = u16(e.host_grenade_id);
+                const bool named = e.host_grenade_id != 0 && e.host_grenade_id < 0xFFFFu;
+                if (!named || xrr_claim_host_id(id, e.section.c_str(), "grenade", /*spawns_online=*/true)
+                                  != XrrIdClaim::Claimed)
                 {
-                    // An unreadable section reads as a bolt — the safe half.
-                    pcstr cls = pSettings->section_exist(e.section.c_str())
-                             && pSettings->line_exist(e.section.c_str(), "class")
-                              ? pSettings->r_string(e.section.c_str(), "class") : nullptr;
-                    const bool is_bolt = !cls || strstr(cls, "II_BOLT") != nullptr;
-                    Msg("![xrRazom][grenade] adopt of host id %u (%s) failed — %s",
-                        e.host_grenade_id, e.section.c_str(),
-                        is_bolt ? "spawn skipped"
-                                : "flying it at a fresh local id (no host physics)");
-                    if (is_bolt)
-                        return true;
+                    Msg("![xrRazom][grenade] host id %u (%s) not claimed here — no visual",
+                        e.host_grenade_id, e.section.c_str());
+                    return true;
                 }
-                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, adopt);
+                CSE_Abstract* se = a->spawn_item(e.section.c_str(), e.pos, e.lvid, e.gvid, u16(-1), true, id);
                 if (!se)
                 {
                     Msg("![xrRazom] PeerGrenade spawn failed: sec=%s", e.section.c_str());

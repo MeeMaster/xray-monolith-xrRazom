@@ -266,9 +266,6 @@
     <ClCompile Include="mirror\xrr_mirror_weapon.cpp">
       <Filter>mirror</Filter>
     </ClCompile>
-    <ClCompile Include="mirror\xrr_npc_inventory.cpp">
-      <Filter>mirror</Filter>
-    </ClCompile>
     <ClCompile Include="player\xrr_peer_proxy.cpp">
       <Filter>player</Filter>
     </ClCompile>
@@ -403,6 +400,15 @@
     <ClCompile Include="sync\xrr_world_seed.cpp">
       <Filter>sync</Filter>
     </ClCompile>
+    <ClCompile Include="sync\xrr_host_row.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_creation_rows.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
+    <ClCompile Include="sync\xrr_world_rows.cpp">
+      <Filter>sync</Filter>
+    </ClCompile>
     <ClCompile Include="sync\xrr_destroyable_sync.cpp">
       <Filter>sync</Filter>
     </ClCompile>
@@ -527,6 +533,15 @@
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_world_seed.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_host_row.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_creation_rows.h">
+      <Filter>sync</Filter>
+    </ClInclude>
+    <ClInclude Include="sync\xrr_world_rows.h">
       <Filter>sync</Filter>
     </ClInclude>
     <ClInclude Include="sync\xrr_destroyable_sync.h">

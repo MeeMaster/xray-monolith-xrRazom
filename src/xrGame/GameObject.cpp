@@ -1106,25 +1106,11 @@ void CGameObject::shedule_Update(u32 dt)
 	// Msg							("-SUB-:[%x][%s] CGameObject::shedule_Update",smart_cast<void*>(this),*cName());
 	inherited::shedule_Update(dt);
 
-	// xrRazom: peer mirror NPCs and player-dummy proxies are host-driven and must
-	// not run their Lua scheme / state-manager tick. CAI_Stalker::shedule_Update
-	// reaches this binder call via inherited::inherited (bypassing the mirror cut
-	// in CCustomMonster::shedule_Update), so without this guard the binder ticks on
-	// mirrors and state_mgr_weapon fights the RPC-set strapped state (weapon
-	// flicker between hand and back). This is the C++-authoritative equivalent of
-	// the old per-evaluator Lua gating in xrr_patch_client. Predicates are false
-	// outside a session, so vanilla/SP behaviour is unchanged.
-	//
-	// xrr_release_in_flight covers a second case: this entity is mid-teardown.
-	// GE_DESTROY has already unregistered the server entity — and vanilla's
-	// alife_storage_manager.server_entity_on_unregister nilled se_object[id]
-	// along with it — while the CObject survives one more frame. A binder that
-	// reads its own id-keyed mdata (hideout furniture's hf_data is one of many)
-	// indexes nil there and takes the process down. Peer-side releases arrive
-	// from the RPC dispatch, ahead of this tick, so the window is hit reliably
-	// rather than by luck. The object is being destroyed; net_destroy still runs.
+	// xrRazom: mirrors and avatars are host-driven, so their scheme must not tick
+	// (CAI_Stalker reaches here past the mirror cut in CCustomMonster). A destroyed
+	// object's binder would index its released id's mdata as nil.
 	if (!g_dedicated_server && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID())
-	    && !xrr_release_in_flight(ID()))
+	    && !xrr_server_entity_lost(this))
 		CScriptBinder::shedule_Update(dt);
 }
 

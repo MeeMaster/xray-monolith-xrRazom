@@ -31,6 +31,8 @@ stream," not to any single message's design:
   - Both message pairs have since been folded into the single `ITEM_INTENT` envelope
     (`xrr_net_rpc.h:0x37`), which trivially preserves the ordering today — but it means the
     dependency is easy to lose track of if a future split separates ops that still need it.
+  - `CONTAINER_READY` carries no items: it relies on reaching the peer after the creation rows
+    (`WORLD_FIXTURE` DELTA) and item facts that the `CONTAINER_OPEN` it answers produced.
 
 ## 2. What GNS lanes actually offer
 
@@ -57,7 +59,7 @@ Four priority tiers, matching how the enum's own section comments already group 
 | **System** | 0 (highest) | `HELLO`, `CLIENT_READY`, `SESSION_RESET`, disconnect/handshake | Rare, tiny, latency-critical for connection health — must never queue behind gameplay traffic. |
 | **Transition** | 1 | `LOAD_LEVEL`, `JOIN_PRE_COMPLETE`, `JOIN_BULK_COMPLETE`, `HOST_GAME_SAVED`, save/load requests | The exact class that has already been observed stalling behind bulk sync traffic. |
 | **Gameplay** | 2 | `PLAYER_STATE`, `ITEM_INTENT`, hits (`PEER_NPC_HIT`/`NPC_HIT_PEER`/`PEER_ACTOR_HIT`), `NPC_SHOTS`/`ACTOR_SHOTS`, chat, tags | Interactive, latency-sensitive, but high in volume — should not starve System/Transition, and should not be starved by Bulk. |
-| **Bulk** | 3 (lowest) | `JOIN_*` snapshot bulk (world items, entities, containers, tasks, map spots, …), `ALIFE_NPC_STATE_BULK`, `PHYS_STATE_BULK`, `CONTAINER_SNAPSHOT` | Large, either one-shot (join) or self-superseding per-tick (unreliable state) — the traffic class that caused both known scars when it shared a FIFO with something latency-sensitive. |
+| **Bulk** | 3 (lowest) | `JOIN_*` snapshot bulk (world items, entities, containers, tasks, map spots, …), `ALIFE_NPC_STATE_BULK`, `PHYS_STATE_BULK` | Large, either one-shot (join) or self-superseding per-tick (unreliable state) — the traffic class that caused both known scars when it shared a FIFO with something latency-sensitive. |
 
 `ALIFE_NPC_STATE_BULK`/`PHYS_STATE_BULK` are already unreliable and self-superseding, so they only
 need Bulk priority to stop crowding *reliable* Bulk traffic's bandwidth share on the wire — they
@@ -66,7 +68,7 @@ don't have an ordering stake either way.
 ## 4. The real risk: ordering, not throughput
 
 Splitting lanes only pays off if no reliable message ends up depending on FIFO order relative to
-another reliable message that lands on a different lane. Two dependencies are already known
+another reliable message that lands on a different lane. Three dependencies are already known
 (§1); there is **no exhaustive audit of the other ~150 message types** for this. Silent breakage
 would look like: a `PEER_GIVE_ITEM`-class relay (now `ITEM_INTENT` op `GIVE`) arriving before the
 fact it depends on, because one op family moved lanes and the other didn't — not a crash, a
