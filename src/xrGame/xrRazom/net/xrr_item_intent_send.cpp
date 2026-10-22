@@ -689,8 +689,8 @@ void xrr_on_item_condition_set(u16 item_id, float new_condition, bool discrete)
         xrr_send_container_mutate(cont, item_id, INV_F_CONDITION);
 }
 
-// Not the host's own weapon: player weapon state rides the player channel, and
-// reload scripts write it once per round.
+// Not the host's own items: player state rides the player channel, and reload
+// scripts write it once per round.
 void xrr_on_item_ammo_set(u16 item_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
@@ -701,8 +701,10 @@ void xrr_on_item_ammo_set(u16 item_id)
     const bool voiced = obj->H_Parent()
         ? xrr_container_held_item(item_id) || xrr_npc_ruck_item(item_id)
         : xrr_item_rides_world_channel(xrr_server_entity(item_id));
-    if (voiced)
-        xrr_broadcast_item_state(item_id, INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+    if (!voiced) return;
+    const u16 mask = smart_cast<CWeaponAmmo*>(obj) ? u16(INV_F_COUNT)
+                                                   : u16(INV_F_AMMO_ELAPSED | INV_F_AMMO_TYPE);
+    xrr_broadcast_item_state(item_id, mask);
 }
 
 void xrr_on_alife_actor_item_release(u16 item_id, u16 parent_id)

@@ -1645,6 +1645,7 @@ void CScriptGameObject::AmmoSetCount(u16 count)
 		return;
 
 	ammo->m_boxCurr = count;
+	xrr_on_item_ammo_set(object().ID()); // xrRazom: host-only, a no-op outside a session
 }
 
 u16 CScriptGameObject::AmmoBoxSize()
