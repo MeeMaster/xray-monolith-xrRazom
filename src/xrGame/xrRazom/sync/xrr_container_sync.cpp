@@ -213,7 +213,6 @@ void xrr_tick_pending_item_props()
 {
     if (s_pending_props.empty()) return;
     const u32 now = Device.dwTimeGlobal;
-    const bool peer = xrr_is_peer_session();
 
     auto write = s_pending_props.begin();
     for (auto read = s_pending_props.begin(); read != s_pending_props.end(); ++read)
@@ -223,7 +222,7 @@ void xrr_tick_pending_item_props()
         {
             // Every defer follows its CSE, so a missing one is a release: nothing
             // will come online.
-            if (peer && !xrr_server_entity(read->item_id))
+            if (!xrr_server_entity(read->item_id))
                 continue;
             if (now <= read->deadline)
             {

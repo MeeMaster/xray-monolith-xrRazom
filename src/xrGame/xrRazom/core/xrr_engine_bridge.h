@@ -30,9 +30,15 @@ void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
 // xrr_is_mirror_or_corpse plus a rate-limited log line for the refused write.
 bool xrr_script_health_write_refused(u16 id);
 
-// True on the frame xrRazom released this id online and the next: the SE is gone
-// but the CObject is not, so id-keyed script mdata reads nil in that window.
-bool xrr_release_in_flight(u16 id);
+// In a session: o's server entity is gone, or names another section. A destroy
+// releases the server half inline and the CObject outlives it until the destroy
+// pass, so id-keyed script mdata reads nil in that window.
+class CObject;
+bool xrr_server_entity_lost(const CObject* o);
+
+// Every CActor but the local player's: avatars, live or leaving.
+class CActor;
+bool xrr_is_remote_actor(const CActor* a);
 
 // Call at the end of CLevel::remove_objects, after every CObject is destroyed:
 // the mirror predicates must keep gating UpdateCL until then.

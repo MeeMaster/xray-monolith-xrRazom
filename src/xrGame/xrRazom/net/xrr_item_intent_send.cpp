@@ -244,9 +244,13 @@ void xrr_on_actor_item_drop(CInventoryItem* item)
         return;
     }
 
-    // The teardown's GE_OWNERSHIP_REJECT; the release hook sends the REMOVE.
-    if (xrr_release_in_flight(obj_id))
+    // A drop callback released the item before this hook ran. The drop's reject had
+    // already cleared its parent, so the release hook sent no REMOVE.
+    if (xrr_server_entity_lost(&item->object()))
+    {
+        send_inv_item_remove(mgr, peer_item_id, XRR_INV_RM_DEPLETED);
         return;
+    }
 
     const Fvector& pos = actor->Position();
     CGameObject* go = smart_cast<CGameObject*>(actor);
@@ -289,7 +293,7 @@ void xrr_on_actor_item_take(CInventoryItem* item)
 
     // A Lua take callback (ammo aggregation) can release the item before this
     // hook runs; its REMOVE is already on the wire, so an ADD would resurrect it.
-    if (xrr_release_in_flight(obj_id)) return;
+    if (xrr_server_entity_lost(&item->object())) return;
 
     // Our own inventory is always ours to save, a fresh-mint copy left unsaved included.
     if (const CALifeSimulator* alife = ai().get_alife())

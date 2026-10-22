@@ -101,15 +101,24 @@ bool xrr_peer_online_waits(u16 id)
     return false;
 }
 
+// The server half first: a hash probe, where a-life is a tree lookup. An offline
+// switch leaves xrServer but keeps the a-life record, so that is no loss.
+bool xrr_server_entity_lost(const CObject* o)
+{
+    if (!g_pGameLevel || !xrr_session_active()) return false;
+    const u16 id = o->ID();
+    const CSE_Abstract* se = Level().Server ? Level().Server->ID_to_entity(id) : nullptr;
+    if (!se && ai().get_alife())
+        se = ai().alife().objects().object(id, true);
+    if (!se) return Level().Server || ai().get_alife();
+    return se->s_name != o->cNameSect();
+}
+
 CObject* xrr_live_object(u16 id)
 {
     if (!g_pGameLevel) return nullptr;
     CObject* o = Level().Objects.net_Find(id);
-    if (!o || o->getDestroy() || xrr_release_in_flight(id)) return nullptr;
-
-    // Outlasts the in-flight window when the echo lags behind a join stall.
-    const CSE_Abstract* se = xrr_server_entity(id);
-    if (se && xr_strcmp(se->s_name.c_str(), o->cNameSect().c_str()) != 0) return nullptr;
+    if (!o || o->getDestroy() || xrr_server_entity_lost(o)) return nullptr;
     return o;
 }
 

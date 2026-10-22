@@ -17,16 +17,17 @@ CSE_Abstract* xrr_server_entity(u16 id);
 // outside a peer session, so it doubles as the session gate.
 bool xrr_is_host_owned_entity(u16 id);
 
-// True when xrRazom initiated a destroy for `id` this frame or the previous one:
-// a deferred broadcast can land a frame after the inline reject.
+// True when xrRazom initiated a destroy for `id` this frame or the previous one.
+// Only for what xrr_server_entity_lost cannot see: a parent still inside its own
+// destroy cascade, or a new occupant registered at an id just released.
 bool xrr_release_in_flight(u16 id);
 
 // No client object, live or queued for destruction, holds `id` or a child id of its
 // a-life record. An online over such an object is refused by net_Spawn.
 bool xrr_client_slots_clear(u16 id);
 
-// net_Find, minus a released occupant still in Level().Objects: a peer re-registers
-// its id at once, and getDestroy is set only when the GE_DESTROY echo is processed.
+// net_Find, minus an object being destroyed: getDestroy is set only when the queued
+// GE_DESTROY is processed, so a released one is caught by xrr_server_entity_lost.
 class CObject;
 CObject* xrr_live_object(u16 id);
 

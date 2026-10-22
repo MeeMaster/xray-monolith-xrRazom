@@ -1,7 +1,7 @@
 #include "stdafx.h"
 #include "Actor.h"
 #include "../xrEngine/CameraBase.h"
-#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_player_dummy
+#include "xrRazom/core/xrr_engine_bridge.h"   // xrRazom: xrr_is_remote_actor
 #ifdef DEBUG
 #include "PHDebug.h"
 #endif
@@ -674,16 +674,10 @@ void CActor::cam_Update(float dt, float fFOV)
 	vPrevCamDir = cameras[eacFirstEye]->vDirection;
 
 	// Высчитываем разницу между предыдущим и текущим Yaw \ Pitch от 1-го лица //--#SM+ Begin#--
-	// xrRazom: cam_yaw_prev / cam_pitch_prev / freelook_last_frame are
-	// function-STATIC — shared across every CActor instance. A peer avatar
-	// running cam_Update overwrote them with ITS camera angles each frame, so
-	// the local player's next pass measured (own yaw − avatar yaw): the HUD
-	// sway magnitudes spiked and the first-person hands twitched on turns.
-	// Dummies skip the block entirely (their fFPCam* members are never read —
-	// HudItem/Weapon/PDA inertia reads the local Actor()'s).
-	// release_in_flight: a departing avatar still ticks between deregistration and
-	// its async GE_DESTROY.
-	if (!xrr_is_player_dummy(ID()) && !xrr_release_in_flight(ID()))
+	// xrRazom: the statics below are shared by every CActor, so a peer avatar's
+	// angles would skew the local player's HUD sway. Only the local player's
+	// fFPCam* values are ever read.
+	if (!xrr_is_remote_actor(this))
 	{
 	float& cam_yaw_cur = cameras[eacFirstEye]->yaw;
 	float& cam_pitch_cur = cameras[eacFirstEye]->pitch;

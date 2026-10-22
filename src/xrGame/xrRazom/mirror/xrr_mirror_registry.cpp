@@ -334,6 +334,11 @@ bool xrr_is_player_dummy(u16 id)
     return mgr && mgr->dummies().is_dummy_local(id);
 }
 
+bool xrr_is_remote_actor(const CActor* a)
+{
+    return a != g_actor;
+}
+
 bool xrr_is_mirror_or_corpse(u16 id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
