@@ -286,36 +286,26 @@ void SActorMotions::Create(IKinematicsAnimated* V)
 	m_sprint.Create(V);
 }
 
-SActorVehicleAnims::SActorVehicleAnims()
-{
-}
-
 void SActorVehicleAnims::Create(IKinematicsAnimated* V)
 {
-	for (u16 i = 0; TYPES_NUMBER > i; ++i) m_vehicles_type_collections[i].Create(V, i);
+	legs_idle = V->ID_Cycle("steering_legs_idle");
+	torso_idle = V->ID_Cycle("steering_torso_idle");
+	steer_left = V->ID_Cycle("steering_torso_ls");
+	steer_right = V->ID_Cycle("steering_torso_rs");
+	passenger_idle = V->ID_Cycle_Safe("xrr_leer_steering_idle_passenger");
 }
 
-SVehicleAnimCollection::SVehicleAnimCollection()
+void CActor::play_seated_idle(bool passenger)
 {
-	for (u16 i = 0; MAX_IDLES > i; ++i) idles[i].invalidate();
-	idles_num = 0;
-	steer_left.invalidate();
-	steer_right.invalidate();
-}
-
-void SVehicleAnimCollection::Create(IKinematicsAnimated* V, u16 num)
-{
-	string128 buf, buff1, buff2;
-	strconcat(sizeof(buff1), buff1, itoa(num, buf, 10), "_");
-	steer_left = V->ID_Cycle(strconcat(sizeof(buf), buf, "steering_idle_", buff1, "ls"));
-	steer_right = V->ID_Cycle(strconcat(sizeof(buf), buf, "steering_idle_", buff1, "rs"));
-
-	for (int i = 0; MAX_IDLES > i; ++i)
+	IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual());
+	if (passenger && m_vehicle_anims->passenger_idle.valid())
 	{
-		idles[i] = V->ID_Cycle_Safe(strconcat(sizeof(buf), buf, "steering_idle_", buff1, itoa(i, buff2, 10)));
-		if (idles[i]) idles_num++;
-		else break;
+		V->PlayCycle(m_vehicle_anims->passenger_idle, FALSE);
+		return;
 	}
+	// Each clip's own motion def keeps it on its partition: legs here, torso for the steer clips.
+	V->PlayCycle(m_vehicle_anims->legs_idle, FALSE);
+	V->PlayCycle(m_vehicle_anims->torso_idle, FALSE);
 }
 
 void CActor::steer_Vehicle(float angle)
@@ -327,11 +317,10 @@ void CActor::steer_Vehicle(float angle)
 	if (!car || car->SeatOf(this) > 0)
 		return;
 
-	u16 anim_type = car->DriverAnimationType();
-	SVehicleAnimCollection& anims = m_vehicle_anims->m_vehicles_type_collections[anim_type];
-	if (angle == 0.f) smart_cast<IKinematicsAnimated*>(Visual())->PlayCycle(anims.idles[0]);
-	else if (angle > 0.f) smart_cast<IKinematicsAnimated*>(Visual())->PlayCycle(anims.steer_right);
-	else smart_cast<IKinematicsAnimated*>(Visual())->PlayCycle(anims.steer_left);
+	IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual());
+	if (angle == 0.f) V->PlayCycle(m_vehicle_anims->torso_idle);
+	else if (angle > 0.f) V->PlayCycle(m_vehicle_anims->steer_right);
+	else V->PlayCycle(m_vehicle_anims->steer_left);
 #endif
 	//-Alundaio
 }

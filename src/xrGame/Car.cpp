@@ -44,7 +44,6 @@ CCar::CCar()
 #endif
 {
 	m_memory = NULL;
-	m_driver_anim_type = 0;
 	m_bone_steer = BI_NONE;
 	active_camera = 0;
 	camera[ectFirst] = xr_new<CCameraFirstEye>(this, CCameraBase::flRelativeLink | CCameraBase::flPositionRigid);
@@ -1194,13 +1193,6 @@ void CCar::ParseDefinitions()
 	m_lights.Init(this);
 	m_lights.ParseDefinitions();
 
-
-	if (ini->section_exist("animations"))
-	{
-		m_driver_anim_type = ini->r_u16("animations", "driver_animation_type");
-	}
-
-
 	if (ini->section_exist("doors"))
 	{
 		m_doors_torque_factor = ini->r_u16("doors", "open_torque_factor");
@@ -2289,11 +2281,6 @@ void CCar::PhDataUpdate(float step)
 BOOL CCar::UsedAI_Locations()
 {
 	return (FALSE);
-}
-
-u16 CCar::DriverAnimationType()
-{
-	return m_driver_anim_type;
 }
 
 void CCar::OnAfterExplosion()

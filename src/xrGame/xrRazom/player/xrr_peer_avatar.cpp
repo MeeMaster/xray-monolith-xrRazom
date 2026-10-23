@@ -452,12 +452,10 @@ void CXrrPeerAvatar::restore_seated_pose()
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine")).reset_callback();
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine1")).reset_callback();
     K->LL_GetBoneInstance(K->LL_BoneID("bip01_spine2")).reset_callback();
-    // A passenger has no wheel to follow: steer_Vehicle ignores it.
-    if (car->SeatOf(this) > 0)
-        smart_cast<IKinematicsAnimated*>(Visual())->PlayCycle(
-            m_vehicle_anims->m_vehicles_type_collections[car->DriverAnimationType()].idles[0]);
-    else
-        steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : car->e_state_steer == CCar::left ? -1.f : 0.f);
+    const bool passenger = car->SeatOf(this) > 0;
+    play_seated_idle(passenger);
+    if (!passenger && car->e_state_steer != CCar::idle)
+        steer_Vehicle(car->e_state_steer == CCar::right ? 1.f : -1.f);
 }
 
 void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, u8 addon_state,

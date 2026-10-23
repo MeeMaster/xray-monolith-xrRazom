@@ -297,6 +297,7 @@ protected:
 	u16 m_holderID;
 	bool use_Holder(CHolderCustom* holder);
 	void on_vehicle_attached(CHolderCustom* object, int seat);
+	void play_seated_idle(bool passenger);
 	bool is_vehicle_passenger();
 	void ActorUse();
 

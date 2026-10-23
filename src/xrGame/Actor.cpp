@@ -1570,11 +1570,7 @@ void CActor::on_vehicle_attached(CHolderCustom *object, int seat)
 	if (car)
 #endif
 	{
-		u16 anim_type = car->DriverAnimationType();
-		SVehicleAnimCollection &anims = m_vehicle_anims->m_vehicles_type_collections[anim_type];
-		IKinematicsAnimated *V = smart_cast<IKinematicsAnimated *>(Visual());
-		R_ASSERT(V);
-		V->PlayCycle(anims.idles[0], FALSE);
+		play_seated_idle(seat > 0);
 		CStepManager::on_animation_start(MotionID(), 0);
 	}
 
@@ -1756,10 +1752,7 @@ bool CActor::use_HolderEx(CHolderCustom* object, bool bForce, int)
 				CCar* car = smart_cast<CCar*>(object);
 				if (car)
 				{
-					u16 anim_type = car->DriverAnimationType();
-					SVehicleAnimCollection& anims = m_vehicle_anims->m_vehicles_type_collections[anim_type];
-					IKinematicsAnimated* V = smart_cast<IKinematicsAnimated*>(Visual()); R_ASSERT(V);
-					V->PlayCycle(anims.idles[0], FALSE);
+					play_seated_idle(false);
 					CStepManager::on_animation_start(MotionID(), 0);
 				}
 

@@ -84,21 +84,13 @@ struct SActorMotions
 };
 
 //vehicle anims
-struct SVehicleAnimCollection
-{
-	static const u16 MAX_IDLES = 3;
-	u16 idles_num;
-	MotionID idles[MAX_IDLES];
-	MotionID steer_left;
-	MotionID steer_right;
-	SVehicleAnimCollection();
-	void Create(IKinematicsAnimated* K, u16 num);
-};
-
+// xrRazom: the legs/torso-partitioned set; the full-body steering_idle_<type>_* clips hold a pistol.
 struct SActorVehicleAnims
 {
-	static const int TYPES_NUMBER = 2;
-	SVehicleAnimCollection m_vehicles_type_collections [TYPES_NUMBER];
-	SActorVehicleAnims();
+	MotionID legs_idle;
+	MotionID torso_idle;
+	MotionID steer_left;
+	MotionID steer_right;
+	MotionID passenger_idle; // invalid without xrRazom's car OMF; passengers then sit like the driver
 	void Create(IKinematicsAnimated* K);
 };
