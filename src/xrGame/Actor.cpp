@@ -2322,7 +2322,8 @@ void CActor::renderable_Render(IDSGraphManager* DM)
     // leg shadows are disabled for DX8 and DX9
     bool validRendererForShadow = (::Render->get_generation() == ::Render->GENERATION_R2) && (::Render->get_dx_level() != 0x00090000);
 
-	if (cam_active == eacFirstEye)
+	// xrRazom: a holder's own camera replaces cam_active; a car's chase view must draw the seated body.
+	if (cam_active == eacFirstEye && (!m_holder || m_holder->HUDView()))
 	{
 		if (::Render->active_phase() == 0) // can render first person body here
 		{
