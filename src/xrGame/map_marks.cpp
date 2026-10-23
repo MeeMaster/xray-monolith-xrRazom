@@ -496,6 +496,7 @@ bool script_change(u32 id, u32 icon, LPCSTR text, u32 argb)
 bool script_remove(u32 id) { return MapMarks().remove(id); }
 void script_select(u32 id) { MapMarks().select(id); }
 u32 script_selected() { return MapMarks().selected(); }
+bool script_takes_arrow() { return MapMarks().hides_active_task(); }
 
 object script_get(u32 id)
 {
@@ -545,6 +546,7 @@ void CMapMarkManager::script_register(lua_State* L)
 		def("remove", &script_remove),
 		def("select", &script_select),
 		def("selected", &script_selected),
+		def("takes_arrow", &script_takes_arrow),
 		def("get", &script_get),
 		def("list", &script_list),
 		def("palette", &script_palette),

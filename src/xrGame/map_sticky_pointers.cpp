@@ -30,17 +30,19 @@ std::atomic<u32> s_generation{0};
 // Pass thread only.
 shared_str s_last_active_task;
 xr_vector<CMapLocation*> s_handled;
+}
 
-CMapLocation* resolve(const SStickyPointer& e)
+CMapLocation* sticky_pointers::resolve(const SStickyPointer& e)
 {
 	if (e.kind == SStickyPointer::ePoint)
 		return Level().MapManager().GetPointLocation(e.point_kind, e.point_id);
 	return Level().MapManager().GetMapLocation(e.spot_type, e.object_id);
 }
-}
 
 void sticky_pointers::publish(ESource source, xr_vector<SStickyPointer>&& entries, bool hide_active_task)
 {
+	for (SStickyPointer& e : entries)
+		e.source = u8(source);
 	s_sources[source] = std::move(entries);
 	s_hide_active_task[source] = hide_active_task;
 
@@ -63,6 +65,12 @@ void sticky_pointers::rebase_active_task()
 u32 sticky_pointers::active_task_generation()
 {
 	return s_generation;
+}
+
+xr_vector<SStickyPointer> sticky_pointers::published()
+{
+	xrCriticalSectionGuard guard(&s_lock);
+	return s_published ? s_published->entries : xr_vector<SStickyPointer>();
 }
 
 void sticky_pointers::update()

@@ -89,6 +89,7 @@ without xrRazom; the inner `XrrNet()` check is belt-and-braces.
   - [Sleep](#sleep)
   - [Mutant corpse loot](#mutant-corpse-loot)
 - [`map_marks` — map marks](#map_marks--map-marks)
+- [`sticky_pointers` — the engine's extra arrows](#sticky_pointers--the-engines-extra-arrows)
 - [Global free functions](#global-free-functions)
 - [Additions to engine classes](#additions-to-engine-classes)
 - [Script callbacks](#script-callbacks)
@@ -794,6 +795,7 @@ edit any mark, and the owner stays the player who placed it.
 | `map_marks.remove(id)` | `number` | `bool` | `false` for an unknown id. |
 | `map_marks.select(id)` | `number` | — | Follow a mark; `0` stops. Per player, never sent. Clicking a task, or the active task changing, stops it. |
 | `map_marks.selected()` | — | `number` | The followed mark, `0` if none. |
+| `map_marks.takes_arrow()` | — | `bool` | `true` when the followed mark's arrow replaces the active task's right now: the mark is on this level, or on a level a route reaches. A mod with its own navigation tests this, not `selected() ~= 0`. |
 | `map_marks.get(id)` | `number` | `table` or `nil` | `{ id, level, pos, icon, text, owner, argb, selected }`. `owner` is a netid string; `"0"` is the host, or solo. |
 | `map_marks.list()` | — | `table` | Every mark, as `get` returns them. |
 | `map_marks.palette()` | — | `table` | The ARGB colours marks and players use. |
@@ -808,8 +810,22 @@ only: marks save their icon's index and players their colour's, so a reorder rep
 saved marks and players, and a removed icon drops its marks on load. Every player in a
 session needs the same section; the join's config fingerprint enforces that. Marks and co-op pings
 are *point spots*: map spots with no object behind them (object id `65535`). They
-raise no `actor_map_location_added`, and `level.map_remove_all_object_spots(65535)`
-does not touch them.
+raise no `actor_map_location_added`, `level.map_get_object_spots_by_id` does not
+list them, and `level.map_remove_all_object_spots(65535)` does not touch them. A mod
+that collects map spots by object id needs `map_marks.list()` to see marks.
+
+---
+
+## `sticky_pointers` — the engine's extra arrows
+
+The arrows the engine draws besides the active task's: the followed map mark,
+co-op pings, and the other players' targets. An engine module like `map_marks`:
+solo it lists only the followed mark. Read it from a mod that draws its own
+navigation (a compass, a watch) so it points where the PDA does.
+
+| Function | Args | Returns | Notes |
+| --- | --- | --- | --- |
+| `sticky_pointers.list()` | — | `table` | `{ source, id, rgb, level, pos, gvid }` per arrow, followed mark first. `source` is `"mark"`, `"ping"` or `"party"`; `id` a decimal string (a mark id, a pinged object id, or the player's netid for `"party"`); `rgb` the arrow's tint, `0` for the spot type's own; `level`/`pos` the target's level name and position on it; `gvid` a game vertex on that level to route through, absent when it has none. A target named twice appears once. Allocates a table per call: poll it, don't call it per frame. |
 
 ---
 

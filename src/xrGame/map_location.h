@@ -120,6 +120,11 @@ public:
 	u16 ObjectID() { return m_objectID; }
 	virtual bool Update();
 	Fvector GetLastPosition() { return m_position_global; };
+	GameGraph::_GRAPH_ID RouteVertex()
+	{
+		GameGraph::_GRAPH_ID id;
+		return RouteTarget(id) ? id : GameGraph::_GRAPH_ID(-1);
+	}
 	bool Serializable() const { return !!m_flags.test(eSerailizable); }
 	void SetSerializable(bool b) { m_flags.set(eSerailizable, b); }
 
