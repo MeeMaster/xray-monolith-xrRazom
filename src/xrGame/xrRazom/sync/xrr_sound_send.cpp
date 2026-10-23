@@ -7,9 +7,11 @@
 
 // Fires when a scheduled NPC sound actually begins, so peers never hear one early
 // or one the host culled. sound_name is the source path relative to the sounds
-// root, lowercase, without extension.
+// root, lowercase, without extension. The synchro mask and bone let a mirror
+// replay it through its own CSoundPlayer.
 
-void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id)
+void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id,
+                           u32 synchro_mask, pcstr bone_name)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr)                          return;
@@ -23,5 +25,7 @@ void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 obje
     w.w_f32(y);
     w.w_f32(z);
     w.w_u32(object_id);
+    w.w_u32(synchro_mask);
+    w.w_str(bone_name ? bone_name : "");
     mgr->send_rpc_all(XrrMsgType::SOUND, w.buf);
 }

@@ -317,7 +317,8 @@ void xrr_on_entity_die(CGameObject* victim, CGameObject* killer);
 void xrr_on_crow_die(CGameObject* crow);
 
 // Call after the sound name is resolved and the bone position computed.
-void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id);
+void xrr_on_npc_sound_play(pcstr sound_name, float x, float y, float z, u16 object_id,
+                           u32 synchro_mask, pcstr bone_name);
 
 void xrr_on_campfire_toggle(u16 campfire_id, bool turned_on);
 

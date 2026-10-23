@@ -159,7 +159,8 @@ void CSoundPlayer::update_playing_sounds()
 			// xrRazom: delayed-start sounds replicate here, at actual start.
 			if (xrr_session_active())
 				xrr_on_npc_sound_play((*I).m_sound->_handle()->file_name(),
-				                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
+				                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID(),
+				                      (*I).m_synchro_mask, (*I).m_bone_name.c_str());
 		}
 	}
 }
@@ -267,8 +268,37 @@ void CSoundPlayer::play(u32 internal_type, u32 max_start_time, u32 min_start_tim
 		// Deferred-start sounds replicate from update_playing_sounds instead.
 		if (xrr_session_active())
 			xrr_on_npc_sound_play(m_playing_sounds.back().m_sound->_handle()->file_name(),
-			                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID());
+			                      snd_pos.x, snd_pos.y, snd_pos.z, m_object->ID(),
+			                      m_playing_sounds.back().m_synchro_mask,
+			                      m_playing_sounds.back().m_bone_name.c_str());
 	}
+}
+
+bool CSoundPlayer::play_replicated(LPCSTR file_name, u32 synchro_mask, LPCSTR bone_name)
+{
+	string_path path;
+	if (!FS.exist(path, "$game_sounds$", file_name, ".ogg"))
+		return false;
+
+	IKinematics* kinematics = smart_cast<IKinematics*>(m_object->Visual());
+	const u16 bone_id = kinematics ? kinematics->LL_BoneID(bone_name) : BI_NONE;
+	if (bone_id == BI_NONE)
+		return false;
+
+	remove_inappropriate_sounds(synchro_mask);
+
+	CSoundSingle sound_single;
+	sound_single.m_priority = 0;
+	sound_single.m_synchro_mask = synchro_mask;
+	sound_single.m_bone_name = bone_name;
+	sound_single.m_bone_id = bone_id;
+	sound_single.m_sound = xr_new<ref_sound>();
+	sound_single.m_sound->create(file_name, st_Effect, SOUND_TYPE_NO_SOUND);
+	sound_single.m_start_time = Device.dwTimeGlobal;
+	sound_single.m_stop_time = sound_single.m_start_time + iFloor(sound_single.m_sound->get_length_sec() * 1000.0f);
+	m_playing_sounds.push_back(sound_single);
+	m_playing_sounds.back().play_at_pos(m_object, compute_sound_point(m_playing_sounds.back()));
+	return true;
 }
 
 IC Fvector CSoundPlayer::compute_sound_point(const CSoundSingle& sound)

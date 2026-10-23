@@ -13,6 +13,8 @@
 #include "Actor.h"
 #include "ActorCondition.h"
 #include "Level.h"
+#include "CustomMonster.h"
+#include "sound_player.h"
 #include "space_restrictor.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "game_news.h"
@@ -408,6 +410,20 @@ static void handle_sound(lua_State* L, XrrReader& rd)
     float      y     = rd.r_f32();
     float      z     = rd.r_f32();
     u32        se_id = rd.r_u32();
+    u32        synchro_mask = rd.r_u32();
+    XrrStrView bone  = rd.r_str();
+
+    // Through the mirror's own sound player, which is what picks the talking head animation.
+    if (xrr_is_mirror_npc(static_cast<u16>(se_id)))
+    {
+        if (CCustomMonster* monster = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se_id))))
+        {
+            const xr_string file_name(name.ptr, name.len);
+            const xr_string bone_name(bone.ptr, bone.len);
+            if (monster->sound().play_replicated(file_name.c_str(), synchro_mask, bone_name.c_str()))
+                return;
+        }
+    }
 
     lua_pushlstring(L, name.ptr, name.len);
     lua_createtable(L, 0, 3);
