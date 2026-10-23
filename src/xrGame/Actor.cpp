@@ -1606,35 +1606,60 @@ void CActor::detach_Vehicle(bool bForce)
 	{
 		CGameObject *GO = smart_cast<CGameObject *>(m_holder);
 		CPhysicsShellHolder *pholder = smart_cast<CPhysicsShellHolder *>(GO);
-		// xrRazom: the fit test runs where the actor got in; a downed player's or an
-		// avatar's exit must complete even when that spot is taken.
+		CPHMovementControl *movement = character_physics_support()->movement();
+		CCar *car = smart_cast<CCar *>(m_holder);
+		const int seat = car ? car->SeatOf(this) : 0;
+#ifdef CAR_NEW
+		const bool car_exit = car && car->IsRemoteControl() == false;
+#else
+		const bool car_exit = false;
+#endif
+		// xrRazom: the box test runs on each exit spot, so a pass leaves the actor clear of the hull.
+		xr_vector<Fvector> exits;
+		if (car_exit)
+		{
+			Fvector half;
+			movement->Boxes()[0].getradius(half);
+			car->SeatExitPositions(Position(), _max(half.x, half.z) + 0.1f, exits);
+		}
+		bool placed = false;
+		// xrRazom: a downed player's or an avatar's exit must complete even when every spot is taken.
 		if (pholder && !m_xrr_wounded && !xrr_is_player_dummy(ID()))
 		{
 			pholder->PPhysicsShell()->SplitterHolderDeactivate();
-			if (!character_physics_support()->movement()->ActivateBoxDynamic(0))
+			bool fits = false;
+			if (car_exit)
 			{
-				pholder->PPhysicsShell()->SplitterHolderActivate();
-				return;
+				for (const Fvector& p : exits)
+				{
+					movement->SetPosition(p);
+					if (movement->ActivateBoxDynamic(0))
+					{
+						fits = placed = true;
+						break;
+					}
+				}
 			}
+			else
+				fits = movement->ActivateBoxDynamic(0);
 			pholder->PPhysicsShell()->SplitterHolderActivate();
+			if (!fits)
+				return;
 		}
 
 		SetWeaponHideState(INV_STATE_BLOCK_ALL, false);
 		inventory().SetActiveSlot(inventory().GetPrevActiveSlot());
 		inventory().SetPrevActiveSlot(NO_ACTIVE_SLOT);
 
-		character_physics_support()->movement()->CreateCharacter();
+		movement->CreateCharacter();
 
-		CCar *car = smart_cast<CCar *>(m_holder);
-		const int seat = car ? car->SeatOf(this) : 0;
-#ifdef CAR_NEW
-		if (car && car->IsRemoteControl() == false)
+		if (car_exit)
 		{
-			character_physics_support()->movement()->SetPosition(car->SeatExitPosition(seat));
-			character_physics_support()->movement()->SetVelocity(car->SeatExitVelocity(seat));
+			if (!placed)
+				movement->SetPosition(exits.front());
+			movement->SetVelocity(car->SeatExitVelocity(seat));
 			cam_Active()->Direction().set(Fvector().setHP(GO->Direction().getH(), 0.0F));
 		}
-#endif
 #ifdef STATIONARYMGUN_NEW
 		CWeaponStatMgun *stm = smart_cast<CWeaponStatMgun *>(m_holder);
 		if (stm)

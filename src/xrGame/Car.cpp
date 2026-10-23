@@ -999,24 +999,44 @@ void CCar::EjectPassengers(bool bForce)
 	}
 }
 
-Fvector CCar::SeatExitPosition(int seat)
+void CCar::SeatExitPositions(const Fvector& from, float clearance, xr_vector<Fvector>& out)
 {
-	if (seat <= 0 || m_doors.empty()) return ExitPosition();
-	Fvector seat_pos = SeatBonePosition(seat);
-	float best_dist = flt_max;
-	xr_map<u16, SDoor>::iterator i = m_doors.begin(), e = m_doors.end();
-	for (; i != e; ++i)
+	out.clear();
+	const Fbox& box = Visual()->getVisData().box;
+	Fvector center;
+	box.getcenter(center);
+	if (m_doors.empty())
 	{
-		Fvector pos;
-		i->second.GetExitPosition(pos);
-		float dist = pos.distance_to_sqr(seat_pos);
-		if (dist < best_dist)
+		Fvector half;
+		box.getradius(half);
+		for (float side : {-1.f, 1.f})
 		{
-			best_dist = dist;
-			m_exit_position.set(pos);
+			Fvector p = center;
+			p.x += side * (half.x + clearance);
+			p.y = box.min.y;
+			XFORM().transform_tiny(p);
+			out.push_back(p);
 		}
 	}
-	return m_exit_position;
+	else
+	{
+		XFORM().transform_tiny(center);
+		for (auto& door : m_doors)
+		{
+			// A closed hinged door's exit point is its free edge, on the hull itself.
+			Fvector p, away;
+			door.second.GetExitPosition(p);
+			away.sub(p, center);
+			away.y = 0.f;
+			away.normalize_safe();
+			p.mad(away, clearance);
+			out.push_back(p);
+		}
+	}
+	std::sort(out.begin(), out.end(), [&from](const Fvector& a, const Fvector& b)
+	{
+		return a.distance_to_sqr(from) < b.distance_to_sqr(from);
+	});
 }
 
 Fvector CCar::SeatExitVelocity(int seat)

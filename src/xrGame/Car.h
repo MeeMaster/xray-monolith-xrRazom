@@ -626,8 +626,10 @@ public:
 	int FreePassengerSeat(const Fvector& pos);
 	bool attach_Passenger(CActor* actor, int seat);
 	void detach_Passenger(CActor* actor);
-	// Seat 0 is ExitPosition()/ExitVelocity().
-	Fvector SeatExitPosition(int seat);
+	// Exit spots nearest `from` first, moved `clearance` off the hull: one per door, or both
+	// sides of the bounding box for a car without doors.
+	void SeatExitPositions(const Fvector& from, float clearance, xr_vector<Fvector>& out);
+	// Seat 0 is ExitVelocity().
 	Fvector SeatExitVelocity(int seat);
 	bool UsePassengerDoor(const Fvector& pos, const Fvector& dir, const Fvector& foot_pos);
 	bool is_Door(u16 id, xr_map<u16, SDoor>::iterator& i);
