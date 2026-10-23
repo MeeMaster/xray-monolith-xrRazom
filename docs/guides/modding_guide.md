@@ -892,6 +892,17 @@ Rules for a manifest key, whichever route you take:
 - Object ids are safe to store — host and peers share one id space, so an id
   means the same entity on every machine.
 
+**If your mod writes the key only inside `save_state`**, the peer's copy goes
+stale. The channel reads the peer's live `m_data` every 5 seconds, but a peer
+fires `save_state` only at level change and session end (the full fire costs
+tens of milliseconds, so it never runs on a timer). A key your mod keeps as a
+live table in `m_data` is always current. A key it rebuilds as a fresh copy on
+each save (`m_data.my_list = copy_of(my_list)`) holds whatever the last fire
+wrote, and a host save in between stores that old value. The usual fix lives
+in your patch: on a peer, call your mod's own save handler every few seconds.
+`xrr_patch_wearable_devices.script` (`refresh_peer_mdata`) does this for every
+Wearable Devices handler; it only works because those handlers are cheap.
+
 To check your key is actually being picked up, flip the built-in debug flag
 in the console and watch the log — every send then names the keys it carried:
 
@@ -1644,6 +1655,15 @@ Marks are the player's own: the PDA map shows them, any player can edit or
 remove them. To hang your own menu items on a mark, register
 `on_map_mark_right_click`. See [`map_marks`](lua_api.md#map_marks--map-marks).
 
+**Your mod has its own navigation** — a compass, a watch arrow, a minimap on a
+device. Picking the target from the active task alone misses a followed mark:
+following one leaves the task active. `map_marks.takes_arrow()` says when the
+mark has taken the arrow, and [`sticky_pointers.list()`](lua_api.md#sticky_pointers--the-engines-extra-arrows)
+gives its level, position and a game vertex to route through. A mod that lists
+map spots by object id (`level.map_get_object_spots_by_id`) never sees marks;
+add them from `map_marks.list()`. `xrr_patch_wearable_devices.script` does both
+for Wearable Devices, giving each mark an id above the u16 range.
+
 ---
 
 ## 9. A worked catalog: the shipped patches
@@ -1676,6 +1696,8 @@ example of these techniques. Some good ones to read, by topic:
 | Small linked-stash patch (minimal version of the above) | `xrr_patch_hf_expansion.script` |
 | A mod's copy-class world registry, its own map marker type, place/pickup verbs | `xrr_patch_anomalous_stash.script` |
 | Feed a PDA mod's own visibility rule to the peer's squad markers | `xrr_patch_milspec_pda.script` |
+| Point a mod's own navigation at a followed map mark; put marks on its map | `xrr_patch_wearable_devices.script` (`install_marks`) |
+| Keep a mod's save-only `m_data` keys current on a peer | `xrr_patch_wearable_devices.script` (`refresh_peer_mdata`) |
 | Per-player persistence via Peer Vars | `xrr_patch_common.script` (`arena_deposit`) |
 | Per-player persistence via the m_data manifest | `xrr_peer_mdata.script` (manifest comments) |
 | Host-authored MCM declarations, incl. the trigger-checkbox trap | `xrr_mcm_authority.script` |
