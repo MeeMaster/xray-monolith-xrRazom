@@ -2,9 +2,10 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  New Storylines (Hidden Threat): its restrictors run cutscenes through the mod's own
-  effects in utils_slht, which act on db.actor. They go to the restrictor's audience,
-  like the vanilla effects beside them in the same condlists.
+  New Storylines. Hidden Threat's restrictors run cutscenes through the mod's own
+  effects in utils_slht, which act on db.actor; they go to the restrictor's audience,
+  like the vanilla effects beside them in the same condlists. The other storylines'
+  quest-giving dialogs place their quest items in the world, so the host runs them.
 ]]
 
 local R = xrr_patch_restrictor_logic
@@ -45,6 +46,27 @@ local function patch_add_mine()
     end
 end
 
+local DIALOG_SPAWNS = {
+    ah_dialogs = {
+        "chernov_give_quest1", "chernov_give_quest4", "chernov_give_quest5",
+        "juk_give_quest1", "juk_give_quest2", "juk_give_quest3",
+        "pirogov_give_quest1", "pirogov_give_quest3",
+        "vorobushkin_give_quest1", "vorobushkin_give_quest2",
+    },
+    operacia_monolith = { "cs_story_task0", "give_task_esc_military_docs_poisk" },
+}
+
+local function delegate_dialog_spawns()
+    for module_name, fns in pairs(DIALOG_SPAWNS) do
+        if getFS():exist("$game_scripts$", module_name .. ".script") then
+            for _, fn in ipairs(fns) do
+                xrr_dialog_delegate.run_on_host(module_name, fn)
+            end
+        end
+    end
+end
+
 function on_game_start()
     patch_add_mine()
+    delegate_dialog_spawns()
 end
