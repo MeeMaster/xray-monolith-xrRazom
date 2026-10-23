@@ -341,6 +341,29 @@ MotionID CActor::xrr_full_body_motion()
 	return xrr_local_full_body_motion(this, m_current_legs);
 }
 
+void CActor::xrr_play_torso_overlay(const MotionID& m, bool part_only, float duration_sec)
+{
+	IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(Visual());
+	if (!ka)
+		return;
+	// Humanoid bone partitions: 0 = legs, 1 = torso, 2 = head.
+	static const u16 torso_part = 1;
+	m_bAnimTorsoPlayed = TRUE;
+	m_current_torso = m;
+	m_current_torso_blend = part_only
+		// Explicit speed 1.f: this overload's default 0 multiplies the def speed, freezing the clip on frame 0.
+		? ka->PlayCycle(torso_part, m, TRUE, AnimTorsoPlayCallBack, this, 0, 1.f)
+		: ka->PlayCycle(m, TRUE, AnimTorsoPlayCallBack, this);
+	// Padded so a stop-at-end clip's own callback wins.
+	m_xrr_torso_overlay_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 200u;
+}
+
+void CActor::xrr_stop_torso_overlay()
+{
+	m_bAnimTorsoPlayed = FALSE;
+	m_xrr_torso_overlay_end_ms = 0;
+}
+
 void legs_play_callback(CBlend* blend)
 {
 	CActor* object = (CActor*)blend->CallbackParam;
@@ -460,7 +483,10 @@ void CActor::g_SetAnimation(u32 mstate_rl)
 	// below is skipped and the PlayCycle bookkeeping runs unchanged.
 	MotionID M_full = xrr_full_body_motion();
 	const bool xrr_gesture = M_full.valid();
-	m_xrr_gesture_playing = xrr_gesture;
+	if (m_xrr_torso_overlay_end_ms && Device.dwTimeGlobal > m_xrr_torso_overlay_end_ms)
+		xrr_stop_torso_overlay();
+	// The overlay's own end callback clears m_bAnimTorsoPlayed ahead of the padded deadline.
+	m_xrr_gesture_playing = xrr_gesture || (m_xrr_torso_overlay_end_ms && m_bAnimTorsoPlayed);
 
 	// xrRazom: wounded co-op crawl / rescuer gesture — the same full-body preset
 	// mechanism, for the local player's third-person body and peer avatars alike

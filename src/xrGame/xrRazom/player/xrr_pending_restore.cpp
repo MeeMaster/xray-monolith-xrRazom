@@ -287,6 +287,8 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
             (u32)m_settle_frames);
     }
     m_settle_frames = 0;
+    // Armed before the pass, so has_pending() holds while it re-slots the gear.
+    m_holster_frames = 15;
 
     u32 cleared = 0;
     for (u16 s = KNIFE_SLOT; s <= inv.LastSlot(); ++s)
@@ -347,8 +349,6 @@ void XrrPendingRestore::try_deferred_equip(XrrPlayerSyncState& sync_state)
             inv.Activate(m_equip_slot);
             break;
         }
-
-    m_holster_frames = 15;
 
     Msg("[xrRazom] Deferred equip: cleared %u slots, slotted %u, belted %u (active_slot=%u, assignments=%u)",
         cleared, slotted, belted, m_equip_slot, (u32)m_slot_assignments.size());

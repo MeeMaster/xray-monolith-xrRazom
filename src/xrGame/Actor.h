@@ -304,6 +304,10 @@ protected:
 	BOOL m_bAnimTorsoPlayed;
 	static void AnimTorsoPlayCallBack(CBlend* B);
 
+	// xrRazom: torso-overlay release deadline, 0 = none. The end callback never fires for a
+	// looped clip, or once another torso blend replaced this one.
+	u32 m_xrr_torso_overlay_end_ms{ 0 };
+
 	// xrRazom: peer-avatar torso clip while a device is in hand (XrrDeviceTorso
 	// selects it). Invalid keeps the vanilla selection; always invalid for the real player.
 	virtual MotionID xrr_device_torso_motion(u32 /*mstate_rl*/, u32 /*moving_idx*/) { return MotionID(); }
@@ -336,9 +340,14 @@ public:
 	// gates. Always false solo, so every branch on it is vanilla-inert.
 	bool m_xrr_wounded{ false };
 
-	// xrRazom: g_SetAnimation's last pick came from xrr_full_body_motion(). Keeps
-	// the aim off the torso and the held item unrendered.
+	// xrRazom: a full-body gesture or a torso overlay has the hands. Keeps the aim off
+	// the torso and the held item unrendered.
 	bool m_xrr_gesture_playing{ false };
+
+	// xrRazom: a gesture on the torso part over the vanilla legs and head. part_only plays a
+	// full-skeleton clip on the torso part alone.
+	void xrr_play_torso_overlay(const MotionID& m, bool part_only, float duration_sec);
+	void xrr_stop_torso_overlay();
 
 	// xrRazom: the model's own yaw, WITHOUT g_Orientate's r_model_yaw_delta
 	// strafe lean. The peer-state sender needs the un-offset value: the

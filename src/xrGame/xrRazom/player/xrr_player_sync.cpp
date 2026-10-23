@@ -801,6 +801,34 @@ void xrr_player_sync_send_equipped(XrrNetManager* mgr,
     mgr->send_up_or_fanout(XrrMsgType::PLAYER_EQUIPPED, w.buf);
 }
 
+// Played torso only, so the legs keep walking through it.
+static constexpr pcstr OUTFIT_GESTURE = "xrr_leer_outfit";
+
+// Invalid when the actor's OMF set lacks the clip.
+static MotionID outfit_gesture_motion(CActor* actor, float& duration)
+{
+    IKinematicsAnimated* ka = smart_cast<IKinematicsAnimated*>(actor->Visual());
+    const MotionID m = ka ? ka->ID_Cycle_Safe(OUTFIT_GESTURE) : MotionID();
+    if (m.valid())
+        duration = ka->LL_GetRootMotion(m)->GetLength() / ka->LL_GetMotionDef(m)->Speed();
+    return m;
+}
+
+void xrr_on_outfit_worn_changed(CActor* actor)
+{
+    if (actor != Actor() || !actor->g_Alive() || actor->Holder()) return;
+    // A join restore re-wearing the saved gear is no change of outfit.
+    if (XrrNetManager* mgr = XrrNetManager::get())
+        if (mgr->pending_restore().has_pending()) return;
+
+    float duration = 0.f;
+    const MotionID m = outfit_gesture_motion(actor, duration);
+    if (!m.valid()) return;
+    // A non-phased gesture replaces a phased one, as it does on the avatar.
+    s_player_sync.local_gesture.reset();
+    actor->xrr_play_torso_overlay(m, true, duration);
+}
+
 void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
 {
     if (!mgr || !mgr->is_session_active()) return;
@@ -895,10 +923,18 @@ void xrr_player_sync_poll_equipped(XrrNetManager* mgr)
         && !weapon_changed && !slot_changed && !addon_changed && !detector_changed
         && !fire_mode_changed && !gl_mode_changed && !lights_changed)
         return;
+    const bool resync = st.equipped_force_send;
     st.equipped_force_send = false;
 
     xrr_player_sync_send_equipped(mgr, weapon_sec.c_str(), slot,
                                   witem ? static_cast<u16>(witem->object().ID()) : u16(-1));
+
+    // Behind PLAYER_EQUIPPED on the same ordered channel: receivers resolve the clip
+    // against the new outfit's visual. The local body played it at the slot change.
+    float outfit_duration = 0.f;
+    if (outfit_changed && !resync && actor->g_Alive() && !actor->Holder()
+        && outfit_gesture_motion(actor, outfit_duration).valid())
+        xrr_player_send_anim_torso_item(mgr, OUTFIT_GESTURE, outfit_duration, "", "");
 
     st.last_visual           = visual;
     st.last_outfit_id        = outfit_id;

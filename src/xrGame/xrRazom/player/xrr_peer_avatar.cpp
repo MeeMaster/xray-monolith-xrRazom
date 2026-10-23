@@ -275,16 +275,6 @@ void CXrrPeerAvatar::UpdateCL()
             mgr->mirrors().ensure_prop(ID(), nullptr, false);
     }
 
-    // Released unconditionally: nothing else raises m_bAnimTorsoPlayed on an avatar,
-    // and a "still our motion?" test strands the latch once anything else (a
-    // full-body override, a ladder) writes m_current_torso.
-    if (m_xrr_use_end_ms && Device.dwTimeGlobal > m_xrr_use_end_ms)
-    {
-        m_xrr_use_end_ms = 0;
-        m_bAnimTorsoPlayed = FALSE;
-        m_xrr_use_motion = MotionID();
-    }
-
     if (m_xrr_full_body_end_ms && Device.dwTimeGlobal > m_xrr_full_body_end_ms)
     {
         m_xrr_full_body_end_ms = 0;
@@ -846,9 +836,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         if (m_phased.active())
         {
             // The phased override writes m_current_torso, which would strand a torso overlay's latch.
-            m_bAnimTorsoPlayed = FALSE;
-            m_xrr_use_end_ms = 0;
-            m_xrr_use_motion = MotionID();
+            xrr_stop_torso_overlay();
             m_xrr_full_body_end_ms = 0;
             m_xrr_full_body_motion = MotionID();
         }
@@ -861,9 +849,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         if (mgr && m_xrr_prop_end_ms)
             mgr->mirrors().ensure_prop(ID(), nullptr, false);
         m_xrr_prop_end_ms = 0;
-        m_bAnimTorsoPlayed = FALSE;
-        m_xrr_use_end_ms = 0;
-        m_xrr_use_motion = MotionID();
+        xrr_stop_torso_overlay();
         m_xrr_full_body_end_ms = 0;
         m_xrr_full_body_motion = MotionID();
         Msg("[xrRazom][peer-anim] apply cancel on avatar %u", ID());
@@ -906,9 +892,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
     {
         // Clear a live torso overlay first: this override writes m_current_torso,
         // which would leave the latch with no owner to clear it.
-        m_bAnimTorsoPlayed = FALSE;
-        m_xrr_use_end_ms = 0;
-        m_xrr_use_motion = MotionID();
+        xrr_stop_torso_overlay();
 
         m_xrr_full_body_motion = m;
         m_xrr_full_body_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 200u;
@@ -920,17 +904,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
         m_xrr_full_body_end_ms = 0;
         m_xrr_full_body_motion = MotionID();
 
-        m_bAnimTorsoPlayed    = TRUE;
-        m_current_torso       = m;
-        m_current_torso_blend = force_torso
-            // Explicit speed 1.f: this overload's default 0 multiplies the def
-            // speed, freezing the clip on frame 0.
-            ? ka->PlayCycle(XRR_TORSO_PART, m, TRUE, AnimTorsoPlayCallBack, this, 0, 1.f)
-            : ka->PlayCycle(m, TRUE, AnimTorsoPlayCallBack, this);
-
-        // Padded so a stop-at-end clip's own callback wins.
-        m_xrr_use_motion = m;
-        m_xrr_use_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 200u;
+        xrr_play_torso_overlay(m, force_torso, duration_sec);
     }
 
     if (mgr && item_section && item_section[0])

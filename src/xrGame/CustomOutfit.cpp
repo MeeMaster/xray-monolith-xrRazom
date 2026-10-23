@@ -294,6 +294,10 @@ void CCustomOutfit::OnMoveToSlot(const SInvItemPlace& prev)
 			PIItem pBackpack = pActor->inventory().ItemFromSlot(BACKPACK_SLOT);
 			if (pBackpack && !bIsBackpackAvaliable)
 				pActor->inventory().Ruck(pBackpack, false);
+
+			// xrRazom: a load re-slots the outfit from its saved slot, not from the ruck.
+			if (prev.type == eItemPlaceRuck)
+				xrr_on_outfit_worn_changed(pActor);
 		}
 	}
 }
@@ -360,6 +364,7 @@ void CCustomOutfit::OnMoveToRuck(const SInvItemPlace& prev)
 			ApplySkinModel(pActor, false, false);
 			if (!bIsHelmetAvaliable)
 				pActor->SwitchNightVision(false);
+			xrr_on_outfit_worn_changed(pActor); // xrRazom
 		}
 	}
 };

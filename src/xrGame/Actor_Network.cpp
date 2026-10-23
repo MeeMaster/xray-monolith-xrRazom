@@ -910,6 +910,9 @@ void CActor::OnChangeVisual()
 		m_current_legs_blend = NULL;
 		m_current_torso_blend = NULL;
 		m_current_jump_blend = NULL;
+		// xrRazom: the overlay's blend went with the old visual.
+		if (m_xrr_torso_overlay_end_ms)
+			xrr_stop_torso_overlay();
 	}
 };
 

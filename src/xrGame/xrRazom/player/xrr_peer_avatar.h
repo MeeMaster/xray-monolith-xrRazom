@@ -132,11 +132,6 @@ private:
     // Use-item prop teardown deadline, 0 = none.
     u32 m_xrr_prop_end_ms{ 0 };
 
-    // CBlend fires the end callback only for stop-at-end clips, so the looped
-    // xrr_use_* overlays are released at the wire duration instead. 0 = none.
-    u32      m_xrr_use_end_ms{ 0 };
-    MotionID m_xrr_use_motion;
-
     // Full-body gesture routed to xrr_full_body_motion(); end 0 = none.
     MotionID m_xrr_full_body_motion;
     u32      m_xrr_full_body_end_ms{ 0 };

@@ -810,6 +810,10 @@ struct MotionID;
 // the other machines see. Invalid for any other actor and outside a session.
 MotionID xrr_local_full_body_motion(CActor* actor, const MotionID& current_legs);
 
+// The wearer put an outfit on or took it off; the local player's body plays the
+// outfit-change gesture, in a session or not. Other actors are ignored.
+void xrr_on_outfit_worn_changed(CActor* actor);
+
 // Call only when m_xrr_wounded is set.
 float xrr_wounded_move_scale();
 

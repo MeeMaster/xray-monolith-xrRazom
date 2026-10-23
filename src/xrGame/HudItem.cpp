@@ -129,7 +129,7 @@ void CHudItem::renderable_Render(IDSGraphManager* DM)
 	{
 		if (!object().H_Parent() || (!_hud_render && !IsHidden()))
 		{
-			// xrRazom: a full-body gesture has its owner's hands busy; a slung weapon stays.
+			// xrRazom: a gesture has its owner's hands busy; a slung weapon stays.
 			CActor* xrr_owner = object().H_Parent() ? object().H_Parent()->cast_actor() : nullptr;
 			if (xrr_owner && xrr_owner->m_xrr_gesture_playing)
 			{
