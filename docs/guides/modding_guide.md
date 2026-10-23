@@ -418,6 +418,24 @@ the host with `RequestEntityDespawn`. And the health row applies on the host
 too: a script health write to a peer's avatar is ignored there, because that
 player's own machine owns their health.
 
+**A dialog action that spawns into the world.** A dialog's `<action>` runs only
+on the machine of whoever is talking, so when a peer talks, the create in it is
+blocked (the `alife():create` row above, or the stubbed `create_squad`) and the
+item or squad never exists. Its `<give_info>` still syncs, though, so the dialog
+closes for everyone. Hand the whole action to the host:
+
+```lua
+function on_game_start()
+    xrr_dialog_delegate.run_on_host("my_dialogs", "give_quest_and_spawn_item")
+end
+```
+
+On a peer the action is sent to the host, which runs it with
+`(db.actor, <the NPC the peer was talking to>)`. Any `give_task` inside it then
+reaches every player through the usual task sync. Solo and on the host the
+action runs unchanged. `xrr_patch_quest_story_dialogs.script` and
+`xrr_patch_new_storylines.script` carry the shipped rows.
+
 ### 4.5 When the mod compares against a literal `0`: `xrr_rewrites`
 
 Everything in 4.1 and 4.2 works by *wrapping*: your patch replaces a module

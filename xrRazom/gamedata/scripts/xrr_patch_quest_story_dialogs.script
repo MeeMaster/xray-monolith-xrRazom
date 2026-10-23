@@ -2,12 +2,13 @@
   xrRazom — STALKER Anomaly Co-op
   Разом нас багато. (Together we are many.)
 
-  Yantar + MLR story-quest dialogs: a peer delegates their host-side effects
-  through the __yan_* / __mlr_* pseudo quest ids.
+  Story-quest dialogs: a peer delegates their host-side effects. The Yantar psi
+  helmets go through __yan_* pseudo quest ids, the world spawns through
+  xrr_dialog_delegate.
 ]]
 
 function on_game_start()
-    log("[xrRazom] Patching Yantar/MLR story-quest dialogs")
+    log("[xrRazom] Patching story-quest dialogs")
 
     _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
 
@@ -72,25 +73,11 @@ function on_game_start()
         end
     end
 
-    -- MLR — ball artefact spawn is host-only.
-    dialogs_mlr.give_task_fanat_training_2 = function(first_speaker, second_speaker)
-        if not XrrIsHost() then
-            local host_id = xrr_pending_npc_lock_host_id()
-            if host_id and host_id > 0 then
-                XrrAlife():SendQuestAccept("__mlr_fanat_training_2", host_id)
-            end
-            return
-        end
-        task_manager.get_task_manager():give_task("task_fanat_training_2")
-        local sim = alife()
-        for i = 1, 65534 do
-            local se_obj = sim:object(i)
-            if se_obj and se_obj:name() == "secret_fanat" then
-                alife_create_item("af_ball", se_obj)
-                break
-            end
-        end
-    end
+    xrr_dialog_delegate.run_on_host("dialogs_mlr", "give_task_fanat_training_2")
+    xrr_dialog_delegate.run_on_host("dialogs_mlr", "spawn_1_11_af_medusa_kmb")
+    xrr_dialog_delegate.run_on_host("dialogs_mlr", "spawn_lx8_history_douemnts")
+    -- The squad joins the host's companions; a peer's follow order takes it over.
+    xrr_dialog_delegate.run_on_host("dialogs_lostzone", "spawn_pass_hall_isg_companion_squad")
 
     -- Replaces xrr_patch_task_guards' override too, dropping its synced-target check.
     task_functor.yan_ecolog_semenov_task_target_1 = function(task_id, field, p, tsk)
@@ -108,8 +95,5 @@ function on_game_start()
     end
     _G.xrr_story_quest_handlers["__yan_good_helmet"] = function(npc_host_id)
         dialogs_yantar.give_player_good_psi_helmet(nil, nil)
-    end
-    _G.xrr_story_quest_handlers["__mlr_fanat_training_2"] = function(npc_host_id)
-        dialogs_mlr.give_task_fanat_training_2(db.actor, db.actor)
     end
 end

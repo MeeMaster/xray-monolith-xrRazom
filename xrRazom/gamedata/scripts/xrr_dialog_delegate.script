@@ -1,0 +1,40 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  A dialog action runs only on the talker's machine, and a peer may not create
+  world objects. run_on_host has a peer forward the action to the host, which runs
+  it against the NPC the peer was talking to.
+]]
+
+function run_on_host(module_name, fn_name)
+    local module = _G[module_name]
+    if not (module and type(module[fn_name]) == "function") then
+        printf("![xrRazom][dlg] %s.%s missing, not delegated", module_name, fn_name)
+        return
+    end
+    local pseudo_id = "__dlg:" .. module_name .. "." .. fn_name
+    local orig = module[fn_name]
+
+    module[fn_name] = function(first_speaker, second_speaker)
+        if XrrIsHost() then return orig(first_speaker, second_speaker) end
+        local host_id = xrr_pending_npc_lock_host_id()
+        if not (host_id and host_id > 0 and host_id < 65535) then
+            printf("![xrRazom][dlg] %s PEER: no talk lock, dropped", pseudo_id)
+            return
+        end
+        printf("[xrRazom][dlg] %s PEER -> host npc=%s", pseudo_id, tostring(host_id))
+        XrrAlife():SendQuestAccept(pseudo_id, host_id)
+    end
+
+    -- Looked up at call time, so wrappers installed after this one run too.
+    _G.xrr_story_quest_handlers = _G.xrr_story_quest_handlers or {}
+    _G.xrr_story_quest_handlers[pseudo_id] = function(npc_host_id)
+        local npc = level.object_by_id(npc_host_id)
+        if not npc then
+            printf("![xrRazom][dlg] %s HOST: npc %s not online, dropped", pseudo_id, tostring(npc_host_id))
+            return
+        end
+        module[fn_name](db.actor, npc)
+    end
+end
