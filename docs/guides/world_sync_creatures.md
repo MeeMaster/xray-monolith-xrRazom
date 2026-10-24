@@ -107,8 +107,8 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    - Same creature, record offline: **refresh in place** (`refresh_from_rows`). Read the root row onto
      the record (`xrr_host_row_read_in_place` keeps the story id and the graph vertex, since registries
      index them). Re-pin it. Reconcile the inventory by id: a child the rows still list is read in
-     place, a new one is registered, one the rows no longer list is released. A dead row moves the
-     record to the corpse set.
+     place, a new one is registered, one the rows no longer list is released. A dead row runs
+     `on_mirror_died`, which drops the mirror's per-id state.
    - Same creature, record online: nothing to refresh.
    - Another creature: tear the old record down, then create.
 4. **Create** (`register_row`): claim the root's id, **adopt** it, register it, then register each
@@ -116,8 +116,7 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    `register_object`, so `on_register`'s mod hooks already see a host-owned id:
    - `flCanSave = FALSE`: the peer's saves never hold a host creature, or its inventory;
    - `can_switch_online(false)`: the peer's a-life never onlines it by itself;
-   - `m_smart_terrain_id = 0xffff`;
-   - membership: the mirror set, or the corpse set for a dead row.
+   - `m_smart_terrain_id = 0xffff`.
 5. Queue the online with the tail (`enqueue_spawn`; the newest entry for an id wins).
 
 A root that cannot be claimed falls back to the **hand-built record** (`create_mirror_cse`): a bare
@@ -205,11 +204,19 @@ peer every creature is the host's except the peer's own actor, task shadows and 
 - **Liveness is read, not stored:** `g_Alive()` on the object, else the record's health. A host-driven
   `Die()` runs inside `XrrHostDeathScope`, which every live check reads as dead and which suppresses the
   `PEER_NPC_KILLED` echo; `on_mirror_died` drops the per-id state first.
-- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`). `xrr_is_remote_authored(obj)` = a live
-  mirror or an avatar: the engine sites an avatar reaches (`Bolt.cpp`, `Missile.cpp`,
-  `ShootingObject.cpp`, `Explosive.cpp`, `entity_alive.cpp`, `GameObject.cpp`, `InventoryOwner.cpp`) ask
-  it, so an avatar's throw, shot or condition loss never acts twice. The class, not
-  `PlayerDummyRegistry`, because `end_session` clears the registry while avatar objects live on.
+- **A corpse is still the host's.** Gates about ownership or authorship cover it: a corpse never
+  throws, deals shot or frag damage, takes a local npcx_ info or invulnerable write, or runs a creature's
+  local AI path. Only what needs a live body asks liveness: the binder tick, the Lua item callbacks,
+  condition and animation updates, and the companion roster.
+- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`). The engine sites an avatar reaches ask
+  a remote-authored form, so an avatar's throw, shot or condition loss never acts twice:
+  - `xrr_is_remote_authored(obj)` = a live mirror or an avatar: `Bolt.cpp`, `Weapon.cpp`,
+    `entity_alive.cpp`, `GameObject.cpp`, `InventoryOwner.cpp`;
+  - `xrr_is_remote_authored_or_corpse(obj)`, or `_at(id)` for an explosive's initiator: `Missile.cpp`,
+    `ShootingObject.cpp`, `Explosive.cpp`.
+
+  The class, not `PlayerDummyRegistry`, because `end_session` clears the registry while avatar objects
+  live on.
 
 The class rule is a contract: a mod that spawns a creature of a mirrored class on the peer would get a
 gated, frozen creature.

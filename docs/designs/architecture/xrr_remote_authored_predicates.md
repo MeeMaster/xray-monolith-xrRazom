@@ -1,6 +1,7 @@
 # Remote-authored predicates: retiring the mirror set
 
-**Status: proposal, not started.** The status of record is the row in `docs/README.md`.
+**Status: stages 1–3 implemented; the §7 fixes are open.** The status of record is the row in
+`docs/README.md`.
 
 On a peer, every creature the host sends is a mirror, and the peer creates almost no creatures of
 its own. So "is this a mirror?" needs no list of mirrors. This proposal replaces the membership sets
