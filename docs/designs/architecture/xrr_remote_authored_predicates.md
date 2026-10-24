@@ -205,14 +205,37 @@ Do the earlier `MirrorRegistry` audit first: `m_weapons` reduced to the pending 
 the avatar setup's `release_weapon` destroying the avatar's real weapon (`xrr_mirror_spawn.cpp:832-835`).
 Both shrink what has to move.
 
-### Lua
+### Lua: `IsMirror` and `IsMirrorOrCorpse` retire
 
-The published contract (`docs/guides/lua_api.md:539`, `docs/guides/modding_guide.md:172`) is kept:
+Lua faces the same facts as C++:
+- on a peer, every stalker and monster object is the host's;
+- what a script really needs to know about an id is *ownership*, and `xrr_is_host_owned` already
+  answers that.
 
-| Lua | Binds to | Same as today |
+So both bindings go (`xrRazom/net/xrr_net_script.cpp:761-765`, `:1292-1293`). `IsPlayerDummy` stays:
+being an avatar is a separate fact. There are four in-tree callers, and no GAMMA mod outside xrRazom
+calls `XrrMirrors()`:
+
+| Site | Asks today | Replacement |
 |---|---|---|
-| `XrrMirrors():IsMirror(id)` | RA-live: `net_Find(id)` → live npc mirror, or player dummy | yes |
-| `XrrMirrors():IsMirrorOrCorpse(id)` | RA: npc mirror (object, else `xrr_is_host_creature_se`) or player dummy | yes |
+| `xrr_patch_client.script:48`: `xr_motivator` / `bind_monster` `net_spawn` clears the vertex bookmark | `IsMirrorOrCorpse(id)` | `XrrIsConnected()`. Every stalker or monster binder that spawns on a peer belongs to a host creature; shadows never spawn, and avatars bind through `bind_avatar` |
+| `xrr_patch_client.script:725`: peer psy-phantoms near monsters | `IsMonster/IsStalker && alive && IsMirror` | drop the `IsMirror` test: the clsid tests already guarantee a mirror on a peer, and avatars have their own clsid |
+| `xrr_net_client.script:315`: `OnPlaySound` anchors the sound to its object | `IsMirrorOrCorpse(np_id)`, so an owned object never raises a local AI-hearing event | anchor to `level.object_by_id(np_id)` unless it is `db.actor`. No AI runs on a peer to hear it (inferred). It is also only the fallback: the engine plays mirror sounds through their own `CSoundPlayer` (`xrRazom/net/xrr_rpc_world.cpp:417`) |
+| `xrr_net_client.script:334`: `resolve_live_target` | `IsMirrorOrCorpse(host_id) && alife_object(host_id)`, ahead of a section-checked fallback for "peer ids still allocated independently" | `xrr_is_host_owned(host_id)`: the record at that id is the host's, which excludes shadows. The section-checked fallback stays for non-host-owned records |
+
+**The mod contract changes.** The guides document both methods for third-party scripts. When this
+lands:
+- `docs/guides/lua_api.md:539-540`: remove the `IsMirror` and `IsMirrorOrCorpse` rows. Point at
+  `XrrIsConnected()` for the "is this NPC the host's" question and at `IsPlayerDummy` for avatars.
+- `docs/guides/modding_guide.md:172`, rule 3 becomes:
+
+  > **Never run NPC logic on the host's creatures.** On a peer (`XrrIsConnected()` is true), every
+  > stalker and monster is the host's, alive or dead: it runs no AI and takes no scheme, brain, timer
+  > or loot logic from your mod. Run that logic on the host only. A player avatar is identified with
+  > `XrrPlayers():IsPlayerDummy(obj:id())`.
+
+No compatibility alias is kept: nothing outside the tree calls the methods, and an alias would
+preserve a per-object question whose answer is constant on a peer.
 
 ### Cost
 
@@ -371,13 +394,13 @@ throw and fire for real.
 | `xrRazom/sync/xrr_telekinesis_sync.cpp:286`, `xrr_relation_sync.cpp:669`, `xrr_mutant_loot_sync.cpp:21, 32, 106, 140` | telekinesis grabber, community change, mutant loot | HC(se) \|\| dummy = | |
 | `xrRazom/sync/xrr_corpse_sync.cpp:526` | peer corpse drag goes to the host | NM(o) && dead = | see §6 |
 | `xrRazom/sync/xrr_entity_release.cpp:154, 261` | `host_owns`; squatter release refused | HC(se) \|\| dummy = | **the shadow set's reason to exist** |
-| `xrRazom/net/xrr_net_script.cpp:762, 764` | Lua `IsMirror`, `IsMirrorOrCorpse` | RA-live, RA = | §3 Lua |
+| `xrRazom/net/xrr_net_script.cpp:762, 764` | Lua `IsMirror`, `IsMirrorOrCorpse` | — | **delete** both bindings (§3 Lua) |
 
 ### 5.5 Lua call sites
 
-`IsMirror` and `IsMirrorOrCorpse` keep their meaning, so no script changes:
-`xrr_patch_client.script:48, 725`, `xrr_net_client.script:315, 334`. The 28 `IsPlayerDummy` sites are
-avatar-only already.
+The four callers take the replacements in §3 Lua: `xrr_patch_client.script:48, 725` and
+`xrr_net_client.script:315, 334`. They change in stage 2, together with the binding removal. The 28
+`IsPlayerDummy` sites are avatar-only already.
 
 ## 6. Risks
 
@@ -435,7 +458,7 @@ None of these is part of the change. Each is its own commit.
 - `docs/guides/world_sync_creatures.md` §MirrorRegistry. Its five reasons why membership cannot be
   derived are answered here: avatars are their own registry, task shadows are the shadow set, the
   corpse edge is the guard, teardown is the flag's lifetime, and the cost is lower.
-- `docs/guides/lua_api.md:539`: the semantics are unchanged; reword the avatar note.
+- `docs/guides/lua_api.md:539-540` and `docs/guides/modding_guide.md:172`: the rewrite in §3 Lua.
 - `CLAUDE.md` §Engine injection pattern: the predicate list, and the rule "never `Local()`/`Remote()`"
   now reads "`xrr_peer_world()` / `xrr_is_npc_mirror`".
 
