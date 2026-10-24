@@ -410,9 +410,8 @@ void CExplosive::Explode()
 	if (OnServer()) SendHits = true;
 	else SendHits = false;
 
-	// xrRazom: a remote-authored thrower's frags deal damage on its own machine,
-	// even when it died during the fuse.
-	if (xrr_is_remote_authored_or_corpse_at(Initiator())) SendHits = false;
+	// xrRazom: a remote-authored thrower's frags deal damage on its own machine.
+	if (xrr_remote_initiator()) SendHits = false;
 
 	// xrRazom: peer-side host-broadcast explosion — suppress frag hits
 	if (xrr_is_peer_explosion()) SendHits = false;
@@ -768,7 +767,7 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 	// xrRazom: a remote-authored thrower's blast still reaches NPCs, but not
 	// players (avatars included): their damage comes from the thrower's machine.
 	bool send_blast = (l_impuls > .001f || l_hit > 0.001);
-	if (send_blast && smart_cast<CActor*>(l_pGO) && xrr_is_remote_authored_or_corpse_at(Initiator()))
+	if (send_blast && smart_cast<CActor*>(l_pGO) && xrr_remote_initiator())
 		send_blast = false;
 	if (send_blast)
 	{
@@ -865,6 +864,21 @@ u16 CExplosive::Initiator()
 	u16 initiator = CurrentParentID();
 	if (initiator == u16(-1))initiator = cast_game_object()->ID();
 	return initiator;
+}
+
+// xrRazom: provenance is decided here, while the initiator still resolves: when its
+// object is destroyed during the fuse, net_Relcase resets the initiator to this.
+void CExplosive::SetInitiator(u16 id)
+{
+	SetCurrentParentID(id);
+	if (xrr_is_remote_authored_or_corpse_at(id))
+		m_xrr_remote_initiator = true;
+}
+
+// xrRazom: the id lookup covers initiators set through SetCurrentParentID.
+bool CExplosive::xrr_remote_initiator()
+{
+	return m_xrr_remote_initiator || xrr_is_remote_authored_or_corpse_at(Initiator());
 }
 
 void CExplosive::UpdateExplosionParticles()
