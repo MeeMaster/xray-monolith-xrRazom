@@ -29,10 +29,10 @@ namespace
 
     bool is_npcx(pcstr name) { return name && 0 == std::strncmp(name, kPrefix, sizeof(kPrefix) - 1); }
 
-    // An avatar's infos are its owner's, like a mirror's.
+    // An avatar's infos are its owner's, like a mirror's, dead or alive.
     bool remote_owned(XrrNetManager* mgr, u16 id)
     {
-        return xrr_live_host_creature_at(id) || mgr->dummies().is_dummy_local(id);
+        return xrr_host_creature_at(id) || mgr->dummies().is_dummy_local(id);
     }
 
     CInventoryOwner* online_mirror(u16 id)
@@ -145,7 +145,7 @@ u32 XrrNpcInfoSync::companion_count()
     static const shared_str companion(kCompanion);
     s_roster.clear();
     for (const auto& [id, infos] : s_peer_infos)
-        if (infos.count(companion) && online_mirror(id))
+        if (infos.count(companion) && xrr_peer_world_live(smart_cast<CEntity*>(online_mirror(id))))
             s_roster.push_back(id);
     return u32(s_roster.size());
 }

@@ -44,7 +44,7 @@ namespace
 
     bool mirror_here(u32 srv_id)
     {
-        return srv_id <= 0xFFFFu && xrr_live_host_creature_at(static_cast<u16>(srv_id));
+        return srv_id <= 0xFFFFu && xrr_host_creature_at(static_cast<u16>(srv_id));
     }
 
     bool host_remember(u16 id, pcstr spot)
