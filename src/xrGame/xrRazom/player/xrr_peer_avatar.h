@@ -73,6 +73,18 @@ public:
 
     void note_detector_section(pcstr detector);
 
+    // Use-animation prop (the guitar), visual only; null or "" removes it.
+    void ensure_prop(pcstr section);
+
+    // The hand device's model and light, visual only.
+    void ensure_detector(pcstr section, bool lit);
+
+    // The player's own bolt is never replicated, so a peer mints the avatar a local one.
+    void mint_local_bolt(pcstr section);
+
+    // The setup drain's avatar step. netid keys a PLAYER_EQUIPPED that arrived before the avatar.
+    void on_mirror_setup(u64 netid, u8 weap_slot, pcstr weap_sec);
+
     // The only way the avatar dies: apply_player_state clamps streamed health above zero.
     void apply_death();
 
@@ -128,6 +140,10 @@ private:
     XrrDeviceTorso m_xrr_device_torso;
 
     xr_string m_xrr_detector_sec;
+
+    // What is attached; the attachments die with the object.
+    xr_string m_xrr_detector_attach_sec;
+    xr_string m_xrr_prop_sec;
 
     // Use-item prop teardown deadline, 0 = none.
     u32 m_xrr_prop_end_ms{ 0 };

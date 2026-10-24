@@ -3,8 +3,8 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
-#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"
+#include "../player/xrr_peer_avatar.h"
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -133,11 +133,9 @@ void MirrorRegistry::reconcile_drawn_weapon(u16 client_id, u8 slot)
         io->inventory().Activate(slot);
 }
 
-static bool mirror_is_avatar(u16 client_id)
+static CXrrPeerAvatar* avatar_of(u16 client_id)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && (mgr->is_host() ? mgr->dummies().is_dummy(client_id)
-                                  : mgr->dummies().is_dummy_local(client_id));
+    return smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(client_id));
 }
 
 // Only ever mints an avatar's machine-local bolt; refuses everything else.
@@ -147,40 +145,15 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     if (wit == m_weapons.end() || wit->second.section.empty()) return;
     if (!g_pGameLevel) return;
 
-    // Avatars are CActor-derived, not CCustomMonster.
-    CGameObject* owner = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id));
+    CObject* owner = Level().Objects.net_Find(client_id);
     if (!owner) return;
 
-    // By value: spawn_item below can rehash m_weapons out from under `wit`.
+    // By value: the mint can rehash m_weapons out from under `wit`.
     const xr_string section = wit->second.section;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-
-    if (mirror_is_avatar(client_id))
+    if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(owner))
     {
-        // Every stalker mints its own bolt in spawn_supplies, so it never rides
-        // the join facts. Peer only: on the host the avatar inventory is real.
-        if (xrr_section_is_bolt(section.c_str()) && mgr && !mgr->is_host())
-        {
-            // The server child list is the duplicate latch: spawn_item parents
-            // inline, before the CObject exists for owner_already_holds_desired.
-            if (CSE_Abstract* ase = xrr_server_entity(client_id))
-                for (u16 child : ase->children)
-                    if (CSE_Abstract* c = xrr_server_entity(child))
-                        if (section == c->s_name.c_str())
-                            return;
-
-            Level().spawn_item(section.c_str(), owner->Position(),
-                               owner->ai_location().level_vertex_id(), client_id);
-            Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
-                "the player's own bolt is never replicated)",
-                client_id, section.c_str());
-            return;
-        }
-
-        Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
-            "NOT minting one; the avatar's real inventory is the only source",
-            client_id, section.c_str());
+        av->mint_local_bolt(section.c_str());
         return;
     }
 
@@ -295,7 +268,7 @@ void MirrorRegistry::drain_pending_slot_activations()
 
             const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
 
-            if (!e.spawned && mirror_is_avatar(e.client_id) && !held_or_coming)
+            if (!e.spawned && avatar_of(e.client_id) && !held_or_coming)
             {
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;

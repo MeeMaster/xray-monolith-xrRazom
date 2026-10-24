@@ -1012,7 +1012,6 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
         m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
             Level().MapManager().RemoveMapLocation("xrr_player_location", r.client_id);
-        m_mirrors.release_detector(r.client_id);
     }
 
     xrr_wounded_on_peer_left(peer_netid);

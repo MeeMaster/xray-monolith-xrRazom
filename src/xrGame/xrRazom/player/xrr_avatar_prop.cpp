@@ -1,8 +1,6 @@
 #include "stdafx.h"
 #include "pch_script.h"
-#include "xrr_mirror_registry.h"
-#include "Level.h"
-#include "GameObject.h"
+#include "xrr_peer_avatar.h"
 #include "script_attachment_manager.h"
 #include "../Include/xrRender/Kinematics.h"
 
@@ -13,39 +11,25 @@ bool g_xrr_trace_prop_sync = false;
 
 static constexpr pcstr PROP_ATTACH_NAME = "xrr_mirror_prop";
 
-void MirrorRegistry::ensure_prop(u16 client_id, pcstr section, bool attached)
+void CXrrPeerAvatar::ensure_prop(pcstr section)
 {
     if (g_xrr_trace_prop_sync)
-        Msg("[xrRazom][prop] ensure_prop client=%u sec=%s attached=%d",
-            (unsigned)client_id, section ? section : "(null)", (int)attached);
-    if (!g_pGameLevel) return;
+        Msg("[xrRazom][prop] ensure_prop client=%u sec=%s", (unsigned)ID(), section ? section : "(null)");
 
-    CObject* obj = Level().Objects.net_Find(client_id);
-    CGameObject* go = smart_cast<CGameObject*>(obj);
-    if (!go) return;
+    const xr_string new_sec = section ? section : "";
+    if (new_sec == m_xrr_prop_sec) return;
 
-    const xr_string new_sec = (attached && section) ? section : "";
+    if (!m_xrr_prop_sec.empty())
+        remove_child(PROP_ATTACH_NAME, true);
+    m_xrr_prop_sec.clear();
 
-    auto it = m_props.find(client_id);
-    const xr_string cur_sec = (it != m_props.end()) ? it->second.section : xr_string();
-
-    if (new_sec == cur_sec) return;
-
-    if (!cur_sec.empty())
-        go->remove_child(PROP_ATTACH_NAME, true);
-
-    if (new_sec.empty())
-    {
-        m_props.erase(client_id);
-        return;
-    }
+    if (new_sec.empty()) return;
 
     pcstr sec = new_sec.c_str();
     if (!pSettings->line_exist(sec, "visual"))
     {
         if (g_xrr_trace_prop_sync)
             Msg("![xrRazom][prop] section %s has no 'visual' line — skipping", sec);
-        m_props.erase(client_id);
         return;
     }
 
@@ -56,7 +40,7 @@ void MirrorRegistry::ensure_prop(u16 client_id, pcstr section, bool attached)
     if (pSettings->line_exist(sec, "attach_bone_name"))
         bone = pSettings->r_string(sec, "attach_bone_name");
 
-    if (IKinematics* K = smart_cast<IKinematics*>(go->Visual()))
+    if (IKinematics* K = smart_cast<IKinematics*>(Visual()))
     {
         u16 bid = K->LL_BoneID(bone);
         if (bid != BI_NONE)
@@ -77,27 +61,10 @@ void MirrorRegistry::ensure_prop(u16 client_id, pcstr section, bool attached)
         att->SetRotation(a);
     }
 
-    go->add_attachment(PROP_ATTACH_NAME, att);
-
-    MirrorProp entry;
-    entry.section = new_sec;
-    m_props[client_id] = entry;
+    add_attachment(PROP_ATTACH_NAME, att);
+    m_xrr_prop_sec = new_sec;
 
     if (g_xrr_trace_prop_sync)
         Msg("[xrRazom][prop] ensure_prop: attached visual %s to client=%u bone=%s",
-            ogf, (unsigned)client_id, bone);
-}
-
-void MirrorRegistry::release_prop(u16 client_id)
-{
-    auto it = m_props.find(client_id);
-    if (it == m_props.end()) return;
-
-    if (g_pGameLevel)
-    {
-        if (CObject* obj = Level().Objects.net_Find(client_id))
-            if (CGameObject* go = smart_cast<CGameObject*>(obj))
-                go->remove_child(PROP_ATTACH_NAME, true);
-    }
-    m_props.erase(it);
+            ogf, (unsigned)ID(), bone);
 }

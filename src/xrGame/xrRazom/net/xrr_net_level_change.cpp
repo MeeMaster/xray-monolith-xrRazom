@@ -447,6 +447,7 @@ void XrrNetManager::reset_level_state()
     // The mirror/dummy id maps stay until on_level_objects_removed(): emptied
     // early, xrr_is_mirror_npc() ungates a live, undriven AI and it crashes.
     m_mirrors.begin_level_teardown();
+    m_dummies.drop_deferred_equipped();
     clear_level_sync_state();
     m_pending_restore.clear();
 

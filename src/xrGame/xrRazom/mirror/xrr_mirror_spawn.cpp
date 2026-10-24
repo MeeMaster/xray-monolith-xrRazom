@@ -35,7 +35,6 @@
 #include "../core/xrr_id_space.h"
 #include "xrServer.h"
 #include "../sync/xrr_physics_sync.h"
-#include "../sync/xrr_disguise_sync.h"
 #include "../net/xrr_net_manager.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_host_row.h"
@@ -135,15 +134,16 @@ void MirrorRegistry::mark_pending_setup_dead(u16 client_id)
 
 void MirrorRegistry::drop_pending_setup(u16 client_id)
 {
+    XrrNetManager* mgr = XrrNetManager::get();
     m_pending_setups.erase(
         std::remove_if(m_pending_setups.begin(), m_pending_setups.end(),
-            [this, client_id](const PendingMirrorSetup& s)
+            [mgr, client_id](const PendingMirrorSetup& s)
             {
                 if (s.client_id != client_id) return false;
                 // A stranded avatar deferral would replay over a later setup
                 // for the same netid.
-                if (s.planner_state == 254 && s.netid != 0)
-                    m_deferred_equipped.erase(s.netid);
+                if (s.planner_state == 254 && s.netid != 0 && mgr)
+                    mgr->dummies().clear_deferred_equipped(s.netid);
                 return true;
             }),
         m_pending_setups.end());
@@ -835,12 +835,22 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 return true;
             }
 
-            // Fresher than the spawn entry: when present it supplies the equip.
-            const DeferredPlayerEquipped* deferred =
-                (entry.planner_state == 254 && entry.netid != 0)
-                    ? take_deferred_equipped(entry.netid) : nullptr;
+            if (entry.planner_state == 254)
+            {
+                if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
+                    av->on_mirror_setup(entry.netid, entry.weap_slot, entry.weap_sec.c_str());
+                else
+                {
+                    if (XrrNetManager* mgr = XrrNetManager::get())
+                        mgr->dummies().clear_deferred_equipped(entry.netid);
+                    Msg("![xrRazom][Client] MirrorSetup: client=%u is not an avatar — dropped",
+                        entry.client_id);
+                }
+                apply_actor_goodwill(entry.client_id);
+                return true;
+            }
 
-            if (!entry.weap_sec.empty() && entry.weap_slot > 0 && !deferred)
+            if (!entry.weap_sec.empty() && entry.weap_slot > 0)
                 ensure_weapon(entry.client_id, entry.weap_slot, entry.weap_sec.c_str());
 
             CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
@@ -870,15 +880,11 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
                     st->movement().set_mental_state(mental);
 
-                if (entry.planner_state != u8(-1) && entry.planner_state != 254)
+                if (entry.planner_state != u8(-1))
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));
 
-                // A dummy's health is the sender's; local damage would fork it. The
-                // _direct setter, because invulnerable() refuses writes on mirrors.
-                if (entry.planner_state == 254)
-                    st->set_invulnerable_direct(true);
-
-                if (entry.planner_state != 254 && entry.invulnerable)
+                // The _direct setter, because invulnerable() refuses writes on mirrors.
+                if (entry.invulnerable)
                     st->set_invulnerable_direct(true);
             }
 
@@ -909,7 +915,7 @@ void MirrorRegistry::drain_pending_mirror_setups()
             }
 
             // Corpse-on-join: no NPC_DIED will come for a death that preceded the join.
-            if (entry.alive == 0 && entry.planner_state != 254)
+            if (entry.alive == 0)
             {
                 if (CEntityAlive* ea = smart_cast<CEntityAlive*>(obj))
                 {
@@ -924,77 +930,12 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 }
             }
 
-            if (deferred)
-            {
-                if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(obj))
-                    av->apply_equipped(deferred->visual.c_str(),
-                                       deferred->weapon_sec.c_str(),
-                                       deferred->active_slot,
-                                       deferred->addon_state,
-                                       deferred->fire_mode,
-                                       deferred->gl_mode,
-                                       deferred->detector_sec.c_str(),
-                                       deferred->lights,
-                                       deferred->weapon_item_id,
-                                       deferred->outfit_item_id,
-                                       deferred->helmet_item_id,
-                                       deferred->torch_item_id);
-                else
-                    Msg("![xrRazom][Client] deferred PLAYER_EQUIPPED: client=%u is not an avatar — dropped",
-                        entry.client_id);
-                m_deferred_equipped.erase(entry.netid);
-            }
-
-            // DISGUISE_MIRROR usually lands before the avatar exists, so only the
-            // netid-keyed copy was set; apply it now that net_Find resolves.
-            if (entry.planner_state == 254 && entry.netid != 0)
-            {
-                if (XrrNetManager* mgr = XrrNetManager::get())
-                {
-                    const xr_string comm = mgr->dummies().community(entry.netid);
-                    if (!comm.empty())
-                        xrr_apply_disguise_community(entry.client_id, comm.c_str());
-                }
-            }
-
             apply_actor_goodwill(entry.client_id);
 
             return true;
         });
 
     m_pending_setups.erase(it, m_pending_setups.end());
-}
-
-void MirrorRegistry::defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                                           u8 active_slot, u8 lights,
-                                           pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                                           u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id,
-                                           u16 torch_item_id)
-{
-    DeferredPlayerEquipped d;
-    d.visual       = visual ? visual : "";
-    d.weapon_sec   = weapon_sec ? weapon_sec : "";
-    d.active_slot  = active_slot;
-    d.lights       = lights;
-    d.detector_sec = detector ? detector : "";
-    d.addon_state  = addon_state;
-    d.fire_mode    = fire_mode;
-    d.gl_mode      = gl_mode;
-    d.weapon_item_id = weapon_item_id;
-    d.outfit_item_id = outfit_item_id;
-    d.helmet_item_id = helmet_item_id;
-    d.torch_item_id  = torch_item_id;
-    m_deferred_equipped[sender_netid] = std::move(d);
-    Msg("[xrRazom][Client] defer_player_equipped: netid=%llu visual=%s weapon=%s torch=%u lights=%u",
-        sender_netid, visual ? visual : "", weapon_sec ? weapon_sec : "",
-        (unsigned)torch_item_id, (unsigned)lights);
-}
-
-const DeferredPlayerEquipped* MirrorRegistry::take_deferred_equipped(u64 netid)
-{
-    auto it = m_deferred_equipped.find(netid);
-    if (it == m_deferred_equipped.end()) return nullptr;
-    return &it->second;
 }
 
 void MirrorRegistry::drain_pending_grenades()

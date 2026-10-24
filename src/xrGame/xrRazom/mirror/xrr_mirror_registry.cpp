@@ -141,8 +141,6 @@ CObject* MirrorRegistry::resolve_obj(u16 id) const
 
 void MirrorRegistry::remove_client(u16 client_id)
 {
-    release_prop(client_id);
-
     const CALifeSimulator* ca = ai().get_alife();
     if (ca)
     {
@@ -200,8 +198,6 @@ void MirrorRegistry::teardown_registered(u16 id)
 void MirrorRegistry::forget_attachments(u16 client_id)
 {
     m_npc_torches.erase(client_id);
-    m_props.erase(client_id);
-    m_detector_sections.erase(client_id);
 }
 
 void MirrorRegistry::sample_stats() const
@@ -247,15 +243,6 @@ void MirrorRegistry::begin_level_teardown()
     // Tracking only: the engine's unload destroys the weapons parent-last.
     m_weapons.clear();
 
-    {
-        xr_vector<u16> clients;
-        clients.reserve(m_props.size());
-        for (const auto& kv : m_props)
-            clients.push_back(kv.first);
-        for (u16 cid : clients)
-            release_prop(cid);
-    }
-
     // No NPC release: releasing online entities mid-frame crashes, and mirrors
     // spawn flCanSave=FALSE, so net_Stop's unload is all the cleanup they need.
     m_pending_slot_activations.clear();
@@ -263,7 +250,6 @@ void MirrorRegistry::begin_level_teardown()
     m_pending_spawns.clear();
     m_pending_setups.clear();
     m_pending_grenades.clear();
-    m_deferred_equipped.clear();
     m_spawned_script_anims.clear();
 }
 
@@ -280,9 +266,7 @@ void MirrorRegistry::clear()
     m_last_flags.clear();
     xrr_clear_monster_ability_state();
     m_weapons.clear();
-    m_detector_sections.clear();
     m_npc_torches.clear();
-    m_props.clear();
     m_actor_goodwill.clear();
     m_script_anims.clear();
 }

@@ -32,12 +32,6 @@ struct NpcTorchState {
     bool on{ false };
 };
 
-// An avatar's use-animation prop: a pure-visual script_attachment, no alife
-// entity. One slot per avatar; a different section replaces it.
-struct MirrorProp {
-    xr_string section;
-};
-
 struct PendingSlotActivate {
     u16  client_id{ 0 };
     bool spawned{ false };     // the avatar bolt mint has already run for this arm
@@ -144,23 +138,6 @@ struct SpawnedMirror {
     u32 frame;   // Device.dwFrame of its net_Spawn
 };
 
-// Keyed by sender netid: the netid→client_id mapping may not exist yet. Carries
-// the full snapshot, since after a level transition the spawn visual is naked.
-struct DeferredPlayerEquipped {
-    xr_string visual;
-    xr_string weapon_sec;
-    u8        active_slot{ 0 };
-    u8        lights{ 0 };
-    xr_string detector_sec;
-    u8        addon_state{ 0 };
-    u8        fire_mode{ 0 };
-    u8        gl_mode{ 0 };
-    u16       weapon_item_id{ u16(-1) };   // 0xFFFF = unknown
-    u16       outfit_item_id{ u16(-1) };   // 0xFFFF = slot empty
-    u16       helmet_item_id{ u16(-1) };
-    u16       torch_item_id{ u16(-1) };
-};
-
 struct PendingPeerGrenade {
     xr_string section;
     Fvector   pos;
@@ -173,8 +150,9 @@ struct PendingPeerGrenade {
     u32       deadline_ms{ 0 };
 };
 
-// Peer-side state for mirror NPCs: membership, weapon/torch/detector/prop
-// sub-state, edge-detection caches and the per-tick deferred-action queues.
+// Peer-side state for mirror NPCs: membership, weapon/torch sub-state,
+// edge-detection caches and the per-tick deferred-action queues. Avatars use the
+// spawn, setup and weapon-arm queues; their own state is in the player module.
 class MirrorRegistry
 {
 public:
@@ -229,17 +207,9 @@ public:
 
     void apply_weapon_change(u16 id, u8 slot, pcstr section);
 
-    // Mirror detector
-    void ensure_detector(u16 client_id, pcstr section, bool lit);
-    void release_detector(u16 client_id);
-
     // Mirror NPC torch: the host's item in the mirror's inventory. No torch held
     // yet is a no-op; the next entry retries.
     void apply_npc_torch(CAI_Stalker* st, bool on);
-
-    // Avatar prop
-    void ensure_prop(u16 client_id, pcstr section, bool attached);
-    void release_prop(u16 client_id);
 
     // Mirror→actor relation: the host's npc→proxy goodwill applied as
     // mirror→actor (crosshair colour). Cached because it can precede the CObject.
@@ -288,16 +258,6 @@ public:
     void on_mirror_net_spawn(u16 id);
     void drain_spawned_script_anims();
 
-    void defer_player_equipped(u64 sender_netid, pcstr visual, pcstr weapon_sec,
-                               u8 active_slot, u8 lights,
-                               pcstr detector, u8 addon_state, u8 fire_mode, u8 gl_mode,
-                               u16 weapon_item_id, u16 outfit_item_id, u16 helmet_item_id,
-                               u16 torch_item_id);
-    const DeferredPlayerEquipped* take_deferred_equipped(u64 netid);
-    // A newer live-applied PLAYER_EQUIPPED must drop the deferral, or the setup
-    // drain later in the same tick replays the older snapshot over it.
-    void clear_deferred_equipped(u64 netid) { m_deferred_equipped.erase(netid); }
-
 private:
     void remove_client(u16 client_id);
     void put_out_npc_torch(u16 client_id);
@@ -344,9 +304,7 @@ private:
 
     // The wanted weapon until it is drawn; the inventory is the record after that.
     std::unordered_map<u16, MirrorWeapon> m_weapons;
-    std::unordered_map<u16, xr_string>    m_detector_sections;
     std::unordered_map<u16, NpcTorchState> m_npc_torches;
-    std::unordered_map<u16, MirrorProp>   m_props;
     std::unordered_map<u16, s32>          m_actor_goodwill;
     std::unordered_map<u16, MirrorScriptAnim> m_script_anims;
     xr_vector<SpawnedMirror>              m_spawned_script_anims;
@@ -356,6 +314,4 @@ private:
     xr_vector<PendingMirrorSpawn>   m_pending_spawns;
     xr_vector<PendingMirrorSetup>   m_pending_setups;
     xr_vector<PendingPeerGrenade>   m_pending_grenades;
-
-    std::unordered_map<u64, DeferredPlayerEquipped> m_deferred_equipped;
 };
