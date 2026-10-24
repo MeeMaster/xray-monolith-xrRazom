@@ -48,7 +48,7 @@ this table:
 | Crow | host record | `CAI_Crow` (a `CEntity`) | `CSE_ALifeCreatureCrow` | yes |
 | The peer's own actor | `new_game` | `CActor` | actor | no |
 | Avatar | host record / avatar spawn | `CXrrPeerAvatar` : `CActor` | actor-class (`[xrr_avatar]:actor`; inferred) | no, its own registry |
-| **Task shadow** | peer Lua, `xrr_create_direct` (`xrRazom/gamedata/scripts/xrr_net_client.script:432-466`) | **none**: pinned offline with `can_switch_online(false)` and `flCanSave = FALSE` (`xrRazom/net/xrr_net_script.cpp:808-815`) | the target's creature class | **no** |
+| **Task shadow** | peer Lua, `xrr_create_direct` (`xrRazom/gamedata/scripts/xrr_net_client.script:432-466`) | **none**: pinned offline with `can_switch_online(false)` and `flCanSave = FALSE` (`xrRazom/net/xrr_net_script.cpp:808-815`) | the target's class: a creature, or an item, box or zone | **no** |
 | **Psy-field phantom** | peer-local `level.spawn_item`: vanilla `phantom_manager` (psy antenna) and `xrr_patch_client.script:733` | `CPhantom` : `CEntity` | `CSE_ALifeCreaturePhantom` | **no** |
 | Trader (Sidorovich class) | the world cut | `CAI_Trader` : `CEntityAlive` | `CSE_ALifeTrader`, **not** a creature | no |
 
@@ -142,8 +142,10 @@ A `u16` set of task-shadow ids:
   `XrrAlife():CreateShadow` binding replaces the two calls. A creature cannot be created unregistered
   (`spawn_supplies` registers its inventory against it inside `spawn_item`), so the binding opens a
   scope around `spawn_item`. `xrr_on_alife_object_added`, which `register_object` calls after the
-  registry add and before `on_register`, marks and pins the first creature record it sees in that
-  scope.
+  registry add and before `on_register`, marks and pins the first record it sees in that scope: the
+  shadow itself, registered before its supplies. A target can be any class (an item, a stash box, a
+  zone), so the pins apply to every shadow; only a creature shadow matters to the host-creature rule.
+  The scope is an RAII guard: left armed, it would take the next host creature for a shadow.
 - **Removed from** when that id's server entity is released, from the a-life release hook
   (`alife_simulator_base.cpp`), so any release path covers it, Lua `release_shadow` included.
 - **Cleared** with the flag.
