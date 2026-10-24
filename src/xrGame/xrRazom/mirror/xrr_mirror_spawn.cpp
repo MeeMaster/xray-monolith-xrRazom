@@ -179,7 +179,7 @@ void MirrorRegistry::note_script_anim(u16 id, pcstr name, u8 flags)
         }
 
     // A one-shot pops on the host with no edge, so keeping it would replay it stale.
-    if (is_mirror(id) && (clear || (flags & XRR_SCRIPT_ANIM_LOOPED)))
+    if (xrr_live_host_creature_at(id) && (clear || (flags & XRR_SCRIPT_ANIM_LOOPED)))
         set_script_anim(id, anim, aflag);
 }
 
@@ -365,7 +365,7 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
 bool MirrorRegistry::holds_id(u16 id) const
 {
     XrrNetManager* mgr = XrrNetManager::get();
-    return is_mirror_or_corpse(id) || (mgr && mgr->dummies().is_dummy_local(id));
+    return xrr_host_creature_at(id) || (mgr && mgr->dummies().is_dummy_local(id));
 }
 
 bool MirrorRegistry::holds_entity(const PendingMirrorSpawn& entry) const
@@ -491,8 +491,6 @@ MirrorClaim MirrorRegistry::register_mirror(const PendingMirrorSpawn& entry)
     if (!se)
         return MirrorClaim::Drop;
 
-    add(u16(se->ID));
-    m_never_onlined.insert(u16(se->ID));
     set_script_anim(u16(se->ID), entry.script_anim.c_str(), entry.script_anim_flags);
 
     // Mirrors are exempt from the peer's creature online block, so this flag
@@ -520,16 +518,6 @@ void MirrorRegistry::adopt_row(CSE_ALifeDynamicObject* se)
     se->can_switch_online(false);
     if (auto* mon = smart_cast<CSE_ALifeMonsterAbstract*>(se))
         mon->m_smart_terrain_id = 0xffff;
-
-    const u16 id = static_cast<u16>(se->ID);
-    const auto* cr = smart_cast<CSE_ALifeCreatureAbstract*>(se);
-    if (cr && !cr->g_Alive())
-        m_corpse_ids.insert(id);
-    else
-    {
-        add(id);
-        m_never_onlined.insert(id);
-    }
 }
 
 pcstr MirrorRegistry::register_row(CALifeSimulator* a, CSE_ALifeDynamicObject* obj, bool root)
@@ -602,7 +590,7 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
             // is no identity: mods rename NPCs.
             const bool same = rec->s_name == root->s_name
                            && (rec->m_story_id == root->m_story_id || rec->m_story_id == INVALID_STORY_ID)
-                           && !(is_corpse(id) && alive);
+                           && !(alive && xrr_host_creature_at(id) && !xrr_live_host_creature_at(id));
             if (same)
             {
                 xrr_host_row_discard(root);
@@ -711,8 +699,8 @@ void MirrorRegistry::refresh_from_rows(CALifeSimulator* a, CSE_ALifeDynamicObjec
         ++registered;
     }
 
-    if (!alive && is_mirror(id))
-        move_to_dead(id);
+    if (!alive)
+        on_mirror_died(id);
 
     Msg("[xrRazom][rows] creature refreshed: id=%u sec=%s %s, children kept=%u registered=%u released=%u dropped=%u",
         u32(id), rec->s_name.c_str(), alive ? "alive" : "dead", kept_n, registered, released, dropped);
@@ -759,8 +747,6 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     if (dyn->m_bOnline)
         return false;
 
-    const bool first = m_never_onlined.count(cid) != 0;
-
     // add_online requires the entity on the level being played; onlining a foreign
     // level's vertex would corrupt this level's registries.
     const CGameGraph& gg = ai().game_graph();
@@ -768,8 +754,8 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
         || gg.vertex(entry.gvid)->level_id() != ai().level_graph().level_id())
     {
         dyn->can_switch_online(false);
-        Msg("![xrRazom][Client] %s: host=%u gvid=%u not on this level — left offline",
-            first ? "MirrorSpawn" : "MirrorReOnline", entry.host_id, entry.gvid);
+        Msg("![xrRazom][Client] MirrorOnline: host=%u gvid=%u not on this level — left offline",
+            entry.host_id, entry.gvid);
         return false;
     }
 
@@ -784,20 +770,14 @@ bool MirrorRegistry::reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimu
     a->switch_online(dyn);
     // Only the host's offline edge takes it offline again.
     dyn->can_switch_offline(false);
-    m_never_onlined.erase(cid);
 
     // A setup push into a corpse would re-mint into the loadout its rows already carry.
-    if (!is_corpse(cid))
+    const auto* cr = smart_cast<const CSE_ALifeCreatureAbstract*>(dyn);
+    if (!cr || cr->g_Alive())
         push_mirror_setup(entry, cid, inbound_netid);
 
-    if (first)
-        Msg("[xrRazom][Client] MirrorSpawn: host=%u → client=%u sec=%s",
-            entry.host_id, cid, entry.section.c_str());
-    else
-    {
-        ++xrr_stats().mir_reon;
-        Msg("[xrRazom][Client] MirrorReOnline: host=%u sec=%s", entry.host_id, entry.section.c_str());
-    }
+    ++xrr_stats().mir_on;
+    Msg("[xrRazom][Client] MirrorOnline: host=%u sec=%s", entry.host_id, entry.section.c_str());
     return true;
 }
 
@@ -824,7 +804,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     {
                         if (ent->g_Alive())
                         {
-                            move_to_dead(entry.client_id);
+                            on_mirror_died(entry.client_id);
+                            XrrHostDeathScope host_death(entry.client_id);
                             ent->Die(ent);
                             Msg("[xrRazom][Client] MirrorSetup crow corpse: id=%u",
                                 entry.client_id);
@@ -921,8 +902,8 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 {
                     if (ea->g_Alive())
                     {
-                        // Before Die, so xrr_on_entity_die doesn't echo PEER_NPC_KILLED.
-                        move_to_dead(entry.client_id);
+                        on_mirror_died(entry.client_id);
+                        XrrHostDeathScope host_death(entry.client_id);
                         ea->Die(ea);
                         Msg("[xrRazom][Client] MirrorSetup corpse: id=%u",
                             entry.client_id);

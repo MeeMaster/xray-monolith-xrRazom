@@ -35,7 +35,7 @@ Before hunting line-level bugs, judge whether the chosen *way* is right:
 
 Check each item that applies to the diff (skip inapplicable ones silently):
 
-- Engine-file edits guarded by `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_is_mirror_npc(id)`, `xrr_is_player_dummy(id)`, session-active) so vanilla single-player is byte-for-byte unchanged.
+- Engine-file edits guarded by `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_peer_world()`, `xrr_is_npc_mirror(obj)`, `xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, session-active) so vanilla single-player is byte-for-byte unchanged.
 - No `Local()` / `Remote()` used to detect mirrors/dummies.
 - New/changed net message: 4-point symmetry (enum in `xrr_net_rpc.h`, writer, reader in `dispatch_one`, Lua handler), writer/reader field order identical, enum entry appended at the end of its section, `XRR_PROTOCOL_VERSION` bumped in `xrr_net_handshake.cpp` on any wire change. For this, spawn the `netproto-reviewer` agent (with explicit `model: sonnet`) and fold its findings in.
 - No u64 through luabind as `lua_Number`/`double` — decimal-string helpers from `xrr_lua_call.h` only.

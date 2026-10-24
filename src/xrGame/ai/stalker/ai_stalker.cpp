@@ -1017,11 +1017,7 @@ void CAI_Stalker::UpdateCL()
 		START_PROFILE("stalker/client_update")
 			VERIFY2(PPhysicsShell()||getEnabled(), *cName());
 
-			// Player dummies never reach here, so this gate needs no dummy check:
-			// the dummy class (CXrrPeerAvatar) is CActorMP-derived with its own
-			// UpdateCL override, and no CAI_Stalker's own ID is ever registered
-			// as a player-dummy ID.
-			if (g_Alive() && !xrr_is_mirror_npc(ID()))
+			if (g_Alive() && !xrr_peer_world())
 			{
 				if (CObjectHandler::planner().initialized())
 				{
@@ -1062,7 +1058,7 @@ void CAI_Stalker::UpdateCL()
 			// path: Stand is set immediately when the NPC's position is static.
 			// It never upgrades to Walk/Run (that's apply_stalker_flags's job),
 			// so it cannot introduce the turn-stumble the old 5-sample window had.
-			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			if (xrr_peer_world() && g_Alive())
 			{
 				m_update_rotation_on_frame = true;
 
@@ -1122,7 +1118,7 @@ void CAI_Stalker::UpdateCL()
 			// (line ~558: "if (!animation_movement_controlled())"). Without the
 			// snap here, mirror XFORM drifts on root-bone motion and the danger-walk
 			// animation loops endlessly while the NPC visually walks off-position.
-			if (xrr_is_mirror_npc(ID()) && g_Alive())
+			if (xrr_peer_world() && g_Alive())
 			{
 				movement().m_body.current.yaw   = NET_Last.o_model;
 				movement().m_body.target.yaw    = NET_Last.o_model;
@@ -1137,7 +1133,7 @@ void CAI_Stalker::UpdateCL()
 				// NET update), so the mirror gun tracks the actual on-screen target
 				// smoothly between host-side sample windows.  Body yaw stays under
 				// wire-angle control (untouched above).
-				if (m_xrr_aim_target_host_id != 0xFFFF && xrr_is_mirror_npc(ID()))
+				if (m_xrr_aim_target_host_id != 0xFFFF)
 				{
 					if (CObject* target_obj = xrr_resolve_aim_target(m_xrr_aim_target_host_id))
 					{
@@ -1170,8 +1166,7 @@ void CAI_Stalker::UpdateCL()
 				// need the snap unconditionally otherwise XFORM stalls while
 				// body advances under ODE, and the rendered mesh +
 				// spatial::sphere lag behind the body's actual collision
-				// position. (We're already inside the xrr_is_mirror_npc-gated
-				// block above, so this is unconditional for every mirror.)
+				// position.
 				XFORM().translate_over(NET_Last.p_pos);
 
 				// The only eye_matrix writer, UpdatePositionAnimation, is skipped for
@@ -1237,7 +1232,7 @@ void CAI_Stalker::UpdateCL()
 
 			if (g_Alive())
 			{
-				if (!xrr_is_mirror_npc(ID()))
+				if (!xrr_peer_world())
 				{
 					START_PROFILE("stalker/client_update/sight_manager")
 						VERIFY(!m_pPhysicsShell);
@@ -1365,14 +1360,10 @@ void CAI_Stalker::shedule_Update(u32 DT)
 				inherited::inherited::shedule_Update(DT);
 			STOP_PROFILE
 
-			// xrRazom: mirror (identity) covers the host's own AI. Peer+dead (role)
-			// also gates corpses, since move_to_dead clears m_client_ids as soon as
-			// a corpse appears — mirror-ness alone can't catch it — and a peer-side
-			// death planner would mint loot the host never sanctioned. Host/solo unaffected.
-			if (xrr_is_mirror_npc(ID()) || (xrr_is_peer_session() && !g_Alive()))
+			// xrRazom: a mirror's AI is the host's, a corpse's included: a peer-side
+			// death planner would mint loot the host never sanctioned.
+			if (xrr_peer_world())
 			{
-				// NPC mirror only — player-dummy avatars are CActor-derived and
-				// never reach this path at all (different class hierarchy).
 				if (g_Alive())
 				{
 					START_PROFILE("stalker/schedule_update/mirror_inventory_owner")

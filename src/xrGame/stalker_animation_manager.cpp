@@ -145,7 +145,7 @@ bool CStalkerAnimationManager::standing() const
 	stalker_movement_manager_smart_cover& movement = obj.movement();
 
 	// Mirror NPCs never have physics velocity; use movement_type() directly.
-	if (xrr_is_mirror_npc(obj.ID()))
+	if (xrr_peer_world_live(&obj))
 		return eMovementTypeStand == movement.movement_type();
 
 	if (movement.speed(obj.character_physics_support()->movement()) < EPS_L)

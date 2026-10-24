@@ -8,6 +8,7 @@
 #include "../net/xrr_net_rpc.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_lua_call.h"
+#include "../core/xrr_engine_bridge.h"
 #include "script_engine.h"
 #include "Level.h"
 #include "map_manager.h"
@@ -598,13 +599,13 @@ namespace
         se->o_Position = e.pos;
     }
 
-    // A commander mirror wears comm_srv. Membership is checked so a commander the host
-    // hasn't onlined anchors on the beacon, which gets MOVE deltas, not a dormant copy.
-    bool commander_mirror_here(const XrrNetManager* mgr, u32 comm_srv)
+    // A commander mirror wears comm_srv. Only an online one anchors the mark: an
+    // offline commander leaves it on the beacon, which gets MOVE deltas.
+    bool commander_mirror_here(u32 comm_srv)
     {
         if (!g_pGameLevel || comm_srv > 0xFFFFu) return false;
-        const u16 id = static_cast<u16>(comm_srv);
-        return mgr->mirrors().is_mirror(id) && Level().Objects.net_Find(id) != nullptr;
+        CObject* o = Level().Objects.net_Find(static_cast<u16>(comm_srv));
+        return xrr_is_npc_mirror(o) && xrr_peer_world_live(o->cast_entity());
     }
 
     u16 ensure_beacon(PeerSquad& e)
@@ -844,7 +845,7 @@ namespace
             {
                 // Vanilla's online/offline split: a live mirror moves smoothly with the
                 // AI broadcast, a beacon at scan granularity.
-                if (commander_mirror_here(mgr, e.comm_srv))
+                if (commander_mirror_here(e.comm_srv))
                     desired_anchor = static_cast<u16>(e.comm_srv);
                 else
                     desired_anchor = ensure_beacon(e);
@@ -1067,7 +1068,7 @@ u16 anchor_for_host_id(u32 host_id)
 
     // Independent of the mark's show decision: a task may target a hidden squad.
     u16 anchor = u16(-1);
-    if (commander_mirror_here(mgr, e.comm_srv))
+    if (commander_mirror_here(e.comm_srv))
         anchor = static_cast<u16>(e.comm_srv);
     else
         anchor = ensure_beacon(e);

@@ -414,7 +414,7 @@ static void handle_sound(lua_State* L, XrrReader& rd)
     XrrStrView bone  = rd.r_str();
 
     // Through the mirror's own sound player, which is what picks the talking head animation.
-    if (xrr_is_mirror_npc(static_cast<u16>(se_id)))
+    if (xrr_live_host_creature_at(static_cast<u16>(se_id)))
     {
         if (CCustomMonster* monster = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se_id))))
         {

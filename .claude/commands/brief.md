@@ -23,7 +23,7 @@ Paste the shortest existing code block that serves as the model. Label it clearl
 ### Constraints (must not violate)
 Bullet list of hard rules for this codebase:
 - u64 values must never cross luabind as `double`/`lua_Number` — use the decimal-string helpers in `core/xrr_lua_call.h` (`xrr_lua_push_u64_str` / `xrr_str_to_u64`)
-- Never use Local() / Remote() to gate NPC logic — use xrr_is_mirror_npc(id) from xrr_engine_bridge.h
+- Never use Local() / Remote() to gate NPC logic — use xrr_peer_world() in creature-class code, xrr_is_npc_mirror(obj) / xrr_is_remote_authored(obj) elsewhere, from xrr_engine_bridge.h
 - XrrMsgType messages require symmetry across 4 locations: enum entry, writer (xrr_net_manager_send.cpp), reader+dispatch (xrr_net_rpc.cpp), Lua handler
 - Writer field order must exactly match reader field order
 - No new string-eval RPC calls (no loadstring / dofile in net handlers)

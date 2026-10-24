@@ -70,3 +70,8 @@ void xrr_invalidate_mirror_lean(u16 id)
 {
     s_installed_ids.erase(id);
 }
+
+void xrr_clear_mirror_lean()
+{
+    s_installed_ids.clear();
+}

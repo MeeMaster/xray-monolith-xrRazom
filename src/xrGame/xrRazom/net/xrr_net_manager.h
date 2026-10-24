@@ -165,8 +165,8 @@ public:
     // paths (HELLO rejects) can run at the menu.
     void    queue_join_notice(pcstr nick, pcstr stage, pcstr arg);
 
-    // Level teardown phase 1. Keeps the mirror/dummy id sets: xrr_is_mirror_npc must
-    // stay true until the CObjects die, or un-gated vanilla UpdateCL crashes.
+    // Level teardown phase 1. The peer-world flag stays set until the CObjects die,
+    // or un-gated vanilla UpdateCL crashes.
     void    reset_level_state();
 
     // Phase 2: end of CLevel::remove_objects(), after every CObject is destroyed.

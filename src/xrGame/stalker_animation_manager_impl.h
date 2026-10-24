@@ -33,7 +33,7 @@ IC bool CStalkerAnimationManager::strapped() const
 	// every frame.  The planner never runs on mirrors, so the property is stuck
 	// at its default (false), and our RPC-set strapped_mode gets clobbered.
 	// Trust the last value written by the AI-state-stream handler instead.
-	if (xrr_is_mirror_npc(object().ID()))
+	if (xrr_peer_world_live(&object()))
 		return (m_weapon->strapped_mode());
 	return (object().CObjectHandler::weapon_strapped(m_weapon));
 }
@@ -41,7 +41,7 @@ IC bool CStalkerAnimationManager::strapped() const
 IC u32 CStalkerAnimationManager::mirror_planner_state() const
 {
 	// Non-mirrors: read the real planner (host-owned NPCs run their planner normally).
-	if (!xrr_is_mirror_npc(object().ID()))
+	if (!xrr_peer_world_live(&object()))
 		return object().CObjectHandler::planner().current_action_state_id();
 	// Mirrors: planner never runs; return the network-synced override.
 	// u32(-1) = not yet received — falls through the assign_torso_animation switch

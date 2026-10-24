@@ -17,7 +17,6 @@
 #include "../../xrserver.h"
 #include "../../relation_registry.h"
 #include "../../../xrServerEntities/object_broker.h"
-#include "../../xrRazom/core/xrr_engine_bridge.h"
 #include "../../sound_player.h"
 #include "../../level.h"
 #include "../../script_callback_ex.h"
@@ -248,8 +247,7 @@ void CAI_Trader::DropItemSendMessage(CObject* O)
 void CAI_Trader::shedule_Update(u32 dt)
 {
 	inherited::shedule_Update(dt);
-	if (!xrr_is_mirror_npc(ID()))
-		UpdateInventoryOwner(dt);
+	UpdateInventoryOwner(dt);
 
 	if (GetScriptControl()) ProcessScripts();
 	else Think();

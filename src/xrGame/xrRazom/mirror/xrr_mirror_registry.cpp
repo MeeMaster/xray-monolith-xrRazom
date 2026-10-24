@@ -26,9 +26,13 @@
 #include "relation_registry.h"
 #include "clsid_game.h"
 #include "xrServer_Object_Base.h"
+#include "xrServer_Objects_ALife.h"
+#include "xrServer_Objects_ALife_Monsters.h"
+#include "Entity.h"
+#include "../sync/xrr_online_bulk.h"
 
-// Registration / lookup for peer-side mirror NPCs, plus the engine-bridge entry
-// points that query it. Mirrors are gated by xrr_is_mirror_npc(), never by
+// Per-id state of peer-side mirror NPCs, plus the engine-bridge entry points.
+// Mirrors are gated by the peer-world flag and their class, never by
 // Local()/Remote(), which gate dormant vanilla MP paths.
 
 void PendingMirrorSpawn::write(XrrWriter& w) const
@@ -117,21 +121,6 @@ bool PendingMirrorSpawn::read_tail(XrrReader& rd)
     return rd.good();
 }
 
-bool MirrorRegistry::is_mirror(u16 id) const
-{
-    return m_client_ids.count(id) != 0;
-}
-
-bool MirrorRegistry::is_corpse(u16 id) const
-{
-    return m_corpse_ids.count(id) != 0;
-}
-
-void MirrorRegistry::add(u16 id)
-{
-    m_client_ids.insert(id);
-}
-
 CObject* MirrorRegistry::resolve_obj(u16 id) const
 {
     if (!g_pGameLevel) return nullptr;
@@ -158,9 +147,6 @@ void MirrorRegistry::remove_client(u16 client_id)
     cancel_pending_arm(client_id);
 
     m_weapons.erase(client_id);
-    m_client_ids.erase(client_id);
-    m_corpse_ids.erase(client_id);
-    m_never_onlined.erase(client_id);
     m_actor_goodwill.erase(client_id);
     m_script_anims.erase(client_id);
     m_npc_torches.erase(client_id);
@@ -183,7 +169,7 @@ void MirrorRegistry::teardown_registered(u16 id)
     cancel_pending_arm(id);
 
     const u64 avatar_netid = mgr->dummies().peer_netid(id);
-    if (!avatar_netid && !is_mirror_or_corpse(id))
+    if (!avatar_netid && !xrr_host_creature_at(id))
         return;
 
     // An avatar's per-id state goes with its registration, which removes it here.
@@ -203,22 +189,22 @@ void MirrorRegistry::forget_attachments(u16 client_id)
 void MirrorRegistry::sample_stats() const
 {
     XrrPerfStats& s = xrr_stats();
-    s.mirrors_tracked = static_cast<u32>(m_client_ids.size() + m_corpse_ids.size());
-    s.mirrors_live    = 0;
+    s.mirrors_online = 0;
+    s.mirrors_live   = 0;
     if (!g_pGameLevel) return;
-    for (u16 id : m_client_ids)
-        if (Level().Objects.net_Find(id))
+    const u32 n = Level().Objects.o_count();
+    for (u32 i = 0; i < n; ++i)
+    {
+        CObject* o = Level().Objects.o_get_by_iterator(i);
+        if (!xrr_is_npc_mirror(o)) continue;
+        ++s.mirrors_online;
+        if (xrr_peer_world_live(o->cast_entity()))
             ++s.mirrors_live;
-    for (u16 id : m_corpse_ids)
-        if (Level().Objects.net_Find(id))
-            ++s.mirrors_live;
+    }
 }
 
-void MirrorRegistry::move_to_dead(u16 client_id)
+void MirrorRegistry::on_mirror_died(u16 client_id)
 {
-    if (!is_mirror(client_id))
-        return;
-
     // The inventory stays: the host's item facts own corpse loot, the torch
     // included; only its light goes.
     put_out_npc_torch(client_id);
@@ -226,16 +212,10 @@ void MirrorRegistry::move_to_dead(u16 client_id)
     // Tracking only, no destroy: the weapon stays on the corpse.
     m_weapons.erase(client_id);
 
-    // xrr_on_entity_die must see is_mirror()==false during Die(), or it reports
-    // the peer as the killer.
     xrr_invalidate_mirror_lean(client_id);
-    m_client_ids.erase(client_id);
-    m_never_onlined.erase(client_id);
     m_script_anims.erase(client_id);
     m_last_flags.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
-
-    m_corpse_ids.insert(client_id);
 }
 
 void MirrorRegistry::begin_level_teardown()
@@ -257,12 +237,7 @@ void MirrorRegistry::clear()
 {
     begin_level_teardown();
 
-    for (u16 cid : m_client_ids)
-        xrr_invalidate_mirror_lean(cid);
-
-    m_client_ids.clear();
-    m_corpse_ids.clear();
-    m_never_onlined.clear();
+    xrr_clear_mirror_lean();
     m_last_flags.clear();
     xrr_clear_monster_ability_state();
     m_weapons.clear();
@@ -282,7 +257,7 @@ static void apply_mirror_goodwill_toward_actor(u16 client_id, s32 goodwill)
 void MirrorRegistry::set_actor_goodwill(u16 id, s32 goodwill)
 {
     m_actor_goodwill[id] = goodwill;
-    if (is_mirror_or_corpse(id))
+    if (xrr_host_creature_at(id))
         apply_mirror_goodwill_toward_actor(id, goodwill);
 }
 
@@ -291,12 +266,6 @@ void MirrorRegistry::apply_actor_goodwill(u16 client_id)
     auto it = m_actor_goodwill.find(client_id);
     if (it != m_actor_goodwill.end())
         apply_mirror_goodwill_toward_actor(client_id, it->second);
-}
-
-bool xrr_is_mirror_npc(u16 id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->mirrors().is_mirror(id);
 }
 
 bool xrr_is_player_dummy(u16 id)
@@ -310,25 +279,128 @@ bool xrr_is_remote_actor(const CActor* a)
     return a != g_actor;
 }
 
-bool xrr_is_mirror_or_corpse(u16 id)
+static bool s_peer_world = false;
+static std::unordered_set<u16> s_task_shadows;
+// Armed by xrr_create_task_shadow for the one creature its spawn_item registers.
+static bool s_shadow_create_armed = false;
+static u16  s_host_death_id = u16(-1);
+
+void xrr_peer_world_begin()
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && mgr->mirrors().is_mirror_or_corpse(id);
+    s_peer_world = true;
+}
+
+void xrr_peer_world_end()
+{
+    s_peer_world = false;
+    s_task_shadows.clear();
+}
+
+bool xrr_peer_world()
+{
+    return s_peer_world;
+}
+
+bool xrr_host_death_in_flight(u16 id)
+{
+    return s_host_death_id == id;
+}
+
+XrrHostDeathScope::XrrHostDeathScope(u16 id) : m_prev(s_host_death_id)
+{
+    s_host_death_id = id;
+}
+
+XrrHostDeathScope::~XrrHostDeathScope()
+{
+    s_host_death_id = m_prev;
+}
+
+u16 xrr_create_task_shadow(pcstr section, const Fvector& pos, u32 lvid, u16 gvid)
+{
+    CALifeSimulator* a = const_cast<CALifeSimulator*>(ai().get_alife());
+    if (!a || !section || !section[0]) return u16(-1);
+    // Disarmed on every exit: left armed, the next host creature to register
+    // would be taken for a shadow.
+    struct Armed
+    {
+        Armed()  { s_shadow_create_armed = true; }
+        ~Armed() { s_shadow_create_armed = false; }
+    } armed;
+    CSE_Abstract* se = a->spawn_item(section, pos, lvid, gvid, u16(-1));
+    return se ? se->ID : u16(-1);
+}
+
+// Inside register_object, before on_register: no registration callback sees the
+// shadow as a host record, or as one that may go online or be saved. spawn_item
+// registers the shadow before its supplies, so it is the first record here; a
+// target can be any class, an item or a box as well as a creature.
+void xrr_task_shadow_on_added(u16 id)
+{
+    if (!s_shadow_create_armed) return;
+    s_shadow_create_armed = false;
+    CSE_ALifeDynamicObject* se = ai().alife().objects().object(id, true);
+    if (!se) return;
+    se->can_switch_online(false);
+    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    s_task_shadows.insert(id);
+}
+
+void xrr_task_shadow_forget(u16 id)
+{
+    s_task_shadows.erase(id);
+}
+
+bool xrr_peer_world_live(const CEntity* e)
+{
+    return s_peer_world && e && e->g_Alive() && s_host_death_id != e->ID();
+}
+
+// The object side of xrr_creature_is_mirrored: the peer creates no creature of
+// these classes itself.
+bool xrr_is_npc_mirror(const CObject* o)
+{
+    if (!s_peer_world || !o) return false;
+    if (o->CLS_ID == CLSID_AI_CROW) return true;
+    CGameObject* go = const_cast<CObject*>(o)->cast_game_object();
+    return go && go->cast_custom_monster();
+}
+
+bool xrr_is_host_creature_se(const CSE_Abstract* se)
+{
+    return s_peer_world && se && xrr_creature_is_mirrored(se) && !s_task_shadows.count(se->ID);
+}
+
+bool xrr_host_creature_at(u16 id)
+{
+    return xrr_is_host_creature_se(xrr_server_entity(id));
+}
+
+bool xrr_live_host_creature_at(u16 id)
+{
+    CSE_Abstract* se = xrr_server_entity(id);
+    if (!xrr_is_host_creature_se(se)) return false;
+    if (CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr)
+        return xrr_peer_world_live(o->cast_entity());
+    const auto* cr = smart_cast<const CSE_ALifeCreatureAbstract*>(se);
+    return cr && cr->g_Alive();
 }
 
 bool xrr_is_remote_authored(const CObject* o)
 {
-    return o && (o->CLS_ID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_npc(o->ID()));
+    if (!o) return false;
+    if (o->CLS_ID == CLSID_XRR_PEER_AVATAR) return true;
+    return xrr_is_npc_mirror(o) && xrr_peer_world_live(const_cast<CObject*>(o)->cast_entity());
 }
 
 bool xrr_is_remote_authored_or_corpse(const CObject* o)
 {
-    return o && (o->CLS_ID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_or_corpse(o->ID()));
+    return o && (o->CLS_ID == CLSID_XRR_PEER_AVATAR || xrr_is_npc_mirror(o));
 }
 
 bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se)
 {
-    return se && (se->m_tClassID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_or_corpse(se->ID));
+    return se && (se->m_tClassID == CLSID_XRR_PEER_AVATAR || xrr_is_host_creature_se(se));
 }
 
 bool xrr_script_health_write_refused(u16 id)
@@ -348,13 +420,6 @@ void xrr_on_level_objects_removed()
 {
     if (XrrNetManager* mgr = XrrNetManager::get())
         mgr->on_level_objects_removed();
-}
-
-bool xrr_is_mirror_corpse(u16 id)
-{
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_session_active()) return false;
-    return mgr->mirrors().is_corpse(id);
 }
 
 bool xrr_friendly_fire()
@@ -439,7 +504,7 @@ void xrr_mirror_forget(u16 local_id)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
-    if (mgr->mirrors().is_mirror(local_id))
+    if (xrr_host_creature_at(local_id))
         mgr->mirrors().remove(local_id);
 }
 
@@ -520,6 +585,10 @@ void xrr_on_alife_load(const char* game_name, bool loaded_from_save)
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr) return;
 
+    // Before any host creature can arrive.
+    if (xrr_is_peer_session())
+        xrr_peer_world_begin();
+
     if (mgr->is_host() && mgr->is_session_active())
     {
         // A bare reservation of the replaced generator; the next join mints a fresh one.
@@ -539,7 +608,7 @@ bool xrr_peer_blocks_online(u16 id)
         return false;
     // Corpses too: the host never re-onlines what it still has online, so a
     // corpse the peer offlined by distance has no other way back.
-    if (mgr->mirrors().is_mirror_or_corpse(id))
+    if (xrr_host_creature_at(id))
         return false;
     if (mgr->dummies().is_dummy_local(id))
         return false;

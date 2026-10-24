@@ -174,7 +174,6 @@ void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
 {
     XrrNetManager* nm = XrrNetManager::get();
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
-    if (xrr_is_mirror_npc(npc_id)) return;
     if (!anim || !anim[0]) return;
 
     if ((flags & 0x01u) && g_pGameLevel)
@@ -199,7 +198,6 @@ void xrr_send_npc_script_anim_clear(u16 npc_id)
 {
     XrrNetManager* nm = XrrNetManager::get();
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
-    if (xrr_is_mirror_npc(npc_id)) return;
 
     XrrWriter w;
     w.w_u16(npc_id);
@@ -214,7 +212,6 @@ void xrr_on_npc_item_attach(u16 owner_id, u16 item_id)
 {
     XrrNetManager* nm = XrrNetManager::get();
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
-    if (xrr_is_mirror_npc(owner_id) || xrr_is_player_dummy(owner_id)) return;
 
     if (!g_pGameLevel) return;
     CObject* obj = Level().Objects.net_Find(owner_id);
@@ -554,6 +551,7 @@ void xrr_handle_static_released(XrrReader& rd)
 void xrr_on_alife_entity_release(class CSE_Abstract* se)
 {
     if (!se) return;
+    xrr_task_shadow_forget(static_cast<u16>(se->ID));
     xrr_world_rows_forget(static_cast<u16>(se->ID));
     XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
     XrrNetManager* mgr = XrrNetManager::get();
@@ -629,10 +627,8 @@ void xrr_on_entity_die(CGameObject* victim, CGameObject* killer)
         return;
     }
 
-    // A mirror that died locally. No echo: a host-driven death calls move_to_dead()
-    // before Die(), so is_mirror() is already false for it.
-    if (!mgr->mirrors().is_mirror(victim->ID())) return;
-    if (mgr->dummies().is_dummy_local(victim->ID())) return;   // avatar death is PLAYER_DIED
+    // A mirror that died locally. A host-driven death is not echoed back.
+    if (!xrr_is_npc_mirror(victim) || xrr_host_death_in_flight(victim->ID())) return;
     send_peer_npc_killed(mgr, victim->ID());
 }
 
@@ -651,10 +647,9 @@ void xrr_on_crow_die(CGameObject* crow)
     }
     else
     {
-        if (!mgr->mirrors().is_mirror(crow->ID())) return;
+        if (!xrr_is_npc_mirror(crow) || xrr_host_death_in_flight(crow->ID())) return;
 
-        // Corpse set first, so the host's NPC_DIED neither re-fires Die() nor echoes.
-        mgr->mirrors().move_to_dead(crow->ID());
+        mgr->mirrors().on_mirror_died(crow->ID());
         send_peer_npc_killed(mgr, crow->ID());
     }
 }

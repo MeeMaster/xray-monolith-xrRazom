@@ -21,7 +21,7 @@ bool xrr_relay_mirror_npc_use(CGameObject* target)
     if (!target) return false;
 
     const u16 tid = static_cast<u16>(target->ID());
-    if (!mgr->mirrors().is_mirror(tid)) return false;
+    if (!xrr_is_npc_mirror(target)) return false;
 
     // A corpse's use belongs to MUTANT_LOOT.
     CEntityAlive* alive = smart_cast<CEntityAlive*>(target);

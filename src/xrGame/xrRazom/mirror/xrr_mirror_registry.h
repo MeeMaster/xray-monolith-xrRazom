@@ -15,6 +15,36 @@ struct XrrWriter;
 struct XrrReader;
 struct XrrHostRow;
 
+// xrr_peer_world()'s lifetime: from the peer's a-life load to the removal of the
+// level's objects. The end also forgets every task shadow.
+void xrr_peer_world_begin();
+void xrr_peer_world_end();
+
+// Task shadows: peer-created records of a task target, offline for good. 0xFFFF on
+// failure. Marked and pinned from the registration hook, released by any path.
+u16  xrr_create_task_shadow(pcstr section, const Fvector& pos, u32 lvid, u16 gvid);
+void xrr_task_shadow_on_added(u16 id);
+void xrr_task_shadow_forget(u16 id);
+
+// Wire-id forms. A host creature's record at the id, alive or dead; and a live
+// one, read from the object when it is online (its record's health can trail).
+bool xrr_host_creature_at(u16 id);
+bool xrr_live_host_creature_at(u16 id);
+
+// True while a host-driven Die() runs for id: that death is not echoed back, and
+// every live check reads it as dead already.
+bool xrr_host_death_in_flight(u16 id);
+class XrrHostDeathScope
+{
+public:
+    explicit XrrHostDeathScope(u16 id);
+    ~XrrHostDeathScope();
+    XrrHostDeathScope(const XrrHostDeathScope&) = delete;
+    XrrHostDeathScope& operator=(const XrrHostDeathScope&) = delete;
+private:
+    u16 m_prev;
+};
+
 // No addon state stated: the item keeps the flags it arrived with. A value the
 // m_flagsAddOnState bitfield never takes.
 constexpr u8 XRR_ADDONS_UNSTATED = 0xFFu;
@@ -150,32 +180,28 @@ struct PendingPeerGrenade {
     u32       deadline_ms{ 0 };
 };
 
-// Peer-side state for mirror NPCs: membership, weapon/torch sub-state,
-// edge-detection caches and the per-tick deferred-action queues. Avatars use the
+// Peer-side per-id state for mirror NPCs (weapon/torch sub-state, edge-detection
+// caches) and the per-tick deferred-action queues; no membership. Avatars use the
 // spawn, setup and weapon-arm queues; their own state is in the player module.
 class MirrorRegistry
 {
 public:
     MirrorRegistry() = default;
 
-    // Registration / lookup
-    bool is_mirror(u16 id) const;
-    bool is_corpse(u16 id) const;
-    bool is_mirror_or_corpse(u16 id) const { return is_mirror(id) || is_corpse(id); }
-    void add(u16 id);
+    // Drops every per-id state of the id and releases its children.
     void remove(u16 id);
-    void move_to_dead(u16 id);
+    // A mirror's death, host-driven or local, before its Die(): drops the per-id
+    // state a live mirror needs. Idempotent.
+    void on_mirror_died(u16 id);
     // Releases a registered mirror, corpse or avatar and every deferral keyed on it.
     // Never touches the spawn queue, so the spawn drain may call it.
     void teardown_registered(u16 id);
     // Non-dummy entries only: creates the CSE at the host id and registers it,
     // held offline. Never touches the spawn queue.
     MirrorClaim register_mirror(const PendingMirrorSpawn& entry);
-    // Keeps every id registered: un-gating a still-live mirror during teardown
-    // CTDs. clear() is phase 2, after remove_objects.
+    // Drops the queues; the per-id state waits for clear(), after remove_objects.
     void begin_level_teardown();
     void clear();
-    const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
     // Live or dead mirror, or avatar → its CObject, else nullptr; a wire id this
     // peer does not mirror never reaches an unrelated local object of the same id.
     CObject* resolve_obj(u16 id) const;
@@ -191,7 +217,7 @@ public:
     // A-life OFFLINE edge: drops tracking, destroys nothing.
     void forget_attachments(u16 client_id);
 
-    // Walks every registered mirror — call only on a tick that will log.
+    // Walks the level's objects — call only on a tick that will log.
     void sample_stats() const;
 
     // No-op unless a weapon is still pending for this client.
@@ -277,8 +303,8 @@ private:
     MirrorClaim claim_host_id(const PendingMirrorSpawn& entry);
     CSE_Abstract* create_mirror_cse(const PendingMirrorSpawn& entry, CALifeSimulator* a);
 
-    // Mirror membership and pins, before register_object: on_register's mod hooks
-    // already see a host-owned id.
+    // The pins, before register_object: on_register's mod hooks already see a
+    // record that never goes online or into a save on its own.
     void adopt_row(CSE_ALifeDynamicObject* se);
     // Probes the id, evicts a non-own squatter, registers; a root is adopted first.
     // The reason on failure, which leaves obj unregistered.
@@ -295,10 +321,6 @@ private:
     // Held but not yet active: a mint now would be a literal duplicate.
     bool owner_already_holds_desired(u16 client_id) const;
     void queue_arm(u16 client_id);
-
-    std::unordered_set<u16>              m_client_ids;
-    std::unordered_set<u16>              m_corpse_ids;
-    std::unordered_set<u16>              m_never_onlined;   // registered, not yet onlined
 
     std::unordered_map<u16, u8>          m_last_flags;
 

@@ -43,7 +43,7 @@ void xrr_send_grenade_throw(u32 thrower_id, u32 grenade_id, pcstr section)
 {
     XrrNetManager* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active()) return;
-    if (mgr->mirrors().is_mirror(u16(thrower_id))) return;
+    if (xrr_live_host_creature_at(u16(thrower_id))) return;
     CObject* obj = Level().Objects.net_Find(thrower_id);
     CAI_Stalker* st = smart_cast<CAI_Stalker*>(obj);
     if (!st) return;

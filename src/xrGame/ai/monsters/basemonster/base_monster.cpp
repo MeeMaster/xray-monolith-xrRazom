@@ -352,11 +352,11 @@ void CBaseMonster::UpdateCL()
 		update_enemy_accessible_and_at_home_info();
 		CStepManager::update(false);
 
-		if (!xrr_is_mirror_npc(ID()))
+		if (!xrr_peer_world())
 			update_pos_by_grouping_behaviour();
 	}
 
-	if (!xrr_is_mirror_npc(ID()))
+	if (!xrr_peer_world_live(this))
 		control().update_frame();
 	else
 	{
@@ -367,7 +367,7 @@ void CBaseMonster::UpdateCL()
 	// CControlDirection::update_frame() overwrites XFORM with its own heading
 	// (stale on mirrors since AI is suppressed). Re-snap from NET_Last so the
 	// mirror faces the direction received from the host.
-	if (xrr_is_mirror_npc(ID()) && g_Alive() && !NET.empty())
+	if (xrr_peer_world() && g_Alive() && !NET.empty())
 	{
 		Fvector saved_pos = Position();
 		if (!animation_movement_controlled() && m_update_rotation_on_frame)
@@ -396,7 +396,7 @@ void CBaseMonster::shedule_Update(u32 dt)
 
 	inherited::shedule_Update(dt);
 
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world_live(this))
 	{
 		m_psy_aura.update_schedule();
 		m_fire_aura.update_schedule();
@@ -472,10 +472,9 @@ void CBaseMonster::Die(CObject* who)
 
 void CBaseMonster::Hit(SHit* pHDS)
 {
-	// xrRazom: mirror corpses (dead mirror monsters) also relay a peer's shot so the
-	// host shoves the authoritative ragdoll (CORPSE_POSE streams the reaction back).
-	// xrr_is_mirror_npc is false for a corpse, hence the extra test.
-	if (xrr_is_mirror_npc(ID()) || xrr_is_mirror_corpse(ID()))
+	// xrRazom: a corpse's hit is relayed too: the host shoves the authoritative
+	// ragdoll, and CORPSE_POSE streams the reaction back.
+	if (xrr_peer_world())
 	{
 		xrr_on_mirror_hit(this, *pHDS);
 		return;

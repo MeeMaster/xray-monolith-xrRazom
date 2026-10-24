@@ -39,7 +39,7 @@ void xrr_apply_mirror_item_attached(CInventoryItem* itm, bool attached)
     CAttachmentOwner* owner = parent ? smart_cast<CAttachmentOwner*>(parent) : nullptr;
     if (!owner) return;
     // Not an avatar: its attachments follow its slots (reconcile_worn_gear).
-    if (!xrr_is_mirror_npc(static_cast<u16>(parent->ID()))) return;
+    if (!xrr_is_npc_mirror(parent) || !xrr_peer_world_live(parent->cast_entity())) return;
     if (owner->attached(itm) == attached) return;
 
     if (attached && itm->enabled())

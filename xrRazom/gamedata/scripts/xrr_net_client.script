@@ -310,10 +310,10 @@ function OnPlaySound(sound_name, position, np_id)
     if not snd then
         return
     end
-    -- Anchor only to a mirror: an owned sound raises a local AI-hearing event.
-    local anchor = nil
-    if XrrMirrors():IsMirrorOrCorpse(np_id) then
-        anchor = level.object_by_id(np_id)
+    -- Never to the local actor: a sound it owns raises a local AI-hearing event.
+    local anchor = level.object_by_id(np_id)
+    if anchor and db.actor and anchor:id() == db.actor:id() then
+        anchor = nil
     end
     local pos = vector():set(position.x, position.y, position.z)
     snd:play_no_feedback(anchor, 0, 0, pos, 1.0, 1.0)
@@ -331,7 +331,8 @@ end
 local function resolve_live_target(host_id, expect_section)
     if not host_id or host_id <= 0 then return nil end
 
-    if XrrMirrors():IsMirrorOrCorpse(host_id) and alife_object(host_id) then
+    -- The host's record at its own id; a peer task shadow is not one.
+    if xrr_is_host_owned(host_id) then
         return host_id
     end
 
@@ -445,24 +446,23 @@ function xrr_create_shadow_npc(host_id, section, x, y, z, lvid, gvid)
         _G.xrr_shadow_dedup[host_id] = nil
         if se then release_shadow(existing) end
     end
-    local sim = alife()
-    local ok, se = pcall(sim.xrr_create_direct, sim, section, pos, lvid or 0, gvid or 0)
-    if not ok or not se then
+    -- In C++: the shadow is marked and pinned before its registration callbacks run.
+    local xa = XrrAlife()
+    local ok, id = pcall(xa.CreateShadow, xa, section, pos, lvid or 0, gvid or 0)
+    if not ok or not id or id == 65535 then
         log("[xrRazom][shadow] create failed section=" .. tostring(section)
-            .. " err=" .. tostring(se))
+            .. " err=" .. tostring(id))
         return nil
     end
-    -- In C++: the can_switch_online Lua binding is missing on some server classes.
-    XrrAlife():PinShadow(se.id)
     -- The shadow inherits the target section's story_id; story_objects.register would
     -- then refuse the mirror's claim to it.
-    story_objects.unregister(se.id)
-    _G.xrr_shadow_dedup[host_id] = se.id
+    story_objects.unregister(id)
+    _G.xrr_shadow_dedup[host_id] = id
     log("[xrRazom][shadow] created section=" .. tostring(section)
-        .. " id=" .. tostring(se.id) .. " host_id=" .. tostring(host_id)
+        .. " id=" .. tostring(id) .. " host_id=" .. tostring(host_id)
         .. " lvid=" .. tostring(lvid) .. " gvid=" .. tostring(gvid)
         .. " pos=" .. tostring(x) .. "," .. tostring(y) .. "," .. tostring(z))
-    return se.id
+    return id
 end
 
 -- The entered level's task bulk re-seeds its shadows. alife() is nil in a menu-time dispatch.

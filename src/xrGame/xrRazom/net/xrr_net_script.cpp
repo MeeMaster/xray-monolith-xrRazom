@@ -758,19 +758,6 @@ static void lua_players_broadcast_my_disguise(XrrPlayersFacade*, pcstr community
 { xrr_send_my_disguise(M(), community ? community : ""); }
 
 // XrrMirrors
-// Avatars still answer true: the script callers were written for that.
-static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
-{
-    const u16 i = static_cast<u16>(id);
-    return id <= 0xFFFFu && (M()->mirrors().is_mirror(i) || M()->dummies().is_dummy_local(i));
-}
-
-static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
-{
-    const u16 i = static_cast<u16>(id);
-    return id <= 0xFFFFu && (M()->mirrors().is_mirror_or_corpse(i) || M()->dummies().is_dummy_local(i));
-}
-
 // CompanionCount() snapshots the roster that CompanionIdAt(0..count-1) indexes.
 static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)
 { return XrrNpcInfoSync::companion_count(); }
@@ -812,13 +799,10 @@ static bool lua_alife_is_tracked_squad(XrrAlifeFacade*, u16 squad_id)
 
 // A saved shadow resurrects outside the dedup registry. In C++ because Lua's
 // can_switch_online is missing on several server classes.
-static void lua_alife_pin_shadow(XrrAlifeFacade*, u16 se_id)
+// 65535 on failure.
+static u16 lua_alife_create_shadow(XrrAlifeFacade*, pcstr section, const Fvector& pos, u32 lvid, u16 gvid)
 {
-    if (!ai().get_alife()) return;
-    CSE_ALifeDynamicObject* se = ai().alife().objects().object(se_id, true);
-    if (!se) return;
-    se->can_switch_online(false);
-    se->m_flags.set(CSE_ALifeObject::flCanSave, FALSE);
+    return xrr_create_task_shadow(section, pos, lvid, gvid);
 }
 
 // Lua has no setter for an OFFLINE item's condition or ammo count. Condition is
@@ -1296,8 +1280,6 @@ void xrr_script_register(lua_State* L)
             .def("SendTeleportRequest",          &lua_players_send_teleport_request),
 
         class_<XrrMirrorsFacade>("XrrMirrorsType")
-            .def("IsMirror",         &lua_mirrors_is_mirror)
-            .def("IsMirrorOrCorpse", &lua_mirrors_is_mirror_or_corpse)
             .def("CompanionCount",   &lua_mirrors_companion_count)
             .def("CompanionIdAt",    &lua_mirrors_companion_id_at),
 
@@ -1309,7 +1291,7 @@ void xrr_script_register(lua_State* L)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
             .def("SquadOfMember",         &lua_alife_squad_of_member)
             .def("IsTrackedSquad",        &lua_alife_is_tracked_squad)
-            .def("PinShadow",             &lua_alife_pin_shadow)
+            .def("CreateShadow",          &lua_alife_create_shadow)
             .def("SetItemCondition",      &lua_alife_set_item_condition)
             .def("SetAmmoCount",          &lua_alife_set_ammo_count)
             .def("SendGetTask",              &lua_alife_send_get_task)

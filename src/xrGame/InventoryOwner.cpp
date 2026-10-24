@@ -384,10 +384,8 @@ void CInventoryOwner::spawn_supplies()
 	VERIFY(game_object);
 	if (smart_cast<CBaseMonster*>(this)) return;
 
-	// xrRazom: on a peer, every stalker (live mirror or corpse-channel clone) is
-	// a local copy of an NPC the host owns; its bolt arrives via inventory sync,
-	// so minting one here would double it. xrr_is_mirror_npc() alone misses
-	// corpse-channel clones, hence the broader session-wide guard.
+	// xrRazom: on a peer every stalker is the host's, and its bolt arrives with its
+	// inventory; minting one here would double it.
 	if (use_bolts() && !xrr_is_peer_session())
 		Level().spawn_item("bolt", game_object->Position(), game_object->ai_location().level_vertex_id(),
 		                   game_object->ID());

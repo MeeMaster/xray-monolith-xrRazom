@@ -276,7 +276,7 @@ void xrr_tag_keypress()
     if (alive && alive->g_Alive() && alive != actor && !xrr_is_player_dummy(alive->ID()))
     {
         // On a peer only a mirror is host-addressable: its id is the host's.
-        if (mgr->is_host() || mgr->mirrors().is_mirror(alive->ID()))
+        if (mgr->is_host() || xrr_is_npc_mirror(alive))
         {
             tag.host_id = alive->ID();
             tag.kind = 1;
@@ -303,7 +303,7 @@ void xrr_tag_place_from_map(const char* level_name, const Fvector& pos, u16 obje
     CObject* obj = object_id != u16(-1) ? Level().Objects.net_Find(object_id) : nullptr;
     CEntityAlive* alive = obj ? smart_cast<CEntityAlive*>(obj) : nullptr;
     if (alive && alive->g_Alive() && alive != Actor() && !xrr_is_player_dummy(object_id) &&
-        (mgr->is_host() || mgr->mirrors().is_mirror(object_id)))
+        (mgr->is_host() || xrr_is_npc_mirror(obj)))
     {
         tag.kind = 1;
         tag.host_id = object_id;

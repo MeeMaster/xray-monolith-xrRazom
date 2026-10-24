@@ -16,10 +16,16 @@ constexpr u8 XRR_PLANNER_NPC          = 255;
 void xrr_fill_creature_record(struct PendingMirrorSpawn& e, class CCustomMonster* mon,
                               bool pose_observable);
 
-// Host: a creature that comes online on peers from its rows, not a record. Avatars,
-// the actor, crows and psy-dog phantoms keep the record; a-life phantoms have none.
 class CSE_Abstract;
 class CSE_ALifeDynamicObject;
+
+// A creature the host mirrors on peers, by rows or by record: every parentless
+// creature but actors (avatars among them) and a-life phantoms. The peer's class
+// rule for objects, in xrr_is_npc_mirror, must stay equal to this.
+bool xrr_creature_is_mirrored(const CSE_Abstract* se);
+
+// Host: a mirrored creature that comes online from its rows, not a record. Crows
+// and psy-dog phantoms keep the record.
 bool xrr_creature_rides_rows(const CSE_Abstract* se);
 
 // Host: one XRR_ONLINE_ROWS entry. live: the creature's client object, for the

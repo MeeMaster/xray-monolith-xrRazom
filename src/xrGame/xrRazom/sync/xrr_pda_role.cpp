@@ -42,9 +42,9 @@ namespace
     u32 s_last_retry_tick_ms = 0;
     bool s_host_scanned = false;
 
-    bool mirror_here(const XrrNetManager* mgr, u32 srv_id)
+    bool mirror_here(u32 srv_id)
     {
-        return srv_id <= 0xFFFFu && mgr->mirrors().is_mirror(static_cast<u16>(srv_id));
+        return srv_id <= 0xFFFFu && xrr_live_host_creature_at(static_cast<u16>(srv_id));
     }
 
     bool host_remember(u16 id, pcstr spot)
@@ -78,8 +78,6 @@ namespace
     void apply_add_local(u32 srv_id, pcstr spot_type, bool from_drain = false)
     {
         if (!spot_type || !*spot_type) return;
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) return;
 
         auto tracked = s_tracked.find(srv_id);
         if (tracked != s_tracked.end() && tracked->second.count(spot_type))
@@ -87,7 +85,7 @@ namespace
 
         // srv_id is also the local id, but only a mirror counts: a spot for an NPC
         // the host hasn't put online waits rather than anchor on the dormant copy.
-        if (!mirror_here(mgr, srv_id))
+        if (!mirror_here(srv_id))
         {
             if (!from_drain)
                 s_pending.push_back({ srv_id, spot_type, Device.dwTimeGlobal + PENDING_ROLE_TTL_MS });
@@ -117,13 +115,11 @@ namespace
     void apply_remove_local(u32 srv_id, pcstr spot_type)
     {
         if (!spot_type || !*spot_type) return;
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) return;
 
         auto tracked = s_tracked.find(srv_id);
         if (tracked == s_tracked.end() || !tracked->second.count(spot_type)) return;
 
-        if (mirror_here(mgr, srv_id))
+        if (mirror_here(srv_id))
         {
             const u16        loc_id = static_cast<u16>(srv_id);
             const shared_str spot_ss(spot_type);
@@ -141,8 +137,6 @@ namespace
     void drain_pending()
     {
         if (s_pending.empty()) return;
-        XrrNetManager* mgr = XrrNetManager::get();
-        if (!mgr) return;
 
         const u32 now = Device.dwTimeGlobal;
         for (auto it = s_pending.begin(); it != s_pending.end(); )
@@ -154,7 +148,7 @@ namespace
                 continue;
             }
 
-            if (!mirror_here(mgr, it->srv_id) ||
+            if (!mirror_here(it->srv_id) ||
                 !Level().Objects.net_Find(static_cast<u16>(it->srv_id)))
             {
                 ++it;

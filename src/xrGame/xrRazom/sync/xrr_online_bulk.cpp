@@ -153,16 +153,20 @@ void xrr_fill_creature_record(PendingMirrorSpawn& e, CCustomMonster* mon, bool p
     }
 }
 
-bool xrr_creature_rides_rows(const CSE_Abstract* se)
+bool xrr_creature_is_mirrored(const CSE_Abstract* se)
 {
     const CSE_ALifeDynamicObject* dyn = smart_cast<const CSE_ALifeDynamicObject*>(se);
     if (!dyn || dyn->ID_Parent != 0xffff || !const_cast<CSE_ALifeDynamicObject*>(dyn)->cast_creature_abstract())
         return false;
-    if (smart_cast<const CSE_ALifeCreatureActor*>(dyn) || smart_cast<const CSE_ALifeCreatureCrow*>(dyn)
-        || smart_cast<const CSE_ALifeCreaturePhantom*>(dyn))
+    return !smart_cast<const CSE_ALifeCreatureActor*>(dyn) && !smart_cast<const CSE_ALifeCreaturePhantom*>(dyn);
+}
+
+bool xrr_creature_rides_rows(const CSE_Abstract* se)
+{
+    if (!xrr_creature_is_mirrored(se) || smart_cast<const CSE_ALifeCreatureCrow*>(se))
         return false;
     // A phantom's row would bind it to the dog's mirror.
-    if (const auto* mb = smart_cast<const CSE_ALifeMonsterBase*>(dyn))
+    if (const auto* mb = smart_cast<const CSE_ALifeMonsterBase*>(se))
         if (mb->m_spec_object_id != 0xffff)
             return false;
     return true;

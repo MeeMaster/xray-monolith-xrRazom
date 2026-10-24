@@ -444,8 +444,8 @@ void xrr_inject_peer_gear()
 
 void XrrNetManager::reset_level_state()
 {
-    // The mirror/dummy id maps stay until on_level_objects_removed(): emptied
-    // early, xrr_is_mirror_npc() ungates a live, undriven AI and it crashes.
+    // The peer-world flag holds until on_level_objects_removed(): cleared early, it
+    // would un-gate live mirrors that nothing drives.
     m_mirrors.begin_level_teardown();
     m_dummies.drop_deferred_equipped();
     clear_level_sync_state();
@@ -461,10 +461,10 @@ void XrrNetManager::reset_level_state()
 // QuickLoad (which never reaches net_Stop); idempotent across both.
 void XrrNetManager::on_level_objects_removed()
 {
-    const size_t mirrors = m_mirrors.client_ids().size();
     const size_t dummies = m_dummies.client_ids().size();
     m_mirrors.clear();
     m_dummies.clear();
+    xrr_peer_world_end();
     // Forced: a save load's proxies re-register at the old count, so update()'s
     // compare would leave the rebuilt VM on xrr_core's seed.
     sync_lua_session_flags(true);
@@ -473,9 +473,8 @@ void XrrNetManager::on_level_objects_removed()
     xrr_possession_drop_settles();
     // Raw particle pointers into the dead world; a transition keeps the session alive.
     xrr_cleanup_monster_ability_effects();
-    if (mirrors || dummies)
-        Msg("[xrRazom] level objects removed — dropped %u mirror + %u dummy registrations",
-            (u32)mirrors, (u32)dummies);
+    if (dummies)
+        Msg("[xrRazom] level objects removed — dropped %u dummy registrations", (u32)dummies);
 }
 
 // Runs before the engine unloads the current level.

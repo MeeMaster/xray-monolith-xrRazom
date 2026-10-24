@@ -19,7 +19,7 @@ Seven global accessor functions return seven singleton objects:
 | `XrrNet()` | `XrrNetType` | session, connection, config, global toggles |
 | `XrrMcm()` | `XrrMcmType` | host-authored MCM settings, the peer's overlay reads |
 | `XrrPlayers()` | `XrrPlayersType` | peer avatars, party list, peer→peer actions |
-| `XrrMirrors()` | `XrrMirrorsType` | mirror-NPC membership tests |
+| `XrrMirrors()` | `XrrMirrorsType` | the companion roster |
 | `XrrAlife()` | `XrrAlifeType` | entity lifecycle, tasks, quests |
 | `XrrPda()` | `XrrPdaType` | the actor's own knowledge and record: knowledge grants, stats, ranking |
 | `XrrWorld()` | `XrrWorldType` | world-state sync RPCs |
@@ -532,12 +532,9 @@ and read the resulting meter for the vanilla bar.
 ## `XrrMirrors()` — mirror NPCs
 
 A **mirror** is a peer-side clone of an NPC that lives online on the host. It
-wears the host's id.
-
-| Method | Args | Returns | Notes |
-| --- | --- | --- | --- |
-| `IsMirror(id)` | `number` | `bool` | Is this local id one of the host's clones? Also `true` for every player avatar, on the host as well as on peers. |
-| `IsMirrorOrCorpse(id)` | `number` | `bool` | Same, but a mirror that has died still counts. |
+wears the host's id. On a peer (`XrrIsConnected()` is true) every stalker and
+monster object is a mirror, alive or dead, so there is no per-object test. A
+player avatar is identified with `XrrPlayers():IsPlayerDummy(obj:id())`.
 
 Mirrors run no AI. Do not attach scheme logic to them. Script health writes to a
 mirror or a mirror corpse are ignored — the host streams that health.
@@ -557,7 +554,7 @@ mirror or a mirror corpse are ignored — the host streams that health.
 | `HostIdIsSquad(host_id)` | `number` | `bool` | Host-side: is this srv id a tracked squad (or its commander)? Gates the task-drift re-broadcast. |
 | `SquadOfMember(member_id)` | `number(u16)` | `number` (u16) | Peer-side: the host squad a member srv id belongs to, `65535` when the squad isn't tracked. Stands in for `se.group_id`, which mirrors don't carry. |
 | `IsTrackedSquad(squad_id)` | `number(u16)` | `bool` | Peer-side: true while the squad registry holds this squad srv id. |
-| `PinShadow(se_id)` | `number` (u16) | — | Marks a peer-local shadow anchor (map-spot-only entity) as never-online and never-saved. Done in C++ because the Lua `can_switch_online` binding is missing on several server-class hierarchies — calling it directly throws and aborts the whole task handler. |
+| `CreateShadow(section, pos, lvid, gvid)` | `string`, `vector`, `number`, `number` | `number` (u16; 65535 = failed) | Creates a peer-local task shadow (a map-spot-only record of the target's section, any class): never online, never saved, and never read as the host's, from before its registration callbacks run. |
 | `SetItemCondition(item_id, condition)` | `number(u16), float` | `bool` | Host: write a world item's condition onto its server entity (and the live object, when there is one). The engine gives Lua no setter for an *offline* item, which is why `game_setup` parks its roll until pickup. Peers that already have the item receive the change; one still queued for them carries it in its spawn. Clamped to 0–1. `false` on a peer, or when the id is not an alife item. The entity is not the whole truth for condition — the vanilla binder tables (`bind_item.item_condition`, `item_device.dev_condition`) restore over it on the binder's first update, so write those too (see `bake` in `xrr_patch_game_setup.script`). |
 | `SetAmmoCount(item_id, count)` | `number(u16), number(u16)` | `bool` | Same, for an ammo box's round count. No binder table shadows this one. |
 

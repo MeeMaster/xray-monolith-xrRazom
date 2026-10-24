@@ -523,7 +523,8 @@ bool xrr_corpse_drag_capture(CPhysicsShellHolder* obj, u16 element)
     if (!obj) return false;
 
     const u16 cid = static_cast<u16>(obj->ID());
-    if (!xrr_is_mirror_corpse(cid)) return false;      // not a corpse mirror → native capture
+    // Not a mirror corpse: native capture.
+    if (!xrr_is_npc_mirror(obj) || xrr_peer_world_live(obj->cast_entity())) return false;
 
     mgr->corpse_broadcast().set_peer_drag(cid);
 

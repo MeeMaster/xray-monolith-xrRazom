@@ -1,6 +1,6 @@
 #pragma once
 
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_is_mirror_npc
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_peer_world_live
 
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {
@@ -98,20 +98,9 @@ IC void CCustomMonster::critical_wounded_state_stop()
 
 IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
-	// xrRazom: the invulnerability flag on NPC mirrors is HOST-AUTHORITATIVE —
-	// only the network apply path (set_invulnerable_direct) may change it. Block
-	// ALL local writes (both directions). The peer's local
-	// stalker_generic.update_invulnerability re-evaluates the [logic] condlist
-	// (`invulnerable = {!actor_true_enemy} true, false`) against the PEER's db.actor
-	// every tick; that relation diverges from the host's, so an unguarded write would
-	// ratchet the mirror back to invulnerable (the earlier guard blocked only
-	// false-writes, which still let true-writes through and latched the flag — the
-	// order-dependent "peer can't damage" bug).
-	// No xrr_is_player_dummy exclusion needed: this method lives on CCustomMonster,
-	// a hierarchy the CActorMP-derived avatar never touches — player dummies are
-	// immune to local damage a different way (their health is peer-authoritative
-	// via PLAYER_STATE, and PvP flows through CXrrPeerAvatar::Hit's relay+swallow).
-	if (xrr_is_mirror_npc(ID()))
+	// xrRazom: a mirror's flag is the host's; only set_invulnerable_direct writes it.
+	// The peer's own [logic] condlist would evaluate against the peer's actor.
+	if (xrr_peer_world_live(this))
 		return;
 	m_invulnerable = invulnerable;
 }

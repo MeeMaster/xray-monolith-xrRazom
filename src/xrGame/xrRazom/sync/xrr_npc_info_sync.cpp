@@ -32,7 +32,7 @@ namespace
     // An avatar's infos are its owner's, like a mirror's.
     bool remote_owned(XrrNetManager* mgr, u16 id)
     {
-        return mgr->mirrors().is_mirror(id) || mgr->dummies().is_dummy_local(id);
+        return xrr_live_host_creature_at(id) || mgr->dummies().is_dummy_local(id);
     }
 
     CInventoryOwner* online_mirror(u16 id)

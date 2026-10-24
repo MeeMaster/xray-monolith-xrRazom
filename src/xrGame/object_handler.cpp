@@ -171,7 +171,7 @@ void CObjectHandler::weapon_bones(int& b0, int& b1, int& b2) const
 	// Peer mirrors: the planner never runs, so eWorldPropertyStrapped stays at
 	// default (false) and would unconditionally clobber weapon->strapped_mode().
 	// Trust the RPC-set value (see xrr_net_rpc.cpp ALIFE_NPC_STATE_BULK handler).
-	const bool is_mirror = xrr_is_mirror_npc(planner().m_object->ID());
+	const bool is_mirror = xrr_peer_world_live(planner().m_object);
 	const bool is_strapped = is_mirror
 		? (weapon && weapon->strapped_mode())
 		: (weapon && planner().m_storage.property(ObjectHandlerSpace::eWorldPropertyStrapped));

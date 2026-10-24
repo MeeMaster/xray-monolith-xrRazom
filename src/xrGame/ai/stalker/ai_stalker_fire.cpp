@@ -266,15 +266,9 @@ void CAI_Stalker::g_WeaponBones(int& L, int& R1, int& R2)
 
 void CAI_Stalker::Hit(SHit* pHDS)
 {
-	// xrRazom: mirror NPC — relay the peer's hit to the host BEFORE any local
-	// processing and before the inherited CCustomMonster::Hit invulnerability gate,
-	// then bail. The host owns authoritative damage (incl. bone-armor scaling) and
-	// the faction cascade, and a mirror's own invulnerable() flag can be stale (its
-	// AI_INVULN edge may never have arrived), so it must not swallow the relay.
-	// Mirror corpses relay too — the peer shot a dead body, so the host shoves its
-	// authoritative ragdoll and CORPSE_POSE streams the reaction back;
-	// xrr_is_mirror_npc is false for a corpse, hence the extra test.
-	if (xrr_is_mirror_npc(ID()) || xrr_is_mirror_corpse(ID()))
+	// xrRazom: a mirror relays the hit to the host ahead of the invulnerability gate,
+	// whose flag can be stale. A corpse relays too: the host shoves the ragdoll.
+	if (xrr_peer_world())
 	{
 		xrr_on_mirror_hit(this, *pHDS);
 		return;
@@ -467,9 +461,7 @@ void CAI_Stalker::HitSignal(float amount, Fvector& vLocalDir, CObject* who, s16 
 
 void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 {
-	// NPC mirror only — player-dummy avatars are CActor-derived and never
-	// reach this method at all (different class hierarchy).
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world_live(this))
 	{
 		CInventoryOwner::OnItemTake(inventory_item);
 		return;
@@ -495,9 +487,7 @@ void CAI_Stalker::OnItemDrop(CInventoryItem* inventory_item, bool just_before_de
 	if (m_best_found_ammo == inventory_item)         m_best_found_ammo = nullptr;
 	m_item_actuality = false;
 
-	// NPC mirror only — player-dummy avatars are CActor-derived and never
-	// reach this method at all (different class hierarchy).
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world_live(this))
 	{
 		CInventoryOwner::OnItemDrop(inventory_item, just_before_destroy);
 		return;

@@ -214,7 +214,7 @@ BOOL CPsyDogPhantom::net_Spawn(CSE_Abstract* dc)
 	m_parent_id = se_monster->m_spec_object_id;
 	m_parent = 0;
 
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world())
 	{
 		// Mirror phantoms: m_spec_object_id is unset (0xffff) because
 		// only the host's CPsyDog::spawn_phantom writes it.  Keep
@@ -319,7 +319,7 @@ void CPsyDogPhantom::Hit(SHit* pHDS)
 {
 	if (is_wait_to_destroy_object()) return;
 
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world())
 	{
 		// Relay to host for authoritative destruction
 		inherited::Hit(pHDS);

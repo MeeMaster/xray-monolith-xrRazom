@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 xrRazom is a peer-to-peer co-op networking layer bolted onto STALKER Anomaly (xray-monolith engine). Its own code lives in `src/xrGame/xrRazom/` (C++) and `xrRazom/gamedata/scripts/` (Lua), but it **does** modify engine files directly where needed — added methods (e.g. `CWeaponMagazined::RefillMagazineForMirror`), gated branches (e.g. the mirror path in `CAI_Stalker::OnItemDrop`), and small defensive fixes.
 
-The constraint is **behavioural, not territorial**: never change vanilla / single-player behaviour unless that *is* the task. Every engine-side edit must be guarded by the `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_is_mirror_npc(id)`, `xrr_is_player_dummy(id)`, session-active checks) so the baseline code path is byte-for-byte unchanged when xrRazom is inactive. Prefer `xrr_engine_bridge.h` free-function injection for non-trivial logic (keeps engine files clean); keep inline engine edits minimal, guarded, and commented as xrRazom.
+The constraint is **behavioural, not territorial**: never change vanilla / single-player behaviour unless that *is* the task. Every engine-side edit must be guarded by the `xrr_engine_bridge.h` predicates (`xrr_is_host()`, `xrr_peer_world()`, `xrr_is_npc_mirror(obj)`, `xrr_is_remote_authored(obj)`, `xrr_is_player_dummy(id)`, session-active checks) so the baseline code path is byte-for-byte unchanged when xrRazom is inactive. Prefer `xrr_engine_bridge.h` free-function injection for non-trivial logic (keeps engine files clean); keep inline engine edits minimal, guarded, and commented as xrRazom.
 
 ---
 
@@ -120,7 +120,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 - **core/** — engine bridge, serialisation, Lua glue. Anchors: `xrr_engine_bridge.h` (the *only* header engine files include), `xrr_buf.h` (`XrrWriter`/`XrrReader`), `xrr_lua_call.h` (u64-safe Lua helpers).
 - **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_net_manager_send.cpp` (generic outbound RPCs), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
 - **player/** — the peer avatar. Anchors: `xrr_peer_avatar.*` (`CXrrPeerAvatar`, the `CActorMP`-derived entity), `xrr_peer_proxy.cpp` (spawn), `xrr_player_manager.*` (netid↔proxy registry), `xrr_peer_db.*` (persistent peer data + save sidecar).
-- **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (the mirror set), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
+- **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (per-mirror state, the spawn/setup queues, the peer-world flag and task shadows), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
 - **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` is host-ID adoption + id diagnostics (ids are shared host ids — the translation map it's named for is gone); `xrr_pstor_*` is the pstor (persistent-storage) serializer.
 - **ai/** — `xrr_ai_broadcast.*`: the per-tick `ALIFE_NPC_STATE_BULK` delta encoder.
 
@@ -132,7 +132,11 @@ Engine files `#include "xrRazom/core/xrr_engine_bridge.h"` — that is the **onl
 
 ```cpp
 bool xrr_is_host();
-bool xrr_is_mirror_npc(u16 id);
+bool xrr_peer_world();                           // a peer's world, until its objects are removed
+bool xrr_peer_world_live(const CEntity*);        // ...and alive outside a host-driven Die()
+bool xrr_is_npc_mirror(const CObject*);          // CCustomMonster or CAI_Crow in a peer world
+bool xrr_is_host_creature_se(const CSE_Abstract*);
+bool xrr_is_remote_authored(const CObject*);     // live npc mirror or avatar (class)
 bool xrr_is_player_dummy(u16 id);
 void xrr_on_object_net_spawn(CGameObject*);
 void xrr_on_entity_die(CGameObject*);
@@ -141,7 +145,7 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 // ... (see xrr_engine_bridge.h for full list)
 ```
 
-**Never use `Local()` / `Remote()` flags to detect xrRazom mirrors** — those gate dormant vanilla MP paths. Use `xrr_is_mirror_npc(id)` / `xrr_is_player_dummy(id)` instead.
+**Never use `Local()` / `Remote()` flags to detect xrRazom mirrors** — those gate dormant vanilla MP paths. Inside a creature-class method use `xrr_peer_world()` (the class already says "the host's"); in generic code use `xrr_is_npc_mirror(obj)` / `xrr_is_remote_authored(obj)`; avatars by class or `xrr_is_player_dummy(id)`. There is no mirror set: on a peer every `CCustomMonster` and `CAI_Crow` is the host's.
 
 Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
 
@@ -200,7 +204,7 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 | --- | --- | --- | --- |
 | `XrrNet()` | `XrrNetType` | `XrrNetManager` | Session / connection / config |
 | `XrrPlayers()` | `XrrPlayersType` | facade → `XrrNetManager` | Peer proxy, animation, save/load |
-| `XrrMirrors()` | `XrrMirrorsType` | facade → `MirrorRegistry` | Mirror NPC ID lookup |
+| `XrrMirrors()` | `XrrMirrorsType` | facade → `XrrNpcInfoSync` | The companion roster |
 | `XrrAlife()` | `XrrAlifeType` | facade → `XrrNetManager` | Entity lifecycle, ID mapping, tasks |
 | `XrrWorld()` | `XrrWorldType` | facade → sync modules | Weather, anomalies, interactables, containers |
 | `XrrMcm()` | `XrrMcmType` | facade → `XrrMcmSync` | Host-authored MCM settings + the peer's overlay reads |
@@ -221,7 +225,7 @@ There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other a
 - `pull_inbound_messages()` reads the GNS sockets and calls `enqueue()` on the inbound queue from the main thread (`XrrNetManager::update` / `pump_join_flow`); `dispatch_pending()` drains it on the same tick. The GNS poll thread only runs callbacks; it never enqueues.
 - Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
 - Peer avatars: host spawns a `CXrrPeerAvatar` per peer — `CActorMP` → `CActor`, section `[xrr_avatar]`, clsid `XRRAVATR`. Actor-derived, **not** a stalker: it rides the engine's own remote-player machinery, and the spawn force-strips `M_SPAWN_OBJECT_ASPLAYER` so it is an actor-shaped entity that is never THE player. Its script clsid is distinct from `clsid.actor`, so vanilla `IsStalker` / `character_community` don't recognise it — `xrr_patch_common` handles that per site. Peer sees a local copy. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
-- Mirror NPCs: peer spawns local `CAI_Stalker` clones of host's online entities. `MirrorRegistry` tracks them. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
+- Mirror NPCs: peer spawns local clones of host's online creatures. `MirrorRegistry` holds their per-id state; no list of them exists. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
 
 ---
 

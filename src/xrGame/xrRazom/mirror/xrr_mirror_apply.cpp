@@ -635,7 +635,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
 
         // An id this peer does not mirror must never reach a local object that wears it.
         const u16 client_id = npc_id;
-        if (!mgr->mirrors().is_mirror_or_corpse(client_id)) continue;
+        if (!xrr_host_creature_at(client_id)) continue;
 
         CObject* obj = Level().Objects.net_Find(client_id);
         if (!obj)
