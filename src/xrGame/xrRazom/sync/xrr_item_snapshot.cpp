@@ -266,6 +266,7 @@ void XrrItemSnapshot::apply_to(CInventoryItem* itm) const
             if (index_changed)
                 if (CWeaponMagazined* mag = smart_cast<CWeaponMagazined*>(wpn))
                     mag->LoadScopeKoeffs();
+            wpn->UpdateAddonsVisibility();
             wpn->InitAddons();
         }
     }
