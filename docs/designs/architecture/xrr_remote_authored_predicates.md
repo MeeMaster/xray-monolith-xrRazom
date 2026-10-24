@@ -368,7 +368,7 @@ throw and fire for real.
 | `Missile.cpp:206` | `spawn_fake_missile` | RA **Δ** | today a mirror killed mid-windup can spawn a fake missile on the peer |
 | `Missile.cpp:610` | `CMissile::Throw` launch + `xrr_send_grenade_throw` | RA **Δ** | today a corpse reaching `eThrow` launches a real local grenade (inferred reachability) |
 | `ShootingObject.cpp:458` | `SendHitAllowed`: replay bullets deal no damage | RA **Δ** | the only damage gate for host-side avatar replay bullets; today a residual burst on a fresh corpse deals damage |
-| `Explosive.cpp:419` | frag `SendHits = false` for a puppet initiator | RA **Δ** | `Initiator()` is an id read at detonation; resolve the object, else the server entity. Today a thrower killed during the fuse reads "not a mirror", so the peer copy deals frag damage. See §7 for a released thrower |
+| `Explosive.cpp:419` | frag `SendHits = false` for a puppet initiator | RA **Δ** | `Initiator()` is an id read at detonation; resolve the object, else the server entity. Today a thrower killed during the fuse reads "not a mirror", so the peer copy deals frag damage. The server-entity fallback only helps a thrower that was never an object here: when the thrower's object is destroyed, `CExplosive::net_Relcase` resets the initiator to the grenade itself. See §7 |
 | `Explosive.cpp:780` | no blast to players for a puppet initiator | RA **Δ** | same window; the dummy term at :783 is redundant (avatars are `CActor`) |
 | `Weapon.cpp:1878` | no misfire roll for a replayed weapon | RA = | drop the redundant dummy-or-mirror |
 | `WeaponRG6.cpp:71` | re-chambers the next fake rocket | RA = | load-bearing for host avatars |
@@ -456,7 +456,8 @@ The four callers take the replacements in §3 Lua: `xrr_patch_client.script:48, 
 None of these is part of the change. Each is its own commit.
 
 - **Grenade provenance.** `Explosive.cpp:419/780` gate on the thrower's identity at detonation. A
-  thrower *released* during the fuse is unresolvable, so the peer copy still deals damage. The
+  thrower whose object is destroyed during the fuse (offline or released) is unresolvable:
+  `CExplosive::net_Relcase` resets the initiator to the grenade. So the peer copy still deals damage. The
   robust gate is "this missile is a peer copy of a host throw".
 - **`xrr_grenade_send.cpp:46`** should return on `!is_host()`.
 - **`CAI_Stalker::Die` sends `GE_DESTROY` for ammo** with no mirror gate (`ai/stalker/ai_stalker.cpp:648-657`).
