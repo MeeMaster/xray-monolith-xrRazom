@@ -604,14 +604,11 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     se->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
     xrr_world_rows_drop_kept_data(local_id);
 
-    const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
-
-    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s%s",
+    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
         to_world ? " (world)" : "",
         to_self  ? " (self)"  : "",
-        copy_online ? "" : " [from CSE]",
-        forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
+        copy_online ? "" : " [from CSE]");
     return XrrMoveResult::Applied;
 }
 

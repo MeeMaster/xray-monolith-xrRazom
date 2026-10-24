@@ -271,8 +271,6 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   a fresh squad member in the same call is missed until the next online.
 - **A root whose claim must wait is treated as final** and falls back to the hand-built record, with no
   inventory until its next online.
-- **`refresh_from_rows` releases a child that is the mirror's bound weapon** without
-  `forget_weapon_item`. The mirror's teardown can later destroy an unrelated object that reuses the id.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
 - **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind

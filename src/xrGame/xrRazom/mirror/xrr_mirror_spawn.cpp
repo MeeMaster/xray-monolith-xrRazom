@@ -829,11 +829,6 @@ void MirrorRegistry::drain_pending_mirror_setups()
                 return true;
             }
 
-            // Dummies only: drop a weapon from an early PLAYER_EQUIPPED so the equip
-            // below re-applies. An NPC mirror's weapon is the host's item.
-            if (entry.planner_state == 254)
-                release_weapon(entry.client_id);
-
             // Fresher than the spawn entry: when present it supplies the equip.
             const DeferredPlayerEquipped* deferred =
                 (entry.planner_state == 254 && entry.netid != 0)
@@ -861,18 +856,13 @@ void MirrorRegistry::drain_pending_mirror_setups()
                     && mental != eMentalStatePanic)
                     mental = eMentalStateFree;
 
-                // Seed the dedup caches so AI_FLAGS doesn't re-issue these. From the
-                // next frame UpdateCL derives movement_type from velocity.
+                // From the next frame UpdateCL derives movement_type from velocity.
                 st->movement().set_body_state(body);
-                m_last_body_state[entry.client_id] = static_cast<u8>(body);
                 st->movement().set_movement_type(mtype);
 
                 // Free+Crouch is an invalid combination.
                 if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
-                {
                     st->movement().set_mental_state(mental);
-                    m_last_mental_state[entry.client_id] = static_cast<u8>(mental);
-                }
 
                 if (entry.planner_state != u8(-1) && entry.planner_state != 254)
                     st->animation().set_mirror_planner_state(static_cast<u32>(entry.planner_state));

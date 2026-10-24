@@ -482,7 +482,7 @@ void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 void CAI_Stalker::OnItemDrop(CInventoryItem* inventory_item, bool just_before_destroy)
 {
 	// xrRazom CTD fix: when an inventory item a stalker references via its best-item
-	// cache is GE_DESTROYed under it (mirror teardown via release_weapon, or a
+	// cache is GE_DESTROYed under it (a mirror teardown, or a
 	// container/world-item release), the engine removes it from inventory().m_all but
 	// leaves the cache pointing at the freed CInventoryItem; the next best_weapon() →
 	// update_best_item_info_impl smart_casts a dangling pointer and CTDs (see :478).

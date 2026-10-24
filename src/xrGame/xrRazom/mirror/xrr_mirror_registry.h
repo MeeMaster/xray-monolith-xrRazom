@@ -209,10 +209,6 @@ public:
     // weapon. slot 0 = holster; item_id 0xFFFF/0 = unknown, bind by section.
     void ensure_weapon(u16 client_id, u8 slot, pcstr section,
                        u8 addon_state = XRR_ADDONS_UNSTATED, u16 item_id = u16(-1));
-    void release_weapon(u16 client_id);
-
-    // Drops tracking, destroys nothing; 0xFFFF when no bound entry matched.
-    u16 forget_weapon_item(u16 item_id);
 
     // A-life OFFLINE edge: drops tracking, destroys nothing.
     void forget_attachments(u16 client_id);
@@ -220,12 +216,12 @@ public:
     // Walks every registered mirror — call only on a tick that will log.
     void sample_stats() const;
 
-    // No-op if no weapon is desired yet for this client.
+    // No-op unless a weapon is still pending for this client.
     void rearm(u16 client_id);
 
-    // Never queues: AI_FLAGS arrives up to ~60 Hz, so queueing here would re-run
-    // the avatar bolt mint every arm timeout for the mirror's whole life.
-    void reconcile_drawn_weapon(u16 client_id) { reconcile_active_weapon(client_id); }
+    // AI_FLAGS slot convergence. Never queues: AI_FLAGS arrives up to ~60 Hz, so
+    // queueing here would re-run the avatar bolt mint every arm timeout.
+    void reconcile_drawn_weapon(u16 client_id, u8 slot);
 
     // GE_DESTROY is async: a queued arm would read the emptied inventory as
     // "weapon missing" and mint a bolt into a dying avatar. m_weapons stays.
@@ -260,8 +256,6 @@ public:
 
     // Edge-detection caches
     std::unordered_map<u16, u8>& last_flags()        { return m_last_flags; }
-    std::unordered_map<u16, u8>& last_body_state()   { return m_last_body_state; }
-    std::unordered_map<u16, u8>& last_mental_state() { return m_last_mental_state; }
 
     // Holds the join/transition load screen until queued mirrors are live.
     bool has_pending_spawns() const { return !m_pending_spawns.empty() || !m_pending_setups.empty(); }
@@ -332,8 +326,8 @@ private:
 
     void defer_weapon_change(u16 id, u8 slot, pcstr section);
 
-    // False while the desired weapon isn't in the inventory yet. Never spawns
-    // or destroys.
+    // False while the desired weapon isn't in the inventory yet; true drops the
+    // entry. Never spawns or destroys.
     bool reconcile_active_weapon(u16 client_id);
     void spawn_weapon_entity(u16 client_id);
     // Held but not yet active: a mint now would be a literal duplicate.
@@ -345,9 +339,8 @@ private:
     std::unordered_set<u16>              m_never_onlined;   // registered, not yet onlined
 
     std::unordered_map<u16, u8>          m_last_flags;
-    std::unordered_map<u16, u8>          m_last_body_state;
-    std::unordered_map<u16, u8>          m_last_mental_state;
 
+    // The wanted weapon until it is drawn; the inventory is the record after that.
     std::unordered_map<u16, MirrorWeapon> m_weapons;
     std::unordered_map<u16, xr_string>    m_detector_sections;
     std::unordered_map<u16, NpcTorchState> m_npc_torches;

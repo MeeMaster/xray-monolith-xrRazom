@@ -750,13 +750,9 @@ void xrr_handle_item_remove(XrrReader& rd)
     }
 
     CObject* me = Level().CurrentEntity();
-    // Before the release: the binding is id-keyed, so a recycled id would bind
-    // whatever the mirror's teardown then releases.
-    const u16 forgot = mgr->mirrors().forget_weapon_item(item_id);
     Msg("[xrRazom] ItemRemove: id=%u sec=%s destroyed inside %u reason=%u%s — releasing "
-        "the local copy%s", item_id, se->s_name.c_str(), holder, reason,
-        (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "",
-        forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
+        "the local copy", item_id, se->s_name.c_str(), holder, reason,
+        (me && holder == me->ID()) ? " (OUR OWN inventory — host-stated)" : "");
     mgr->phys_broadcast().on_object_destroyed(item_id);
     xrr_release_entity(item_id);
     refresh_if_container(holder);

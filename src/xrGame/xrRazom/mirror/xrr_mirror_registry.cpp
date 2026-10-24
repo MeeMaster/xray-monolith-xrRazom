@@ -138,12 +138,6 @@ CObject* MirrorRegistry::resolve_obj(u16 id) const
 
 void MirrorRegistry::remove_client(u16 client_id)
 {
-    // GE_DESTROY is async, so se->children still lists the weapon after its
-    // release; a second GE_DESTROY would free the id twice under a live CObject.
-    const auto wit = m_weapons.find(client_id);
-    const u16  weapon_item = (wit != m_weapons.end()) ? wit->second.item_id : u16(-1);
-
-    release_weapon(client_id);
     release_prop(client_id);
 
     const CALifeSimulator* ca = ai().get_alife();
@@ -155,17 +149,14 @@ void MirrorRegistry::remove_client(u16 client_id)
             // Copy: the release path mutates se->children in place.
             const xr_vector<u16> children_copy = se->children;
             for (u16 child_id : children_copy)
-            {
-                if (child_id == weapon_item)
-                    continue;
                 xrr_release_entity(child_id);
-            }
         }
     }
 
     xrr_invalidate_mirror_lean(client_id);
     cancel_pending_arm(client_id);
 
+    m_weapons.erase(client_id);
     m_client_ids.erase(client_id);
     m_corpse_ids.erase(client_id);
     m_never_onlined.erase(client_id);
@@ -173,8 +164,6 @@ void MirrorRegistry::remove_client(u16 client_id)
     m_script_anims.erase(client_id);
     m_npc_torches.erase(client_id);
     m_last_flags.erase(client_id);
-    m_last_body_state.erase(client_id);
-    m_last_mental_state.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
 }
 
@@ -246,8 +235,6 @@ void MirrorRegistry::move_to_dead(u16 client_id)
     m_never_onlined.erase(client_id);
     m_script_anims.erase(client_id);
     m_last_flags.erase(client_id);
-    m_last_body_state.erase(client_id);
-    m_last_mental_state.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
 
     m_corpse_ids.insert(client_id);
@@ -289,8 +276,6 @@ void MirrorRegistry::clear()
     m_corpse_ids.clear();
     m_never_onlined.clear();
     m_last_flags.clear();
-    m_last_body_state.clear();
-    m_last_mental_state.clear();
     xrr_clear_monster_ability_state();
     m_weapons.clear();
     m_detector_sections.clear();

@@ -312,24 +312,10 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
         st->movement().set_movement_type(mt);
     }
 
-    auto& last_body   = mgr->mirrors().last_body_state();
-    auto& last_mental = mgr->mirrors().last_mental_state();
-
-    auto body_it = last_body.find(client_id);
-    if (body_it == last_body.end() || body_it->second != static_cast<u8>(body))
-    {
-        st->movement().set_body_state(body);
-        last_body[client_id] = static_cast<u8>(body);
-    }
-
-    const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
-    auto ms_it = last_mental.find(client_id);
-    if (ms_valid && (ms_it == last_mental.end()
-                     || ms_it->second != static_cast<u8>(mental)))
-    {
+    st->movement().set_body_state(body);
+    // Free+Crouch is an invalid combination.
+    if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
         st->movement().set_mental_state(mental);
-        last_mental[client_id] = static_cast<u8>(mental);
-    }
 
     apply_strapped_mode(st, flags);
 
@@ -337,7 +323,7 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 
     // GetActiveSlot lags Activate by the hide/draw animation, hence the next-slot check.
     if (slot != st->inventory().GetActiveSlot() && slot != st->inventory().GetNextActiveSlot())
-        mgr->mirrors().reconcile_drawn_weapon(client_id);
+        mgr->mirrors().reconcile_drawn_weapon(client_id, slot);
 }
 
 static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
