@@ -453,9 +453,8 @@ void CShootingObject::RenderLight()
 
 bool CShootingObject::SendHitAllowed(CObject* pUser)
 {
-	// xrRazom: mirror NPC bullets must not deal damage — only visual effects.
-	// This prevents double-damage when host NPC fires at an enemy.
-	if (pUser && xrr_is_mirror_npc(pUser->ID()))
+	// xrRazom: a replayed shot is visual only; its damage is dealt where it was fired.
+	if (xrr_is_remote_authored(pUser))
 		return false;
 
 	if (Game().IsServerControlHits())

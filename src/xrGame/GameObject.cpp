@@ -1109,8 +1109,7 @@ void CGameObject::shedule_Update(u32 dt)
 	// xrRazom: mirrors and avatars are host-driven, so their scheme must not tick
 	// (CAI_Stalker reaches here past the mirror cut in CCustomMonster). A destroyed
 	// object's binder would index its released id's mdata as nil.
-	if (!g_dedicated_server && !xrr_is_mirror_npc(ID()) && !xrr_is_player_dummy(ID())
-	    && !xrr_server_entity_lost(this))
+	if (!g_dedicated_server && !xrr_is_remote_authored(this) && !xrr_server_entity_lost(this))
 		CScriptBinder::shedule_Update(dt);
 }
 

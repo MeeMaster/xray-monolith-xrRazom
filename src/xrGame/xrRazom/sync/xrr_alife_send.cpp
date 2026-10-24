@@ -174,7 +174,7 @@ void xrr_send_npc_script_anim(u16 npc_id, pcstr anim, u8 flags)
 {
     XrrNetManager* nm = XrrNetManager::get();
     if (!nm || !nm->is_host() || !nm->is_session_active()) return;
-    if (xrr_is_mirror_npc(npc_id)) return;   // covers player dummies (subset)
+    if (xrr_is_mirror_npc(npc_id)) return;
     if (!anim || !anim[0]) return;
 
     if ((flags & 0x01u) && g_pGameLevel)

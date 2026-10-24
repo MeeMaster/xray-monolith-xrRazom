@@ -189,22 +189,26 @@ default): the item keeps the scope, silencer and launcher flags it came with.
 
 ## MirrorRegistry
 
-`MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the membership sets (mirrors and avatars,
-corpses, never-onlined), the spawn and setup queues, and the per-mirror live state.
+`MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the membership sets (mirrors, corpses,
+never-onlined), the spawn and setup queues, and the per-mirror live state.
+
+**Avatars are not members.** The engine sites an avatar reaches (`Bolt.cpp`, `Missile.cpp`,
+`ShootingObject.cpp`, `Explosive.cpp`, `entity_alive.cpp`, `GameObject.cpp`, `InventoryOwner.cpp`) ask
+`xrr_is_remote_authored(obj)`: a live mirror or the avatar class `CLSID_XRR_PEER_AVATAR`, so that an
+avatar's throw, shot or condition loss never acts a second time on either machine. The class, not
+`PlayerDummyRegistry`, because `end_session` clears the registry while avatar objects live on until the
+level's objects are removed.
+
 **Membership cannot be derived from the a-life registry** ("a creature CSE on a peer, not the actor"),
-for five reasons:
-1. **Avatars are members on both machines.** The host registers each peer's avatar, and engine code
-   (`Bolt.cpp`, `Missile.cpp`, `ShootingObject.cpp`, `Explosive.cpp`, `entity_alive.cpp`) relies on
-   `xrr_is_mirror_npc(avatar)` being true on the host: an avatar's throw, shot or condition loss must
-   not act on the host a second time.
-2. **Task shadows look exactly like adopted rows.** They carry the same pins. A derived rule would count
+for four reasons:
+1. **Task shadows look exactly like adopted rows.** They carry the same pins. A derived rule would count
    them as host-owned, refuse their release and leak them.
-3. **The corpse edge is an event.** `move_to_dead` runs before `Die()`, and `xrr_on_entity_die` relies
+2. **The corpse edge is an event.** `move_to_dead` runs before `Die()`, and `xrr_on_entity_die` relies
    on that so that a host kill is not echoed back. A rule that reads "dead" off the CSE turns true only
    after `Die()`.
-4. **Teardown.** The peer session ends before the level's objects are destroyed. The sets are cleared
+3. **Teardown.** The peer session ends before the level's objects are destroyed. The sets are cleared
    only after that, so the AI planner and the monster controls never run on mirrors that nothing drives.
-5. **Cost.** The mirror test runs on every scheduled update of every object, and a mirror asks it 10–15
+4. **Cost.** The mirror test runs on every scheduled update of every object, and a mirror asks it 10–15
    times a frame. A hash probe is far cheaper than an a-life map lookup.
 
 What *is* duplicated is "is this id host-owned?". `host_owns` asks three sources: the seed fixtures,

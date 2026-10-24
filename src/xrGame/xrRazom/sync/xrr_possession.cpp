@@ -700,18 +700,22 @@ void xrr_spike_move(const char* args)
     u16   best_mirror = u16(-1);
     u16   best_item   = u16(-1);
     float best_d2     = SPIKE_RADIUS * SPIKE_RADIUS;
-    for (u16 cid : mgr->mirrors().client_ids())
+    const auto consider = [&](u16 cid)
     {
         CObject* m = Level().Objects.net_Find(cid);
-        if (!m || m->getDestroy()) continue;
+        if (!m || m->getDestroy()) return;
         const float d2 = m->Position().distance_to_sqr(actor->Position());
-        if (d2 > best_d2) continue;
+        if (d2 > best_d2) return;
         const u16 item = spike_pick_item(m);
-        if (item == u16(-1)) continue;
+        if (item == u16(-1)) return;
         best_d2     = d2;
         best_mirror = cid;
         best_item   = item;
-    }
+    };
+    for (u16 cid : mgr->mirrors().client_ids())
+        consider(cid);
+    for (u16 cid : mgr->dummies().client_ids())
+        consider(cid);
 
     if (best_item == u16(-1))
     {

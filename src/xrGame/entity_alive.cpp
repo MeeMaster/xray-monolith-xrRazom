@@ -214,13 +214,9 @@ void CEntityAlive::shedule_Update(u32 dt)
 	PROF_EVENT();
 	inherited::shedule_Update(dt);
 
-	// Mirrors (NPC mirrors + player dummies) are wire-driven. Running condition
-	// decay locally drains health independently of the authoritative source —
-	// radiation/bleeding/hunger/anomaly status push health to 0, then the
-	// KillEntity branch below fires even though the host actor is full-HP. The
-	// invulnerable() guard in CCustomMonster::Hit only blocks Hit-driven damage;
-	// it does not stop UpdateCondition.
-	if (xrr_is_mirror_npc(ID()))
+	// xrRazom: health is streamed from the owner; local decay would drain it apart
+	// and fire the KillEntity below.
+	if (xrr_is_remote_authored(this))
 		return;
 
 	//condition update with the game time pass
@@ -334,7 +330,7 @@ void CEntityAlive::Die(CObject* who)
 	// xrRazom: a mirror's death replays the host's, killer included, and the host
 	// already ran this cascade and forwards the peer's rank/rep drift. Corpse-
 	// inclusive: NPC_DIED moves the mirror to the corpse set before Die().
-	if (IsGameTypeSingle() && !xrr_is_mirror_or_corpse(ID()))
+	if (IsGameTypeSingle() && !xrr_is_remote_authored_or_corpse(this))
 		RELATION_REGISTRY().Action(smart_cast<CEntityAlive*>(who), this, RELATION_REGISTRY::KILL);
 	inherited::Die(who);
 

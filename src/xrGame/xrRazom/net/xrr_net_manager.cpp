@@ -988,8 +988,6 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 {
     m_dummies.add(peer_netid, host_id, client_id);
 
-    m_mirrors.add(client_id);
-
     // A deferred or failed spawn leaves no owner — see set_draw_player_marks.
     if (g_pGameLevel && m_show_marks)
     {

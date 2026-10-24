@@ -31,7 +31,7 @@ void CBolt::Throw()
 	// has this early-out, but CBolt's body would run first (fake-missile
 	// respawn, m_thrown → eThrowEnd's PutNextToSlot/DestroyObject) — skip it
 	// all for puppets.
-	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+	if (xrr_is_remote_authored(H_Parent()))
 		return;
 
 	CMissile* l_pBolt = smart_cast<CMissile*>(m_fake_missile);

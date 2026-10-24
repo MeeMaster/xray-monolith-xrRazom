@@ -362,9 +362,15 @@ void MirrorRegistry::drain_pending_mirror_spawns(u64 inbound_source_netid,
     m_pending_spawns.erase(it, m_pending_spawns.end());
 }
 
+bool MirrorRegistry::holds_id(u16 id) const
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    return is_mirror_or_corpse(id) || (mgr && mgr->dummies().is_dummy_local(id));
+}
+
 bool MirrorRegistry::holds_entity(const PendingMirrorSpawn& entry) const
 {
-    if (entry.host_id >= 0xFFFFu || !is_mirror_or_corpse(u16(entry.host_id)))
+    if (entry.host_id >= 0xFFFFu || !holds_id(u16(entry.host_id)))
         return false;
     const CSE_Abstract* se = xrr_server_entity(u16(entry.host_id));
     if (!se || 0 != xr_strcmp(se->s_name.c_str(), entry.section.c_str()))
@@ -391,7 +397,7 @@ MirrorClaim MirrorRegistry::claim_host_id(const PendingMirrorSpawn& entry)
     }
 
     const u16 id = u16(entry.host_id);
-    if (is_mirror_or_corpse(id))
+    if (holds_id(id))
     {
         if (holds_entity(entry))
             return MirrorClaim::Present;
@@ -590,7 +596,7 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
     // Kept offline since its last online here: refresh it in place.
     if (auto* rec = smart_cast<CSE_ALifeDynamicObject*>(ca->objects().object(id, true)))
     {
-        if (is_mirror_or_corpse(id))
+        if (holds_id(id))
         {
             // A record whose story id clashed here was registered without it. A name
             // is no identity: mods rename NPCs.

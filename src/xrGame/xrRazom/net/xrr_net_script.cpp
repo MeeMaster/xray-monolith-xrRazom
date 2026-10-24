@@ -758,11 +758,18 @@ static void lua_players_broadcast_my_disguise(XrrPlayersFacade*, pcstr community
 { xrr_send_my_disguise(M(), community ? community : ""); }
 
 // XrrMirrors
+// Avatars still answer true: the script callers were written for that.
 static bool lua_mirrors_is_mirror(XrrMirrorsFacade*, u32 id)
-{ return id <= 0xFFFFu && M()->mirrors().is_mirror(static_cast<u16>(id)); }
+{
+    const u16 i = static_cast<u16>(id);
+    return id <= 0xFFFFu && (M()->mirrors().is_mirror(i) || M()->dummies().is_dummy_local(i));
+}
 
 static bool lua_mirrors_is_mirror_or_corpse(XrrMirrorsFacade*, u32 id)
-{ return id <= 0xFFFFu && M()->mirrors().is_mirror_or_corpse(static_cast<u16>(id)); }
+{
+    const u16 i = static_cast<u16>(id);
+    return id <= 0xFFFFu && (M()->mirrors().is_mirror_or_corpse(i) || M()->dummies().is_dummy_local(i));
+}
 
 // CompanionCount() snapshots the roster that CompanionIdAt(0..count-1) indexes.
 static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)

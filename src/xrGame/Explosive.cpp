@@ -416,7 +416,7 @@ void CExplosive::Explode()
 	// from a mirror grenade still flows via the per-target blast-wave gate
 	// below; PvP damage to actors / player_dummies routes via PEER_ACTOR_HIT
 	// from the source machine, not via the local mirror explosion.
-	const bool mirror_explosion = xrr_is_mirror_npc(Initiator());
+	const bool mirror_explosion = xrr_is_remote_authored(Level().Objects.net_Find(Initiator()));
 	if (mirror_explosion) SendHits = false;
 
 	// xrRazom: peer-side host-broadcast explosion — suppress frag hits
@@ -777,7 +777,7 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 	// through PEER_ACTOR_HIT from the source machine. Letting both paths
 	// land would double-count.
 	bool send_blast = (l_impuls > .001f || l_hit > 0.001);
-	if (send_blast && xrr_is_mirror_npc(Initiator()))
+	if (send_blast && xrr_is_remote_authored(Level().Objects.net_Find(Initiator())))
 	{
 		const bool target_is_player = (smart_cast<CActor*>(l_pGO) != nullptr) ||
 		                               xrr_is_player_dummy(l_pGO->ID());

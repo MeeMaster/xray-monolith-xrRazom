@@ -24,6 +24,8 @@
 #include "alife_object_registry.h"
 #include "Actor.h"
 #include "relation_registry.h"
+#include "clsid_game.h"
+#include "xrServer_Object_Base.h"
 
 // Registration / lookup for peer-side mirror NPCs, plus the engine-bridge entry
 // points that query it. Mirrors are gated by xrr_is_mirror_npc(), never by
@@ -132,8 +134,9 @@ void MirrorRegistry::add(u16 id)
 
 CObject* MirrorRegistry::resolve_obj(u16 id) const
 {
-    if (!g_pGameLevel || !is_mirror_or_corpse(id)) return nullptr;
-    return Level().Objects.net_Find(id);
+    if (!g_pGameLevel) return nullptr;
+    CObject* o = Level().Objects.net_Find(id);
+    return xrr_is_remote_authored_or_corpse(o) ? o : nullptr;
 }
 
 void MirrorRegistry::remove_client(u16 client_id)
@@ -169,8 +172,7 @@ void MirrorRegistry::remove_client(u16 client_id)
 
 void MirrorRegistry::remove(u16 id)
 {
-    if (is_mirror_or_corpse(id))
-        remove_client(id);
+    remove_client(id);
 }
 
 void MirrorRegistry::teardown_registered(u16 id)
@@ -182,17 +184,17 @@ void MirrorRegistry::teardown_registered(u16 id)
     // still only queued.
     cancel_pending_arm(id);
 
-    if (is_mirror_or_corpse(id))
-    {
-        remove(id);
-        drop_pending_setup(id);
-        xrr_release_entity(id);
-    }
+    const u64 avatar_netid = mgr->dummies().peer_netid(id);
+    if (!avatar_netid && !is_mirror_or_corpse(id))
+        return;
 
-    // After the release: release_player_dummy drops the mirror entry, so going
-    // first would leave the object alive.
-    if (const u64 netid = mgr->dummies().peer_netid(id))
-        mgr->release_player_dummy(netid);
+    // An avatar's per-id state goes with its registration, which removes it here.
+    if (avatar_netid)
+        mgr->release_player_dummy(avatar_netid);
+    else
+        remove(id);
+    drop_pending_setup(id);
+    xrr_release_entity(id);
 }
 
 void MirrorRegistry::forget_attachments(u16 client_id)
@@ -330,9 +332,25 @@ bool xrr_is_mirror_or_corpse(u16 id)
     return mgr && mgr->mirrors().is_mirror_or_corpse(id);
 }
 
+bool xrr_is_remote_authored(const CObject* o)
+{
+    return o && (o->CLS_ID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_npc(o->ID()));
+}
+
+bool xrr_is_remote_authored_or_corpse(const CObject* o)
+{
+    return o && (o->CLS_ID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_or_corpse(o->ID()));
+}
+
+bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se)
+{
+    return se && (se->m_tClassID == CLSID_XRR_PEER_AVATAR || xrr_is_mirror_or_corpse(se->ID));
+}
+
 bool xrr_script_health_write_refused(u16 id)
 {
-    if (!xrr_is_mirror_or_corpse(id)) return false;
+    if (!xrr_is_remote_authored_or_corpse(g_pGameLevel ? Level().Objects.net_Find(id) : nullptr))
+        return false;
     static u32 s_last_ms = 0;
     if (Device.dwTimeGlobal - s_last_ms >= 1000)
     {

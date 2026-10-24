@@ -198,8 +198,8 @@ public:
     void begin_level_teardown();
     void clear();
     const std::unordered_set<u16>& client_ids() const { return m_client_ids; }
-    // Live or dead mirror → its CObject, else nullptr; a wire id this peer does
-    // not mirror never reaches an unrelated local object of the same id.
+    // Live or dead mirror, or avatar → its CObject, else nullptr; a wire id this
+    // peer does not mirror never reaches an unrelated local object of the same id.
     CObject* resolve_obj(u16 id) const;
 
     // Mirror weapon
@@ -308,6 +308,8 @@ private:
     // True when it switched the mirror online.
     bool reonline_mirror(const PendingMirrorSpawn& entry, CALifeSimulator* a, u64 inbound_netid);
 
+    // A mirror, corpse or avatar is registered at the id.
+    bool holds_id(u16 id) const;
     // Same section on a registered id, and for an avatar the same owner. Liveness
     // is no part of it: a host kill during the join turns this entity into a
     // corpse under an alive entry.

@@ -203,7 +203,7 @@ void CMissile::spawn_fake_missile()
 	// would create a fake missile child of the held grenade, and the alife
 	// cleanup at the end of the throw cycle would pull the proxy's slot-3
 	// entry along with it, breaking subsequent throws.
-	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+	if (xrr_is_remote_authored(H_Parent()))
 		return;
 
 	if (!getDestroy())
@@ -607,7 +607,7 @@ void CMissile::Throw()
 	// xrRazom: a mirror/avatar puppet runs eThrow only to drive the torso
 	// animation — its grenade already arrived via PLAYER_GRENADE_THROW. Skipping
 	// the launch costs nothing: OnAnimationEnd still advances the state machine.
-	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+	if (xrr_is_remote_authored(H_Parent()))
 		return;
 
 #ifndef MASTER_GOLD
