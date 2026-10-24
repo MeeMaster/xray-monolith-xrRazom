@@ -203,13 +203,18 @@ so it goes with the sets.
 ### Avatars
 
 - `register_player_dummy` no longer calls `m_mirrors.add`.
-- The avatar-only state in `MirrorRegistry` moves to the player module, beside `CXrrPeerAvatar`. That
-  state is the detector, the use-animation prop, `DeferredPlayerEquipped`, the avatar arm and bolt mint
-  (`spawn_weapon_entity`, `PendingSlotActivate::spawned`) and the `planner_state == 254` branches of
-  the spawn and setup drains. Its callers are `xrRazom/player/xrr_peer_avatar.cpp` and
-  `xrRazom/net/xrr_rpc_player_sync.cpp`.
-- `teardown_registered` stops calling `release_player_dummy`; a caller holding an avatar id calls the
-  dummy registry.
+- The avatar-only state in `MirrorRegistry` moves to the player module:
+  - the detector and the use-animation prop become `CXrrPeerAvatar` members. They describe attachments
+    on that one object, and `CGameObject` frees its attachments with itself, so nothing releases them;
+  - `DeferredPlayerEquipped` moves to `PlayerDummyRegistry`, netid-keyed beside armor and community;
+  - the bolt mint and the setup drain's avatar tail become `CXrrPeerAvatar` methods. The arm drain
+    stays shared; `PendingSlotActivate::spawned` keeps meaning "mint attempted".
+- Two avatar branches stay in `MirrorRegistry`:
+  - the spawn drain's `planner_state == 254` branch. It is the shared id-claim path (`claim_host_id`,
+    `create_mirror_cse`, the slot wait, newest-wins, the load-screen hold), not avatar state;
+  - `teardown_registered`'s call to `release_player_dummy`. Its three callers (`ENTITY_RELEASED`, the
+    claim's stale teardown, the rows' another-creature teardown) all hold an id that may be an avatar,
+    and two of them are inside `MirrorRegistry`.
 
 Do the earlier `MirrorRegistry` audit first: `m_weapons` reduced to the pending wanted weapon, and
 the avatar setup's `release_weapon` destroying the avatar's real weapon (`xrr_mirror_spawn.cpp:832-835`).
