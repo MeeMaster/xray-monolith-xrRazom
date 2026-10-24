@@ -104,8 +104,9 @@ So the flag is never set and then cleared on the same boot.
 | `xrr_peer_world()` | the flag | inside a `CCustomMonster` / `CAI_Stalker` / `CBaseMonster` / `CAI_Crow` method: the class already says "host creature" |
 | `xrr_is_npc_mirror(const CObject*)` | `xrr_peer_world() && (CCustomMonster \|\| CAI_Crow)` | generic code holding an object of unknown class |
 | `xrr_is_host_creature_se(const CSE_Abstract*)` | `xrr_peer_world()` && creature abstract && not actor-class && not `CSE_ALifeCreaturePhantom` && not in the shadow set && not an avatar | id and server-entity questions: `host_owns`, the online block, claims, refresh, the offline handler |
-| `xrr_is_player_dummy(id)` | `PlayerDummyRegistry`, unchanged | avatars, both machines |
-| `xrr_is_remote_authored(…)` | npc mirror (object form, or the server-entity form when no object exists) `\|\| player_dummy` | effects authored elsewhere: hits, throws, shots, condition, scripted health |
+| `xrr_is_player_dummy(id)` | `PlayerDummyRegistry`, unchanged | session-time avatar questions, both machines |
+| avatar class | `CLS_ID` / `m_tClassID == CLSID_XRR_PEER_AVATAR` | the avatar term of the remote-authored forms |
+| `xrr_is_remote_authored(…)` | npc mirror (object form, or the server-entity form when no object exists) `\|\|` avatar class | effects authored elsewhere: hits, throws, shots, condition, scripted health |
 
 **Liveness** is read, not stored:
 - **On an object:** `g_Alive() && !xrr_host_death_in_flight(ID())`. This is a member read plus one
@@ -116,12 +117,21 @@ So the flag is never set and then cleared on the same boot.
   health can trail its object by an update, so a site that has an object reads the object.
 
 "Live" forms: **PW-live** = `xrr_peer_world() && g_Alive() && !in_flight`. **RA-live** = live npc
-mirror `|| player_dummy`, which is today's `xrr_is_mirror_npc` exactly.
+mirror `||` avatar class, which is today's `xrr_is_mirror_npc` exactly.
 
 **The avatar term needs no liveness.** A dead avatar stays in today's mirror set:
 - no `move_to_dead` caller handles avatars;
 - `PLAYER_DIED` only runs `apply_death` (`xrRazom/net/xrr_rpc_player_sync.cpp:387-410`);
 - the avatar is removed only on disconnect (`xrr_proxy_release`, `xrRazom/net/xrr_net_manager.cpp:302`).
+
+**The avatar term is the class, not `PlayerDummyRegistry`.** `end_session` clears the dummy
+registry (`reset_owned_subsystems`, `xrRazom/net/xrr_net_manager.cpp:1564`), while the mirror set is
+kept until `on_level_objects_removed` (`reset_session_flags`, `:1497-1498`). Avatar objects live through
+that window, and on a host that ends the session and keeps playing they live until the next level
+load. So today they stay gated only through the mirror set. `CLSID_XRR_PEER_AVATAR` has the object's
+own lifetime, needs no `g_actor` (`xrr_is_remote_actor` misreads while it is unset), and costs one
+compare. It also keeps an avatar gated in the window between `release_player_dummy` and its
+`GE_DESTROY`, where today it has already left the set.
 
 ### The shadow set
 
@@ -267,7 +277,8 @@ Each stage is its own commit and its own in-game test.
 
 1. **Avatars to their own registry, with no behaviour change.**
    - **1a.** `register_player_dummy` stops adding to the mirror set. The sites that reach avatars take
-     `xrr_is_remote_authored` / RA-live, while the mirror set still exists.
+     `xrr_is_remote_authored` / RA-live, while the mirror set still exists; the avatar term is the
+     class (§3).
    - **1b.** Move the avatar state to the player module.
 2. **Flag, class rule and shadow set replace membership, with no behaviour change.**
    - Add `xrr_peer_world()` and the shadow set.
@@ -334,7 +345,7 @@ Verdicts:
 | `GameObject.cpp:1112` | script binder `shedule_Update` | **RA-live** = | **load-bearing.** A peer corpse's binder runs `bind_monster`'s dead branch (`gamedata/scripts/bind_monster.script:58-81`), which installs the `use_object` loot callback that peer mutant looting depends on. Test the flag first, then cast, since this runs for every scheduled object. The redundant dummy term goes. `CPhantom` falls outside the class rule and keeps its binder, as today |
 | `InventoryOwner.cpp:344, 517, 536, 551, 568` | suppress the Lua item take / drop / belt / ruck / slot callbacks | **RA-live** = | peer corpse looting fires `npc_on_item_drop/take` for `ui_inventory`, `xr_corpse_detection` and `release_item_manager`. 551 can fire inside `Die()`, which the guard covers |
 | `InventoryOwner.cpp:389` | comment only | — | "corpse-channel clones" describes the old model; rewrite |
-| `alife_trader_abstract.cpp:276` | keeps a `!can_save` child on a-life offline | HC(se) \|\| dummy = | traders are not host creatures, as today |
+| `alife_trader_abstract.cpp:276` | keeps a `!can_save` child on a-life offline | HC(se) \|\| avatar class = | traders are not host creatures, as today |
 
 ### 5.3 Weapons and projectiles (mirrors and avatars, both machines)
 
