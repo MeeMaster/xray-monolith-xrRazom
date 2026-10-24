@@ -461,7 +461,7 @@ void CAI_Stalker::HitSignal(float amount, Fvector& vLocalDir, CObject* who, s16 
 
 void CAI_Stalker::OnItemTake(CInventoryItem* inventory_item)
 {
-	if (xrr_peer_world_live(this))
+	if (xrr_peer_world())
 	{
 		CInventoryOwner::OnItemTake(inventory_item);
 		return;
@@ -487,7 +487,7 @@ void CAI_Stalker::OnItemDrop(CInventoryItem* inventory_item, bool just_before_de
 	if (m_best_found_ammo == inventory_item)         m_best_found_ammo = nullptr;
 	m_item_actuality = false;
 
-	if (xrr_peer_world_live(this))
+	if (xrr_peer_world())
 	{
 		CInventoryOwner::OnItemDrop(inventory_item, just_before_destroy);
 		return;

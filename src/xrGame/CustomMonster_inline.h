@@ -1,6 +1,6 @@
 #pragma once
 
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_peer_world_live
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrr_peer_world
 
 IC bool CCustomMonster::angle_lerp_bounds(float& a, float b, float c, float d)
 {
@@ -100,7 +100,7 @@ IC void CCustomMonster::invulnerable(const bool& invulnerable)
 {
 	// xrRazom: a mirror's flag is the host's; only set_invulnerable_direct writes it.
 	// The peer's own [logic] condlist would evaluate against the peer's actor.
-	if (xrr_peer_world_live(this))
+	if (xrr_peer_world())
 		return;
 	m_invulnerable = invulnerable;
 }

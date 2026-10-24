@@ -506,7 +506,7 @@ void CPoltergeist::shedule_Update(u32 dt)
 
 	UpdateHeight();
 
-	if (!xrr_peer_world_live(this))
+	if (!xrr_peer_world())
 		ability()->update_schedule();
 }
 

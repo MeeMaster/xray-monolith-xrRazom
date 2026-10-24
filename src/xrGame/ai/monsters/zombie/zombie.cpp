@@ -221,7 +221,7 @@ bool CZombie::fake_death_fall_down()
 
 	// xrRazom: mirrors never self-trigger fake death (host relays BEGIN/END);
 	// this is Lua-exposed, so a peer-side script call must no-op here.
-	if (xrr_peer_world_live(this)) return false;
+	if (xrr_peer_world()) return false;
 
 	const u8 idx = u8(Random.randI(FAKE_DEATH_TYPES_COUNT));
 	com_man().ta_activate(anim_triple_death[idx]);
