@@ -136,11 +136,14 @@ compare. It also keeps an avatar gated in the window between `release_player_dum
 ### The shadow set
 
 A `u16` set of task-shadow ids:
-- **Added to** at creation, before `register_object`. Today `xrr_create_shadow_npc` calls
+- **Added to** at creation, before its `on_register` callbacks. Today `xrr_create_shadow_npc` calls
   `xrr_create_direct`, which registers the record and runs the `on_register` hooks, and only then
   `PinShadow`. In between, the shadow is an unmarked creature record that reads as host-owned. One
-  `XrrAlife():CreateShadow` binding replaces the two calls: it creates the record, pins it, marks
-  it and registers it, in that order, as `adopt_row` does for host rows.
+  `XrrAlife():CreateShadow` binding replaces the two calls. A creature cannot be created unregistered
+  (`spawn_supplies` registers its inventory against it inside `spawn_item`), so the binding opens a
+  scope around `spawn_item`. `xrr_on_alife_object_added`, which `register_object` calls after the
+  registry add and before `on_register`, marks and pins the first creature record it sees in that
+  scope.
 - **Removed from** when that id's server entity is released, from the a-life release hook
   (`alife_simulator_base.cpp`), so any release path covers it, Lua `release_shadow` included.
 - **Cleared** with the flag.
