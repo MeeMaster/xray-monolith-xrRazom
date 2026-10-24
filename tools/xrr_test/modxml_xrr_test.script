@@ -1,0 +1,172 @@
+--[[
+    Scripted test runner, inert unless the exe was launched with -xrr_test <file>.
+    Dev-only: it lives outside every staged gamedata tree, test.ps1 copies it into
+    an install per run, and build.ps1's script prune removes it again.
+    The modxml_ prefix is what gets it loaded at the main menu (dxml gathers those).
+
+    A test file returns { save = "<host save>", host = fn(t), peer = fn(t) }.
+]]
+
+local function cli_arg(name)
+    local p = command_line()
+    return p:match("%-" .. name .. "%s+\"([^\"]+)\"") or p:match("%-" .. name .. "%s+(%S+)")
+end
+
+local PATH = cli_arg("xrr_test")
+local ROLE = cli_arg("xrr_role") or "host"
+local PEERS = tonumber(cli_arg("xrr_peers")) or 0
+
+local spec, co, wake_at, deadline
+local failures = 0
+local finished = false
+
+local function out(msg)
+    log("[xrr_test][" .. ROLE .. "] " .. msg)
+    flush()
+end
+
+local function finish(status)
+    if finished then return end
+    finished = true
+    out("DONE " .. status .. " failures=" .. failures)
+    if not (spec and spec.keep_open) then
+        exec_console_cmd("quit")
+    end
+end
+
+local function load_spec()
+    if spec then return spec end
+    local f = io.open(PATH, "r")
+    if not f then
+        out("ERROR cannot open " .. PATH)
+        return nil
+    end
+    local src = f:read("*a")
+    f:close()
+    local chunk, err = loadstring(src, "@" .. PATH)
+    local ok, s = false, err
+    if chunk then ok, s = pcall(chunk) end
+    if not (ok and type(s) == "table") then
+        out("ERROR bad test file: " .. tostring(s))
+        return nil
+    end
+    spec = s
+    return spec
+end
+
+-- A thrown table aborts the role as a test failure; anything else is a script error.
+local FAIL = {}
+
+local t = {}
+
+function t.log(msg) out(tostring(msg)) end
+
+function t.cmd(c) exec_console_cmd(c) end
+
+function t.check(cond, name, detail)
+    if cond then
+        out("PASS " .. name)
+    else
+        failures = failures + 1
+        out("FAIL " .. name .. (detail ~= nil and (": " .. tostring(detail)) or ""))
+    end
+    return cond
+end
+
+function t.fail(msg)
+    failures = failures + 1
+    out("FAIL " .. msg)
+    error(FAIL, 0)
+end
+
+function t.wait(sec)
+    wake_at = time_global() + sec * 1000
+    coroutine.yield()
+end
+
+function t.wait_until(pred, sec, what)
+    local limit = time_global() + (sec or 30) * 1000
+    while not pred() do
+        if time_global() > limit then
+            t.fail("timed out waiting for " .. (what or "condition"))
+        end
+        coroutine.yield()
+    end
+end
+
+local function run_role()
+    if ROLE == "peer" then
+        t.wait_until(function() return not XrrNet():JoinSettling() end, 180, "join to settle")
+    end
+    -- test.ps1 starts the peers on the host's READY, so the host waits for them after it.
+    out("READY")
+    if ROLE == "host" and PEERS > 0 then
+        t.wait_until(function() return XrrPlayers():GetPeerCount() >= PEERS end, spec.join_timeout or 300, PEERS .. " peer(s) to join")
+        out("peers joined")
+    end
+    spec[ROLE](t)
+    -- The host outlives its peers, so their logs end on their own DONE, not a drop.
+    if ROLE == "host" then
+        t.wait_until(function() return XrrPlayers():GetPeerCount() == 0 end, spec.peer_grace or 120, "peers to leave")
+    end
+end
+
+local function tick()
+    if not co or finished then return end
+    if time_global() > deadline then
+        failures = failures + 1
+        out("FAIL test timed out")
+        return finish("timeout")
+    end
+    if wake_at and time_global() < wake_at then return end
+    wake_at = nil
+
+    local ok, err = coroutine.resume(co)
+    if not ok then
+        if err ~= FAIL then
+            failures = failures + 1
+            out("ERROR " .. debug.traceback(co, tostring(err)))
+        end
+        return finish("aborted")
+    end
+    if coroutine.status(co) == "dead" then
+        finish(failures == 0 and "ok" or "failed")
+    end
+end
+
+local function start_role()
+    if not load_spec() then return finish("error") end
+    if type(spec[ROLE]) ~= "function" then
+        out("ERROR test file has no " .. ROLE .. " function")
+        return finish("error")
+    end
+    deadline = time_global() + (spec.timeout or 300) * 1000
+    co = coroutine.create(run_role)
+end
+
+-- Fires again for the in-game ESC menu, hence the level check.
+local function on_menu()
+    if level.present() or not load_spec() then return end
+    out("menu: test " .. PATH)
+    if ROLE == "host" then
+        if not spec.save then
+            out("ERROR test file has no save")
+            return finish("error")
+        end
+        exec_console_cmd("start server(" .. spec.save .. "/single/alife/load) client(localhost)")
+    else
+        XrrNet():Connect(spec.connect or "127.0.0.1:27015")
+    end
+end
+
+function on_xml_read()
+    if not PATH then return end
+    RegisterScriptCallback("main_menu_on_init", on_menu)
+end
+
+-- The Lua state is rebuilt when ALife starts, so the game phase registers here.
+function on_game_start()
+    if not PATH then return end
+    RegisterScriptCallback("actor_on_first_update", start_role)
+    RegisterScriptCallback("actor_on_update", tick)
+end
