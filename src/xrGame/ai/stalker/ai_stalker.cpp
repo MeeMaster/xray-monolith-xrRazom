@@ -631,6 +631,11 @@ void CAI_Stalker::Die(CObject* who)
 	//запретить использование слотов в инвенторе
 	inventory().SetSlotsUseful(false);
 
+	// xrRazom: the host destroys a corpse's ammo and peers get its ITEM_REMOVEs; a
+	// mirror's own pass would follow its active slot, which can differ from the host's.
+	if (xrr_peer_world())
+		return;
+
 	if (inventory().GetActiveSlot() == NO_ACTIVE_SLOT)
 		return;
 

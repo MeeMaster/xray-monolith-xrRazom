@@ -1,10 +1,11 @@
 -- Host + peer: a mirror's corpse is still the host's.
 -- Run with -Peer. The host spawns two stalkers next to the peer, marks one as a
 -- companion and kills both. On the peer, the dead companion leaves the roster, the
--- host's npcx_ info reaches the corpse, and a local npcx_ write or invulnerable
--- flag on the corpse is refused.
+-- host's npcx_ info reaches the corpse, a local npcx_ write or invulnerable flag on
+-- the corpse is refused, and the corpse holds the same items as the host's.
 local VAR = "xrr_test_ids"     -- host -> peer: "a,b"
-local DONE = "xrr_test_peer"   -- peer -> host: "dead", then "done"
+local DONE = "xrr_test_peer"   -- peer -> host: "listed", then "done"
+local INV = "xrr_test_inv"     -- host -> peer: the sorted item sections of the host's corpse a
 local HOST_INFO = "npcx_xrr_test_host"
 local LOCAL_INFO = "npcx_xrr_test_local"
 
@@ -44,6 +45,20 @@ local function spawn_ahead(section, dist, angle)
     return se and se.id
 end
 
+-- The sorted item sections, so a swapped item fails as well as a missing one. The
+-- NPC bolt is left out: it has no a-life record and takes its own path to a peer.
+local function inventory_key(id, with_bolt)
+    local o = obj(id)
+    if not o then return "<no object>" end
+    local sections = {}
+    o:iterate_inventory(function(_, item)
+        if with_bolt or item:section() ~= "bolt" then sections[#sections + 1] = item:section() end
+    end, o)
+    table.sort(sections)
+    -- Prefixed: an empty inventory must not read as "not sent yet".
+    return "inv:" .. table.concat(sections, ",")
+end
+
 local function in_roster(id)
     local m = XrrMirrors()
     for i = 0, m:CompanionCount() - 1 do
@@ -76,16 +91,22 @@ return {
 
         XrrPlayers():SetPeerVarOf(nick, VAR, a .. "," .. b)
         t.wait_until(function() return XrrPlayers():GetPeerVarOf(nick, DONE) == "listed" end, 90, "the peer to list the companion")
+        t.log("live inventory of a: " .. inventory_key(a, true))
 
         obj(a):kill(db.actor)
         obj(b):kill(db.actor)
         t.wait_until(function() return dead(a) and dead(b) end, 10, "the host's kills")
         obj(a):give_info_portion(HOST_INFO)
         t.check(obj(a):has_info(HOST_INFO), "host gave an npcx_ info to its corpse")
+        -- Die()'s ammo destroys are events: let them land before counting.
+        t.wait(2)
+        XrrPlayers():SetPeerVarOf(nick, INV, inventory_key(a))
+        t.log("corpse inventory of a, bolt included: " .. inventory_key(a, true))
 
         t.wait_until(function() return XrrPlayers():GetPeerVarOf(nick, DONE) == "done" end, 90, "the peer's checks")
         XrrPlayers():SetPeerVarOf(nick, VAR, "")
         XrrPlayers():SetPeerVarOf(nick, DONE, "")
+        XrrPlayers():SetPeerVarOf(nick, INV, "")
     end,
 
     peer = function(t)
@@ -105,6 +126,7 @@ return {
 
         t.wait_until(function() return alive(a) and in_roster(b) end, 60, "the companion in the roster")
         t.check(not in_roster(a), "a plain stalker is not a companion")
+        t.log("live inventory of a: " .. inventory_key(a, true))
         XrrPlayers():SetPeerVar(DONE, "listed")
 
         t.wait_until(function() return dead(a) and dead(b) end, 30, "the host's kills to reach the mirrors")
@@ -120,6 +142,23 @@ return {
 
         obj(a):invulnerable(true)
         t.check(not obj(a):invulnerable(), "a local invulnerable flag on the corpse is refused")
+
+        local st = db.storage[a]
+        t.log("corpse logic scheme: " .. tostring(st and st.active_scheme) .. " section: " .. tostring(st and st.active_section))
+
+        local want
+        t.wait_until(function()
+            want = XrrPlayers():GetPeerVar(INV)
+            return want ~= ""
+        end, 30, "the host's corpse inventory")
+        local have = inventory_key(a)
+        for _ = 1, 15 do
+            if have == want then break end
+            t.wait(1)
+            have = inventory_key(a)
+        end
+        t.check(have == want, "the corpse holds the host's items", "host=" .. want .. " peer=" .. have)
+        t.log("corpse inventory of a, bolt included: " .. inventory_key(a, true))
 
         XrrPlayers():SetPeerVar(DONE, "done")
         t.wait(3)
