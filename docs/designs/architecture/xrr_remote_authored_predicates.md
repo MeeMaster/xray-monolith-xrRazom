@@ -456,25 +456,31 @@ The four callers take the replacements in §3 Lua: `xrr_patch_client.script:48, 
 
 None of these is part of the change. Each is its own commit.
 
-- **Grenade provenance.** `Explosive.cpp:419/780` gate on the thrower's identity at detonation. A
-  thrower whose object is destroyed during the fuse (offline or released) is unresolvable:
-  `CExplosive::net_Relcase` resets the initiator to the grenade. So the peer copy still deals damage. The
-  robust gate is "this missile is a peer copy of a host throw".
-- **`xrr_grenade_send.cpp:46`** should return on `!is_host()`.
-- **`CAI_Stalker::Die` sends `GE_DESTROY` for ammo** with no mirror gate (`ai/stalker/ai_stalker.cpp:648-657`).
-  Unverified whether `xrr_peer_release_blocked` catches it on the peer.
-- **Peer corpse binders run vanilla dead-branch logic.** `xr_motivator`'s dead branch runs
-  `death_manager.decide_items_to_keep` (gutted on the peer, `xrr_patch_client.script:290-299`) and
-  `xr_logic.try_switch_to_another_section`, which is unexamined.
-- **`CAI_Trader::Think` / `ProcessScripts`** run on the peer's trader with no gate.
-- **Stale comments** describing the old model:
-  - `alife_dynamic_object.cpp:150` and `xrRazom/net/xrr_rpc_alife.cpp:96`: the peer has no native
-    creatures;
-  - `xrRazom/mirror/xrr_mirror_apply.cpp:189`: `SendHitAllowed` does not gate "non-control actors"
-    in single-player rules;
-  - the OR comments at `ai_stalker_fire.cpp:275` and `base_monster.cpp:476`;
-  - `ai_stalker.cpp:1369` and `InventoryOwner.cpp:387`;
-  - `xrr_alife_send.cpp:177`.
+- **Grenade provenance: fixed.** The `Explosive.cpp` frag and player-blast gates read the initiator at
+  detonation, and `CExplosive::net_Relcase` resets it to the explosive when the initiator's object is
+  destroyed (offline or released). `CExplosive::SetInitiator` now decides provenance while the
+  initiator still resolves and keeps the mark. That covers the grenade replay drain and every launcher
+  round (RG6, RPG-7, underbarrel, SSRS). A thrower's own relayed throw names the local actor and is
+  never marked. One host-side consequence: a peer that disconnects during its grenade's fuse leaves the
+  host's copy inert, where it used to deal the frags.
+- **`xrr_grenade_send.cpp`: fixed**, returns unless on the host.
+- **`CAI_Stalker::Die`'s ammo `GE_DESTROY`: fixed.** It went straight to the local server, past every
+  Lua release guard, and followed the mirror's own active slot. In a peer world the pass is skipped;
+  the host's destroys reach peers as `ITEM_REMOVE` (`state_held_item_removal`). Until it arrives the
+  peer corpse still shows that ammo; a take in that window is the host's to refuse.
+- **Peer corpse binders run vanilla dead-branch logic: open.** A live mirror's binder tick is skipped,
+  a corpse's runs (`GameObject.cpp:1112`, needed for `bind_monster`'s loot callback). `xr_motivator`'s
+  dead branch runs `death_manager.decide_items_to_keep` (gutted on the peer by `keep_item` and the
+  spawn leaves in `xrr_patch_client.script`) and, when the corpse has an `active_scheme`, calls
+  `xr_logic.try_switch_to_another_section` every update against the peer's actor. A section switch
+  runs its effects on the peer; actor info writes replicate. A sim stalker's mirror carries no scheme
+  (`corpse_gates.lua` logs it), so the exposure is story NPCs with `[logic]`. The candidate fix is a
+  peer-only wrap that refuses the switch for stalkers and monsters.
+- **`CAI_Trader::Think` / `ProcessScripts`: no defect.** `Think()` is empty, and the trader is no
+  creature: it rides the world cut and is the peer's own. `ProcessScripts` runs only actions the peer's
+  own scripts queued for it.
+- **Stale comments: fixed** in `alife_dynamic_object.cpp`, `xrRazom/net/xrr_rpc_alife.cpp` and
+  `xrRazom/mirror/xrr_mirror_apply.cpp`. The others were rewritten or deleted with their sites.
 
 ## 8. Docs to update when it lands
 
