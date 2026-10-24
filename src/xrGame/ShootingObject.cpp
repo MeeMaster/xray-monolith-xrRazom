@@ -454,7 +454,7 @@ void CShootingObject::RenderLight()
 bool CShootingObject::SendHitAllowed(CObject* pUser)
 {
 	// xrRazom: a replayed shot is visual only; its damage is dealt where it was fired.
-	if (xrr_is_remote_authored(pUser))
+	if (xrr_is_remote_authored_or_corpse(pUser))
 		return false;
 
 	if (Game().IsServerControlHits())

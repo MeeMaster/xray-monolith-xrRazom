@@ -403,6 +403,13 @@ bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se)
     return se && (se->m_tClassID == CLSID_XRR_PEER_AVATAR || xrr_is_host_creature_se(se));
 }
 
+bool xrr_is_remote_authored_or_corpse_at(u16 id)
+{
+    if (CObject* o = g_pGameLevel ? Level().Objects.net_Find(id) : nullptr)
+        return xrr_is_remote_authored_or_corpse(o);
+    return xrr_is_remote_authored_or_corpse_se(xrr_server_entity(id));
+}
+
 bool xrr_script_health_write_refused(u16 id)
 {
     if (!xrr_is_remote_authored_or_corpse(g_pGameLevel ? Level().Objects.net_Find(id) : nullptr))

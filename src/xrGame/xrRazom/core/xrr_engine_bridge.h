@@ -46,6 +46,8 @@ bool xrr_is_remote_authored(const CObject* o);
 // Also a dead mirror.
 bool xrr_is_remote_authored_or_corpse(const CObject* o);
 bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se);
+// By id: the object when online, else its server entity.
+bool xrr_is_remote_authored_or_corpse_at(u16 id);
 
 // Call after the engine's own positional step, for a player-dummy avatar only.
 class CGameObject;

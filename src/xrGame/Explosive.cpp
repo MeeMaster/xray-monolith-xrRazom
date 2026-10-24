@@ -8,7 +8,7 @@
 
 #include "../xrphysics/PhysicsShell.h"
 #include "entity.h"
-#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_remote_authored, xrr_on_explosive_exploded, xrr_is_peer_explosion
+#include "xrRazom/core/xrr_engine_bridge.h"  // xrRazom: xrr_is_remote_authored_or_corpse_at, xrr_on_explosive_exploded, xrr_is_peer_explosion
 //#include "PSObject.h"
 #include "ParticlesObject.h"
 
@@ -410,14 +410,9 @@ void CExplosive::Explode()
 	if (OnServer()) SendHits = true;
 	else SendHits = false;
 
-	// xrRazom: explosions initiated by mirror NPCs (peer player proxies on the
-	// host, NPC mirrors on either side) — frag-bullet hits are gated globally
-	// here (no per-target check is reachable at this call site). NPC damage
-	// from a mirror grenade still flows via the per-target blast-wave gate
-	// below; PvP damage to actors / player_dummies routes via PEER_ACTOR_HIT
-	// from the source machine, not via the local mirror explosion.
-	const bool mirror_explosion = xrr_is_remote_authored(Level().Objects.net_Find(Initiator()));
-	if (mirror_explosion) SendHits = false;
+	// xrRazom: a remote-authored thrower's frags deal damage on its own machine,
+	// even when it died during the fuse.
+	if (xrr_is_remote_authored_or_corpse_at(Initiator())) SendHits = false;
 
 	// xrRazom: peer-side host-broadcast explosion — suppress frag hits
 	if (xrr_is_peer_explosion()) SendHits = false;
@@ -770,20 +765,11 @@ void CExplosive::ExplodeWaveProcessObject(collide::rq_results& storage, CPhysics
 	float l_impuls = m_fBlastHitImpulse * l_effect;
 	float l_hit = m_fBlastHit * l_effect;
 
-	// xrRazom: blast-wave gate for mirror-NPC initiators is target-aware —
-	// damage to NPCs flows (host-authoritative) so peer grenades affect the
-	// world; damage to other players (local actor or any player_dummy) is
-	// always suppressed here regardless of FF, because PvP damage routes
-	// through PEER_ACTOR_HIT from the source machine. Letting both paths
-	// land would double-count.
+	// xrRazom: a remote-authored thrower's blast still reaches NPCs, but not
+	// players (avatars included): their damage comes from the thrower's machine.
 	bool send_blast = (l_impuls > .001f || l_hit > 0.001);
-	if (send_blast && xrr_is_remote_authored(Level().Objects.net_Find(Initiator())))
-	{
-		const bool target_is_player = (smart_cast<CActor*>(l_pGO) != nullptr) ||
-		                               xrr_is_player_dummy(l_pGO->ID());
-		if (target_is_player)
-			send_blast = false;
-	}
+	if (send_blast && smart_cast<CActor*>(l_pGO) && xrr_is_remote_authored_or_corpse_at(Initiator()))
+		send_blast = false;
 	if (send_blast)
 	{
 		Fvector l_dir;
