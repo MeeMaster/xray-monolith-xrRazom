@@ -93,8 +93,8 @@ static void xrr_offline_mirror(u32 host_id)
         ++xrr_stats().mir_off;
     }
 
-    // Mirrors are exempt from the peer's native-creature online block, so the
-    // peer's a-life would re-online an entity the host stopped broadcasting.
+    // xrr_peer_blocks_online exempts host creatures, so the peer's a-life would
+    // re-online one the host stopped broadcasting.
     dyn->can_switch_online(false);
 
     Msg("[xrRazom] EntityOffline: host=%u (mirror kept)", host_id);

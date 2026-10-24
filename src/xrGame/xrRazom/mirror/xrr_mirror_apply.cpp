@@ -186,7 +186,7 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags)
     w->strapped_mode(want_strap);
 }
 
-// Replay bullets are damage-free (SendHitAllowed gates mirrors and non-control actors);
+// Replay bullets are damage-free (SendHitAllowed refuses a remote-authored shooter);
 // damage travels on its own channel.
 void fire_mirror_shells(XrrNetManager* mgr, CInventoryOwner* st, u8 shells)
 {
