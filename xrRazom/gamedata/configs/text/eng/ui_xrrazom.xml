@@ -141,9 +141,6 @@
 	<string id="ui_mm_menu_xrr_hosting">
 		<text>Hosting</text>
 	</string>
-	<string id="ui_mm_menu_xrr_danger">
-		<text>DANGER ZONE -- use at your own risk</text>
-	</string>
 	<string id="ui_mm_menu_xrr_session">
 		<text>Session rules</text>
 	</string>
@@ -273,12 +270,6 @@
 	</string>
 	<string id="ui_mm_xrrazom_xrr_hosting_host_lan_port_desc">
 		<text>UDP port for direct LAN/IP connections. Only used when Steam networking is disabled.</text>
-	</string>
-	<string id="ui_mm_xrrazom_xrr_hosting_skip_mod_check">
-		<text>Skip mod check</text>
-	</string>
-	<string id="ui_mm_xrrazom_xrr_hosting_skip_mod_check_desc">
-		<text>Let players join even when their mod/config set differs from yours. Use at your own risk: mismatched mods can desync or crash the session, and no support is given for such sessions. The mismatch is still written to your log.</text>
 	</string>
 	<string id="st_xrr_mutant_body_busy">
 		<text>Someone is already dressing this body</text>
