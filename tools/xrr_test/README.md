@@ -11,7 +11,9 @@ Dev-only. Nothing under `tools\` is staged, so none of this reaches a release or
 `-ltx xrr_test.ltx -nointro -xrr_role <role> -xrr_test "<file>"`, waits for exit
 (killing stragglers at `-TimeoutSec`), removes the runner, and copies the logs to
 `_build\_test\<stamp>-<test>\`. Exit code 0 only if every role logged `DONE ok`
-and no `FATAL ERROR`.
+and no `FATAL ERROR`, then exited cleanly: its log ends with
+`[xrLogger] InternalCloseLog called` and the process returned 0. A role that
+passed but failed that last check is reported as `CRASH at exit`.
 
 ## Test file
 
