@@ -749,8 +749,8 @@ function OnJoinInteractable(obj_id, typea, state)
     end
 end
 
--- Mirror NPCs never run xr_logic, so trade_manager would default them to trade_generic.ltx.
--- XrrTraderProfiles keeps the peer trade_init wrap from clobbering the host's cfg.
+-- A mirror's trade_init reads its spawn [logic], often trade_generic.ltx. XrrTraderProfiles
+-- keeps the peer trade_init wrap from clobbering the host's cfg.
 _G.XrrTraderProfiles = {}
 xrr_register_cleanup(function() _G.XrrTraderProfiles = {} end)  -- local ids are per-session
 function xrr_apply_trader_profile(npc_id, cfg)

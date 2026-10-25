@@ -332,7 +332,19 @@ function apply()
     xr_logic.create_items                = NOP
     xr_logic.spawn_items                 = NOP
 
-    -- A mirror runs no logic, so its local trade_init is the trade_generic fallback.
+    -- A mirror sets up its [logic] at net_spawn but never ticks it alive, so the
+    -- section is stale: a corpse's dead tick would replay the host's switches.
+    -- Traders bind as stype_trader and keep theirs.
+    local _orig_try_switch = xr_logic.try_switch_to_another_section
+    xr_logic.try_switch_to_another_section = function(npc, st, actor)
+        local s = npc and XrrIsConnected() and db.storage[npc:id()]
+        if s and (s.stype == modules.stype_stalker or s.stype == modules.stype_mobile) then
+            return false
+        end
+        return _orig_try_switch(npc, st, actor)
+    end
+
+    -- A mirror's trade_init reads its spawn [logic], not the host's live one.
     local _orig_trade_init = trade_manager.trade_init
     trade_manager.trade_init = function(npc, cfg)
         local forced = npc and XrrTraderProfiles and XrrTraderProfiles[npc:id()]
