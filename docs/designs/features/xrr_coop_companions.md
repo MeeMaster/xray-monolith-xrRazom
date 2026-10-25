@@ -35,7 +35,9 @@ state, for vanilla and Useful Idiots alike.
   synchronous-apply rule as the actor's sync.
 - **Join:** a snapshot of the host's info registry goes behind every `LOAD_LEVEL`
   (`XrrNpcInfoSync::send_snapshot`). It opens with a clear-all sentinel entry
-  (id 0xFFFF), because a host save-load changes the registry with no deltas.
+  (id 0xFFFF), because a host save-load changes the registry with no deltas. It
+  carries only live NPC records: the registry keeps a released NPC's infos on its
+  recycled id, and a dead companion keeps its flag.
 - **Peer store:** the peer keeps the host's set per NPC (`sync/xrr_npc_info_sync`).
   It applies an entry at once if the mirror is online, and applies a set that
   arrived while the mirror was offline when the mirror spawns.

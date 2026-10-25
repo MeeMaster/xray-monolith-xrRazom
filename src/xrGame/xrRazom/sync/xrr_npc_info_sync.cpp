@@ -8,6 +8,8 @@
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_registry_container.h"
+#include "alife_object_registry.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "InventoryOwner.h"
 #include "GameObject.h"
 #include "Level.h"
@@ -99,12 +101,19 @@ void XrrNpcInfoSync::send_snapshot(HSteamNetConnection conn, u64 netid)
     c.next_entry();
     write_entry(c.w, kClearAll, "", false);
     for (const auto& [id, infos] : alife->registry().get<CInfoPortionRegistry>().objects())
+    {
+        // The registry keeps a released NPC's infos, and its id may now hold an item; a
+        // dead companion keeps its flag. Neither is the host's companion any more.
+        const auto* npc = smart_cast<const CSE_ALifeCreatureAbstract*>(alife->objects().object(id, true));
+        if (!npc || !npc->g_Alive() || !smart_cast<const CSE_ALifeTraderAbstract*>(npc))
+            continue;
         for (const auto& name : infos)
             if (is_npcx(name.c_str()))
             {
                 c.next_entry();
                 write_entry(c.w, id, name.c_str(), true);
             }
+    }
     const u32 total = c.finish() - 1;
     if (total)
         Msg("[xrRazom][companion] npcx snapshot: %u infos (%u chunks) -> peer %llu",
