@@ -765,6 +765,9 @@ static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)
 static u32 lua_mirrors_companion_id_at(XrrMirrorsFacade*, u32 index)
 { return XrrNpcInfoSync::companion_id_at(index); }
 
+static u32 lua_mirrors_companion_known_count(XrrMirrorsFacade*)
+{ return XrrNpcInfoSync::companion_known_count(); }
+
 // XrrAlife
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { xrr_world_request_entity_despawn(M(), se_id); }
@@ -1280,8 +1283,9 @@ void xrr_script_register(lua_State* L)
             .def("SendTeleportRequest",          &lua_players_send_teleport_request),
 
         class_<XrrMirrorsFacade>("XrrMirrorsType")
-            .def("CompanionCount",   &lua_mirrors_companion_count)
-            .def("CompanionIdAt",    &lua_mirrors_companion_id_at),
+            .def("CompanionCount",      &lua_mirrors_companion_count)
+            .def("CompanionIdAt",       &lua_mirrors_companion_id_at)
+            .def("CompanionKnownCount", &lua_mirrors_companion_known_count),
 
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)

@@ -22,6 +22,11 @@ namespace XrrNpcInfoSync
     u32 companion_count();
     u16 companion_id_at(u32 index);
 
+    // Every host companion, online or not, for the companion cap: the host counts
+    // its offline ones too. A corpse keeps the flag, so a dead record held here is
+    // left out; one never held counts.
+    u32 companion_known_count();
+
     void forget(u16 id);
     void reset();
 }

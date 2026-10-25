@@ -44,14 +44,18 @@ state, for vanilla and Useful Idiots alike.
   gets through. That includes the `xr_motivator.script:155` strip of
   `npcx_is_companion` at net_spawn.
 - **Release:** `ENTITY_RELEASED` forgets the id's set.
+- **Open dialog:** an apply to the NPC in the peer's talk window asks it to rebuild its
+  options, as `CActor::OnReceiveInfo` does for the actor's own infos. A forwarded recruit's
+  flag lands after the dialog rebuilt its topics, so without it the command menu showed only
+  on reopening.
 
-**Roster.** Readers walk `companion_squads`, which is empty on a peer because a
-mirror has no squad. So the roster readers are patched per mod, through
+**Roster.** Readers walk `companion_squads`, which is empty on a peer: only host-only
+recruit and load code fills it. So the roster readers are patched per mod, through
 `XrrMirrors():CompanionCount()` / `CompanionIdAt(i)` (`peer_roster()`):
 
 | Mod | Readers patched |
 |---|---|
-| Vanilla | `list_actor_squad_by_id` (HUD), `get_companion_count`, `get_nearby_companion` |
+| Vanilla | `list_actor_squad_by_id` (HUD), `get_nearby_companion`; `get_companion_count` uses `CompanionKnownCount()`, offline companions included |
 | Useful Idiots | `NPC.getCompanions` |
 
 ## C. Orders forwarded to the host
@@ -69,7 +73,7 @@ On the host, `on_order`:
 
 | Op | Peer entry point | Host apply |
 |---|---|---|
-| `set` | every `set_companion_to_*` / `switch_companion_*` / combat-type setter (dialog menu, VA wrappers) | `execute_script_on_squad(npc, setter)`: a mirror has no squad, so the peer's dialog reaches one NPC |
+| `set` | every `set_companion_to_*` / `switch_companion_*` / combat-type setter (dialog menu, VA wrappers) | `execute_script_on_squad(npc, setter)`: the peer's dialog reaches one NPC, and the host expands the order to its squad |
 | `squad` | `set_companion_squad_*_mode` (wheel, one NPC) | the same function |
 | `cycle` | `cycle_companions_*_mode` (keys, wheel "all"). The peer reads the "all" mode off the first companion's replicated infos (its own `_current_states` never moves), shows the message, and forwards the next state. | `cycle_…(state, true)` |
 | `move` | vanilla `move_to_point` (not installed under Useful Idiots, which disables it) | vanilla's loop, with the lvid from the requester's camera ray |
@@ -84,7 +88,30 @@ installs from `z_idiots_patches`.
 
 **Special squads.** The lostzone and agr_u special-squad dialog functions forward
 their own pseudo-id (`__companion_dlg:<module>.<fn>`). The host runs the original
-function.
+function. The fanat (`dialogs_escape`) and `dialogs.rescue_hostage` actions are rows of the
+same table.
+
+**Forwarders and the squad walk.** Online squads exist on a peer, so
+`utils_obj.execute_script_on_squad` would call a forwarder once per member, and the host would expand
+each forward to the squad again. A peer forwarder is therefore tagged: the ones `install_peer_orders`
+makes for the setters, and the `__companion_remove` forwarder. The peer's wrap of
+`execute_script_on_squad` calls a tagged forwarder once with the original NPC; any other function takes
+vanilla's walk. The host op is unchanged and still expands the order to the squad.
+
+**Squad cap and paid contracts.** The cap is a dialog precondition (`is_room_in_actor_squad`), which
+the peer evaluates. The host's `__companion_add` does not re-check it: story recruit dialogs
+(`lazarus_join_companion`) leave it out on purpose, and the handler cannot tell which dialog sent the
+recruit. The peer's `get_companion_count` counts every companion the host has flagged, offline ones
+too (`CompanionKnownCount`), as the host's `non_task_companions` does. Two peers recruiting at once can
+both pass the cap. The escort contract (`txr_paid_companions`) takes its money on the peer, as the dialog does, and
+the contract registration goes to the host as `__paid_companion:<days>`. The host runs vanilla's
+`register_paid_companion` and sets the contract period (`host_register_contract`).
+
+**G_FLAT's Individually Recruitable Companions** clones the NPC out of its squad, releases the original,
+recruits the clone and reopens the dialog on it. A peer forwards `__irc_recruit` (or
+`__irc_recruit_paid:<days>`); the host clones and releases, then recruits the clone through
+`host_recruit` with the peer as its leader, and skips the reopen, which would open on the host's
+screen. On the peer the dialog closes with the released original.
 
 ## A. Leader and the per-tick swap
 
@@ -169,8 +196,8 @@ never has.
 
 - With `npcx_is_companion` on a mirror, a peer evaluates every companion-dialog
   precondition past `is_actor_companion`. One that indexes `get_object_squad(npc)`
-  unguarded crashes on a squad-less mirror. `tasks_guide.is_(not_)guider_companion`
-  are patched on the peer; a mod's new one would need the same.
+  unguarded crashes on a mirror whose squad the peer does not hold.
+  `tasks_guide.is_(not_)guider_companion` are patched on the peer; a mod's new one would need the same.
 
 - Solo play installs none of this. The host half installs only when
   `XrrWillHost()` is true.
@@ -192,5 +219,4 @@ never has.
 - Combat positioning near the actor (Idiots `combat.lua:146`) and gather-items
   `near_actor` still use the host.
 - VA voice on the host: a peer's order runs VA's setter wrappers on the host.
-- Kill credit `who:id()==0 or companion`; the host-side squad-cap re-check on
-  `__companion_add`.
+- Kill credit `who:id()==0 or companion`.

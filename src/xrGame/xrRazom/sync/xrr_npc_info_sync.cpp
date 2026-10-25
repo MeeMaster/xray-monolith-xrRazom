@@ -4,12 +4,15 @@
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
 #include "../core/xrr_engine_bridge.h"
+#include "../mirror/xrr_mirror_registry.h"
 #include "ai_space.h"
 #include "alife_simulator.h"
 #include "alife_registry_container.h"
 #include "InventoryOwner.h"
 #include "GameObject.h"
 #include "Level.h"
+#include "UIGameSP.h"
+#include "ui/UITalkWnd.h"
 #include "../../xrEngine/xr_object_list.h"
 #include <cstring>
 
@@ -42,12 +45,22 @@ namespace
         return smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
     }
 
+    // CActor::OnReceiveInfo's refresh, for the partner: a forwarded recruit's flag lands
+    // after the talk window rebuilt its topics without it.
+    void refresh_talk_with(const CInventoryOwner* io)
+    {
+        CUIGameSP* ui = smart_cast<CUIGameSP*>(CurrentGameUI());
+        if (ui && ui->TalkMenu && ui->TalkMenu->IsShown() && ui->TalkMenu->OthersInvOwner() == io)
+            ui->TalkMenu->NeedUpdateQuestions();
+    }
+
     void apply(CInventoryOwner* io, const shared_str& name, bool add)
     {
         if (io->HasInfo(name) == add) return;
         s_applying = true;
         io->TransferInfo(name, add);
         s_applying = false;
+        refresh_talk_with(io);
     }
 
     void write_entry(XrrWriter& w, u16 id, pcstr name, bool add)
@@ -153,6 +166,16 @@ u32 XrrNpcInfoSync::companion_count()
 u16 XrrNpcInfoSync::companion_id_at(u32 index)
 {
     return index < s_roster.size() ? s_roster[index] : u16(-1);
+}
+
+u32 XrrNpcInfoSync::companion_known_count()
+{
+    static const shared_str companion(kCompanion);
+    u32 n = 0;
+    for (const auto& [id, infos] : s_peer_infos)
+        if (infos.count(companion) && (!xrr_host_creature_at(id) || xrr_live_host_creature_at(id)))
+            ++n;
+    return n;
 }
 
 void XrrNpcInfoSync::forget(u16 id)
