@@ -4,13 +4,9 @@ Status: proposed. Scope A: the peer holds a squad whenever it holds at least one
 B, every squad in the cut, is an extension of this design (see [Scope B](#scope-b-every-squad)). Paths
 are relative to `src/xrGame/` unless stated otherwise.
 
-**Waits for** the mirror-set split
-([xrr_remote_authored_predicates.md](../architecture/xrr_remote_authored_predicates.md)). Re-check these
-against it before building:
-- the link's membership test, `xrr_is_mirror_or_corpse` (likely `xrr_is_npc_mirror`);
-- `host_owns`, which this plan extends with the squad set;
-- dead members: the corpse set and `move_to_dead`, which that split replaces with a host-death guard;
-- `adopt_row` membership, which both plans touch.
+Builds on the mirror-set split
+([xrr_remote_authored_predicates.md](../architecture/xrr_remote_authored_predicates.md)). There is no
+list of mirrors: on a peer, a creature's class says it is the host's. Squads follow the same rule.
 
 ## Why
 
@@ -57,7 +53,7 @@ in below.
   (`alife_online_offline_group.cpp:56-95`). For `sim_squad_scripted` that body runs only when the Lua
   `update` calls the base: `update` is a luabind virtual.
 - **A host death does not reach the peer's squad.** `NPC_DIED` calls `Die()` directly
-  (`xrRazom/net/xrr_rpc_alife.cpp:225`); only a `GE_DIE` reaches `on_death` → `notify_on_member_death`
+  (`xrRazom/net/xrr_rpc_alife.cpp:229`, inside an `XrrHostDeathScope`); only a `GE_DIE` reaches `on_death` → `notify_on_member_death`
   (`alife_simulator_base2.cpp:90-105`). The host's membership change is what the peer follows.
 - **A squad never goes through `add_online`.** `switch_online` onlines each member
   (`alife_online_offline_group.cpp:285-300`), and the creature hook fires per member.
@@ -74,25 +70,28 @@ RowEntry                      — the squad: u16 id, u16 len + Spawn_Write(TRUE)
 u8 online                     — the host squad's m_bOnline
 ```
 
-Written with `write_row_entry` (`xrRazom/sync/xrr_world_rows.cpp`). A squad has no children and no
+Written with `write_row_entry` (`xrRazom/sync/xrr_world_rows.cpp:285`, file-local today, so it is
+exported). A squad has no children and no
 client data. `ALIFE_ENTITY_ONLINE` carries one entry; `ALIFE_ONLINE_BULK` carries them after the
 creatures. **Protocol 143** (a new kind is a payload change). No new message slot.
 
 ### When it is sent
 
-- **One seam, four call sites:** `xrr_on_alife_squad_changed(u16 squad_id)` in `xrr_engine_bridge.h`,
-  called at the end of `CSE_ALifeOnlineOfflineGroup::switch_online`, `switch_offline`, both exits of
+- **One seam, five calls in four functions:** `xrr_on_alife_squad_changed(u16 squad_id)` in
+  `xrr_engine_bridge.h`, called at the end of `CSE_ALifeOnlineOfflineGroup::switch_online`,
+  `switch_offline`, both exits of
   `register_member` (the `if (!empty) return` and the end), and the end of `unregister_member`. That
   covers onlines, offlines, recruits, companion joins, deaths (`on_death` → `notify_on_member_death`) and
   releases (`on_unregister` → `unregister_member`).
 - **The seam only marks the squad dirty.** It runs on the a-life thread (switching) and the main thread
-  (Lua `register_member` / `remove_npc`), so the set takes a small lock. Sending from it would flood: a
+  (Lua `register_member` / `remove_npc`), so one small lock covers it and the sent-online set (which
+  the release hook reads on the a-life thread). Sending from it would flood: a
   host same-level load deletes the a-life while peers are live, and its unregister pass would send every
   squad once per member.
 - **The flush** is a free function of the squad module, called from the host's main-thread net tick.
   It skips while there is no a-life. For each dirty id still in `groups()`:
-  - online, or online when last sent → send the entry to every ready peer, and record the online flag
-    sent;
+  - online, or online when last sent → send the entry to every ready peer, and record the online flag,
+    whether or not a peer is ready (a superset is harmless);
   - offline and never sent online → nothing (scope A: the peer holds none of its members).
 - **Bookkeeping.** A release erases the id from both sets, so a recycled id inherits nothing. Both sets
   are cleared where the creation-row queue is cleared on a host a-life load, and that must happen
@@ -103,11 +102,13 @@ creatures. **Protocol 143** (a new kind is a payload change). No new message slo
 - **Stream order** puts members first: a member's creature entry goes out inside `add_online`, the
   squad entry on a later tick.
 - **The join bulk** (`xrr_proxy_emit_join_sync_to`, `xrRazom/player/xrr_peer_proxy.cpp`) gets a second
-  pass after `bulk_add_creature_rows`: every squad with `m_bOnline`.
+  pass after `bulk_add_creature_rows`: every squad with `m_bOnline`, each recorded as sent online.
+  Otherwise a squad a peer received only through the bulk would never get its offline entry or its
+  release.
 
 ### Release
 
-`xrr_on_alife_entity_release` (`xrRazom/sync/xrr_alife_send.cpp:573-581`) voices a non-creature
+`xrr_on_alife_entity_release` (`xrRazom/sync/xrr_alife_send.cpp:570-578`) voices a non-creature
 release through `STATIC_RELEASED` only for spawn-graph objects, seed fixtures and offline roots, and
 excludes squads from the last. Story squads already pass (they have a spawn id); sim squads do not. Add
 `CSE_ALifeOnlineOfflineGroup` to the voiced condition, only for a squad in the sent-online set: the host
@@ -117,9 +118,26 @@ release, so voicing squads adds no new threading case.
 
 ## Peer
 
-A new module `xrRazom/sync/xrr_squad_rows.{h,cpp}` owns the peer's squad set: `squad id → wanted
-member ids` (the row's full STATE list). `host_owns` (`xrRazom/sync/xrr_entity_release.cpp:144-157`)
-asks it, so `xrr_is_host_owned` refuses the peer's own Lua release of a squad.
+**Ownership is a class rule.** In a peer world every `CSE_ALifeOnlineOfflineGroup` is the host's,
+for the same reason every `CCustomMonster` is. The peer creates no squad of its own:
+- its build drops squads (`xrr_peer_build_begin`, `xrRazom/sync/xrr_alife_send.cpp`);
+- `_G.alife_create` refuses a parentless spawn (`xrRazom/gamedata/scripts/xrr_patch_client.script:143-159`);
+- `sim_board` `create_squad` and `utils_obj.create_squad` are stubs.
+
+The one squad the peer does create is a task shadow: `task_shadow_of` sends a squad's own section when
+its commander cannot be resolved (`xrRazom/sync/xrr_join_sync.cpp:414-448`).
+
+A new bridge predicate, `xrr_is_host_squad_se(se)`, is `xrr_peer_world()` plus the class, minus task
+shadows, exactly as `xrr_is_host_creature_se` excludes them (`xrRazom/mirror/xrr_mirror_registry.cpp:369-372`).
+One window is left open: between the session's end and the removal of the level's objects, the peer's
+create gate is open while the peer world still stands, so a squad a script created then would count as
+the host's. Nothing creates one there today. `host_owns`
+(`xrRazom/sync/xrr_entity_release.cpp:144-156`) adds it beside `xrr_is_host_creature_se`, so
+`xrr_is_host_owned` refuses the peer's own Lua release of a squad, and the Lua gates below read the same
+predicate.
+
+A new module `xrRazom/sync/xrr_squad_rows.{h,cpp}` holds the one piece of per-squad state the peer
+needs: `squad id → wanted member ids`, the row's full STATE list, for late members.
 
 **The invariant everything below keeps:** a peer squad never holds a null member entry outside the
 create and refresh steps, and a member's `m_group_id` names exactly the squad whose `m_members` holds
@@ -130,7 +148,8 @@ it.
 `CSE_ALifeOnlineOfflineGroup::xrr_peer_link_members()` / `xrr_peer_unlink_members()`, new, under
 `XRGAME_EXPORTS` (`m_members` is private):
 - **Link:** for each listed id, `smart_cast<CSE_ALifeMonsterAbstract*>` the record and keep it only if
-  the cast succeeds and the id is a mirror or corpse here (`xrr_is_mirror_or_corpse`). A kept member
+  the cast succeeds and the record is the host's creature here (`xrr_is_host_creature_se`: alive or
+  dead, never a task shadow). A kept member
   whose `m_group_id` names another squad is first erased from that squad (the host moved it; Useful
   Idiots' split does this). Then set its pointer and `m_group_id`. Erase every other id. No switching,
   no registry calls.
@@ -143,12 +162,16 @@ it.
    `STATE_Read`; members are in `m_members` with null pointers. Remember the full list as `wanted`.
 2. Claim the id (`xrr_host_row_claim_id`):
    - refused → clear `m_members`, discard;
-   - wait (the id is still being freed) → park the parsed entry, newest per id wins, and retry it each
-     tick, with the same 5 s escape as the online drain's destroy window. The claim must not run after
-     the link: it can release a squatter, which runs Lua while members name an unregistered squad.
+   - wait (the id is still being freed) → clear `m_members`, discard, and park the raw row bytes,
+     newest per id wins. Each tick re-runs from step 1, with the same 5 s escape as the online drain's
+     destroy window. A parked CSE would carry null members into its destructor, so none is kept.
+     `peer_forget` drops a parked row.
+
+   The claim runs before the link: it can release a squatter, which runs Lua while members name an
+   unregistered squad.
 3. Link. **No member linked:** scope A holds no such squad; clear, discard, done.
 4. Pin: `flCanSave = FALSE`; `can_switch_online(false)`; `can_switch_offline(false)`;
-   `m_story_id = INVALID_STORY_ID`. Record the id in the squad set (the Lua gates below read it).
+   `m_story_id = INVALID_STORY_ID`.
 5. `xrr_host_row_register`. Nothing runs between the link and `groups().add` inside `register_object`.
    `on_before_register` resets the vertex; afterwards copy `o_Position`, `m_tNodeID` and `m_tGraphID`
    from the first linked member, as `register_member` does for its first member
@@ -175,9 +198,11 @@ only `k.id` and writes the same sympathy the host has: harmless.
 
 - **Late:** a member whose creature record registers after its squad's entry is linked from both
   creature paths, `apply_creature_rows` after `register_row` and `register_mirror` (the hand-built
-  record, `xrRazom/mirror/xrr_mirror_spawn.cpp:474`) after `add(id)`. Both call
+  record, `xrRazom/mirror/xrr_mirror_spawn.cpp:480`) once `create_mirror_cse` has registered it. Both call
   `xrr::squadrows::peer_member_registered(id)`: if a held squad lists the id in `wanted`, it links.
-  Scope B needs exactly this, so it is built now.
+  In scope A the only late case is the hand-built fallback, which no test session has hit yet: the join
+  bulk sends creatures first, and an edge entry goes out inside `add_online`. It is built now because
+  scope B needs exactly this, and because retiring `SquadOfMember` depends on every member linking.
 - **Leaving:** a member's release (`ENTITY_RELEASED`, `teardown_registered`) drops it from its squad
   through `on_unregister` → `unregister_member`, with E2. It is also dropped from `wanted`, so a
   re-minted id never links an unrelated creature into the old squad.
@@ -190,24 +215,31 @@ only `k.id` and writes the same sympathy the host has: harmless.
 stay. The destructor then unlinks every member (`Monsters.cpp:2246-2250`, with E2). That covers every
 caller: `STATIC_RELEASED`, a squatter eviction in `xrr_claim_host_id`, and a refresh to another
 section. `xrr_handle_static_released` only adds `xrr::squadrows::peer_forget(id)` beside its other
-forgets, which drops the squad set entry and `wanted`.
+forgets, which drops the squad's `wanted` and any parked row.
 
 ## Engine edits
 
-All on the peer side behind `xrr_is_peer_session()`, or host-only inside the bridge.
+The peer-side edits sit inside a squad-class method, so they gate on `xrr_peer_world()`, as creature
+methods do. The host-side seam (E7) returns inside the bridge unless this is a host in a session.
+
+**Teardown runs vanilla.** `xrr_peer_world()` ends in `remove_objects` (`Level_network.cpp:116` →
+`xrr_peer_world_end`), before the server deletes the a-life and its registry unregisters every object.
+So at teardown E2 and the Lua gates are off and vanilla's paths run: `unregister_member` re-adds members
+already in the registries, which `CSafeMapIterator::add` drops in Release (a `THROW2` in Debug,
+`safe_map_iterator_inline.h:38-46`), and `sim_squad_scripted:on_unregister` runs as it does on the host.
 
 | # | Where | Change |
 |---|---|---|
 | E1 | `xrServer_Objects_ALife_Monsters.h:576` area (under `XRGAME_EXPORTS`), `alife_online_offline_group.cpp` | `xrr_peer_link_members()` and `xrr_peer_unlink_members()` ([link and unlink](#link-and-unlink-e1)) |
-| E2 | `alife_online_offline_group.cpp:151-169` `unregister_member` | On a peer, skip `graph.update(member)` and `scheduled().add(member)`. The link never took the member out of either, so re-adding would double-register it. Sitting inside `unregister_member`, it covers every reach path: a member's own `on_unregister` (the common one), the destructor, `notify_on_member_death` after a local `GE_DIE`, Lua `se:kill()` (`Monsters.cpp:1400-1405`) and Lua `remove_npc` |
-| E3 | `alife_online_offline_group.cpp:56-95` `update` | After the commander copy, return on a peer, so an offline peer squad never runs the brain. It is reached only through L6 |
-| E4 | `alife_online_offline_group.cpp:103` `register_member` | Return on a peer. The peer has no squads of its own, and a mod's `squad:register_member` (Useful Idiots' split, `smr_pop`) must not switch host creatures |
-| E5 | `alife_online_offline_group.cpp:414` `force_change_position` | Return on a peer. It is how Lua `set_squad_position` would put a squad into the level registry, where `redundant()` releases it |
-| E6 | `xrRazom/sync/xrr_alife_teleport.cpp:114` `xrr_alife_teleport_routed` | On a peer, refuse an id `xrr_is_host_owned_entity` names. Today only world fixtures are routed (`:28-31`); vanilla `teleport_object` on an online-flagged squad runs `switch_offline` over the member mirrors and `graph().change` → `level().add`. Reachable now: `TeleportSquad` (`_g.script:522-533`) from Tasks QoL `tasks_agent_rescue` |
-| E7 | the four seam sites | `xrr_on_alife_squad_changed(ID)`; returns at once unless host in a session |
+| E2 | `alife_online_offline_group.cpp:151-169` `unregister_member` | On a peer, skip `graph.update(member)` and `scheduled().add(member)`. The link never took the member out of either. For an offline member the re-adds are duplicates; the real harm is `scheduled().add` of an online mirror, which is never scheduled. Sitting inside `unregister_member`, it covers every reach path: a member's own `on_unregister` (the common one), the destructor, `notify_on_member_death` after a local `GE_DIE`, Lua `se:kill()` (`Monsters.cpp:1400-1405`) and Lua `remove_npc` |
+| E3 | `alife_online_offline_group.cpp:103` `register_member` | Return on a peer. The peer has no squads of its own, and a mod's `squad:register_member` (Useful Idiots' split, `smr_pop`) must not switch host creatures |
+| E4 | `alife_online_offline_group.cpp:414` `force_change_position` | Return on a peer. It is how Lua `set_squad_position` would put a squad into the level registry, where `redundant()` releases it, and where the switch manager would run `on_failed_switch_online` or `switch_offline` over the mirrors (`:202-283`). L2's `set_squad_position` entry only keeps the peer from drifting from the host |
+| E5 | `xrRazom/sync/xrr_alife_teleport.cpp:114` `xrr_alife_teleport_routed` | On a peer, after the world-fixture branch (fixtures and cars are host-owned too and must still forward), refuse an id `xrr_is_host_owned_entity` names. Vanilla `teleport_object` on an online-flagged squad runs `switch_offline` over the member mirrors and `graph().change` → `level().add`. Reachable now: `TeleportSquad` (`_g.script:522-533`) from Tasks QoL `tasks_agent_rescue` |
+| E6 | `alife_online_offline_group.cpp:285` `switch_online`, `:302` `switch_offline` | Return on a peer. Both are Lua-callable virtuals: on a host squad they hit `R_ASSERT` on the field-written `m_bOnline`, or `add_online` / `remove_online` the member mirrors past the drain. No enabled GAMMA mod calls them on a squad today |
+| E7 | the five seam calls | `xrr_on_alife_squad_changed(ID)`; returns at once unless host in a session |
 
-`try_switch_online` keeps its existing gate (`xrr_peer_blocks_online`, `:207-214`). A peer squad never
-reaches it anyway: E5 and E6 keep it out of the level registry.
+`try_switch_online` keeps its existing gate (`xrr_peer_blocks_online`, `:211`). A peer squad never
+reaches it anyway: E4 and E5 keep it out of the level registry.
 
 ## Lua gates (peer only, `xrr_patch_client.script` unless named)
 
@@ -218,11 +250,11 @@ reaches it anyway: E5 and E6 keep it out of the level registry.
 | L3 | `sim_squad_scripted:on_register` / `on_unregister` (`sim_squad_scripted.script:1006-1032`) | Unreached | `SIMBOARD.squads[id] = true` fills mod loops (GAMMA `squads_filler` dereferences an unheld commander and a missing smart); `server_entity_on_register` → `axr_main` → `story_objects.check_spawn_ini_for_story_id` registers the squad's story id, and `get_story_squad` / `squad_exist` turn true, waking story effects (`kill_squad`, `teleport_squad*`, `heal_squad`, `set_squads_enemies`) | For a host-owned squad: only `cse_alife_online_offline_group.on_register` / `on_unregister`. The peer runs no simulation, so `SIMBOARD.squads` stays empty as today, and squad story ids stay unregistered. Scope B revisits both |
 | L4 | `utils_obj.execute_script_on_squad` (`utils_obj.script:426-440`) | A nil squad calls the forwarder once | It calls the forwarder per member, and the host re-expands each forward to the squad (`xrr_patch_companions.script:252-260`): N×N, toggles flip | In `xrr_patch_companions`, tag the forwarders `install_peer_orders` creates (`:466-474`) and the `__companion_remove` forwarder (`:609-612`); a peer wrap of `execute_script_on_squad` calls a tagged forwarder once with the original `obj`. The host op is unchanged. Do not move the expansion to the host per NPC: the peer's loop skips members without `db.storage` |
 | L5 | Dialog actions that returned early on a nil squad | `set_esc_2_12_stalker_fanat_as_companion` (`dialogs_escape.script:36-48`), `rescue_hostage` (`dialogs.script:617-632`), `txr_paid_companions` take/register; G_FLAT Individually Recruitable Companions `become_actor_companion_individually` / `become_paid_actor_companion_individually_and_register` (`stalker_cloning_utility.clone_stalker` reads the squad section, then the peer's nil `alife_create` errors mid-dialog) | They run locally: companion logic on mirrors, local money taken, a script error | One `xrr_dialog_delegate` row each, so they run on the host. The vanilla recruit dialog becomes visible (`is_non_story` / `is_actor_friend` pass); `become_actor_companion` already forwards, but the host's `__companion_add` does not re-check the squad cap: add it |
-| L6 | `sim_squad_scripted:update` stub (`xrr_patch_client.script:482`) | Empty: `update` is a luabind virtual (`xrServer_script_macroses.h:327-333`), so the stub replaces the C++ body too | Without a change the squad's position never moves | For a host-owned squad, call `cse_alife_online_offline_group.update(self)`, as vanilla's own `update` does first (`sim_squad_scripted.script:146`). E3 stops it after the commander copy |
+| L6 | `sim_squad_scripted:update` stub (`xrr_patch_client.script:496`) | Empty: `update` is a luabind virtual (`xrServer_script_macroses.h:327-333`), so the stub replaces the C++ body too | Without a change the squad's position never moves | `if self.online then cse_alife_online_offline_group.update(self) end`, as vanilla's own `update` calls the base first (`sim_squad_scripted.script:146`). Online, the C++ body copies the commander's position and never reaches the brain (`bfActive`, `alife_online_offline_group.cpp:41-44`). No ownership test: the stub exists only on a peer, where every squad but a task shadow is the host's, and a shadow is never online |
 
 `squad_on_update`, `squad_on_first_update` and `squad_on_npc_death` stay silent: the first two fire only
 from vanilla's Lua `update()`, which L6 does not run, the last only from `on_npc_death` (L2).
-`STATE_Read` → `init_squad_on_load` → `assign_squad_to_smart` is already stubbed (`:435`).
+`STATE_Read` → `init_squad_on_load` → `assign_squad_to_smart` is already stubbed (`:449`).
 
 ## What it fixes and what it retires
 
@@ -251,7 +283,7 @@ from vanilla's Lua `update()`, which L6 does not run, the last only from `on_npc
 **Known differences from the host, scope A:**
 - A squad's `npc_count()` / `commander_id()` count only linked members. While the squad is online every
   member is held, so they match; offline, or with a dropped member row, the commander can differ. The
-  `SQUAD_REGISTRY` spot anchors on the host's commander (`xrRazom/sync/xrr_squad_sync.cpp:239`), so map
+  `SQUAD_REGISTRY` spot anchors on the host's commander (`xrRazom/sync/xrr_squad_sync.cpp:241`), so map
   spots are unaffected.
 - Offline membership changes reach the peer at the squad's next online. A member released offline drops
   out by itself (its `ENTITY_RELEASED`).
@@ -267,7 +299,8 @@ B changes inputs, not mechanism:
 - **Members link as they arrive,** through `peer_member_registered` (already built in A).
 - **The host sends offline changes too:** the flush drops the "online or sent online" filter.
 - **The squad record replaces the beacon.** A `SQUAD_REGISTRY` MOVE writes the squad record's position;
-  offline members follow it once E3's return moves below `update`'s member copy, still above the brain.
+  offline members follow it through a peer branch in `update` that copies the squad's position onto its
+  members and returns before the brain.
   Beacons and `IsTrackedSquad` / `SquadOfMember` retire; the registry shrinks to a position feed.
 - **Story ids and `SIMBOARD.squads`** (L3) are revisited: with every squad real, `squad_exist` /
   `get_story_squad` can answer, and the story-effect gates of the census become necessary.
@@ -279,7 +312,7 @@ differ from the host's commander whenever that commander is not held.
 
 1. **`m_bOnline` mirrors the host's flag** (recommended). Lua reads `squad.online` (vanilla
    `has_items_to_sell`, companion checks), and the C++ `update` copies the commander's position only
-   while it is set (L6). Its costs are the synchronous release and E6, both needed anyway. Alternative:
+   while it is set (L6). Its costs are the synchronous release, E5 and E6. Alternative:
    always false on the peer; `squad.online` then lies for online squads, and the position never moves.
 2. **Squad story ids stay unregistered in scope A** (recommended). Registering them wakes story effects
    on the peer, which needs the census's story-effect gates. B decides it.
@@ -293,7 +326,7 @@ differ from the host's commander whenever that commander is not held.
 - `relationship_condlist` in `init_squad` runs `pick_section_from_condlist(db.actor, self)` at
   construction. Confirm `db.actor` exists when the join bulk is dispatched.
 - No peer path calls `squad:update()` besides the scheduled registry (a mirror's binder tick is cut at
-  `GameObject.cpp:1112`; `sim_squad_scripted:update` is stubbed).
+  `GameObject.cpp:1112` by `xrr_is_remote_authored`; `sim_squad_scripted:update` is stubbed).
 - A mod spot anchored on a squad id (Milspec, warfare `show()`): with a real record at a frozen offline
   position, check whether a stale spot appears.
 
@@ -314,6 +347,9 @@ Online and offline edges are hard to see in-game: use the logs and `xrr_goto`.
 | Useful Idiots splits a squad on the host | Peer: the moved member links into its new squad and leaves the old one; releasing it later leaves neither squad holding it |
 | A Tasks QoL agent rescue teleports a squad (peer) | Refused on the peer; the host's teleport arrives as positions |
 | A host squad keeps the id of a squatter on the peer (missed release) | The claim evicts it; no `GE_DESTROY` for a squad |
+| A peer joins next to an online squad; the squad then goes offline, and later the host wipes it out | Peer: the join bulk creates it, the offline entry arrives, then `STATIC_RELEASED` releases it |
+| A task targets a squad whose commander is unresolved (a squad-section task shadow) | The shadow is not counted as the host's: the peer's own release of it still works |
+| The peer quits to the menu with squads held | No crash or assert in teardown |
 | Emission on the peer with squads held | No local member removal; squads unchanged until the host's rows |
 | A host same-level quickload with a peer connected | No squad flood in the RPC stats; squads re-sent once by the join bulk |
 | Solo, and a host with no peers | Unchanged: every seam returns at once |
