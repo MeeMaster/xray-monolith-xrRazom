@@ -1537,28 +1537,24 @@ static u16 consume_units_of(CInventoryItem* itm, const PeerInventoryItem& rec, b
     return rec.remaining_uses > 0 ? rec.remaining_uses : 1;
 }
 
-u16 xrr_consume_party_section(pcstr section, u16 want)
+namespace
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->is_host() || !g_pGameLevel || !section || !section[0] || want == 0)
-        return 0;
+struct PartyCand
+{
+    u16       id;
+    u16       units;
+    bool      belt;
+    xr_string nick;   // copied, not referenced: the take loop mutates PeerDb
+};
+}
 
-    const bool multiuse = xrr_section_is_multiuse(section);
-    u16 taken           = 0;
-    u32 unreachable     = 0;
-    u32 candidates_seen = 0;
-    u32 overshoot       = 0;
-
-    // Collect before taking anything: a release re-enters PeerDb through the
-    // destroy hook, so nothing may mutate it mid-iteration.
-    struct Cand
-    {
-        u16       id;
-        u16       units;
-        xr_string nick;   // copied, not referenced: the take loop mutates PeerDb
-    };
-    xr_vector<Cand> cands;
-
+// Collected before taking anything: a release or a transfer re-enters PeerDb, so
+// nothing may mutate it mid-iteration. Belt last (GAMMA's frar never takes a worn
+// artefact), then smallest first, party-wide: the overshoot stays minimal and
+// nearly-spent items go before fresh ones.
+static void collect_party_candidates(XrrNetManager* mgr, pcstr section, bool multiuse,
+                                     xr_vector<PartyCand>& cands, u32& unreachable)
+{
     for (auto& kv : mgr->peer_db())
     {
         PeerPlayerData& pd = kv.second;
@@ -1576,21 +1572,65 @@ u16 xrr_consume_party_section(pcstr section, u16 want)
             CInventoryItem* itm = avatar_held_item(avatar_id, id);
             if (!itm)
             {
-                // Left PeerDb-only by the materialise: no host entity to destroy.
+                // Left PeerDb-only by the materialise: no host entity to act on.
                 ++unreachable;
                 continue;
             }
-            cands.push_back({ id, consume_units_of(itm, rec, multiuse), kv.first });
-            ++candidates_seen;
+            cands.push_back({ id, consume_units_of(itm, rec, multiuse),
+                              itm->CurrPlace() == eItemPlaceBelt, kv.first });
         }
     }
 
-    // Smallest first, party-wide: the overshoot stays minimal and nearly-spent
-    // items go before fresh ones.
-    std::sort(cands.begin(), cands.end(),
-              [](const Cand& a, const Cand& b) { return a.units < b.units; });
+    std::sort(cands.begin(), cands.end(), [](const PartyCand& a, const PartyCand& b)
+              { return a.belt != b.belt ? b.belt : a.units < b.units; });
+}
 
-    for (const Cand& c : cands)
+u16 xrr_gather_party_section(pcstr section, u16 want)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !section || !section[0] || want == 0)
+        return 0;
+
+    CObject* actor = Level().CurrentEntity();
+    if (!actor) return 0;
+    const u16 actor_id = static_cast<u16>(actor->ID());
+
+    const bool multiuse = xrr_section_is_multiuse(section);
+    u32 unreachable = 0;
+    xr_vector<PartyCand> cands;
+    collect_party_candidates(mgr, section, multiuse, cands, unreachable);
+
+    // An unsplittable last instance moves whole; its spare uses stay with the host.
+    u16 moved = 0;
+    for (const PartyCand& c : cands)
+    {
+        if (moved >= want) break;
+        if (xrr_transfer_item(c.id, actor_id, nullptr, nullptr))
+            moved = static_cast<u16>(moved + c.units);
+    }
+
+    Msg("[xrRazom][possess] party gather %s: asked=%u moved=%u unit=%s candidates=%u "
+        "unreachable=%u", section, want, moved, multiuse ? "uses" : "items",
+        u32(cands.size()), unreachable);
+    return moved;
+}
+
+u16 xrr_consume_party_section(pcstr section, u16 want)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr || !mgr->is_host() || !g_pGameLevel || !section || !section[0] || want == 0)
+        return 0;
+
+    const bool multiuse = xrr_section_is_multiuse(section);
+    u16 taken           = 0;
+    u32 unreachable     = 0;
+    u32 overshoot       = 0;
+
+    xr_vector<PartyCand> cands;
+    collect_party_candidates(mgr, section, multiuse, cands, unreachable);
+    const u32 candidates_seen = u32(cands.size());
+
+    for (const PartyCand& c : cands)
     {
         if (taken >= want) break;
 

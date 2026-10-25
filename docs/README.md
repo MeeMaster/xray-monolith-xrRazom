@@ -34,6 +34,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/features/xrr_coop_map_marks.md](designs/features/xrr_coop_map_marks.md) | implemented | Engine point spots + map marks (solo and co-op), pings on the map, other players' selected-task arrows |
 | [designs/features/xrr_paw_shared_pins.md](designs/features/xrr_paw_shared_pins.md) | superseded | Host-owned PAW map-pin board for every player, plus off-level seed deltas and a world-manifest apply callback |
 | [designs/features/xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
+| [designs/features/xrr_quest_reward_relay.md](designs/features/xrr_quest_reward_relay.md) | in-progress † | Quest rewards run the installed effects instead of copied formulas; party items gathered to the host before completion |
 | [designs/features/xrr_vehicle_passengers.md](designs/features/xrr_vehicle_passengers.md) | implemented † | Passenger seats in cars: an engine passenger mode, per-seat co-op sync, seat kept in the save sidecar |
 | [designs/ids/xrr_mirror_register_before_online.md](designs/ids/xrr_mirror_register_before_online.md) | implemented † | Register a mirror's CSE at dispatch and online it later, so join inventory sets and item facts land in stream order (#89) |
 | [designs/ids/xrr_mirror_spawn_cse_blob.md](designs/ids/xrr_mirror_spawn_cse_blob.md) | proposed | Build peer mirrors from the host CSE Spawn_Write blob instead of a hand-rolled 22-field record |
@@ -86,6 +87,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [xrr_peer_faction_goodwill.md](designs/features/xrr_peer_faction_goodwill.md) | implemented | Keep a peer's faction goodwill in step with the host, including side effects and negatives |
 | [xrr_player_rename.md](designs/features/xrr_player_rename.md) ⚠ | implemented † | Mid-session player rename validated by the host, re-keying the peer identity |
 | [xrr_proximity_voice_chat.md](designs/features/xrr_proximity_voice_chat.md) | proposed | Proximity voice chat: mic to Opus to GNS to positional OpenAL playback, mouth anim, VAD |
+| [xrr_quest_reward_relay.md](designs/features/xrr_quest_reward_relay.md) | in-progress † | Quest rewards run the installed effects: relay calls for per-player rolls, frar's price range, party items gathered to the host before completion, multifetch payout |
 | [xrr_rescue_animation.md](designs/features/xrr_rescue_animation.md) | implemented | Rescuer's dinamit gesture during the wounded-rescue hold, reusing PEER_ANIM |
 | [xrr_rescue_options.md](designs/features/xrr_rescue_options.md) | implemented | Session rules to switch off the wounded state or the rescue medkit, plus a Lua seam applying an item section's effects |
 | [xrr_squad_registry_sync.md](designs/features/xrr_squad_registry_sync.md) ⚠ | implemented | Host-authoritative squad registry so peers see all squad PDA marks |

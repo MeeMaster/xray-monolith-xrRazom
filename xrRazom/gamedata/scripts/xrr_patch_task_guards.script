@@ -142,6 +142,20 @@ local function install_host_after_hooks()
             end
         end
     end
+
+    -- Pays db.actor directly. No randomness, so every player gets the host's figure,
+    -- inside the replay's combined QUEST_REWARD.
+    local _orig_mf_remove = xr_effects.multifetch_remove
+    if type(_orig_mf_remove) == "function" then
+        xr_effects.multifetch_remove = function(a, b, c)
+            if not (XrrIsHosted() and _G.xrr_completing_task_id) then
+                return _orig_mf_remove(a, b, c)
+            end
+            local before = db.actor:money()
+            _orig_mf_remove(a, b, c)
+            xrr_quest_reward.accum_add(db.actor:money() - before, "")
+        end
+    end
 end
 
 -- Assault "Unknown enemy" spot: edge sends plus a 5 s keepalive (peers expire it at 15 s).

@@ -45,10 +45,8 @@ local CRATE_FAMILY = {
     "lttz_oa_take_drug_psy_blockade",
 }
 
-local function eco_rewards()  return game_difficulties.get_eco_factor("rewards")  or 1 end
-
--- Effects whose outcome can't be serialized: relay the CALL — the items blob carries
--- "@<effect>:<args>" and the peer's OnQuestReward re-runs the vanilla effect.
+-- The items blob carries "@<effect>:<args>" and the peer's OnQuestReward runs its
+-- installed effect: the mod's formula, and the peer's own roll.
 local function relay_call(name)
     return function(p)
         local parts = { "@" .. name }
@@ -57,40 +55,17 @@ local function relay_call(name)
     end
 end
 
--- → (money, items_blob). Random money/items re-roll per player, by design. Goodwill
--- has no capture: the C++ goodwill setter hook shares the host's actual write.
+-- (p, host_money_delta) → (money, items_blob). Goodwill has no capture: the C++
+-- goodwill setter hook shares the host's actual write.
 local REWARD_CAPTURE = {
-    reward_money = function(p)
-        return math.floor((tonumber(p[1]) or 500) * eco_rewards()), ""
-    end,
-    reward_random_money = function(p)
-        local m = eco_rewards()
-        local mn = math.floor(((tonumber(p[1]) or 500) * m) / 50)
-        local mx = math.floor(((tonumber(p[2]) or (tonumber(p[1]) or 500) + 1000) * m) / 50)
-        if mx < mn then mx = mn end
-        return math.random(mn, mx) * 50, ""
-    end,
-    reward_random_money_by_dist = function(p)
-        local var = utils_data.load_var(db.actor, p[1])
-        local lvl_task = var and var.lvl_task or level.name()
-        local lvl_target = var and var.lvl_target
-        local n = lvl_task and lvl_target
-            and txr_routes.get_shortest_path_num(lvl_task, lvl_target) or 1
-        local m = eco_rewards()
-        local mn = math.ceil(((tonumber(p[2]) or 500) * m) / 50)
-        local mx = math.ceil(((tonumber(p[3]) or ((tonumber(p[2]) or 500) + 1000)) * m) / 50)
-        if mx < mn then mx = mn end
-        local money = math.random(mn, mx) * 50
-        local sweets = math.ceil(n * money * (tonumber(p[4]) or 0.2))
-        return money + sweets, ""
-    end,
-    -- No eco_rewards(): the exact figure is why the mod declares its own effect.
-    reward_exact_money = function(p) return tonumber(p[1]) or 1, "" end,
-    reward_item        = function(p) return 0, tostring(p[1] or "") end,
-    reward_random_item = function(p)
-        if #p == 0 then return 0, "" end
-        return 0, tostring(p[math.random(#p)])
-    end,
+    reward_money        = relay_call("reward_money"),
+    reward_random_money = relay_call("reward_random_money"),
+    -- The host's outcome: its task var is pstor_reset by the same on_complete and
+    -- never reaches a peer for a host-taken task.
+    reward_random_money_by_dist = function(_, host_money_delta) return host_money_delta, "" end,
+    reward_exact_money  = relay_call("reward_exact_money"),
+    reward_item         = relay_call("reward_item"),
+    reward_random_item  = relay_call("reward_random_item"),
     give_actor = function(p) return 0, table.concat(p, ",") end,
     give_item  = function(p) return 0, tostring(p[1] or "") end,
     give_items = function(p) return 0, table.concat(p, ",") end,
@@ -140,23 +115,21 @@ local function crate_should_fire()
     return false
 end
 
--- Vanilla fetch_reward_and_remove pays again through reward_random_money after
--- task_callback's full-value grant. Expires because frar can return early.
-local _fetch_mute = { count = 0, expires = 0 }
+-- fetch_reward_and_remove pays through reward_random_money from a 1 s timer, after
+-- the replay: FIFO of the task ids those pays belong to. Expires because frar can
+-- return early without paying.
+local _frar_pending = {}
 local _frar_wrapped = false
-local function arm_fetch_pay_mute()
-    local now = time_global()
-    if now > _fetch_mute.expires then _fetch_mute.count = 0 end
-    _fetch_mute.count = _fetch_mute.count + 1
-    _fetch_mute.expires = now + 3000
+local function arm_fetch_pay_relay(task_id)
+    _frar_pending[#_frar_pending + 1] = { task_id = task_id, expires = time_global() + 3000 }
 end
-local function consume_fetch_pay_mute()
-    if _fetch_mute.count > 0 and time_global() <= _fetch_mute.expires then
-        _fetch_mute.count = _fetch_mute.count - 1
-        return true
+local function take_fetch_pay_relay()
+    local now = time_global()
+    while #_frar_pending > 0 do
+        local e = table.remove(_frar_pending, 1)
+        if now <= e.expires then return e.task_id end
     end
-    _fetch_mute.count = 0
-    return false
+    return nil
 end
 
 -- The pcall shields fail open: a throw would abort the condlist eval on one machine only.
@@ -230,15 +203,14 @@ function apply()
                 if XrrIsClient() and _G.xrr_in_condlist_effects then
                     return
                 end
-                -- A condlist-fired reward is a real one and never consumes the mute.
-                if name == "reward_random_money" and not _G.xrr_in_condlist_effects
-                   and consume_fetch_pay_mute() then
-                    printf("[xrRazom][quest] fetch vanilla pay muted (task_callback grant is the payment)")
-                    return
-                end
+                -- A condlist-fired reward is a real one and never takes a fetch entry.
+                local fetch_tid = name == "reward_random_money" and not _G.xrr_in_condlist_effects
+                    and XrrIsHosted() and take_fetch_pay_relay()
                 -- Reward effects call other wrapped effects; only the outermost may
                 -- capture, or the reward counts twice.
                 local nested = _G.xrr_in_reward_effect
+                local captures = capture and not nested and XrrIsHosted() and _G.xrr_in_condlist_effects
+                local money_before = captures and db.actor:money()
                 _G.xrr_in_reward_effect = true
                 local ok, err = pcall(orig, actor, npc, p)
                 _G.xrr_in_reward_effect = nested
@@ -246,8 +218,13 @@ function apply()
                     log_effect_err(name, err)
                     return  -- effect didn't run on host: don't broadcast a reward
                 end
-                if capture and not nested and XrrIsHosted() and _G.xrr_in_condlist_effects then
-                    local cok, money, items = pcall(capture, p or {})
+                if fetch_tid then
+                    local _, blob = capture(p or {})
+                    printf("[xrRazom][quest] fetch pay relayed id=%s %s", fetch_tid, blob)
+                    XrrAlife():SendQuestReward(fetch_tid, 0, blob)
+                end
+                if captures then
+                    local cok, money, items = pcall(capture, p or {}, db.actor:money() - money_before)
                     if not cok then
                         log_effect_err(name .. ":capture", money)
                     elseif _G.xrr_completing_task_id then
@@ -263,14 +240,14 @@ function apply()
         end
     end
 
-    -- Once-guarded: a double wrap would double-arm the mute count.
+    -- Once-guarded: a double wrap would arm each pay twice.
     if not _frar_wrapped then
         local _orig_frar = xr_effects.fetch_reward_and_remove
         if _orig_frar then
             _frar_wrapped = true
             xr_effects.fetch_reward_and_remove = function(actor, npc, p)
                 if XrrIsHosted() and _G.xrr_completing_task_id then
-                    arm_fetch_pay_mute()
+                    arm_fetch_pay_relay(_G.xrr_completing_task_id)
                 end
                 return _orig_frar(actor, npc, p)
             end

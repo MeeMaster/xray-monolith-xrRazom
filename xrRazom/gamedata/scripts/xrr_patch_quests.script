@@ -382,6 +382,20 @@ local function task_watch_entry(tid)
         end
     end
 
+    -- Required items only: optional ones stay host-held. Counted by section, so with
+    -- a peer contributing, any copy below required_item_<i>_cond still passes.
+    if functor == "multifetch_status_functor" then
+        local i = 1
+        while ini:line_exist(tid, "required_item_" .. i) do
+            local sec = ini:r_string_ex(tid, "required_item_" .. i)
+            if sec and ini_sys:section_exist(sec) then
+                local n = tonumber(ini:r_string_ex(tid, "required_item_" .. i .. "_num")) or 1
+                add(sec, (pass and pass[sec] or 0) + n)
+            end
+            i = i + 1
+        end
+    end
+
     local qsec = drx_stash_section_for(tid)
     if qsec then add(qsec, 1) end
     local rsec = recover_section_for(tid)
@@ -415,6 +429,61 @@ local function rebuild_watch_sets()
             task_watch[tid] = e
         end
     end
+end
+
+-- HOST: what a completion removes, [sec] = units; nil for nothing.
+local function completion_need_by_sec(id)
+    local watch = task_watch[id]
+    local need_by_sec
+    if watch and watch.pass then
+        need_by_sec = {}
+        for sec, n in pairs(watch.pass) do need_by_sec[sec] = n end
+    end
+    local rm = on_complete_remove_sections(id)
+    local schema = quest_schema_sections(id)
+    if schema then
+        rm = rm or {}
+        for sec, n in pairs(schema) do
+            if (rm[sec] or 0) < n then rm[sec] = n end
+        end
+    end
+    if rm then
+        need_by_sec = need_by_sec or {}
+        for sec, n in pairs(rm) do
+            -- MAX, not sum: both sources describe the same removal; a
+            -- sum would eat a peer's own second copy.
+            local prev = need_by_sec[sec] or 0
+            need_by_sec[sec] = (n > prev) and n or prev
+        end
+    end
+    return need_by_sec
+end
+
+-- HOST: [task_id] = { deadline, need } while the party's turn-in moves into the host actor.
+local _gathers = {}
+local GATHER_WAIT_MS = 2000
+
+local function gather_arrived(need)
+    for sec, n in pairs(need) do
+        if get_personal_item_count(sec) < n then return false end
+    end
+    return true
+end
+
+-- false when nothing moved, so a task with nothing to gather never waits.
+local function start_gather(id)
+    local need = completion_need_by_sec(id)
+    if not need then return false end
+    local moved = false
+    for sec, n in pairs(need) do
+        local short = n - get_personal_item_count(sec)
+        if short > 0 and XrrAlife():GatherPartyItems(sec, short) > 0 then moved = true end
+    end
+    if moved then
+        printf("[xrRazom][quest] gather id=%s: party turn-in moving to the host", id)
+        _gathers[id] = { deadline = time_global() + GATHER_WAIT_MS, need = need }
+    end
+    return moved
 end
 
 -- Vanilla defers give_talk_message2 and draws it only with a local TalkMenu up,
@@ -643,6 +712,7 @@ function apply()
     local _orig_npc_set_finished       = dialogs.npc_set_finished_task_complete
     local _orig_npc_sim_set_finished   = dialogs.npc_sim_set_finished_task_complete
     local _orig_task_callback          = task_manager.task_callback
+    local _orig_task_complete          = task_manager.CRandomTask.task_complete
     local _orig_give_reward            = task_objects.CGeneralTask.give_reward
     local _orig_general_give_task      = task_objects.CGeneralTask.give_task
 
@@ -856,7 +926,7 @@ function apply()
     task_manager.task_callback = function(tsk, state)
         -- The reward broadcast waits for the replay below: the wrapped xr_effects
         -- accumulate into xrr_quest_reward while on_complete/on_fail run.
-        local reward_task, reward_fetch, penalty_task
+        local reward_task, penalty_task
         if XrrIsHosted() then
             local tm_ = task_manager.get_task_manager()
             local id  = tsk:get_id()
@@ -865,15 +935,8 @@ function apply()
                 if rtask then
                     printf("[xrRazom][quest] task_callback COMPLETE id=%s -> broadcasting reward + state", id)
                     reward_task = rtask
-                    -- Rolled pre-replay: on_complete often pstor_resets the fetch var.
-                    reward_fetch = xrr_quest_reward.calc_fetch_money(id)
                     if not rtask.forced_status then
                         XrrAlife():SendForcedTaskState(id, 2)
-                    end
-                    local fetch_money = xrr_quest_reward.calc_fetch_money(id)
-                    if fetch_money > 0 then
-                        printf("[xrRazom][quest] giving host fetch_money=%s", tostring(fetch_money))
-                        dialogs.relocate_money(db.actor, fetch_money, "in")
                     end
                 end
             elseif state == task.fail then
@@ -909,31 +972,7 @@ function apply()
             -- on_complete strips only the host's share, min(before, need); snapshot
             -- BEFORE the replay since the removal lands a frame later.
             local completing = (state == task.completed) and XrrIsHosted()
-            local watch = completing and task_watch[id]
-            local need_by_sec
-            if watch and watch.pass then
-                need_by_sec = {}
-                for sec, n in pairs(watch.pass) do need_by_sec[sec] = n end
-            end
-            if completing then
-                local rm = on_complete_remove_sections(id)
-                local schema = quest_schema_sections(id)
-                if schema then
-                    rm = rm or {}
-                    for sec, n in pairs(schema) do
-                        if (rm[sec] or 0) < n then rm[sec] = n end
-                    end
-                end
-                if rm then
-                    need_by_sec = need_by_sec or {}
-                    for sec, n in pairs(rm) do
-                        -- MAX, not sum: both sources describe the same removal; a
-                        -- sum would eat a peer's own second copy.
-                        local prev = need_by_sec[sec] or 0
-                        need_by_sec[sec] = (n > prev) and n or prev
-                    end
-                end
-            end
+            local need_by_sec = completing and completion_need_by_sec(id)
             local before
             if need_by_sec then
                 before = {}
@@ -965,7 +1004,7 @@ function apply()
             end
             _G.xrr_completing_task_id = false
             if reward_task then
-                xrr_quest_reward.broadcast(reward_task, reward_fetch)
+                xrr_quest_reward.broadcast(reward_task)
             elseif penalty_task then
                 xrr_quest_reward.broadcast_fail(id)
             end
@@ -983,6 +1022,30 @@ function apply()
     function task_objects.CGeneralTask:give_task()
         if XrrIsClient() then self.on_init = nil end
         return _orig_general_give_task(self)
+    end
+
+    -- Engine-polled every frame per task. frar, multifetch_remove and remove_item
+    -- walk only db.actor, so the party's share moves in before the turn-in runs;
+    -- holding skips orig, which leaves forced_status unconsumed.
+    function task_manager.CRandomTask:task_complete(p1)
+        local tsk = self.task_info[p1]
+        if not tsk then return _orig_task_complete(self, p1) end
+        local fs = tsk.forced_status
+        if not (fs == "complete" or (fs == nil and tsk.last_check_task == "complete"))
+           or not db.actor or device().precache_frame > 1 or not XrrIsHosted() then
+            return _orig_task_complete(self, p1)
+        end
+        local g = _gathers[p1]
+        local now = time_global()
+        -- Left by a completion that never landed (failed while holding).
+        if g and now > g.deadline + 1000 then g = nil end
+        if not g then
+            if start_gather(p1) then return false end
+        elseif now < g.deadline and not gather_arrived(g.need) then
+            return false
+        end
+        _gathers[p1] = nil
+        return _orig_task_complete(self, p1)
     end
 
     function task_manager.CRandomTask:set_task_completed(task_id)

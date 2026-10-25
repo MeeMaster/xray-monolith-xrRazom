@@ -147,6 +147,10 @@ bool xrr_section_is_bolt(pcstr section);
 // taken: more than `want` when an instance cannot be split, less when short.
 u16 xrr_consume_party_section(pcstr section, u16 want);
 
+// Host: the same take, moved into the host actor instead of destroyed, so the
+// installed turn-in code prices and removes it. Returns the units moved.
+u16 xrr_gather_party_section(pcstr section, u16 want);
+
 // `section`, when given, must match too: a diverged id names some other item.
 bool xrr_avatar_holds_item(u16 avatar_id, u16 item_id, pcstr section = nullptr);
 

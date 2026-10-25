@@ -935,6 +935,11 @@ static void lua_alife_consume_party_items(XrrAlifeFacade*, pcstr section, u16 co
     xrr_consume_party_section(section, count);
 }
 
+static u16 lua_alife_gather_party_items(XrrAlifeFacade*, pcstr section, u16 count)
+{
+    return xrr_gather_party_section(section, count);
+}
+
 // Arm just before a task's on_complete effects. Self-closing.
 static void lua_alife_arm_quest_consume(XrrAlifeFacade*)
 {
@@ -1312,6 +1317,7 @@ void xrr_script_register(lua_State* L)
             .def("PartyItemCount",           &lua_alife_party_item_count)
             .def("PeerRecordHolds",          &lua_alife_peer_record_holds)
             .def("ConsumePartyItems",        &lua_alife_consume_party_items)
+            .def("GatherPartyItems",         &lua_alife_gather_party_items)
             .def("ArmQuestConsume",          &lua_alife_arm_quest_consume)
             .def("SendRfBind",               &lua_alife_send_rf_bind),
 

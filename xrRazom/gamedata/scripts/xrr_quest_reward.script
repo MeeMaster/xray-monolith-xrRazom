@@ -3,7 +3,7 @@
   Разом нас багато. (Together we are many.)
 
   Quest rewards: one QUEST_REWARD per completed task merges the task's reward
-  fields, the fetch payment, on_complete effects and rewards a dialog paid.
+  fields, on_complete effects and rewards a dialog paid.
 ]]
 
 -- Filled during the host's on_complete replay.
@@ -35,25 +35,6 @@ function take_pending(task_id)
     local p = pending[task_id]
     pending[task_id] = nil
     return p
-end
-
--- Rolls per call: the peers' share and the host's own credit deliberately differ.
-function calc_fetch_money(task_id)
-    local raw_oc = task_manager.task_ini:r_string_ex(task_id, "on_complete")
-    if not raw_oc then return 0 end
-    -- Optional 2nd arg = cost multiplier, e.g. fetch_reward_and_remove(var:1.25)
-    local fetch_var, fetch_mult = raw_oc:match("fetch_reward_and_remove%(([^:%)]+):?([%d%.]*)")
-    if not fetch_var then return 0 end
-    local sec = utils_data.load_var(db.actor, fetch_var)
-    local count = utils_data.load_var(db.actor, task_id .. "_fetch_count") or 1
-    if not (sec and ini_sys:section_exist(sec)) then return 0 end
-    local multi = game_difficulties.get_eco_factor("rewards") or 1
-    local cost = ini_sys:r_float_ex(sec, "cost") or 500
-    -- Vanilla's cost * count * mult ±10%, without its condition factor: fetch
-    -- sections are patches and parts at condition ≈ 1.
-    local total = cost * count * multi * (tonumber(fetch_mult) or 1)
-    local delta_r = math.floor(total * 0.1)
-    return math.random(math.floor(total - delta_r), math.floor(total + delta_r))
 end
 
 -- Reward extraction
@@ -92,9 +73,8 @@ end
 
 -- Broadcast
 
--- Call after _orig_task_callback. Roll fetch_money before it: on_complete
--- resets the fetch var, so a later roll reads nil.
-function broadcast(tsk, fetch_money)
+-- Call after _orig_task_callback.
+function broadcast(tsk)
     -- Cleared before the solo early-out so a solo completion leaves no stale entry.
     local pend = take_pending(tsk.id)
     if not XrrIsHosted() then
@@ -102,7 +82,6 @@ function broadcast(tsk, fetch_money)
         return
     end
     local money, items = extract(tsk)
-    money = money + (fetch_money or 0)
     local item_parts = {}
     for _, sec in ipairs(items) do item_parts[#item_parts + 1] = sec end
 
@@ -121,7 +100,7 @@ function broadcast(tsk, fetch_money)
     XrrAlife():SendQuestReward(tsk.id, money, items_blob)
 end
 
--- On-fail penalties: only the on_fail effect captures, no reward fields or fetch.
+-- On-fail penalties: only the on_fail effect captures, no reward fields.
 function broadcast_fail(task_id)
     local money, item_parts = accum.money, accum.items
     accum_reset()
