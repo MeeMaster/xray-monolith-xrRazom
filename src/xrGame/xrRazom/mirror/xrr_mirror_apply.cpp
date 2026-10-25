@@ -633,21 +633,21 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_TORCH)         { torch_on = rd.r_u8(); has_torch = true; }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
-        // An id this peer does not mirror must never reach a local object that wears it.
         const u16 client_id = npc_id;
-        if (!xrr_host_creature_at(client_id)) continue;
-
         CObject* obj = Level().Objects.net_Find(client_id);
         if (!obj)
         {
             // Offline here but online on the host: keep the CSE positioned so it onlines
             // at the right spot. Position only, never AI/anim/health state on an offline entity.
-            if (mask & AI_POS)
+            if ((mask & AI_POS) && xrr_host_creature_at(client_id))
                 if (const CALifeSimulator* ca = ai().get_alife())
                     if (CSE_Abstract* se = ca->objects().object(client_id, true))
                         se->o_Position = pos;
             continue;
         }
+
+        // An id this peer does not mirror must never reach a local object that wears it.
+        if (obj->getDestroy() || !xrr_is_npc_mirror(obj)) continue;
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
