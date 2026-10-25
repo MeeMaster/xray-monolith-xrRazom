@@ -565,6 +565,11 @@ bool xrr_world_rows_send(HSteamNetConnection conn, u64 netid)
     return true;
 }
 
+void xrr_write_row_entry(XrrWriter& w, CSE_ALifeDynamicObject* se)
+{
+    write_row_entry(w, se, /*strip_client_data*/ false, /*with_se*/ false);
+}
+
 u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool refresh_children)
 {
     const size_t count_at = w.buf.size();

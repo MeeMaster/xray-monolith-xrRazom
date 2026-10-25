@@ -118,7 +118,14 @@ bool xrr_alife_teleport_routed(u16 id, u16 gvid, u32 lvid, const Fvector& pos)
     if (mgr->is_host()) return xrr_alife_teleport_host(id, gvid, lvid, pos);
 
     CSE_ALifeDynamicObject* se = fixture_se(id);
-    if (!se) return false;
+    if (!se)
+    {
+        // A host squad's teleport would offline its member mirrors and put it in the
+        // level registry; the host's move arrives as positions.
+        if (!xrr_is_host_owned_entity(id)) return false;
+        Msg("[xrRazom][teleport] %u not moved: the host owns it", u32(id));
+        return true;
+    }
 
     if (s_in_change_hook)
     {

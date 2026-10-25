@@ -80,8 +80,8 @@ queue, so its loadout is never sent twice.
 
 **The join bulk.** `xrr_proxy_emit_join_sync_to` (`player/xrr_peer_proxy.cpp`) runs from
 `handle_client_ready` in C++, before the joining peer's avatar spawns. It writes every row creature
-the host has online, refreshing the children, plus the record-kind entries: avatars of other peers,
-crows, and the host actor.
+the host has online, refreshing the children, then every online squad ([Squads](#squads)), plus the
+record-kind entries: avatars of other peers, crows, and the host actor.
 
 **Offline.** `xrr_on_alife_npc_offline` tests the creature class on the CSE, not on a client object,
 so a creature whose client spawn is still held by antifreeze is covered too. `ENTITY_OFFLINE` goes to
@@ -252,43 +252,88 @@ alive, weapon, visual, name, community, stance, flags, and `owner_netid` for an 
 
 ## Squads
 
-**The peer holds no squad objects.** A squad record needs every member registered
-(`register_member` dereferences each member id), and under the edge model the peer holds only the
-creatures the host has online. Real squad records would also put vanilla squad Lua to work on the peer:
-`remove_npc` and the `death_condlist`, `set_squad_position`, `squad_exist`. All of that would need gating.
+**A peer holds a squad whenever it holds at least one of its members.** The squad is a host row like a
+creature: a record at the host's id, pinned, refreshed in place, deleted only by the host's release. So
+`get_object_squad(mirror)` answers on the peer, and `group_id` is set. The design, with the engine facts
+it rests on, is [xrr_squad_rows.md](../designs/world/xrr_squad_rows.md).
 
-What the peer has instead is **`SQUAD_REGISTRY`** (`sync/xrr_squad_sync.cpp`). The host scans its squads
-every 2 s and sends upserts, moves and removes. An upsert carries the member ids (up to 255), and the
-host re-sends it when the crc of the member list changes. The peer draws its own squad map spots from it,
-anchored on the commander's mirror, and keeps a member → squad index. Lua can query the index:
+**Host.** The seam `xrr_on_alife_squad_changed` (`alife_online_offline_group.cpp`, five calls: the
+squad's online and offline switches, both exits of `register_member`, `unregister_member`) only marks the
+squad dirty under a mutex, and only on a host in a session with peers. `xrr::squadrows::host_flush`
+(`sync/xrr_squad_rows.*`) runs in `XrrNetManager::run_frame_polls` and sends the dirty squads:
+- A squad that is online, or was sent online and is offline now, goes to every ready peer as a
+  `XRR_ONLINE_SQUAD` (2) entry on `ALIFE_ENTITY_ONLINE`: one row entry (no se blob), then the host
+  squad's `m_bOnline`. A squad never sent online and offline now sends nothing.
+- The join bulk adds every online squad after the creature rows, so a squad links members that are
+  already registered. `EmitJoinSync` ends `; N squads)`.
+- `STATIC_RELEASED` is voiced for a released squad only if an entry was ever sent for it (online or
+  offline, until its release): the host releases many sim squads no peer ever held.
+- The host's squad sets are cleared with the creation-row queue (a host save load, the session's
+  end) and at a peer's world begin.
+
+**Peer.** In a peer world every squad but a task shadow is the host's (`xrr_is_host_squad_se`, counted by
+`host_owns`), so the peer's own Lua release of one is refused.
+- **Create:** claim the id, link the members the row lists that are host creatures here, pin the record
+  (`flCanSave`, `can_switch_online` and `can_switch_offline` off, no story id), register it, copy the
+  commander's position, and write `m_bOnline` from the row. The claim runs before the link. A row
+  whose claim must wait is parked and retried each tick for 5 s, then dropped. A row with no member held
+  creates nothing.
+- **Link, not register:** `register_member` is a no-op on a peer, because it onlines members. The row's
+  list is set by `xrr_peer_link_members`, which also takes a member out of any squad it was in.
+  `m_group_id` always names the squad that lists the member.
+- **Refresh:** unlink, read the row in place, link. A squad that lost its last held member stays, empty,
+  until the host releases it.
+- **Late members:** a creature that registers after its squad's row links from both creature create paths
+  (`peer_member_registered`). Each member id has one owning squad.
+- **Release:** `xrr_release_entity` releases a squad synchronously, since it has no client object to
+  answer `GE_DESTROY`. Any release drops the id from the wanted lists and the parked rows.
+- **Engine gates** keep the peer's a-life off it: `switch_online`, `switch_offline`, `register_member` and
+  `force_change_position` return; `unregister_member` skips the registry re-adds; a peer teleport of a
+  host-owned id is refused.
+- **Lua** (`xrr_patch_client.script`): `update` follows the commander while online and never reaches the
+  brain. `remove_npc`, `on_npc_death`, `set_squad_position`, `set_squad_relation` and `assign_smart` do
+  nothing on a host squad. `on_register` skips the simulation board and the story id registration.
+
+**`SQUAD_REGISTRY`** (`sync/xrr_squad_sync.cpp`) stays for what rows do not give: the peer's squad map
+spots, the beacons, and offline squads. The host scans its squads every 2 s and sends upserts, moves and
+removes. An upsert carries the member ids (up to 255), and the host re-sends it when the crc of the
+member list changes. The peer anchors the spot on the commander's mirror and keeps a member → squad
+index. Lua can query the index:
 - `XrrAlife():SquadOfMember(id)` (65535 = untracked);
 - `XrrAlife():IsTrackedSquad(id)`.
 
-The consumers are all peer-only: handing in a simulation task to a squad member, the DRX
+The index consumers are peer-only: handing in a simulation task to a squad member, the DRX
 `drx_sl_dont_has_npc_task` check, and `xr_conditions.task_giver_alive` for a squad giver. Only the DRX
-dialogs record a squad as the task giver. The normal job dialog records the NPC.
+dialogs record a squad as the task giver. The normal job dialog records the NPC. `SquadOfMember` is
+retired only once the tests show every online squad linked.
 
-Full squad records would be reconsidered only if a squad consumer fails in a way this lookup cannot
-answer. The plan's stage-6 check lists what that build would need.
+**Known differences from the host.** A squad's `npc_count()` and `commander_id()` count the linked
+members only. Online they match the host's; offline, or with a dropped member row, the commander can
+differ. An offline peer squad keeps the position it had when it went offline.
 
 ## Log lines that prove it
 
 Host:
 - `[xrRazom][rows] creature online: id=… sec=…, N B`, one per a-life online.
+- `[xrRazom][rows] squad sent: id=… sec=… online|offline, N members, B B`, one per squad edge sent.
 - `[xrRazom][Server] Client ready: id=…`, then `EmitJoinSync: N entities → peer … (M creatures as
-  rows, B B)`, then `Spawned peer proxy`, then `JOIN_BULK_COMPLETE`.
+  rows, B B; K squads)`, then `Spawned peer proxy`, then `JOIN_BULK_COMPLETE`.
 
 Peer:
 - `[xrRazom][rows] creature created: id=… alive|dead, N children (K dropped)`, the first time a
   creature is seen;
 - `[xrRazom][rows] creature refreshed: id=… children kept=… registered=… released=… dropped=…`, on
   a re-online. A healthy session reads `registered=0 released=0` almost everywhere;
+- `[xrRazom][rows] squad created: id=… sec=… online|offline, N of M linked`, then `squad refreshed: …`
+  on every later edge; `squad <id>: late member <id> linked, N of M` when a member registered after its
+  squad;
 - `[xrRazom][Client] MirrorOnline`, one per online;
 - `[xrRazom][Client] mirror online waiting: …`: the destroy window, caught. A later
   `stopped waiting … onlining anyway` means the 5 s escape fired.
 
 Warning signs: `is on another level — dropped`, `not registered — …; it mirrors through the create
-path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`.
+path`, `unreadable`, `over the message cap`, `MirrorSpawn failed`, `squad row id=… not registered — …`, and
+`squad row id=…: the id was still taken after … ms — dropped`.
 
 **Forcing edges.** A creature goes offline only when **every** player is far from it. Teleport both
 players away with `xrr_goto <id>` to a far object, wait a few seconds, and teleport back. The proof is
@@ -305,8 +350,10 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
 - **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind
   it. Not measured.
-- **Squads:** squads that `SQUAD_REGISTRY` skips are never indexed (monster and zombied squads, and
-  communities outside its faction list). Members past 255 are dropped. Offline membership changes are
-  not sent.
+- **Squads:** the peer holds a squad only while it holds one of its members, and an offline membership
+  change reaches it at the squad's next online. A member whose creature record is not held is not
+  linked. Squads that `SQUAD_REGISTRY` skips are never indexed (monster and zombied squads, and
+  communities outside its faction list), and its members past 255 are dropped. Squad story ids stay
+  unregistered and `SIMBOARD.squads` stays empty on the peer.
 - **`PLAYER_STATE: no avatar`** lines while the join bulk applies are noise: the host's avatar spawns a
   few seconds after the peer's world is ready.

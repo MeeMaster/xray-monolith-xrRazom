@@ -30,6 +30,7 @@
 #include "xrServer_Objects_ALife_Monsters.h"
 #include "Entity.h"
 #include "../sync/xrr_online_bulk.h"
+#include "../sync/xrr_squad_rows.h"
 
 // Per-id state of peer-side mirror NPCs, plus the engine-bridge entry points.
 // Mirrors are gated by the peer-world flag and their class, never by
@@ -288,6 +289,7 @@ static u16  s_host_death_id = u16(-1);
 void xrr_peer_world_begin()
 {
     s_peer_world = true;
+    xrr::squadrows::clear();
 }
 
 void xrr_peer_world_end()
@@ -369,6 +371,12 @@ bool xrr_is_npc_mirror(const CObject* o)
 bool xrr_is_host_creature_se(const CSE_Abstract* se)
 {
     return s_peer_world && se && xrr_creature_is_mirrored(se) && !s_task_shadows.count(se->ID);
+}
+
+bool xrr_is_host_squad_se(const CSE_Abstract* se)
+{
+    return s_peer_world && se && smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se)
+        && !s_task_shadows.count(se->ID);
 }
 
 bool xrr_host_creature_at(u16 id)

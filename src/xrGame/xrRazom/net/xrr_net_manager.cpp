@@ -28,6 +28,7 @@
 #include "../sync/xrr_item_facts_host.h"
 #include "../sync/xrr_item_facts_peer.h"
 #include "../sync/xrr_creation_rows.h"
+#include "../sync/xrr_squad_rows.h"
 #include "../sync/xrr_item_se_data.h"
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_world_seed.h"
@@ -750,6 +751,8 @@ void XrrNetManager::run_frame_polls(lua_State* L)
     xrr_probe_zone_begin(XPZ_POLLS);
     // First: the reply and fact senders below must see this frame's creations announced.
     if (m_is_host) xrr_creation_rows_host_tick();
+    if (m_is_host) xrr::squadrows::host_flush();
+    else           xrr::squadrows::peer_tick();
     // A peerless host has no receivers; a join re-seeds via send_full/send_equipped.
     if (!m_is_host || !m_players.peers().empty())
         xrr_player_sync_poll_equipped(this);

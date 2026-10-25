@@ -3,6 +3,7 @@
 #include "xrr_mirror_registry.h"
 #include "xrr_mirror_apply.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_squad_rows.h"
 #include "character_community.h"
 #include "../ai/xrr_ai_flags.h"
 #include "ai/stalker/ai_stalker.h"
@@ -497,6 +498,7 @@ MirrorClaim MirrorRegistry::register_mirror(const PendingMirrorSpawn& entry)
     // alone keeps a-life from onlining it before the drain does.
     if (auto* dyn = smart_cast<CSE_ALifeDynamicObject*>(se))
         dyn->can_switch_online(false);
+    xrr::squadrows::peer_member_registered(u16(se->ID));
     return MirrorClaim::Adopted;
 }
 
@@ -636,6 +638,7 @@ XrrRowsApply MirrorRegistry::apply_creature_rows(XrrReader& rd, PendingMirrorSpa
     }
     Msg("[xrRazom][rows] creature created: id=%u sec=%s %s, %u children (%u dropped)",
         u32(id), out.section.c_str(), alive ? "alive" : "dead", children, dropped);
+    xrr::squadrows::peer_member_registered(id);
     return XrrRowsApply::Enqueue;
 }
 

@@ -8,6 +8,7 @@
 #include "alife_simulator.h"
 #include "alife_object_registry.h"
 #include "xrServer_Objects_ALife.h"
+#include "xrServer_Objects_ALife_Monsters.h"
 #include "Level.h"
 #include "../../xrEngine/xr_object_list.h"
 #include "xrServer.h"
@@ -152,6 +153,7 @@ namespace
         return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
             || xrr_world_rows_peer_owns(u16(se->ID))
             || xrr_is_host_creature_se(se)
+            || xrr_is_host_squad_se(se)
             || xrr_is_player_dummy(u16(se->ID));
     }
 }
@@ -211,7 +213,8 @@ void xrr_release_entity(u16 id)
         if (se)
         {
             CSE_ALifeObject* ao = smart_cast<CSE_ALifeObject*>(se);
-            if (ao && ao->m_bOnline && g_pGameLevel)
+            // A squad never had a client object to answer GE_DESTROY.
+            if (ao && ao->m_bOnline && g_pGameLevel && !smart_cast<CSE_ALifeOnlineOfflineGroup*>(se))
             {
                 // Before the send: its reject clears ID_Parent to 0xFFFF before
                 // CALifeSimulatorBase::release's copy of this hook can read it.

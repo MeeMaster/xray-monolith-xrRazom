@@ -8,6 +8,7 @@
 #include "../core/xrr_id_space.h"
 #include "../player/xrr_player_sync.h"
 #include "../sync/xrr_online_bulk.h"
+#include "../sync/xrr_squad_rows.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_item_facts_host.h"
@@ -347,6 +348,9 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
     u32 creatures = 0, creature_bytes = 0;
     xr_vector<u16> rowed;
     bulk_add_creature_rows(mgr, bulk_count, creatures, creature_bytes, rowed);
+    // After the creatures: a squad links members already registered.
+    const u32 squads = xrr::squadrows::host_add_join_bulk(mgr->online_bulk());
+    bulk_count += squads;
 
     if (bulk_add_host_actor(mgr, peer_netid))
         ++bulk_count;
@@ -355,8 +359,8 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
     // After the flush: a fact must not overtake its holder's rows.
     for (const u16 id : rowed)
         xrr_send_unrowed_children_to(peer_netid, id);
-    Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu (%u creatures as rows, %u B)",
-        bulk_count, peer_netid, creatures, creature_bytes);
+    Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu (%u creatures as rows, %u B; %u squads)",
+        bulk_count, peer_netid, creatures, creature_bytes, squads);
 }
 
 // Peer avatar lifecycle

@@ -17,6 +17,7 @@
 #include "xrr_world_seed.h"
 #include "xrr_world_rows.h"
 #include "xrr_creation_rows.h"
+#include "xrr_squad_rows.h"
 #include "../net/xrr_world_entry.h"
 #include "xrr_destroyable_sync.h"
 #include "xrr_entity_release.h"
@@ -528,6 +529,7 @@ void xrr_handle_static_released(XrrReader& rd)
         XrrZoneStateSync::forget(id);
         xrr_heli_forget(id);
         XrrPdaSync::forget_stash_object(id);
+        xrr::squadrows::peer_forget(id);
 
         CSE_Abstract* se = ai().alife().objects().object(id, true);
         if (!se) continue;
@@ -556,6 +558,8 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     XrrPdaSync::forget_stash_object(static_cast<u16>(se->ID));
     XrrNetManager* mgr = XrrNetManager::get();
 
+    if (xrr_peer_world())
+        xrr::squadrows::peer_forget(static_cast<u16>(se->ID));
     if (!mgr || !mgr->is_session_active() || !mgr->is_host()) return;
 
     // An offline release never reaches Process_event_destroy's forget. Before the
@@ -571,10 +575,14 @@ void xrr_on_alife_entity_release(class CSE_Abstract* se)
     if (!se->cast_creature_abstract())
     {
         const CSE_ALifeObject* obj = smart_cast<const CSE_ALifeObject*>(se);
-        const bool offline_root = obj && !obj->m_bOnline && se->ID_Parent == u16(-1)
-                                  && !smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se);
+        const bool squad = smart_cast<const CSE_ALifeOnlineOfflineGroup*>(se) != nullptr;
+        const bool offline_root = obj && !obj->m_bOnline && se->ID_Parent == u16(-1) && !squad;
+        // The host releases many sim squads no peer ever held.
+        const bool held_squad = squad && xrr::squadrows::host_held(static_cast<u16>(se->ID));
+        if (squad)
+            xrr::squadrows::host_forget(static_cast<u16>(se->ID));
         if (se->m_tSpawnID != ALife::_SPAWN_ID(-1) || xrr_is_static_world_seed_se(se)
-            || offline_root)
+            || offline_root || held_squad)
             xrr_broadcast_static_released(static_cast<u16>(se->ID), se->s_name.c_str());
         return;
     }

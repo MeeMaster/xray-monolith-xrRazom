@@ -1,8 +1,8 @@
 # Squads as host rows
 
-Status: proposed. Scope A: the peer holds a squad whenever it holds at least one of its members. Scope
-B, every squad in the cut, is an extension of this design (see [Scope B](#scope-b-every-squad)). Paths
-are relative to `src/xrGame/` unless stated otherwise.
+Status: built (scope A), untested in-game. Scope A: the peer holds a squad whenever it holds at least
+one of its members. Scope B, every squad in the cut, is an extension of this design (see
+[Scope B](#scope-b-every-squad)). Paths are relative to `src/xrGame/` unless stated otherwise.
 
 Builds on the mirror-set split
 ([xrr_remote_authored_predicates.md](../architecture/xrr_remote_authored_predicates.md)). There is no
@@ -111,7 +111,8 @@ creatures. **Protocol 143** (a new kind is a payload change). No new message slo
 `xrr_on_alife_entity_release` (`xrRazom/sync/xrr_alife_send.cpp:570-578`) voices a non-creature
 release through `STATIC_RELEASED` only for spawn-graph objects, seed fixtures and offline roots, and
 excludes squads from the last. Story squads already pass (they have a spawn id); sim squads do not. Add
-`CSE_ALifeOnlineOfflineGroup` to the voiced condition, only for a squad in the sent-online set: the host
+`CSE_ALifeOnlineOfflineGroup` to the voiced condition, only for a squad an entry was ever sent for (a
+held set, separate from the flush's sent-online filter, which an offline entry clears): the host
 releases many sim squads no peer ever held. No wire change: `STATIC_RELEASED` already means "a host
 non-creature released, by id and section". It is already sent from the a-life thread on a redundant
 release, so voicing squads adds no new threading case.
@@ -247,9 +248,9 @@ reaches it anyway: E4 and E5 keep it out of the level registry.
 |---|---|---|---|---|
 | L1 | `_G.alife_release` (`xrRazom/gamedata/scripts/xrr_core.script:163-172`) | The squad branch is dead (no squad) | `remove_npc(id, true)` → local unregister, `death_condlist` on the last member, `release(self)`; the group branch reaches `remove_squad` | Hoist the `XrrIsConnected() and xrr_is_host_owned(id)` test above both branches. A host-owned squad is refused, never forwarded: the host's despawn handler refuses only creatures and avatars, then runs `remove_squad` (`xrr_net_server.script:157-164`) |
 | L2 | `sim_squad_scripted:remove_npc`, `on_npc_death`, `set_squad_position`, `set_squad_relation`, `assign_smart` | Unreached | Reached by surge kill sweeps (`surge_manager` 1387/1411, GAMMA Preblowout), story effects, a local `GE_DIE` | No-op when `xrr_is_host_owned(self.id)`. Membership changes only on the host's row, with no `death_condlist` here; the host's runs and its effects replicate |
-| L3 | `sim_squad_scripted:on_register` / `on_unregister` (`sim_squad_scripted.script:1006-1032`) | Unreached | `SIMBOARD.squads[id] = true` fills mod loops (GAMMA `squads_filler` dereferences an unheld commander and a missing smart); `server_entity_on_register` → `axr_main` → `story_objects.check_spawn_ini_for_story_id` registers the squad's story id, and `get_story_squad` / `squad_exist` turn true, waking story effects (`kill_squad`, `teleport_squad*`, `heal_squad`, `set_squads_enemies`) | For a host-owned squad: only `cse_alife_online_offline_group.on_register` / `on_unregister`. The peer runs no simulation, so `SIMBOARD.squads` stays empty as today, and squad story ids stay unregistered. Scope B revisits both |
-| L4 | `utils_obj.execute_script_on_squad` (`utils_obj.script:426-440`) | A nil squad calls the forwarder once | It calls the forwarder per member, and the host re-expands each forward to the squad (`xrr_patch_companions.script:252-260`): N×N, toggles flip | In `xrr_patch_companions`, tag the forwarders `install_peer_orders` creates (`:466-474`) and the `__companion_remove` forwarder (`:609-612`); a peer wrap of `execute_script_on_squad` calls a tagged forwarder once with the original `obj`. The host op is unchanged. Do not move the expansion to the host per NPC: the peer's loop skips members without `db.storage` |
-| L5 | Dialog actions that returned early on a nil squad | `set_esc_2_12_stalker_fanat_as_companion` (`dialogs_escape.script:36-48`), `rescue_hostage` (`dialogs.script:617-632`), `txr_paid_companions` take/register; G_FLAT Individually Recruitable Companions `become_actor_companion_individually` / `become_paid_actor_companion_individually_and_register` (`stalker_cloning_utility.clone_stalker` reads the squad section, then the peer's nil `alife_create` errors mid-dialog) | They run locally: companion logic on mirrors, local money taken, a script error | One `xrr_dialog_delegate` row each, so they run on the host. The vanilla recruit dialog becomes visible (`is_non_story` / `is_actor_friend` pass); `become_actor_companion` already forwards, but the host's `__companion_add` does not re-check the squad cap: add it |
+| L3 | `sim_squad_scripted:on_register` / `on_unregister` (`sim_squad_scripted.script:1006-1032`) | Unreached | `SIMBOARD.squads[id] = true` fills mod loops (GAMMA `squads_filler` dereferences an unheld commander and a missing smart); `server_entity_on_register` → `axr_main` → `story_objects.check_spawn_ini_for_story_id` registers the squad's story id, and `get_story_squad` / `squad_exist` turn true, waking story effects (`kill_squad`, `teleport_squad*`, `heal_squad`, `set_squads_enemies`) | For a host-owned squad: only `cse_alife_online_offline_group.on_register` / `on_unregister`. The peer runs no simulation, so `SIMBOARD.squads` stays empty as today, and squad story ids stay unregistered. Scope B revisits both. `on_unregister` repeats the choice `on_register` made (the squad object's `xrr_host_owned` field), because a task shadow is forgotten before `on_unregister` runs |
+| L4 | `utils_obj.execute_script_on_squad` (`utils_obj.script:426-440`) | A nil squad calls the forwarder once | It calls the forwarder per member, and the host re-expands each forward to the squad (`xrr_patch_companions.script:252-260`): N×N, toggles flip | In `xrr_patch_companions`, tag the setter forwarders `install_peer_orders` creates and the `__companion_remove` forwarder; the wrap of `execute_script_on_squad`, installed in `install_peer_orders`, calls a tagged forwarder once with the original `obj`. The host op is unchanged. Do not move the expansion to the host per NPC: the peer's loop skips members without `db.storage` |
+| L5 | Dialog actions that returned early on a nil squad | `set_esc_2_12_stalker_fanat_as_companion` (`dialogs_escape.script:36-48`), `rescue_hostage` (`dialogs.script:617-632`), `txr_paid_companions` take/register; G_FLAT Individually Recruitable Companions `become_actor_companion_individually` / `become_paid_actor_companion_individually_and_register` (`stalker_cloning_utility.clone_stalker` reads the squad section, then the peer's nil `alife_create` errors mid-dialog) | They run locally: companion logic on mirrors, local money taken, a script error | Fanat and `rescue_hostage` are `SPECIAL_DIALOGS` rows in `xrr_patch_companions`, so they run on the host. `txr_paid_companions` keeps `take_guard_money_*` local (the peer pays) and forwards the contract registration as `__paid_companion:<days>`; the host's handler runs vanilla `register_paid_companion` and sets the period. The vanilla recruit dialog becomes visible (`is_non_story` / `is_actor_friend` pass) and `become_actor_companion` already forwards. The host does not re-check the squad cap: story recruit dialogs omit it, and the peer's precondition counts the host's offline companions too (`CompanionKnownCount`). G_FLAT Individually Recruitable Companions forwards its recruit (`xrr_patch_individually_recruitable_companions.script`): the host clones, releases and recruits the clone with the peer as leader, and skips the mod's dialog reopen, which would open on the host's screen |
 | L6 | `sim_squad_scripted:update` stub (`xrr_patch_client.script:496`) | Empty: `update` is a luabind virtual (`xrServer_script_macroses.h:327-333`), so the stub replaces the C++ body too | Without a change the squad's position never moves | `if self.online then cse_alife_online_offline_group.update(self) end`, as vanilla's own `update` calls the base first (`sim_squad_scripted.script:146`). Online, the C++ body copies the commander's position and never reaches the brain (`bfActive`, `alife_online_offline_group.cpp:41-44`). No ownership test: the stub exists only on a peer, where every squad but a task shadow is the host's, and a shadow is never online |
 
 `squad_on_update`, `squad_on_first_update` and `squad_on_npc_death` stay silent: the first two fire only
@@ -310,6 +311,8 @@ differ from the host's commander whenever that commander is not held.
 
 ## Decisions
 
+All three are confirmed as recommended.
+
 1. **`m_bOnline` mirrors the host's flag** (recommended). Lua reads `squad.online` (vanilla
    `has_items_to_sell`, companion checks), and the C++ `update` copies the commander's position only
    while it is set (L6). Its costs are the synchronous release, E5 and E6. Alternative:
@@ -353,9 +356,3 @@ Online and offline edges are hard to see in-game: use the logs and `xrr_goto`.
 | Emission on the peer with squads held | No local member removal; squads unchanged until the host's rows |
 | A host same-level quickload with a peer connected | No squad flood in the RPC stats; squads re-sent once by the join bulk |
 | Solo, and a host with no peers | Unchanged: every seam returns at once |
-
-## Docs to update when built
-
-`docs/guides/world_sync_creatures.md` (Squads), `world_sync_overview.md` ("Not rows", the message map),
-`docs/designs/features/xrr_coop_companions.md` (the L4 forwarder rule), and the connect-spawn plan's
-Stage 6 block (superseded by this doc).
