@@ -292,6 +292,23 @@ from vanilla's Lua `update()`, which L6 does not run, the last only from `on_npc
 - An offline peer squad keeps the position it had when it went offline. An online one follows its
   commander (L6).
 
+**Open after scope A** (known, not fixed; no in-game report so far):
+- The peer's companion cap (`CompanionKnownCount`) counts task companions (escort, hostage, guide):
+  `add_special_task_npc_to_actor_squad` flags them `npcx_is_companion` without entering the host's
+  `non_task_companions`. During such a task a recruit dialog can be hidden on the peer while the host
+  would accept. A fix needs a host-side signal that tells task companions apart.
+- The host does not re-check the cap, so two peers recruiting at the same moment can exceed it.
+- Vanilla never removes a companion released without a dismiss or a squad death from
+  `non_task_companions`; a long save can carry phantom companions against the cap, on the host as in
+  solo.
+- G_FLAT's recruit-one closes the peer's dialog with the released original; the mod's reopen on the
+  clone is skipped.
+- Releasing an offline peer squad hits a Debug-only `THROW2` in `CSafeMapIterator::remove` (level
+  registry); Release builds are silent.
+- Not run in-game: the paid escort contract, the fanat and `rescue_hostage` delegates, one host order
+  per companion click (the L4 forwarder tag), the command menu appearing after a peer recruit, a Useful
+  Idiots squad split, a Tasks QoL squad teleport refused on the peer.
+
 ## Scope B: every squad
 
 B changes inputs, not mechanism:
