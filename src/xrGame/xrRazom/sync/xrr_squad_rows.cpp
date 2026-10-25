@@ -264,7 +264,7 @@ void xrr::squadrows::host_flush()
             if (online)
                 s_sent_online.insert(id);
             else if (!s_sent_online.erase(id))
-                continue;   // scope A: no peer holds a member of a squad never sent online
+                continue;   // no peer holds a member of a squad never sent online
             s_held.insert(id);
         }
         XrrWriter w;

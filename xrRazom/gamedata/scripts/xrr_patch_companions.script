@@ -535,7 +535,7 @@ local function install_peer_orders()
         for _, obj in ipairs(peer_roster()) do ids[#ids + 1] = obj:id() end
         return ids
     end
-    -- The host's count includes companions not online here; the cap compares the two.
+    -- The host's cap counts companions not online here too.
     axr_companions.get_companion_count = function() return XrrMirrors():CompanionKnownCount() end
     axr_companions.get_nearby_companion = function()
         local obj = level.get_target_obj()
