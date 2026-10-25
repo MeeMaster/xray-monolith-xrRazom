@@ -246,11 +246,18 @@ bool xrr_peer_take_item(u16 item_id, u16 avatar_id, u32 fact_exclude_conn)
 // The peer-side move verb: the peer's in-process xrServer runs the same events
 // as the host's.
 
-static u16 s_verb_moving_own = u16(-1);
+// CActor::OnItemDrop runs from the client event queue, a step after the verb
+// returns, so the mark outlives the call.
+static xr_map<u16, u32> s_verb_moved_own;   // local id → mark tick
+static constexpr u32 VERB_MOVED_OWN_TTL_MS = 2000;
 
 bool xrr_verb_is_moving_own_item(u16 local_id)
 {
-    return s_verb_moving_own != u16(-1) && s_verb_moving_own == local_id;
+    auto it = s_verb_moved_own.find(local_id);
+    if (it == s_verb_moved_own.end()) return false;
+    if (Device.dwTimeGlobal - it->second < VERB_MOVED_OWN_TTL_MS) return true;
+    s_verb_moved_own.erase(it);
+    return false;
 }
 
 static bool s_verb_applying = false;
@@ -517,10 +524,9 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
 
     const u16 dest_gvid = (world_gvid != u16(-1)) ? world_gvid : dyn->m_tGraphID;
 
-    // A move out of our own actor fires CActor::OnItemDrop synchronously below;
-    // unmarked, the drop bridge would ask the host to drop what it just gave away.
+    // Unmarked, the drop bridge would ask the host to drop what it just gave away.
     const bool own_source = (cur_parent == my_id);
-    if (own_source) s_verb_moving_own = local_id;
+    if (own_source) s_verb_moved_own[local_id] = Device.dwTimeGlobal;
 
     // The ground→owner arm's SendPickUpEvent is itself a routed seam.
     s_verb_applying = true;
@@ -587,12 +593,13 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     }
 
     s_verb_applying = false;
-    if (own_source) s_verb_moving_own = u16(-1);
 
     // The events ran synchronously in our own xrServer, so ID_Parent already
     // reflects every server-side refusal.
     if (se_abs->ID_Parent != want_parent)
     {
+        // Still ours: a genuine drop in the TTL must still reach the host.
+        if (own_source) s_verb_moved_own.erase(local_id);
         Msg("![xrRazom][possess] move %s(local %u): asked for parent %u, server left it at %u — "
             "the move did NOT land", se_abs->s_name.c_str(), local_id, want_parent,
             se_abs->ID_Parent);
