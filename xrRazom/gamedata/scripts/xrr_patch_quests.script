@@ -846,18 +846,25 @@ function apply()
         end)
     end
 
+    local NO_CONDLISTS = {}
+
     function task_objects.CGeneralTask:check_task(tm)
         if not db.actor then return end
         local prev_stage  = self.stage
         local prev_target = self.current_target
 
-        -- PEER: completion/failure is host-authoritative, and the status functor
-        -- would fail the task locally on a giver id it can't resolve.
+        -- PEER: completion/failure is host-authoritative and arrives as FORCED_TASK.
+        -- Run here, the status functor and condlists latch last_check_task = "fail"
+        -- on a giver this peer holds no record of. A local task keeps its condlists.
         if XrrIsClient() then
-            local saved_sf = self.status_functor
+            local saved_sf, saved_cl = self.status_functor, self.condlist
             self.status_functor = nil
+            local local_tasks = _G.xrr_local_tasks
+            if not (local_tasks and local_tasks[self.id]) then
+                self.condlist = NO_CONDLISTS
+            end
             _orig_check_task(self, tm)
-            self.status_functor = saved_sf
+            self.status_functor, self.condlist = saved_sf, saved_cl
             return
         end
 
