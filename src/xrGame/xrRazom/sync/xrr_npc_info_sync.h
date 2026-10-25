@@ -22,6 +22,12 @@ namespace XrrNpcInfoSync
     u32 companion_count();
     u16 companion_id_at(u32 index);
 
+    // NPCs the host flags as companions, online or not, for the companion cap, which
+    // the host reads off non_task_companions. Task companions carry the flag but are not
+    // in that table, so this can count more than the host, never fewer. A dead record
+    // held here is left out.
+    u32 companion_known_count();
+
     void forget(u16 id);
     void reset();
 }

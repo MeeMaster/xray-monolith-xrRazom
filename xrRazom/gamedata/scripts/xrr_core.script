@@ -160,30 +160,36 @@ _G.alife_release = function(se_obj, msg)
         printf("~ alife_release [%s] (%s) | %s", se_obj:section_name(), se_obj.id, msg)
     end
     local cls = se_obj:clsid()
-    if IsStalker(nil, cls) or IsMonster(nil, cls) then
+    local creature = IsStalker(nil, cls) or IsMonster(nil, cls)
+    local squad_cls = cls == clsid.online_offline_group_s or cls == clsid.online_offline_group
+    -- Peer: a release the ownership gate will refuse must not first unregister a live
+    -- entity from the script-side registry, nor run a host squad's remove_npc.
+    if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
+        -- Inside the peer-chain window (around a dialog click) a host-owned release
+        -- forwards; everywhere else it is refused, which corpse loot and mod sweeps rely
+        -- on. The host refuses creatures and runs remove_squad, so neither forwards.
+        if not (creature or squad_cls) and XrrNet():PeerChainWindow() then
+            XrrAlife():RequestEntityDespawn(se_obj.id)
+            return true
+        end
+        -- Silent for creatures: a mod sweep names them by the hundred.
+        if not creature then
+            printf("[xrRazom] alife_release refused: host-owned id=%s sec=%s parent=%s",
+                   tostring(se_obj.id), tostring(se_obj:section_name()),
+                   tostring(se_obj.parent_id))
+        end
+        return false
+    end
+    if creature then
         local squad = se_obj.group_id and se_obj.group_id ~= INVALID_ID and alife_object(se_obj.group_id)
         if squad then
             squad:remove_npc(se_obj.id, true)
             return true
         end
-    elseif cls == clsid.online_offline_group_s or cls == clsid.online_offline_group then
+    elseif squad_cls then
         se_obj:remove_squad()
         return true
     else
-        -- Peer: a release the ownership gate will refuse must not first
-        -- unregister a live entity from the script-side registry.
-        if XrrIsConnected() and xrr_is_host_owned(se_obj.id) then
-            -- Inside the peer-chain window (around a dialog click) a host-owned release
-            -- forwards; everywhere else it is refused, which corpse loot and mod sweeps rely on.
-            if XrrNet():PeerChainWindow() then
-                XrrAlife():RequestEntityDespawn(se_obj.id)
-                return true
-            end
-            printf("[xrRazom] alife_release refused: host-owned id=%s sec=%s parent=%s",
-                   tostring(se_obj.id), tostring(se_obj:section_name()),
-                   tostring(se_obj.parent_id))
-            return false
-        end
         alife_record(se_obj, false)
         -- Raw alife():release() frees the CSE while the client CObject is only queued for
         -- async destroy — the orphan's net_Destroy CTDs in CModelPool::DeleteInternal.

@@ -46,6 +46,8 @@ public:
     void add_entity(const PendingMirrorSpawn& e);
     // Returns the entry's bytes.
     u32  add_creature_rows(CSE_ALifeDynamicObject* root, class CCustomMonster* live);
+    // One whole entry, kind byte included.
+    void add_entry(const XrrWriter& entry);
     void flush();
 
     // Recv-side

@@ -5,6 +5,7 @@
 #include "xrr_item_se_data.h"
 #include "xrr_entity_release.h"
 #include "xrr_creation_rows.h"
+#include "xrr_squad_rows.h"
 #include "../player/xrr_player_sync.h"
 #include "../net/xrr_net_rpc.h"
 #include "../net/xrr_net_manager.h"
@@ -95,6 +96,7 @@ void xrr_world_seed_forget(u16 id)
 void xrr_world_seed_clear()
 {
     xrr_creation_rows_clear();
+    xrr::squadrows::clear();
     s_se_dirty.clear();
     s_se_last_sent.clear();
 }

@@ -40,14 +40,14 @@ There are two regimes, because the two kinds of object live differently.
 Creatures follow the vanilla client rule (it holds an object only while the server has it online),
 because the host's offline a-life moves, kills and re-equips them. A frozen copy of every creature on
 the map would always be stale. Non-creatures barely change while offline, so the peer holds them all.
+Squads ride the creatures' edges: the peer holds a squad whenever it holds at least one of its members
+([squads](world_sync_creatures.md#squads)).
 This is what lets a peer walk into a level the host has not visited and find its boxes, stashes and
 ground items already there.
 
 **Not rows,** each for a stated reason:
 - **The host's actor and the peer avatars.** Players are per-machine and have their own channels
   (`PLAYER_STATE`, `PLAYER_EQUIPPED`, the PeerDb record, `ITEM_SPAWN` for their inventories).
-- **Squads.** A squad record needs every member registered, and a peer holds only the host's online
-  creatures. Squads stay in `SQUAD_REGISTRY` ([squads](world_sync_creatures.md#squads)).
 - **Crows and psy-dog phantoms.** They keep the hand-built mirror record (`XRR_ONLINE_RECORD`;
   [records, not rows](world_sync_creatures.md#records-not-rows)).
 - **Break debris and unsaved world objects.** They have their own channel, `WORLD_OBJECT_SPAWN`. The host
@@ -110,7 +110,7 @@ the trader's `CONTAINER_READY` reply. A creature's row precedes every item fact 
 **The host decides what is the host's.** On the peer, `host_owns` (`sync/xrr_entity_release.cpp`)
 counts as host-owned anything parented to something other than the peer's actor, and a parentless
 object only if a channel voiced it there: a row-built non-item, a world-seed fixture, a mirror, a
-corpse or an avatar. The peer's own Lua release of a host-owned object is refused. A host-dropped
+corpse, a squad or an avatar. The peer's own Lua release of a host-owned object is refused. A host-dropped
 ground item is deliberately not covered, so a peer script may still release it.
 
 **Solo play and a host without peers are unchanged.** Every engine edit is a bridge call
@@ -137,7 +137,7 @@ ground item is deliberately not covered, so a peer script may still release it.
      `JOIN_PRE_COMPLETE`, and Phase B (time, weather, emission, squads, map marks, interactables, zone
      states, the player items, vehicles, artefact paths, destroyed objects…);
    - `xrr_proxy_emit_join_sync_to`: every creature the host has online, as rows (`ALIFE_ONLINE_BULK`),
-     plus the kind-0 records (crows, avatars, the host actor). See
+     then every online squad (kind 2), plus the kind-0 records (crows, avatars, the host actor). See
      [the join bulk](world_sync_creatures.md#host) and, on the peer,
      [creation and refresh](world_sync_creatures.md#peer);
    - the avatar spawn for the joining peer, then Lua `OnClientReady` (the joined tip, restrictor
@@ -166,13 +166,13 @@ while it reloads are kept (see Reach). Creatures come back through the next join
 | `WORLD_ROWS` | join flow | The cut: `BEGIN` (codec), `CHUNK`s, `END` (sizes and crcs) | [the stream](world_sync_objects.md#the-stream) |
 | `WORLD_CREATE` | join flow | The id lease and the host clock; follows the cut | [inside new_game](world_sync_objects.md#inside-new_game) |
 | `WORLD_FIXTURE` | World | `DELTA`: creation rows. `SE_MUTATE`: a fixture's `se_object` changes | [creation rows](world_sync_objects.md#runtime-creations-creation-rows) |
-| `STATIC_RELEASED` | World | A non-creature release, by id + section | [releases](world_sync_objects.md#releases) |
+| `STATIC_RELEASED` | World | A non-creature release, by id + section; also a squad the host sent an entry for | [releases](world_sync_objects.md#releases), [squads](world_sync_creatures.md#squads) |
 | `ITEM_SPAWN` | World | What creation rows don't carry: player inventories, unsaved items, items the registry never holds (the NPC bolt, an item spawned into a monster) | [outside the rows](world_sync_objects.md#outside-the-rows) |
 | `ITEM_MOVE` / `ITEM_REMOVE` / `ITEM_STATE` | World (`ITEM_STATE`: Ready when its root is a creature or player) | Parent changes, removals with a cause, field changes | [item facts](world_sync_objects.md#item-facts) |
 | `WORLD_OBJECT_SPAWN` / `_REMOVE` | World | Break debris and unsaved world objects | [outside the rows](world_sync_objects.md#outside-the-rows) |
 | `CONTAINER_OPEN` → `CONTAINER_READY` | to the requester | The reply to opening a box, corpse or trader: flags, money, trade profile; never items | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
-| `ALIFE_ENTITY_ONLINE` | Ready | One creature's online edge: kind 1 = rows + tail, kind 0 = record | [host](world_sync_creatures.md#host), [records](world_sync_creatures.md#records-not-rows) |
-| `ALIFE_ONLINE_BULK` | to the joiner | The same entries for every creature online at `CLIENT_READY` | [host](world_sync_creatures.md#host) |
+| `ALIFE_ENTITY_ONLINE` | Ready | One creature's online edge: kind 1 = rows + tail, kind 0 = record; kind 2 = a squad's row + its online flag, at the squad's edges | [host](world_sync_creatures.md#host), [records](world_sync_creatures.md#records-not-rows), [squads](world_sync_creatures.md#squads) |
+| `ALIFE_ONLINE_BULK` | to the joiner | The same entries for every creature online at `CLIENT_READY`, then the online squads | [host](world_sync_creatures.md#host), [squads](world_sync_creatures.md#squads) |
 | `ENTITY_RELEASED` / `NPC_DIED` | Ready | Creature release and death | [the edges](world_sync_creatures.md#the-edges) |
 | `ENTITY_OFFLINE` | every peer | Creature offline. Not gated on ready: a rejoining peer may already hold the creature | [the edges](world_sync_creatures.md#the-edges) |
 | `SQUAD_REGISTRY` | Ready | Squad upserts with member ids, moves and removes | [squads](world_sync_creatures.md#squads) |
@@ -192,12 +192,14 @@ while it reloads are kept (see Reach). Creatures come back through the next join
 | `mirror/xrr_mirror_spawn.cpp` | The peer's creature create / refresh and the online drain | [peer](world_sync_creatures.md#peer) |
 | `sync/xrr_item_facts_*` | Item facts (move, remove, state) on both sides | [item facts](world_sync_objects.md#item-facts) |
 | `sync/xrr_container_sync.*` | `CONTAINER_OPEN` / `CONTAINER_READY` | [boxes, corpses and traders](world_sync_objects.md#boxes-corpses-and-traders) |
+| `sync/xrr_squad_rows.*` | Squad rows: the host's dirty set and flush, the peer's create, refresh, link and parked rows | [squads](world_sync_creatures.md#squads) |
 | `sync/xrr_squad_sync.*` | `SQUAD_REGISTRY` and the member index | [squads](world_sync_creatures.md#squads) |
 | `player/xrr_peer_proxy.cpp` | The join emit (`xrr_proxy_emit_join_sync_to`) | [host](world_sync_creatures.md#host) |
 
 The engine seams are `alife_surge_manager.cpp` (the build), `alife_simulator_base2.cpp` (the creation
 record point), `alife_switch_manager.cpp` (the creature edges), `alife_dynamic_object.cpp` (the peer's
-online gates) and `alife_simulator_base.cpp` (the release hook).
+online gates), `alife_online_offline_group.cpp` (the squad edges and the peer's squad gates) and
+`alife_simulator_base.cpp` (the release hook).
 
 ## Debugging
 

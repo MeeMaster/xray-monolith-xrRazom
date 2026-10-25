@@ -10,6 +10,7 @@
 #include "../sync/xrr_world_objects.h"
 #include "../sync/xrr_artifact_sync.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_squad_rows.h"
 #include "../player/xrr_peer_proxy.h"
 #include "../sync/xrr_npc_lock.h"
 #include "../sync/xrr_npc_info_sync.h"
@@ -39,6 +40,8 @@ static void xrr_teardown_mirror(u32 host_id)
     const u16 id = u16(host_id);
     const bool registered = xrr_host_creature_at(id);
     XrrNpcInfoSync::forget(id);
+    // A listed member this peer never held has no release to forget it.
+    xrr::squadrows::peer_forget(id);
     xrr_release_bolts_of(id);
 
     // A mirror is registered before its queued entry drains, so the entry goes
@@ -109,6 +112,8 @@ static bool read_online_entry(XrrNetManager* mgr, XrrReader& rd)
 {
     PendingMirrorSpawn entry;
     const u8 kind = rd.r_u8();
+    if (kind == XRR_ONLINE_SQUAD)
+        return xrr::squadrows::peer_apply(rd);
     if (kind == XRR_ONLINE_ROWS)
     {
         switch (mgr->mirrors().apply_creature_rows(rd, entry))

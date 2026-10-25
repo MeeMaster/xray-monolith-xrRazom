@@ -39,6 +39,9 @@ bool xrr_is_npc_mirror(const CObject* o);
 class CSE_Abstract;
 bool xrr_is_host_creature_se(const CSE_Abstract* se);
 
+// The record of a host squad on a peer, by class: any squad but a task shadow.
+bool xrr_is_host_squad_se(const CSE_Abstract* se);
+
 // A live mirror NPC or an avatar: its hits, throws, shots and condition are
 // authored on another machine. The avatar term is the class, so it holds until
 // the object is destroyed, past the session's end.
@@ -371,6 +374,8 @@ void xrr_note_avatar_item_reject(u16 item_id, u16 parent_id);
 void xrr_on_alife_npc_offline(u16 id);
 // The a-life online switch, after the creature's children came online with it.
 void xrr_on_alife_npc_online(u16 id);
+// A squad's online flag or membership changed; a-life or main thread.
+void xrr_on_alife_squad_changed(u16 squad_id);
 
 // AI helicopter sync
 class CHelicopter;

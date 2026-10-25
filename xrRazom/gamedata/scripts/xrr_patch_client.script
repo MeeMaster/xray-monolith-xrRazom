@@ -493,7 +493,39 @@ function apply()
     function mob_walker.mob_walker:update() end
     function mob_walker.mob_walker:waypoint_callback() end
 
-    function sim_squad_scripted.sim_squad_scripted:update() end
+    local squad_cls = sim_squad_scripted.sim_squad_scripted
+
+    -- update is a luabind virtual, so this replaces the C++ body too. Online, that body
+    -- only follows the commander; offline it would run the brain over frozen mirrors.
+    function squad_cls:update()
+        if self.online then cse_alife_online_offline_group.update(self) end
+    end
+
+    -- A host squad changes membership, position and relation only by the host's row;
+    -- the host's death_condlist runs there and its effects replicate.
+    for _, name in ipairs({ "remove_npc", "on_npc_death", "set_squad_position",
+                            "set_squad_relation", "assign_smart" }) do
+        local orig = squad_cls[name]
+        squad_cls[name] = function(self, ...)
+            if xrr_is_host_owned(self.id) then return end
+            return orig(self, ...)
+        end
+    end
+
+    -- The peer runs no simulation: a host squad stays out of SIMBOARD.squads, and its
+    -- story id unregistered (server_entity_on_register is what registers it). The
+    -- unregister repeats the register's choice: a released shadow is forgotten first.
+    local orig_on_register, orig_on_unregister = squad_cls.on_register, squad_cls.on_unregister
+    function squad_cls:on_register()
+        self.xrr_host_owned = xrr_is_host_owned(self.id)
+        if self.xrr_host_owned then return cse_alife_online_offline_group.on_register(self) end
+        return orig_on_register(self)
+    end
+    function squad_cls:on_unregister()
+        if self.xrr_host_owned then return cse_alife_online_offline_group.on_unregister(self) end
+        return orig_on_unregister(self)
+    end
+
     function sim_squad_scripted.sim_squad_scripted:check_online_status() end
     function sim_squad_scripted.sim_squad_scripted:remove_squad() end
     function sim_squad_scripted.sim_squad_scripted:sim_available() end

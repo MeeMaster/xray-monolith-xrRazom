@@ -596,6 +596,11 @@ public:
 	void force_change_position(Fvector position);
 	//void					force_change_game_vertex_id(GameGraph::_GRAPH_ID game_vertex_id);
 	virtual void on_failed_switch_online();
+	// xrRazom, peer: membership as the host's row lists it, set without register_member's
+	// switching. Keeps the listed host creatures, takes each from any squad it was in;
+	// returns how many are linked.
+	u32 xrr_peer_link_members(const xr_vector<ALife::_OBJECT_ID>& ids);
+	void xrr_peer_unlink_members();
 #else
 public:
 	virtual void					update					() {};

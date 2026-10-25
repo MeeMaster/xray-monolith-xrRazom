@@ -13,6 +13,7 @@
 #include "alife_object_registry.h"
 #include "alife_graph_registry.h"
 #include "alife_schedule_registry.h"
+#include "alife_group_registry.h"
 #include "game_level_cross_table.h"
 #include "alife_online_offline_group_brain.h"
 #include "level_graph.h"
@@ -102,6 +103,10 @@ void CSE_ALifeOnlineOfflineGroup::on_location_change() const
 
 void CSE_ALifeOnlineOfflineGroup::register_member(ALife::_OBJECT_ID member_id)
 {
+	// xrRazom: a peer's squads are the host's; membership comes from its rows.
+	if (xrr_peer_world())
+		return;
+
 	VERIFY(m_members.find(member_id) == m_members.end());
 	CSE_ALifeDynamicObject* object = ai().alife().objects().object(member_id);
 	CSE_ALifeMonsterAbstract* monster = smart_cast<CSE_ALifeMonsterAbstract*>(object);
@@ -137,7 +142,10 @@ void CSE_ALifeOnlineOfflineGroup::register_member(ALife::_OBJECT_ID member_id)
 	m_members.insert(std::make_pair(member_id, monster));
 
 	if (!empty)
+	{
+		xrr_on_alife_squad_changed(ID);
 		return;
+	}
 
 	o_Position = monster->o_Position;
 	m_tNodeID = monster->m_tNodeID;
@@ -146,6 +154,7 @@ void CSE_ALifeOnlineOfflineGroup::register_member(ALife::_OBJECT_ID member_id)
 	m_fCurrentLevelGoingSpeed = monster->m_fCurrentLevelGoingSpeed;
 	m_flags.set(flUsedAI_Locations,TRUE);
 	alife().graph().update(this);
+	xrr_on_alife_squad_changed(ID);
 }
 
 void CSE_ALifeOnlineOfflineGroup::unregister_member(ALife::_OBJECT_ID member_id)
@@ -158,14 +167,59 @@ void CSE_ALifeOnlineOfflineGroup::unregister_member(ALife::_OBJECT_ID member_id)
 	VERIFY((*I).second->m_group_id == ID);
 	(*I).second->m_group_id = 0xffff;
 
-	graph.update((*I).second);
-	alife().scheduled().add((*I).second);
+	// xrRazom: a peer's link never took the member out of either registry, and an
+	// online mirror is never scheduled.
+	if (!xrr_peer_world())
+	{
+		graph.update((*I).second);
+		alife().scheduled().add((*I).second);
+	}
 	m_members.erase(I);
 
 	if (m_members.empty())
 	{
 		m_flags.set(flUsedAI_Locations,FALSE);
 	}
+	xrr_on_alife_squad_changed(ID);
+}
+
+u32 CSE_ALifeOnlineOfflineGroup::xrr_peer_link_members(const xr_vector<ALife::_OBJECT_ID>& ids)
+{
+	MEMBERS linked;
+	for (const ALife::_OBJECT_ID id : ids)
+	{
+		MEMBER* monster = smart_cast<MEMBER*>(ai().alife().objects().object(id, true));
+		if (!monster || !xrr_is_host_creature_se(monster))
+			continue;
+		if (monster->m_group_id != 0xffff && monster->m_group_id != ID)
+		{
+			const CALifeGroupRegistry::OBJECTS& groups = ai().alife().groups().objects();
+			const CALifeGroupRegistry::OBJECTS::const_iterator other = groups.find(monster->m_group_id);
+			if (other != groups.end())
+				(*other).second->m_members.erase(id);
+		}
+		monster->m_group_id = ID;
+		linked.insert(std::make_pair(id, monster));
+	}
+
+	MEMBERS::iterator I = m_members.begin();
+	MEMBERS::iterator E = m_members.end();
+	for (; I != E; ++I)
+		if ((*I).second && (*I).second->m_group_id == ID && linked.find((*I).first) == linked.end())
+			(*I).second->m_group_id = 0xffff;
+
+	m_members.swap(linked);
+	return m_members.size();
+}
+
+void CSE_ALifeOnlineOfflineGroup::xrr_peer_unlink_members()
+{
+	MEMBERS::iterator I = m_members.begin();
+	MEMBERS::iterator E = m_members.end();
+	for (; I != E; ++I)
+		if ((*I).second && (*I).second->m_group_id == ID)
+			(*I).second->m_group_id = 0xffff;
+	m_members.clear();
 }
 
 CSE_ALifeOnlineOfflineGroup::MEMBER* CSE_ALifeOnlineOfflineGroup::member(ALife::_OBJECT_ID member_id, bool no_assert)
@@ -284,6 +338,11 @@ void CSE_ALifeOnlineOfflineGroup::try_switch_offline()
 
 void CSE_ALifeOnlineOfflineGroup::switch_online()
 {
+	// xrRazom: a peer squad's m_bOnline is the host's, written from its row; its
+	// members online through the host's own edges.
+	if (xrr_peer_world())
+		return;
+
 	R_ASSERT(!m_bOnline);
 	m_bOnline = true;
 
@@ -297,10 +356,14 @@ void CSE_ALifeOnlineOfflineGroup::switch_online()
 
 	alife().scheduled().remove(this);
 	alife().graph().remove(this, m_tGraphID, false);
+	xrr_on_alife_squad_changed(ID);
 }
 
 void CSE_ALifeOnlineOfflineGroup::switch_offline()
 {
+	if (xrr_peer_world())
+		return;
+
 	R_ASSERT(m_bOnline);
 	m_bOnline = false;
 
@@ -329,6 +392,7 @@ void CSE_ALifeOnlineOfflineGroup::switch_offline()
 
 	alife().scheduled().add(this);
 	alife().graph().add(this, m_tGraphID, false);
+	xrr_on_alife_squad_changed(ID);
 }
 
 bool CSE_ALifeOnlineOfflineGroup::redundant() const
@@ -413,6 +477,11 @@ void CSE_ALifeOnlineOfflineGroup::add_location_type(LPCSTR mask)
 
 void CSE_ALifeOnlineOfflineGroup::force_change_position(Fvector position)
 {
+	// xrRazom: the level registry would let the peer's switch pass offline the
+	// member mirrors and redundant() release the squad.
+	if (xrr_peer_world())
+		return;
+
 	u32 new_level_vertex = ai().level_graph().vertex_id(position);
 	GameGraph::_GRAPH_ID new_graph_vertex = ai().cross_table().vertex(new_level_vertex).game_vertex_id();
 	o_Position = position;

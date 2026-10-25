@@ -236,6 +236,13 @@ u32 OnlineBulkAccumulator::add_creature_rows(CSE_ALifeDynamicObject* root, CCust
             u32(root->ID), root->s_name.c_str(), bytes);
         return 0;
     }
+    add_entry(entry);
+    return bytes;
+}
+
+void OnlineBulkAccumulator::add_entry(const XrrWriter& entry)
+{
+    const u32 bytes = u32(entry.buf.size());
     if (m_count && m_writer.buf.size() + bytes > XRR_ONLINE_ENTRY_MAX_BYTES)
     {
         send_chunk(" mid-flush");
@@ -247,7 +254,6 @@ u32 OnlineBulkAccumulator::add_creature_rows(CSE_ALifeDynamicObject* root, CCust
     m_writer.buf.insert(m_writer.buf.end(), entry.buf.begin(), entry.buf.end());
     ++m_count;
     flush_if_full();
-    return bytes;
 }
 
 void OnlineBulkAccumulator::flush()

@@ -30,6 +30,8 @@ local SPECIAL_DIALOGS = {
     { "dialogs_lostzone", "dismiss_speaker_companion" },
     { "dialogs_lostzone", "set_degtyarev_taskforce_squad_as_companion" },
     { "dialogs_agr_u",    "set_speaker_as_companion" },
+    { "dialogs_escape",   "set_esc_2_12_stalker_fanat_as_companion" },
+    { "dialogs",          "rescue_hostage" },
 }
 
 -- Host: companion id → its leader's lowercase nick. Absent = the host player.
@@ -335,8 +337,16 @@ function forward(op, npc)
     xrr_use_intent.request{ verb = VERB, obj_id = npc and id_of(npc) or ALL, args = op }
 end
 
--- Online companion mirrors, by id. Peer-only: a mirror has no squad, so the
--- companion_squads walks see nothing there. Shared and read-only: Useful
+-- Peer: functions that forward an order the host expands to the whole squad, so
+-- execute_script_on_squad calls one of them once, not once per member.
+local forwarders = {}
+local function forwarder(fn)
+    forwarders[fn] = true
+    return fn
+end
+
+-- Online companion mirrors, by id. Peer-only: companion_squads is filled by host
+-- recruit and load code only, so its walks see nothing there. Shared and read-only: Useful
 -- Idiots reads it every frame, so it is rebuilt at most every ROSTER_MS.
 local ROSTER_MS = 500
 local roster, roster_until = {}, 0
@@ -469,8 +479,14 @@ local function install_peer_orders()
 
     for name in pairs(axr_companions) do
         if is_setter(name) then
-            axr_companions[name] = function(npc) forward("set|" .. name, npc) end
+            axr_companions[name] = forwarder(function(npc) forward("set|" .. name, npc) end)
         end
+    end
+
+    local orig_on_squad = utils_obj.execute_script_on_squad
+    utils_obj.execute_script_on_squad = function(obj, fn, ...)
+        if forwarders[fn] then return fn(obj, ...) end
+        return orig_on_squad(obj, fn, ...)
     end
 
     for _, kind in ipairs(SQUAD_KINDS) do
@@ -519,7 +535,8 @@ local function install_peer_orders()
         for _, obj in ipairs(peer_roster()) do ids[#ids + 1] = obj:id() end
         return ids
     end
-    axr_companions.get_companion_count = function() return #peer_roster() end
+    -- The host's cap counts companions not online here too.
+    axr_companions.get_companion_count = function() return XrrMirrors():CompanionKnownCount() end
     axr_companions.get_nearby_companion = function()
         local obj = level.get_target_obj()
         if obj and obj:has_info("npcx_is_companion") and distance_between(db.actor, obj) <= 8 then
@@ -530,6 +547,50 @@ local function install_peer_orders()
 
     install_peer_inventory()
     printf("[xrRazom][companion] peer order forwarding installed")
+end
+
+---------------------------------------------------------------------------
+-- Recruits forwarded by a peer, for mod patches too
+---------------------------------------------------------------------------
+
+-- Host: npc joins, led by the player on conn (nil: the host).
+function host_recruit(npc, conn, what)
+    -- Read before the call: Useful Idiots splits the squad as it recruits.
+    local members = squad_member_ids(npc)
+    local nick    = nick_of_conn(conn)
+    printf("[xrRazom][companion] %s HOST -> become_actor_companion npc=%s leader=%s",
+        what, tostring(npc:id()), nick or "host")
+    dialogs_axr_companion.become_actor_companion(db.actor, npc)
+    for _, id in ipairs(members) do leaders[id] = nick end
+end
+
+-- Host: the escort contract for npc's squad, for the days the peer paid for. The
+-- period lives in a txr_paid_companions file local the peer's take_guard_money set.
+function host_register_contract(npc, days)
+    local squad = txr_paid_companions and get_object_squad(npc)
+    if not squad then return end
+    txr_paid_companions.register_paid_companion(db.actor, npc)
+    local contract = txr_paid_companions.paid_companions[squad.id]
+    if contract then contract.guard_period = days * 24 * 60 * 60 end
+end
+
+-- Peer: the action reaches the host against the NPC this peer is talking to.
+function forward_quest(pseudo_id)
+    local host_id = xrr_pending_npc_lock_host_id()
+    if not (host_id and host_id > 0 and host_id < 65535) then
+        printf("[xrRazom][companion] %s PEER: no lock host_id, dropping", pseudo_id)
+        return
+    end
+    printf("[xrRazom][companion] %s PEER -> SendQuestAccept npc=%s", pseudo_id, tostring(host_id))
+    XrrAlife():SendQuestAccept(pseudo_id, host_id)
+end
+
+-- Peer: the days the last take_guard_money paid for, read once.
+local paid_days
+function take_paid_days()
+    local days = paid_days
+    paid_days = nil
+    return days
 end
 
 ---------------------------------------------------------------------------
@@ -551,13 +612,7 @@ function apply()
             printf("[xrRazom][companion] __companion_add HOST: npc %s not online", tostring(npc_host_id))
             return
         end
-        -- Read before the call: Useful Idiots splits the squad as it recruits.
-        local members = squad_member_ids(npc)
-        local nick    = nick_of_conn(_G.xrr_quest_accept_conn)
-        printf("[xrRazom][companion] __companion_add HOST -> become_actor_companion npc=%s leader=%s",
-            tostring(npc_host_id), nick or "host")
-        dialogs_axr_companion.become_actor_companion(db.actor, npc)
-        for _, id in ipairs(members) do leaders[id] = nick end
+        host_recruit(npc, _G.xrr_quest_accept_conn, "__companion_add")
     end
     _G.xrr_story_quest_handlers["__companion_remove"] = function(npc_host_id)
         local npc = npc_host_id and level.object_by_id(npc_host_id)
@@ -567,6 +622,16 @@ function apply()
         end
         printf("[xrRazom][companion] __companion_remove HOST -> remove_companions_from_squad npc=%s", tostring(npc_host_id))
         dialogs_axr_companion.remove_companions_from_squad(db.actor, npc)
+    end
+
+    -- The escort contract: the peer pays, the host registers it.
+    if txr_paid_companions then
+        for days = 1, 2 do
+            _G.xrr_story_quest_handlers["__paid_companion:" .. days] = function(npc_host_id)
+                local npc = npc_host_id and level.object_by_id(npc_host_id)
+                if npc then host_register_contract(npc, days) end
+            end
+        end
     end
 
     local specials = {}
@@ -595,18 +660,9 @@ function apply()
         return
     end
 
-    local function forward_quest(pseudo_id)
-        local host_id = xrr_pending_npc_lock_host_id()
-        if not (host_id and host_id > 0 and host_id < 65535) then
-            printf("[xrRazom][companion] %s PEER: no lock host_id, dropping", pseudo_id)
-            return
-        end
-        printf("[xrRazom][companion] %s PEER -> SendQuestAccept npc=%s", pseudo_id, tostring(host_id))
-        XrrAlife():SendQuestAccept(pseudo_id, host_id)
-    end
-
     dialogs_axr_companion.become_actor_companion       = function() forward_quest("__companion_add") end
-    dialogs_axr_companion.remove_companions_from_squad = function() forward_quest("__companion_remove") end
+    dialogs_axr_companion.remove_companions_from_squad =
+        forwarder(function() forward_quest("__companion_remove") end)
 
     axr_companions.add_to_actor_squad      = dialogs_axr_companion.become_actor_companion
     axr_companions.remove_from_actor_squad = dialogs_axr_companion.remove_companions_from_squad
@@ -615,8 +671,23 @@ function apply()
         s.module[s.name] = function() forward_quest(s.pseudo_id) end
     end
 
-    -- These index get_object_squad(npc), which is nil for a mirror. A guide
-    -- squad is the host's task, so a mirror is never one.
+    if txr_paid_companions then
+        for days = 1, 2 do
+            local name = "take_guard_money_" .. days
+            local orig = txr_paid_companions[name]
+            txr_paid_companions[name] = function(a, b)
+                paid_days = days
+                return orig(a, b)
+            end
+        end
+        txr_paid_companions.register_paid_companion = function()
+            local days = take_paid_days()
+            if days then forward_quest("__paid_companion:" .. days) end
+        end
+    end
+
+    -- A guide squad is the host's task, so a mirror is never one; a squadless
+    -- mirror would index nil.
     if tasks_guide then
         tasks_guide.is_guider_companion     = function() return false end
         tasks_guide.is_not_guider_companion = function() return true end

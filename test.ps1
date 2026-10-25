@@ -28,6 +28,13 @@
 .PARAMETER HostTarget / PeerTarget
     $XrrDeployTargets names from build.local.ps1. Default: host / peer.
 
+.PARAMETER Gamma
+    Run in the GAMMA environment instead: the host is the $XrrGammaEnvs row named
+    -GammaEnv (default: the Default one), launched through its MO2 on the
+    $XrrGammaProfile profile; the peer is the $XrrGammaPeerRoot flatten, launched
+    directly. The runner then attaches to the host's game process. An MO2 this run
+    started is closed at the end. Run build_gamma.ps1 first.
+
 .PARAMETER Exe
     Exe in the install's bin\. Default: AnomalyDX11AVX.exe.
 
@@ -37,12 +44,15 @@
 .EXAMPLE
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua
     .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer
+    .\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma
 #>
 param(
     [Parameter(Mandatory = $true)][string] $Test,
     [switch] $Peer,
     [string] $HostTarget = 'host',
     [string] $PeerTarget = 'peer',
+    [switch] $Gamma,
+    [string] $GammaEnv = '',
     [string] $Exe = 'AnomalyDX11AVX.exe',
     [int] $TimeoutSec = 600
 )
@@ -50,6 +60,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\xrr-common.ps1"
 . "$PSScriptRoot\lib\xrr-deploy.ps1"
+. "$PSScriptRoot\lib\xrr-gamma.ps1"
 
 $xrr     = Initialize-XrrBuild -Root $PSScriptRoot -Quiet
 $runner  = Join-Path $PSScriptRoot 'tools\xrr_test\modxml_xrr_test.script'
@@ -67,8 +78,21 @@ $forced = @{
 $roles = @(@{ Role = 'host'; Target = $HostTarget })
 if ($Peer) { $roles += @{ Role = 'peer'; Target = $PeerTarget } }
 
+function Resolve-GammaInstall([string] $Role) {
+    if ($Role -eq 'host') {
+        $e = @(Resolve-XrrGammaEnvs -Xrr $xrr -Names @($GammaEnv | Where-Object { $_ }))[0]
+        if ($e.Game.StartsWith('\\')) { throw "GAMMA environment '$($e.Name)' is remote; test.ps1 launches local installs only." }
+        return [pscustomobject]@{ Name = "gamma-$($e.Name)"; Root = $e.Game; Bin = $e.Bin; Gamedata = $e.Loose
+                                  Mo2 = Join-Path $e.Mo2 'ModOrganizer.exe' }
+    }
+    $root = $xrr.GammaPeerRoot
+    if (-not $root -or -not (Test-Path -LiteralPath $root)) { throw "No GAMMA peer install: set `$XrrGammaPeerRoot in $($xrr.LocalConfig)." }
+    return [pscustomobject]@{ Name = 'gamma-peer'; Root = $root; Bin = Join-Path $root 'bin'
+                              Gamedata = Join-Path $root 'gamedata'; Mo2 = $null }
+}
+
 foreach ($r in $roles) {
-    $t = @(Resolve-XrrDeployTargets -Xrr $xrr -Names $r.Target)[0]
+    $t = if ($Gamma) { Resolve-GammaInstall $r.Role } else { @(Resolve-XrrDeployTargets -Xrr $xrr -Names $r.Target)[0] }
     if ($t.IsRemote) { throw "Target '$($t.Name)' is remote; test.ps1 launches local installs only." }
     $r.Install = $t
     $r.ExePath = Join-Path $t.Bin $Exe
@@ -97,9 +121,36 @@ function Start-Role($r) {
 
     $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`""
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
-    $r.Proc = Start-Process -FilePath $r.ExePath -ArgumentList $argLine -WorkingDirectory $r.Install.Bin -PassThru
+    if ($r.Install.Mo2) {
+        Start-Mo2Game $r $argLine
+    } else {
+        $r.Proc = Start-Process -FilePath $r.ExePath -ArgumentList $argLine -WorkingDirectory $r.Install.Bin -PassThru
+    }
     # Without a cached handle, ExitCode reads back $null once the process is gone.
     $null = $r.Proc.Handle
+}
+
+# MO2 starts the game inside its VFS and keeps running, so the role's process is
+# the game's own, found by its path.
+$script:mo2Started = $null
+function Start-Mo2Game($r, [string] $argLine) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($r.ExePath)
+    $running = { @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $r.ExePath }) }
+    if ((& $running).Count) { throw "$($r.ExePath) is already running." }
+    $mo2Name = [IO.Path]::GetFileNameWithoutExtension($r.Install.Mo2)
+    $mo2Was  = @(Get-Process -Name $mo2Name -ErrorAction SilentlyContinue).Count
+    # MO2 hands -a to the game as its whole command line: inner quotes are escaped.
+    $escaped = $argLine.Replace('"', '\"')
+    $mo2Args = "-p `"$($xrr.GammaProfile)`" run `"$($r.ExePath)`" -a `"$escaped`""
+    Write-Host "[$($r.Role)] via $($r.Install.Mo2) $mo2Args" -ForegroundColor DarkGray
+    $mo2 = Start-Process -FilePath $r.Install.Mo2 -ArgumentList $mo2Args -WorkingDirectory (Split-Path $r.Install.Mo2) -PassThru
+    if (-not $mo2Was) { $script:mo2Started = $mo2 }
+    $until = (Get-Date).AddSeconds(120)
+    while (-not ($p = (& $running) | Select-Object -First 1)) {
+        if ((Get-Date) -gt $until) { throw "MO2 did not start $($r.ExePath) within 120 s." }
+        Start-Sleep -Seconds 1
+    }
+    $r.Proc = $p
 }
 
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -130,6 +181,7 @@ finally {
         if ($r.Proc -and -not $r.Proc.HasExited) { Stop-Process -Id $r.Proc.Id -Force; $r.Killed = $true }
         Remove-Item -LiteralPath (Join-Path $r.Install.Gamedata 'scripts\modxml_xrr_test.script') -Force -ErrorAction SilentlyContinue
     }
+    if ($script:mo2Started -and -not $script:mo2Started.HasExited) { Stop-Process -Id $script:mo2Started.Id -Force }
 }
 
 $allOk = $true

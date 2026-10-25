@@ -33,6 +33,9 @@ void xrr_world_rows_cut_done();
 class CSE_ALifeDynamicObject;
 u16 xrr_write_creature_rows(XrrWriter& w, CSE_ALifeDynamicObject* root, bool refresh_children);
 
+// Host: one row entry (xrr_host_row_read's format) as the object stands, no se blob.
+void xrr_write_row_entry(XrrWriter& w, CSE_ALifeDynamicObject* se);
+
 // Host: the cut's root filter (the actor, creatures, squads, and the classes another
 // channel builds). Creation rows share it, so a peer holds the same set either way.
 bool xrr_world_rows_skips_root(CSE_ALifeDynamicObject* se);

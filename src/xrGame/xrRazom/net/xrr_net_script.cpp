@@ -765,6 +765,9 @@ static u32 lua_mirrors_companion_count(XrrMirrorsFacade*)
 static u32 lua_mirrors_companion_id_at(XrrMirrorsFacade*, u32 index)
 { return XrrNpcInfoSync::companion_id_at(index); }
 
+static u32 lua_mirrors_companion_known_count(XrrMirrorsFacade*)
+{ return XrrNpcInfoSync::companion_known_count(); }
+
 // XrrAlife
 static void lua_alife_request_despawn(XrrAlifeFacade*, u16 se_id)
 { xrr_world_request_entity_despawn(M(), se_id); }
@@ -790,9 +793,6 @@ static u16 lua_alife_squad_anchor(XrrAlifeFacade*, u32 host_id)
 
 static bool lua_alife_host_id_is_squad(XrrAlifeFacade*, u32 host_id)
 { return XrrSquadSync::host_id_is_squad(host_id); }
-
-static u16 lua_alife_squad_of_member(XrrAlifeFacade*, u16 member_id)
-{ return XrrSquadSync::squad_of_member(member_id); }
 
 static bool lua_alife_is_tracked_squad(XrrAlifeFacade*, u16 squad_id)
 { return XrrSquadSync::is_tracked_squad(squad_id); }
@@ -1280,8 +1280,9 @@ void xrr_script_register(lua_State* L)
             .def("SendTeleportRequest",          &lua_players_send_teleport_request),
 
         class_<XrrMirrorsFacade>("XrrMirrorsType")
-            .def("CompanionCount",   &lua_mirrors_companion_count)
-            .def("CompanionIdAt",    &lua_mirrors_companion_id_at),
+            .def("CompanionCount",      &lua_mirrors_companion_count)
+            .def("CompanionIdAt",       &lua_mirrors_companion_id_at)
+            .def("CompanionKnownCount", &lua_mirrors_companion_known_count),
 
         class_<XrrAlifeFacade>("XrrAlifeType")
             .def("RequestEntityDespawn",  &lua_alife_request_despawn)
@@ -1289,7 +1290,6 @@ void xrr_script_register(lua_State* L)
             .def("StashHostId",           &lua_alife_stash_host_id)
             .def("SquadAnchor",           &lua_alife_squad_anchor)
             .def("HostIdIsSquad",         &lua_alife_host_id_is_squad)
-            .def("SquadOfMember",         &lua_alife_squad_of_member)
             .def("IsTrackedSquad",        &lua_alife_is_tracked_squad)
             .def("CreateShadow",          &lua_alife_create_shadow)
             .def("SetItemCondition",      &lua_alife_set_item_condition)

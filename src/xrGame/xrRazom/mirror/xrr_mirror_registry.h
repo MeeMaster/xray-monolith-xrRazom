@@ -124,6 +124,7 @@ enum XrrOnlineEntryKind : u8
 {
     XRR_ONLINE_RECORD = 0,   // PendingMirrorSpawn: avatars, the host actor, crows, psy-dog phantoms
     XRR_ONLINE_ROWS   = 1,   // u16 n, n rows (the creature, then its inventory parent-first), tail
+    XRR_ONLINE_SQUAD  = 2,   // the squad's row, then u8 m_bOnline (sync/xrr_squad_rows)
 };
 
 enum class XrrRowsApply : u8 { Enqueue, Skip, Malformed };

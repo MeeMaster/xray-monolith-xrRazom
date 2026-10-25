@@ -2207,6 +2207,10 @@ against the code, and its findings are folded in.
 
 #### Stage 6, checked against the code (2026-10-19)
 
+**Superseded** by [xrr_squad_rows.md](../world/xrr_squad_rows.md): squads now ride host rows (scope A),
+folding in this block's engine findings. The decision below not to build squad rows no longer
+holds; the narrow fix stays in place for map spots and `SQUAD_REGISTRY`.
+
 **Status:** decided 2026-10-19: **narrow fix** (decision 1). Full squad rows are not
 planned: without every NPC and squad as real records on the peer, they buy little. They do not
 depend on the MirrorRegistry removal, in either direction. This block supersedes the sketch above.
