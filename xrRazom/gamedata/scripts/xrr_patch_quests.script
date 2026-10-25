@@ -831,6 +831,21 @@ function apply()
     wrap_fetch_setup("setup_supplies_fetch_task_lostzone_patch")
     wrap_fetch_setup("setup_generic_fetch_task")
 
+    -- _M is file-local and reaches m_data only through save_state, so the host
+    -- aliases it before publishing, and the peer rebinds it through load_state.
+    local _orig_mf_setup = xr_effects.multifetch_on_job_descr
+    if type(_orig_mf_setup) == "function" then
+        xr_effects.multifetch_on_job_descr = function(actor, npc, p)
+            _orig_mf_setup(actor, npc, p)
+            if not XrrHosting then return end
+            tasks_multifetch.save_state(alife_storage_manager.get_state())
+            XrrWorld():TouchWorldMData("multifetch_data")
+        end
+        xrr_world_mdata.on_apply("multifetch_data", function()
+            tasks_multifetch.load_state(alife_storage_manager.get_state())
+        end)
+    end
+
     function task_objects.CGeneralTask:check_task(tm)
         if not db.actor then return end
         local prev_stage  = self.stage

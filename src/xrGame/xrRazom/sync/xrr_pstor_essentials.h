@@ -5,6 +5,9 @@
 // peer, and its one data input is the task ltx both machines share.
 namespace XrrPstorEssentials
 {
+    // A task's pstor keys are task_id + each suffix; "" is the task table itself.
+    constexpr const char* TASK_KEY_SUFFIXES[] = { "", "_fetch", "_fetch_count" };
+
     bool is_essential(const char* key, size_t len);
 
     // Includes the _fetch / _fetch_count derivatives; these keys merge-apply

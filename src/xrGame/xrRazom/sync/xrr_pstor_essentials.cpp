@@ -19,8 +19,11 @@ bool ends_with(const char* k, size_t n, const char* suf, size_t suf_n)
 
 size_t task_base_len(const char* k, size_t n)
 {
-    if (ends_with(k, n, "_fetch_count", 12)) return n - 12;
-    if (ends_with(k, n, "_fetch", 6))        return n - 6;
+    for (const char* suffix : XrrPstorEssentials::TASK_KEY_SUFFIXES)
+    {
+        const size_t sn = std::strlen(suffix);
+        if (sn && ends_with(k, n, suffix, sn)) return n - sn;
+    }
     return n;
 }
 

@@ -17,6 +17,9 @@ manifest = {
 	-- Anomalous Stash: the one shared hidden box, and the set of placed backpacks.
 	"anomalous_hidden_stash",
 	"anomalous_stashes",
+
+	-- Multifetch item lists, built only by the host's offer setup.
+	"multifetch_data",
 }
 
 -- Must match VALUE_DEPTH engine-side — both walks bottom out together or the

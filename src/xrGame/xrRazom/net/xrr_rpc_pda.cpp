@@ -11,11 +11,13 @@
 #include "../sync/xrr_map_mark_sync.h"
 #include "../player/xrr_player_manager.h"
 #include "../sync/xrr_pstor_serialize.h"
+#include "../sync/xrr_pstor_essentials.h"
 #include "../sync/xrr_pstor_types.h"
 #include "../sync/xrr_peer_pstor.h"
 #include "../sync/xrr_join_sync.h"
 #include "ai_space.h"
 #include "script_engine.h"
+#include <iterator>
 
 void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
 {
@@ -29,28 +31,41 @@ void xrr_lua_push_section_placement(lua_State* L, const XrrSectionPlacement& m)
 
 // Must land before OnPlayerTask runs give_task, so the task's title/descr
 // functors have their generated parameters on first render.
-static void apply_task_pstor_var(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
+static void apply_task_pstor_family(lua_State* L, const XrrStrView& task_id, XrrReader& rd)
 {
-    // A merge: the rider re-sends on every stage update, and the peer's own
-    // fields under pstor[task_id] must survive it.
-    if (xrr_pstor_apply_host_value(L, task_id.ptr, task_id.len, rd))
-        Msg("[xrRazom][quest] TaskUpdate: applied pstor var for %.*s",
-            int(task_id.len), task_id.ptr);
+    const u8 count = rd.r_u8();
+    for (u8 i = 0; i < count && rd.good(); ++i)
+    {
+        const XrrStrView suffix = rd.r_str();
+        xr_string key(task_id.ptr, task_id.len);
+        key.append(suffix.ptr, suffix.len);
+        // A merge for the task table: the rider re-sends on every stage update,
+        // and the peer's own fields under pstor[task_id] must survive it.
+        if (xrr_pstor_apply_host_value(L, key.c_str(), key.size(), rd))
+            Msg("[xrRazom][quest] TaskUpdate: applied pstor var %s", key.c_str());
+    }
 }
 
-// Dynamic tasks keep generated params in the actor pstor under task_id, written
-// by the task's on_init effect, which the peer's give_task never runs.
-static void write_task_pstor_var(XrrWriter& w, pcstr task_id)
+// Dynamic tasks keep generated params in the actor pstor, written by on_init and
+// the offer setup (the fetch item), neither of which the peer's give_task runs.
+static void write_task_pstor_family(XrrWriter& w, pcstr task_id)
 {
     lua_State* L = task_id ? ai().script_engine().lua() : nullptr;
     if (!L || !xrr_lua_collect_table(L, "xrr_get_actor_pstor", nullptr))
     {
-        w.w_u8(PSTOR_NIL);
+        w.w_u8(0);
         return;
     }
-    lua_getfield(L, -1, task_id);
-    pstor_write_value(w, L, -1, 3);
-    lua_pop(L, 2);              // value, pstor table
+    w.w_u8(static_cast<u8>(std::size(XrrPstorEssentials::TASK_KEY_SUFFIXES)));
+    for (pcstr suffix : XrrPstorEssentials::TASK_KEY_SUFFIXES)
+    {
+        const xr_string key = xr_string(task_id) + suffix;
+        w.w_str(suffix);
+        lua_getfield(L, -1, key.c_str());
+        pstor_write_value(w, L, -1, 3);
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);              // pstor table
 }
 
 void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 stage,
@@ -71,7 +86,7 @@ void xrr_pda_send_task_update(XrrNetManager* mgr, pcstr task, u32 giver_id, u16 
     // machine-local state, wrong or nil. "" = the host had none either.
     w.w_str(title ? title : "");
     w.w_str(descr ? descr : "");
-    write_task_pstor_var(w, task);
+    write_task_pstor_family(w, task);
     mgr->send_rpc_all(XrrMsgType::TASK_UPDATE, w.buf);
 }
 
@@ -88,7 +103,7 @@ static void handle_task_update(lua_State* L, XrrReader& rd)
     XrrStrView title       = rd.r_str();   // host's resolved text; "" = host had none
     XrrStrView descr       = rd.r_str();
 
-    apply_task_pstor_var(L, task_id, rd);
+    apply_task_pstor_family(L, task_id, rd);
 
     xrr_lua_push_u64_str(L, netid);
     lua_pushlstring(L, task_id.ptr, task_id.len);
