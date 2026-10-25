@@ -23,6 +23,5 @@ void xrr_steam_init()
     }
 }
 
-void xrr_steam_tick()     { xrr::transport::tick(); }
 void xrr_steam_shutdown() { xrr::transport::shutdown(); }
 bool xrr_steam_ready()    { return xrr::transport::mode() == xrr::transport::Mode::Steam; }

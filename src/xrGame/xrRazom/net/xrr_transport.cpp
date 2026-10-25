@@ -7,8 +7,11 @@
 #include <steam/isteamuser.h>
 #include <steam/isteamfriends.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <random>
+#include <thread>
 
 // Exported by GameNetworkingSockets.dll but declared in no partner-SDK header.
 extern "C" {
@@ -22,6 +25,11 @@ namespace
     xrr::transport::Mode g_mode = xrr::transport::Mode::None;
     u64                   g_lan_id = 0;
     bool                  g_lan_id_loaded = false;
+
+    // Heap-held: a joinable global std::thread would std::terminate in its static
+    // dtor on any exit that skips shutdown().
+    std::thread*          g_pump = nullptr;
+    std::atomic<bool>     g_pump_running{ false };
 
     // Capped to 48 bits so it round-trips through a Lua double.
     u64 load_or_create_lan_id()
@@ -94,6 +102,34 @@ namespace
             GetFileAttributesA(appid) != INVALID_FILE_ATTRIBUTES ? "found" : "MISSING",
             env_len ? env : "(unset)");
     }
+
+    void pump_loop()
+    {
+        while (g_pump_running.load(std::memory_order_relaxed))
+        {
+            if (g_mode == xrr::transport::Mode::Steam)
+                SteamAPI_RunCallbacks();
+            else if (auto* s = SteamNetworkingSockets_LibV12())
+                s->RunCallbacks();   // standalone GNS has no SteamAPI pipe
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+
+    void start_pump()
+    {
+        g_pump_running = true;
+        g_pump = new std::thread(pump_loop);
+    }
+
+    // Steamworks forbids any Steam call racing SteamAPI_Shutdown / GameNetworkingSockets_Kill.
+    void stop_pump()
+    {
+        if (!g_pump) return;
+        g_pump_running = false;
+        g_pump->join();
+        delete g_pump;
+        g_pump = nullptr;
+    }
 }
 
 namespace xrr::transport
@@ -109,6 +145,7 @@ bool init()
     {
         g_mode = Mode::Steam;
         Msg("[xrRazom] transport=Steam (steam_api64.dll, full P2P/SDR/Friends)");
+        start_pump();
         return true;
     }
 
@@ -127,11 +164,13 @@ bool init()
     ensure_lan_id();
     Msg("[xrRazom] transport=GNS (GameNetworkingSockets.dll, LAN/direct-IP only) self_id=%llu", g_lan_id);
     g_mode = Mode::Gns;
+    start_pump();
     return true;
 }
 
 void shutdown()
 {
+    stop_pump();
     switch (g_mode)
     {
         case Mode::Steam: SteamAPI_Shutdown();             break;
@@ -139,22 +178,6 @@ void shutdown()
         case Mode::None:                                   break;
     }
     g_mode = Mode::None;
-}
-
-void tick()
-{
-    switch (g_mode)
-    {
-        case Mode::Steam:
-            SteamAPI_RunCallbacks();
-            break;
-        case Mode::Gns:
-            // Standalone GNS has no SteamAPI pipe — pump the interface directly.
-            if (auto* s = SteamNetworkingSockets_LibV12()) s->RunCallbacks();
-            break;
-        case Mode::None:
-            break;
-    }
 }
 
 Mode mode()        { return g_mode; }
