@@ -37,8 +37,9 @@ static void xrr_teardown_mirror(u32 host_id)
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
 
     const u16 id = u16(host_id);
-    const bool registered = mgr->mirrors().is_mirror_or_corpse(id);
+    const bool registered = xrr_host_creature_at(id);
     XrrNpcInfoSync::forget(id);
+    xrr_release_bolts_of(id);
 
     // A mirror is registered before its queued entry drains, so the entry goes
     // whether or not the mirror exists. Avatars too: one draining after this
@@ -63,10 +64,12 @@ static void xrr_offline_mirror(u32 host_id)
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
 
     const u16 id = u16(host_id);
+    // A corpse's too, though it stays online here.
+    xrr_release_bolts_of(id);
 
     // A dead creature never offlines by distance; forcing one offline lets
     // redundant() release a body the host still holds.
-    if (mgr->mirrors().is_corpse(id)) return;
+    if (xrr_host_creature_at(id) && !xrr_live_host_creature_at(id)) return;
 
     // The setup waits on net_Find with no deadline: left behind, it would fire
     // pre-offline state at whatever next onlines under this id.
@@ -76,7 +79,7 @@ static void xrr_offline_mirror(u32 host_id)
     // Avatars stay queued: the host keeps the entity.
     mgr->mirrors().queued_spawn_released(host_id, false);
 
-    if (!mgr->mirrors().is_mirror(id))
+    if (!xrr_host_creature_at(id))
         return;
 
     mgr->mirrors().forget_attachments(id);
@@ -93,8 +96,8 @@ static void xrr_offline_mirror(u32 host_id)
         ++xrr_stats().mir_off;
     }
 
-    // Mirrors are exempt from the peer's native-creature online block, so the
-    // peer's a-life would re-online an entity the host stopped broadcasting.
+    // xrr_peer_blocks_online exempts host creatures, so the peer's a-life would
+    // re-online one the host stopped broadcasting.
     dyn->can_switch_online(false);
 
     Msg("[xrRazom] EntityOffline: host=%u (mirror kept)", host_id);
@@ -178,15 +181,13 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
 
         const u16 client_id = u16(host_id);
 
-        if (!mgr->mirrors().is_mirror_or_corpse(client_id))
+        if (!xrr_is_host_creature_se(xrr_server_entity(client_id)))
         {
             mgr->mirrors().queued_spawn_died(host_id);
             return true;
         }
 
-        // Before Die, so the death callback does not report PEER_NPC_KILLED back
-        // for an NPC the host already killed.
-        mgr->mirrors().move_to_dead(client_id);
+        mgr->mirrors().on_mirror_died(client_id);
 
         CObject* obj = Level().Objects.net_Find(client_id);
         // m_bOnline, not net_Find: a CObject offlined this frame still resolves,
@@ -219,16 +220,22 @@ bool xrr_dispatch_alife_msg(lua_State* L, XrrMsgType type, XrrReader& rd)
         if (killer && killer->getDestroy())
             killer = nullptr;
 
+        // The guard keeps the death callback from reporting PEER_NPC_KILLED back
+        // for an NPC the host already killed.
         CEntityAlive* ea = smart_cast<CEntityAlive*>(obj);
         if (ea && ea->g_Alive())
         {
+            XrrHostDeathScope host_death(client_id);
             ea->Die(killer ? killer : ea);
         }
         else if (CEntity* ent = smart_cast<CEntity*>(obj))
         {
             // CAI_Crow inherits CEntity, not CEntityAlive.
             if (ent->g_Alive())
+            {
+                XrrHostDeathScope host_death(client_id);
                 ent->Die(killer ? killer : ent);
+            }
         }
         else if (!obj)
         {

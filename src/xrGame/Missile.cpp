@@ -195,15 +195,10 @@ void CMissile::spawn_fake_missile()
 {
 	if (OnClient()) return;
 
-	// xrRazom: peer player proxies are mirror NPCs. The proxy's slot-3 grenade
-	// goes through the missile state machine purely to drive the stalker torso
-	// throw animation — we already spawned the world grenade from
-	// PLAYER_GRENADE_THROW. Without this guard, OnAnimationEnd(eThrowStart)
-	// (only fired when the windup completes — i.e. long RMB charge holds)
-	// would create a fake missile child of the held grenade, and the alife
-	// cleanup at the end of the throw cycle would pull the proxy's slot-3
-	// entry along with it, breaking subsequent throws.
-	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+	// xrRazom: a remote-authored holder runs the throw states only for its pose;
+	// its world grenade arrives from the thrower's machine. A fake missile here
+	// would be a second, local one.
+	if (xrr_is_remote_authored_or_corpse(H_Parent()))
 		return;
 
 	if (!getDestroy())
@@ -604,10 +599,9 @@ void CMissile::OnMotionMark(u32 state, const motion_marks& M)
 
 void CMissile::Throw()
 {
-	// xrRazom: a mirror/avatar puppet runs eThrow only to drive the torso
-	// animation — its grenade already arrived via PLAYER_GRENADE_THROW. Skipping
-	// the launch costs nothing: OnAnimationEnd still advances the state machine.
-	if (H_Parent() && xrr_is_mirror_npc(H_Parent()->ID()))
+	// xrRazom: a remote-authored holder's grenade arrives from the thrower's
+	// machine; OnAnimationEnd still advances the states without the launch.
+	if (xrr_is_remote_authored_or_corpse(H_Parent()))
 		return;
 
 #ifndef MASTER_GOLD

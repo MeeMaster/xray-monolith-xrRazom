@@ -167,7 +167,7 @@ void CZombie::Hit(SHit* pHDS)
 	// BEGIN/END via MONSTER_CONTROL_EDGE (a local trigger would desync variant
 	// and timing once mirror health sync crosses the threshold).
 	if ((pHDS->hit_type == ALife::eHitTypeFireWound) && (Device.dwFrame != last_hit_frame)
-		&& !xrr_is_mirror_npc(ID()))
+		&& !xrr_peer_world())
 	{
 		if (!com_man().ta_is_active() && (time_resurrect + TIME_RESURRECT_RESTORE < Device.dwTimeGlobal) && (
 			conditions().GetHealth() < health_death_threshold))
@@ -221,7 +221,7 @@ bool CZombie::fake_death_fall_down()
 
 	// xrRazom: mirrors never self-trigger fake death (host relays BEGIN/END);
 	// this is Lua-exposed, so a peer-side script call must no-op here.
-	if (xrr_is_mirror_npc(ID())) return false;
+	if (xrr_peer_world()) return false;
 
 	const u8 idx = u8(Random.randI(FAKE_DEATH_TYPES_COUNT));
 	com_man().ta_activate(anim_triple_death[idx]);

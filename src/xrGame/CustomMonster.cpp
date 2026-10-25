@@ -364,8 +364,10 @@ void CCustomMonster::shedule_Update(u32 DT)
 	VERIFY(!NET.empty());
 	while ((NET.size() > 2) && (NET[1].dwTimeStamp < dwTimeCL)) NET.pop_front();
 
-	if (xrr_is_mirror_npc(ID()))
-		return;  // peer mirror / proxy: NET deque trimmed above, skip AI + script callbacks
+	// xrRazom: a live mirror's AI is the host's. A corpse runs on, so its binder
+	// installs the loot callback.
+	if (xrr_peer_world_live(this))
+		return;
 
 	float dt = float(DT) / 1000.f;
 
@@ -515,14 +517,9 @@ void CCustomMonster::UpdateCL()
 			net_update& N = NET.back();
 			if ((dwTime > N.dwTimeStamp) || (NET.size() < 2))
 			{
-				// xrRazom: on a BRIEF buffer underrun a mirror HOLDS the previous
-				// interpolated NET_Last instead of snapping to the newest sample —
-				// the snap renders ~NET_Latency ahead of the interp point, then
-				// rubber-bands BACKWARD when interpolation resumes on the next
-				// packet (a one-frame micro-twitch). Long gaps (stream stalled)
-				// fall through to the vanilla snap so the mirror can't freeze
-				// behind. Vanilla path (non-mirror) is byte-for-byte unchanged.
-				if (!xrr_is_mirror_npc(ID()) || NET.size() < 2
+				// xrRazom: a brief underrun holds a mirror's last interpolated pose: the
+				// snap would render ahead, then rubber-band back. A stalled stream snaps.
+				if (!xrr_peer_world_live(this) || NET.size() < 2
 					|| dwTime > N.dwTimeStamp + 150)
 				{
 					// BAD.	extrapolation
@@ -539,13 +536,9 @@ void CCustomMonster::UpdateCL()
 				{
 					if ((NET[id].dwTimeStamp <= dwTime) && (dwTime <= NET[id + 1].dwTimeStamp)) select = id;
 				}
-				// xrRazom: render pointer older than the whole deque (stamp
-				// timeline ahead of the render clock — e.g. a timeServer()
-				// step at level load). Vanilla silently leaves NET_Last
-				// untouched, which for a fresh mirror is a zeroed default —
-				// translate_over below would pin it to the ORIGIN. Render the
-				// oldest sample instead. Vanilla path unchanged.
-				if (select < 0 && xrr_is_mirror_npc(ID()))
+				// xrRazom: a render clock behind the whole deque would leave a fresh
+				// mirror's NET_Last zeroed, pinning it to the origin.
+				if (select < 0 && xrr_peer_world_live(this))
 					NET_Last = NET.front();
 				if (select >= 0)
 				{
@@ -558,12 +551,12 @@ void CCustomMonster::UpdateCL()
 					float factor = d2 ? (float(d1) / float(d2)) : 1.f;
 					Fvector l_tOldPosition = Position();
 					NET_Last.lerp(A, B, factor);
-					if (Local() && !xrr_is_mirror_npc(ID()))
+					if (Local() && !xrr_peer_world_live(this))
 					{
 						// Local non-mirror: preserve live position so NET doesn't override AI path.
 						NET_Last.p_pos = l_tOldPosition;
 					}
-					else if (!xrr_is_mirror_npc(ID()))
+					else if (!xrr_peer_world_live(this))
 					{
 						if (!bfScriptAnimation())
 							SelectAnimation(XFORM().k, movement().detail().direction(), movement().speed());
@@ -581,7 +574,7 @@ void CCustomMonster::UpdateCL()
 				animation_movement()->DBG_verify_position_not_chaged();
 #endif
 
-		if (Local() && !xrr_is_mirror_npc(ID()) && g_Alive())
+		if (Local() && !xrr_peer_world() && g_Alive())
 		{
 #pragma todo("Dima to All : this is FAKE, network is not supported here!")
 

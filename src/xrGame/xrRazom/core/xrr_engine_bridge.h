@@ -14,26 +14,51 @@ void xrr_on_npc_info_portion(u16 id, const char* info_id, bool add);
 // Peer: a mirror's npcx_ infos are the host's, so a local write is dropped.
 bool xrr_npc_info_write_blocked(u16 id, const char* info_id);
 
-// Use these instead of Local()/Remote(): those gate dormant vanilla MP paths.
-bool xrr_is_mirror_npc(u16 id);
-
-// Subset of xrr_is_mirror_npc: only remote players' avatars.
+// A remote player's avatar, by the session's registry: false once the session ends.
 bool xrr_is_player_dummy(u16 id);
 
-// Stays true after the mirror dies: "does xrRazom own this entity's contents".
-bool xrr_is_mirror_or_corpse(u16 id);
+// Use the predicates below instead of Local()/Remote(): those gate dormant
+// vanilla MP paths.
+
+// A peer's world from its a-life load until its level objects are removed:
+// past the session's end, so nothing un-gates a mirror its driver left.
+bool xrr_peer_world();
+
+// Peer world, and e alive outside a host-driven Die(). For creature-class code,
+// whose class already says "the host's".
+class CEntity;
+bool xrr_peer_world_live(const CEntity* e);
+
+// The host's creature on a peer, by class: CCustomMonster or CAI_Crow, alive or
+// dead. Must stay equal to xrr_creature_is_mirrored.
+class CObject;
+bool xrr_is_npc_mirror(const CObject* o);
+
+// The record of a creature the host mirrors: not an actor, an a-life phantom or
+// a peer task shadow.
+class CSE_Abstract;
+bool xrr_is_host_creature_se(const CSE_Abstract* se);
+
+// A live mirror NPC or an avatar: its hits, throws, shots and condition are
+// authored on another machine. The avatar term is the class, so it holds until
+// the object is destroyed, past the session's end.
+bool xrr_is_remote_authored(const CObject* o);
+// Also a dead mirror.
+bool xrr_is_remote_authored_or_corpse(const CObject* o);
+bool xrr_is_remote_authored_or_corpse_se(const CSE_Abstract* se);
+// By id: the object when online, else its server entity.
+bool xrr_is_remote_authored_or_corpse_at(u16 id);
 
 // Call after the engine's own positional step, for a player-dummy avatar only.
 class CGameObject;
 void xrr_on_avatar_footstep(CGameObject* avatar, pcstr material, float power);
 
-// xrr_is_mirror_or_corpse plus a rate-limited log line for the refused write.
+// xrr_is_remote_authored_or_corpse plus a rate-limited log line for the refused write.
 bool xrr_script_health_write_refused(u16 id);
 
 // In a session: o's server entity is gone, or names another section. A destroy
 // releases the server half inline and the CObject outlives it until the destroy
 // pass, so id-keyed script mdata reads nil in that window.
-class CObject;
 bool xrr_server_entity_lost(const CObject* o);
 
 // Every CActor but the local player's: avatars, live or leaving.
@@ -84,9 +109,6 @@ void xrr_on_community_relation_set(int from, int to, int goodwill);
 
 // Call after the swap is applied.
 void xrr_on_npc_community_change(u16 npc_id, pcstr bare_community);
-
-// A dead mirror: no longer xrr_is_mirror_npc, still xrRazom-owned.
-bool xrr_is_mirror_corpse(u16 id);
 
 class CPhysicsShellHolder;
 // True = the grab was relayed to the host; the caller must skip its local capture.

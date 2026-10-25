@@ -545,7 +545,7 @@ CEntity* CBaseMonster::GetCurrentEnemy()
 	CEntity* enemy = 0;
 
 	// xrRazom: a mirror runs no AI, so its enemy is the host's, carried by the AI bulk.
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world_live(this))
 		enemy = smart_cast<CEntity*>(xrr_resolve_aim_target(xrr_enemy_host_id));
 	else if (EnemyMan.get_enemy())
 		enemy = const_cast<CEntity*>(static_cast<CEntity const*>(EnemyMan.get_enemy()));

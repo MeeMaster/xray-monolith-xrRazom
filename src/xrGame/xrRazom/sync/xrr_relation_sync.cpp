@@ -666,7 +666,7 @@ void xrr_handle_npc_community_change(XrrReader& rd)
 
     // Unknown here (peer on another level / never mirrored): nothing to update —
     // a future mirror spawn carries the live community in its spawn entry.
-    if (!mgr->mirrors().is_mirror_or_corpse(npc_id)) return;
+    if (!xrr_host_creature_at(npc_id)) return;
 
     CHARACTER_COMMUNITY community;
     community.set(bare.c_str());

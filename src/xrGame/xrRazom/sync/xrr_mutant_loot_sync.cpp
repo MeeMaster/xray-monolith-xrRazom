@@ -18,7 +18,7 @@
 bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 local_corpse_id)
 {
     if (mgr->is_host() || !mgr->is_session_active()) return false;
-    if (!mgr->mirrors().is_mirror_or_corpse(local_corpse_id)) return false;
+    if (!xrr_host_creature_at(local_corpse_id)) return false;
     XrrWriter w;
     w.w_u8(XRR_MLOOT_REQUEST);
     w.w_u16(local_corpse_id);
@@ -29,7 +29,7 @@ bool xrr_mutant_loot_send_request(XrrNetManager* mgr, u16 local_corpse_id)
 void xrr_mutant_loot_send_close(XrrNetManager* mgr, u16 local_corpse_id, bool more_loot)
 {
     if (mgr->is_host() || !mgr->is_session_active()) return;
-    if (!mgr->mirrors().is_mirror_or_corpse(local_corpse_id)) return;
+    if (!xrr_host_creature_at(local_corpse_id)) return;
     lua_State* L = ai().script_engine().lua();
     if (!L) return;
 
@@ -103,7 +103,7 @@ void xrr_handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         if (mgr->is_host()) return;
         const u16 host_id = rd.r_u16();
         const u8  verdict = rd.r_u8();
-        if (!mgr->mirrors().is_mirror_or_corpse(host_id))
+        if (!xrr_host_creature_at(host_id))
         {
             Msg("![xrRazom] MUTANT_LOOT state: no local mirror for host_id=%u", host_id);
             return;
@@ -137,7 +137,7 @@ void xrr_handle_mutant_loot(lua_State* L, XrrReader& rd, HSteamNetConnection sen
         if (mgr->is_host()) return;
         const u16 host_id = rd.r_u16();
         const u8  looted  = rd.r_u8();
-        if (!mgr->mirrors().is_mirror_or_corpse(host_id)) return;   // not mirrored here (e.g. released)
+        if (!xrr_host_creature_at(host_id)) return;   // not mirrored here (e.g. released)
         lua_pushnumber(L, host_id);
         lua_pushboolean(L, looted != 0);
         xrr_lua_call_safe(L, "OnMutantLootedEdge", 2);

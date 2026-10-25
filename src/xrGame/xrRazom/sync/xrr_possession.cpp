@@ -604,14 +604,11 @@ XrrMoveResult xrr_move_item(u32 host_item_id, u32 dest_host_id, const Fvector* w
     se->m_flags.set(CSE_ALifeObject::flCanSave, TRUE);
     xrr_world_rows_drop_kept_data(local_id);
 
-    const u16 forgot = mgr->mirrors().forget_weapon_item(local_id);
-
-    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s%s",
+    Msg("[xrRazom][possess] move %s(host %u/local %u): parent %u -> %u%s%s%s",
         se_abs->s_name.c_str(), host_item_id, local_id, cur_parent, want_parent,
         to_world ? " (world)" : "",
         to_self  ? " (self)"  : "",
-        copy_online ? "" : " [from CSE]",
-        forgot != u16(-1) ? " [dropped tracked-weapon binding]" : "");
+        copy_online ? "" : " [from CSE]");
     return XrrMoveResult::Applied;
 }
 
@@ -703,16 +700,17 @@ void xrr_spike_move(const char* args)
     u16   best_mirror = u16(-1);
     u16   best_item   = u16(-1);
     float best_d2     = SPIKE_RADIUS * SPIKE_RADIUS;
-    for (u16 cid : mgr->mirrors().client_ids())
+    const u32 n = Level().Objects.o_count();
+    for (u32 i = 0; i < n; ++i)
     {
-        CObject* m = Level().Objects.net_Find(cid);
-        if (!m || m->getDestroy()) continue;
+        CObject* m = Level().Objects.o_get_by_iterator(i);
+        if (!m || m->getDestroy() || !xrr_is_remote_authored(m)) continue;
         const float d2 = m->Position().distance_to_sqr(actor->Position());
         if (d2 > best_d2) continue;
         const u16 item = spike_pick_item(m);
         if (item == u16(-1)) continue;
         best_d2     = d2;
-        best_mirror = cid;
+        best_mirror = m->ID();
         best_item   = item;
     }
 

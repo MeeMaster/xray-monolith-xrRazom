@@ -167,6 +167,8 @@ namespace
 
 void xrr_on_alife_object_added(u16 id)
 {
+    xrr_task_shadow_on_added(id);
+
     XrrNetManager* mgr = host_session();
     if (!mgr || !mgr->has_active_peers()) return;
     const CALifeSimulator* alife = ai().get_alife();

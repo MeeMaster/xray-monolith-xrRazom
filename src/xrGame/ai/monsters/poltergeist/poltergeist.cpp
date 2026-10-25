@@ -203,7 +203,7 @@ void CPoltergeist::update_detection()
 	// self-accumulate here — a mirror is AI-gated (it never aggros or takes the Hit()
 	// max-out), so its own detection would be wrong: the "host got the tint, peer
 	// didn't" bug. m_current_detection_level is irrelevant on the peer (AI is host-side).
-	if (xrr_is_mirror_npc(ID()))
+	if (xrr_peer_world_live(this))
 	{
 		apply_local_detection_effect(m_pp_factor);
 		return;
@@ -506,7 +506,7 @@ void CPoltergeist::shedule_Update(u32 dt)
 
 	UpdateHeight();
 
-	if (!xrr_is_mirror_npc(ID()))
+	if (!xrr_peer_world())
 		ability()->update_schedule();
 }
 

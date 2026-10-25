@@ -225,7 +225,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         {
             // The setup drain runs after RPC dispatch in the same tick and would
             // replay an older deferred snapshot on top of this one.
-            mgr->mirrors().clear_deferred_equipped(sender_netid);
+            mgr->dummies().clear_deferred_equipped(sender_netid);
 
             if (CXrrPeerAvatar* avatar = smart_cast<CXrrPeerAvatar*>(obj))
                 avatar->apply_equipped(visual.c_str(), weapon.c_str(),
@@ -240,7 +240,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
         }
         else
         {
-            mgr->mirrors().defer_player_equipped(sender_netid,
+            mgr->dummies().defer_player_equipped(sender_netid,
                 visual.c_str(), weapon.c_str(), active_slot,
                 lights, detector.c_str(),
                 addon_state, fire_mode_index, gl_mode, weapon_item_id,
@@ -249,7 +249,7 @@ static void handle_player_equipped(XrrReader& rd, HSteamNetConnection sender,
     }
     else if (!mgr->is_host())
     {
-        mgr->mirrors().defer_player_equipped(sender_netid,
+        mgr->dummies().defer_player_equipped(sender_netid,
             visual.c_str(), weapon.c_str(), active_slot,
             lights, detector.c_str(),
             addon_state, fire_mode_index, gl_mode, weapon_item_id,

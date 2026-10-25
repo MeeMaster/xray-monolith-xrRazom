@@ -15,6 +15,9 @@
 #include "HudItem.h"
 #include "actor_anim_defs.h"
 #include "../mirror/xrr_mirror_registry.h"
+#include "../sync/xrr_disguise_sync.h"
+#include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_possession.h"
 #include "xrr_player_sync.h"
 #include "../Include/xrRender/Kinematics.h"
 #include "../Include/xrRender/KinematicsAnimated.h"
@@ -271,8 +274,7 @@ void CXrrPeerAvatar::UpdateCL()
     if (m_xrr_prop_end_ms && Device.dwTimeGlobal > m_xrr_prop_end_ms)
     {
         m_xrr_prop_end_ms = 0;
-        if (auto* mgr = XrrNetManager::get())
-            mgr->mirrors().ensure_prop(ID(), nullptr, false);
+        ensure_prop(nullptr);
     }
 
     if (m_xrr_full_body_end_ms && Device.dwTimeGlobal > m_xrr_full_body_end_ms)
@@ -481,9 +483,7 @@ void CXrrPeerAvatar::apply_equipped(pcstr visual, pcstr weapon, u8 active_slot, 
         mgr->mirrors().ensure_weapon(ID(), active_slot, weapon ? weapon : "", addon_state,
                                      weapon_item_id);
 
-    if (auto* mgr = XrrNetManager::get())
-        mgr->mirrors().ensure_detector(ID(), detector ? detector : "",
-                                       (lights & XRR_LIGHT_HAND_LIGHT) != 0);
+    ensure_detector(detector, (lights & XRR_LIGHT_HAND_LIGHT) != 0);
 
     note_detector_section(detector);
 
@@ -558,6 +558,58 @@ void CXrrPeerAvatar::reconcile_worn_slot(u16 slot, u16 want_id)
         inventory().Ruck(current);
     if (wanted)
         inventory().Slot(slot, wanted, /*bNotActivate*/true, /*strict_placement*/true);
+}
+
+void CXrrPeerAvatar::mint_local_bolt(pcstr section)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    // Every stalker mints its own bolt in spawn_supplies, so it never rides the
+    // join facts. Peer only: on the host the avatar inventory is real.
+    if (xrr_section_is_bolt(section) && mgr && !mgr->is_host())
+    {
+        // The server child list is the duplicate latch: spawn_item parents
+        // inline, before the CObject exists for an inventory check.
+        if (CSE_Abstract* ase = xrr_server_entity(ID()))
+            for (u16 child : ase->children)
+                if (CSE_Abstract* c = xrr_server_entity(child))
+                    if (0 == xr_strcmp(section, c->s_name.c_str()))
+                        return;
+
+        Level().spawn_item(section, Position(), ai_location().level_vertex_id(), ID());
+        Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
+            "the player's own bolt is never replicated)", ID(), section);
+        return;
+    }
+
+    Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
+        "NOT minting one; the avatar's real inventory is the only source", ID(), section);
+}
+
+void CXrrPeerAvatar::on_mirror_setup(u64 netid, u8 weap_slot, pcstr weap_sec)
+{
+    XrrNetManager* mgr = XrrNetManager::get();
+    if (!mgr) return;
+
+    // Fresher than the spawn record: when present it supplies the equip.
+    if (const DeferredPlayerEquipped* deferred = netid ? mgr->dummies().deferred_equipped(netid) : nullptr)
+    {
+        const DeferredPlayerEquipped d = *deferred;
+        mgr->dummies().clear_deferred_equipped(netid);
+        apply_equipped(d.visual.c_str(), d.weapon_sec.c_str(), d.active_slot, d.addon_state,
+                       d.fire_mode, d.gl_mode, d.detector_sec.c_str(), d.lights,
+                       d.weapon_item_id, d.outfit_item_id, d.helmet_item_id, d.torch_item_id);
+    }
+    else if (weap_sec && weap_sec[0] && weap_slot > 0)
+        mgr->mirrors().ensure_weapon(ID(), weap_slot, weap_sec);
+
+    // DISGUISE_MIRROR usually lands before the avatar exists, so only the
+    // netid-keyed copy was set.
+    if (netid)
+    {
+        const xr_string comm = mgr->dummies().community(netid);
+        if (!comm.empty())
+            xrr_apply_disguise_community(ID(), comm.c_str());
+    }
 }
 
 void CXrrPeerAvatar::note_detector_section(pcstr detector)
@@ -844,8 +896,8 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
 
     if (flags & 0x08)
     {
-        if (mgr && m_xrr_prop_end_ms)
-            mgr->mirrors().ensure_prop(ID(), nullptr, false);
+        if (m_xrr_prop_end_ms)
+            ensure_prop(nullptr);
         m_xrr_prop_end_ms = 0;
         xrr_stop_torso_overlay();
         m_xrr_full_body_end_ms = 0;
@@ -907,7 +959,7 @@ void CXrrPeerAvatar::play_use_anim(pcstr motion, u8 flags, float duration_sec,
 
     if (mgr && item_section && item_section[0])
     {
-        mgr->mirrors().ensure_prop(ID(), item_section, true);
+        ensure_prop(item_section);
         m_xrr_prop_end_ms = Device.dwTimeGlobal + u32(duration_sec * 1000.f) + 250u;
     }
 

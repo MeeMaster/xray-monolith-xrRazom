@@ -48,7 +48,7 @@ public:
 	virtual void SetCurrentParentID(u16 parent_id) { m_iCurrentParentID = parent_id; }
 	IC u16 CurrentParentID() const { return m_iCurrentParentID; }
 
-	virtual void SetInitiator(u16 id) { SetCurrentParentID(id); }
+	virtual void SetInitiator(u16 id);
 	virtual u16 Initiator();
 
 	virtual void UpdateExplosionPos()
@@ -79,6 +79,8 @@ private:
 
 	void ExplodeWaveProcessObject(collide::rq_results& storage, CPhysicsShellHolder* sh);
 	void ExplodeWaveProcess();
+	bool xrr_remote_initiator();
+	bool m_xrr_remote_initiator = false;
 	static float TestPassEffect(const Fvector& source_p, const Fvector& dir, float range, float ef_radius,
 	                            collide::rq_results& storage, CObject* blasted_obj);
 	void LightCreate();

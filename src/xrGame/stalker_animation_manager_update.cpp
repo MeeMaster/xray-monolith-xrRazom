@@ -241,7 +241,7 @@ void CStalkerAnimationManager::play_legs()
 
 	// xrRazom: mirror-only gait continuity (animation() returns true when the
 	// assigned anim is UNCHANGED, so "changed" is the negation).
-	if (xrr_is_mirror_npc(object().ID()))
+	if (xrr_peer_world_live(&object()))
 		mirror_gait_continuity(!result);
 
 	if (result && legs().blend())

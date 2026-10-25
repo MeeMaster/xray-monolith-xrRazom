@@ -186,7 +186,7 @@ void apply_strapped_mode(CAI_Stalker* st, u8 flags)
     w->strapped_mode(want_strap);
 }
 
-// Replay bullets are damage-free (SendHitAllowed gates mirrors and non-control actors);
+// Replay bullets are damage-free (SendHitAllowed refuses a remote-authored shooter);
 // damage travels on its own channel.
 void fire_mirror_shells(XrrNetManager* mgr, CInventoryOwner* st, u8 shells)
 {
@@ -312,24 +312,10 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
         st->movement().set_movement_type(mt);
     }
 
-    auto& last_body   = mgr->mirrors().last_body_state();
-    auto& last_mental = mgr->mirrors().last_mental_state();
-
-    auto body_it = last_body.find(client_id);
-    if (body_it == last_body.end() || body_it->second != static_cast<u8>(body))
-    {
-        st->movement().set_body_state(body);
-        last_body[client_id] = static_cast<u8>(body);
-    }
-
-    const bool ms_valid = !(mental == eMentalStateFree && body == eBodyStateCrouch);
-    auto ms_it = last_mental.find(client_id);
-    if (ms_valid && (ms_it == last_mental.end()
-                     || ms_it->second != static_cast<u8>(mental)))
-    {
+    st->movement().set_body_state(body);
+    // Free+Crouch is an invalid combination.
+    if (!(mental == eMentalStateFree && body == eBodyStateCrouch))
         st->movement().set_mental_state(mental);
-        last_mental[client_id] = static_cast<u8>(mental);
-    }
 
     apply_strapped_mode(st, flags);
 
@@ -337,7 +323,7 @@ void apply_stalker_flags(XrrNetManager* mgr, CAI_Stalker* st, u8 flags, u8 slot,
 
     // GetActiveSlot lags Activate by the hide/draw animation, hence the next-slot check.
     if (slot != st->inventory().GetActiveSlot() && slot != st->inventory().GetNextActiveSlot())
-        mgr->mirrors().reconcile_drawn_weapon(client_id);
+        mgr->mirrors().reconcile_drawn_weapon(client_id, slot);
 }
 
 static void apply_monster_visibility(CBaseMonster* bm, u8 prev_flags, u8 flags)
@@ -647,21 +633,21 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         if (mask & AI_TORCH)         { torch_on = rd.r_u8(); has_torch = true; }
         if (mask & AI_AIM_TARGET)    { aim_target_host_id = rd.r_u16(); }
 
-        // An id this peer does not mirror must never reach a local object that wears it.
         const u16 client_id = npc_id;
-        if (!mgr->mirrors().is_mirror_or_corpse(client_id)) continue;
-
         CObject* obj = Level().Objects.net_Find(client_id);
         if (!obj)
         {
             // Offline here but online on the host: keep the CSE positioned so it onlines
             // at the right spot. Position only, never AI/anim/health state on an offline entity.
-            if (mask & AI_POS)
+            if ((mask & AI_POS) && xrr_host_creature_at(client_id))
                 if (const CALifeSimulator* ca = ai().get_alife())
                     if (CSE_Abstract* se = ca->objects().object(client_id, true))
                         se->o_Position = pos;
             continue;
         }
+
+        // An id this peer does not mirror must never reach a local object that wears it.
+        if (obj->getDestroy() || !xrr_is_npc_mirror(obj)) continue;
 
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;

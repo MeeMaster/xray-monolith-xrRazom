@@ -98,6 +98,8 @@ function Start-Role($r) {
     $argLine = "-ltx xrr_test.ltx -nointro -xrr_role $($r.Role) -xrr_peers $($roles.Count - 1) -xrr_test `"$Test`""
     Write-Host "[$($r.Role)] $($r.ExePath) $argLine" -ForegroundColor Cyan
     $r.Proc = Start-Process -FilePath $r.ExePath -ArgumentList $argLine -WorkingDirectory $r.Install.Bin -PassThru
+    # Without a cached handle, ExitCode reads back $null once the process is gone.
+    $null = $r.Proc.Handle
 }
 
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
@@ -146,8 +148,16 @@ foreach ($r in $roles) {
     $fatal | Select-Object -First 5 | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
 
     $ok = -not $r.Killed -and -not $fatal.Count -and ($ours -cmatch "\[xrr_test\]\[$($r.Role)\] DONE ok ")
-    if (-not $ok) { $allOk = $false }
-    Write-Host "  => $(if ($ok) { 'PASS' } else { 'FAIL' })" -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
+    # DONE ok precedes quit, so a crash in shutdown still follows it. Steam's crash
+    # handler can end the process without xray's `at address` line or any exit trace.
+    $closed  = [bool]($lines | Where-Object { $_.Contains('[xrLogger] InternalCloseLog called') })
+    $code    = $r.Proc.ExitCode
+    $crashed = $ok -and (-not $closed -or $code -ne 0)
+    if ($crashed -or -not $ok) { $allOk = $false }
+    $verdict = if ($crashed) {
+        "CRASH at exit (log closed: $closed, exit code $(if ($null -eq $code) { 'unknown' } else { '0x{0:X8}' -f $code }))"
+    } elseif ($ok) { 'PASS' } else { 'FAIL' }
+    Write-Host "  => $verdict" -ForegroundColor $(if ($verdict -eq 'PASS') { 'Green' } else { 'Red' })
 }
 
 Write-Host "`nLogs: $outDir"

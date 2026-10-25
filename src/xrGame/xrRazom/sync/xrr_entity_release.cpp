@@ -151,7 +151,7 @@ namespace
         // ground items are deliberately not covered.
         return xrr_is_static_world_seed_se(se)      // host world fixtures (seed cargo)
             || xrr_world_rows_peer_owns(u16(se->ID))
-            || xrr_is_mirror_or_corpse(u16(se->ID))
+            || xrr_is_host_creature_se(se)
             || xrr_is_player_dummy(u16(se->ID));
     }
 }
@@ -258,7 +258,7 @@ bool xrr_release_squatter(u16 id, const char* wire_section, const char* site)
     if (xrr_release_in_flight(id)) return true;
 
     // Mirrors and avatars have their own teardown; a raw release skips the registry.
-    if (xrr_is_own_actor_or_item(id, se) || xrr_is_mirror_or_corpse(id) || xrr_is_player_dummy(id))
+    if (xrr_is_own_actor_or_item(id, se) || xrr_is_host_creature_se(se) || xrr_is_player_dummy(id))
     {
         Msg("![xrRazom] %s: id=%u wire=%s vs local %s (parent %u) — id collision, kept",
             site, u32(id), wire_section, se->s_name.c_str(), u32(se->ID_Parent));

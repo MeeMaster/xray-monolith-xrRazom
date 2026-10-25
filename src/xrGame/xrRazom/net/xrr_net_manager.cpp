@@ -988,8 +988,6 @@ void XrrNetManager::register_player_dummy(u64 peer_netid, u32 host_id, u16 clien
 {
     m_dummies.add(peer_netid, host_id, client_id);
 
-    m_mirrors.add(client_id);
-
     // A deferred or failed spawn leaves no owner — see set_draw_player_marks.
     if (g_pGameLevel && m_show_marks)
     {
@@ -1014,7 +1012,6 @@ void XrrNetManager::release_player_dummy(u64 peer_netid)
         m_mirrors.remove(r.client_id);
         if (g_pGameLevel)
             Level().MapManager().RemoveMapLocation("xrr_player_location", r.client_id);
-        m_mirrors.release_detector(r.client_id);
     }
 
     xrr_wounded_on_peer_left(peer_netid);

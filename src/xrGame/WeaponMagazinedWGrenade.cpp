@@ -409,7 +409,7 @@ void CWeaponMagazinedWGrenade::LaunchGrenade()
 		d.set(get_LastFD());
 		CEntity* E = smart_cast<CEntity*>(H_Parent());
 
-		const bool firer_is_mirror = (E && xrr_is_mirror_npc(E->ID()));
+		const bool firer_is_mirror = xrr_is_remote_authored(E);
 
 		if (E)
 		{

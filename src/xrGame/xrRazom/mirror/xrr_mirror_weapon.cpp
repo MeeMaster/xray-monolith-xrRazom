@@ -3,8 +3,8 @@
 #include "xrr_mirror_registry.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
-#include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_possession.h"
+#include "../player/xrr_peer_avatar.h"
 #include "ai/stalker/ai_stalker.h"
 #include "Inventory.h"
 #include "inventory_item.h"
@@ -44,38 +44,23 @@ void MirrorRegistry::refill_weapon(CInventoryOwner* st, bool force)
     w->RefillMagazineForMirror();
 }
 
-void MirrorRegistry::release_weapon(u16 client_id)
+// InitAddons re-registers physics geoms, so only on a real change.
+static void apply_addons(CInventoryItem* item, u8 addons)
 {
-    auto it = m_weapons.find(client_id);
-    if (it == m_weapons.end()) return;
-
-    u16 item_id = it->second.item_id;
-
-    // The registry check skips a weapon already released elsewhere.
-    if (g_pGameLevel && Level().Server && ai().get_alife()
-        && ai().get_alife()->objects().object(item_id, true))
-    {
-        xrr_release_entity(item_id);
-        Msg("[xrRazom][Client] release_weapon: client_id=%u item_id=%u", client_id, item_id);
-    }
-    m_weapons.erase(it);
+    CWeapon* wpn = smart_cast<CWeapon*>(item);
+    if (!wpn || addons == XRR_ADDONS_UNSTATED || wpn->GetAddonsState() == addons) return;
+    wpn->SetAddonsState(addons);
+    wpn->InitAddons();
+    wpn->UpdateAddonsVisibility();
 }
 
-// Not release_weapon: that GE_DESTROYs with no parent check.
-u16 MirrorRegistry::forget_weapon_item(u16 item_id)
+// The item in `slot` while that slot is drawn or being drawn. Not GetActiveSlot:
+// mid-switch it still names the slot being hidden.
+static CInventoryItem* drawn_in_slot(CInventoryOwner* io, u8 slot)
 {
-    for (auto it = m_weapons.begin(); it != m_weapons.end(); ++it)
-    {
-        // item_id 0 = never bound; it names nothing.
-        if (it->second.item_id == 0 || it->second.item_id != item_id) continue;
-        const u16 cid = it->first;
-        Msg("[xrRazom][possess] forget_weapon_item: client_id=%u item_id=%u (%s) moved out by the "
-            "verb — tracking dropped, entity NOT destroyed",
-            cid, item_id, it->second.section.c_str());
-        m_weapons.erase(it);
-        return cid;
-    }
-    return u16(-1);
+    CInventory& inv = io->inventory();
+    if (inv.GetNextActiveSlot() != slot) return nullptr;
+    return inv.ItemFromSlot(slot);
 }
 
 // The bound id wins, since an avatar can hold two of one section. Section is the
@@ -109,13 +94,6 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
 
     const u8 slot = wit->second.slot;
 
-    if (slot == 0)
-    {
-        io->inventory().Activate(0);
-        return true;
-    }
-    if (wit->second.section.empty()) return true;
-
     CInventoryItem* found = find_desired_item(wit->second, io);
     if (!found) return false;
 
@@ -127,31 +105,37 @@ bool MirrorRegistry::reconcile_active_weapon(u16 client_id)
     io->inventory().Slot(slot, found, /*bNotActivate*/true, /*strict_placement*/true);
     io->inventory().Activate(slot);
 
-    // InitAddons re-registers physics geoms, so only on a real change.
-    const u8 addons = wit->second.addon_state;
-    if (CWeapon* wpn = smart_cast<CWeapon*>(found))
-        if (addons != XRR_ADDONS_UNSTATED && wpn->GetAddonsState() != addons)
-        {
-            wpn->SetAddonsState(addons);
-            wpn->InitAddons();
-            wpn->UpdateAddonsVisibility();
-        }
+    apply_addons(found, wit->second.addon_state);
     wit->second.item_id = found->object().ID();
 
     if (io->inventory().GetActiveSlot() == slot)
     {
         CInventoryItem* active = io->inventory().ActiveItem();
         if (active && active->object().ID() == wit->second.item_id)
+        {
+            m_weapons.erase(wit);
             return true;
+        }
     }
     return false;
 }
 
-static bool mirror_is_avatar(u16 client_id)
+void MirrorRegistry::reconcile_drawn_weapon(u16 client_id, u8 slot)
 {
-    XrrNetManager* mgr = XrrNetManager::get();
-    return mgr && (mgr->is_host() ? mgr->dummies().is_dummy(client_id)
-                                  : mgr->dummies().is_dummy_local(client_id));
+    if (m_weapons.count(client_id))
+    {
+        reconcile_active_weapon(client_id);
+        return;
+    }
+    // Nothing pending: the host's slot is the whole truth.
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
+    if (io && (slot == NO_ACTIVE_SLOT || io->inventory().ItemFromSlot(slot)))
+        io->inventory().Activate(slot);
+}
+
+static CXrrPeerAvatar* avatar_of(u16 client_id)
+{
+    return smart_cast<CXrrPeerAvatar*>(Level().Objects.net_Find(client_id));
 }
 
 // Only ever mints an avatar's machine-local bolt; refuses everything else.
@@ -161,40 +145,15 @@ void MirrorRegistry::spawn_weapon_entity(u16 client_id)
     if (wit == m_weapons.end() || wit->second.section.empty()) return;
     if (!g_pGameLevel) return;
 
-    // Avatars are CActor-derived, not CCustomMonster.
-    CGameObject* owner = smart_cast<CGameObject*>(Level().Objects.net_Find(client_id));
+    CObject* owner = Level().Objects.net_Find(client_id);
     if (!owner) return;
 
-    // By value: spawn_item below can rehash m_weapons out from under `wit`.
+    // By value: the mint can rehash m_weapons out from under `wit`.
     const xr_string section = wit->second.section;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-
-    if (mirror_is_avatar(client_id))
+    if (CXrrPeerAvatar* av = smart_cast<CXrrPeerAvatar*>(owner))
     {
-        // Every stalker mints its own bolt in spawn_supplies, so it never rides
-        // the join facts. Peer only: on the host the avatar inventory is real.
-        if (xrr_section_is_bolt(section.c_str()) && mgr && !mgr->is_host())
-        {
-            // The server child list is the duplicate latch: spawn_item parents
-            // inline, before the CObject exists for owner_already_holds_desired.
-            if (CSE_Abstract* ase = xrr_server_entity(client_id))
-                for (u16 child : ase->children)
-                    if (CSE_Abstract* c = xrr_server_entity(child))
-                        if (section == c->s_name.c_str())
-                            return;
-
-            Level().spawn_item(section.c_str(), owner->Position(),
-                               owner->ai_location().level_vertex_id(), client_id);
-            Msg("[xrRazom][possess] avatar %u minted a local %s (machine-local prop — "
-                "the player's own bolt is never replicated)",
-                client_id, section.c_str());
-            return;
-        }
-
-        Msg("![xrRazom][possess] weapon arm for avatar %u (%s) found no inventory item — "
-            "NOT minting one; the avatar's real inventory is the only source",
-            client_id, section.c_str());
+        av->mint_local_bolt(section.c_str());
         return;
     }
 
@@ -253,64 +212,38 @@ void MirrorRegistry::ensure_weapon(u16 client_id, u8 slot, pcstr section, u8 add
 {
     if (!g_pGameLevel) return;
 
-    // Every shortcut below must agree with a known id, or a swap between two
-    // same-section weapons is silently ignored.
-    const bool id_known = (item_id != 0 && item_id != u16(-1));
-
-    CObject* obj = Level().Objects.net_Find(client_id);
-    if (!obj) return;
-    CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
+    CInventoryOwner* io = smart_cast<CInventoryOwner*>(Level().Objects.net_Find(client_id));
     if (!io) return;
 
     if (slot == 0)
     {
+        m_weapons.erase(client_id);
         io->inventory().Activate(0);
-        if (auto it = m_weapons.find(client_id); it != m_weapons.end())
-            it->second.slot = 0;
         return;
     }
 
     if (!section || !section[0]) return;
 
-    auto it = m_weapons.find(client_id);
-    const bool addons_stated = addon_state != XRR_ADDONS_UNSTATED;
+    // Must agree with a known id, or a swap between two same-section weapons is
+    // silently ignored.
+    const bool id_known = (item_id != 0 && item_id != u16(-1));
 
-    if (it != m_weapons.end()
-        && it->second.slot == slot
-        && it->second.section == section
-        && (!addons_stated || it->second.addon_state == addon_state)
-        && it->second.item_id != u16(-1)
-        && (!id_known || it->second.item_id == item_id))
-        return;
+    // Already drawn: an addon change applies in place, so the draw animation
+    // doesn't replay.
+    if (CInventoryItem* held = drawn_in_slot(io, slot))
+        if (0 == xr_strcmp(held->object().cNameSect().c_str(), section)
+            && (!id_known || held->object().ID() == item_id))
+        {
+            m_weapons.erase(client_id);
+            apply_addons(held, addon_state);
+            return;
+        }
 
-    // Addon-only change: in place, so the draw animation doesn't replay.
-    if (it != m_weapons.end()
-        && it->second.slot == slot
-        && it->second.section == section
-        && it->second.item_id != u16(-1)
-        && (!id_known || it->second.item_id == item_id))
-    {
-        it->second.addon_state = addon_state;
-        if (CObject* item_obj = Level().Objects.net_Find(it->second.item_id))
-            if (CWeapon* wpn = smart_cast<CWeapon*>(item_obj))
-            {
-                if (wpn->GetAddonsState() != addon_state)
-                {
-                    wpn->SetAddonsState(addon_state);
-                    wpn->InitAddons();
-                    wpn->UpdateAddonsVisibility();
-                }
-                return;
-            }
-    }
-
-    const bool section_changed = (it == m_weapons.end()) || (it->second.section != section);
     MirrorWeapon& w = m_weapons[client_id];
     w.section     = section;
     w.slot        = slot;
     w.addon_state = addon_state;
-    if (id_known)             w.item_id = item_id;
-    else if (section_changed) w.item_id = u16(-1);
+    w.item_id     = id_known ? item_id : u16(-1);
 
     if (!reconcile_active_weapon(client_id))
         queue_arm(client_id);
@@ -335,7 +268,7 @@ void MirrorRegistry::drain_pending_slot_activations()
 
             const bool held_or_coming = held || xrr_avatar_gear_pending(e.client_id);
 
-            if (!e.spawned && mirror_is_avatar(e.client_id) && !held_or_coming)
+            if (!e.spawned && avatar_of(e.client_id) && !held_or_coming)
             {
                 spawn_weapon_entity(e.client_id);
                 e.spawned     = true;

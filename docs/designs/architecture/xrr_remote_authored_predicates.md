@@ -1,6 +1,7 @@
 # Remote-authored predicates: retiring the mirror set
 
-**Status: proposal, not started.** The status of record is the row in `docs/README.md`.
+**Status: stages 1–3 implemented; the §7 fixes are open.** The status of record is the row in
+`docs/README.md`.
 
 On a peer, every creature the host sends is a mirror, and the peer creates almost no creatures of
 its own. So "is this a mirror?" needs no list of mirrors. This proposal replaces the membership sets
@@ -48,7 +49,7 @@ this table:
 | Crow | host record | `CAI_Crow` (a `CEntity`) | `CSE_ALifeCreatureCrow` | yes |
 | The peer's own actor | `new_game` | `CActor` | actor | no |
 | Avatar | host record / avatar spawn | `CXrrPeerAvatar` : `CActor` | actor-class (`[xrr_avatar]:actor`; inferred) | no, its own registry |
-| **Task shadow** | peer Lua, `xrr_create_direct` (`xrRazom/gamedata/scripts/xrr_net_client.script:432-466`) | **none**: pinned offline with `can_switch_online(false)` and `flCanSave = FALSE` (`xrRazom/net/xrr_net_script.cpp:808-815`) | the target's creature class | **no** |
+| **Task shadow** | peer Lua, `xrr_create_direct` (`xrRazom/gamedata/scripts/xrr_net_client.script:432-466`) | **none**: pinned offline with `can_switch_online(false)` and `flCanSave = FALSE` (`xrRazom/net/xrr_net_script.cpp:808-815`) | the target's class: a creature, or an item, box or zone | **no** |
 | **Psy-field phantom** | peer-local `level.spawn_item`: vanilla `phantom_manager` (psy antenna) and `xrr_patch_client.script:733` | `CPhantom` : `CEntity` | `CSE_ALifeCreaturePhantom` | **no** |
 | Trader (Sidorovich class) | the world cut | `CAI_Trader` : `CEntityAlive` | `CSE_ALifeTrader`, **not** a creature | no |
 
@@ -104,8 +105,9 @@ So the flag is never set and then cleared on the same boot.
 | `xrr_peer_world()` | the flag | inside a `CCustomMonster` / `CAI_Stalker` / `CBaseMonster` / `CAI_Crow` method: the class already says "host creature" |
 | `xrr_is_npc_mirror(const CObject*)` | `xrr_peer_world() && (CCustomMonster \|\| CAI_Crow)` | generic code holding an object of unknown class |
 | `xrr_is_host_creature_se(const CSE_Abstract*)` | `xrr_peer_world()` && creature abstract && not actor-class && not `CSE_ALifeCreaturePhantom` && not in the shadow set && not an avatar | id and server-entity questions: `host_owns`, the online block, claims, refresh, the offline handler |
-| `xrr_is_player_dummy(id)` | `PlayerDummyRegistry`, unchanged | avatars, both machines |
-| `xrr_is_remote_authored(…)` | npc mirror (object form, or the server-entity form when no object exists) `\|\| player_dummy` | effects authored elsewhere: hits, throws, shots, condition, scripted health |
+| `xrr_is_player_dummy(id)` | `PlayerDummyRegistry`, unchanged | session-time avatar questions, both machines |
+| avatar class | `CLS_ID` / `m_tClassID == CLSID_XRR_PEER_AVATAR` | the avatar term of the remote-authored forms |
+| `xrr_is_remote_authored(…)` | npc mirror (object form, or the server-entity form when no object exists) `\|\|` avatar class | effects authored elsewhere: hits, throws, shots, condition, scripted health |
 
 **Liveness** is read, not stored:
 - **On an object:** `g_Alive() && !xrr_host_death_in_flight(ID())`. This is a member read plus one
@@ -116,21 +118,35 @@ So the flag is never set and then cleared on the same boot.
   health can trail its object by an update, so a site that has an object reads the object.
 
 "Live" forms: **PW-live** = `xrr_peer_world() && g_Alive() && !in_flight`. **RA-live** = live npc
-mirror `|| player_dummy`, which is today's `xrr_is_mirror_npc` exactly.
+mirror `||` avatar class, which is today's `xrr_is_mirror_npc` exactly.
 
 **The avatar term needs no liveness.** A dead avatar stays in today's mirror set:
 - no `move_to_dead` caller handles avatars;
 - `PLAYER_DIED` only runs `apply_death` (`xrRazom/net/xrr_rpc_player_sync.cpp:387-410`);
 - the avatar is removed only on disconnect (`xrr_proxy_release`, `xrRazom/net/xrr_net_manager.cpp:302`).
 
+**The avatar term is the class, not `PlayerDummyRegistry`.** `end_session` clears the dummy
+registry (`reset_owned_subsystems`, `xrRazom/net/xrr_net_manager.cpp:1564`), while the mirror set is
+kept until `on_level_objects_removed` (`reset_session_flags`, `:1497-1498`). Avatar objects live through
+that window, and on a host that ends the session and keeps playing they live until the next level
+load. So today they stay gated only through the mirror set. `CLSID_XRR_PEER_AVATAR` has the object's
+own lifetime, needs no `g_actor` (`xrr_is_remote_actor` misreads while it is unset), and costs one
+compare. It also keeps an avatar gated in the window between `release_player_dummy` and its
+`GE_DESTROY`, where today it has already left the set.
+
 ### The shadow set
 
 A `u16` set of task-shadow ids:
-- **Added to** at creation, before `register_object`. Today `xrr_create_shadow_npc` calls
+- **Added to** at creation, before its `on_register` callbacks. Today `xrr_create_shadow_npc` calls
   `xrr_create_direct`, which registers the record and runs the `on_register` hooks, and only then
   `PinShadow`. In between, the shadow is an unmarked creature record that reads as host-owned. One
-  `XrrAlife():CreateShadow` binding replaces the two calls: it creates the record, pins it, marks
-  it and registers it, in that order, as `adopt_row` does for host rows.
+  `XrrAlife():CreateShadow` binding replaces the two calls. A creature cannot be created unregistered
+  (`spawn_supplies` registers its inventory against it inside `spawn_item`), so the binding opens a
+  scope around `spawn_item`. `xrr_on_alife_object_added`, which `register_object` calls after the
+  registry add and before `on_register`, marks and pins the first record it sees in that scope: the
+  shadow itself, registered before its supplies. A target can be any class (an item, a stash box, a
+  zone), so the pins apply to every shadow; only a creature shadow matters to the host-creature rule.
+  The scope is an RAII guard: left armed, it would take the next host creature for a shadow.
 - **Removed from** when that id's server entity is released, from the a-life release hook
   (`alife_simulator_base.cpp`), so any release path covers it, Lua `release_shadow` included.
 - **Cleared** with the flag.
@@ -193,13 +209,18 @@ so it goes with the sets.
 ### Avatars
 
 - `register_player_dummy` no longer calls `m_mirrors.add`.
-- The avatar-only state in `MirrorRegistry` moves to the player module, beside `CXrrPeerAvatar`. That
-  state is the detector, the use-animation prop, `DeferredPlayerEquipped`, the avatar arm and bolt mint
-  (`spawn_weapon_entity`, `PendingSlotActivate::spawned`) and the `planner_state == 254` branches of
-  the spawn and setup drains. Its callers are `xrRazom/player/xrr_peer_avatar.cpp` and
-  `xrRazom/net/xrr_rpc_player_sync.cpp`.
-- `teardown_registered` stops calling `release_player_dummy`; a caller holding an avatar id calls the
-  dummy registry.
+- The avatar-only state in `MirrorRegistry` moves to the player module:
+  - the detector and the use-animation prop become `CXrrPeerAvatar` members. They describe attachments
+    on that one object, and `CGameObject` frees its attachments with itself, so nothing releases them;
+  - `DeferredPlayerEquipped` moves to `PlayerDummyRegistry`, netid-keyed beside armor and community;
+  - the bolt mint and the setup drain's avatar tail become `CXrrPeerAvatar` methods. The arm drain
+    stays shared; `PendingSlotActivate::spawned` keeps meaning "mint attempted".
+- Two avatar branches stay in `MirrorRegistry`:
+  - the spawn drain's `planner_state == 254` branch. It is the shared id-claim path (`claim_host_id`,
+    `create_mirror_cse`, the slot wait, newest-wins, the load-screen hold), not avatar state;
+  - `teardown_registered`'s call to `release_player_dummy`. Its three callers (`ENTITY_RELEASED`, the
+    claim's stale teardown, the rows' another-creature teardown) all hold an id that may be an avatar,
+    and two of them are inside `MirrorRegistry`.
 
 Do the earlier `MirrorRegistry` audit first: `m_weapons` reduced to the pending wanted weapon, and
 the avatar setup's `release_weapon` destroying the avatar's real weapon (`xrr_mirror_spawn.cpp:832-835`).
@@ -267,7 +288,8 @@ Each stage is its own commit and its own in-game test.
 
 1. **Avatars to their own registry, with no behaviour change.**
    - **1a.** `register_player_dummy` stops adding to the mirror set. The sites that reach avatars take
-     `xrr_is_remote_authored` / RA-live, while the mirror set still exists.
+     `xrr_is_remote_authored` / RA-live, while the mirror set still exists; the avatar term is the
+     class (§3).
    - **1b.** Move the avatar state to the player module.
 2. **Flag, class rule and shadow set replace membership, with no behaviour change.**
    - Add `xrr_peer_world()` and the shadow set.
@@ -334,7 +356,7 @@ Verdicts:
 | `GameObject.cpp:1112` | script binder `shedule_Update` | **RA-live** = | **load-bearing.** A peer corpse's binder runs `bind_monster`'s dead branch (`gamedata/scripts/bind_monster.script:58-81`), which installs the `use_object` loot callback that peer mutant looting depends on. Test the flag first, then cast, since this runs for every scheduled object. The redundant dummy term goes. `CPhantom` falls outside the class rule and keeps its binder, as today |
 | `InventoryOwner.cpp:344, 517, 536, 551, 568` | suppress the Lua item take / drop / belt / ruck / slot callbacks | **RA-live** = | peer corpse looting fires `npc_on_item_drop/take` for `ui_inventory`, `xr_corpse_detection` and `release_item_manager`. 551 can fire inside `Die()`, which the guard covers |
 | `InventoryOwner.cpp:389` | comment only | — | "corpse-channel clones" describes the old model; rewrite |
-| `alife_trader_abstract.cpp:276` | keeps a `!can_save` child on a-life offline | HC(se) \|\| dummy = | traders are not host creatures, as today |
+| `alife_trader_abstract.cpp:276` | keeps a `!can_save` child on a-life offline | HC(se) \|\| avatar class = | traders are not host creatures, as today |
 
 ### 5.3 Weapons and projectiles (mirrors and avatars, both machines)
 
@@ -347,7 +369,7 @@ throw and fire for real.
 | `Missile.cpp:206` | `spawn_fake_missile` | RA **Δ** | today a mirror killed mid-windup can spawn a fake missile on the peer |
 | `Missile.cpp:610` | `CMissile::Throw` launch + `xrr_send_grenade_throw` | RA **Δ** | today a corpse reaching `eThrow` launches a real local grenade (inferred reachability) |
 | `ShootingObject.cpp:458` | `SendHitAllowed`: replay bullets deal no damage | RA **Δ** | the only damage gate for host-side avatar replay bullets; today a residual burst on a fresh corpse deals damage |
-| `Explosive.cpp:419` | frag `SendHits = false` for a puppet initiator | RA **Δ** | `Initiator()` is an id read at detonation; resolve the object, else the server entity. Today a thrower killed during the fuse reads "not a mirror", so the peer copy deals frag damage. See §7 for a released thrower |
+| `Explosive.cpp:419` | frag `SendHits = false` for a puppet initiator | RA **Δ** | `Initiator()` is an id read at detonation; resolve the object, else the server entity. Today a thrower killed during the fuse reads "not a mirror", so the peer copy deals frag damage. The server-entity fallback only helps a thrower that was never an object here: when the thrower's object is destroyed, `CExplosive::net_Relcase` resets the initiator to the grenade itself. See §7 |
 | `Explosive.cpp:780` | no blast to players for a puppet initiator | RA **Δ** | same window; the dummy term at :783 is redundant (avatars are `CActor`) |
 | `Weapon.cpp:1878` | no misfire roll for a replayed weapon | RA = | drop the redundant dummy-or-mirror |
 | `WeaponRG6.cpp:71` | re-chambers the next fake rocket | RA = | load-bearing for host avatars |
@@ -434,24 +456,53 @@ The four callers take the replacements in §3 Lua: `xrr_patch_client.script:48, 
 
 None of these is part of the change. Each is its own commit.
 
-- **Grenade provenance.** `Explosive.cpp:419/780` gate on the thrower's identity at detonation. A
-  thrower *released* during the fuse is unresolvable, so the peer copy still deals damage. The
-  robust gate is "this missile is a peer copy of a host throw".
-- **`xrr_grenade_send.cpp:46`** should return on `!is_host()`.
-- **`CAI_Stalker::Die` sends `GE_DESTROY` for ammo** with no mirror gate (`ai/stalker/ai_stalker.cpp:648-657`).
-  Unverified whether `xrr_peer_release_blocked` catches it on the peer.
-- **Peer corpse binders run vanilla dead-branch logic.** `xr_motivator`'s dead branch runs
-  `death_manager.decide_items_to_keep` (gutted on the peer, `xrr_patch_client.script:290-299`) and
-  `xr_logic.try_switch_to_another_section`, which is unexamined.
-- **`CAI_Trader::Think` / `ProcessScripts`** run on the peer's trader with no gate.
-- **Stale comments** describing the old model:
-  - `alife_dynamic_object.cpp:150` and `xrRazom/net/xrr_rpc_alife.cpp:96`: the peer has no native
-    creatures;
-  - `xrRazom/mirror/xrr_mirror_apply.cpp:189`: `SendHitAllowed` does not gate "non-control actors"
-    in single-player rules;
-  - the OR comments at `ai_stalker_fire.cpp:275` and `base_monster.cpp:476`;
-  - `ai_stalker.cpp:1369` and `InventoryOwner.cpp:387`;
-  - `xrr_alife_send.cpp:177`.
+- **Grenade provenance: fixed.** The `Explosive.cpp` frag and player-blast gates read the initiator at
+  detonation, and `CExplosive::net_Relcase` resets it to the explosive when the initiator's object is
+  destroyed (offline or released). `CExplosive::SetInitiator` now decides provenance while the
+  initiator still resolves and keeps the mark. That covers the grenade replay drain and every launcher
+  round (RG6, RPG-7, underbarrel, SSRS). A thrower's own relayed throw names the local actor and is
+  never marked. One host-side consequence: a peer that disconnects during its grenade's fuse leaves the
+  host's copy inert, where it used to deal the frags.
+- **`xrr_grenade_send.cpp`: fixed**, returns unless on the host.
+- **`CAI_Stalker::Die`'s ammo `GE_DESTROY`: fixed.** It went straight to the local server, past every
+  Lua release guard, and followed the mirror's own active slot. In a peer world the pass is skipped;
+  the host's destroys reach peers as `ITEM_REMOVE` (`state_held_item_removal`). Until it arrives the
+  peer corpse still shows that ammo; a take in that window is the host's to refuse.
+- **A peer stalker corpse replays its live logic chain: fixed.**
+  - **Setup.** A mirror that onlines alive sets up its `[logic]` at `net_spawn`. With
+    `m_smart_terrain_id` at 0xffff, `setup_gulag_and_logic_on_spawn` falls through to
+    `xr_logic.initialize_obj`, which reads the section's `custom_data` or the row's `m_ini_string`.
+  - **Frozen.** Its binder never ticks while it is alive (`GameObject.cpp:1112`), and no stalker
+    section is replicated, so its `active_section` stays at the spawn pick.
+  - **Replay.** Once it dies online, `xr_motivator`'s dead branch calls
+    `try_switch_to_another_section` every update, against the peer's actor. That walks the switches
+    the host took while the NPC lived, `%effects%` included, and re-activates schemes on a corpse.
+    Vanilla never does this: the host's corpse already sits in its last section.
+  - **Exposed.** The 369 creature sections with their own `custom_data` (Bar arena, Warlab,
+    Monolith control, Yantar tunnel, labs), 41 of them with effects in the spawn section. Sim
+    stalkers get `default_custom_data.ltx` (`active = nil`), which is what `corpse_gates.lua`
+    logged. A mirror that onlines dead never reaches `initialize_obj`.
+  - **Other callers in the class.**
+    - A monster has no per-tick switch: `bind_monster`'s dead branch returns at
+      `gamedata/scripts/bind_monster.script:84`. It switches once at death, in `mob_death`'s
+      `death_callback`.
+    - A dialog's `dialogs.update_npc_dialog` action switches a live mirror (one Zaton dialog).
+  - **Effects in vanilla content.** `=make_enemy` between AI-less mirrors (`bar_arena_stalker_4_1`
+    on its first dead tick in a fight), a 0.001 `=hit_npc_from_actor` that the corpse hit relay
+    forwards, and a `=destroy_object` that the release guard refuses. Actor info grants are
+    idempotent (`inventory_owner_info.cpp:47-56`, `:126`). No vanilla `[death]` or `mob_death`
+    section has a condition, so the death grants repeat the host's.
+  - **Risk.** Mod logic that does real work, judged against the peer's actor.
+  - **Fix.** A general gap: the gated live tick and the ungated dead tick disagree.
+    `xrr_patch_client.script` wraps `try_switch_to_another_section` to return false while
+    `XrrIsConnected()` when `db.storage[id].stype` is stalker or mobile. `CAI_Trader` binds as
+    `stype_trader` (`bind_trader`) and keeps its logic. It costs one compare per call, and a
+    corpse's section stays frozen, which nothing reads afterwards.
+- **`CAI_Trader::Think` / `ProcessScripts`: no defect.** `Think()` is empty, and the trader is no
+  creature: it rides the world cut and is the peer's own. `ProcessScripts` runs only actions the peer's
+  own scripts queued for it.
+- **Stale comments: fixed** in `alife_dynamic_object.cpp`, `xrRazom/net/xrr_rpc_alife.cpp` and
+  `xrRazom/mirror/xrr_mirror_apply.cpp`. The others were rewritten or deleted with their sites.
 
 ## 8. Docs to update when it lands
 

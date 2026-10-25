@@ -158,7 +158,7 @@ bool xrr_npc_is_trader(u16 local_id)
     // recycled id would read back its old mirror's byte.
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return false;
-    if (!mgr->mirrors().is_mirror(local_id)) return false;
+    if (!xrr_is_npc_mirror(Level().Objects.net_Find(local_id))) return false;
 
     auto it = s_peer_npc_flags.find(local_id);
     return it != s_peer_npc_flags.end() && (it->second & XRR_NPC_TRADER) != 0;
@@ -170,12 +170,13 @@ bool xrr_npc_talk_allowed(u16 local_id)
 {
     auto* mgr = XrrNetManager::get();
     if (!mgr || !mgr->is_session_active() || mgr->is_host()) return true;
-    if (!mgr->mirrors().is_mirror(local_id)) return true;
+    CObject* obj = Level().Objects.net_Find(local_id);
+    if (!xrr_is_npc_mirror(obj)) return true;
 
     auto it = s_peer_npc_flags.find(local_id);
     if (it != s_peer_npc_flags.end() && (it->second & XRR_NPC_TALKABLE) == 0) return false;
 
-    CEntityAlive* npc = smart_cast<CEntityAlive*>(Level().Objects.net_Find(local_id));
+    CEntityAlive* npc = smart_cast<CEntityAlive*>(obj);
     CEntityAlive* me  = smart_cast<CEntityAlive*>(Level().CurrentEntity());
     if (npc && me && npc->is_relation_enemy(me)) return false;
 
@@ -234,7 +235,7 @@ void xrr_request_npc_lock(u16 local_npc_id, XrrLockPurpose purpose)
 
     Msg("[xrRazom] request_npc_lock: id=%u for=%s (mirror=%s)", local_npc_id,
         purpose == XRR_LOCK_TRADE ? "trade" : "talk",
-        mgr->mirrors().is_mirror(local_npc_id) ? "yes" : "no");
+        xrr_is_npc_mirror(Level().Objects.net_Find(local_npc_id)) ? "yes" : "no");
 
     s_pending_lock_host_id  = host_id;
     s_pending_lock_local_id = local_npc_id;

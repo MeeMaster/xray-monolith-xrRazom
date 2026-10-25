@@ -15,9 +15,9 @@ namespace xrr::transport
 {
     enum class Mode { None, Steam, Gns };
 
+    // init() starts a 10 Hz callback pump; shutdown() joins it before the teardown.
     bool init();
     void shutdown();
-    void tick();
 
     Mode mode();
     bool has_friends();    // Steam Friends/Presence/overlay-join.

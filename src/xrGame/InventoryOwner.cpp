@@ -340,8 +340,8 @@ void CInventoryOwner::OnItemTake(CInventoryItem* inventory_item)
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
 
-	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
-	if (!xrr_is_mirror_npc(object->ID()))
+	// xrRazom: a remote-authored owner's item moves are its owner's; local scripts must not react
+	if (!xrr_is_remote_authored(object))
 	{
 		object->callback(GameObject::eOnItemTake)(inventory_item->object().lua_game_object());
 	}
@@ -384,10 +384,8 @@ void CInventoryOwner::spawn_supplies()
 	VERIFY(game_object);
 	if (smart_cast<CBaseMonster*>(this)) return;
 
-	// xrRazom: on a peer, every stalker (live mirror or corpse-channel clone) is
-	// a local copy of an NPC the host owns; its bolt arrives via inventory sync,
-	// so minting one here would double it. xrr_is_mirror_npc() alone misses
-	// corpse-channel clones, hence the broader session-wide guard.
+	// xrRazom: on a peer every stalker is the host's, and its bolt arrives with its
+	// inventory; minting one here would double it.
 	if (use_bolts() && !xrr_is_peer_session())
 		Level().spawn_item("bolt", game_object->Position(), game_object->ai_location().level_vertex_id(),
 		                   game_object->ID());
@@ -513,8 +511,8 @@ void CInventoryOwner::OnItemDrop(CInventoryItem* inventory_item, bool just_befor
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
 
-	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
-	if (!xrr_is_mirror_npc(object->ID()))
+	// xrRazom: a remote-authored owner's item moves are its owner's; local scripts must not react
+	if (!xrr_is_remote_authored(object))
 	{
 		object->callback(GameObject::eOnItemDrop)(inventory_item->object().lua_game_object());
 	}
@@ -532,8 +530,8 @@ void CInventoryOwner::OnItemBelt(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
-	if (!xrr_is_mirror_npc(object->ID()))
+	// xrRazom: a remote-authored owner's item moves are its owner's; local scripts must not react
+	if (!xrr_is_remote_authored(object))
 	{
 		object->callback(GameObject::eItemToBelt)(inventory_item->object().lua_game_object());
 	}
@@ -547,8 +545,8 @@ void CInventoryOwner::OnItemRuck(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
-	if (!xrr_is_mirror_npc(object->ID()))
+	// xrRazom: a remote-authored owner's item moves are its owner's; local scripts must not react
+	if (!xrr_is_remote_authored(object))
 	{
 		object->callback(GameObject::eItemToRuck)(inventory_item->object().lua_game_object());
 	}
@@ -564,8 +562,8 @@ void CInventoryOwner::OnItemSlot(CInventoryItem* inventory_item, const SInvItemP
 #ifdef EXTENDED_ITEM_CALLBACKS
 	CGameObject* object = smart_cast<CGameObject*>(this);
 	VERIFY(object);
-	// Mirror NPCs should not fire Lua callbacks - they have no Lua state mgr
-	if (!xrr_is_mirror_npc(object->ID()))
+	// xrRazom: a remote-authored owner's item moves are its owner's; local scripts must not react
+	if (!xrr_is_remote_authored(object))
 	{
 		object->callback(GameObject::eItemToSlot)(inventory_item->object().lua_game_object());
 	}

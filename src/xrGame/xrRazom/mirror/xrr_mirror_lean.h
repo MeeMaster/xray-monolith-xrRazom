@@ -10,3 +10,4 @@ void xrr_install_mirror_lean(CObject* mon);
 
 // Call before a visual swap (it clears bone callbacks) and on destroy.
 void xrr_invalidate_mirror_lean(u16 id);
+void xrr_clear_mirror_lean();

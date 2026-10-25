@@ -29,10 +29,16 @@ namespace
 
     bool is_npcx(pcstr name) { return name && 0 == std::strncmp(name, kPrefix, sizeof(kPrefix) - 1); }
 
+    // An avatar's infos are its owner's, like a mirror's, dead or alive.
+    bool remote_owned(XrrNetManager* mgr, u16 id)
+    {
+        return xrr_host_creature_at(id) || mgr->dummies().is_dummy_local(id);
+    }
+
     CInventoryOwner* online_mirror(u16 id)
     {
         auto* mgr = XrrNetManager::get();
-        if (!mgr || !g_pGameLevel || !mgr->mirrors().is_mirror(id)) return nullptr;
+        if (!mgr || !g_pGameLevel || !remote_owned(mgr, id)) return nullptr;
         return smart_cast<CInventoryOwner*>(Level().Objects.net_Find(id));
     }
 
@@ -68,7 +74,7 @@ bool xrr_npc_info_write_blocked(u16 id, const char* info_id)
 {
     if (s_applying || !is_npcx(info_id)) return false;
     auto* mgr = XrrNetManager::get();
-    return mgr && !mgr->is_host() && mgr->is_session_active() && mgr->mirrors().is_mirror(id);
+    return mgr && !mgr->is_host() && mgr->is_session_active() && remote_owned(mgr, id);
 }
 
 void XrrNpcInfoSync::send_snapshot(HSteamNetConnection conn, u64 netid)
@@ -129,7 +135,7 @@ void XrrNpcInfoSync::on_mirror_net_spawn(CGameObject* obj)
     if (infos == s_peer_infos.end()) return;
     auto* mgr = XrrNetManager::get();
     CInventoryOwner* io = smart_cast<CInventoryOwner*>(obj);
-    if (!io || !mgr || !mgr->mirrors().is_mirror(obj->ID())) return;
+    if (!io || !mgr || !remote_owned(mgr, obj->ID())) return;
     for (const auto& name : infos->second)
         apply(io, name, true);
 }
@@ -139,7 +145,7 @@ u32 XrrNpcInfoSync::companion_count()
     static const shared_str companion(kCompanion);
     s_roster.clear();
     for (const auto& [id, infos] : s_peer_infos)
-        if (infos.count(companion) && online_mirror(id))
+        if (infos.count(companion) && xrr_peer_world_live(smart_cast<CEntity*>(online_mirror(id))))
             s_roster.push_back(id);
     return u32(s_roster.size());
 }

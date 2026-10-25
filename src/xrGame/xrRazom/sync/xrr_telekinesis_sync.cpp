@@ -281,9 +281,7 @@ void xrr_handle_tele_grab(XrrReader& rd)
     CPhysicsShellHolder* psh = resolve_psh(g.object);
     if (!psh) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    const u16 monster_mirror =
-        (mgr && mgr->mirrors().is_mirror_or_corpse(g.monster)) ? g.monster : u16(-1);
+    const u16 monster_mirror = xrr_host_creature_at(g.monster) ? g.monster : u16(-1);
 
     TelePeerEntry entry = {};
     entry.monster_mirror_id = monster_mirror;

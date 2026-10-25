@@ -342,10 +342,10 @@ void xrr_handle_peer_npc_hit_echo(XrrReader& rd)
     const XrrHitWire wire = XrrHitWire::read(rd);
     if (!rd.good() || !g_pGameLevel) return;
 
-    XrrNetManager* mgr = XrrNetManager::get();
-    if (!mgr || !mgr->mirrors().is_mirror(target_id)) return;
+    CObject* target = Level().Objects.net_Find(target_id);
+    if (!xrr_is_npc_mirror(target)) return;
 
-    CCustomMonster* victim = smart_cast<CCustomMonster*>(Level().Objects.net_Find(target_id));
+    CCustomMonster* victim = smart_cast<CCustomMonster*>(target);
     CGameObject* who = smart_cast<CGameObject*>(Level().CurrentEntity());
     if (!victim || !victim->g_Alive() || !who) return;
 
@@ -405,8 +405,7 @@ void xrr_on_mirror_hit(CGameObject* victim, const SHit& hit)
     const u16 target_client_id = victim->ID();
 
     // Corpses too: the host shoves the authoritative ragdoll.
-    if (!mgr->mirrors().is_mirror_or_corpse(target_client_id)) return;
-    if (mgr->dummies().is_dummy_local(target_client_id)) return;
+    if (!xrr_is_npc_mirror(victim)) return;
 
     if (!g_pGameLevel) return;
     CObject* local_actor = Level().CurrentEntity();

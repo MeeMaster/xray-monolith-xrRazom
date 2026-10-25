@@ -167,9 +167,11 @@ Short version of everything that bites people:
    no `alife():release(...)` on a peer — the ids would clash with the host's
    world or delete someone else's entity locally. Ask the host instead
    (sections 4.4 and 6).
-3. **Never run NPC logic on a mirror.** If your mod attaches schemes, brains,
-   timers or loot logic to NPCs, skip any object where
-   `XrrMirrors():IsMirror(obj:id())` is true.
+3. **Never run NPC logic on the host's creatures.** On a peer (`XrrIsConnected()`
+   is true), every stalker and monster is the host's, alive or dead: it runs no AI
+   and takes no scheme, brain, timer or loot logic from your mod. Run that logic on
+   the host only. A player avatar is identified with
+   `XrrPlayers():IsPlayerDummy(obj:id())`.
 4. **Player identity is a string.** A player's network id ("netid") is a
    Steam64 number too big for Lua numbers. Every API passes it as a decimal
    *string*. Never call `tonumber` on it — the low digits silently corrupt.

@@ -18,7 +18,7 @@ called a **mirror**: it is drawn and animated from the host's stream, and its ow
 |---|---|
 | **Online** (a-life `add_online`) | No record yet: create one from the rows, root first, then the inventory, parent first. A record kept from before: refresh it in place from the rows. Then queue the online |
 | **Offline** (`remove_online`) | `ENTITY_OFFLINE`: the engine's own `switch_offline`. The record and every id stay, pinned and frozen |
-| **Death** | `NPC_DIED`: the mirror becomes a corpse (`move_to_dead`), then dies locally |
+| **Death** | `NPC_DIED`: the mirror's per-id state goes (`on_mirror_died`), then it dies locally inside `XrrHostDeathScope` |
 | **Release** | `ENTITY_RELEASED`: the only delete |
 | **`CLIENT_READY`** | `ALIFE_ONLINE_BULK`: the same entry for every creature the host has online |
 
@@ -107,8 +107,8 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    - Same creature, record offline: **refresh in place** (`refresh_from_rows`). Read the root row onto
      the record (`xrr_host_row_read_in_place` keeps the story id and the graph vertex, since registries
      index them). Re-pin it. Reconcile the inventory by id: a child the rows still list is read in
-     place, a new one is registered, one the rows no longer list is released. A dead row moves the
-     record to the corpse set.
+     place, a new one is registered, one the rows no longer list is released. A dead row runs
+     `on_mirror_died`, which drops the mirror's per-id state.
    - Same creature, record online: nothing to refresh.
    - Another creature: tear the old record down, then create.
 4. **Create** (`register_row`): claim the root's id, **adopt** it, register it, then register each
@@ -116,8 +116,7 @@ dispatched, not later. Item facts behind the entry on the stream then find the r
    `register_object`, so `on_register`'s mod hooks already see a host-owned id:
    - `flCanSave = FALSE`: the peer's saves never hold a host creature, or its inventory;
    - `can_switch_online(false)`: the peer's a-life never onlines it by itself;
-   - `m_smart_terrain_id = 0xffff`;
-   - membership: the mirror set, or the corpse set for a dead row.
+   - `m_smart_terrain_id = 0xffff`.
 5. Queue the online with the tail (`enqueue_spawn`; the newest entry for an id wins).
 
 A root that cannot be claimed falls back to the **hand-built record** (`create_mirror_cse`): a bare
@@ -165,11 +164,26 @@ While the drain or the setup queue is non-empty, the join and transition load sc
 - `xr_motivator` and `bind_monster` `net_spawn` clear the mirror's vertex bookmarks
   (`db.offline_objects[id]`, `db.spawned_vertex_by_id[id]`). Otherwise `net_spawn` would snap the
   mirror to where it last went offline on the peer, over the position the host onlined it at.
+- `xr_logic.try_switch_to_another_section` refuses stalkers and monsters. A mirror's section is the
+  one it spawned into, because its binder never ticks while alive. Without the refusal, a corpse's
+  dead tick, a `mob_death` switch or `=update_obj_logic` would replay the host's switches and their
+  effects against the peer's actor.
 
-**Story NPCs keep their `ini_string`** and their story id. So an all.spawn story NPC's mirror runs its
-real `[logic]`, and its `[death]` effects run on the peer as well as on the host. Item spawns are
-already muted on the peer, and info portions are idempotent, so nothing harmful duplicates. A story id
-that the peer already holds (a task shadow) is cleared from the row rather than dropping it.
+**A mirror sets up its real `[logic]`.** Its smart terrain is cleared, so `net_spawn` reaches
+`xr_logic.initialize_obj`. That reads the section's `custom_data` (the Bar arena, Warlab and Yantar
+tunnel creatures, among others) or the row's `ini_string` (all.spawn story NPCs). A sim stalker's
+`default_custom_data.ltx` activates nothing.
+
+The logic is configured but never evaluated:
+- trade setup and the generic schemes (meet, wounded, invulnerability) run;
+- section switches do not.
+
+`[death]` effects still run on the peer as well as on the host. They have no conditions in vanilla,
+item spawns are muted on the peer, and an info portion the actor already has fires nothing
+(`CInventoryOwner::OnReceiveInfo`), so nothing duplicates.
+
+Story ids ride the row too. A story id that the peer already holds (a task shadow) is cleared from
+the row rather than dropping it.
 
 ### Live state
 
@@ -178,7 +192,11 @@ layer:
 - `ALIFE_NPC_STATE_BULK`, an unreliable per-tick delta of pose, movement, aim and flags (`AiStateMask`);
 - the weapon, torch, lean and script-animation messages;
 - `NPC_DIED`;
-- item facts for its inventory.
+- item facts for its inventory, and for what the rows cannot carry: unregistered or unsaved children,
+  such as the NPC bolt `spawn_supplies` mints at every online. Their creation fact reaches a joiner
+  after its bulk (`xrr_send_unrowed_children_to`). A bolt fact waits for its mirror to come online,
+  and its copy is released at the host's `ENTITY_OFFLINE` or `ENTITY_RELEASED` of the holder, a
+  corpse's included, because the host's bolt frees its id there.
 
 **The mirror's weapon** is the host's real item, which arrived in the rows. `reconcile_active_weapon`
 switches to it the way vanilla's `CObjectActionShow` does: the slot's occupant goes to the ruck, the
@@ -189,26 +207,38 @@ default): the item keeps the scope, silencer and launcher flags it came with.
 
 ## MirrorRegistry
 
-`MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the membership sets (mirrors and avatars,
-corpses, never-onlined), the spawn and setup queues, and the per-mirror live state.
-**Membership cannot be derived from the a-life registry** ("a creature CSE on a peer, not the actor"),
-for five reasons:
-1. **Avatars are members on both machines.** The host registers each peer's avatar, and engine code
-   (`Bolt.cpp`, `Missile.cpp`, `ShootingObject.cpp`, `Explosive.cpp`, `entity_alive.cpp`) relies on
-   `xrr_is_mirror_npc(avatar)` being true on the host: an avatar's throw, shot or condition loss must
-   not act on the host a second time.
-2. **Task shadows look exactly like adopted rows.** They carry the same pins. A derived rule would count
-   them as host-owned, refuse their release and leak them.
-3. **The corpse edge is an event.** `move_to_dead` runs before `Die()`, and `xrr_on_entity_die` relies
-   on that so that a host kill is not echoed back. A rule that reads "dead" off the CSE turns true only
-   after `Die()`.
-4. **Teardown.** The peer session ends before the level's objects are destroyed. The sets are cleared
-   only after that, so the AI planner and the monster controls never run on mirrors that nothing drives.
-5. **Cost.** The mirror test runs on every scheduled update of every object, and a mirror asks it 10–15
-   times a frame. A hash probe is far cheaper than an a-life map lookup.
+`MirrorRegistry` (`mirror/xrr_mirror_registry.*`) holds the spawn and setup queues and the per-mirror
+state (weapon binding, torch, script anim, goodwill, input edges). **It keeps no list of mirrors.** On a
+peer every creature is the host's except the peer's own actor, task shadows and psy-field phantoms, so
+"is this a mirror?" is answered by a flag and the class:
+- **`xrr_peer_world()`** is set in `xrr_on_alife_load` on a peer and cleared in
+  `on_level_objects_removed`. It outlives the session, so no mirror is un-gated while its objects wait to
+  be destroyed.
+- **`xrr_is_npc_mirror(obj)`** = the flag and `CCustomMonster || CAI_Crow`. Inside a creature-class
+  method the flag alone says it.
+- **`xrr_is_host_creature_se(se)`** = the flag and `xrr_creature_is_mirrored(se)` (the host's own send
+  rule, beside `xrr_creature_rides_rows`), minus task shadows. Shadows are the one set kept: created
+  through `XrrAlife():CreateShadow`, marked before their registration callbacks, forgotten at any
+  release.
+- **Liveness is read, not stored:** `g_Alive()` on the object, else the record's health. A host-driven
+  `Die()` runs inside `XrrHostDeathScope`, which every live check reads as dead and which suppresses the
+  `PEER_NPC_KILLED` echo; `on_mirror_died` drops the per-id state first.
+- **A corpse is still the host's.** Gates about ownership or authorship cover it: a corpse never
+  throws, deals shot or frag damage, takes a local npcx_ info or invulnerable write, or runs a creature's
+  local AI path. Only what needs a live body asks liveness: the binder tick, the Lua item callbacks,
+  condition and animation updates, and the companion roster.
+- **Avatars** are recognised by class (`CLSID_XRR_PEER_AVATAR`). The engine sites an avatar reaches ask
+  a remote-authored form, so an avatar's throw, shot or condition loss never acts twice:
+  - `xrr_is_remote_authored(obj)` = a live mirror or an avatar: `Bolt.cpp`, `Weapon.cpp`,
+    `entity_alive.cpp`, `GameObject.cpp`, `InventoryOwner.cpp`;
+  - `xrr_is_remote_authored_or_corpse(obj)`, or `_at(id)` for an explosive's initiator: `Missile.cpp`,
+    `ShootingObject.cpp`, `Explosive.cpp`.
 
-What *is* duplicated is "is this id host-owned?". `host_owns` asks three sources: the seed fixtures,
-the row-owned set, and these membership sets. One host-owned id table is a possible follow-up.
+  The class, not `PlayerDummyRegistry`, because `end_session` clears the registry while avatar objects
+  live on.
+
+The class rule is a contract: a mod that spawns a creature of a mirrored class on the peer would get a
+gated, frozen creature.
 
 ## Records, not rows
 
@@ -253,7 +283,7 @@ Peer:
   creature is seen;
 - `[xrRazom][rows] creature refreshed: id=… children kept=… registered=… released=… dropped=…`, on
   a re-online. A healthy session reads `registered=0 released=0` almost everywhere;
-- `[xrRazom][Client] MirrorSpawn` / `MirrorReOnline`;
+- `[xrRazom][Client] MirrorOnline`, one per online;
 - `[xrRazom][Client] mirror online waiting: …`: the destroy window, caught. A later
   `stopped waiting … onlining anyway` means the 5 s escape fired.
 
@@ -271,8 +301,6 @@ the peer's `creature refreshed` lines. A flicker at the bubble edge cannot be pr
   a fresh squad member in the same call is missed until the next online.
 - **A root whose claim must wait is treated as final** and falls back to the hand-built record, with no
   inventory until its next online.
-- **`refresh_from_rows` releases a child that is the mirror's bound weapon** without
-  `forget_weapon_item`. The mirror's teardown can later destroy an unrelated object that reuses the id.
 - **Children of items are released and re-registered on every refresh.** Rare and harmless.
 - **Creature rows carry no attach tail,** so a torch lit before a join may stay off for the joiner.
 - **One reliable lane carries everything.** On a slow link a large join bulk delays the messages behind

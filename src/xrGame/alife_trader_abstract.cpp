@@ -273,7 +273,7 @@ void add_offline_impl(CSE_ALifeDynamicObject* object, const xr_vector<ALife::_OB
 		// xrRazom: a mirror's loadout is flCanSave=FALSE only to stay out of the
 		// peer's save. Reading that as a lifetime verdict stripped the mirror on
 		// every a-life offline. False outside a peer session.
-		if (!child->can_save() && !xrr_is_mirror_or_corpse(object->ID))
+		if (!child->can_save() && !xrr_is_remote_authored_or_corpse_se(object))
 		{
 			object->alife().release(child);
 			continue;

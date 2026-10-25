@@ -20,6 +20,11 @@ void xrr_on_world_item_destroy(u16 item_id, u16 parent_at_destroy);
 
 void xrr_on_item_created_in_parent(u16 item_id, u16 parent_id);
 
+// For a joiner, after its creature rows: the holder's children the rows cannot carry
+// (unregistered or unsaved, such as the NPC bolt) went to the session's peers only as
+// creation facts. Sent as those facts.
+void xrr_send_unrowed_children_to(u64 netid, u16 holder_id);
+
 // Module seams
 
 void xrr_on_world_item_online(u16 item_id);
