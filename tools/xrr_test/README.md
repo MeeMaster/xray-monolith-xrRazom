@@ -5,7 +5,13 @@ Dev-only. Nothing under `tools\` is staged, so none of this reaches a release or
 ```powershell
 .\test.ps1 -Test tools\xrr_test\tests\smoke.lua          # host only
 .\test.ps1 -Test tools\xrr_test\tests\smoke.lua -Peer    # host, then peer joins over LAN
+.\test.ps1 -Test tools\xrr_test\tests\squad_rows.lua -Peer -Gamma   # GAMMA host via MO2 + flattened peer
 ```
+
+`-Gamma` takes the host from `$XrrGammaEnvs` (`-GammaEnv <name>`, default the Default row),
+launched with `ModOrganizer.exe -p <$XrrGammaProfile> run <exe> -a <args>`, and the peer from
+`$XrrGammaPeerRoot`. Deploy with `build_gamma.ps1` first; the test's `save` must exist in the
+GAMMA game's `appdata\savedgames`. An MO2 the run started is closed at the end.
 
 `test.ps1` copies `modxml_xrr_test.script` into the deployed install(s), launches with
 `-ltx xrr_test.ltx -nointro -xrr_role <role> -xrr_test "<file>"`, waits for exit
