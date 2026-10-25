@@ -36,10 +36,6 @@ namespace XrrSquadSync
     // Host: true for a tracked squad's or its commander's srv id.
     bool host_id_is_squad(u32 host_id);
 
-    // Peer: the host squad a member srv id belongs to, u16(-1) when the squad isn't
-    // tracked. Mirrors carry no group_id, so this stands in for se.group_id on the peer.
-    u16 squad_of_member(u16 member_id);
-
     // Peer: true while the registry holds this squad srv id.
     bool is_tracked_squad(u16 squad_id);
 }

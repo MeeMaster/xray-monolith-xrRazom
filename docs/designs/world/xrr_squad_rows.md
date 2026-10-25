@@ -267,10 +267,11 @@ from vanilla's Lua `update()`, which L6 does not run, the last only from `on_npc
 - U2 Catspaw dot marks (`group_id`, `commander_id`).
 
 **Retired in scope A:**
-- `XrrAlife():SquadOfMember` in `xrr_patch_quests.script:1079` and `xrr_patch_quest_drx.script:166`: the
-  dialog partner is online, so `get_object_squad` answers. This depends on the late-member link from both
-  creature paths; retire the calls only after the tests show every online squad linked. The drx patch
-  itself stays (it reads `task_info` live).
+- `XrrAlife():SquadOfMember` and the registry's member index: both callers (the sim task hand-in in
+  `xrr_patch_quests.script`, `drx_sl_dont_has_npc_task` in `xrr_patch_quest_drx.script`) read the
+  member's own `group_id`. Done: every squad create and refresh in the test runs linked all its listed
+  members. The drx patch itself stays (it reads `task_info` live). The upsert still carries the member
+  list on the wire; scope B drops it with the rest of the registry.
 
 **Stays in scope A:**
 - `IsTrackedSquad` in `task_giver_alive` (`xrr_patch_quests.script:1232-1237`): a giver squad whose
@@ -302,7 +303,7 @@ B changes inputs, not mechanism:
 - **The squad record replaces the beacon.** A `SQUAD_REGISTRY` MOVE writes the squad record's position;
   offline members follow it through a peer branch in `update` that copies the squad's position onto its
   members and returns before the brain.
-  Beacons and `IsTrackedSquad` / `SquadOfMember` retire; the registry shrinks to a position feed.
+  Beacons and `IsTrackedSquad` retire; the registry shrinks to a position feed.
 - **Story ids and `SIMBOARD.squads`** (L3) are revisited: with every squad real, `squad_exist` /
   `get_story_squad` can answer, and the story-effect gates of the census become necessary.
 

@@ -297,15 +297,10 @@ squad dirty under a mutex, and only on a host in a session with peers. `xrr::squ
 **`SQUAD_REGISTRY`** (`sync/xrr_squad_sync.cpp`) stays for what rows do not give: the peer's squad map
 spots, the beacons, and offline squads. The host scans its squads every 2 s and sends upserts, moves and
 removes. An upsert carries the member ids (up to 255), and the host re-sends it when the crc of the
-member list changes. The peer anchors the spot on the commander's mirror and keeps a member → squad
-index. Lua can query the index:
-- `XrrAlife():SquadOfMember(id)` (65535 = untracked);
-- `XrrAlife():IsTrackedSquad(id)`.
-
-The index consumers are peer-only: handing in a simulation task to a squad member, the DRX
-`drx_sl_dont_has_npc_task` check, and `xr_conditions.task_giver_alive` for a squad giver. Only the DRX
-dialogs record a squad as the task giver. The normal job dialog records the NPC. `SquadOfMember` is
-retired only once the tests show every online squad linked.
+member list changes. The peer anchors the spot on the commander's mirror. A member's squad is its own
+`group_id`, as on the host. `XrrAlife():IsTrackedSquad(id)` remains for
+`xr_conditions.task_giver_alive`: a giver squad none of whose members the peer held has no record, so
+the registry stands in for it.
 
 **Known differences from the host.** A squad's `npc_count()` and `commander_id()` count the linked
 members only. Online they match the host's; offline, or with a dropped member row, the commander can

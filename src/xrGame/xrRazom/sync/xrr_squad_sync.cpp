@@ -522,23 +522,11 @@ namespace
         u16     anchor_id = u16(-1);    // local object id the spot sits on
         u16     beacon_id = u16(-1);    // materialized beacon (may be parked)
         u32     task_ref_ms = 0;        // last anchor_for_host_id hit (task riding the anchor)
-        xr_vector<u16> members;
     };
 
     std::unordered_map<u32, PeerSquad> s_reg;              // squad_srv → registry entry
     std::unordered_map<u32, u32>       s_comm_to_squad;    // comm_srv → squad_srv (reverse index)
-    std::unordered_map<u16, u32>       s_member_to_squad;  // member srv id → squad_srv
     u32 s_last_render_ms = 0;
-
-    void unlink_members(u32 squad, const PeerSquad& e)
-    {
-        for (u16 m : e.members)
-        {
-            auto r = s_member_to_squad.find(m);
-            if (r != s_member_to_squad.end() && r->second == squad)
-                s_member_to_squad.erase(r);
-        }
-    }
 
     // A task spot riding the anchor keeps the beacon alive while the mark is hidden.
     // Every check_task pass restamps it via anchor_for_host_id; it lapses once the task moves on.
@@ -650,11 +638,8 @@ namespace
                 if (r != s_comm_to_squad.end() && r->second == squad)
                     s_comm_to_squad.erase(r);
             }
-            unlink_members(squad, old->second);
         }
         s_comm_to_squad[s.comm] = squad;
-        for (u16 m : s.members)
-            s_member_to_squad[m] = squad;
 
         PeerSquad& e = s_reg[squad];
         e.comm_srv = s.comm;
@@ -662,7 +647,6 @@ namespace
         e.gvid     = s.gvid;
         e.pos      = s.pos;
         e.warfare  = s.warfare;
-        e.members  = std::move(s.members);
         update_beacon_position(e);
     }
 
@@ -682,7 +666,6 @@ namespace
         auto r = s_comm_to_squad.find(it->second.comm_srv);
         if (r != s_comm_to_squad.end() && r->second == squad)
             s_comm_to_squad.erase(r);
-        unlink_members(squad, it->second);
         hide_spot(it->second);
         release_beacon(it->second);
         s_reg.erase(it);
@@ -922,7 +905,6 @@ void clear()
     }
     s_reg.clear();
     s_comm_to_squad.clear();
-    s_member_to_squad.clear();
     s_last_render_ms = 0;
 
     s_host.clear();
@@ -1093,12 +1075,6 @@ bool host_id_is_squad(u32 host_id)
     for (const auto& kv : s_host)
         if (kv.second.comm_srv == host_id) return true;
     return false;
-}
-
-u16 squad_of_member(u16 member_id)
-{
-    auto it = s_member_to_squad.find(member_id);
-    return it != s_member_to_squad.end() ? static_cast<u16>(it->second) : u16(-1);
 }
 
 bool is_tracked_squad(u16 squad_id)

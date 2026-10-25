@@ -156,14 +156,15 @@ function apply()
         end
     end
 
-    -- (0c) Vanilla keys drx_sl_task_giver_<id> by the squad, which a mirror lacks. Only
-    --      DRX gives name a squad as giver, so an open task given by the squad is the
-    --      counter, read live: the counter itself reaches the peer only in join snapshots.
+    -- (0c) Vanilla keys drx_sl_task_giver_<id> by the squad, and that counter reaches the
+    --      peer only in join snapshots. Only DRX gives name a squad as giver, so an open
+    --      task given by the squad is the counter, read live.
     local _orig_dont_has_npc_task = dialogs.drx_sl_dont_has_npc_task
     dialogs.drx_sl_dont_has_npc_task = function(a, b)
         if XrrIsHost() then return _orig_dont_has_npc_task(a, b) end
         local npc = dialogs.who_is_npc(a, b)
-        local squad_id = npc and XrrAlife():SquadOfMember(npc:id())
+        local se_obj = npc and alife_object(npc:id())
+        local squad_id = se_obj and se_obj.group_id
         if not squad_id or squad_id == 65535 then return _orig_dont_has_npc_task(a, b) end
         local tm_ = task_manager.get_task_manager()
         if not tm_ then return false end
