@@ -10,7 +10,7 @@ Usage:
     python xrr_peers_dump.py save.xrr_peers -o out.json
     python xrr_peers_dump.py save.xrr_peers --raw-blobs          # keep pstor/mdata as hex
 
-Supports sidecar versions 9..17 (the same range the game loads).
+Supports sidecar versions 9..19 (the same range the game loads).
 Format source: src/xrGame/xrRazom/player/xrr_peer_db.cpp, XrrPeerDb::save/load.
 """
 import argparse
@@ -19,7 +19,9 @@ import struct
 import sys
 
 MAGIC = 0x52525058
-VERSION_MIN, VERSION_MAX = 9, 17
+VERSION_MIN, VERSION_MAX = 9, 19
+HOST_SEAT_TAG = 0x54414553  # "SEAT"
+UNSET_U8 = 0xFF  # XRR_WPN_MODE_UNSTATED / XRR_PALETTE_NONE
 
 ITEM_PLACE = {0: "undefined", 1: "slot", 2: "belt", 3: "ruck"}
 
@@ -142,7 +144,15 @@ def read_item(r, version):
     if version >= 15:
         # which optic the scope bit means (CWeapon::m_cur_scope)
         item["scope_index"] = r.u8()
+    if version >= 18:
+        item["fire_mode"] = optional_u8(r)
+        item["gl_mode"] = optional_u8(r)
     return item
+
+
+def optional_u8(r):
+    v = r.u8()
+    return None if v == UNSET_U8 else v
 
 
 def read_peer(r, version, raw):
@@ -160,8 +170,8 @@ def read_peer(r, version, raw):
         "weapon_section": r.stringZ(),
         "active_slot": r.u8(),
         "addon_state": r.u8(),
-        "fire_mode": r.s8(),
-        "gl_mode": r.u8(),
+        # v18 moved the active weapon's modes into each item
+        **({"fire_mode": r.s8(), "gl_mode": r.u8()} if version < 18 else {}),
         "last_level": r.stringZ(),
         "last_pos": r.vec3(),
         "last_yaw": r.f32(),
@@ -200,6 +210,8 @@ def read_peer(r, version, raw):
         p["last_seen"] = r.u64()  # host game time in ms, 0 = unknown
     if version >= 17:
         p["lights"] = r.u8()  # bit 0 head torch, bit 1 hand light
+    if version >= 19:
+        p["palette_index"] = optional_u8(r)  # map colour
     return p
 
 
@@ -214,6 +226,10 @@ def parse(data, raw=False):
     count = r.u32()
     peers = [read_peer(r, version, raw) for _ in range(count)]
     result = {"version": version, "peers": peers}
+    # present only when the host saved in a passenger seat
+    if len(data) - r.pos >= 7 and struct.unpack_from("<I", data, r.pos)[0] == HOST_SEAT_TAG:
+        r.u32()
+        result["host_seat"] = {"car_id": r.u16(), "seat": r.u8()}
     if not r.eof():
         result["trailing_bytes"] = len(data) - r.pos
     return result
