@@ -468,14 +468,36 @@ None of these is part of the change. Each is its own commit.
   Lua release guard, and followed the mirror's own active slot. In a peer world the pass is skipped;
   the host's destroys reach peers as `ITEM_REMOVE` (`state_held_item_removal`). Until it arrives the
   peer corpse still shows that ammo; a take in that window is the host's to refuse.
-- **Peer corpse binders run vanilla dead-branch logic: open.** A live mirror's binder tick is skipped,
-  a corpse's runs (`GameObject.cpp:1112`, needed for `bind_monster`'s loot callback). `xr_motivator`'s
-  dead branch runs `death_manager.decide_items_to_keep` (gutted on the peer by `keep_item` and the
-  spawn leaves in `xrr_patch_client.script`) and, when the corpse has an `active_scheme`, calls
-  `xr_logic.try_switch_to_another_section` every update against the peer's actor. A section switch
-  runs its effects on the peer; actor info writes replicate. A sim stalker's mirror carries no scheme
-  (`corpse_gates.lua` logs it), so the exposure is story NPCs with `[logic]`. The candidate fix is a
-  peer-only wrap that refuses the switch for stalkers and monsters.
+- **A peer stalker corpse replays its live logic chain: fixed.**
+  - **Setup.** A mirror that onlines alive sets up its `[logic]` at `net_spawn`. With
+    `m_smart_terrain_id` at 0xffff, `setup_gulag_and_logic_on_spawn` falls through to
+    `xr_logic.initialize_obj`, which reads the section's `custom_data` or the row's `m_ini_string`.
+  - **Frozen.** Its binder never ticks while it is alive (`GameObject.cpp:1112`), and no stalker
+    section is replicated, so its `active_section` stays at the spawn pick.
+  - **Replay.** Once it dies online, `xr_motivator`'s dead branch calls
+    `try_switch_to_another_section` every update, against the peer's actor. That walks the switches
+    the host took while the NPC lived, `%effects%` included, and re-activates schemes on a corpse.
+    Vanilla never does this: the host's corpse already sits in its last section.
+  - **Exposed.** The 369 creature sections with their own `custom_data` (Bar arena, Warlab,
+    Monolith control, Yantar tunnel, labs), 41 of them with effects in the spawn section. Sim
+    stalkers get `default_custom_data.ltx` (`active = nil`), which is what `corpse_gates.lua`
+    logged. A mirror that onlines dead never reaches `initialize_obj`.
+  - **Other callers in the class.**
+    - A monster has no per-tick switch: `bind_monster`'s dead branch returns at
+      `gamedata/scripts/bind_monster.script:84`. It switches once at death, in `mob_death`'s
+      `death_callback`.
+    - A dialog's `dialogs.update_npc_dialog` action switches a live mirror (one Zaton dialog).
+  - **Effects in vanilla content.** `=make_enemy` between AI-less mirrors (`bar_arena_stalker_4_1`
+    on its first dead tick in a fight), a 0.001 `=hit_npc_from_actor` that the corpse hit relay
+    forwards, and a `=destroy_object` that the release guard refuses. Actor info grants are
+    idempotent (`inventory_owner_info.cpp:47-56`, `:126`). No vanilla `[death]` or `mob_death`
+    section has a condition, so the death grants repeat the host's.
+  - **Risk.** Mod logic that does real work, judged against the peer's actor.
+  - **Fix.** A general gap: the gated live tick and the ungated dead tick disagree.
+    `xrr_patch_client.script` wraps `try_switch_to_another_section` to return false while
+    `XrrIsConnected()` when `db.storage[id].stype` is stalker or mobile. `CAI_Trader` binds as
+    `stype_trader` (`bind_trader`) and keeps its logic. It costs one compare per call, and a
+    corpse's section stays frozen, which nothing reads afterwards.
 - **`CAI_Trader::Think` / `ProcessScripts`: no defect.** `Think()` is empty, and the trader is no
   creature: it rides the world cut and is the peer's own. `ProcessScripts` runs only actions the peer's
   own scripts queued for it.

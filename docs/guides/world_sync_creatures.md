@@ -164,11 +164,26 @@ While the drain or the setup queue is non-empty, the join and transition load sc
 - `xr_motivator` and `bind_monster` `net_spawn` clear the mirror's vertex bookmarks
   (`db.offline_objects[id]`, `db.spawned_vertex_by_id[id]`). Otherwise `net_spawn` would snap the
   mirror to where it last went offline on the peer, over the position the host onlined it at.
+- `xr_logic.try_switch_to_another_section` refuses stalkers and monsters. A mirror's section is the
+  one it spawned into, because its binder never ticks while alive. Without the refusal, a corpse's
+  dead tick, a `mob_death` switch or `=update_obj_logic` would replay the host's switches and their
+  effects against the peer's actor.
 
-**Story NPCs keep their `ini_string`** and their story id. So an all.spawn story NPC's mirror runs its
-real `[logic]`, and its `[death]` effects run on the peer as well as on the host. Item spawns are
-already muted on the peer, and info portions are idempotent, so nothing harmful duplicates. A story id
-that the peer already holds (a task shadow) is cleared from the row rather than dropping it.
+**A mirror sets up its real `[logic]`.** Its smart terrain is cleared, so `net_spawn` reaches
+`xr_logic.initialize_obj`. That reads the section's `custom_data` (the Bar arena, Warlab and Yantar
+tunnel creatures, among others) or the row's `ini_string` (all.spawn story NPCs). A sim stalker's
+`default_custom_data.ltx` activates nothing.
+
+The logic is configured but never evaluated:
+- trade setup and the generic schemes (meet, wounded, invulnerability) run;
+- section switches do not.
+
+`[death]` effects still run on the peer as well as on the host. They have no conditions in vanilla,
+item spawns are muted on the peer, and an info portion the actor already has fires nothing
+(`CInventoryOwner::OnReceiveInfo`), so nothing duplicates.
+
+Story ids ride the row too. A story id that the peer already holds (a task shadow) is cleared from
+the row rather than dropping it.
 
 ### Live state
 
