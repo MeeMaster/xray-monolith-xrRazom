@@ -39,6 +39,7 @@ static void xrr_teardown_mirror(u32 host_id)
     const u16 id = u16(host_id);
     const bool registered = xrr_host_creature_at(id);
     XrrNpcInfoSync::forget(id);
+    xrr_release_bolts_of(id);
 
     // A mirror is registered before its queued entry drains, so the entry goes
     // whether or not the mirror exists. Avatars too: one draining after this
@@ -63,6 +64,8 @@ static void xrr_offline_mirror(u32 host_id)
     if (!mgr || !g_pGameLevel || host_id > 0xFFFFu) return;
 
     const u16 id = u16(host_id);
+    // A corpse's too, though it stays online here.
+    xrr_release_bolts_of(id);
 
     // A dead creature never offlines by distance; forcing one offline lets
     // redundant() release a body the host still holds.

@@ -177,7 +177,11 @@ layer:
 - `ALIFE_NPC_STATE_BULK`, an unreliable per-tick delta of pose, movement, aim and flags (`AiStateMask`);
 - the weapon, torch, lean and script-animation messages;
 - `NPC_DIED`;
-- item facts for its inventory.
+- item facts for its inventory, and for what the rows cannot carry: unregistered or unsaved children,
+  such as the NPC bolt `spawn_supplies` mints at every online. Their creation fact reaches a joiner
+  after its bulk (`xrr_send_unrowed_children_to`). A bolt fact waits for its mirror to come online,
+  and its copy is released at the host's `ENTITY_OFFLINE` or `ENTITY_RELEASED` of the holder, a
+  corpse's included, because the host's bolt frees its id there.
 
 **The mirror's weapon** is the host's real item, which arrived in the rows. `reconcile_active_weapon`
 switches to it the way vanilla's `CObjectActionShow` does: the slot's occupant goes to the ruck, the

@@ -10,6 +10,7 @@
 #include "../sync/xrr_online_bulk.h"
 #include "../sync/xrr_item_snapshot.h"
 #include "../sync/xrr_entity_release.h"
+#include "../sync/xrr_item_facts_host.h"
 #include "Level.h"
 #include "Actor.h"
 #include "ai/stalker/ai_stalker.h"
@@ -272,7 +273,8 @@ static bool bulk_add_host_actor(XrrNetManager* mgr, u64 peer_netid)
 
 // The a-life's online set, not Level().Objects: a creature whose client spawn
 // antifreeze still holds is online, and its a-life edge went out before Ready.
-static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creatures, u32& bytes)
+static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creatures, u32& bytes,
+                                   xr_vector<u16>& rowed)
 {
     const CALifeSimulator* alife = ai().get_alife();
     if (!alife) return;
@@ -283,6 +285,7 @@ static void bulk_add_creature_rows(XrrNetManager* mgr, u32& entities, u32& creat
             continue;
         CCustomMonster* live = smart_cast<CCustomMonster*>(Level().Objects.net_Find(static_cast<u16>(se->ID)));
         bytes += mgr->online_bulk().add_creature_rows(se, live && !live->getDestroy() ? live : nullptr);
+        rowed.push_back(static_cast<u16>(se->ID));
         ++entities;
         ++creatures;
     }
@@ -342,12 +345,16 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
     }
 
     u32 creatures = 0, creature_bytes = 0;
-    bulk_add_creature_rows(mgr, bulk_count, creatures, creature_bytes);
+    xr_vector<u16> rowed;
+    bulk_add_creature_rows(mgr, bulk_count, creatures, creature_bytes, rowed);
 
     if (bulk_add_host_actor(mgr, peer_netid))
         ++bulk_count;
 
     mgr->online_bulk().flush();
+    // After the flush: a fact must not overtake its holder's rows.
+    for (const u16 id : rowed)
+        xrr_send_unrowed_children_to(peer_netid, id);
     Msg("[xrRazom][Server] EmitJoinSync: %u entities → peer %llu (%u creatures as rows, %u B)",
         bulk_count, peer_netid, creatures, creature_bytes);
 }

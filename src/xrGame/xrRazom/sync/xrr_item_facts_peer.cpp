@@ -8,6 +8,7 @@
 #include "xrr_possession.h"
 #include "../net/xrr_net_manager.h"
 #include "../core/xrr_buf.h"
+#include "../core/xrr_engine_bridge.h"
 #include "../player/xrr_peer_proxy.h"
 #include "Level.h"
 #include "GameObject.h"
@@ -377,8 +378,9 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
     const FactHolder p = resolve_fact_holder(parent_wire);
 
-    // An offline holder would stay empty for good if parked, so it gets a CSE spawn.
-    // The host actor's mirror is never offline: a miss there means not ready yet.
+    // An offline holder would stay empty for good if parked, so it gets a CSE spawn;
+    // a bolt is the exception below. The host actor's mirror is never offline: a miss
+    // there means not ready yet.
     CSE_ALifeDynamicObject* offline =
         (!p.h.live && p.h.se && !p.h.se->m_bOnline && parent_wire != XRR_PARENT_HOST_ACTOR)
             ? p.h.se : nullptr;
@@ -414,8 +416,9 @@ static bool spawn_item_into_parent(const XrrItemSnapshot& snap, u16 item_id, u16
 
     if (offline)
     {
-        // Never registered on the host, so it does not outlive the holder's online.
-        if (xrr_section_is_bolt(snap.section.c_str())) return true;
+        // The host's bolt lives one online of its holder, and this fact comes as it
+        // starts: the mirror is about to come online, so the bolt waits for it.
+        if (xrr_section_is_bolt(snap.section.c_str())) return false;
 
         bool waits = false;
         CSE_Abstract* se = spawn_copy(snap, offline->o_Position, offline->m_tNodeID,
@@ -487,6 +490,24 @@ static void park_world_move(u16 id, const XrrItemPlacement& pl)
         Msg("[xrRazom][possess] ItemMove %u -> world: in flight — deferred", id);
     s_pending_moves.push_back({ { id, Device.dwFrame, Device.dwFrame + MOVE_WAIT_FRAMES },
                                 u16(-1), pl });
+}
+
+void xrr_release_bolts_of(u16 holder_id)
+{
+    s_pending_parented.erase(
+        std::remove_if(s_pending_parented.begin(), s_pending_parented.end(),
+                       [holder_id](const PendingParentedSpawn& p)
+                       { return p.parent_wire == holder_id && xrr_section_is_bolt(p.snap.section.c_str()); }),
+        s_pending_parented.end());
+
+    CSE_Abstract* holder = xrr_server_entity(holder_id);
+    if (!xrr_is_host_creature_se(holder)) return;
+    // A copy: each release edits the holder's children.
+    const xr_vector<ALife::_OBJECT_ID> children = holder->children;
+    for (const ALife::_OBJECT_ID c : children)
+        if (CSE_Abstract* se = xrr_server_entity(c))
+            if (xrr_section_is_bolt(se->s_name.c_str()))
+                xrr_release_entity(c);
 }
 
 // A newer fact supersedes a parented spawn still waiting for its holder, which would

@@ -22,6 +22,10 @@ void xrr_queue_client_flags(u16 id, u8 set, u8 clear);
 // or times out. parent_wire is undecoded (the actor sentinels are decoded per try).
 void xrr_park_parented_spawn(u16 item_id, const XrrItemSnapshot& snap, u16 parent_wire);
 
+// The host's NPC bolt ends with its holder's online and frees its id: drop the
+// peer's copy, live or still parked, at the host's offline or release of the holder.
+void xrr_release_bolts_of(u16 holder_id);
+
 // Returns 0xFFFF when the fact reached neither a link nor a spawn. The caller owns
 // xrr_defer_item_props.
 u16 xrr_place_ground_item(const XrrItemSnapshot& snap, const XrrItemPlacement& pl);

@@ -285,6 +285,28 @@ static void send_item_spawn_to_owner(CSE_Abstract* se, u16 avatar_id)
     mgr->send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, w.buf);
 }
 
+void xrr_send_unrowed_children_to(u64 netid, u16 holder_id)
+{
+    XrrNetManager* mgr = host_session();
+    const CALifeSimulator* alife = ai().get_alife();
+    CSE_Abstract* holder = xrr_server_entity(holder_id);
+    if (!mgr || !alife || !holder) return;
+
+    for (const ALife::_OBJECT_ID c : holder->children)
+    {
+        // write_creature_children's rule, inverted: a registered saved child rode the rows.
+        const CSE_ALifeDynamicObject* rec = alife->objects().object(c, true);
+        if (rec && rec->can_save()) continue;
+        CSE_Abstract* se = xrr_server_entity(c);
+        if (!se || !smart_cast<CSE_ALifeItem*>(se)) continue;
+        if (xrr_item_withheld_from_peers(se->s_name.c_str(), holder_id)) continue;
+
+        XrrWriter w;
+        xrr_write_item_spawn(w, se, holder_id);
+        mgr->send_rpc_to(netid, XrrMsgType::ITEM_SPAWN, w.buf);
+    }
+}
+
 // The CSE's pose; only the world arm (0xFFFF) of a MOVE consumes it.
 static XrrItemPlacement item_placement(u16 item_id)
 {

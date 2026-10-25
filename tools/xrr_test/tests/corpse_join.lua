@@ -4,8 +4,19 @@
 local PHASE  = "xrr_test_phase"    -- host -> peer: leave, wait, check
 local IDS    = "xrr_test_ids"      -- host -> peer: "a,b"
 local RESULT = "xrr_test_result"   -- peer -> host: ok / fail
+local INV    = "xrr_test_inv"      -- host -> peer: the stalker corpse's sorted item sections
 
 local function obj(id) return id and level.object_by_id(id) end
+
+-- The NPC bolt included: it has no a-life record, so the join rows never carry it.
+local function inventory_key(id)
+    local o = obj(id)
+    if not o then return "<no object>" end
+    local sections = {}
+    o:iterate_inventory(function(_, item) sections[#sections + 1] = item:section() end, o)
+    table.sort(sections)
+    return "inv:" .. table.concat(sections, ",")
+end
 
 -- The roster calls are 1-based.
 local function peer_nick_and_avatar()
@@ -49,13 +60,16 @@ return {
         t.wait_until(function() return not obj(ids[1]):alive() and not obj(ids[2]):alive() end, 10, "the corpses")
         t.check(true, "killed a stalker and a mutant where the peer stood")
 
+        -- Die()'s ammo destroys are events: let them land before reading the corpse.
+        t.wait(2)
+        p:SetPeerVarOf(nick, INV, inventory_key(ids[1]))
         p:SetPeerVarOf(nick, IDS, ids[1] .. "," .. ids[2])
         p:SetPeerVarOf(nick, PHASE, "check")
         t.wait_until(function() return p:GetPeerCount() >= 1 end, 240, "the peer to rejoin")
         t.wait_until(function() return p:GetPeerVarOf(nick, RESULT) ~= "" end, 180, "the peer's verdict")
         t.check(p:GetPeerVarOf(nick, RESULT) == "ok", "peer rejoined beside the corpses", p:GetPeerVarOf(nick, RESULT))
 
-        for _, k in ipairs({ PHASE, IDS, RESULT }) do p:SetPeerVarOf(nick, k, "") end
+        for _, k in ipairs({ PHASE, IDS, RESULT, INV }) do p:SetPeerVarOf(nick, k, "") end
     end,
 
     peer = function(t)
@@ -84,6 +98,13 @@ return {
         for i, id in ipairs(ids) do
             ok = t.check(obj(id) ~= nil and not obj(id):alive(), "corpse " .. i .. " stays dead") and ok
         end
+        local want, have = p:GetPeerVar(INV), inventory_key(ids[1])
+        for _ = 1, 15 do
+            if have == want then break end
+            t.wait(1)
+            have = inventory_key(ids[1])
+        end
+        ok = t.check(have == want, "the stalker corpse holds the host's items", "host=" .. want .. " peer=" .. have) and ok
         p:SetPeerVar(RESULT, ok and "ok" or "fail")
         -- The var must reach the host before this machine quits.
         t.wait(3)
