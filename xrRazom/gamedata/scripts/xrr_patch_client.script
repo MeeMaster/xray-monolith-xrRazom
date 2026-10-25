@@ -735,6 +735,8 @@ function apply()
         level.iterate_nearest(db.actor:position(), 30, function(obj)
             local cls = obj:clsid()
             if not (IsMonster(nil, cls) or IsStalker(nil, cls)) then return false end
+            -- IsStalker counts the actor class too.
+            if obj:id() == db.actor:id() then return false end
             if not obj:alive() then return false end
             local sec = _phantom_section(obj)
             if sec and phantom_manager.dynamic_phantom_count(sec) <= 2 then
