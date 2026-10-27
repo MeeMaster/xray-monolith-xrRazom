@@ -24,8 +24,37 @@ pcstr xrr_mod_version()
     return XRR_MOD_VERSION;
 }
 
-// CRC32 over the merged pSettings, immutable after engine init. sections() is
-// sorted, so iteration order matches across machines.
+static u32 xrr_crc_str(pcstr s, u32 crc)
+{
+    return s ? crc32(s, (u32)xr_strlen(s), crc) : crc;
+}
+
+static u32 xrr_crc_section(const CInifile::Sect& sect, u32 crc)
+{
+    crc = xrr_crc_str(sect.Name.c_str(), crc);
+    for (const CInifile::Item& item : sect.Data)
+    {
+        crc = xrr_crc_str(item.first.c_str(), crc);
+        crc = xrr_crc_str(item.second.c_str(), crc);
+    }
+    return crc;
+}
+
+// sections() is sorted, so iteration order matches across machines.
+static u32 xrr_crc_ini(const CInifile& ini, u32 crc)
+{
+    for (const CInifile::Sect& sect : ini.sections())
+    {
+        // The per-install display language; the only language-varying section.
+        pcstr sn = sect.Name.c_str();
+        if (sn && xr_strcmp(sn, "string_table") == 0)
+            continue;
+        crc = xrr_crc_section(sect, crc);
+    }
+    return crc;
+}
+
+// CRC32 over the merged pSettings, immutable after engine init.
 static u32 xrr_local_config_fingerprint()
 {
     static bool s_done = false;
@@ -35,26 +64,7 @@ static u32 xrr_local_config_fingerprint()
 
     u32 crc = 0;
     if (pSettings)
-    {
-        for (const CInifile::Sect& sect : pSettings->sections())
-        {
-            pcstr sn = sect.Name.c_str();
-            // The per-install display language; the only language-varying section.
-            if (sn && xr_strcmp(sn, "string_table") == 0)
-                continue;
-            if (sn)
-                crc = crc32(sn, (u32)xr_strlen(sn), crc);
-            for (const CInifile::Item& item : sect.Data)
-            {
-                pcstr k = item.first.c_str();
-                pcstr v = item.second.c_str();
-                if (k)
-                    crc = crc32(k, (u32)xr_strlen(k), crc);
-                if (v)
-                    crc = crc32(v, (u32)xr_strlen(v), crc);
-            }
-        }
-    }
+        crc = xrr_crc_ini(*pSettings, crc);
 
     // The load-time script rewrites are config too, read outside pSettings.
     crc = xrr_rewrite_files_fingerprint(crc);
@@ -242,9 +252,53 @@ static void xrr_log_config_manifest_diff(const xr_vector<XrrCfgFileEntry>& remot
         (u32)local.size(), (u32)remote.size(), remote_label);
 }
 
-// all.spawn fingerprint: a divergent file makes id N mean a different object on
-// each machine. Read from the file so a peer at the main menu can compute it;
-// 0 = unreadable, which disables the check rather than rejecting.
+// Everything CALifeSpawnRegistry::load assembles onto all.spawn: spawn_overlays.ltx
+// (+ DLTX mods), level packs and per-level *.spawn / *.game fragments, and the
+// game.ltx level rows whose offsets it syncs. None of it is in pSettings.
+static u32 xrr_spawn_assembly_crc(u32 crc)
+{
+    string_path overlay;
+    FS.update_path(overlay, "$game_config$", "spawn_overlays.ltx");
+    if (FS.exist(overlay))
+        crc = xrr_crc_ini(CInifile(overlay, TRUE), crc);
+
+    for (pcstr mask : { "*.spawn", "*.game" })
+    {
+        FS_FileSet files;
+        FS.file_list(files, "$game_spawn$", FS_ListFiles, mask);
+        for (const auto& f : files)
+        {
+            if (!xr_strcmp(f.name.c_str(), "all.spawn"))
+                continue;
+            IReader* r = FS.r_open("$game_spawn$", f.name.c_str());
+            if (!r)
+                continue;
+            crc = xrr_crc_str(f.name.c_str(), crc);
+            crc = crc32(r->pointer(), r->length(), crc);
+            FS.r_close(r);
+        }
+    }
+
+    // Only the keys the spawn assembly reads, so a weather/music edit still joins.
+    if (pGameIni && pGameIni->section_exist("levels"))
+    {
+        for (const CInifile::Item& level : pGameIni->r_section("levels").Data)
+        {
+            pcstr sect = level.first.c_str();
+            crc = xrr_crc_str(sect, crc);
+            if (!sect || !pGameIni->section_exist(sect))
+                continue;
+            for (pcstr key : { "name", "id", "offset" })
+                if (pGameIni->line_exist(sect, key))
+                    crc = xrr_crc_str(pGameIni->r_string(sect, key), crc);
+        }
+    }
+    return crc;
+}
+
+// The assembled world: a divergent spawn makes id N mean a different object on
+// each machine. Read from the files so a peer at the main menu can compute it;
+// 0 = all.spawn unreadable, which disables the check rather than rejecting.
 static u32 xrr_local_spawn_fingerprint()
 {
     static bool s_done = false;
@@ -276,14 +330,15 @@ static u32 xrr_local_spawn_fingerprint()
         if (chunk->length() >= (int)HEADER_BYTES)
         {
             const u8* p = static_cast<const u8*>(chunk->pointer());
-            s_fp = crc32(p, HEADER_BYTES, 0);
+            const u32 base = crc32(p, HEADER_BYTES, 0);
+            s_fp = xrr_spawn_assembly_crc(base);
 
             u32 version = 0, count = 0, levels = 0;
             std::memcpy(&version, p,      sizeof(version));
             std::memcpy(&count,   p + 36, sizeof(count));
             std::memcpy(&levels,  p + 40, sizeof(levels));
-            Msg("[xrRazom] spawn fingerprint: %08x (version %u, %u spawn points, %u levels)",
-                s_fp, version, count, levels);
+            Msg("[xrRazom] spawn fingerprint: %08x (all.spawn %08x: version %u, %u spawn points, %u levels)",
+                s_fp, base, version, count, levels);
         }
         else
             Msg("![xrRazom] spawn fingerprint: header chunk is %d bytes, expected >= %u "
@@ -441,7 +496,7 @@ void xrr_on_hello_received(lua_State* L, HSteamNetConnection conn,
             spawn_hash, host_spawn);
     else if (spawn_hash != host_spawn)
     {
-        Msg("[xrRazom] HELLO rejected: world (all.spawn) mismatch (peer=%08x host=%08x)",
+        Msg("[xrRazom] HELLO rejected: world (all.spawn, spawn overlays/packs, game.ltx levels) mismatch (peer=%08x host=%08x)",
             spawn_hash, host_spawn);
         mgr.queue_join_notice(notice_nick, "reject", "ui_xrr_world_mismatch");
         SteamNetworkingSockets()->CloseConnection(conn, 0, "ui_xrr_world_mismatch", false);
