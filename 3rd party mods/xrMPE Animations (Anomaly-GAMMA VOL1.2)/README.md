@@ -1,5 +1,8 @@
 # xrMPE Animations — Anomaly-GAMMA VOL1.2
 
+> **Superseded by `../xAGNA` (1.05)** — no longer bundled. Kept for rollback
+> and for the analysis below.
+
 Third-party **cosmetic** mod: a third-person actor + NPC animation overhaul for
 S.T.A.L.K.E.R. Anomaly / GAMMA, derived from the xrMPE (X-Ray Multiplayer
 Extension) animation set. Pure visual content — OMF motion banks + a few tuning

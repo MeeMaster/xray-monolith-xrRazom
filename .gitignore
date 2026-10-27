@@ -79,6 +79,10 @@ xrRazom/tools/_*.png
 3rd party mods/xrMPE Animations (Anomaly-GAMMA VOL1.2)/*
 !3rd party mods/xrMPE Animations (Anomaly-GAMMA VOL1.2)/README.md
 #
+# xAGNA (xrMPE NPC animations, successor of the above) — keep only the README.
+3rd party mods/xAGNA/*
+!3rd party mods/xAGNA/README.md
+#
 # UA localization — keep the README + our patched ui_options.script (adds "ukr"
 # to the language dropdown); ignore the verbatim translations/textures/voices.
 3rd party mods/UA localization/gamedata/*

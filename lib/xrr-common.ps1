@@ -41,10 +41,10 @@
 # A Bundle = 'Full' mod is a release-installer option, so it also needs its name
 # and description in lib\xrr-fomod.strings.json, keyed by Dir.
 $XrrMods = @(
-    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';                                    Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '';                         NoGamma = $true  }
-    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization';                         Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization';  NoGamma = $true  }
-    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xrMPE Animations (Anomaly-GAMMA VOL1.2)'; Db = '';                                Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
-    [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';                                     Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS';              NoGamma = $false }
+    [pscustomobject]@{ Key = 'fdda';  Dir = 'FDDA';            Db = '10_fdda_gamedata.db0';            Bundle = 'Full'; Fingerprint = $false; Mo2Name = '';                         NoGamma = $true  }
+    [pscustomobject]@{ Key = 'ua';    Dir = 'UA localization'; Db = '11_ua_localization_gamedata.db0'; Bundle = 'Full'; Fingerprint = $false; Mo2Name = 'xrRazom UA Localization';  NoGamma = $true  }
+    [pscustomobject]@{ Key = 'xrmpe'; Dir = 'xAGNA';           Db = '';                                Bundle = 'Slim'; Fingerprint = $true;  Mo2Name = 'xrRazom xrMPE Animations'; NoGamma = $false }
+    [pscustomobject]@{ Key = 'mas';   Dir = 'MAS';             Db = '20_mas_gamedata.db0';             Bundle = 'None'; Fingerprint = $true;  Mo2Name = 'xrRazom MAS';              NoGamma = $false }
 )
 
 # The one MO2 entry an end user has to manage, and the pre-2026-07-19 entry that
@@ -59,6 +59,15 @@ $XrrMcmDir       = 'MCM'
 # Archives older builds packed and that now ship loose (the companion, xrMPE);
 # a deploy deletes them.
 $XrrLegacyDb0 = @('00_modded_exes_gamedata.db0', '12_xrmpe_anims_gamedata.db0')
+
+# Loose files, relative to gamedata\, that a bundled mod dropped; a deploy deletes
+# them. Deploy prunes only scripts, and the xrMPE VOL1.2 configs would otherwise
+# outrank xAGNA's in the merged pSettings and the config fingerprint.
+$XrrLegacyLoose = @(
+    'configs\mod_system_zzzzzzzzzzzzzz_xrmpe_chemzs_actor.ltx'
+    'configs\mod_system_zzzzzzzzzzzzzz_xrmpe_chemzs_m_stalker.ltx'
+    'configs\mod_system_zzzzzzzzzzzzzz_xrmpe_chemzs_wpn_pos.ltx'
+)
 
 # ── Build configurations ─────────────────────────────────────────────────────
 # DX8/DX9/DX10/DX11 all map to the same project configuration (Release|x64) and

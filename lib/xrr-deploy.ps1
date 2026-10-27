@@ -141,4 +141,11 @@ function Copy-XrrStageToInstall {
             Write-Host "    - removed $name (ships loose now)" -ForegroundColor DarkYellow
         }
     }
+    foreach ($rel in $XrrLegacyLoose) {
+        $legacy = Join-Path $Target.Gamedata $rel
+        if (Test-Path -LiteralPath $legacy) {
+            Remove-Item -LiteralPath $legacy -Force
+            Write-Host "    - removed $rel (dropped by its mod)" -ForegroundColor DarkYellow
+        }
+    }
 }
