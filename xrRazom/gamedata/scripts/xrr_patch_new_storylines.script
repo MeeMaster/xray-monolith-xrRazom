@@ -5,7 +5,8 @@
   New Storylines. Hidden Threat's restrictors run cutscenes through the mod's own
   effects in utils_slht, which act on db.actor; they go to the restrictor's audience,
   like the vanilla effects beside them in the same condlists. The other storylines'
-  quest-giving dialogs place their quest items in the world, so the host runs them.
+  quest-giving dialogs place their quest items in the world, so the host runs them,
+  and the host's story scanner counts items peers carry.
 ]]
 
 local R = xrr_patch_restrictor_logic
@@ -66,7 +67,48 @@ local function delegate_dialog_spawns()
     end
 end
 
+-- The host runs the story scanner alone, so its db.actor:object(sec) gates must
+-- also see what peers carry. Only the function's own `db` lookups get the view:
+-- a proxy reaching code it calls could land in engine calls expecting a game_object.
+local function party_object(_, sec)
+    local own = db.actor:object(sec)
+    if own or XrrAlife():PartyItemCount(sec) == 0 then return own end
+    return true
+end
+
+local actor_view = setmetatable({}, {
+    __index = function(_, k)
+        if k == "object" then return party_object end
+        local v = db.actor[k]
+        if type(v) == "function" then
+            return function(_, ...) return v(db.actor, ...) end
+        end
+        return v
+    end,
+    __newindex = function(_, k, v) db.actor[k] = v end,
+})
+
+local db_view = setmetatable({}, {
+    __index = function(_, k)
+        if k == "actor" and db.actor and XrrIsHosted() then return actor_view end
+        return db[k]
+    end,
+    __newindex = function(_, k, v) db[k] = v end,
+})
+
+local function see_party_holdings(module_name, fn_name)
+    if not getFS():exist("$game_scripts$", module_name .. ".script") then return end
+    local fn = _G[module_name] and _G[module_name][fn_name]
+    if type(fn) ~= "function" then return end
+    local env = getfenv(fn)
+    -- on_game_start runs again per load; the function keeps its environment.
+    if rawget(env, "__xrr_party_view") then return end
+    setfenv(fn, setmetatable({ __xrr_party_view = true, db = db_view },
+                             { __index = env, __newindex = env }))
+end
+
 function on_game_start()
     patch_add_mine()
     delegate_dialog_spawns()
+    see_party_holdings("operacia_monolith", "actor_on_update")
 end
