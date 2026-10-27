@@ -368,12 +368,14 @@ bool apply_own_overlay(lua_State* L, const char* key, size_t klen, XrrReader& rd
 
 void handle_restore(XrrReader& rd, lua_State* L)
 {
+    const bool keep_own = xrr_world_entry().own_pstor_kept();
     const u16 count = rd.r_u16();
     if (count == 0)
     {
         s_armed = true;
         s_next_report_ms = 0;
-        Msg("[xrRazom][PeerPstor] restore: applied %u keys — reporter armed", s_restore_applied);
+        Msg("[xrRazom][PeerPstor] restore: %s %u keys — reporter armed",
+            keep_own ? "kept own pstor over" : "applied", s_restore_applied);
         s_restore_applied = 0;
         return;
     }
@@ -387,6 +389,15 @@ void handle_restore(XrrReader& rd, lua_State* L)
         xr_vector<u8> value(len);
         rd.r_raw(value.data(), len);
         if (!rd.good()) return;
+
+        // The host's bytes as baseline: the first report then sends it the live
+        // values, and deletes what the peer dropped.
+        if (keep_own)
+        {
+            ++s_restore_applied;
+            s_baseline[xr_string(key.ptr, key.len)] = std::move(value);
+            continue;
+        }
 
         // Applied keys only: an unapplied one (no actor yet) would diff as a
         // delete and erase the host's stored copy.

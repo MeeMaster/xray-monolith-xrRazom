@@ -60,6 +60,7 @@ void XrrWorldEntry::reset()
     // new game's fake_start as a lost session.
     if (m_pending_auto_rejoin) m_coop_boot_latch = false;
     m_pending_auto_rejoin     = false;  // else host-quit during a queued rejoin boots an unwanted new game
+    m_own_pstor_kept          = false;
     m_pending_clock_ms        = 0;      // a SOLO world must not inherit a dead session's clock
     m_await_bundle_since      = 0;
     m_await_bundle            = false;
@@ -569,6 +570,7 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         // Every LOAD_LEVEL has a WORLD_CREATE and an actor-state group behind it;
         // the one branch that builds no world disarms this below.
         xrr_world_entry().arm_await_bundle();
+        xrr_world_entry().set_own_pstor_kept(false);
     }
     XrrPdaSync::invalidate_stale_stash_anchors();
     // Registry entries are kept: the host resyncs them delta-only on re-ready.
@@ -633,6 +635,9 @@ static void handle_load_level(lua_State* L, XrrReader& rd)
         }
         else if (was_in_game && !fresh_rejoin)
         {
+            // The RESTORE was minted before this peer's level-change flush reached
+            // the host; a refused ChangeLevel keeps the live pstor, which is newer too.
+            xrr_world_entry().set_own_pstor_kept(true);
             if (lua_change_level(L, x, y, z, yaw, lvid, gvid))
             {
                 // Only after the call returned: a refused one leaves the peer

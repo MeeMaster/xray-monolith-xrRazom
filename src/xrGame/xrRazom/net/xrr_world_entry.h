@@ -77,6 +77,11 @@ struct XrrWorldEntry
     // does not start a second server.
     bool auto_rejoin_pending() const { return m_pending_auto_rejoin; }
 
+    // Peer: this boot keeps its own world (a ChangeLevel reloads the peer's own
+    // save), so its actor pstor is newer than the RESTORE minted beside LOAD_LEVEL.
+    void set_own_pstor_kept(bool v) noexcept { m_own_pstor_kept = v; }
+    bool own_pstor_kept() const noexcept     { return m_own_pstor_kept; }
+
     // Peer: spans all three boot shapes (auto-rejoin, pre-game StartGame,
     // host-directed ChangeLevel); pending_world_sync is reset per LOAD_LEVEL.
     void arm_boot_in_flight() noexcept { m_boot_in_flight = true; }
@@ -156,6 +161,7 @@ private:
     u32       m_pending_clock_recv_ms{ 0 };
 
     bool m_pending_auto_rejoin{ false };
+    bool m_own_pstor_kept{ false };
     void settle_await() noexcept { if (!m_await_bundle && !m_await_group) m_await_bundle_since = 0; }
     u32  m_await_bundle_since{ 0 };   // Device.TimerAsync() at the arm; 0 = not waiting
     bool m_await_bundle{ false };     // cleared by WORLD_CREATE
