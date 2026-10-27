@@ -186,15 +186,19 @@ function xrr_collect_emission_state()
     return out
 end
 
--- active=false is not an end: the peer's own timer drives finish() so the afterglow plays.
-local function xrr_apply_emission(mgr, is_psy, active, Y, M, D, h, mi, s,
-                                  delta, aY, aM, aD, ah, ami, as)
-    if not mgr then return end
-    -- First: with _state_loaded false, update() re-runs initialize() and clears started.
+-- With _state_loaded false, the next update() re-runs initialize() and clears started.
+local function ensure_initialized(mgr)
     if not mgr._state_loaded then
         mgr:initialize()
         mgr._state_loaded = true
     end
+end
+
+-- active=false is not an end: the peer's own timer drives finish() so the afterglow plays.
+local function xrr_apply_emission(mgr, is_psy, active, Y, M, D, h, mi, s,
+                                  delta, aY, aM, aD, ah, ami, as)
+    if not mgr then return end
+    ensure_initialized(mgr)
     if aY and aY > 0 then
         local anchor = sched_anchor(is_psy)
         local t = game.get_game_time()
@@ -430,6 +434,16 @@ end
 
 local _orig_surge_kill, _orig_psi_kill
 
+-- The peer's m_data carries no manager state, so the actor load leaves both singletons nil;
+-- level_weathers.change_period reads them on the first actor update if the hour turned.
+local function peer_init_emission_managers()
+    ensure_initialized(surge_manager.get_surge_manager())
+    -- Surge first: psi initialize() reads surge_manager.SurgeManager.ini.
+    if PSI_CLASS then
+        ensure_initialized(psi_storm_manager.get_psi_storm_manager())
+    end
+end
+
 -- NPC deaths are the host's and replicate: a peer sweep would judge mirrors by its own wave.
 local function hold_npc_sweep(class, orig)
     function class:kill_objects_at_pos(...)
@@ -453,12 +467,10 @@ local function apply_peer()
         return true
     end
 
-    -- The peer skips fake_start, which is what sets _state_loaded.
+    RegisterScriptCallback("on_game_load", peer_init_emission_managers)
+
     function surge_manager.CSurgeManager:update()
-        if not self._state_loaded then
-            self:initialize()
-            self._state_loaded = true
-        end
+        ensure_initialized(self)
         sched_peer_tick(self, false, _orig_surge_update)
     end
 
@@ -477,10 +489,7 @@ local function apply_peer()
 
         if _orig_psi_update then
             function PSI_CLASS:update()
-                if not self._state_loaded then
-                    self:initialize()
-                    self._state_loaded = true
-                end
+                ensure_initialized(self)
                 sched_peer_tick(self, true, _orig_psi_update)
             end
         end
