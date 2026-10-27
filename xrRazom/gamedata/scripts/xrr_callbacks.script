@@ -173,29 +173,47 @@ end
 -- every later mod's init; its intercepts table is local, so the wrap goes on at registration.
 local _fu_wrap = setmetatable({}, { __mode = "kv" })  -- raw fn -> pcall wrapper
 
+local function fu_wrapper(fn)
+    local w = _fu_wrap[fn]
+    if not w then
+        w = function(...)
+            local in_session = XrrIsHosted and (XrrIsHosted() or XrrIsConnected())
+            if not in_session then return fn(...) end
+            local ok, err = pcall(fn, ...)
+            if not ok then
+                printe("![xrRazom] actor_on_first_update callback isolated: %s", tostring(err))
+            end
+        end
+        _fu_wrap[fn] = w
+    end
+    return w
+end
+
+-- Ordering constraints name raw functions; axr_main only knows their wrappers.
+local function fu_constraints(targets)
+    if type(targets) == "function" then return fu_wrapper(targets) end
+    if type(targets) ~= "table" then return targets end
+    local mapped = {}
+    for k, v in pairs(targets) do
+        mapped[k] = type(v) == "function" and fu_wrapper(v) or v
+    end
+    return mapped
+end
+
 if axr_main and not axr_main.__xrr_fu_isolated then
     axr_main.__xrr_fu_isolated = true
     local orig_set   = axr_main.callback_set
     local orig_unset = axr_main.callback_unset
 
-    axr_main.callback_set = function(name, func_or_userdata)
-        if name == "actor_on_first_update" and type(func_or_userdata) == "function" then
-            local fn = func_or_userdata
-            local w = _fu_wrap[fn]
-            if not w then
-                w = function(...)
-                    local in_session = XrrIsHosted and (XrrIsHosted() or XrrIsConnected())
-                    if not in_session then return fn(...) end
-                    local ok, err = pcall(fn, ...)
-                    if not ok then
-                        printe("![xrRazom] actor_on_first_update callback isolated: %s", tostring(err))
-                    end
-                end
-                _fu_wrap[fn] = w
+    axr_main.callback_set = function(name, func_or_userdata, before_funcs, after_funcs, ...)
+        if name == "actor_on_first_update" then
+            if type(func_or_userdata) == "function" then
+                func_or_userdata = fu_wrapper(func_or_userdata)
             end
-            func_or_userdata = w
+            before_funcs = fu_constraints(before_funcs)
+            after_funcs  = fu_constraints(after_funcs)
         end
-        return orig_set(name, func_or_userdata)
+        return orig_set(name, func_or_userdata, before_funcs, after_funcs, ...)
     end
 
     axr_main.callback_unset = function(name, func_or_userdata)
