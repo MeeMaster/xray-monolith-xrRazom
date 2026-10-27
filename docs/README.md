@@ -266,8 +266,8 @@ When a doc's state changes, update its row here. The document's own header is no
 | [upstream/05_2026.8.9.md](mt/upstream/05_2026.8.9.md) | reference | Batch B5: 2026.8.9, move_to_slot activation byte, AI binds, Lua mouse hooks |
 | [upstream/06_2026.8.16-8.17.md](mt/upstream/06_2026.8.16-8.17.md) | reference | Batch B6: 2026.8.16 + 8.17, actor visibility move, dxml/font/frameline UI, enemy-manager and actor.cpp-include fixes |
 | [upstream/07_2026.9.12.md](mt/upstream/07_2026.9.12.md) | reference | Batch B7: 2026.9.12, sound hooks, destroy queue under the before-render lock, jit.profile, stagger helper |
-| [upstream/08_2026.10.11.md](mt/upstream/08_2026.10.11.md) | in-progress | 2026.10.11: merged on its branch (91ae14ff9), conflict resolutions, SSRS / spawn-fingerprint / axr_main fixes pending test |
-| [upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 9.12 merges, re-verified at the merged tip, plus the first updated-GAMMA session: 39 hold, 8 fixed, 7 withdrawn |
+| [upstream/08_2026.10.11.md](mt/upstream/08_2026.10.11.md) | implemented † | Batch 2026.10.11: merged 91ae14ff9, develop-mt fast-forwarded; create_on_level gate, spawn-overlay fingerprint, axr_main ordering, SSRS mirror guard |
+| [upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 10.11 merges, re-verified at the 9.12 tip and updated for 10.11, plus the first updated-GAMMA session: 38 hold, 12 fixed, 7 withdrawn |
 | [luajit_blocker_solutions.md](mt/luajit_blocker_solutions.md) | reference | Study of options for the single-LuaJIT-state blocker to multicore AI, ranked by feasibility |
 
 ## perf/
