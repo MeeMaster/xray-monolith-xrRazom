@@ -25,16 +25,6 @@ function collect_task_variables(task_id, out)
         out[task_id .. "_fetch"]       = sec
         out[task_id .. "_fetch_count"] = utils_data.load_var(db.actor, task_id .. "_fetch_count")
     end
-    local task_data = utils_data.load_var(db.actor, task_id)
-    if task_data and type(task_data) == "table" then
-        local target_id = tonumber(task_data.target_id or task_data.item_2_id
-                                   or task_data.squad_id or "65535")
-        local se_obj = target_id and target_id ~= 65535 and alife_object(target_id)
-        if se_obj then
-            task_data.target_position = { se_obj.position.x, se_obj.position.y, se_obj.position.z }
-        end
-        out[task_id] = task_data
-    end
 end
 
 -- Var blob (line-oriented TSV)
@@ -50,11 +40,6 @@ function serialize_quest_vars(vars)
             parts[#parts + 1] = tostring(k) .. "\tn\t" .. tostring(v)
         elseif t == "boolean" then
             parts[#parts + 1] = tostring(k) .. "\tb\t" .. (v and "1" or "0")
-        elseif t == "table" then
-            local ok, js = pcall(utils_data.write_to_ini_str, v)
-            if ok and js then
-                parts[#parts + 1] = tostring(k) .. "\tt\t" .. js
-            end
         end
     end
     return table.concat(parts, "\n")
@@ -71,12 +56,6 @@ function deserialize_quest_vars(blob)
                 utils_data.save_var(db.actor, key, tonumber(val))
             elseif vtype == "b" then
                 utils_data.save_var(db.actor, key, val == "1")
-            elseif vtype == "t" then
-                local ok, tbl = pcall(utils_data.read_from_ini_str, val)
-                if ok and tbl and type(tbl) == "table" then
-                    -- Ids in the table are shared host ids — no translation.
-                    utils_data.save_var(db.actor, key, tbl)
-                end
             end
         end
     end
