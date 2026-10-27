@@ -702,19 +702,25 @@ function OnJoinDifficulty(diff_game_tbl, diff_eco_tbl, trader_cond)
                      or game_difficulties.set_game_factor
     local set_eco  = (xrr_patch_difficulty and xrr_patch_difficulty.set_eco_factor_from_host)
                      or game_difficulties.set_eco_factor
-    if type(diff_game_tbl) == "table" then
-        for k, v in pairs(diff_game_tbl) do
-            set_game(k, v)
+    local state = alife_storage_manager.get_state()
+    local changed = false
+    local function apply(tbl, own, set)
+        if type(tbl) ~= "table" then return end
+        own = own or {}
+        for k, v in pairs(tbl) do
+            if own[k] ~= v then changed = true end
+            set(k, v)
         end
     end
-    if type(diff_eco_tbl) == "table" then
-        for k, v in pairs(diff_eco_tbl) do
-            set_eco(k, v)
-        end
-    end
+    apply(diff_game_tbl, state.diff_game, set_game)
+    apply(diff_eco_tbl, state.diff_eco, set_eco)
     if type(trader_cond) == "number" then
-        alife_storage_manager.get_state().trader_buy_condition_override = trader_cond
+        if state.trader_buy_condition_override ~= trader_cond then changed = true end
+        state.trader_buy_condition_override = trader_cond
     end
+    -- What an options Apply fires: mods that cached a factor at first update
+    -- (weight.script's base carry weight) re-read it.
+    if changed and db.actor then SendScriptCallback("on_option_change") end
 end
 
 -- Values are already substituted in C++; this only tells caching mods to re-read.
