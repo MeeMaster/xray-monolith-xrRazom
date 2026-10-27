@@ -71,8 +71,8 @@
     "item": {
       "name": { "en": "Enable xrRazom Co-op and give it the highest priority", "uk": "Увімкніть xrRazom Co-op і дайте йому найвищий пріоритет" },
       "text": {
-        "en": "Tick xrRazom Co-op in MO2's left-hand list, then right-click it -> Send to... -> Highest priority.",
-        "uk": "Увімкніть xrRazom Co-op у лівому списку MO2, потім клацніть по ньому правою кнопкою -> Send to... -> Highest priority."
+        "en": "If MO2 says the mod already exists, choose Replace: Merge keeps the old version's files.\n\nTick xrRazom Co-op in MO2's left-hand list, then right-click it -> Send to... -> Highest priority.",
+        "uk": "Якщо MO2 повідомить, що мод уже існує, оберіть Replace: Merge залишить файли старої версії.\n\nУвімкніть xrRazom Co-op у лівому списку MO2, потім клацніть по ньому правою кнопкою -> Send to... -> Highest priority."
       }
     }
   }

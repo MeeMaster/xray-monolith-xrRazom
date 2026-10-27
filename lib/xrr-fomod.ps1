@@ -1,5 +1,6 @@
 <#
-    The FOMOD installer a release zip carries for Mod Organizer 2.
+    The FOMOD installer a release or build.ps1 -Zip archive carries for Mod
+    Organizer 2.
 
     MO2 builds exactly one mod from it: the root gamedata\ (and db\, when the
     bundle has one) always, plus whichever options\<Name>\ trees the user ticks. It cannot write to the game

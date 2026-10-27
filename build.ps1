@@ -71,7 +71,9 @@
 
 .PARAMETER Zip
     Also zip the staged tree (layout above) to xrRazom-<Config>-<ZipLabel>.zip
-    beside the repo.
+    beside the repo, with the release's MO2 installer (fomod\, no add-on pages).
+    It names the mod xrRazom Co-op, so MO2 installs over the previous copy
+    instead of beside it.
 
 .PARAMETER ZipLabel
     Label for the zip name. Defaults to the short HEAD hash.
@@ -112,6 +114,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\xrr-compile.ps1"
 . "$PSScriptRoot\lib\xrr-pack.ps1"
 . "$PSScriptRoot\lib\xrr-stage.ps1"
+. "$PSScriptRoot\lib\xrr-fomod.ps1"
 
 $xrr = Initialize-XrrBuild -Root $PSScriptRoot
 
@@ -189,6 +192,7 @@ if ($Zip) {
     $label = if ($ZipLabel) { $ZipLabel } else { (& git -C $xrr.Root rev-parse --short HEAD 2>$null) }
     if (-not $label) { $label = Get-Date -Format 'yyyyMMdd-HHmmss' }
     $zipOut = Join-Path (Split-Path $xrr.Root -Parent) "xrRazom-$(if ($All) { 'all' } else { $Config })-$label.zip"
+    New-XrrFomod -Stage $stagePath -Version $label
     Write-Host "`nCompressing -> $zipOut" -ForegroundColor Cyan
     New-XrrZip -SourceDir $stagePath -ZipPath $zipOut
     Write-Host "  $([math]::Round((Get-Item $zipOut).Length / 1MB, 1)) MB" -ForegroundColor Green
