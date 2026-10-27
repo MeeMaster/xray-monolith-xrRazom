@@ -1,0 +1,13 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  G_FLAT's Remember Outfit Belt: the per-outfit belt memory (m_data.beltMemory)
+  rides the peer m_data blob whole. It is keyed by item id, which a rejoin keeps.
+  Gap found and first patched by EduardHavron's xrRazom-GAMMA-fixes.
+]]
+
+function on_game_start()
+	if not remember_outfit_belt then return end
+	xrr_peer_mdata.register("beltMemory")
+end
