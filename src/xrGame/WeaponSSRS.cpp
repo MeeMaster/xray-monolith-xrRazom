@@ -33,6 +33,7 @@ extern BOOL g_launcher_dynamic_range_zoom;
 #include "WeaponSSRS.h"
 
 #include "ai/stalker/ai_stalker.h"
+#include "xrRazom/core/xrr_engine_bridge.h"
 
 #ifdef DEBUG
 #	include "phdebug.h"
@@ -120,8 +121,9 @@ void CWeaponSSRS::UpdateCL()
 	inheritedWM::UpdateCL();
 
 	// rounds added, removed or retyped outside a reload, set_ammo_elapsed, set_ammo_type or an unload, get their rockets here
-	if (m_bSyncRockets || getRocketCount() + m_pendingRockets.size() + m_rocketlessRounds != m_magazine.size() ||
-		(!m_magazine.empty() && m_magazine.back().m_ammoSect != m_syncedTopAmmo))
+	// xrRazom: a mirror's rockets come from RefillMagazineForMirror, one at a time
+	if ((m_bSyncRockets || getRocketCount() + m_pendingRockets.size() + m_rocketlessRounds != m_magazine.size() ||
+		(!m_magazine.empty() && m_magazine.back().m_ammoSect != m_syncedTopAmmo)) && !xrr_is_npc_mirror(H_Parent()))
 		SyncRockets();
 }
 
@@ -194,10 +196,8 @@ void CWeaponSSRS::RefillMagazineForMirror()
 {
 	inheritedWM::RefillMagazineForMirror();
 	if (iAmmoElapsed && !getCurrentRocket())
-	{
-		shared_str fake_grenade_name = pSettings->r_string(m_ammoTypes[m_ammoType].c_str(), "fake_grenade_name");
-		inheritedRL::SpawnRocket(*fake_grenade_name, this);
-	}
+		if (LPCSTR rocket = rocket_section(m_magazine.back()))
+			inheritedRL::SpawnRocket(rocket, this);
 }
 
 void CWeaponSSRS::ReloadMagazine()
