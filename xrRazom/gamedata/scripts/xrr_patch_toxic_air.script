@@ -1,0 +1,19 @@
+--[[
+  xrRazom — STALKER Anomaly Co-op
+  Разом нас багато. (Together we are many.)
+
+  Toxic Air v2 REDUX (Priler): installed filters, attached tanks and tank
+  condition live in id-keyed m_data tables, declared here so each entry travels
+  with its item.
+
+  Author: potat
+]]
+
+function on_game_start()
+    if not toxic_air then return end -- mod absent
+
+    xrr_item_mdata.declare("filters")
+    xrr_item_mdata.declare("tanks")
+    xrr_item_mdata.declare("tank_cond")
+    xrr_item_mdata.declare("suit_tanks") -- other Toxic Air versions; v2 REDUX has none
+end
