@@ -89,3 +89,5 @@ xrRazom/tools/_*.png
 # MAS (Modular Attachment System) — test-environment mod, keep only the README.
 3rd party mods/MAS/*
 !3rd party mods/MAS/README.md
+
+__pycache__/

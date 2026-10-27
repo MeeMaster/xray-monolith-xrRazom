@@ -18,6 +18,9 @@ BOOL debug_step_info_load = FALSE;
 
 extern float psHUDStepSoundVolume;
 
+float g_step_sound_distance = 50.0f;
+float g_step_particle_distance = 50.0f;
+
 CStepManager::CStepManager()
 {
 }
@@ -164,18 +167,15 @@ void CStepManager::update(bool b_hud_view)
 		if (!m_blend) return;
 
 		float dist = m_object->Position().distance_to(Device.vCameraPosition);
-		bool b_play = dist < 50.0f; //meters
+        bool b_play_sound = dist < g_step_sound_distance;
+		bool b_play_particles = dist < g_step_particle_distance;
 
-		// xrRazom: footsteps are the AI's movement hearing — m_step_sound.play_next
-		// below owns the sound that feeds the AI event queue, so this camera-only
-		// gate leaves every NPC (and the peer's proxy) near a far-from-host peer
-		// MOVEMENT-DEAF: no step is ever emitted for their sound memory (doc-104 A1).
-		// Extend the audibility bubble to the nearest peer; xrr_nearest_peer_dist_sq
-		// returns -1 outside an active host session, so vanilla is unchanged.
-		if (!b_play)
+		// xrRazom: step sounds feed AI hearing, so a peer counts as a second camera.
+		// xrr_nearest_peer_dist_sq is -1 outside a host session.
+		if (!b_play_sound)
 		{
 			const float peer_sq = xrr_nearest_peer_dist_sq(m_object->Position());
-			b_play = (peer_sq >= 0.f) && (peer_sq < 50.0f * 50.0f);
+			b_play_sound = (peer_sq >= 0.f) && (peer_sq < g_step_sound_distance * g_step_sound_distance);
 		}
 
 		// получить параметры шага
@@ -211,7 +211,7 @@ void CStepManager::update(bool b_hud_view)
 					break;
 
 				CGameObject* object = smart_cast<CGameObject*>(m_object);
-				if (b_play && is_on_ground() && object)
+             if (b_play_sound && is_on_ground() && object)
 				{
 					if (object->ID() == 0)
 					{
@@ -229,7 +229,7 @@ void CStepManager::update(bool b_hud_view)
 					else
 					{
 						m_step_sound.play_next(mtl_pair, m_object, m_step_info.params.step[i].power, b_hud_view);
-						object->FootStepCallback(m_step_info.params.step[i].power, b_play, is_on_ground(), b_hud_view);
+						object->FootStepCallback(m_step_info.params.step[i].power, b_play_sound, is_on_ground(), b_hud_view);
 
 						// xrRazom: a remote player's avatar gets avatar_on_footstep —
 						// the actor_on_footstep branch above is the local player's only.
@@ -240,7 +240,7 @@ void CStepManager::update(bool b_hud_view)
 				}
 
 				// Играть партиклы
-				if (b_play && !mtl_pair->CollideParticles.empty())
+              if (b_play_particles && !mtl_pair->CollideParticles.empty())
 				{
 					LPCSTR ps_name = *mtl_pair->CollideParticles[::Random.randI(0, mtl_pair->CollideParticles.size())];
 
