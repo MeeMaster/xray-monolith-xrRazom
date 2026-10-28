@@ -623,6 +623,11 @@ So when a peer runs an NPC's scheme logic unexpectedly, look for a callback path
 peer's log before writing a guard. `SendScriptCallback`-based hooks are a separate path, and the
 binder gate does not affect them.
 
+**xrRazom: a task's status functor never runs on a peer, callback or not.** Its only caller is
+`CGeneralTask:check_task` (`task_objects.script`). On a peer, xrRazom's wrap of `check_task`
+(`xrRazom/gamedata/scripts/xrr_patch_quests.script`) clears `status_functor` for the call, and the
+condlists of every task that is not peer-local, because the host decides task completion.
+
 ### Weapons and the best-item cache
 
 **Vanilla: a stalker caches pointers to the items it evaluates.** `CAI_Stalker::m_best_item_to_kill`,

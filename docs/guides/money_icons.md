@@ -18,8 +18,7 @@ change the script's `ATLAS`/`SECTIONS` and re-run.
 
 ## How it works (engine mechanism)
 
-Two non-obvious engine facts make this config-only (no C++ change). Both are in
-the memory note `engine_dltx_override_and_item_icons`.
+Two non-obvious engine facts make this config-only (no C++ change).
 
 1. **Per-item custom icon = `icons_texture`.** An item section can set
    `icons_texture = ui\xrr_money_uah`; the engine

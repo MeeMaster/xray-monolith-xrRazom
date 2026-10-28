@@ -145,6 +145,12 @@ own seam.
 `create_ammo` covers more than its name says: `ItemProcessor:Create_Item` routes any `AMMO_S`-class
 section given `{ammo = n}` through it, crafting parts included.
 
+Known gap: an ammo hand-over that splits a box loses the split part on a peer.
+`item_weapon.relocate_ammo_from_actor` (repo-root `gamedata/scripts/item_weapon.script`) moves whole
+boxes with `transfer_item`. When a box holds more than is still owed, it shrinks that box and creates the
+difference on the NPC with `alife_create_item`. On a peer that create is parented to a host NPC, so the
+gate refuses it and the NPC gets fewer rounds than asked. Its one caller is `dialogs_devushka.devushka_2_done`.
+
 For releases, `xrr_peer_release_blocked_se` decides which ones the gate refuses. Separately, on the peer
 `_G.alife_release` (`xrRazom/gamedata/scripts/xrr_core.script`) refuses a host-owned release before it
 touches the script registries.
@@ -248,6 +254,13 @@ Instead:
 
 Slot, belt and ruck moves are requests that the server only relays.
 
+**Vanilla MP: the client never overrules the server.** When `CActor::OnEvent(GE_OWNERSHIP_TAKE)` finds
+that the actor cannot take the item, MP only logs an error; single player instead sends
+`GE_OWNERSHIP_REJECT` back (`Actor_Events.cpp`). Game-mode rules run on the server too:
+- Deathmatch's occupied-slot rule and its forced weapon swap are `game_sv_Deathmatch::OnTouch`.
+- A buy-menu purchase is a `GAME_EVENT_PLAYER_BUY_FINISHED` request; the server fulfils it by spawning
+  the goods (`game_sv_Deathmatch::OnPlayerBuyFinished`).
+
 **Vanilla: `ID_Parent` leads `H_Parent()` by a frame.** `CLevel::Send` hands a message to the local
 server inline (`Server->OnMessage` / `OnMessageSync`), so `Process_event_ownership` and
 `Process_event_reject` rewrite the CSE synchronously. The client object unlinks only later, when the
@@ -278,7 +291,10 @@ therefore applies a streamed health value only while the mirror is still alive
 
 A dead stalker keeps its weapon while `CStalkerActionDead::fire()` holds (up to about 500 ms after
 death); only then does `CStalkerActionDead` call `SetDropManual(TRUE)` (`stalker_death_actions.cpp`).
-An inventory read in that window still sees the weapon.
+An inventory read in that window still sees the weapon; once `SetDropManual` has run, it does not. Do
+not treat the weapon as an orphan and destroy it then: it is about to drop into the physics world, and
+destroying it under the physics step has crashed in the collision sound callback (`play_object`,
+`physics_game.cpp`).
 
 **Vanilla: an entity can kill itself without a hit.** `CEntityAlive::shedule_Update` runs condition
 decay and its own `KillEntity`, independent of `Hit()`. xrRazom: a remote-authored entity returns before

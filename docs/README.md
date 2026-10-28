@@ -214,6 +214,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [actor-avatar-npc.md](engine/actor-avatar-npc.md) | reference | The actor's movement, condition and health writes, the peer avatar and how vanilla code and Lua see it, hits and before-hit callbacks, what a mirror NPC still runs, monster abilities on mirrors, NPC refresh and interpolation |
+| [build-configs.md](engine/build-configs.md) | reference | Which build configurations evaluate VERIFY, what the shipping build does not check, how xrRazom's cross-module includes resolve, the vanilla 1.5.3 engine commit |
 | [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
 | [lua-script-env.md](engine/lua-script-env.md) | reference | The Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks, monkey-patch capture timing, lifecycle points seen from Lua, formatting and ini traps |
 | [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, wire and container traps |
@@ -285,7 +286,10 @@ When a doc's state changes, update its row here. The document's own header is no
 | Doc | Status | What it is |
 |---|---|---|
 | [dynamic_reload_speeds.md](gamma/mods/dynamic_reload_speeds.md) | reference | Investigation of Dynamic Reload Speeds mod: verdict no patch needed |
-| [hideout_furniture.md](gamma/mods/hideout_furniture.md) | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op |
+| [hideout_furniture.md](gamma/mods/hideout_furniture.md) | implemented | Root-cause inventory of Hideout Furniture and satellite mods crashing co-op; the artifact harvester's ephemeral box |
+| [dark_signal_footsteps.md](gamma/mods/dark_signal_footsteps.md) | reference | Dark Signal Amplified Footsteps Extended silences the engine's actor steps; the scripted layer is ported onto avatars |
+| [gamma_economy.md](gamma/mods/gamma_economy.md) | reference | G.A.M.M.A. Economy quarters Lua-sourced rank gains; which co-op credit goes through Lua and which through the engine setters |
+| [useful_idiots.md](gamma/mods/useful_idiots.md) | reference | Useful Idiots replaces base-script functions from `illish/patches/*.lua`; finding the live body with `debug.getinfo`; why NPCs ignored a peer's gunfire (literal-0 `is_danger`) and the patch |
 | [mags_redux.md](gamma/mods/mags_redux.md) | implemented | Investigation of Anomaly Magazines Redux peer crash and the patch design |
 | [perk_based_artefacts.md](gamma/mods/perk_based_artefacts.md) | reference | Investigation of Perk-Based Artefacts on GAMMA: Scar psy kill, host-only perks, the undeclined GBO path |
 | [mags_reloaded.md](gamma/mods/mags_reloaded.md) | implemented | Investigation of GAMMA Mags Reloaded 1.05 as a fork of Mags Redux |

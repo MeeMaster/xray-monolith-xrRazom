@@ -151,8 +151,10 @@ Entry detection details:
   `invulnerable_time = INVUL_S`. While wounded (or session inactive) all three
   revert to 0 ⇒ real death possible. Rule 2 falls out of the vanilla branch with
   zero new logic in the hot path.
-- Direct `SetHealth(0)` / scripted kills bypass the hit pipeline entirely and
-  still kill — intentional (emissions, scripted deaths).
+- A scripted kill through `db.actor:kill(db.actor)` still kills — intentional
+  (emissions, psy, thirst). A script *health write* at or below ENTER_T
+  (`set_health_ex(0)`) does not: the external-health seam downs the player
+  instead ([actor-avatar-npc.md](../../engine/actor-avatar-npc.md#scripted-health-writes-and-death)).
 - **Downed while seated** — entry ejects the player from any holder (a car seat
   or a mounted gun) with `use_HolderEx(nullptr, true)`, as `CActor::Die` does, so
   `eDetachVehicle` and the seat vacancy fire as for an F exit and the avatar

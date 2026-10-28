@@ -242,3 +242,56 @@ rediscover it. (User decision, 2026-08-08.)
    `bind_hf_base:set_frozen` (`:118`) does **not**. Others unchecked.
 5. Whether `S_INVBOX` furniture should route through the container channel (which already owns
    inventory-box *contents*) or the seed. → plan doc.
+6. **A peer's pickup of an artifact harvester gives its artifacts to the host's player** (§8). Read
+   from code, not observed in-game.
+
+## 8. Artifact harvester (`470- Gadgets for Hideout Furniture`)
+
+The harvester stores artifacts in a hidden inventory box that it creates on first open
+(`get_or_create_harvester_stash`, `bind_artifact_harvester.script`). The mod's file-local
+`harvester_stashes` table maps the harvester's id to the box's id.
+
+**The box is ephemeral by design.** `artifact_harvester_wrapper:net_destroy` always calls
+`cleanup_harvester_stash(obj_id, true)`, which:
+1. moves every item in the box into `db.actor`;
+2. releases the box with `alife_release_id`;
+3. clears the mapping.
+
+`net_destroy` runs on every offline switch, not only on release. `CALifeSwitchManager::remove_online`
+calls `xrServer::Perform_destroy`, and the client then runs `CGameObject::net_Destroy`, which calls
+`CScriptBinder::net_Destroy`. So walking away from a harvester gives its artifacts back to the player and
+deletes the box. On a peer this would look like a peer-side `alife_release` sweep (the B4 class in
+`../BLOCKER_PLAN.md`), but it is the mod's design.
+
+**On a peer the sweep is inert, because the peer never learns the mapping.** Two places fill
+`harvester_stashes`:
+- `get_or_create_harvester_stash`, only after its `alife_create` succeeds. On a peer the spawn gate
+  refuses that create.
+- `harvester_load_state`, from `m_data.harvester_stashes`. A peer's own save never holds a mapping,
+  since the peer never creates one, and xrRazom's PeerDb `m_data` manifest
+  (`xrRazom/gamedata/scripts/xrr_peer_mdata.script`) has no `harvester_stashes` key.
+
+So `harvester_stashes` stays empty on a peer, and `cleanup_harvester_stash` returns at once.
+
+xrRazom keeps it that way. A peer opens the box through the `hf:harvester_stash` use-intent verb: the
+host runs the mod's own open and sends back the box id under the `se_object` key `xrr_harv_stash_id`
+(`xrRazom/gamedata/scripts/xrr_patch_hf_gadgets.script`). The peer's resolver passes that id straight to
+the open, with no `mirror_fn` writing it into the mod's table. Writing it there would arm the sweep on
+the peer: every peer offline switch would then move the artifacts into the peer's inventory and release
+a box the host owns, racing the host's own transfers. The artifact return is a host-only operation.
+
+**Known gap: a peer's pickup gives the artifacts to the host's player.** The host runs a peer's
+`hf:pickup` (`xrRazom/gamedata/scripts/xrr_patch_hideout_furniture.script`). It refuses a pickup while a
+`workshop_stashes` box is not empty, but it does not check the harvester's box. Releasing the harvester
+runs the host's `net_destroy`, which evacuates the box into the host's `db.actor`.
+
+**It rewrites its `se_object` entry every 10 s on the host, while the harvester is online.**
+`artifact_harvester_wrapper:update` runs on an `UPDATE_INTERVAL_SEC = 10` timer and stores
+`last_time_sec` through `hf_obj_manager`. The value differs on every tick, so the CRC change check
+never suppresses it. xrRazom holds a change that only moves numbers to one send per `XRR_SE_ANALOG_MS`
+(10 s, `sync/xrr_world_seed.cpp`), which matches the mod's timer. So:
+- the host logs `[xrRazom][sestore] mutate -> peers: N ids` every 10 s (a count, no id);
+- the peer logs `[xrRazom][sestore] mutate applied: id=… sec=…` with the harvester's id.
+
+When an idle session shows a steady `sestore mutate` stream, read the ids in the peer's log before
+suspecting an xrRazom echo.

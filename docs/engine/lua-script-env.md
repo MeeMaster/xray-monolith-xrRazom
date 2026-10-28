@@ -54,6 +54,12 @@ both. The rebuild runs in this order:
 So no Lua value survives a world entry: file-scope locals, module tables and registries all start over.
 `on_game_start` never runs a second time into a live VM.
 
+To check this in a log, count the `* loading script <name>` lines per script name
+(`CScriptEngine::process_file_if_exists`, `script_engine.cpp`). The line prints only when the game runs
+with `-dbg` (`Core.isDebug()`). The main menu builds a VM of its own, so `_G.script` (spelled so in the
+log) and `axr_main.script` load more often than there are world entries. Count an `xrr_*` script to
+count world entries only.
+
 **Vanilla: the `-keep_lua` command-line flag is the only exception.** `restart_all` returns early
 when it is set, and then `on_game_start` does run again into the same VM. Several `xrr_patch_*.script`
 files guard their `apply()` (the function that installs the file's monkey-patch) with an `_applied`
