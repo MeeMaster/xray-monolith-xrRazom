@@ -155,7 +155,9 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 - `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
 - `docs/engine/lua-script-env.md` — the Lua VM, globals and namespaces, luabind binding rules, callbacks, monkey-patching (`xrr_patch_*`), engine lifecycle from Lua.
 - `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync, the NPC stream, wire traps.
+- `docs/engine/render-physics-anim.md` — objects never drawn after a load-time spawn, outfit visuals and bone callbacks, torso hold clips, corpse and grab physics, throws, weather switching, the `rs_stats` profiler.
 - `docs/engine/threads-timing.md` — the MT frame and what runs on which thread, the scheduler's two queues, Lua on workers, which xrRazom hooks run on a worker (and the rules for a new one), the threading console variables, the level loader, frame time during a join, MT upstream merges. The MT track's standing decisions and merge record are in `docs/mt/`.
+- `docs/engine/vanilla-game-logic.md` — info portions and their replication, the encyclopedia funnel, relations and goodwill, the `reset_all_relations` bug, level-transition seams, time events, level sizes.
 
 A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
 
