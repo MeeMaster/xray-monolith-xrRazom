@@ -55,7 +55,7 @@ five-line "is this id a player" helper is added. Taking up a deferred
 **Method.** Grep over the flattened GAMMA merge at `$XrrGammaPeerRoot`
 (`D:\Games\Anomaly GAMMA Peer\gamedata\scripts`, 1,113 files, `*.script` and
 `*.lua` — the Useful Idiots package tree is `.lua`, see
-`.claude/memory/gotcha-illish-replaces-base-functions.md`) and the base unpack
+[useful_idiots.md](../../gamma/mods/useful_idiots.md)) and the base unpack
 (`D:\Playground\anomaly_unpacked\scripts`, 413 files). Patterns:
 `id() == 0`, `id() ~= 0`, `<name>_id == 0`, `_id ~= 0`, `0 == …:id()`,
 `object_by_id(0)`, `:object(0)`. The GAMMA merge carries only the MO2
@@ -410,7 +410,7 @@ proto bump. One GAMMA test session (host + one peer) for the gates in §6.
   `ignore_distance` condlist in `danger_in_radius` (`xr_danger.script:203`),
   and every `npc_on_eval_danger` subscriber. Condlists that read actor state
   now read the avatar's; the avatar carries the peer's full inventory
-  (`.claude/memory/engine-avatar-carries-full-inventory.md`), so the answers
+  ([actor-avatar-npc.md](../../engine/actor-avatar-npc.md#what-the-avatar-carries)), so the answers
   are the peer's, which is the intended semantic. The only subscriber in the
   merge is Useful Idiots' companion hook (`xr_danger.lua:132`), which reads
   the danger and `db.storage` only. Audit the GAMMA `ignore_distance` and
@@ -498,7 +498,7 @@ reported broken for peers.
    2 site(s) registered from xrr_useful_idiots.ltx` once per process and
    `… 2 site(s) rewritten` once per game start, and
    `debug.getinfo(xr_danger.is_danger, "S").short_src` still names the
-   illish file (`.claude/memory/gotcha-illish-replaces-base-functions.md`).
+   illish file ([useful_idiots.md](../../gamma/mods/useful_idiots.md)).
 
 Each gate is also run once with the peer absent to confirm solo behaviour is
 untouched (the wrapper takes the non-dummy branch; the rewritten line
