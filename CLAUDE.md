@@ -155,6 +155,8 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 
 - `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
 - `docs/engine/lua-script-env.md` — the Lua VM, globals and namespaces, luabind binding rules, callbacks, monkey-patching (`xrr_patch_*`), engine lifecycle from Lua.
+- `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync, the NPC stream, wire traps.
+- `docs/engine/threads-timing.md` — the MT frame and what runs on which thread, Lua on workers, frame time during a join, MT upstream merges.
 
 A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
 
