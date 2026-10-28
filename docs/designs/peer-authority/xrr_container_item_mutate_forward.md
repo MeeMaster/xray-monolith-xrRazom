@@ -341,3 +341,18 @@ Host + one peer, GAMMA, same build on both (check exe timestamps first).
   out of switch range, host discharges it to 2, peer walks back and LOOKs. Host
   still shows 2 and the peer log carries no `CONTAINER_MUTATE` send outside a
   click (the binder restore did not forward).
+
+## 10. Open
+
+- No §9 gate is recorded as run. One GAMMA session checked part refunds (condition) and
+  host → peer; it found peer → host parts on a stash weapon dropped (the §7 non-goal was
+  wrong), fixed by carrying `INV_F_SE_DATA` on `CONTAINER_MUTATE` with an `in_window` flag
+  captured at enqueue. That fix has not been run in-game.
+- Review findings deliberately not fixed: a dead peer avatar counts as a corpse container
+  (consistent with the other container arms); `remaining_uses == 0` cannot be stated by
+  `XrrItemSnapshot::apply_to`; solo dialogs get the callback re-registered (a pass-through,
+  accepted by §8).
+- The wrapped dialog set is five classes plus `grok_artefacts_melter.UIRepair` when that mod is
+  installed, not six unconditionally as §5 and G8 assume.
+- Not a sync bug: a workbench part swap never spends a toolkit charge in GAMMA, because Weapon
+  Parts Overhaul comments that out.

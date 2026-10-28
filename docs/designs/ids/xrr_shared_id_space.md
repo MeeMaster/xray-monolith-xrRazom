@@ -536,8 +536,9 @@ alife parent change), never destroy+re-mint:
   the cosmetic `resolve_proxy_weapon` mint/destroy resolver. This is the
   CLAUDE.md vanilla-alignment principle applied to the oldest hand-rolled
   substitute we have, and it makes avatar corpse loot natural (fixes the
-  `bug_peer_death_weapon_naked_cse` class at the root instead of patching
-  snapshots around it).
+  class of items spawned from peer data without their state on the server
+  entity at the root, instead of patching snapshots around it; see
+  [item_sync.md](../../guides/item_sync.md#bake-then-apply)).
 
 ### 4.3 Authority split
 

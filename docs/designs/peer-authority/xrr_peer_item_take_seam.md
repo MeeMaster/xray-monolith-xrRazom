@@ -345,3 +345,12 @@ Each is one adapter on the seam or one more emitter of it, not a new mechanism:
 | `docs/gamma/HOOK_SURFACE.md` | Tier 5: list `xrr_on_peer_item_take` and its contract |
 
 No protocol bump: the message set and every payload are unchanged.
+
+## 8. Open
+
+Merged and GAMMA-verified: the roll holds across the binder restore and peer tooltips show it;
+a fate-task PDA taken out of a corpse clears the RF target on both machines. Still open:
+
+- Not verified in-game: the ammo and multi-use gates, an artefact surviving an emission, any DAO
+  artefact case. The reseed is not visible in the log (ZCP's debug print is off).
+- The Agroprom quest-case bloodsucker squad never spawns when a peer takes the case.

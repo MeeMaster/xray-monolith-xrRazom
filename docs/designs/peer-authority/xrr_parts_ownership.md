@@ -199,3 +199,24 @@ never only the nil table; part spawning needs host alife authority.
 6. **No echo storm:** join a peer, count `mutate rx` / `ItemState 0x200` in
    the first minute — no sustained stream while idle.
 7. **Solo smoke:** solo GAMMA session, parts UI works, zero xrRazom lines.
+
+## 6. Open
+
+Merged and verified over four GAMMA runs: the CTD is gone, loot condition is randomised again,
+and no drift line across 14 transfers and 6 takes. Success is an absence: no `MUTATE for unknown
+pid`. Test it with two or three parts-bearing corpse items more than 5 s apart, because the
+detector rate-limits a second hit inside 5 s.
+
+- Gates never run: 1 in full (same numbers both sides), 3 in full (take preserves: check the
+  table, not just the move), peer outfit re-roll → host MUTATE, 5 (workshop repair), 7 (solo).
+- The proposed echo fix (a host-issued verb move making the peer emit a CONDITION mutate about
+  4 s after the container open) looks applied: the peer's condition and container-write seams now
+  check `xrr_verb_applying()`. The host's container, companion and NPC-ruck branches do not.
+  Unverified in-game.
+- Ground items have no look seam: a world-dropped parts-bearing weapon is rolled by nobody. Safe
+  in GAMMA today (no pickup UI builds a cell tooltip; DotMarks nil-guards it); it bites only with a
+  death-drop mod. Agreed fix, held until a drop mod is in use: let the peer's `evaluate_parts`
+  gate accept world-parented items too (an unowned item may be rolled by its looker; the take
+  resolves divergence).
+- Accepted, benign: about 8 `ItemState mask=0x200 -> refused` at join (the host mints for corpse
+  contents the peer has not built yet).

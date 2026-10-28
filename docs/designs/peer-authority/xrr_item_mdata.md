@@ -521,7 +521,7 @@ mod's next-frame write is what G10 verifies.
    mod already ships with a top-level table, declare it — never list a per-item key in
    the per-player manifest (§5.2's rules already forbid it implicitly; make it explicit,
    the Mags investigation shows an author would land there).
-5. Memory `project-per-item-mdata-class` updated with the §2.1 verdicts.
+5. The §2.1 verdicts recorded with the design (§2.1).
 
 Not in scope, recorded: `carried_mags` (Mags vest loadout) is a second per-item key
 aliased entry-for-entry to `mags_storage`; declaring it with an apply hook that
@@ -563,6 +563,24 @@ Plus the "not yet verified" item: two of five rows degrade gracefully (§2.1). T
 | G15 | **Host + 2 peers.** Peer A's exo drains while peer B watches A's avatar; then A hands the exo to the host mid-drain | B's mirror of the exo never loses its power/PSU. This is the relay gate (§4.3): a host + 1 peer session cannot reach it, because the wipe only shows on the *other* peer |
 | G16 | Peer detaches a scope from a weapon inside a host corpse, then the host inspects that weapon's declared entries | unchanged — the peer's matcher snapshot must not have stated a set for a host-held item |
 | G17 | Host QuickLoads the same level with a peer connected; the save has a loaded magazine in a stash; peer opens the stash after the rejoin without the host touching it | the magazine shows its rounds — the log has `CLIENT_READY deferred (m_data prime pending)` followed by the prime, then the replay |
+
+### Open
+
+Rev 3 was verified in-game (host + 1 peer, GAMMA: exo power and PSU, meat timers across a save
+reload and a transition). The final revision passed meat and Powered Exos across transitions and a
+host save load. Still open:
+
+- Mags Redux not tested.
+- The gates that matter most for a re-test: G15 (host + 2, the relay wipe), G12 (the delete),
+  G17 (the host QuickLoad hold), G13 / G14 (meat).
+- Known residual, not gated: on a save-load rejoin the world seed leaves with `LOAD_LEVEL` before
+  the host's prime; the join walk, container opens and the online hook refill it (§4.3).
+- Filed elsewhere: issue #53 (Modular scope re-roll — `Random.randI` in `CWeapon::net_Spawn`, not
+  this class), issue #54 (a trader restock resync released items the peer lacked).
+- The se-object half of the carrier strips only `name`. Vetting the other keys that reach it for
+  machine-local ids, timestamps or runtime flags has never been done.
+- Known cost: Powered Exos rewrites `power` every 400 ms, so a worn exo voices one mutate per
+  second while worn.
 
 ## 8. References
 

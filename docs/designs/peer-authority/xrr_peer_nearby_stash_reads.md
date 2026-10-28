@@ -285,3 +285,20 @@ peer must never run — which is why that patch passes no `mirror_fn` either.
   Self-heals on the next rotation; worth a log line rather than a guard.
 - **If peer saving ever lands**, every `WORLD_MDATA` manifest key must be excluded
   from it — it is host state living in the peer's `m_data` on loan.
+
+## 13. Open
+
+Verified in GAMMA: G1, G3, G8 pass; G6 on GAMMA; G7 on base Anomaly.
+
+- G2 never exercised (nothing script-spawned into, or released out of, an offline box). G4 and G5
+  of the content-authority stage
+  ([xrr_peer_container_content_authority.md](xrr_peer_container_content_authority.md) §10) not run.
+- Parked by the user: hash the `CONTAINER_OPEN` request so the host can reply "unchanged".
+  Measured: 41 891 B to re-send an unchanged 1212-item box (34.6 B per item, about 208 KB to open
+  a 16-box base); it is bandwidth only — the 362 ms stall beside it is GAMMA's loot UI. Design
+  question first: a full-fidelity fingerprint misses on boxes built from server entities
+  (remaining uses and launcher rounds lag), and an id-multiset one makes an open repair membership
+  only. Possibly moot now that `CONTAINER_READY` carries no items: check before reviving.
+- The all-boxes join payload was never measured (only a late join into a settled world pays it).
+  The base join measured 16 boxes, 6156 items, 215 KB.
+- The container sweep still uses `can_save()` as provenance; narrower than before, but real.

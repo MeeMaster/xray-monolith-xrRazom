@@ -40,38 +40,28 @@ Deviations from the text below:
   `anim_item` exemption). A C1 peer under a C2 host mints a second torch at the
   same proto; this matters only when bisecting.
 
-Open, not fixed:
+Open:
 
-- **Stale weapon binding after an offline seed.** `respawn_cse_items` releases a
-  peer-offline mirror's bound weapon without `forget_weapon_item`. If the host list
-  no longer holds it, `m_weapons` keeps the freed id until the mirror is back
-  online, and a teardown in that window makes `release_weapon` GE_DESTROY whatever
-  now wears the id. Fix: forget the binding for each released id absent from the
-  host list.
-- **Other `anim_item` stock.** The ITEM_SPAWN exemption covers `device_torch`
-  only. `guitar_a` and `harmonica_a` sit in `[supplies_generic]`, so their restock
-  creations still drop; the on-open stock reply carries them, but between opens
-  the peer lacks them.
-- **Seed queue vs. same-frame REMOVE.** A full-list set is queued and drained
-  after dispatch in the same frame, so a REMOVE in that batch is applied first and
-  the older set respawns the item. Predates this change; static traders now take
-  seeds and their restocks stream REMOVEs. Narrow: a seed fires only after 600 ms
-  of stable count.
-- Gate 5 is confounded: `respawn_cse_items` releases and re-adopts the same ids in
-  one frame, one ADOPT-OVER-RELEASED line each, for offline traders and mirrors as
-  it already did for boxes.
-
-- **Peer-side creation into a host-owned parent.** On a peer the five-argument
-  `alife_create(sec, pos, lvid, gvid, id)` is ungated for any parent.
-  Streamlined Upgrades' `kit_binder` runs on the peer (item binders are not
-  mirror-gated) and mints a kit into a mirror or a host-owned box. General gap,
-  its own commit: refuse the `id` branch when the parent is host-owned.
+- **GAMMA gates not run.** Only vanilla host + 1 peer was verified.
+- **Peer-side creation into a host-owned parent.** The C++ create gate
+  (`xrr_client_alife_create_blocked`, `mirror/xrr_mirror_registry.cpp`) now
+  refuses every peer create whose parent is not the peer's actor, except through
+  `xrr_create_direct` or the peer chain window. Not confirmed: whether
+  Streamlined Upgrades' `kit_binder` reaches either escape.
 - **Script animation props.** `state_mgr_animation` creates and releases a real
-  item per eat / drink cycle. Food and drink sections are not `anim_item`, so
-  each cycle is now an ITEM_SPAWN and an ITEM_REMOVE to every peer, beside the
-  visual prop channel. Count it in gate 2 before deciding on a filter.
+  item per eat / drink cycle. The peer stubs it; whether each host cycle still
+  sends an ITEM_SPAWN and an ITEM_REMOVE to every peer is not confirmed.
 - A corpse already dead when the peer joins can show a floating light if the
-  host's torch is lit. Predates this change.
+  host's torch is lit. Predates this change; not re-checked.
+
+No longer open, because the code they described is gone: the stale weapon
+binding after an offline seed (`respawn_cse_items` and `forget_weapon_item` no
+longer exist; `MirrorWeapon.item_id` is only a lookup hint), the
+`device_torch`-only `anim_item` exemption (`xrr_item_withheld_from_peers`
+withholds only transient sections and parentless sections without a cform, and
+NPC creations ride creation rows), the seed queue vs. same-frame REMOVE race and
+the gate 5 confound (no full-list seed exists; `CONTAINER_READY` carries no
+items).
 
 ## Problem
 

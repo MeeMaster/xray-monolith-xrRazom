@@ -1,6 +1,7 @@
 # Peer→host use-intent seam — design
 
-Status: **design only**, nothing implemented. 2026-08-09, rev 4 (rev 3 + dynamic verb
+Status: **implemented**; the §7 rollout is complete apart from the backpack-poll migration.
+Open items: §10. How it works now: `docs/guides/peer_world_actions.md`. Rev 4 (rev 3 + dynamic verb
 registration: the `WORLD_USE_INTENT` envelope is now minted, string-named verbs replace
 the typea range and the byte-allocation table; change record in §9, review record §8).
 Context: `docs/designs/world/xrr_runtime_world_seed.md` §D5 (workbench exemplar),
@@ -325,3 +326,27 @@ envelope trigger rev 3 reserved, so `WORLD_USE_INTENT` is minted (§5). Fallout:
 - Cost accepted: one slot + one proto bump, moved up from the placement milestone to
   the helper-extraction commit (§7 step 2), where it also buys D5's migration off
   typea=3 before that byte ever ships.
+
+## 10. Open
+
+User-verified on two machines: lamp toggle (the wire proven, about 13 ms per round trip), lamp
+pickup with the gift, crate pack-up after emptying, `hf:place`, workbench pickup, the showcase
+mount. Still open:
+
+- `hf:lamp_refuel` not confirmed in-game: it needs a time skip, and the offline-lamp fallback
+  (stored condition) has never run.
+- The piano and radio dialog pickups are wrapped but untested.
+- The stove and harvester linked-stash verbs (§7 step 3) have no recorded test.
+- `gs:throw` with `state == 0` (dropping a glowstick from the inventory) is untested; only the
+  throw ran.
+- The opportunistic migration of the backpack poll onto a verb was never done.
+- The `xrr:stash_pickup` refusal message is hard-coded English.
+- `UICookStove:Pickup` is dead code (its button is commented out in the mod) and deliberately not
+  wrapped; `stove_stashes` is deliberately not torn down on pickup, matching the host's own
+  vanilla path, which orphans the box.
+- Showcase residue, low priority: a `+0.15` lift in the display fixup was reported to apply to
+  pinned items too (it would read as floating; not observed, and its site is not confirmed in the
+  xrRazom tree). Nothing un-pins a peer copy, which is moot because an unmount releases the display.
+- Harvester: `hf:harvester_stash` (§7 step 3) is meant to close two gaps, a peer being unable to
+  open the harvester's stash and a peer pickup handing its artefacts to the host player. Neither
+  is confirmed in-game.

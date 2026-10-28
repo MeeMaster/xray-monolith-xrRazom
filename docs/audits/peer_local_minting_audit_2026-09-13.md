@@ -184,7 +184,8 @@ Stated so it is not mistaken for full coverage.
   `sync/xrr_container_sync.cpp:1371` and `sync/xrr_trade_sync.cpp:487` (promote failed →
   fresh spawn). Named here for orientation only; not enumerated or classified.
 - **Release/destroy asymmetry.** Which peer-side releases are gated and which are not is a
-  separate question (see `project-safe-release-guard-peer-only`).
+  separate question (see [xrr_stable_peer_item_ids.md](../designs/ids/xrr_stable_peer_item_ids.md)
+  §7, the host-side `safe_release_manager` item).
 - **Whether any of the 11 actually fires.** That is step (2) of the plan and needs a gate
   run, not a read.
 - **Mod-specific `xrr_patch_*` files** beyond the three that call the creation paths in §4.

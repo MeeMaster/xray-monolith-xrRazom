@@ -429,7 +429,41 @@ script change; the uncommitted `xrr_patch_nta.script` stash-task post-correct re
   remain untried.
 - L1 at stress scale passed against a 512 lease (§10.3.1): 542 ids drawn in one world entry,
   refilled twice, never dry.
-- Deferred: runtime eviction (§3.8), until a census shows the floor binding.
+- Deferred: runtime eviction (§3.8), until a census shows the floor binding. **Declined by the
+  user on measured numbers; do not reopen on a hunch.** The census at a GAMMA host session start
+  read `used=43857 free=21679`, 566 offline gear reservations, floor 5120, the four largest
+  offline holders at 108/171/198/289 ids; steady state about 766 marks, about 3.5 % of free.
+  Re-read the census in the freshest host log first; while free is an order of magnitude above
+  the floor, the answer is still no. Eviction may free only marks, so its upside is bounded by
+  them; the real driver is monotonic world growth, which fails in the engine's
+  `R_ASSERT("Not enough IDs")` either way. Eviction would also bring back the mid-session
+  renumber this design removed. If it is ever built, it is small: `last_seen` and the
+  `LEASE_INITIAL` floor exist, so the trigger is one O(1) floor check in `host_mint_into_lease`;
+  stamp with `Device.TimerAsync()`, never 0 (a 0 stamp sorts the block to the front of reuse);
+  evict marks only, never the PeerDb records. A per-peer reservation cap was rejected with it:
+  there is no defensible rule for which items keep their ids.
+- Proposed, awaiting the user: the census (`log_high_water`) runs only at host session start,
+  before the session's growth, so "until a census shows the floor binding" cannot be observed.
+  One budget line (free / floor / offline reservations) at `xrr_on_alife_save`, flagged when
+  free < floor, would make it observable. `uUsedCount()` is cheap at that cadence.
+- Declined by the user, deferred: the host runs vanilla `safe_release_manager` (the id + section
+  check is installed on peers only, `xrr_patch_client.apply()`), so a host-side release by a
+  stored id can destroy whatever now holds that id — the "Wrong object" case of §1. Live caller:
+  NTA's `xr_effects.nta_stash_task_completed` releases `{ id = state[…].target_id }`;
+  `xrr_patch_nta.script` wraps the task's status functor but not this effect. Two constraints on
+  a fix: (1) the wrapper fingerprints with `se_obj:section_name()`, and NTA passes a bare
+  `{ id = … }` table, so a naive host install would fingerprint `"?"` and drop every such release —
+  resolve the section from `alife_object(id)` for non-server-object arguments (our own
+  `tasks_pump_station_defense.script` uses the same bare shape, host-gated today);
+  (2) the refusal branch is gated on `XrrIsConnected()`, false on the host, so only the
+  fingerprint would apply there. The effect's config is `nta_stash_task_completed(<task>:<section>)`:
+  `p[2]` is the section, so the release site already has what a cheap check needs.
+- Direction, not designed: the peer never mints at all (the vanilla MP shape). That retires the
+  lease, and needs host-minted ids, by request and echo, for bolts, workshop crafts and
+  `itms_manager` spawns. Until then the one caller still allowed to mint without the host's id is
+  the gear restore (`gear restore: … taken locally — minting identity-less`,
+  `player/xrr_pending_restore.cpp`); treat any nonzero count of it in a gate as a finding. A new
+  receive channel refuses, the way `xrr_promote_peer_item_into_avatar` does.
 
 ## 8. Follow-up: lease reduction
 

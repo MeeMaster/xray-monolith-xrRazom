@@ -388,3 +388,9 @@ re-verified in-tree, including the live GAMMA copies of `haru_skills` and
 | --- | --- | --- | --- |
 | R1 | MAJOR | Peer-first open never converts corpse money: `xrr_ensure_corpse_loot` ran `create_release_item` only, the host's later open falls through the closed gate, and the snapshot money tail is a raw mirror field the loot UI cannot loot (vanilla mints a money item for exactly that reason) — a regression vs today's `xrr_corpse_finalize`, which runs both | `xrr_ensure_corpse_loot` extended with `actor_on_loot_money` (§5); money wording corrected in the transport paragraph, the peer NOP table, and §8 gate 2 |
 | R2 | MINOR | §7's census deletion kills `JOIN_ENTITIES_BULK`'s only sender+consumer while §4 claimed the message set unchanged; slot disposition unstated | Slot retired in place — no renumber, no proto bump (§4, §7) |
+
+## 10. Open
+
+Implemented and merged. The origin bug is fixed in-game (GAMMA Scavenging XP rises on the peer)
+and the base-Anomaly gates pass. Not exercised in-game: FDDA body search, the faction
+encyclopedia unlock.

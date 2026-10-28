@@ -227,9 +227,11 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [attachment_tuner.md](guides/attachment_tuner.md) | reference | How to use the in-game console tool that live-tunes attachment, prop and weapon offsets |
 | [hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
+| [item_sync.md](guides/item_sync.md) | reference | Items players hold, move and loot: one host id per item and the peer's lease, `XrrItemSnapshot` and bake-then-apply, ammo and the launcher, Lua item data and parts, the peer's own inventory, intents (take seam, drop, gift, container writes), stash reads, corpse and mutant loot, trader profiles, known gaps |
 | [lua_api.md](guides/lua_api.md) | reference | Reference for every Lua-callable accessor and function xrRazom exports |
 | [modding_guide.md](guides/modding_guide.md) | reference | Guide for mod authors on making their Anomaly mod work in xrRazom co-op |
 | [money_icons.md](guides/money_icons.md) | reference | How money items show as hryvnia icons and how to regenerate the atlas |
+| [peer_world_actions.md](guides/peer_world_actions.md) | reference | How a peer changes the shared world: use-intent verbs and the verb list, Hideout Furniture (place, pick up, lamps, linked stashes, showcases), placed stashes, glowsticks, beds, mines, the host-owned world clock, the RF receiver, known gaps |
 | [world_sync_overview.md](guides/world_sync_overview.md) | reference | How the host's world reaches a peer: the model (the peer holds the host's registry), shared rules, the join end to end, message map; links into the two guides below |
 | [world_sync_objects.md](guides/world_sync_objects.md) | reference | Non-creatures: the cut, the peer build, creation rows, releases, the id claim, item facts, boxes and traders, helis, stashes, debris, known gaps |
 | [world_sync_creatures.md](guides/world_sync_creatures.md) | reference | Creatures: online/offline edges as rows, peer create and refresh, the online drain, passivity gates, MirrorRegistry, records, squads, known gaps |
