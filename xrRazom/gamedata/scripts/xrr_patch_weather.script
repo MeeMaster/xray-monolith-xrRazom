@@ -60,24 +60,14 @@ _G.xrr_local_tasks = _G.xrr_local_tasks or {}
 _G.xrr_local_tasks["hide_from_surge"]     = true
 _G.xrr_local_tasks["hide_from_psi_storm"] = true
 
-local _orig_surge_start  = surge_manager.CSurgeManager.start
-local _orig_surge_stop   = surge_manager.CSurgeManager.end_surge
-local _orig_surge_update = surge_manager.CSurgeManager.update
-local _orig_surge_newt   = surge_manager.CSurgeManager.new_surge_time
-local _orig_dream2      = ui_sleep_dialog.dream_callback2
-local _orig_dream_cb    = ui_sleep_dialog.dream_callback
-local _orig_sleep_btn   = ui_sleep_dialog.UISleep.OnButtonSleep
-
+-- Captured in apply(), after every mod's file-scope replacement of them.
+local _orig_surge_start, _orig_surge_stop, _orig_surge_update, _orig_surge_newt
+local _orig_dream2, _orig_dream_cb, _orig_sleep_btn
 local _orig_psi_start, _orig_psi_stop, _orig_psi_update, _orig_psi_newt
+
 local PSI_CLASS
 if psi_storm_manager then
     PSI_CLASS = psi_storm_manager.CPsiStormManager or psi_storm_manager.PsiStormManager
-    if PSI_CLASS then
-        _orig_psi_start  = PSI_CLASS.start
-        _orig_psi_stop   = PSI_CLASS.finish
-        _orig_psi_update = PSI_CLASS.update
-        _orig_psi_newt   = PSI_CLASS.new_psi_storm_time
-    end
 end
 
 -- Vanilla dream_callback minus level.change_game_time: the world clock is host-owned.
@@ -646,7 +636,26 @@ function OnSleepBegin(hours)
     _orig_sleep_btn(ui_sleep_dialog.GUI)
 end
 
+-- `or`: a second apply() (only under -keep_lua) must not capture this file's own wraps.
+local function capture_originals()
+    local S = surge_manager.CSurgeManager
+    _orig_surge_start  = _orig_surge_start  or S.start
+    _orig_surge_stop   = _orig_surge_stop   or S.end_surge
+    _orig_surge_update = _orig_surge_update or S.update
+    _orig_surge_newt   = _orig_surge_newt   or S.new_surge_time
+    _orig_dream2       = _orig_dream2       or ui_sleep_dialog.dream_callback2
+    _orig_dream_cb     = _orig_dream_cb     or ui_sleep_dialog.dream_callback
+    _orig_sleep_btn    = _orig_sleep_btn    or ui_sleep_dialog.UISleep.OnButtonSleep
+    if PSI_CLASS then
+        _orig_psi_start  = _orig_psi_start  or PSI_CLASS.start
+        _orig_psi_stop   = _orig_psi_stop   or PSI_CLASS.finish
+        _orig_psi_update = _orig_psi_update or PSI_CLASS.update
+        _orig_psi_newt   = _orig_psi_newt   or PSI_CLASS.new_psi_storm_time
+    end
+end
+
 function apply()
+    capture_originals()
     if xrr_register_cleanup then
         xrr_register_cleanup(function()
             _sched_seeded  = {}
