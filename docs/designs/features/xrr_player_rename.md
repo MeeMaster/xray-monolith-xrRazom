@@ -47,9 +47,9 @@ identity across reconnects" decision (`xrr_peer_db.h:7`). Out of scope.
 `XrrNet():SetNickName(xrr_mcm_player_name())` unconditionally mid-session**
 (`xrr_core.script:136`). Today, editing `player_name` in MCM mid-game:
 
-- on a **peer**: silently rewrites `m_nickname` → the next level transition
-  (which is a fresh HELLO join, see `peer_transition_is_fresh_newgame`)
-  carries the new name → host `peer_db` lookup misses the old entry →
+- on a **peer**: silently rewrites `m_nickname` → the next reconnect's HELLO
+  carries the new name (a level transition reuses the link and sends no
+  HELLO; it is only sent on connect, `xrr_link.cpp`) → host `peer_db` lookup misses the old entry →
   identity/loadout orphaned, or spurious "nickname taken" rejection;
 - on the **host**: `get_nickname()` changes for future HELLO collision checks
   while every connected peer still displays the old name on the host's avatar
@@ -145,7 +145,7 @@ Each peer on NOTIFY:
   `SetNickName(new_name)`, and **write back to the MCM store** —
   `axr_main.config:w_value("mcm", "xrrazom/player_name", new_name)` +
   `:save()` (pattern: `xrr_ui_peer_faction.script:563-569`). Critical:
-  a later reconnect/level transition HELLO must carry the accepted name or
+  the next reconnect's HELLO must carry the accepted name or
   the re-keyed sidecar entry is orphaned.
 
 ## 8. Failure path (REJECT)
