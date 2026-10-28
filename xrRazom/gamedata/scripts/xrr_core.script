@@ -210,10 +210,8 @@ _G.alife_release_client = function(se_obj, msg)
         printe("!ERROR: alife_release_client | no server object!")
         return
     end
-    if type(se_obj.id) == "function" then
-        se_obj = alife_object(se_obj:id())
-    end
-    XrrAlife():RequestEntityDespawn(se_obj)
+    local id = type(se_obj.id) == "function" and se_obj:id() or se_obj.id
+    XrrAlife():RequestEntityDespawn(id)
 end
 
 _G.alife_release_id          = function(id, msg) return alife_release(alife_object(id), msg) end
