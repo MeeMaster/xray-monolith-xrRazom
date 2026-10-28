@@ -770,7 +770,8 @@ guard).
 **One audit claim refuted during re-verification:** `base_monster_feel.cpp:114`
 is NOT a gap — its FX block has been gated `pEntityNC == Actor()` since the
 original Anomaly import (vanilla identity check; confirmed via `git log -S`).
-No change made there; the peer-feedback residue is doc-104 FX-parity territory.
+No change made there; the peer-feedback residue is peer-screen FX parity (actor-anchored sites,
+`docs/engine/actor-avatar-npc.md`).
 
 Fix shapes, all following the established patterns:
 - **Identity gates** (`enemy == Actor()` / `pA == Actor()`): bloodsucker
@@ -825,7 +826,7 @@ change to buy).
   once by `proxy_section_for_faction` — single choke point confirmed; the
   section name travels in the online bulk / ENTITY_ONLINE, so the class choice
   is host-dictated on the wire (second open decision resolved).
-- **Two exclusivity inversions found and fixed** (the doc-104 pattern, in our
+- **Two exclusivity inversions found and fixed** (the actor-anchored-site pattern, in our
   own code): `emit_join_sync_to` and `xrr_on_object_net_spawn` both skipped
   ALL `CActor`-derived objects before their player-dummy branch and then
   required `CCustomMonster`/`CAI_Stalker` casts — an avatar would never have

@@ -144,8 +144,8 @@ Not risks:
   whose squad has no surge-safe smart, and peer squads never have a `smart_id`.
 - **Online agent machinery.** `CGroupHierarchyHolder` / `CAgentManager` key on the u8
   `s_team/s_squad/s_group` (`Entity.cpp:201-203`), not `m_group_id`; mirrors already
-  register there, and Tier A changes nothing on that path. The MT squad-pointer race
-  (`mt/108_upstream_mt_ai_race_candidate_report.md` §3) is not newly exercised.
+  register there, and Tier A changes nothing on that path. The MT engine's a-life-switch /
+  squad-pointer race (the a-life tick on the `GameThread` worker) is not newly exercised.
 
 ## 6. If it is ever picked up
 

@@ -10,7 +10,7 @@ Design records, audits, guides and mod-support notes for xrRazom. Folders say wh
 | `handoffs/` | One-shot task prompts written for another agent |
 | `guides/` | Living how-to and reference for hosting, modding and the Lua API |
 | `engine/` | Engine and vanilla behaviour, with xrRazom's additions, by subject; every fact names the code it describes |
-| `mt/` | The multithreading track: stage plans, merge notes, diagnoses |
+| `mt/` | The multithreading track: standing decisions and the upstream MT merge record; how the MT engine behaves is in `engine/` |
 | `perf/` | Performance plans, audits and captures |
 | `gamma/` | GAMMA mod-pack support: status matrix, hook surface, per-mod notes |
 | `release/`, `moddb/` | Release notes (one `release/v<version>/` folder per release), release-packaging designs and the ModDB page sources |
@@ -44,8 +44,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [designs/world/xrr_living_fire_fixes.md](designs/world/xrr_living_fire_fixes.md) | proposed | New Tasks' Living Fire: peer-shot crash patch, plus four gaps — info under the identity swap, peer hits on invulnerable stalkers, non-saved runtime zones, runtime explosives |
 | [gamma/SUPPORT_STATUS.md](gamma/SUPPORT_STATUS.md) | in-progress | Living per-mod GAMMA co-op support matrix with status and follow-up findings |
 | [guides/hosting_guide.md](guides/hosting_guide.md) ⚠ | in-progress | Player guide to hosting and joining a co-op session and the host settings |
-| [mt/60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
-| [mt/99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
 
 ## designs/architecture/
 
@@ -219,7 +217,7 @@ When a doc's state changes, update its row here. The document's own header is no
 | [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
 | [lua-script-env.md](engine/lua-script-env.md) | reference | The Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks, monkey-patch capture timing, lifecycle points seen from Lua, formatting and ini traps |
 | [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, wire and container traps |
-| [threads-timing.md](engine/threads-timing.md) | reference | The MT frame and what runs on which thread, Lua and physics on workers, frame time during a join, merging the MT upstream |
+| [threads-timing.md](engine/threads-timing.md) | reference | The MT frame and what runs on which thread, the scheduler's queues, Lua and physics on workers, the xrRazom worker-side hook table and rules, threading console variables and cross-machine divergence, the level loader and load-screen hold, frame time during a join, merging the MT upstream |
 
 ## guides/
 
@@ -239,36 +237,8 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
-| [00_overview.md](mt/00_overview.md) | superseded | Original roadmap of staged serial-wins then threading work for NPC-heavy performance |
-| [100_peer_bubble_starvation_diagnosis.md](mt/100_peer_bubble_starvation_diagnosis.md) | reference | Long diagnosis of peer-far NPC dullness, from scheduler theories to the bones-thread root cause |
-| [101_peer_think_rate_bug_handoff.md](mt/101_peer_think_rate_bug_handoff.md) | reference | Prompt to analyze crowdbg think-vs-calc log for the peer think-rate bubble bug |
-| [102_host_saveload_crash_lua_diagnosis.md](mt/102_host_saveload_crash_lua_diagnosis.md) | reference | Crash forensics and fix for host save-load CTD caused by LSVM lua_State race in renderer |
-| [103_dirty_merge_sweep.md](mt/103_dirty_merge_sweep.md) | reference | Sweep of upstream-MT code silently lost across the M2 merge; no further losses found |
-| [103_dirty_merge_sweep_prompt.md](mt/103_dirty_merge_sweep_prompt.md) | reference † | Prompt for a read-only agent sweep hunting silent upstream-MT regressions after the merge |
-| [104_actor_anchor_inventory.md](mt/104_actor_anchor_inventory.md) | reference † | Inventory of every actor/camera-anchored behavior site, as backlog for peer parity |
-| [105_gamma_regression_audit_handoff.md](mt/105_gamma_regression_audit_handoff.md) | reference | Prompt to audit and restore upstream fidelity between modded-exes and develop-gamma |
-| [106_gamma_fidelity_certification.md](mt/106_gamma_fidelity_certification.md) | reference | Certification that engine deviations from upstream MT are only xrRazom additions |
-| [107_upstream_mt_delta_ai_investigation_handoff.md](mt/107_upstream_mt_delta_ai_investigation_handoff.md) | reference | Prompt to find which upstream MT change causes peer-far NPC dullness |
-| [108_upstream_mt_ai_race_candidate_report.md](mt/108_upstream_mt_ai_race_candidate_report.md) | reference | Candidate report ending in CalculateBonesThread host-camera-only root cause and its fix |
-| [109_bones_peer_bubble_refinement_handoff.md](mt/109_bones_peer_bubble_refinement_handoff.md) | reference | Prompt to review and refine the peer-anchored bones bubble fix shape |
-| [10_stage0_profiling_baseline.md](mt/10_stage0_profiling_baseline.md) | superseded | Stage 0 plan for Optick profiling baseline and NPC-heavy measurement scenario |
-| [20_stage1_serial_wins.md](mt/20_stage1_serial_wins.md) | superseded † | Stage 1 plan to cut serial Lua/AI cost via caches and C++ promotion |
-| [30_stage2_mt_prerequisites.md](mt/30_stage2_mt_prerequisites.md) | superseded | Stage 2 plan for thread-safety prerequisites (shared_str, BoxQuery lock, cvar gating) |
-| [40_stage3_render_side_mt.md](mt/40_stage3_render_side_mt.md) | superseded | Stage 3 plan for selectively porting upstream render-side MT pieces |
-| [50_stage4_parallel_perception.md](mt/50_stage4_parallel_perception.md) | superseded | Optional Stage 4 plan for parallel Feel/Vision perception on worker threads |
-| [60_stage5_parallel_pathfinding.md](mt/60_stage5_parallel_pathfinding.md) | proposed | Optional Stage 5 plan for per-thread graph engines to parallelize A* pathfinding |
-| [70_stage6_lua_wall.md](mt/70_stage6_lua_wall.md) | abandoned | Standing NON-GOAL record on true multicore Lua VM with reopen criteria |
-| [80_upstream_mt_architecture_review.md](mt/80_upstream_mt_architecture_review.md) | reference | Code-level architecture review of the upstream MT branch frame model and fragility |
-| [90_gamma_mt_merge_strategy.md](mt/90_gamma_mt_merge_strategy.md) | implemented | Strategy for merging wpo catch-up then wpo-mt delta into our fork |
-| [91_gamma_mt_merge_prompts.md](mt/91_gamma_mt_merge_prompts.md) | reference † | Staged Claude Code prompts for executing the M1/M2 merge one session at a time |
-| [92_merge_conflict_map.md](mt/92_merge_conflict_map.md) | reference | Hunk-level conflict map measured with merge-tree for M1 and M2 |
-| [93_mt_merged_core_changes.md](mt/93_mt_merged_core_changes.md) | reference | Post-merge inventory of what changed in core engine mechanics from MT |
-| [94_mt_coop_attention_items.md](mt/94_mt_coop_attention_items.md) | reference | Ranked co-op impact items from the MT merge, incl. decision to run MT defaults |
-| [95_worker_side_hook_audit.md](mt/95_worker_side_hook_audit.md) | reference | Audit of which xrRazom code runs on worker threads and where races exist |
-| [96_join_levelload_vs_mt_loader.md](mt/96_join_levelload_vs_mt_loader.md) | reference | Trace of join and level-change flows against the MT async level loader |
-| [97_scheduler_cadence_rebaseline.md](mt/97_scheduler_cadence_rebaseline.md) | reference | Post-MT scheduler cadence model and re-baseline measurement plan |
-| [98_runtime_cvar_divergence.md](mt/98_runtime_cvar_divergence.md) | reference † | Classification of runtime cvars the HELLO fingerprint does not cover, for co-op |
-| [99_potential_backlog.md](mt/99_potential_backlog.md) | proposed † | Uncommitted backlog of fixes and guards from the post-merge audits |
+| [README.md](mt/README.md) | reference | What the MT track holds and where MT engine behaviour is documented |
+| [decisions.md](mt/decisions.md) | reference | Standing decisions: MT defaults in co-op, unsynced cvars accepted, merges not cherry-picks, frozen `develop`, engine-edit fidelity, multicore Lua a non-goal with reopen criteria; open unscheduled items |
 | [upstream/00_plan.md](mt/upstream/00_plan.md) | implemented | Merge upstream MT releases 2026.7.6 → 2026.9.12 in documented batches; develop-mt fast-forwarded to the tested tip 2026-09-30 |
 | [upstream/01_2026.7.6.md](mt/upstream/01_2026.7.6.md) | reference | Batch B1: what upstream 2026.7.6 brought, overlap checks, defects noted |
 | [upstream/02_2026.7.13.md](mt/upstream/02_2026.7.13.md) | reference † | Batch B2: 2026.7.13, pseudogiant stomp-dodge conflict, car rework notes |
@@ -279,7 +249,6 @@ When a doc's state changes, update its row here. The document's own header is no
 | [upstream/07_2026.9.12.md](mt/upstream/07_2026.9.12.md) | reference | Batch B7: 2026.9.12, sound hooks, destroy queue under the before-render lock, jit.profile, stagger helper |
 | [upstream/08_2026.10.11.md](mt/upstream/08_2026.10.11.md) | implemented † | Batch 2026.10.11: merged 91ae14ff9, develop-mt fast-forwarded; create_on_level gate, spawn-overlay fingerprint, axr_main ordering, SSRS mirror guard |
 | [upstream/known_defects.md](mt/upstream/known_defects.md) | reference | Upstream + xrRazom defects found across the 7.6 → 10.11 merges, re-verified at the 9.12 tip and updated for 10.11, plus the first updated-GAMMA session: 38 hold, 12 fixed, 7 withdrawn |
-| [luajit_blocker_solutions.md](mt/luajit_blocker_solutions.md) | reference | Study of options for the single-LuaJIT-state blocker to multicore AI, ranked by feasibility |
 
 ## perf/
 

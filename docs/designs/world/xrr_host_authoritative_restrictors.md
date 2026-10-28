@@ -137,7 +137,8 @@ The `see` variants matter for NPC schemes only; a restrictor's `see` is trivial.
   the peer's own copy fired first and closed the gate; the §4.2 peer gate is what
   makes it viable now. All position functors get the same primitive. **Scope:**
   the position functors and the `on_actor_*` switch predicates are team-wide
-  for every caller (NPC schemes included — that is the doc-104 dormancy fix);
+  for every caller (NPC schemes included — the fix for the dormant `on_actor_*`
+  actor-anchored sites);
   the inventory functors below are restrictor-scoped. `actor_see_npc` → "ANY
   player sees the NPC" works with `avatar:see(npc)` as is: the avatar's visual
   memory is live on the host (§3). Its eye is the collision-clamped third-person

@@ -44,7 +44,8 @@ passive. Where files live:
 - [Monster abilities on mirrors](#monster-abilities-on-mirrors) — control coms replayed from edges,
   jumps, the ability byte and one-shot effects, the fake-death join gap.
 - [NPC refresh and interpolation](#npc-refresh-and-interpolation) — crows, the schedule interval, the
-  50 ms buffer, underruns on a mirror, the host's bubbles around peers.
+  50 ms buffer, the far-NPC crawl, underruns on a mirror, the host's bubbles around peers, bones on the
+  host, NPC perception.
 
 ## The actor
 
@@ -335,20 +336,74 @@ Other gates are patched because they must see a peer. `patch_motivator_death_dis
 `xr_motivator.motivator_binder.death_callback`: when the killer is an avatar, it re-raises
 `npc_on_death_callback` and stamps `death_by_id`.
 
-**xrRazom: C++ type checks see the avatar as an actor; Lua clsid checks do not.** Because the avatar
-is a `CActor`, every `smart_cast<CActor*>` site treats it as an actor automatically. Two other kinds of
-**actor-anchored site** (code that assumes a single actor) are not fixed by the avatar's class:
-- **camera-anchored** sites (`Device.vCameraPosition`): a second actor is still not the host's camera.
-  Fix with the nearest of {host camera, every peer}, as `CStepManager::update` (`step_manager.cpp`)
-  does for footstep sounds with `xrr_nearest_peer_dist_sq`;
-- **actor-singleton** sites (`Actor()`, `db.actor`, `AC_ID`): they still resolve to the one local
-  actor. Fix per site. Known gap: `CAI_Stalker::shedule_Update`'s `NPCsLookAtActor` callback
-  (`ai/stalker/ai_stalker.cpp`) measures only `Actor()->Position()`.
+**xrRazom: C++ type checks see the avatar as an actor; Lua clsid checks do not.** The avatar is a
+`CActor`, so every `smart_cast<CActor*>` site treats it as an actor automatically. Two examples are the
+dog-pack attack (`CStateGroupAttack::execute`, `group_state_attack_inline.h`) and the NPC gaze point
+(`CSightAction::execute_object`, `sight_action.cpp`). Such a site inherits every `CActor` branch,
+including the ones keyed on `IsFocused()` or `HUDview()` that are meant for the local player, so check
+those branches. The avatar's script clsid is its own, so Lua type tests (`IsStalker`,
+`clsid.script_actor`) still reject it and need the class-test handling above.
 
-Lua type tests (`IsStalker`, `clsid.actor`) are not fixed by the class either: the avatar's script
-clsid is its own, so they need the class-test handling above. The full inventory of actor-anchored
-sites, and the backlog of those still to convert, are in
-[104_actor_anchor_inventory.md](../mt/104_actor_anchor_inventory.md).
+Two other kinds of **actor-anchored site** (code that assumes a single actor) are not fixed by the
+avatar's class:
+- **Camera-anchored** sites (`Device.vCameraPosition`, Lua `device().cam_pos`): a peer is still not the
+  host's camera. Fix with the nearest of {host camera, every peer}, using `xrr_nearest_peer_dist_sq`
+  (-1 outside a hosted session). `CStepManager::update` (`step_manager.cpp`) does this for footstep
+  sounds, and `CScriptZone::shedule_Scale` (`script_zone.cpp`) for restrictor tick rate. A pass that
+  needs the peer's facing takes `xrr_peer_anchors`, as `CalculateBonesThread` does
+  ([NPC refresh](#npc-refresh-and-interpolation)).
+- **Actor-singleton** sites (`Actor()`, `Level().CurrentEntity()`, `db.actor`, `AC_ID`,
+  `alife():actor()`): they still resolve to the one local actor. Fix each one:
+  - in Lua, with `xrr_patch_common.nearest_player_dist_sqr` or `XrrAnyPlayerWithin` when the site
+    reads only distance;
+  - with `XrrPlayerIdentityCall` when it reads more of the player (outfit, relation, `see`);
+  - with `XrrIsPlayerId(id)` for an `id == AC_ID` test.
+
+  `xrr_patch_restrictor_logic.script` does this on the host for every `on_actor_*` switch condition of
+  `xr_logic.try_switch_to_another_section`, and for `xr_conditions.dist_to_actor_le`,
+  `dist_to_actor_ge` and `actor_see_npc`. The other `actor_*` condlist conditions still read the host.
+
+**xrRazom: an actor-singleton site needs no conversion when it runs on every machine and serves only
+that machine's player.** Each machine then evaluates it against its own `Actor()`. Examples:
+- A stalker mirror runs vision, memory and the `CNPCBeforeLookAtActor` functor in
+  `CAI_Stalker::shedule_Update` before its `xrr_peer_world()` return. Its head-tracking bone callback
+  `CAI_Stalker::LookAtActor` runs at render. So on a peer's screen, an NPC should turn to that peer.
+  That is read from the code; nobody has seen it in-game.
+- `CAI_Trader::LookAtActor` works the same way.
+- So does the pseudogiant's stomp quake: `CPseudoGigant::event_on_step`, raised from `CStepManager::update`
+  in `UpdateCL`.
+- Monster aura damage is pulled by the victim.
+  `CActorCondition::AffectDamage_InjuriousMaterialAndMonstersInfluence` sums the auras in the victim's
+  own `feel_touch`. The host never ticks an avatar's condition: `CEntityAlive::shedule_Update` returns
+  first for `xrr_is_remote_authored`.
+
+An `Actor()` read after the mirror's `xrr_peer_world()` return runs only on the host, and is a real
+gap.
+
+**Actor-anchored sites still open.** Each measures only the host's camera or actor. Unmarked files
+are base-game scripts. "repo-root" means the engine's companion `gamedata/scripts/`.
+
+| Site | Kind | Fix shape |
+| --- | --- | --- |
+| `CAI_Stalker::shedule_Update` (`CNPCBeforeLookAtActor`, `NPCsLookAtActorMinDistance`) and `CAI_Stalker::LookAtActor` (`ai/stalker/ai_stalker.cpp`) on the host: as the host sees it, an NPC turns its head only to the host actor | singleton | measure the nearest player |
+| `anomaly_restrictor_update` (repo-root `aaaa_script_fixes_mp.script`): dynamic anomaly evasion | camera | min with `nearest_player_dist_sqr` in both filters |
+| `script_action_danger_corpse` (`xr_danger.script`): a witness turns hostile to the killer | singleton | `XrrIsPlayerId(killer:id())` for `== AC_ID` |
+| `npc_on_hear_callback` (`xr_danger.script`): scripted danger from hits and shots; `IsStalker(who)` rejects a peer outright | type test, singleton | `IsStalker` swap and `XrrIsPlayerId(who_id)` |
+| `trans_outfit.transparent_gg` (repo-root `aaaa_script_fixes_mp.script`): outfit-blindness vision range | singleton | per NPC, the nearest player's distance and outfit |
+| `se_smart_terrain:update` → `try_respawn` (`smart_terrain.script`): no respawn near the player | singleton | nearest-player `dist_to_actor` on the host |
+| `sim_squad_scripted:check_online_status` (repo-root `sim_squad_scripted.script`): online-exclusion bubble | singleton | `XrrAnyPlayerWithin(squad, excl_dist)` |
+| `sim_squad_scripted:update` (repo-root `sim_squad_scripted.script`): `dist_to_actor`, Survival help target | singleton | nearest-player distance |
+| actor target in `simulation_objects.script`: squads never target a peer | type test, singleton | the avatar as a sim target; needs a design |
+| `eva_kill_wounded` (`xrs_kill_wounded.script`): the wounded never surrender to a peer | singleton | nearest player for distance and relation |
+| `evaluator_dont_shoot:check_all_in_los` (`rx_ff.script`): NPCs fire through a peer | singleton, type test | test every alive player in the line of fire |
+| panic target loop (`axr_stalker_panic.script`): panic focus on the player | type test | an avatar-aware clsid test |
+| `action_beh` (`axr_beh.script`) outside companions: cover and look target | singleton | identity swap to the nearest player |
+| `unstuck` (`axr_companions.script`): companion catch-up teleport | singleton | measure to the companion's leader |
+| warfare escort smart pick (`axr_companions.script`) | singleton | follows `smart_terrain`'s `dist_to_actor` |
+| `npc_on_update_force_trader_update` (repo-root `aaaa_script_fixes_mp.script`): restock within 30 m | singleton | `XrrAnyPlayerWithin(npc, 30)` |
+| `near_actor` (`xr_gather_items.script`): NPCs leave loot at the player's feet | singleton | `XrrAnyPlayerWithin`; cosmetic |
+| spawn-point pick (`sr_crow_spawner.script`): crows spawn out of the player's sight | singleton | nearest-player distance; cosmetic |
+| `CBaseMonster::set_state_sound` (`base_monster.cpp`): distant idle-sound variant | singleton | `xrr_nearest_peer_dist_sq`; cosmetic |
 
 ### The identity swap
 
@@ -722,15 +777,21 @@ only from its `MCE_FAKE_DEATH_BEGIN` / `END` edges, and the down window lasts ab
 
 ## NPC refresh and interpolation
 
-**Vanilla: three distance-based mechanisms set how often an NPC advances on its own machine.** All
-three measure distance to the camera. None uses view direction past 60 m, and none has a
-field-of-view, zoom or scope term.
-1. **The crow flag → per-frame `UpdateCL`.** A crow is an object the engine updates every frame. In
-   `CObject`'s update (`xr_object.cpp`) an object crows within `CROW_RADIUS` (30 m) of the camera in
-   any direction, and between 30 m and `CROW_RADIUS2` (60 m) only if it was rendered this frame. Beyond
-   60 m direction is irrelevant. "Rendered" is `hom_frame + 2 > dwFrame`: submitted to the renderer
-   (frustum and HOM), not visible on screen. So the test over-includes objects behind walls that are
-   not occluders. On the host, crowing costs far less than NPC think does.
+**Vanilla: three mechanisms set how often an NPC advances on its own machine.** They measure from the
+camera, and none has a field-of-view, zoom or scope term. Which thread runs each part is in
+[threads-timing.md](threads-timing.md#threads-and-what-runs-where).
+1. **The crow flag → per-frame `UpdateCL`.** A crow is an object `CObjectList::Update` updates this
+   frame. An object becomes one in any of these places:
+   - in `CObject::UpdateCL` (`xr_object.cpp`): within `CROW_RADIUS` (30 m) of the camera in any
+     direction; between 30 m and `CROW_RADIUS2` (60 m) only if it was rendered last frame
+     (`hom_frame + 2 > dwFrame`); always when `AlwaysTheCrow()` is true or its parent is the view
+     entity;
+   - in `CObject::renderable_Render`, whenever a render pass submits it, at any distance;
+   - in `CObject::shedule_Update`, on every schedule tick, which makes the schedule rate the floor.
+
+   "Rendered" means submitted to the renderer (sector, HOM and frustum tests), not visible on screen,
+   so the tests over-include objects behind walls that are not occluders. An NPC that is off-screen and
+   beyond 30 m updates at schedule rate. On the host, crowing costs far less than NPC think does.
 2. **`shedule_Scale` → the AI-think and locomotion interval**, the floor for `UpdateCL` when not crowed.
    The base is `distance / 200` (`xr_object.h`). The scheduler (`xrSheduler.cpp`) turns it into an
    interval between `max(30, t_min)` and `(1000 + t_max) / 2`. For a `CCustomMonster` (`t_min` 100,
@@ -746,6 +807,16 @@ distance despite sparse simulation, because `UpdateCL` interpolates every frame 
 peer, the samples are the host's sends, so the send interval must stay under the 50 ms window (about
 20 Hz). At a slower rate the buffer underruns, and the mirror glides, freezes, then jumps.
 Magnification makes sub-degree steps glaring. That is why the host's extra rate is scope-aware rather
+**Vanilla: a non-crowed NPC far from the camera crawls rather than walks slowly.**
+`CCustomMonster::UpdateCL` clamps the time since its last update to 100 ms, and path movement advances
+by that clamped delta. A `CCustomMonster` schedule interval is never below 100 ms, so an NPC updated
+only at schedule rate loses the rest of each interval from its movement: about 44 % of real time at
+30 m, 84 % from 200 m. Aim runs on every `UpdateCL`, but it follows the memorised enemy position, which
+`Exec_Visibility` and `memory().update` refresh only in `shedule_Update`, at think rate. A stalker's
+think interval is the same 100–625 ms; under `sniper_update_rate`, `CAI_Stalker::shedule_Scale` returns 0.
+`CAI_Stalker::shedule_Update` calls `inherited::inherited::shedule_Update`, so it skips
+`CCustomMonster::shedule_Update`: a probe placed there never sees stalkers.
+
 than blanket (see [networking.md](networking.md#the-hosts-npc-stream-rates)).
 
 **xrRazom: a brief underrun holds the mirror's pose; a stalled stream snaps.** In
@@ -753,14 +824,18 @@ than blanket (see [networking.md](networking.md#the-hosts-npc-stream-rates)).
 less than 150 ms past the newest sample, then snaps to that sample. A render time behind the whole
 queue starts from the oldest sample, so a fresh mirror is never pinned to the origin.
 
-**xrRazom: the host simulates finely near every player, not only near its camera.** Three host-side
-overrides extend vanilla's bubbles:
+**xrRazom: the host simulates finely near every player, not only near its camera.** Host-side
+overrides extend vanilla's bubbles to the peers:
 - `CCustomMonster::shedule_Scale` (`CustomMonster.cpp`) uses the nearest of {host camera, every peer
-  avatar}. It is omnidirectional.
-- `CCustomMonster::AlwaysTheCrow` force-crows an NPC that `xrr_peer_wants_crow_id` names. The set is
-  built by `crow_classify` (`mirror/xrr_mirror_registry.cpp`): a 25 m sphere around each peer plus a
-  wedge of about 140° out to 100 m in front of it (and the scope wedge, in
-  [networking.md](networking.md#the-hosts-npc-stream-rates)).
+  avatar}. It is omnidirectional. `CWeapon::shedule_Scale` (`Weapon.cpp`, measured from the owner) and
+  `CScriptZone::shedule_Scale` (`script_zone.cpp`) do the same. `CStepManager` (`step_manager.cpp`)
+  plays step sounds, which AI hears, near a peer as it does near the camera.
+- `CCustomMonster::AlwaysTheCrow` and `CAI_Stalker::AlwaysTheCrow` (a stalker has its own override)
+  force-crow an NPC that `xrr_peer_wants_crow_id` names. The set is built by `crow_classify`
+  (`mirror/xrr_mirror_registry.cpp`) from three regions: a 25 m sphere around each peer, a wedge of
+  about 140° out to 100 m in front of its body, and the scope wedge (see
+  [networking.md](networking.md#the-hosts-npc-stream-rates)). With the facing unknown it falls back to
+  the 100 m sphere. Player avatars are always in the set.
 - `CWeapon::AlwaysTheCrow` (`Weapon.cpp`) crows an NPC's held weapon while its owner is in such a
   bubble, because a weapon fires at most one shot per `UpdateCL`.
 
@@ -768,8 +843,66 @@ A faster send rate is useless past these bubbles: an NPC the host integrates at 
 nothing new. Crow extension applies only to objects whose peer-visible behaviour depends on the host
 object's update rate. A target-streamed object, such as the helicopter (pose streamed by `HELI_STATE`),
 does not need it.
+- `CalculateBonesThread` adds a bones bubble around each peer (see
+  [Bones on the host](#bones-on-the-host)).
+
+The set and the peer views it is built from are refreshed on the main thread and read by workers (see
+[threads-timing.md](threads-timing.md#xrrazom-code-on-worker-threads)). `[xrr-stats]` prints the crow
+counters (`crow_forced`, `crow_core`, `crow_wedge`, `crow_scope`, `crow_dummy`) and `sched_bubble_hits`.
 
 **xrRazom: do not change `NET_Latency` or the engine's interpolation.** Both are global: they serve the
 host's export and every avatar as well as mirrors, so a per-mirror deeper buffer carries the same risk.
 Extend xrRazom's own injection points instead (the crow bubble, broadcast relevance).
+
+### Bones on the host
+
+**Vanilla: NPC bones are computed by one worker pass around the camera.** `CalculateBonesThread`
+(`EngineThreading.cpp`) runs once per frame, alongside the render. It queries the spatial database
+around the saved camera position, out to the weather's `fog_distance`. It keeps objects in the frustum
+and off-screen objects within 250 m, then calls `CalculateBones(TRUE)` on every kinematics visual it
+kept, nearest first, with no budget. An object outside that set gets no bone update from this pass.
+How the pass shares bones with other threads is in
+[threads-timing.md](threads-timing.md#threads-and-what-runs-where).
+
+**Vanilla: AI vision depends on that pass.** `CCustomMonster::eye_pp_s0` (`CustomMonster.cpp`) builds
+the eye matrix from the eye bone at the end of `UpdateCL` and no longer computes bones itself. So an
+NPC the pass skips sees, aims and plays IK root motion on stale bones. The camera LOD inside
+`CKinematics::CalculateBones` is compiled out (`OPTIMIZE_CALCULATE_BONES` is commented out in
+`device.h`).
+
+**xrRazom: on the host, the pass also runs around every peer.** `CalculateBonesThread` asks
+`xrr_peer_anchors` for up to 8 peers. For each peer it:
+- admits every renderable kinematics visual within `XRR_PEER_BONES_RADIUS` (100 m), in any
+  direction, with no frustum or distance cull;
+- while that peer is scoped and its facing is known, also admits objects in a ~30° wedge out to
+  `min(XRR_PEER_SCOPE_BONES_RADIUS, fog_distance)` (600 m).
+
+An object is admitted once, by the host camera or by the first peer that admits it, and sorts by its
+distance to that viewer. The 100 m radius covers the crow bubble, so every NPC forced to per-frame
+`UpdateCL` for a peer also gets per-frame bones. In fog shorter than 600 m, the scope wedge falls short
+of the crow scope tier. The radius is a constant, not the `ik_calc_dist` console variable. With no peers
+the block does nothing. A peer needs none of this: it computes its mirrors' bones in its own pass.
+
+### NPC perception
+
+**Vanilla: vision alternates a frustum query and a ray trace, and the trace is asynchronous.**
+`CCustomMonster::Exec_Visibility` (`CustomMonster.cpp`) runs `eye_pp_s1` on one think tick (the view
+range and `feel_vision_query`) and `eye_pp_s2` on the next, which forks `feel_vision_update` into
+`Device.secondary_tasks`. `memory().update` runs right after it without waiting, so it usually reads
+the previous trace, or whatever the running trace has written so far. `Feel::Vision`
+(`Feel_Vision.cpp`) guards its lists with SRW locks and holds `ISpatialShared` references. Nothing waits
+for an in-flight trace before a destroy, which is safe only because objects are freed after the frame's
+join. `vision_client` (`vision_client.cpp`, actor and car memory) works the same way.
+
+**Vanilla: NPC view range is capped by the a-life online distance.** `CCustomMonster::update_range_fov`
+uses `ai().alife().online_distance()` (`switch_distance * (1 - switch_factor)`) as the far plane when
+a-life exists, instead of the weather's `far_plane`; fog density still shortens it. The value is global,
+so an NPC near a far peer sees as far as one next to the host. Changing the switch distance (from Lua,
+`alife():set_switch_distance`) changes how far every NPC sees. `ai_vision_speed_boost` multiplies how
+fast visibility accrues. With `ai_enhanced_vision` (default 0), `Feel::Vision::feel_vision_get_vispoint`
+(`Feel_Vision.h`) also returns a target whose visibility has not yet risen above zero.
+
+**Vanilla: the Lua enemy check is cached per target.** `CEnemyManager::useful` (`enemy_manager.cpp`)
+keeps the result of the Lua `useful` callback for `g_enemy_manager_useful_cache_time` ms (200, jittered
+by target id; -1 disables). A change in what the callback returns reaches the NPC up to that late.
 

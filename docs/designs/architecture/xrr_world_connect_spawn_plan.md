@@ -3989,7 +3989,7 @@ join. Besides the CLAUDE.md rule, the round trip is fragile:
   quietly when the global is missing, and the stub could only hide the real handler.
 - The `EmitJoinSyncTo` and `SpawnPeerProxy` bindings are deleted. No other caller exists in `src/`,
   the repo scripts, `3rd party mods/` or the GAMMA mod set. Their mentions go too:
-  `docs/guides/lua_api.md:404-405`, `docs/mt/96_join_levelload_vs_mt_loader.md:65` and
+  `docs/guides/lua_api.md:404-405` and
   `docs/designs/session/xrr_join_notify_and_ready_barrier.md:90`.
 - The comments at `xrr_rpc_join.cpp:1084` and `:1096` that name `OnClientReady` as the emitter are
   corrected.

@@ -12,8 +12,8 @@ each documented in its own `NN_<release>.md` next to this file.
 
 Supersedes the *policy* of [`upstream_delta_2026-08-27.md`](../../audits/upstream_delta_2026-08-27.md)
 (cherry-pick). Its analysis is still current: its "Do not take" list becomes the
-per-batch watch list below, not something we skip. Prior merge procedure (M1/M2):
-[`90_gamma_mt_merge_strategy.md`](../90_gamma_mt_merge_strategy.md).
+per-batch watch list below, not something we skip. The first MT merge (M2,
+`86d2113c7`) was a one-off; its strategy doc is in git history only.
 
 **Agents never contact upstream** — no issues, PRs, comments or reviews on
 `themrdemonized/xray-monolith`. Upstream defects found during a batch are
@@ -168,10 +168,35 @@ dropped, and the old one is leaked because a concurrent reader may still hold it
    `script_game_object*.cpp`): for each, does it fire for a mirror NPC or a peer
    avatar, and on which machine? A GAMMA mod reacting to a new callback on the
    peer is new hook surface — record it in `docs/gamma/HOOK_SURFACE.md`.
-6. User builds (`build.ps1`, then `build_gamma.ps1`) — never unprompted.
-7. In-game gate: solo (vanilla behaviour unchanged), host + 1 peer vanilla,
-   host + 1 peer GAMMA. Smoke items per batch in §6.
-8. Write `NN_<release>.md` (§7) before the next batch starts.
+6. **Conflict resolutions.** `git show --cc M -- src/` lists the hunks that
+   differ from both parents. Only this shows a resolution that kept the wrong
+   side.
+7. **Single-viewer assumptions** in adopted upstream code: code that is right
+   for one camera or one `Actor()`, and degrades co-op silently with no crash.
+   Grep the batch's `+` lines for
+   `vCameraPosition|CalcSSA|GetPerceivedDist|ViewBase|listener_position|Actor()|CurrentEntity`.
+   Classify each hit as camera-anchored, actor-singleton or type test
+   ([actor-avatar-npc.md](../../engine/actor-avatar-npc.md)). The bones thread
+   centred on the host camera was this kind.
+8. **Frame-core placement**, when the batch touches `device.cpp`,
+   `EngineThreading.cpp`, `xr_object_list.cpp` or `CustomMonster.cpp`. Check
+   that `xrr_tick` is still called only from `CActor::UpdateCL`, and that
+   `dispatch_pending` is still unreachable from `Sheduler.UpdateDeferred`.
+   Check that nothing of ours runs on a worker beyond the table in
+   [threads-timing.md](../../engine/threads-timing.md#xrrazom-code-on-worker-threads).
+9. **Changed virtual signatures:** grep `src/xrGame/xrRazom/` for overrides.
+   A stale override silently stops overriding.
+10. **New projects:** upstream maintains only `engine-vs2022.sln`, which we
+    delete. Add a new project's entry, its xrEngine dependency and its config
+    rows to `src/engine.sln` by hand, or the link fails (LNK1181).
+11. Before calling anything a regression, check that the code is compiled in
+    (`#ifdef`, project defines) and enabled (cvar default).
+12. User builds (`build.ps1`, then `build_gamma.ps1`) — never unprompted.
+13. In-game gate: solo (vanilla behaviour unchanged), host + 1 peer vanilla,
+    host + 1 peer GAMMA. Smoke items per batch in §6. One run puts the peer
+    400 m or more from the host and watches an NPC fight it: a single-viewer
+    regression never crashes, and a peer standing near the host never shows it.
+14. Write `NN_<release>.md` (§7) before the next batch starts.
 
 ## 6. Per-batch attention list
 
@@ -251,8 +276,8 @@ avatar movement/anim, dxml-driven UI across all three locales.
 **B7 — 9.12.** One merge; review and batch doc split by topic:
 - *MT concurrency* (the MT-side PRs up to `8e0137480`): bullet manager +
   particle system synchronization, CFORM publish-before-async-build, UI caption
-  statics race, particle callback cancel — cross-check against our MT stage
-  work (`docs/mt/`). `on_idle` now holds `seqParallelBeforRenderCS` while
+  statics race, particle callback cancel — cross-check against
+  [`threads-timing.md`](../../engine/threads-timing.md). `on_idle` now holds `seqParallelBeforRenderCS` while
   running `CObjectList::ProcessDestroyQueue`: object destroys, and any xrRazom
   destroy hook, run under that lock.
 - *Engine core:* `xr_object_list.cpp`, `IGame_Level.cpp`, `device.cpp`,

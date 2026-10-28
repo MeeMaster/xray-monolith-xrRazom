@@ -11,8 +11,7 @@ The message table, wire format and handshake rules are in CLAUDE.md → *Message
 [world_sync_overview.md](../guides/world_sync_overview.md) covers what a join sends.
 [threads-timing.md](threads-timing.md) covers the frame, the threads and frame time underneath;
 [alife-objects-ids.md](alife-objects-ids.md) covers the world and its entities, and
-[lua-script-env.md](lua-script-env.md) the script layer. `docs/mt/` holds the multithreading track's
-audits; a fact here links one when that audit holds the full story. Where files live:
+[lua-script-env.md](lua-script-env.md) the script layer. Where files live:
 - `device.cpp`, `EngineThreading.cpp` and `xr_object_list.cpp` are in `src/xrEngine/`. Other bare
   engine files are in `src/xrGame/`.
 - `core/`, `net/`, `sync/`, `mirror/`, `ai/` and `ui/` are under `src/xrGame/xrRazom/`.
@@ -25,6 +24,8 @@ audits; a fact here links one when that audit holds the full story. Where files 
 - [The inbound queue and the dispatch pumps](#the-inbound-queue-and-the-dispatch-pumps) — who pulls the
   wire at the menu, in game and on the load screen; join-flow messages; the budget; the `LOAD_LEVEL`
   drop; ending a session.
+- [Gates around a transition](#gates-around-a-transition) — the deferred `CLIENT_READY`, `PEER_LIVE`,
+  the host's level change, the peer's same-level rejoin, `Level().Send` inline.
 - [Sending](#sending) — failed sends, reach, the shared recipient buffer, solo as host, throws.
 - [The world clock](#the-world-clock) — reading it mid-frame, sub-minute corrections, `TIME_SYNC`,
   the world-create seed, the ChangeLevel drift.
@@ -174,6 +175,56 @@ pulled. A lost connection reaches the same place through `take_session_lost`.
 connect UI. Instead, `xrr_menu.script`'s `Update` polls the edge-triggered getters
 `ConsumeShowConnecting` and `PendingError`. `m_pending_error` is the only channel to a peer still at the menu.
 
+## Gates around a transition
+
+How the level loads underneath is in [threads-timing.md](threads-timing.md#the-level-loader).
+
+**xrRazom: the host defers `CLIENT_READY` until its own level has settled.** `dispatch_typed`
+(`net/xrr_net_rpc.cpp`) stores a `CLIENT_READY` in `XrrHostTransition` in two cases: within
+`XRR_TRANSITION_SETTLE_MS` (750 ms, `net/xrr_host_transition.h`) of the host's level going live, or
+while the item m_data prime is pending. `replay_deferred_client_ready` replays it from `update` under
+`game_live`. `handle_client_ready` (`net/xrr_rpc_join.cpp`) drops a duplicate. A `CLIENT_READY` from
+another level than the host's gets a `LOAD_LEVEL` redirect, at most three per peer, and only for a
+peer that has a character. The peer meanwhile waits behind its load-screen hold.
+
+**xrRazom: `PEER_LIVE`, not `CLIENT_READY`, lets the host make a transition.** `CLIENT_READY` only
+marks a peer ready for the join bulk. The peer sends `PEER_LIVE` (`send_peer_live_if_settled`,
+`net/xrr_net_manager.cpp`) once it is past the load screen and its gear restore has settled. While a
+peer is still in flight (`xrr_level_any_peer_in_flight`), two gates refuse, both in
+`net/xrr_net_level_change.cpp`, and both queue a "waiting" notice:
+- `xrr_level_change_refused` refuses a host `change_level`. It also retracts a transition notice
+  already sent and aborts the host transition. The refusal is not queued, so a refused scripted
+  `change_level_now` is lost.
+- `xrr_block_host_save_load` refuses a host save load; its caller then skips the load.
+
+**xrRazom: a host level change sends `LOAD_LEVEL` before the host's own save and reload.**
+`on_host_level_change` (`net/xrr_net_level_change.cpp`) runs inside `CALifeUpdateManager::change_level`,
+before `Level().ClientSave`. In order:
+1. It places the peers past the level changer, teleporting cars first.
+2. It sends `LOAD_LEVEL` to each peer that has a character.
+3. It runs `reset_level_state`, `clear_ready` for every peer, and `tr.begin()`.
+
+The world cut and the gear bundle ride `LOAD_LEVEL` only for a same-level change. A cross-level peer
+reloads its own autosave instead.
+
+**xrRazom: a same-level reload on the peer disconnects and rejoins; it never uses `ChangeLevel`.**
+The trigger is a same-level `LOAD_LEVEL` or a host save load (`XRR_LOAD_SAVE_LOAD_DETACH`, even across
+levels). `handle_load_level` (`net/xrr_rpc_join.cpp`) then runs the console `disconnect`, and the peer
+rejoins from the menu boot. A `ChangeLevel` autosave would capture stale xrRazom state that crashes on
+reload. `reset_level_state` only begins the mirror teardown. The mirror registry and the peer-world
+flag are cleared once `CLevel::remove_objects` reaches `on_level_objects_removed`, so live objects stay
+gated until they are actually gone. That path also covers `Game:QuickLoad`.
+
+**Vanilla: `Level().Send` runs the server handler on the sender's thread; only the reload is
+deferred.** In a `/single` game, `CLevel::Send` (`Level_network.cpp`) calls `Server->OnMessage`
+directly, with no lock ([threads-timing.md](threads-timing.md#threads-and-what-runs-where)). So
+`M_CHANGE_LEVEL` runs `CALifeUpdateManager::change_level`, and `xrr_intercept_level_change` with it,
+inside the caller. The reload comes later: the broadcast reaches `CLevel::OnMessage`, whose
+`MakeReconnect` hands `KERNEL:disconnect` and `KERNEL:start` to the event pump. Both in-tree callers
+are main-thread: a level changer's `feel_touch_new` (inside `UpdateCL`) and `jump_to_level`. A caller on
+a worker would run the host's transition bookkeeping there, racing the registries. Nothing asserts
+against it.
+
 ## Sending
 
 **xrRazom: a failed reliable send is a drop, not a retry.** `XrrRpcDispatcher::send_reliable`
@@ -281,7 +332,9 @@ frame.** Far from the host actor, an NPC's locomotion is integrated at schedule 
 second. Extra sends of it carry nothing new. A "crow" is an object the engine updates every frame
 (`CObject::AlwaysTheCrow`, `xr_object.cpp`) instead of at its scheduled, distance-scaled rate. So the
 host force-crows NPCs near or in front of each peer (`crow_classify`,
-`mirror/xrr_mirror_registry.cpp`). The force-crow set is rebuilt on the main thread and read on workers.
+`mirror/xrr_mirror_registry.cpp`). The force-crow set is rebuilt and read on the main thread; the
+peer views it is built from are also read on workers (see
+[threads-timing.md](threads-timing.md#xrrazom-code-on-worker-threads)).
 
 **xrRazom: the scope wedge exists in three copies that must agree.** While a peer looks through a
 scope or binoculars (the `FLAG_AIM` bit already on the wire, `ai/xrr_ai_flags.h`), a thin wedge of
@@ -292,8 +345,9 @@ about 30° and 600 m in front of its body gets:
 - per-frame bones in `CalculateBonesThread`'s peer bubble: `XRR_PEER_SCOPE_BONES_*`
   (`EngineThreading.cpp`).
 
-Change one, change all three. Outside this scope tier, a peer's ordinary crow wedge stays bounded at
-100 m, so long range never crows in every direction.
+Change one, change all three. The bones copy also caps its reach at the weather's `fog_distance`, as
+the host camera's own bones pass does; the send and crow copies do not. Outside this scope tier, a
+peer's ordinary crow wedge stays bounded at 100 m, so long range never crows in every direction.
 
 **xrRazom: the per-tick send cap has no near-first priority, on purpose.** Near-first would mean
 serving the NPCs nearest a peer before the rest. A strict near-first order

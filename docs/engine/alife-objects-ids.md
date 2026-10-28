@@ -168,8 +168,11 @@ xrRazom's `xrr_gated_register` refuses to re-spawn an entity that is already reg
 `CALifeSimulatorBase::create` (the online `M_SPAWN` path) does not register a `!can_save()` object; it
 sets `m_bALifeControl = false` instead. `spawn_item(..., registration = true)` registers
 unconditionally. In practice the object this hits is the bolt (`CSE_ALifeItemBolt::can_save` is always
-false). A bolt spawned into an offline holder's CSE is registered, so it survives that holder's
-`remove_online` and outlives the host's own non-a-life bolt as an id squatter. xrRazom: peer code that
+false). `CALifeSwitchManager::remove_online` (`alife_switch_manager.cpp`,
+`remove_non_alife_controlled_predicate`) drops from any going-offline holder's child list every child
+whose server entity is missing or has `m_bALifeControl == false`. A bolt spawned into an offline
+holder's CSE is registered instead, so it survives that holder's `remove_online` and outlives the
+host's own non-a-life bolt as an id squatter. xrRazom: peer code that
 spawns into an offline CSE skips sections for which `xrr_section_is_bolt` is true
 (`sync/xrr_possession.cpp`; used in `sync/xrr_item_facts_peer.cpp`).
 
