@@ -268,7 +268,7 @@ for the seed.
 Objects land **offline**, at the host's gvid, so they sit on the correct level in
 the peer's registry and the peer's own a-life onlines them by its own proximity —
 exactly like all.spawn content. No `add_online` at load time (see
-`engine_load_time_spawn_render`).
+[render-physics-anim.md](../../engine/render-physics-anim.md#objects-spawned-during-load)).
 
 ### 4.5 Ownership — the seed vs the world-object channel
 
