@@ -118,7 +118,7 @@ GAMMA co-op runs against ~577 active mods; we have no full map of what can break
 `src/xrGame/xrRazom/` holds all own code. One line per subsystem folder below — `ls` the folder for its current file list (the set changes often, so it is **not** enumerated here). Listed files are the non-obvious *anchors* worth knowing by name.
 
 - **core/** — engine bridge, serialisation, Lua glue. Anchors: `xrr_engine_bridge.h` (the *only* header engine files include), `xrr_buf.h` (`XrrWriter`/`XrrReader`), `xrr_lua_call.h` (u64-safe Lua helpers).
-- **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_net_manager_send.cpp` (generic outbound RPCs), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
+- **net/** — transport + RPC. Anchors: `xrr_net_rpc.h` (`XrrMsgType` enum + `AiStateMask` + `XrrRpcDispatcher`), `xrr_net_rpc.cpp` (all inbound handlers — `dispatch_one` switch), `xrr_net_manager.h/cpp` (the `XrrNetManager` singleton = `XrrNet()`), `xrr_transport.*` (Steam SDK **or** standalone GNS), `xrr_net_handshake.*` (HELLO + config fingerprint). `xrr_rpc_*.cpp` = per-domain inbound handler groups.
 - **player/** — the peer avatar. Anchors: `xrr_peer_avatar.*` (`CXrrPeerAvatar`, the `CActorMP`-derived entity), `xrr_peer_proxy.cpp` (spawn), `xrr_player_manager.*` (netid↔proxy registry), `xrr_peer_db.*` (persistent peer data + save sidecar).
 - **mirror/** — peer-side clones of the host's online NPCs. Anchors: `xrr_mirror_registry.*` (per-mirror state, the spawn/setup queues, the peer-world flag and task shadows), `xrr_mirror_apply.*` (apply incoming NPC state to a mirror).
 - **sync/** — one `xrr_<domain>_sync.*` per replicated subsystem (container, trade, pda, physics, artifact, telekinesis, heli, relation, route, encyclopedia, achievement, world objects, …). `xrr_mirror_map.*` is host-ID adoption + id diagnostics (ids are shared host ids — the translation map it's named for is gone); `xrr_pstor_*` is the pstor (persistent-storage) serializer.
@@ -147,8 +147,6 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 **Never use `Local()` / `Remote()` flags to detect xrRazom mirrors** — those gate dormant vanilla MP paths. Inside a creature-class method use `xrr_peer_world()` (the class already says "the host's"); in generic code use `xrr_is_npc_mirror(obj)` / `xrr_is_remote_authored(obj)`; avatars by class or `xrr_is_player_dummy(id)`. There is no mirror set: on a peer every `CCustomMonster` and `CAI_Crow` is the host's.
 
-Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
-
 ## Engine reference docs
 
 `docs/engine/` holds engine and vanilla behaviour by subject, with xrRazom's additions; each fact names the code it describes. Read the matching doc before changing that area:
@@ -176,15 +174,15 @@ A new engine or vanilla fact goes into the matching doc, committed with the work
 **Adding a message — four symmetric changes:**
 
 1. `net/xrr_msg_table.h` — one table row: name, join-flow flag, short log name, comment. The enum, the RPC-stats log name and the join-flow set are all generated from it, so this is the only place a slot is declared.
-2. Writer — a **free function in the message's owning domain module**: `void xrr_<domain>_<verb>(XrrNetManager* mgr, …)`, declared in that module's header, defined in its `.cpp`, sending through `mgr->send_rpc_*()` / `mgr->send_to_host_*()`. Name it domain-first (`xrr_<domain>_*`; `xrr_send_<domain>_*` is equally established). The one hard naming rule: it must not collide with an `xrr_engine_bridge.h` entry point — a bridge function and its implementation sharing a name in one TU is a same-TU overload set, which is how `xrr_send_*` / `xrr_relay_*` / `xrr_on_*` names go wrong. It goes on `XrrNetManager` (`xrr_net_manager_send.cpp`, or `xrr_net_manager.cpp`) only if it must touch manager-private state — adding a public accessor to satisfy this rule does not count. Say which private, in the declaration comment.
+2. Writer — a **free function in the message's owning domain module**: `void xrr_<domain>_<verb>(XrrNetManager* mgr, …)`, declared in that module's header, defined in its `.cpp`, sending through `mgr->send_rpc_*()` / `mgr->send_to_host_*()`. Name it domain-first (`xrr_<domain>_*`; `xrr_send_<domain>_*` is equally established). The one hard naming rule: it must not collide with an `xrr_engine_bridge.h` entry point — a bridge function and its implementation sharing a name in one TU is a same-TU overload set, which is how `xrr_send_*` / `xrr_relay_*` / `xrr_on_*` names go wrong. It goes on `XrrNetManager` (`xrr_net_manager.cpp`) only if it must touch manager-private state — adding a public accessor to satisfy this rule does not count. Say which private, in the declaration comment.
 3. `xrr_net_rpc.cpp` — reader (`dispatch_one` switch case)
 4. `xrr_net_client.script` / `xrr_net_server.script` — Lua handler (if needed)
 
 **Wire format:** `XrrWriter` / `XrrReader` from `xrr_buf.h`. The `XrrMsgType` byte is prepended by `XrrRpcDispatcher::send_reliable` / `send_unreliable` — don't put it in the payload vector.
 
-**Handshake:** `xrr_net_handshake.cpp` owns the `HELLO` exchange. Its first byte is `XRR_PROTOCOL_VERSION` — bump it on any HELLO wire-format change so a stale install rejects cleanly instead of mis-parsing. HELLO also carries a trailing `u32` config fingerprint (CRC32 over the entire merged `pSettings`, computed once in `xrr_local_config_fingerprint()`); the host hard-rejects a peer whose fingerprint differs (mod/addon mismatch) via `CloseConnection`, and the reason string surfaces on the peer through `m_pending_error` → `PendingError()` polled in `ui_main_menu:Update`.
+**Handshake:** `xrr_net_handshake.cpp` owns the `HELLO` exchange. Its first byte is `XRR_PROTOCOL_VERSION` — bump it on any HELLO wire-format change so a stale install rejects cleanly instead of mis-parsing. HELLO also carries a trailing `u32` config fingerprint (CRC32 over the entire merged `pSettings`, computed once in `xrr_local_config_fingerprint()`); the host hard-rejects a peer whose fingerprint differs (mod/addon mismatch) via `CloseConnection`, and the reason string surfaces on the peer through `m_pending_error` → `PendingError()` polled in `xrr_menu.script`'s `Update`.
 
-**`u64` in Lua bindings:** luabind cannot bind `u64` directly, and `lua_Number` (double) truncates real Steam IDs (~57 bits) at the 53-bit mantissa boundary — a round-trip silently corrupts the low bits. Use the decimal-string helpers in `core/xrr_lua_call.h`:
+**`u64` in Lua bindings:** luabind passes a `u64` through a `lua_Number` (double), which truncates real Steam IDs (~57 bits) at the 53-bit mantissa boundary — a round-trip silently corrupts the low bits (`docs/engine/lua-script-env.md`, luabind binding rules). Use the decimal-string helpers in `core/xrr_lua_call.h`:
 
 - `xrr_lua_push_u64_str(L, v)` — direct push from RPC handlers
 - `xrr_str_to_u64(s)` — parse from a luabind `pcstr` parameter
@@ -203,8 +201,8 @@ Never use `lua_pushnumber(L, (lua_Number)netid)` or take a `double netid` parame
 - `xrr_core.script` — init, module registration, `bind_avatar` (the peer avatar's Lua binder, wired via `[xrr_avatar] script_binding`).
 - `xrr_callbacks.script` — lifecycle callbacks (`actor_on_first_update`, etc.).
 - `xrr_net_client.script` / `xrr_net_server.script` — peer-side / host-side RPC handlers.
-- `modxml_xrr_options.script` — the Options → xrRazom page (three sub-pages) + the keybind-group dxml injection. The 21 settings themselves are **engine console variables** owned by `src/xrGame/xrRazom/core/xrr_settings.h` and registered in `console_commands.cpp`; nothing is mirrored into Lua. Read one with `get_console_cmd`, write one with `exec_console_cmd` + `cfg_save`.
-- `ui_main_menu.script` — main-menu override (host/join UI).
+- `modxml_xrr_options.script` — the Options → xrRazom page (three sub-pages) + the keybind-group dxml injection. The settings themselves are **engine console variables** owned by `src/xrGame/xrRazom/core/xrr_settings.h` and registered in `console_commands.cpp`; nothing is mirrored into Lua. Read one with `get_console_cmd`, write one with `exec_console_cmd` + `cfg_save`.
+- `xrr_menu.script` — the main-menu patch (host/join UI); vanilla's `ui_main_menu.script` is patched, not replaced.
 - `xrr_patch_*.script` — per-domain vanilla monkey-patches (quests, weather, anomalies, activatables, pda, inventory, …). Patch vanilla here via `module.ClassName` — never edit `deps/` (reference-only, never deployed).
 
 **Cross-script globals:** write `_G.MyName = value`; read as `MyName`. Never use `setfenv` on xrRazom modules.
@@ -233,8 +231,8 @@ There is no `_G.GameManager` global — scripts call `XrrNet()` (and the other a
 
 - `XrrNetManager::instance()` — singleton; Lua sees it as `XrrNet()` (session/config only).
 - `XrrNetManager::is_host()` — true on the server-side process. `IsGameTypeSingle()` is always true in Anomaly; ignore it entirely.
-- `pull_inbound_messages()` reads the GNS sockets and calls `enqueue()` on the inbound queue from the main thread (`XrrNetManager::update` / `pump_join_flow`); `dispatch_pending()` drains it on the same tick. The GNS poll thread only runs callbacks; it never enqueues.
-- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins.
+- Only the main thread reads the sockets and dispatches; the GNS poll thread only runs callbacks. Which pump runs when, and what may dispatch before the world is live: `docs/engine/networking.md`.
+- Join is two-phase: Phase A = host sends bulk snapshots; `JOIN_PRE_COMPLETE` closes Phase A and opens the peer's first-update gate. Phase B = real-time delta stream begins. What each phase sends: `docs/guides/world_sync_overview.md`.
 - Peer avatars: host spawns a `CXrrPeerAvatar` per peer — `CActorMP` → `CActor`, section `[xrr_avatar]`, clsid `XRRAVATR`. Actor-derived, **not** a stalker: it rides the engine's own remote-player machinery, and the spawn force-strips `M_SPAWN_OBJECT_ASPLAYER` so it is an actor-shaped entity that is never THE player. Its script clsid is distinct from `clsid.actor`, so vanilla `IsStalker` / `character_community` don't recognise it — `xrr_patch_common` handles that per site. Peer sees a local copy. `XrrNetManager::register_player_dummy` / `release_player_dummy` track the `netid ↔ host_id ↔ client_id` mapping.
 - Mirror NPCs: peer spawns local clones of host's online creatures. `MirrorRegistry` holds their per-id state; no list of them exists. State delivered via `ALIFE_NPC_STATE_BULK` (unreliable, per-tick delta-encoded).
 
@@ -253,10 +251,14 @@ Runtime script override chain (highest wins):
 2. `db/mods/*.db0` — `10_fdda` / `11_ua` = `3rd party mods\*\gamedata`
 3. loose install `gamedata\` = **repo-root `gamedata/`**, then xrMPE (never packed — an archive loses to every loose file, so under MO2 any mod would override it), then deployed `xrRazom/gamedata/` + MCM over it (no file paths overlap today)
 
+**String tables are not all UTF-8.** `configs/text/{rus,ukr}/*.xml` are windows-1251 without a BOM; the Edit tool writes UTF-8 and corrupts every existing Cyrillic string. This is the one exception to the global "edit only with the file tools" rule: use the method in the `feedback-all-three-locales-incl-ukr` memory, then check the three locales' `<string>` counts match.
+
 When hunting live script behaviour, search all three layers — the repo already contains layers 2–3 as plain files (repo-root `gamedata/`, `3rd party mods/`, `xrRazom/gamedata/`), so grep those before unpacking anything. To unpack a `.db0`: `<install root>\tools\converter.exe -unpack -xdb -dir <out> <file.db0>` (any deploy target's root).
 
 ---
 
 ## Commit discipline
 
-**Do not commit before the user has tested the change in-game.** "Implement this" ≠ "commit this". Wait for an explicit commit instruction after in-game verification.
+**Do not commit before the user has tested the change in-game.** "Implement this" ≠ "commit this". Wait for an explicit commit instruction after in-game verification. A request to "commit", "split into commits" or a "go" never covers untested pieces: leave those in the working tree and say which ones and why.
+
+Commit subject `type(scope): lowercase summary` (`fix`/`feat`/`docs`/`refactor`/`test`, a scope such as `gamma`, `sync`, `join`, `ui`), then a prose body with the mechanism and why. A mod patch and a structural gap fix are separate commits.

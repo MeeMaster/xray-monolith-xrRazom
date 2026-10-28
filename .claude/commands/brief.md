@@ -1,3 +1,7 @@
+---
+description: Research a task and write a self-contained implementation brief for another developer or model; implements nothing.
+---
+
 Research the task described in $ARGUMENTS and produce a self-contained implementation brief for a junior-mid developer (or external LLM). Do NOT implement anything — research and write the brief only.
 
 ## Research phase

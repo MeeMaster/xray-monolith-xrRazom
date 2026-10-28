@@ -1,3 +1,7 @@
+---
+description: Senior review of an implementation against its original request. Run only when the user invokes it, never proactively.
+---
+
 Act as a senior reviewer validating an implementation produced by another model (Opus/Sonnet) against the original issue/request. $ARGUMENTS describes the original request and (optionally) the change scope. Do NOT fix anything — review and report only, unless the user explicitly asks for fixes afterwards.
 
 ## Step 0 — Establish the two inputs

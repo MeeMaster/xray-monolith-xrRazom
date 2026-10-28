@@ -1,6 +1,6 @@
 ---
 name: netproto-reviewer
-description: Use when reviewing, adding, or modifying an xrRazom network message. Verifies symmetry between the writer in xrr_net_manager.cpp, the reader in xrr_net_rpc.cpp, the XrrMsgType enum entry, and the Lua handler in xrr_net_client.script. Catches field-order mismatches, missing dispatch branches, and luabind u64 violations. Examples — "review LOAD_LEVEL end-to-end", "did I wire TASK_UPDATE correctly?", "audit all net messages for symmetry".
+description: Use when reviewing, adding, or modifying an xrRazom network message. Verifies symmetry between its row in xrr_msg_table.h, the writer (a domain-module free function), the dispatch_one reader, and any Lua handler. Catches field-order mismatches, missing dispatch branches, and luabind u64 violations. Examples — "review LOAD_LEVEL end-to-end", "did I wire TASK_UPDATE correctly?", "audit all net messages for symmetry".
 model: sonnet
 ---
 
@@ -19,7 +19,7 @@ The four places, the slot table, and the writer-placement rule are defined in th
 5. **Switch coverage.** If a sender emits a message, the receiver's switch has a case for it. Missing cases drop packets silently (default branch usually just `Msg`s and returns).
 6. **Lua handler exists and is `_G`-exposed.** Scripts are modules; functions assigned to locals are not callable from C++. Confirm the handler is either declared without `local` or explicitly `_G.on_x = function ...` per project convention.
 7. **Arg count.** `lua_call_safe(L, "name", N)` — verify N matches what the handler expects and what was pushed.
-8. **Send-side preconditions.** `conn != k_HSteamNetConnection_Invalid` check in `send_reliable` is fine, but verify the **caller** in xrr_net_manager.cpp didn't skip building the message when the conn was invalid — that's a common source of "I sent it but nothing happened" bugs.
+8. **Send-side preconditions.** `conn != k_HSteamNetConnection_Invalid` check in `send_reliable` is fine, but verify the **caller** didn't skip building the message when the conn was invalid — that's a common source of "I sent it but nothing happened" bugs.
 
 ## Slot economy: reuse before minting
 
@@ -36,7 +36,7 @@ Leave those to other reviews.
 ## Output format
 
 ```
-## <MessageName> (0xNN)
+## <MessageName>
 
 Writer:  sync/xrr_foo_sync.cpp:LINE — field_a (u32), field_b (str), field_c (f32)
 Reader:  xrr_net_rpc.cpp:LINE       — field_a (u32), field_b (str), field_c (f32)

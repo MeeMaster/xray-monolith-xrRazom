@@ -38,7 +38,7 @@ Do not rely on a memorized file list — the set changes often. The project CLAU
 Old engine files (`xrGame/*.cpp` outside `xrRazom/`) are off-limits for restructuring — leave them as they are. But for **our** files under `src/xrGame/xrRazom/`, apply normal cohesion hygiene:
 
 - **Rule of thumb:** when a single xrRazom `.cpp` creeps past ~600–800 lines, or starts mixing concerns (e.g. `xrr_net_manager.cpp` growing its own ad-hoc task-sync logic alongside connection management), split before adding more.
-- **Split by responsibility, not by size.** A file dedicated to connection lifecycle should not also hold per-task serialization. Good candidate splits: `xrr_net_manager` (connection) vs `xrr_net_rpc` (dispatch) vs feature-specific files (`xrr_net_tasks.cpp`, `xrr_net_inventory.cpp`, etc.) — the pattern already present.
+- **Split by responsibility, not by size.** A file dedicated to connection lifecycle should not also hold per-task serialization. Good candidate splits: `xrr_net_manager` (connection) vs `xrr_net_rpc` (dispatch) vs per-domain handler groups (`net/xrr_rpc_*.cpp`) and sync modules (`sync/xrr_<domain>_sync.*`) — the pattern already present.
 - **Never split as a side effect of another task.** If a split is warranted, say so in your report — target files, what moves where — and leave it for the user to ask for.
 - **Keep the public surface small.** When extracting, prefer internal static helpers in the new `.cpp` over exported functions in the new `.h` unless another translation unit actually needs them.
 - **Do not decompose engine files.** If the cleanest fix touches a non-xrRazom file, call that out — don't start reorganizing `xrGame/`.

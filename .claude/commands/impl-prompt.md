@@ -1,3 +1,7 @@
+---
+description: Research a task and write a self-contained implementation prompt for another session or model; implements nothing.
+---
+
 Research the task described in $ARGUMENTS and produce a self-contained implementation prompt. Do NOT implement anything — research and write the prompt only.
 
 ## Research phase
