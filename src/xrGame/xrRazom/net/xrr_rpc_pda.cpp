@@ -178,20 +178,6 @@ static void handle_forced_task(lua_State* L, XrrReader& rd)
     xrr_lua_call_safe(L, "OnForcedTaskState", 3);
 }
 
-static void handle_task_sync_with(lua_State* L, XrrReader& rd)
-{
-    u64        netid    = rd.r_u64();
-    XrrStrView task_id  = rd.r_str();
-    u32        giver_id = rd.r_u32();
-    u16        stage    = rd.r_u16();
-
-    xrr_lua_push_u64_str(L, netid);
-    lua_pushlstring(L, task_id.ptr, task_id.len);
-    lua_pushnumber(L, giver_id);
-    lua_pushnumber(L, stage);
-    xrr_lua_call_safe(L, "OnTaskSyncWith", 4);
-}
-
 // Must match the writer's ACT_* values in XrrPdaSync.
 enum MapSpotDeltaAction : u8
 {
@@ -575,7 +561,6 @@ bool xrr_dispatch_pda_msg(lua_State* L, XrrMsgType type, XrrReader& rd,
     case XrrMsgType::TASK_UPDATE:          handle_task_update(L, rd); return true;
     case XrrMsgType::TASK_ENEMY_SPOT:      handle_task_enemy_spot(L, rd); return true;
     case XrrMsgType::FORCED_TASK:          handle_forced_task(L, rd); return true;
-    case XrrMsgType::TASK_SYNC_WITH:       handle_task_sync_with(L, rd); return true;
     case XrrMsgType::MAP_SPOT_DELTA:       handle_map_spot_delta(L, rd); return true;
     case XrrMsgType::SQUAD_REGISTRY:       XrrSquadSync::recv_delta(rd); return true;
     case XrrMsgType::MAP_MARK:             xrr_map_mark_receive(rd, sender); return true;

@@ -72,7 +72,6 @@ XRR_MSG( WORLD_MDATA,             0, "WORLD_MDATA"   )  // one manifest key of t
 
 // Tasks & quests
 XRR_MSG( TASK_UPDATE,             0, "TASK_UPDATE"   )
-XRR_MSG( TASK_SYNC_WITH,          0, "TASK_SYNC_W"   )
 XRR_MSG( FORCED_TASK,             0, "FORCED_TASK"   )
 XRR_MSG( QUEST_LIST_REQUEST,      0, "Q_LIST_REQ"    )  // tasks of a locked NPC
 XRR_MSG( QUEST_LIST_RESPONSE,     0, "Q_LIST_RSP"    )  // available + ongoing task ids + pstor blob

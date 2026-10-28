@@ -229,19 +229,6 @@ function OnPlayerTask(player_netid, task_id, task_giver, task_mid, task_state, t
     xrr_patch_quest_drx.xrr_drx_task_received(task_id)
 end
 
-function OnTaskSyncWith(netid, task_id, giver_id, stage)
-    local tm = task_manager.get_task_manager()
-    if not tm then return end
-    local tsk = tm.task_info[task_id]
-    if tsk then
-        tsk.stage         = stage
-        tsk.task_giver_id = giver_or_nil(giver_id)
-    else
-        apply_remote_task(tm, task_id, giver_id, true)
-    end
-    xrr_patch_quest_drx.xrr_drx_task_received(task_id)
-end
-
 -- task_state: 1 = fail, 2 = complete, 3 = cancelled (fail + cancelled_by_actor).
 function OnForcedTaskState(player_netid, task_id, task_state)
     local status_str = task_state == 2 and "complete"
@@ -947,7 +934,6 @@ _G.OnMoneyRefunded          = OnMoneyRefunded
 _G.OnNameChanged            = OnNameChanged
 _G.OnNameRejected           = OnNameRejected
 _G.OnPlayerTask             = OnPlayerTask
-_G.OnTaskSyncWith           = OnTaskSyncWith
 _G.OnForcedTaskState        = OnForcedTaskState
 _G.OnPlayerInteracted       = OnPlayerInteracted
 _G.OnLogicSection           = OnLogicSection

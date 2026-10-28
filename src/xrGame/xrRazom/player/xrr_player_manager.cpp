@@ -71,20 +71,6 @@ HSteamNetConnection XrrPlayerManager::conn_by_netid(u64 netid) const
     return k_HSteamNetConnection_Invalid;
 }
 
-// Targeted in-session sync
-
-void XrrPlayerManager::sync_task_with(u64 netid, pcstr task, u32 giver_id, u16 stage)
-{
-    HSteamNetConnection conn = conn_by_netid(netid);
-    if (conn == k_HSteamNetConnection_Invalid) return;
-    XrrWriter w;
-    w.w_u64(netid);
-    w.w_str(task);
-    w.w_u32(giver_id);
-    w.w_u16(stage);
-    XrrRpcDispatcher::send_reliable(conn, XrrMsgType::TASK_SYNC_WITH, w.buf);
-}
-
 // Join-time sync
 
 bool XrrPlayerManager::sync_join_all(u64 netid, lua_State* L)

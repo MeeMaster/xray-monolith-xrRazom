@@ -6,13 +6,11 @@ struct lua_State;
 struct PeerPlayerData;
 class XrrNetManager;
 
-// Per-player routing state and targeted in-session sync (Lua: XrrPlayers()).
+// Per-player routing state and the join-time sync (Lua: XrrPlayers()).
 class XrrPlayerManager
 {
 public:
-    void sync_task_with   (u64 netid, pcstr task, u32 giver_id, u16 stage);
-
-    void      add_peer     (u64 netid, HSteamNetConnection conn, pcstr nickname);
+    void      add_peer    (u64 netid, HSteamNetConnection conn, pcstr nickname);
     void      remove_peer  (u64 netid);
     // Routing only; the PeerDb identity is re-keyed separately.
     void      rename_peer  (u64 netid, pcstr new_nickname);
