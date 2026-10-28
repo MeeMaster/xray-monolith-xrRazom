@@ -494,6 +494,30 @@ No `xrr_engine_bridge.h` change, no engine file touched.
   frozen frame is applied, signed. The backwards case never arises: a rebuilding peer's
   clock is the new-game date, and a cross-level transition's is already the host's. Phase
   B's `TIME_SYNC` is now a transit-sized correction plus the condition-clock rebaseline.
+- **Open: the boot hold's abort path is unexercised** (host killed mid-hold, past the 120 s
+  ceiling). Expected: the peer back at the menu with the connection-lost message.
+- **Open: a snapshot delivered into a world that then ChangeLevels** strands the next world's
+  first-update wait. Latent, unfixed.
+- **A second DETACH deferred mid-boot — fixed, never exercised.** Before the fix it was a
+  deterministic 120 s abort, not a dropped group: `arm_await_bundle` re-armed `m_await_group` on
+  the replayed `LOAD_LEVEL` after its `SNAPSHOT_END` had already been consumed. Now the
+  actor-state messages behind a deferred `LOAD_LEVEL` ride the deferred queue with it. The gate
+  is a double quickload; in the verification run the second quickload landed after the peer was
+  live, and no `deferring LOAD_LEVEL` line appeared.
+- **Error paths fixed in the same review round, never exercised:** a failed `ChangeLevel` rolls
+  back (`set_game_loaded(false)` now runs only after a successful one), and a `WORLD_CREATE` that
+  arrives with no boot in flight is discarded. A cross-level transition followed by a quickload
+  rejoin exercises the m_data blob ordering fixed alongside them (the blob is now always sent
+  ahead of the gear block; transitions pass `pd = nullptr`, so it had never latched).
+- **Deliberately unchanged:** a `LOAD_LEVEL` arriving during the hold, and the hold draining the
+  whole join flow, would deadlock or misorder in principle; the send-site ordering makes both
+  unreachable. `apply_mdata` consuming its blob on failure is by design.
+- **Open: the world-create `load_state` fire runs without harvest first,** so a non-manifest
+  mod's straight-through `load_state` reads nil where it would read its harvested default
+  (`TB_Coordinate_Based_Safe_Zones`: false → nil, benign).
+- **Open gates:** a first-time peer (`nothing stored for this peer`, then `rotation armed`), and a
+  deliberately broken manifest mod's `load_state` (expect `not armed` at the boundary, the host's
+  blob intact).
 
 ## 7a. The group before the boot — implemented 2026-09-09, with one correction
 

@@ -175,6 +175,9 @@ step later.
 
 ## Test gates (host + 1 peer, base Anomaly installs from `build.local.ps1`)
 
+On a GAMMA pair the flattened peer's files are hardlinks into the GAMMA mods folder, so a one-sided
+fixture must delete the file and write a new one; an edit in place changes both installs.
+
 - **G1** identical installs: join succeeds, no cfg-diff lines, startup file
   count matches on both logs.
 - **G2** peer has an extra `mod_system_zz_test.ltx` with one override key:

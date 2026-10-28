@@ -290,6 +290,13 @@ NOP set:
 5. **Late joiners** need nothing: no local flag → riders fire once at their own
    first open, which is the desired per-player semantics. This is what lets §7
    delete the census leg instead of wiring it up.
+6. **Open: no avatar guard on corpse loot generation.** The host's Corpse arm of
+   `handle_container_open` (`net/xrr_rpc_npc_trade.cpp`) calls Lua
+   `xrr_ensure_corpse_loot`, which runs `death_manager.create_release_item`, with no
+   player-dummy check, and the peer's `xrr_request_container_open`
+   (`sync/xrr_container_sync.cpp`) does not exclude avatars either. Avatar corpses are
+   not lootable today, so this is a missing guard, not a live bug. The guard belongs
+   at the host's Corpse arm.
 
 ## 7. Cleanups folded in
 

@@ -470,3 +470,15 @@ field-shift bugs live; that is Step 3's job, not this one.
 3. **Which of the orphan reset functions are intentional?** The registry cannot
    decide this — each needs classifying as level-scoped, cascaded, or missing.
 4. Whether Step 1c (`update()`) is worth its guard machinery at all.
+5. **Some unreliable streams carry no sequence.** The NPC bulk (by `server_tick`),
+   `PHYS_STATE_BULK` and `CORPSE_POSE` (by the sender's `host_ms`) drop reordered packets.
+   `PLAYER_STATE`, `VEHICLE_STATE` (a queue-age drop only), `HELI_STATE` (receive-time stamps),
+   `ARTIFACT_POS` and `MOUNTED_GUN_STATE` do not, so a late packet can overwrite newer state, or
+   land on the successor of a recycled id.
+6. **Peer-side world logic is muted by enumeration.** Stalker planners never run on a peer, but
+   binder-driven Lua that authors world state still does; `xrr_patch_client.script` mutes it row
+   by row. A mod's new world-authoring Lua runs on the peer until it gets a row, or until the C++
+   create gate (`xrr_client_alife_create_blocked`) refuses its spawn.
+7. **The NPC bulk's amortisation cap stretches emit intervals under load.** `XRR_AMORT_CAP`
+   (`ai/xrr_ai_broadcast.h`) round-robins NPC emits, so with many NPCs each one's interval grows.
+   Watched, not fixed.

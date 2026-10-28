@@ -165,6 +165,13 @@ install cannot boot, so a 0 here means something is badly wrong on both sides or
    - *Challenge.* Host sends its fingerprints on accept; the peer attaches its manifest to HELLO
      only when one differs. Keeps both diffs at today's failure-path cost — but puts an extra RTT
      on the **success** path to serve the failure path. Wrong trade.
+4. **Scope: the whole `$game_scripts$` set, or `xrr_*` only?** Decide before implementing. The
+   release ships two bundles from one checkout (`release.ps1 -Bundle Slim|Full`), and only Full
+   carries FDDA (10 scripts), MCM (5) and UA (2). A hash over the whole merged set therefore makes
+   Slim and Full players hard-reject each other. Scoping it to `xrr_*` scripts still catches a stale
+   xrRazom deploy, which is this design's motivation. The two bundles pass today's config check
+   because only xrMPE's `mod_system_*.ltx` reaches the merged `pSettings`, and xrMPE ships in both;
+   FDDA and MCM read their own `.ltx` through a separate `ini_file()`, and UA is XML only.
 
 ## 6. Not worth doing: compressing the manifest
 
