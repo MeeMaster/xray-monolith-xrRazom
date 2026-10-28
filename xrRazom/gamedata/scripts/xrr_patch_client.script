@@ -326,9 +326,8 @@ function apply()
     -- Vanilla bug: factions_table_all's column order mismatches game_relations.ltx;
     -- the C++ table is already correct.
     game_relations.reset_all_relations   = function() end
-    guaranteed_loot.check                = NOP
-    guaranteed_loot.npc_on_use           = NOP
-    guaranteed_loot.on_game_start        = NOP
+    -- Its guaranteed drop would mint a peer-local item into a mirror corpse.
+    unregister_cb("npc_on_use", guaranteed_loot, "npc_on_use")
     xr_logic.create_items                = NOP
     xr_logic.spawn_items                 = NOP
 
