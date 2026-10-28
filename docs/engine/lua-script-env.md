@@ -1,0 +1,543 @@
+# Lua, luabind and the script environment
+
+Engine behaviour to know before you write or patch Lua, in vanilla X-Ray and in xrRazom: how scripts
+load and where their names live, what luabind (the C++ ↔ Lua binding library the engine uses) does to
+the values that cross it, how the callback registry dispatches, and when engine events become visible
+to Lua. Each fact names the file and function it describes, so you can re-check it against the tree.
+**Vanilla** marks engine, base-script or companion-script behaviour; **xrRazom** marks what this repo
+adds.
+
+[alife-objects-ids.md](alife-objects-ids.md) covers the world and its entities; this doc covers the
+script layer on top. Where files live:
+- `script_engine.cpp`, `script_storage.cpp` and the other `script_*.cpp` files are in
+  `src/xrServerEntities/`. Other bare engine files are in `src/xrGame/`.
+- luabind is in `src/3rd party/luabind/`.
+- `core/`, `net/`, `sync/`, `mirror/` and `player/` are under `src/xrGame/xrRazom/`.
+- `axr_main.script`, `_g_patches.script` and `dynamic_callbacks.lua` are the engine's companion Lua, in
+  repo-root `gamedata/scripts/`. The companion tree ships with the engine and overrides base scripts at
+  runtime.
+- `xrRazom/gamedata/scripts/` is xrRazom's Lua. Any other bare `*.script` is vanilla (base archive).
+
+## Contents
+
+- [The script VM and its lifetime](#the-script-vm-and-its-lifetime) — the VM is rebuilt on every world
+  creation, and what that means for file-scope state.
+- [Modules, namespaces and globals](#modules-namespaces-and-globals) — the per-file environment,
+  auto-load, lowercased namespaces, nil reads, cross-script globals, C++ → Lua calls.
+- [Rewriting a script at load](#rewriting-a-script-at-load) — the unlocalizer and xrRazom's exact-string
+  rewrites, for patch targets a wrap cannot reach.
+- [luabind binding rules](#luabind-binding-rules) — nil, false and integers, strings, u64, userdata
+  allocation and hot-path gates, the shared metatable, class inheritance.
+- [Callbacks and registries](#callbacks-and-registries) — `RegisterScriptCallback` order and keys, why
+  rebinding a registered function does nothing, the single-shot first update, time events.
+- [Monkey-patching and capture timing](#monkey-patching-and-capture-timing) — the two-pass loader,
+  capturing originals in `apply()`, what a wrap can and cannot reach.
+- [Engine lifecycle points seen from Lua](#engine-lifecycle-points-seen-from-lua) — host state at
+  `on_game_start`, `level.present()` during a boot, `actor_item_to_slot` at spawn.
+- [Vanilla script state traps](#vanilla-script-state-traps) — state that looks settled but is not.
+- [Strings and formatting](#strings-and-formatting) — `strformat` and `printf` substitute `%s` only.
+- [System ini reloads](#system-ini-reloads) — `pSettings` can be replaced mid-level.
+
+## The script VM and its lifetime
+
+**Vanilla: every world creation builds a new Lua VM.** A new game, a save load and a level change (in
+Anomaly a level change saves and then loads the autosave) each construct a `CALifeSimulator`. In
+xrRazom every world entry, on the host and on the peer, is one of these three, so the rule holds on
+both. The rebuild runs in this order:
+1. The `CALifeSimulator` constructor calls `restart_all` (`alife_simulator.cpp`).
+2. `restart_all` destroys the main menu's internals and calls `CScriptEngine::init`.
+3. `init` calls `CScriptStorage::reinit`, which `lua_close`s the old Lua state and opens a new one.
+4. `init` then loads `_g.script` into `_G` and re-registers the engine's script classes.
+5. Back in the constructor, the configured start-game callback runs every script's `on_game_start`
+   (see [the two-pass loader](#monkey-patching-and-capture-timing)).
+
+So no Lua value survives a world entry: file-scope locals, module tables and registries all start over.
+`on_game_start` never runs a second time into a live VM.
+
+**Vanilla: the `-keep_lua` command-line flag is the only exception.** `restart_all` returns early
+when it is set, and then `on_game_start` does run again into the same VM. Several `xrr_patch_*.script`
+files guard their `apply()` (the function that installs the file's monkey-patch) with an `_applied`
+one-shot flag. That guard matters only under `-keep_lua`. In a normal run it never skips anything, and
+it does no harm.
+
+**xrRazom: a wrap that is never undone is safe only because of the rebuild.**
+`xrr_patch_client.apply()` replaces vanilla functions in place with no undo. When the peer leaves the
+session, the next world entry builds a fresh VM with the vanilla functions back.
+
+**Vanilla: `on_game_start` runs inside the `CALifeSimulator` constructor, before the registry loads.**
+Never touch world state from it; see [alife-objects-ids.md](alife-objects-ids.md#create-spawn-register).
+
+## Modules, namespaces and globals
+
+**Vanilla: each `.script` file runs in its own module environment, not in `_G`.** An environment is
+the table a Lua function reads and writes its global names in. Before compiling a file,
+`CScriptStorage::do_file` prepends a header (`file_header_old` in `script_storage.cpp`) that:
+1. defines a local `script_name()` returning the file's namespace name;
+2. creates `local this = {}` and stores it as `_G.<namespace>`;
+3. gives `this` the metatable `{__index = _G}`, so names the file does not define read from `_G`;
+4. calls `setfenv(1, this)`, so every global the file writes goes into `this`.
+
+So `function Foo()` in `xrr_net_server.script` becomes `xrr_net_server.Foo`, not `_G.Foo`.
+
+**Vanilla: `_g.script` is the one file loaded into `_G` itself.** `CScriptEngine::init` loads it as
+namespace `_G`, so its functions (`printf`, `strformat`, `CreateTimeEvent`, `alife_release`, …) are
+real globals. The companion `_g_patches.script` replaces several of them by assigning `_G.<name>`.
+A module that assigns a bare `CreateTimeEvent = f` only shadows the name inside that module. To
+intercept a `_g.script` global for everyone, assign `_G.<name>` (xrRazom: `capture_offer_message` in
+`xrRazom/gamedata/scripts/xrr_patch_quests.script` swaps `_G.CreateTimeEvent` for the length of one
+call and then puts it back).
+
+**Vanilla: a module's own bare calls go through its environment, so wrapping the module field
+catches them.** Inside `txr_routes.script`, `open_route_and_money_*` call `open_route(...)` by bare
+name, which resolves to `txr_routes.open_route` at call time. Replacing that field therefore
+intercepts the module's internal calls too (xrRazom: `xrRazom/gamedata/scripts/xrr_patch_routes.script`).
+A `local function` is the exception: it is not a module field, so nothing outside the file can replace
+it (see [Rewriting a script at load](#rewriting-a-script-at-load)).
+
+**Vanilla: reading a missing global loads the script of that name.** `CScriptEngine::setup_auto_load`
+gives `_G` an `__index` metamethod, `auto_load` (`script_engine.cpp`). On a read of a name `_G` does
+not hold:
+1. `auto_load` calls `CScriptEngine::process_file_if_exists(name)`.
+2. That function returns at once if the name is in the absent-file cache (the `m_no_files` set, see
+   the nil-read fact below).
+3. Otherwise it checks whether `<name>.script` exists under `$game_scripts$` (one of the engine's
+   virtual path aliases; `$game_config$` is another). If it does, it loads the
+   file into namespace `name`; if not, it records the name as absent.
+4. `auto_load` returns `_G[name]` after the attempt: the new module table, or nil.
+
+So naming a module is enough to load it; no explicit load call is needed.
+
+**Vanilla: a script's live namespace is its lowercased file name.** `axr_main.on_game_start` lists
+scripts with `file:NameShort()`, which the file system returns lowercased, and indexes
+`_G[<lowercased name>]`. So `TB_RF_Receiver_Packages.script` lives at `_G.tb_rf_receiver_packages`.
+Code that references the on-disk spelling misses the live module and loads a second copy:
+- `CScriptStorage::namespace_loaded` is a raw, case-sensitive table lookup, so `TB_RF_Receiver_Packages`
+  is "not loaded";
+- the file-system check is case-insensitive, so the file is found;
+- the file is loaded a second time, into a second namespace with its own function objects.
+
+The second copy's file scope runs again, so every global side effect there happens twice. A patch applied to the second copy changes nothing live. Always
+reference a mod by its lowercased namespace, including when you hand its field to
+`UnregisterScriptCallback`. With a debug flag (`-dbg`), the log prints `* loading script <name>` per
+load, so two such lines that differ only in case are the tell.
+
+**Vanilla: a nil global read costs a file-system probe; xrRazom caches absent names, so each name costs one probe until the next level unload.** Every
+read of a name that is nil in `_G` goes through `auto_load` (above). The absent-file cache works like
+this:
+- xrRazom's cache is a set of names, `CScriptEngine::m_no_files` (`script_engine.h`). `add_no_file`
+  fills it. `CScriptEngine::unload` clears it; `CAI_Space::unload` calls that at level unload.
+- Vanilla cached only the last absent name.
+- With the set, a repeated nil read of any name is a set lookup. The first read of a name still
+  probes the file registry once.
+- A `.script` that appears mid-session stays unseen until the cache clears.
+
+Rule: seed a global that hot code reads with `false` or `{}`, never leave it nil. xrRazom seeds its
+context globals in
+`xrRazom/gamedata/scripts/xrr_core.script`, and `xrr_session_cleanup` empties its tables instead of
+setting them to nil.
+
+**Vanilla: a global meant for other scripts must be written as `_G.<name>`.** A bare `Name = v` writes
+into the writer's module table. A reader in another file resolves `Name` through its own environment
+to `_G.Name`, which never changed. A bare write is fine only when every reader is in the same file.
+xrRazom: `_G.GameLoaded` is seeded in `xrr_core.script` and set in `xrr_callbacks.script`, both with the
+prefix.
+
+**xrRazom: a Lua function that C++ calls must be exported to `_G`.** C++ finds a Lua function with
+`lua_getglobal`, which reads `_G` (`xrr_lua_call_safe` and its siblings in `core/xrr_lua_call.h`). So:
+1. The function is defined in its module as usual.
+2. A block at the bottom of the file exports it: `_G.OnConnected = OnConnected`
+   (`xrRazom/gamedata/scripts/xrr_net_client.script`, `xrr_net_server.script`).
+3. The exported function keeps its module environment, so it can still call that module's unexported
+   helpers.
+
+`xrr_lua_call_safe` returns false without logging when the global is missing, so a forgotten export
+is a silent no-op. A bare cross-file reference fails just as silently: in
+`RegisterScriptCallback(name, Foo)`, where `Foo` lives in another module, the call passes nil. To
+confirm a missing export, log `tostring(Foo)` in the defining file and in the consuming one. The
+defining file prints a function; the consuming one prints nil. C++ can also reach an unexported
+function in two steps, `lua_getglobal(L, "<module>")` and
+then `lua_getfield(L, -1, "Foo")`; xrRazom exports instead.
+
+**Vanilla: when two scripts export the same `_G` name, the one that runs later wins.** xrRazom keeps
+each C++-called name in one file: only `xrr_net_server.script` exports `OnPlayerConnected`.
+
+## Rewriting a script at load
+
+A wrap replaces a module field. It cannot reach a file-local variable (a state table, a cache, a flag),
+a `local function`, or a literal inside a function body. Two load-time source rewrites cover those.
+
+Try the cheap route first: a `local function` often only calls a module function, and that callee can
+be wrapped. For example, `actor_effects.script`'s local `actor_on_item_use` only calls the module field
+`play_item_fx`.
+
+**Vanilla (upstream modded exes): the unlocalizer turns named `local`s into module fields.**
+`CScriptStorage::do_file` (`script_storage.cpp`) does this:
+1. On the first script load of a VM build, it reads every `$game_config$\unlocalizers\*.ltx`. Packed
+   and loose config files both count.
+2. Each section names a script namespace (compared lowercased); each line in the section names one
+   variable.
+3. When that script loads, every line that starts with `local` in column 0 and declares a listed name
+   loses its `local`:
+   - `local function f(` becomes `function f(`;
+   - `local x = v` becomes `x = v`, and a bare `local x` becomes `x = nil`;
+   - in `local a, b = …`, one listed name unlocalizes the whole line.
+4. Lines are rewritten in place, so line numbers in stack traces stay valid.
+
+An indented `local`, and several `local` statements on one line, are left alone. Sections merge across
+files: the first file to name a section creates its list, and later files add to it. So an xrRazom file
+can extend a section that an upstream file already declares. The upstream files are in repo-root
+`gamedata/configs/unlocalizers/`; xrRazom's are in `xrRazom/gamedata/configs/unlocalizers/` (for
+example `unlocalizer_xrr_radio.ltx` promotes `ui_pda_radio_tab`'s radio clock).
+
+**xrRazom: exact-string rewrites change a literal the code cannot rebind.** The use case is a mod's
+literal player test such as `id() == 0`. xrRazom can point `db.actor` at a peer for the length of one
+callback, but a literal 0 stays 0 (`xrRazom/gamedata/configs/xrr_rewrites/xrr_silent_kills.ltx`).
+
+`core/xrr_script_rewrite.cpp` reads `$game_config$\xrr_rewrites\*.ltx`. Each section names a script
+namespace or a `require` module name and holds quoted `from_N` / `to_N` pairs. The rewrite reaches a
+file by one of two paths:
+- A `.script` file: `do_file` calls `xrr_rewrite_script_source` after the unlocalizer.
+- A `require`d module: a loader that `xrr_install_lua_rewrite_searcher` puts second in
+  `package.loaders`.
+
+The rules:
+- Each `from` must occur exactly once in the file. A miss or a second match logs
+  `[xrRazom][rewrite] INSTALL FAILED`, and the whole file then loads untouched.
+- A `to` may not contain a newline, so line numbers stay valid. An empty or multi-line pair drops its
+  whole section.
+- The rewrite files are folded into the HELLO config fingerprint (`xrr_rewrite_files_fingerprint`), the
+  CRC the host compares against each peer's at the handshake. So host and peer must carry the same set.
+
+## luabind binding rules
+
+**Vanilla: shipping builds never type-check a single-overload binding.** `config.hpp` defines
+`LUABIND_NO_ERROR_CHECKING` for every build without `LUA_DEBUG`. With it, both dispatchers call the
+only overload without matching its arguments: `class_rep.cpp` for methods (anything bound with
+`.def`), `function.cpp` for free functions. So a wrong-typed argument raises no "no match for function
+call" error. The argument reaches the converter, which converts it anyway.
+
+**Vanilla: nil or false reaches a `const char*` parameter as NULL.** The string converter is
+`lua_tostring` (`detail/policy.hpp`), which returns NULL for anything that is not a string or a
+number. The string matcher would reject nil, but a single-overload binding never consults it (above).
+So engine code that assumes a string gets a NULL pointer when the Lua side yields nil or false: a Lua
+path that returns nothing, or vanilla's `db.actor and functor(...)` when that expression yields false.
+Example, with a task functor (the Lua function a
+task calls for its title, description or target):
+1. The title functor returns nil.
+2. `CGameTask::SetTitle_script` (`GameTask.h`) stores a null `shared_str` (the engine's interned
+   string type).
+3. The Discord presence block in `GametaskManager.cpp` later passes it to `xr_ToUTF8`, which crashes
+   with no FATAL block (the engine's crash report in the log) and an empty stack.
+
+Guard the value at its Lua source. A crash inside an engine string routine may mean Lua passed nothing
+at all. xrRazom's task functor wrapper never returns nil or false for a title or description; it falls
+back to a placeholder string (`xrRazom/gamedata/scripts/xrr_patch_task_guards.script`).
+
+**Vanilla: nil matches an integer or bool parameter as 0 or false.** The `PRIMITIVE_MATCHER`s for
+integers and `bool` in `detail/policy.hpp` score nil as an exact match, and their converters return 0
+or false. A `luabind::object` parameter scores far worse. So when overloads compete, nil picks the
+integer one:
+- `level.object_by_id` has `u16`, no-argument and `luabind::object` overloads (`level_script.cpp`).
+- `level.object_by_id(nil)` therefore calls `get_object_by_id(u16 0)` and returns **the actor** (id 0).
+- The `object_by_id(nil) called!` warning sits in the other two overloads, so nothing is logged.
+
+A mod body fed a nil id acts on the actor. On a peer, one such mod opened a loot window on the
+player's own inventory. Guard ids at the Lua source, and never read "no nil warning in the log" as
+"the id was not
+nil".
+
+**Vanilla: luabind converts a `u64` through a double.** The `unsigned long long` converter in
+`detail/policy.hpp` uses `lua_pushnumber` / `lua_tonumber`. A double holds 53 bits exactly, and a
+Steam ID needs about 57, so a round trip silently changes its low bits and later lookups miss.
+xrRazom passes every `u64` as a decimal string (`core/xrr_lua_call.h`):
+1. C++ pushing to Lua directly (RPC handlers): `xrr_lua_push_u64_str(L, v)`.
+2. Lua passing into a binding: the binding takes a `pcstr` and parses it with `xrr_str_to_u64`.
+3. A binding returning one: it formats into a function-static `char buf[32]` and returns `const char*`;
+   luabind copies it into a Lua string before the buffer can be reused (`net/xrr_net_script.cpp`).
+
+Never bind a netid as a double or push it with `lua_pushnumber`.
+
+**Vanilla: every C++ pointer luabind returns is a new userdata.** A userdata is a Lua value that wraps
+a C++ object. luabind's pointer converter (`detail/policy.hpp`) calls `lua_newuserdata` and
+`lua_setmetatable` for each returned pointer and keeps no identity cache. So an accessor such as
+`XrrNet()` allocates garbage on every call.
+
+xrRazom caches each accessor once per VM. `xrr_core.script` calls each of the seven accessors
+(`XrrNet`, `XrrPlayers`, `XrrMirrors`, `XrrAlife`, `XrrWorld`, `XrrMcm`, `XrrPda`) once at VM load. It
+then rebinds the global to a Lua closure that returns that one userdata. The C++ objects behind the
+accessors live for the whole process, so the cache is sound. Consequences:
+- Call sites need no `local P = XrrPlayers()` module cache; do not add one.
+- The closure keeps a LuaJIT (the engine's Lua implementation) trace compiled. A call to a C function
+  would abort the trace.
+- Each method call on the userdata still crosses luabind.
+
+**xrRazom: gate per-frame Lua on the plain session flags, not on the `XrrIs*` predicates.**
+`XrrIsHosted`, `XrrIsHost` and `XrrIsClient` (`xrr_core.script`) each make one to three luabind method
+calls. `XrrSessionActive`, `XrrHosting` and `XrrPeerCount` are plain globals, so reading one costs no
+binding call. `xrr_core.script` seeds them at VM load, and `XrrNetManager::sync_lua_session_flags`
+(`net/xrr_net_manager.cpp`) rewrites them when they change. Test those first on any per-frame or
+per-NPC path.
+
+**Vanilla: every engine userdata shares one metatable.** The `class_rep` constructor
+(`luabind/src/class_rep.cpp`) gives every C++ class the registry's single `cpp_instance` metatable;
+Lua-side classes (`class "foo"`) share another one, `lua_instance`. So
+`getmetatable(v) == getmetatable(game.CTime())` is true for a `game_object`, a `vector`, an
+`ini_file` or any other engine userdata. To identify a bound class in C++, use
+`luabind::detail::is_class_object(L, idx)` and compare `rep->crep()->name()` with the bound name
+(xrRazom: `sync/xrr_pstor_serialize.cpp` tests for `"CTime"`). `luabind::object_cast_nothrow<T*>`
+also works, but builds a `luabind::object` per call. In Lua, test for a method the class has
+(`v.get ~= nil`) instead.
+
+**Vanilla: a Lua subclass copies its base class's members when it is defined.** `class "sub" (base)`
+copies the base's member table into the subclass's own table (`copy_member_table` in
+`luabind/src/create_class.cpp`). A method call on an instance then looks in the instance's table and
+then in its own class's table (`class_rep::lua_class_gettable`), never in the base's. So:
+- Replacing `base.method` after the subclass was defined does not reach subclass instances. Mod
+  classes are defined at script load, before any `apply()`, so this is the normal case for a patch.
+- An explicit super-call, `base.method(self)`, reads the base table at call time and does see the
+  wrap.
+- Replacing a method that the class itself defines is safe.
+
+Example: wrapping `bind_hf_base.hf_binder_wrapper.pickup` never ran for `placeable_light_wrapper`
+instances, which are a subclass. Wrap the entry sites (UI button methods, module functions) or each
+concrete class's own table.
+
+## Callbacks and registries
+
+**Vanilla: the live callback registry is `axr_main`.** `RegisterScriptCallback`,
+`UnregisterScriptCallback` and `SendScriptCallback` are thin wrappers over `axr_main.callback_set`,
+`callback_unset` and `make_callback` (`axr_main.script`). The companion `_g_patches.script` redefines
+`RegisterScriptCallback` to pass extra arguments through, and adds `RegisterScriptCallbackPre` /
+`RegisterScriptCallbackPost`. `dynamic_callbacks.lua` defines the same names, but it loads before
+`_g.script`, which replaces them. So `dynamic_callbacks.lua` is not the live registry.
+
+**Vanilla: handlers run in a fixed order, not hash order.** `make_callback` walks a callback's
+handlers sorted by a numeric priority that `callback_set` assigns:
+1. Tier first: `CALLBACKS_PRE`, then `CALLBACKS_NORMAL` (the default), then `CALLBACKS_POST`.
+2. Inside a tier, any `before` / `after` constraints given at registration.
+3. Otherwise, registration order: each new registration takes the next index for that callback name.
+
+Most registrations happen in `on_game_start`, which runs in script-name order (see
+[the two-pass loader](#monkey-patching-and-capture-timing)). So `warfare` and `ish_*` handlers run
+before `xrr_*` ones.
+
+Re-registering a function that is still registered keeps its place. Unregistering it and registering
+it again gives it a new index, so it then runs last in its tier. The registry tables are file-locals of
+`axr_main.script`, so that unregister-and-register round trip is the only way another script can move
+a handler.
+
+**Vanilla: the registry keys on the function value, so rebinding the module field does nothing.**
+`callback_set` stores `intercepts[name][func]`. After `RegisterScriptCallback(name, mod.handler)`:
+- `mod.handler = NOP` rebinds the field, but the registry still holds the original function, which
+  keeps running.
+- It also breaks the matching `UnregisterScriptCallback(name, mod.handler)`, which now passes `NOP`
+  and removes nothing. The original stays registered for the rest of the VM's life.
+
+Rule: never NOP a module field after its function was registered. Two routes work instead:
+- Unregister the registered function. xrRazom's `unregister_cb(name, tbl, field)`, at the top of
+  `xrRazom/gamedata/scripts/xrr_patch_client.script`, unregisters whatever function the field holds
+  now. The five warfare callbacks go through it.
+- Register a second handler and make the mod's own body inert in your role
+  (`xrr_patch_glowstick.script` does this for a mod's `on_key_press`).
+
+Two cases `unregister_cb` cannot handle:
+- **A `local function` handler.** The module has no field for it, so there is nothing to unregister.
+  Assigning a field of that name creates a value nobody reads. Examples: `bind_anomaly_field.script`'s
+  `load_state` and `pda.script`'s `npc_on_net_spawn`. Suppress such a handler by wrapping the module
+  functions it calls.
+- **A module's `on_game_start`.** `X.on_game_start = NOP` from `xrr_callbacks.on_game_start` is too late
+  for every module whose file name sorts earlier, because `axr_main` has already called that module's
+  `on_game_start`.
+
+**Vanilla: `make_callback` has no `pcall` and no veto.** It calls every handler directly and ignores
+return values. So:
+- One handler that throws aborts the rest of that dispatch.
+- No handler can stop the chain, and none can read the chain's verdict, except through a shared
+  argument (a `flags` table) that every handler writes.
+
+**Vanilla: `actor_on_first_update` fires once, even if it throws.** The actor's binder is the Lua
+object the engine attaches to the actor to deliver its engine callbacks. The sequence:
+1. `actor_binder:update` (`bind_stalker.script`) clears the `bCheckStart` flag.
+2. It then calls `bind_stalker_ext.actor_on_first_update`, which sends the callback.
+
+A throwing handler therefore cancels the remaining first-update handlers for good. A backstop must
+wrap the module function `bind_stalker_ext.actor_on_first_update` and do its
+work in the same tick.
+
+**Vanilla: time events store the function value when they are created.** The live
+`CreateTimeEvent(ev_id, act_id, delay_s, f, ...)` is the companion one (`_g_patches.script`):
+- `delay_s` is the first delay in seconds.
+- The event is removed only when `f` returns exactly `true`; any other return runs it again on the next
+  frame.
+- A second `CreateTimeEvent` with the same `ev_id` / `act_id` while one is pending is ignored.
+- `f` and the arguments are stored at the call. A wrap of `mod.fn` therefore reaches a time event only
+  if the `CreateTimeEvent` call runs after the wrap and names `fn` then.
+
+This is the registry's rule again: whether a wrap is seen depends on when the code reads `mod.fn`,
+not on which API stores it.
+
+**Vanilla: callers pass more arguments than a functor's usual signature.** For example
+`tasks_multifetch.script` calls `task_functor.multifetch_task_descr_functor` with a fifth argument. A
+wrapper must forward `...` (xrRazom: `xrr_patch_task_guards.script`).
+
+## Monkey-patching and capture timing
+
+A monkey-patch replaces another script's function or method at runtime with a wrapper that usually
+calls the original. xrRazom's live in `xrRazom/gamedata/scripts/xrr_patch_*.script`; most install from an
+`apply()` that `xrr_callbacks.on_game_start` calls.
+
+**Vanilla: `axr_main.on_game_start` loads every script before it starts any.** It works in two passes:
+1. It lists the `*.script` files in `$game_scripts$` (root only) in name order (the engine's file list is a set sorted by name, `file_pred` in `LocatorAPI.h`), with lowercased
+   names, skipping a short ignore list (the registrators, `axr_main` itself, …).
+2. Pass 1 indexes `_G[<name>]` for each file. That auto-loads the file, so its whole body runs, and
+   keeps the names whose module has an `on_game_start`.
+3. Pass 2 calls those `on_game_start` functions in the same order.
+
+So when any `on_game_start` runs, every script's file scope has already run.
+
+**xrRazom: capture a patch's original inside `apply()`, never at file scope.** A file-scope
+`local _orig = mod.Class.method` runs in pass 1. At that point only the files that sort before `xrr_*`
+have run, so the capture holds the method as those files left it. Mods conventionally patch from
+`zz*` / `zzz*` files, which sort after `xrr_*`, so a file-scope capture misses their replacements.
+Inside `apply()` (pass 2) every file-scope replacement is in place. The shape:
+1. Declare the local without a value at file scope, so the wrapper closures see it.
+2. Assign it at the top of `apply()`.
+
+`xrr_patch_client.script`'s `_old_item_parts_evaluate` is an example.
+
+The miss can be total. GAMMA (the large Anomaly mod pack xrRazom supports) sometimes ships the patched
+method in its base script as an empty stub: Serious Workshop optimization's `ui_workshop.script` has
+`UIWorkshopCraft:Craft` with only a `--MONKEY PATCHED` comment in its body. A capture of that stub
+delegates to nothing, with no error and no log line. The tell is a split by role:
+- On the host or in solo, the feature silently does nothing.
+- On the peer it works, because the peer path runs xrRazom's own code and never calls the original.
+
+**Vanilla: a class is a field of its module.** `class "heli_combat"` in `heli_combat.script` is
+`heli_combat.heli_combat`, and its methods live there: wrap `heli_combat.heli_combat.is_enemy`.
+Assigning `heli_combat.is_enemy` only creates a module field that nothing reads.
+`xrr_patch_common.script` logs when a class or method it expects is missing, so a renamed class shows
+up in the log.
+
+**Vanilla: the actor binder copies module functions when the actor spawns, so wrap them in
+`apply()`.** At the actor's `net_Spawn`, `actor_binder:reinit` (`bind_stalker.script`) copies module
+functions such as `bind_stalker_ext.actor_item_to_slot` into its engine callback table by value.
+`apply()` runs earlier, inside the `CALifeSimulator` constructor, so a wrap installed there is the
+value `reinit` copies. Replacing a
+method on the already-bound `bind_stalker.actor_binder` class was observed not to reach the live
+binder; the cause is not pinned. Wrap the plain module function the binder calls instead.
+
+## Engine lifecycle points seen from Lua
+
+**xrRazom: `XrrIsHosted()` is false through `on_game_start` on the host's first world entry.**
+`XrrIsHosted()` is `XrrNet():IsListening()` (`xrr_core.script`), so it is true on a host with no peers
+connected, and false in solo play and on a peer. The host's listen socket opens late:
+1. `on_game_start` runs at VM build, during the level load.
+2. The socket opens in `XrrNetManager::maybe_host_auto_start` (`net/xrr_net_manager.cpp`), which
+   `XrrNetManager::update` calls from the actor's `UpdateCL`. It waits for `g_pGameLevel->bReady` and a
+   live `Actor()`, and never runs on `fake_start` (the placeholder level a boot can pass through).
+3. The socket then stays open across level changes: only `XrrNetManager::end_session` closes it. So
+   on later world entries `XrrIsHosted()` is already true at `on_game_start`.
+
+So an install-time `if not XrrIsHosted() then return end` skips the first world entry and installs on
+the later ones. The host's behaviour then depends on whether the player has changed level since
+loading. Instead:
+- Gate host behaviour at call time, inside the wrapper (the convention across
+  `xrr_patch_common.script` and `xrr_patch_zcp.script`).
+- For a decision that must be made at install time, use `XrrWillHost()` (`XrrNetManager::will_host`:
+  listening already, or the host-session setting says this process will host).
+
+The peer has no such gap. It connects at the main menu, so `XrrIsClient()` is already true at
+`on_game_start`, and `xrr_callbacks.on_game_start` gates `xrr_patch_client.apply()` on it.
+
+**Vanilla: `level.present()` is true during a boot, before any world exists.** `level.present()` tests
+`g_pGameLevel` (`level_script.cpp`), which the `IGame_Level` constructor sets. That is before the
+server connects, before a-life exists and before there is an actor. That early truth opens a window on
+an xrRazom peer:
+1. The peer's boot pauses on the loading screen until the host's join data arrives (the boot hold,
+   `net/xrr_net_level_change.cpp`).
+2. While it waits, the peer dispatches join-flow messages, the ones allowed before a world exists
+   (`XrrNetManager::pump_join_flow`).
+3. A handler run from that pump sees a "present" level with no world behind it.
+
+The in-game test on such a path is `XrrNetManager::is_game_loaded()`, not `level.present()`:
+- C++ makes the LOAD_LEVEL decision with `is_game_loaded()` (`handle_load_level`,
+  `net/xrr_rpc_join.cpp`). Lua gets only `xrr_change_level`, on the cross-level branch.
+- A Lua hook that C++ may call from the pump checks `alife()` before touching the world
+  (`xrr_release_level_shadows` in `xrr_net_client.script`).
+
+**Vanilla: `actor_item_to_slot` fires for every slotted item as it spawns.** It is not only a reaction
+to a player's move. During the level load:
+1. `CInventory::Take` (`Inventory.cpp`) reads the item's `m_ItemCurrPlace.slot_id`, taken from its
+   server entity (the a-life record, or CSE, behind the live object), and calls `CInventory::Slot`.
+2. `Slot` ends in `CInventoryOwner::OnItemSlot` (`InventoryOwner.cpp`), which fires the engine
+   callback `GameObject::eItemToSlot`.
+3. The actor binder routes it to `bind_stalker_ext.actor_item_to_slot`, which sends the script
+   callback `actor_item_to_slot`.
+
+The binder wires its callback table in `actor_binder:reinit`, at the actor's `net_Spawn`, before its
+inventory children spawn. So the callback is live for the whole spawn wave, before the actor's first
+update. A mod that answers it reads its own state at that moment.
+
+**xrRazom: peer-side actor state that a spawning inventory can trigger must already be in place at
+world creation.** The seam is `xrr_inject_peer_gear` in `CLevel::xrr_net_start_world`
+(`Level_start.cpp`), before `Server->SLS_Default`. It also applies the peer's m_data (the save-game
+table vanilla scripts keep their state in) through `XrrPendingRestore::inject_at_world_create`.
+Example: a weapon-inspection mod arms off this callback and keeps an "already seen" state. If that
+state arrives any later, the mod replays its animation on every join.
+
+## Vanilla script state traps
+
+**Vanilla: after a save load, `task_manager`'s task objects have no engine task yet.** A task's `t`
+field (its engine `CGameTask`) is not saved. It stays nil until `CGeneralTask:check_task`
+(`task_objects.script`) rebinds it with `db.actor:get_task(id, true)` on a later update. C++ that needs
+the engine task should ask the engine directly: `GameTaskManager().HasGameTask(id, true)`
+(`GametaskManager.cpp`; xrRazom: `sync/xrr_join_sync.cpp`, `sync/xrr_map_mark_sync.cpp`).
+
+**Vanilla: an object parked on a timer section has not finished its logic.** In `xr_logic.script`, an
+`on_timer` / `on_game_timer` switch fires once enough real or game time has passed since the section
+activated (`activation_time` / `activation_game_time`). Until then the object looks settled, but its
+next section, and that section's effects, still run later. A check for "has this state machine
+finished?" must treat a section with a timer switch as pending.
+
+**Vanilla: `game_relations.reset_all_relations()` corrupts the faction matrix.** It reads
+`[communities_relations]` by column index, using `factions_table_all`'s order (`game_relations.script`).
+The ltx columns follow a different order (`actor`, `monster`, `trader`, `army_npc`, … in
+`game_relations.ltx`), so the function writes values into the wrong faction pairs. xrRazom: the peer
+replaces it with a no-op in `xrr_patch_client.apply()`. The host owns the faction matrix and sends it to
+the peer (`COMMUNITY_RELATIONS`, a full snapshot or one delta).
+
+## Strings and formatting
+
+**Vanilla: `strformat` is not `string.format`.** `strformat` (`_g.script`) replaces each `%s` with
+`tostring` of the next argument, using `gsub`. Every other specifier (`%d`, `%f`, `%g`, `%x`, widths,
+precisions) is copied into the output as literal text, with no error:
+
+```lua
+strformat("%s=n%.6g", "condition", 0.5)   --> "condition=n%.6g"
+```
+
+The failure surfaces far from the call site, for example as an RPC payload that arrives as
+`sec|%.4f|%.4f|…` and is refused as malformed on the other machine. One more quirk: when the first
+argument is a userdata, every placeholder becomes the text `userdata`.
+
+**Vanilla: `printf` and `printe` substitute `%s` only, too.** They are Lua functions in `_g.script`, not
+C++ bindings (`script_engine_script.cpp` binds `log`, not `printf`). Each `%s` becomes `tostring` of its
+argument (a vector prints as its components); `%d` and `%.1f` print literally.
+
+For anything but `%s`, use `tostring` (LuaJIT formats a number with `%.14g`, exact enough for world
+coordinates and radians) or the real `string.format`.
+
+## System ini reloads
+
+**Vanilla: `pSettings` can be destroyed and recreated mid-level.** `reload_system_ini()`
+(`script_ini_file_script.cpp`, under `INI_FILE_EXTENDED_EXPORTS`) destroys the system ini, `pSettings`,
+and builds a new one from `system.ltx`. `_g.script`'s `reload_ini_sys` wraps it and refreshes the Lua
+global `ini_sys`. GAMMA's language mods call it from the options menu, mid-level. Consequences:
+- A C++ cache over `pSettings` must notice the new instance. xrRazom's `section_traits`
+  (`sync/xrr_possession.cpp`) clears itself when the `pSettings` pointer changes. A pointer key is not
+  airtight, though: the new instance is allocated right after the old one is freed, so it can land at
+  the same address.
+- A Lua module that kept `system_ini()` in its own local before the reload still holds the destroyed
+  instance. Only the global `ini_sys` is refreshed.
+- The HELLO config fingerprint is computed once per process (`xrr_local_config_fingerprint`,
+  `net/xrr_net_handshake.cpp`), so it reflects the first `pSettings`, not a reloaded one.

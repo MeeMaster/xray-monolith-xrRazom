@@ -154,6 +154,7 @@ Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Netwo
 `docs/engine/` holds engine and vanilla behaviour by subject, with xrRazom's additions; each fact names the code it describes. Read the matching doc before changing that area:
 
 - `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
+- `docs/engine/lua-script-env.md` — the Lua VM, globals and namespaces, luabind binding rules, callbacks, monkey-patching (`xrr_patch_*`), engine lifecycle from Lua.
 
 A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
 
