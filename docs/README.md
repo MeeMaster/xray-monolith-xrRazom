@@ -9,6 +9,7 @@ Design records, audits, guides and mod-support notes for xrRazom. Folders say wh
 | `journeys/` | Post-mortem narratives of how a hard problem was worked out |
 | `handoffs/` | One-shot task prompts written for another agent |
 | `guides/` | Living how-to and reference for hosting, modding and the Lua API |
+| `engine/` | Engine and vanilla behaviour, with xrRazom's additions, by subject; every fact names the code it describes |
 | `mt/` | The multithreading track: stage plans, merge notes, diagnoses |
 | `perf/` | Performance plans, audits and captures |
 | `gamma/` | GAMMA mod-pack support: status matrix, hook surface, per-mod notes |
@@ -209,6 +210,12 @@ When a doc's state changes, update its row here. The document's own header is no
 |---|---|---|
 | [xrr_issue62_wire_shapes_handoff.md](handoffs/xrr_issue62_wire_shapes_handoff.md) | reference | Handoff for the issue-62 wire-shape audit: one struct per recurring request form |
 | [xrr_step2_decoupling_grounding_task.md](handoffs/xrr_step2_decoupling_grounding_task.md) | reference | Task spec for the multi-agent grounding pass on XrrNetManager decoupling |
+
+## engine/
+
+| Doc | Status | What it is |
+|---|---|---|
+| [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
 
 ## guides/
 

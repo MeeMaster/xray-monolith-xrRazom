@@ -149,6 +149,14 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 Key engine files that call xrRazom: `Level_start.cpp`, `Actor.cpp`, `Actor_Network.cpp`, `CustomMonster.cpp`, `entity_alive.cpp`, `alife_update_manager.cpp`, `alife_storage_manager.cpp`, `CGameObject::net_Spawn`, `CEntityAlive::Die`, `CSoundPlayer::play()`.
 
+## Engine reference docs
+
+`docs/engine/` holds engine and vanilla behaviour by subject, with xrRazom's additions; each fact names the code it describes. Read the matching doc before changing that area:
+
+- `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
+
+A new engine or vanilla fact goes into the matching doc, committed with the work that found it — not into memory.
+
 ---
 
 ## Message protocol
