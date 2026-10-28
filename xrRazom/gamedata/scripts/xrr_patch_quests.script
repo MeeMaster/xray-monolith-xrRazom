@@ -1445,8 +1445,9 @@ function apply()
         end
     end
 
-    -- Vanilla removes the package by section from db.actor only. Section-keyed
-    -- party consume is safe: a package is unique per task.
+    -- Vanilla removes the package by section from db.actor only. The party consume is
+    -- section-keyed too, so it may take an identical copy (GAMMA's RF Receiver hands
+    -- out the same quest_package_N): copies of a section are interchangeable.
     if xr_effects and xr_effects.remove_delivery_item then
         local _orig_rdi = xr_effects.remove_delivery_item
         xr_effects.remove_delivery_item = function(actor, npc, p)

@@ -1,7 +1,8 @@
 --[[
-  xrRazom — peer m_data surrogate: a peer never saves, so the save_state / load_state
-  registry never fires for it. prime() and apply() fire it at session boundaries;
-  between them the engine sweeps the manifest keys off the live m_data.
+  xrRazom — peer m_data surrogate. A peer saves only in change_level()'s autosave, and
+  a join loads no save of its own, so its keys ride PeerDb instead. prime() and apply()
+  fire save_state / load_state at session boundaries; between them the engine sweeps
+  the manifest keys off the live m_data.
 ]]
 
 -- Top-level m_data keys that belong to the peer alone; a key absent here stays
