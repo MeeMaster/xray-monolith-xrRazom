@@ -1,0 +1,775 @@
+# The actor, the peer avatar and NPCs
+
+Engine behaviour to know before you touch the player, another player's body or an NPC, in vanilla X-Ray
+and in xrRazom: how the actor's condition, movement and death work, what the peer avatar is and how
+vanilla code and Lua see it, how hits and before-hit callbacks run on both machines, what a mirror NPC
+still runs on a peer, and how often an NPC's state advances. Each fact names the file and function it
+describes, so you can re-check it against the tree. **Vanilla** marks engine, base-script or GAMMA-mod
+behaviour; **xrRazom** marks what this repo adds.
+
+Terms used throughout:
+- The **actor** is the local player's own `CActor`, id 0 on every machine.
+- The **peer avatar** (or **avatar**) is another player's body on this machine: a `CXrrPeerAvatar`
+  (`CActorMP` → `CActor`), spawned without `M_SPAWN_OBJECT_ASPLAYER`, so it is never the actor.
+- A **mirror** is a peer's copy of one of the host's online creatures (`CCustomMonster` or `CAI_Crow`).
+  On a peer every creature of those classes is the host's.
+
+[alife-objects-ids.md](alife-objects-ids.md) covers ids, spawning, death as a queued event and
+invulnerability; [networking.md](networking.md) covers the NPC stream and its send rates;
+[lua-script-env.md](lua-script-env.md) covers the script layer;
+[world_sync_creatures.md](../guides/world_sync_creatures.md) covers how mirrors are created and kept
+passive. Where files live:
+- A bare engine file is in `src/xrGame/`. `xr_object.*` and `xrSheduler.cpp` are in `src/xrEngine/`;
+  `PHSimpleCharacter.cpp` is in `src/xrPhysics/`.
+- `core/`, `net/`, `sync/`, `mirror/`, `player/` and `ai/` are under `src/xrGame/xrRazom/`.
+- `xrRazom/gamedata/scripts/` is xrRazom's Lua. Repo-root `gamedata/scripts/` is the engine's companion
+  Lua. Any other bare `*.script` is vanilla (base archive).
+- A GAMMA mod's script is under `<Mo2>\mods\<mod>\gamedata\scripts\` (the `Mo2` root is in
+  `build.local.ps1`).
+
+## Contents
+
+- [The actor](#the-actor) — `AddControlVel` pushes, the condition step on a clock jump, the sleep rate,
+  scripted health writes and the wounded seam, lethal scripted deaths, GAMMA's health writers, refused
+  health writes on remote-authored entities.
+- [The peer avatar](#the-peer-avatar) — what the class overrides, the real inventory it carries on the
+  host, info-portion forwarding, local-view landmines, weapon replay, torso animation and use clips.
+- [How vanilla code and Lua see the avatar](#how-vanilla-code-and-lua-see-the-avatar) — `IsStalker`
+  and `character_community`, actor-anchored sites, the identity swap, meet and conditions, helicopters,
+  anomalies.
+- [Hits](#hits) — `weaponID`, before-hit listeners on both machines, GAMMA damage and vetoes inside
+  before-hit, invulnerability on a relayed hit, hit and death order.
+- [Mirror NPCs](#mirror-npcs) — what a mirror still runs, callbacks past the binder gate, the best-item
+  cache, script animations, torches, sounds, anomaly gates, facing, wounded dialogs.
+- [Monster abilities on mirrors](#monster-abilities-on-mirrors) — control coms replayed from edges,
+  jumps, the ability byte and one-shot effects, the fake-death join gap.
+- [NPC refresh and interpolation](#npc-refresh-and-interpolation) — crows, the schedule interval, the
+  50 ms buffer, underruns on a mirror, the host's bubbles around peers.
+
+## The actor
+
+### Movement
+
+**Vanilla: `AddControlVel` sets a direction, not a force.** `CPHSimpleCharacter::ApplyAcceleration`
+normalises the control acceleration and applies `mass × pull_force` along it, so the magnitude passed to
+`AddControlVel` is ignored. `CPHMovementControl::Calculate` also caps the body's speed with
+`SetMaximumVelocity(mAccel / 10)`. A shove from outside therefore needs two things:
+1. a re-feed every tick, because one call moves the body about one frame of walking;
+2. a large enough magnitude to lift the speed cap above the pusher's own speed.
+
+**xrRazom: the player push re-feeds its direction every tick, at a magnitude that lifts the cap.**
+The receiver stores the direction for `PUSH_RESIDUAL_MS` (`net/xrr_rpc_player_sync.cpp`).
+`xrr_player_sync_tick` re-applies it each tick at `PUSH_VEL_CAP` = 150, which lifts the cap to about
+15 m/s (`player/xrr_player_sync.cpp`).
+
+### Condition and clock jumps
+
+**Vanilla: a world-clock jump becomes one uncapped condition step.** `CEntityCondition::UpdateConditionTime`
+(`EntityCondition.cpp`) takes the game time elapsed since its last call, in seconds, with no cap. A clock
+jump therefore lands as one giant step of satiety (and through it health), power, radiation, psy,
+bleeding and boosters. Thirst and sleepiness are Lua and step-based, so they barely move on a jump.
+
+**xrRazom: the condition baseline is reset only on the join's `TIME_SYNC`.**
+`XrrResetConditionTimeBaseline()` (`EntityCondition.h`) clears `m_bTimeValid`. The next step is then
+zero, and the accumulated deltas are dropped. xrRazom calls it only on the join's `TIME_SYNC` (see
+[networking.md](networking.md#the-world-clock)), so the vanilla drain after a sleep is kept.
+
+**Vanilla: the sleep rate applies only while `actor_is_sleeping` is held.**
+`CActorCondition::IsSleeping` is `HasInfo("actor_is_sleeping")`. It picks the sleep rates for
+satiety (`satiety_v_sleep` 0.000006 against `satiety_v` 0.00002 in `actor.ltx`, 3.3× slower), power,
+alcohol and regeneration. A clock jump is consumed by the next condition tick, so a jump applied after
+the flag clears is billed at the awake rate. xrRazom holds the flag until the jump has been consumed
+(`xrRazom/gamedata/scripts/xrr_patch_weather.script`).
+
+### Scripted health writes and death
+
+**xrRazom: in a session, a script health write at or below the wounded threshold downs the local
+player instead of killing.** `CActorCondition::UpdateCondition` (`ActorCondition.cpp`) first calls
+`xrr_wounded_on_external_health` (`sync/xrr_wounded.cpp`), the **wounded seam**. The seam catches
+health that a script wrote bypassing the hit pipeline:
+- It acts only for the local actor and only while the wounded feature is armed (`armed()`): on a peer,
+  or on a host with active peers, and only while the host's rescue session rule is on
+  (`xrr_wounded_rule_rescue`).
+- A write at or below `XRR_WND_ENTER_T` is clamped to `XRR_WND_FLOOR_HP`, and the actor enters the
+  wounded state.
+- While the actor is already wounded, a drop with a hit behind it lands as damage scaled by
+  `XRR_WND_DMG_SCALE`, the same factor a wounded player's ordinary hits take
+  (`xrr_wounded_scale_staged_hit`). A drop without a hit (a script re-asserting -1 or 0 every tick) is
+  refused.
+
+So in co-op, a mod's "you did it wrong, reload" kill with `db.actor:set_health_ex(0)` produces a
+rescuable downed player. Anything the mod expected the reload to reset stays set.
+
+**Vanilla: `db.actor:kill(db.actor)` is the lethal scripted death.** The emission
+(`surge_manager.script`), psy death (`arszi_psy.script`), thirst (`actor_status_thirst.script`) and the
+`kill_actor` effect (`xr_effects.script`) use it. The chain:
+1. `CEntity::KillEntity` (`Entity.cpp`) without the bypass flag only raises `eActorBeforeDeath` and
+   returns.
+2. `bind_stalker_ext.actor_on_before_death` sends `actor_on_before_death`; unless a listener vetoes, it
+   calls `db.actor:kill(db.actor, true)`.
+3. That kill latches `AlreadyDie()`, and the wounded seam returns on `AlreadyDie()`.
+
+So when a mod's scripted death must stay a death, the mod's patch swaps its health write for `kill` in
+a session. Do not add a general bypass to the wounded feature: GAMMA's damage mods apply ordinary
+damage with `set_health_ex` too, so the write alone cannot tell a death from damage.
+
+**xrRazom: never rely on a death and reload to reset a mod's file-local state.** Two co-op facts break
+that assumption:
+- GAMMA's Soulslike mode (`soulslike.script`) vetoes `actor_on_before_death` and respawns the player:
+  no death, no reload, no VM rebuild.
+- A dead peer's "load last save" asks the host to load its own last save, which rewinds the whole
+  party (`PEER_LOAD_LAST_SAVE_REQUEST`, `handle_peer_load_last_save_request` in `net/xrr_net_rpc.cpp`).
+  With `xrr_allow_peer_save_load` off the host refuses, and the peer stays dead: rejoining does not
+  resurrect a peer at zero health.
+
+Clear such file-local state from the mod's patch instead.
+
+**Vanilla: `g_Alive()` is a health sample, not the death event.** `CEntity::g_Alive()` is
+`GetfHealth() > 0`. A script write below zero is visible for a frame or more before the wounded seam
+restores it. So a one-shot death edge must ride `Die()`, never a `g_Alive()` poll. xrRazom sends the
+local player's `PLAYER_DIED` from two places:
+- `xrr_on_entity_die` (`sync/xrr_alife_send.cpp`, called from `CEntityAlive::Die`);
+- `xrr_player_sync_tick`, once `AlreadyDie()` latches (`xrr_player_sync_on_local_death`,
+  `player/xrr_player_sync.cpp`).
+
+Death itself is a queued event; see [alife-objects-ids.md](alife-objects-ids.md#ownership-and-events).
+
+**Vanilla (GAMMA): several mods write the actor's health directly.** None of them touches
+`m_fDeltaHealth`, so engine logic that watches health deltas misses all of them. Two such consumers:
+- The **last-chance clamp**: vanilla `CEntityCondition::UpdateCondition` lands a staged hit that would
+  take health from above `m_fKillHitTreshold` to below zero at `m_fLastChanceHealth`
+  (`last_chance_health`) instead.
+- The wounded entry on a hit (`xrr_wounded_on_condition_update`).
+
+The wounded seam above exists for these writes.
+- Actor Damage Balancer (`grok_actor_damage_balancer.script`, `actor_on_before_hit`) zeroes
+  `shit.power` and writes `actor:set_health_ex(actor.health - damage)` itself.
+- Radiation Effects Overhaul (`grok_progressive_rad_damages.script`) drains health from
+  `actor_on_update` with `set_health_ex`. That bypasses god mode: `CActor::Hit` returns before the
+  before-hit callback in god mode, but this drain is no hit.
+- Body Health System's winning `zzz_player_injuries.script` (shipped by Voiced Actor Refined) writes
+  `db.actor.health = -1` on every update while head or torso health is 0. Only its
+  `actor_on_before_death` resets that.
+- Psy rework (`arszi_psy.script`) calls `set_health_ex(0)` every tick while `actor_psy_health <= 0.001`,
+  with no lower clamp and no reset on death.
+
+The last two are **latches**: they keep re-applying the kill, so without help a rescued player is
+downed again on the next tick. xrRazom's `xrr_patch_bhs.script` and `xrr_patch_arszi_psy.script` lift
+them on `xrr_on_actor_revived`. A one-shot `set_health_ex(0)` and the radiation drain are not latches.
+Known gap: co-op lets a save carry the downed state, so a save made while downed loads downed.
+
+**xrRazom: a script cannot write the health of a remote-authored entity or a corpse.**
+`CScriptGameObject::SetHealth` (`script_game_object.cpp`) and `SetHealthEx` (`script_game_object4.cpp`)
+return early when `xrr_script_health_write_refused(id)` (`mirror/xrr_mirror_registry.cpp`) is true.
+It is true for an avatar on any machine, and for a mirror (alive or dead) on a peer. The refusal is
+logged at most once a second. The reason: the owner streams that health, and a positive write would
+revive a corpse.
+
+## The peer avatar
+
+**xrRazom: the avatar is an actor-class entity that is never the player.** `CXrrPeerAvatar`
+(`player/xrr_peer_avatar.*`) derives from `CActorMP` → `CActor`; its section is `[xrr_avatar]` and its
+clsid `XRRAVATR`. The host spawns one per peer. A peer holds a local avatar for every other player:
+one for the host's own actor and one for each other peer, never one for itself
+(`bulk_add_peer_avatar`, `player/xrr_peer_proxy.cpp`). The spawn strips `M_SPAWN_OBJECT_ASPLAYER` (see
+[alife-objects-ids.md](alife-objects-ids.md#ids)). The engine's own remote-actor branch of
+`shedule_Update` animates the avatar once its `NET` / `NET_A` queues are fed. Overrides worth knowing:
+- `Hit` never applies damage locally, because avatar health is owner-authoritative. It relays the hit
+  to the player the avatar stands for (`xrr_relay_npc_hit_to_peer` on the host,
+  `xrr_send_peer_actor_hit` on a peer).
+- `Die` bypasses `CActor::Die`, which is written for the player (death camera, game-over tutorial), and
+  calls `CEntityAlive::Die` directly. `apply_death`, on the owner's `PLAYER_DIED`, is the only way an
+  avatar dies; `apply_player_state` keeps streamed health above zero.
+- `net_Export` / `net_Import`, `net_Relevant` and `OnEvent` skip `CActorMP`'s vanilla-MP versions.
+- `UpdateArtefactsOnBeltAndOutfit` is empty: `CActor`'s version keys its interval on a function-local
+  static shared by every `CActor`, so an avatar running it would starve the local player's update.
+
+### What the avatar carries
+
+**xrRazom: on the host, the avatar holds the peer's real, full inventory.**
+`xrr_materialize_avatar_inventory` (`sync/xrr_possession.cpp`) runs once the avatar is online after
+`CLIENT_READY` (queued by `handle_client_ready`, `net/xrr_rpc_join.cpp`). It reads PeerDb, xrRazom's
+persistent per-peer data:
+- It creates one entity per PeerDb `inventory` entry, at the id PeerDb records, with no slot filtering.
+- It clears `flCanSave` on each, because the avatar is never saved.
+- An id the loaded world already owns stays PeerDb-only and is logged.
+
+So on the host, `get_total_weight()`, `item_in_slot(...)` and `active_item()` on the avatar answer with
+the peer's gear. A mod function that reads `db.actor:<inventory thing>` for a peer needs no new sync.
+Run it under the **identity swap**, which points `db.actor` at the avatar (`XrrPlayerIdentityCall`, see
+[the identity swap](#the-identity-swap)), and its reads land on the peer's real items.
+`XrrAlife():PartyItemCount` (`net/xrr_net_script.cpp`) counts from PeerDb instead. That is a separate
+model, not evidence that the avatar is empty.
+
+**xrRazom: worn slots follow by id; belt and backpack placement does not.** `PLAYER_EQUIPPED` carries
+the sender's outfit, helmet and torch ids. `CXrrPeerAvatar::reconcile_worn_gear` slots each wanted item
+from the avatar's real inventory:
+- The outfit goes first, because slotting it moves a helmet the outfit does not allow into the
+  backpack.
+- When an item arrives late, `reconcile_worn_gear` retries from `OnItemTake`.
+
+Known gap: belt and backpack placement keep their join-time state.
+
+**xrRazom: some player state is not inventory and has no Lua accessor on the avatar.**
+- Stance (`mcCrouch` and the rest) lives in `mstate_real`. It arrives through `AI_FLAGS` and
+  `PLAYER_STATE`'s trailing movement word (`m_xrr_wire_mstate`).
+- "Recently fired" arrives as `ACTOR_SHOTS`.
+- `IsMoveState(...)` (`_g.script`) reads `level.actor_moving_state()`, which is the local player's
+  state whatever `db.actor` points at.
+
+`XrrPlayers()` does expose `IsProxySafemode` and `IsProxyWeaponStrapped`.
+
+### Info portions
+
+**xrRazom: the avatar has no info portions of its own.** `CXrrPeerAvatar::TransferInfo` and `HasInfo`
+forward to the local actor (`g_actor`). The reason: vanilla `give_info(x)` is
+`db.actor:give_info_portion(x)`, and `CInventoryOwner::TransferInfo` writes the calling object's own
+registry. Under the identity swap `db.actor` is the avatar. Without the forward, a mod inside a
+before-hit listener would write a given info portion into the avatar's registry, so the host's actor
+would never have it; a test would read the avatar's empty registry.
+
+### Local-view landmines in `CActor` code
+
+**xrRazom: `CActor` methods that read local-view globals misbehave on the avatar.** `g_player_hud`,
+`HUD().GetPick()`, `Actor()` and the cameras all describe the local player. When avatar behaviour looks
+relative to the observer, grep the `CActor` method for those globals first. Known instances:
+- `CActor::g_fireParams` (`Actor_Weapon.cpp`) builds the fire ray from the local HUD pick, so a replayed
+  avatar shot would fire along the observer's own view. `CXrrPeerAvatar::g_fireParams` uses the
+  sender's ray carried by `ACTOR_SHOTS` (`set_shot_ray`). A knife swing, which has no `ACTOR_SHOTS`,
+  uses the avatar's first-eye camera, rebuilt from the synced camera angles.
+- The wire `vel` of `PLAYER_STATE` is not a speed. The sender fills it from `GetMovementSpeed()`, which
+  is `NET_SavedAccel`, the commanded acceleration (about 10× the speed). Never cap or seed from it; use
+  the `PLAYER_PHYS` slice's `phys_lin_vel`, kept as `m_xrr_wire_speed`.
+- `make_Interpolation` needs `Position()` re-anchored to the physics body every frame.
+  `PH_B_CrPr` takes its start point from `Position()` (`Actor_Network.cpp`), which vanilla refreshes only
+  at scheduler rate. A stale start point inflates the spline velocity until props break on contact.
+  `CXrrPeerAvatar::UpdateCL` re-anchors it, and `make_Interpolation` caps the spline velocity at
+  `m_xrr_wire_speed × 1.25 + 0.5`.
+
+### Replaying weapons on the avatar
+
+**Vanilla: a rocket launcher attaches its rocket asynchronously.** `CRocketLauncher::SpawnRocket`
+only queues an `M_SPAWN` through `Level().Send`. The fake rocket attaches later, through
+`GE_OWNERSHIP_TAKE` (`CWeaponRG6::OnEvent` → `AttachRocket`), at least a frame on. So when a refill
+and a `FireStart` land in the same tick, `FireStart`'s `getRocketCount()` gate fails, and the shot is
+silently skipped.
+
+**xrRazom: a replayed launcher is re-chambered ahead of the next shot, not in its tick.**
+- After a replayed launch, `CWeaponRG6`'s fire path spawns the next fake rocket at once, for a magazine
+  that holds more than one (`firer_is_mirror && iAmmoElapsed > 1`, `WeaponRG6.cpp`). Despite its
+  name, `firer_is_mirror` is `xrr_is_remote_authored(E)`, so it is true for an avatar too.
+- A single-shot launcher is refilled on the reload edge (`CXrrPeerAvatar::apply_weapon_state` →
+  `refill_weapon`).
+
+Known gap: the first shot after a fresh equip can be a dud.
+
+**Vanilla: a knife swing never reaches `OnShot`.** `CWeaponKnife::FireStart` only calls
+`SwitchState(eFire)` and never reaches `CShootingObject::FireStart`, so no `OnShot` and no
+`ACTOR_SHOTS` fire for a knife.
+
+**xrRazom: knife swings travel as weapon-state edges.** The sender relays them as `eFire` / `eFire2`
+edges on `WPN_STATE_EDGE` (from `CWeapon::SwitchState`, `Weapon.cpp`), and
+`CXrrPeerAvatar::apply_weapon_edge` replays them. The sender also sets the `FLAG_FIRING` bit for a
+knife, but nothing on the avatar reads it: the avatar reads only `FLAG_STRAPPED`, `FLAG_SAFE` and
+`FLAG_AIM` from `AI_FLAGS`.
+
+**Vanilla: missile and weapon states share one enum.** `CMissile` and `CWeapon` both extend `CHudItem`'s
+state enum, so `eThrowStart == eFire` and `eThrow == eReload` numerically.
+
+**xrRazom: a missile edge carries a sentinel so it never reads as a weapon state.** Its sub-state is
+`XRR_WSE_SUB_MISSILE` (0xFF) (`Missile.cpp`), and `apply_weapon_edge` tests that first. Without the
+sentinel, a racing edge would read as a reload. The projectile itself spawns only from
+`PLAYER_GRENADE_THROW`.
+
+**xrRazom: relay a toggle at the point it flips, as an absolute state.** The grenade-launcher mode is
+sent from `CWeaponMagazinedWGrenade::OnStateSwitch(eSwitch)` after `SwitchMode()` succeeds, carrying
+the post-flip mode, not the intent sampled in `CWeapon::SwitchState`. The receiver converges on the
+value instead of tracking toggle parity, and falls back to a silent `SetGrenadeLauncherMode` when the
+avatar's weapon is busy.
+
+### Animation
+
+**xrRazom: one hand-device channel drives the avatar's torso.** Detector, PDA and hand light (a
+`CFlashlight` section, one with `light_section`) are mutually exclusive in the hand, so one
+`PLAYER_EQUIPPED` detector string carries all of them. `CXrrPeerAvatar::note_detector_section`
+classifies that string (`XrrDeviceTorso::classify`, `mirror/xrr_device_torso.cpp`) and runs the device
+torso state machine. `CActor`'s animation selection consults the machine through
+`xrr_device_torso_motion` (`ActorAnimation.cpp`). Binoculars arrive through the weapon channel as a real
+`CWeapon` with the actor's native pose, so both the torso machine and the visual attachment skip them.
+
+**xrRazom: a crouched skeleton never gets a standing torso pose.** `XrrDeviceTorso::resolve_handheld`
+with `cr_strict` returns no motion when an `xrr_cr_torso_*` clip is missing, rather than fall back to a
+`norm_torso` one. A standing pose on a crouched rig breaks the rig.
+
+**xrRazom: zoom reuses the NPC run bit.** On the player path, `FLAG_AIM` is the same bit as the NPC
+path's `FLAG_RUN`, and `FLAG_SAFE` the same as `FLAG_SPRINT` (`ai/xrr_ai_flags.h`, `static_assert`ed).
+The player and NPC encoders are mutually exclusive.
+
+**xrRazom: consumable use clips start in C++.** `CInventory::Eat` (`Inventory.cpp`) calls
+`xrr_on_actor_item_use` with the eaten section, which sends the use gesture to the other machines.
+
+## How vanilla code and Lua see the avatar
+
+### Class tests
+
+**Vanilla: `IsStalker` and `character_community` reject the avatar.** `IsStalker` (`_g.script`)
+admits only `clsid.script_stalker`, `script_actor`, `stalker` and `actor`. The avatar's clsid,
+`XRRAVATR`, is none of them. `character_community` answers `"monster"` for anything `IsStalker` rejects,
+so without a patch the avatar reads as an enemy to every faction.
+
+xrRazom fixes the two differently (`xrRazom/gamedata/scripts/xrr_patch_common.script`):
+- `character_community` is patched globally (`patch_character_community_avatar`): for the avatar's
+  clsid it returns the object's own `character_community()`.
+- `IsStalker` is not patched globally but swapped per site. `XrrAvatarAwareCall` (the local
+  `call_with_proxy_isstalker`) installs an `IsStalker` that also admits the avatar. It calls the wrapped
+  function under `pcall`, then restores the global synchronously; the swap is depth-counted. A mod
+  that saved `IsStalker` mid-swap and restored it afterwards leaves the proxy installed. The swap
+  guards against that: it never captures its own proxy as the original, which would recurse.
+
+Some vanilla `IsStalker` gates are correct as they stand: they decline an avatar, and need no guard.
+- `game_statistics.increment_npc_statistic`: a peer's action never credits the host's stats there.
+- `bind_monster`'s killer branch (`IsStalker(who) and who:alive()`, repo-root
+  `gamedata/scripts/bind_monster.script`).
+
+Other gates are patched because they must see a peer. `patch_motivator_death_dispatch` patches
+`xr_motivator.motivator_binder.death_callback`: when the killer is an avatar, it re-raises
+`npc_on_death_callback` and stamps `death_by_id`.
+
+**xrRazom: C++ type checks see the avatar as an actor; Lua clsid checks do not.** Because the avatar
+is a `CActor`, every `smart_cast<CActor*>` site treats it as an actor automatically. Two other kinds of
+**actor-anchored site** (code that assumes a single actor) are not fixed by the avatar's class:
+- **camera-anchored** sites (`Device.vCameraPosition`): a second actor is still not the host's camera.
+  Fix with the nearest of {host camera, every peer}, as `CStepManager::update` (`step_manager.cpp`)
+  does for footstep sounds with `xrr_nearest_peer_dist_sq`;
+- **actor-singleton** sites (`Actor()`, `db.actor`, `AC_ID`): they still resolve to the one local
+  actor. Fix per site. Known gap: `CAI_Stalker::shedule_Update`'s `NPCsLookAtActor` callback
+  (`ai/stalker/ai_stalker.cpp`) measures only `Actor()->Position()`.
+
+Lua type tests (`IsStalker`, `clsid.actor`) are not fixed by the class either: the avatar's script
+clsid is its own, so they need the class-test handling above. The full inventory of actor-anchored
+sites, and the backlog of those still to convert, are in
+[104_actor_anchor_inventory.md](../mt/104_actor_anchor_inventory.md).
+
+### The identity swap
+
+**xrRazom: `XrrPlayerIdentityCall` runs a function as if the avatar were the player.**
+`call_with_player_identity(avatar, fn, ...)` (`xrr_patch_common.script`) sets `db.actor` and `AC_ID` to
+the avatar and runs `fn` inside the `IsStalker` swap. It then restores both and re-raises any error.
+Users:
+- `patch_before_hit_identity_swap` wraps `CAI_Stalker__BeforeHitCallback` and
+  `CBaseMonster__BeforeHitCallback`. A hit whose draftsman (the hit's attacker, see [Hits](#hits)) is
+  an avatar runs under that peer's identity, because mods identify the player as
+  `shit.draftsman:id() == AC_ID`.
+- `xr_danger.evaluator_danger:evaluate` runs under the identity of the peer behind a danger.
+- Per-mod patches run one mod function for one peer, e.g. `xrr_patch_companions.script`.
+
+**xrRazom: `XrrIsPlayerId(id)` is the co-op reading of a script's `id == 0` test.** It needs no swap:
+it is true for id 0 and, in a session, for any avatar id (`xrr_patch_common.script`).
+
+### Meet, talk and conditions
+
+**Vanilla: `xr_meet`'s manager is hardwired to `db.actor`.** `Cmeet_manager` takes distance, `see` and
+the look target from `db.actor`. xrRazom extends greet and bye, `threat_na`, gtfo, commander threats and
+the peer talk gate to avatars on the host (`xrRazom/gamedata/scripts/xrr_patch_meet.script`).
+
+**Vanilla: a condlist evaluated with an avatar treats it as "the actor", with two exceptions.**
+`xr_logic.pick_section_from_condlist(obj, npc, condlist)` passes `obj` to every `xr_conditions` function,
+so `actor_*` conditions work on the avatar. Two do not look at their argument:
+- `actor_is_safemode` returns `game.actor_weapon_lowered()`, the local player's;
+- `actor_has_weapon` tests `active_item()`, and a strapped weapon stays the active item.
+
+xrRazom patches both for avatars on the host (`patched_actor_is_safemode`, `patched_actor_has_weapon`),
+reading `XrrPlayers():IsProxySafemode` and `IsProxyWeaponStrapped`. Info-portion clauses in the same
+condlist still read `db.actor`.
+
+**xrRazom: the talk gate judges a peer by its own faction.** `xr_meet.init_meet` bakes the enemy or
+neutral profile once, against the host's community. `xrr_patch_meet.script` re-derives the two fields
+talking depends on, `use` and `snd_on_use`, per player. `player_faction` reads the avatar's own
+`character_community()` and strips an `actor_` prefix; it never calls the `character_community` global.
+Known gap: greeting and animation keep the profile baked against the host.
+
+### Helicopters
+
+**Vanilla: heli AI finds targets only through `db.storage[id].object` and `db.heli_enemies`.**
+`heli_combat` scans `db.heli_enemies` (filled by `db.add_enemy`) and resolves each id through
+`db.storage`. The avatar's binder, `bind_avatar` (`xrRazom/gamedata/scripts/xrr_core.script`), is
+empty, so the avatar is in neither table. On the host, xrRazom registers every live avatar in both
+tables every 1.5 s, and drops stale ones on disconnect (`heli_sync_proxy_targets`,
+`heli_purge_proxy_targets`, `xrRazom/gamedata/scripts/xrr_callbacks.script`). GAMMA's corpse-danger path
+also reads `db.storage[id].object`, so the registration stays even if helicopters stop needing it.
+
+**Vanilla: a heli never targets a same-community non-actor.** `heli_combat:is_enemy` rejects anything
+`IsStalker` / `IsMonster` refuse, so xrRazom runs it inside the `IsStalker` swap for an avatar
+(`patch_combat_ignore_proxy_bypass`). The avatar then takes the non-actor branch:
+- a same-community target returns false;
+- any other target must carry `db.storage[id].heli_enemy_flag`, which `bind_heli.heli_binder:on_hit`
+  sets on whoever hits the heli.
+
+Only `AC_ID` reaches the actor branch, and that branch refuses a same-community actor too. So a peer of
+the heli's own faction never draws its fire, exactly as the local player would not.
+
+### Anomalies
+
+**Vanilla: an anomaly activates only for stalkers, monsters and bolts.**
+`_G.CCustomZone_BeforeActivateCallback` (`_g.script`), called by `CCustomZone` for every object in its
+zone every tick, sends `anomaly_on_before_activate`. `bind_anomaly_field.anomaly_on_before_activate`
+sets `ret_value = false` for anything that is not `IsStalker`, `IsMonster` or `clsid.obj_bolt`, and for a
+dead stalker or monster. The avatar feels zones the way the player does, so it reaches this gate.
+
+**xrRazom: an avatar passes the anomaly gate as a live stalker.** xrRazom wraps the callback
+(`patch_anomaly_before_activate_proxy_bypass`). For an avatar, the wrapper runs the original inside the
+`IsStalker` swap, so the avatar takes the live-stalker branch.
+
+Two further gates, `CAI_Stalker::feel_touch_contact` and `feel_touch_on_contact`
+(`ai/stalker/ai_stalker_feel.cpp`), apply only to `CAI_Stalker`s; see
+[anomaly gates for AI stalkers](#anomaly-gates-for-ai-stalkers).
+
+## Hits
+
+The **draftsman** is the hit's attacker as Lua sees it (`shit.draftsman`; `SHit::who` in C++).
+
+**Vanilla: the `SHit` constructors zero `weaponID`.** Both constructors in `Hit.cpp` set
+`weaponID = 0`. Scripts that resolve the weapon ignore a hit whose weapon does not resolve. For
+example, GAMMA's `grok_actor_damage_balancer.actor_on_before_hit` returns (without vetoing) when
+`level.object_by_id(shit.weapon_id)` is nil for a `fire_wound`. A relayed bullet then lands as raw
+main-health damage, and Body Health System's limb damage never runs.
+
+**xrRazom: every hit relay carries the sender's real `weaponID`**, in `XrrHitWire`
+(`core/xrr_hit_wire.h`).
+
+### Before-hit callbacks run on both machines
+
+**xrRazom: a peer's hit on an NPC raises before-hit listeners on both machines.** The steps:
+1. On the peer, a mirror's `CAI_Stalker::Hit` (`ai/stalker/ai_stalker_fire.cpp`) or `CBaseMonster::Hit`
+   (`ai/monsters/basemonster/base_monster.cpp`) calls `xrr_on_mirror_hit` (`net/xrr_rpc_npc_hit.cpp`)
+   and returns. This happens before the mirror's invulnerability gate, and for corpses too (the host
+   shoves the real ragdoll).
+2. `xrr_on_mirror_hit` runs only for a hit whose `who` is the local actor. It calls `raise_before_hit`,
+   which fires `_G.CAI_Stalker__BeforeHitCallback` or `_G.CBaseMonster__BeforeHitCallback` on the mirror
+   with a `CScriptHit` of the hit. That is the hitter's half: impact FX, perks, XP.
+3. The peer then discards the `CScriptHit`. The original hit is what goes on the wire, so every
+   mutation and veto is the host's.
+4. The peer sends `PEER_NPC_HIT` to the host.
+5. On the host, `xrr_handle_peer_npc_hit` rebuilds the hit with the peer's avatar as `who` and calls
+   `target->Hit()`. The host's before-hit listeners then run under the peer's identity
+   (`patch_before_hit_identity_swap`, see [the identity swap](#the-identity-swap)).
+6. If the hit applied, the host answers `PEER_NPC_HIT_ECHO`. The peer lowers the mirror's health (never
+   to zero) and raises `eHit` on it (`xrr_handle_peer_npc_hit_echo`).
+
+**xrRazom: on the peer, before-hit runs with the peer's own actor as draftsman.** The draftsman is
+id 0 on that process, so every literal `id() == 0` player test passes there. A stalker mirror also runs
+its own vision and memory (see [Mirror NPCs](#mirror-npcs)), so `see()` and `best_enemy()` give a real
+local verdict, independent of the host's. A victim-side decision with side effects therefore leaks
+through the peer's `raise_before_hit` seam. For any before-hit consumer, trace both machines: the host
+under the identity swap, and the peer through `raise_before_hit`.
+
+Example: base-game silent kills would credit a kill on a mirror the host never killed, so
+`xrr_patch_silent_kills.script` turns `gameplay_silent_kills` off on a peer. The accepted misses of the
+peer-side seam are listed in
+[xrr_peer_hit_callback_seam.md](../designs/peer-authority/xrr_peer_hit_callback_seam.md).
+
+**Vanilla (GAMMA): Ballistics Overhaul (GBO) applies a player's damage to an NPC inside before-hit.**
+`grok_bo.script`'s `npc_on_before_hit` writes `npc:set_health_ex(...)` and then sets
+`shit.power = 0.0001`. (In the GAMMA profile the winning copy is the one Close Quarter Combat ships;
+both copies do this.) So never relay a hit after a before-hit listener has mutated it: the host would
+apply the damage twice. On the peer, the same listener's `set_health_ex` on a mirror is refused
+([scripted health writes](#scripted-health-writes-and-death)). When the write kills, GBO calls its
+`PBA_odc` perk dispatch in the same Lua frame, ahead of the engine's queued death (see
+[alife-objects-ids.md](alife-objects-ids.md#ownership-and-events)).
+
+**Vanilla (GAMMA): Close Quarter Combat's multihit fix vetoes a player's hit on an NPC.**
+`momo_multihit_fix.script` wraps the GBO and damage-balancer before-hit functions and sets
+`flags.ret_value = false` for the second bone one bullet hits. It is the only enabled GAMMA mod known to
+veto such a hit (not re-verified across the whole mod list).
+
+### Invulnerability and relayed hits
+
+Vanilla's per-creature `invulnerable` flag and xrRazom's ownership of it on the peer are in
+[alife-objects-ids.md](alife-objects-ids.md#ownership-and-events).
+
+**xrRazom: the host judges a relayed hit's invulnerability against the hitting peer.** The flag encodes
+`actor_true_enemy` against the host's actor only. So in `xrr_handle_peer_npc_hit`:
+- When the target is invulnerable and `is_relation_enemy(avatar)` holds, the host lifts the flag with
+  `set_invulnerable_direct(false)` for that one `Hit()`, and restores it if the target survives.
+- When the target is invulnerable and the avatar is no enemy, a monster's hit is dropped on arrival. A
+  stalker's still goes through `Hit()`, because a stalker runs its before-hit listeners ahead of its
+  invulnerability gate.
+
+Only the relation clause of `actor_true_enemy` is replicated this way, not its `death.killer` clause.
+
+### Hit and death order
+
+**Vanilla: death is a queued event.** `Hit()` applies health and calls `KillEntity`, and `Die()` runs
+later ([alife-objects-ids.md](alife-objects-ids.md#ownership-and-events)). Consequences for a relayed
+hit:
+- The host can test lethality right after `target->Hit()` returns, with `!g_Alive()`.
+- `xrr_handle_peer_npc_hit` sends the echo before `xrr_on_entity_die` sends `NPC_DIED`. So the peer's
+  echo handler parks a lethal hit's health at `EPS`, because `NPC_DIED` calls `Die()` only on a mirror
+  still alive. The last echo a peer gets for a stalker is its lethal hit.
+
+## Mirror NPCs
+
+How a mirror is created, and the engine and Lua gates that keep its world state passive, are in
+[world_sync_creatures.md](../guides/world_sync_creatures.md#what-keeps-a-mirror-passive). This section
+covers its AI, callbacks and presentation.
+
+### What a mirror still runs
+
+**xrRazom: a live mirror's AI is cut in C++, at three places.** The predicates are in
+`core/xrr_engine_bridge.h`; creature-class code uses `xrr_peer_world()` or `xrr_peer_world_live(this)`,
+generic code `xrr_is_npc_mirror` / `xrr_is_remote_authored`.
+1. `CCustomMonster::shedule_Update` (`CustomMonster.cpp`) returns for `xrr_peer_world_live(this)` right
+   after trimming the `NET` queue. `CBaseMonster::shedule_Update` calls that version first, then
+   updates only the auras and physics support for a live mirror. So a monster mirror runs no vision,
+   memory or brain.
+2. `CAI_Stalker::shedule_Update` (`ai/stalker/ai_stalker.cpp`) skips `CCustomMonster`'s version and
+   returns at `xrr_peer_world()` before its AI call. Before returning, a live stalker mirror updates
+   only its inventory owner. `CAI_Stalker::UpdateCL` skips the object handler (the action planner) and
+   the sight manager.
+3. `CGameObject::shedule_Update` (`GameObject.cpp`) skips `CScriptBinder::shedule_Update` (the binder's
+   `update`) for `xrr_is_remote_authored(this)`, and for an object whose server entity is gone. So no
+   `xr_logic` scheme, evaluator or `xr_meet.process_npc_usability` ticks on a live mirror or an avatar.
+
+What still runs:
+- A stalker mirror runs `process_sound_callbacks`, `Exec_Visibility`, `process_enemies`,
+  `memory().update` and the `NPCsLookAtActor` callback, because they sit before its gate in
+  `CAI_Stalker::shedule_Update`. A monster mirror runs none of them.
+- `CCustomMonster::UpdateCL` runs for every mirror: it interpolates the `NET` queue and places the body
+  (see [refresh and interpolation](#npc-refresh-and-interpolation)).
+- A corpse's binder ticks. `xrr_is_remote_authored` is false for a dead mirror, so its binder can
+  install the loot callback.
+
+**xrRazom: on top of the C++ cut, the peer replaces vanilla AI Lua with no-ops.**
+`xrRazom/gamedata/scripts/xrr_patch_client.script` makes dozens of `xr_*` / `axr_*` / `state_mgr_*`
+evaluators return false, empties `state_manager:update` and `move_mgr:update`, sets
+`xr_combat_ignore.is_enemy` to return false, and turns the strafe helpers into plain moves. The patch
+is peer-wide, because on a peer every creature is the host's. Some of the no-ops are still reached:
+- a stalker mirror runs `memory().update`, whose enemy manager asks the Lua enemy callback
+  (`CEnemyManager::useful`, `enemy_manager.cpp`);
+- a corpse's binder ticks.
+
+Do not add per-evaluator Lua gates for a single symptom: if a live mirror runs local AI, fix the C++
+cut.
+
+### Callbacks past the binder gate
+
+**xrRazom: the binder gate stops the tick, not callbacks.** A mirror's `net_Spawn` still runs
+`xr_logic` setup, so `db.storage[mirror_id]` holds the section's logic. Every callback the binder
+registered with `set_callback` still runs its Lua on the peer: death, hit, patrol, and sound on a
+stalker mirror (the one class that still runs `process_sound_callbacks`). Examples:
+- `CEntityAlive::Die` (`entity_alive.cpp`) raises `eDeath` on a mirror when the host's `NPC_DIED`
+  arrives (`net/xrr_rpc_alife.cpp`). In `bind_monster.script`, the death callback issues `mob_death`,
+  whose handler calls `xr_logic.try_switch_to_another_section`. On a peer that switch refuses stalkers
+  and monsters, so the host's `[death]` section switch does not replay (see
+  [world_sync_creatures.md](../guides/world_sync_creatures.md#what-keeps-a-mirror-passive)).
+- `eHit` is raised on a mirror on purpose, by the hit echo ([Hits](#hits)).
+
+So when a peer runs an NPC's scheme logic unexpectedly, look for a callback path first, and read the
+peer's log before writing a guard. `SendScriptCallback`-based hooks are a separate path, and the
+binder gate does not affect them.
+
+### Weapons and the best-item cache
+
+**Vanilla: a stalker caches pointers to the items it evaluates.** `CAI_Stalker::m_best_item_to_kill`,
+`m_best_ammo`, `m_best_found_item_to_kill` and `m_best_found_ammo` hold items. `update_best_item_info_impl`
+(`ai/stalker/ai_stalker_fire.cpp`) `smart_cast`s the stale `m_best_item_to_kill` (to feed
+`_g.update_best_weapon`) before recomputing it, so a freed item crashes the update, typically from
+`CAI_Stalker::Hit`. Vanilla never frees an item under a live owner; NPCs drop items.
+
+**xrRazom: `CAI_Stalker::OnItemDrop` clears those four slots when they hold the leaving item.** The
+clear runs unconditionally, for real NPCs and mirrors alike. `OnItemDrop` fires on a destroy too:
+1. `GE_DESTROY` of an owned item makes the server send `GE_OWNERSHIP_REJECT`.
+2. The client's `CInventory::DropItem` (`just_before_destroy = true`) calls the owner's `OnItemDrop`, in
+   the same processing that frees the item.
+
+The avatar needs no such site: it is a `CActor` and has no best-item cache. Why peers never mint
+NPC weapons is in [alife-objects-ids.md](alife-objects-ids.md#release-and-destroy).
+
+### Script animations
+
+**Vanilla: a non-empty stalker script-animation queue hides all locomotion.**
+`CStalkerAnimationManager::update_impl` (`stalker_animation_manager_update.cpp`) returns right after
+`play_script()` while the queue holds anything. The queue pops only when a clip ends and fires its blend
+callback (`script_play_callback`, `stalker_animation_script.cpp`); a looped idle never does. So a stale
+entry slides the NPC along without leg animation.
+
+**xrRazom: `clear_script_animations()` is the one seam that broadcasts a clear.** The planner's action
+`initialize` / `finalize` (`stalker_base_action.cpp`) and `attach_Holder` clear the queue in C++,
+bypassing Lua's `clear_animations`. So `CStalkerAnimationManager::clear_script_animations` sends
+`ALIFE_NPC_SCRIPT_ANIM`'s clear (flags 0xFF) itself when the queue was not empty, and
+`add_script_animation` sends each add. On the peer, `xrr_mirror_add_script_anim`
+(`mirror/xrr_mirror_apply.cpp`) clears before adding when the mirror is **dormant**, that is when
+`processing_enabled()` is false and the engine runs no updates for it. A dormant mirror never pops, so
+appending would build a backlog.
+
+### Torch
+
+**Vanilla: an NPC torch that was never enabled does not attach.** NPCs carry no default torch;
+`sr_light.script` creates a `device_torch` in the NPC at night. `CAttachmentOwner::can_attach`
+(`attachment_owner.cpp`) requires `item->enabled()`, so a torch spawned into an inventory and never
+`enable(true)`'d does not bind to the bone: it reports lit but projects no cone.
+
+**xrRazom: a mirror's torch attach follows the host's attach state.** `ITEM_STATE`'s `INV_F_ATTACHED`
+is applied by `xrr_apply_mirror_item_attached` (`sync/xrr_item_snapshot.cpp`) through `enable()`.
+`MirrorRegistry::apply_npc_torch` (`mirror/xrr_mirror_torch.cpp`) only switches the light. An avatar's
+torch follows its torch slot instead (`reconcile_worn_gear`).
+
+### Sounds
+
+**Vanilla: a sound's owner object is AI-hearing attribution.** `CActor::feel_sound_new`
+(`Actor_Feel.cpp`) raises `m_snd_noise`, the HUD noise meter, for sounds the actor owns. So replaying a
+remote NPC's sound anchored to `db.actor` spikes the local noise meter.
+
+**xrRazom: a replayed NPC sound is never anchored to the local actor.** `OnPlaySound`
+(`xrRazom/gamedata/scripts/xrr_net_client.script`) anchors it to the NPC's object, or to nil (an
+anonymous world sound).
+
+### Anomaly gates for AI stalkers
+
+**Vanilla: two engine flags keep AI stalkers out of anomalies.** With `g_ai_die_in_anomaly` 0:
+1. `CAI_Stalker::feel_touch_contact` drops a zone contact unless `m_enable_anomalies_pathfinding` is
+   set, so the zone never calls `feel_touch_on_contact`.
+2. `CAI_Stalker::feel_touch_on_contact` refuses a zone unless `m_enable_anomalies_damage` is set, so the
+   stalker never enters the zone's `m_ObjectInfoMap`.
+
+Both flags have script setters (`script_game_object3.cpp`), and xrRazom sets neither: a mirror keeps
+vanilla's behaviour, and on a peer the host owns zone state anyway
+([alife-objects-ids.md](alife-objects-ids.md#ownership-and-events)). The script-side gate that matters
+for the avatar is in [Anomalies](#anomalies) above.
+
+### Facing
+
+Where a creature's live heading is stored, and how a spawn seeds it, is in
+[alife-objects-ids.md](alife-objects-ids.md#create-spawn-register).
+
+**xrRazom: a mirror's heading must be right at spawn.** `spawn_item` zeroes the angle, so the mirror
+spawn writes the host's yaw into the CSE, negated (`mirror/xrr_mirror_spawn.cpp`). After that, a wire
+yaw reaches the body in one of two ways:
+- `CCustomMonster::UpdateCL` rotates it from `NET_Last`;
+- for a dormant mirror, or one whose `UpdateCL` has stalled, the bulk apply
+  (`mirror/xrr_mirror_apply.cpp`) rotates the `XFORM` directly.
+
+Neither runs while `animation_movement_controlled()`, that is while a script clip with
+`use_movement_controller` plays. Such a mirror (a sitting or guarding NPC) keeps its spawn heading.
+
+**Known defect: a monster's streamed heading comes from its `XFORM`.** The host's bulk encoder takes a
+monster's yaw from `XFORM().getHPB` (`ai/xrr_ai_broadcast.cpp`), not from `m_body.current.yaw`. So a
+host monster that is online but has not yet run `UpdateCL` after a save load streams a stale heading.
+
+### Wounded NPCs and dialogs
+
+**Vanilla: wounded dialogs need a live wounded-scheme instance.** `dialog_manager` gates them on
+`xr_wounded.is_wounded(npc)`, which reads `db.storage[id].wounded`. A mirror never builds that scheme
+instance.
+
+**xrRazom: on a peer, wounded state comes from the host's pstor.** Before a peer talks to or trades
+with an NPC, it claims the NPC exclusively with `NPC_LOCK`. The host's grant carries the NPC's pstor
+(`write_npc_pstor_blob`, `net/xrr_rpc_npc_trade.cpp`), so dialog preconditions read host state. `xrr_patch_client.script` replaces `xr_wounded.is_wounded` and `is_heavy_wounded_by_id` on the
+peer to read `pstor.wounded_state`. On a peer, dialogs and UI are the only consumers of an NPC's pstor.
+Known gaps:
+- the trade button may stay enabled on a wounded mirror;
+- `is_psy_wounded_by_id` is not patched;
+- surrendering to a peer in combat is untested.
+
+## Monster abilities on mirrors
+
+A **control com** is one of a monster's control components (`CControlJump`, `CControlRotationJump`,
+`CControlThreaten`, the controller's psy hit, …, under `ai/monsters/`). The control manager lets one
+com at a time capture a control such as `eControlAnimation`, and that com drives the monster until it
+ends.
+
+**xrRazom: a mutant mirror replays a move by running the vanilla control com, fed edges only.** The host
+sends each control-state edge as one `MONSTER_CONTROL_EDGE` with a `MonsterControlEdge` sub-action
+(`net/xrr_net_rpc.h`):
+- jump begin, ground and end;
+- rotation jump begin and end;
+- psy hit begin and end;
+- threaten begin and end;
+- zombie fake death begin and end.
+
+On the peer, `xrr_handle_monster_control_edge` (`mirror/xrr_mirror_apply.cpp`) starts the com through
+`CControlManagerCustom::mirror_jump`, `mirror_rotation_jump` or `mirror_threaten`
+(`ai/monsters/control_manager_custom.cpp`). These bypass the com's start conditions. Each falling edge
+first checks that its com still owns `eControlAnimation`, so a late or duplicate edge cannot end a com
+that a newer begin edge started.
+
+**Vanilla: a jump can end without grounding.** `CControlJump` can terminate by a velocity bounce or at
+the path's end without ever calling `grounding()`. A mirror fed only the ground edge would park in the
+glide loop, so the host sends both `MCE_JUMP_GROUND` and `MCE_JUMP_END`.
+
+**xrRazom: a jump's entry state is sampled before `select_next_anim_state`.** `CControlJump::start_jump`
+(`ai/monsters/control_jump.cpp`) caches `m_xrr_entry_cur` / `m_xrr_entry_prev` before that call,
+because the call advances the state past the first phase. Sampled after it, a snork's wind-up would be
+skipped on the mirror.
+
+**xrRazom: never `PlayCycle` an ability on a mirror while a control com holds `eControlAnimation`.** The
+next frame's `SelectAnimation` overwrites the clip. Replay the com instead, as above.
+
+**xrRazom: a sticky ability byte and one-shot effects ride separately.**
+- `MonsterAbility` (`core/xrr_engine_bridge.h`) is a per-mutant byte carried in the `AI_FLAGS` `slot`
+  field, which monsters do not otherwise use. It holds one ability at a time (burer shield and
+  telekinesis, poltergeist flame, attack on the run, …).
+- One-shot effects on the peer's actor ride `MONSTER_ABILITY_EFFECT` with an `effect_type` sub-action
+  (`MonsterEffectType`: gravi hit, psy start and end, vampire start and end).
+
+**xrRazom: confirm a control com fires on the host before porting it to a mirror.** For example, in
+vanilla
+`CControlRunAttack` almost never starts; the attack animations players see come from the state
+machine's `set_override_animation` (not re-verified).
+
+**Known gap: a peer that joins during a zombie's fake death sees it standing.** The fake death replays
+only from its `MCE_FAKE_DEATH_BEGIN` / `END` edges, and the down window lasts about 5 s.
+
+## NPC refresh and interpolation
+
+**Vanilla: three distance-based mechanisms set how often an NPC advances on its own machine.** All
+three measure distance to the camera. None uses view direction past 60 m, and none has a
+field-of-view, zoom or scope term.
+1. **The crow flag → per-frame `UpdateCL`.** A crow is an object the engine updates every frame. In
+   `CObject`'s update (`xr_object.cpp`) an object crows within `CROW_RADIUS` (30 m) of the camera in
+   any direction, and between 30 m and `CROW_RADIUS2` (60 m) only if it was rendered this frame. Beyond
+   60 m direction is irrelevant. "Rendered" is `hom_frame + 2 > dwFrame`: submitted to the renderer
+   (frustum and HOM), not visible on screen. So the test over-includes objects behind walls that are
+   not occluders. On the host, crowing costs far less than NPC think does.
+2. **`shedule_Scale` → the AI-think and locomotion interval**, the floor for `UpdateCL` when not crowed.
+   The base is `distance / 200` (`xr_object.h`). The scheduler (`xrSheduler.cpp`) turns it into an
+   interval between `max(30, t_min)` and `(1000 + t_max) / 2`. For a `CCustomMonster` (`t_min` 100,
+   `t_max` 250) that is 100–625 ms: about 10 Hz at 0 m, 2.8 Hz at 100 m and 1.6 Hz from 200 m on.
+3. **The `NET` interpolation buffer, `NET_Latency` = 50 ms** (`xrServer.h`).
+   `CCustomMonster::UpdateCL` renders at `timeServer() - NET_Latency`, between the two samples that
+   bracket that time. `shedule_Update` trims the queue against the same 50 ms. When the render time
+   outruns the newest sample, vanilla extrapolates. It has no velocity guess, so extrapolating means
+   freezing at the last sample.
+
+**xrRazom: a mirror is smooth only if samples arrive faster than the buffer.** Vanilla looks smooth at
+distance despite sparse simulation, because `UpdateCL` interpolates every frame between samples. On a
+peer, the samples are the host's sends, so the send interval must stay under the 50 ms window (about
+20 Hz). At a slower rate the buffer underruns, and the mirror glides, freezes, then jumps.
+Magnification makes sub-degree steps glaring. That is why the host's extra rate is scope-aware rather
+than blanket (see [networking.md](networking.md#the-hosts-npc-stream-rates)).
+
+**xrRazom: a brief underrun holds the mirror's pose; a stalled stream snaps.** In
+`CCustomMonster::UpdateCL`, a live mirror keeps its last interpolated pose while the render time is
+less than 150 ms past the newest sample, then snaps to that sample. A render time behind the whole
+queue starts from the oldest sample, so a fresh mirror is never pinned to the origin.
+
+**xrRazom: the host simulates finely near every player, not only near its camera.** Three host-side
+overrides extend vanilla's bubbles:
+- `CCustomMonster::shedule_Scale` (`CustomMonster.cpp`) uses the nearest of {host camera, every peer
+  avatar}. It is omnidirectional.
+- `CCustomMonster::AlwaysTheCrow` force-crows an NPC that `xrr_peer_wants_crow_id` names. The set is
+  built by `crow_classify` (`mirror/xrr_mirror_registry.cpp`): a 25 m sphere around each peer plus a
+  wedge of about 140° out to 100 m in front of it (and the scope wedge, in
+  [networking.md](networking.md#the-hosts-npc-stream-rates)).
+- `CWeapon::AlwaysTheCrow` (`Weapon.cpp`) crows an NPC's held weapon while its owner is in such a
+  bubble, because a weapon fires at most one shot per `UpdateCL`.
+
+A faster send rate is useless past these bubbles: an NPC the host integrates at schedule rate carries
+nothing new. Crow extension applies only to objects whose peer-visible behaviour depends on the host
+object's update rate. A target-streamed object, such as the helicopter (pose streamed by `HELI_STATE`),
+does not need it.
+
+**xrRazom: do not change `NET_Latency` or the engine's interpolation.** Both are global: they serve the
+host's export and every avatar as well as mirrors, so a per-mirror deeper buffer carries the same risk.
+Extend xrRazom's own injection points instead (the crow bubble, broadcast relevance).
+

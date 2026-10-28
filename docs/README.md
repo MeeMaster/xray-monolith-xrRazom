@@ -215,6 +215,7 @@ When a doc's state changes, update its row here. The document's own header is no
 
 | Doc | Status | What it is |
 |---|---|---|
+| [actor-avatar-npc.md](engine/actor-avatar-npc.md) | reference | The actor's movement, condition and health writes, the peer avatar and how vanilla code and Lua see it, hits and before-hit callbacks, what a mirror NPC still runs, monster abilities on mirrors, NPC refresh and interpolation |
 | [alife-objects-ids.md](engine/alife-objects-ids.md) | reference | Ids, create/spawn/register, ownership events, release, online/offline, teardown, saving, items and id-keyed queues — vanilla engine and xrRazom |
 | [lua-script-env.md](engine/lua-script-env.md) | reference | The Lua VM's lifetime, modules and globals, load-time rewrites, luabind binding rules, callbacks, monkey-patch capture timing, lifecycle points seen from Lua, formatting and ini traps |
 | [networking.md](engine/networking.md) | reference | Network threads, the inbound queue and dispatch pumps, sending and reach, keeping the world clock in step, the host's NPC stream rates, wire and container traps |

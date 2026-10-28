@@ -151,6 +151,7 @@ void xrr_relay_npc_hit_to_peer(u16 target_local_id, const SHit&);
 
 `docs/engine/` holds engine and vanilla behaviour by subject, with xrRazom's additions; each fact names the code it describes. Read the matching doc before changing that area:
 
+- `docs/engine/actor-avatar-npc.md` — the actor's movement and health, the peer avatar and how code and Lua see it, hits, mirror NPCs, monster abilities, NPC refresh.
 - `docs/engine/alife-objects-ids.md` — ids, spawning and registering, release and destroy, online/offline switching, saving, items.
 - `docs/engine/lua-script-env.md` — the Lua VM, globals and namespaces, luabind binding rules, callbacks, monkey-patching (`xrr_patch_*`), engine lifecycle from Lua.
 - `docs/engine/networking.md` — network threads, the dispatch pumps and when a message may dispatch, sending and reach, clock sync, the NPC stream, wire traps.
