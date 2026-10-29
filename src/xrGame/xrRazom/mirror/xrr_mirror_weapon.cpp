@@ -39,8 +39,8 @@ void MirrorRegistry::refill_weapon(CInventoryOwner* st, bool force)
     // The reload AI is dead on mirrors, so the host's reload edge forces the top-up.
     if (!force && w->GetAmmoElapsed() >= 5) return;
 
-    // An empty magazine fails VERIFY(m_magazine.size()) in FireTrace. Called per
-    // shell, so no log.
+    // An empty magazine fails VERIFY(m_magazine.size()) in FireTrace. Runs on every
+    // replayed burst, so no log.
     w->RefillMagazineForMirror();
 }
 

@@ -270,7 +270,6 @@ void xrr_on_object_net_spawn(CGameObject* obj)
         const u16 dummy_id = obj->ID();
         const bool is_dummy =
             mgr->dummies().is_dummy(dummy_id) ||
-            std::strncmp(obj->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0 ||
             std::strcmp(obj->cNameSect().c_str(), "xrr_avatar") == 0;
 
         if (is_dummy)

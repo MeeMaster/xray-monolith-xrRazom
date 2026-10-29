@@ -508,6 +508,7 @@ enum MonsterAbility : u8
 };
 
 // MONSTER_ABILITY_EFFECT wire codes: one-shot FX, unlike the sticky MonsterAbility.
+// Never renumber.
 enum MonsterEffectType : u8
 {
     ME_GRAVI_HIT        = 0x01,   // param1=impulse, dir
@@ -515,8 +516,6 @@ enum MonsterEffectType : u8
     ME_PSY_END          = 0x03,
     ME_VAMPIRE_START    = 0x04,
     ME_VAMPIRE_END      = 0x05,
-    ME_PSYDOG_AURA_ON   = 0x06,
-    ME_PSYDOG_AURA_OFF  = 0x07,
     ME_GRAVI_PREPARE     = 0x08,
     ME_GRAVI_PREPARE_END = 0x09,
     ME_STOMP_HIT         = 0x0A,  // param1=hit value

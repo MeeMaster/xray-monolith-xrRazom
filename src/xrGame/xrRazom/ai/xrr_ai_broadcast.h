@@ -85,7 +85,6 @@ struct NpcClass
     CObject*              obj        { nullptr };
     class CCustomMonster* mon        { nullptr };  // null after classify → not stalker/monster
     bool                  is_stalker { false };
-    bool                  is_proxy   { false };    // "stalker_xrr_proxy" section
     bool                  classified { false };
 };
 

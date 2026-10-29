@@ -576,10 +576,6 @@ void xrr_apply_monster_ability_effect(XrrReader& rd)
         break;
     }
 
-    case ME_PSYDOG_AURA_ON:
-    case ME_PSYDOG_AURA_OFF:
-        break;
-
     default:
         Msg("[xrRazom][RPC] Unknown monster ability effect type 0x%02X", fx.effect_type);
         break;

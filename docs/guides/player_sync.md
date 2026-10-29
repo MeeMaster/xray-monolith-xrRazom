@@ -552,8 +552,6 @@ Code:
 - On the host, `finish_player_state` builds a nickname string and does a string-keyed `XrrPeerDb::find`
   for every inbound `PLAYER_STATE`. PeerDb has no netid-keyed lookup.
 - The 60 ms send period was not re-derived after the interpolation window was restored.
-- `"stalker_xrr_proxy"` section compares remain in `ai/xrr_ai_broadcast.cpp`,
-  `player/xrr_peer_proxy.cpp` and `sync/xrr_alife_send.cpp`. No config defines that section any more.
 - Deferred: remove the 14 STogether detector motions from the OMF merge (the XRMPE set covers them).
 
 ## Where the code lives

@@ -313,10 +313,9 @@ void xrr_proxy_emit_join_sync_to(XrrNetManager* mgr, u64 peer_netid)
         pcstr     section = o->cNameSect().c_str();
 
         // Before the class gates: the avatar is CActor-derived and would be dropped.
-        // The section checks catch one whose registration hasn't landed yet.
+        // The section check catches one whose registration hasn't landed yet.
         const bool is_dummy =
             mgr->dummies().is_dummy(host_id) ||
-            std::strncmp(section, "stalker_xrr_proxy", 17) == 0 ||
             std::strcmp(section, AVATAR_SECTION) == 0;
 
         if (is_dummy)

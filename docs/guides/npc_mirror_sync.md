@@ -289,7 +289,6 @@ sounds, durations) from the mirror's own section, not from the wire.
   control hit and power hit.
 - **To every peer** (`xrr_broadcast_monster_ability_effect`): the gravi wave, poltergeist flame and
   poltergeist death, which everyone should see.
-- The psy-dog aura on and off values exist in the enum, with no sender and a no-op handler.
 
 Damage never rides an effect. The host's attack hits the avatar, and the hit reaches the peer as
 `NPC_HIT_PEER`. On the peer, `xrr_handle_npc_hit_peer` (`net/xrr_rpc_npc_hit.cpp`) adds the monster
@@ -518,6 +517,8 @@ timeout.
 - **Foot-skate remains.** Position is wire-driven and the walk cycle runs open-loop. A possible polish
   is scaling the legs' blend rate by wire speed over config speed.
 - **The 20-per-tick extraction cap** stretches every NPC's interval under load; its analysis is item 9
+- **A peer never feels the psy-dog aura.** `CPsyDogAura` runs from `CPsyDog::Think`, which a mirror
+  never reaches, and on the host it tests only the host's own actor.
   of [83_complexity_audit.md](../perf/83_complexity_audit.md).
 - **The scope tier is coarse.** The scoped bit is binary (no zoom factor), and the sightline is
   horizontal (pitch ignored). A peer scoping a crowded distant area force-crows a 30° × 600 m wedge on

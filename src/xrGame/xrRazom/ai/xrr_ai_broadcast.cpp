@@ -421,11 +421,8 @@ static void classify_npc(CObject* obj, NpcClass& nc)
     nc.obj        = obj;
     nc.mon        = nullptr;
     nc.is_stalker = false;
-    nc.is_proxy   = false;
     if (CAI_Stalker* s = smart_cast<CAI_Stalker*>(obj))        { nc.mon = s;  nc.is_stalker = true; }
     else if (CBaseMonster* bm = smart_cast<CBaseMonster*>(obj)) { nc.mon = bm; }
-    if (nc.mon)
-        nc.is_proxy = std::strncmp(nc.mon->cNameSect().c_str(), "stalker_xrr_proxy", 17) == 0;
     nc.classified = true;
 }
 
@@ -922,7 +919,6 @@ void XrrAiBroadcast::on_host_tick(u32 dt_ms, XrrNetManager* mgr)
         if (!nc.classified || nc.obj != obj)
             classify_npc(obj, nc);
         if (!nc.mon) { to_prune.push_back(host_id); continue; }
-        if (nc.is_proxy) continue;
         CCustomMonster* mon = nc.mon;
         if (!mon->g_Alive() || mon->NET.empty()) continue;
 
