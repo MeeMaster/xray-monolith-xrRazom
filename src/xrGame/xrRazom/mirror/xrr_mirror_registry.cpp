@@ -13,7 +13,6 @@
 #include "../player/xrr_peer_proxy.h"
 #include "../net/xrr_net_level_change.h"
 #include "../net/xrr_world_entry.h"
-#include "xrr_mirror_lean.h"
 #include "../sync/xrr_entity_release.h"
 #include "../sync/xrr_vehicle_sync.h"
 #include "Level.h"
@@ -144,7 +143,6 @@ void MirrorRegistry::remove_client(u16 client_id)
         }
     }
 
-    xrr_invalidate_mirror_lean(client_id);
     cancel_pending_arm(client_id);
 
     m_weapons.erase(client_id);
@@ -213,7 +211,6 @@ void MirrorRegistry::on_mirror_died(u16 client_id)
     // Tracking only, no destroy: the weapon stays on the corpse.
     m_weapons.erase(client_id);
 
-    xrr_invalidate_mirror_lean(client_id);
     m_script_anims.erase(client_id);
     m_last_flags.erase(client_id);
     xrr_erase_monster_ability_state(client_id);
@@ -238,7 +235,6 @@ void MirrorRegistry::clear()
 {
     begin_level_teardown();
 
-    xrr_clear_mirror_lean();
     m_last_flags.clear();
     xrr_clear_monster_ability_state();
     m_weapons.clear();

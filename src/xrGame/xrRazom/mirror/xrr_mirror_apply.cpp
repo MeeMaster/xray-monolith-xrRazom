@@ -2,7 +2,6 @@
 #include "pch_script.h"
 #include "xrr_mirror_apply.h"
 #include "xrr_mirror_helpers.h"
-#include "xrr_mirror_lean.h"
 #include "../ai/xrr_ai_flags.h"
 #include "../net/xrr_net_manager.h"
 #include "../net/xrr_net_rpc.h"
@@ -100,10 +99,10 @@ static EMentalState decode_mental_state(u8 flags)
 }
 
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
     u32 timestamp_ms)
 {
-    if ((mask & (AI_POS | AI_YAW | AI_AIM | PLAYER_LEAN)) && (mask & AI_POS || !mon->NET.empty()))
+    if ((mask & (AI_POS | AI_YAW | AI_AIM)) && (mask & AI_POS || !mon->NET.empty()))
     {
         // NET must never be empty, even transiently: CAI_Stalker::net_Export
         // asserts !NET.empty() on the autosave thread.
@@ -137,7 +136,7 @@ void apply_net_update(CCustomMonster* mon, u16 mask,
         N.o_model       = (mask & AI_YAW)    ? body_yaw     : (has_prev ? mon->NET.back().o_model        : 0.f);
         N.o_torso.yaw   = (mask & AI_AIM)    ? torso_yaw    : (has_prev ? mon->NET.back().o_torso.yaw    : 0.f);
         N.o_torso.pitch = (mask & AI_AIM)    ? torso_pitch  : (has_prev ? mon->NET.back().o_torso.pitch  : 0.f);
-        N.o_torso.roll  = (mask & PLAYER_LEAN) ? torso_roll : (has_prev ? mon->NET.back().o_torso.roll   : 0.f);
+        N.o_torso.roll  = 0.f;
         N.fHealth       = (mask & AI_HEALTH) ? health       : (has_prev ? mon->NET.back().fHealth        : mon->GetfHealth());
 
         static const float TELEPORT_THRESH_M    = 1.f;
@@ -652,8 +651,7 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
         CCustomMonster* mon = smart_cast<CCustomMonster*>(obj);
         if (!mon) continue;
 
-        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, 0.f, health,
-                         stamp_ms);
+        apply_net_update(mon, mask, pos, body_yaw, torso_yaw, torso_pitch, health, stamp_ms);
 
         // Only UpdateCL moves the XFORM from the deque, and it does not run for a dormant
         // mirror or one stuck after a level transition (stale m_dwCurrentTime). Pushing
@@ -675,8 +673,6 @@ void xrr_apply_npc_state_bulk(lua_State* L, XrrReader& rd)
             if (auto* polter = smart_cast<CPoltergeist*>(mon))
                 polter->ability()->update_frame();
         }
-
-        xrr_install_mirror_lean(obj);
 
         // A pre-death bulk can arrive after the reliable NPC_DIED and would revive the
         // corpse; nothing corrects it later, since the host stops broadcasting the dead.

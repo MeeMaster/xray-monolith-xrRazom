@@ -248,9 +248,6 @@
     <ClCompile Include="player\xrr_avatar_detector.cpp">
       <Filter>player</Filter>
     </ClCompile>
-    <ClCompile Include="mirror\xrr_mirror_lean.cpp">
-      <Filter>mirror</Filter>
-    </ClCompile>
     <ClCompile Include="mirror\xrr_mirror_registry.cpp">
       <Filter>mirror</Filter>
     </ClCompile>
@@ -288,9 +285,6 @@
       <Filter>mirror</Filter>
     </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_helpers.h">
-      <Filter>mirror</Filter>
-    </ClInclude>
-    <ClInclude Include="mirror\xrr_mirror_lean.h">
       <Filter>mirror</Filter>
     </ClInclude>
     <ClInclude Include="mirror\xrr_mirror_registry.h">

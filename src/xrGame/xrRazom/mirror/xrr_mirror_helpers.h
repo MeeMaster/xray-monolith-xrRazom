@@ -14,7 +14,7 @@ class CObject;
 // timestamp_ms: the snapshot's instant in the receiver's clock, already translated
 // by the caller; regular spacing is what lets the engine interpolator render smoothly.
 void apply_net_update(CCustomMonster* mon, u16 mask,
-    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float torso_roll, float health,
+    const Fvector& pos, float body_yaw, float torso_yaw, float torso_pitch, float health,
     u32 timestamp_ms);
 
 void apply_strapped_mode(CAI_Stalker* st, u8 flags);

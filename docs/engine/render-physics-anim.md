@@ -92,14 +92,10 @@ a real outfit item; only the model switch is skipped.
 **Vanilla: a visual change drops every bone callback.** A bone callback
 (`CBoneInstance::set_callback(bctCustom, cb, param)`) lives on the `IKinematics` instance. `ChangeVisual`
 calls `CObject::cNameVisual_set` (`xr_object.cpp`), which builds a new model with
-`Render->model_Create`. The new model has no callbacks, and nothing reports their loss. So an install
-must be idempotent (check `callback() == cb` first) and retried from a per-update site.
-
-**xrRazom:** the mirror lean (`mirror/xrr_mirror_lean.cpp`) installs spine and shoulder callbacks from
-every state bulk (`mirror/xrr_mirror_apply.cpp`) and checks `callback()` first. A per-id cache
-(`s_installed_ids`) skips that check once an id is installed. `MirrorRegistry` clears an id when the
-mirror dies or is unregistered, and the whole cache when the registry is cleared. A visual change on a
-live mirror therefore leaves it without lean until one of those.
+`Render->model_Create`. The new model has no callbacks, and nothing reports their loss. Live creatures
+do change visual: a bloodsucker swaps to and from its predator model (`bloodsucker.cpp`), and Lua's
+`set_visual_name` reaches `CAI_Stalker::ChangeVisual`. So an install must be idempotent (check
+`callback() == cb` first) and retried from a per-update site, with no cache in front of that check.
 
 ## Torso animation
 
@@ -118,9 +114,6 @@ ordinary hold shake.
 gates ragdoll contacts with the console variable `g_dead_body_collision`: `full`, `actor_only` (the
 default) or `off`. Under `actor_only` only the actor's character (`CastActorCharacter`) collides. NPCs
 walk through corpses and push nothing.
-
-**xrRazom:** `CPHCharacter::SetCollideDeadBodies` (`PHCharacter.h`) is an opt-in for one non-actor
-character, and `CollideDynamics` still reads it. Nothing calls it any more.
 
 **Vanilla: a disabled state plays a ragdoll back kinematically.** `CPHElement::set_State`
 (`PHElementNetState.cpp`) writes position, rotation and velocities. With `state.enabled == false` it

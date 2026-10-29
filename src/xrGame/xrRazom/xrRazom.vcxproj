@@ -363,7 +363,6 @@
     <!-- mirror/ -->
     <ClCompile Include="mirror\xrr_device_torso.cpp" />
     <ClCompile Include="mirror\xrr_mirror_apply.cpp" />
-    <ClCompile Include="mirror\xrr_mirror_lean.cpp" />
     <ClCompile Include="mirror\xrr_mirror_registry.cpp" />
     <ClCompile Include="mirror\xrr_mirror_spawn.cpp" />
     <ClCompile Include="mirror\xrr_mirror_torch.cpp" />
@@ -380,7 +379,6 @@
     <ClInclude Include="mirror\xrr_device_torso.h" />
     <ClInclude Include="mirror\xrr_mirror_apply.h" />
     <ClInclude Include="mirror\xrr_mirror_helpers.h" />
-    <ClInclude Include="mirror\xrr_mirror_lean.h" />
     <ClInclude Include="mirror\xrr_mirror_registry.h" />
     <!-- player/ (sync) -->
     <ClCompile Include="player\xrr_player_sync.cpp" />
