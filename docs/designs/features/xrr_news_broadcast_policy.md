@@ -1,8 +1,8 @@
 # PDA news broadcast: share by origin, local by default
 
 **Status:** design + GAMMA audit, 2026-09-27; revised 2026-09-28 for the merged
-host-authoritative restrictors (PR 83). Implemented 2026-09-28, not yet verified
-in-game (§8). Class: general gap.
+host-authoritative restrictors (PR 83). Implemented 2026-09-28; the user reported it
+working in-game. Which §8 gates ran individually is not recorded. Class: general gap.
 
 ## 1. Problem
 

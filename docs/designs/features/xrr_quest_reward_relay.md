@@ -1,6 +1,6 @@
 # Quest rewards: run the installed code, never re-derive an amount
 
-Status: proposed (2026-10-25). Gap fix in xrRazom proper — no per-mod patches, no new message slot, no QUEST_REWARD payload change (so no protocol bump).
+Status: implemented (changes 1–4, 2026-10-26). Verified in-game on GAMMA, host + 1 peer: verification items 2 and 3, plus relayed `reward_random_item` / money; item 1 (artefact fetch) counted by the user as covered by the other fetch runs. Not run: 4 (three players) and 5 (solo). Gap fix in xrRazom proper — no per-mod patches, no new message slot, no QUEST_REWARD payload change (so no protocol bump).
 
 ## Problem
 

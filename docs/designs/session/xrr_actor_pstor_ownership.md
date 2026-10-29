@@ -1,6 +1,9 @@
 # Actor-pstor ownership: host essentials down, peer's own pstor into PeerDb
 
-**Status: DESIGN + STAGE 0 COMPLETE — Stage 1 not started.** Stage 0 ran 2026-08-13
+**Status: implemented — Stages 0–3 shipped and merged (PR #25).** The per-stage "uncommitted"
+and "gate pending" notes in the table below are as built at the time; the residuals still open are
+in "Open after Stage 2" (§7b) and §7c's verification. How it works now:
+[session_lifecycle.md](../../guides/session_lifecycle.md#actor-pstor-and-m_data). Stage 0 ran 2026-08-13
 (4 runs, solo + with-peer, Anomaly + GAMMA) → `xrr_actor_pstor_stage0_results.md`;
 its two G0 failures are resolved by decisions folded into this doc: ESSENTIALS
 broadened to host-owned (§2, was quest-layer-only) with `drx_sl_*` / `drx_df_*_relations`

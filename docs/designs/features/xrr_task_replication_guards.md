@@ -1,6 +1,10 @@
 # Peer task replication guards — design
 
-Status: **design only, nothing implemented.** 2026-08-10, rev 2 (post design-review).
+Status: **implemented** (G0 + G1, G2, G3), each verified in-game. G3's temporary PAW opt-out
+is moot in sessions: PAW is now switched off there and shared map marks replace it
+([xrr_coop_map_marks.md](xrr_coop_map_marks.md) §6). How it works now:
+[quest_task_sync.md](../../guides/quest_task_sync.md). Open items: §10. Rev 2 (post
+design-review), 2026-08-10.
 Trigger: GAMMA co-op peer CTD when the host places a Personal Adjustable Waypoint.
 Scope agreed with the user: **G0 + G1 + G2 in**, **G3 explicitly temporary** (proper PAW
 support is a separate later job, §7), **E1 rejected** (§5.5).

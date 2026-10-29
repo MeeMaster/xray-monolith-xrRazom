@@ -434,7 +434,10 @@ carries them as one blob, and `save_state` / `load_state` fire around them at se
 key absent from the manifest stays empty on the peer every session. Never list a key that another channel replicates
 live: the blob applies last and would overwrite it.
 
-**`xrr_local_` keys never leave the machine** (`sync/xrr_pstor_serialize.cpp`).
+**The `xrr_local_` prefix does nothing for the actor pstor.** A host key outside the allowlist never
+goes down, whatever its name, and a peer's own `xrr_local_` key goes into PeerDb like any other (the
+capture in `sync/xrr_peer_pstor.cpp` has no prefix filter). The prefix only filters the NPC pstor
+snapshot that rides `NPC_LOCK_RESULT` (`pstor_strip_key`, `sync/xrr_pstor_serialize.cpp`).
 
 **Trap: a mod baseline outside the manifest fabricates a delta.** A mod that keeps a `last_seen_X`
 baseline in m_data, while xrRazom restores X through its own channel, sees X jump from 0 on every join.
