@@ -336,14 +336,9 @@ BOOL CCustomMonster::AlwaysTheCrow()
 
 float CCustomMonster::shedule_Scale()
 {
-    // Vanilla CObject::shedule_Scale throttles the AI-think interval by distance to
-    // the camera (the host's view), ramping the schedule from ~33 Hz (near) to ~1 Hz
-    // (>=200 m). In an xrRazom co-op session that strands NPCs near a remote peer but
-    // far from the host at ~1 Hz think while the broadcast tries to stream them at
-    // full rate. Extend the throttle "bubble" to the nearest of {host camera, every
-    // peer avatar} so each peer fully simulates the NPCs around them. Host-only; the
-    // -1 sentinel keeps peer / single-player on the exact vanilla path. Cost is the
-    // expected one: more host CPU for NPCs inside any peer's bubble.
+    // xrRazom: vanilla scales the think interval by camera distance, 100 ms (10 Hz) near
+    // to 625 ms (1.6 Hz) at >=200 m. On the host, measure from the nearest of the camera
+    // and every peer avatar; -1 (no peers) keeps the vanilla distance.
     float nearest_sq = Device.vCameraPosition.distance_to_sqr(Position());
     const float peer_sq = xrr_nearest_peer_dist_sq(Position());
     if (peer_sq >= 0.f && peer_sq < nearest_sq)
