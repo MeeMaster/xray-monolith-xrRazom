@@ -236,10 +236,119 @@ void xrDebug::gather_info(const char* expression, const char* description, const
 	}
 }
 
+namespace
+{
+	const int fatal_copy_button_id = 1001;
+
+	LRESULT CALLBACK fatal_window_proc(HWND wnd, UINT msg, WPARAM wparam, LPARAM lparam)
+	{
+		switch (msg)
+		{
+		case WM_COMMAND:
+			switch (LOWORD(wparam))
+			{
+			case fatal_copy_button_id:
+				os_clipboard::copy_to_clipboard((LPCSTR)GetWindowLongPtr(wnd, GWLP_USERDATA));
+				return 0;
+			case IDOK:
+			case IDCANCEL:
+				DestroyWindow(wnd);
+				return 0;
+			}
+			break;
+		case WM_CLOSE:
+			DestroyWindow(wnd);
+			return 0;
+		}
+		return DefWindowProc(wnd, msg, wparam, lparam);
+	}
+
+	HWND create_fatal_child(HWND parent, LPCSTR cls, LPCSTR text, DWORD style, int id, HFONT font)
+	{
+		HWND child = CreateWindowEx(0, cls, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, 0, 0, 0, 0, parent,
+		                            (HMENU)(INT_PTR)id, GetModuleHandle(nullptr), nullptr);
+		SendMessage(child, WM_SETFONT, (WPARAM)font, FALSE);
+		return child;
+	}
+}
+
+// Modal error window with selectable text and a Copy button; text must use \r\n line breaks.
+static void show_fatal_window(LPCSTR title, LPCSTR text)
+{
+	ClipCursor(nullptr);
+	while (ShowCursor(TRUE) < 0) {}
+
+	const HINSTANCE instance = GetModuleHandle(nullptr);
+	LPCSTR class_name = "xrFatalErrorWindow";
+	WNDCLASS wc = {};
+	wc.lpfnWndProc = fatal_window_proc;
+	wc.hInstance = instance;
+	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+	wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+	wc.lpszClassName = class_name;
+	RegisterClass(&wc);
+
+	HDC screen = GetDC(nullptr);
+	const int dpi = GetDeviceCaps(screen, LOGPIXELSY);
+	ReleaseDC(nullptr, screen);
+	auto px = [dpi](int v) { return MulDiv(v, dpi, 96); };
+
+	RECT work;
+	SystemParametersInfo(SPI_GETWORKAREA, 0, &work, 0);
+	const int width = px(820), height = px(560);
+	HWND wnd = CreateWindowEx(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, class_name, title,
+	                          WS_CAPTION | WS_SYSMENU,
+	                          work.left + (work.right - work.left - width) / 2,
+	                          work.top + (work.bottom - work.top - height) / 2,
+	                          width, height, nullptr, nullptr, instance, nullptr);
+	if (!wnd)
+	{
+		MessageBox(nullptr, text, title, MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
+		return;
+	}
+	SetWindowLongPtr(wnd, GWLP_USERDATA, (LONG_PTR)text);
+
+	HFONT mono = CreateFont(-px(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+	                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas");
+	HFONT ui = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+
+	HWND edit = create_fatal_child(wnd, "EDIT", text,
+	                               WS_BORDER | WS_VSCROLL | WS_HSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL |
+	                               ES_AUTOHSCROLL, 0, mono);
+	HWND copy = create_fatal_child(wnd, "BUTTON", "Copy", BS_PUSHBUTTON, fatal_copy_button_id, ui);
+	HWND ok = create_fatal_child(wnd, "BUTTON", "OK", BS_DEFPUSHBUTTON, IDOK, ui);
+
+	RECT client;
+	GetClientRect(wnd, &client);
+	const int margin = px(10), button_w = px(100), button_h = px(28);
+	const int button_y = client.bottom - margin - button_h;
+	MoveWindow(edit, margin, margin, client.right - 2 * margin, button_y - 2 * margin, FALSE);
+	MoveWindow(ok, client.right - margin - button_w, button_y, button_w, button_h, FALSE);
+	MoveWindow(copy, client.right - 2 * (margin + button_w), button_y, button_w, button_h, FALSE);
+
+	ShowWindow(wnd, SW_SHOW);
+	SetForegroundWindow(wnd);
+	SetFocus(ok);
+
+	MSG msg;
+	while (IsWindow(wnd) && GetMessage(&msg, nullptr, 0, 0) > 0)
+	{
+		if (!IsDialogMessage(wnd, &msg))
+		{
+			TranslateMessage(&msg);
+			DispatchMessage(&msg);
+		}
+	}
+
+	if (IsWindow(wnd))
+		DestroyWindow(wnd);
+	DeleteObject(mono);
+}
+
 void xrDebug::do_exit(const std::string& message)
 {
 	xrLogger::FlushLog();
-	MessageBox(NULL, message.c_str(), "Error", MB_OK | MB_ICONERROR | MB_SYSTEMMODAL);
+	show_fatal_window("Error", message.c_str());
 	TerminateProcess(GetCurrentProcess(), 1);
 }
 
@@ -264,11 +373,6 @@ void xrDebug::backend(const char* expression, const char* description, const cha
 	gather_info(expression, description, argument0, argument1, file, line, function, assertion_info,
 	            sizeof(assertion_info));
 
-	LPCSTR endline = "\r\n";
-	LPSTR buffer = assertion_info + xr_strlen(assertion_info);
-	buffer += xr_sprintf(buffer, sizeof(assertion_info) - u32(buffer - &assertion_info[0]),
-	                     "%sPress OK to abort execution%s", endline, endline);
-
 	if (handler)
 		handler();
 
@@ -277,14 +381,8 @@ void xrDebug::backend(const char* expression, const char* description, const cha
     if (IsDebuggerPresent())
         DebugBreak();
 
-	ShowCursor(true);
 	ShowWindow(GetActiveWindow(), SW_FORCEMINIMIZE);
-	MessageBox(
-		NULL,
-		assertion_info,
-		"Fatal Error",
-		MB_OK | MB_ICONERROR | MB_SYSTEMMODAL
-	);
+	show_fatal_window("Fatal Error", assertion_info);
 
 	CS.Leave();
 
