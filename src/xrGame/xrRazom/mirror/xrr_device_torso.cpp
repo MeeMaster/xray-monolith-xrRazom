@@ -66,8 +66,6 @@ void XrrDeviceTorso::activate(EType t, IKinematicsAnimated* KA)
     MotionID draw_m;
     if (is_handheld())
         draw_m = handheld_motion(KA, "drawdevice");
-    else if (t == eBinoculars)
-        draw_m = KA->ID_Cycle_Safe("norm_torso_13_draw_0");
     else
         draw_m = KA->ID_Cycle_Safe("norm_torso_pda_draw_0");
 
@@ -91,8 +89,6 @@ void XrrDeviceTorso::deactivate(IKinematicsAnimated* KA)
     MotionID holster_m;
     if (is_handheld())
         holster_m = handheld_motion(KA, "holsterdevice");
-    else if (type == eBinoculars)
-        holster_m = KA->ID_Cycle_Safe("norm_torso_13_holster_0");
     else
         holster_m = KA->ID_Cycle_Safe("norm_torso_pda_holster_0");
 
@@ -203,33 +199,6 @@ MotionID XrrDeviceTorso::select_active(IKinematicsAnimated* KA,
         return resolve_handheld(KA, action, 1, anim_slot, crouched);
     }
 
-    if (type == eBinoculars)
-    {
-        // No cr_torso_13_* anims exist: a crouched body gets the standing motions.
-        if (mental == eMentalStatePanic)
-        {
-            MotionID m = KA->ID_Cycle_Safe("norm_torso_13_escape_0");
-            if (m) return m;
-        }
-
-        if (zoomed)
-        {
-            pcstr name;
-            if (move == eMovementTypeRun)       name = "norm_torso_13_aim_3";
-            else if (move == eMovementTypeWalk) name = "norm_torso_13_aim_2";
-            else                                name = "norm_torso_13_aim_0";
-            MotionID m = KA->ID_Cycle_Safe(name);
-            if (m) return m;
-            m = KA->ID_Cycle_Safe("norm_torso_13_aim_1");
-            if (m) return m;
-        }
-
-        pcstr name = (move == eMovementTypeRun)  ? "norm_torso_13_run_1"  :
-                     (move == eMovementTypeWalk) ? "norm_torso_13_walk_1" :
-                                                   "norm_torso_13_idle_1";
-        return KA->ID_Cycle_Safe(name);
-    }
-
     char buf[80];
 
     if (mental == eMentalStatePanic)
@@ -267,8 +236,6 @@ MotionID XrrDeviceTorso::select(IKinematicsAnimated* KA,
                 }
                 return handheld_motion(KA, "holsterdevice");
             }
-            if (type == eBinoculars)
-                return KA->ID_Cycle_Safe("norm_torso_13_holster_0");
             return KA->ID_Cycle_Safe("norm_torso_pda_holster_0");
         }
         type = eNone;
@@ -290,8 +257,6 @@ MotionID XrrDeviceTorso::select(IKinematicsAnimated* KA,
                 }
                 return handheld_motion(KA, "drawdevice");
             }
-            if (type == eBinoculars)
-                return KA->ID_Cycle_Safe("norm_torso_13_draw_0");
             return KA->ID_Cycle_Safe("norm_torso_pda_draw_0");
         }
     }
