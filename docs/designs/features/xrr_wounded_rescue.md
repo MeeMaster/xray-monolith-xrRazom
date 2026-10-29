@@ -262,7 +262,7 @@ registry → in local wounded-set → `get_target_dist() ≤ RESCUE_DIST`.
 8. **PvP/friendly fire:** no special rules — FF damage wounds like any other
    damage.
 
-Consistency note: `project_bar_arena_coop.md` locked "death = vanilla, no
+Consistency note: the bar arena ([quest_task_sync.md](../../guides/quest_task_sync.md#the-bar-arena)) locked "death = vanilla, no
 revive" for the bar arena. If this ships, decide whether the arena keeps that
 exception (recommend: yes, arena stays vanilla — it's a scripted minigame).
 
