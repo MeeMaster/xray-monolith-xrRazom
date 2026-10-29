@@ -89,8 +89,8 @@ need a per-domain semantic sync.
 
 ## Reference
 
-Full staged plan and rationale: memory
-`project_locale_independent_strings.md`. The earlier stage-3 design
+How the mechanism works now:
+[text in the reader's language](../../guides/coop_ui.md#text-in-the-readers-language). The earlier stage-3 design
 (GAME_TIP_ID tip-argument forwarding) was built, found too narrow in-game
 (pre-composed surge / dynamic news never reach a tip function as a bare ID),
 and stripped before commit in favor of the journal mechanism.

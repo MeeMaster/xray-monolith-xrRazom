@@ -8,8 +8,8 @@ consolidation proto 37/38, throw + GL-toggle edges, RPG-7/RG-6/SSRS launcher
 aim, head torch, spine/shoulder pitch-bend gate) and the pre-merge housekeeping
 pass (`docs/plans/xrr_premerge_pass_prompt.md`). `develop` is now the enum/
 proto baseline (`WPN_STATE_EDGE 0x9A`, proto 38) — the "diverged branch" split
-in MEMORY.md is retired. See `.claude/memory/project_peer_actor_proxy.md` for
-the authoritative rollup. Historical per-stage notes below are kept as the
+in MEMORY.md is retired. How the avatar works now is in
+[player_sync.md](../../guides/player_sync.md). Historical per-stage notes below are kept as the
 implementation record; `xrr_actor_avatar_pivot_handoff.md` (same folder) is an
 obsolete mid-loop snapshot — do not use it as current state.
 
